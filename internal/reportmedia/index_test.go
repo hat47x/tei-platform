@@ -1,6 +1,7 @@
 package reportmedia_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -218,4 +219,155 @@ func TestTheLayoutContractDoesNotIndexItself(t *testing.T) {
 			t.Fatalf("index includes itself: %+v", entry)
 		}
 	}
+}
+
+// The contents page closes with the Index line when the body laid an index, and
+// the number it prints is the page the reader finds the index on. A contents
+// that promised a page the file does not hold the index on would contradict the
+// book it is printed in.
+func TestRenderedBookContentsListTheIndex(t *testing.T) {
+	document := indexDocument()
+	rendered, err := reportmedia.PDFWithOptions(document, reportmedia.PDFOptions{Book: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := pdfPages(t, rendered)
+	// The page the reader finds the index on is the page whose first drawn
+	// text is the word itself. Its position is the one the feet print, and the
+	// one the contents has to promise.
+	position := 0
+	for i, page := range pages {
+		if lines := pageLines(t, page); len(lines) > 0 && lines[0] == "Index" {
+			position = i + 1
+			break
+		}
+	}
+	if position == 0 {
+		t.Fatal("the book holds no page whose first text is Index")
+	}
+	contents := pdfTextOfPage(t, pages[1])
+	if !strings.Contains(contents, "Index") {
+		t.Fatalf("the contents page does not list the Index:\n%s", contents)
+	}
+	promised := pageNumberNextTo(t, contents, "Index")
+	if promised != position {
+		t.Fatalf("the contents promises the index on page %d, but the file holds it on %d:\n%s",
+			promised, position, contents)
+	}
+	// The Index line closes the contents, after the chapters.
+	lastChapter, index := -1, -1
+	for i, line := range strings.Split(contents, "\n") {
+		if line == "2. Detail" {
+			lastChapter = i
+		}
+		if line == "Index" {
+			index = i
+		}
+	}
+	if index < lastChapter {
+		t.Fatalf("the Index line does not follow the chapters:\n%s", contents)
+	}
+}
+
+// The chapter start pages the contents prints are the ones the body's feet
+// print: an Index line added after the chapters shifts no chapter.
+func TestTheIndexLineDoesNotShiftTheChapters(t *testing.T) {
+	document := indexDocument()
+	rendered, err := reportmedia.PDFWithOptions(document, reportmedia.PDFOptions{Book: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := pdfPages(t, rendered)
+	contents := pdfTextOfPage(t, pages[1])
+	for _, chapter := range []string{"1. Header", "2. Detail"} {
+		printed := pageNumberNextTo(t, contents, chapter)
+		// The chapter starts on the body page that carries its numbered
+		// heading, and that page's foot prints the page it is.
+		foot := 0
+		for _, page := range pages[2:] {
+			carries := false
+			for _, line := range pageLines(t, page) {
+				if line == chapter {
+					carries = true
+					break
+				}
+			}
+			if !carries {
+				continue
+			}
+			foot = footNumber(t, page)
+			break
+		}
+		if foot == 0 {
+			t.Fatalf("no body page carries the chapter %q", chapter)
+		}
+		if printed != foot {
+			t.Fatalf("the contents says %q starts on page %d, the foot of that page says %d",
+				chapter, printed, foot)
+		}
+	}
+}
+
+// pageNumberNextTo reads the page number a contents row prints. A row draws
+// its name and its number as two texts, so the number is the line that follows
+// the row's name.
+func pageNumberNextTo(t *testing.T, contents, entry string) int {
+	t.Helper()
+	lines := strings.Split(contents, "\n")
+	for i, line := range lines {
+		if line != entry {
+			continue
+		}
+		if i+1 >= len(lines) {
+			t.Fatalf("the contents row %q prints no page number:\n%s", entry, contents)
+		}
+		fields := strings.Fields(lines[i+1])
+		if len(fields) != 1 {
+			t.Fatalf("the line after %q is not a page number: %q", entry, lines[i+1])
+		}
+		number, err := strconv.Atoi(fields[0])
+		if err != nil {
+			t.Fatalf("the line after %q is not a page number: %q", entry, lines[i+1])
+		}
+		return number
+	}
+	t.Fatalf("the contents page has no row for %q:\n%s", entry, contents)
+	return 0
+}
+
+// footNumber reads the page number the page's foot prints. The foot is the
+// last line a page draws, and it ends with the page's position over the page
+// count.
+func footNumber(t *testing.T, page []byte) int {
+	t.Helper()
+	lines := pageLines(t, page)
+	if len(lines) == 0 {
+		t.Fatal("the page drew no text")
+	}
+	before, _, found := strings.Cut(lines[len(lines)-1], " / ")
+	if !found {
+		t.Fatalf("the page's last line is not a foot: %q", lines[len(lines)-1])
+	}
+	fields := strings.Fields(before)
+	if len(fields) == 0 {
+		t.Fatalf("the foot names no page: %q", lines[len(lines)-1])
+	}
+	number, err := strconv.Atoi(fields[len(fields)-1])
+	if err != nil {
+		t.Fatalf("the foot does not print a page number: %q", lines[len(lines)-1])
+	}
+	return number
+}
+
+// pageLines splits a rendered page's drawn text into the lines it carries, in
+// the order the page draws them.
+func pageLines(t *testing.T, page []byte) []string {
+	t.Helper()
+	var lines []string
+	for _, line := range strings.Split(pdfTextOfPage(t, page), "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
