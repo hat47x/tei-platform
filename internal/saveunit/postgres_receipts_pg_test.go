@@ -1,0 +1,119 @@
+package saveunit_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/saveunit"
+	"tei/internal/semantic"
+)
+
+// receiptTestWorld is the smallest world a store needs to be built; this test
+// only exercises the receipt journal, not a save.
+type receiptTestWorld struct{}
+
+func (receiptTestWorld) Semantics() []semantic.Namespace { return nil }
+
+// The confirmed-result record of a save that carries an operation identity is
+// written to a table the composition names. The store does not invent schema:
+// ReceiptTableDDL is what a composition runs, and the recorder writes only to
+// the table it was given.
+//
+// This is a REAL PostgreSQL round trip of the recorder. The ordering guarantee
+// (refuse before write when no recorder exists; unknown effect when the record
+// fails after commit) is fixed by the fake-store tests in
+// receipt_contract_test.go, which do not need a database.
+//
+//	TEI_SAVEUNIT_PG_DSN='postgres://.../tei_saveunit_e2e?sslmode=disable' \
+//	  TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e \
+//	  go test ./internal/saveunit -run TestPostgresRecordsAConfirmedResult -v
+func TestPostgresRecordsAConfirmedResult(t *testing.T) {
+	dsn := os.Getenv("TEI_SAVEUNIT_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_SAVEUNIT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_SAVEUNIT_PG_CONFIRM_ISOLATED") != "tei_saveunit_e2e" {
+		t.Fatal("refusing to create a receipt table without the explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ctx := context.Background()
+
+	var current string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&current); err != nil || current != "tei_saveunit_e2e" {
+		t.Fatalf("isolated database check failed: actual=%q err=%v", current, err)
+	}
+	const table = saveunit.ReceiptTable("public.sl_receipts")
+	if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS public.sl_receipts`); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	ddl, err := saveunit.ReceiptTableDDL(table)
+	if err != nil {
+		t.Fatalf("build the receipt table DDL: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		t.Fatalf("create the receipt table: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.sl_receipts`) })
+
+	store, err := saveunit.NewPostgresStore(db, receiptTestWorld{}, []saveunit.PostgresStoreMapping{{
+		Mapping: persistence.Mapping{
+			ID: "receipt_probe", SemanticData: "probe.data", Table: "public.sl_unused",
+			Columns:    []persistence.ColumnMapping{{Attribute: "probe.data.id", Column: "id", Storage: persistence.StorageInt64, Nullability: persistence.Required}},
+			PrimaryKey: []core.CanonicalID{"probe.data.id"},
+		},
+		Key: []saveunit.KeyPart{{Label: "id", Attribute: "probe.data.id"}},
+	}})
+	if err != nil {
+		t.Fatalf("build the store: %v", err)
+	}
+	recorder, err := store.WithReceipts(table)
+	if err != nil {
+		t.Fatalf("a store cannot carry the capability without a table: %v", err)
+	}
+
+	receipt := saveunit.SaveReceipt{
+		OperationID: "op-receipt-1",
+		Owner:       "worker-1",
+		Generation:  7,
+		Application: "order_entry",
+		Pattern:     "order_entry.order_record",
+		Applied:     []saveunit.AppliedChange{{Kind: saveunit.ChangeKindCreate, Data: "sales.order", Key: "order=1"}},
+	}
+	if err := recorder.RecordReceipt(ctx, receipt); err != nil {
+		t.Fatalf("record the confirmed result: %v", err)
+	}
+
+	// Independent read: the record exists and names the operation.
+	var owner, application, pattern string
+	var generation int
+	if err := db.QueryRowContext(ctx,
+		`SELECT owner, generation, application, pattern FROM public.sl_receipts WHERE operation_id = $1`,
+		receipt.OperationID).Scan(&owner, &generation, &application, &pattern); err != nil {
+		t.Fatalf("independent read of the record: %v", err)
+	}
+	if owner != "worker-1" || generation != 7 || application != "order_entry" || pattern != "order_entry.order_record" {
+		t.Fatalf("record content = %q/%d/%q/%q", owner, generation, application, pattern)
+	}
+
+	// One operation identity has one confirmed result: a replay cannot record a
+	// second one, so a retry is forced to look the operation up.
+	if err := recorder.RecordReceipt(ctx, receipt); err == nil {
+		t.Fatal("a replay of the same operation recorded a second confirmed result")
+	}
+
+	// A store without a receipt table cannot carry the capability at all, so the
+	// Saver refuses before writing instead of failing after the commit.
+	if _, err := store.WithReceipts(""); err == nil {
+		t.Fatal("a store accepted the capability without a table")
+	}
+}
