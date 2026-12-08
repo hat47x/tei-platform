@@ -142,10 +142,11 @@ func TestCycleIsRejectedAndNamed(t *testing.T) {
 	}
 }
 
-// TestCycleNamingExcludesUpstreamTasks is the counterexample the review fixed:
-// with edges B→C, C→B, B→A the loop is B and C only. A's edge into the loop
-// does not make A a member, and the diagnosis must not name it.
-func TestCycleNamingExcludesUpstreamTasks(t *testing.T) {
+// TestCycleNamingExcludesDownstreamTasks is the counterexample the review
+// fixed: with edges B→C, C→B, B→A the loop is B and C only. A sits downstream
+// of the loop (B → A) and is what topological processing leaves behind, but it
+// is not a member, and the diagnosis must not name it.
+func TestCycleNamingExcludesDownstreamTasks(t *testing.T) {
 	input := Input{
 		SchemaVersion: InputSchema,
 		TimeUnit:      "day",
@@ -168,10 +169,76 @@ func TestCycleNamingExcludesUpstreamTasks(t *testing.T) {
 		t.Fatalf("diagnostics = %+v, want one", report.Diagnostics)
 	}
 	if got := renderList(report.Diagnostics[0].CycleMembers); got != "B, C" {
-		t.Fatalf("cycle members = %q, want exactly B, C; A is upstream of the loop and must not be named", got)
+		t.Fatalf("cycle members = %q, want exactly B, C; A is downstream of the loop and must not be named", got)
 	}
 	if bytes.Contains([]byte(report.Diagnostics[0].Detail), []byte("A")) {
 		t.Fatalf("cycle detail %q names A, which is not on the loop", report.Diagnostics[0].Detail)
+	}
+}
+
+// TestResourceOrderFollowsIndirectPrecedence is the review's second
+// counterexample: Z(0) → X(0) → A(1) with the resource on Z and A only. The
+// resource tasks have no direct edge between them and all start at 0, so an
+// ID-first tie would add A→Z and close the cycle Z → X → A through the task
+// that shares no resource. Precedence between resource tasks is reachability
+// over the full graph, so Z runs first and the scenario computes 1.
+func TestResourceOrderFollowsIndirectPrecedence(t *testing.T) {
+	input := Input{
+		SchemaVersion: InputSchema,
+		TimeUnit:      "day",
+		Tasks: []Task{
+			{ID: "Z", Duration: durationOf(0)},
+			{ID: "X", Duration: durationOf(0)},
+			{ID: "A", Duration: durationOf(1)},
+		},
+		Dependencies: []Dependency{
+			{From: "Z", To: "X"},
+			{From: "X", To: "A"},
+		},
+		ExclusiveResources: []ExclusiveResource{{Name: "rig", Tasks: []string{"A", "Z"}}},
+	}
+	report := Compute(input, Options{})
+	if report.Verdict != VerdictComputed {
+		t.Fatalf("verdict = %s, want computed: %+v", report.Verdict, report.Diagnostics)
+	}
+	if report.Completion == nil || *report.Completion != 1 {
+		t.Fatalf("unconstrained completion = %v, want 1", report.Completion)
+	}
+	if len(report.Resources) != 1 {
+		t.Fatalf("resources = %d, want 1", len(report.Resources))
+	}
+	scenario := report.Resources[0]
+	if scenario.Completion == nil || *scenario.Completion != 1 {
+		t.Fatalf("resource completion = %v, want 1; a lost completion would hide the schedule", scenario.Completion)
+	}
+	if got := renderList(scenario.Order); got != "Z, A" {
+		t.Fatalf("resource order = %q, want Z, A; A→Z would close the cycle Z → X → A", got)
+	}
+}
+
+// TestDurationOverflowIsRefusedNotWrapped fixes the boundary the review found:
+// A takes the largest representable count and B follows it, so B would finish
+// past the range. The reference refuses to return the wrapped value as a
+// schedule instead of reporting a computed completion that never existed.
+func TestDurationOverflowIsRefusedNotWrapped(t *testing.T) {
+	input := Input{
+		SchemaVersion: InputSchema,
+		TimeUnit:      "day",
+		Tasks: []Task{
+			{ID: "A", Duration: durationOf(int(^uint(0) >> 1))},
+			{ID: "B", Duration: durationOf(1)},
+		},
+		Dependencies: []Dependency{{From: "A", To: "B"}},
+	}
+	report := Compute(input, Options{})
+	if report.Verdict != VerdictRejected {
+		t.Fatalf("verdict = %s, want rejected", report.Verdict)
+	}
+	if report.Completion != nil {
+		t.Fatalf("completion = %d; a wrapped overflow is not a schedule", *report.Completion)
+	}
+	if len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != DiagDurationOverflow {
+		t.Fatalf("diagnostics = %+v, want one %s", report.Diagnostics, DiagDurationOverflow)
 	}
 }
 
@@ -276,6 +343,12 @@ func TestResourceBoundariesSingleTaskAndMilestone(t *testing.T) {
 	if milestoneReport.Completion == nil || *milestoneReport.Completion != 0 {
 		t.Fatalf("milestone completion = %v, want 0", milestoneReport.Completion)
 	}
+	if len(milestoneReport.Resources) != 1 {
+		t.Fatalf("resources = %d, want 1", len(milestoneReport.Resources))
+	}
+	if milestoneReport.Resources[0].Completion == nil || *milestoneReport.Resources[0].Completion != 0 {
+		t.Fatalf("resource completion = %v, want 0; the scenario must carry its own zero, not lean on the top-level one", milestoneReport.Resources[0].Completion)
+	}
 	raw, err := json.Marshal(milestoneReport)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -347,7 +420,9 @@ func TestMalformedDeclarationsAreNamedCumulatively(t *testing.T) {
 // TestCompareBites feeds hand-made wrong reports to the expectation reader, so
 // the comparison itself is held: a report that invents a zero completion, that
 // names an extra loop member, or that splits one identifier into two entries
-// must mismatch, not pass.
+// must mismatch, not pass. The split-list case mutates the correct base report
+// in exactly one field, so the mismatch is the split itself and not some other
+// difference sneaking in.
 func TestCompareBites(t *testing.T) {
 	expected, err := LoadExpected(filepath.Join(fixtureDir(t), "cycle-expected.json"))
 	if err != nil {
@@ -371,22 +446,64 @@ func TestCompareBites(t *testing.T) {
 		Diagnostics:   []Diagnostic{{Code: DiagCycleInDependencies, CycleMembers: []string{"A", "B", "C", "D"}}},
 	}
 	if comparison := Compare(extraMember, expected); comparison.Status != "mismatch" {
-		t.Fatalf("a report naming upstream C as a member must mismatch, got %s", comparison.Status)
+		t.Fatalf("a report naming downstream C as a member must mismatch, got %s", comparison.Status)
 	}
 
 	baseExpected, err := LoadExpected(filepath.Join(fixtureDir(t), "base-expected.json"))
 	if err != nil {
 		t.Fatalf("load base expected: %v", err)
 	}
-	splitList := Report{
-		SchemaVersion: ReportSchema,
-		Verdict:       VerdictComputed,
-		Completion:    func() *int { value := 8; return &value }(),
-		Tasks:         []TaskSchedule{},
-		CriticalTasks: []string{"A", "C,D"},
+	baseInput, err := LoadInput(filepath.Join(fixtureDir(t), "base.json"))
+	if err != nil {
+		t.Fatalf("load base input: %v", err)
 	}
-	if comparison := Compare(splitList, baseExpected); comparison.Status != "mismatch" {
+	correct := Compute(baseInput, Options{})
+	if comparison := Compare(correct, baseExpected); comparison.Status != "ok" {
+		t.Fatalf("the correct report must match before the mutation: %+v", comparison.Mismatches)
+	}
+	folded := correct
+	folded.CriticalTasks = []string{"A", "C,D"}
+	comparison := Compare(folded, baseExpected)
+	if comparison.Status != "mismatch" {
 		t.Fatalf("a report that folds C and D into one entry must mismatch, got %s", comparison.Status)
+	}
+	if len(comparison.Mismatches) != 1 || comparison.Mismatches[0].Field != "criticalTasks" {
+		t.Fatalf("the only mismatch must be criticalTasks, got %+v", comparison.Mismatches)
+	}
+
+	// An expectation that both fixes a completion and requires it absent is a
+	// format error when read, and no report can satisfy it when compared.
+	contradiction := expected
+	contradiction.Completion = &zero
+	if comparison := Compare(correct, contradiction); comparison.Status != "mismatch" {
+		t.Fatalf("a self-contradictory expectation must mismatch, got %s", comparison.Status)
+	}
+	if _, err := LoadExpectedRaw([]byte(`{"schemaVersion":"tei.reference.planning-cpm-expected/v0","verdict":"rejected","completion":8,"completionAbsent":true}`)); err == nil {
+		t.Fatalf("an expectation that fixes a completion and requires it absent must fail to load")
+	}
+
+	// Member-fixed expectations pair order-free within one code: the report
+	// may carry the diagnostics in either array order.
+	memberless := Report{
+		SchemaVersion: ReportSchema,
+		Verdict:       VerdictRejected,
+		Tasks:         []TaskSchedule{},
+		Diagnostics: []Diagnostic{
+			{Code: DiagCycleInDependencies, Detail: "second", CycleMembers: []string{"C", "D"}},
+			{Code: DiagCycleInDependencies, Detail: "first", CycleMembers: []string{"A", "B"}},
+		},
+	}
+	paired := Expected{
+		SchemaVersion: ExpectedSchema,
+		Verdict:       VerdictRejected,
+		TaskCount:     func() *int { value := 0; return &value }(),
+		Diagnostics: []ExpectedDiagnostic{
+			{Code: DiagCycleInDependencies, CycleMembers: []string{"B", "A"}},
+			{Code: DiagCycleInDependencies},
+		},
+	}
+	if comparison := Compare(memberless, paired); comparison.Status != "ok" {
+		t.Fatalf("member-fixed expectations must pair order-free: %+v", comparison.Mismatches)
 	}
 }
 

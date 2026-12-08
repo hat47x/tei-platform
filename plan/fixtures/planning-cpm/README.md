@@ -24,7 +24,8 @@
 
 - `wbsParents` は日程に影響しない。`A` の親が `D` であることを「D が終わるまで A を始められない」と読むと、依存 A→B→D→A で循環になり、**base は computed であり続ける**ことでこの読み方を拒否していることを試験が確かめる（`TreatParentsAsPrecedence` 変異。既定では computed、変異では rejected）。
 - `cycle.json` は完了 0 ではない。**日程が存在しない**ので完了欄を持たない。欠測をゼロで埋めないのは、[設計文書](../../design/CROSS_DOMAIN_MATH_STATISTICS_PLANNING_TOOLKITS_2026-11.md) §7 の「実行失敗と数学的な不可能を分ける」と同じ区別である。明示した `"duration": 0` の milestone が完了 0 を JSON に載せることとは逆の向きである。
-- 各作業の `duration` は必須である。欠落を 0 と読まない——「書かなかった」と「ゼロと書いた」は別の宣言である。
+- 各作業の `duration` は必須である。欠落を 0 と読まない——「書かなかった」と「ゼロと書いた」は別の宣言である。日数の合計が表現域を超える加算（A=MaxInt → B=1）は折り返さず `DURATION_OVERFLOW` で拒否する。
+- 資源の並びは、資源の作業同士の**到達可能性**を満たす。直接の辺が無くても、他の作業を経由する間接順序（Z→X→A、資源は Z と A のみ）は守られ、ID 順の先出しが循環を閉じない（`TestResourceOrderFollowsIndirectPrecedence`）。
 - 稼働日・休日（暦）、確率的見積（PERT）、実データ・実画面・実 PostgreSQL、製品 CLI への公開は**この fixture の対象外**（未実装）。時間単位は `day` という宣言であり、値は単位数の整数である。
 
 ## 実行
