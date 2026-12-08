@@ -93,12 +93,12 @@ func (r *ReceiptableStore) RecordReceipt(ctx context.Context, receipt SaveReceip
 	}
 	applied, err := json.Marshal(receipt.Applied)
 	if err != nil {
-		return &SaveError{Code: "SAVE_RECEIPT_ENCODE_FAILED", Message: err.Error(), Cause: err}
+		// Encoding the applied list cannot fail for the values this package
+		// holds, but a nil or malformed value must still not be written as a
+		// blank record: refuse and say the record was not written.
+		return &SaveError{Code: "SAVE_RECEIPT_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
-	db, ok := r.PostgresStore.database()
-	if !ok {
-		return &ConfigError{Code: "SAVE_RECEIPT_NO_DATABASE", Message: "the store has no database connection to record to"}
-	}
+	db, _ := r.PostgresStore.database()
 	query := fmt.Sprintf(
 		`INSERT INTO %s (operation_id, owner, generation, application, pattern, applied) VALUES ($1,$2,$3,$4,$5,$6)`,
 		r.table)

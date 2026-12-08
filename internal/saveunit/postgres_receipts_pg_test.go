@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -109,6 +110,8 @@ func TestPostgresRecordsAConfirmedResult(t *testing.T) {
 	// second one, so a retry is forced to look the operation up.
 	if err := recorder.RecordReceipt(ctx, receipt); err == nil {
 		t.Fatal("a replay of the same operation recorded a second confirmed result")
+	} else if !strings.Contains(err.Error(), "SAVE_RECEIPT_WRITE_FAILED") {
+		t.Fatalf("a replay error does not name the write refusal: %v", err)
 	}
 
 	// A store without a receipt table cannot carry the capability at all, so the
