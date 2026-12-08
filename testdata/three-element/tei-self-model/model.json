@@ -2759,7 +2759,7 @@
     {
       "id": "generatedDataset",
       "name": "Generated dataset",
-      "description": "GeneratedDataset: ModelId, ModelFingerprint, RowsPerData, Rows, Flat, SkippedDataElements with reasons, a Summary, NotCovered and AuthorityLimits. The rows are candidates, not accepted business data. Flat is the same rows in the table shape a real source produces, so a developer can edit it and hand it back without transforming it.",
+      "description": "GeneratedDataset: SchemaVersion, ModelId, ModelFingerprint, RowsPerData, Rows, Skipped, RelationRows, Summary, Flat, NotCovered and AuthorityLimits. RelationRows are the rows of a relation's own declared storage: a relation is not a Data element, so its rows cannot live in Rows.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -2813,6 +2813,12 @@
           "id": "authorityLimits",
           "name": "Authority limits",
           "type": "list"
+        },
+        {
+          "id": "relationRows",
+          "name": "Relation rows",
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -3441,6 +3447,41 @@
           "type": "text"
         }
       ]
+    },
+    {
+      "id": "relationRowDeclaration",
+      "name": "Relation row",
+      "description": "RelationRow: DataId, RelationId, Index and Values. One row of a relation's declared storage, holding the source attribute values the row records.",
+      "compositeKey": [
+        "dataId",
+        "relationId",
+        "index"
+      ],
+      "attributes": [
+        {
+          "id": "dataId",
+          "name": "Data ID",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "relationId",
+          "name": "Relation ID",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "index",
+          "name": "Index",
+          "type": "number",
+          "key": true
+        },
+        {
+          "id": "values",
+          "name": "Values",
+          "type": "list"
+        }
+      ]
     }
   ],
   "functionElements": [
@@ -3944,6 +3985,10 @@
         },
         {
           "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "relationRowDeclaration",
           "operations": "R"
         }
       ]

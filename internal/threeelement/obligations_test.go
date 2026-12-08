@@ -213,10 +213,10 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	for _, status := range ObligationStatuses() {
 		publishedStatuses[status] = true
 	}
-	if len(publishedKinds) != 9 {
-		t.Fatalf("ObligationKinds has %d values, want 9: the six declaration kinds plus the "+
-			"cross reference kind, the declared unique constraint kind and the declared "+
-			"foreign key kind", len(publishedKinds))
+	if len(publishedKinds) != 10 {
+		t.Fatalf("ObligationKinds has %d values, want 10: the six declaration kinds plus the "+
+			"cross reference kind, the declared unique constraint kind, the declared "+
+			"foreign key kind and the declared relation storage kind", len(publishedKinds))
 	}
 	if len(publishedStatuses) != 3 {
 		t.Fatalf("ObligationStatuses has %d values, want 3", len(publishedStatuses))
@@ -265,6 +265,14 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 		{Attributes: []string{"orderId"}, TargetDataID: "line",
 			TargetAttributes: []string{"orderId"}},
 	}
+	// A relation whose own storage is declared, so that kind is emitted too. The relation
+	// must exist first: a storage attaches to a relation, not to nothing.
+	model.DataElements[0].Relations = append(model.DataElements[0].Relations,
+		DataRelation{ID: "lines", TargetID: "line", Kind: "one-to-many",
+			StorageTable: "public.lines",
+			StorageColumns: []RelationStorageColumn{
+				{SourceAttribute: "orderId", Column: "order_id"},
+			}})
 
 	report := DiscoverObligations(model)
 	seenKind := map[string]bool{}

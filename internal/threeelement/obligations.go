@@ -3,6 +3,7 @@ package threeelement
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Obligation discovery: given one accepted three-element model, which
@@ -58,6 +59,10 @@ const (
 	// attributes exists in the target element's rows. Without it a dangling reference read
 	// as ordinary data.
 	ObligationForeignKeyResolves = "declared-foreign-key-resolves"
+	// ObligationRelationStorageResolves: every value a relation's own rows store holds exists
+	// in the source element's rows for that attribute. A relation's storage records pairs;
+	// without this, a row recording a value the source never has read as ordinary data.
+	ObligationRelationStorageResolves = "declared-relation-storage-resolves"
 )
 
 var obligationKindList = []string{
@@ -70,6 +75,7 @@ var obligationKindList = []string{
 	ObligationCrossReferenceResolves,
 	ObligationUniqueConstraint,
 	ObligationForeignKeyResolves,
+	ObligationRelationStorageResolves,
 }
 
 // ObligationKinds returns the closed set of obligation kinds.
@@ -215,6 +221,26 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 				Claim:  fmt.Sprintf("every row of %s has a value for key attribute %s", element.ID, key),
 				Source: "dataElements[].attributes[].nullable",
 				Detail: key,
+			})
+		}
+	}
+
+	// A relation whose storage the model declares: its rows record source attribute
+	// values, so each must exist in the source element's rows. Stated once per relation
+	// with a declared storage; a relation with no storage states nothing to read.
+	for _, element := range model.DataElements {
+		for _, relation := range element.Relations {
+			if strings.TrimSpace(relation.StorageTable) == "" || len(relation.StorageColumns) == 0 {
+				continue
+			}
+			report.add(Obligation{
+				Kind:        ObligationRelationStorageResolves,
+				Status:      ObligationNeedsData,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim: fmt.Sprintf(
+					"every value a row of relation %s stores exists in %s's rows", relation.ID, element.ID),
+				Source: "dataElements[].relations[].storageColumns",
+				Detail: relation.ID,
 			})
 		}
 	}

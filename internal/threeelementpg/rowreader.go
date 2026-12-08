@@ -108,6 +108,18 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 		dataset.Rows = append(dataset.Rows, rows...)
 	}
 
+	// The relations whose storage the model declares. Each is read from its own table, so
+	// the row check can judge the pairs a relation records. A relation with no declared
+	// storage is not read: that is the same rule the Data elements follow.
+	for _, table := range mapping.RelationStorages {
+		relationRows, readErr := readRelationStorage(ctx, db, model, table, options.RowsPerElement)
+		if readErr != nil {
+			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: relation %s (%s): %w",
+				ErrTableReadFailed, table.RelationID, table.Table, readErr)
+		}
+		dataset.RelationRows = append(dataset.RelationRows, relationRows...)
+	}
+
 	dataset.RowsPerData = options.RowsPerElement
 	// The read states what bounded it, so the notCovered list is true for this run rather
 	// than for the worst case. A run with no LIMIT is not a sample; it still does not
@@ -296,4 +308,72 @@ func quoteIdentifier(name string) (string, error) {
 		return "", fmt.Errorf("identifier contains a quote")
 	}
 	return "\"" + name + "\"", nil
+}
+
+// readRelationStorage reads one relation's declared storage table.
+//
+// The columns are the ones the declaration names for the relation's source attributes, so a
+// column the model does not declare for the relation is never selected.
+func readRelationStorage(ctx context.Context, db *sql.DB, model threeelement.ThreeElementModel,
+	table threeelement.RelationStorageDeclaration, limit int) ([]threeelement.RelationRow, error) {
+
+	if len(table.Columns) == 0 {
+		return nil, nil
+	}
+
+	columns := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		quoted, err := quoteIdentifier(column.Column)
+		if err != nil {
+			return nil, fmt.Errorf("column %q: %w", column.Column, err)
+		}
+		columns = append(columns, quoted)
+	}
+	quotedTable, err := quoteQualifiedIdentifier(table.Table)
+	if err != nil {
+		return nil, fmt.Errorf("table %q: %w", table.Table, err)
+	}
+
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(columns, ", "), quotedTable)
+	if limit > 0 {
+		query = fmt.Sprintf("%s LIMIT %d", query, limit)
+	}
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	types := declaredTypesOf(model, table.DataID)
+	out := []threeelement.RelationRow{}
+	index := 0
+	for rows.Next() {
+		cells := make([]any, len(table.Columns))
+		destinations := make([]any, len(table.Columns))
+		for i := range cells {
+			destinations[i] = &cells[i]
+		}
+		if err := rows.Scan(destinations...); err != nil {
+			return nil, err
+		}
+		values := make([]threeelement.GeneratedValue, 0, len(table.Columns))
+		for i, column := range table.Columns {
+			values = append(values, threeelement.GeneratedValue{
+				Attribute: column.SourceAttribute,
+				Type:      types[column.SourceAttribute],
+				Value:     renderCell(cells[i]),
+			})
+		}
+		out = append(out, threeelement.RelationRow{
+			DataID:     table.DataID,
+			RelationID: table.RelationID,
+			Index:      index,
+			Values:     values,
+		})
+		index++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

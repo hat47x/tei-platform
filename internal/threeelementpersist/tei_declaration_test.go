@@ -339,3 +339,140 @@ func TestReadDeclaredReferenceAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("no finding is stated for the declared reference")
 	}
 }
+
+// Real PostgreSQL: the rows of a relation's own storage are read, and a value the source
+// element never has is found.
+//
+// The relation's table is created WITHOUT the constraint that its column references the
+// source table, which is what a source that does not enforce it looks like: a dangling pair
+// can exist and the read must find it.
+func TestReadRelationStorageAgainstRealPostgres(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_THREE_ELEMENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create the relation tables without the explicit disposable "+
+			"database confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+
+	// TEI's own declaration: the mapping whose table holds the relation, plus the
+	// relation-storage declaration naming it.
+	mapping, err := syntax.NewParser(`persist sales_core.order {
+    database sales_core
+    semantic sales.order
+    table tei_rs_orders
+
+    column sales.order.order_id -> orderId storage varchar required
+
+    primary-key sales.order.order_id
+}
+`).ParsePersistence()
+	if err != nil {
+		t.Fatalf("the mapping declaration does not parse: %v", err)
+	}
+	authoring, err := syntax.NewParser(`relation-storage sales_core.order {
+    relation sales.order.lines
+
+    component sales.order.order_id -> orderId storage varchar required
+}
+`).ParseRelationStorage()
+	if err != nil {
+		t.Fatalf("the relation-storage declaration does not parse: %v", err)
+	}
+	mapping.RelationStorage = append(mapping.RelationStorage, authoring.Storage)
+
+	// The model declares the element and the relation, and states no mapping.
+	model := threeelement.NewThreeElementModel("sales-core", "Sales core")
+	model.DataElements = []threeelement.DataElement{{
+		ID: "sales.order", Name: "Order",
+		Attributes: []threeelement.DataAttribute{
+			{ID: "sales.order.order_id", Name: "Order ID", Type: "text"},
+		},
+		Relations: []threeelement.DataRelation{
+			{ID: "sales.order.lines", TargetID: "sales.order", Kind: "one-to-many"},
+		},
+	}}
+	applied := ApplyPersistenceDeclarations(model, []persistence.Mapping{mapping})
+	if applied.Model.DataElements[0].Relations[0].StorageTable != "tei_rs_orders" {
+		t.Fatalf("the relation storage was not carried: %+v", applied.Model.DataElements[0].Relations[0])
+	}
+	resolved := applied.Model
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	var actual string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil {
+		t.Fatalf("current_database: %v", err)
+	}
+	if actual != databaseName {
+		t.Fatalf("connected to %q, want %q", actual, databaseName)
+	}
+
+	drops := []string{
+		"drop table if exists tei_rs_lines",
+		"drop table if exists tei_rs_orders",
+	}
+	for _, statement := range drops {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("drop: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range drops {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+	for _, statement := range []string{
+		`create table tei_rs_orders ("orderId" varchar)`,
+		// The relation's table has no constraint back to the source table.
+		`create table tei_rs_lines ("orderId" varchar)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `insert into tei_rs_orders values ('o-1')`); err != nil {
+		t.Fatalf("insert source: %v", err)
+	}
+	// One pointer to an existing order, one to an order the source does not have.
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_rs_lines values ('o-1'), ('o-9')`); err != nil {
+		t.Fatalf("insert relation: %v", err)
+	}
+
+	// Point both declarations at the relation table by reusing the mapping's own table for
+	// the relation storage: the storage attaches to the mapping whose table holds it.
+	resolved.DataElements[0].Relations[0].StorageTable = "tei_rs_lines"
+
+	dataset, _, err := threeelementpg.ReadRows(ctx, db, resolved,
+		threeelementpg.ReadOptions{RowsPerElement: 100})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if len(dataset.RelationRows) != 2 {
+		t.Fatalf("read %d relation row(s), want 2", len(dataset.RelationRows))
+	}
+
+	report := threeelement.CheckRows(resolved, dataset)
+	found := false
+	for _, finding := range report.Findings {
+		if finding.Obligation != threeelement.ObligationRelationStorageResolves {
+			continue
+		}
+		found = true
+		if finding.Verdict != threeelement.RowVerdictViolated {
+			t.Fatalf("the dangling pair read from the relation table is %q, want violated",
+				finding.Verdict)
+		}
+	}
+	if !found {
+		t.Fatalf("no finding is stated for the relation storage")
+	}
+}

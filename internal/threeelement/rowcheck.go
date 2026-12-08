@@ -263,6 +263,83 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 	}
 	sort.Strings(out.NullsInNonNullable)
 
+	// A relation's own rows, when the set carries them. Each value a relation row stores
+	// must exist in the source element's rows for that attribute. Without the source rows
+	// the finding is not-evaluable, because an absent source set settles nothing.
+	if len(dataset.RelationRows) > 0 {
+		sourceRows := map[string][]GeneratedRow{}
+		for _, row := range dataset.Rows {
+			sourceRows[row.DataID] = append(sourceRows[row.DataID], row)
+		}
+		known := map[string]map[string]map[string]bool{}
+		for dataID, rows := range sourceRows {
+			perAttribute := map[string]map[string]bool{}
+			for _, row := range rows {
+				for _, value := range row.Values {
+					if perAttribute[value.Attribute] == nil {
+						perAttribute[value.Attribute] = map[string]bool{}
+					}
+					perAttribute[value.Attribute][value.Value] = true
+				}
+			}
+			known[dataID] = perAttribute
+		}
+
+		groups := map[string][]RelationRow{}
+		order := []string{}
+		for _, row := range dataset.RelationRows {
+			key := row.DataID + "|" + row.RelationID
+			if _, seen := groups[key]; !seen {
+				order = append(order, key)
+			}
+			groups[key] = append(groups[key], row)
+		}
+
+		for _, key := range order {
+			group := groups[key]
+			first := group[0]
+			missing := []int{}
+			missingValue := ""
+			for _, row := range group {
+				for _, value := range row.Values {
+					values, present := known[first.DataID][value.Attribute]
+					if !present || len(values) == 0 {
+						continue
+					}
+					if values[value.Value] {
+						continue
+					}
+					missing = append(missing, row.Index)
+					if missingValue == "" {
+						missingValue = value.Attribute + "=" + value.Value
+					}
+					break
+				}
+			}
+
+			verdict := RowVerdictSatisfied
+			switch {
+			case len(known[first.DataID]) == 0:
+				// The set carries no rows for the source element, so no value could be
+				// resolved. Saying satisfied would claim the relation resolves without
+				// having looked.
+				verdict = RowVerdictNotEvaluable
+				missing = nil
+				missingValue = ""
+			case len(missing) > 0:
+				verdict = RowVerdictViolated
+			}
+			out.Findings = append(out.Findings, RowFinding{
+				DataID:     first.DataID,
+				Obligation: ObligationRelationStorageResolves,
+				Verdict:    verdict,
+				Rows:       missing,
+				KeyValue:   missingValue,
+				Detail:     "every value a relation row stores must exist in the source element's rows",
+			})
+		}
+	}
+
 	data, _, _ := model.Index()
 	ids := make([]string, 0, len(data))
 	for id := range data {
