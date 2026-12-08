@@ -100,6 +100,7 @@ func pdfWithOptionsFace(document Document, options PDFOptions) ([]byte, string, 
 	sectionPages := layout.body(document, startPage)
 	if options.Book {
 		layout.writeTableOfContents(document, sectionPages, tocPages)
+		layout.writeIndexPage(document)
 		layout.writeColophon(document)
 	}
 	bytes, err := layout.bytes(document)
@@ -200,6 +201,31 @@ func (l *pdfLayout) cover(document Document) {
 		l.text(pdfMargin, l.y, 9, false, false, "semantics "+document.Source.SemanticFingerprint)
 	}
 	l.newPage()
+}
+
+func (l *pdfLayout) writeIndexPage(document Document) {
+	entries := BookIndexOf(document, l.bodyTexts())
+	if len(entries) == 0 {
+		return
+	}
+	offset := 1
+	if l.toc != nil {
+		offset++
+	}
+	l.newPage()
+	l.text(pdfMargin, l.y, 16, true, false, "Index")
+	l.y -= 24
+	for _, entry := range entries {
+		pages := make([]string, len(entry.Pages))
+		for i, page := range entry.Pages {
+			pages[i] = strconv.Itoa(page + offset)
+		}
+		for _, line := range l.wrap(entry.Term+" "+strings.Join(pages, ", "), l.available(), pdfFontSize) {
+			l.ensureSpace(pdfLeading)
+			l.text(pdfMargin, l.y, pdfFontSize, false, false, line)
+			l.y -= pdfLeading
+		}
+	}
 }
 
 // writeColophon appends the book's colophon: the page that says what the book

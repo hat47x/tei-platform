@@ -270,9 +270,17 @@ var LayoutOpKinds = []string{LayoutMove, LayoutAlignLeft, LayoutDistributeEvenly
 // It cannot fail on meaning, only on a malformed op: an unknown kind, a node
 // that is not shown, a point outside the bounds, or a non-finite coordinate. A
 // refused op changes nothing at all, so a caller never has a half-applied edit.
+//
+// A placement the geo layout produced records a transform back to declared
+// coordinates. Moving its points would make that record lie about where the
+// drawn subjects are, so every layout op is refused on such a placement and
+// neither the points nor the history change.
 func (s *Session) ApplyLayout(ops []LayoutOp) error {
 	if len(ops) == 0 {
 		return nil
+	}
+	if s.Placement.Layout == "geo" || s.Placement.Geo != nil {
+		return fmt.Errorf("graphedit: this placement was placed by the geo layout from declared positions; moving a point would break the recorded transform back to declared units")
 	}
 	points := make([]graphview.Point, len(s.Placement.Points))
 	copy(points, s.Placement.Points)
@@ -356,10 +364,19 @@ func (s *Session) checkPoint(x, y float64) error {
 	return nil
 }
 
+// geoPlaced reports whether this placement was placed by the geo layout from
+// declared positions. Its points are the recorded transform of the declared
+// coordinates, so no history entry may move them.
+func (s *Session) geoPlaced() bool {
+	return s.Placement.Layout == "geo" || s.Placement.Geo != nil
+}
+
 // UndoLayout restores the last layout state and reports whether there was one.
-// It never touches the projection, so it can never change meaning.
+// It never touches the projection, so it can never change meaning. A geo
+// placement refuses it even when a restored session carries history: a moved
+// point would make the recorded transform lie.
 func (s *Session) UndoLayout() bool {
-	if len(s.LayoutUndo) == 0 {
+	if s.geoPlaced() || len(s.LayoutUndo) == 0 {
 		return false
 	}
 	last := s.LayoutUndo[len(s.LayoutUndo)-1]
@@ -370,9 +387,9 @@ func (s *Session) UndoLayout() bool {
 }
 
 // RedoLayout restores the last undone layout state and reports whether there was
-// one.
+// one. A geo placement refuses it, like ApplyLayout does.
 func (s *Session) RedoLayout() bool {
-	if len(s.LayoutRedo) == 0 {
+	if s.geoPlaced() || len(s.LayoutRedo) == 0 {
 		return false
 	}
 	last := s.LayoutRedo[len(s.LayoutRedo)-1]
@@ -382,9 +399,11 @@ func (s *Session) RedoLayout() bool {
 	return true
 }
 
-// CanUndoLayout and CanRedoLayout report stack depth without mutating.
-func (s *Session) CanUndoLayout() bool { return len(s.LayoutUndo) > 0 }
-func (s *Session) CanRedoLayout() bool { return len(s.LayoutRedo) > 0 }
+// CanUndoLayout and CanRedoLayout report stack depth without mutating. A geo
+// placement reports false even with history, because its layout ops are
+// refused and its history is inert.
+func (s *Session) CanUndoLayout() bool { return !s.geoPlaced() && len(s.LayoutUndo) > 0 }
+func (s *Session) CanRedoLayout() bool { return !s.geoPlaced() && len(s.LayoutRedo) > 0 }
 
 // SemanticOperation names a proposed change to the model.
 type SemanticOperation string

@@ -79,6 +79,13 @@ var collectionSpec = struct{ Application, Capability string }{
 	Capability:  "school.enrollment.save_all",
 }
 
+// directSpec names the sibling capability whose owner declaration does not
+// require a receipt, so the plain transaction route may serve it.
+var directSpec = struct{ Application, Capability string }{
+	Application: "roster",
+	Capability:  "school.enrollment.save_all_direct",
+}
+
 // operationID is deterministic from the business key and content, so a retry
 // after an unclear answer reuses the same identity instead of writing again.
 func (r saveEnrollmentsRequest) operationID() string {
@@ -113,17 +120,27 @@ func (a *collectionAdapter) save(ctx context.Context, capability core.CanonicalI
 	if !ok {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("school.enrollment.save_all needs the typed saveEnrollmentsRequest envelope")
 	}
-	if capability != core.CanonicalID(collectionSpec.Capability) {
+	if capability != core.CanonicalID(collectionSpec.Capability) &&
+		capability != core.CanonicalID(directSpec.Capability) {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("collection adapter does not implement %s", capability)
 	}
 	// The declared guard is a requirement, not a hint. When the bound capability
 	// says the detail set needs a digest, an empty digest is refused here, before
 	// any transaction opens: proceeding would silently implement a weaker contract
 	// than the one the World declares.
-	if guardDeclared(a.world, collectionSpec.Capability) && request.ExpectedDetailDigest == "" {
+	// A capability that declares `receipt required` cannot be honoured by this
+	// route: it has no operation identity, so it leaves no confirmed-result
+	// record. Refuse before BeginTx, the same way the digest guard is enforced,
+	// rather than returning a saved answer whose receipt requirement went unmet.
+	if receiptRequired(a.world, string(capability)) {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+			"capability %s declares receipt required, but this plain transaction route carries no operation identity and cannot produce a confirmed-result record",
+			capability)
+	}
+	if guardDeclared(a.world, string(capability)) && request.ExpectedDetailDigest == "" {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
 			"capability %s declares detailGuard digest, but the caller stated no detail-set digest",
-			collectionSpec.Capability)
+			capability)
 	}
 	course, err := a.mapping("school.course")
 	if err != nil {
@@ -283,11 +300,10 @@ func (a *collectionAdapter) save(ctx context.Context, capability core.CanonicalI
 		Payload: map[string]any{
 			"courseId": request.CourseID,
 			"detail":   inserted,
-			// This route has no operation identity, so the declared `receipt
-			// required` goes unmet here. The payload says so instead of reading
-			// both routes as the same successful save.
-			"receipt":     false,
-			"receiptNote": "this plain transaction route carries no operation identity, so the confirmed-result record the capability declares was not produced",
+			// The direct capability requires no receipt, so a plain saved answer
+			// is complete here. A capability that declares `receipt required` is
+			// refused before BeginTx, never answered as a weaker save.
+			"receipt": false,
 		},
 	}, nil
 }
@@ -296,7 +312,8 @@ func (a *collectionAdapter) save(ctx context.Context, capability core.CanonicalI
 type collectionBindings struct{ adapter *collectionAdapter }
 
 func (c collectionBindings) ResolveAdapter(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
-	if binding.Identity() != "roster/school.enrollment.save_all" {
+	if binding.Identity() != "roster/school.enrollment.save_all" &&
+		binding.Identity() != "roster/school.enrollment.save_all_direct" {
 		return nil, fmt.Errorf("collection adapter does not cover binding %s", binding.Identity())
 	}
 	return adapterFunc(func(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
@@ -332,6 +349,20 @@ func detailDigest(ctx context.Context, tx queryRower, table, courseColumn string
 		return "", fmt.Errorf("read the detail set digest: %w", err)
 	}
 	return digest, nil
+}
+
+// receiptRequired reports whether a capability declares `receipt required`. The
+// adapter reads this from the World so the requirement and its enforcement come
+// from one place.
+func receiptRequired(world ir.World, capabilityID string) bool {
+	for _, namespace := range world.Semantics {
+		for _, capability := range namespace.Capabilities {
+			if string(capability.ID) == capabilityID {
+				return capability.Receipt == semantic.ReceiptRequired
+			}
+		}
+	}
+	return false
 }
 
 // guardDeclared reports whether a capability declares the digest guard. The
