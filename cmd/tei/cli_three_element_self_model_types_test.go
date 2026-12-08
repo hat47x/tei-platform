@@ -88,6 +88,7 @@ var selfModelTypes = map[string]any{
 	"GeneratedRow":        threeelement.GeneratedRow{},
 	"RowFinding":          threeelement.RowFinding{},
 	"RowCheckReport":      threeelement.RowCheckReport{},
+	"UniqueConstraint":    threeelement.UniqueConstraint{},
 	"PersistenceMapping":  threeelement.PersistenceMapping{},
 	"PersistenceTable":    threeelement.PersistenceTable{},
 	"PersistenceColumn":   threeelement.PersistenceColumn{},

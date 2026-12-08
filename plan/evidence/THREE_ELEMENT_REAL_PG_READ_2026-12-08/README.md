@@ -88,6 +88,21 @@ clean: False | rowSetSupplied: True | violated: 1 | nulls: 1
 
 TEI の `-postgres-store`（X-TEA の宣言効果を実DBへ当てる経路）を同じ使い捨てクラスタで走らせ、`TestCLIAppliesADeclaredEffectToRealPostgres` が **PASS** した。TEI が自分で `public.xtea_orders` を作り、行を書いている。ただしこの試験は終了時に表を落とすので、**その表を後から写像で読む観測はまだ行っていない**。TEI 自身の保存データに写像を当てるには、TEI が宣言するデータモデル（X-TEA の `sales.order` など）と三要素モデルの対応を決める必要があり、その対応は未決である。
 
+## 主キー以外の一意制約を実DBで観測した（同じ使い捨てクラスタ）
+
+TEI の宣言は主キー以外にも一意制約を述べられる（`unique <name> { attribute … }`）。三要素モデルは当初それを表現できず、行判定はキーしか一意性を判定していなかった。`DataElement.uniqueConstraints` と義務種別 `declared-unique-constraint-is-unique` を足し、宣言から写像と一緒に運ぶようにした。
+
+実表は「注文 id は毎行違うが reference が重複する」形にした。実測:
+
+```
+violated: 1 | satisfied: 2
+  sales.order declared-key-is-present: satisfied
+  sales.order declared-key-is-unique: satisfied
+  sales.order declared-unique-constraint-is-unique: violated at row(s) [0 1] on sales.order.reference=r-1
+```
+
+**キーは満たされ、宣言した一意制約だけが破られている**——キーだけを見ていた頃はこの違反を見られなかった。制御実行で確かめた: 制約の判定を外すと `TestRowCheckJudgesADeclaredUniqueConstraint` が「no finding is stated for the declared unique constraint」で落ちる。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。

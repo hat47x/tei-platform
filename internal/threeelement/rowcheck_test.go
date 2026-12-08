@@ -1095,3 +1095,108 @@ func TestRowCheckStillNamesAnUnkeyedElementThatHasRows(t *testing.T) {
 		t.Fatalf("an unkeyed element with rows is not named: %v", report.InspectedNoKey)
 	}
 }
+
+// A source can require uniqueness on a column that is not the primary key. Before the
+// model could state it, the row check only ever tested the key, so such a constraint was
+// unobservable even when the data violated it.
+func TestRowCheckJudgesADeclaredUniqueConstraint(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		CompositeKey: []string{"orderId"},
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			// Not the key, but declared unique.
+			{ID: "reference", Name: "Reference", Type: "text"},
+		},
+		UniqueConstraints: []UniqueConstraint{{Attributes: []string{"reference"}}},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"}, {Attribute: "reference", Value: "r-1"}}},
+			{DataID: "order", Index: 1, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-2"}, {Attribute: "reference", Value: "r-1"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	// The key is unique, so the key obligation is satisfied...
+	for _, finding := range report.Findings {
+		if finding.Obligation == ObligationKeyUnique && finding.Verdict != RowVerdictSatisfied {
+			t.Fatalf("the key obligation is %q although the keys differ", finding.Verdict)
+		}
+	}
+	// ...but the declared unique constraint is violated, and that has to be reported.
+	violated := false
+	for _, finding := range report.Findings {
+		if finding.Obligation == ObligationUniqueConstraint {
+			if finding.Verdict != RowVerdictViolated {
+				t.Fatalf("the declared unique constraint is %q, want violated", finding.Verdict)
+			}
+			violated = true
+			if finding.KeyValue == "" {
+				t.Fatalf("the violated constraint does not name the repeated value")
+			}
+		}
+	}
+	if !violated {
+		t.Fatalf("no finding is stated for the declared unique constraint: %+v", report.Findings)
+	}
+}
+
+// A declared unique constraint the data honours is satisfied, so the check is not
+// always-on.
+func TestRowCheckSatisfiesAHonouredUniqueConstraint(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		CompositeKey: []string{"orderId"},
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "reference", Name: "Reference", Type: "text"},
+		},
+		UniqueConstraints: []UniqueConstraint{{Attributes: []string{"reference"}}},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation == ObligationUniqueConstraint &&
+			finding.Verdict == RowVerdictViolated {
+			t.Fatalf("an honoured unique constraint is reported as violated")
+		}
+	}
+}
+
+// A constraint naming no attribute states nothing to be unique about, so it yields neither
+// an obligation nor a finding.
+func TestRowCheckIgnoresAUniqueConstraintWithNoAttributes(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		CompositeKey:      []string{"orderId"},
+		Attributes:        []DataAttribute{{ID: "orderId", Name: "Order ID", Type: "text", Key: true}},
+		UniqueConstraints: []UniqueConstraint{{}},
+	}}
+
+	obligations := DiscoverObligations(model)
+	for _, obligation := range obligations.Obligations {
+		if obligation.Kind == ObligationUniqueConstraint {
+			t.Fatalf("an empty constraint yielded an obligation")
+		}
+	}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation == ObligationUniqueConstraint {
+			t.Fatalf("an empty constraint yielded a finding")
+		}
+	}
+}

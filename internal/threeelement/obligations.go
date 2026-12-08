@@ -50,6 +50,10 @@ const (
 	// UNKNOWN_CROSS_REF_FROM/_TO; the obligation walk did not, so the list was silent
 	// about a declaration kind the rest of the package checks.
 	ObligationCrossReferenceResolves = "declared-cross-reference-resolves"
+	// ObligationUniqueConstraint: the attributes a Data element declares unique are unique
+	// across rows. Stated once per declared constraint, apart from the key, because a
+	// source can require uniqueness on a column that is not the primary key.
+	ObligationUniqueConstraint = "declared-unique-constraint-is-unique"
 )
 
 var obligationKindList = []string{
@@ -60,6 +64,7 @@ var obligationKindList = []string{
 	ObligationOperationResolves,
 	ObligationCRUDResolves,
 	ObligationCrossReferenceResolves,
+	ObligationUniqueConstraint,
 }
 
 // ObligationKinds returns the closed set of obligation kinds.
@@ -205,6 +210,27 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 				Claim:  fmt.Sprintf("every row of %s has a value for key attribute %s", element.ID, key),
 				Source: "dataElements[].attributes[].nullable",
 				Detail: key,
+			})
+		}
+	}
+
+	// A source can require uniqueness on a column that is not the primary key. That is a
+	// constraint the model states, so it gets its own obligation; without it the list was
+	// silent about a uniqueness the source enforces.
+	for _, element := range model.DataElements {
+		for _, constraint := range element.UniqueConstraints {
+			attributes := constraint.Attributes
+			if len(attributes) == 0 {
+				// A constraint naming no attribute states nothing to be unique about, so
+				// it yields no obligation rather than an empty claim.
+				continue
+			}
+			report.add(Obligation{
+				Kind: ObligationUniqueConstraint, Status: ObligationNeedsData,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim:  fmt.Sprintf("rows of %s are unique on %v", element.ID, attributes),
+				Source: "dataElements[].uniqueConstraints[].attributes",
+				Detail: joinAll(attributes),
 			})
 		}
 	}

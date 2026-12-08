@@ -63,7 +63,7 @@
     {
       "id": "dataElementDeclaration",
       "name": "Data element declaration",
-      "description": "DataElement: Id, Name, Description, Attributes, Relations, CompositeKey, AuthorityLimits and Table. Table is the database table that stores this element's rows; an empty field means the model declares no persistence mapping for this element, so a reader must refuse to read it rather than derive a name from the identity.",
+      "description": "DataElement: Id, Name, Description, Attributes, Relations, CompositeKey, AuthorityLimits, Table and UniqueConstraints. Table is the database table that stores this element's rows; empty means the model declares no persistence mapping, so a reader must refuse rather than derive a name from the identity. UniqueConstraints are the attribute sets the model declares unique besides the key, so the row check can judge uniqueness the source requires on a column that is not the primary key.",
       "attributes": [
         {
           "id": "id",
@@ -110,6 +110,12 @@
           "id": "table",
           "name": "Table",
           "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "uniqueConstraints",
+          "name": "Unique constraints",
+          "type": "list",
           "nullable": true
         }
       ],
@@ -3341,6 +3347,22 @@
           "type": "list"
         }
       ]
+    },
+    {
+      "id": "uniqueConstraintDeclaration",
+      "name": "Unique constraint",
+      "description": "UniqueConstraint: Attributes. The attribute identities that together must be unique across rows; a source can require this on a column that is not the primary key.",
+      "compositeKey": [
+        "attributes"
+      ],
+      "attributes": [
+        {
+          "id": "attributes",
+          "name": "Attributes",
+          "type": "list",
+          "key": true
+        }
+      ]
     }
   ],
   "functionElements": [
@@ -3912,6 +3934,10 @@
         },
         {
           "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "uniqueConstraintDeclaration",
           "operations": "R"
         }
       ]

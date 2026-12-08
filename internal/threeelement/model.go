@@ -95,6 +95,17 @@ type DataElement struct {
 	// means the model declares no persistence mapping for this element, and a reader
 	// must then refuse to read rather than guess a name from the identity.
 	Table string `json:"table,omitempty"`
+	// UniqueConstraints are the attribute sets the model states are unique besides the
+	// key. A source can declare uniqueness on a column that is not the primary key, and
+	// without this the row check had no way to know it: the key was the only thing it
+	// could test for uniqueness.
+	UniqueConstraints []UniqueConstraint `json:"uniqueConstraints,omitempty"`
+}
+
+// UniqueConstraint is one declared attribute set that must not repeat.
+type UniqueConstraint struct {
+	// Attributes are the attribute identities that together must be unique.
+	Attributes []string `json:"attributes"`
 }
 
 // DataAttribute describes one field of a DataElement.
