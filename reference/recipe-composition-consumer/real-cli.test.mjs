@@ -36,7 +36,13 @@ const callOK = args => {
 
 // The binary must be the one built from the head under test. A passing test
 // against some other build would say nothing about this commit.
-const version = callOK(["version", "-json"]);
+const versionEnvelope = callOK(["version", "-json"]);
+assert.equal(versionEnvelope.schemaVersion, "tei.cli.version/v1",
+  "version response schema changed");
+assert.equal(versionEnvelope.ok, true, "version response failed");
+const version = versionEnvelope.result;
+assert.equal(version.schemaVersion, "tei.cli.version/v0",
+  "version identity schema changed");
 assert.equal(version.vcsRevision, expectedHead, "binary was not built from the expected head");
 assert.equal(version.vcsModified ?? false, false, "binary revision is dirty");
 
