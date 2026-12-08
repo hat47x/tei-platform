@@ -24,7 +24,7 @@ import (
 // answers of a read of a real PostgreSQL database.
 //
 // It drives the shipped entry point (runCombinedWebTargetWithHost with the
-// empty Host wiring, exactly as the binary does) and supplies the read database
+// empty Host wiring, as runCombinedWebTarget does for the binary) and supplies the read database
 // through the CLI flag `-serve-read-from-db` (main), with the connection string in
 // the environment variable the shipped binary reads. The expectations are written from the
 // fixture's seed and the Application's declared rules, not copied from the
@@ -55,14 +55,13 @@ func TestShippedWebPageShowsRealPostgresRowAnswers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runCombinedWebTargetWithHost(ctx, nil, nil, webHostWiring{},
+		done <- runCombinedWebTargetWithHost(ctx, webHostWiring{},
 			[]string{
 				"-workspace", referenceWorkspacePath(t), "-application", "order_entry",
 				"-baseline-id", "B", "-baseline-revision", testBaselineRevision,
 				"-target-revision", testTargetRevision, "-listen", address,
 				"-legacy-users", legacyFixturePath(t, "users.json"),
 				"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-				"-diagnostic-unaccepted-source",
 				// The read source is selected by the flag; the connection string
 				// comes from the environment, because #1119 keeps a secret out of
 				// argv and out of logs. Passing a -read-pg-dsn here would test a
