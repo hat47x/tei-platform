@@ -169,12 +169,29 @@ func isResultEnvelopeCommand(command string) bool {
 const versionResponseSchemaVersion = "tei.cli.version/v1"
 
 func resultSchemaVersion(command string) string {
+	if command == graphCommandName {
+		// #6961 moved graph to v1 with the selector grammar and the exit-code
+		// change for a missing subject.
+		return "tei.cli.graph/v1"
+	}
 	if command == "version" {
 		// `version` is the first command whose response changed shape in
 		// #6961: the envelope is v1, the identity record inside it stays v0.
 		return versionResponseSchemaVersion
 	}
 	return "tei.cli." + command + "/v0"
+}
+
+// envelopeExitCode maps an error.code to the process exit code for the
+// result envelope. This is the beginning of #6961 C4. Codes outside this
+// table still have call-site exceptions, such as STALE_SNAPSHOT in trace.
+func envelopeExitCode(code string) int {
+	switch code {
+	case "SUBJECT_NOT_FOUND", "SUBJECT_AMBIGUOUS":
+		return 1
+	default:
+		return 2
+	}
 }
 
 func resultEnvelope(command, mode string, result any) cliResultEnvelope {
