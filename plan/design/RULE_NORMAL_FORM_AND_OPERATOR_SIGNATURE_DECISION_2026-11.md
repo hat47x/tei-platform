@@ -1044,6 +1044,8 @@ undecided の理由は**二つの語彙**に存在する。
 
 すべて元に戻して PASS を再確認している。
 
+**6理由すべてが期待表に現れることを実測した**（`internal/codegen/*expectations/table.go` の `WantUndecided`）: `value-null` は date・nonnegative・overlap・within、`value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は within、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique。**組み込み経路の意味の対応は、この期待表と組み込みアダプタの試験が担っている。**
+
 **これらの検査が見ていないこと**: 二つの経路が**同じ条件で**その理由を報告するかは見ていない。意味の対応は期待表（`internal/codegen/*expectations/table.go`）と組み込みアダプタの試験が測っている。検査は語彙の集合だけを扱う。
 
 ### 15.6 変換時の拒否を維持するか
