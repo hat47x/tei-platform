@@ -15,5 +15,5 @@
 - [ビルド、配布、実行](readme-sections/build-and-run.md): 生成物のビルド・配布・実行と、その再現性を確かめる参照ツール（39件）
 - [ウェブ実行先と判定根拠](readme-sections/web-targets.md): Web実行先の構成と、その判定根拠を集める参照ツール（24件）
 - [データベースと外部接続](readme-sections/database-and-external.md): 実DB・外部接続を扱う参照ツール（17件）
-- [形式・移行・分野別の参照](readme-sections/formats-and-migrations.md): 形式・版移行・分野別の意味づけを扱う参照ツール（53件）
+- [形式・移行・分野別の参照](readme-sections/formats-and-migrations.md): 形式・版移行・分野別の意味づけを扱う参照ツール（54件）
 - [直下の実行用ファイル](readme-sections/direct-executables.md): `tools/` 直下に置く実行用ファイル（47件）

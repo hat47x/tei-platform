@@ -29,8 +29,14 @@ func TestAdvertisedOutputAgreesWithJSONContract(t *testing.T) {
 			if !saysJSON {
 				t.Errorf("%s is enveloped but advertises output %q", cmd.Name, output)
 			}
-			if cmd.SuccessShape == "identity" && output == "json" {
-				t.Errorf("%s returns a build identity, not a bare json result, but advertises %q", cmd.Name, output)
+			// Every role that still writes the result envelope advertises ""
+			// (the default) or "envelope". "identity" was the bare `version
+			// -json` body before #6961 moved it into the envelope and is no
+			// longer a shape any command may advertise.
+			switch cmd.SuccessShape {
+			case "", "envelope":
+			default:
+				t.Errorf("%s advertises an unknown successShape %q", cmd.Name, cmd.SuccessShape)
 			}
 		case "raw":
 			// `world` writes the raw World; it is json and it is not text.
