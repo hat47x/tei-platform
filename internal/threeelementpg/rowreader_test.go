@@ -264,3 +264,37 @@ func mappedModelTo(table string) threeelement.ThreeElementModel {
 	model.DataElements[0].Table = table
 	return model
 }
+
+// A table declared as `public.xtea_orders` is two identifiers, not one. Quoting the whole
+// string produced a relation whose name contains a dot, so TEI's own declaration could not
+// be read at all until each part was quoted separately.
+func TestQuoteQualifiedIdentifierQuotesEachPart(t *testing.T) {
+	got, err := quoteQualifiedIdentifier("public.xtea_orders")
+	if err != nil {
+		t.Fatalf("a qualified name was refused: %v", err)
+	}
+	if got != "\"public\".\"xtea_orders\"" {
+		t.Fatalf("quoted = %q, want \"public\".\"xtea_orders\"", got)
+	}
+
+	// An unqualified name stays one identifier.
+	got, err = quoteQualifiedIdentifier("xtea_orders")
+	if err != nil {
+		t.Fatalf("an unqualified name was refused: %v", err)
+	}
+	if got != "\"xtea_orders\"" {
+		t.Fatalf("quoted = %q", got)
+	}
+
+	// Three parts is not a shape this reader declares support for, so it is refused rather
+	// than guessed at.
+	if _, err := quoteQualifiedIdentifier("a.b.c"); err == nil {
+		t.Fatalf("a three-part name was accepted")
+	}
+	// A part that cannot be quoted safely is refused too.
+	for _, name := range []string{"public.", ".xtea_orders", "public.a\"b"} {
+		if _, err := quoteQualifiedIdentifier(name); err == nil {
+			t.Fatalf("name %q was accepted", name)
+		}
+	}
+}
