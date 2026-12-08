@@ -153,3 +153,11 @@ func hexKey(t *testing.T, key ed25519.PublicKey) string {
 	t.Helper()
 	return hex.EncodeToString(key)
 }
+
+// The key binding schema identifier is part of the profile's contract: a test
+// names it so the guard can hold the identifier and its meaning together.
+func TestKeyBindingSchemaIdentifierIsNamed(t *testing.T) {
+	if plugin.KeyBindingSchemaVersion != "tei.plugin-key-binding/v0" {
+		t.Fatalf("the key binding schema identifier changed: %q", plugin.KeyBindingSchemaVersion)
+	}
+}
