@@ -28,9 +28,10 @@ type PublicationReport struct {
 	// ManifestVerified is whether manifest.json's digest matches its member
 	// list. It is the manifest's own integrity, not the files'.
 	ManifestVerified bool `json:"manifestVerified"`
-	// RecordVerified is whether run.json's own summary entry agrees with the
-	// manifest member of the same name. When run.json could not be read, this
-	// is false and the reason is in Problems.
+	// RecordVerified is true when run.json was read and it agrees with the
+	// manifest about the summary: the same digest, byte count and member name,
+	// or both sides agreeing that no summary exists (a partial set). When it
+	// is false, the reason is named in Problems.
 	RecordVerified bool `json:"recordVerified"`
 	// GenerationMatched is whether run.json's InputRevision and the
 	// manifest's InputRevision are the same non-empty value. A mismatch is
@@ -150,9 +151,16 @@ func VerifyPublished(dir string) (PublicationReport, error) {
 	}
 
 	// The record's summary entry and the manifest's member of the same name
-	// must be the same bytes claim. When they disagree, one of the two files
-	// is not what the run recorded, and a reader must not take either alone.
-	if record.Summary != nil {
+	// must be the same bytes claim, and both sides must say the same thing
+	// about whether a summary exists at all. The four combinations are named,
+	// because a partial set (both sides say "no summary") is a consistent
+	// answer, while one side saying "summary" and the other saying "none"
+	// means the two files describe different sets and neither stands alone.
+	// RecordVerified is true only when the record was read and the two sides
+	// agree; when it is false, the reason is in Problems.
+	recordWasRead := record.InputRevision != "" || record.RunKey != ""
+	switch {
+	case record.Summary != nil:
 		member, found := manifestMemberNamed(manifest, record.Summary.Name)
 		switch {
 		case !found:
@@ -169,8 +177,31 @@ func VerifyPublished(dir string) (PublicationReport, error) {
 		default:
 			report.RecordVerified = true
 		}
+	case manifestNamesASummary(manifest):
+		report.Problems = append(report.Problems, fmt.Sprintf(
+			"record: the manifest lists the summary member %s but the run record carries no summary entry; the two describe different sets",
+			manifestSummaryName(manifest)))
+	case recordWasRead:
+		// Both sides say "no summary": a partial set whose manifest lists only
+		// the record. The binding agrees in its absence.
+		report.RecordVerified = true
 	}
 	return report, nil
+}
+
+// manifestNamesASummary reports whether the manifest lists a member besides
+// the run record: in this package's sets, the non-record member is the summary.
+func manifestNamesASummary(manifest Manifest) bool {
+	return manifestSummaryName(manifest) != ""
+}
+
+func manifestSummaryName(manifest Manifest) string {
+	for _, member := range manifest.Members {
+		if member.Name != RecordFileName {
+			return member.Name
+		}
+	}
+	return ""
 }
 
 // manifestMemberNamed finds one member by name in the manifest's list.
