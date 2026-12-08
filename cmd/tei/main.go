@@ -309,6 +309,8 @@ func main() {
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
+	renameTo := fs.String("new-name", "", "rename-plan: the new spelling")
+	renameApply := fs.Bool("apply", false, "rename-plan: write the rename to the Source (default: answer the plan only)")
 	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
 	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
 	okfExpectedRevision := fs.String("expected-bundle-revision", "", "okf-bundle: expected bundle revision; the command fails on mismatch")
@@ -1021,6 +1023,22 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(w)
+		return
+	}
+	if command == "rename-plan" {
+		code, err := runRenamePlanCommand(renamePlanInputs{
+			Workspace:   *workspacePath,
+			SubjectKind: *subjectKind,
+			SubjectID:   *subjectID,
+			To:          *renameTo,
+			Apply:       *renameApply,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
 		return
 	}
 	if command == "knowledge-context" {
