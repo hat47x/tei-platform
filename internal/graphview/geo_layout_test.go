@@ -449,6 +449,111 @@ func TestGeoLayoutRefusesATransformItCannotRepresent(t *testing.T) {
 	}
 }
 
+// The review's rounding counterexamples: a fractional width whose scale
+// multiplies the span back past the interior, and an integer width so large
+// that the product rounds past it. Both would place an endpoint outside the
+// bounds; the fit steps the scale down until the extent fits, so both ends
+// stay inside without clamping the declared geography away.
+func TestGeoLayoutKeepsTheFittedExtentInsideTheBounds(t *testing.T) {
+	projection := mapProjection(t)
+	for _, tc := range []struct {
+		name   string
+		width  float64
+		height float64
+	}{
+		{name: "fractional width", width: 100.0006, height: 100},
+		{name: "huge width", width: 1e13, height: 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			placement, err := graphview.Lay(graphview.LayoutRequest{
+				Projection: projection,
+				Layout:     "geo",
+				Bounds:     graphview.Bounds{Width: tc.width, Height: tc.height, Padding: 0},
+				Positions: []graphview.DeclaredPosition{
+					{Key: viewKey("a"), X: 0, Y: 0},
+					{Key: viewKey("b"), X: 5, Y: 0},
+					{Key: viewKey("c"), X: 5, Y: 0},
+				},
+				CRS:       "EPSG:4326",
+				AxisOrder: "lon-lat",
+			})
+			if err != nil {
+				t.Fatalf("lay: %v", err)
+			}
+			a, okA := pointOf(placement.Points, "view-v1/data/a")
+			b, okB := pointOf(placement.Points, "view-v1/data/b")
+			if !okA || !okB {
+				t.Fatalf("points = %+v, want a and b placed", placement.Points)
+			}
+			if a.X < 0 || a.X > tc.width {
+				t.Fatalf("a.X = %g, want inside [0, %g]", a.X, tc.width)
+			}
+			if b.X < 0 || b.X > tc.width {
+				t.Fatalf("b.X = %g, want inside [0, %g]", b.X, tc.width)
+			}
+		})
+	}
+}
+
+// A canvas whose drawing precision overflows is refused, not drawn: the fit
+// survives in declared units, but the drawn point would round past any
+// representable coordinate and no JSON document could carry it.
+func TestGeoLayoutRefusesADrawnPointThePrecisionCannotHold(t *testing.T) {
+	projection := mapProjection(t)
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection,
+		Layout:     "geo",
+		Bounds:     graphview.Bounds{Width: 1e306, Height: 100, Padding: 0},
+		Positions: []graphview.DeclaredPosition{
+			{Key: viewKey("a"), X: 0, Y: 0},
+			{Key: viewKey("b"), X: 1, Y: 0},
+			{Key: viewKey("c"), X: 1, Y: 0},
+		},
+		CRS:       "EPSG:4326",
+		AxisOrder: "lon-lat",
+	})
+	if err == nil || !strings.Contains(err.Error(), "not representable at drawing precision") {
+		t.Fatalf("an overflowing draw = %v, want a refusal", err)
+	}
+	_ = placement
+}
+
+// A canvas of undefined size is refused before anything is placed: a NaN bound
+// passes every numeric comparison, so it must be named.
+func TestGeoLayoutRefusesANonFiniteCanvas(t *testing.T) {
+	projection := mapProjection(t)
+	request := geoRequest(projection, declaredPositions())
+	request.Bounds = graphview.Bounds{Width: math.NaN(), Height: 100, Padding: 0}
+	if _, err := graphview.Lay(request); err == nil || !strings.Contains(err.Error(), "finite") {
+		t.Fatalf("a NaN canvas = %v, want a refusal that names finiteness", err)
+	}
+}
+
+// A declared coordinate that is not a number is refused per axis: the fit and
+// every placed point would be meaningless.
+func TestGeoLayoutRefusesNonFiniteDeclaredCoordinates(t *testing.T) {
+	projection := mapProjection(t)
+	for _, tc := range []struct {
+		name string
+		x    float64
+		y    float64
+	}{
+		{name: "NaN x", x: math.NaN(), y: 1},
+		{name: "NaN y", x: 1, y: math.NaN()},
+		{name: "+Inf x", x: math.Inf(1), y: 1},
+		{name: "-Inf y", x: 1, y: math.Inf(-1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := geoRequest(projection, []graphview.DeclaredPosition{
+				{Key: viewKey("a"), X: tc.x, Y: tc.y},
+			})
+			if _, err := graphview.Lay(request); err == nil || !strings.Contains(err.Error(), "not a finite coordinate") {
+				t.Fatalf("a non-finite declared coordinate = %v, want a refusal", err)
+			}
+		})
+	}
+}
+
 // The declared position is keyed by the qualified subject, not by the surface
 // ID. A position for a subject outside the view is out of scope and ignored,
 // and the projection still says the same thing it said before the layout ran.

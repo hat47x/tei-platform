@@ -364,10 +364,19 @@ func (s *Session) checkPoint(x, y float64) error {
 	return nil
 }
 
+// geoPlaced reports whether this placement was placed by the geo layout from
+// declared positions. Its points are the recorded transform of the declared
+// coordinates, so no history entry may move them.
+func (s *Session) geoPlaced() bool {
+	return s.Placement.Layout == "geo" || s.Placement.Geo != nil
+}
+
 // UndoLayout restores the last layout state and reports whether there was one.
-// It never touches the projection, so it can never change meaning.
+// It never touches the projection, so it can never change meaning. A geo
+// placement refuses it even when a restored session carries history: a moved
+// point would make the recorded transform lie.
 func (s *Session) UndoLayout() bool {
-	if len(s.LayoutUndo) == 0 {
+	if s.geoPlaced() || len(s.LayoutUndo) == 0 {
 		return false
 	}
 	last := s.LayoutUndo[len(s.LayoutUndo)-1]
@@ -378,9 +387,9 @@ func (s *Session) UndoLayout() bool {
 }
 
 // RedoLayout restores the last undone layout state and reports whether there was
-// one.
+// one. A geo placement refuses it, like ApplyLayout does.
 func (s *Session) RedoLayout() bool {
-	if len(s.LayoutRedo) == 0 {
+	if s.geoPlaced() || len(s.LayoutRedo) == 0 {
 		return false
 	}
 	last := s.LayoutRedo[len(s.LayoutRedo)-1]
@@ -390,9 +399,11 @@ func (s *Session) RedoLayout() bool {
 	return true
 }
 
-// CanUndoLayout and CanRedoLayout report stack depth without mutating.
-func (s *Session) CanUndoLayout() bool { return len(s.LayoutUndo) > 0 }
-func (s *Session) CanRedoLayout() bool { return len(s.LayoutRedo) > 0 }
+// CanUndoLayout and CanRedoLayout report stack depth without mutating. A geo
+// placement reports false even with history, because its layout ops are
+// refused and its history is inert.
+func (s *Session) CanUndoLayout() bool { return !s.geoPlaced() && len(s.LayoutUndo) > 0 }
+func (s *Session) CanRedoLayout() bool { return !s.geoPlaced() && len(s.LayoutRedo) > 0 }
 
 // SemanticOperation names a proposed change to the model.
 type SemanticOperation string
