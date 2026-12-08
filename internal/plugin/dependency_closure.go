@@ -139,8 +139,76 @@ func ResolveDependencyClosure(root Definition, catalog Catalog) DependencyClosur
 	for _, requirement := range root.Requires {
 		queue = append(queue, frame{requirement: requirement, depth: 1})
 	}
-	// Breath-first so the report reads outward from the package.
-	for len(queue) > 0 {
+	// Capability requirements of the root are walked alongside the id ones. A
+	// capability requirement names a need, so its frame carries the requirement
+	// it came from and the definition it hangs on, and the walk records what
+	// fills it as a node in the same report.
+	type capabilityFrame struct {
+		requirement CapabilityRequirement
+		depth       int
+		requiredBy  core.CanonicalID
+		path        []core.CanonicalID
+	}
+	capabilityQueue := make([]capabilityFrame, 0, len(root.RequiresCapabilities))
+	for _, requirement := range root.RequiresCapabilities {
+		capabilityQueue = append(capabilityQueue, capabilityFrame{requirement: requirement, depth: 1})
+	}
+	// Breath-first so the report reads outward from the package. The two queues
+	// drain into one loop: a capability requirement's filler joins the id queue
+	// with its own requirements, and an id requirement's definition joins the
+	// capability queue with its own needs, so either kind of requirement can
+	// reach either kind at any depth.
+	for len(queue) > 0 || len(capabilityQueue) > 0 {
+		if len(queue) == 0 {
+			// Drain one capability frame into the id machinery: the filler's
+			// identity becomes an id requirement frame, and its needs go back on
+			// the capability queue.
+			current := capabilityQueue[0]
+			capabilityQueue = capabilityQueue[1:]
+			node := ClosureNode{
+				Plugin:     string(current.requirement.ID),
+				RequiredBy: string(current.requiredBy),
+				Depth:      current.depth,
+			}
+			chosen, err := catalog.resolveCapabilityRequirement(current.requirement, nil)
+			if err != nil {
+				if current.requirement.Optional {
+					node.State = ClosureSatisfied
+					node.Message = "optional and unfilled: the package runs without it"
+					out.Nodes = append(out.Nodes, node)
+					continue
+				}
+				node.State = ClosureMissing
+				node.ResolverCode = ResolveCode(err)
+				node.Message = err.Error()
+				missing[node.Plugin] = true
+				out.Missing = append(out.Missing, node.Plugin)
+				out.Nodes = append(out.Nodes, node)
+				continue
+			}
+			node.State = ClosureSatisfied
+			node.Version = chosen.Version
+			out.Nodes = append(out.Nodes, node)
+			resolved[chosen.ID] = chosen
+			childPath := append(append([]core.CanonicalID(nil), current.path...), chosen.ID)
+			for _, child := range chosen.Requires {
+				queue = append(queue, frame{
+					requirement: child,
+					depth:       current.depth + 1,
+					requiredBy:  chosen.ID,
+					path:        childPath,
+				})
+			}
+			for _, child := range chosen.RequiresCapabilities {
+				capabilityQueue = append(capabilityQueue, capabilityFrame{
+					requirement: child,
+					depth:       current.depth + 1,
+					requiredBy:  chosen.ID,
+					path:        childPath,
+				})
+			}
+			continue
+		}
 		current := queue[0]
 		queue = queue[1:]
 		node := ClosureNode{
@@ -210,6 +278,16 @@ func ResolveDependencyClosure(root Definition, catalog Catalog) DependencyClosur
 		childPath := append(append([]core.CanonicalID(nil), current.path...), definition.ID)
 		for _, child := range children {
 			queue = append(queue, frame{
+				requirement: child,
+				depth:       current.depth + 1,
+				requiredBy:  definition.ID,
+				path:        childPath,
+			})
+		}
+		// The resolved definition's own capability requirements are walked with
+		// the same frames, so a transitive capability need appears in the report.
+		for _, child := range definition.RequiresCapabilities {
+			capabilityQueue = append(capabilityQueue, capabilityFrame{
 				requirement: child,
 				depth:       current.depth + 1,
 				requiredBy:  definition.ID,
