@@ -99,7 +99,7 @@ TEIでは、閉めを**宣言**に移します。
 - 語彙の追加は`internal/validation/validation.go`の`attributeRoles`に置き、綴りの誤りは引き続き`SEMANTIC_ATTRIBUTE_ROLE_UNSUPPORTED`で報告します。
 - 役割が要求するプリミティブ型（`date`・`decimal`・`integer`）は`internal/validation/attribute_role_type.go`の`rolePrimitives`に置きます。宣言の型が要求と違う場合は`SEMANTIC_ATTRIBUTE_ROLE_TYPE_MISMATCH`で報告し、別名（`type X from Y`）は下地まで辿って判定します。型名と役割名のどちらも「何でも受理する」ことはしません。
 
-## 3.1 受け止める形
+### 3.1 受け止める形
 
 ### 3.1 年度・締め月は「暦の宣言」に置く
 
@@ -231,7 +231,7 @@ X-TEAの`setVariant`・`setUserValueOf`は、スクリプトから任意の値�
 - **結合**は、宣言された役割から保存行を実行時の値へ写します。行の解釈失敗（非数値・解釈できない日付・非正の率）は、その行と属性を名指して報告し、飛ばしません。飛ばせば、欠落が後段の別の場所で「率が無い」として現れ、原因を追えなくなります。
 - **照会**は、結合済みの値だけを入力にします。ここへ既定値を混ぜないので、宣言の欠落が既定値で隠れません。
 
-## 5.1 期間キーの導出（実装済み）
+### 5.1 期間キーの導出（実装済み）
 
 `internal/businesscalendar`は、業務日付から**期間キー**（会計年度のラベルと、開始月を1とする月順序）を導きます。`period key`が年月なら、この組が閉めの単位になります。
 
