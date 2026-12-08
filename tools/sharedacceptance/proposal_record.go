@@ -74,10 +74,49 @@ type ProposalRecord struct {
 	Note string `json:"note,omitempty"`
 }
 
+// ProposalRetention states what this package does and does not do about the
+// lifetime of the ledger's records.
+//
+// The design leaves the retention period (保持期間) to the Owner. What can be
+// stated objectively today is what the package actually does: it never ages a
+// record out on its own, and it never deletes. A record disappears only when
+// an operator removes the file, which is why deletion is an explicit manual
+// act outside this package's API.
+const (
+	// ProposalRetentionNoAutoExpiry: no record is aged out by time or by count.
+	// The ledger grows by one entry per distinct proposal, forever, until an
+	// operator removes a file.
+	ProposalRetentionNoAutoExpiry = "no-auto-expiry"
+	// ProposalRetentionDeletionIsManual: this package exposes no delete API;
+	// removing a record is an explicit operator action on the Workspace file.
+	ProposalRetentionDeletionIsManual = "deletion-is-manual"
+	// ProposalRetentionContentAddressed: a record's name is the hash of its
+	// bytes, so a record survives only while its bytes match its name.
+	ProposalRetentionContentAddressed = "content-addressed"
+)
+
+var proposalRetentionList = []string{
+	ProposalRetentionNoAutoExpiry,
+	ProposalRetentionDeletionIsManual,
+	ProposalRetentionContentAddressed,
+}
+
+// ProposalRetentionFacts returns the retention facts this package guarantees,
+// as a closed set of statements.
+func ProposalRetentionFacts() []string {
+	out := make([]string, len(proposalRetentionList))
+	copy(out, proposalRetentionList)
+	return out
+}
+
 // ProposalIndex is the result of reading the proposal ledger.
 type ProposalIndex struct {
 	Schema  string           `json:"schema"`
 	Records []ProposalRecord `json:"records"`
+	// Retention states the lifetime facts the package guarantees. It is a
+	// statement about behavior, not a policy decision: the actual period is the
+	// Owner's call and is not recorded here.
+	Retention []string `json:"retention"`
 }
 
 // RecordProposal stores one merge proposal in the ledger and returns its
@@ -126,7 +165,11 @@ func RecordProposal(root string, proposal threeelement.MergeResult, claimStatus,
 // path order. The claim each record carries is returned as written: this
 // package does not verify claims and the index does not grade them.
 func LoadProposalRecords(root string) (ProposalIndex, error) {
-	index := ProposalIndex{Schema: "tei.reference.proposal-index/v0", Records: []ProposalRecord{}}
+	index := ProposalIndex{
+		Schema:    "tei.reference.proposal-index/v0",
+		Records:   []ProposalRecord{},
+		Retention: ProposalRetentionFacts(),
+	}
 	files, err := os.OpenRoot(root)
 	if err != nil {
 		return index, fmt.Errorf("open Workspace root for proposal ledger: %w", err)
