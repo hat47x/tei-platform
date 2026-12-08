@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"tei/internal/graphview"
@@ -172,6 +173,65 @@ func TestFlowFigureKeepsBranchesAndNamesBackEdges(t *testing.T) {
 	counts := graphview.LossCounts(projection)
 	if counts[graphview.LossBackEdge] != 1 {
 		t.Fatalf("losses = %v, want exactly one back-edge", graphview.LossSummary(projection))
+	}
+}
+
+// The state figure draws a statechart: transitions labeled by their event,
+// self-transitions drawn, several different events between the same pair drawn
+// separately. What it refuses is an arc that names no event.
+func TestStateFigureDrawsTransitionsAndNamesEventlessArcs(t *testing.T) {
+	graph := modelref.Graph{
+		Schema: "tei.modelref.v0",
+		Nodes: []modelref.Node{
+			{Key: viewKey("a")},
+			{Key: viewKey("b")},
+		},
+		Edges: []modelref.Edge{
+			// Two different events between the same pair are two transitions.
+			{From: viewKey("a"), To: viewRef("b"), Relation: "submit"},
+			{From: viewKey("a"), To: viewRef("b"), Relation: "cancel"},
+			// A self-transition is legitimate in a statechart.
+			{From: viewKey("b"), To: viewRef("b"), Relation: "retry"},
+			// An arc with no event is not a transition anyone can fire.
+			{From: viewKey("b"), To: viewRef("a"), Relation: ""},
+		},
+	}
+	projection, err := graphview.Project(projectviewRequest(graphview.FigureState, graph))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three transitions are drawn; the eventless arc is named.
+	if len(projection.Edges) != 3 {
+		t.Fatalf("edges = %d, want 3", len(projection.Edges))
+	}
+	counts := graphview.LossCounts(projection)
+	if counts[graphview.LossTransitionWithoutEvent] != 1 {
+		t.Fatalf("losses = %v, want exactly one transition-without-event", graphview.LossSummary(projection))
+	}
+	// Self-transitions and parallel different-event transitions are drawn.
+	// Surface IDs end in the subject ID, so the last path segment names the
+	// state the edge touches.
+	seenSelf, seenSubmit, seenCancel := false, 0, 0
+	for _, edge := range projection.Edges {
+		fromState := edge.From[strings.LastIndex(edge.From, "/")+1:]
+		toState := edge.To[strings.LastIndex(edge.To, "/")+1:]
+		if fromState == toState && edge.Relation == "retry" {
+			seenSelf = true
+		}
+		if fromState == "a" && toState == "b" {
+			switch edge.Relation {
+			case "submit":
+				seenSubmit++
+			case "cancel":
+				seenCancel++
+			}
+		}
+	}
+	if !seenSelf {
+		t.Fatal("the self-transition is not drawn")
+	}
+	if seenSubmit != 1 || seenCancel != 1 {
+		t.Fatalf("parallel different-event transitions drawn = submit %d, cancel %d, want 1 each", seenSubmit, seenCancel)
 	}
 }
 
