@@ -31,7 +31,7 @@ reference-rule-c-generator -workspace WORKSPACE_DIR -out OUTPUT_DIR -artifact-ou
 
 ### Workspace原文の記録（試作）
 
-`-workspace -workspace-origin` を指定すると、通常の生成結果に `workspaceOrigin` を加え、`tei.reference.rule-c-generation/v1` の記録を出す。Workspaceのマニフェスト、管理Sourceの版、処理した規則の定義位置・原文ファイルの指紋は、生成に使った一回のLoadから採る。記録の指紋は標準出力の `artifactDigest` が示す。
+`-workspace -workspace-origin` を指定すると、通常の生成結果に `workspaceOrigin` を加え、`tei.reference.rule-c-generation/v1` の記録を出す。Workspaceのマニフェスト、管理Sourceの版、処理した規則の定義位置・原文ファイルの指紋は、生成に使った一回のLoadから採る。記録の指紋は標準出力の `artifactDigest` が示す。 `sourceArtifacts` は管理Sourceの版を構成する相対パスとファイル指紋の一覧で、規則と別ファイルの型宣言も照合できる。
 
 既定の記録はv0のままである。`-input` からWorkspaceの来歴を推定しない。importした提供元のバイトを同じLoadから取得できない場合は、出所を記録するモードを拒否する。この記録が示すのはWorkspace原文の観測で、使用した生成器の版や、再生成に必要な依存全体の保管は [#5774](https://github.com/hat47x/tei-platform/issues/5774) の検収に残る。
 
@@ -56,4 +56,4 @@ cemitが生成できない規則は、理由と修正者とともに `diagnostic
 
 ## 未実施
 
-- `tei` CLI からの入口（`-target c` のような形）は、Go経路のBuild IntentとManifestへどう結ぶかを決めてから。
+- 製品CLIには `tei target -target c` があり、共通の入力記録と発行マニフェストを出す。管理Sourceの一覧を製品の記録・保管・読み戻しへどう結ぶかは [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検討する。
