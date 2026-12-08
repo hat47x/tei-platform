@@ -312,6 +312,8 @@ func main() {
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
 	renameTo := fs.String("new-name", "", "rename-plan: the new spelling")
+	var runPlanBreakpoints pathList
+	fs.Var(&runPlanBreakpoints, "breakpoint", "run-plan -execute: stop before this operation; repeatable")
 	renameApply := fs.Bool("apply", false, "rename-plan: write the rename to the Source (default: answer the plan only)")
 	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
 	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
@@ -364,8 +366,8 @@ func main() {
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
 	// would this figure show" does not have to invent coordinates.
-	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state")
-	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state, map")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout; geo is a Go-API layout (the CLI has no position input yet)")
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
 	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
@@ -510,6 +512,7 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
+	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
@@ -600,7 +603,7 @@ func main() {
 
 	if command == "plugin-package-verify" {
 		code, err := pluginPackageVerifyJSON(os.Stdout, *pluginPackageVerifyPath,
-			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, fs.NArg())
+			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, *pluginPackageSignaturePath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1145,6 +1148,7 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
 			GrantEnv:        *runPlanGrantEnv,
@@ -1482,6 +1486,7 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
 			GrantEnv:        *runPlanGrantEnv,

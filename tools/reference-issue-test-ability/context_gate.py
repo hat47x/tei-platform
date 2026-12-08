@@ -17,6 +17,7 @@ COMMANDS = ("commands", "version", "workspace-files", "catalog", "inspect",
             "source-index", "source-index-all", "inspect-validation",
             "inspect-capability", "inspect-application", "trace", "requirements", "validate")
 ENVELOPES = {
+    "version": "tei.cli.version/v1",
     "workspace-files": "tei.cli.workspace-files/v0",
     "catalog": "tei.cli.model/v0",
     "inspect": "tei.cli.inspect/v0",
@@ -742,7 +743,7 @@ def assess(docs: dict[str, dict], failures: list[str] | None = None) -> dict:
     schema_ok = (
         docs.get("commands", {}).get("schemaVersion") == "tei.cli.discovery/v0"
         and docs.get("commands", {}).get("scope") == "selected-read-only-commands"
-        and docs.get("version", {}).get("schemaVersion") == "tei.cli.version/v0"
+        and isinstance(docs.get("version", {}).get("result"), dict)
     )
     for name, version in ENVELOPES.items():
         obj = docs.get(name, {})

@@ -606,7 +606,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				if err != nil {
 					return fail("VIEW_FAILED", err.Error(), 1)
 				}
-				return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
+				return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt)
 			}
 			return writeBrowseReadText(out, browse)
 		}
@@ -641,7 +641,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
-			return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
+			return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt)
 		}
 		return writeDestinationReadText(out, result)
 	}
@@ -742,7 +742,21 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			layout.Font = fontBytes
 		}
-		rendered, err := reportmedia.RenderWithOptions(context.Background(), document, *format, layout, reportmedia.DefaultMaxBytes)
+		var rendered reportmedia.Rendered
+		handled := false
+		if *format == reportmedia.FormatXLSX {
+			var filled []byte
+			filled, handled, err = renderXLSXIntoDeclaredTemplate(document, *root)
+			if handled && err != nil {
+				return fail("VIEW_FAILED", err.Error(), 1)
+			}
+			if handled {
+				rendered = reportmedia.Rendered{Bytes: filled, MediaType: reportmedia.MediaTypeXLSX, Format: reportmedia.FormatXLSX}
+			}
+		}
+		if !handled {
+			rendered, err = reportmedia.RenderWithOptions(context.Background(), document, *format, layout, reportmedia.DefaultMaxBytes)
+		}
 		// The three refusals name different fixes: an unusable font file, a
 		// character the face does not carry, and anything else.
 		switch {
