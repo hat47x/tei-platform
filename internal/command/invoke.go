@@ -27,6 +27,13 @@ type Request struct {
 	// 行の適用の意味は差分である。明示した削除操作（_kind=delete）だけが
 	// 行を消し、渡さなかった行を勝手に消さない。
 	Rows []map[string]string `json:"rows,omitempty"`
+	// DetailDigest is the detail-set digest the caller read before the save.
+	// An operation that declares detailGuard digest requires it: the store
+	// compares it inside the transaction and refuses a change to a set that
+	// moved after the read, as a business conflict with no effect.
+	// An empty value states no expectation, which is different from the empty
+	// set's digest ("empty").
+	DetailDigest string `json:"detailDigest,omitempty"`
 }
 
 // Resultは、Commandの正常終了で得られる業務上の結末と効果である。
