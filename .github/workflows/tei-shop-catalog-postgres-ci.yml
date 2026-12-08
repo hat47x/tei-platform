@@ -98,6 +98,7 @@ jobs:
             cmd/tei/shop_catalog_xlsx_test.go \
             cmd/tei/shop_category_list_pg_test.go \
             cmd/tei/shop_category_list_dom_test.go \
+            cmd/tei/shop_product_rules_dom_test.go \
             cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_html.go \
             cmd/tei/cli_view_browse_text.go \
@@ -221,6 +222,20 @@ jobs:
           fi
           grep -q -- '--- PASS: TestShopCategoryListPageShowsTheChoicesInARealBrowser' "$catlog"
           echo "shop category list page observed in a real browser: PASS"
+          # The product rule answers the CLI renders from that same database,
+          # opened in a real browser. A skip here would mean the browser never
+          # ran; the step rejects it instead of counting it as a pass.
+          prlog="$RUNNER_TEMP/shop-product-rules-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopProductPageCarriesTheRuleAnswersInARealBrowser$' \
+            ./cmd/tei | tee "$prlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$prlog"; then
+            echo "the product rule answer observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$prlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopProductPageCarriesTheRuleAnswersInARealBrowser' "$prlog"
+          echo "shop product rule answers observed in a real browser: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash
