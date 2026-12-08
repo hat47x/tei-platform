@@ -52,7 +52,7 @@ godot --headless --path <vs-bear-simulator> \
 
 **イベント停止も実エンジンで取得しました（GAME-09）。** ゲーム固有のevent-stopケース（`tests/bot_cli_host_runner.gd:161`）を走らせ、`stop_reason=event` で19tickで止まる観測を得ました。従来は `outcome` しか観測していませんでした。**宣言した規則は `outcome` しか名指していないので、この観測には `not-satisfied` を返します** — それは規則が問うた問いへの正しい答えであり、実行が誤りという意味ではありません（`event` はschedulerが受理する4値の1つ）。**残る2値（`requested`・`error`）も実エンジンで取得しました（GAME-10）。** シナリオ経路では到達できないため、runnerが`BotStepScheduler`を直接駆動します（`--scheduler-case=requested`はenqueue後に`cancel()`、`--scheduler-case=error`は何もenqueueせず`advance()`）。**これでschedulerが受理する4値すべてを実データでカバーしました。**
 
-**再現性も測りました。** 同じシナリオを2回走らせると同一バイトになりました（2026-12-04実測、smoke と event-stop の2ケース）。timeline と external は同じスケジュールを同じtick数だけ駆動するので同一ハッシュになりますが、**それは2つの実行が一致したという観測であって、再現性の証明ではありません**（同じ入力なら同じ出力になることと、別の日に走らせても同じになることは別の主張です）。**また、観測ツール（`tests/tei_step_observation_runner.gd`）は上流リポジトリに未コミットのため、fresh checkout からは記録された実行を再現できません。** コミットが済むまで、これらの実行は**再現可能と扱わず、1回の観測**として扱います（[RERUN.md](gamedomain/testdata/godot/RERUN.md)）。
+**再現性も測りました。** 同じシナリオを2回走らせると同一バイトになりました（2026-12-04実測、smoke と event-stop の2ケース）。timeline と external は同じスケジュールを同じtick数だけ駆動するので同一ハッシュになりますが、**それは2つの実行が一致したという観測であって、再現性の証明ではありません**（同じ入力なら同じ出力になることと、別の日に走らせても同じになることは別の主張です）。**観測ツール（`tests/tei_step_observation_runner.gd`）は、Ownerの承認を得て上流リポジトリの branch `tools/tei-step-observation-runner`（commit `a09afa4`）へコミット・pushしました（2026-12-08）。** ゲームの `main` へ統合されるまでは、そのbranchのcheckoutから実行を再現できます。`main` に統合された後は、fresh checkout から再現できます（[RERUN.md](gamedomain/testdata/godot/RERUN.md)）。
 
 **これは転記fixtureとは別種のデータです。** 転記した4ファイルはゲームが元から持っていたもので、上流と照合でき、古びます。この実行結果は**1回の観測**で、そのときは正しかったというだけです。すべての実行がそうだとは示しません。
 
@@ -103,7 +103,7 @@ go test ./research/tei-game-domain-probe-2026-12/godot/... -run Upstream
 ## 何を確かめていないか
 
 - **上流の内容は、チェックアウトがある環境でしか照合していません。** CI では走りません。上流が見つからない環境では未検証です。
-- **Godotの起動と観測は、実施済みです**（GAME-07〜10）。ただし観測ツールが上流に未コミットのため、**fresh checkout からの再現はできていません**（[RERUN.md](gamedomain/testdata/godot/RERUN.md)）。実ゲームプレイの観測（人が遊ぶ状況）は未実施です。
+- **Godotの起動と観測は、実施済みです**（GAME-07〜10）。観測ツールは上流の branch `tools/tei-step-observation-runner` へコミット済み（2026-12-08）ですが、**ゲームの `main` への統合が済むまで、fresh checkout からの再現にはそのbranchのcheckoutが要ります**（[RERUN.md](gamedomain/testdata/godot/RERUN.md)）。実ゲームプレイの観測（人が遊ぶ状況）は未実施です。
 - `stop_reason` の4値は、上流の**本番コードの定数**から写したものです。スケジューラが将来増やしても、この写しは追随しません（`upstream_test.go` がずれを検出します）。
 
 ## 上流の事実の出所
