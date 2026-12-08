@@ -77,3 +77,19 @@
 - 失敗時に**全行が残らない**こと（一つの取引）を、途中で強制失敗する負例で確かめる。
 - 明細の削除後に、消された行が無いことを独立した読み取りで確認する。
 - [SmartDB一般化 #2622](https://github.com/hat47x/tei-platform/issues/2622) の追補どおり、表示していない未変更の明細が消えないことを確かめる。
+
+## 9. 実装の現在地（2026-12-08 実測）
+
+検収の条件のうち、次を実装して実PostgreSQL 17.12で観測した（`reference/model-driven-pattern/verification/case16_request_rows_save_test.go`、DSN未設定ならSKIP）:
+
+- 明細行の受け渡し: `command.Request.Rows`（`[]map[string]string`、予約名 `_kind` が行の操作を述べる）。親の属性値は `Inputs`、明細の属性値は `Rows` に置くので、同じ名前の属性が両方に現れても混同されない。
+- 適用の意味: **差分**。明細の名指した行だけが create/update/delete になり、渡さなかった行は変わらない。
+- 削除の表現: **明示した削除操作**（`_kind=delete`）。行の名指しのない削除は存在しない。
+- 一つの保存単位: 親1件＋明細2行の追加＋既存明細1行の更新、および既存明細1行の明示削除を、別々の保存単位として一つの取引で適用し、独立した読み取りで確認した。
+- 意味の外の拒否: 明細の行が子Dataの属性でない名前を含むとき、`_kind` が無いとき、`_kind` が create/update/delete 以外のとき、いずれも**行を書かずに**拒否する（操作を推測しない）。
+
+**実装しなかったもの（この文書の停止条件どおり）:**
+
+- `detailGuard digest` と `receipt required` は汎用経路では満たさない。評価: 明細集合のダイジェストの計算には「集合の正準化の契約」（行の並びを無視するか、キーの順序を正本とするか）と、操作IDの発行点（呼び出し側か、Storeか、effectcommit.Runnerか）が要る。手書き経路（`effectcommit.Runner`）は両方を持つ。汎用経路がそれを真似るには、`Store.ApplyChanges` が読んだ明細集合のダイジェストを返すか、Saver が保存前に読むかの**どちらかの契約追加**が必要であり、これは[標準CRUDの設計 §6](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md#6-作業の分担) の実装方式の判断（Owner）に含まれる。弱い守りのまま実行可能に広げることはしない。
+- `save_collection` 操作（`internal/operations`）から実行器への配線は未実装。現在地は `Request.Rows` → `PostgresRowsToChanges` → `SaveUnit` であり、操作面の契約がどの入力を `Rows` に写すかは、操作面の設計の15章（未決）の後で決まる。
+- 三階層以上（孫）は表現していない。二階層の検収が済んだ段階である。

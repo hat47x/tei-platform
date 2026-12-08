@@ -74,6 +74,14 @@ func (b *StudioBridge) InspectSubject(workspaceID, kind, subjectID string) studi
 	return b.host.InspectSubject(workspaceID, kind, subjectID)
 }
 
+// GraphProjection shows one Workspace graph as a read-only figure and, when a
+// layout is named, the placement and the input shape the graph reference
+// renderer takes. It is a rendering, not an acceptance: the surface IDs mean
+// nothing outside the returned document.
+func (b *StudioBridge) GraphProjection(workspaceID, figure, layout string, width, height float64) studiohost.GraphProjectionResponse {
+	return b.host.GraphProjection(workspaceID, figure, layout, width, height)
+}
+
 // InspectSubjectAtSnapshot is a read-only freshness check for an earlier
 // Inspect result. It neither verifies raw Source bytes nor authorizes a save.
 func (b *StudioBridge) InspectSubjectAtSnapshot(workspaceID, kind, subjectID, expectedSnapshotFingerprint string) studiohost.InspectionResponse {
@@ -124,6 +132,17 @@ func (b *StudioBridge) ViewPackage(workspaceID, applicationID, packageID string)
 // design surface, and a value shown there would read as the design.
 func (b *StudioBridge) SettingsProjection(workspaceID string) studiohost.SettingsProjectionResponse {
 	return b.host.SettingsProjection(workspaceID)
+}
+
+// ViewRecipes exposes the standard-recipe composition status: how far the
+// standard derivation already carries each Data of one application, which
+// declared patterns reach nothing and why, and the declarations that would move
+// the design forward, ranked by coverage. It is the same read-only projection
+// the CLI prints (`tei recipes`), so the Studio screen and the CLI answer from
+// one derivation. The rank it carries is a coverage order within the reported
+// set, not a business priority, and the report grants no execution authority.
+func (b *StudioBridge) ViewRecipes(workspaceID, applicationID string) studiohost.RecipesResponse {
+	return b.host.ViewRecipes(workspaceID, applicationID)
 }
 
 // ViewOperationSurface and ViewOperationForm expose the derived operation

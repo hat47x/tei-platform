@@ -14,7 +14,7 @@ import {
   WRITE_KINDS,
   describeField,
   planDerivedRun,
-  RUN_OUTCOME_WORDS,
+  isPlausibleOutcomeWord,
   planApplicationScreen,
   planOperationForm,
   planOperationSurface,
@@ -505,13 +505,16 @@ test("the fixture's update word is accepted", () => {
   assert.deepEqual(plan.problems, []);
 });
 
-test("an outcome outside the vocabulary is reported", () => {
+test("an outcome that is not a word is reported", () => {
+  // A shaped token passes (declared words are the contract's business); only a
+  // non-word is reported, because the Host and capabilityinvoke already checked
+  // the word against the declaration.
   const plan = planDerivedRun({
     ok: true,
-    value: {operation: "ledger.create.sales.order", binding: "sales.order.register", outcome: "accepted"},
+    value: {operation: "ledger.create.sales.order", binding: "sales.order.register", outcome: "not a word"},
   });
   assert.equal(plan.ok, false);
-  assert.deepEqual(plan.problems, ["UNKNOWN_RUN_OUTCOME:accepted"]);
+  assert.deepEqual(plan.problems, ["UNKNOWN_RUN_OUTCOME:not a word"]);
 });
 
 test("a completed run without its identity is reported", () => {
@@ -555,9 +558,18 @@ test("a malformed answer is reported rather than rendered", () => {
   assert.deepEqual(planDerivedRun({ok: false}).problems, ["MISSING_FAILURE_CODE"]);
 });
 
-test("every vocabulary word is reachable from a declared outcome", () => {
-  // Guards against a word being added to the list that no contract declares.
-  assert.deepEqual([...RUN_OUTCOME_WORDS].sort(), ["cancelled", "conflict", "created", "duplicate", "updated"]);
+test("declared words the fixtures use pass the shape check", () => {
+  // The reference fixtures answer saved and cancelled; a closed list would
+  // refuse declared words and grow on every new model name.
+  for (const word of ["created", "duplicate", "saved", "cancelled", "conflict"]) {
+    assert.equal(isPlausibleOutcomeWord(word), true, word);
+  }
+});
+
+test("an outcome that is not a word fails the shape check", () => {
+  for (const bad of ["", "1created", "has space", "UPPER", null, undefined, 42]) {
+    assert.equal(isPlausibleOutcomeWord(bad), false, String(bad));
+  }
 });
 
 // The binding is what tells a screen whether a write has an executor. Without it

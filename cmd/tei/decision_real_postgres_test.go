@@ -177,6 +177,12 @@ type decisionViewReport struct {
 			Missing []string `json:"missing"`
 			Unread  []string `json:"unread"`
 		} `json:"decisionPerRow"`
+		DecisionNotApplied []struct {
+			Operator string `json:"operator"`
+			File     string `json:"file"`
+			Input    string `json:"input"`
+			Reason   string `json:"reason"`
+		} `json:"decisionNotApplied"`
 	} `json:"result"`
 }
 

@@ -13,6 +13,41 @@ Related:
 - `docs/product-quality-architecture.md`
 - `docs/business-system-design.md`
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的](#1-目的)
+- [2. FeedbackとAuthorityを分ける](#2-feedbackとauthorityを分ける)
+- [3. Routingの三段階](#3-routingの三段階)
+- [4. Feedback Envelope — review-only concept](#4-feedback-envelope--review-only-concept)
+- [5. Routing class R1 — Semantic / Business definition defect](#5-routing-class-r1--semantic--business-definition-defect)
+- [6. Routing class R2 — Application intent / access contradiction](#6-routing-class-r2--application-intent--access-contradiction)
+- [7. Routing class R3 — Database Contract / ownership mismatch](#7-routing-class-r3--database-contract--ownership-mismatch)
+- [8. Routing class R4 — Realization / Provider mismatch](#8-routing-class-r4--realization--provider-mismatch)
+- [9. Routing class R5 — Target / Presentation-specific problem](#9-routing-class-r5--target--presentation-specific-problem)
+- [10. Routing class R6 — Security / Authority contradiction](#10-routing-class-r6--security--authority-contradiction)
+- [11. Routing class R7 — Actual-state drift](#11-routing-class-r7--actual-state-drift)
+- [12. Routing class R8 — Runtime / Resource failure](#12-routing-class-r8--runtime--resource-failure)
+- [13. Routing class R9 — System result / external actuality gap](#13-routing-class-r9--system-result--external-actuality-gap)
+- [14. Routing class R10 — Responsibility Handoff contradiction](#14-routing-class-r10--responsibility-handoff-contradiction)
+- [15. Routing class R11 — Release / current-definition divergence](#15-routing-class-r11--release--current-definition-divergence)
+- [16. Routing class R12 — Derived retrieval / cognition miss](#16-routing-class-r12--derived-retrieval--cognition-miss)
+- [17. Routing class R13 — Reference Pattern mismatch](#17-routing-class-r13--reference-pattern-mismatch)
+- [18. Routing class R14 — Unsupported inference / false completeness](#18-routing-class-r14--unsupported-inference--false-completeness)
+- [19. Proof ObligationからRoutingへの橋](#19-proof-obligationからroutingへの橋)
+- [20. Quality EnvelopeからRoutingへの橋](#20-quality-envelopeからroutingへの橋)
+- [21. Owner Resolution Rules](#21-owner-resolution-rules)
+- [22. Candidate typeをownerに合わせる](#22-candidate-typeをownerに合わせる)
+- [23. Previewの責務](#23-previewの責務)
+- [24. Post-Accept closure](#24-post-accept-closure)
+- [25. Reference routing matrix](#25-reference-routing-matrix)
+- [26. Automation boundaries](#26-automation-boundaries)
+- [27. AI / cognitionの役割](#27-ai--cognitionの役割)
+- [28. Feedback routingと学習](#28-feedback-routingと学習)
+- [29. P0-2で固定しないもの](#29-p0-2で固定しないもの)
+- [30. P0-2結論](#30-p0-2結論)
+
 ## 1. 目的
 
 Definition-centered feedback loopのP0-2として、Reference / Studio / Driver / Runtime / Observation / AI / cognitionから得たfeedbackを、**最も目につく場所ではなく、その意味を所有する最小concernへ戻す**ためのreview catalogを整理する。

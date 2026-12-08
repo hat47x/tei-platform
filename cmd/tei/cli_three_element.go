@@ -45,6 +45,21 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return 0, nil
 	}
 	switch sub {
+	case "dev-check":
+		// One command that runs the whole development-support cycle.
+		return runThreeElementDevCheck(args[1:], out)
+	case "check-rows":
+		// Generate a candidate set, then judge it against the key obligations.
+		return runThreeElementCheckRows(args[1:], out)
+	case "test-data":
+		// Candidate rows from the declared attribute types only.
+		return runThreeElementTestData(args[1:], out)
+	case "diagnose-progress":
+		// Which findings an edit fixed, left and introduced.
+		return runThreeElementDiagnoseProgress(args[1:], out)
+	case "diagnose":
+		// Each finding with the declarations it is about and the field to look at.
+		return runThreeElementDiagnose(args[1:], out)
 	case "validate":
 		return runThreeElementValidate(args[1:], out)
 	case "crud":
@@ -61,6 +76,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return runThreeElementCrossReference(args[1:], out)
 	case "diff":
 		return runThreeElementDiff(args[1:], out)
+	case "obligation-regression":
+		// #4134: which obligations a model change adds, removes or re-statuses.
+		return runThreeElementObligationRegression(args[1:], out)
 	case "obligations":
 		// #4134 P0-A: the verification obligations one model states.
 		return runThreeElementObligations(args[1:], out)

@@ -1,0 +1,288 @@
+package etlbatchslice_test
+
+// The read-back check of a published set (#4411 W7 acceptance round
+// 2026-12-04, item (2)): the run record's input, rate and rule provenance is
+// checked against the members actually on disk, not against the manifest's
+// own arithmetic. Every expectation below is hand-stated: a member the disk
+// lost, bytes that drifted, a manifest from another revision, and a partial
+// set asked to sit beside a summary it did not produce are all named, and
+// none of them is read as a finished result.
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tei/internal/workspace"
+	etlbatchslice "tei/tools/reference-etl-batch-slice"
+)
+
+// publishComplete runs the fixed input to a complete verdict and publishes
+// into dir.
+func publishComplete(t *testing.T, dir string) etlbatchslice.Response {
+	t.Helper()
+	return run(t, etlbatchslice.ReadOptions{}, fixedInput(t), dir)
+}
+
+// The positive: a published set read back agrees with its own record, member
+// by member. The manifest's integrity, the files' bytes and the generation
+// are three answers, and here all three hold without being collapsed into
+// one.
+func TestVerifyPublishedBindsTheRecordToTheActualMembers(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !report.ManifestVerified {
+		t.Errorf("manifestVerified=false; problems=%v", report.Problems)
+	}
+	if !report.RecordVerified {
+		t.Errorf("recordVerified=false; problems=%v", report.Problems)
+	}
+	if !report.GenerationMatched {
+		t.Errorf("generationMatched=false; problems=%v", report.Problems)
+	}
+	if len(report.Problems) != 0 {
+		t.Errorf("problems=%v, want none for a fresh published set", report.Problems)
+	}
+	if len(report.MemberStates) != 2 {
+		t.Fatalf("memberStates=%d, want 2 (summary and run record)", len(report.MemberStates))
+	}
+	for _, state := range report.MemberStates {
+		if !state.Present || !state.Matched {
+			t.Errorf("member %s: present=%t matched=%t", state.Name, state.Present, state.Matched)
+		}
+	}
+}
+
+// A member the manifest lists but the disk lost is named. The answer is not
+// an error and not a silent pass: the reader sees which member is gone.
+func TestVerifyPublishedNamesAMemberTheDiskLost(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+	if err := os.Remove(filepath.Join(dir, etlbatchslice.RecordFileName)); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, etlbatchslice.RecordFileName) && strings.Contains(problem, "missing") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the missing member", report.Problems)
+	}
+	for _, state := range report.MemberStates {
+		if state.Name == etlbatchslice.RecordFileName && (state.Present || state.Matched) {
+			t.Fatalf("the missing member was reported as present=%t matched=%t", state.Present, state.Matched)
+		}
+	}
+}
+
+// Bytes that drifted after the publish are named by digest. The manifest's
+// own arithmetic still holds — the drift is on disk, and the two checks are
+// separate answers.
+func TestVerifyPublishedNamesDriftedBytes(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+	summaryPath := filepath.Join(dir, "order-summary.tsv")
+	drifted, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drifted = append(drifted, []byte("EXTRA\t1\t1.000\n")...)
+	if err := os.WriteFile(summaryPath, drifted, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !report.ManifestVerified {
+		t.Errorf("manifestVerified=false: the manifest's own arithmetic is intact; problems=%v", report.Problems)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "order-summary.tsv") && strings.Contains(problem, "hashes to") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the drifted member", report.Problems)
+	}
+	for _, state := range report.MemberStates {
+		if state.Name == "order-summary.tsv" && state.Matched {
+			t.Fatal("the drifted member was reported as matched")
+		}
+	}
+}
+
+// A manifest from another revision over this run's record is generation
+// mixing: the two describe different output sets, and the answer names the
+// disagreement instead of reading either side as the set.
+func TestVerifyPublishedNamesGenerationMixing(t *testing.T) {
+	dirA := t.TempDir()
+	publishComplete(t, dirA)
+
+	// A second set from a different revision: the same input under a changed
+	// rate table, published into its own directory.
+	changed := strings.Replace(string(fixedRates(t)), "USD\t2026\t4\t150.000000", "USD\t2026\t4\t151.000000", 1)
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirB := t.TempDir()
+	other, runErr := etlbatchslice.Run(loaded.World, loaded.Identity().Manifest.SHA256, etlbatchslice.Request{
+		Workspace:   workspaceRoot,
+		Input:       fixedInput(t),
+		Rates:       []byte(changed),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
+		OutDir:      dirB,
+	}, sampleIdentity())
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if other.Record.InputRevision == "" || !other.Complete() {
+		t.Fatalf("the second set did not publish: verdict=%s", other.Record.Verdict)
+	}
+
+	if err := copyFile(filepath.Join(dirB, etlbatchslice.ManifestFileName), filepath.Join(dirA, etlbatchslice.ManifestFileName)); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dirA)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.GenerationMatched {
+		t.Fatal("generationMatched=true: the manifest and the record are from different revisions")
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "generation") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the generation mixing", report.Problems)
+	}
+}
+
+// copyFile copies one file's bytes to another path in the test's temporary
+// directories. It is fixture wiring, not part of the verification.
+func copyFile(src, dst string) error {
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, raw, 0o644)
+}
+
+// A partial run refuses to publish beside a summary it did not produce: the
+// leftover bytes must not be promotable to "this run's finished result" by
+// being the only summary in the directory. The refusal leaves the first
+// attempt's set untouched.
+func TestAPartialRunRefusesToPublishBesideASummaryItDidNotProduce(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+	recordBefore, err := os.ReadFile(filepath.Join(dir, etlbatchslice.RecordFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBefore, err := os.ReadFile(filepath.Join(dir, etlbatchslice.ManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A partial run over the same directory: the read is cut mid-input, so
+	// the verdict is partial and PublishPartial is the publisher it reaches.
+	_, err = etlbatchslice.RunFromWorkspace(etlbatchslice.Request{
+		Workspace:   workspaceRoot,
+		Input:       fixedInput(t),
+		Rates:       fixedRates(t),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
+		OutDir:      dir,
+		ReadOptions: etlbatchslice.ReadOptions{TruncateAtRow: 3},
+	}, sampleIdentity())
+	if err == nil {
+		t.Fatal("the partial run was published beside a summary it did not produce")
+	}
+	if !strings.Contains(err.Error(), "order-summary.tsv") {
+		t.Fatalf("the refusal does not name the leftover summary: %v", err)
+	}
+	recordAfter, err := os.ReadFile(filepath.Join(dir, etlbatchslice.RecordFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestAfter, err := os.ReadFile(filepath.Join(dir, etlbatchslice.ManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(recordBefore) != string(recordAfter) || string(manifestBefore) != string(manifestAfter) {
+		t.Fatal("the refused partial run changed the published set")
+	}
+}
+
+// A member that collides mid-way writes nothing: the refusal of a later
+// member leaves the earlier attempt's set byte-for-byte in place, so the
+// directory never holds a half of a new set (the "first member in, second
+// member collides" negative).
+func TestAMemberCollisionMidwayWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	first := publishComplete(t, dir)
+	names := []string{"order-summary.tsv", etlbatchslice.RecordFileName, etlbatchslice.ManifestFileName}
+	before := map[string]string{}
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = string(raw)
+	}
+
+	// A second publish over the same directory with the same summary bytes
+	// but a different attempt's record: the summary matches the existing one
+	// and passes, the record collides, and the publish must refuse without
+	// writing any member of "the new set".
+	contract := etlbatchslice.DefaultContract(mustRates(t))
+	record := first.Record
+	record.Attempt = 2
+	record.FenceEpoch = 2
+	_, _, err := etlbatchslice.Publish(dir, first.Summary, contract.Output, first.Record.InputRevision, record)
+	if err == nil {
+		t.Fatal("the colliding publish was accepted")
+	}
+	if !strings.Contains(err.Error(), etlbatchslice.RecordFileName) {
+		t.Fatalf("the refusal does not name the colliding member: %v", err)
+	}
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before[name] != string(raw) {
+			t.Fatalf("the refused publish changed %s", name)
+		}
+	}
+}
+
+// A directory without a manifest is not a published set: reading it back as
+// one would invent a set, so the answer is an error and not a report.
+func TestAHiddenDirectoryIsNotAReadBackSet(t *testing.T) {
+	if _, err := etlbatchslice.VerifyPublished(t.TempDir()); err == nil {
+		t.Fatal("a directory without a manifest was read back as a published set")
+	}
+	if _, err := etlbatchslice.VerifyPublished(""); err == nil {
+		t.Fatal("an empty directory name was accepted")
+	}
+}
