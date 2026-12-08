@@ -56,7 +56,6 @@ var oracleKnownGaps = map[string]oracleGap{
 	}, "Reader side: ../data/order.md#attrs is reported unresolved (no #fragment strip) and a link inside an inline code span is counted; both are 'should' in the oracle strengthSplit."},
 	"R02e-root-extra-key":      {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: root index.md frontmatter keys other than okf_version are accepted; spec 8 names only okf_version (oracle 'should', D10)."},
 	"R02f-root-no-version-key": {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: root index.md frontmatter without okf_version (type: Index) is accepted; spec 8/12 permit only okf_version (oracle 'should', D10)."},
-	"R04e-impossible-date":     {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader checks only the YYYY-MM-DD shape and downgrades it to a warning; 2026-02-30 is not an ISO 8601 date (oracle 'should')."},
 }
 
 // gapSeen records which pinned (run, field) pairs were observed in this process.
