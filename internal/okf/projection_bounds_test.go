@@ -2,6 +2,7 @@ package okf
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -14,23 +15,29 @@ import (
 // Like projection_test.go, expectations here are derived by hand from the test's own
 // inline documents and OKF v0.2; they are not an independent oracle for the Reader.
 
-// One concept with MaxProjectedCandidates+500 links to b.md plus two subjects gives
-// 10500 relations + 2 subjects = 10502 candidates. Within concept "a" the kinds sort
-// "tei-relation-candidate" < "tei-semantic-subject-candidate", so the first 10000
-// relations are kept and 500 relations + a's subject + b's subject = 502 are not.
+// One concept with MaxProjectedCandidates+500 sources plus two subjects gives
+// 10500 sources + 2 subjects = 10502 candidates. (Links no longer serve: links to
+// one target are one relation.) Within concept "a" the kinds sort
+// "tei-semantic-subject-candidate" < "tei-source-reference-candidate", so a's
+// subject and the first 9999 sources are kept and 501 sources + b's subject = 502
+// are not.
 func TestProjectCapsCandidatesAndCountsTheRest(t *testing.T) {
-	links := MaxProjectedCandidates + 500
+	sources := MaxProjectedCandidates + 500
+	var yaml strings.Builder
+	for i := 0; i < sources; i++ {
+		fmt.Fprintf(&yaml, "  - id: s%05d\n    resource: r%05d.md\n", i, i)
+	}
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
-		"a.md": "---\ntype: Note\n---\n\n" + strings.Repeat("[x](b.md) ", links) + "\n",
+		"a.md": "---\ntype: Note\nsources:\n" + yaml.String() + "---\n\nbody\n",
 		"b.md": "---\ntype: Note\n---\n\nbody\n",
 	})
 	bundle, err := Read(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bundle.Completeness.Complete || len(bundle.Concepts[0].Links) != links {
-		t.Fatalf("setup: complete=%v links=%d", bundle.Completeness.Complete, len(bundle.Concepts[0].Links))
+	if !bundle.Completeness.Complete || len(bundle.Concepts[0].Sources) != sources {
+		t.Fatalf("setup: complete=%v sources=%d", bundle.Completeness.Complete, len(bundle.Concepts[0].Sources))
 	}
 	p := Project(bundle)
 	if len(p.Candidates) != MaxProjectedCandidates {
@@ -49,8 +56,8 @@ func TestProjectCapsCandidatesAndCountsTheRest(t *testing.T) {
 		}
 		seen[c.ProposedID] = true
 	}
-	if !seen["candidate:a->b"] || !seen["candidate:a->b~2"] || !seen["candidate:a->b~10000"] || seen["candidate:a->b~10001"] {
-		t.Fatal("repeated relation IDs must be numbered ~2.. deterministically up to the cap")
+	if !seen["candidate:a"] || !seen["candidate:a#s00000"] || !seen["candidate:a#s09998"] || seen["candidate:a#s09999"] || seen["candidate:b"] {
+		t.Fatal("the cap must keep candidates in concept, kind, proposed ID order")
 	}
 	raw, _ := json.Marshal(p)
 	// Bounded: roughly 0.3 KB per candidate, never the ~1 KB-per-candidate repetition of

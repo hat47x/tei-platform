@@ -30,6 +30,10 @@ const (
 	// ResolutionScopeDescriptor means the target names a population or scope a
 	// consumer cannot follow as a file.
 	ResolutionScopeDescriptor Resolution = "scope-descriptor-not-fetched"
+	// ResolutionSameDocument means a body link to a fragment of its own document
+	// ("#top"). It is not a bundle reference and is never unresolved; whether the
+	// heading exists is not verified.
+	ResolutionSameDocument Resolution = "same-document"
 	// ResolutionUnresolved means the target matched neither base form.
 	ResolutionUnresolved Resolution = "unresolved"
 	// ResolutionInvalid means the target could not be interpreted at all.
@@ -52,6 +56,29 @@ type ResolvedRef struct {
 	Resolved []string `json:"resolved,omitempty"`
 	// Line is the 1-based line in the file, when the reader can locate it.
 	Line int `json:"line,omitempty"`
+	// Fragment is the "#..." part of a body link. A file link is resolved
+	// without it; whether the fragment names an existing heading is NOT verified.
+	Fragment string `json:"fragment,omitempty"`
+}
+
+// resolveBodyLink classifies one body link: "#..." is same-document, a URL is
+// left as written (its fragment included), and a file link is resolved without
+// its fragment. A "?query" is not removed, so such a link stays unresolved.
+func resolveBodyLink(containingPath string, link bodyLink, existed func(bundleRelative string) bool) ResolvedRef {
+	target := strings.TrimSpace(link.Target)
+	if strings.HasPrefix(target, "#") {
+		return ResolvedRef{Raw: link.Target, Kind: "body-link", Line: link.Line,
+			Resolution: ResolutionSameDocument, Fragment: target[1:]}
+	}
+	fragment := ""
+	if !isAbsoluteURL(target) {
+		if at := strings.Index(target, "#"); at >= 0 {
+			target, fragment = target[:at], target[at+1:]
+		}
+	}
+	ref := resolveTarget(containingPath, target, "body-link", link.Line, existed)
+	ref.Raw, ref.Fragment = link.Target, fragment
+	return ref
 }
 
 // isAbsoluteURL reports whether a value is a URL rather than a bundle path.
