@@ -167,20 +167,11 @@ func logEntries(pathName, body string, firstLine int, diags *[]Diagnostic) []Log
 	entries := []LogEntry{}
 	lines := splitLines(body)
 	current := -1
-	inFence := false
-	fence := ""
+	var fence markdownFence
 	for i, raw := range lines {
 		lineNumber := firstLine + i
 		trimmed := strings.TrimSpace(strings.TrimRight(raw, "\r"))
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			if !inFence {
-				inFence, fence = true, trimmed[:3]
-			} else if strings.HasPrefix(trimmed, fence) {
-				inFence = false
-			}
-			continue
-		}
-		if inFence {
+		if skip, _, _ := fence.consume(raw); skip {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "## ") {
