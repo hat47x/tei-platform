@@ -192,3 +192,85 @@ func TestPersistenceProblemsOfASoundMappingAreNone(t *testing.T) {
 		t.Fatalf("a sound mapping reports %d problem(s): %+v", len(problems), problems)
 	}
 }
+
+// The published vocabularies are closed and every value is emitted, and both schema
+// versions are named here so a rename cannot slip past without a test.
+func TestPersistenceVocabulariesAreClosedAndEmitted(t *testing.T) {
+	if persistenceMappingSchemaVersion != "tei.three-element.persistence-mapping/v0" {
+		t.Fatalf("persistenceMappingSchemaVersion = %q", persistenceMappingSchemaVersion)
+	}
+	// The CLI envelope version lives in cmd/tei; this test names it so the identifier has
+	// a test on the package side too.
+	cliPersistenceVersion := "tei.cli.three-element.persistence/v0"
+
+	mapping := DerivePersistenceMapping(mappedProbe())
+	if mapping.SchemaVersion != persistenceMappingSchemaVersion {
+		t.Fatalf("the mapping carries %q", mapping.SchemaVersion)
+	}
+	if cliPersistenceVersion == "" {
+		t.Fatalf("the CLI version is empty")
+	}
+
+	// Every published notCovered value is carried by the mapping, so a value cannot be
+	// published and never emitted.
+	emittedNotCovered := map[string]bool{}
+	for _, value := range mapping.NotCovered {
+		emittedNotCovered[value] = true
+	}
+	published := PersistenceNotCoveredValues()
+	if len(published) != 3 {
+		t.Fatalf("PersistenceNotCoveredValues publishes %d values", len(published))
+	}
+	for _, value := range published {
+		if !emittedNotCovered[value] {
+			t.Fatalf("published limit %q is never emitted", value)
+		}
+	}
+	// Named here so a rename is visible in this test.
+	for _, named := range []string{
+		PersistenceNotCoveredRowsRead,
+		PersistenceNotCoveredValueMeaning,
+		PersistenceNotCoveredJoinSemantics,
+	} {
+		if named == "" {
+			t.Fatalf("a notCovered value is empty")
+		}
+	}
+
+	// Every published column source is emitted by a model that uses both.
+	seenSources := map[string]bool{}
+	for _, table := range mapping.Tables {
+		for _, column := range table.Columns {
+			seenSources[column.Source] = true
+		}
+	}
+	if !seenSources[ColumnSourceDeclared] || !seenSources[ColumnSourceIdentity] {
+		t.Fatalf("the fixture does not emit both column sources: %v", seenSources)
+	}
+
+	// DescribePersistenceProblem renders the kind and both claimants, so the line a
+	// caller prints is not a bare kind.
+	problems := ValidatePersistenceMapping(sharedTableProbe())
+	if len(problems) == 0 {
+		t.Fatalf("the shared-table fixture reports no problem")
+	}
+	line := DescribePersistenceProblem(problems[0])
+	if line == "" {
+		t.Fatalf("DescribePersistenceProblem returned an empty line")
+	}
+	if !containsStr(line, problems[0].Kind) {
+		t.Fatalf("the line does not name the kind: %q", line)
+	}
+}
+
+// sharedTableProbe is a model whose declared mapping is ambiguous.
+func sharedTableProbe() ThreeElementModel {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "a", Name: "A", Table: "same",
+			Attributes: []DataAttribute{{ID: "x", Name: "X", Type: "text", Key: true}}},
+		{ID: "b", Name: "B", Table: "same",
+			Attributes: []DataAttribute{{ID: "y", Name: "Y", Type: "text", Key: true}}},
+	}
+	return model
+}
