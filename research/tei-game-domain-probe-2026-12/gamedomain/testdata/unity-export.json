@@ -1,0 +1,129 @@
+{
+  "engineId": "unity-farm-run-0001",
+  "engine": "Unity",
+  "version": "6000.0.23f1",
+  "scenes": [
+    {
+      "sceneId": "scene-farm",
+      "name": "Farm",
+      "firstTick": 0,
+      "lastTick": 40
+    },
+    {
+      "sceneId": "scene-town",
+      "name": "Town",
+      "firstTick": 41,
+      "lastTick": 90
+    }
+  ],
+  "snapshots": [
+    {
+      "snapshotId": "snap-000",
+      "tick": 0,
+      "sceneId": "scene-farm",
+      "actors": [
+        {
+          "actorId": "player",
+          "stamina": 50,
+          "staminaRaw": "50",
+          "health": 100,
+          "xMetres": 0,
+          "yMetres": 0,
+          "mode": "walk"
+        },
+        {
+          "actorId": "dog",
+          "stamina": 0,
+          "staminaRaw": "0",
+          "health": 80,
+          "xMetres": 1.5,
+          "yMetres": 0,
+          "mode": "idle"
+        }
+      ]
+    },
+    {
+      "snapshotId": "snap-040",
+      "tick": 40,
+      "sceneId": "scene-farm",
+      "actors": [
+        {
+          "actorId": "player",
+          "stamina": 100,
+          "staminaRaw": "100",
+          "health": 94,
+          "xMetres": 4,
+          "yMetres": 0,
+          "mode": "run"
+        },
+        {
+          "actorId": "dog",
+          "stamina": null,
+          "staminaRaw": "",
+          "health": 80,
+          "xMetres": 1.5,
+          "yMetres": 0,
+          "mode": "idle"
+        }
+      ]
+    },
+    {
+      "snapshotId": "snap-041",
+      "tick": 41,
+      "sceneId": "scene-town",
+      "actors": [
+        {
+          "actorId": "player",
+          "stamina": 101,
+          "staminaRaw": "101",
+          "health": 94,
+          "xMetres": 0,
+          "yMetres": 0,
+          "mode": "walk"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "eventId": "evt-001",
+      "tick": 10,
+      "kind": "stamina_recovered",
+      "subject": "player",
+      "amount": 25,
+      "sceneId": "scene-farm"
+    },
+    {
+      "eventId": "evt-002",
+      "tick": 30,
+      "kind": "damage_taken",
+      "subject": "player",
+      "amount": 6,
+      "sceneId": "scene-farm"
+    },
+    {
+      "eventId": "evt-003",
+      "tick": 60,
+      "kind": "mode_changed",
+      "subject": "player",
+      "amount": null,
+      "sceneId": "scene-town"
+    },
+    {
+      "eventId": "evt-004",
+      "tick": 60,
+      "kind": "wind_gust",
+      "subject": "player",
+      "amount": null,
+      "sceneId": "scene-town"
+    },
+    {
+      "eventId": "evt-005",
+      "tick": 120,
+      "kind": "actor_spawned",
+      "subject": "crow",
+      "amount": null,
+      "sceneId": "scene-town"
+    }
+  ]
+}

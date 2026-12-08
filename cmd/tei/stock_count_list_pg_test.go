@@ -95,13 +95,16 @@ func TestStockCountListReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 	// stock_count_id, so 201 comes before 202 on the same day. The row's
 	// values arrive under their attribute names, with a state per field; the
 	// tests read the present ones and compare them with the Seed.
-	wantKeys := []string{"201", "202"}
+	wantKeys := []string{"201", "202", "204"}
 	wantRows := map[string]map[string]string{
 		"201": {"stock.stock_count.sku": "SKU-A",
 			"stock.stock_count.counted_quantity": "135",
 			"stock.stock_count.counted_on":       "2026-11-30T00:00:00Z"},
 		"202": {"stock.stock_count.sku": "SKU-B",
 			"stock.stock_count.counted_quantity": "0",
+			"stock.stock_count.counted_on":       "2026-11-30T00:00:00Z"},
+		"204": {"stock.stock_count.sku": "SKU-A",
+			"stock.stock_count.counted_quantity": "-3",
 			"stock.stock_count.counted_on":       "2026-11-30T00:00:00Z"},
 	}
 
@@ -199,9 +202,22 @@ func TestStockCountListReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		}
 	}
 
-	// The Application's rules about movements and stock items are not about
-	// these rows. The read must report them as not asked rather than answer
-	// them about the wrong Data.
+	// The counted quantity's own rule is answered per row, from the Seed
+	// values alone: 135 and 0 satisfy it (0 is the empty shelf, a fact), and
+	// the negative -3 does not. The answer comes from the read, not from the
+	// write path that refused the same negative value.
+	wantRule := map[string]string{
+		"201": "satisfied", "202": "satisfied", "204": "not-satisfied",
+	}
+	for key, want := range wantRule {
+		if answer := report.Result.PerRow[key]["stock.stock_count.counted_quantity_non_negative"]; answer != want {
+			t.Fatalf("count %s counted_quantity_non_negative=%q, expected independently %q", key, answer, want)
+		}
+	}
+
+	// The Application's rules about movements and stock items are still not
+	// about these rows. The read must report them as not asked rather than
+	// answer them about the wrong Data.
 	for _, rule := range []string{
 		"stock.movement.quantity_positive",
 		"stock.movement.moved_on_not_after_counted_on",

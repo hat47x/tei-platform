@@ -133,13 +133,27 @@ func TestFromLoadIsNotALaterRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifact := filepath.Join(root, "semantic", "sales", "order-line-rules.tei.md")
-	raw, err := os.ReadFile(artifact)
+	observed, err := inputrecord.ObserveRules(loaded, root, []string{fixtureRuleID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(artifact, append(raw, []byte("\n<!-- later edit -->\n")...), 0o600); err != nil {
+	for _, name := range []string{"order-line-rules.tei.md", "order.tei"} {
+		artifact := filepath.Join(root, "semantic", "sales", name)
+		raw, err := os.ReadFile(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(artifact, append(raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later, err := inputrecord.ObserveRules(loaded, root, []string{fixtureRuleID})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(observed.SourceArtifacts, later.SourceArtifacts) {
+		t.Fatalf("later edits changed the inventory of the original Load: before=%+v after=%+v",
+			observed.SourceArtifacts, later.SourceArtifacts)
 	}
 	after, err := inputrecord.FromLoad(loaded, opts)
 	if err != nil {

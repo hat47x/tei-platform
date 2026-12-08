@@ -6,6 +6,46 @@
 - 主な既存担当：[#1824 Studio](https://github.com/hat47x/tei-platform/issues/1824)、[#1124 Modeler](https://github.com/hat47x/tei-platform/issues/1124)、[#4515 Subject Pin](https://github.com/hat47x/tei-platform/issues/4515)、[#1158 共通Operation](https://github.com/hat47x/tei-platform/issues/1158)、[#1251 Plugin実呼出し](https://github.com/hat47x/tei-platform/issues/1251)、[#2831 セルフビルド](https://github.com/hat47x/tei-platform/issues/2831)、[#4583 Desktop Build Intent](https://github.com/hat47x/tei-platform/issues/4583)。
 - 接続先：[固定対象・高度ContextのDraft #4479](https://github.com/hat47x/tei-platform/pull/4479)、[#2509 外部AI Harness](https://github.com/hat47x/tei-platform/issues/2509)、[#2516 開示](https://github.com/hat47x/tei-platform/issues/2516)、[#2497 投影・逆写像](https://github.com/hat47x/tei-platform/issues/2497)、[#1180 Scenario](https://github.com/hat47x/tei-platform/issues/1180)、[#2514 独立Expected](https://github.com/hat47x/tei-platform/issues/2514)、[#4496 Data Workbench](https://github.com/hat47x/tei-platform/issues/4496)、[#3503 Interaction Flow](https://github.com/hat47x/tei-platform/issues/3503)、[SHO Composer #19](https://github.com/hat47x/sho-composer/issues/19)。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 本文の役割・設計判断](#1-本文の役割設計判断)
+- [2. 共通操作と三つの利用形態](#2-共通操作と三つの利用形態)
+- [3. 利用者と協業の分担](#3-利用者と協業の分担)
+- [4. 画面の情報設計：全体図を道案内として残す](#4-画面の情報設計全体図を道案内として残す)
+- [5. Focus・Pin・Task・Reviewの責務](#5-focuspintaskreviewの責務)
+- [6. AIへの受渡しと復帰](#6-aiへの受渡しと復帰)
+- [7. 初期縦断シナリオと独立Expected](#7-初期縦断シナリオと独立expected)
+- [8. 実装順とFit/Gap](#8-実装順とfitgap)
+- [9. 効果をどう測るか](#9-効果をどう測るか)
+- [10. 現在の事実と未採用事項](#10-現在の事実と未採用事項)
+- [11. 協業状態の境界：対象・版・根拠・受領を分ける](#11-協業状態の境界対象版根拠受領を分ける)
+- [12. 作業の交代と同時編集：最小の協業手順](#12-作業の交代と同時編集最小の協業手順)
+- [13. 協業パネル・レビューの最小表示](#13-協業パネルレビューの最小表示)
+- [14. 協業固有の独立Expected候補（UX-13〜22）](#14-協業固有の独立expected候補ux-1322)
+- [15. 次の最小縦断と採否保留事項](#15-次の最小縦断と採否保留事項)
+- [16. 2026-11-13 第3次横断統合：閲覧・固定対象の再確認・未保存編集を混ぜない](#16-2026-11-13-第3次横断統合閲覧固定対象の再確認未保存編集を混ぜない)
+- [17. 編集中の内容から生成AI・Buildへの版の橋渡し](#17-編集中の内容から生成aibuildへの版の橋渡し)
+- [18. 変更レビューの認知負荷と、複数AIの作業引継ぎ](#18-変更レビューの認知負荷と複数aiの作業引継ぎ)
+- [19. 第3次統合の独立Expectedと最小実装パケット](#19-第3次統合の独立expectedと最小実装パケット)
+- [20. 2026-11-14 横断統合：DesktopとWebで共通にする協業UX](#20-2026-11-14-横断統合desktopとwebで共通にする協業ux)
+- [21. 実DBの取得範囲を、人間とAIの説明へ正しく反映する](#21-実dbの取得範囲を人間とaiの説明へ正しく反映する)
+- [22. 協業の状態表示を既存の実操作へ結び付ける](#22-協業の状態表示を既存の実操作へ結び付ける)
+- [23. 最小実装パケット：Pin Aの裏InspectがBの作業を変えない](#23-最小実装パケットpin-aの裏inspectがbの作業を変えない)
+- [24. 11月14日の追加独立Expected（UX-35〜46）](#24-11月14日の追加独立expectedux-3546)
+- [25. 2026-11-14 第5次横断統合：Studioを「生成する一巡」と「使う一巡」](#25-2026-11-14-第5次横断統合studioを生成する一巡と使う一巡)
+- [26. Source診断から修正・再検証へ：人間とAIに共通の作業体験](#26-source診断から修正再検証へ人間とaiに共通の作業体験)
+- [27. 46のUX観点を、実行可能な3つの作業票に集約する](#27-46のux観点を実行可能な3つの作業票に集約する)
+- [28. 外部製品・環境を横断するときの保存責務と採否](#28-外部製品環境を横断するときの保存責務と採否)
+- [29. 2026-11-14 第6次横断統合：Pin実装の試験を「現在できること」に合わせる](#29-2026-11-14-第6次横断統合pin実装の試験を現在できることに合わせる)
+- [30. Previewでの「対象が確定した」をData Workbenchの更新権限へ流用しない](#30-previewでの対象が確定したをdata-workbenchの更新権限へ流用しない)
+- [31. AI引継ぎの4段階と、次に渡す実装票](#31-ai引継ぎの4段階と次に渡す実装票)
+- [32. 宣言的Schema・自己記述DSLを、人間とAIが共有する操作可能な投影へ](#32-宣言的schema自己記述dslを人間とaiが共有する操作可能な投影へ)
+- [33. 2026-11-19 現行Workbenchへの明示的な復帰操作と協業の一巡](#33-2026-11-19-現行workbenchへの明示的な復帰操作と協業の一巡)
+- [34. 協業を通常の作業に溶け込ませる：画面、引継ぎ、レビューの実装基準（2026-11-19）](#34-協業を通常の作業に溶け込ませる画面引継ぎレビューの実装基準2026-11-19)
+- [35. C-UX0の操作単位とフォーカス基準（2026-11-19）](#35-c-ux0の操作単位とフォーカス基準2026-11-19)
+
 ## 1. 本文の役割・設計判断
 
 本書は、人間向け画面、生成AI向け操作、両者の引継ぎを**利用体験として接続する**。Semantic Selectionの詳細契約は#4515とDraft #4479、Sourceの正本編集は#1124、Application Operation/Providerは#1158/#1251、実権限/副作用は#1174、Studio物理実装は#1824、セルフビルドは#2831の責務を維持する。ここで新しい統合Host、Task Registry、Meaning Store、Approval Engine、Harness Runner、第二のSelection Resolverを作らない。

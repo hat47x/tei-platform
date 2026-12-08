@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses } from "./collect-session.mjs";
+import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses, evaluateFailOn } from "./collect-session.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -768,4 +768,93 @@ test("refusals that do not name a missing property are not counted", () => {
     + ev({ type: "turn/end", seq: 3, data: { turn: 1, reason: { kind: "completed" } } });
   const out = collectSession(log);
   assert.equal(Object.keys(out.missingArgs).length, 0);
+});
+
+// --fail-on decides an exit code from the aggregates the summary already
+// reports. Each case below is written from the documented meaning of the key,
+// not read back from the function: errors counts results whose isError is
+// true, missingArgs:<tool> counts that tool's refusals, an unprefixed key
+// sums the error families whose name starts with it, and a limit equal to the
+// count holds (only strictly greater fails).
+
+test("--fail-on: a limit equal to the count holds", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=1");
+  assert.deepEqual(verdict, { exceeded: [] });
+});
+
+test("--fail-on: a count above the limit is named", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true)
+      + toolCallEvent(3, 1, 2, "call_2", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(4, 1, 2, "call_2", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=1");
+  assert.deepEqual(verdict, { exceeded: ["errors: 2 > 1"] });
+});
+
+test("--fail-on: errorCount is the same key as errors", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  assert.deepEqual(evaluateFailOn(out, "errorCount=1"), { exceeded: [] });
+  assert.deepEqual(evaluateFailOn(out, "errorCount=0"), { exceeded: ["errorCount: 1 > 0"] });
+});
+
+test("--fail-on: an error family is matched by prefix", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke once", true)
+      + toolCallEvent(3, 1, 2, "call_2", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(4, 1, 2, "call_2", "Error: it broke once", true));
+  const verdict = evaluateFailOn(out, "Error: it broke=1");
+  assert.equal(verdict.exceeded.length, 1);
+  assert.match(verdict.exceeded[0], /^Error: it broke: 2 > 1$/);
+});
+
+test("--fail-on: a key that matches nothing counts zero, so an invented key passes", () => {
+  // A key with no matching family cannot fail; the caller is expected to spell
+  // the key the way the summary reports it. This case states that limit so the
+  // behaviour is pinned rather than discovered.
+  const out = collectSession(SESSION_HEADER);
+  assert.deepEqual(evaluateFailOn(out, "no-such-family=0"), { exceeded: [] });
+});
+
+test("--fail-on: several limits report each exceeded one", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=0,unknownTools=0");
+  assert.deepEqual(verdict, { exceeded: ["errors: 1 > 0"] });
+});
+
+test("--fail-on: a spec without = is refused", () => {
+  assert.deepEqual(evaluateFailOn({}, "errors").error,
+    '--fail-on: expected <key>=<max>, got "errors"');
+});
+
+test("--fail-on: a negative or non-numeric max is refused", () => {
+  assert.match(evaluateFailOn({}, "errors=-1").error, /must be a non-negative number/);
+  assert.match(evaluateFailOn({}, "errors=x").error, /must be a non-negative number/);
+});
+
+test("--fail-on: an empty max reads as zero rather than as a refusal", () => {
+  // `Number("")` is 0, so `errors=` means "at most zero errors" instead of a
+  // malformed spec. Pinned because the difference decides an exit code.
+  assert.deepEqual(evaluateFailOn({}, "errors="), { exceeded: [] });
+  const one = { calls: [{ resultIsError: true }] };
+  assert.deepEqual(evaluateFailOn(one, "errors="), { exceeded: ["errors: 1 > 0"] });
+});
+
+test("--fail-on: an empty spec is refused, not silently satisfied", () => {
+  // `"".split(",")` yields one empty part, which has no `=`, so an empty flag
+  // value is reported the same way any malformed part is.
+  assert.equal(evaluateFailOn({}, "").error, '--fail-on: expected <key>=<max>, got ""');
 });
