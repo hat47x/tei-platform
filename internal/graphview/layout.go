@@ -144,6 +144,12 @@ type LayoutRequest struct {
 // Lay builds a Placement. It never removes a node from the projection; a node it
 // cannot place is reported and left without a point.
 func Lay(request LayoutRequest) (Placement, error) {
+	// A NaN bound passes every numeric comparison, so it must be refused
+	// explicitly: a canvas of undefined size would let the layouts place
+	// points that no renderer can draw.
+	if !isFinite(request.Bounds.Width) || !isFinite(request.Bounds.Height) || !isFinite(request.Bounds.Padding) {
+		return Placement{}, fmt.Errorf("graphview: bounds must be finite numbers")
+	}
 	if request.Bounds.Width <= 0 || request.Bounds.Height <= 0 || request.Bounds.Padding < 0 {
 		return Placement{}, fmt.Errorf("graphview: bounds require positive width and height and a non-negative padding")
 	}
@@ -554,14 +560,44 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 		// for, because the two mean different geographies.
 		return nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
 	}
-	offsetX := minX + (width-scale*spanX)/2
-	offsetY := minY + (height-scale*spanY)/2
+	// The rounded division can multiply the span back to a hair above the
+	// interior extent, which would put the far end past the bounds. Step the
+	// scale down until the fitted extent fits, so every placed point stays
+	// inside without clamping the drawing.
+	for (spanX > 0 && scale*spanX > width) || (spanY > 0 && scale*spanY > height) {
+		scale = math.Nextafter(scale, 0)
+		if scale <= 0 {
+			return nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
+		}
+	}
+	contentW := scale * spanX
+	contentH := scale * spanY
+	offsetX := minX + (width-contentW)/2
+	offsetY := minY + (height-contentH)/2
 	for _, entry := range placed {
-		points = append(points, Point{
-			ID: entry.id,
-			X:  round(offsetX + scale*(entry.position.X-minDeclX)),
-			Y:  round(offsetY + scale*(entry.position.Y-minDeclY)),
-		})
+		x := round(offsetX + scale*(entry.position.X-minDeclX))
+		y := round(offsetY + scale*(entry.position.Y-minDeclY))
+		if !isFinite(x) || !isFinite(y) {
+			// A huge declared extent can survive the fit in declared units
+			// yet overflow the drawing precision; drawing it would produce a
+			// placement no renderer or JSON document can carry.
+			return nil, nil, nil, fmt.Errorf("graphview: the fitted coordinates are not representable at drawing precision")
+		}
+		// The three-decimal rounding can move an edge-of-extent point by at
+		// most half a thousandth past the interior; pulling it back stays
+		// within the documented quantization budget (0.0005 per axis) and
+		// keeps every drawn point inside the bounds.
+		if x < minX {
+			x = minX
+		} else if x > minX+width {
+			x = minX + width
+		}
+		if y < minY {
+			y = minY
+		} else if y > minY+height {
+			y = minY + height
+		}
+		points = append(points, Point{ID: entry.id, X: x, Y: y})
 	}
 	sort.SliceStable(points, func(i, j int) bool { return points[i].ID < points[j].ID })
 	losses = append(losses, request.spacingLosses(points)...)
