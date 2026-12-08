@@ -473,7 +473,10 @@ func TestPersistenceAttachesARelationStorageDeclaration(t *testing.T) {
 	// storage is not derived.
 	stated := false
 	for _, limit := range envelope.Result.NotCovered {
-		if limit == "relation-storage-is-derived-but-a-relations-own-rows-are-not-read" {
+		// The projection derives the storage and reads no database; the rows are read only
+		// with a row source. The limit must say exactly that, not that the rows are never
+		// read.
+		if limit == "relation-storage-is-derived-here-and-its-rows-are-read-only-with-a-row-source" {
 			stated = true
 		}
 	}
