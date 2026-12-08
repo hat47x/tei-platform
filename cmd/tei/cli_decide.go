@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -536,8 +537,16 @@ func readDecisionRecords(decision workspace.DecisionTable, path string) ([]works
 		return nil, fmt.Errorf("decide: %w", err)
 	}
 	var file decideRecordFile
-	if err := json.Unmarshal(encoded, &file); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if err := decoder.Decode(&file); err != nil {
 		return nil, fmt.Errorf("decide: %s is not a JSON array of records: %w", path, err)
+	}
+	// Decode alone accepts a second JSON value; keep the original whole-file
+	// validation rather than accepting only a prefix of the input.
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("decide: %s has data after the JSON array of records", path)
 	}
 	records := make([]workspace.DecisionRecord, 0, len(file))
 	for index, object := range file {
@@ -576,14 +585,42 @@ func decideCellText(value any) (string, error) {
 			return "true", nil
 		}
 		return "false", nil
-	case float64:
-		// A JSON number arrives as a float. A decimal with a fraction is
-		// written exactly enough to round-trip; a whole number is written
-		// without a fraction, because `5000` and `5000.0` are the same number
-		// and the shorter spelling is the one a reader expects.
-		return strconv.FormatFloat(typed, 'f', -1, 64), nil
+	case json.Number:
+		return decisionJSONNumberText(typed)
 	}
 	return "", fmt.Errorf("the value %v is not a text, a number, a truth or null", value)
+}
+
+// decisionJSONNumberText preserves the exact decimal value of a JSON number.
+// The DSL number reader accepts decimal digits, not exponent notation. Expand
+// JSON exponent notation without a binary float or rounding. Bound expansion
+// explicitly so a short input cannot request an arbitrarily large allocation.
+func decisionJSONNumberText(number json.Number) (string, error) {
+	text := number.String()
+	i := strings.IndexAny(text, "eE")
+	if i < 0 {
+		return text, nil
+	}
+	exponent, err := strconv.Atoi(text[i+1:])
+	if err != nil || exponent < -10000 || exponent > 10000 {
+		return "", fmt.Errorf("JSON number %q has an exponent outside the supported range -10000..10000", text)
+	}
+	mantissa := text[:i]
+	sign := ""
+	if strings.HasPrefix(mantissa, "-") {
+		sign, mantissa = "-", mantissa[1:]
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+	point := len(whole) + exponent
+	switch {
+	case point <= 0:
+		return sign + "0." + strings.Repeat("0", -point) + digits, nil
+	case point >= len(digits):
+		return sign + digits + strings.Repeat("0", point-len(digits)), nil
+	default:
+		return sign + digits[:point] + "." + digits[point:], nil
+	}
 }
 
 // decideBatchReport is the JSON form of one decision applied to many records.
