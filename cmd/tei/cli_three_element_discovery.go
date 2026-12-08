@@ -44,7 +44,7 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "check-rows",
 		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file"},
+		OptionalFlags: []string{"rows", "rows-file", "rows-dsn"},
 		Output:        "tei.cli.three-element.check-rows/v0",
 	},
 	{

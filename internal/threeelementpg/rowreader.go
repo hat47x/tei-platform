@@ -1,0 +1,247 @@
+// Package threeelementpg reads rows for the Data elements a three-element model maps to
+// database tables.
+//
+// The model states the mapping or it does not. This reader uses only the declared tables
+// and columns: a model that declares no table is refused rather than having a name derived
+// from its identities, and a column is never read unless the model declares its attribute
+// on that element. A SELECT * would read columns the model never declared, which is the
+// same fault in the other direction.
+package threeelementpg
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"tei/internal/threeelement"
+)
+
+// Row set schema version for rows read from a database, distinct from the generator's.
+//
+// It matters that it differs: threeelement.CheckRows marks a row verdict vacuous when the
+// document carries the generator's version, because the generator made the keys distinct.
+// Rows read from a database were not made distinct by anything, so their verdict is
+// evidence about that data.
+const rowSetSchemaVersion = "tei.three-element.row-set/postgres/v0"
+
+// ErrNoPersistenceMapping is returned when the model declares no table, so there is
+// nothing to read and deriving one would invent a declaration the model never made.
+var ErrNoPersistenceMapping = errors.New("the model declares no persistence mapping")
+
+// ErrTableReadFailed wraps a failed read of one mapped table.
+var ErrTableReadFailed = errors.New("table read failed")
+
+// ReadOptions bounds the read.
+type ReadOptions struct {
+	// RowsPerElement is the most rows read from each mapped table. It must be positive:
+	// the caller decides how much data to judge, and a default would hide that choice.
+	RowsPerElement int
+}
+
+// What the read does not establish. Values, not prose.
+const (
+	// NotCoveredValueMeaning: the columns hold what the schema holds.
+	NotCoveredValueMeaning = "the-columns-hold-what-the-schema-holds-not-what-the-business-means"
+	// NotCoveredUndeclaredColumns: only declared columns are read.
+	NotCoveredUndeclaredColumns = "columns-the-model-does-not-declare-are-not-read"
+	// NotCoveredCoverage: the read is bounded, so it is a sample.
+	NotCoveredCoverage = "the-read-is-bounded-so-it-is-a-sample-not-the-whole-table"
+)
+
+// NotCoveredValues returns the closed list of what a read does not establish.
+func NotCoveredValues() []string {
+	return []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage}
+}
+
+// ReadRows reads up to options.RowsPerElement rows from each table the model declares, and
+// returns them in the shape the row check judges.
+//
+// It returns the mapping it used, so a caller can see which elements it read and which it
+// did not. An element the model declares no table for contributes no rows and is named in
+// the mapping's UnmappedData; it is not an error, because the model simply states nothing
+// about it.
+func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementModel,
+	options ReadOptions) (threeelement.GeneratedDataset, threeelement.PersistenceMapping, error) {
+
+	mapping := threeelement.DerivePersistenceMapping(model)
+	if options.RowsPerElement <= 0 {
+		return threeelement.GeneratedDataset{}, mapping, fmt.Errorf(
+			"the read needs a positive row bound, got %d", options.RowsPerElement)
+	}
+	if !mapping.Mapped {
+		// The model states nothing about where its rows live. Deriving a table name from
+		// the identity would be this reader inventing that declaration.
+		return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: %d Data element(s) declare no table",
+			ErrNoPersistenceMapping, len(mapping.UnmappedData))
+	}
+
+	limits := []string{
+		"the-rows-were-read-from-a-database-not-generated-so-their-key-verdict-is-evidence-about-that-data",
+		"the-read-follows-the-declared-mapping-and-nothing-else",
+	}
+
+	dataset := threeelement.GeneratedDataset{
+		SchemaVersion:    rowSetSchemaVersion,
+		ModelID:          model.ModelID,
+		ModelFingerprint: threeelement.ModelFingerprint(model),
+		Rows:             []threeelement.GeneratedRow{},
+		NotCovered:       NotCoveredValues(),
+		AuthorityLimits:  limits,
+	}
+
+	for _, table := range mapping.Tables {
+		rows, err := readTable(ctx, db, model, table, options.RowsPerElement)
+		if err != nil {
+			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: %s (%s): %w",
+				ErrTableReadFailed, table.DataID, table.Table, err)
+		}
+		dataset.Rows = append(dataset.Rows, rows...)
+	}
+
+	dataset.RowsPerData = options.RowsPerElement
+	return dataset, mapping, nil
+}
+
+// readTable reads the declared columns of one table. The column list is built from the
+// model's declarations, so a column the model does not name is never selected.
+func readTable(ctx context.Context, db *sql.DB, model threeelement.ThreeElementModel,
+	table threeelement.PersistenceTable, limit int) ([]threeelement.GeneratedRow, error) {
+
+	if len(table.Columns) == 0 {
+		// An element with no attributes has no declared column, so there is nothing to
+		// select and inventing one is adding a declaration the model does not make.
+		return nil, nil
+	}
+
+	// Identifiers come from the model, not from a caller's string, but they still go
+	// through a quoting step so a name that needs quoting is read and a name that is
+	// plainly unsafe is refused rather than interpolated.
+	columnList := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		quoted, err := quoteIdentifier(column.Column)
+		if err != nil {
+			return nil, fmt.Errorf("column %q: %w", column.Column, err)
+		}
+		columnList = append(columnList, quoted)
+	}
+	quotedTable, err := quoteIdentifier(table.Table)
+	if err != nil {
+		return nil, fmt.Errorf("table %q: %w", table.Table, err)
+	}
+
+	query := fmt.Sprintf("SELECT %s FROM %s LIMIT %d",
+		strings.Join(columnList, ", "), quotedTable, limit)
+	readRows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = readRows.Close() }()
+
+	// The declared type of each column, so a rendered value carries it and the row check
+	// can compare against what the model states. Looked up from the model, never guessed.
+	types := declaredTypesOf(model, table.DataID)
+
+	out := []threeelement.GeneratedRow{}
+	index := 0
+	for readRows.Next() {
+		cells := make([]any, len(table.Columns))
+		destinations := make([]any, len(table.Columns))
+		for i := range cells {
+			destinations[i] = &cells[i]
+		}
+		if err := readRows.Scan(destinations...); err != nil {
+			return nil, err
+		}
+		values := make([]threeelement.GeneratedValue, 0, len(table.Columns))
+		for i, column := range table.Columns {
+			values = append(values, threeelement.GeneratedValue{
+				Attribute: column.Attribute,
+				Type:      types[column.Attribute],
+				Value:     renderCell(cells[i]),
+			})
+		}
+		out = append(out, threeelement.GeneratedRow{
+			DataID: table.DataID,
+			Index:  index,
+			Values: values,
+		})
+		index++
+	}
+	if err := readRows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// declaredTypesOf returns the declared type of each attribute of one Data element.
+//
+// A value read from a database still has to be judged against the type the model states,
+// so this is a lookup of the model's own declarations, not a guess.
+func declaredTypesOf(model threeelement.ThreeElementModel, dataID string) map[string]string {
+	types := map[string]string{}
+	for _, element := range model.DataElements {
+		if element.ID != dataID {
+			continue
+		}
+		for _, attribute := range element.Attributes {
+			types[attribute.ID] = attribute.Type
+		}
+	}
+	return types
+}
+
+// renderCell turns one scanned value into the string the row check compares against the
+// declared type.
+//
+// A nil becomes the empty string, which the row check reads as absence rather than as a
+// value, so a null in a non-nullable column is reported as exactly that.
+func renderCell(cell any) string {
+	switch typed := cell.(type) {
+	case nil:
+		return ""
+	case []byte:
+		return string(typed)
+	case string:
+		return typed
+	case bool:
+		if typed {
+			return "true"
+		}
+		return "false"
+	case time.Time:
+		// RFC3339 is unambiguous and the declared type check accepts it for a date.
+		return typed.UTC().Format(time.RFC3339)
+	case float64:
+		// A float with no fractional part renders without one, so a number column holding
+		// 3 renders "3" rather than "3.000000".
+		if typed == float64(int64(typed)) {
+			return fmt.Sprintf("%d", int64(typed))
+		}
+		return fmt.Sprintf("%v", typed)
+	default:
+		return fmt.Sprintf("%v", typed)
+	}
+}
+
+// quoteIdentifier quotes a SQL identifier, refusing one that cannot be quoted safely.
+//
+// The names come from the model, not from a caller's free text, but a model is a document
+// a developer writes, so a name containing a quote or a NUL is refused rather than
+// interpolated.
+func quoteIdentifier(name string) (string, error) {
+	if name == "" {
+		return "", fmt.Errorf("empty identifier")
+	}
+	if strings.ContainsRune(name, 0) {
+		return "", fmt.Errorf("identifier contains a NUL")
+	}
+	if strings.ContainsAny(name, "\"") {
+		// A quote inside the name would need doubling; refuse instead of guessing whether
+		// the caller meant it.
+		return "", fmt.Errorf("identifier contains a quote")
+	}
+	return "\"" + name + "\"", nil
+}
