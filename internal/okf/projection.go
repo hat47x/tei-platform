@@ -59,14 +59,18 @@ type Candidate struct {
 	Kind CandidateKind `json:"candidateKind"`
 	// ProposedID is not a TEI Meaning ID, a SHO Document ID, or an accepted ID. It is
 	// unique within a projection: when the same ID would repeat (duplicate
-	// sources[].id, two links to one target, duplicate concept IDs) the second and
-	// later occurrences get "~2", "~3", ... in candidate order.
+	// sources[].id, duplicate concept IDs) later occurrences get the first free
+	// "~2", "~3", ... in candidate order. Links from one concept to one target are
+	// a single relation (see LinkCount), so they do not repeat.
 	ProposedID string            `json:"proposedId"`
 	Source     CandidateEvidence `json:"source"`
 	// Basis states what the document literally said that produced the candidate.
 	// Constant text is not repeated per candidate: see Projection.Admission and
 	// Projection.RequiresReviewByKind.
 	Basis string `json:"basis"`
+	// LinkCount is, for a relation candidate, how many body links of the source
+	// concept resolve to the target; Source is the first of them.
+	LinkCount int `json:"linkCount,omitempty"`
 }
 
 // CandidateEvidence points at the bytes a candidate was derived from.
@@ -241,7 +245,7 @@ func Project(bundle *Bundle) Projection {
 		if concept.Computation != nil || concept.Executor != nil || concept.Attester != nil || concept.Runtime != "" {
 			own = append(own, computationCandidate(concept))
 		}
-		relations := relationCandidates(concept, byPath)
+		relations, linksProjected := relationCandidates(concept, byPath)
 		own = append(own, relations...)
 		sort.SliceStable(own, func(i, j int) bool {
 			if own[i].Kind != own[j].Kind {
@@ -267,7 +271,7 @@ func Project(bundle *Bundle) Projection {
 			seenIDs[candidate.ProposedID] = true
 			projection.Candidates = append(projection.Candidates, candidate)
 		}
-		projection.Losses = append(projection.Losses, conceptLosses(concept, len(relations))...)
+		projection.Losses = append(projection.Losses, conceptLosses(concept, linksProjected)...)
 	}
 	projection.CandidateSetComplete = bundle.Completeness.Complete && notProjected == 0
 	projection.Losses = append(projection.Losses, bundleLosses(bundle)...)
@@ -381,8 +385,10 @@ func computationCandidate(concept *Concept) Candidate {
 // here. A link that resolves to nothing, to a URL, to a non-concept file, to a
 // concept outside a partial read, or ambiguously is not proposed; conceptLosses
 // counts it.
-func relationCandidates(concept *Concept, byPath map[string]*Concept) []Candidate {
+func relationCandidates(concept *Concept, byPath map[string]*Concept) ([]Candidate, int) {
 	var out []Candidate
+	at := map[string]int{} // target concept ID -> index in out
+	projected := 0
 	for _, link := range concept.Links {
 		ref := link.ref
 		if (ref.Resolution != ResolutionDocumentRelative && ref.Resolution != ResolutionBundleRoot) || len(ref.Resolved) != 1 {
@@ -392,16 +398,30 @@ func relationCandidates(concept *Concept, byPath map[string]*Concept) []Candidat
 		if target == nil {
 			continue
 		}
+		projected++
+		// One relation per (from, to): the first link is the evidence, the rest
+		// only raise LinkCount.
+		if index, ok := at[target.ConceptID]; ok {
+			out[index].LinkCount++
+			continue
+		}
 		ev := evidence(concept, "body-link")
 		ev.Line, ev.Target = link.Line, link.Target
+		at[target.ConceptID] = len(out)
 		out = append(out, Candidate{
 			Kind:       CandidateRelation,
 			ProposedID: "candidate:" + concept.ConceptID + "->" + target.ConceptID,
 			Source:     ev,
 			Basis:      "the body links " + quoteKey(clipBasis(link.Text)) + " to " + quoteKey(clipBasis(target.ConceptID)),
+			LinkCount:  1,
 		})
 	}
-	return out
+	for i := range out {
+		if out[i].LinkCount > 1 {
+			out[i].Basis += " (" + itoa(out[i].LinkCount) + " body links to this concept; the first is the evidence)"
+		}
+	}
+	return out, projected
 }
 
 // conceptLosses lists what one concept's candidates do not carry. projectedLinks is
