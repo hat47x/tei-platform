@@ -98,7 +98,7 @@ func ApplyOrderedDecision(
 	if err != nil {
 		return DecisionOrderedInference{}, err
 	}
-	return applyOrderedDecision(tables, table, record, merged, map[core.CanonicalID]bool{})
+	return applyOrderedDecision(tables, table, func(core.CanonicalID) DecisionRecord { return record }, merged, map[core.CanonicalID]bool{})
 }
 
 // prepareOrderedDecision validates the reachable declaration graph independently
@@ -271,7 +271,7 @@ func validateOrderedBindings(table DecisionTable, bindings []DecisionAnswerBindi
 func applyOrderedDecision(
 	tables DecisionTables,
 	table DecisionTable,
-	record DecisionRecord,
+	recordFor func(core.CanonicalID) DecisionRecord,
 	bindings []DecisionAnswerBinding,
 	onCycle map[core.CanonicalID]bool,
 ) (DecisionOrderedInference, error) {
@@ -286,8 +286,9 @@ func applyOrderedDecision(
 	defer delete(onCycle, table.Operator)
 
 	out := DecisionOrderedInference{Operator: table.Operator}
-	// Each predecessor reads the original record. Only the final decision reads
-	// the record augmented with the bindings.
+	// Each decision starts from its own original inputs for this row. Only its
+	// local copy is augmented by the feeds that reach this decision.
+	record := recordFor(table.Operator)
 	targetRecord := make(DecisionRecord, len(record)+len(bindings))
 	for name, value := range record {
 		targetRecord[name] = value
@@ -309,7 +310,7 @@ func applyOrderedDecision(
 			if err != nil {
 				return DecisionOrderedInference{}, err
 			}
-			nested, err := applyOrderedDecision(tables, predecessor, record, feeds, onCycle)
+			nested, err := applyOrderedDecision(tables, predecessor, recordFor, feeds, onCycle)
 			if err != nil {
 				return DecisionOrderedInference{}, err
 			}
@@ -422,16 +423,50 @@ func ApplyOrderedDecisionToRecords(
 	records []DecisionRecord,
 	bindings []DecisionAnswerBinding,
 ) (DecisionOrderedBatch, error) {
+	return applyOrderedDecisionBatch(tables, operator, len(records), func(index int, _ core.CanonicalID) DecisionRecord {
+		return records[index]
+	}, bindings)
+}
+
+// DecisionScopedRecord is one row's inputs, partitioned by the operator that
+// declares them. Different operators may have the same local input name
+// without reading the same attribute. An absent scope or input is unread;
+// there is no fallback to a different operator's record.
+type DecisionScopedRecord map[core.CanonicalID]DecisionRecord
+
+// ApplyOrderedDecisionToScopedRecords uses the same evaluator and graph
+// validation as the flat-record entry. A provider resolves attribute identity
+// before this boundary; the evaluator consumes only operator-local values.
+func ApplyOrderedDecisionToScopedRecords(
+	tables DecisionTables,
+	operator core.CanonicalID,
+	records []DecisionScopedRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedBatch, error) {
+	return applyOrderedDecisionBatch(tables, operator, len(records), func(index int, id core.CanonicalID) DecisionRecord {
+		return records[index][id]
+	}, bindings)
+}
+
+func applyOrderedDecisionBatch(
+	tables DecisionTables,
+	operator core.CanonicalID,
+	count int,
+	recordFor func(int, core.CanonicalID) DecisionRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedBatch, error) {
 	table, merged, err := prepareOrderedDecision(tables, operator, bindings)
 	if err != nil {
 		return DecisionOrderedBatch{}, err
 	}
 	batch := DecisionOrderedBatch{
 		Decision: operator,
-		Records:  make([]DecisionOrderedBatchRecord, 0, len(records)),
+		Records:  make([]DecisionOrderedBatchRecord, 0, count),
 	}
-	for index, record := range records {
-		ordered, err := applyOrderedDecision(tables, table, record, merged, map[core.CanonicalID]bool{})
+	for index := 0; index < count; index++ {
+		ordered, err := applyOrderedDecision(tables, table, func(id core.CanonicalID) DecisionRecord {
+			return recordFor(index, id)
+		}, merged, map[core.CanonicalID]bool{})
 		if err != nil {
 			return DecisionOrderedBatch{}, fmt.Errorf("record %d: %w", index, err)
 		}
