@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -708,24 +709,25 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// document does not carry would print as missing, and a reader could not
 		// tell a business gap from a forgotten fetch. The check names the fields
 		// instead, and the caller decides whether to render anyway.
-		if document.Source.Template != nil {
-			asset := *document.Source.Template
-			content, err := os.ReadFile(asset.Path)
-			if err != nil {
-				return fail("VIEW_FAILED", "view -template: "+err.Error(), 1)
-			}
-			semantics, err := reportmedia.TemplateSemanticsOf(asset, content)
+		//
+		// The check runs only when the asset's semantics can actually be read.
+		// A missing asset, or one whose bytes cannot be read here, is not a
+		// licence question: the semantics are an extra statement about the
+		// layout, and their absence stops nothing.
+		if document.Source.Template != nil && !document.Source.Template.Missing {
+			assetPath := filepath.Join(*root, document.Source.Template.Path)
+			content, err := os.ReadFile(assetPath)
 			if err == nil {
-				check := reportmedia.CheckTemplate(document, semantics)
-				if !check.OK() {
-					return fail("VIEW_FAILED",
-						"the template requires "+strings.Join(check.Missing, ", ")+
-							" which the report does not carry", 1)
+				semantics, err := reportmedia.TemplateSemanticsOf(*document.Source.Template, content)
+				if err == nil {
+					check := reportmedia.CheckTemplate(document, semantics)
+					if !check.OK() {
+						return fail("VIEW_FAILED",
+							"the template requires "+strings.Join(check.Missing, ", ")+
+								" which the report does not carry", 1)
+					}
 				}
 			}
-			// A template whose semantics cannot be read does not stop the
-			// render: the semantics are an extra statement about the layout,
-			// not a licence to print.
 		}
 		layout := reportmedia.LayoutOptions{Book: *reportBook}
 		if *reportFont != "" {
