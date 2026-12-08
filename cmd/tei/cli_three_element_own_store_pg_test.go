@@ -342,10 +342,12 @@ func TestCheckRowsStatesTheDatabaseBoundItApplied(t *testing.T) {
 		t.Fatalf("the answer does not state the applied bound: %v", got["joined"])
 	}
 
-	// -db-limit 0 means no LIMIT, and the answer says so instead of claiming a bound.
+	// -db-limit 0 means no LIMIT. The read then compares what it got with the table's own
+	// count, so the answer states whether every row was seen rather than only saying that
+	// no limit was applied.
 	got = runCheckRows(t, "-db-limit", "0")
-	if !strings.Contains(got["joined"].(string), "no-limit-was-applied") {
-		t.Fatalf("the unbounded read does not say it applied no limit: %v", got["joined"])
+	if !strings.Contains(got["joined"].(string), "every row the table has was read") {
+		t.Fatalf("the unbounded read does not state that it saw every row: %v", got["joined"])
 	}
 }
 
