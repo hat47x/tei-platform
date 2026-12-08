@@ -234,7 +234,7 @@ func Project(bundle *Bundle) Projection {
 			conceptBack[concept.ConceptID] = concept.Path + " (" + concept.Digest + ")"
 		}
 		var own []Candidate
-		if concept.Type != "" {
+		if namesAKind(concept) {
 			own = append(own, subjectCandidate(concept))
 		}
 		own = append(own, sourceCandidates(concept)...)
@@ -404,6 +404,10 @@ func relationCandidates(concept *Concept, byPath map[string]*Concept) []Candidat
 	return out
 }
 
+// namesAKind is the one rule for both the subject candidate and its loss: only a
+// type the Reader classified as a string names a kind.
+func namesAKind(concept *Concept) bool { return concept.TypeClass == "string" }
+
 // conceptLosses lists what one concept's candidates do not carry. projectedLinks is
 // the number of body links that became relation candidates. Diagnostics are reported
 // by diagnosticLosses.
@@ -414,9 +418,12 @@ func conceptLosses(concept *Concept, projectedLinks int) []Loss {
 	}
 	losses := []Loss{loss("description, body prose, tables, fenced code (count), type classification and the computation-section marker",
 		"the projection proposes subjects, sources, relations and contracts; it does not translate prose into TEI statements")}
-	if concept.Type == "" {
-		losses = append(losses, loss("no subject candidate: the concept has no type (type class "+quoteKey(concept.TypeClass)+")",
-			"a subject candidate quotes the declared type; a missing or empty type is a format error, so nothing is proposed"))
+	if !namesAKind(concept) {
+		reason := "a subject candidate quotes the declared type; a missing, empty or non-string type is a format error, so nothing is proposed"
+		if concept.TypeClass == "blank" {
+			reason = "a subject candidate quotes the declared type; a whitespace-only type is a non-empty string but names no kind, so nothing is proposed"
+		}
+		losses = append(losses, loss("no subject candidate: the concept's type names no kind (type class "+quoteKey(concept.TypeClass)+")", reason))
 	}
 	if !concept.FormatConformant {
 		losses = append(losses, loss("this document's format errors",

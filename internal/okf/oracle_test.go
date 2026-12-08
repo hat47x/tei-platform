@@ -47,9 +47,6 @@ type oracleGap struct {
 // Every pin is a Reader-vs-oracle disagreement; the oracle is never edited to
 // match the Reader.
 var oracleKnownGaps = map[string]oracleGap{
-	"OKF-K1C-F06": {map[string]string{
-		"formatConformant": "oracle=true reader=false",
-	}, "Reader side stricter than spec: whitespace-only type rejected (TYPE_EMPTY); oracle D3 (should) follows the literal 'non-empty' of spec 11(2)."},
 	"OKF-K1C-L01": {map[string]string{
 		"concepts.functions/links.links":                  "oracle=[[/data/order.md data/order] [./submit.md functions/submit] [../business/submit.md business/submit] [submit.md functions/submit] [../data/order.md#attrs data/order]] reader=[[/data/order.md data/order] [./submit.md functions/submit] [../business/submit.md business/submit] [submit.md functions/submit]]",
 		"concepts.functions/links.unresolvedTargetsAsSet": "oracle=[../missing/concept.md /missing/abs.md] reader=[../data/order.md#attrs ../missing/concept.md /inline/missing.md /missing/abs.md]",

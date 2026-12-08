@@ -196,7 +196,7 @@ func completenessBundle() *Bundle {
 	}
 	x := Concept{
 		ConceptID: "x", Path: "x.md", Digest: "sha256:x",
-		Type: "Note", TypeClass: "known", Title: "T", Description: "D",
+		Type: "Note", TypeClass: "string", Title: "T", Description: "D",
 		Resource: "r.md", ResourceResolution: ResolutionDocumentRelative, ResourceResolved: []string{"r.md"},
 		Tags:   []string{"t1"},
 		Status: "draft", StatusAbsent: true,
@@ -225,7 +225,7 @@ func completenessBundle() *Bundle {
 		FormatConformant: false,
 		Diagnostics:      []Diagnostic{diag(CodeStatusAbsent, "x")},
 	}
-	y := Concept{ConceptID: "y", Path: "y.md", Digest: "sha256:y", Type: "Note", Status: "stable", Stale: "absent", TrustTierLabel: "unverified", FormatConformant: true}
+	y := Concept{ConceptID: "y", Path: "y.md", Digest: "sha256:y", Type: "Note", TypeClass: "string", Status: "stable", Stale: "absent", TrustTierLabel: "unverified", FormatConformant: true}
 	return &Bundle{
 		OkfVersion: "0.2", Revision: Revision{Algorithm: "sha256", Value: "v", Scope: "complete"},
 		Concepts:             []Concept{x, y},

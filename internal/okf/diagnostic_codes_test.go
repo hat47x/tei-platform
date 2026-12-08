@@ -22,6 +22,7 @@ func TestDiagnosticCodesAreTheContractWords(t *testing.T) {
 		{"YAML_NOT_MAPPING", CodeYAMLNotMapping, "YAML_NOT_MAPPING"},
 		{"TYPE_MISSING", CodeTypeMissing, "TYPE_MISSING"},
 		{"TYPE_EMPTY", CodeTypeEmpty, "TYPE_EMPTY"},
+		{"TYPE_BLANK", CodeTypeBlank, "TYPE_BLANK"},
 		{"TYPE_NOT_STRING", CodeTypeNotString, "TYPE_NOT_STRING"},
 		{"INDEX_FRONTMATTER_NOT_ROOT", CodeIndexFrontmatterRoot, "INDEX_FRONTMATTER_NOT_ROOT"},
 		{"FILE_NOT_UTF8", CodeFileNotUTF8, "FILE_NOT_UTF8"},
