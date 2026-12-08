@@ -1,0 +1,49 @@
+# 実PostgreSQL上の実Workspaceで `tei recipes` を検収する（2026-12-09）
+
+- 対象: 標準Recipeの構成状態投影（[設計](../../design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md)）
+- 位置づけ: **実行記録と実測**。Owner の意味受理・製品受入ではない。
+- 対応: #1127（実DBでの標準CRUD）、#3796（標準構成の製品受入）の実DB側の一部
+- 実行環境: Windows、Go 1.27.0、実HEAD `ae055f0d9` の worktree、実PostgreSQL 17.12（`localhost:5432`）
+
+## 1. 何を検収したか
+
+これまで `tei recipes` の検収は合成fixtureと参照Workspace（`reference/workspace`）で行ってきた。実DB受入を達成するため、**実PostgreSQLを必要とする実Workspace（`examples/stock-ledger`）で、同じ投影を検収した**。
+
+stock-ledger は実DBのDDLを同じ宣言から生成する Workspace であり、実PostgreSQL上の実DB（`tei_stock_ledger_e2e`、使い捨て）に対して、実CLI（`tei view -environment`）の実DB受入試験が既にある（`cmd/tei/stock_ledger_pg_test.go`）。本記録は、その同じ実DB・同じWorkspaceに対して **`tei recipes` が何を返すか**を実測したものである。
+
+## 2. 実行手順と生データ
+
+| 手順 | 結果 |
+| --- | --- |
+| 使い捨てDB `tei_stock_ledger_e2e` を作成（Goドライバ経由、psql不要） | created |
+| 実DB受入試験 `TestStockLedgerReadsRealPostgresThroughTheProductCLI` | **PASS（10.93秒・再実行 4.96秒、7サブテスト、SKIP なし）** |
+| `tei recipes -workspace examples/stock-ledger` | `raw/recipes-stock-ledger.json` |
+| 同コマンドの2回目 | `raw/recipes-stock-ledger-second-run.json` — **同一バイト（決定性）** |
+
+SKIP は成功ではないという規則（stock-ledger README）に従い、DSN を設定して実行し、SKIP が残らないことを確かめた。
+
+## 3. 実測
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | **4 Data すべて `usable`**（`stock.movement`・`stock.stock_count`・`stock.stock_item`・`stock.warehouse`） |
+| 操作 | 計16件（各Dataに `list`・`read`・`create`・`update`） |
+| `unreached` | 0件（このWorkspaceの宣言は、実DBのDDLに対応するpersistence mappingをすべて持つ） |
+| `proposals` | 0件（届かなかった宣言がないため。空リストとして `[]` が返る） |
+| `undeclared` | 1件 — `stock.warehouse` は宣言が無く、`summary.undeclared` に数えられている |
+| 規則 | v6、`authorityLimits` 6語（`composition-status-is-not-execution-authority` を含む） |
+| 決定性 | 2回実行で同一バイト |
+
+## 4. この検収が示すこと
+
+- **実DBのDDLと同じ宣言から読む実Workspaceで、`tei recipes` が機能する。** 合成fixtureだけではなく、実DBを必要とする実Workspaceでも同じ規則（v6）が同じ形で返る。
+- **宣言が完全なWorkspaceでは、提案（`proposals`）が空になる**ことが正しい挙動である。届かなかった宣言がないのに提案を出すのは、読者を誘導するだけである。空リスト `[]` は「無い」という答えであり、欄の欠落ではない。
+- **宣言の無いData（`stock.warehouse`）は `undeclared` として数えられる。** 導出はされるが設計が名指していないDataが報告から消えないことは、#7800までの「黙って消えない」規則と同じである。
+- **実DBと実CLIの両方を通る一つの受入**で、投影が意味の正本（実Workspaceの宣言）と実DBの実体（DDL）の両方に結びつくことを確認した。
+
+## 5. この検収が示さないこと
+
+- **実行許可。** `usable` は「`list` と `read` が導出された」以上の意味を持たない。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。
+- **実DBへの書込み。** この検収は読み取り専用投影の実DB受入であり、書込みの実DB受入（`tools/reference-stock-movement-slice`、#7915のROS 2ノード経由の判定）は既存の別証拠と担当が異なる。
+- **Owner の意味受理。** 宣言・DDL・実DBの業務上の正しさはOwnerが受理するもので、本検収は読み取り専用投影の振る舞いの範囲に限る。
+- **実画面。** Workbench 画面への接続は別の増分（調査記録 `RECIPES_WORKBENCH_UI_SCOPE_SURVEY_2026-12-09.md` が範囲を確定済み）。
