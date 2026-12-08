@@ -46,7 +46,7 @@ func templateTable() reportmedia.Table {
 }
 func TestXLSXIntoTemplateFillsTheRowsUnderTheMatchedHeader(t *testing.T) {
 	original := templateHeader() + `<row r="3"/>`
-	out, err := reportmedia.XLSXIntoTemplate(templateTable(), templateWorkbook(original))
+	out, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, templateWorkbook(original))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,14 +60,36 @@ func TestXLSXIntoTemplateFillsTheRowsUnderTheMatchedHeader(t *testing.T) {
 		t.Fatal("stale dimension retained")
 	}
 }
+func TestXLSXIntoTemplatePlacesTheNotesAfterTheRows(t *testing.T) {
+	original := templateHeader() + `<row r="3"/>`
+	table := templateTable()
+	table.Rows = nil
+	out, err := reportmedia.XLSXIntoTemplate(table, []string{" not read ", "layout <loss>"}, templateWorkbook(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := xlsxSheet(t, out)
+	want := original + `<row r="4"><c r="A4" t="inlineStr"><is><t xml:space="preserve"> not read </t></is></c></row>` + `<row r="5"><c r="A5" t="inlineStr"><is><t xml:space="preserve">layout &lt;loss&gt;</t></is></c></row>`
+	if !strings.Contains(sheet, want) {
+		t.Fatalf("missing rows %s in %s", want, sheet)
+	}
+	table = templateTable()
+	out, err = reportmedia.XLSXIntoTemplate(table, []string{"note"}, templateWorkbook(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sheet = xlsxSheet(t, out); !strings.Contains(sheet, `<row r="6"><c r="A6" t="inlineStr"><is><t xml:space="preserve">note</t></is></c></row>`) {
+		t.Fatal(sheet)
+	}
+}
 func TestXLSXIntoTemplateRefusesContentBelowTheMatchedHeader(t *testing.T) {
-	_, err := reportmedia.XLSXIntoTemplate(templateTable(), templateWorkbook(templateHeader()+`<row r="3"><c r="A3" t="str"><v>合計</v></c></row>`))
+	_, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, templateWorkbook(templateHeader()+`<row r="3"><c r="A3" t="str"><v>合計</v></c></row>`))
 	if !errors.Is(err, reportmedia.ErrInvalidTemplate) || !strings.Contains(err.Error(), "row 3") {
 		t.Fatal(err)
 	}
 }
 func TestXLSXIntoTemplateRefusesWhenNoRowNamesTheColumns(t *testing.T) {
-	_, err := reportmedia.XLSXIntoTemplate(templateTable(), templateWorkbook(strings.ReplaceAll(templateHeader(), "quantity", "price")))
+	_, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, templateWorkbook(strings.ReplaceAll(templateHeader(), "quantity", "price")))
 	if !errors.Is(err, reportmedia.ErrInvalidTemplate) || !strings.Contains(err.Error(), "quantity") {
 		t.Fatal(err)
 	}
@@ -75,7 +97,7 @@ func TestXLSXIntoTemplateRefusesWhenNoRowNamesTheColumns(t *testing.T) {
 func TestXLSXIntoTemplateReadsASharedStringsHeader(t *testing.T) {
 	rows := `<row r="1"><c r="C1" t="s"><v>0</v></c><c r="D1" t="s"><v>1</v></c></row>`
 	table := reportmedia.Table{Columns: []string{"品目", "数量"}, Rows: [][]reportmedia.Cell{{reportmedia.Value("a"), reportmedia.Value("1")}}}
-	out, err := reportmedia.XLSXIntoTemplate(table, templateWorkbook(rows, `<si><t>品目</t></si>`, `<si><t>数量</t></si>`))
+	out, err := reportmedia.XLSXIntoTemplate(table, nil, templateWorkbook(rows, `<si><t>品目</t></si>`, `<si><t>数量</t></si>`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +107,7 @@ func TestXLSXIntoTemplateReadsASharedStringsHeader(t *testing.T) {
 }
 func TestXLSXIntoTemplateKeepsEveryOtherEntryByteForByte(t *testing.T) {
 	input := templateWorkbook(templateHeader())
-	out, err := reportmedia.XLSXIntoTemplate(templateTable(), input)
+	out, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,17 +119,17 @@ func TestXLSXIntoTemplateKeepsEveryOtherEntryByteForByte(t *testing.T) {
 }
 func TestXLSXIntoTemplateIsDeterministic(t *testing.T) {
 	input := templateWorkbook(templateHeader())
-	a, err := reportmedia.XLSXIntoTemplate(templateTable(), input)
+	a, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := reportmedia.XLSXIntoTemplate(templateTable(), input)
+	b, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, input)
 	if err != nil || !bytes.Equal(a, b) {
 		t.Fatal(err)
 	}
 }
 func TestXLSXIntoTemplateRefusesBytesThatAreNotAWorkbook(t *testing.T) {
-	_, err := reportmedia.XLSXIntoTemplate(templateTable(), []byte("not a workbook"))
+	_, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, []byte("not a workbook"))
 	if !errors.Is(err, reportmedia.ErrInvalidTemplate) {
 		t.Fatal(err)
 	}
@@ -120,7 +142,7 @@ func TestXLSXIntoTemplateRefusesATemplateWithoutTheWorksheetMapping(t *testing.T
 		fmt.Fprint(w, body)
 	}
 	z.Close()
-	_, err := reportmedia.XLSXIntoTemplate(templateTable(), b.Bytes())
+	_, err := reportmedia.XLSXIntoTemplate(templateTable(), nil, b.Bytes())
 	if !errors.Is(err, reportmedia.ErrInvalidTemplate) {
 		t.Fatal(err)
 	}

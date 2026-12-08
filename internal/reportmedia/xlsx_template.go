@@ -44,9 +44,9 @@ type templateRow struct {
 	Cells  []templateCell `xml:"c"`
 }
 
-// XLSXIntoTemplate writes one document table into the caller's XLSX template
-// workbook, keeping the template's own form.
-func XLSXIntoTemplate(table Table, template []byte) ([]byte, error) {
+// XLSXIntoTemplate writes one document table and the document's notes into the
+// caller's XLSX template workbook, keeping the template's own form.
+func XLSXIntoTemplate(table Table, notes []string, template []byte) ([]byte, error) {
 	fail := func(format string, args ...any) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidTemplate, fmt.Sprintf(format, args...))
 	}
@@ -239,10 +239,11 @@ func XLSXIntoTemplate(table Table, template []byte) ([]byte, error) {
 	if header < 0 {
 		return fail("columns not found: %s", strings.Join(table.Columns, ", "))
 	}
-	if last+len(table.Rows) > 1048576 {
+	if len(table.Rows) > 1048576-last || len(notes) > 1048576-last-len(table.Rows) {
 		return fail("rows exceed worksheet limit")
 	}
 	var rows strings.Builder
+	// Data rows and notes are appended, not spliced into the template's rows.
 	for i, row := range table.Rows {
 		n := last + i + 1
 		// The rows inherit the worksheet's own default namespace, which the
@@ -253,6 +254,10 @@ func XLSXIntoTemplate(table Table, template []byte) ([]byte, error) {
 			fmt.Fprintf(&rows, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, columnName(startCol+j), n, xmlEscape(c.Display()))
 		}
 		rows.WriteString(`</row>`)
+	}
+	for i, note := range notes {
+		n := last + len(table.Rows) + i + 1
+		fmt.Fprintf(&rows, `<row r="%d"><c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c></row>`, n, columnName(startCol), n, xmlEscape(note))
 	}
 	rewritten, err := rewriteTemplateSheet(sheet, rows.String())
 	if err != nil {
