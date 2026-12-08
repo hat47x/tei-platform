@@ -400,19 +400,22 @@ function expectedScreenKind(kinds) {
   return "record";
 }
 
-// RUN_OUTCOME_WORDS is the closed set of outcome words a completed derived write
-// may report. The adapter answers with the capability's DECLARED word, so this
+// The outcome-word check is on the shape, not on a closed list: The adapter answers with the capability's DECLARED word, so this
 // list is deliberately not the adapter's defaults: it names the words the
 // reference contract actually uses (created/duplicate for create,
 // cancelled/conflict for update) plus the generic updated. A word outside this
 // set means the projection and the contract disagree and must be reported.
-export const RUN_OUTCOME_WORDS = Object.freeze([
-  "created",
-  "duplicate",
-  "updated",
-  "cancelled",
-  "conflict",
-]);
+// The renderer cannot know which words a capability declares - the Host derives
+// them from the declaration (see the write composition) and capabilityinvoke
+// checks the answer against that declaration before it reaches here. So a fixed
+// list would refuse a declared word the reference fixtures use (saved,
+// cancelled) and would grow every time a model names a new one. What the panel
+// can still assert is the shape: an outcome must be a non-empty declared-ish
+// token, and the run value carries the binding it belongs to, so a reader sees
+// exactly which contract answered.
+export function isPlausibleOutcomeWord(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9_-]*$/.test(value);
+}
 
 // planDerivedRun turns the Host's answer to ExecuteDerivedOperation into what a
 // panel shows.
@@ -457,7 +460,7 @@ export function planDerivedRun(response) {
   if (!binding) problems.push("RUN_WITHOUT_BINDING");
   if (!outcome) {
     problems.push("RUN_WITHOUT_OUTCOME");
-  } else if (!RUN_OUTCOME_WORDS.includes(outcome)) {
+  } else if (!isPlausibleOutcomeWord(outcome)) {
     // The contract's word is checked by capabilityinvoke before it reaches here;
     // a value outside this list means the letter of that check was satisfied
     // while the vocabulary moved, which is worth reporting rather than rendering.
