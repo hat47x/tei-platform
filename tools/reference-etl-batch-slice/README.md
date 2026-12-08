@@ -100,6 +100,21 @@ go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
 go test ./tools/reference-etl-batch-slice -count=1
 ```
 
+## 公開一式の読み戻し（#4411 W7受入の(2)）
+
+`VerifyPublished(dir)`が、公開済みの一式を読み戻し、**run.jsonが記録した入力・rate・規則の由来と、実際にdisk上にあるmember**を照合します（`publication.go`）。検査を別の答えとして返し、一つに畳みません。
+
+| 検査するもの | 実際に照合する情報 |
+| --- | --- |
+| Manifest自体の整合 | `manifest.json`のdigestがmember一覧と一致するか（`Manifest.Verify`） |
+| 実memberの状態 | manifestが挙げる各memberの実ファイルの存在・digest・byte数（欠落・改変は`Problems`に名指し） |
+| 世代の一致 | `run.json`と`manifest.json`の`inputRevision`が同じ非空の値か（食い違いは世代混在として名指す） |
+| Recordとmanifestの束縛 | `run.json`の`Summary`欄のdigest・byte数がmanifestの同名memberと一致するか |
+
+読み戻しは**Consumerによる実読取ではない**し、`VerifyPublished`の無問題は「この一式を誰かが読んだ」ことを意味しません。manifestの無いディレクトリは公開一式ではなく、読み戻しで一式を捏造しないためエラーとして返します。
+
+**部分公開の昇格を拒否する負例：** 完了済みのsummaryが残る出力先で部分実行を公開しようとすると、`PublishPartial`は`order-summary.tsv`が既に存在することを名指して拒否します（この実行が作っていないsummaryの隣に部分一式を置き、残ったbyteを「この実行の完成結果」として読めるようにしない）。また、先頭memberが既存と同byteで通った後、後続memberが衝突した公開は**何も書かず**に拒否され、旧attemptの一式がbyte一致で残ります。
+
 ## この版で未実施のこと
 
 - 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）

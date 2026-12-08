@@ -279,7 +279,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		// final name is exactly the "partial success shown as success" case
 		// N-10 forbids. The run record is still written so the partial result
 		// can be read.
-		published, manifest, err := PublishPartial(request.OutDir, revision, record)
+		published, manifest, err := PublishPartial(request.OutDir, contract.Output.FileName, revision, record)
 		if err != nil {
 			return Response{}, err
 		}
