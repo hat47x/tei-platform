@@ -68,9 +68,44 @@ TEI は「宣言を書けば機構が動く」形を採る。**だが機構が�
 
 `internal/execution` には**本番呼出し元0件の exported 関数が7つ**ある——`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・`PermissionPreconditions`・`RequirementsFromCatalog`・`RulePreconditions`・`RunStep`。**このうち `RulePreconditions` の0件は既に上記の設計文書に記録されている。** 他の6つは本稿で初めて名指すが、**「効果の外部呼出しが未実装である」ことは `plan/NOW.md` に記録済み**であり、`Compensate`・`EffectsOutsideTransaction` はその範囲にある。
 
-## 6. この文書が主張しないこと
+## 6. 欄の側から見た同じ問い：宣言されるが判定に使われない欄
+
+機構だけでなく**欄**にも同じ問いを当てた。`internal/semantic` の主要な型の欄を、本番コードが読むかで分類した。
+
+### 6.1 分類の作り方と、その粗さ
+
+**一度目の測定は粗すぎた。** 「`.欄名` を本番で数える」方法は、**同じ名前を持つ別の型の欄も数える**——`Kind` は 1758 件当たるが、それは `semantic.Type.Kind` の読み手の数ではない。**この方法で「読まれていない欄は0件」と言うことはできない。**
+
+二度目は、読み手を**「判定・強制する層」と「符号化・記述する層」に分けた**。前者を `validation`・`driver`・`execution`・`command`・`saveunit`・`database`・`codegen`・`applicationview`・`workspace`・`application`・`access`、後者を `documentdraft`・`teicodec`・`formatversion`・`messageresolve`・`artifact`・`operations`・`adoption` とした。**パッケージ名を代理指標にした分類であり、型を追跡した分類ではない。**
+
+### 6.2 結果
+
+| 欄 | 読み手 | 判定 |
+| --- | --- | --- |
+| `semantic.Attribute.Description` | `documentdraft`・`formatversion` | **記述専用で正しい**（説明は説明のためにある）|
+| `semantic.Data.Description` | `documentdraft`・`formatversion` | **記述専用で正しい** |
+| `semantic.Data.Script` | `formatversion`・`messageresolve` | 記述・言語解決のみ |
+| **`semantic.EffectRule.EffectKind`** | **`artifact`・`operations`** | **§6.3 で名指す** |
+
+**`semantic.Operator.InputName` は「読み手なし」と出たが、これは偽陽性だった。** `internal/semantic/rule_read_dependencies.go:97` が読んでおり、**測定が `internal/semantic` を除外していたために見えなかった**。**「探した範囲の外で読まれている」は「読まれていない」ではない。**
+
+### 6.3 `EffectRule.EffectKind` は宣言・解析されるが、実行層が読まない
+
+`semantic.EffectRule` は7つの欄を持つ。**`internal/execution/effects.go` が読むのは6つで、`EffectKind` だけを読まない。**
+
+| 欄 | 実行層が読むか |
+| --- | --- |
+| `ID`・`OnCapability`・`Stage`・`EffectData`・`ViaCapability`・`OnFailure` | **読む**（`effects.go`）|
+| **`EffectKind`** | **読まない** |
+
+`EffectKind` の値は `DataEffectCreate`・`DataEffectUpdate`（`internal/semantic`）——**「そのデータに何をするのか（create か update か）」**を宣言する欄である。**実行層は「どのデータか（`EffectData`）」を読むが、「何をするのか（`EffectKind`）」を読まない。**
+
+**ただし、これは現時点で欠陥とは限らない。** 効果の外部呼出し自体が未実装であることは `plan/NOW.md` に記録済みであり、**作用を実際に行う層ができたときに `EffectKind` を読む設計は自然である。** 本稿が書くのは**「宣言と実行の間に、今この欄を読む者が居ない」**という状態だけである。
+
+## 7. この文書が主張しないこと
 
 - **「dead な関数は消すべき」とは書かない。** 残す・除く・接続するのいずれも設計判断であり、本稿は状態を測って名指すまでである。
 - **`internal/directexecution` が不要だとは書かない。** 本番未到達と文書0件という**事実**だけを書く。意図的に試験専用として置かれた可能性を排除しない。
 - **7つの `execution` 関数すべてが未接続だと一般化しない。** 数えたのは**本番の呼出し元が0件**という事実であり、**将来接続する予定の有無は測っていない**。
 - **この棚卸しは対象パッケージを7つに限った。** `internal` の全パッケージを対象にしたとは書かない。
+- **§6 の分類はパッケージ名を代理指標にしたものであり、型を追跡していない。** 同じ欄名を持つ別の型の読みを拾う可能性と、読み手が別名の型にコピーされた後に読まれる場合を取りこぼす可能性の両方を排除しない。
