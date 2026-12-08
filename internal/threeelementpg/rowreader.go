@@ -127,7 +127,7 @@ func readTable(ctx context.Context, db *sql.DB, model threeelement.ThreeElementM
 		}
 		columnList = append(columnList, quoted)
 	}
-	quotedTable, err := quoteIdentifier(table.Table)
+	quotedTable, err := quoteQualifiedIdentifier(table.Table)
 	if err != nil {
 		return nil, fmt.Errorf("table %q: %w", table.Table, err)
 	}
@@ -224,6 +224,31 @@ func renderCell(cell any) string {
 	default:
 		return fmt.Sprintf("%v", typed)
 	}
+}
+
+// quoteQualifiedIdentifier quotes a possibly schema-qualified table name.
+//
+// A table declared as `public.xtea_orders` is two identifiers, not one: quoting the whole
+// string produced `"public.xtea_orders"`, a relation whose name contains a dot, so the
+// relation was never found. Each part is quoted separately.
+//
+// More than two parts (database.schema.table) is refused rather than guessed at, because
+// the reader is a PostgreSQL reader and this is not a name shape it declares support for.
+func quoteQualifiedIdentifier(name string) (string, error) {
+	parts := strings.Split(name, ".")
+	if len(parts) > 2 {
+		return "", fmt.Errorf("a table name has at most 2 parts (schema.table), got %d in %q",
+			len(parts), name)
+	}
+	quoted := make([]string, 0, len(parts))
+	for _, part := range parts {
+		one, err := quoteIdentifier(part)
+		if err != nil {
+			return "", err
+		}
+		quoted = append(quoted, one)
+	}
+	return strings.Join(quoted, "."), nil
 }
 
 // quoteIdentifier quotes a SQL identifier, refusing one that cannot be quoted safely.
