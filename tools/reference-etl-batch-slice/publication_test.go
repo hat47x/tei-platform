@@ -178,6 +178,73 @@ func TestVerifyPublishedNamesGenerationMixing(t *testing.T) {
 	}
 }
 
+// A partial set is consistent in the absence of a summary: the record says
+// "no summary" and the manifest lists only the record. The read-back answers
+// verified on all three checks, because "both sides say none" is an agreement
+// and not a failure — the set is still not a finished result.
+func TestVerifyPublishedReadsAPartialSetAsConsistentInItsAbsence(t *testing.T) {
+	dir := t.TempDir()
+	partial := run(t, etlbatchslice.ReadOptions{TruncateAtRow: 3}, fixedInput(t), dir)
+	if partial.Record.Verdict != etlbatchslice.VPartial {
+		t.Fatalf("verdict=%s, want partial", partial.Record.Verdict)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !report.ManifestVerified || !report.RecordVerified || !report.GenerationMatched {
+		t.Fatalf("verified flags: manifest=%t record=%t generation=%t; problems=%v",
+			report.ManifestVerified, report.RecordVerified, report.GenerationMatched, report.Problems)
+	}
+	if len(report.Problems) != 0 {
+		t.Fatalf("problems=%v, want none for a fresh partial set", report.Problems)
+	}
+	if len(report.MemberStates) != 1 {
+		t.Fatalf("memberStates=%d, want 1 (only the run record; no summary is published)", len(report.MemberStates))
+	}
+}
+
+// A manifest that lists a summary beside a record that says "no summary"
+// describes a different set. The same generation (the input revision does not
+// include the read options) makes the disagreement sharper, not milder: the
+// record and the manifest of one directory must still agree about what the
+// set contains, and neither file stands alone.
+func TestVerifyPublishedNamesARecordThatDisagreesAboutTheSummary(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+
+	// A partial run over the same input, rates and meaning publishes the same
+	// input revision but a record without a summary entry. Its run.json is
+	// placed over this set's: the manifest keeps claiming a summary member.
+	partialDir := t.TempDir()
+	run(t, etlbatchslice.ReadOptions{TruncateAtRow: 3}, fixedInput(t), partialDir)
+	if err := copyFile(filepath.Join(partialDir, etlbatchslice.RecordFileName),
+		filepath.Join(dir, etlbatchslice.RecordFileName)); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.RecordVerified {
+		t.Fatal("recordVerified=true: the record says no summary while the manifest lists one")
+	}
+	if !report.GenerationMatched {
+		t.Fatalf("generationMatched=false; the disagreement is not about the generation: %v", report.Problems)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "carries no summary entry") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the summary disagreement", report.Problems)
+	}
+}
+
 // copyFile copies one file's bytes to another path in the test's temporary
 // directories. It is fixture wiring, not part of the verification.
 func copyFile(src, dst string) error {
