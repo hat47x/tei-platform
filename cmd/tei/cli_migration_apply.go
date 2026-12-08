@@ -40,6 +40,11 @@ type migrationApplyArgs struct {
 	// changing. The command refuses when the plan names another one, so a
 	// stale plan cannot be applied to the wrong database.
 	confirm string
+	// workspace and version name a migration the Workspace declares as
+	// Source, instead of a plan file. A declared migration carries the SQL its
+	// author wrote, so it is applied without the plan's re-render precondition.
+	workspace string
+	version   string
 }
 
 // migrationApplyResult is what the command reports.
@@ -101,15 +106,26 @@ func runMigrationApplyCommand(args []string, out io.Writer) (int, error) {
 	if fs.NArg() != 0 {
 		return resultInvalidArgument(out, "migration-apply", "migration-apply does not accept positional arguments")
 	}
-	if strings.TrimSpace(cli.planPath) == "" {
-		return resultInvalidArgument(out, "migration-apply", "-plan is required")
+	if strings.TrimSpace(cli.planPath) == "" && strings.TrimSpace(cli.workspace) == "" {
+		return resultInvalidArgument(out, "migration-apply",
+			"-plan is required, or -workspace with -version to apply a migration the Workspace declares")
 	}
-	// -confirm is checked before the plan is read: a caller that did not say
-	// which database it means to change has an argument problem, not a
-	// unreadable plan.
+	if strings.TrimSpace(cli.planPath) != "" && strings.TrimSpace(cli.workspace) != "" {
+		return resultInvalidArgument(out, "migration-apply",
+			"-plan and -workspace are exclusive: a plan and a declared migration are different inputs, so a caller never wonders which one ran")
+	}
+	if strings.TrimSpace(cli.workspace) != "" && strings.TrimSpace(cli.version) == "" {
+		return resultInvalidArgument(out, "migration-apply", "-version is required with -workspace")
+	}
+	// -confirm is checked before the migration is read: a caller that did not
+	// say which database it means to change has an argument problem, not an
+	// unreadable input.
 	if strings.TrimSpace(cli.confirm) == "" {
 		return resultInvalidArgument(out, "migration-apply",
-			"-confirm is required: it names the database this plan is allowed to change")
+			"-confirm is required: it names the database this migration is allowed to change")
+	}
+	if strings.TrimSpace(cli.workspace) != "" {
+		return runDeclaredMigrationApply(cli, out)
 	}
 	definition, err := readMigrationDefinition(cli.planPath)
 	if err != nil {
@@ -309,6 +325,8 @@ func migrationApplyFlagSet(args *migrationApplyArgs) *flag.FlagSet {
 	fs.StringVar(&args.dsn, "dsn", "", "PostgreSQL DSN; required with -apply")
 	fs.BoolVar(&args.apply, "apply", false, "execute the plan; without it the command only reports what would run")
 	fs.BoolVar(&args.allowDestructive, "allow-destructive", false, "allow a plan that drops or narrows something")
-	fs.StringVar(&args.confirm, "confirm", "", "the database this plan is allowed to change; must equal the plan's database")
+	fs.StringVar(&args.confirm, "confirm", "", "the database this migration is allowed to change; must equal the migration's database")
+	fs.StringVar(&args.workspace, "workspace", "", "apply the migration this Workspace declares instead of a plan file; requires -version")
+	fs.StringVar(&args.version, "version", "", "with -workspace, the declared migration ID to apply")
 	return fs
 }
