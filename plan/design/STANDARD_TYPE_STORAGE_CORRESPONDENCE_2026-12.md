@@ -106,11 +106,11 @@ Workspace 形式の応答は属性ごとに次を持つ。
 
 **これは判定ではない。** 参照 Workspace の識別子は数値の形をしており、`int64` で意味が失われていない。`storedButNotProposed` は「表の意味論では約束が要る」という問いであり、書き換えを求めていない。**実 DB で列を作って往復した確認はしていない。**
 
-## 7.1 表が先に見つけた、Validator 側の欠け
+### 7.1 表が先に見つけた、Validator 側の欠け
 
 この表を main へ合わせ直したとき（main `c5e5a564` が native の `boolean` を足した後）、**日付を `boolean` で保存する組**で表と Validator が食い違った。表は `PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER` で拒否されると述べ、Validator は黙っていた。同じ規則（日付は数でも真偽でもない）の適用漏れであり、Validator の側を直した。**表は Validator の写しではないが、全組の突き合わせは Validator の穴を見つける。** これは表を置いた理由の一つである。
 
-## 7.2 逆向き：物理型から意味型へ（同じ表が両方向を答える）
+### 7.2 逆向き：物理型から意味型へ（同じ表が両方向を答える）
 
 同じ表が逆方向も答える。物理型（`pg_catalog.varchar` など）→ 保存の型 → 意味型 の順に引き、三つを一列ずつ返す。
 
@@ -147,7 +147,7 @@ Workspace 形式の応答は属性ごとに次を持つ。
 
 `schematosemantic.mapPhysicalType` は自前の switch を捨て、`typemapping.SemanticTypeForPhysicalType` を呼ぶ。物理型の解釈は一箇所だけになり、順方向と逆向きが同じ列に対して違う答えを名乗れない。
 
-## 7.3 実PostgreSQL 17.12 での往復（2026-12-05）
+### 7.3 実PostgreSQL 17.12 での往復（2026-12-05）
 
 対応表は「試験だけ」から「実環境で観測」へ進んだ。使い捨てDBを2個作って測った（記録は[別紙](../evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。
 
@@ -159,7 +159,7 @@ Workspace 形式の応答は属性ごとに次を持つ。
 
 **往復は同一視ではない。** `std.money`（`total_amount`・`unit_price`）は `std.decimal` へ一般化されて戻る。表が `std.money` を `declared-convention`（通貨単位は列に無い）と書いていることと一致する。**単位は往復で戻らない**ので、これを「往復で意味が保存された」とは言わない。
 
-## 7.4 整数を小数で保存する（2026-12-06）
+### 7.4 整数を小数で保存する（2026-12-06）
 
 設計文書 第 8 節の第 1 項（`std.integer` を `decimal` で保存して `exact` と書いてよいか）を実測で閉じた。
 
@@ -179,7 +179,7 @@ INSERT INTO probe (id, whole) VALUES (2, 1.5);   -- whole = 2
 
 **往復の法則への影響**：`Preferred(std.integer) = int64` は変えていない。`int64` がその意味を `lossy` で運ぶわけではない（整数を書けば正確に保つ）ので、引き戻しの法則は保たれる。変えたのは「正確」という主張の強さだけである。
 
-## 7.5 小数の精度・位取りも黙って丸める（2026-12-06）
+### 7.5 小数の精度・位取りも黙って丸める（2026-12-06）
 
 第 7.4 節で整数の過大主張を直したあと、同じ種類の主張が `std.decimal` に残っていないかを実測した。
 
@@ -206,7 +206,7 @@ INSERT INTO probe (narrow, wide, bare) VALUES (1.2345, 1.2345, 1.2345);
 
 **残る問い**：`decimal(12,3)` を宣言した属性に、位取りを超える値を書いた場合、TEI は今その値を拒否も警告もしない。**列が静かに丸めることを、宣言の側で先に止めるべきか**は未判断である（第 8 節に残す）。
 
-## 7.6 PostgreSQL の `money` 型は decimal ではない（2026-12-06）
+### 7.6 PostgreSQL の `money` 型は decimal ではない（2026-12-06）
 
 第 7.5 節で小数の分類を直したあと、`std.money` の主張も測った。**逆向き（物理型→意味型）の側に過大主張が見つかった。**
 
@@ -235,7 +235,7 @@ INSERT INTO probe VALUES (3, 0.005, 0.005);
 
 **残る問い**：`std.money` の「金額は正確に保つ」という備考は、保存の型 `decimal` については正しい（`numeric(12,3)` は額を保つ）。ただし**通貨単位は列に無い**（第 1 節からの危険）ので、「正確」は額の話であって意味の話ではない。この区別は表の備考に既に書いてある。
 
-## 7.7 瞬間を規則の入力にする境界（2026-12-06）
+### 7.7 瞬間を規則の入力にする境界（2026-12-06）
 
 第 8 節第 3 項（`readBack` の `unsupported` を使う側でどう扱うか）を、まず**測って**境界を確定した。表は `std.datetime` × `datetime-tz` を、保存と読み戻しの意味では `exact`、**規則**では `unsupported` と書いている。この二つがどう違うかを、読み手の側で固定した（`internal/driver/validationread/moment_readback_boundary_test.go`）。
 
@@ -261,7 +261,7 @@ INSERT INTO probe VALUES (3, 0.005, 0.005);
 4. 三値判定・行集合形・`absent as` のそれぞれで、瞬間の欠落をどう扱うかを決める。
 5. 決定表・規則の例の照合（`tei validate` が例と実装を比べる経路）へ瞬間を通す。
 
-## 7.8 JSON の列は文書を書いたとおりに返さない（2026-12-07）
+### 7.8 JSON の列は文書を書いたとおりに返さない（2026-12-07）
 
 第 7.6 節までで `std.money` の過大主張を直したあと、残る `exact` の主張を実測で点検した。**`std.json` にも過大主張があった。**
 
@@ -287,7 +287,7 @@ SELECT '{"a":1,"a":2}'::jsonb AS jsonb_dupes;  -- {"a": 2}        重複キー�
 
 **`varchar` の幅は正しかった**（点検して確認）：`varchar(255)` に 300 文字を入れようとすると `値は型character varying(255)としては長すぎます` で**拒否され、切り詰められない**。表の `declared-convention`（「長い text は拒否され、切り詰められない」）と一致する。
 
-## 7.9 残る `exact` の主張を実測で点検する（2026-12-07）
+### 7.9 残る `exact` の主張を実測で点検する（2026-12-07）
 
 第 8 節第 0 項に残した6つの `exact` の主張を、PostgreSQL 17.12 で測った。**1つが覆った。**
 
@@ -309,7 +309,7 @@ SELECT '{"a":1,"a":2}'::jsonb AS jsonb_dupes;  -- {"a": 2}        重複キー�
 
 **`timestamptz` の `exact` は「瞬間」の話であって「表示」の話ではない。** セッションの時差で表示文字列は変わるが、同じ瞬間であることは保たれる。表の `exact` はこの意味で正しい。
 
-## 7.10 大文字小文字を区別しない text は text の保存の型ではない（2026-12-07）
+### 7.10 大文字小文字を区別しない text は text の保存の型ではない（2026-12-07）
 
 第 7.9 節の末尾に残した `citext` の写像を測った。**また過大主張が見つかった。**
 
@@ -335,7 +335,7 @@ SELECT 'AbC'::citext = 'abc'::citext AS ci_equal,  -- t
 
 **`text`・`varchar`・`string`・`name` は保存の型を持つ**（比較は text のもの）。この区別を試験で固定した。
 
-## 7.11 `exact` の主張を台帳で縛る（2026-12-07）
+### 7.11 `exact` の主張を台帳で縛る（2026-12-07）
 
 第 7.4〜7.10 節で、表の過大主張を6つ見つけて直した。**すべて、コードを読んで見つけたのではなく、実PostgreSQLを測って見つけた。** この学びを検査へ変えた。
 
@@ -359,7 +359,7 @@ measure the real database and add the result to measuredExactPairs
 
 **この台帳が縛らないもの**：`exact` 以外の分類（`declared-convention`・`lossy`・`unrepresented`）は縛らない。過大主張の実害は「保たれる」と言い切る `exact` に集中していたからである。他の分類も実測で裏づけるべきだが、まずは最も強い主張から縛る。
 
-## 7.12 規則が実DBの列から判定を出すことは、もう未確認ではない（2026-12-07）
+### 7.12 規則が実DBの列から判定を出すことは、もう未確認ではない（2026-12-07）
 
 第 1 節から第 8 節まで、私は一貫して「**規則（`tei view`）が実DBの列から判定を出すことは未確認**」と書いてきた。**これは古い。実測したら、既に実装され試験されていた。**
 
@@ -383,7 +383,7 @@ go test ./cmd/tei/ -run 'TestATypedRuleDecidesRealPostgresRows' -v
 - **言えない（今も未確認）**：Oracle・SQLite での同じ経路。
 
 **この訂正が意味すること**：私は6つの節で同じ「未確認」を繰り返し、それを根拠に「まだ検証が足りない」と述べてきた。**その根拠の一部は、測っていないことではなく、測る手順を知らなかったことだった。** 環境変数を設定して一度走らせるだけで済んだ。以後、この記録に「未確認」と書くときは、**何をすれば確認できるか**を同じ行に書く。
-## 7.13 保存の型は Provider が保証する型ではない（2026-12-07）
+### 7.13 保存の型は Provider が保証する型ではない（2026-12-07）
 
 第 7.4〜7.11 節で「意味が保たれるか」を実測してきたが、**その測定はすべて PostgreSQL のものだった**。同じ宣言が他の Provider でどう実現されるかを読んだら、**表の主張の適用範囲が見えていなかったことが分かった**。
 
@@ -433,7 +433,7 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 **この測定の範囲（2026-12-08 に確かめた）**：SQLite の **DDL 生成は製品経路**（`tei desired-schema -provider sqlite` を実行して確認）だが、**行の読み取りと書き込みは製品に合成されていない**——`sqlitequery.Runner` と `standardadapter`＋SQLite 方言を使う非テストのコードはどちらも 0 件で、製品の書き込み合成は `cmd/tei-studio/write_composition.go` の1箇所だけが **Postgres の方言**を渡している。`tei view` にも SQLite の store は無い（`-postgres-store` と `-reference-store` だけ）。**だから上の瞬間の測定は「SQLite という Provider の性格」を述べており、「いま製品で起きている危険」ではない。**
 
 **4つの Provider のどこまでが動くかも測った（2026-12-08）**：`tei desired-schema` を実際に走らせた結果、**DDL の SQL を出せるのは PostgreSQL と SQLite だけ**で、**Oracle は `migration SQL rendering is not implemented for provider "oracle"` で拒否され、MySQL は `physical realization policy is not implemented for provider "mysql"` で拒否される**。ただし **Oracle は `-format json` なら動き、物理型が解決される**（`NUMBER(19)`・`VARCHAR2(255)`・`DATE`・`TIMESTAMP WITH TIME ZONE`・`NUMBER` を実測——対応表の Oracle の列はこの経路で確認できる）。**4つの能力（DDL の SQL・スキーマのスナップショット・行の読み取り・行の書き込み）がすべて揃うのは PostgreSQL だけである。** `internal/database/migration/provider_scope_test.go` で固定した。**実現ポリシーのコメントは「読み手が保存されたテキストを変換する」と書いていたが、瞬間を変換する読み手は無い**（暦日の読み手だけがある）。コメントを実測に合わせて直した。
-## 7.14 出荷している参照 Workspace は、提案と4箇所で食い違う（2026-12-08）
+### 7.14 出荷している参照 Workspace は、提案と4箇所で食い違う（2026-12-08）
 
 `tei type-storage -workspace reference/workspace` を走らせた。**TEI が出荷している参照 Workspace の宣言が、TEI 自身の提案と4箇所で食い違った。**
 
@@ -477,7 +477,7 @@ SELECT 'A-42'::int8;  -- ERROR  （invalid input syntax for type bigint）
 
 **未確認**：出荷物の宣言を提案に合わせるべきかは決めていない（著者の選択であり Owner の判断）。**`reference/` と `examples/` の外**（`internal/*/testdata` など）は測っていない。`007` や `A-42` を TEI の書き込み経路で書いたときの挙動は測っていない（列に直接キャストした測定である）。
 
-## 7.15 実測の被覆：96組のうち、実データベースで測ったのは何組か（2026-12-08）
+### 7.15 実測の被覆：96組のうち、実データベースで測ったのは何組か（2026-12-08）
 
 第 7.1〜7.14 節に実測が散在している。**読者が「表の主張のうち、どこまでが実データベースで裏づけられているか」を一度に知れる文が無かった。** ここに置く。
 
@@ -519,7 +519,7 @@ SELECT 'A-42'::int8;  -- ERROR  （invalid input syntax for type bigint）
 
 **この文を検査へ変えた**：この節が名指す `exact` の組は、`internal/typemapping` の台帳の8組と一致しなければならない（ずれたら、記録が実装より広い、または狭いことを主張していることになる）。`tools/repository-plan-check` の検査が固定する。
 
-## 7.16 綴りで意味を運ぶ組を実列で測り、JSON の真偽の主張を直した（2026-12-08）
+### 7.16 綴りで意味を運ぶ組を実列で測り、JSON の真偽の主張を直した（2026-12-08）
 
 第 7.15 節の被覆を上げた。**`declared-convention` のうち綴りで意味を運ぶ5組を実列で測り、そのうち1組の備考が逆だったことが分かった。**
 
@@ -535,7 +535,7 @@ SELECT 'A-42'::int8;  -- ERROR  （invalid input syntax for type bigint）
 
 **未確認**：`text` 列について日付の戻り値を個別に測ってはいない（`varchar` 列で測り、`text` 列は真偽の節で同じ挙動を示した）。残る `declared-convention` 14組は実列未測定。
 
-## 7.17 text と integer の綴り3組を実列で測り、整数の備考を直した（2026-12-08）
+### 7.17 text と integer の綴り3組を実列で測り、整数の備考を直した（2026-12-08）
 
 第 7.15 節の被覆を上げた。残っていた `declared-convention` から3組を実 `varchar`・`jsonb` 列で測った。
 

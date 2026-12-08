@@ -34,7 +34,7 @@
 
 `analysisRunId`などを設ける場合も、実行の相関子であり暗号学的な証明や新Registryではない。`requestFingerprint`は`Source`/Dialect/Schemaを含むRequestの正規の**バイト列**から算出する。Schemaが外部実DBの状態であれば、Requestに渡したSchemaと実Provider/DBの実効Schema・search_path/RLS/権限はさらに別の観測。QX-18〜20の例外・開示境界を迂回しない。
 
-## 2.1 Request A→B→Aの同一バイト・異Revisionを扱う（QX-14／#2582横断、2026-11-03）
+### 2.1 Request A→B→Aの同一バイト・異Revisionを扱う（QX-14／#2582横断、2026-11-03）
 
 **新たに固定した反例**：2026-11-03の[Goテスト追加](../../internal/query/analyzer/client_qx14_origin_test.go)で、同じQuery ID/Protocol/Source/Schema/Dialectへ戻る`A(r1)→B(r2)→A(r3)`を作る。A(r1)とA(r3)はRequest JSON digestが同一で、Bとは異なる。したがって**入力バイトの一致と、その間に変更が発生しなかったという履歴の証明は別**。この境界は#2582の0→1→0 Read Cohort/ABA、QX-31の同じ出力でも異なるRelation Pathという反例と接続する。
 
@@ -47,7 +47,7 @@
 
 **検証状態**：局所Goコードを`gofmt`で整形し、GitHub保存ファイルとGit blob `fdd8022693360d4a7a0ddf0c6cf9ba2d937a8386`が一致した。Go1.26.10 CIの結果は**PR #2657 exact headを確認するまで未確定**。実Provider変更履歴や本番通知の欠落防止は未証明。
 
-## 2.2 Go1.23.2隔離サブプロセスでexactテストを実行（2026-11-03）
+### 2.2 Go1.23.2隔離サブプロセスでexactテストを実行（2026-11-03）
 
 実行したQX-14テスト本体のGit blob=`fdd8022693360d4a7a0ddf0c6cf9ba2d937a8386`、現mainの`RunPythonWorker`実装`internal/query/analyzer/client.go`のGit blob=`9620cd9e2ad6d7b041ca868318a3f45da09fc59d`。**両者のローカル実行版とGitHubのblob SHAがそれぞれ一致**。Go1.23.2/Linuxの隔離`module tei`環境に、この両ファイルとGo worker-helperの最小同等実装を置き、`core.CanonicalID`・`environment.DatabaseProvider`・`analyzer.Request/Result`の型は同じJSON fieldを持つ**縮小stub**で試験。
 
