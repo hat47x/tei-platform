@@ -69,10 +69,16 @@
   "stockCounts": {
     "description": "一覧 stock_ledger.stock_counts を warehouse_id=1 で読んだときの期待。棚卸は倉庫ごとに、実地数量と実施日を一件ずつ記録する。Query は counted_on, stock_count_id の順に並べる。",
     "warehouse1": {
-      "keys": ["201", "202"],
+      "keys": ["201", "202", "204"],
       "rows": {
         "201": {"sku": "SKU-A", "countedQuantity": "135", "countedOn": "2026-11-30"},
-        "202": {"sku": "SKU-B", "countedQuantity": "0", "countedOn": "2026-11-30"}
+        "202": {"sku": "SKU-B", "countedQuantity": "0", "countedOn": "2026-11-30"},
+        "204": {"sku": "SKU-A", "countedQuantity": "-3", "countedOn": "2026-11-30"}
+      },
+      "countedQuantityNonNegative": {
+        "201": "satisfied",
+        "202": "satisfied",
+        "204": "not-satisfied"
       }
     },
     "emptyWarehouse": {

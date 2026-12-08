@@ -18,6 +18,7 @@
 | `stock.stock_item.on_hand_non_negative` | 手持ちは負でない（0 は許す） | 行 |
 | `stock.movement.quantity_positive` | 入出庫の数量は正（0 は許さない） | 行 |
 | `stock.warehouse.stock.sku_unique` | 一つの倉庫の中で SKU は重複しない | 関係全体 |
+| `stock.stock_count.counted_quantity_non_negative` | 棚卸の実地数量は負でない（0 は空の棚という事実で受理） | 行 |
 
 `on_hand_non_negative` は、`positive` 述語ではなく、**宣言した Operator** `stock.non_negative` と、その実装 `tei.number.non-negative` の選択で表現する。`positive` は「0 より大きい」であり、手持ち 0 を不成立にしてしまうため使わない。
 
