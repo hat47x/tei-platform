@@ -341,6 +341,8 @@ TEI Studioは、設計文書の構造を読むだけの専用IDEにしない。S
 
 WBSの親子関係と作業の先行・後続関係を別の構造として保持する。A=2、B=3、C=4、D=2という小さな作業群で、A→B、A→C、B→D、C→Dを設定した場合、資源制約のない最短完了時点は8であり、A→C→Dがクリティカルパスとなる。同じBとCに排他的な一つの資源を割り当てれば最短11になる。
 
+**動く（試験だけ、2026-12-09）**：TA-02aの固定Fixtureを、手計算の独立Expectedとともに[`tools/reference-planning-cpm`](../../tools/reference-planning-cpm/README.md)として実装した（入力候補・期待値は[`plan/fixtures/planning-cpm/`](../fixtures/planning-cpm/README.md)）。確かめたのは六つである。(1) base fixtureのCPM（完了8、Bの余裕1、クリティカルA・C・D）が手計算と一致する。(2) 専有資源の追加はCPMの答え（8）を書き換えず、直列化の答え（11）を**別の問い**として返す。並びは資源の作業同士の**到達可能性**（他の作業を経由する間接順序を含む）を満たす優先度つきトポロジカル順（優先順はearliest start、同点はtask id）で、一般の最適性は主張しない。同点でID順が依存と衝突する境界（Z 0 → A 1 を両方資源に載せる）、間接依存の境界（Z→X→A、資源はZとAのみ）はどちらも依存を満たす並びになり循環しない。(3) 依存循環は`rejected`になり、完了欄を持たない。循環の構成員を**強連結成分として**構造化して名指し、ループの下流にある非構成員を混ぜない。ゼロで埋めない。(4) WBS親子を先行関係として読む変異はbase fixtureを循環させるので、**既定の読み方が親子と依存を分けていること**を試験が固定する（`TreatParentsAsPrecedence`変異）。(5) 期待値の読み手自体を拘束する試験がある: 完了0の捏造、循環メンバーの混入、識別子2件を1項目へ畳んだ報告は不一致になる。完了欄の値固定と不在要求の併記は読み込みの段で拒む。期待値を8→9へずらす変異と、余裕計算を破る変異が落ちることも実測した。(6) 日数の合計が表現域を超える加算（A=MaxInt → B=1）は折り返した値を日程として返さず`DURATION_OVERFLOW`で拒否する。CIは[`tei-planning-cpm-ci.yml`](../../.github/workflows/tei-planning-cpm-ci.yml)が3件のfixtureのCLI照合と、終了コード契約（一致0・不一致1・不正入力2・Expected無しの`rejected`は0）を実バイナリで確かめる。各作業の`duration`は必須であり、欠落をmilestone 0として読まない。**未実装**：暦（稼働日・休日）の反映、確率的見積（PERT）、資源最適化、実データ・実画面・実PostgreSQL、`tei`バイナリへのCLI公開、Core型・製品構文・プラグイン契約の採用（#2495・#2501・#2514・#1180への引渡し対象）。
+
 実装では、データ構造を表示すること、CPMを計算すること、資源を考慮して予定を決めること、実績を保存することを別々に検証する。暦の休日や時刻帯の意味は、時間単位だけの例を通した後に追加する。TEIの開発計画と一般案件のWBSで同じ編集・計算契約を共有できるかを確かめるが、Studio用のProject Managerを先に必須としない。
 
 SUIのカードやキャンバス上の島は、検討中の情報を整理するための表示・分類であり、作業の実行順序を確定したものではない。SUIから工程管理へ展開する場合も、元カードのIDと出典・受理状態、WBSの作業ID、依存DAGの辺ID、工程計算の結果を別々に追跡する。自動配置や階層化を理由に依存関係を推測してはならない。
@@ -789,6 +791,7 @@ Solver・実験計画法は、同じ計算契約・観測・受理の分離を�
 | 入力と固定Expected | [#4754](https://github.com/hat47x/tei-platform/pull/4754)：七つの観測ID、系列、順序、整数、B2の明示NULLと三種のWindow結果を別々に照合 | 固定JSONが正式Readerの選択した意味であること、外部Sourceの全件取得・一意性 |
 | 実SQLと入力変更 | [#4760](https://github.com/hat47x/tei-platform/pull/4760)、[#4822](https://github.com/hat47x/tei-platform/pull/4822)：七行の実SQLite表へのバインド、Frame変更、A3更新、B2のNULL→0→行削除で同じ生成SQLの結果と入力閉包を比較 | 標準QueryのWindow意味、製品Providerの実Call、現在のデータSnapshot／実行許可 |
 | 生成コードと資格の境界 | [Graph／Rule #4758](https://github.com/hat47x/tei-platform/pull/4758)：限定Reference生成物から候補構造指紋を実照会。[WindowのOpaque拒否 #4731](https://github.com/hat47x/tei-platform/pull/4731)：未対応SQLを意味欠落したSQLへ変換しない | 正式Target Generator、意味受理の継承、Plugin二Consumer、Studio Stage1→Stage2 |
+| 計画構造（TA-02） | [`tools/reference-planning-cpm`](../../tools/reference-planning-cpm/README.md)（2026-12-09）：TA-02aの固定Fixtureと手計算Expectedで、CPM（完了8・Bの余裕1・クリティカルA・C・D）、資源直列化（CPMの答え8を保ったまま別問いの11）、循環の名指し拒否、WBS親子を先行関係として読まないこと（読む変異は循環になる）を試験で固定 | 暦・PERT・資源最適化、実データ・実画面・実PostgreSQL、`tei`バイナリへのCLI公開、Core型・製品構文・プラグイン契約の採用 |
 
 特に[#4822](https://github.com/hat47x/tei-platform/pull/4822)では、B2をNULLから0に変更するとB3の累積RANGE平均は10から`20/3`に変わり、B2行を削除すると**平均は10へ戻るのに入力が七行から六行へ減る**。これは[BRMS決定分析 #4765](https://github.com/hat47x/tei-platform/pull/4765)で整理した部分観測と同じ問題である。**集計値の一致は、元データの同一性、取得の完全性、現在の意味・実行資格を証明しない**。元Source／候補構造／受理済みMeaning／生成Artifact／実Dataset／Observationの版・資格を、既存のEvidence／Build契約に従って区別する。
 
