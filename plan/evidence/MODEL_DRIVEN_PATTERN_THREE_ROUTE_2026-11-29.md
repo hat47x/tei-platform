@@ -673,6 +673,42 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 | ダイジェスト必須 | 読取から保存までの窓 | 窓より前の変更の履歴、誰がいつ変えたか |
 | 行版を持たせる | 窓に加えて版の前後関係 | 行ごとの正本保管と、既存呼出しとの互換 |
 
+### 7.27 所有者の方針を採用し、拒否と窓の守りを実測する（2026-12-08 追加）
+
+Codex（GPT-6.2-Sol）へ方針確認を委任し、その回答に従って実装と検収を行った。
+
+**採択された方針**
+
+| 判断 | 採択 | 根拠 |
+| --- | --- | --- |
+| U9 | **(a) 書込み前に拒否** | `receipt required` は、確定結果を同じOperationIDで照会・再送できるようにする要求。コミット後に`receipt: false`を返しても、応答が失われれば呼出し側は書込み済みか分からない。標準の単一行アダプタと同じ方針 |
+| U11 | **(c) 警告を維持し、対話型の保存で使う経路で強制** | ダイジェストは読取から保存までの窓を守るもので、履歴は運ばない。行版は行ごとの正本保管と既存呼出しとの互換の課題が大きい |
+
+**U9 の実装と観測**
+
+```text
+capability school.enrollment.save_all declares receipt required, but this plain
+transaction route carries no operation identity and cannot produce a
+confirmed-result record
+```
+
+- 素のトランザクション経路は、`receipt required`を持つCapabilityを`BeginTx`の前で拒む。拒否の後、ヘッダ・明細・receiptはすべて不変（独立接続で確認）
+- receiptを要しない保存は、同一の形で`receipt required`を持たない兄弟Capability（`school.enrollment.save_all_direct`）として所有者が宣言し、素の経路がそれに仕える。**要件の違いは、実装の黙示ではなく宣言の違いとして現れる**
+
+**U11 の実装と観測**
+
+- Go側から期待ダイジェストをpayloadに載せ、DB所有者のルーチン（`apply_owner_effect`）が明細の差し替え前に同じトランザクション内で比較する。行ロック（`FOR UPDATE`）を明細の読取に置き、比較から差し替えまでを同じ排他に参加させる
+- 古いダイジェストは`0`（対象版CAS不一致と同系）を返し、Runnerは`conflict`として答える。**ヘッダ・明細・receiptはどれも書かれない**ことを独立接続で確認
+- 新しいダイジェストで再保存すると`committed`になり、同じOperationIDの再送は`replayed`になる
+
+```text
+$ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -count=1
+ok  tei/reference/model-driven-pattern/verification  12.719s
+```
+
+**受入条件（Codex提示）の確認**: 同じ実行経路で、古い明細を拒否でき、確定した保存はreceiptで再照会できる——両方とも実測で満たした。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

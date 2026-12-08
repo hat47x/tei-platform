@@ -145,6 +145,16 @@ func (b *StudioBridge) ViewRecipes(workspaceID, applicationID string) studiohost
 	return b.host.ViewRecipes(workspaceID, applicationID)
 }
 
+// SettingsDesignView serves the settings tables as a design view: the three-way
+// owner mark per table, the design's initial values, and the counts a screen
+// summarizes with. It reads no current value and no secret — the initial value
+// is design data the design Source already holds, shown for reading — and it
+// writes nothing: editing the initial value goes through the design Source's
+// editor.
+func (b *StudioBridge) SettingsDesignView(workspaceID string) studiohost.SettingsDesignViewResponse {
+	return b.host.SettingsDesignView(workspaceID)
+}
+
 // ViewOperationSurface and ViewOperationForm expose the derived operation
 // surface and one operation's screen form. Both are the same read-only
 // projections the CLI prints (`tei operations`, `tei operation-form`), so the

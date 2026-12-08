@@ -8,11 +8,12 @@ import (
 	"testing"
 )
 
-// TestDiscoverySuccessShapeMatchesTheResponseBody closes the open question on
-// #2824: `version -json` is advertised as jsonContract "enveloped", but its
-// successful body carries schemaVersion at the top level without ok or result.
-// A caller that trusts "enveloped" would read `ok` as absent-in-error rather
-// than absent-by-design. The catalogue now names the body it returns.
+// TestDiscoverySuccessShapeMatchesTheResponseBody pins #2824's `successShape`
+// field against the body each enveloped command actually writes. `version`
+// used to answer with a bare build identity ("identity"); #6961 moved it into
+// the result envelope, so every advertised shape is now "envelope" or omitted,
+// which mean the same thing. Advertising the retired "identity" shape fails
+// here instead of being found by a caller.
 func TestDiscoverySuccessShapeMatchesTheResponseBody(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 
@@ -42,31 +43,18 @@ func TestDiscoverySuccessShapeMatchesTheResponseBody(t *testing.T) {
 		}
 		_, hasOK := body["ok"]
 		_, hasResult := body["result"]
-		want := cmd.SuccessShape
-		if want == "" {
-			// The default: a body with ok, and a result when the call succeeds.
+		switch cmd.SuccessShape {
+		case "", "envelope":
 			if !hasOK {
-				t.Fatalf("%s advertises no successShape but the body has no ok", cmd.Name)
+				t.Fatalf("%s advertises the envelope but the body has no ok", cmd.Name)
 			}
 			if code == 0 && !hasResult {
 				t.Fatalf("%s exit 0 without result", cmd.Name)
 			}
-			continue
-		}
-		switch want {
 		case "identity":
-			if hasOK || hasResult {
-				t.Fatalf("%s advertises identity but the body has ok=%t result=%t", cmd.Name, hasOK, hasResult)
-			}
-			if _, ok := body["schemaVersion"]; !ok {
-				t.Fatalf("%s identity has no schemaVersion", cmd.Name)
-			}
-		case "envelope":
-			if !hasOK {
-				t.Fatalf("%s advertises envelope but the body has no ok", cmd.Name)
-			}
+			t.Fatalf("%s advertises the retired identity shape; the body is the result envelope", cmd.Name)
 		default:
-			t.Fatalf("%s has an unnamed successShape %q", cmd.Name, want)
+			t.Fatalf("%s has an unnamed successShape %q", cmd.Name, cmd.SuccessShape)
 		}
 	}
 }

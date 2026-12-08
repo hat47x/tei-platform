@@ -217,6 +217,94 @@
       }
     },
     {
+      "id": "DSF-11",
+      "title": "計画の階層と依存は別のRelationで述べられ、期間は宣言した時間単位を持つ",
+      "families": ["planning"],
+      "structure": {
+        "id": "planning.task-dag",
+        "family": "planning",
+        "baseType": "std.decimal",
+        "relations": ["contains", "precedes"],
+        "facets": {
+          "identity": "subject",
+          "composition": "multigraph",
+          "order": "unordered",
+          "orderOrigin": "explicit-none",
+          "multiplicity": "multi",
+          "arity": "directed-multi",
+          "grain": "task",
+          "unit": "day"
+        },
+        "unsupported": ["calendar-facet-absent", "resource-assignment-facet-absent"]
+      },
+      "judgment": {
+        "destination": "standard-plugin",
+        "relations": ["has-facet", "realized-by"],
+        "evidence": [
+          "wbs parent links and precedence edges are separate relations; the schedule reads only the precedence",
+          "the critical-path computation needs the declared durations and directions, not the hierarchy"
+        ]
+      }
+    },
+    {
+      "id": "DSF-12",
+      "title": "統計の観測は欠測と null を別に宣言し、検定の適用前提は演算契約に属する",
+      "families": ["statistics"],
+      "structure": {
+        "id": "statistics.observation-sample",
+        "family": "statistics",
+        "facets": {
+          "identity": "occurrence",
+          "composition": "sequence",
+          "order": "ordered",
+          "orderOrigin": "source",
+          "multiplicity": "multi",
+          "grain": "observation",
+          "presence": ["null", "missing"]
+        },
+        "unsupported": ["distribution-facet-absent", "test-precondition-facet-absent"]
+      },
+      "judgment": {
+        "destination": "standard-plugin",
+        "relations": ["has-facet", "realized-by"],
+        "evidence": [
+          "null, missing and not-fetched are declared separately and read as different",
+          "a test's applicability is the operator contract's premise, not a facet"
+        ]
+      }
+    },
+    {
+      "id": "MCT-05",
+      "title": "計画の期間を基底型から推定する（負例）",
+      "families": ["planning"],
+      "structure": {
+        "id": "planning.base-type-duration",
+        "family": "planning",
+        "baseType": "std.decimal",
+        "facets": {"identity": "subject", "grain": "task"}
+      },
+      "judgment": {
+        "destination": "standard-plugin",
+        "relations": ["has-facet"],
+        "evidence": ["both are std.decimal, so the duration is assumed to be a day"]
+      }
+    },
+    {
+      "id": "MCT-06",
+      "title": "欠測を null へ畳む（負例）",
+      "families": ["statistics"],
+      "structure": {
+        "id": "statistics.missing-folded-into-null",
+        "family": "statistics",
+        "facets": {"identity": "occurrence", "composition": "sequence", "grain": "observation"}
+      },
+      "judgment": {
+        "destination": "semantic-facet",
+        "relations": ["has-facet"],
+        "evidence": ["a sequence with no presence is read as null-valued observations"]
+      }
+    },
+    {
       "id": "MCT-01",
       "title": "反例なしでCore型を要求する（負例）",
       "families": ["collection"],
