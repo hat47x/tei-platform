@@ -4,7 +4,8 @@ package reportmedia
 // needs the page-level text — the index, or any other page-level contract — can
 // ask the layout rather than parse the bytes it produced.
 type pdfFlattener struct {
-	layout *pdfLayout
+	layout    *pdfLayout
+	bodyTexts [][]string
 }
 
 func newPDFFlattener() *pdfFlattener {
@@ -43,8 +44,12 @@ func (f *pdfFlattener) flatten(document Document, options PDFOptions) error {
 	}
 	sectionPages := f.layout.body(document, startPage)
 	if options.Book {
+		f.bodyTexts = f.layout.bodyTexts()
 		f.layout.writeTableOfContents(document, sectionPages, tocPages)
+		f.layout.writeIndexPage(document)
 		f.layout.writeColophon(document)
+	} else {
+		f.bodyTexts = pageTexts(f.layout.pages)
 	}
 	return nil
 }
