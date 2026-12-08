@@ -355,6 +355,8 @@ reference/model-driven-pattern/workspace/applications/roster/patterns/ranked-stu
 
 **名指したpatternは実在して走る。** 上の2件を `tei view -pattern <導出値> -application roster` で実行すると、どちらも `ok:true` で view を返す。プレースホルダーだった `name` は、1件目の宣言patternを載せる。宣言が無いDataは理由に「この導出の外で選ぶ」と書き、patternを発明しない。
 
+**実Providerの行読み取りも、この経路だけが届く（2026-12-08 実測）。** 使い捨てPostgreSQLにDDLとSeedを投入し、`tei view -pattern roster.ranked_students -environment development -input class_id=1` で実DBの2行を読めた（独立期待値と一致、coverage は browse Query の性質どおり `partial`）。一方、既存の第二入口（`internal/studiohost` の `ReadOnly.ViewPattern`）は投影だけを返し、environment 経路を持たない。**実Providerまで届く読み取りの入口は、このcli投影が名指す経路1つである。** Studio Host と実Providerを結ぶ接続は、共通アプリケーションAPI（ADR-0048）の HTTP/IPC Adapter 作業で埋めるものであり、この導出が備えるものではない。
+
 受入は `TestTheCLIProjectionNamesTheDeclaredReadingPatterns`・`TestTheCLIProjectionReadsThroughThePatternName`・`TestAReadWithoutADeclaredPatternSaysSo`（`internal/operations/dialogue_view_patterns_test.go`）。
 
 ## 7.5 実行後の報告の言葉も契約から読む
