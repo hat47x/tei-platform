@@ -3,4 +3,7 @@ namespace sales
 data Order {
     attribute item type std.identifier display "item"
     attribute quantity type std.decimal display "quantity"
+    attribute order_no type std.identifier display "受注番号"
+    attribute customer type std.text display "顧客名"
+    attribute memo type std.text display "備考"
 }
