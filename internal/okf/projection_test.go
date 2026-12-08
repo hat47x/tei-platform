@@ -47,7 +47,7 @@ func TestProjectFixtureCandidates(t *testing.T) {
 	var got []string
 	for _, c := range p.Candidates {
 		got = append(got, c.ProposedID)
-		if c.Admission != "candidate" || len(c.RequiresReview) == 0 || c.Basis == "" || c.Source.Digest == "" {
+		if len(p.RequiresReviewByKind[c.Kind]) == 0 || c.Basis == "" || c.Source.Digest == "" {
 			t.Errorf("candidate %s is not a fully qualified proposal: %+v", c.ProposedID, c)
 		}
 	}
@@ -68,8 +68,8 @@ func TestProjectFixtureCandidates(t *testing.T) {
 // (The old PR counted 10: it had no source-metadata loss.)
 func TestProjectFixtureLosses(t *testing.T) {
 	p := Project(readFixture(t))
-	if len(p.Losses) != 11 {
-		t.Fatalf("losses = %d, want 11: %+v", len(p.Losses), p.Losses)
+	if len(p.Losses) != 21 {
+		t.Fatalf("losses = %d, want 21: %+v", len(p.Losses), p.Losses)
 	}
 	for _, id := range []string{"business/submit", "data/order", "functions/submit"} {
 		if !hasLoss(p, id, "body prose") || !hasLoss(p, id, "lifecycle status draft") {
@@ -139,12 +139,24 @@ func TestProjectPartialReadStaysPartial(t *testing.T) {
 // projection (relative or absolute), and the type has no root field.
 func TestProjectNeverCarriesTheRootPath(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{"a.md": "---\ntype: Note\n---\n\nbody\n"})
+	// A document-declared absolute path is the document's own text and is copied
+	// verbatim into Target; it is not the read root and must not be mistaken for a leak.
+	writeTree(t, dir, map[string]string{"a.md": "---\ntype: Note\nsources:\n  - resource: /etc/passwd\n---\n\nbody\n"})
 	bundle, err := Read(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(Project(bundle))
+	projected := Project(bundle)
+	foundTarget := false
+	for _, c := range projected.Candidates {
+		if c.Kind == CandidateSourceKind && c.Source.Target == "/etc/passwd" {
+			foundTarget = true
+		}
+	}
+	if !foundTarget {
+		t.Fatalf("declared absolute resource must be copied verbatim: %+v", projected.Candidates)
+	}
+	raw, err := json.Marshal(projected)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +226,7 @@ func TestProjectAttestedComputationKeepsDeclarationsUnopened(t *testing.T) {
 	for _, c := range p.Candidates {
 		if c.Kind == CandidateComputation {
 			n++
-			if c.Source.ConceptID != "c" || !strings.Contains(c.Basis, "python") {
+			if c.Source.ConceptID != "c" || !strings.Contains(c.Basis, `type "Attested Computation"`) || !strings.Contains(c.Basis, `runtime field with value "python"`) {
 				t.Fatalf("computation candidate = %+v", c)
 			}
 		}

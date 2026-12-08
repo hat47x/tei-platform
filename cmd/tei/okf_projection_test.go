@@ -48,14 +48,14 @@ func TestOKFBundleProjectionAbsentByDefaultPresentWithFlag(t *testing.T) {
 	if p["admission"] != "candidate" || p["profile"] != "read-only-candidates" {
 		t.Fatalf("projection head = %v", p)
 	}
-	// Hand-derived: 3 subjects + 1 source + 2 relations; 11 losses.
+	// Hand-derived: 3 subjects + 1 source + 2 relations; 21 losses (the earlier 11 plus 10: reader observations, source kind, notEvaluated, options).
 	candidates := p["candidates"].([]any)
-	if len(candidates) != 6 || len(p["losses"].([]any)) != 11 {
-		t.Fatalf("candidates=%d losses=%d, want 6 and 11", len(candidates), len(p["losses"].([]any)))
+	if len(candidates) != 6 || len(p["losses"].([]any)) != 21 {
+		t.Fatalf("candidates=%d losses=%d, want 6 and 21", len(candidates), len(p["losses"].([]any)))
 	}
 	for _, raw := range candidates {
 		c := raw.(map[string]any)
-		if c["admission"] != "candidate" || c["source"].(map[string]any)["artifactDigest"] == "" {
+		if c["source"].(map[string]any)["artifactDigest"] == "" {
 			t.Fatalf("candidate = %v", c)
 		}
 	}
