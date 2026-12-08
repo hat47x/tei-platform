@@ -19,8 +19,11 @@ import (
 //
 //	order 1001 lines: quantity 2 (line 1), 0 (line 2), 5 (line 3)
 //
-// The earlier decision answers band 1 for every quantity below 10, and the later
-// decision answers 10 for band below 2. So every line of order 1001 answers 10.
+// The earlier decision answers band 1 only for a quantity below 4, so lines 1
+// and 2 (quantities 2 and 0) get band 1 and the later decision answers 10 for
+// them. Line 3 has quantity 5, which the earlier decision does not answer: the
+// fed input stays unread and the later decision is undecided rather than being
+// answered from anything.
 //
 // A missing DSN skips the test. A skip is not a pass, and the workflow that
 // registers this test rejects a skip that names the DSN.
@@ -98,9 +101,9 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 		t.Fatalf("the ordered decision was not applied: tables=%+v notApplied=%+v",
 			report.Result.DecisionTables, report.Result.DecisionNotApplied)
 	}
-	// Every line of order 1001 answers 10: the earlier decision answers band 1,
-	// and band 1 answers 10.
-	for _, key := range []string{"1", "2", "3"} {
+	// Lines 1 and 2 answer 10: the earlier decision answers band 1 for a
+	// quantity below 4, and band 1 answers 10.
+	for _, key := range []string{"1", "2"} {
 		answer, held := report.Result.DecisionPerRow[key]["sales.final_rate"]
 		if !held {
 			t.Fatalf("line %s has no answer from the ordered decision; decisions=%+v", key, report.Result.DecisionPerRow)
@@ -112,6 +115,25 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 		if answer.Answer != "10" {
 			t.Fatalf("line %s: answer = %q, want \"10\"", key, answer.Answer)
 		}
+	}
+	// Line 3 has quantity 5, which the earlier decision does not answer. The fed
+	// input stays unread, so the later decision is undecided and says which
+	// input it lacked (§89.5).
+	answer, held := report.Result.DecisionPerRow["3"]["sales.final_rate"]
+	if !held {
+		t.Fatalf("line 3 has no answer from the ordered decision; decisions=%+v", report.Result.DecisionPerRow)
+	}
+	if answer.Outcome != "undecided" {
+		t.Fatalf("line 3: outcome = %q, want undecided (the earlier decision does not answer quantity 5)", answer.Outcome)
+	}
+	var namesBand bool
+	for _, unread := range answer.Unread {
+		if unread == "band" {
+			namesBand = true
+		}
+	}
+	if !namesBand {
+		t.Fatalf("line 3: unread = %v, want it to name band", answer.Unread)
 	}
 	// The ordered table states an input fed by the earlier decision, so it must
 	// not appear as a table the read could not apply.
@@ -127,7 +149,7 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 // applied after it and reads its answer as the band input.
 func writeOrderedDecisionSources(t *testing.T, root string) {
 	t.Helper()
-	document := "# 謨ｰ驥上・蛹ｺ蛻・→縲√◎縺ｮ蠕後・邇Ⅸn\n" +
+	document := "# quantity band, and the rate that reads it\n\n" +
 		"```tei\n" +
 		"namespace sales\n\n" +
 		"operator sales.quantity_band:\n" +
@@ -139,8 +161,7 @@ func writeOrderedDecisionSources(t *testing.T, root string) {
 		"<!-- tei: decision of sales.quantity_band unique -->\n" +
 		"| quantity | answer |\n" +
 		"| --- | --- |\n" +
-		"| 0 ..< 10 | 1 |\n" +
-		"| 10 .. | 2 |\n\n" +
+		"| 0 ..< 4 | 1 |\n\n" +
 		"<!-- tei: decision of sales.final_rate unique after sales.quantity_band takes band -->\n" +
 		"| quantity | band | answer |\n" +
 		"| --- | --- | --- |\n" +
