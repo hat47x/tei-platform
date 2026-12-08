@@ -31,6 +31,24 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 		}
 		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
 	}
+
+	// A caller names the three files, or a directory that holds them under the
+	// fixed names. Naming both is refused: which file wins would be a guess the
+	// caller did not ask for.
+	if strings.TrimSpace(parsed.inputs) != "" {
+		if strings.TrimSpace(parsed.base) != "" || strings.TrimSpace(parsed.ours) != "" ||
+			strings.TrimSpace(parsed.theirs) != "" {
+			return failThreeElement("INVALID_ARGUMENT",
+				"three-element merge takes either -inputs or -base/-ours/-theirs, not both", 2, out)
+		}
+		resolved, err := threeelement.ResolveMergeInputs(parsed.inputs)
+		if err != nil {
+			return failThreeElement("INPUT_RESOLUTION_FAILED", err.Error(), 2, out)
+		}
+		parsed.base = resolved.Base
+		parsed.ours = resolved.Ours
+		parsed.theirs = resolved.Theirs
+	}
 	if strings.TrimSpace(parsed.base) == "" || strings.TrimSpace(parsed.ours) == "" || strings.TrimSpace(parsed.theirs) == "" {
 		return failThreeElement("INVALID_ARGUMENT", "three-element merge requires -base, -ours and -theirs", 2, out)
 	}
