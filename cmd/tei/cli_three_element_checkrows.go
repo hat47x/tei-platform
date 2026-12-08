@@ -35,38 +35,38 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element check-rows")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*modelPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element check-rows requires -model", 2, out)
 	}
 	// Supplying both is ambiguous, so it is refused rather than silently preferring
 	// one: a caller who passes both does not know which was checked.
 	if strings.TrimSpace(*rowsFile) != "" && *rows != "3" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element check-rows accepts -rows or -rows-file, not both", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 
 	var dataset threeelement.GeneratedDataset
 	if strings.TrimSpace(*rowsFile) != "" {
 		dataset, err = threeelement.DecodeRowSetFile(*rowsFile, model)
 		if err != nil {
-			return failThreeElement("ROWS_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeRowsLoadFailed, err.Error(), 2, out)
 		}
 	} else {
 		rowCount, convErr := strconv.Atoi(strings.TrimSpace(*rows))
 		if convErr != nil {
-			return failThreeElement("INVALID_ARGUMENT",
+			return failThreeElement(resultCodeInvalidArgument,
 				"three-element check-rows -rows must be an integer", 2, out)
 		}
 		dataset, err = threeelement.GenerateTestData(model, rowCount)
 		if err != nil {
-			return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+			return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 		}
 	}
 

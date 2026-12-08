@@ -33,37 +33,37 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element dev-check")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*modelPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element dev-check requires -model", 2, out)
 	}
 	if strings.TrimSpace(*rowsFile) != "" && *rows != "3" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element dev-check accepts -rows or -rows-file, not both", 2, out)
 	}
 	rowCount, err := strconv.Atoi(strings.TrimSpace(*rows))
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element dev-check -rows must be an integer", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	var report threeelement.DevCheckReport
 	if strings.TrimSpace(*rowsFile) != "" {
 		supplied, loadErr := threeelement.DecodeRowSetFile(*rowsFile, model)
 		if loadErr != nil {
-			return failThreeElement("ROWS_LOAD_FAILED", loadErr.Error(), 2, out)
+			return failThreeElement(threeElementCodeRowsLoadFailed, loadErr.Error(), 2, out)
 		}
 		report, err = threeelement.RunDevCheckOnRows(model, rowCount, supplied)
 	} else {
 		report, err = threeelement.RunDevCheck(model, rowCount)
 	}
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 
 	described := make([]string, 0, len(report.Steps))
