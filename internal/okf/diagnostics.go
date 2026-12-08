@@ -50,6 +50,8 @@ const (
 	CodeTooManyConcepts       = "TOO_MANY_CONCEPTS"
 	CodePathEscapesBundle     = "PATH_ESCAPES_BUNDLE"
 	CodeReadFailed            = "READ_FAILED"
+	// CodeLogDateNotISO: a log.md date heading that is not a valid ISO 8601 YYYY-MM-DD date (section 9 MUST via 11(3)).
+	CodeLogDateNotISO = "LOG_DATE_NOT_ISO"
 	// CodeWalkDepthExceeded は深さ制限での打切り。F0 ではなく Completeness に効く。
 	CodeWalkDepthExceeded = "WALK_DEPTH_EXCEEDED"
 	// 以下も打切り・未読の理由(Warning)。F0 の判定は変えない。
@@ -69,7 +71,7 @@ const (
 	CodeIndexEntryTargetMissing     = "INDEX_ENTRY_TARGET_MISSING"
 	CodeIndexEntryTargetEscapes     = "INDEX_ENTRY_TARGET_ESCAPES"
 	CodeIndexEntryTargetNotConcept  = "INDEX_ENTRY_TARGET_NOT_CONCEPT"
-	CodeLogDateNotISO               = "LOG_DATE_NOT_ISO"
+	CodeLogHeadingNotDate           = "LOG_HEADING_NOT_DATE"
 	CodeLogFrontmatterPresent       = "LOG_FRONTMATTER_PRESENT"
 	CodeStatusAbsent                = "STATUS_ABSENT"
 	CodeStatusUnknown               = "STATUS_UNKNOWN"

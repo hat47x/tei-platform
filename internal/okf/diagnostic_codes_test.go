@@ -42,6 +42,7 @@ func TestDiagnosticCodesAreTheContractWords(t *testing.T) {
 		{"INDEX_ENTRY_TARGET_ESCAPES", CodeIndexEntryTargetEscapes, "INDEX_ENTRY_TARGET_ESCAPES"},
 		{"INDEX_ENTRY_TARGET_NOT_CONCEPT", CodeIndexEntryTargetNotConcept, "INDEX_ENTRY_TARGET_NOT_CONCEPT"},
 		{"LOG_DATE_NOT_ISO", CodeLogDateNotISO, "LOG_DATE_NOT_ISO"},
+		{"LOG_HEADING_NOT_DATE", CodeLogHeadingNotDate, "LOG_HEADING_NOT_DATE"},
 		{"LOG_FRONTMATTER_PRESENT", CodeLogFrontmatterPresent, "LOG_FRONTMATTER_PRESENT"},
 		{"STATUS_ABSENT", CodeStatusAbsent, "STATUS_ABSENT"},
 		{"STATUS_UNKNOWN", CodeStatusUnknown, "STATUS_UNKNOWN"},
