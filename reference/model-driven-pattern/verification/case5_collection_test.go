@@ -39,7 +39,7 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 	}
 	for _, operation := range surface.Operations {
 		if operation.ID == "roster.save.school.enrollment" || operation.ID == "roster.update.school.enrollment" &&
-			operation.Binding == "school.enrollment.save_all" {
+			operation.Binding == "school.enrollment.save_all_direct" {
 			t.Fatalf("the surface claims a collection save it cannot derive: %+v", operation)
 		}
 	}
@@ -64,7 +64,7 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 			{EnrollmentID: 703, StudentID: 103, Grade: "75.0", Status: "graded"},
 		},
 	}
-	saved, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all", bindings, request)
+	saved, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all_direct", bindings, request)
 	if err != nil {
 		t.Fatalf("collection save is an execution error: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 			{EnrollmentID: 704, StudentID: 104, Grade: "60.0", Status: "graded"},
 		},
 	}
-	replaced, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all", bindings, second)
+	replaced, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all_direct", bindings, second)
 	if err != nil {
 		t.Fatalf("detail replacement is an execution error: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 			{EnrollmentID: 706, StudentID: 104, Grade: "62.0", Status: "graded"},
 		},
 	}
-	conflict, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all", bindings, duplicate)
+	conflict, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all_direct", bindings, duplicate)
 	if err != nil {
 		t.Fatalf("rule violation is an execution error: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 		ExpectedDetailDigest: readDetailDigest(t, reader, 1),
 		Enrollments:          []enrollmentRow{{EnrollmentID: 707, StudentID: 101, Grade: "90.0", Status: "graded"}},
 	}
-	staleResult, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all", bindings, stale)
+	staleResult, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all_direct", bindings, stale)
 	if err != nil {
 		t.Fatalf("stale header is an execution error: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 		ExpectedDetailDigest: readDetailDigest(t, reader, 2),
 		Enrollments:          nil,
 	}
-	emptyResult, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all", bindings, empty)
+	emptyResult, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all_direct", bindings, empty)
 	if err != nil {
 		t.Fatalf("empty detail save is an execution error: %v", err)
 	}

@@ -118,7 +118,9 @@ jobs:
           # this step creates the second disposable database by name.
           docker_id="$(docker ps --filter "ancestor=postgres:16" --format "{{.ID}}" | head -1)"
           docker exec "$docker_id" psql -U tei -d tei_consumer_own_row \
-            -c 'CREATE DATABASE tei_consumer_column OWNER tei'      - name: 供給口と所有者の読み経路を実試験で検証する
+            -c 'CREATE DATABASE tei_consumer_column OWNER tei'
+
+      - name: 供給口と所有者の読み経路を実試験で検証する
         shell: bash
         run: |
           set -euo pipefail
