@@ -72,6 +72,34 @@
       "note": "A state set and its transitions are declared separately; an enumeration is not a state set."
     },
     {
+      "id": "DSF-11",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["calendar-facet-absent", "resource-assignment-facet-absent"],
+      "note": "The hierarchy and the dependency DAG are separate relations and the duration carries a declared time unit, so the schedule reads only the precedence. What the current Source has no place for is the calendar the durations would land on and the resource assignment that serialises two tasks."
+    },
+    {
+      "id": "DSF-12",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["distribution-facet-absent", "test-precondition-facet-absent"],
+      "note": "Null and missing are declared separately, so the observation sample is carried by the facets. What has no place in the Source form is the distribution a test presumes and the precondition that makes the test applicable; those belong to the operator contract, not to a facet."
+    },
+    {
+      "id": "MCT-05",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["arity-facet-absent", "unit-facet-absent"],
+      "note": "Two types sharing std.decimal do not make the duration a day, and a dependency DAG without a declared direction and multiplicity is read by guesswork. The base type never establishes a unit; the DAG never establishes its arity."
+    },
+    {
+      "id": "MCT-06",
+      "verdict": "gap",
+      "destination": "semantic-facet",
+      "gaps": ["presence-facet-absent"],
+      "note": "A sequence that declares no presence is read as null-valued observations. Missing and null mean different things to a reader and to a test, so the descriptor must say which it carries."
+    },
+    {
       "id": "MCT-01",
       "verdict": "rejected",
       "destination": "core-type",
