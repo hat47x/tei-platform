@@ -57,11 +57,16 @@ func TestTEIsOwnDeclarationBecomesTheThreeElementMapping(t *testing.T) {
 		t.Fatalf("TEI's own declaration does not parse: %v", err)
 	}
 
-	model, unmatched := ApplyPersistenceDeclarations(probeModelForTEIDeclaration(),
+	applied := ApplyPersistenceDeclarations(probeModelForTEIDeclaration(),
 		[]persistence.Mapping{mapping})
-	if len(unmatched) != 0 {
-		t.Fatalf("the declaration names a Data the model does not: %+v", unmatched)
+	if len(applied.Unmatched) != 0 {
+		t.Fatalf("the declaration names a Data the model does not: %+v", applied.Unmatched)
 	}
+	if len(applied.KeyDisagreements) != 0 {
+		t.Fatalf("the model and the declaration disagree on the key: %+v",
+			applied.KeyDisagreements)
+	}
+	model := applied.Model
 
 	persisting := threeelement.DerivePersistenceMapping(model)
 	if !persisting.Mapped {
@@ -119,8 +124,8 @@ func TestReadTEIDeclaredTableAgainstRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TEI's own declaration does not parse: %v", err)
 	}
-	model, _ := ApplyPersistenceDeclarations(probeModelForTEIDeclaration(),
-		[]persistence.Mapping{mapping})
+	model := ApplyPersistenceDeclarations(probeModelForTEIDeclaration(),
+		[]persistence.Mapping{mapping}).Model
 
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
