@@ -216,6 +216,7 @@ type threeElementDevCheckArgs struct {
 	model    string
 	rows     string
 	rowsFile string
+	rowsDSN  string
 	gates    bool
 }
 
@@ -228,6 +229,8 @@ func threeElementDevCheckFlagSet(command string, a *threeElementDevCheckArgs) *f
 	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
 	fs.StringVar(&a.rows, "rows", "3", "how many candidate rows per Data element to generate and check")
 	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
+	fs.StringVar(&a.rowsDSN, "rows-dsn", "",
+		"read rows from this PostgreSQL DSN using the mapping the model declares")
 	fs.BoolVar(&a.gates, "gate", false, "exit non-zero when the model is merge-blocking")
 	return fs
 }

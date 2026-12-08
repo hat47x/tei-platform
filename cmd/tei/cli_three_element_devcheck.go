@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"io"
 	"strconv"
 	"strings"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"tei/internal/threeelement"
+	"tei/internal/threeelementpg"
 )
 
 // runThreeElementDevCheck runs the whole development-support cycle on one model and
@@ -28,6 +33,8 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 	gate := fs.Bool("gate", false, "exit non-zero when the model is merge-blocking")
 	rows := fs.String("rows", "3", "how many candidate rows per Data element to generate and check")
 	rowsFile := fs.String("rows-file", "", "path to a row set JSON to check instead of generating one")
+	rowsDSN := fs.String("rows-dsn", "",
+		"read rows from this PostgreSQL DSN using the mapping the model declares")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element dev-check")
@@ -39,9 +46,19 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 		return failThreeElement("INVALID_ARGUMENT",
 			"three-element dev-check requires -model", 2, out)
 	}
-	if strings.TrimSpace(*rowsFile) != "" && *rows != "3" {
+	rowSources := 0
+	if strings.TrimSpace(*rowsFile) != "" {
+		rowSources++
+	}
+	if strings.TrimSpace(*rowsDSN) != "" {
+		rowSources++
+	}
+	if *rows != "3" {
+		rowSources++
+	}
+	if rowSources > 1 {
 		return failThreeElement("INVALID_ARGUMENT",
-			"three-element dev-check accepts -rows or -rows-file, not both", 2, out)
+			"three-element dev-check accepts one of -rows, -rows-file or -rows-dsn, not more", 2, out)
 	}
 	rowCount, err := strconv.Atoi(strings.TrimSpace(*rows))
 	if err != nil {
@@ -53,7 +70,27 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
 	}
 	var report threeelement.DevCheckReport
-	if strings.TrimSpace(*rowsFile) != "" {
+	if strings.TrimSpace(*rowsDSN) != "" {
+		// The same rule as check-rows: the mapping is inspected before the database is
+		// opened, so a model that declares no table is refused without a connection and
+		// no name is derived from an identity.
+		if !threeelement.DerivePersistenceMapping(model).Mapped {
+			return failThreeElement("PERSISTENCE_UNMAPPED",
+				"the model declares no persistence mapping: no Data element has a table, so "+
+					"there is nothing to read and no name is derived from an identity", 2, out)
+		}
+		db, openErr := sql.Open("pgx", *rowsDSN)
+		if openErr != nil {
+			return failThreeElement("ROWS_LOAD_FAILED", openErr.Error(), 2, out)
+		}
+		defer func() { _ = db.Close() }()
+		supplied, _, readErr := threeelementpg.ReadRows(context.Background(), db, model,
+			threeelementpg.ReadOptions{RowsPerElement: rowCount})
+		if readErr != nil {
+			return failThreeElement("ROWS_LOAD_FAILED", readErr.Error(), 2, out)
+		}
+		report, err = threeelement.RunDevCheckOnRows(model, rowCount, supplied)
+	} else if strings.TrimSpace(*rowsFile) != "" {
 		supplied, loadErr := threeelement.DecodeRowSetFile(*rowsFile, model)
 		if loadErr != nil {
 			return failThreeElement("ROWS_LOAD_FAILED", loadErr.Error(), 2, out)
