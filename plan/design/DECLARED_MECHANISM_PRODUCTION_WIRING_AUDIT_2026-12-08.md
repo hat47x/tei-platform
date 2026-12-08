@@ -357,11 +357,66 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 
 **新しい穴の発見ではない。** 設計文書は未接続をよく書いている——少なくとも (a) が3つあり、他にも `RunSequence`（`HOOK_OUTCOME...:122`）・`RunPlan`（`RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:464`・`UNIFIED_FAILURE_MODEL...:167`）・`servicehost`（`VERIFIED_COMPOSITION_BOM_AND_MATRIX_DESIGN_2026-11.md:325`）などが明記されている。
 
+**ただし `RunPlan` について書かれた「実行そのものは未接続」は、2026-12-07 の `-execute` 配線で古くなっている。** §13 で確かめた。**名前の呼出し元0件は今も0件であり、数は変わっていないが、結論は変わっている。**
+
 **価値は、散在する記録を一つの表にすることである。** 記録は**それぞれ別の文書・別の節に、別の目的で**書かれている（権限の導入計画、失敗モデル、フックの境界、RunPlan の設計）。**「この製品で今どれが動くか」を知りたい読者は、それらを全部読む必要がある。**
 
 **そして (b) と (c) は、この表を作るまで誰も指摘していなかった。** (b) は「動く」と読ませ、(c) は存在が見えない。
 
-## 13. この文書が主張しないこと
+## 13. 「呼出し元0件」は、配線が入っても0件のままである（2026-12-09 追記）
+
+§12 の表で (c) に分類した `RunStep` を追ったところ、**この棚卸しの方法そのものの弱点**が出た。
+
+### 13.1 `RunStep` は、既に解かれていた問題を解き直した第二実装である
+
+`plan/design/RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:462-474`（**2026-12-05**）は、`RunPlan` が本番未接続である理由を**宣言の欠け**として特定している。
+
+> `RunPlan` の `StepFunc` は `func(ctx, operation core.CanonicalID) StepResult` です。ところが、操作を実際に起動する `driver.Resolver.InvokeCapability` は `(ctx, applicationID, capabilityID, adapters, input any)` を要求します。…`semantic.RunPlan` は `applicationID` も、操作ごとの `input` の値も宣言しません。…**推測で書いた StepFunc は「実行した」と報告しながら、実際には違う入力で能力を呼ぶ危険があります。**
+
+**その二日後、同じ問題に対して二つの解決が作られた。**
+
+| 時刻 | commit | 何をしたか | 本番での状態 |
+| --- | --- | --- | --- |
+| **2026-12-07 15:01** | `dcad414d6`「`-execute` で計画を command 境界を通して実行できるようにする」 | `CapabilityStepRunner`＋`RunPlanThroughCommands` を配線 | **本番到達** |
+| 2026-12-07 16:54 | `5d5dfff36`「`-store-dsn` で宣言した効果を実PostgreSQLへ適用」 | 効果の適用を追加 | 本番到達 |
+| **2026-12-07 17:24** | `199225a4c`「run planの`StepFunc`にcapabilityの呼出しを接続する`RunStep`を足す」 | **`RunStep`＋`StepInvoker`＋`RunStepInput` を追加** | **本番呼出し元0件。試験も自分のファイルだけ** |
+
+**`RunStep` は、2時間23分前に既に配線されていた解決（`CapabilityStepRunner`）の後に足された。** `runstep.go`（91行）の全シンボル——`RunStep`・`StepInvoker`・`RunStepInput`・`stepOutcomeFromInvocation`——は、**ファイルの外から一度も参照されない**（`internal/execution` の中でさえ0件）。設計文書にも**1件も登場しない**。
+
+### 13.2 ところで、`RunPlan` の「実行そのものは未接続」は古い
+
+同じ文書 `RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:464`（2026-12-05）はこう書いている。
+
+> `execution.RunPlan`（と `RunPlanBound`）を**本番から呼ぶコードは0件**です。実行前判定（`PreflightRun`）と出力の件数（`MappedRowReader`）は CLI から到達しますが、**実行そのもの**は未接続のままです。
+
+**2026-12-09 の main では、実行は本番から到達する。** 連鎖を1行ずつ確かめた。
+
+```text
+cmd/tei/cli_run_plan.go:368   execution.RunPlanThroughCommands(...)      ← -execute で呼ばれる
+internal/execution/capability_step.go:279   func RunPlanThroughCommands(...)
+internal/execution/capability_step.go:280   step := CapabilityStepRunner{...}
+internal/execution/capability_step.go:281   return RunPlanWithBreakpoints(...)
+internal/execution/runplan_breakpoint.go:26 return RunPlanBound(...)
+```
+
+**`-execute` は広告された旗である**（`cmd/tei/cli_contract.go:121` の `Optional` に `"-execute (with -run-log and -application: runs the plan)"`、`cmd/tei/cli_run_plan.go:257` に「-execute runs the plan for real, through the command boundary」）。**したがって `RunPlanBound` は本番で呼ばれる。**
+
+### 13.3 この方法の弱点（本題）
+
+**`execution.RunPlanBound(` という修飾呼出しは、2026-12-05 から今日まで一度も無い。** 新しい入口（`RunPlanThroughCommands`）が足され、その中で**非修飾**に `RunPlanBound` を呼ぶ。**だから「`RunPlanBound` の外部呼出し元は0件」という数は、配線が入っても変わらない。**
+
+| | 2026-12-05（配線前）| 2026-12-09（配線後）|
+| --- | --- | --- |
+| `execution.RunPlanBound(` の外部呼出し | **0** | **0** |
+| 実行が本番から到達するか | **しない** | **する** |
+
+**数は同じで、事実は逆である。** **「修飾呼出しを数える」方法は、新しい入口が足されて旧名が内部で呼ばれる形の配線を、まったく見えない。**
+
+**これが、この棚卸しの方法（`パッケージ名.関数名(` を数える）の限界である。** §5 の7関数・§12 の分類はこの方法で作った。**「0件」は「その名前を外から呼ぶ者が居ない」であり、「その機構が未接続」ではない。**
+
+**正しい問いは「この機構に到達する入口が在るか」であり、そのためには入口の集合（`cmd/` から始まる呼出しの連鎖）を数える必要がある。** 名前ごとの数は、その一部しか見ていない。
+
+## 14. この文書が主張しないこと
 
 - **「dead な関数は消すべき」とは書かない。** 残す・除く・接続するのいずれも設計判断であり、本稿は状態を測って名指すまでである。
 - **`internal/directexecution` が不要だとは書かない。** 本番未到達と文書0件という**事実**だけを書く。意図的に試験専用として置かれた可能性を排除しない。
@@ -384,3 +439,7 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 - **§12 の三分類は、私が `plan/design`・`docs` を文字列で検索して見つけた記述に基づく。** **`plan/evidence`・Issue・PR コメント・非公開資料は対象外**であり、**(c)「記述なし」は「どこにも書かれていない」ではなく「この検索範囲で見つからなかった」である。**
 - **§12.1 の「(b) が最も危ない」は評価であり、測定ではない。** 読者がどう読むかは測っていない。**私が (b) の文書だけを読んで「動く」と読んだ**という一事例に基づく。
 - **§12 の表は `internal/execution` の7関数に限った。** `internal/hook` の `RunSequence` などは §12.2 で名前を挙げたが、**同じ表には入れていない**。
+- **§13 は私の方法の弱点を書いた節であり、「RunPlan は未接続」と訂正した節ではない。** **`-execute` の到達はコードの連鎖で確かめたが、実際に `-execute` を実行して効果を観測したわけではない**（実行には実DB・権限環境が要る）。**「到達する」は「動かした」ではない。**
+- **§13.2 は `RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:464` を「古い」と書く。** 同文書の**他の記述**（宣言の欠けの分析など）が古いとは書かない。**私が確かめたのは `-execute` の経路が在ることだけである。**
+- **§13.1 の「第二実装」は、`RunStep` が不要だったという主張ではない。** **0件の呼出し元と、先行する `CapabilityStepRunner` の存在という事実**だけを書く。**`RunStep` を残す判断（将来の差し替え等）を排除しない。**
+- **この文書の行番号は、`Select-String`（PowerShell）と Python の行分割で一致する値を採った。** **PowerShell の `Get-Content` 配列索引では1行ずれが出た**（同じファイルで `$lines[366]` が367行目、`Select-String` は368行目）。**行番号を引用するときは、2つの方法で一致することを確かめる。**
