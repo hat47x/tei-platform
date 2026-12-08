@@ -64,6 +64,14 @@ type RelationChange struct {
 	Key      string
 	Fields   PatchSet
 	Children []EntityChange
+	// ExpectedDetailDigest is the detail-set digest the caller read before this
+	// change. A store that can compare it inside the same transaction refuses the
+	// change when the stored set differs, so a concurrent change to the detail
+	// set is a business conflict rather than a silent replacement.
+	// An empty string means the caller stated no expectation; a declared
+	// detailGuard digest must then be refused by the caller side, not satisfied
+	// by assuming the empty digest matches anything.
+	ExpectedDetailDigest string
 }
 
 // SaveUnit is the root of a model-driven save request.
@@ -128,6 +136,27 @@ type Store interface {
 	ReadSnapshot(keys []EntityKey) (StoreSnapshot, error)
 	ApplyChanges(ctx context.Context, unit *SaveUnit, tx Transaction) (StoreSnapshot, []AppliedChange, error)
 	Release()
+}
+
+// DetailSetRef names one detail set: the relation, the child Data it targets,
+// and the parent row whose children the set holds.
+type DetailSetRef struct {
+	Relation  core.CanonicalID
+	Target    core.CanonicalID
+	Parent    core.CanonicalID
+	ParentKey string
+}
+
+// DetailDigestReader is the optional capability a store needs in order to honour
+// a declared detailGuard digest. It reads the current digest of one detail set
+// inside the caller's transaction, so the comparison and the write happen in
+// one transaction and a concurrent change cannot slip between them.
+//
+// A store that does not implement this capability cannot honour the guard. The
+// Saver refuses a change that states an expected digest rather than applying it
+// unguarded: a declared guard that is silently dropped is worse than a refusal.
+type DetailDigestReader interface {
+	DetailDigest(ctx context.Context, ref DetailSetRef, tx Transaction) (string, error)
 }
 
 // Transaction is a provider-neutral transaction boundary.
@@ -510,6 +539,48 @@ func (s *Saver) Save(ctx context.Context, unit *SaveUnit) (*SaveResult, error) {
 	return last, lastErr
 }
 
+// checkDetailDigests compares every stated detail-set digest with the stored one
+// inside the caller's transaction. A mismatch is a business conflict with no
+// effect; a store without the capability is a refusal, because a declared guard
+// that cannot be honoured must not be dropped.
+func (s *Saver) checkDetailDigests(ctx context.Context, unit *SaveUnit, tx Transaction) error {
+	var reader DetailDigestReader
+	for _, change := range unit.Changes {
+		for _, relation := range change.Relations {
+			if relation.ExpectedDetailDigest == "" {
+				continue
+			}
+			if reader == nil {
+				detailed, ok := s.Store.(DetailDigestReader)
+				if !ok {
+					return &SaveError{
+						Code:    "SAVE_DETAIL_DIGEST_UNSUPPORTED",
+						Message: fmt.Sprintf("the change states a detail-set digest for relation %s, but the store cannot read one; the declared guard is not dropped silently", relation.Relation),
+					}
+				}
+				reader = detailed
+			}
+			current, err := reader.DetailDigest(ctx, DetailSetRef{
+				Relation:  relation.Relation,
+				Target:    relation.Target,
+				Parent:    change.Data,
+				ParentKey: change.Key,
+			}, tx)
+			if err != nil {
+				return &SaveError{Code: "SAVE_DETAIL_DIGEST_READ_FAILED", Message: err.Error(), Cause: err}
+			}
+			if current != relation.ExpectedDetailDigest {
+				return &SaveError{
+					Code: "SAVE_DETAIL_DIGEST_CONFLICT",
+					Message: fmt.Sprintf("the detail set %s of %s %s changed after the caller read it; re-read the set and retry",
+						relation.Relation, change.Data, change.Key),
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResult, world SemanticWorld) (*SaveResult, error) {
 	snapshot, err := snapshotKeys(plan.Order, s.Store)
 	if err != nil {
@@ -526,6 +597,14 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 		before = unit.Hooks.BeforeSave
 	}
 	if err := runHooks(ctx, before, HookInput{Application: unit.Application, Pattern: unit.Pattern, World: world, Unit: unit, Snapshot: snapshot}); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+
+	// A change that states the detail-set digest it read is compared here, inside
+	// the same transaction that applies the change. A store that cannot read the
+	// digest refuses instead of applying the change unguarded.
+	if err := s.checkDetailDigests(ctx, unit, tx); err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, err
 	}
