@@ -22,6 +22,40 @@ CLIで到達できるべきものは、画面のpixelやタッチ操作そのも
 
 対応不能なHost制約は認可済み代替実現（例: device入力を明示Resourceを介してCLIから与える、適切なremote Providerに委譲）により同一の業務結果・作用・失敗条件を満たすか判定する。満たせないTarget/profileは配備・実行前の不適合／未解決であり、低機能版を「同等」とは認証しない。純粋な見た目やdevice固有UX品質の差は別のTarget Evidenceへ送る。
 
+## 1.1 記録済みの反例：多対多Relationの中間表は読取にだけ届く
+
+§1 の禁止事項「ある経路だけで生成・取得できる業務Data／FunctionをAcceptanceなしに意味へ追加する」に当たる実例を一つ、実測で確定した。
+
+`semantic.Relation.JoinTable` は多対多Relationの中間表を名指す。**この宣言は読取経路にだけ届き、書込経路には届かない。**
+
+| 層 | `JoinTable` の参照数 | 中間表が mapping に無いとき |
+| --- | --- | --- |
+| 読取 `internal/driver` | **8**（`relation_query_sql.go` が JOIN を組む） | **エラー**（`no persistence mapping for join table …`、`relation_query_sql.go:92`）|
+| 書込 `internal/command`・`internal/saveunit` | **0** | **エラー経路が無い** |
+| 宣言検査 `internal/validation` | **0** | **検査されない** |
+
+書込側は Relation の key 対応（`declaredRelationKeys`）だけを辿り、`JoinTable` を一度も読まない（`saveunit/postgres.go`）。したがって **同じ Accepted Application に対し、多対多の関係は読取では中間表を経由して取得でき、書込では中間表を経由しない**——これは §1 が禁じる「経路によって Function が変わる」形である。
+
+**まだ実装していないこと:** この差を解消する（書込経路が `JoinTable` を解決する）か、逆に「多対多の書込は未対応である」と宣言して読取と同じ語彙で読めるようにするかは、**設計判断である**。判断が下るまで、`JoinTable` を宣言した Workspace は読取と書込で意味が揃わない。
+
+## 1.2 記録済みの反例：同じ宣言を、ある provider は拒み、別の provider は受ける
+
+§1 は経路の差を禁じている。**provider もまた経路である。** 同じ Workspace の宣言が、provider によって受けられたり拒まれたりする例を三つ、実測で確定した。**どれも `tei validate` は `ok` を返し、拒否は provider 用に DDL を生成したときにしか届かない。**
+
+| # | 宣言 | PostgreSQL | SQLite | 検査の在処 |
+| --- | --- | --- | --- | --- |
+| 1 | 主キー列を `optional` と宣言 | **拒否**（NOT NULL にして drift する） | 出す（`INTEGER PRIMARY KEY` は rowid の別名なので、宣言どおりの形でもない） | `internal/database/providers/postgres/migration_sql.go` |
+| 2 | 宣言した制約名が 63 バイト超 | **拒否**（切り詰めるため） | そのまま出す | `internal/database/providers/postgres/migration_sql.go` |
+| 3 | 一つのデータベースが 2 つ以上の名前空間 | 複数 schema をそのまま出す | **拒否**（一つの名前空間しか持たない） | `internal/database/providers/sqlite/realization_policy.go` |
+
+**三つ目は向きが逆である**——postgres が緩く sqlite が厳しい。**一つの provider を見て終わりにすると、この向きの差が見えない。**
+
+三つとも、拒否は provider の中にしか無く、検証の一覧を読んでも見えなかった。そこで `internal/validation` に警告を足した（`PERSISTENCE_PRIMARY_KEY_NULLABLE`・`PERSISTENCE_CONSTRAINT_NAME_TOO_LONG`・`PERSISTENCE_NAMESPACE_COUNT`）。**警告であって拒否ではない**——どの provider の読み方が正しいかは設計判断であり、ここで決めたのは「安い門（検証）と高い門（provider）の差を、出荷前に見えるようにする」ことだけである。
+
+**まだ実装していないこと:** どの provider の読み方に揃えるか（主キーの nullability を許すか拒むか、名前空間を一つに限るか複数を許すか、識別子の長さをどう扱うか）は決まっていない。**判断が下るまで、これらの宣言は provider によって別の結果になる。**
+
+**気づきの方針:** provider の拒否を数えるときは、まず「**静的な宣言を拒むもの**」と「**変更（migration）を拒むもの**」に分ける。分けないと変更の拒否を宣言の穴と数えてしまう。静的な宣言の拒否は検証の層へ移せる。移せないものは「検証の対象外」と書く——「検証が緩い」とは違う。
+
 ## 2. 同等性の比較単位
 
 比較対象を、同じAccepted `Application/Scenario` とそのRevision、Semantic/Plugin Lock、業務入力・precondition、Subject、Callerの正規化された実行Authority／Policy Revision、Environment／Resource条件に揃える。Web sessionとCLI identityを同一視せず、同じ業務主体・有効なAuthorityを持つ比較用Contextをそれぞれ正規に作る。
