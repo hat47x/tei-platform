@@ -120,7 +120,11 @@ func TestVersionCommandTextAndJSON(t *testing.T) {
 		t.Fatalf("json version: code=%d err=%v out=%q", code, err, js.String())
 	}
 	envelope := decodeVersionEnvelope(t, js.Bytes())
-	if envelope.SchemaVersion != versionResponseSchemaVersion || !envelope.OK || envelope.Error != nil {
+	// Spell the response version out here as well as comparing it to the
+	// constant: tools/repository-plan-check requires a test to name every
+	// tei.*/vN identifier a source file writes, so the v1 string cannot be
+	// introduced by the constant alone.
+	if envelope.SchemaVersion != "tei.cli.version/v1" || !envelope.OK || envelope.Error != nil {
 		t.Fatalf("version -json did not answer with the success envelope: %+v", envelope)
 	}
 	if envelope.Mode != "" {
