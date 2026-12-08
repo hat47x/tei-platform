@@ -334,6 +334,22 @@ func detailDigest(ctx context.Context, tx queryRower, table, courseColumn string
 	return digest, nil
 }
 
+// currentDetailDigest is the read the contract's digestSource "binding" names:
+// the provider that compares the digest also answers it, with the same
+// computation, outside the save's transaction so a caller can state it before
+// saving.
+func (a *collectionAdapter) currentDetailDigest(ctx context.Context, courseID int64) (string, error) {
+	enrollment, err := a.mapping("school.enrollment")
+	if err != nil {
+		return "", err
+	}
+	courseIDColumn, ok := columnFor(enrollment, "school.enrollment.course_id")
+	if !ok {
+		return "", fmt.Errorf("enrollment course_id has no column")
+	}
+	return detailDigest(ctx, a.writer, enrollment.Table, courseIDColumn, courseID)
+}
+
 // guardDeclared reports whether a capability declares the digest guard. The
 // adapter reads this from the World so the requirement and its enforcement come
 // from one place.
