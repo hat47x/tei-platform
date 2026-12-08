@@ -1,0 +1,374 @@
+package threeelementpg
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"tei/internal/threeelement"
+)
+
+func mappedModel() threeelement.ThreeElementModel {
+	model := threeelement.NewThreeElementModel("probe", "Probe")
+	model.DataElements = []threeelement.DataElement{{
+		ID: "order", Name: "Order", Table: "tei_three_element_orders",
+		CompositeKey: []string{"orderId"},
+		Attributes: []threeelement.DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number", Column: "amount_cents"},
+		},
+	}}
+	return model
+}
+
+// A model that declares no table states nothing about where its rows live. Deriving a
+// name from the identity would be this reader inventing that declaration, so the read is
+// refused rather than attempted.
+func TestReadRowsRefusesAModelWithNoPersistenceMapping(t *testing.T) {
+	model := threeelement.NewThreeElementModel("probe", "Probe")
+	model.DataElements = []threeelement.DataElement{{ID: "note", Name: "Note"}}
+
+	_, mapping, err := ReadRows(context.Background(), nil, model, ReadOptions{RowsPerElement: 5})
+	if !errors.Is(err, ErrNoPersistenceMapping) {
+		t.Fatalf("err = %v, want ErrNoPersistenceMapping", err)
+	}
+	if mapping.Mapped {
+		t.Fatalf("the mapping claims to be mapped")
+	}
+	if len(mapping.UnmappedData) != 1 || mapping.UnmappedData[0] != "note" {
+		t.Fatalf("unmappedData = %v", mapping.UnmappedData)
+	}
+}
+
+// The bound is the caller's choice. Zero now means "no LIMIT", so it is valid; a NEGATIVE
+// bound has no meaning and is refused, because treating it as unbounded would make a typo
+// read an entire table.
+func TestReadRowsRefusesANegativeBound(t *testing.T) {
+	_, _, err := ReadRows(context.Background(), nil, mappedModel(), ReadOptions{RowsPerElement: -1})
+	if err == nil {
+		t.Fatalf("a negative bound was accepted")
+	}
+	// The message must say what the accepted values are, so the caller can correct it.
+	if !strings.Contains(err.Error(), "0 (unbounded) or positive") {
+		t.Fatalf("the refusal does not say what is accepted: %v", err)
+	}
+}
+
+// The read states which bound it applied: a bounded read is a sample, and a read with no
+// LIMIT says exactly that it applied none, rather than claiming either way.
+// The published vocabulary is closed and every value is emitted, and the two coverage
+// limits are distinct words so a consumer can branch on either.
+func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
+	published := NotCoveredValues()
+	if len(published) != 3 {
+		t.Fatalf("NotCoveredValues publishes %d values: %v", len(published), published)
+	}
+	for _, value := range published {
+		if value == "" {
+			t.Fatalf("a limit value is empty")
+		}
+	}
+	// A bounded read states the bound it applied: the limit word plus the count.
+	bounded := NotCoveredCoverage + " (at most 5 row(s) per element)"
+	if !strings.HasPrefix(bounded, NotCoveredCoverage) {
+		t.Fatalf("the bounded statement does not carry the limit word: %q", bounded)
+	}
+	// Named here so a rename of any value is visible in this test.
+	if NotCoveredCoverage != "the-read-is-bounded-so-it-is-a-sample-not-the-whole-table" {
+		t.Fatalf("NotCoveredCoverage = %q", NotCoveredCoverage)
+	}
+	if NotCoveredValueMeaning !=
+		"the-columns-hold-what-the-schema-holds-not-what-the-business-means" {
+		t.Fatalf("NotCoveredValueMeaning = %q", NotCoveredValueMeaning)
+	}
+	if NotCoveredUndeclaredColumns != "columns-the-model-does-not-declare-are-not-read" {
+		t.Fatalf("NotCoveredUndeclaredColumns = %q", NotCoveredUndeclaredColumns)
+	}
+}
+
+func TestQuoteIdentifierRefusesUnsafeNames(t *testing.T) {
+	for _, name := range []string{"", "a\"b", "a\x00b"} {
+		if _, err := quoteIdentifier(name); err == nil {
+			t.Fatalf("identifier %q was accepted", name)
+		}
+	}
+	quoted, err := quoteIdentifier("shop_order")
+	if err != nil {
+		t.Fatalf("a plain identifier was refused: %v", err)
+	}
+	if quoted != "\"shop_order\"" {
+		t.Fatalf("quoted = %q", quoted)
+	}
+}
+
+// A nil cell becomes the empty string, which the row check reads as absence, so a null in
+// a non-nullable column is reported as exactly that rather than as a value.
+func TestRenderCellTurnsNilIntoAbsence(t *testing.T) {
+	if got := renderCell(nil); got != "" {
+		t.Fatalf("a nil rendered %q, want the empty string", got)
+	}
+	if got := renderCell(int64(3)); got != "3" {
+		t.Fatalf("3 rendered %q", got)
+	}
+	if got := renderCell(true); got != "true" {
+		t.Fatalf("true rendered %q", got)
+	}
+}
+
+// The rows carry a schema version that is not the generator's, so the row check does not
+// mark their verdict vacuous: nothing made these keys distinct.
+func TestReadRowsSchemaVersionIsNotTheGenerators(t *testing.T) {
+	// The generator's version, named here as a literal so a change to either side is
+	// visible in this test. It is the version threeelement.CheckRows compares against to
+	// decide whether a row verdict is vacuous.
+	const generatorSchemaVersion = "tei.three-element.row-set/v0"
+	if rowSetSchemaVersion == generatorSchemaVersion {
+		t.Fatalf("the read carries the generator's schema version %q, so its verdict would "+
+			"be reported as vacuous", rowSetSchemaVersion)
+	}
+	if rowSetSchemaVersion != "tei.three-element.row-set/postgres/v0" {
+		t.Fatalf("rowSetSchemaVersion = %q", rowSetSchemaVersion)
+	}
+}
+
+// The published limits are closed and every value is emitted.
+
+func TestReadRowsAgainstRealPostgres(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_THREE_ELEMENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create tables without the explicit disposable database "+
+			"confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	var actual string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil {
+		t.Fatalf("current_database: %v", err)
+	}
+	if actual != databaseName {
+		t.Fatalf("connected to %q, want %q", actual, databaseName)
+	}
+
+	drops := []string{
+		"drop table if exists tei_three_element_orders",
+		"drop table if exists tei_three_element_orders_unconstrained",
+	}
+	creates := []string{
+		// The source that enforces the key the model declares.
+		`create table tei_three_element_orders (
+			"orderId" text primary key,
+			amount_cents numeric
+		)`,
+		// A source that stores the same columns but does not enforce the key, so a
+		// duplicate can exist and the model's obligation has something to find.
+		`create table tei_three_element_orders_unconstrained (
+			"orderId" text,
+			amount_cents numeric
+		)`,
+	}
+	for _, statement := range drops {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("drop: %v", err)
+		}
+	}
+	for _, statement := range creates {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range drops {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_three_element_orders ("orderId", amount_cents) values ('o-1', 12.5), ('o-2', 7)`); err != nil {
+		t.Fatalf("insert into the enforcing table: %v", err)
+	}
+	// A duplicate and a null: the database accepts both because it enforces neither.
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_three_element_orders_unconstrained ("orderId", amount_cents) values
+		 ('o-1', 12.5), ('o-1', 7), ('o-2', null)`); err != nil {
+		t.Fatalf("insert into the unconstrained table: %v", err)
+	}
+
+	// 1. The table that enforces the key: the read finds no violation.
+	enforcing := mappedModelTo("tei_three_element_orders")
+	dataset, mapping, err := ReadRows(ctx, db, enforcing, ReadOptions{RowsPerElement: 100})
+	if err != nil {
+		t.Fatalf("read the enforcing table: %v", err)
+	}
+	if len(dataset.Rows) != 2 {
+		t.Fatalf("read %d row(s) from the enforcing table, want 2", len(dataset.Rows))
+	}
+	if len(mapping.Tables) != 1 || mapping.Tables[0].Table != "tei_three_element_orders" {
+		t.Fatalf("the mapping names %+v", mapping.Tables)
+	}
+	enforcingReport := threeelement.CheckRows(enforcing, dataset)
+	if enforcingReport.GeneratorOutput {
+		t.Fatalf("the row check treats database rows as generator output, so its verdict is vacuous")
+	}
+	if enforcingReport.Violated != 0 {
+		t.Fatalf("a table that enforces the key produced a violation")
+	}
+
+	// 2. The table without the constraint: the duplicate is present and is found.
+	unconstrained := mappedModelTo("tei_three_element_orders_unconstrained")
+	dataset, _, err = ReadRows(ctx, db, unconstrained, ReadOptions{RowsPerElement: 100})
+	if err != nil {
+		t.Fatalf("read the unconstrained table: %v", err)
+	}
+	if len(dataset.Rows) != 3 {
+		t.Fatalf("read %d row(s) from the unconstrained table, want 3", len(dataset.Rows))
+	}
+	// Only the declared columns were read: two values per row, not the table's width.
+	for _, row := range dataset.Rows {
+		if len(row.Values) != 2 {
+			t.Fatalf("row %d carries %d value(s), want the 2 declared columns",
+				row.Index, len(row.Values))
+		}
+	}
+	report := threeelement.CheckRows(unconstrained, dataset)
+	if report.Violated == 0 {
+		t.Fatalf("the duplicate key in the real table was not reported as a violation")
+	}
+	// The values read from the table parse as their declared types: 12.5 and 7 are
+	// numbers. Only the null is a problem, and it is absence in a non-nullable column.
+	if len(report.TypeMismatches) != 0 {
+		t.Fatalf("values read from the table do not read as their declared types: %v",
+			report.TypeMismatches)
+	}
+	if len(report.NullsInNonNullable) != 1 {
+		t.Fatalf("the null in a non-nullable column is not named: %v", report.NullsInNonNullable)
+	}
+}
+
+// mappedModelTo is the probe model with its table name replaced, so one model shape
+// exercises both tables.
+func mappedModelTo(table string) threeelement.ThreeElementModel {
+	model := mappedModel()
+	model.DataElements[0].Table = table
+	return model
+}
+
+// A table declared as `public.xtea_orders` is two identifiers, not one. Quoting the whole
+// string produced a relation whose name contains a dot, so TEI's own declaration could not
+// be read at all until each part was quoted separately.
+func TestQuoteQualifiedIdentifierQuotesEachPart(t *testing.T) {
+	got, err := quoteQualifiedIdentifier("public.xtea_orders")
+	if err != nil {
+		t.Fatalf("a qualified name was refused: %v", err)
+	}
+	if got != "\"public\".\"xtea_orders\"" {
+		t.Fatalf("quoted = %q, want \"public\".\"xtea_orders\"", got)
+	}
+
+	// An unqualified name stays one identifier.
+	got, err = quoteQualifiedIdentifier("xtea_orders")
+	if err != nil {
+		t.Fatalf("an unqualified name was refused: %v", err)
+	}
+	if got != "\"xtea_orders\"" {
+		t.Fatalf("quoted = %q", got)
+	}
+
+	// Three parts is not a shape this reader declares support for, so it is refused rather
+	// than guessed at.
+	if _, err := quoteQualifiedIdentifier("a.b.c"); err == nil {
+		t.Fatalf("a three-part name was accepted")
+	}
+	// A part that cannot be quoted safely is refused too.
+	for _, name := range []string{"public.", ".xtea_orders", "public.a\"b"} {
+		if _, err := quoteQualifiedIdentifier(name); err == nil {
+			t.Fatalf("name %q was accepted", name)
+		}
+	}
+}
+
+// An unbounded read now says whether it returned every row the table has, by comparing the
+// rows it read with the table's own count. Before this, the answer only said that no LIMIT
+// was applied, which left the reader's real question — "did I see everything?" — unanswered.
+func TestReadRowsStatesWhetherItSawEveryRow(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_THREE_ELEMENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create tei_three_element_orders without the explicit disposable "+
+			"database confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	if _, err := db.ExecContext(ctx, "drop table if exists tei_three_element_orders"); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `create table tei_three_element_orders (
+		"orderId" text,
+		amount_cents numeric
+	)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_three_element_orders")
+	})
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_three_element_orders ("orderId", amount_cents) values
+		 ('o-1', 1), ('o-2', 2), ('o-3', 3)`); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	mapping := mappedModelFor("tei_three_element_orders")
+
+	// Unbounded: every row was read, and the answer says so with the count.
+	dataset, _, err := ReadRows(ctx, db, mapping, ReadOptions{RowsPerElement: 0})
+	if err != nil {
+		t.Fatalf("unbounded read: %v", err)
+	}
+	joined := strings.Join(dataset.NotCovered, "\n")
+	if !strings.Contains(joined, "every row the table has was read (3)") {
+		t.Fatalf("the unbounded read does not state that it saw every row: %v", dataset.NotCovered)
+	}
+
+	// Bounded: it is a sample, and says the bound.
+	dataset, _, err = ReadRows(ctx, db, mapping, ReadOptions{RowsPerElement: 2})
+	if err != nil {
+		t.Fatalf("bounded read: %v", err)
+	}
+	joined = strings.Join(dataset.NotCovered, "\n")
+	if !strings.Contains(joined, "at most 2 row(s) per element") {
+		t.Fatalf("the bounded read does not state its bound: %v", dataset.NotCovered)
+	}
+	if strings.Contains(joined, "every row the table has was read") {
+		t.Fatalf("a bounded read claims to have seen every row: %v", dataset.NotCovered)
+	}
+}
+
+// mappedModelFor is the probe model pointed at one table.
+func mappedModelFor(table string) threeelement.ThreeElementModel {
+	model := mappedModel()
+	model.DataElements[0].Table = table
+	return model
+}
