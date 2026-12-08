@@ -9,7 +9,7 @@ import (
 
 // maintSheet is one operation-owned sheet with a required, an optional and a
 // secret setting, so the tests can name real rules.
-func maintSheet() settingsop.Sheet {
+func judgeSheet() settingsop.Sheet {
 	return settingsop.Sheet{
 		Sheet: "sales.stock_message",
 		Mode:  settingsop.ReadModeInterval,
@@ -24,7 +24,7 @@ func maintSheet() settingsop.Sheet {
 // A declared setting with a value is accepted: the ordinary save is the one
 // that must keep working.
 func TestJudgeAcceptsADeclaredSettingWithValue(t *testing.T) {
-	decision, refusal := Judge(maintSheet(), "short", "在庫がわずかしかありません")
+	decision, refusal := Judge(judgeSheet(), "short", "在庫がわずかしかありません")
 	if decision != DecisionAccept {
 		t.Fatalf("decision=%q refusal=%+v", decision, refusal)
 	}
@@ -33,7 +33,7 @@ func TestJudgeAcceptsADeclaredSettingWithValue(t *testing.T) {
 // A name the sheet does not declare is refused: writing it would put a value
 // in the store that no code reads.
 func TestJudgeRefusesAnUndeclaredSetting(t *testing.T) {
-	decision, refusal := Judge(maintSheet(), "nosuch", "任意の値")
+	decision, refusal := Judge(judgeSheet(), "nosuch", "任意の値")
 	if decision != DecisionRefuse {
 		t.Fatal("an undeclared setting was accepted")
 	}
@@ -50,7 +50,7 @@ func TestJudgeRefusesAnUndeclaredSetting(t *testing.T) {
 // a value.
 func TestJudgeRefusesAnEmptyRequiredSetting(t *testing.T) {
 	for _, value := range []string{"", "   ", "\t"} {
-		decision, refusal := Judge(maintSheet(), "threshold", value)
+		decision, refusal := Judge(judgeSheet(), "threshold", value)
 		if decision != DecisionRefuse {
 			t.Fatalf("value=%q was accepted", value)
 		}
@@ -63,7 +63,7 @@ func TestJudgeRefusesAnEmptyRequiredSetting(t *testing.T) {
 // An optional setting may be emptied: the empty string is a value, and the
 // design did not require one.
 func TestJudgeAcceptsAnEmptyOptionalSetting(t *testing.T) {
-	decision, refusal := Judge(maintSheet(), "short", "")
+	decision, refusal := Judge(judgeSheet(), "short", "")
 	if decision != DecisionAccept {
 		t.Fatalf("decision=%q refusal=%+v", decision, refusal)
 	}
