@@ -59,6 +59,10 @@ type DecisionPredecessorAnswer struct {
 	// to the later decision. It is false when the predecessor did not answer, in
 	// which case the later decision reads the input as not fetched.
 	Offered bool
+	// Predecessors preserves this predecessor's own evidence, recursively.
+	// A cycle cut is a terminal observation, not a fabricated answer.
+	Predecessors []DecisionPredecessorAnswer
+	CycleCut bool
 }
 
 // DecisionAnswerBinding states that a decision's answer feeds one input of the
@@ -303,6 +307,7 @@ func applyOrderedDecision(
 			// The chain returns to a decision being decided. It supplies no
 			// answer, so any input bound to it reads as not fetched.
 			entry.Inference = DecisionInference{Outcome: DecisionUndecided}
+			entry.CycleCut = true
 		} else {
 			// Caller bindings name this decision's inputs. The predecessor
 			// instead reads its own declared feeds, never the root's bindings.
@@ -315,6 +320,7 @@ func applyOrderedDecision(
 				return DecisionOrderedInference{}, err
 			}
 			entry.Inference = nested.Inference
+			entry.Predecessors = nested.Predecessors
 		}
 		if input, bound := boundFrom[after.Operator]; bound {
 			entry.Input = input
