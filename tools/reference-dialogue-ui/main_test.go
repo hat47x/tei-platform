@@ -147,6 +147,100 @@ func TestParseAnswersIsStrict(t *testing.T) {
 	if got, err := parseAnswers(""); err != nil || got != nil {
 		t.Fatalf("an empty answer string: %v %v", got, err)
 	}
+	if gotWhitespace, err := parseAnswers("   "); err != nil || gotWhitespace != nil {
+		t.Fatalf("a whitespace-only answer string: %v %v", gotWhitespace, err)
+	}
+}
+
+// TestParseAnswersKeepsTheValueExactlyAsWritten fixes the SH-04 regression the
+// work instruction confirmed: `-answer 'score=  80  '` lost the TRAILING two
+// spaces, because parseAnswers trimmed the whole -answer string before
+// splitting it. The value belongs to the slot's binding, not to the argument
+// adapter: the adapter trims the NAME (a name with spaces names no slot) and
+// passes the value through untouched, whatever the position of the pair.
+//
+// The SH-04 cases: the whitespace value alone, and among other pairs at the
+// first, middle and last position. Every case must hand the session the same
+// string the caller wrote.
+func TestParseAnswersKeepsTheValueExactlyAsWritten(t *testing.T) {
+	want := "  80  "
+	cases := []struct {
+		name  string
+		raw   string
+		field string
+	}{
+		{name: "alone", raw: "score=  80  ", field: "score"},
+		{name: "first of three", raw: "score=  80  ,full_name=Ada,status=active", field: "score"},
+		{name: "middle of three", raw: "student_id=S9,score=  80  ,status=active", field: "score"},
+		{name: "last of three", raw: "student_id=S9,full_name=Ada,score=  80  ", field: "score"},
+	}
+	for _, testCase := range cases {
+		got, err := parseAnswers(testCase.raw)
+		if err != nil {
+			t.Fatalf("%s: parse: %v", testCase.name, err)
+		}
+		var value string
+		found := false
+		for _, pair := range got {
+			if pair[0] == testCase.field {
+				value, found = pair[1], true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: the %s answer is missing from %v", testCase.name, testCase.field, got)
+		}
+		if value != want {
+			t.Fatalf("%s: the adapter changed the value: got %q (len %d) want %q (len %d)",
+				testCase.name, value, len(value), want, len(want))
+		}
+	}
+	// A name with surrounding spaces still names the slot: only the name is
+	// trimmed, and the value keeps its own whitespace.
+	got, err := parseAnswers(" score = x ")
+	if err != nil {
+		t.Fatalf("parse a spaced name: %v", err)
+	}
+	if got[0][0] != "score" || got[0][1] != " x " {
+		t.Fatalf("a spaced name: name=%q value=%q", got[0][0], got[0][1])
+	}
+	// The refusal cases stay refusals even with whitespace.
+	if _, err := parseAnswers("score=  80  ,score=  80  "); err == nil {
+		t.Fatal("a duplicated whitespace answer was accepted")
+	}
+	if _, err := parseAnswers("score=  80  ,"); err == nil {
+		t.Fatal("a trailing separator with no pair was accepted")
+	}
+}
+
+// TestMatchUtteranceRefusesAPhraseThatNamesMoreThanOneOperation covers the
+// SH-04 negative case the reference workspace alone cannot produce: its
+// derived phrases are measured to be unique per operation, so the "more than
+// one operation" branch of matchUtterance has no real input. The branch is
+// still a promise the entry point makes to its caller, so the test pins it
+// with a hand-built index — the same words two operations publish must refuse
+// with BOTH operation IDs, and confirm nothing.
+func TestMatchUtteranceRefusesAPhraseThatNamesMoreThanOneOperation(t *testing.T) {
+	index := operations.DialogueIndex{
+		Channel: "voice",
+		Entries: []operations.DialogueIndexEntry{
+			{Operation: "roster.read.school.class", Kind: "read", Phrase: "school.class を表示", PhraseDerived: true},
+			{Operation: "roster.read.school.section", Kind: "read", Phrase: "school.class を表示", PhraseDerived: true},
+		},
+	}
+	_, err := matchUtterance(index, "school.class を表示")
+	if err == nil {
+		t.Fatal("a phrase naming two operations was accepted")
+	}
+	// The refusal names BOTH candidates so the caller can pick by ID, and it
+	// does not pick one for the caller.
+	for _, want := range []string{"roster.read.school.class", "roster.read.school.section"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal does not name the candidate %s: %v", want, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "operation ID") {
+		t.Fatalf("the refusal does not say how to disambiguate: %v", err)
+	}
 }
 
 // TestReferenceDialogueUIReportsOnlyAfterCompletion fixes the last turn's

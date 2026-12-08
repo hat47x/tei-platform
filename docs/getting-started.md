@@ -462,6 +462,11 @@ go run ./examples/runtime-reattach
 
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
+| `check-rows` | `-model`（任意で `-rows` / `-rows-file`） | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `test-data` | `-model`（任意で `-rows`） | 宣言された型だけから作る候補行（値域・書式・属性間規則は `notCovered`） |
+| `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
+| `diagnose-progress` | `-before` `-after` | 編集で診断がどう変わったか（fixed・remaining・introduced を宣言ごとに名指す） |
+| `diagnose` | `-model` | 各診断の対象宣言の種別と、次に見る欄（修正の証明ではない） |
 | `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
 | `crud` | `-model` | 宣言と派生から導いた CRUD 表 |
 | `crud-snapshot` | `-model` | CRUD 表と、その元宣言を同じスナップショットから |
@@ -469,6 +474,7 @@ go run ./examples/runtime-reattach
 | `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
+| `obligation-regression` | `-before` `-after`（任意で `-gate`） | 二つのモデルで検証義務がどう変わったか（追加・削除・状態変化を宣言ごとに名指す） |
 | `obligations` | `-model` | そのモデルが課す検証義務の候補（由来の宣言・出所・状態つき）。値域・件数上下限・二宣言の組合せ・実行時状態は `notCovered` |
 | `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する** |
 | `merge-currentness` | `-proposal` `-base` `-ours` `-theirs` | 保存したマージ提案が、いまの三文書の上の提案かどうか（`current`／`stale`と動いた側。**判定は読み取り専用で、書き込み資格でも受理でもない**） |
@@ -486,6 +492,7 @@ go run ./cmd/tei three-element validate -model testdata/three-element/order-syst
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud-gaps -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element obligations -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element obligation-regression -before testdata/three-element/order-system/model.json -after testdata/three-element/obligation-fixture/model.json
 go run ./cmd/tei three-element impact -model testdata/three-element/order-system/model.json -subject-kind data -subject-id order
 ```
 

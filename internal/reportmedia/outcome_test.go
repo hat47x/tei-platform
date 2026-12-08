@@ -1,12 +1,85 @@
 package reportmedia_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"errors"
+	"io"
+	"os"
 	"strings"
 	"testing"
 
 	"tei/internal/reportmedia"
 )
+
+func TestRenderedNamesTheFaceThatCarriedTheText(t *testing.T) {
+	for _, tc := range []struct{ format, face string }{{"pdf", "Helvetica"}, {"xlsx", "Calibri"}} {
+		t.Run(tc.format, func(t *testing.T) {
+			rendered, err := reportmedia.RenderWithOptions(testContext(), asciiDocument(), tc.format, reportmedia.LayoutOptions{}, reportmedia.DefaultMaxBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rendered.Face != tc.face {
+				t.Fatalf("face = %q, want %q", rendered.Face, tc.face)
+			}
+			if tc.format == "xlsx" {
+				archive, err := zip.NewReader(bytes.NewReader(rendered.Bytes), int64(len(rendered.Bytes)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, file := range archive.File {
+					if file.Name != "xl/styles.xml" {
+						continue
+					}
+					reader, err := file.Open()
+					if err != nil {
+						t.Fatal(err)
+					}
+					styles, err := io.ReadAll(reader)
+					reader.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(string(styles), `<name val="`+rendered.Face+`"/>`) {
+						t.Fatal("styles do not declare the rendered face")
+					}
+					return
+				}
+				t.Fatal("workbook has no styles")
+			}
+		})
+	}
+}
+
+func TestTheIssuanceOutcomeNamesTheFace(t *testing.T) {
+	for _, format := range []string{"pdf", "xlsx"} {
+		rendered, err := reportmedia.RenderWithOptions(testContext(), asciiDocument(), format, reportmedia.LayoutOptions{}, reportmedia.DefaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome, err := reportmedia.PlanIssuanceOutcome(rendered, reportmedia.DefaultMaxBytes, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.Face != rendered.Face {
+			t.Fatalf("%s: outcome face = %q, want %q", format, outcome.Face, rendered.Face)
+		}
+	}
+}
+
+func TestTheIssuedFaceIsTheFaceTheCallerSupplied(t *testing.T) {
+	font, err := os.ReadFile(`C:\Windows\Fonts\yumin.ttf`)
+	if err != nil {
+		t.Skip("Yu Mincho font is unavailable")
+	}
+	rendered, err := reportmedia.RenderWithOptions(testContext(), asciiDocument(), "pdf", reportmedia.LayoutOptions{Font: font}, reportmedia.DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rendered.Face != "YuMincho-Regular" {
+		t.Fatalf("face = %q, want YuMincho-Regular", rendered.Face)
+	}
+}
 
 // outcomeRendered is what a render of the budget document produced.
 func outcomeRendered(t *testing.T) reportmedia.Rendered {

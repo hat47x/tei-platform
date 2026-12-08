@@ -629,7 +629,7 @@
           "id": "modelId",
           "name": "Model id",
           "type": "text",
-          "nullable": true
+          "key": true
         },
         {
           "id": "modelFingerprint",
@@ -692,7 +692,7 @@
         }
       ],
       "compositeKey": [
-        "ok"
+        "modelId"
       ],
       "relations": [
         {
@@ -2476,6 +2476,708 @@
           "type": "number"
         }
       ]
+    },
+    {
+      "id": "obligationChange",
+      "name": "Obligation change",
+      "description": "ObligationChange: one difference between two models' obligation lists. Kind is one of added, removed or status-changed; ObligationKind names the checked obligation; SubjectKind and SubjectId name the declaration; BeforeStatus and AfterStatus are present for a status change only.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "obligationKind",
+          "name": "Obligation kind",
+          "type": "text"
+        },
+        {
+          "id": "beforeStatus",
+          "name": "Before status",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "afterStatus",
+          "name": "After status",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "claim",
+          "name": "Claim",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "subjectKind",
+        "subjectId"
+      ]
+    },
+    {
+      "id": "obligationRegressionReport",
+      "name": "Obligation regression report",
+      "description": "ObligationRegression: BeforeId, AfterId, Changes, a Summary counting them by kind, NotCovered and AuthorityLimits. The CLI result adds Described, one line per change.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "beforeId",
+          "name": "Before id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "afterId",
+          "name": "After id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "changes",
+          "name": "Changes",
+          "type": "list"
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "type": "object"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "described",
+          "name": "Described",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "beforeId",
+        "afterId"
+      ]
+    },
+    {
+      "id": "diagnosis",
+      "name": "Diagnosis",
+      "description": "Diagnosis: one validation finding with its subjects resolved and a next action. Subjects carry the element kind the model declares and whether the id is declared at all, so a dangling reference is not mistaken for a declaration.",
+      "attributes": [
+        {
+          "id": "code",
+          "name": "Code",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "severity",
+          "name": "Severity",
+          "type": "text"
+        },
+        {
+          "id": "message",
+          "name": "Message",
+          "type": "text"
+        },
+        {
+          "id": "subjects",
+          "name": "Subjects",
+          "type": "list"
+        },
+        {
+          "id": "nextAction",
+          "name": "Next action",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "code"
+      ]
+    },
+    {
+      "id": "diagnosisReport",
+      "name": "Diagnosis report",
+      "description": "DiagnosisReport: ModelId, ModelFingerprint, OK, the two counts, Diagnoses, ByCode, NotCovered and AuthorityLimits. The counts and ByCode are derived from the list.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "ok",
+          "name": "OK",
+          "type": "boolean"
+        },
+        {
+          "id": "errorCount",
+          "name": "Error count",
+          "type": "number"
+        },
+        {
+          "id": "warningCount",
+          "name": "Warning count",
+          "type": "number"
+        },
+        {
+          "id": "diagnoses",
+          "name": "Diagnoses",
+          "type": "list"
+        },
+        {
+          "id": "byCode",
+          "name": "By code",
+          "type": "object"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
+    },
+    {
+      "id": "generatedRow",
+      "name": "Generated row",
+      "description": "GeneratedRow: one candidate row of one Data element. Each value names the attribute, the declared type it was drawn from, the value and whether it differs between rows.",
+      "attributes": [
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "index",
+          "name": "Index",
+          "type": "number",
+          "key": true
+        },
+        {
+          "id": "values",
+          "name": "Values",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "dataId",
+        "index"
+      ]
+    },
+    {
+      "id": "generatedDataset",
+      "name": "Generated dataset",
+      "description": "GeneratedDataset: ModelId, ModelFingerprint, RowsPerData, Rows, Flat, SkippedDataElements with reasons, a Summary, NotCovered and AuthorityLimits. The rows are candidates, not accepted business data. Flat is the same rows in the table shape a real source produces, so a developer can edit it and hand it back without transforming it.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "rowsPerData",
+          "name": "Rows per data",
+          "type": "number"
+        },
+        {
+          "id": "rows",
+          "name": "Rows",
+          "type": "list"
+        },
+        {
+          "id": "flat",
+          "name": "Flat",
+          "type": "object",
+          "nullable": true
+        },
+        {
+          "id": "skippedDataElements",
+          "name": "Skipped data elements",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "type": "object"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
+    },
+    {
+      "id": "rowFinding",
+      "name": "Row finding",
+      "description": "RowFinding: one obligation's verdict for one Data element. Verdict is satisfied, violated or not-evaluable; Rows names the violating row indices and is empty for the other two verdicts; KeyValue names the duplicated key tuple or the absent key attribute, so a developer does not have to open the data to learn which value caused the violation.",
+      "attributes": [
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "obligation",
+          "name": "Obligation",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "verdict",
+          "name": "Verdict",
+          "type": "text"
+        },
+        {
+          "id": "rows",
+          "name": "Rows",
+          "type": "list"
+        },
+        {
+          "id": "keyValue",
+          "name": "Key value",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "dataId",
+        "obligation"
+      ]
+    },
+    {
+      "id": "rowCheckReport",
+      "name": "Row check report",
+      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, InspectedNoKey, UndeclaredData, UndeclaredAttributes, TypeMismatches, NullsInNonNullable, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so. TypeMismatches names cells whose value cannot be read as the declared type. NullsInNonNullable names cells carrying no value for an attribute the model declares non-nullable, as dataId.attribute: nullable is stated by the model, so absence there is checkable.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "findings",
+          "name": "Findings",
+          "type": "list"
+        },
+        {
+          "id": "violated",
+          "name": "Violated",
+          "type": "number"
+        },
+        {
+          "id": "satisfied",
+          "name": "Satisfied",
+          "type": "number"
+        },
+        {
+          "id": "notEvaluable",
+          "name": "Not evaluable",
+          "type": "number"
+        },
+        {
+          "id": "generatorOutput",
+          "name": "Generator output",
+          "type": "boolean"
+        },
+        {
+          "id": "inspectedNoKey",
+          "name": "Inspected no key",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "undeclaredData",
+          "name": "Undeclared data",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "undeclaredAttributes",
+          "name": "Undeclared attributes",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "typeMismatches",
+          "name": "Type mismatches",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "nullsInNonNullable",
+          "name": "Nulls in non-nullable",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "described",
+          "name": "Described",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
+    },
+    {
+      "id": "diagnosisProgress",
+      "name": "Diagnosis progress",
+      "description": "DiagnosisProgress: one finding's relation to the earlier report. Kind is fixed, remaining or introduced; Code and Subjects name the finding; NextAction is the later model's guidance.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "code",
+          "name": "Code",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "severity",
+          "name": "Severity",
+          "type": "text"
+        },
+        {
+          "id": "subjects",
+          "name": "Subjects",
+          "type": "list"
+        },
+        {
+          "id": "nextAction",
+          "name": "Next action",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "code"
+      ]
+    },
+    {
+      "id": "diagnosisComparison",
+      "name": "Diagnosis comparison",
+      "description": "DiagnosisComparison: BeforeModelId, AfterModelId, Progress, the three counts, BeforeOK, AfterOK, NotCovered and AuthorityLimits. Fewer findings is not a better model, and the report says so.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "beforeModelId",
+          "name": "Before model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "afterModelId",
+          "name": "After model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "progress",
+          "name": "Progress",
+          "type": "list"
+        },
+        {
+          "id": "fixed",
+          "name": "Fixed",
+          "type": "number"
+        },
+        {
+          "id": "remaining",
+          "name": "Remaining",
+          "type": "number"
+        },
+        {
+          "id": "introduced",
+          "name": "Introduced",
+          "type": "number"
+        },
+        {
+          "id": "beforeOk",
+          "name": "Before OK",
+          "type": "boolean"
+        },
+        {
+          "id": "afterOk",
+          "name": "After OK",
+          "type": "boolean"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "described",
+          "name": "Described",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "beforeModelId",
+        "afterModelId"
+      ]
+    },
+    {
+      "id": "devCheckStep",
+      "name": "Dev check step",
+      "description": "DevCheckStep: one step's outcome. Step names which step; OK says the step ran; ProvesNothing says it completed but established nothing, which is the row check on a generated set.",
+      "attributes": [
+        {
+          "id": "step",
+          "name": "Step",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "ok",
+          "name": "OK",
+          "type": "boolean"
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text"
+        },
+        {
+          "id": "provesNothing",
+          "name": "Proves nothing",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "step"
+      ]
+    },
+    {
+      "id": "devCheckReport",
+      "name": "Dev check report",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, UndeclaredAttributes, UndeclaredData, TypeMismatches, NullsInNonNullable, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and the row check named no row defect: a key violation, a type mismatch, an undeclared attribute cell, a row for an undeclared Data element, or a null in a non-nullable column. All five are one class, so all clear the flag. MergeBlocking means merging would land a model that does not hold together — a blocked obligation or a structural error — because the gate branches on this field alone. A row defect alone is a problem with the data that was judged, not with the model.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "rowsPerData",
+          "name": "Rows per data",
+          "type": "number"
+        },
+        {
+          "id": "rowSetSupplied",
+          "name": "Row set supplied",
+          "type": "boolean"
+        },
+        {
+          "id": "steps",
+          "name": "Steps",
+          "type": "list"
+        },
+        {
+          "id": "errorFindings",
+          "name": "Error findings",
+          "type": "number"
+        },
+        {
+          "id": "warningFindings",
+          "name": "Warning findings",
+          "type": "number"
+        },
+        {
+          "id": "blockedObligations",
+          "name": "Blocked obligations",
+          "type": "number"
+        },
+        {
+          "id": "rowViolations",
+          "name": "Row violations",
+          "type": "number"
+        },
+        {
+          "id": "undeclaredAttributes",
+          "name": "Undeclared attributes",
+          "type": "number"
+        },
+        {
+          "id": "undeclaredData",
+          "name": "Undeclared data",
+          "type": "number"
+        },
+        {
+          "id": "typeMismatches",
+          "name": "Type mismatches",
+          "type": "number"
+        },
+        {
+          "id": "nullsInNonNullable",
+          "name": "Nulls in non-nullable",
+          "type": "number"
+        },
+        {
+          "id": "clean",
+          "name": "Clean",
+          "type": "boolean"
+        },
+        {
+          "id": "mergeBlocking",
+          "name": "Merge blocking",
+          "type": "boolean"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "described",
+          "name": "Described",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -2902,6 +3604,126 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "obligationRegression",
+      "name": "three-element obligation-regression",
+      "type": "cli-subcommand",
+      "description": "Obligation regression: how the obligation list changed between two models, named per declaration, so a lost check is visible.",
+      "operations": [
+        {
+          "dataId": "obligationRegressionReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "obligationChange",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "diagnose",
+      "name": "three-element diagnose",
+      "type": "cli-subcommand",
+      "description": "Diagnose: each validation finding with the declarations it is about and the field to look at next.",
+      "operations": [
+        {
+          "dataId": "diagnosisReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "diagnosis",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "testData",
+      "name": "three-element test-data",
+      "type": "cli-subcommand",
+      "description": "Test data: candidate rows for each Data element, filled from the declared attribute types only, with what the model cannot supply stated.",
+      "operations": [
+        {
+          "dataId": "generatedDataset",
+          "operations": "R"
+        },
+        {
+          "dataId": "generatedRow",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "checkRows",
+      "name": "three-element check-rows",
+      "type": "cli-subcommand",
+      "description": "Check rows: generate a candidate set from the model and judge it against the obligations a row can settle (key present, key unique).",
+      "operations": [
+        {
+          "dataId": "rowCheckReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "rowFinding",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "diagnoseProgress",
+      "name": "three-element diagnose-progress",
+      "type": "cli-subcommand",
+      "description": "Diagnose progress: which findings an edit fixed, which it left and which it introduced, named by code and subjects.",
+      "operations": [
+        {
+          "dataId": "diagnosisComparison",
+          "operations": "R"
+        },
+        {
+          "dataId": "diagnosisProgress",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "devCheck",
+      "name": "three-element dev-check",
+      "type": "cli-subcommand",
+      "description": "Dev check: runs the development-support cycle on one model (validate, diagnose, obligations, test data, row check) and reports what each step found and what none of them can judge.",
+      "operations": [
+        {
+          "dataId": "devCheckReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "devCheckStep",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2936,7 +3758,13 @@
             "impact",
             "crudGaps",
             "obligations",
-            "history"
+            "history",
+            "obligationRegression",
+            "diagnose",
+            "testData",
+            "checkRows",
+            "diagnoseProgress",
+            "devCheck"
           ]
         }
       ]
@@ -3063,6 +3891,60 @@
       "toKind": "data",
       "toId": "obligationReport",
       "directed": true
+    },
+    {
+      "id": "xref-obligation-regression",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "obligationRegression",
+      "toKind": "data",
+      "toId": "obligationRegressionReport",
+      "directed": true
+    },
+    {
+      "id": "xref-diagnose-report",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "diagnose",
+      "toKind": "data",
+      "toId": "diagnosisReport",
+      "directed": true
+    },
+    {
+      "id": "xref-test-data",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "testData",
+      "toKind": "data",
+      "toId": "generatedDataset",
+      "directed": true
+    },
+    {
+      "id": "xref-check-rows",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "checkRows",
+      "toKind": "data",
+      "toId": "rowCheckReport",
+      "directed": true
+    },
+    {
+      "id": "xref-diagnose-progress",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "diagnoseProgress",
+      "toKind": "data",
+      "toId": "diagnosisComparison",
+      "directed": true
+    },
+    {
+      "id": "xref-dev-check",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "devCheck",
+      "toKind": "data",
+      "toId": "devCheckReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -3140,6 +4022,48 @@
       "id": "crud-obligations",
       "functionId": "obligations",
       "dataId": "obligationReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-obligation-regression",
+      "functionId": "obligationRegression",
+      "dataId": "obligationRegressionReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-diagnose",
+      "functionId": "diagnose",
+      "dataId": "diagnosisReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-test-data",
+      "functionId": "testData",
+      "dataId": "generatedDataset",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-check-rows",
+      "functionId": "checkRows",
+      "dataId": "rowCheckReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-diagnose-progress",
+      "functionId": "diagnoseProgress",
+      "dataId": "diagnosisComparison",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-dev-check",
+      "functionId": "devCheck",
+      "dataId": "devCheckReport",
       "read": true,
       "source": "declared"
     }
