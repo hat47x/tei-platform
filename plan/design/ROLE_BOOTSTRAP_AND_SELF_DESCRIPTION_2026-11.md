@@ -2,7 +2,7 @@
 
 **状態：横断設計候補／実TEI Core・DSL・Role Resolverへの採用前。** 本計画の設計上の中心は、標準データ構造でRole/Operator/構文Plugin自身を記述可能にしながら、**その自己記述を初めて読むための有限な解釈の根**を明示し、循環と未決、実行資格の区別を機械検査できるようにすること。
 
-**現時点の読み方（2026-11-14）**：第1〜39節は設計判断と過去の試行を記録したものであり、すべてが製品に実装されたわけではない。JSON Schemaなどの外部定義を図解・診断へつなぐ最初の実装は[第41節](#41-2026-11-14-外部の宣言を読みやすく投影し安全に編集するための実装順)に、業務の意味から説明・図・Mock検証・実行へ展開する際の境界は[第42節](#42-2026-11-14-業務の意味から説明図解実行を展開する自己記述dslの最小実装境界)に整理した。さらに、[第43節](#43-2026-11-14-意味を保つ対応付けを最初の小さな実装と受入へ収束する)ではGraph／TreeとJSON Schemaの対応付けを、一つの試験へ落とす方法と担当境界を定めた。[第44節](#44-2026-11-14-cliを起点とする意味あるコード生成とpluginの自己構築)では、図表・Ruleから実際の処理を生成し、Plugin自身の自己構築と定義の簡素化を測る最初の検収を整理した。[第44.7〜44.8節](#447-生成pluginの機能と説明を同じ定義から辿る)では、Plugin文書を実生成したGraph/Ruleから発見・検証する最小実証を扱う。最優先は引き続き**TEI Studio Desktop自身によるStage2構築**であり、外部Schema対応や構文自己記述を新たな前提条件にはしない。
+**現時点の読み方（2026-11-14）**：第1〜39節は設計判断と過去の試行を記録したものであり、すべてが製品に実装されたわけではない。JSON Schemaなどの外部定義を図解・診断へつなぐ最初の実装は[第41節](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md#41-2026-11-14-外部の宣言を読みやすく投影し安全に編集するための実装順)に、業務の意味から説明・図・Mock検証・実行へ展開する際の境界は[第42節](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md#42-2026-11-14-業務の意味から説明図解実行を展開する自己記述dslの最小実装境界)に整理した。さらに、[第43節](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md#43-2026-11-14-意味を保つ対応付けを最初の小さな実装と受入へ収束する)ではGraph／TreeとJSON Schemaの対応付けを、一つの試験へ落とす方法と担当境界を定めた。[第44節](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md#44-2026-11-14-cliを起点とする意味あるコード生成とpluginの自己構築)では、図表・Ruleから実際の処理を生成し、Plugin自身の自己構築と定義の簡素化を測る最初の検収を整理した。[第44.7〜44.8節](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md#447-生成pluginの機能と説明を同じ定義から辿る)では、Plugin文書を実生成したGraph/Ruleから発見・検証する最小実証を扱う。最優先は引き続き**TEI Studio Desktop自身によるStage2構築**であり、外部Schema対応や構文自己記述を新たな前提条件にはしない。
 
 - **横断Owner**：[Everything is Data #2619](https://github.com/hat47x/tei-platform/issues/2619)、[標準構造・意味Role #2620](https://github.com/hat47x/tei-platform/issues/2620)。
 - **実装Owner**：[DSL Language/Operator Plugin #988](https://github.com/hat47x/tei-platform/issues/988)、[Plugin/Service Contract #951](https://github.com/hat47x/tei-platform/issues/951)、既存Semantic Extension Lock／Source/Accepted Meaning。独立のParser Registry・Extension Resolver・実行Hostを新設しない。
@@ -17,6 +17,27 @@
 - [実Role・業務規則・標準型Prelude・生成AI生成器・Desktop自己構築の接続](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_ROLES_2026-11.md): §21〜39（2026-11-08〜11-14）
 - [製品診断・外部宣言の投影・説明/図解/実行の展開・コード生成](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md): §40〜44（2026-11-14）
 - [「読める仕様」から「再構築できる実装」へ、説明・公開・実行の検収](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_REBUILD_2026-11.md): §45以降（2026-11-15）
+
+- [1. 自己記述可能性と自己実行可能性を分離する](#1-自己記述可能性と自己実行可能性を分離する)
+- [2. 循環を二種類に分ける](#2-循環を二種類に分ける)
+- [3. 構文糖衣の同一性をBootstrapの証拠へ還元する](#3-構文糖衣の同一性をbootstrapの証拠へ還元する)
+- [4. 独立Reference：RB-01〜RB-24（有界合成の実行済み、実TEI試験はNOT RUN）](#4-独立referencerb-01rb-24有界合成の実行済み実tei試験はnot-run)
+- [5. 最短の既存TEIへの接続](#5-最短の既存teiへの接続)
+- [6. 2026-11-05 横断統合：自己解釈の必要閉包・観測同値・独立Oracle（設計／NOT RUN）](#6-2026-11-05-横断統合自己解釈の必要閉包観測同値独立oracle設計not-run)
+- [7. 2026-11-05 自己記述定義の改版・移行・自己更新の受入契約（計画／NOT RUN）](#7-2026-11-05-自己記述定義の改版移行自己更新の受入契約計画not-run)
+- [8. 2026-11-05 自己記述の最初の「実接続」試験票：AI生成拡張とClaim上限（計画／未実行）](#8-2026-11-05-自己記述の最初の実接続試験票ai生成拡張とclaim上限計画未実行)
+- [9. 2026-11-05 実Go Product Loader→Source Index→Language Reference最初の接続（テスト追加・CI結果は別）](#9-2026-11-05-実go-product-loadersource-indexlanguage-reference最初の接続テスト追加ci結果は別)
+- [10. 2026-11-06 自己記述の非自己証明契約：義務の出所・実読込・実Interpreterを分ける（限定実証＋未実証）](#10-2026-11-06-自己記述の非自己証明契約義務の出所実読込実interpreterを分ける限定実証未実証)
+- [11. 2026-11-06 同一Source読込の検査契約と段階的な利用資格](#11-2026-11-06-同一source読込の検査契約と段階的な利用資格)
+- [12. 2026-11-06 横断統合：自己記述RoleのAuthoring投影と安全な編集逆写像（設計・NOT RUN）](#12-2026-11-06-横断統合自己記述roleのauthoring投影と安全な編集逆写像設計not-run)
+- [13. 2026-11-06 Role記述の衝突と候補化による情報落ち（実Go Parser特性＋計画）](#13-2026-11-06-role記述の衝突と候補化による情報落ち実go-parser特性計画)
+- [14. 2026-11-06 実Source編集のFit/Gap：下書き保存と受理済みモデルへの昇格を二経路に分ける](#14-2026-11-06-実source編集のfitgap下書き保存と受理済みモデルへの昇格を二経路に分ける)
+- [15. 2026-11-06 SyntaxでのRole重複停止と読取り専用Option Anchor（横断コード接合、Draft／CI別確認）](#15-2026-11-06-syntaxでのrole重複停止と読取り専用option-anchor横断コード接合draftci別確認)
+- [16. 2026-11-06 観測不能なRoleを「存在しない」にしない：実Loader／公開Sliceとの境界（横断実装Fit/Gap）](#16-2026-11-06-観測不能なroleを存在しないにしない実loader公開sliceとの境界横断実装fitgap)
+- [17. 2026-11-08 横断統合：自己記述をAuthoring Providerの実消費・独立Requiredへ接合（設計・NOT RUN）](#17-2026-11-08-横断統合自己記述をauthoring-providerの実消費独立requiredへ接合設計not-run)
+- [18. 2026-11-08：Raw Item・複数Role・表現Occurrence・実行Variantを自己記述の独立関係として検証する](#18-2026-11-08raw-item複数role表現occurrence実行variantを自己記述の独立関係として検証する)
+- [19. 2026-11-08 実Source読取の最初の結節：Raw Document Inventory、11 CLI Reply、用途相対Claim（最小コード試行）](#19-2026-11-08-実source読取の最初の結節raw-document-inventory11-cli-reply用途相対claim最小コード試行)
+- [20. 2026-11-08：自己記述Roleの最初の成立条件を「必要閉包×選択階層×実消費」に限定する（横断P0接続）](#20-2026-11-08自己記述roleの最初の成立条件を必要閉包選択階層実消費に限定する横断p0接続)
 
 ## 1. 自己記述可能性と自己実行可能性を分離する
 
