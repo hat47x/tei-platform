@@ -47,6 +47,7 @@ const (
 	DiagDuplicateTask          = "DUPLICATE_TASK"
 	DiagDurationMissing        = "DURATION_MISSING"
 	DiagDurationNegative       = "DURATION_NEGATIVE"
+	DiagDurationOverflow       = "DURATION_OVERFLOW"
 	DiagDependencyEmpty        = "DEPENDENCY_EMPTY"
 	DiagDependencyUnknown      = "DEPENDENCY_ENDPOINT_UNKNOWN"
 	DiagSelfDependency         = "SELF_DEPENDENCY"
@@ -165,9 +166,9 @@ func ContractDescription() map[string]any {
 		"expectedSchema":         ExpectedSchema,
 		"verdicts":               []string{VerdictComputed, VerdictRejected},
 		"timeUnit":               "declared by the input; the computation never invents one",
-		"duration":               "required on every task; a missing duration is rejected, an explicit 0 is a milestone",
+		"duration":               "required on every task; a missing duration is rejected, an explicit 0 is a milestone; a sum of durations past the representable range is rejected, not wrapped",
 		"wbsParents":             "carried as decomposition; never read as precedence",
-		"resourceScenario":       "one deterministic precedence-feasible order of the resource's tasks, preferring (earliest start, then task id); no optimality claim",
+		"resourceScenario":       "one deterministic precedence-feasible order of the resource's tasks (precedence is reachability over the full dependency graph), preferring (earliest start, then task id); no optimality claim",
 		"cycleRejection":         "the cycle members are named as structured identifiers, and upstream tasks outside the loop are not named",
 		"calendar":               "not implemented; working days and holidays would change every answer",
 		"probabilisticEstimates": "not implemented",

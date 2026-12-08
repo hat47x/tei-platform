@@ -78,12 +78,21 @@ func LoadExpected(path string) (Expected, error) {
 	if err != nil {
 		return Expected{}, err
 	}
+	return LoadExpectedRaw(raw)
+}
+
+// LoadExpectedRaw parses the expectation bytes and rejects the form a reader
+// cannot honor, before any report is compared.
+func LoadExpectedRaw(raw []byte) (Expected, error) {
 	var expected Expected
 	if err := json.Unmarshal(raw, &expected); err != nil {
 		return Expected{}, fmt.Errorf("planningcpm: parse expected: %w", err)
 	}
 	if expected.SchemaVersion != ExpectedSchema {
 		return Expected{}, fmt.Errorf("planningcpm: unsupported expected schema %q; want %q", expected.SchemaVersion, ExpectedSchema)
+	}
+	if expected.CompletionAbsent && expected.Completion != nil {
+		return Expected{}, fmt.Errorf("planningcpm: the expectation fixes a completion and requires it absent at the same time")
 	}
 	return expected, nil
 }
@@ -95,6 +104,12 @@ func LoadExpected(path string) (Expected, error) {
 func Compare(report Report, expected Expected) Comparison {
 	comparison := Comparison{SchemaVersion: ReportSchema, Total: 1}
 	var mismatches []Mismatch
+	if expected.CompletionAbsent && expected.Completion != nil {
+		// The expectation contradicts itself: it cannot both fix a value and
+		// require the field to be absent. No report can satisfy both, so the
+		// comparison fails on the expectation itself.
+		mismatches = append(mismatches, Mismatch{Field: "expected:completion", Expected: "(absent)", Observed: fmt.Sprint(*expected.Completion)})
+	}
 	if report.Verdict != expected.Verdict {
 		mismatches = append(mismatches, Mismatch{Field: "verdict", Expected: expected.Verdict, Observed: report.Verdict})
 	}
@@ -194,9 +209,11 @@ func Compare(report Report, expected Expected) Comparison {
 				Observed: fmt.Sprint(len(report.Diagnostics)),
 			})
 		}
-		// One-to-one pairing by code: a report with two diagnostics of one
-		// code cannot satisfy an expectation that names two codes, and a
-		// code the expectation does not name is reported as unexpected.
+		// One-to-one pairing, order-free within a code: an expectation that
+		// fixes the cycle members consumes a report diagnostic with exactly
+		// that member set; a member-less expectation then consumes any
+		// remaining report of the same code. Pairing by array position alone
+		// would fail a valid correspondence and accept an invalid one.
 		expectedByCode := map[string][]ExpectedDiagnostic{}
 		for index := range expected.Diagnostics {
 			expectedByCode[expected.Diagnostics[index].Code] = append(expectedByCode[expected.Diagnostics[index].Code], expected.Diagnostics[index])
@@ -206,22 +223,51 @@ func Compare(report Report, expected Expected) Comparison {
 			reportedByCode[got.Code] = append(reportedByCode[got.Code], got)
 		}
 		for code, wants := range expectedByCode {
-			gots := reportedByCode[code]
-			for index := range wants {
-				if index >= len(gots) {
-					mismatches = append(mismatches, Mismatch{Field: "diagnostic:" + code, Expected: "reported", Observed: "absent"})
+			gots := append([]Diagnostic(nil), reportedByCode[code]...)
+			consumed := make([]bool, len(gots))
+			// Expectations that fix the members are matched first.
+			for _, want := range wants {
+				if want.CycleMembers == nil {
 					continue
 				}
-				if !equalMembers(gots[index].CycleMembers, wants[index].CycleMembers) {
+				matched := false
+				for index, got := range gots {
+					if consumed[index] || !equalMembers(got.CycleMembers, want.CycleMembers) {
+						continue
+					}
+					consumed[index] = true
+					matched = true
+					break
+				}
+				if !matched {
 					mismatches = append(mismatches, Mismatch{
 						Field:    "diagnostic:" + code + ":cycleMembers",
-						Expected: renderList(wants[index].CycleMembers),
-						Observed: renderList(gots[index].CycleMembers),
+						Expected: renderList(want.CycleMembers),
+						Observed: "no reported diagnostic carries exactly these members",
 					})
 				}
 			}
-			for index := len(wants); index < len(gots); index++ {
-				mismatches = append(mismatches, Mismatch{Field: "diagnostic:" + code, Expected: "not expected", Observed: "reported"})
+			for _, want := range wants {
+				if want.CycleMembers != nil {
+					continue
+				}
+				matched := false
+				for index := range gots {
+					if consumed[index] {
+						continue
+					}
+					consumed[index] = true
+					matched = true
+					break
+				}
+				if !matched {
+					mismatches = append(mismatches, Mismatch{Field: "diagnostic:" + code, Expected: "reported", Observed: "absent"})
+				}
+			}
+			for index, got := range gots {
+				if !consumed[index] {
+					mismatches = append(mismatches, Mismatch{Field: "diagnostic:" + code, Expected: "not expected", Observed: got.Detail})
+				}
 			}
 		}
 		for code, gots := range reportedByCode {

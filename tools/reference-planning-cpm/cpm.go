@@ -43,13 +43,9 @@ func Compute(in Input, opts Options) Report {
 		}
 	}
 
-	schedule, cycle, ok := forwardPass(in.Tasks, dependencies)
+	schedule, rejection, ok := forwardPass(in.Tasks, dependencies)
 	if !ok {
-		report.Diagnostics = []Diagnostic{{
-			Code:         DiagCycleInDependencies,
-			Detail:       "the dependency edges form the cycle " + cycle.loop,
-			CycleMembers: cycle.members,
-		}}
+		report.Diagnostics = []Diagnostic{*rejection}
 		return report
 	}
 	backwardPass(in.Tasks, dependencies, schedule)
@@ -157,8 +153,10 @@ func structuralDiagnostics(in Input) []Diagnostic {
 
 // forwardPass walks the dependency DAG in topological order and fills the
 // earliest start and finish of every task. When the edges do not form a
-// directed acyclic graph it names one cycle instead of guessing an order.
-func forwardPass(tasks []Task, dependencies []Dependency) (*scheduleState, namedCycle, bool) {
+// directed acyclic graph it names one cycle instead of guessing an order, and
+// when a sum of durations leaves the representable range it refuses to return
+// the wrapped value as a schedule.
+func forwardPass(tasks []Task, dependencies []Dependency) (*scheduleState, *Diagnostic, bool) {
 	byID := map[string]Task{}
 	var ids []string
 	for _, task := range tasks {
@@ -198,7 +196,15 @@ func forwardPass(tasks []Task, dependencies []Dependency) (*scheduleState, named
 		id := ready[0]
 		ready = ready[1:]
 		state.order = append(state.order, id)
-		state.earliestFinish[id] = state.earliestStart[id] + durations[id]
+		finish := state.earliestStart[id] + durations[id]
+		if durations[id] > 0 && state.earliestStart[id] > finish {
+			return nil, &Diagnostic{
+				Code: DiagDurationOverflow,
+				Detail: fmt.Sprintf("task %q would finish at %d + %d, which the day count cannot hold; the sum of durations leaves the range this reference computes in",
+					id, state.earliestStart[id], durations[id]),
+			}, false
+		}
+		state.earliestFinish[id] = finish
 		for _, next := range succs[id] {
 			if finish := state.earliestFinish[id]; finish > state.earliestStart[next] {
 				state.earliestStart[next] = finish
@@ -216,7 +222,12 @@ func forwardPass(tasks []Task, dependencies []Dependency) (*scheduleState, named
 				remaining[id] = true
 			}
 		}
-		return nil, nameCycle(remaining, succs), false
+		cycle := nameCycle(remaining, succs)
+		return nil, &Diagnostic{
+			Code:         DiagCycleInDependencies,
+			Detail:       "the dependency edges form the cycle " + cycle.loop,
+			CycleMembers: cycle.members,
+		}, false
 	}
 	for _, id := range state.order {
 		if finish := state.earliestFinish[id]; finish > state.Completion {
@@ -224,7 +235,7 @@ func forwardPass(tasks []Task, dependencies []Dependency) (*scheduleState, named
 		}
 		state.Tasks = append(state.Tasks, TaskSchedule{ID: id})
 	}
-	return state, namedCycle{}, true
+	return state, nil, true
 }
 
 // backwardPass fills the latest start and finish from the computed completion.
@@ -299,10 +310,11 @@ func criticalTasks(tasks []TaskSchedule) []string {
 // precedence-feasible order of the resource's own tasks, chosen by the
 // deterministic priority (earliest start of the unconstrained schedule, then
 // task ID): repeatedly pick, among the tasks whose resource predecessors are
-// already placed, the one the priority prefers. Because the order respects the
-// dependencies, adding the chain edges cannot close a cycle. The report keeps
-// the unconstrained completion untouched: adding a constraint asks a different
-// question.
+// already placed, the one the priority prefers. Precedence between two
+// resource tasks is reachability over the full dependency graph  Ea path may
+// pass through tasks that share no resource  Eso the chain edges this scenario
+// adds can never close a cycle. The report keeps the unconstrained completion
+// untouched: adding a constraint asks a different question.
 func serializeResource(in Input, dependencies []Dependency, resource ExclusiveResource, base *scheduleState) ResourceSchedule {
 	order := priorityTopologicalOrder(resource.Tasks, dependencies, base.earliestStart)
 	constrained := append([]Dependency(nil), dependencies...)
@@ -311,34 +323,59 @@ func serializeResource(in Input, dependencies []Dependency, resource ExclusiveRe
 	}
 	serialized, _, ok := forwardPass(in.Tasks, constrained)
 	if !ok {
-		// The scenario order respects the dependencies between the
-		// resource's own tasks, so the added chain edges cannot close a
-		// cycle. If it ever happens, the honest answer is the order without
-		// a completion, not a made-up one.
+		// The scenario order respects every reachability precedence between
+		// the resource's own tasks, so the added chain edges cannot close a
+		// cycle. What can still fail is the day count: serializing can push a
+		// sum of durations past the representable range. The honest answer is
+		// the order without a completion, not a made-up one.
 		return ResourceSchedule{Name: resource.Name, Order: order}
 	}
 	completion := serialized.Completion
 	return ResourceSchedule{Name: resource.Name, Order: order, Completion: &completion}
 }
 
-// priorityTopologicalOrder orders the given tasks so that every dependency
+// priorityTopologicalOrder orders the given tasks so that every precedence
 // between them is respected, preferring (earliest start, then task ID) among
-// the tasks that are free to run. Tasks outside the set are ignored: an edge to
-// a non-resource task does not constrain the mutual order of the resource's
-// own tasks. The result is deterministic.
+// the tasks that are free to run. u precedes v when v is reachable from u over
+// the full dependency graph, because a serial schedule of tasks that cannot
+// run together must also respect the indirect order a path through other
+// tasks carries. The result is deterministic.
 func priorityTopologicalOrder(tasks []string, dependencies []Dependency, earliestStart map[string]int) []string {
-	inSet := map[string]bool{}
-	for _, id := range tasks {
-		inSet[id] = true
-	}
-	succs := map[string][]string{}
-	indegree := map[string]int{}
+	adjacency := map[string][]string{}
 	for _, dep := range dependencies {
-		if !inSet[dep.From] || !inSet[dep.To] {
-			continue
+		adjacency[dep.From] = append(adjacency[dep.From], dep.To)
+	}
+	// Reachability from each resource task, over the whole graph. Two passes
+	// that meet through different paths yield the same set, so the order does
+	// not depend on the walk order.
+	precedes := map[string]map[string]bool{}
+	for _, start := range tasks {
+		seen := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			for _, next := range adjacency[current] {
+				if !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+				}
+			}
 		}
-		succs[dep.From] = append(succs[dep.From], dep.To)
-		indegree[dep.To]++
+		for _, other := range tasks {
+			if other != start && seen[other] {
+				if precedes[start] == nil {
+					precedes[start] = map[string]bool{}
+				}
+				precedes[start][other] = true
+			}
+		}
+	}
+	indegree := map[string]int{}
+	for _, start := range tasks {
+		for other := range precedes[start] {
+			indegree[other]++
+		}
 	}
 	var ready []string
 	for _, id := range tasks {
@@ -348,7 +385,6 @@ func priorityTopologicalOrder(tasks []string, dependencies []Dependency, earlies
 	}
 	var order []string
 	for len(ready) > 0 {
-		sort.Strings(ready)
 		best := 0
 		for index := 1; index < len(ready); index++ {
 			if preferred(ready[index], ready[best], earliestStart) {
@@ -358,7 +394,7 @@ func priorityTopologicalOrder(tasks []string, dependencies []Dependency, earlies
 		id := ready[best]
 		ready = append(ready[:best], ready[best+1:]...)
 		order = append(order, id)
-		for _, next := range succs[id] {
+		for next := range precedes[id] {
 			indegree[next]--
 			if indegree[next] == 0 {
 				ready = append(ready, next)
@@ -386,9 +422,9 @@ type namedCycle struct {
 
 // nameCycle names one real loop of the remaining subgraph. It computes the
 // strongly connected components of the remaining nodes (Tarjan, deterministic
-// order), picks the smallest component with more than one member — every member
+// order), picks the smallest component with more than one member  Eevery member
 // of such a component lies on a loop, and a component never contains a node
-// that is merely upstream — and walks from its smallest member, following the
+// that is merely upstream  Eand walks from its smallest member, following the
 // smallest edge that stays inside the component, until a node repeats. The walk
 // can only return to a visited node, so the named loop is exactly one loop.
 func nameCycle(remaining map[string]bool, succs map[string][]string) namedCycle {
