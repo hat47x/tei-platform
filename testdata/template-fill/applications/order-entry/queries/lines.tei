@@ -1,0 +1,8 @@
+query order_entry.lines {
+    datasource sales
+    sql postgres file "lines.sql"
+    result {
+        column item -> sales.order.item
+        column quantity -> sales.order.quantity
+    }
+}
