@@ -18,6 +18,7 @@
 | 開始時刻が同点で (earliest start, id) が依存と衝突する場合（Z 0 → A 1、両方資源）、並びは依存を満たす Z、A になり循環しない | `TestResourceOrderStaysFeasibleWhenStartsTie` |
 | 資源の作業の間に直接の辺が無くても、他の作業を経由する間接順序（Z→X→A、資源は Z と A）は到達可能性として守られ、循環しない | `TestResourceOrderFollowsIndirectPrecedence` |
 | 日数の合計が表現域を超える加算（A=MaxInt → B=1）は折り返した値を日程として返さず拒否する | `TestDurationOverflowIsRefusedNotWrapped` |
+| 直列化で初めて合計が表現域を超える場合（A=MaxInt と B=1 が同じ資源）は、CPM の答えを保ち、資源側は完了欄を空にして**理由を診断として運ぶ** | `TestScenarioOverflowKeepsItsReason` |
 | 資源1件の境界（完了 5・A の余裕 3）と、明示ゼロの milestone は完了 0 が JSON に**在る**こと（拒否の「欄なし」との違い。資源側の完了欄も別に確認） | `TestResourceBoundariesSingleTaskAndMilestone` |
 | 故意に壊した入力の17種の診断が漏れなく名指される（欠落 duration・資源名重複を含む） | `TestMalformedDeclarationsAreNamedCumulatively` |
 | 期待値の読み手自体が咬む: 完了0の捏造・循環メンバーの混入・識別子2件を1項目へ畳んだ報告は不一致になる。完了欄の値固定と不在要求の併記は読み込みの段で拒む。構成員を固定した期待はコード内で順不同に対応付ける | `TestCompareBites` |
@@ -54,7 +55,7 @@ go run ./tools/reference-planning-cpm/cmd/tei-planning-cpm \
 1. **WBS 親子 ≠ 先行関係。** `wbsParents` は分解（分解の親が子を含む）であり、日程は読まない。読む変異は base fixture を循環させるので、既定の読み方が守られていることを試験が固定します。
 2. **依存だけが開始を動かす。** `dependencies` の `from` が終わってから `to` が始まります。循環は SCC（強連結成分）として構成員を名指して拒否し、推測で解かない。ループの下流にある非構成員は混ぜません。
 3. **資源は別の問い。** 専有資源の並びは、資源の作業同士の**到達可能性**（他の作業を経由する間接順序を含む）を満たす並び（優先度つきトポロジカル順、優先順は earliest start、同点は task id）から決定則で一つ選ぶ。**最適性は主張しない**（最適化は Solver の担当領域）。報告書の CPM の完了は書き換えない。
-4. **循環と不存在はゼロではない。** `rejected` の報告に完了欄は無い。明示した `"duration": 0` の milestone の完了 0 は JSON に**在る**。両者は別の事実である（設計文書 §7「実行失敗と数学的な不可能を分ける」と同じ区別）。
+4. **循環と不存在はゼロではない。** `rejected` の報告に完了欄は無い。明示した `"duration": 0` の milestone の完了 0 は JSON に**在る**。両者は別の事実である（設計文書 §7「実行失敗と数学的な不可能を分ける」と同じ区別）。直列化だけで日数が表現域を超えた場合も、資源シナリオは完了欄を空にして**診断で理由を運ぶ**——黙った欠落は境界を隠す。
 5. **所要時間は宣言が必須。** 欠落を 0 と読まない。「書かなかった」と「ゼロと書いた」は別の宣言である。日数の合計が表現域を超える加算は折り返さず拒否する。
 
 ## 診断コード（閉じた集合）
