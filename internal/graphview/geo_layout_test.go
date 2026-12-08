@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -11,6 +12,13 @@ import (
 	"tei/internal/modelref"
 	"tei/internal/subject"
 )
+
+// surfaceID derives the surface ID the projection gives a qualified key. It
+// mirrors the projection's own derivation (scope/kind/id) so the tests address
+// points by the same display key a renderer sees.
+func surfaceID(key modelref.Key) string {
+	return key.Scope + "/" + key.Subject.Kind + "/" + key.Subject.ID
+}
 
 // The geo layout fixture is the projection of viewGraph with a map figure and
 // the declared positions below. The expected points are hand-computed from the
@@ -106,7 +114,13 @@ func TestGeoLayoutPlacesDeclaredPositionsAndRecordsTheTransform(t *testing.T) {
 	if fit.Scale != 50 || fit.OffsetX != 250 || fit.OffsetY != 0 {
 		t.Fatalf("geo fit = %+v, want scale 50 offset (250, 0)", fit)
 	}
-	if back := (drawn.X - fit.OffsetX) / fit.Scale; back != 10 {
+	if fit.OriginX != 0 || fit.OriginY != 0 {
+		t.Fatalf("geo fit origin = (%g, %g), want the declared minimum (0, 0)", fit.OriginX, fit.OriginY)
+	}
+	// The drawn point is rounded to three decimals, so the reverse map carries
+	// the documented quantization error: here the offset and origin are exact,
+	// so c's drawn x maps back to exactly 10.
+	if back := fit.OriginX + (drawn.X-fit.OffsetX)/fit.Scale; back != 10 {
 		t.Fatalf("the reverse map of %g gives %g, want the declared 10", drawn.X, back)
 	}
 	if len(placement.Losses) != 0 {
@@ -269,9 +283,11 @@ func TestGeoLayoutIsDeterministic(t *testing.T) {
 	}
 }
 
-// Every declared subject at one point has no span to fit: the transform is the
-// identity and the point is centred.
-func TestGeoLayoutWithOneDeclaredPointCentresIt(t *testing.T) {
+// Every declared subject at one point has no span to fit: the transform keeps
+// the declared units at a magnification of 1 and centres the one point. The
+// centring translation is part of the recorded transform, so this is not a
+// no-op even though the scale is 1.
+func TestGeoLayoutWithAllSubjectsAtOneDeclaredPointCentresIt(t *testing.T) {
 	projection := mapProjection(t)
 	placement, err := graphview.Lay(geoRequest(projection, []graphview.DeclaredPosition{
 		{Key: viewKey("a"), X: 5, Y: 5},
@@ -284,9 +300,152 @@ func TestGeoLayoutWithOneDeclaredPointCentresIt(t *testing.T) {
 	if placement.Geo == nil || placement.Geo.Scale != 1 {
 		t.Fatalf("geo fit = %+v, want scale 1 when there is no span to fit", placement.Geo)
 	}
+	if placement.Geo.OriginX != 5 || placement.Geo.OriginY != 5 {
+		t.Fatalf("geo fit origin = (%g, %g), want the declared point (5, 5)", placement.Geo.OriginX, placement.Geo.OriginY)
+	}
 	point, ok := pointOf(placement.Points, "view-v1/data/a")
 	if !ok || point.X != 500 || point.Y != 250 {
 		t.Fatalf("a = (%g, %g), want the interior centre (500, 250)", point.X, point.Y)
+	}
+}
+
+// The review's counterexample for the transform: two declared subjects almost
+// coincide far from the declared origin. Scaling the declared coordinate
+// itself would push the first point far outside the bounds through a huge
+// intermediate value; scaling the extent relative to the declared minimum
+// keeps both points inside, at the ends of the fitted extent.
+func TestGeoLayoutKeepsNearCoincidentFarSubjectsInsideTheBounds(t *testing.T) {
+	projection := mapProjection(t)
+	near := math.Nextafter(35, 36)
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection,
+		Layout:     "geo",
+		Bounds:     graphview.Bounds{Width: 1000, Height: 500, Padding: 0},
+		Positions: []graphview.DeclaredPosition{
+			{Key: viewKey("a"), X: 35, Y: 0},
+			{Key: viewKey("b"), X: near, Y: 0},
+			{Key: viewKey("c"), X: near, Y: 0},
+		},
+		CRS:       "EPSG:4326",
+		AxisOrder: "lon-lat",
+	})
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	a, okA := pointOf(placement.Points, "view-v1/data/a")
+	b, okB := pointOf(placement.Points, "view-v1/data/b")
+	if !okA || !okB {
+		t.Fatalf("points = %+v, want a and b placed", placement.Points)
+	}
+	if a.X != 0 {
+		t.Fatalf("a.X = %g, want 0", a.X)
+	}
+	if b.X < 999.999 || b.X > 1000.001 {
+		t.Fatalf("b.X = %g, want the other end of the fitted extent (1000)", b.X)
+	}
+	if a.X < 0 || a.X > 1000 || b.X < 0 || b.X > 1000 {
+		t.Fatalf("the near-coincident subjects left the bounds: a=%g b=%g", a.X, b.X)
+	}
+}
+
+// The reverse map of a drawn point carries the documented quantization error:
+// the drawn point is rounded to three decimals, so
+// |declared - reverse| <= 0.0005/scale per axis, plus floating-point slack.
+// This exercises fractional offsets and a small scale on both axes.
+func TestGeoLayoutReverseMapStaysWithinTheDocumentedQuantization(t *testing.T) {
+	projection := mapProjection(t)
+	// Asymmetric fractional declared positions; the y extent dominates the
+	// fit, so the scale is small and the x offset is fractional.
+	declared := []graphview.DeclaredPosition{
+		{Key: viewKey("a"), X: 1.2345, Y: 2.3456},
+		{Key: viewKey("b"), X: 3.4567, Y: 8.9012},
+		{Key: viewKey("c"), X: 2.5000, Y: 5.0000},
+	}
+	placement, err := graphview.Lay(geoRequest(projection, declared))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	fit := placement.Geo
+	if fit == nil || fit.Scale <= 0 {
+		t.Fatalf("geo fit = %+v, want a representable transform", fit)
+	}
+	for _, want := range declared {
+		drawn, ok := pointOf(placement.Points, surfaceID(want.Key))
+		if !ok {
+			t.Fatalf("subject %s has no point", want.Key.Subject.ID)
+		}
+		reverseX := fit.OriginX + (drawn.X-fit.OffsetX)/fit.Scale
+		reverseY := fit.OriginY + (drawn.Y-fit.OffsetY)/fit.Scale
+		tolerance := 0.0005/fit.Scale + 1e-9
+		if math.Abs(reverseX-want.X) > tolerance || math.Abs(reverseY-want.Y) > tolerance {
+			t.Fatalf("subject %s reverse-maps to (%g, %g), want (%g, %g) within %g",
+				want.Key.Subject.ID, reverseX, reverseY, want.X, want.Y, tolerance)
+		}
+	}
+}
+
+// The axis order is a declaration, not a transformation: the same declared
+// coordinates placed under either closed-set axis order produce the same
+// points, and only the recorded label differs. Swapping the axes would redraw
+// the geography, so the layout never does it.
+func TestGeoLayoutRecordsTheAxisOrderWithoutSwappingAxes(t *testing.T) {
+	projection := mapProjection(t)
+	asymmetric := []graphview.DeclaredPosition{
+		{Key: viewKey("a"), X: 1, Y: 2},
+		{Key: viewKey("b"), X: 3, Y: 5},
+		{Key: viewKey("c"), X: 2, Y: 8},
+	}
+	latLon, err := graphview.Lay(geoRequest(projection, asymmetric))
+	if err != nil {
+		t.Fatalf("lay lat-lon: %v", err)
+	}
+	lonLatRequest := geoRequest(projection, asymmetric)
+	lonLatRequest.AxisOrder = "lon-lat"
+	lonLat, err := graphview.Lay(lonLatRequest)
+	if err != nil {
+		t.Fatalf("lay lon-lat: %v", err)
+	}
+	if latLon.Geo == nil || lonLat.Geo == nil {
+		t.Fatal("a placement carries no geo fit")
+	}
+	if latLon.Geo.AxisOrder != "lat-lon" || lonLat.Geo.AxisOrder != "lon-lat" {
+		t.Fatalf("axis orders = %q and %q, want the declared labels", latLon.Geo.AxisOrder, lonLat.Geo.AxisOrder)
+	}
+	if len(latLon.Points) != len(lonLat.Points) {
+		t.Fatalf("point counts differ: %d and %d", len(latLon.Points), len(lonLat.Points))
+	}
+	for index := range latLon.Points {
+		if latLon.Points[index] != lonLat.Points[index] {
+			t.Fatalf("point %d differs between axis orders: %+v and %+v", index, latLon.Points[index], lonLat.Points[index])
+		}
+	}
+}
+
+// A CRS of only whitespace names nothing: it is refused like an empty one,
+// because a blank label would let coordinates be read as a place they are not.
+func TestGeoLayoutRefusesAWhitespaceOnlyCRS(t *testing.T) {
+	projection := mapProjection(t)
+	request := geoRequest(projection, declaredPositions())
+	request.CRS = "   "
+	if _, err := graphview.Lay(request); err == nil || !strings.Contains(err.Error(), "coordinate reference system") {
+		t.Fatalf("a whitespace CRS = %v, want a refusal that names the coordinate reference system", err)
+	}
+}
+
+// A declared extent the fit cannot represent is refused, not drawn: a span so
+// small that the scale overflows would place every subject through a value the
+// day count cannot hold.
+func TestGeoLayoutRefusesATransformItCannotRepresent(t *testing.T) {
+	projection := mapProjection(t)
+	tiny := math.Nextafter(0, 1)
+	request := geoRequest(projection, []graphview.DeclaredPosition{
+		{Key: viewKey("a"), X: 0, Y: 0},
+		{Key: viewKey("b"), X: tiny, Y: 0},
+		{Key: viewKey("c"), X: tiny * 2, Y: 0},
+	})
+	// width / tiny overflows to +Inf, so the fit is not representable.
+	if _, err := graphview.Lay(request); err == nil || !strings.Contains(err.Error(), "cannot be fitted") {
+		t.Fatalf("an unrepresentable fit = %v, want a refusal", err)
 	}
 }
 
