@@ -1,5 +1,8 @@
 query shop_catalog.catalog {
     input category std.identifier optional
+    input after std.identifier optional
+    input page_size std.integer optional
+    input q std.identifier optional
     datasource shop
     sql postgres file "catalog.sql"
     result {
@@ -9,5 +12,6 @@ query shop_catalog.catalog {
         column price -> shop.product.price
         column stock -> shop.product.stock
         column category -> shop.product.category
+        column orderable -> shop.product.orderable
     }
 }

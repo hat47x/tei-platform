@@ -26,8 +26,8 @@ type referenceCommandScenarioRunner struct {
 	read          readScenarioRunner
 	store         *legacyauth.FixtureStore
 	authorization *legacyauthorization.FixtureRule
-	// Host-specific, opt-in gate for the accepted Web entry point. The
-	// legacy diagnostic runner remains explicitly synthetic.
+	// Checked right before the state change; the constructor installs the
+	// standard reauthorizeFromFiles and a Host may replace it (production IAM).
 	// The arguments are the authenticated subject and the resource ("order/<id>").
 	hostEffect func(context.Context, string, string) error
 	// Opt-in real state. nil keeps the synthetic in-memory Command and its
@@ -50,13 +50,44 @@ func newReferenceCommandScenarioRunner(
 		return nil, err
 	}
 
-	return &referenceCommandScenarioRunner{
+	runner := &referenceCommandScenarioRunner{
 		resolver:      driver.NewResolver(world),
 		read:          newReferenceReadScenarioRunner(world),
 		store:         store,
 		authorization: authorization,
 		now:           time.Date(2026, 9, 19, 0, 0, 0, 0, time.UTC),
-	}, nil
+	}
+	runner.hostEffect = func(ctx context.Context, subjectID, _ string) error {
+		return runner.reauthorizeFromFiles(ctx, subjectID, usersFixturePath, authorizationFixturePath)
+	}
+	return runner, nil
+}
+
+// reauthorizeFromFiles is the standard hostEffect. Right before the state
+// change it re-reads the legacy users and authorization files and re-derives
+// the AuthorizationGrant, so a revocation written between two submits is
+// honoured without a restart.
+func (r *referenceCommandScenarioRunner) reauthorizeFromFiles(
+	ctx context.Context, subjectID, usersFixturePath, authorizationFixturePath string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	store, err := legacyauth.LoadFixtureStore(usersFixturePath)
+	if err != nil {
+		return err
+	}
+	authorization, err := legacyauthorization.LoadFixtureRule(authorizationFixturePath)
+	if err != nil {
+		return err
+	}
+	current := *r
+	current.store, current.authorization = store, authorization
+	final, err := current.invokeBusinessAuthorization(ctx, subjectID)
+	if err != nil {
+		return err
+	}
+	return requireMatchingBusinessGrant(final, subjectID)
 }
 
 // ApplicationID returns the Application this runner executes (see referenceReadScenarioRunner).

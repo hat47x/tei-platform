@@ -1,6 +1,6 @@
 ﻿# 標準データ構造から各媒体へ展開する帳票基盤の設計（2026-12-02）
 
-- **状態**：実装中の設計。`internal/reportmedia`と`tei view -format xlsx|pdf`の初版が動く。フォント埋込み、様式資産の取込み、発行・再交付の記録は未実装。
+- **状態**：実装中の設計。`internal/reportmedia`と`tei view -format xlsx|pdf`の初版が動く。フォント埋込み、様式資産の解決と語彙の検査、発行・再交付と配布照会の記録も動く。残る主な未実装は、様式の原形式の保持（§5.3）と配布の実行経路（§5.4）と書体のライセンス運用（§5.1）。
 - **対象**：#3815（確定データからの多媒体発行）、#1130（帳票・バッチの標準Capability）、#5846（印刷を出力投影として扱う）、#3827（標準表現型）、#5864（版面要件とフォント）
 - **正本との関係**：優先順位は[NOW](../NOW.md)、採用済み判断は[ADR-0043](../../plan/adr/0043-target-native-artifacts-without-tei-host.md)と[ADR-0045](../../plan/adr/0045-generator-artifact-lifecycle-and-evidence.md)。この文書は複数Issueにまたがる機能設計本文であり、作業の進行状況の正本ではない。
 - **何を主張しないか**：業務データの読取り、帳票の発行記録、PDF/Excelの版面互換、実プリンタでの出力、人による受容はいずれも主張しない。以下で「動く」と書いた範囲は、参照Workspaceと単体試験で確かめた範囲に限る。
@@ -124,6 +124,9 @@ tei view -workspace reference/workspace -application order_entry \
 | 実PostgreSQLのSeed値が実CLIのXLSXとPDFに届き、十進数`12500.00`が桁を失わない | `TestReadValuesReachTheMediaFromRealPostgres`（DSN未設定ならSKIP。実行するworkflowはSKIPを失敗にする） |
 | バイト予算を超えた出力は、部分的なバイトを返さず拒否する | `TestRenderBudgetRefusesWithoutPartialBytes` |
 | 同じ文書が二つの媒体で同じ出典を名乗る | `TestBothMediaCarryTheSameSourceIdentification` |
+| 組み込み書体のPDFは家族名`Helvetica`を、様式の宣言するXLSXは`Calibri`を、描画の結果として名指す | `TestRenderedNamesTheFaceThatCarriedTheText` |
+| 発行の結果が、描画が名指したのと同じ書体名を運ぶ | `TestTheIssuanceOutcomeNamesTheFace` |
+| 呼出し元が渡した書体は、PDF自身が書いたPostScript名で名指される | `TestTheIssuedFaceIsTheFaceTheCallerSupplied` |
 
 CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ・実`reference/workspace`で次を確かめる。
 
@@ -138,6 +141,7 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 | 成功した媒体は標準出力にバイト列だけを書き、診断をstderrへ出す | `TestViewMediumKeepsDiagnosticsOffStdout` |
 | `-report-book`が表紙・目次・本文の三面を作り、目次が節を載せる | `TestViewPDFBookAddsACoverAndContents` |
 | 頁の並びを持たない媒体には`-report-book`を拒否する | `TestReportBookIsRefusedForXLSX` |
+| 発行されたPDFとXLSXの封筒が`face=`で、その帳票を印字した書体を名指す | `TestIssuedPDFNamesTheFaceItWasPrintedIn`・`TestIssuedXLSXNamesTheWorkbookFace` |
 
 **未確認**：生成したXLSXを実際のExcel／LibreOfficeで開いて印刷した結果、生成したPDFをPDF閲覧器と実プリンタで出した結果、実業務データを載せた帳票の値の正しさ。これらは「実Consumerの受領」であり、この文書の主張に含めない。
 **日本語PDFの独立した確認**：実CLIで`-report-font C:\Windows\Fonts\yumin.ttf`を渡して`reference/workspace`のheader-detailをPDFにし（13.4MB、`YuMincho-Regular`を埋込み）、別の復号器で次を確かめた。(1) xrefの全14エントリが対応するオブジェクトヘッダを指す。(2) 埋込んだ書体のcmapから逆引き表を作り、ページ本文の`Identity-H`のglyph列を文字へ戻すと、`order_entry.order_lines`・`Header`・`Detail`・`Notes`・項目名・`—`が元の日本語と一致する。(3) 3面（表紙・目次・本文）が意図どおりの順で入る。これは「PDFとして読め、文字が戻る」ことの確認であり、実プリンタでの版面一致ではない。
@@ -146,11 +150,20 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 
 ## 5. 次の段階
 
-1. ~~日本語PDF~~ **動く（単体試験・実CLI）**：呼出し元が`.ttf`を渡すと、その書体を埋込んで日本語を含むPDFを組む。幅計算と描画が同じ書体を通り、書体が運べない文字は`VIEW_MEDIUM_UNSUPPORTED_TEXT`で拒否する。**残り**：書体の代替を許すか止めるかの既定、使用書体を発行結果へどう示すか、埋込みを許すライセンス条件の運用（#5864）。
+1. ~~日本語PDF~~ **動く（単体試験・実CLI）**：呼出し元が`.ttf`を渡すと、その書体を埋込んで日本語を含むPDFを組む。幅計算と描画が同じ書体を通り、書体が運べない文字は`VIEW_MEDIUM_UNSUPPORTED_TEXT`で拒否する。**書体の代替の既定は止める**：組み込み書体が運べない文字も、埋込めない形の書体も、別の書体へ置き換えず`VIEW_MEDIUM_UNSUPPORTED_TEXT`・`VIEW_MEDIUM_UNSUPPORTED_FONT`で止める。読めない文字を`?`や`□`へ置いた帳票は「読めないが発行された」ように見え、発行する側が選んでいない書体で印字された帳票は選んだ帳票ではないからである。**発行結果が使用書体を名指すのも動く（契約と単体試験・実CLI）**：`Rendered.Face`が、その版面を組んだ書体を名指す。組み込み書体は家族名`Helvetica`、呼出し元が渡した書体はPDF自身が書いたPostScript名、XLSXはworkbookの様式が宣言する`Calibri`。`IssuanceOutcome.Face`が発行の結果として同じ名前を運び、`-report-issued-at`の発行封筒は`face=`行として同じ名前を載せる。記録とファイルが食い違わないのは、書体の名前を一か所（PDFが書く辞書と同じ計算）から取り、発行の結果と封筒がそれを写すだけにするためである。**残り**：埋込みを許すライセンス条件の運用（#5864）。
 2. ~~実データのセル~~ **動く（単体試験・実PostgreSQLのCIジョブ）**：`-environment`の実Readから得た行を、同じ文書のセルへ載せる。`ReadRows`が受け口であり、`FromHeaderDetailRead`／`FromBrowseRead`が投影の構造とReadの値を一つの文書にする。三状態（`present`／`null`／`not-fetched`）を保ち、十進数はReadの文字のまま載せる。使い捨てPostgreSQLのCIジョブで、Seed値が実CLIのXLSXとPDFに届くことを照合する（`TestReadValuesReachTheMediaFromRealPostgres`）。
-3. ~~様式資産の~~ **一部動く（契約と単体試験・実CLI）**：Patternが`print-template <名前>`を宣言したとき、その名前を**作業領域の資産**へ解決し、資産のpathとバイトの照合値を文書へ載せる。名前は版を指さないので、照合値が版を指す。同じ名前の二つの版は別の照合値を持つ。宣言のなさが資産に無ければ**欠落として報告し**、別の版面へ黙って差し替えない。様式は値を持たないので、値を入れるのではなく、**どの資産から組んだか**を報告する。**残り**：JRXML・XLSXの**原形式の保持**と、共通化できる版面規則（項目・繰返し・グループ・改ページ・損失の診断）の文書の語彙への写し（#3815の比較試験）。
-4. ~~発行と再交付~~ **動く（契約と単体試験・実CLI）**：発行の識別は**行為**の識別であり、内容の識別ではない。同じバイト列を二度発行すればそれは二つの行為で二つの識別を持ち、同じ行為を記録し直しても一つの識別を保つ。`Issuance`は`kind`（`initial`／`redelivery`／`revision`）・`report`・`media`・`contentDigest`・`issuedAt`・`replaces`・`id`を持ち、`id`は行為の識別から導く。`redelivery`は同じバイト列で同じ帳票を指さなければならず、`revision`は内容が変わっていなければならない。`IssuanceChain`は帳票ごとに媒体ごとの「現在」を答え、同一行為は一度しか記録しない。実CLIは`-report-issued-at`で発行記録を書き、生成したバイトの先頭に**コメント**として発行識別を載せる（封筒ではない。ファイルはそのまま開ける）。**残り**：配布の記録と配布結果不明の照会（#5827の残りと#2604）。
+3. ~~様式資産の~~ **一部動く（契約と単体試験・実CLI）**：Patternが`print-template <名前>`を宣言したとき、その名前を**作業領域の資産**へ解決し、資産のpathとバイトの照合値を文書へ載せる。名前は版を指さないので、照合値が版を指す。同じ名前の二つの版は別の照合値を持つ。宣言のなさが資産に無ければ**欠落として報告し**、別の版面へ黙って差し替えない。様式は値を持たないので、値を入れるのではなく、**どの資産から組んだか**を報告する。**様式の語彙への写しも一部動く（契約と単体試験）**：`TemplateSemanticsOf`がJSON様式資産から、資産が示す項目の順序と必須の項目を読み、文書の語彙へ写す。資産のバイトが作業領域の記録した照合値と一致しなければ拒否する——語彙とバイトがずれた様式は読む人を誤解させる。必須でありながら決して印字しない項目を要求する資産も拒否する——その様式では埋められない帳票になるからである。JSONでない資産は推測せず拒否する。**語彙の適用も動く（契約と単体試験）**：`CheckTemplate`が文書が様式の規則を満たすかを描画前に検査する。必須でありながら文書が運ばない項目は名前とともに拒否される——読者が「業務に値が無い」のか「報告が取得し忘れた」のかを取り違えないためである。資産が示すが文書が運ばない項目は`unknown`として報告される——版面が名指す事実を読者が見るべきだからである。**検査のCLI入口も動く（契約と単体試験）**：`tei view`が文書を組むとき、様式資産の語彙が読めれば必須の項目を検査し、文書が運ばない必須項目を名指して描画を止める。語彙が読めない資産（欠落した資産、読めないバイト）は描画を止めない——語彙は版面についての追加の述べであって、印字の許可ではないからである。**損失の診断も動く（契約と単体試験）**：文書が運んだのに様式が示さない項目は`Lost`として名指される。読者が見る項目は文書が運んだ数より少なく、どれが落とされたかを読者に比べて気づかせるより名指した方が良い。**損失の注記も動く（契約と単体試験）**：`ApplyLossNote`が損失を文書の注記へ書き、すべての媒体が注記を描く。診断が符号の中にだけあれば、印刷された頁の上では損失が黙って起こったままになる。**残り**：JRXML・XLSXの**原形式の保持**と、繰返し・グループ・改ページ・損失の診断の語彙への写し（#3815の比較試験）。
+4. ~~発行と再交付~~ **動く（契約と単体試験・実CLI）**：発行の識別は**行為**の識別であり、内容の識別ではない。同じバイト列を二度発行すればそれは二つの行為で二つの識別を持ち、同じ行為を記録し直しても一つの識別を保つ。`Issuance`は`kind`（`initial`／`redelivery`／`revision`）・`report`・`media`・`contentDigest`・`issuedAt`・`replaces`・`id`を持ち、`id`は行為の識別から導く。`redelivery`は同じバイト列で同じ帳票を指さなければならず、`revision`は内容が変わっていなければならない。`IssuanceChain`は帳票ごとに媒体ごとの「現在」を答え、同一行為は一度しか記録しない。実CLIは`-report-issued-at`で発行記録を書き、生成したバイトの先頭に**コメント**として発行識別を載せる（封筒ではない。ファイルはそのまま開ける）。**配布も動く（契約と単体試験）**：`Delivery`が発行済み帳票の手渡しを記録する。`kind`は`attempted`（手渡した、未確認）・`confirmed`（受領を確認、受け取ったバイトを名指す）・`unknown`（観測できなかった）の三つ。確認が発行の照合値と一致しなければ拒否する——別のバイトが交付されたのに「帳票が交付された」と記録するより、止まった方が良い。`DeliveryChain`は帳票ごとに確認済みと不明を分けて答える。**配布結果不明の照会も動く（契約と単体試験）**：`InquireDelivery`が記録から何が分かっているかを答える——同じ発行が他の受取人から確認されていれば「確認済み、問い合わせよ」、誰も確認していなければ「不明、再配布よ」。記録に無い発行や配布の照会は拒否する——発行されなかったバイトの手渡しを作るより止まった方が良い。`InquiryReport`は結果不明の配布を手渡しの時刻順に集める。**照会のCLI入口も動く（契約と単体試験）**：`tei view -report-inquiry`が記録済みの配布鎖と発行鎖から、ある手渡しについて何が分かっているかを印字する。作業領域とPatternを要しない——照会は媒体を組まないからである。記録に無い配布は名前とともに拒否される。
 5. ~~書籍~~ **一部動く（契約と単体試験）**：表紙と目次に加え、**章番号と頁番号の付番規則**を契約として持つ（`BookNumberingOf`）。章番号は見出しを持つ節だけを文書の順に1から振り、見出しの無い節は番号を持たない。頁番号は表紙を1面とした通しで、目次に印字する番号と頁の foot に印字する番号が一致する。章番号は**本文の見出しにも印字**され、目次と本文が同じ番号を持つ（`TestRenderedBookNumbersTheBodyAndTheContentsAlike`）。**残り**：索引・奥付、複数文書を束ねる際の章の連番、版面契約としての独立した設計。
+
+
+
+
+
+
+
+
+
 
 
 

@@ -336,9 +336,9 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 - **複数Host・複数プロセス間の挙動は NOT RUN。** 人物の保存先には `personlink/postgres` があるが、この経路での実DB試験は走らせていない。
 - **Ownerの意味受理は NOT ACCEPTED。** 「人物が組織モデルに居ないなら、認可へ進まない」のはこの設計が主張する意味である。業務として受け入れるかは #2386 と #1174 のOwnerが判断する。本スライスはその判断を代行しない。
 
-### 3.12 以降の追加スライス（2026-12-05〜07、別PR）
+### 3.12 以降の追加スライス（2026-12-05〜08、別PR）
 
-本設計の境界の上に、次のスライスを足した。**マージ済み**のものは現在のmainに存在する。
+本設計の境界の上に、次のスライスを足した。**すべてmainに統合済みである。**
 
 | スライス | 場所 | PR | 状態 | 要旨 |
 | --- | --- | --- | --- | --- |
@@ -347,19 +347,25 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 | 委任の作成時不変条件・失効 | `tools/reference-order-assist-provider-offline/approval.go` | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | 増幅禁止・自己委任禁止・連鎖禁止・取り消し来歴（DG-01〜06、実PostgreSQL） |
 | 自己承認（利益相反）の拒否 | 同上 | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | `approval_case.applicant` を記録し、申請者自身の判断を拒否（DG-07、実PostgreSQL） |
 | 委任期間の閉区間固定 | 同上 | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | 四つの境界日付（前日・初日・末日・翌日）で閉区間であることを実DBで固定（DG-08） |
-| 委任の金額上限 | 同上 | [#7465](https://github.com/hat47x/tei-platform/pull/7465) | open（CI 6/6 pass） | `amount_cap_minor`。上限ちょうどは受理（閉区間）。承認だけに効く（DG-09、実PostgreSQL） |
-| 委任の対象Case限定 | 同上 | [#7504](https://github.com/hat47x/tei-platform/pull/7504) | open（#7465上に積む） | `case_scope`。限定された委任は対象Caseでしか判断できない。対象外で役割持ちは判断できる（DG-10、実PostgreSQL） |
-| 組織Personの供給口 | `internal/security/orgperson/postgres/directory.go` | [#7478](https://github.com/hat47x/tei-platform/pull/7478) | open（CI 8/8 pass） | §3.11 の NOT ACCEPTED（供給口が無い）を埋める。配備が固定した表・列から人物識別子を読む。**所属・役職・権限は導出しない**（#2386のOwner境界） |
+| 委任の金額上限 | 同上 | [#7465](https://github.com/hat47x/tei-platform/pull/7465)（closed。内容は[#7537](https://github.com/hat47x/tei-platform/pull/7537)として統合） | **main統合済み** | `amount_cap_minor`。上限ちょうどは受理（閉区間）。承認だけに効く（DG-09、実PostgreSQL） |
+| 委任の対象Case限定 | 同上 | [#7504](https://github.com/hat47x/tei-platform/pull/7504)・[#7537](https://github.com/hat47x/tei-platform/pull/7537) | **main統合済み** | `case_scope`。限定された委任は対象Caseでしか判断できない。対象外で役割持ちは判断できる（DG-10、実PostgreSQL） |
+| 組織Personの供給口 | `internal/security/orgperson/postgres/directory.go` | [#7478](https://github.com/hat47x/tei-platform/pull/7478) | **main統合済み** | §3.11 の NOT ACCEPTED（供給口が無い）を埋める。配備が固定した表・列から人物識別子を読む。**所属・役職・権限は導出しない**（#2386のOwner境界） |
+| B2Cの行Scope機構と所有者読み | `reference/web-composition/go-host/consumer_own_row.go`・`internal/security/consumerownrow/postgres/owner_table.go` | [#7554](https://github.com/hat47x/tei-platform/pull/7554) | **main統合済み** | 検証済みprincipalと、resource行が記録する所有者を比べる機構。機構であってpolicyではない。列は決めない |
+| B2Cの四段ハンドラ | `reference/web-composition/go-host/consumer_own_row_handler.go` | [#7613](https://github.com/hat47x/tei-platform/pull/7613) | **main統合済み** | token検証 → Identity Link → 行Scope判定 → 開示。順序は呼出側が選べない。他人の行・所有者未記録の行は結び付き無しと同じ403 |
+| B2Cの配備参照 | `tools/reference-consumer-own-row-deployment` | [#7649](https://github.com/hat47x/tei-platform/pull/7649) | **main統合済み** | 四段を実PostgreSQLの保存先で組み立て、実token（Ed25519のIDトークン）で一往復する起動試験（DEP-01、実PostgreSQL） |
+| 実DB試験のCI workflow | `.github/workflows/tei-auth-security-postgres-ci.yml` | [#7697](https://github.com/hat47x/tei-platform/pull/7697) | **main統合済み** | 供給口6試験・委譲14試験・配備一往復1試験を、DSN空の拒否・名前でPASS行要求・SKIP/FAIL検出つきで走らせる。SKIPは証拠ではない |
 
-**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜10）と供給口（OP-01〜05）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN` を設定した上での実行である。
+**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜10）、供給口（OP-01〜05）、所有者の読み経路（CO-01〜07）、消費者の四段（COW-01〜07）、配備一往復（DEP-01）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN`・`TEI_CONSUMER_OWN_ROW_PG_DSN` を設定した上での実行である。
 
 **残る共通の限界。**
 
-- **このreferenceを走らせるCI workflowは存在しない**。上記の実DB結果は手元実行であり、CIでの継続実行は未構成。
+- **CI workflowの最初の緑は、次の該当merge時に確認する。** workflowは登録済みで、PR実行では3 jobsが作られ1 job（consumer-deployment）がPASSした。残る2 jobは当時の配備差で、bb8d99db5 で塞いだ。mainでの最初の実行は、次にこのworkflowのpathsフィルタに一致するmergeが起きたときに発火する。
 - **委任のTenant軸の限定は未実装**（fixtureが単一Tenant）。#2020/#2386 のOwner判断を待つ。
-- **SAML Assertion検証は未実装**（#3412）。
+- **SAML Assertion検証は未実装**（#3412）。実IdP接続を要するP2段階であり、合成のみの中途半端な実装はしない。
 - **Personの永続化は未実装**（#2386のOwner）。供給口が読む対象として現実に成立するのは、Personの行を保存する配備か、人事Dataの表である。
-- **Ownerの意味受理は NOT ACCEPTED**。委任の金額上限・対象Case限定・供給口の採否は、各Ownerが判断する。
+- **列Scope（Columns）は未実装。** #1656 のOwner。行Scope機構は `Columns` を常にnilのまま返す（CRS-07で固定）。
+- **開示（#2516）は未実装。** B2CのBody が何を見せるかはOwnerのままである。
+- **Ownerの意味受理は NOT ACCEPTED。** 委任の金額上限・対象Case限定・供給口・行Scope機構・四段ハンドラの採否は、各Ownerが判断する。
 
 ## 4. 独立Expected（このPRで実行したもの）
 

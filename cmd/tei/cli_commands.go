@@ -95,6 +95,7 @@ var acceptedCommands = []string{
 	"trace",
 	"type-storage",
 	"target",
+	"target-readers",
 	"validate",
 	"version",
 	"view",
@@ -102,6 +103,7 @@ var acceptedCommands = []string{
 	"workspace-files",
 	"world",
 	"relation-query",
+	"rename-plan",
 }
 
 // helperDispatchedCommands are handled by helper functions whose command
@@ -407,6 +409,14 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
 			return out.String()
 		}
+		if command == "target-readers" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments.
+			var args targetReadersArgs
+			writeFlagHelp(&out, targetReadersFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nlists the readers a Workspace declares: each ID, the query it reads, the\ndatabase it belongs to, the inputs it takes and the Attributes it fills.\n`tei target -reader` takes one of these IDs.\n\n`tei target` refuses a generation that finds more than one fitting reader and\nnames the candidates; this command answers what those candidates are, without\nopening the Workspace's files by hand.\n\nlisting what a Workspace declares does not choose one, does not prove the SQL\nruns against a database, and is not Owner acceptance.\n")
+			return out.String()
+		}
 		if command == "external-utilization" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -488,6 +498,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			var args businessProcedureArgs
 			writeFlagHelp(&out, businessProcedureFlagSet(&args), command, nil)
 			fmt.Fprintf(&out, "\nthe projection is read-only. A manual step is kept with its actor and\ninstruction, a business trigger is not an automatic run, approval and\nrejection are separate branches, and a Function reference that does not\nreach exactly one declared target is reported, never guessed.\n")
+			return out.String()
+		}
+		if command == "migration-apply" {
+			// migration-apply parses its own FlagSet, and #7802 added -workspace
+			// and -version to it for applying a migration the Workspace declares.
+			// The listing is derived from the same FlagSet that parses the
+			// arguments, so a flag added to the grammar cannot be missing from
+			// -h (the shared fallback map below was written before them).
+			writeFlagHelp(&out, fs, command, nil)
+			fmt.Fprintf(&out, "\napplying a migration is a write: -confirm must name the database, and -dsn is required with -apply.\nA run with neither -plan nor -workspace with -version only reports what it would do.\n")
 			return out.String()
 		}
 		if strings.HasPrefix(command, "three-element") {
@@ -587,7 +607,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"consumer-impact":                   {"database", "deployment", "version"},
 	"data-linkage":                      {"application", "out", "workspace"},
 	"database-compatibility":            {"application", "deployment", "state"},
-	"database-reconcile":                {"actual", "database", "history", "provider"},
+	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
@@ -610,7 +630,6 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
-	"migration-apply":                   {"allow-destructive", "apply", "confirm", "dsn", "plan"},
 	"migration-fingerprint":             {"database", "version"},
 	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
 	"observed-index":                    {"analysis", "plan", "schema"},
@@ -622,12 +641,13 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operation-form":                    {"application", "operation", "out", "workspace"},
 	"operations":                        {"application", "out", "workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
-	"plan-migration":                    {"actual", "database", "plan-out", "provider", "version"},
+	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version"},
 	"provider-capabilities":             {"out"},
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"application", "business-date", "execute", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
 	"validate":                          {},

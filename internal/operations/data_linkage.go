@@ -138,11 +138,26 @@ type DataLinkageProvider struct {
 type DataLinkageGap = ProjectionGap
 
 // DataLinkageDeclarations counts the declarations this projection read.
+//
+// The counts are in different units, and a reader must not sum them blindly.
+// Aliases and Applications count declarations. Links counts (alias, Data) pairs,
+// so one alias that reaches two Data contributes two links, and Links plus
+// unlinkedAliases therefore does NOT equal Aliases in a workspace whose aliases
+// reach more than one Data. To check that every alias is accounted for, count the
+// distinct (application, alias) pairs across Links and UnlinkedAliases — that is
+// what the projection's own accounting test does.
 type DataLinkageDeclarations struct {
-	Applications     int `json:"applications"`
-	Aliases          int `json:"aliases"`
-	Links            int `json:"links"`
-	UnlinkedData     int `json:"unlinkedData"`
+	// Applications counts the applications whose linkage was read.
+	Applications int `json:"applications"`
+	// Aliases counts the database aliases those applications declare.
+	Aliases int `json:"aliases"`
+	// Links counts (alias, Data) pairs. It can exceed Aliases.
+	Links int `json:"links"`
+	// UnlinkedData counts Data no alias stores.
+	UnlinkedData int `json:"unlinkedData"`
+	// UnlinkedAliases counts aliases that reached no Data.
+	UnlinkedAliases int `json:"unlinkedAliases"`
+	// MissingContracts counts required contracts the target database does not declare.
 	MissingContracts int `json:"missingContracts"`
 }
 
@@ -296,6 +311,7 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 			// whether the third reaches nothing or was never examined; that is
 			// exactly the silent drop this projection exists to prevent.
 			if out.Declarations.Links == linksBefore {
+				out.Declarations.UnlinkedAliases++
 				out.UnlinkedAliases = append(out.UnlinkedAliases, DataLinkageGap{
 					Subject: string(app.ID) + "/" + string(alias.Alias),
 					Reason:  "alias-reaches-no-data",

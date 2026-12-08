@@ -1291,6 +1291,13 @@ func (p *Parser) ParsePlugin() (plugin.Definition, error) {
 			if err != nil {
 				return d, err
 			}
+			// `optional` belongs to the capability form only. Read as an id, it
+			// would consume the word and then fail on the next token, which names
+			// the wrong place: the author wrote a flag, not a plugin id.
+			if refTok.Text == "optional" {
+				return d, p.errAt(refTok,
+					"`optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a plugin id requirement is always required")
+			}
 			ref, err := core.ParseCanonicalID(refTok.Text)
 			if err != nil {
 				return d, p.errAt(refTok, err.Error())
@@ -1461,6 +1468,13 @@ func (p *Parser) ParseBundle() (plugin.Bundle, error) {
 		pidTok, err := p.expect(TokenIdent)
 		if err != nil {
 			return b, err
+		}
+		// `optional` belongs to the capability form of a plugin requirement, not
+		// to a bundle entry. Read as an id it would consume the word and then
+		// fail on the version caret, naming a token the author never wrote there.
+		if pidTok.Text == "optional" {
+			return b, p.errAt(pidTok,
+				"`optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a bundle lists plugins the bundle always contains")
 		}
 		pid, err := core.ParseCanonicalID(pidTok.Text)
 		if err != nil {

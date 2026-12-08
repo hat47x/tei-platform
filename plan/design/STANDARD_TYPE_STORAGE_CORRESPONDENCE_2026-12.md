@@ -422,7 +422,144 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 - 上の表の該当行（PostgreSQL の `decimal`、Oracle の `decimal`・`boolean`・`json`、SQLite の `decimal`・`boolean`）を固定する。
 - **PostgreSQL は 8 種すべてを別の物理型にする**こと、**他の Provider は少なくとも1組を畳む**ことを固定する。畳んだ組は試験のログに出す（実測で Oracle は `text`+`json`、SQLite は `int64`+`boolean` と6種を畳んだ）。
 
-**未確認**：Oracle・SQLite へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。SQLite の `datetime-tz`・`date`（`TEXT`）で規則が何を答えるかも測っていない。
+**未確認**：Oracle へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。
+
+**SQLite の `TEXT` 日付列は 2026-12-07 に測った**（[記録の第 6 節](../evidence/STORAGE_TYPE_IS_NOT_A_PROVIDER_GUARANTEE_2026-12-07/README.md)）。SQLite は型の所属であって制約ではないので、**日付列に瞬間を入れても止めない**（`:memory:` で `'2026-03-31T23:30:00Z'` を受け付けた）。しかし **TEI の読み手 `semantic.ParseCalendarDate` が拒否する**——瞬間・空白付き・先頭ゼロ無し・暦に無い日・末尾空白・末尾改行のすべてを拒否し、`YYYY-MM-DD` だけを読む。**瞬間が暦日として黙って読まれる道は無い。** この拒否を `internal/driver/validationread/sqlite_text_day_refusal_test.go` で固定した。`YYYY-MM-DD` は辞書順＝時系列順なので、日付の文字列比較も壊れない。
+
+**既に試験があった**：`internal/driver/validationread/sqlite_path_test.go` が実 SQLite ファイルに `starts_on text`・`ends_on text`（日付）と `allocation text`（小数）を持つ表を作り、製品の実行器と写像を通して規則を判定している（走らせて PASS を確認）。
+
+**瞬間（`datetime-tz`）は日付より危ない（2026-12-08 に測った）**：SQLite の `TEXT` 瞬間列には**4つの綴りが共存する**——`2026-03-31T12:34:56Z`・`2026-03-31T12:34:56+09:00`・`2026-03-31 12:34:56`・`2026-03-31` のどれも `typeof = text` で入る（`:memory:` で実測）。**`2026-03-31 12:34:56` と `2026-03-31T12:34:56Z` は同じ瞬間なのに、`'2026-03-31 12:34:56' < '2026-03-31T12:34:56Z'` が真**——文字列として順序が壊れる。TEI の読み手は瞬間を**暦日として拒否**する（`kindOther`）が、**`any` で読むと保存されたテキストがそのまま規則へ渡る**ので、瞬間を比較する規則は**綴りを比べている**。日付は `YYYY-MM-DD` の1綴りしかなく辞書順＝時系列順なので壊れなかったが、瞬間はそうではない。`internal/driver/validationread/sqlite_text_moment_test.go` で固定した。**SQLite へ TEI 自身が書き込む経路も綴りを正規化しない（2026-12-08 に測った）**：`internal/standardadapter` の `create`・`update` は呼び手の `values[attribute]` を**そのまま** SQL のパラメータへ渡す。`time.Time` を束縛すると **Go の `String()` 形式（`2026-03-31 12:34:56 +0000 UTC`）が列に入る**——RFC3339 でも ISO 8601 でもなく、`time.Parse(time.RFC3339, …)` では読めない。同じ瞬間でもゾーンが違えば `2026-03-31 21:34:56 +0900 JST` と別の文字列になり、**ゾーンの名前も列に入る**。`:memory:` で5つの綴りが同じ列に共存することを実測した。`internal/database/providers/sqlite/moment_write_spelling_test.go` で固定した。
+
+**この測定の範囲（2026-12-08 に確かめた）**：SQLite の **DDL 生成は製品経路**（`tei desired-schema -provider sqlite` を実行して確認）だが、**行の読み取りと書き込みは製品に合成されていない**——`sqlitequery.Runner` と `standardadapter`＋SQLite 方言を使う非テストのコードはどちらも 0 件で、製品の書き込み合成は `cmd/tei-studio/write_composition.go` の1箇所だけが **Postgres の方言**を渡している。`tei view` にも SQLite の store は無い（`-postgres-store` と `-reference-store` だけ）。**だから上の瞬間の測定は「SQLite という Provider の性格」を述べており、「いま製品で起きている危険」ではない。**
+
+**4つの Provider のどこまでが動くかも測った（2026-12-08）**：`tei desired-schema` を実際に走らせた結果、**DDL の SQL を出せるのは PostgreSQL と SQLite だけ**で、**Oracle は `migration SQL rendering is not implemented for provider "oracle"` で拒否され、MySQL は `physical realization policy is not implemented for provider "mysql"` で拒否される**。ただし **Oracle は `-format json` なら動き、物理型が解決される**（`NUMBER(19)`・`VARCHAR2(255)`・`DATE`・`TIMESTAMP WITH TIME ZONE`・`NUMBER` を実測——対応表の Oracle の列はこの経路で確認できる）。**4つの能力（DDL の SQL・スキーマのスナップショット・行の読み取り・行の書き込み）がすべて揃うのは PostgreSQL だけである。** `internal/database/migration/provider_scope_test.go` で固定した。**実現ポリシーのコメントは「読み手が保存されたテキストを変換する」と書いていたが、瞬間を変換する読み手は無い**（暦日の読み手だけがある）。コメントを実測に合わせて直した。
+## 7.14 出荷している参照 Workspace は、提案と4箇所で食い違う（2026-12-08）
+
+`tei type-storage -workspace reference/workspace` を走らせた。**TEI が出荷している参照 Workspace の宣言が、TEI 自身の提案と4箇所で食い違った。**
+
+| 属性 | 宣言 | 提案 | 分類 |
+| --- | --- | --- | --- |
+| `sales.order.customer_id` | `int64` | `varchar` | `declared-convention` |
+| `sales.order.external_id` | `varchar` | `text` | `declared-convention` |
+| `sales.order.order_id` | `int64` | `varchar` | `declared-convention` |
+| `sales.order_line.order_line_id` | `int64` | `varchar` | `declared-convention` |
+
+**4件すべて `declared-convention` であり `exact` ではない。** コマンドは「意味が保たれるか」の不一致ではなく、「著者が表の提案しない保存の型を選んだ」ことを報告している。
+
+**その選択の代償を実測した**（PostgreSQL 17.12）:
+
+```sql
+SELECT '007'::int8;   -- 7      （先頭ゼロが黙って落ちる。エラーは出ない）
+SELECT 'A-42'::int8;  -- ERROR  （invalid input syntax for type bigint）
+```
+
+**3つの識別子を `int64` で保存しているので、出荷している例は先頭ゼロ付きの識別子も数字以外を含む識別子も保持できない。** これは表の `declared-convention` の備考（「先頭ゼロ・文字・区切りは表せない」）が述べている制限そのものである。
+
+**これは参照 Workspace を非難する話ではない。** 連番の主キーは普通の設計であり、その選択は正当である。記録したいのは、**出荷している例が、意味を完全には保てない保存の型を使っているという事実**である——読者が「TEI の例は意味を全部保つ」と読むと過大主張になる。
+
+`cmd/tei/type_storage_reference_drift_test.go` が、食い違いがちょうど4件であることと各件の分類を固定する。**分類が `exact` になったら失敗する。**
+
+**他の Workspace も全部測った（2026-12-08）**：`reference/` と `examples/` の **22 Workspace** に `tei type-storage -workspace` を走らせた。**食い違いは 5 件・合計 28 箇所、残り 17 件は 0 箇所。**
+
+| Workspace | 属性数 | 食い違い |
+| --- | --- | --- |
+| `reference/model-driven-pattern/workspace` | 22 | 13 |
+| `examples/stock-ledger` | 18 | 6 |
+| `examples/shop-catalog` | 16 | 4 |
+| `reference/workspace` | 22 | 4 |
+| `reference/standard-crud/workspace` | 3 | 1 |
+
+**種類は2つだけ**：`int64`→`varchar` が **22**（識別子を整数で保存）、`varchar`→`text` が **6**（text を長さ付きで保存）。**28 箇所すべて `declared-convention` で、`exact` は 0。**
+
+**だから上の4箇所は参照 Workspace 固有ではなかった**——出荷物に共通の型である。そして **`exact` の食い違いが 1つも無い**ということは、**表の `exact` の主張と出荷物の宣言が衝突していない**ことを意味する。出荷物は、表が「条件付きで意味を運ぶ」と分類している保存の型を好んで選んでいるだけである。
+
+`cmd/tei/type_storage_shipped_workspaces_test.go` が、5 件の食い違い件数と、**28 箇所すべてが `declared-convention` で種類が2つだけ**であることを固定する。
+
+**未確認**：出荷物の宣言を提案に合わせるべきかは決めていない（著者の選択であり Owner の判断）。**`reference/` と `examples/` の外**（`internal/*/testdata` など）は測っていない。`007` や `A-42` を TEI の書き込み経路で書いたときの挙動は測っていない（列に直接キャストした測定である）。
+
+## 7.15 実測の被覆：96組のうち、実データベースで測ったのは何組か（2026-12-08）
+
+第 7.1〜7.14 節に実測が散在している。**読者が「表の主張のうち、どこまでが実データベースで裏づけられているか」を一度に知れる文が無かった。** ここに置く。
+
+**測ったこと**：表は 12 標準型 × 8 保存型 = **96組**である（`tei type-storage` の応答で確認）。実PostgreSQL 17.12 の実列を作って測った組を、節から数え上げた。
+
+| 組 | 測ったこと | 節 |
+| --- | --- | --- |
+| `std.date` × `date` | `2026-03-31` を書いて同じ日が戻る | 7.9 |
+| `std.datetime` × `datetime-tz` | 同じ瞬間がセッションの時差で表示だけ変わる | 7.9 |
+| `std.text` × `text` | `あ` を10000文字書いて10000文字で戻る | 7.9 |
+| `std.identifier` × `varchar` | `A-001` を書いて `A-001` が戻る | 7.9 |
+| `std.identifier` × `text` | `USR-42` を書いて長さ6で戻り、大小文字は別値 | 7.9 |
+| `std.code` × `varchar` | `A-001` を書いて `A-001` が戻る | 7.9 |
+| `std.code` × `text` | 大小文字と前後空白が保たれる | 7.9 |
+| `std.boolean` × `boolean` | `true` を書いて `t` が戻る | 7.9 |
+| `std.integer` × `int64` | `1.5` を受けて**黙って `2` にする** | 7.4 |
+| `std.integer` × `decimal` | `1.5` を受けて `1.500` で保存する | 7.4 |
+| `std.decimal` × `decimal` | `numeric(6,2)` は `1.2345` を `1.23` にする | 7.5 |
+| `std.json` × `json` | `json` は書いたとおり、`jsonb` は並べ替える | 7.8 |
+| `std.money` × `decimal` | `numeric(12,3)` は `1234.5678` を `1234.568` で保つ | 7.6 |
+| `std.boolean` × `varchar`／`× text` | `true`・`false` だけを読み、`True`・`TRUE`・`t`・`1`・`yes`・前後空白をすべて拒否する | 7.16 |
+| `std.date` × `varchar`／`× text` | `YYYY-MM-DD` だけを読み、`2026-3-31`・`04/01/2026`・暦に無い日・瞬間・先頭空白を拒否する | 7.16 |
+| `std.boolean` × `json` | `jsonb` の真偽は素の語で届き、`ReadTruth` が読み `ReadAny` が曖昧として拒む | 7.16 |
+| `std.text` × `varchar` | 幅を超える値は `22001` で**拒否**され切り詰められない。読み手は書いたまま返す | 7.17 |
+| `std.text` × `json` | JSON の文字列は**引用符ごと**届き、読み手は剥がさない | 7.17 |
+| `std.integer` × `varchar` | 綴りは保たれるが、読み手は `007` を拒否し `1.5` を `3/2` として受理する | 7.17 |
+
+**96組のうち 21組。**
+
+**そして、8つの `exact` の組はすべてこの21組に含まれる**（`internal/typemapping` の台帳が記録する8組と一致する）。**表が「意味をそのまま保つ」と最も強く主張する組は、すべて実データベースで測ってある。**
+
+**残る 75 組は、実データベースの列で測っていない。** それらの分類は、次のいずれかで支えられている:
+
+- **分類の理由**（例：`int64` は小数を落とすので `lossy`）——型の性質からの推論。
+- **Provider の実現ポリシーの読み取り**（第 7.13 節）——DDL が何を作るかの測定。
+- **規則の側の測定**——読み手が何を拒否するかの測定。**`std.decimal` × `varchar`・`× text` の2組は 2026-12-08 に読み手の側で測った**（正確な綴りだけを受け付け、指数・空白・プラス・桁区切り・16進・非数・空を拒否し、二進浮動小数も拒否する）。第 7.7 節・第 7.12 節の測定（瞬間を暦日として読まないこと・規則が実DBから判定を出すこと）もこの種類である。**それ以外の組の読み手の側は測っていない。**
+
+**だから何が言えるか**：表の `exact` の主張は全数が実測で裏づけられている。**`exact` 以外の分類は、75組が実列での測定を欠いている。** とくに `lossy` と `declared-convention` は「条件付きで運ぶ」という主張であり、条件が現実にどう働くかは組ごとに測る必要がある。**この記録は、その75組を測ったとは言っていない。**
+
+**この文を検査へ変えた**：この節が名指す `exact` の組は、`internal/typemapping` の台帳の8組と一致しなければならない（ずれたら、記録が実装より広い、または狭いことを主張していることになる）。`tools/repository-plan-check` の検査が固定する。
+
+## 7.16 綴りで意味を運ぶ組を実列で測り、JSON の真偽の主張を直した（2026-12-08）
+
+第 7.15 節の被覆を上げた。**`declared-convention` のうち綴りで意味を運ぶ5組を実列で測り、そのうち1組の備考が逆だったことが分かった。**
+
+| 組 | 測ったこと（PostgreSQL 17.12 の実 `varchar`・`text`・`jsonb` 列） |
+| --- | --- |
+| `std.boolean` × `varchar`／`× text` | 列は綴りをそのまま保つ。読み手は `true`・`false` だけを受け付け、`True`・`TRUE`・`t`・`f`・`1`・`0`・`yes`・前後空白を**すべて拒否**する（false として読む道は無い） |
+| `std.date` × `varchar`／`× text` | 列は綴りをそのまま保つ。読み手は `YYYY-MM-DD` だけを読み、`2026-3-31`・`04/01/2026`・`2026-02-30`・瞬間・先頭空白を拒否する |
+| `std.boolean` × `json` | **表の備考が逆だった**（下記） |
+
+**直した過大主張（8件目）**：表は `std.boolean` × `json` に「a JSON true/false keeps the truth, but **the reader takes JSON back only as a value of an `any` input**」と書いていた。実測では `jsonb` の真偽は `[]byte`（素の語 `true`）として届き、**`ReadTruth` が読む**（真偽の規則は JSON の真偽から判定できる）。**`ReadAny` の方が拒む**——理由も備考の言う「JSON を読む経路が無い」ではなく、**素の語がテキストと真偽の両方に読めるため曖昧**だからである。**備考を実測に合わせて直した。分類（`declared-convention`）は変えない**（真偽が保たれることは備考の前半のとおり正しい）。
+
+**検査**：`internal/driver/validationread/truth_text_spelling_test.go` が上記を固定する。`True` の期待を反転すると `"True" is the accepted spelling but was refused: … "True" is not written true or false` で落ち、JSON の `true` の期待を `false` にすると `"true" read as true, want false` で落ちることを実測した。
+
+**未確認**：`text` 列について日付の戻り値を個別に測ってはいない（`varchar` 列で測り、`text` 列は真偽の節で同じ挙動を示した）。残る `declared-convention` 14組は実列未測定。
+
+## 7.17 text と integer の綴り3組を実列で測り、整数の備考を直した（2026-12-08）
+
+第 7.15 節の被覆を上げた。残っていた `declared-convention` から3組を実 `varchar`・`jsonb` 列で測った。
+
+| 組 | 測ったこと |
+| --- | --- |
+| `std.text` × `varchar` | 20文字を `varchar(10)` へ入れると **`22001` で拒否**され、**切り詰められない**。`varchar(400)` には20文字がそのまま入る。読み手は書いたままを返す。**備考は正確** |
+| `std.text` × `json` | `jsonb` の `"hello"` は `[]byte("\"hello\"")`（引用符を含む）として届き、**読み手は引用符を外さない**。取り出すには JSON を剥がす必要があり、この製品にそれをやる読み手は無い。**備考は正確** |
+| `std.integer` × `varchar` | **備考が誤っていた**（下記） |
+
+**直した過大主張（9件目）**：表は `std.integer` × `varchar`（および `× text`）に「an integer is kept as its exact decimal spelling, **which the number reader accepts**」と書いていた。実測では:
+
+| 書いた値 | 列が保つ値 | 数の読み手 |
+| --- | --- | --- |
+| `123` / `-42` | そのまま | 123 / -42 |
+| `007` | **`007`（綴りは正確に保たれる）** | **拒否**「`007` は小数ではない」 |
+| `1e3` | `1e3` | **拒否** |
+| `1.5` | `1.5` | **`3/2` として受理** |
+
+**2点で誤りである。** `007` は綴りとしては保たれるが読み手が拒否し、`1.5` は整数でないのに受理される——**列は「整数」を保っておらず、読み手が数として受ける綴りを保っているだけ**である（第 7.4 節の「整数型は整数を強制しない」と同じ形）。備考を実測に合わせて直した。分類（`declared-convention`）は変えない。
+
+**検査**：`internal/driver/validationread/text_and_integer_spelling_test.go` が上記を固定する。`007` の期待を「受理」に、JSON の期待を「剥がれる」に反転すると、それぞれ `"007" was refused: … "007" is not a decimal number` と `the text reader returned "\"hello\"", want the quoted form "\"hello\""` で落ちることを実測した。
+
+**未確認**：`std.integer` × `text` を個別に測ってはいない（同じ分岐だが `text` 列の戻り値を個別表示していない）。Provider の上限での幅の挙動（Oracle の 4000 バイト等）も測っていない。残る `declared-convention` 11組は実列未測定。
+
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。
@@ -434,3 +571,7 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 3. ~~`readBack` の `unsupported` を使う側でどう扱うか~~ **境界を測って固定した（2026-12-06、第 7.7 節）**：読み手は `std.datetime` を暦日の入力として読む要求を、**値を見る前に**拒否する（「その属性は暦日として宣言されていない」）。真夜中の瞬間でも同じで、値の偶然で暦日になる道は無い。**残るのは Owner の判断**：規則の入力種別に瞬間を足すかどうか。足すと演算子の署名の語彙（決定 §3）が変わる。足す場合に要る5点は第 7.7 節に列挙した。
 4. ~~提案から DDL 候補への接続~~ **測った（2026-12-07）**：`tei desired-schema` の DDL は `RealizationPolicy.PhysicalType` が決めており、`internal/typemapping` の対応表を経由して**いない**。ただし両者は一致している——PostgreSQL の 8 種はすべて対応表が知る物理型名であり、逆向きに読むと同じ保存の型へ戻る（`pg_catalog.int8` は対応表に `int8` として載る）。**第二の経路を作る必要は無い**。本当の差は Provider にある（第 7.13 節）。
 5. ~~位取りを超える小数を、宣言の側で先に止めるか~~ **決めて実装した（2026-12-06）**：`validate` が `DECIMAL_WIDTH_ROUNDS_VALUES` の**警告**で名指しする。`varchar` の幅ずれ（`VARCHAR_WIDTH_CORRESPONDENCE`・`MAX_LENGTH_NOT_CARRIED_BY_STORAGE`）と同じ形にした。**エラーにはしない**：固定幅は遺産テーブル・Provider の上限・帳票の固定layoutなど正当な選択であり、DDL では Mapping が勝つ。警告が言うのは「その幅が丸め規則を導入したことを、宣言は言っていない」だけである。実測（第 7.5 節）が根拠。
+6. **出荷物の28箇所をどうするか**（第 7.14 節）。出荷している 22 Workspace のうち 5 件が、表の提案と合計 28 箇所で食い違う（すべて `declared-convention`）。**宣言を提案に合わせるか、提案の側を変えるか、そのままにするかは決めていない**（著者の選択であり Owner の判断）。両方を測った記録は[全 Workspace の実測](../evidence/ALL_SHIPPED_WORKSPACES_DISAGREE_IN_28_PLACES_2026-12-08/README.md)にある。
+7. **96組のうち75組は実データベースの列で測っていない**（第 7.15 節）。`exact` の8組は全数測ったが、`lossy` と `declared-convention` は「条件が現実にどう働くか」を組ごとに測る必要がある。**次に測るなら `declared-convention` の組から**（表が「条件付きで意味を運ぶ」と言っているのに、条件の現実を確かめていないため）。
+8. **瞬間の正準綴りを決めて書き込み時に正規化するか**（第 7.13 節）。SQLite へ `time.Time` を束縛すると Go の `String()` 形式が入り、同じ瞬間がゾーンごとに別の文字列になることを測った。**ただし SQLite の行の読み書きは製品に合成されていない**（第 9 節）ので、いま製品では起きていない。**合成するときに決めるべき事項であり、いま実装する必要は無い**と判断した（実装はしていない）。
+9. **Oracle の実データベースでの往復**（第 7.13 節・第 10 節）。Oracle は `desired-schema -format json` で物理型を解決できるが、**実インスタンスがこの開発環境に無いため往復を測っていない**（Oracle のサービスも環境変数も無いことを確認した）。**測れる環境が要る。**
