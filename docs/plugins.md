@@ -222,6 +222,17 @@ tei plugin-package-verify \
 **つまり導入判断は、環境が選んだプラグインの能力要求を同じ規則で解きます。** **そして「環境が選んでいない」は、能力の充足より手前の理由として先に出ます** （**私は「能力を別のプラグインが提供していても、環境がそのプラグインを選ばなければ`adoptable` は `false`」を実測しました**）。
 
 **この3つの場合の一時ディレクトリは削除しました。** **`reference/workspace` は変更していません**（**複製の環境宣言に1行足して対照を作りました**）。
+**そして私は `optional` の有無だけを変えて、同じ能力（誰も提供しない）を要求するパッケージを環境が選ぶ場合を実測しました。**
+
+| 宣言 | `adoption.adoptable` | `blockers[]` |
+| --- | --- | --- |
+| `requires capability optional editor-intelligence editor.absent` | **`true`** | **なし** |
+| `requires capability editor-intelligence editor.absent` | **`false`** | **`ADOPTION_DEPENDENCY_UNRESOLVED` が2件** |
+
+**`optional` の意味は導入判断にも伝わります。** **満たされない `optional` は`adoptable` を false にしません。**
+
+**そして `blockers[]` の件数は、Resolver が返す診断の件数です。** **私は `internal/plugin/adoption.go` の `for _, diagnostic := range ResolveDiagnostics(resolveErr)` を読みました** — **診断1件につき blocker 1件を積みます。** **つまり2件出たのは、Resolver が2つの診断を返したためであり、導入判断が件数を増やしたのではありません。**
+
 
 
 ```bash

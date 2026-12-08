@@ -33,6 +33,7 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 		"AcceptRequiredCellChange",
 		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
 		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore", "ExecuteDerivedOperation",
+		"GraphProjection",
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "LookupRequiredCellChange", "ObserveXead", "OpenShoDocument",
 		"PlanCommand", "PlanRequiredCellChange", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
