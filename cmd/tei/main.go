@@ -309,7 +309,7 @@ func main() {
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
-	renameTo := fs.String("to", "", "rename-plan: the new spelling")
+	renameTo := fs.String("new-name", "", "rename-plan: the new spelling")
 	renameApply := fs.Bool("apply", false, "rename-plan: write the rename to the Source (default: answer the plan only)")
 	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
 	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
