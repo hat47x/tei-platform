@@ -44,7 +44,12 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 			}
 			// A subcommand's schema joins its words with "-" (model locate ->
 			// tei.cli.model-locate/v0); model catalog keeps its older name.
-			if cmd.SchemaVersion != "tei.cli."+strings.ReplaceAll(cmd.Name, " ", "-")+"/v0" && cmd.SchemaVersion != "tei.cli.model/v0" {
+			want := "tei.cli." + strings.ReplaceAll(cmd.Name, " ", "-") + "/v0"
+			// Graph v1 changes the selectors and subject failure exit codes (#6961).
+			if cmd.Name == "graph" {
+				want = "tei.cli.graph/v1"
+			}
+			if cmd.SchemaVersion != want && cmd.SchemaVersion != "tei.cli.model/v0" {
 				t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
 			}
 		case "plain":
@@ -125,7 +130,12 @@ func TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion(t *testing.T) {
 			}
 			continue
 		}
-		if cmd.Name != "model catalog" && cmd.SchemaVersion != "tei.cli."+cmd.Name+"/v0" {
+		want := "tei.cli." + cmd.Name + "/v0"
+		// Graph has a single v1 contract after the selector and exit code change.
+		if cmd.Name == "graph" {
+			want = "tei.cli.graph/v1"
+		}
+		if cmd.Name != "model catalog" && cmd.SchemaVersion != want {
 			t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
 		}
 	}

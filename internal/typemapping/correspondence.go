@@ -267,7 +267,13 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageDecimal:
 			return convention("the amount is kept exactly, but the currency unit is not in the column; a second column or a declared unit is required to read the value back"), true
 		case persistence.StorageInt64:
-			return lossy("an integer column drops the fraction and still carries no unit"), true
+			// Measured on PostgreSQL 17.12: the two ways in behave differently.
+			// A NUMERIC value cast to int8 is rounded with no error
+			// (1234.5678 -> 1235, 0.5 -> 1, 10.49 -> 10, -10.49 -> -10), while a
+			// TEXT spelling holding a fraction is refused ("1.5" -> 22P02). So
+			// the fraction is not "dropped" in one single way, and neither path
+			// keeps the unit.
+			return lossy("an integer column rounds a numeric value's fraction with no error (measured on PostgreSQL 17.12: 1234.5678 -> 1235, 0.5 -> 1, -10.49 -> -10) and refuses a text spelling that holds one; it carries no unit either way"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return lossy("a text column carries no declared unit and is not read as a number"), true
 		case persistence.StorageJSON:
