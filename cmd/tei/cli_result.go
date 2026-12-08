@@ -161,9 +161,23 @@ func isResultEnvelopeCommand(command string) bool {
 	return false
 }
 
+// versionResponseSchemaVersion is the schemaVersion of the `version -json`
+// response envelope. The build identity carried in `result` keeps its own
+// record version (`tei.cli.version/v0`): evidence bundles, the ETL reference
+// tool and the text form all read that identity record, and the response shape
+// is what changed when the command moved into the result envelope (#6961).
+const versionResponseSchemaVersion = "tei.cli.version/v1"
+
 func resultSchemaVersion(command string) string {
 	if command == graphCommandName {
+		// #6961 moved graph to v1 with the selector grammar and the exit-code
+		// change for a missing subject.
 		return "tei.cli.graph/v1"
+	}
+	if command == "version" {
+		// `version` is the first command whose response changed shape in
+		// #6961: the envelope is v1, the identity record inside it stays v0.
+		return versionResponseSchemaVersion
 	}
 	return "tei.cli." + command + "/v0"
 }

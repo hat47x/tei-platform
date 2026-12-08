@@ -113,7 +113,7 @@ snake_caseへの変換は、大文字の前に`_`を置き、`-`・空白・連�
 go run ./cmd/tei commands
 ```
 
-結果を記録して後から再現できるようにするには、使った`tei`の識別も一緒に残します。`go build`で作った実行ファイルに対して次を実行すると、埋め込まれたコミット（`vcsRevision`）、未コミット変更の有無（`vcsModified`）、Goのバージョン、OSとCPUの種類が返ります。
+結果を記録して後から再現できるようにするには、使った`tei`の識別も一緒に残します。`go build`で作った実行ファイルに対して次を実行すると、埋め込まれたコミット（`vcsRevision`）、未コミット変更の有無（`vcsModified`）、Goのバージョン、OSとCPUの種類が返ります。`-json`の応答は`schemaVersion`・`ok`・`result`を持つJSONの封筒で、これらの識別は`result`の中にあります（応答の版は`tei.cli.version/v1`、識別の記録形式の版は`result.schemaVersion`の`tei.cli.version/v0`）。`-json`を指定しない場合は、識別をテキストで表示します。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -131,7 +131,7 @@ go build -buildvcs=false \
 ./tei version -json
 ```
 
-この場合、`source`は`ldflags`になり、値は`vcsRevision`ではなく`declaredRevision`へ入ります。`declaredRevision`は**buildした側の自己申告**で、実行物がそのcommitのsourceから作られたことを証明するものではありません。toolchainの`vcsRevision`がある場合は、より強い証拠として`source`は`build-info`のままです（両方を持つ場合も`declaredRevision`は残ります）。注入しないbuildは、従来どおり`source`が`unavailable`になります。
+この場合、`result.source`は`ldflags`になり、値は`result.vcsRevision`ではなく`result.declaredRevision`へ入ります。`declaredRevision`は**buildした側の自己申告**で、実行物がそのcommitのsourceから作られたことを証明するものではありません。toolchainの`vcsRevision`がある場合は、より強い証拠として`source`は`build-info`のままです（両方を持つ場合も`declaredRevision`は残ります）。注入しないbuildは、従来どおり`source`が`unavailable`になります。
 
 モデルや定義の整合性を調べる場合、生成AIなどの呼出し元は次のようにJSON形式の診断結果を取得できます。
 
@@ -319,7 +319,7 @@ go run ./cmd/tei world \
 
 正本となる全体モデルには、入力ファイルの場所を含めません。元ファイルの場所は、次に説明する入力元索引で確認します。
 
-## 3.5 少量の宣言がどこまで機能になっているかを見る
+### 3.5 少量の宣言がどこまで機能になっているかを見る
 
 ```bash
 go run ./cmd/tei recipes \
