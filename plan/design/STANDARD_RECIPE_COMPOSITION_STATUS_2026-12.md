@@ -202,7 +202,7 @@ go test ./cmd/tei -run TestRecipesCommand -count=1
 
 引数誤りは他の読み取り専用コマンドと同じく、stdoutに一つの `INVALID_ARGUMENT` 封筒・終了コード2で答える。
 
-## 5.1 「宣言一つで機能が一つ増える」ことの実測
+### 5.1 「宣言一つで機能が一つ増える」ことの実測
 
 この投影の目的は**少量の宣言から実用的な機能を構築できること**であり、その主張は次の形で測れる。参照Workspaceの `repair_intake` は `customer.customer` へのpersistence mappingを持たないため、`unreached` に `no-persistence` が1件出て `compositions` は0だった。**宣言を一つだけ**（`persist master_data.customer { ... }`）足すと、次のように変わった。
 
