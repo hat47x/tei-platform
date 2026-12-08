@@ -191,11 +191,11 @@ func threeElementTestDataFlagSet(command string, a *threeElementTestDataArgs) *f
 // carries one flag test-data does not: `-rows-file`, the way to check data the
 // developer wrote rather than data this package generated.
 type threeElementCheckRowsArgs struct {
-	model       string
-	rows        string
-	rowsFile    string
-	rowsDSN     string
-	persistFile string
+	model    string
+	rows     string
+	rowsFile string
+	rowsDSN  string
+	persist  string
 }
 
 // threeElementCheckRowsFlagSet binds the model, the row count and the row set path.
@@ -207,7 +207,7 @@ func threeElementCheckRowsFlagSet(command string, a *threeElementCheckRowsArgs) 
 	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
 	fs.StringVar(&a.rowsDSN, "rows-dsn", "",
 		"read rows from this PostgreSQL DSN using the mapping the model declares")
-	fs.StringVar(&a.persistFile, "persist-file", "",
+	fs.StringVar(&a.persist, "persist", "",
 		"path to a TEI .tei file holding a persist declaration to take the mapping from")
 	return fs
 }
@@ -216,12 +216,12 @@ func threeElementCheckRowsFlagSet(command string, a *threeElementCheckRowsArgs) 
 // one flag the plain projections do not have: -gate, which turns the command into
 // something CI can fail on.
 type threeElementDevCheckArgs struct {
-	model       string
-	rows        string
-	rowsFile    string
-	rowsDSN     string
-	persistFile string
-	gates       bool
+	model    string
+	rows     string
+	rowsFile string
+	rowsDSN  string
+	persist  string
+	gates    bool
 }
 
 // threeElementDevCheckFlagSet binds the model, the row count, the row set path and the
@@ -235,7 +235,7 @@ func threeElementDevCheckFlagSet(command string, a *threeElementDevCheckArgs) *f
 	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
 	fs.StringVar(&a.rowsDSN, "rows-dsn", "",
 		"read rows from this PostgreSQL DSN using the mapping the model declares")
-	fs.StringVar(&a.persistFile, "persist-file", "",
+	fs.StringVar(&a.persist, "persist", "",
 		"path to a TEI .tei file holding a persist declaration to take the mapping from")
 	fs.BoolVar(&a.gates, "gate", false, "exit non-zero when the model is merge-blocking")
 	return fs
@@ -261,8 +261,8 @@ func threeElementRegressionFlagSet(command string, a *threeElementRegressionArgs
 
 // threeElementPersistenceArgs is the grammar of `tei three-element persistence`.
 type threeElementPersistenceArgs struct {
-	model       string
-	persistFile string
+	model   string
+	persist string
 }
 
 // threeElementPersistenceFlagSet binds the model and the optional TEI declaration.
@@ -270,7 +270,7 @@ func threeElementPersistenceFlagSet(command string, a *threeElementPersistenceAr
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
-	fs.StringVar(&a.persistFile, "persist-file", "",
+	fs.StringVar(&a.persist, "persist", "",
 		"path to a TEI .tei file holding a persist declaration to copy the mapping from")
 	return fs
 }

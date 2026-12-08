@@ -119,6 +119,21 @@ TEI の宣言は外部参照も述べられる（`foreign-key <name> { source �
 
 CLI の `-persist-file` は1ファイル1宣言なので、他の mapping を指す参照は `UnresolvedRefs` として名指される（名前から対象を推測しない）。
 
+## 宣言のディレクトリで、mapping をまたぐ参照を解決した（同じ使い捨てクラスタ）
+
+宣言は他の mapping を参照できる（`references sales_core.customer`）が、その宣言は普通は別ファイルにある。`-persist` が 1 ファイルしか読まなかったため、この参照はCLI から解決できなかった（`UnresolvedRefs` として名指すだけで、推測はしない）。`-persist` を**ファイルまたはディレクトリ**に変え、ディレクトリなら全宣言を読むようにした。
+
+2 宣言（顧客・注文）を 1 ディレクトリに置き、モデルは**写像も参照も述べず**、実DBの2表を読んだ。実測:
+
+```
+violated: 1 | satisfied: 4
+  sales.order declared-foreign-key-resolves: violated at row(s) [1] on sales.order.customer_id=c-9
+```
+
+`persist` で始まらないファイル（capability）は宣言ではないので無視し、`persist` で始まるのに読めないファイルは `PERSIST_DECLARATION_FAILED` で拒む（黙って捨てると、呼び手が読ませたかった宣言が消える）。
+
+制御実行で確かめた: ディレクトリの先頭ファイルだけを読む実装へ変えると `TestPersistenceResolvesAReferenceAcrossADirectory` が落ちる。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。

@@ -652,7 +652,7 @@ func TestCheckRowsTakesTheMappingFromADeclaration(t *testing.T) {
 		t.Fatalf("write declaration: %v", err)
 	}
 	envelope, code = runCheckRows(t, "-model", modelPath,
-		"-persist-file", declarationPath, "-rows-dsn", unreachable)
+		"-persist", declarationPath, "-rows-dsn", unreachable)
 	if code != 2 {
 		t.Fatalf("with a declaration: exited %d, want 2", code)
 	}
@@ -680,7 +680,7 @@ func TestCheckRowsRefusesADeclarationThatDoesNotParse(t *testing.T) {
 	if err := os.WriteFile(badPath, []byte("persist {"), 0o600); err != nil {
 		t.Fatalf("write declaration: %v", err)
 	}
-	envelope, code := runCheckRows(t, "-model", modelPath, "-persist-file", badPath)
+	envelope, code := runCheckRows(t, "-model", modelPath, "-persist", badPath)
 	if code != 2 {
 		t.Fatalf("exited %d, want 2", code)
 	}

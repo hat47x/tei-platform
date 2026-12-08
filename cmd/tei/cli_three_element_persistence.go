@@ -5,11 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
-	"tei/internal/database/persistence"
-	"tei/internal/syntax"
 	"tei/internal/threeelement"
 	"tei/internal/threeelementpersist"
 )
@@ -22,14 +19,14 @@ import (
 // taken from the attribute's identity says so, so a consumer knows which names were stated
 // and which were not.
 //
-// With -persist-file the mapping comes from TEI's own `persist` declaration, parsed by
+// With -persist the mapping comes from TEI's own `persist` declaration, parsed by
 // TEI's own parser. That way a developer does not state the same facts twice, and the
 // three-element mapping cannot drift from the declaration TEI actually applies.
 func runThreeElementPersistence(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("three-element persistence", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	modelPath := fs.String("model", "", "path to three-element model JSON")
-	persistPath := fs.String("persist-file", "",
+	persistPath := fs.String("persist", "",
 		"path to a TEI .tei file holding a `persist` declaration to copy the mapping from")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -115,18 +112,14 @@ func runThreeElementPersistence(args []string, out io.Writer) (int, error) {
 func runPersistenceFromDeclaration(model threeelement.ThreeElementModel, persistPath string,
 	out io.Writer) (int, error) {
 
-	text, err := os.ReadFile(persistPath)
+	// One file or a directory of them: a declaration can reference another mapping, and
+	// that mapping is usually in its own file, so the directory form is what lets such a
+	// reference resolve.
+	resolved, applied, err := resolveModelWithDeclaration(model, persistPath)
 	if err != nil {
 		return failThreeElement("PERSIST_DECLARATION_FAILED", err.Error(), 2, out)
 	}
-	declaration, err := syntax.NewParser(string(text)).ParsePersistence()
-	if err != nil {
-		return failThreeElement("PERSIST_DECLARATION_FAILED",
-			fmt.Sprintf("%s: %v", persistPath, err), 2, out)
-	}
-
-	applied := threeelementpersist.ApplyPersistenceDeclarations(model,
-		[]persistence.Mapping{declaration})
+	_ = resolved
 	// The bridge takes a slice of TEI's mappings; one file states one.
 	mapping := threeelement.DerivePersistenceMapping(applied.Model)
 	problems := threeelement.ValidatePersistenceMapping(applied.Model)
