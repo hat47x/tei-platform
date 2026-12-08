@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -40,61 +39,14 @@ func serve(
 	stdout *os.File,
 	stderr *os.File,
 ) error {
-	// The row mechanic compares the verified principal with the recorded
-	// owner. It is a mechanic, not a policy: which table records ownership is
-	// the deployment's choice, made in the config.
-	rows := webcomposition.ConsumerOwnsRow{OwnerOf: owners.OwnerOf}
-	// The column mechanic copies the Owner's column decision for a row the
-	// consumer can read. It is optional: when the deployment configures no
-	// column table, the body decides what to show without a column decision.
-	var columnScope *webcomposition.ConsumerColumnScope
-	if columns != nil {
-		ot := *columns
-		columnScope = &webcomposition.ConsumerColumnScope{ColumnsOf: func(ctx context.Context, principal webcomposition.ConsumerPrincipal, resource string) ([]string, bool, error) {
-			return ot.ColumnsOf(ctx, principal.PrincipalID, resource)
-		}}
-	}
-	// The token verifier runs the real oidclogin boundary over a deployment
-	// supplied key set: the config directory holds the trusted public key and
-	// the issuer/client expectations. A real IdP connection (Discovery, JWKS
-	// fetch) is #3412's P2 and is NOT RUN here; what this wiring proves is
-	// that the four stages run over real PostgreSQL stores with the shipped
-	// token boundary in place.
-	verifier, err := buildVerifier(c, time.Now)
+	// The whole four-stage composition lives in composeHandler, which the E2E
+	// test calls too: the test cannot pass while this wiring is broken.
+	handler, err := composeHandler(links, owners, columns, c, func(record webcomposition.ConsumerAuditRecord) {
+		// The audit never receives the token. Stage and reason only.
+		_, _ = fmt.Fprintf(stderr, "audit stage=%s reason=%s\n", record.Stage, record.Reason)
+	})
 	if err != nil {
 		return err
-	}
-	handler := webcomposition.ConsumerOwnRowHandler{
-		Verifier: verifier,
-		Route: webcomposition.ConsumerRoute{
-			Store: links,
-			Now:   time.Now,
-		},
-		Rows:           rows,
-		ResourceHeader: c.ResourceHeader,
-		Body: func(w http.ResponseWriter, _ webcomposition.ConsumerPrincipal, scope webcomposition.ConsumerScope) error {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			// The column decision is the Owner's. When the deployment
-			// configures a column table, the body discloses the Owner's named
-			// columns. Without one, the body discloses only the row.
-			if columnScope != nil && scope.Rows != nil {
-				resource, _ := scope.Rows.(string)
-				cols, err := columnScope.DecideColumns(context.Background(), webcomposition.ConsumerPrincipal{}, resource)
-				if err != nil {
-					return fmt.Errorf("the column decision could not be read: %w", err)
-				}
-				return json.NewEncoder(w).Encode(map[string]any{"rows": scope.Rows, "columns": cols})
-			}
-			return json.NewEncoder(w).Encode(map[string]any{"rows": scope.Rows})
-		},
-		Audit: func(record webcomposition.ConsumerAuditRecord) {
-			// The audit never receives the token. Stage and reason only.
-			_, _ = fmt.Fprintf(stderr, "audit stage=%s reason=%s\n", record.Stage, record.Reason)
-		},
-	}
-	if err := handler.Validate(); err != nil {
-		return fmt.Errorf("the composed handler is not deployable: %w", err)
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/consumer/row", handler)
