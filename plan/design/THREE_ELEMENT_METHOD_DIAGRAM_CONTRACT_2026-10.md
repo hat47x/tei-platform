@@ -7,6 +7,47 @@
 - **関係Issue**: [#1124](https://github.com/hat47x/tei-platform/issues/1124)（Studio統合）、[#1126](https://github.com/hat47x/tei-platform/issues/1126)（Data/ER）、[#1125](https://github.com/hat47x/tei-platform/issues/1125)（Business/DFD）、[#1127](https://github.com/hat47x/tei-platform/issues/1127)（Function生成・利用）、[#1131](https://github.com/hat47x/tei-platform/issues/1131)（具体例）、[#950](https://github.com/hat47x/tei-platform/issues/950)（legacy Source Adapter）、[#951](https://github.com/hat47x/tei-platform/issues/951)（Capability Contract）、[#267](https://github.com/hat47x/tei-platform/issues/267)（Shared Acceptance）。
 - **非目標**: X-TEAの画面・Java/Swing・内部ID・XMLをTEIの正本へ移植すること、一般Canvas/Plugin Resolver/Acceptance/外部UI制御の第二実装、旧資産の無許諾再配布。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 決める境界](#1-決める境界)
+- [2. 共通Projectionの最小構造（Reference候補、確定schemaではない）](#2-共通projectionの最小構造reference候補確定schemaではない)
+- [3. 透明な図面パイプライン](#3-透明な図面パイプライン)
+- [4. TEA固有の解釈・旧X-TEA互換](#4-tea固有の解釈旧x-tea互換)
+- [5. 図上操作・定義ジャンプ](#5-図上操作定義ジャンプ)
+- [6. 最小Referenceと撤回条件](#6-最小referenceと撤回条件)
+- [7. 既存Ownerとの重複排除と残課題](#7-既存ownerとの重複排除と残課題)
+- [8. 図中にない対象を不存在と判定するための五層（追加設計候補）](#8-図中にない対象を不存在と判定するための五層追加設計候補)
+- [9. 二項Edgeで表現しきれない関係の扱い](#9-二項edgeで表現しきれない関係の扱い)
+- [10. Declared / Resolved / Observedと業務証拠の直交性](#10-declared--resolved--observedと業務証拠の直交性)
+- [11. TEA-D0を実装可能な小課題へ切る（P0優先）](#11-tea-d0を実装可能な小課題へ切るp0優先)
+- [12. 今回の静的確認と未検証](#12-今回の静的確認と未検証)
+- [13. 最初の実装結果と三つの鮮度の分離（2026-11-01）](#13-最初の実装結果と三つの鮮度の分離2026-11-01)
+- [14. 三要素×分析層と帰納・演繹の証拠境界（2026-11-02）](#14-三要素分析層と帰納演繹の証拠境界2026-11-02)
+- [15. Script-first三要素Methodの縦断契約とSelf-build Fit/Gap（2026-11-06）](#15-script-first三要素methodの縦断契約とself-build-fitgap2026-11-06)
+- [16. 三視点の開示閉包とRole解釈の局所資格（2026-11-06追補）](#16-三視点の開示閉包とrole解釈の局所資格2026-11-06追補)
+- [17. T06/T07合成Referenceの観測と次の実Consumer境界（2026-11-06）](#17-t06t07合成referenceの観測と次の実consumer境界2026-11-06)
+- [18. 意味的Traitの三視点ProjectionとIntent／Observation／Assessmentの照合（2026-11-06）](#18-意味的traitの三視点projectionとintentobservationassessmentの照合2026-11-06)
+- [19. TEI標準のモデル全容マップ・イベント／Lifecycle・Patternの可視化契約（2026-11-08）](#19-tei標準のモデル全容マップイベントlifecyclepatternの可視化契約2026-11-08)
+- [19B. Trait根拠の三視点Bind Reference（2026-11-07、限定試験）](#19b-trait根拠の三視点bind-reference2026-11-07限定試験)
+- [20. サブシステム分割候補の三視点表示（2026-11-08、未採用・未実行）](#20-サブシステム分割候補の三視点表示2026-11-08未採用未実行)
+- [21. WorkspaceとSnapshot同一性、およびRead／Validation／Coverageの独立資格（2026-11-09）](#21-workspaceとsnapshot同一性およびreadvalidationcoverageの独立資格2026-11-09)
+- [22. 型付きRead/ValidationとPublic Projectionの入力境界を分離する（2026-11-09）](#22-型付きreadvalidationとpublic-projectionの入力境界を分離する2026-11-09)
+- [23. Lifecycle Graph・AI Harness・三視点Modelerの統合資格（2026-11-12）](#23-lifecycle-graphai-harness三視点modelerの統合資格2026-11-12)
+- [24. 敵対的レビュー：Graphの可変性を「受理・生成・実行」へ誤昇格させない（2026-11-12）](#24-敵対的レビューgraphの可変性を受理生成実行へ誤昇格させない2026-11-12)
+- [25. 実装引渡し：Selection Context・Patch・Execution Evidenceの最小縦断契約（2026-11-12）](#25-実装引渡しselection-contextpatchexecution-evidenceの最小縦断契約2026-11-12)
+- [26. S0〜S2実装バックログと統合判定（2026-11-12）](#26-s0s2実装バックログと統合判定2026-11-12)
+- [27. テーブル定義とUI項目の連動：明示的な構造変更と安全な逆写像（2026-11-12）](#27-テーブル定義とui項目の連動明示的な構造変更と安全な逆写像2026-11-12)
+- [28. 方法論プラグインと通常開発の受理：Coreに固定しない協業契約（2026-11-12）](#28-方法論プラグインと通常開発の受理coreに固定しない協業契約2026-11-12)
+- [29. 問いに応じた高速参照移動と「未使用」判定の資格（2026-11-12、横断設計）](#29-問いに応じた高速参照移動と未使用判定の資格2026-11-12横断設計)
+- [30. Lifecycle Graphから生成器への引渡し資格：G1→G3→G2（2026-11-13）](#30-lifecycle-graphから生成器への引渡し資格g1g3g22026-11-13)
+- [31. 実Provider Readの製品経路への昇格とStudioセルフビルドへの接続（2026-11-13）](#31-実provider-readの製品経路への昇格とstudioセルフビルドへの接続2026-11-13)
+- [32. TEI Studio Desktopをセルフビルドする製品縦断とX-TEA移管（2026-11-13）](#32-tei-studio-desktopをセルフビルドする製品縦断とx-tea移管2026-11-13)
+- [33. TEI自身の要件全体をモデルとしてレビューする：三要素Method・標準構造・インスタンス・X-TEA移植（2026-11-17、設計統合）](#33-tei自身の要件全体をモデルとしてレビューする三要素method標準構造インスタンスx-tea移植2026-11-17設計統合)
+- [34. notCovered と §29.1 の閉包の対応（2026-11-30、実装から設計への還元）](#34-notcovered-と-291-の閉包の対応2026-11-30実装から設計への還元)
+- [35. 自己記述コーパスの最初の実物と、それが実装へ返した不足（2026-11-30）](#35-自己記述コーパスの最初の実物とそれが実装へ返した不足2026-11-30)
+
 ## 1. 決める境界
 
 三要素分析プラグインは、ER図などを個別に描くRendererの寄せ集めではなく、**意味体系、図法、操作解釈、検証を束ねて提示するAuthoring Method**として設計する。ただし一つの巨大なプラグイン実行単位を必須としない。

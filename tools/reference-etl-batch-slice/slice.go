@@ -263,6 +263,11 @@ func StartDecision() runlog.Decision {
 // revision and the journal carries. Comparing the input revision (the compound
 // hash over bytes, meaning, rates and rules) against a recorded source revision
 // would compare two different quantities and refuse every resume.
+//
+// The request does not claim an attempt or fence: a fresh process cannot prove
+// the recorded attempt's fencing (design §9.2; shared-host fencing is #4194
+// W8), so a resume of a recorded attempt is refused naming attempt-fence until
+// that proof exists. The refusal is the honest answer, not a wiring gap.
 func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputRevision string) (runlog.Decision, error) {
 	if strings.TrimSpace(request.ResumeJournal) == "" || !request.Resume {
 		return StartDecision(), nil
@@ -289,8 +294,8 @@ func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputR
 			decision.Reason, decision.FailedConditions)
 	}
 	// Run consumes only the attempt identity the record carries; the richer
-	// answer (class, failed conditions) reached the caller through the error
-	// above or stays in the journal.
+	// answer (class, failed conditions, not-compared conditions) reached the
+	// caller through the error above or stays in the decision.
 	return runlog.Decision{
 		Action:     decision.Action,
 		Attempt:    decision.Attempt,
