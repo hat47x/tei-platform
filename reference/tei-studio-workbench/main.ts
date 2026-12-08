@@ -22,6 +22,7 @@ import {
   subjectKey,
   summarizeFindings,
   readXeadObservation,
+  readRecipesReport,
 } from "./presentation.ts";
 // The production Inspector is the contract-generated Reader, never a local copy.
 import { readInspection } from "./inspection-reader.generated.ts";
@@ -44,6 +45,7 @@ type Client = {
   validateWorkspace(id: string): Promise<Reply>;
   inspectSubject(id: string, kind: string, subject: string): Promise<Reply>;
   observeXead(id: string, relativePath: string): Promise<Reply>;
+  viewRecipes(id: string, applicationID: string): Promise<Reply>;
 };
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -345,6 +347,74 @@ function xeadFailureMessage(error: unknown): string {
     ? error.message
     : "OPERATION_FAILED";
   return `観察できませんでした：${code}`;
+}
+// The standard-recipe composition status reads one derivation (`tei recipes`,
+// rule v6). The screen shows the derivation's readings and the boundary the
+// rule states: `usable` is not a permission to run, and `rank` is a coverage
+// order, never a business priority. Nothing here executes or generates.
+async function viewRecipes() {
+  if (disposed) return;
+  if (!client) {
+    element("recipes-status").textContent = "Hostに接続してから読み込んでください。";
+    return;
+  }
+  const id = workspace.value;
+  const application = element<HTMLInputElement>("recipes-application").value.trim();
+  const result = element<HTMLDivElement>("recipes-result");
+  responses.invalidate("recipes");
+  result.replaceChildren();
+  if (!id) {
+    element("recipes-status").textContent = "作業領域を選択してから読み込んでください。";
+    return;
+  }
+  if (!application) {
+    element("recipes-status").textContent = "Application ID を入力してください。";
+    return;
+  }
+  element("recipes-status").textContent = "読み込み中…";
+  await responses.run("recipes", () => client!.viewRecipes(id, application), (reply) => {
+    renderRecipes(unwrap(reply));
+  }, (error) => {
+    result.replaceChildren();
+    element("recipes-status").textContent =
+      error instanceof Error ? `読み込めませんでした：${error.message}` : "読み込めませんでした。";
+  });
+}
+
+function renderRecipes(raw: unknown) {
+  const view = readRecipesReport(raw), result = element<HTMLDivElement>("recipes-result");
+  result.replaceChildren();
+  const summaryLine = document.createElement("p");
+  summaryLine.className = "hint";
+  summaryLine.textContent = `規則 ${view.rule} · 構成 ${view.compositions.length} 件（usable ${view.summary.usable} 件） · 未解決 ${view.unreached.length} 件 · 書くべき宣言 ${view.proposals.length} 件`;
+  const boundary = document.createElement("p");
+  boundary.className = "hint";
+  boundary.textContent = "state は導出の読みであって実行許可ではありません。rank は被覆順であって業務優先ではありません。順位の数はこの報告の範囲内の数です。";
+  const compositionList = document.createElement("ul");
+  compositionList.className = "recipes-compositions";
+  for (const composition of view.compositions) {
+    const item = document.createElement("li");
+    item.textContent = `${composition.data} · ${composition.state} · 操作 ${composition.operations.join(",")}`;
+    compositionList.append(item);
+  }
+  const unreachedList = document.createElement("ul");
+  unreachedList.className = "recipes-unreached";
+  for (const entry of view.unreached) {
+    const item = document.createElement("li");
+    item.textContent = `${entry.pattern} · ${entry.reason}` +
+      (entry.next ? ` · 次に書く宣言: ${entry.next.kind} ${entry.next.subject}` : " · 対象を名指せないため提案なし");
+    unreachedList.append(item);
+  }
+  const proposalList = document.createElement("ul");
+  proposalList.className = "recipes-proposals";
+  for (const proposal of view.proposals) {
+    const item = document.createElement("li");
+    item.textContent = `rank ${proposal.rank} · ${proposal.kind} ${proposal.subject}` +
+      (proposal.where ? `（${proposal.where}）` : "") +
+      ` · 解消 ${proposal.clears.length} 件 · ${proposal.basis}`;
+    proposalList.append(item);
+  }
+  result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
 }
 async function observeXead() {
   if (disposed) return;
@@ -747,6 +817,7 @@ element("xead-path").addEventListener("input", () => {
   element("xead-status").textContent = "パスが変更されました。未取得";
 });
 element("observe-xead").addEventListener("click", () => void observeXead());
+element("load-recipes").addEventListener("click", () => void viewRecipes());
 element("xead-path").addEventListener("keydown", (event) => {
   handleXeadPathKeydown(event, () => void observeXead());
 });
