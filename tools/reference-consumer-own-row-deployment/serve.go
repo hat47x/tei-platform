@@ -72,7 +72,7 @@ func serve(
 		},
 		Rows:           rows,
 		ResourceHeader: c.ResourceHeader,
-		Body: func(w http.ResponseWriter, _ webcomposition.ConsumerPrincipal, scope webcomposition.ConsumerScope) error {
+		Body: func(w http.ResponseWriter, principal webcomposition.ConsumerPrincipal, scope webcomposition.ConsumerScope) error {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			// The column decision is the Owner's. When the deployment
@@ -80,7 +80,7 @@ func serve(
 			// columns. Without one, the body discloses only the row.
 			if columnScope != nil && scope.Rows != nil {
 				resource, _ := scope.Rows.(string)
-				cols, err := columnScope.DecideColumns(context.Background(), webcomposition.ConsumerPrincipal{}, resource)
+				cols, err := columnScope.DecideColumns(context.Background(), principal, resource)
 				if err != nil {
 					return fmt.Errorf("the column decision could not be read: %w", err)
 				}
