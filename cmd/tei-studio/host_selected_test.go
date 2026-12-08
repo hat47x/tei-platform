@@ -35,7 +35,7 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	// ExecuteDerivedOperation is the first WRITE entrance: it runs a derived
 	// operation through the host-composed execution service.
 	// Required-cell changes use the separate Workbench save client (#4583).
-	if reflect.TypeOf(bridge).NumMethod() != 24 {
+	if reflect.TypeOf(bridge).NumMethod() != 25 {
 		t.Fatal("Studio Bridge exported surface changed")
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")
