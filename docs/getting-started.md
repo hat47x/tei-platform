@@ -476,7 +476,7 @@ go run ./examples/runtime-reattach
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
 | `obligation-regression` | `-before` `-after`（任意で `-gate`） | 二つのモデルで検証義務がどう変わったか（追加・削除・状態変化を宣言ごとに名指す） |
 | `obligations` | `-model` | そのモデルが課す検証義務の候補（由来の宣言・出所・状態つき）。値域・件数上下限・二宣言の組合せ・実行時状態は `notCovered` |
-| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する** |
+| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`、または `-inputs` DIR） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する**。`-inputs DIR` は `base.json`／`ours.json`／`theirs.json` を置いたdirectoryから三側を解決する（片方だけ欠ければ `INPUT_RESOLUTION_FAILED` で拒否し、勝手に補わない） |
 | `merge-currentness` | `-proposal` `-base` `-ours` `-theirs` | 保存したマージ提案が、いまの三文書の上の提案かどうか（`current`／`stale`と動いた側。**判定は読み取り専用で、書き込み資格でも受理でもない**） |
 | `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（`references`／`referenced-by` の両方向）。**宣言された参照を1段だけ返し、推移閉包ではない**。**辺はEffectの見積もりではなく、「その編集が何を壊すか」も言わない**。対象外は `notCovered`（`transitive-dependencies`・`runtime-consumers`・`source-references`・`owner-acceptance`） |
 | `review-aggregate` | `-merge`（任意で `-review` を複数） | 競合した識別子への複数レビューの集約（一致は提案。競合は解かない） |
