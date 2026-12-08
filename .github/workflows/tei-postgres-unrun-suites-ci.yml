@@ -13,10 +13,22 @@ on:
       - 'internal/command/**'
       - 'internal/driver/**'
       - 'internal/saveunit/**'
+      - 'internal/targetgen/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
       - 'internal/saveunit/**'
       - 'cmd/tei/cli_view.go'
+      - 'cmd/tei/undecided_read_attempt_real_db_test.go'
+      - 'cmd/tei/no_storage_declared_real_db_test.go'
+      - 'cmd/tei/storage_duplicate_unreachable_real_db_test.go'
+      - 'cmd/tei/compare_count_mismatch_real_db_test.go'
+      - 'cmd/tei/required_if_attr_unread_real_db_test.go'
+      - 'cmd/tei/duplicate_mapping_partial_real_db_test.go'
+      - 'cmd/tei/covers_other_relation_unreachable_real_db_test.go'
+      - 'cmd/tei/compare_other_column_real_db_test.go'
+      - 'cmd/tei/unbound_column_real_db_test.go'
+      - 'cmd/tei/realization_unreachable_real_db_test.go'
+      - 'cmd/tei/cli_postgres_store_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
@@ -60,7 +72,9 @@ on:
       - 'cmd/tei/at_least_real_db_test.go'
       - 'cmd/tei/reference_day_column_rowset_real_db_test.go'
       - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
+      - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
+      - 'cmd/tei/cli_migration_declaration_real_db_test.go'
       - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_existential_real_db_test.go'
@@ -104,6 +118,10 @@ on:
       - 'cmd/tei/typed_rule_real_db_test.go'
       - 'cmd/tei/typed_row_same_as_real_db_test.go'
       - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'internal/targetgen/reader_view_agreement_test.go'
+      - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
+      - 'internal/targetgen/reader_real_db_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
       - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
@@ -111,6 +129,10 @@ on:
       - 'cmd/tei/typed_rule_real_db_test.go'
       - 'cmd/tei/typed_row_same_as_real_db_test.go'
       - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'internal/targetgen/reader_view_agreement_test.go'
+      - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
+      - 'internal/targetgen/reader_real_db_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
       - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
@@ -134,6 +156,7 @@ on:
     branches: [main]
     paths:
       - 'internal/saveunit/**'
+      - 'internal/targetgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
       - 'internal/driver/**'
@@ -141,6 +164,7 @@ on:
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
       - 'cmd/tei/cli_view.go'
+      - 'cmd/tei/cli_postgres_store_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
@@ -184,7 +208,9 @@ on:
       - 'cmd/tei/at_least_real_db_test.go'
       - 'cmd/tei/reference_day_column_rowset_real_db_test.go'
       - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
+      - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
+      - 'cmd/tei/cli_migration_declaration_real_db_test.go'
       - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_existential_real_db_test.go'
@@ -198,6 +224,7 @@ on:
       - 'cmd/tei/no_overlap_branches_real_db_test.go'
       - 'cmd/tei/no_overlap_null_branches_real_db_test.go'
       - 'cmd/tei/no_overlap_unread_branches_real_db_test.go'
+      - 'cmd/tei/undecided_read_attempt_real_db_test.go'
       - 'cmd/tei/required_if_real_db_test.go'
       - 'cmd/tei/covers_some_partial_real_db_test.go'
       - 'cmd/tei/limit_partial_real_db_test.go'
@@ -228,6 +255,11 @@ on:
       - 'cmd/tei/typed_rule_real_db_test.go'
       - 'cmd/tei/typed_row_same_as_real_db_test.go'
       - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'internal/targetgen/reader_view_agreement_test.go'
+      - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
+      - 'internal/targetgen/reader_real_db_test.go'
+      - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
       - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
@@ -235,6 +267,11 @@ on:
       - 'cmd/tei/typed_rule_real_db_test.go'
       - 'cmd/tei/typed_row_same_as_real_db_test.go'
       - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'internal/targetgen/reader_view_agreement_test.go'
+      - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
+      - 'internal/targetgen/reader_real_db_test.go'
+      - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
       - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
@@ -353,6 +390,16 @@ jobs:
           set -euo pipefail
           gofmt -d cmd/tei/cli_view.go cmd/tei/cli_view_environment.go \
             cmd/tei/cli_view_environment_test.go cmd/tei/destination_order_runtime_pg_test.go \
+            cmd/tei/undecided_read_attempt_real_db_test.go \
+            cmd/tei/no_storage_declared_real_db_test.go \
+            cmd/tei/storage_duplicate_unreachable_real_db_test.go \
+            cmd/tei/compare_count_mismatch_real_db_test.go \
+            cmd/tei/required_if_attr_unread_real_db_test.go \
+            cmd/tei/duplicate_mapping_partial_real_db_test.go \
+            cmd/tei/covers_other_relation_unreachable_real_db_test.go \
+            cmd/tei/compare_other_column_real_db_test.go \
+            cmd/tei/unbound_column_real_db_test.go \
+            cmd/tei/realization_unreachable_real_db_test.go \
             cmd/tei/operator_multi_input_pg_test.go \
             cmd/tei/row_scoped_operator_pg_test.go \
             cmd/tei/typed_absent_mapping_real_db_test.go \
@@ -454,10 +501,13 @@ jobs:
           go test -count=1 -v -timeout 10m -run 'TestPostgresSaveUnitAgainstIsolatedPostgres' \
             ./internal/saveunit | tee -a "$log"
           # The product command path: a declared capability's effect applied to a
-          # real database through the generic save mechanism. The database name is
+          # real database through the generic save mechanism, and the CLI entry
+          # that selects this store (-postgres-store). The database name is
           # confirmed before any DDL.
           go test -count=1 -v -timeout 10m -run 'TestPostgresDataExecutorAgainstIsolatedPostgres' \
             ./internal/command | tee -a "$log"
+          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres' \
+            ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
           go test -count=1 -v -timeout 10m -run 'TestScopedPostgres|TestScopedTenantPostgres' \
@@ -476,8 +526,32 @@ jobs:
           # connects. Each case reads the catalogue afterwards rather than the
           # command's own report.
           go test -count=1 -v -timeout 10m \
-            -run 'TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON' \
+            -run 'TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON|TestTheMigrationRoleFromObservationToAppliedDeclaration' \
             ./cmd/tei | tee -a "$log"
+          # The declared migration the Workspace carries, applied by the CLI: a
+          # report changes nothing, applying creates what the declaration says,
+          # and a failing statement leaves the whole declaration unapplied.
+          # The record a declared migration leaves in the database: a second
+          # apply is refused, an edited declaration is divergence, and the
+          # reconcile report reads the record instead of a history file.
+          go test -count=1 -v -timeout 15m \
+            -run 'TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources' \
+            ./cmd/tei | tee -a "$log"
+          go test -count=1 -v -timeout 10m \
+            -run 'TestTheDeclaredMigrationIsAppliedFromTheWorkspace|TestADeclaredMigrationThatFailsChangesNothing|TestDeclaredMigrationRefusals' \
+            ./cmd/tei | tee -a "$log"
+          
+          # The whole reader loop a user runs: list the declared readers, name
+          # one, generate, build, serve, and read rows over HTTP.
+          go test -count=1 -v -timeout 15m -run 'TestTheReaderLoopFromListingToRealHTTP' \
+            ./cmd/tei | tee -a "$log"
+          # The generated reader: an application generated from the shipped
+          # Workspace reads real rows with the Workspace's declared SQL and
+          # answers each Rule per row. The expected answers come from the rule
+          # text and from the rows the test inserts, not from the output.
+          go test -count=1 -v -timeout 10m \
+            -run 'TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase' \
+            ./internal/targetgen | tee -a "$log"
 
       - name: Web画面検証用Chromeの存在を確認
         shell: bash
@@ -503,7 +577,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/go-test.log"
-          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestTheDayNotAfterImplementationsDecideRealPostgresRows$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestTextExistentialDualsDecideRealPostgresRows$|^TestAnExistentialRuleDecidesAPartlyReadRelation$|^TestTruthExistentialDualsDecidePartialReadsFromPostgres$|^TestTextExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecidePartialReadsFromPostgres$|^TestDayExistentialDualsDecidePartialReadsFromPostgres$|^TestNumberSomeNegativeDecidesPartialReadsFromPostgres$|^TestANoOverlapRuleIsDecidedFromRealPostgresRows$|^TestANoOverlapRuleOnAPartlyReadRelation$|^TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows$|^TestAPeriodRuleWithGroupByComparesWithinOneGroup$|^TestANoOverlapRuleReportsAnUnknownGroupKey$|^TestANoOverlapRuleReportsARowThatStatesNoPeriod$|^TestANoOverlapRuleReportsAnUnreadGroupKey$|^TestANoOverlapRuleReportsAnUnreadPeriodEnd$|^TestARequiredIfRuleIsDecidedFromRealPostgresRows$|^TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead$|^TestACoversSomeBindingIsReportedPartialAndDecidesRows$|^TestALimitedQueryIsPartialAndKeepsFewerRows$|^TestALimitThatKeepsBothRowsStillReadsPartly$|^TestQueryShapesThatMayDropARowArePartialOnRealRows$|^TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey$|^TestNoAuthoringSpellingDeclaresANullableInput$|^TestAQueryReadingAnotherTableIsAPartialRead$|^TestNumberExistentialDualsDecideRealPostgresRows$|^TestNumberExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecideRealPostgresRows$|^TestTruthExistentialDualsDecideRealPostgresRows$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows$|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$|^TestEnvironmentDateInputReadsRealPostgresRows$|^TestACoverageClaimNeedsTheDeclaredColumnsInTheTable$|^TestPresenceAbsencePredicatesReadRealPostgres$|^TestTypedValuePredicatesReadRealPostgres$|^TestTheReferenceTypedPredicatesDecideRealPostgresRows$|^TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres$|^TestTheReferenceTruthPredicateDecidesRealPostgresRows$|^TestTheReferenceRowSetTruthAndAnyPredicatesDecideRealPostgres$|^TestTheAtLeastImplementationsDecideRealPostgresRows$|^TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres$|^TestATruthStoredAsABooleanColumnDecidesRealPostgresRows$|^TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres$|^TestAPlainTableCanBeCalledComplete$|^TestACoverageClaimIsWithheldForAView$|^TestACoverageClaimIsWithheldForATableWithInheritedRows$|^TestExistentialPresenceRulesDecidePartialReadsFromPostgres$|^TestAnInvertedRangeIsAnEvaluationErrorFromPostgres$' ./cmd/tei | tee -a "$log"
+          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestTheDayNotAfterImplementationsDecideRealPostgresRows$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestTextExistentialDualsDecideRealPostgresRows$|^TestAnExistentialRuleDecidesAPartlyReadRelation$|^TestTruthExistentialDualsDecidePartialReadsFromPostgres$|^TestTextExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecidePartialReadsFromPostgres$|^TestDayExistentialDualsDecidePartialReadsFromPostgres$|^TestNumberSomeNegativeDecidesPartialReadsFromPostgres$|^TestANoOverlapRuleIsDecidedFromRealPostgresRows$|^TestANoOverlapRuleOnAPartlyReadRelation$|^TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows$|^TestAPeriodRuleWithGroupByComparesWithinOneGroup$|^TestANoOverlapRuleReportsAnUnknownGroupKey$|^TestANoOverlapRuleReportsARowThatStatesNoPeriod$|^TestANoOverlapRuleReportsAnUnreadGroupKey$|^TestANoOverlapRuleReportsAnUnreadPeriodEnd$|^TestARequiredIfRuleIsDecidedFromRealPostgresRows$|^TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead$|^TestACoversSomeBindingIsReportedPartialAndDecidesRows$|^TestALimitedQueryIsPartialAndKeepsFewerRows$|^TestALimitThatKeepsBothRowsStillReadsPartly$|^TestQueryShapesThatMayDropARowArePartialOnRealRows$|^TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey$|^TestNoAuthoringSpellingDeclaresANullableInput$|^TestAQueryReadingAnotherTableIsAPartialRead$|^TestNumberExistentialDualsDecideRealPostgresRows$|^TestNumberExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecideRealPostgresRows$|^TestTruthExistentialDualsDecideRealPostgresRows$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows$|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$|^TestEnvironmentDateInputReadsRealPostgresRows$|^TestACoverageClaimNeedsTheDeclaredColumnsInTheTable$|^TestPresenceAbsencePredicatesReadRealPostgres$|^TestTypedValuePredicatesReadRealPostgres$|^TestTheReferenceTypedPredicatesDecideRealPostgresRows$|^TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres$|^TestTheReferenceTruthPredicateDecidesRealPostgresRows$|^TestTheReferenceRowSetTruthAndAnyPredicatesDecideRealPostgres$|^TestTheAtLeastImplementationsDecideRealPostgresRows$|^TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres$|^TestATruthStoredAsABooleanColumnDecidesRealPostgresRows$|^TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres$|^TestAPlainTableCanBeCalledComplete$|^TestACoverageClaimIsWithheldForAView$|^TestACoverageClaimIsWithheldForATableWithInheritedRows$|^TestExistentialPresenceRulesDecidePartialReadsFromPostgres$|^TestAnInvertedRangeIsAnEvaluationErrorFromPostgres$|^TestAMissingSQLRealizationStopsTheReadAtExecution$|^TestADuplicateSQLRealizationIsRefusedAtLoad$|^TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead$|^TestAQueryThatComparesAnotherColumnIsAPartialRead$|^TestACoversStatementAboutAnotherRelationIsRefusedAtValidate$|^TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified$|^TestARequiredIfRuleIsUndecidedWhenTheRequiredAttributeWasNotRead$|^TestAQueryThatComparesTooManyColumnsIsAPartialRead$|^TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage$|^TestASecondRelationStorageBlockIsRefusedAtLoad$|^TestAStorageEntryWithNoComponentsIsRefusedAtParse$|^TestAMissingStorageDeclarationIsAPartialRead$|^TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule$' ./cmd/tei | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
@@ -544,6 +618,19 @@ jobs:
           # green by running nothing.
           required=(
             'TestStorePersistsStagesAcrossReconnect'
+            'TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule'
+            'TestAMissingStorageDeclarationIsAPartialRead'
+            'TestAStorageEntryWithNoComponentsIsRefusedAtParse'
+            'TestASecondRelationStorageBlockIsRefusedAtLoad'
+            'TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage'
+            'TestAQueryThatComparesTooManyColumnsIsAPartialRead'
+            'TestARequiredIfRuleIsUndecidedWhenTheRequiredAttributeWasNotRead'
+            'TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified'
+            'TestACoversStatementAboutAnotherRelationIsRefusedAtValidate'
+            'TestAQueryThatComparesAnotherColumnIsAPartialRead'
+            'TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead'
+            'TestADuplicateSQLRealizationIsRefusedAtLoad'
+            'TestAMissingSQLRealizationStopsTheReadAtExecution'
             'TestRowLockBlocksASecondWriter'
             'TestTwoProcessesCannotBothDispatch'
             'TestTwoProcessesCannotBothTakeOver'
@@ -552,6 +639,7 @@ jobs:
             'TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead'
             'TestPostgresSaveUnitAgainstIsolatedPostgres'
             'TestPostgresDataExecutorAgainstIsolatedPostgres'
+            'TestCLIAppliesADeclaredEffectToRealPostgres'
             'TestPGConflictIsABusinessResultAndKeepsTheFirstUpdate'
             'TestPGTwoConnectionsApplyExactlyOneUpdate'
             'TestPGCommitAcknowledgementLossOverSocket'
@@ -772,6 +860,7 @@ jobs:
             'TestMigrationApplyRefusesAStalePlanAgainstRealPostgres'
             'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
             'TestThePlanFileRoundTripsThroughJSON'
+            'TestTheMigrationRoleFromObservationToAppliedDeclaration'
           )
           for name in "${required[@]}"; do
             grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }

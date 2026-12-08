@@ -24,7 +24,7 @@ func TestWebHostRefusesADatabaseReadWithASeparateBrowse(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	err = runCombinedWebTargetWithHost(t.Context(), nil, nil,
+	err = runCombinedWebTargetWithHost(t.Context(),
 		webHostWiring{
 			readDatabase: db,
 			browse:       referenceBrowseExecutor{},
@@ -35,7 +35,6 @@ func TestWebHostRefusesADatabaseReadWithASeparateBrowse(t *testing.T) {
 			"-target-revision", testTargetRevision, "-listen", "127.0.0.1:0",
 			"-legacy-users", legacyFixturePath(t, "users.json"),
 			"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-			"-diagnostic-unaccepted-source",
 		})
 	if err == nil {
 		t.Fatal("a database read combined with a separate browse executor was accepted")
@@ -53,7 +52,7 @@ func TestWebHostKeepsASeparateBrowseWithoutADatabaseRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runCombinedWebTargetWithHost(ctx, nil, nil,
+		done <- runCombinedWebTargetWithHost(ctx,
 			webHostWiring{browse: referenceBrowseExecutor{}},
 			[]string{
 				"-workspace", referenceWorkspacePath(t), "-application", "order_entry",
@@ -61,7 +60,6 @@ func TestWebHostKeepsASeparateBrowseWithoutADatabaseRead(t *testing.T) {
 				"-target-revision", testTargetRevision, "-listen", "127.0.0.1:0",
 				"-legacy-users", legacyFixturePath(t, "users.json"),
 				"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-				"-diagnostic-unaccepted-source",
 			})
 	}()
 	t.Cleanup(cancel)

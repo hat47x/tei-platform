@@ -14,7 +14,7 @@ import {
   WRITE_KINDS,
   describeField,
   planDerivedRun,
-  RUN_OUTCOME_WORDS,
+  isPlausibleOutcomeWord,
   planApplicationScreen,
   planOperationForm,
   planOperationSurface,
@@ -301,7 +301,7 @@ test("form plan carries a derived update scope as the editable attributes", () =
     updateScope: {derived: true, attributes: ["sales.order.status"]},
     fields: [
       {name: "order_id", label: "orderId", control: "text", required: true, readOnly: true, key: true},
-      {name: "status", label: "status", control: "text"},
+      {name: "status", attribute: "sales.order.status", label: "status", control: "text"},
     ],
   }));
   assert.equal(plan.ok, true, plan.problems);
@@ -505,13 +505,16 @@ test("the fixture's update word is accepted", () => {
   assert.deepEqual(plan.problems, []);
 });
 
-test("an outcome outside the vocabulary is reported", () => {
+test("an outcome that is not a word is reported", () => {
+  // A shaped token passes (declared words are the contract's business); only a
+  // non-word is reported, because the Host and capabilityinvoke already checked
+  // the word against the declaration.
   const plan = planDerivedRun({
     ok: true,
-    value: {operation: "ledger.create.sales.order", binding: "sales.order.register", outcome: "accepted"},
+    value: {operation: "ledger.create.sales.order", binding: "sales.order.register", outcome: "not a word"},
   });
   assert.equal(plan.ok, false);
-  assert.deepEqual(plan.problems, ["UNKNOWN_RUN_OUTCOME:accepted"]);
+  assert.deepEqual(plan.problems, ["UNKNOWN_RUN_OUTCOME:not a word"]);
 });
 
 test("a completed run without its identity is reported", () => {
@@ -555,9 +558,18 @@ test("a malformed answer is reported rather than rendered", () => {
   assert.deepEqual(planDerivedRun({ok: false}).problems, ["MISSING_FAILURE_CODE"]);
 });
 
-test("every vocabulary word is reachable from a declared outcome", () => {
-  // Guards against a word being added to the list that no contract declares.
-  assert.deepEqual([...RUN_OUTCOME_WORDS].sort(), ["cancelled", "conflict", "created", "duplicate", "updated"]);
+test("declared words the fixtures use pass the shape check", () => {
+  // The reference fixtures answer saved and cancelled; a closed list would
+  // refuse declared words and grow on every new model name.
+  for (const word of ["created", "duplicate", "saved", "cancelled", "conflict"]) {
+    assert.equal(isPlausibleOutcomeWord(word), true, word);
+  }
+});
+
+test("an outcome that is not a word fails the shape check", () => {
+  for (const bad of ["", "1created", "has space", "UPPER", null, undefined, 42]) {
+    assert.equal(isPlausibleOutcomeWord(bad), false, String(bad));
+  }
 });
 
 // The binding is what tells a screen whether a write has an executor. Without it
@@ -582,4 +594,18 @@ test("the binding does not change what the form may edit", () => {
   const bound = planOperationForm(createForm({binding: "sales.order.register"}));
   const unbound = planOperationForm(createForm());
   assert.deepEqual(bound.editFields.map((f) => f.name), unbound.editFields.map((f) => f.name));
+});
+
+test("update scope refuses foreign, missing and key identities without local-name fallback", () => {
+  const base = {name: "status", attribute: "sales.order.status", control: "text"};
+  const plan = field => planOperationForm(createForm({
+    kind: "update",
+    updateScope: {derived: true, attributes: ["sales.order.status"]},
+    fields: [field],
+  }));
+  assert.equal(plan(base).ok, true);
+  for (const field of [{...base, attribute: "other.order.status"}, {...base, attribute: ""}, {...base, key: true}, {...base, role: "detail-digest"}]) {
+    assert.ok(plan(field).problems.includes("EDIT_OUTSIDE_SCOPE:status"));
+  }
+  assert.equal(plan({...base, attribute: "other.order.status", readOnly: true}).ok, true);
 });

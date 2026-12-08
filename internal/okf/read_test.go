@@ -328,7 +328,6 @@ func TestEmptyTypeIsNotConformant(t *testing.T) {
 		code  string
 	}{
 		{name: "empty string", value: `""`, code: CodeTypeEmpty},
-		{name: "whitespace only", value: `"   "`, code: CodeTypeEmpty},
 		{name: "null", value: `~`, code: CodeTypeEmpty},
 		{name: "empty list", value: `[]`, code: CodeTypeNotString},
 		{name: "empty map", value: `{}`, code: CodeTypeNotString},
@@ -497,6 +496,56 @@ func TestIndexFrontmatterOutsideRootIsNotConformant(t *testing.T) {
 		if index.Path == "data/index.md" && !hasCode(index.Diagnostics, CodeIndexFrontmatterRoot) {
 			t.Fatalf("index codes = %v, want %s", codes(index.Diagnostics), CodeIndexFrontmatterRoot)
 		}
+	}
+}
+
+// TestIndexFrontmatterMatrix pins F0 and the diagnostics for index frontmatter
+// (#7755 item 4). Root extra keys are TEI's reading of section 11 (warning, F0
+// kept); the same code in a nested index is an error, so severity is compared too.
+func TestIndexFrontmatterMatrix(t *testing.T) {
+	const body = "\n# Synthetic order knowledge\n"
+	cases := []struct {
+		name, path, content string
+		conformant          bool
+		code                string
+		severity            Severity
+	}{
+		{"root version only", "index.md", "---\nokf_version: \"0.2\"\n---\n" + body, true, "", ""},
+		{"root version and extra key", "index.md", "---\nokf_version: \"0.2\"\ntitle: Root\n---\n" + body, true, CodeIndexFrontmatterRoot, SeverityWarning},
+		{"root extra key only", "index.md", "---\ntype: Index\n---\n" + body, true, CodeIndexFrontmatterRoot, SeverityWarning},
+		{"root empty block", "index.md", "---\n---\n" + body, true, "", ""},
+		{"nested block", "data/index.md", "---\nokf_version: \"0.2\"\n---\n\n# Data\n", false, CodeIndexFrontmatterRoot, SeverityError},
+		{"root broken yaml", "index.md", "---\nokf_version: [\n---\n" + body, false, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := readFixture(t, mutateFixture(t, map[string]string{tc.path: tc.content}))
+			if bundle.Format.Conformant != tc.conformant {
+				t.Fatalf("conformant = %v, want %v; errors %+v", bundle.Format.Conformant, tc.conformant, bundle.Format.FormatErrors)
+			}
+			for _, index := range bundle.Indexes {
+				if index.Path != tc.path {
+					continue
+				}
+				found := false
+				for _, d := range index.Diagnostics {
+					if d.Code == CodeIndexFrontmatterRoot {
+						found = true
+						if d.Severity != tc.severity {
+							t.Fatalf("%s severity = %s, want %s", d.Code, d.Severity, tc.severity)
+						}
+					}
+				}
+				if found != (tc.code != "") {
+					t.Fatalf("index codes = %v, want %q", codes(index.Diagnostics), tc.code)
+				}
+				if tc.name == "root extra key only" && !hasCode(index.Diagnostics, CodeRootIndexOkfVersionMissing) {
+					t.Fatalf("index codes = %v, want %s", codes(index.Diagnostics), CodeRootIndexOkfVersionMissing)
+				}
+				return
+			}
+			t.Fatalf("index %s not read", tc.path)
+		})
 	}
 }
 

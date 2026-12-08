@@ -16,6 +16,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/decisiontable"
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
@@ -109,6 +110,23 @@ type destinationRead struct {
 	// DecisionPerRow holds, per row key, what each decision made of that row.
 	// A row is pointed to by its business key, not by its position.
 	DecisionPerRow map[string]map[string]destinationDecisionAnswer `json:"decisionPerRow,omitempty"`
+	// DecisionNotApplied names the decision tables this read did not apply, and
+	// why. A table the rows cannot supply is skipped rather than failed, but a
+	// skip that is not stated reads as "this decision agreed", which it did not.
+	DecisionNotApplied []destinationDecisionNotApplied `json:"decisionNotApplied,omitempty"`
+}
+
+// destinationDecisionNotApplied is one decision table the read did not apply,
+// with the reason a reader can act on.
+type destinationDecisionNotApplied struct {
+	// Operator is the decision's operator.
+	Operator string `json:"operator"`
+	// File is where the table is written.
+	File string `json:"file"`
+	// Input is the input that could not be resolved, when one could not.
+	Input string `json:"input,omitempty"`
+	// Reason says why the read did not apply the table, in the reader's words.
+	Reason string `json:"reason"`
 }
 
 // destinationDecisionTable is one decision table the read applied.
@@ -535,6 +553,212 @@ func readEnvironmentRowsWithDeciderAndTables(
 	return result, nil
 }
 
+// decisionNotAppliedReason states why a read did not apply one decision table,
+// in words a reader can act on.
+//
+// Two cases look identical to the rows and differ to the reader. An input the
+// rows simply do not carry may be supplied by a read of another Data: reading
+// more could settle it. An input fed by an earlier decision (ﾂｧ78) is not a row
+// item at all: this read decides each table on its own, so no read of these rows
+// will ever supply it, and the reader has to decide the earlier decision first.
+//
+// Naming which of the two it is keeps a reader from waiting for an answer that
+// another read will never produce.
+func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionTable, unresolved string) string {
+	for _, after := range table.After {
+		if after.Takes == unresolved {
+			return fmt.Sprintf(
+				"the input %s is fed by the earlier decision %s, and this read decides each table on its own; reading the rows cannot supply it",
+				unresolved, after.Operator,
+			)
+		}
+	}
+	return fmt.Sprintf(
+		"the rows of %s do not carry the input %s, so this decision was not applied to them",
+		target, unresolved,
+	)
+}
+
+// applyViewOrderedTable applies a table that states an order, together with the
+// decisions it is applied after (ﾂｧ78, ﾂｧ85).
+//
+// It returns false when the read could not apply the table and recorded why. The
+// independent path in applyViewDecisionTables would skip such a table for a
+// reason the reader cannot act on -- "the rows do not carry the input" -- when
+// the truth is that an earlier decision supplies it.
+func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detail, result *destinationRead, table workspace.DecisionTable) (bool, error) {
+	// Which input each predecessor supplies. The placeholder for a fed input is
+	// discarded by the evaluator before it reads the predecessor's answer (ﾂｧ88),
+	// so any item the rows carry serves as a place to build the record.
+	fed := map[string]core.CanonicalID{}
+	predecessorTables := make(decisiontable.DecisionTables, 0, len(table.After))
+	for _, after := range table.After {
+		if after.Takes != "" {
+			fed[after.Takes] = after.Operator
+		}
+		predecessor, found := findViewDecisionTable(loaded, after.Operator)
+		if !found {
+			return false, fmt.Errorf("decision %s is applied after %s, but the Workspace states no table for it", table.Operator, after.Operator)
+		}
+		predecessorTables = append(predecessorTables, predecessor.AsDecisionTable())
+	}
+	placeholders := viewPlaceholderItems(loaded.World, detail)
+	itemOf := map[string]core.CanonicalID{}
+	for _, input := range table.Inputs {
+		if _, isFed := fed[input.Name]; isFed {
+			placeholder, hasPlaceholder := placeholders[input.Input.Type]
+			if !hasPlaceholder {
+				// No item the rows carry can even stand in: the read cannot
+				// build a record for this table.
+				result.DecisionNotApplied = append(result.DecisionNotApplied, destinationDecisionNotApplied{
+					Operator: string(table.Operator),
+					File:     table.File,
+					Input:    input.Name,
+					Reason: fmt.Sprintf(
+						"the input %s is fed by the earlier decision %s, and the rows of %s carry no item to build the record with",
+						input.Name, fed[input.Name], detail.TargetData(),
+					),
+				})
+				return false, nil
+			}
+			itemOf[input.Name] = placeholder
+			continue
+		}
+		item, ok := viewDecisionItem(loaded.World, detail, input.Name)
+		if !ok {
+			// An input that is neither fed nor carried by the rows: the table is
+			// about another Data, so it is skipped for the same reason as an
+			// unordered table.
+			result.DecisionNotApplied = append(result.DecisionNotApplied, destinationDecisionNotApplied{
+				Operator: string(table.Operator),
+				File:     table.File,
+				Input:    input.Name,
+				Reason:   decisionNotAppliedReason(detail.TargetData(), table, input.Name),
+			})
+			return false, nil
+		}
+		itemOf[input.Name] = item
+	}
+	// A predecessor reads its own inputs from the same rows. An input it cannot
+	// resolve is left unnamed, and the evaluator reads it as not fetched, so the
+	// predecessor says undecided rather than being answered from nothing.
+	predecessorItems := map[string]map[string]core.CanonicalID{}
+	for _, predecessor := range predecessorTables {
+		items := map[string]core.CanonicalID{}
+		for _, input := range predecessor.Inputs {
+			if item, ok := viewDecisionItem(loaded.World, detail, input.Name); ok {
+				items[input.Name] = item
+			}
+		}
+		predecessorItems[string(predecessor.Operator)] = items
+	}
+	bindings := make([]decisiontable.DecisionAnswerBinding, 0, len(table.After))
+	for _, after := range table.After {
+		if after.Takes == "" {
+			continue
+		}
+		bindings = append(bindings, decisiontable.DecisionAnswerBinding{
+			From: after.Operator,
+			To:   after.Takes,
+		})
+	}
+	read, err := detail.ApplyOrderedDecision(table.AsDecisionTable(), predecessorTables, itemOf, predecessorItems, bindings)
+	if err != nil {
+		return false, fmt.Errorf("decision %s could not be applied after its predecessors: %w", table.Operator, err)
+	}
+	entry := destinationDecisionTable{
+		Operator:  string(table.Operator),
+		File:      table.File,
+		HitPolicy: string(table.HitPolicy),
+	}
+	for _, input := range table.Inputs {
+		entry.Inputs = append(entry.Inputs, destinationDecisionInput{Name: input.Name, Item: itemOf[input.Name]})
+	}
+	result.DecisionTables = append(result.DecisionTables, entry)
+	if result.DecisionPerRow == nil {
+		result.DecisionPerRow = map[string]map[string]destinationDecisionAnswer{}
+	}
+	for _, rowRead := range read.Rows {
+		if rowRead.Row >= len(result.Rows) {
+			return false, fmt.Errorf("decision %s answered row %d, but the read holds %d rows", table.Operator, rowRead.Row, len(result.Rows))
+		}
+		key := result.Rows[rowRead.Row].Key
+		if result.DecisionPerRow[key] == nil {
+			result.DecisionPerRow[key] = map[string]destinationDecisionAnswer{}
+		}
+		inference := rowRead.Ordered.Inference
+		result.DecisionPerRow[key][string(table.Operator)] = destinationDecisionAnswer{
+			Outcome: string(inference.Outcome),
+			Row:     inference.Row,
+			Answer:  inference.Answer,
+			Rows:    inference.Rows,
+			Missing: inference.Missing,
+			Unread:  inference.Unread,
+		}
+	}
+	return true, nil
+}
+
+// findViewDecisionTable returns the one table of an operator among the tables the
+// Workspace states.
+func findViewDecisionTable(loaded workspace.Result, operator core.CanonicalID) (workspace.DecisionTable, bool) {
+	for _, table := range loaded.DecisionTables {
+		if table.Operator == operator {
+			return table, true
+		}
+	}
+	return workspace.DecisionTable{}, false
+}
+
+// viewPlaceholderItems returns, per input kind, one item the rows carry that can
+// stand in for a fed input while the record is built.
+//
+// The value never answers the decision: the shared evaluator discards it before
+// the predecessor's answer is considered (§88). But the Detail converts the
+// placeholder with the fed input's declared type before that, so the item must
+// hold a value of the same kind -- a text item cannot stand in for a number
+// input. A kind with no matching item is left out, and the caller reports the
+// table as not applied rather than failing the read.
+func viewPlaceholderItems(world ir.World, detail *validationread.Detail) map[semantic.OperatorInput]core.CanonicalID {
+	out := map[semantic.OperatorInput]core.CanonicalID{}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID != detail.TargetData() {
+				continue
+			}
+			for _, attribute := range data.Attributes {
+				if !detail.HoldsItem(attribute.ID) {
+					continue
+				}
+				kind, known := viewInputKindOfType(attribute.TypeRef)
+				if !known {
+					continue
+				}
+				if _, filled := out[kind]; !filled {
+					out[kind] = attribute.ID
+				}
+			}
+		}
+	}
+	return out
+}
+
+// viewInputKindOfType maps a declared attribute type to the input kind a
+// decision reads. Only the builtin types a decision can read are mapped; a type
+// this does not know leaves the kind unfilled rather than guessing, because the
+// placeholder must convert without error or the read fails.
+func viewInputKindOfType(typeRef core.CanonicalID) (semantic.OperatorInput, bool) {
+	switch string(typeRef) {
+	case "std.decimal", "std.money", "std.integer", "std.number":
+		return semantic.OperatorInputNumber, true
+	case "std.text", "std.varchar", "std.string":
+		return semantic.OperatorInputText, true
+	case "std.boolean", "std.bool":
+		return semantic.OperatorInputTruth, true
+	}
+	return "", false
+}
+
 // applyViewDecisionTables applies every decision table over the Data the rows
 // hold, and records one answer per row key.
 //
@@ -545,20 +769,47 @@ func readEnvironmentRowsWithDeciderAndTables(
 // read lacked rather than an answer nobody asked for.
 func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Detail, result *destinationRead) error {
 	for _, table := range loaded.DecisionTables {
+		// A table that states an order is decided with its predecessors, not on
+		// its own (ﾂｧ78, ﾂｧ85): the input it is fed from is not a row item, so the
+		// independent path below would skip it as "the rows do not carry it".
+		if len(table.After) != 0 {
+			applied, err := applyViewOrderedTable(loaded, detail, result, table)
+			if err != nil {
+				return err
+			}
+			if !applied {
+				continue
+			}
+			continue
+		}
 		itemOf := map[string]core.CanonicalID{}
-		resolved := true
+		unresolved := ""
 		for _, input := range table.Inputs {
 			item, ok := viewDecisionItem(loaded.World, detail, input.Name)
 			if !ok {
-				resolved = false
+				unresolved = input.Name
 				break
 			}
 			itemOf[input.Name] = item
 		}
-		if !resolved {
+		if unresolved != "" {
 			// The table reads an item these rows do not carry, so it is not a
 			// decision about them. It is skipped, not failed: a decision over
 			// another Data that the Workspace also states is not this read.
+			//
+			// The skip is stated, because a skip nobody sees reads as "this
+			// decision agreed with the rows", which it did not. Two cases look
+			// the same to the rows and differ to the reader: an input fed by an
+			// earlier decision (ﾂｧ78) is not a row item at all, and no amount of
+			// reading the rows will supply it; an input of another Data may be
+			// supplied by a read of that Data.
+			reason := decisionNotAppliedReason(detail.TargetData(), table, unresolved)
+			result.DecisionNotApplied = append(result.DecisionNotApplied, destinationDecisionNotApplied{
+				Operator: string(table.Operator),
+				File:     table.File,
+				Input:    unresolved,
+				Reason:   reason,
+			})
 			continue
 		}
 		read, err := detail.ApplyDecision(table.AsDecisionTable(), itemOf)

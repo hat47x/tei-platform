@@ -7,15 +7,23 @@ import (
 	"testing"
 )
 
-// projectionCommandsOutsideCLIJSONTable are the read-only projections that return
-// a `tei.operations.*/v0` document and are deliberately absent from the CLI JSON
-// output contract's table, because the table's own check compares it against
-// `tei commands` advertisements (#2824).
+// projectionCommandsOutsideCLIJSONTable are the read-only projections this
+// series added, and are deliberately absent from the CLI JSON output contract's
+// table because the table's own check compares it against `tei commands`
+// advertisements (#2824).
 //
-// Each one must be NAMED in the document with the reason it is outside the
-// table. A projection that is simply missing is indistinguishable from one that
-// was never recorded, which is how the earlier projections went unrecorded
-// through several merges.
+// SCOPE: this is a curated list, not every type in the package that declares a
+// `tei.operations.*` schema. The package declares about twice as many — the
+// application-screen, dialogue-*, operation-contract, operation-form,
+// standard-recipes, screen-markup, operation-surface and external-candidates
+// families — and those are outside this check's scope on purpose: they were not
+// added by this series, and claiming to guard them without guarding them would
+// be worse than a narrow check that says where it stops.
+//
+// Each listed projection must be NAMED in the document with the reason it is
+// outside the table. A projection that is simply missing is indistinguishable
+// from one that was never recorded, which is how the earlier projections went
+// unrecorded through several merges.
 var projectionCommandsOutsideCLIJSONTable = []string{
 	"operation-api",
 	"application-api",
@@ -74,5 +82,41 @@ func TestTheProjectionExclusionNoteCarriesItsReason(t *testing.T) {
 			t.Errorf("the exclusion note does not state %q, so a reader cannot tell "+
 				"a deliberate exclusion from an omission", want)
 		}
+	}
+}
+
+// TestTheProjectionGuardStatesItsOwnScope pins that the check above declares
+// itself a curated list rather than a complete one. A guard whose comment claims
+// to cover every `tei.operations.*` projection while its list holds a subset is
+// worse than a narrow guard that says where it stops: a reader would trust it to
+// notice an omission it cannot notice.
+func TestTheProjectionGuardStatesItsOwnScope(t *testing.T) {
+	root := repositoryRoot(t)
+	body, err := os.ReadFile(filepath.Join(root, "tools", "repository-plan-check", "projection_cli_contract_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+
+	// Locate the declaration by position: it must sit in the comment block before
+	// the first `var`, which is where a scope statement belongs. Searching for a
+	// string that the check itself writes would make the check unfailable,
+	// because deleting the declaration would leave the copy in the check behind.
+	firstVar := strings.Index(text, "\nvar ")
+	if firstVar < 0 {
+		t.Fatal("the projection guard declares no list at all")
+	}
+	header := text[:firstVar]
+	if !strings.Contains(header, "SCOPE") {
+		t.Fatal("the projection guard does not declare its scope before its list; a reader " +
+			"cannot tell it apart from a check that covers every `tei.operations.*` projection")
+	}
+	if !strings.Contains(header, "curated list") {
+		t.Fatal("the scope declaration does not say the list is curated")
+	}
+	// The declaration must name at least one family it does not cover, so the
+	// boundary is concrete rather than a vague disclaimer.
+	if !strings.Contains(header, "application-screen") {
+		t.Fatal("the scope declaration names no uncovered family, so the boundary is not concrete")
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,11 +25,20 @@ type targetCLIArgs struct {
 	rules     stringList
 	build     bool
 	replace   bool
+	// reader names the declared reader the application reads rows with.
+	// Without it a generation that finds exactly one fitting reader uses it,
+	// and one that finds several reads a record through its input instead.
+	reader string
+	// atomic replaces the published directory as a whole, so a reader sees the
 	// atomic stages the whole generation. The destination can briefly be absent.
 	atomic bool
 	// noCheckout turns off the checkout observation. The record then names
 	// no commit, which a caller outside a repository may want.
 	noCheckout bool
+	// language selects the target language: "go" (the default) lowers the
+	// rules into a Go application, "c" lowers them into a C99 bundle.
+	language        string
+	sourceInventory bool
 }
 
 // stringList collects a repeatable flag.
@@ -52,8 +62,11 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.Var(&args.rules, "rule", "rule to lower; repeatable; default is every rule the target can realize")
 	fs.BoolVar(&args.build, "build", false, "build the generated application and record its dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
+	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation before replacing the published directory; the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
+	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
+	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
 	return fs
 }
 
@@ -69,6 +82,8 @@ type targetResult struct {
 	Files []record.ManifestFile `json:"files"`
 	// InputRecordDigest names the input record written beside the output.
 	InputRecordDigest string `json:"inputRecordDigest"`
+	// ManifestDigest identifies the C publication when -source-inventory is set.
+	ManifestDigest string `json:"manifestDigest,omitempty"`
 	// Diff is the change from the previously published generation.
 	Diff targetDiffResult `json:"diff"`
 	// Closure is the build closure, when -build was given.
@@ -79,8 +94,12 @@ type targetResult struct {
 	// -build was given. It is a name, not a host path: the generation is the
 	// output directory, so a caller joins it to whatever it passed to -out.
 	BinaryPath string `json:"binaryPath,omitempty"`
-	// Boundary states what this result does not claim.
-	Boundary string `json:"boundary"`
+	// Reader names the declared reader this application reads rows with, when
+	// one was chosen. It is empty when the application reads a record instead.
+	Reader string `json:"reader,omitempty"`
+	// A warning is not a refusal: the generation succeeded.
+	Warnings []string `json:"warnings,omitempty"`
+	Boundary string   `json:"boundary"`
 }
 
 // targetRuleResult is one lowered rule.
@@ -134,6 +153,17 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if cli.build && strings.TrimSpace(cli.module) == "" {
 		return resultInvalidArgument(out, targetCommand, "-module is required with -build")
 	}
+	switch cli.language {
+	case "", "go", "c":
+	default:
+		return resultInvalidArgument(out, targetCommand, fmt.Sprintf("-target %q is not go or c", cli.language))
+	}
+	if cli.sourceInventory && cli.language != "c" {
+		return resultInvalidArgument(out, targetCommand, "-source-inventory requires -target c")
+	}
+	if cli.language == "c" {
+		return runTargetCommandC(cli, out)
+	}
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:  cli.workspace,
 		Rules: cli.rules,
@@ -142,6 +172,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		// which is what makes a generation from a working tree distinguishable
 		// from one from a committed revision.
 		ObserveCheckout: !cli.noCheckout,
+		ReaderID:        cli.reader,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
@@ -195,6 +226,8 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		Closure:      closure,
 		BinaryDigest: binaryDigest,
 		BinaryPath:   targetBinaryPath(len(binary) != 0),
+		Reader:       targetReaderID(app.Reader),
+		Warnings:     app.Warnings,
 		Boundary:     targetBoundary,
 	}
 	for _, rule := range app.Rules {
@@ -216,4 +249,13 @@ func targetBinaryPath(present bool) string {
 		return ""
 	}
 	return targetgen.BinaryName
+}
+
+// targetReaderID names the reader a generation used, or nothing when the
+// application reads a record through its input.
+func targetReaderID(reader *targetgen.Reader) string {
+	if reader == nil {
+		return ""
+	}
+	return reader.ID
 }

@@ -31,6 +31,17 @@ const (
 	pdfFontSize   = 10.0
 )
 
+// builtinPDFFace names the Helvetica, Helvetica-Bold, and Helvetica-Oblique family.
+const builtinPDFFace = "Helvetica"
+
+func effectiveFontName(font *embeddedFont) string {
+	name := sanitizeFontName(font.Name)
+	if name == "" {
+		return "TEIEmbeddedFont"
+	}
+	return name
+}
+
 // PDFOptions selects the layout. The zero value is one report: title, sections,
 // footer, page numbers. Book adds a title page and a table of contents with the
 // page each section starts on, which is what makes the same document a booklet
@@ -53,20 +64,27 @@ func PDF(document Document) ([]byte, error) { return PDFWithOptions(document, PD
 
 // PDFWithOptions renders the document.
 func PDFWithOptions(document Document, options PDFOptions) ([]byte, error) {
+	bytes, _, err := pdfWithOptionsFace(document, options)
+	return bytes, err
+}
+
+func pdfWithOptionsFace(document Document, options PDFOptions) ([]byte, string, error) {
 	if err := document.Validate(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	width, height := pdfPageWidth, pdfPageHeight
 	if options.Landscape {
 		width, height = height, width
 	}
 	layout := newPDFLayout(width, height)
+	face := builtinPDFFace
 	if len(options.Font) > 0 {
 		font, err := trueTypeFont(options.Font)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		layout.font = font
+		face = effectiveFontName(font)
 	}
 	if options.Book {
 		layout.cover(document)
@@ -84,7 +102,8 @@ func PDFWithOptions(document Document, options PDFOptions) ([]byte, error) {
 		layout.writeTableOfContents(document, sectionPages, tocPages)
 		layout.writeColophon(document)
 	}
-	return layout.bytes(document)
+	bytes, err := layout.bytes(document)
+	return bytes, face, err
 }
 
 type pdfText struct {

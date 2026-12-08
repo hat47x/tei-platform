@@ -36,6 +36,34 @@ type cliSubcommandRecord struct {
 // The order is the dispatch order in runThreeElementCommand.
 var threeElementSubcommands = []cliSubcommandRecord{
 	{
+		Name:          "dev-check",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"rows", "rows-file", "gate"},
+		Output:        "tei.cli.three-element.dev-check/v0",
+	},
+	{
+		Name:          "check-rows",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"rows", "rows-file"},
+		Output:        "tei.cli.three-element.check-rows/v0",
+	},
+	{
+		Name:          "test-data",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"rows"},
+		Output:        "tei.cli.three-element.test-data/v0",
+	},
+	{
+		Name:          "diagnose-progress",
+		RequiredFlags: []string{"before", "after"},
+		Output:        "tei.cli.three-element.diagnose-progress/v0",
+	},
+	{
+		Name:          "diagnose",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.diagnose/v0",
+	},
+	{
 		Name:          "validate",
 		RequiredFlags: []string{"model"},
 		Output:        "tei.cli.three-element.validate/v0",
@@ -69,6 +97,12 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Name:          "diff",
 		RequiredFlags: []string{"before", "after"},
 		Output:        "tei.cli.three-element.diff/v0",
+	},
+	{
+		Name:          "obligation-regression",
+		RequiredFlags: []string{"before", "after"},
+		OptionalFlags: []string{"gate"},
+		Output:        "tei.cli.three-element.obligation-regression/v0",
 	},
 	{
 		Name:          "obligations",
