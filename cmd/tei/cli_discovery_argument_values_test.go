@@ -10,6 +10,7 @@ import (
 
 	"tei/internal/knowledgecontext"
 	"tei/internal/modelref"
+	"tei/internal/modelref/diagrambridge"
 	"tei/internal/operations"
 )
 
@@ -173,7 +174,9 @@ func TestDiscoveryArgumentValuesMatchImplementation(t *testing.T) {
 		sets[record.Name] = record.ArgumentValues
 		defaults[record.Name] = record.ArgumentDefaults
 	}
+	graphKinds := append(append([]string(nil), operations.TraceSubjectKinds...), diagrambridge.DiagramSubjectKinds...)
 	for name, want := range map[string]map[string][]string{
+		"graph":   {"subject-kind": graphKinds, "to-subject-kind": graphKinds},
 		"inspect": {"subject-kind": operations.InspectionSubjectKinds},
 		"trace": {
 			"subject-kind": operations.TraceSubjectKinds,
