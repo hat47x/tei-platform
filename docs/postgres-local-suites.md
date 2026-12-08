@@ -73,7 +73,7 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | コマンドのライフサイクル | `TEI_COMMAND_PG_DSN` | `internal/command/lifecyclepg` |
 | 標準CRUD | `TEI_STANDARD_CRUD_PG_DSN` | `internal/driver/standard_crud_pg_roundtrip_test.go` |
 | 汎用保存機構（親子を一取引で保存） | `TEI_SAVEUNIT_PG_DSN` | `internal/saveunit/postgres_pg_test.go` |
-| 宣言効果の実PostgreSQL適用（Command経路） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go` |
+| 宣言効果の実PostgreSQL適用（Command経路・CLI入口） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go`・`cmd/tei/cli_postgres_store_pg_test.go` |
 | 期待状態の更新 | `TEI_EXPECTED_STATE_PG_DSN` | `tools/reference-expected-state-update` |
 | Webのスコープ | `TEI_WEB_SCOPED_PG_DSN` | `reference/web-api-contract` |
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |

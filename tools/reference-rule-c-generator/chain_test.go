@@ -33,7 +33,7 @@ func TestPrepareCFeedsTheGenerator(t *testing.T) {
 		{"decimal rules", "decimal"},
 		{"date rule", "date"},
 		{"relation-unique rule", "relation"},
-		{"no-overlap rules", "overlap"},
+		{"no-overlap rules", "overlap-scope"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			workspaceDir := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", tc.fixture)
@@ -166,7 +166,7 @@ func cGeneratorBinary(t *testing.T) string {
 }
 
 func TestWorkspaceCLIRefusesInvalidOverlapScope(t *testing.T) {
-	source := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "overlap")
+	source := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "overlap-scope")
 	for _, tc := range []struct {
 		name string
 		file string

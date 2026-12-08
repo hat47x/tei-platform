@@ -21,7 +21,12 @@ import (
 // A Workspace with no such rule is an error: a generation that silently
 // produces an empty bundle would look like one that checks nothing.
 func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input, error) {
-	input := cemit.Input{Prefix: prefix, Scale: scale}
+	input := cemit.Input{
+		Prefix:  prefix,
+		Scale:   scale,
+		MaxKeys: loaded.Limits.UniqueMaxKeys,
+		MaxRows: loaded.Limits.OverlapMaxRows,
+	}
 	if prefix == "" {
 		input.Prefix = "tei"
 	}

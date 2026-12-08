@@ -4,3 +4,5 @@ sources:
   - semantic
 languages:
   - tei.authoring/v1
+limits:
+  overlapMaxRows: 16
