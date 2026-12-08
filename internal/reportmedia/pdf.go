@@ -99,8 +99,12 @@ func pdfWithOptionsFace(document Document, options PDFOptions) ([]byte, string, 
 	}
 	sectionPages := layout.body(document, startPage)
 	if options.Book {
+		// The index is laid before the contents is written, so the contents
+		// can name the page the index starts on. The file's page order is
+		// unchanged: the contents page is held apart from the page list, and
+		// the assembly inserts it after the cover.
+		layout.writeIndexPage(document, tocPages)
 		layout.writeTableOfContents(document, sectionPages, tocPages)
-		layout.writeIndexPage(document)
 		layout.writeColophon(document)
 	}
 	bytes, err := layout.bytes(document)
@@ -132,6 +136,10 @@ type pdfLayout struct {
 	y             float64
 	toc           *pdfPage
 	tocEntries    []tocEntry
+	// indexStart is the reader position the first index page takes, when
+	// writeIndexPage laid one; 0 when it laid none. The contents page names
+	// the page the index starts on with it.
+	indexStart int
 	// font is the caller-supplied face, when one was supplied. It is nil for the
 	// built-in Latin faces, which is the default and needs no font program.
 	font *embeddedFont
@@ -203,15 +211,28 @@ func (l *pdfLayout) cover(document Document) {
 	l.newPage()
 }
 
-func (l *pdfLayout) writeIndexPage(document Document) {
+// writeIndexPage lays the book's index: the terms the body carries and the
+// pages a reader finds them on.
+//
+// tocPages is the number of pages the contents reserves. The pages the index
+// names are reader positions, counted from the cover: the contents page, when
+// one is reserved, sits between the cover and the body, so every body page
+// shifts by one. A body that produces no terms lays no index page, and the
+// contents then has no Index line to name.
+func (l *pdfLayout) writeIndexPage(document Document, tocPages int) {
 	entries := BookIndexOf(document, l.bodyTexts())
 	if len(entries) == 0 {
 		return
 	}
 	offset := 1
-	if l.toc != nil {
+	if tocPages > 0 {
 		offset++
 	}
+	// The contents page, when the book carries one, names the page the index
+	// starts on: the reader position the first index page takes, which is one
+	// past the pages the file will hold before it — the cover, the contents
+	// when one is reserved, and the body.
+	l.indexStart = offset + len(l.pages)
 	l.newPage()
 	l.text(pdfMargin, l.y, 16, true, false, "Index")
 	l.y -= 24
@@ -291,7 +312,9 @@ func (l *pdfLayout) tableOfContentsPageCount(document Document) int {
 
 // writeTableOfContents fills the pages reserved for the contents. They were
 // counted before the body was laid out, so the page numbers the body recorded
-// stay correct.
+// stay correct. When the body laid an index, the contents closes with the
+// Index line: the word in place of a numbered heading, and the page the index
+// starts on.
 func (l *pdfLayout) writeTableOfContents(document Document, sectionPages map[string]int, pages int) {
 	if pages == 0 {
 		return
@@ -309,6 +332,15 @@ func (l *pdfLayout) writeTableOfContents(document Document, sectionPages map[str
 	for _, chapter := range numbering.Chapters {
 		l.text(pdfMargin, l.y, pdfFontSize, false, false, ChapterHeading(chapter.Number, chapter.Heading))
 		number := strconv.Itoa(chapter.Page)
+		l.text(l.width-pdfMargin-l.measure(number, pdfFontSize), l.y, pdfFontSize, false, false, number)
+		l.y -= pdfLeading
+	}
+	if l.indexStart > 0 {
+		// The index closes the contents when the body laid one: the word takes
+		// the place of a numbered heading, and the number is the page the
+		// reader finds the index on.
+		l.text(pdfMargin, l.y, pdfFontSize, false, false, "Index")
+		number := strconv.Itoa(l.indexStart)
 		l.text(l.width-pdfMargin-l.measure(number, pdfFontSize), l.y, pdfFontSize, false, false, number)
 		l.y -= pdfLeading
 	}

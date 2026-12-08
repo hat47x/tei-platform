@@ -65,7 +65,7 @@ func TestReadRowsRefusesANegativeBound(t *testing.T) {
 // limits are distinct words so a consumer can branch on either.
 func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
 	published := NotCoveredValues()
-	if len(published) != 3 {
+	if len(published) != 4 {
 		t.Fatalf("NotCoveredValues publishes %d values: %v", len(published), published)
 	}
 	for _, value := range published {
@@ -87,6 +87,10 @@ func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
 		t.Fatalf("NotCoveredValueMeaning = %q", NotCoveredValueMeaning)
 	}
 	if NotCoveredUndeclaredColumns != "columns-the-model-does-not-declare-are-not-read" {
+	}
+	if NotCoveredNoLimit !=
+		"no-limit-was-applied-what-the-table-contains-beyond-the-query-is-not-established" {
+		t.Fatalf("NotCoveredNoLimit = %q", NotCoveredNoLimit)
 		t.Fatalf("NotCoveredUndeclaredColumns = %q", NotCoveredUndeclaredColumns)
 	}
 }
