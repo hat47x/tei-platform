@@ -60,6 +60,13 @@ const (
 	// direction cannot be drawn on one flow axis, so it is named as a loss
 	// instead of being drawn as a second line.
 	FigureFlow Figure = "flow"
+	// FigureState draws a state-transition view: nodes are states, edges are
+	// transitions labeled by their event (the relation). Self-transitions are
+	// legitimate in a statechart and are drawn; several different events
+	// between the same pair of states are drawn as separate transitions. What
+	// it cannot show is a transition without an event: a statechart arc that
+	// names no event is not a transition anyone can fire.
+	FigureState Figure = "state"
 )
 
 // LossCode names why a figure could not represent something. The set is closed
@@ -87,6 +94,10 @@ const (
 	// LossBackEdge: a flow draws one direction per pair of nodes; this edge
 	// runs against a direction the flow already shows.
 	LossBackEdge LossCode = "back-edge"
+	// LossTransitionWithoutEvent: a state figure draws transitions, and a
+	// transition names the event that fires it; an edge whose relation is
+	// empty has no event to draw.
+	LossTransitionWithoutEvent LossCode = "transition-without-event"
 )
 
 // Loss is one thing the chosen figure cannot show. It names the affected
@@ -501,6 +512,23 @@ func buildEdges(figure Figure, edges []modelref.Edge, nodes []Node) ([]Edge, []L
 				continue
 			}
 			seenPair["fwd:"+from+"|"+to] = true
+		case FigureState:
+			// A state figure draws transitions, and a transition names the
+			// event that fires it. An edge whose relation is empty has no
+			// event to draw, so it is named rather than drawn as an arc that
+			// nobody can fire. Self-transitions are legitimate in a
+			// statechart and are drawn; several different events between the
+			// same pair of states are drawn as separate transitions, so only
+			// an identical pair+event repeat is a parallel loss.
+			if edge.Relation == "" {
+				losses = append(losses, Loss{Code: LossTransitionWithoutEvent, At: at, Detail: "a transition names the event that fires it; this edge names none"})
+				continue
+			}
+			if seenPair["tr:"+from+"|"+to+"|"+edge.Relation] {
+				losses = append(losses, Loss{Code: LossParallelEdge, At: at, Detail: "the transition " + from + " -> " + to + " on " + edge.Relation + " is already drawn"})
+				continue
+			}
+			seenPair["tr:"+from+"|"+to+"|"+edge.Relation] = true
 		default:
 			if from == to {
 				losses = append(losses, Loss{Code: LossSelfEdge, At: at, Detail: "the figure does not draw an edge from a node to itself"})
@@ -561,7 +589,7 @@ func mostCommonRelation(edges []modelref.Edge, shown map[modelref.Key]string, sh
 // Figures is the closed set of figures, advertised so a caller can list them
 // instead of keeping a second copy. A new figure must be added here and to
 // validFigure together; a test keeps the two in agreement.
-var Figures = []Figure{FigureNetwork, FigureHierarchy, FigureMatrix, FigureTable, FigureSequence, FigureFlow}
+var Figures = []Figure{FigureNetwork, FigureHierarchy, FigureMatrix, FigureTable, FigureSequence, FigureFlow, FigureState}
 
 // ValidFigure reports whether a figure is in the closed set. A CLI or a Host
 // adapter must check this before reading a Workspace, so an unknown figure is
@@ -584,7 +612,7 @@ func validFigure(figure Figure) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("graphview: unknown figure %q; supported figures are network, hierarchy, matrix, table, sequence, flow", figure)
+	return fmt.Errorf("graphview: unknown figure %q; supported figures are network, hierarchy, matrix, table, sequence, flow, state", figure)
 }
 
 func sortLosses(losses []Loss) {
