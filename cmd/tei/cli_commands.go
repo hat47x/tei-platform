@@ -103,6 +103,7 @@ var acceptedCommands = []string{
 	"workspace-files",
 	"world",
 	"relation-query",
+	"rename-plan",
 }
 
 // helperDispatchedCommands are handled by helper functions whose command
@@ -637,6 +638,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
 	"run-plan":                          {"application", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"rename-plan":                       {"apply", "subject-id", "subject-kind", "to", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
 	"validate":                          {},
