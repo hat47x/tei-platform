@@ -63,7 +63,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"settings-sheets": {"workspace"},
 	"messages":        {"workspace"},
 	"source-index":    {"workspace", "subject-kind", "subject-id"},
-	"okf-bundle":      {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts"},
+	"okf-bundle":      {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
 		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",

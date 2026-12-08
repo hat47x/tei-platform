@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tei/tools/internal/outputpath"
 )
 
 func hardlinkedFiles(t *testing.T) (source, alias string) {
@@ -19,7 +21,7 @@ func hardlinkedFiles(t *testing.T) (source, alias string) {
 	if err := os.Link(source, alias); err != nil {
 		t.Skipf("hard links are unavailable: %v", err)
 	}
-	if referencePathText(source) == referencePathText(alias) {
+	if outputpath.ComparisonKey(source) == outputpath.ComparisonKey(alias) {
 		t.Fatal("test setup requires distinct path spellings")
 	}
 	return source, alias
@@ -27,7 +29,7 @@ func hardlinkedFiles(t *testing.T) (source, alias string) {
 
 func TestReferenceOutputCollisionIncludesHardLinks(t *testing.T) {
 	source, alias := hardlinkedFiles(t)
-	collision, err := outputDestinationsReferToSameFile(source, alias)
+	collision, err := outputpath.SameFile(source, alias)
 	if err != nil || !collision {
 		t.Fatalf("hardlinked output not detected: collision=%t err=%v", collision, err)
 	}
@@ -35,11 +37,11 @@ func TestReferenceOutputCollisionIncludesHardLinks(t *testing.T) {
 	if err := os.WriteFile(other, []byte("other"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if collision, err := outputDestinationsReferToSameFile(source, other); err != nil || collision {
+	if collision, err := outputpath.SameFile(source, other); err != nil || collision {
 		t.Fatalf("unrelated files incorrectly collide: collision=%t err=%v", collision, err)
 	}
 	newFile := filepath.Join(t.TempDir(), "new.json")
-	if collision, err := outputDestinationsReferToSameFile(source, newFile); err != nil || collision {
+	if collision, err := outputpath.SameFile(source, newFile); err != nil || collision {
 		t.Fatalf("nonexistent new output incorrectly collides: collision=%t err=%v", collision, err)
 	}
 }
