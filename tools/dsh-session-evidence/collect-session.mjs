@@ -603,6 +603,23 @@ export function collectSession(logText, options = {}) {
     unknownTools[tool] = (unknownTools[tool] || 0) + 1;
   }
 
+  // Calls that were refused for a missing required argument, grouped by tool.
+  // This is the shape that dominated one 2026-12-07 session: 211 errors, 196 of
+  // them `pwsh` calls sent without `command` (the other fields were filled, so
+  // the call looked complete). A run that keeps repeating the same refused
+  // shape is burning turns without noticing; naming the tool and the missing
+  // argument makes the pattern visible in the evidence instead of only in the
+  // raw log.
+  const missingArgs = {};
+  for (const row of callsOut) {
+    if (!row.resultIsError) continue;
+    const head = row.errorHead || "";
+    const match = /missing required property "([^"]+)"/.exec(head);
+    if (!match) continue;
+    const key = `${row.tool || "unknown"}: ${match[1]}`;
+    missingArgs[key] = (missingArgs[key] || 0) + 1;
+  }
+
   // --- TEI invocation summary --------------------------------------------
   // One tool call can run more than one CLI command, so the summary flattens
   // per-invocation rows and counts each command once.
@@ -661,7 +678,7 @@ export function collectSession(logText, options = {}) {
     agentPreset: session?.agentPreset ?? null,
     isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
-    permissionCommands, approvalEvidence, policyNotifications,
+    permissionCommands, approvalEvidence, policyNotifications, missingArgs,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
     counts: {

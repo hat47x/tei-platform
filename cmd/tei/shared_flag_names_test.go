@@ -319,6 +319,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"messages":                               true, // catalogued
 		"migration-apply":                        true, // migrationApplyFlagSet
 		"target":                                 true, // targetFlagSet
+		"target-readers":                         true, // targetReadersFlagSet
 		"model":                                  true, // model * subcommands parse their own FlagSets
 		"okf-bundle":                             true, // catalogued
 		"operations-timeline":                    true, // operationsTimelineFlagSet

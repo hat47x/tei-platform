@@ -254,6 +254,81 @@ export async function run(): Promise<void> {
     `E1-EDITOR-PASS completions=${items.length} includes-sales.order at ${lineOfUse}:${prefixColumn}`,
   );
 
+  // ---- 5b. a non-ASCII line, to see what a UTF-16 client sends -----------
+  //
+  // The design leaves "a client that talks UTF-16 while the adapter declares
+  // utf-8" unverified. VS Code is such a client when it does not honour the
+  // declaration. This probe opens the file with Japanese prose and asks for
+  // the definition of an operator declared on it, then reports the line the
+  // editor arrived at. Whether the answer matches the declaration is recorded
+  // honestly: if VS Code sent UTF-16 positions, the probe lands elsewhere and
+  // the mismatch is the finding.
+  const mdTarget = vscode.Uri.file(
+    path.join(workspace, "semantic", "sales", "predicates.tei.md"),
+  );
+  const md = await vscode.workspace.openTextDocument(mdTarget);
+  await vscode.window.showTextDocument(md);
+  const mdLines = md.getText().split("\n");
+  const opLine = mdLines.findIndex((l) => l.startsWith("operator sales.code_non_empty:"));
+  assert.ok(opLine >= 0, "the non-ASCII fixture lost its operator declaration");
+  const opColumn = mdLines[opLine].indexOf("code_non_empty");
+  assert.ok(opColumn >= 0, "the operator declaration lost its identifier");
+  const mdDefinitions = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeDefinitionProvider", mdTarget, new vscode.Position(opLine, opColumn));
+  assert.ok(
+    mdDefinitions && mdDefinitions.length > 0,
+    `the editor got no definition for sales.code_non_empty on a non-ASCII line at ` +
+      `${opLine}:${opColumn}`,
+  );
+  const mdDefinition = mdDefinitions[0];
+  const matches = mdDefinition.range.start.line === opLine;
+  console.log(
+    `E1-EDITOR-${matches ? "PASS" : "INFO"} non-ASCII-definition at ` +
+      `${mdDefinition.uri.fsPath}:${mdDefinition.range.start.line}:${mdDefinition.range.start.character}` +
+      ` (asked at ${opLine}:${opColumn}, match=${matches})`,
+  );
+  assert.ok(
+    matches,
+    `the definition on a non-ASCII line landed on line ${mdDefinition.range.start.line}, ` +
+      `but the declaration is on ${opLine}: the editor sent positions the adapter read ` +
+      `in the wrong encoding, which is the mismatch the design leaves unverified`,
+  );
+
+
+  // ---- 5c. an emoji line, whose UTF-16 length differs from its UTF-8 one --
+  //
+  // An emoji outside the BMP is 2 UTF-16 code units but 4 UTF-8 bytes. A
+  // client that talks UTF-16 while the server reads bytes shifts the column
+  // here and nowhere else, which is exactly the mismatch the design names.
+  // The fixture puts one emoji in the Japanese title, and the declaration
+  // below it stays ASCII, so the check is: does the editor still arrive at
+  // the declaration when the file above it carries the emoji?
+  const emojiTarget = vscode.Uri.file(
+    path.join(workspace, "semantic", "sales", "emoji-probe.tei.md"),
+  );
+  const emojiDoc = await vscode.workspace.openTextDocument(emojiTarget);
+  await vscode.window.showTextDocument(emojiDoc);
+  const emojiLines = emojiDoc.getText().split("\n");
+  const probeLine = emojiLines.findIndex((l) => l.startsWith("operator sales.emoji_probe:"));
+  assert.ok(probeLine >= 0, "the emoji fixture lost its operator declaration");
+  const probeColumn = emojiLines[probeLine].indexOf("emoji_probe");
+  assert.ok(probeColumn >= 0, "the emoji declaration lost its identifier");
+  const emojiDefinitions = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeDefinitionProvider", emojiTarget, new vscode.Position(probeLine, probeColumn));
+  assert.ok(
+    emojiDefinitions && emojiDefinitions.length > 0,
+    `the editor got no definition for sales.emoji_probe below an emoji line at ` +
+      `${probeLine}:${probeColumn}`,
+  );
+  const emojiMatch = emojiDefinitions[0].range.start.line === probeLine;
+  console.log(
+    `E1-EDITOR-${emojiMatch ? "PASS" : "INFO"} emoji-definition at ` +
+      `${emojiDefinitions[0].uri.fsPath}:${emojiDefinitions[0].range.start.line}:${emojiDefinitions[0].range.start.character}` +
+      ` (asked at ${probeLine}:${probeColumn}, match=${emojiMatch})`,
+  );
+  assert.ok(
+    emojiMatch,
+    `the definition below an emoji line landed on line ${emojiDefinitions[0].range.start.line}, ` +
+      `but the declaration is on ${probeLine}`,
+  );
   // ---- 6. prepare rename through the editor's command --------------------
   //
   // "Rename" (F2) first calls textDocument/prepareRename. The adapter answers
@@ -291,4 +366,34 @@ export async function run(): Promise<void> {
     diagnostic.range,
   );
   console.log(`E1-EDITOR-PASS codeActions=${codeActions?.length ?? 0} (read-only: none expected)`);
+
+  // ---- 8. the rendering, as the editor drew it ---------------------------
+  //
+  // The checks above read the editor's state through its API. This one
+  // captures the screen the editor painted, so the rendering (the squiggle
+  // over the diagnostic, the outline, the completion list) can be looked at
+  // by a person instead of only asserted by code.
+  //
+  // `vscode.commands.executeCommand("vscode.captureScreenshot")` is not part
+  // of the stable API, so this uses the editor's own screenshot command when
+  // the host provides it, and reports honestly when it cannot.
+  const screenshotPath = process.env.TEI_E1_SCREENSHOT;
+  if (screenshotPath) {
+    try {
+      const captured = await vscode.commands.executeCommand<Uint8Array>(
+        "vscode.captureScreenshot",
+      );
+      if (captured && captured.length > 0) {
+        const fs = require("node:fs") as typeof import("node:fs");
+        fs.writeFileSync(screenshotPath, Buffer.from(captured));
+        console.log(`E1-EDITOR-PASS screenshot=${screenshotPath} bytes=${captured.length}`);
+      } else {
+        console.log("E1-EDITOR-INFO screenshot: the host returned no image");
+      }
+    } catch (error) {
+      // Honest failure: the rendering was not captured. It is not asserted
+      // from nothing.
+      console.log(`E1-EDITOR-INFO screenshot could not be captured: ${String(error)}`);
+    }
+  }
 }

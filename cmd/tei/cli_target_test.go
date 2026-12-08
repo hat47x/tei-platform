@@ -55,9 +55,11 @@ type targetEnvelope struct {
 			} `json:"sources"`
 			StandardLibrary string `json:"standardLibraryNotFixed"`
 		} `json:"closure"`
-		BinaryDigest string `json:"binaryDigest"`
-		BinaryPath   string `json:"binaryPath"`
-		Boundary     string `json:"boundary"`
+		BinaryDigest string   `json:"binaryDigest"`
+		BinaryPath   string   `json:"binaryPath"`
+		Reader       string   `json:"reader"`
+		Warnings     []string `json:"warnings"`
+		Boundary     string   `json:"boundary"`
 	} `json:"result"`
 }
 

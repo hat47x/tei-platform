@@ -130,6 +130,31 @@ func Validate(w ir.World) []Diagnostic {
 	// it with. Measured on PostgreSQL 17.12: numeric(6,2) stores 1.2345 as
 	// 1.23. It is a warning for the same reason as the varchar case.
 	out = append(out, ValidateDecimalWidthRounding(w)...)
+	// A relation that states an on-delete policy nothing carries to the
+	// database is a warning: the declaration is recorded meaning, but no
+	// foreign key type has a field for it and the DDL emits no on delete
+	// clause, so the database does not enforce it.
+	out = append(out, ValidateRelationOnDeleteCorrespondence(w)...)
+	// An attribute that states it is required, carried onto a column the
+	// mapping allows to hold NULL, is a warning: the meaning requires a value
+	// the database does not require.
+	out = append(out, ValidateRequiredNullabilityCorrespondence(w)...)
+	// A candidate key that no physical unique constraint carries is a
+	// warning: the meaning says which attributes identify a row, and the
+	// database accepts duplicates for that combination.
+	out = append(out, ValidateCandidateKeyUniquenessCorrespondence(w)...)
+	// A primary key column the mapping declares nullable is a warning: providers
+	// disagree about it — PostgreSQL refuses to build the table while SQLite
+	// emits it — so the same declaration does not mean the same schema.
+	out = append(out, ValidatePrimaryKeyNullability(w)...)
+	// A declared constraint name longer than PostgreSQL accepts is a warning:
+	// PostgreSQL refuses to build the table while SQLite emits the name, so the
+	// same declaration does not build on every provider.
+	out = append(out, ValidateDeclaredConstraintNameLength(w)...)
+	// A database whose mappings declare more than one namespace is a warning:
+	// SQLite holds one namespace and refuses to realize them, while PostgreSQL
+	// accepts several.
+	out = append(out, ValidateDeclaredNamespaceCount(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}

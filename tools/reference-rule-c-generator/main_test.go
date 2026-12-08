@@ -162,3 +162,74 @@ func TestAnUnreadableInputIsNotADecision(t *testing.T) {
 		t.Fatalf("missing -out: exit %d, want 2", code)
 	}
 }
+
+func TestReceiptCannotReplaceGeneratedSource(t *testing.T) {
+	for _, name := range []string{"same destination", "linked directory", "hard linked file"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			inputPath := filepath.Join(dir, "input.json")
+			if err := os.WriteFile(inputPath, []byte(generatedInput), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(dir, "bundle")
+			generated := filepath.Join(out, "sensor_rules.c")
+			receipt := generated
+
+			switch name {
+			case "linked directory":
+				alias := filepath.Join(dir, "alias")
+				if err := os.Symlink(dir, alias); err != nil {
+					t.Skipf("directory links are unavailable: %v", err)
+				}
+				receipt = filepath.Join(alias, "bundle", "sensor_rules.c")
+			case "hard linked file":
+				if err := os.Mkdir(out, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(generated, []byte("existing generated source"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				receipt = filepath.Join(dir, "receipt.json")
+				if err := os.Link(generated, receipt); err != nil {
+					t.Skipf("hard links are unavailable: %v", err)
+				}
+			}
+
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"-input", inputPath, "-out", out, "-artifact-out", receipt}, &stdout, &stderr)
+			if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "receipt path overlaps generated file") {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if _, err := os.Stat(filepath.Join(out, "sensor_rules.h")); !os.IsNotExist(err) {
+				t.Fatalf("header was written during a refused publication: %v", err)
+			}
+			if name == "hard linked file" {
+				raw, err := os.ReadFile(generated)
+				if err != nil || string(raw) != "existing generated source" {
+					t.Fatalf("existing source changed: %q (%v)", raw, err)
+				}
+			} else if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("bundle directory was created during a refused publication: %v", err)
+			}
+		})
+	}
+}
+
+func TestReceiptCanBeNewFileInOutputDirectory(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.json")
+	if err := os.WriteFile(input, []byte(generatedInput), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.ToSlash(filepath.Join(dir, "new", "bundle"))
+	receipt := out + "/receipt.json"
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-input", input, "-out", out, "-artifact-out", receipt}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+	}
+	raw, err := os.ReadFile(receipt)
+	if err != nil || !json.Valid(raw) {
+		t.Fatalf("invalid receipt: %q (%v)", raw, err)
+	}
+}

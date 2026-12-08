@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"tei/internal/codegen/cemit"
@@ -21,8 +22,8 @@ import (
 // it: does the target instruction stream give the answers the authored table
 // states?
 //
-// The expectations come from the shared table. The driver holds only inputs,
-// so it cannot agree with itself by computing what it should answer.
+// The driver receives only the inputs from the shared table. The Go test
+// retains the authored expectations and uses them to check the answers.
 
 const (
 	uniqueRelation = "sales.order.lines"
@@ -55,8 +56,8 @@ func TestCortexMRunsARelationUniqueRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	authored := uniqueexpectations.Cases()
-	if len(authored) != 15 {
-		t.Fatalf("the shared table has %d cases; the driver's fifteen slots are written for it", len(authored))
+	if len(authored) == 0 {
+		t.Fatal("the shared table has no cases")
 	}
 
 	work := t.TempDir()
@@ -69,6 +70,7 @@ func TestCortexMRunsARelationUniqueRule(t *testing.T) {
 	for _, file := range out.Files {
 		write(file.Path, file.Content)
 	}
+	write("cortex_m_unique_cases.h", []byte(cortexUniqueInputs(authored)))
 	for _, name := range []string{"cortex_m_unique_driver.c", "cortex_m.ld", "run_on_cortex_m.py"} {
 		raw, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
@@ -142,4 +144,42 @@ func TestCortexMRunsARelationUniqueRule(t *testing.T) {
 			t.Errorf("%s: result %d, want %d (%s)", tc.Name, slot.Result, wantResult[tc.WantResult], tc.WantResult)
 		}
 	}
+}
+
+// cortexUniqueInputs writes rows and coverage without including their expected
+// answers. Byte escapes preserve arbitrary key text in the C reader.
+func cortexUniqueInputs(cases []uniqueexpectations.Case) string {
+	var header strings.Builder
+	fmt.Fprintf(&header, "#define SLOT_COUNT %d\n", len(cases))
+	for index, item := range cases {
+		if len(item.Rows) == 0 {
+			continue
+		}
+		fmt.Fprintf(&header, "static const tei_unique_key keys_%d[] = {\n", index)
+		for _, key := range item.Rows {
+			switch key {
+			case "NULL":
+				header.WriteString("    {TEI_NULL, NULL, 0u},\n")
+			case "?":
+				header.WriteString("    {TEI_NOT_FETCHED, NULL, 0u},\n")
+			default:
+				header.WriteString("    {TEI_PRESENT, \"")
+				for _, b := range []byte(key) {
+					fmt.Fprintf(&header, "\\x%02x", b)
+				}
+				fmt.Fprintf(&header, "\", %du},\n", len(key))
+			}
+		}
+		header.WriteString("};\n")
+	}
+	header.WriteString("static const emulator_case cases[SLOT_COUNT] = {\n")
+	for index, item := range cases {
+		keys := "NULL"
+		if len(item.Rows) != 0 {
+			keys = fmt.Sprintf("keys_%d", index)
+		}
+		fmt.Fprintf(&header, "    {%s, %du, %t},\n", keys, len(item.Rows), !item.Partial)
+	}
+	header.WriteString("};\n")
+	return header.String()
 }
