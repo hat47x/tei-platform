@@ -126,9 +126,9 @@ func TestLogEntriesAreRead(t *testing.T) {
 	}
 }
 
-// TestLogNonISODateIsObserved covers section 9's date requirement. A free-form
+// TestLogNonISODateIsObserved covers section 9's date MUST (an F0 format error). A free-form
 // heading ends the current group rather than being read as a date.
-func TestLogNonISODateIsObserved(t *testing.T) {
+func TestLogNonISODateIsFormatError(t *testing.T) {
 	mutated := mutateFixture(t, map[string]string{
 		"log.md": "# History\n\n## July 1, 2026\n\n- something happened\n\n## 2026-06-30\n\n- a real date group\n",
 	})
@@ -137,6 +137,9 @@ func TestLogNonISODateIsObserved(t *testing.T) {
 		t.Fatalf("log count = %d", len(bundle.Logs))
 	}
 	log := bundle.Logs[0]
+	if bundle.Format.Conformant {
+		t.Fatal("a non-ISO log date heading must make the format non-conformant")
+	}
 	if !hasCode(log.Diagnostics, CodeLogDateNotISO) {
 		t.Fatalf("log codes = %v, want %s", codes(log.Diagnostics), CodeLogDateNotISO)
 	}
