@@ -12,6 +12,7 @@ reference-rule-c-generator -workspace WORKSPACE_DIR -out OUTPUT_DIR -artifact-ou
 - `-input` と `-workspace` のいずれか一方を指定する。`INPUT.json` は `cemit.Input` のJSON。`-workspace` はWorkspaceを読み、規則全体の生成入力を組み立てる。Cの接頭辞と十進スケールは既定値を使う。規則を一件でも組み立てられない場合は、その理由を標準エラーに返して発行へ進まない。
 - Workspaceの `no-overlap` は、多値の関係と、その関係先に属する二つの暦日属性を使う。暦日の別名型も解決する。グループ化や終了日なしの期間は宣言に従う。
 - 生成した `.h` と `.c` は `OUTPUT_DIR` へ書かれる。
+- `-artifact-out` が生成ファイルと同じ実ファイルを指す場合は、書き込み前にエラーを返す。
 - `RECEIPT.json` は実行の記録。標準出力には受領のダイジェストを1行出す。
 - 終了コード 0 は、cemitが生成しても拒否しても「判断が観測され書かれた」ことを示す。1 は判断が書けなかったこと。
 
