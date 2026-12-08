@@ -18,6 +18,8 @@ import (
 type IssuanceOutcome struct {
 	// Medium is the medium the act produced.
 	Medium string `json:"medium"`
+	// Face names the face the renderer used for the text.
+	Face string `json:"face,omitempty"`
 	// Bytes is the size of the rendered file, in bytes.
 	Bytes int `json:"bytes"`
 	// Pages is the number of pages the file occupies, when the medium has
@@ -46,6 +48,7 @@ func PlanIssuanceOutcome(rendered Rendered, budgetBytes int, pages int) (Issuanc
 	}
 	return IssuanceOutcome{
 		Medium:       rendered.Format,
+		Face:         rendered.Face,
 		Bytes:        len(rendered.Bytes),
 		Pages:        pages,
 		WithinBudget: len(rendered.Bytes) <= budgetBytes,

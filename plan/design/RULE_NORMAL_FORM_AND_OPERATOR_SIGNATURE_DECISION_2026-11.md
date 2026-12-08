@@ -1046,6 +1046,8 @@ undecided の理由は**二つの語彙**に存在する。
 
 **6理由すべてが期待表に現れることを実測した**（`internal/codegen/*expectations/table.go` の `WantUndecided`）: `value-null` は date・nonnegative・overlap・within、`value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は within、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique。**組み込み経路の意味の対応は、この期待表と組み込みアダプタの試験が担っている。**
 
+**組み込み経路の6理由が実際に発火することを、エミュレータ上で実測した**（2026年12月9日、main `24cdc6ab1` で実行）。対象は `internal/codegen/constrainedadapter` の6試験 `TestCortexMRunsADateRule`・`TestCortexMRunsANonNegativeRule`・`TestCortexMRunsNoOverlap`・`TestCortexMRunsAPresenceRule`・`TestCortexMEmulatedRunAgrees`・`TestCortexMRunsARelationUniqueRule` で、**6件すべて PASS（SKIP ではない）**。理由の割り当ては期待表の対応で、`value-null` と `value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は `TestCortexMEmulatedRunAgrees`（within 期待表）、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique の試験が実行する。
+
 **これらの検査が見ていないこと**: 二つの経路が**同じ条件で**その理由を報告するかは見ていない。意味の対応は期待表（`internal/codegen/*expectations/table.go`）と組み込みアダプタの試験が測っている。検査は語彙の集合だけを扱う。
 
 ### 15.6 変換時の拒否を維持するか
