@@ -45,10 +45,10 @@ type cliCommandRecord struct {
 	// `mode` as well.
 	Modes []string `json:"modes,omitempty"`
 	// SuccessShape names the body a successful response has. "envelope" is
-	// the ok/result/error envelope; "identity" is the `version -json` build
-	// identity, which carries schemaVersion at the top level but no ok and no
-	// result. Declaring it here stops a caller from assuming `ok` after reading
-	// jsonContract "enveloped" (#2824).
+	// the ok/result/error envelope; "identity" named the bare `version -json`
+	// build identity before #6961 moved that command into the envelope, and no
+	// command uses it now. The field stays because dropping it changes the
+	// discovery response itself, which is a separate version decision.
 	SuccessShape string `json:"successShape,omitempty"`
 	// ResultShape describes the JSON type of result on success, not the outer
 	// successShape envelope. "array" marks an otherwise surprising shape.
@@ -90,7 +90,7 @@ type cliCommandRecord struct {
 
 func commandCatalog() cliCommandCatalog {
 	commands := []cliCommandRecord{
-		{Name: "version", Effect: "read-only", Required: []string{"no flags are required"}, Optional: []string{"-json"}, Output: "text; json when -json", SchemaVersion: "tei.cli.version/v0", JSONContract: "enveloped", SuccessShape: "identity"},
+		{Name: "version", Effect: "read-only", Required: []string{"no flags are required"}, Optional: []string{"-json"}, Output: "text; json when -json", SchemaVersion: versionResponseSchemaVersion, JSONContract: "enveloped", SuccessShape: "envelope"},
 		{Name: "model catalog", Effect: "read-only", Required: []string{"-workspace"}, Optional: []string{"-namespace"}, Output: "json", SchemaVersion: "tei.cli.model/v0", JSONContract: "enveloped"},
 		{Name: "model overview", Effect: "read-only", Required: []string{"-workspace"}, Optional: []string{"-limit", "-expected-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.model-overview/v0", JSONContract: "enveloped"},
 		{Name: "model locate", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id"}, Optional: []string{"-limit", "-expected-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.model-locate/v0", JSONContract: "enveloped"},
