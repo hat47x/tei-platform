@@ -20,8 +20,12 @@ GAPS = [
 
 
 def sample():
-    version = {"schemaVersion": "tei.cli.version/v0",
-               "source": "build-info", "vcsRevision": HEAD}
+    version = {
+        "schemaVersion": "tei.cli.version/v1",
+        "ok": True,
+        "result": {"schemaVersion": "tei.cli.version/v0",
+                   "source": "build-info", "vcsRevision": HEAD},
+    }
     discovery = {
         "schemaVersion": "tei.cli.discovery/v0",
         "scope": "selected-read-only-commands",
@@ -117,7 +121,7 @@ class VerifyCLIContractTests(unittest.TestCase):
 
     def test_missing_binary_provenance_rejected(self):
         case = sample()
-        del case[0]["vcsRevision"]
+        del case[0]["result"]["vcsRevision"]
         self.rejects(case)
 
     def test_discovery_not_full_capability_list(self):
