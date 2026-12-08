@@ -194,9 +194,17 @@ def main():
     require(len(args.expected_head) == 40 and
             all(ch in "0123456789abcdef" for ch in args.expected_head),
             "expected HEAD must be exact lowercase SHA")
-    version = cli(args.binary, "version", "-json")
+    version_envelope = cli(args.binary, "version", "-json")
+    # The response moved into the result envelope in #6961; `version` below is
+    # the build identity record it carries.
+    require(version_envelope.get("schemaVersion") == "tei.cli.version/v1",
+            "unexpected actual executable response schema")
+    require(version_envelope.get("ok") is True,
+            "actual executable version call failed")
+    version = version_envelope.get("result")
+    require(isinstance(version, dict), "version result is not an object")
     require(version.get("schemaVersion") == "tei.cli.version/v0",
-            "unexpected actual executable version schema")
+            "unexpected actual executable identity schema")
     require(version.get("vcsRevision") == args.expected_head,
             "actual CLI binary is not the candidate HEAD")
     require(version.get("vcsModified", False) is False,
