@@ -253,6 +253,22 @@ func threeElementRegressionFlagSet(command string, a *threeElementRegressionArgs
 	return fs
 }
 
+// threeElementPersistenceArgs is the grammar of `tei three-element persistence`.
+type threeElementPersistenceArgs struct {
+	model       string
+	persistFile string
+}
+
+// threeElementPersistenceFlagSet binds the model and the optional TEI declaration.
+func threeElementPersistenceFlagSet(command string, a *threeElementPersistenceArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.persistFile, "persist-file", "",
+		"path to a TEI .tei file holding a persist declaration to copy the mapping from")
+	return fs
+}
+
 // threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
 // caller that needs the grammar (help, discovery) reads the same declaration
 // the command reads. It returns nil for a name that is not a subcommand.
@@ -268,8 +284,8 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 		var args threeElementCheckRowsArgs
 		return threeElementCheckRowsFlagSet("three-element check-rows", &args)
 	case "persistence":
-		var modelPath string
-		return threeElementModelFlagSet("three-element persistence", &modelPath)
+		var args threeElementPersistenceArgs
+		return threeElementPersistenceFlagSet("three-element persistence", &args)
 	case "dev-check":
 		var args threeElementDevCheckArgs
 		return threeElementDevCheckFlagSet("three-element dev-check", &args)

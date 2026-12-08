@@ -50,6 +50,7 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "persistence",
 		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"persist-file"},
 		Output:        "tei.cli.three-element.persistence/v0",
 	},
 	{
