@@ -202,6 +202,17 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 4. 非冪等・Commit不明なら、Receipt照会を行う。照会できない場合は`unknown`のまま止め、成功にも失敗にも丸めない。
 5. 回復の結果は元のRunとは別のAttemptとして記録し、元のRunの記録を書き換えない。
 
+### 9.5 再開判定の実装済み精度と回復規則の接続（2026-12-09、#7836で統合）
+
+§9.2の再開条件を`tools/reference-etl-batch-slice`に実装した結果、判定の精度として次の四つが試験で固定された。本文はこの節のとおりに読む（実装の説明の正本は[現行実装](../../docs/status.md)）。
+
+1. **必須の版は、片側だけでも両側空欄でも一致扱いにしない。** 空欄は「何も主張しない」のであり、「同じものを読んだ」の証拠ではない（plan/source revision）。journalが運ばない入力digest・出力世代は、**両側が値を持つときだけ比較**し、比べられない条件は`ResumeDecision.NotCompared`として名指す——「出力が不要」と「出力を観測していない」を区別する。journalのrevision列にこの2つを足すかは#1130の担当のまま。
+2. **journalの記録が`runlog.Record.Unresolved`を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する。** §9.1の四級の宣言は、`internal/execution.RunPlan`の回復規則が書いた耐久状態を覆さない。「自分の級は効果を持たない」という主張は、journalに記録された効果の不確実さを消す根拠にならない。
+3. **入口からの再開は、fencingの証明がない限り`attempt-fence`で拒否される。** 再起動したプロセスは旧attemptのfencingが無効になったことを証明できず、数値的一致では安全を主張できない（§9.2の後半）。Shared-Hostのfencingは#4194 W8。拒否は再開判定の失敗ではなく、現時点での正直な答えである。拒否された実行は**出力・journalの双方に何も書かない**。
+4. **公開一式の読み戻しが、W6の照合（§11）を担う。** `VerifyPublished`がrun.jsonの由来（入力・rate・規則・Summary欄）と実memberの存在・digest・byte数・世代を別々の検査で照合し、`VerifyPublishedJournal`がjournalとの対応を実行由来行として照合する。読み戻しはConsumerの実読取ではなく、#2604の担当のまま。
+
+根拠: [PR #7836](https://github.com/hat47x/tei-platform/pull/7836)（統合済み）とその試験。#4411受入の(1)・(3)と、W6受入表（Issueコメント2026-12-04）の入力由来・実行由来・公開済み一式の各行。
+
 ## 10. 実行入口・予定・場所・権限・結果の接続
 
 - **ローカル実行**: `tei`の単一バイナリを直接実行する。既定の入口であり、EKIを必要としない（[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)、[#1130](https://github.com/hat47x/tei-platform/issues/1130) BD-01）。最初の縦断実装はこの経路だけを使う。

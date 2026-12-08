@@ -372,9 +372,9 @@ func XLSXIntoTemplate(fill XLSXTemplateFill, template []byte) ([]byte, error) {
 
 // The right cells a label's value can find beside it.
 const (
-	rightCellAbsent = iota // the row has no cell there: the write joins the row
-	rightCellEmpty         // an empty cell stands there: the write replaces it
-	rightCellContent       // the cell carries text, a value, or a formula
+	rightCellAbsent  = iota // the row has no cell there: the write joins the row
+	rightCellEmpty          // an empty cell stands there: the write replaces it
+	rightCellContent        // the cell carries text, a value, or a formula
 )
 
 // templateLabelMatch is one place the asset prints a field's label: the row

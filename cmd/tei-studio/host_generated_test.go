@@ -29,13 +29,17 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 	// yet, and this guard is what keeps the surface from growing silently.
 	// The three RequiredCellChange methods are the Workbench save client's
 	// (#4583); they refuse unless the Host was started with a write grant.
+	// SettingsDesignView is the settings tables' design view: the per-table
+	// owner mark and the design's initial values. It is listed here because the
+	// guard below compares names one by one: leaving it out does not narrow the
+	// surface, it fails the count.
 	want := []string{
 		"AcceptRequiredCellChange",
 		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
 		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore", "ExecuteDerivedOperation",
 		"GraphProjection",
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "LookupRequiredCellChange", "ObserveXead", "OpenShoDocument",
-		"PlanCommand", "PlanRequiredCellChange", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
+		"PlanCommand", "PlanRequiredCellChange", "ResumeShoDocument", "SettingsDesignView", "SettingsProjection", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
 		"ViewPackage", "ViewPattern", "ViewRecipes",
 	}

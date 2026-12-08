@@ -64,6 +64,23 @@ var measuredAgainstARealColumn = map[string]string{
 	"std.money|int64":    "§7.20",
 	"std.text|int64":     "§7.20",
 	"std.code|json":      "§7.20",
+	// §7.21 — the unrepresented pairs: the vocabulary has no such type.
+	"std.binary|boolean":     "§7.21",
+	"std.binary|date":        "§7.21",
+	"std.binary|datetime-tz": "§7.21",
+	"std.binary|decimal":     "§7.21",
+	"std.binary|int64":       "§7.21",
+	"std.binary|json":        "§7.21",
+	"std.binary|text":        "§7.21",
+	"std.binary|varchar":     "§7.21",
+	"std.time|boolean":       "§7.21",
+	"std.time|date":          "§7.21",
+	"std.time|datetime-tz":   "§7.21",
+	"std.time|decimal":       "§7.21",
+	"std.time|int64":         "§7.21",
+	"std.time|json":          "§7.21",
+	"std.time|text":          "§7.21",
+	"std.time|varchar":       "§7.21",
 }
 
 // TestTheMeasuredLedgerNamesOnlyRealPairs keeps the ledger from claiming a pair
