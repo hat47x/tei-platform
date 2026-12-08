@@ -102,7 +102,9 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 type WorkspaceObservation struct {
 	Workspace      record.WorkspacePin `json:"workspace"`
 	SourceRevision string              `json:"sourceRevision"`
-	Rules          []record.SourcePin  `json:"rules"`
+	// SourceArtifacts lists the members of SourceRevision in path order.
+	SourceArtifacts []sourceindex.Artifact `json:"sourceArtifacts"`
+	Rules           []record.SourcePin     `json:"rules"`
 }
 
 // ObserveRules reads pins in canonical rule order from the same loaded
@@ -124,9 +126,10 @@ func ObserveRules(loaded workspace.Result, root string, ids []string) (Workspace
 	}
 	manifest := loaded.ManifestIdentity()
 	observation := WorkspaceObservation{
-		Workspace:      record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
-		SourceRevision: sourceindex.ModelRevision(index),
-		Rules:          make([]record.SourcePin, 0, len(ids)),
+		Workspace:       record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
+		SourceRevision:  sourceindex.ModelRevision(index),
+		SourceArtifacts: index.Artifacts,
+		Rules:           make([]record.SourcePin, 0, len(ids)),
 	}
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
