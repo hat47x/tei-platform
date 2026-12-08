@@ -135,3 +135,87 @@ func TestBookIndexAgreesWithTheRenderedPages(t *testing.T) {
 		t.Fatalf("page %d of the PDF does not carry the term:\n%s", indexPage+1, pdfTextOfPage(t, pages[indexPage]))
 	}
 }
+
+func TestPDFBookPrintsTheIndexAfterTheBodyAndBeforeTheColophon(t *testing.T) {
+	document := indexDocument()
+	document.Source.SemanticFingerprint = "abc"
+	rendered, err := reportmedia.PDFWithOptions(document, reportmedia.PDFOptions{Book: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := pdfPages(t, rendered)
+	index := pdfTextOfPage(t, pages[len(pages)-2])
+	if !strings.Contains(index, "Index") || !strings.Contains(index, "Header 3") {
+		t.Fatalf("index page: %s", index)
+	}
+	colophon := pdfTextOfPage(t, pages[len(pages)-1])
+	if !strings.Contains(colophon, "Colophon") || !strings.Contains(colophon, "rendered from meaning") {
+		t.Fatalf("colophon: %s", colophon)
+	}
+}
+
+func TestTheIndexPageListsTheTermsWithTheirReaderPageNumbers(t *testing.T) {
+	rendered, err := reportmedia.PDFWithOptions(indexDocument(), reportmedia.PDFOptions{Book: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := pdfPages(t, rendered)
+	if body := pdfTextOfPage(t, pages[2]); !strings.Contains(body, "Header") || !strings.Contains(body, "3") {
+		t.Fatalf("body page: %s", body)
+	}
+	if index := pdfTextOfPage(t, pages[len(pages)-2]); !strings.Contains(index, "Header 3") {
+		t.Fatalf("index page: %s", index)
+	}
+}
+
+func TestPlanLayoutCountsTheIndexPages(t *testing.T) {
+	document := indexDocument()
+	options := reportmedia.PDFOptions{Book: true}
+	plan, err := reportmedia.PlanLayout(document, options, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := reportmedia.PDFWithOptions(document, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages := len(pdfPages(t, rendered)); plan.Pages != pages {
+		t.Fatalf("plan = %d, PDF = %d", plan.Pages, pages)
+	}
+}
+
+func TestPageTextsCarryTheIndexPageAtItsRenderedPosition(t *testing.T) {
+	document := indexDocument()
+	options := reportmedia.PDFOptions{Book: true}
+	texts, err := reportmedia.PageTexts(document, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := reportmedia.PDFWithOptions(document, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := pdfPages(t, rendered)
+	if len(texts) != len(pages) || len(texts) < 4 {
+		t.Fatalf("text pages = %d, PDF pages = %d", len(texts), len(pages))
+	}
+	i := len(texts) - 2
+	if len(texts[i]) == 0 || texts[i][0] != "Index" || !strings.Contains(pdfTextOfPage(t, pages[i]), "Index") {
+		t.Fatalf("index position %d: %v", i+1, texts[i])
+	}
+	if len(texts[i+1]) == 0 || texts[i+1][0] != "Colophon" {
+		t.Fatalf("last page: %v", texts[i+1])
+	}
+}
+
+func TestTheLayoutContractDoesNotIndexItself(t *testing.T) {
+	contract, err := reportmedia.LayoutContractOf(indexDocument(), reportmedia.PDFOptions{Book: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range contract.Index {
+		if entry.Term == "Index" {
+			t.Fatalf("index includes itself: %+v", entry)
+		}
+	}
+}

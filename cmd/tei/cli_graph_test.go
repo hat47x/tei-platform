@@ -162,7 +162,7 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 			args: func() (map[string]any, string, int) {
 				return graphOutcome(t, graphTestWorkspace, "spiral", "", 0, 0, 0, 0)
 			},
-			wantMsg: "network, hierarchy, matrix, table, sequence, flow, state",
+			wantMsg: "network, hierarchy, matrix, table, sequence, flow, state, map",
 		},
 		{
 			name: "layout without a canvas",
@@ -192,6 +192,16 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 			},
 			wantMsg: "unknown layout",
 		},
+		{
+			// The geo layout draws declared coordinates and the CLI has no
+			// position input yet, so the refusal is the honest answer until
+			// that surface exists.
+			name: "geo layout without declared positions",
+			args: func() (map[string]any, string, int) {
+				return graphOutcome(t, graphTestWorkspace, "map", "geo", 400, 300, 0, 0)
+			},
+			wantMsg: "coordinate reference system",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			envelope, text, code := tc.args()
@@ -215,7 +225,7 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 
 func TestGraphFigureNamesMatchTheClosedSet(t *testing.T) {
 	names := graphview.FigureNames()
-	want := []string{"network", "hierarchy", "matrix", "table", "sequence", "flow", "state"}
+	want := []string{"network", "hierarchy", "matrix", "table", "sequence", "flow", "state", "map"}
 	if len(names) != len(want) {
 		t.Fatalf("figure names = %v, want %v", names, want)
 	}
