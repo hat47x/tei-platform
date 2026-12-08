@@ -31,18 +31,38 @@ func TestTargetCommandCSourceInventoryPublication(t *testing.T) {
 		}
 		return code, stdout.String()
 	}
-	requireC := func(dir string, flags ...string) {
+	requireC := func(dir string, flags ...string) targetResult {
 		t.Helper()
 		args := append([]string{"-target", "c"}, flags...)
-		if code, result := run(dir, args...); code != 0 {
+		code, result := run(dir, args...)
+		if code != 0 {
 			t.Fatalf("exit=%d, result=%s", code, result)
 		}
+		var envelope struct{ Result targetResult }
+		if err := json.Unmarshal([]byte(result), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		return envelope.Result
 	}
 
 	defaultDir := filepath.Join(root, "default")
 	optedDir := filepath.Join(root, "opted")
-	requireC(defaultDir)
-	requireC(optedDir, "-source-inventory", "-atomic")
+	if result := requireC(defaultDir); result.ManifestDigest != "" {
+		t.Fatalf("default result reported a manifest digest: %s", result.ManifestDigest)
+	}
+	for _, publishCase := range []struct {
+		dir   string
+		flags []string
+	}{
+		{filepath.Join(root, "normal"), []string{"-source-inventory"}},
+		{optedDir, []string{"-source-inventory", "-atomic"}},
+	} {
+		result := requireC(publishCase.dir, publishCase.flags...)
+		manifest := readGenerationFile(t, publishCase.dir, publish.ManifestName)
+		if want := fmt.Sprintf("sha256:%x", sha256.Sum256(manifest)); result.ManifestDigest != want {
+			t.Fatalf("manifest digest = %q, want %q", result.ManifestDigest, want)
+		}
+	}
 	legacy, _, exists, err := publish.ReadPrevious(defaultDir)
 	if err != nil || !exists {
 		t.Fatalf("read default generation: exists=%t err=%v", exists, err)

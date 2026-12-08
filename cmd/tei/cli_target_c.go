@@ -44,6 +44,9 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		},
 		Boundary: targetBoundaryC,
 	}
+	if cli.sourceInventory {
+		result.ManifestDigest = outcome.ManifestDigest
+	}
 	for _, trace := range app.Emitted.Trace {
 		if err := trace.Validate(); err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
