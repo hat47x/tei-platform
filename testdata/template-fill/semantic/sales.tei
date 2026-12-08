@@ -1,0 +1,6 @@
+namespace sales
+
+data Order {
+    attribute item type std.identifier display "item"
+    attribute quantity type std.decimal display "quantity"
+}
