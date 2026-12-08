@@ -133,9 +133,14 @@ def main():
                     for sg in (False, True):
                         page.evaluate("args=>install(read,...args)", [reverse, False, st, sg])
                         for row, y, target in [('row-a', 65, 'E-1'), ('row-b', 150, 'E-2')]:
+                            before = page.evaluate('events.length')
                             page.locator(f'[data-row-id="{row}"]').click()
                             click_edge(240, y)
-                            actual = page.evaluate('events.slice(-2).map(e=>e.ref)')
+                            emitted = page.evaluate('n=>events.slice(n)', before)
+                            assert len(emitted) == 2, emitted
+                            assert [e["medium"] for e in emitted] == ["table", "graph"]
+                            assert [e["read"] for e in emitted] == ["B1", "B1"]
+                            actual = [e["ref"] for e in emitted]
                             oracle = {"scope": "W", "subject": {"kind": "edge-record", "id": target}, "version": "v1"}
                             other = {"scope": "W", "subject": {"kind": "edge-record", "id": "E-2" if target == "E-1" else "E-1"}, "version": "v1"}
                             assert actual == [other if st else oracle, other if sg else oracle]
