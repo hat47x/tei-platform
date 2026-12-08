@@ -978,12 +978,14 @@ SQL realization や persistence mapping の不在・重複など、表で扱っ�
 
 | # | 理由（実装の文言） | 実DB経路 | 実測した形 / 止まる理由 | 試験 |
 | --- | --- | --- | --- | --- |
-| 1 | `value-null` | **到達** | 最後の日を持たない行を、`or open` を述えない期間規則が読む | `no_overlap_null_branches_real_db_test.go` |
-| 2 | `value-not-fetched` | **到達** | Query が期間の日を SELECT しない | `no_overlap_unread_branches_real_db_test.go` |
-| 3 | `relation-key-not-fetched` | **到達** | Query が group の値を SELECT しない | 同上 |
-| 4 | `relation-partially-read` | **到達** | `covers` を落とした Workspace で一部だけ読む | `existential_partial_real_db_test.go` ほか |
-| 5 | `relation-key-null` | **到達** | 2行の group がどちらも NULL で、期間が日を共有する | `no_overlap_null_branches_real_db_test.go` |
+| 1 | `value-null` | **到達** | 最後の日を持たない行を、`or open` を述えない期間規則が読む | `TestANoOverlapRuleReportsARowThatStatesNoPeriod`（`no_overlap_null_branches_real_db_test.go`）|
+| 2 | `value-not-fetched` | **到達** | Query が期間の終わりの日を SELECT しない | `TestANoOverlapRuleReportsAnUnreadPeriodEnd`（`no_overlap_unread_branches_real_db_test.go`）|
+| 3 | `relation-key-not-fetched` | **到達** | Query が group の値を SELECT しない | `TestANoOverlapRuleReportsAnUnreadGroupKey`（`no_overlap_unread_branches_real_db_test.go`）|
+| 4 | `relation-partially-read` | **到達** | `covers` を落とした Workspace で一部だけ読む | `existential_partial_real_db_test.go` ほか16ファイル |
+| 5 | `relation-key-null` | **到達** | 2行の group がどちらも NULL で、期間が日を共有する | `TestANoOverlapRuleReportsAnUnknownGroupKey`（`no_overlap_null_branches_real_db_test.go`）|
 | 6 | `read-attempt-unknown` | **到達しない** | 実DBのリーダは常に read attempt を述べる | `undecided_read_attempt_real_db_test.go` |
+
+**5つの行は、実DB + CLI の経路で断言されていることを実測で確かめた**（2026年12月8日、`tei_destination_order_e2e`）。`TestANoOverlapRuleReportsAnUnknownGroupKey`・`TestANoOverlapRuleReportsARowThatStatesNoPeriod`・`TestANoOverlapRuleReportsAnUnreadGroupKey`・`TestANoOverlapRuleReportsAnUnreadPeriodEnd` はすべて CLI 経由で、PASS した。
 
 **#6 だけが実DB経路で観測できない。** 理由は「読む値が足りない」ではなく「**リーダが attempt を述べない**」であり、実DB経路の2つのリーダはどちらも常に述べる:
 
