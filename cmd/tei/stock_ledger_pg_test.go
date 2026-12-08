@@ -337,12 +337,12 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			{
 				pattern:  "stock_ledger.warehouse_stock",
 				asked:    []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique"},
-				notAsked: []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on"},
+				notAsked: []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on", "stock.stock_count.counted_quantity_non_negative"},
 			},
 			{
 				pattern:  "stock_ledger.warehouse_movements",
 				asked:    []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on"},
-				notAsked: []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique"},
+				notAsked: []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique", "stock.stock_count.counted_quantity_non_negative"},
 			},
 		}
 		for _, tc := range cases {

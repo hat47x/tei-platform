@@ -2,7 +2,9 @@ package targetgen
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 
 	"tei/internal/codegen/cemit"
 	"tei/internal/codegen/checkout"
@@ -10,6 +12,7 @@ import (
 	"tei/internal/codegen/publish"
 	"tei/internal/codegen/record"
 	"tei/internal/codegen/workspaceinput"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -28,6 +31,8 @@ type CApplication struct {
 	Input record.InputRecord
 	// Emitted is the cemit output the generated files came from.
 	Emitted cemit.Output
+
+	sourceObservation inputrecord.WorkspaceObservation
 }
 
 // GenerateC lowers a Workspace's rules into one C bundle. It is the C
@@ -72,7 +77,7 @@ func GenerateC(opts Options) (CApplication, error) {
 	for _, rule := range input.Rules {
 		recordOptions.Rules = append(recordOptions.Rules, string(rule.Validation.ID))
 	}
-	inputRecord, err := inputrecord.FromLoad(loaded, recordOptions)
+	inputRecord, observation, err := inputrecord.FromLoadWithObservation(loaded, recordOptions)
 	if err != nil {
 		return CApplication{}, fmt.Errorf("record the inputs of this generation: %w", err)
 	}
@@ -80,18 +85,37 @@ func GenerateC(opts Options) (CApplication, error) {
 	for _, file := range emitted.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	return CApplication{Files: files, Input: inputRecord, Emitted: emitted}, nil
+	return CApplication{Files: files, Input: inputRecord, Emitted: emitted, sourceObservation: observation}, nil
 }
 
 // CPublishOptions selects how the verified C bundle is published.
 type CPublishOptions struct {
 	Replace bool
 	Atomic  bool
+	// SourceInventory emits a separate, versioned inventory in the publication.
+	SourceInventory bool
 }
 
 // PublishOptions keeps the C path on the record discipline the Go path walks.
 func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publish.Outcome, error) {
-	gen := publish.Generation{Files: app.Files, Input: app.Input, Writer: CGeneration, Replace: opts.Replace}
+	files := app.Files
+	if opts.SourceInventory {
+		origin := app.sourceObservation
+		if len(origin.SourceArtifacts) == 0 || origin.SourceRevision != app.Input.SourceRevision || origin.Workspace != app.Input.Workspace {
+			return publish.Outcome{}, fmt.Errorf("C Source inventory does not match the generation input record")
+		}
+		inventory := struct {
+			Schema          string                 `json:"schema"`
+			SourceRevision  string                 `json:"sourceRevision"`
+			SourceArtifacts []sourceindex.Artifact `json:"sourceArtifacts"`
+		}{"tei.codegen.source-inventory/draft.1", origin.SourceRevision, origin.SourceArtifacts}
+		raw, err := json.Marshal(inventory)
+		if err != nil {
+			return publish.Outcome{}, fmt.Errorf("encode C Source inventory: %w", err)
+		}
+		files = append(slices.Clone(files), record.FileContent{Path: "source-inventory.json", Content: append(raw, '\n')})
+	}
+	gen := publish.Generation{Files: files, Input: app.Input, Writer: CGeneration, Replace: opts.Replace}
 	if opts.Atomic {
 		return publish.PublishAtomically(dir, gen)
 	}

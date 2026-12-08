@@ -126,9 +126,9 @@ func TestLogEntriesAreRead(t *testing.T) {
 	}
 }
 
-// TestLogNonISODateIsObserved covers section 9's date requirement. A free-form
+// TestLogNonISODateIsObserved covers section 9's date MUST (an F0 format error). A free-form
 // heading ends the current group rather than being read as a date.
-func TestLogNonISODateIsObserved(t *testing.T) {
+func TestLogNonISODateIsFormatError(t *testing.T) {
 	mutated := mutateFixture(t, map[string]string{
 		"log.md": "# History\n\n## July 1, 2026\n\n- something happened\n\n## 2026-06-30\n\n- a real date group\n",
 	})
@@ -137,11 +137,64 @@ func TestLogNonISODateIsObserved(t *testing.T) {
 		t.Fatalf("log count = %d", len(bundle.Logs))
 	}
 	log := bundle.Logs[0]
+	if bundle.Format.Conformant {
+		t.Fatal("a non-ISO log date heading must make the format non-conformant")
+	}
 	if !hasCode(log.Diagnostics, CodeLogDateNotISO) {
 		t.Fatalf("log codes = %v, want %s", codes(log.Diagnostics), CodeLogDateNotISO)
 	}
 	if len(log.Entries) != 1 || log.Entries[0].Date != "2026-06-30" {
 		t.Fatalf("entries = %+v, want only the ISO-dated group", log.Entries)
+	}
+}
+
+// TestLogHeadingClassification is the review matrix for log.md section 9 headings:
+// date-written headings are checked for ISO shape and calendar validity (F0),
+// other headings only warn (F1), fenced examples are ignored, and the next valid
+// date group is read again.
+func TestLogHeadingClassification(t *testing.T) {
+	cases := []struct {
+		name       string
+		log        string
+		conformant bool
+		code       string
+		dates      []string
+	}{
+		{"leap day", "## 2024-02-29\n\n- a\n", true, "", []string{"2024-02-29"}},
+		{"impossible day", "## 2026-02-30\n\n- a\n\n## 2026-03-01\n\n- b\n", false, CodeLogDateNotISO, []string{"2026-03-01"}},
+		{"century non-leap", "## 2100-02-29\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"unpadded", "## 2026-5-22\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"day first slash", "## 22/05/2026\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"month name", "## May 22\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"non-date heading", "## Notes\n\n- not an entry\n\n## 2026-06-30\n\n- b\n", true, CodeLogHeadingNotDate, []string{"2026-06-30"}},
+		{"fenced example", "## 2026-06-30\n\n- b\n\n```md\n## 2026-5-22\n## Notes\n```\n", true, "", []string{"2026-06-30"}},
+		{"tilde fence", "~~~\n## Notes\n~~~\n\n## 2026-06-30\n\n- b\n", true, "", []string{"2026-06-30"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := readFixture(t, mutateFixture(t, map[string]string{"log.md": "# History\n\n" + tc.log}))
+			if len(bundle.Logs) != 1 {
+				t.Fatalf("log count = %d", len(bundle.Logs))
+			}
+			log := bundle.Logs[0]
+			if bundle.Format.Conformant != tc.conformant {
+				t.Fatalf("conformant = %v, want %v; errors %+v", bundle.Format.Conformant, tc.conformant, bundle.Format.FormatErrors)
+			}
+			got := codes(log.Diagnostics)
+			if tc.code == "" && (hasCode(log.Diagnostics, CodeLogDateNotISO) || hasCode(log.Diagnostics, CodeLogHeadingNotDate)) {
+				t.Fatalf("log codes = %v, want no heading diagnostic", got)
+			}
+			if tc.code != "" && !hasCode(log.Diagnostics, tc.code) {
+				t.Fatalf("log codes = %v, want %s", got, tc.code)
+			}
+			var dates []string
+			for _, e := range log.Entries {
+				dates = append(dates, e.Date)
+			}
+			if strings.Join(dates, ",") != strings.Join(tc.dates, ",") {
+				t.Fatalf("entry dates = %v, want %v", dates, tc.dates)
+			}
+		})
 	}
 }
 

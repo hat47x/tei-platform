@@ -48,26 +48,51 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"ObligationReport": {
 		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
 	},
+	// the regression's CLI result adds one described line per change.
+	"ObligationRegression": {
+		"described": "the CLI wrapper's one line per change, built from the same change list",
+	},
+	// the row check's CLI result adds one described line per finding.
+	"RowCheckReport": {
+		"described": "the CLI wrapper's one line per finding, built from the same finding list",
+	},
+	// the diagnosis comparison's CLI result adds one described line per entry.
+	"DiagnosisComparison": {
+		"described": "the CLI wrapper's one line per progress entry, built from the same progress list",
+	},
+	"DevCheckReport": {
+		"described": "the CLI wrapper's one line per step, built from the same step list",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
 // value of that Go type.
 var selfModelTypes = map[string]any{
-	"ThreeElementModel": threeelement.ThreeElementModel{},
-	"DataElement":       threeelement.DataElement{},
-	"DataAttribute":     threeelement.DataAttribute{},
-	"DataRelation":      threeelement.DataRelation{},
-	"FunctionElement":   threeelement.FunctionElement{},
-	"FunctionOperation": threeelement.FunctionOperation{},
-	"BusinessElement":   threeelement.BusinessElement{},
-	"BusinessActivity":  threeelement.BusinessActivity{},
-	"CrossReference":    threeelement.CrossReference{},
-	"CRUDDefinition":    threeelement.CRUDDefinition{},
-	"Diagnostic":        threeelement.Diagnostic{},
-	"ValidationReport":  threeelement.ValidationReport{},
-	"CRUDTable":         threeelement.CRUDTable{},
-	"CRUDGapProjection": threeelement.CRUDGapProjection{},
-	"DiffResult":        threeelement.DiffResult{},
+	"ThreeElementModel":   threeelement.ThreeElementModel{},
+	"DataElement":         threeelement.DataElement{},
+	"DataAttribute":       threeelement.DataAttribute{},
+	"DataRelation":        threeelement.DataRelation{},
+	"FunctionElement":     threeelement.FunctionElement{},
+	"FunctionOperation":   threeelement.FunctionOperation{},
+	"BusinessElement":     threeelement.BusinessElement{},
+	"BusinessActivity":    threeelement.BusinessActivity{},
+	"CrossReference":      threeelement.CrossReference{},
+	"CRUDDefinition":      threeelement.CRUDDefinition{},
+	"Diagnostic":          threeelement.Diagnostic{},
+	"Diagnosis":           threeelement.Diagnosis{},
+	"DiagnosisReport":     threeelement.DiagnosisReport{},
+	"DiagnosisProgress":   threeelement.DiagnosisProgress{},
+	"DiagnosisComparison": threeelement.DiagnosisComparison{},
+	"DevCheckReport":      threeelement.DevCheckReport{},
+	"DevCheckStep":        threeelement.DevCheckStepResult{},
+	"GeneratedRow":        threeelement.GeneratedRow{},
+	"RowFinding":          threeelement.RowFinding{},
+	"RowCheckReport":      threeelement.RowCheckReport{},
+	"GeneratedDataset":    threeelement.GeneratedDataset{},
+	"ValidationReport":    threeelement.ValidationReport{},
+	"CRUDTable":           threeelement.CRUDTable{},
+	"CRUDGapProjection":   threeelement.CRUDGapProjection{},
+	"DiffResult":          threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
 	"DiffEntry":         threeelement.DiffEntry{},
@@ -102,6 +127,8 @@ var selfModelTypes = map[string]any{
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
 	"Obligation":                     threeelement.Obligation{},
+	"ObligationChange":               threeelement.ObligationChange{},
+	"ObligationRegression":           threeelement.ObligationRegression{},
 	"ObligationReport":               threeelement.ObligationReport{},
 	"History":                        threeelement.History{},
 	"HistoryRevision":                threeelement.HistoryRevision{},

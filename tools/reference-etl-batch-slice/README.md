@@ -67,6 +67,8 @@
 
 **出力digestの一致は、意味の受理でも業務確定でもありません。**
 
+**journalは入口ごとではなくrunKeyごとの履歴である（W7、#4411）。** どちらの入口が実行を完了しても、もう一方の入口の-resumeは同じ記録を照合して同じ拒否（un-completed）を返す。両方向（直接Go完了→CLI拒否、CLI完了→直接Go拒否）を試験で固定し、journalを入口ごとに分けた変異で試験が落ちることを確かめた。
+
 ## 実行
 
 ```text
@@ -76,17 +78,50 @@ go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
   -out <dir>
 ```
 
+**再開判定（W7、#4411）も直接Go入口に旗がある**（2026-12-08）：
+
+```text
+go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
+  -workspace examples/etl-first-slice/workspace \
+  -input examples/etl-first-slice/input/orders.tsv \
+  -expected examples/etl-first-slice/expected/order-summary.tsv \
+  -rates examples/etl-first-slice/input/rates.tsv \
+  -rate-base-currency JPY -rate-fiscal-year 2026 -rate-month 4 \
+  -out <dir> \
+  -resume -resume-journal <dir>/run-journal.jsonl
+```
+
+- `-resume-journal`を名指すと、公開成功のたびに`run-journal.jsonl`へ追記する（`runlog.File`そのまま）。
+- `-resume`と一緒に名指すと、開始前にjournalの最終記録と版を照合する。同一版の完了済み実行は`run-completed`で拒否され、応答は`verdict: refused`・終了コード3・出力ディレクトリには何も書かない。
+- `-resume`に`-resume-journal`が無い場合は引数として拒否する（終了コード2）。
+- `-resume`なしの実行はjournalに書かず、従来どおり無条件で開始する。
+
 **`-workspace` は例の作業領域を指します。** 2026-12-03 までここは `reference/workspace` と書かれていましたが、その作業領域は `etl.order_row` を宣言していないため `Data "etl.order_row" is not defined` で失敗します。
 
 ```text
 go test ./tools/reference-etl-batch-slice -count=1
 ```
 
+## 公開一式の読み戻し（#4411 W7受入の(2)）
+
+`VerifyPublished(dir)`が、公開済みの一式を読み戻し、**run.jsonが記録した入力・rate・規則の由来と、実際にdisk上にあるmember**を照合します（`publication.go`）。検査を別の答えとして返し、一つに畳みません。
+
+| 検査するもの | 実際に照合する情報 |
+| --- | --- |
+| Manifest自体の整合 | `manifest.json`のdigestがmember一覧と一致するか（`Manifest.Verify`） |
+| 実memberの状態 | manifestが挙げる各memberの実ファイルの存在・digest・byte数（欠落・改変は`Problems`に名指し） |
+| 世代の一致 | `run.json`と`manifest.json`の`inputRevision`が同じ非空の値か（食い違いは世代混在として名指す） |
+| Recordとmanifestの束縛 | `run.json`の`Summary`欄のdigest・byte数がmanifestの同名memberと一致するか |
+
+読み戻しは**Consumerによる実読取ではない**し、`VerifyPublished`の無問題は「この一式を誰かが読んだ」ことを意味しません。manifestの無いディレクトリは公開一式ではなく、読み戻しで一式を捏造しないためエラーとして返します。
+
+**部分公開の昇格を拒否する負例：** 完了済みのsummaryが残る出力先で部分実行を公開しようとすると、`PublishPartial`は`order-summary.tsv`が既に存在することを名指して拒否します（この実行が作っていないsummaryの隣に部分一式を置き、残ったbyteを「この実行の完成結果」として読めるようにしない）。また、先頭memberが既存と同byteで通った後、後続memberが衝突した公開は**何も書かず**に拒否され、旧attemptの一式がbyte一致で残ります。
+
 ## この版で未実施のこと
 
 - 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
 - チャンク・ストリーミング・差分・増分（設計§5の比較のみ）
-- 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
+- 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
 - CLIサブコマンド名の正式採用（O-02はOwner判断。候補名`batch`は`acceptedCommands`へ入れない）
 - Consumerによる実読取・Pin・複数memberの原子的公開（`#2604`）
