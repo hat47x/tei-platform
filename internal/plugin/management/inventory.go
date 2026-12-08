@@ -8,8 +8,10 @@
 //
 // The package never reads a file, never writes a file, never starts a plugin
 // and never grants permission. Installation, the enabled setting, initialisation
-// failure and optional dependencies are NOT modelled in TEI today; a row names
-// those gaps instead of reporting them as false.
+// failure and optional dependencies are NOT modelled in this package; a row names
+// those gaps instead of reporting them as false. Optional dependencies do have a
+// source elsewhere in TEI (plugin.ProjectOptionalDependencies), so this is a
+// boundary of this projection, not of the model.
 package management
 
 import (

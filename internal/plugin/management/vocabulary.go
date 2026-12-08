@@ -10,8 +10,11 @@ const (
 	ScanNotRun   = "not-run"
 )
 
-// notModelled names one fact TEI has no source for today. A row carries the
-// facts it cannot answer instead of encoding them as false.
+// notModelled names one fact this projection has no source for. A row carries
+// the facts it cannot answer instead of encoding them as false. A word here is a
+// boundary of this projection, not a claim that TEI cannot answer it at all:
+// optional dependencies, for one, are answered by
+// plugin.ProjectOptionalDependencies.
 const (
 	NotModelledInstall            = "install"
 	NotModelledEnable             = "enable"
