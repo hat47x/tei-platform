@@ -8,6 +8,11 @@ name: TEI 認証・認可の実PostgreSQLスイート
 # 本CIの試験スキーマは配備の適合性認証にはならない。
 
 on:
+  schedule:
+    # 週1回、main上で実DB試験を繰り返す。PRのmerge時にpathsフィルタで発火す
+    # るworkflowに加え、pathsに一致するmergeが無くても、実DB試験がSKIPせずに
+    # 緑であり続けることを毎週確かめる。
+    - cron: '0 4 * * 1'
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]

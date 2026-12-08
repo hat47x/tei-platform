@@ -202,7 +202,15 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageDate:
 			return refused(MomentStoredAsDate, "a day column keeps no time of day and no zone, so which day a moment falls on depends on the zone the write ran in"), true
 		case persistence.StorageVarchar, persistence.StorageText:
-			return convention("a moment is kept only as text that states its zone (ISO-8601 with an offset); no reader in this program takes it back yet"), true
+			// Measured on PostgreSQL 17.12 with a varchar column: an ISO-8601
+			// moment with an offset is kept as written, and so is one WITHOUT a
+			// zone — the column refuses neither. So the zone is a requirement of
+			// the meaning, not something the column enforces; saying "kept only
+			// as text that states its zone" implied the column rejects the
+			// zoneless form, which it does not. No reader takes a moment back
+			// either way: the reader set has no moment reader, ReadDate refuses
+			// a std.datetime attribute, and ReadText/ReadAny hand back the text.
+			return convention("a moment is kept as the text written, with or without a zone (measured on PostgreSQL 17.12: a zoneless \"2026-03-31T12:34:56\" is kept too), so the meaning requires an offset but the column does not enforce one; no reader in this program takes a moment back — ReadText and ReadAny hand the text back and ReadDate refuses the attribute"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageJSON:
 			return lossy("a number keeps neither the zone nor the instant's own scale"), true
 		case persistence.StorageBoolean:
