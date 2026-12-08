@@ -24,6 +24,10 @@ import (
 // one the caller wrote on the command line, so the answer is about that record
 // and no other.
 func runDecideCommand(workspacePath, operatorID, values string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
+	return runDecideCommandWithScope(workspacePath, operatorID, values, bindings, format, out, false)
+}
+
+func runDecideCommandWithScope(workspacePath, operatorID, values string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer, scoped bool) error {
 	if workspacePath == "" {
 		return fmt.Errorf("decide requires -workspace")
 	}
@@ -38,7 +42,7 @@ func runDecideCommand(workspacePath, operatorID, values string, bindings []works
 	if err != nil {
 		return err
 	}
-	inputs, err := decisionRecordInputs(loaded, decision)
+	inputs, addresses, err := decisionInputVocabulary(loaded, decision, scoped)
 	if err != nil {
 		return err
 	}
@@ -49,9 +53,19 @@ func runDecideCommand(workspacePath, operatorID, values string, bindings []works
 	// The order is stated on the table, so the evaluation decides the
 	// predecessors first and offers their answers to the inputs the caller
 	// bound. With no bindings this is the same inference as before.
-	ordered, err := workspace.ApplyOrderedDecision(loaded, decision.Operator, record, bindings)
-	if err != nil {
-		return err
+	var ordered workspace.DecisionOrderedInference
+	if scoped {
+		batch, err := workspace.ApplyOrderedDecisionToScopedRecords(loaded, decision.Operator,
+			[]workspace.DecisionScopedRecord{scopeDecisionRecord(record, addresses)}, bindings)
+		if err != nil {
+			return err
+		}
+		ordered = batch.Records[0].Ordered
+	} else {
+		ordered, err = workspace.ApplyOrderedDecision(loaded, decision.Operator, record, bindings)
+		if err != nil {
+			return err
+		}
 	}
 	for _, predecessor := range ordered.Predecessors {
 		if _, err := writeDecisionPredecessor(out, predecessor, format); err != nil {
@@ -92,17 +106,22 @@ func findDecisionTable(loaded workspace.Result, operator core.CanonicalID) (work
 	return workspace.DecisionTable{}, fmt.Errorf("operator %s has %d decision tables; one decision is stated once", operator, len(found))
 }
 
-// decisionRecordInputs builds the input vocabulary of the reachable decision
-// graph, for decoding a caller's flat record only. It does not change the
-// table, choose a feed, or establish that distinct business attributes share
-// an identity. The existing record contract shares a name across decisions;
-// incompatible kinds cannot be represented by that contract.
-func decisionRecordInputs(loaded workspace.Result, root workspace.DecisionTable) (workspace.DecisionTable, error) {
+// decisionInputAddress is a CLI adapter address, not a new DSL identifier.
+// The declaration's operator ID and local port remain separate in evaluation.
+type decisionInputAddress struct {
+	operator core.CanonicalID
+	port     string
+}
+
+// decisionInputVocabulary collects reachable input declarations. The old
+// flat spelling remains the default. Explicit scoped mode uses operator:port
+// and never accepts a bare port or infers sharing from its local name.
+func decisionInputVocabulary(loaded workspace.Result, root workspace.DecisionTable, scoped bool) (workspace.DecisionTable, map[string]decisionInputAddress, error) {
 	result := root
 	result.Inputs = nil
 	seen := map[core.CanonicalID]bool{}
 	names := map[string]workspace.DecisionInput{}
-	owners := map[string]core.CanonicalID{}
+	addresses := map[string]decisionInputAddress{}
 	var visit func(workspace.DecisionTable) error
 	visit = func(table workspace.DecisionTable) error {
 		if seen[table.Operator] {
@@ -110,15 +129,22 @@ func decisionRecordInputs(loaded workspace.Result, root workspace.DecisionTable)
 		}
 		seen[table.Operator] = true
 		for _, input := range table.Inputs {
+			port := input.Name
+			if scoped {
+				input.Name = string(table.Operator) + ":" + port
+			}
 			if prior, exists := names[input.Name]; exists {
+				if scoped {
+					return fmt.Errorf("decision %s declares input %q more than once", table.Operator, port)
+				}
 				if prior.Input.Type != input.Input.Type {
-					return fmt.Errorf("input %q has incompatible kinds in %s (%s) and %s (%s); a flat decision record cannot represent both",
-						input.Name, owners[input.Name], prior.Input.Type, table.Operator, input.Input.Type)
+					return fmt.Errorf("input %q has incompatible kinds in %s (%s) and %s (%s); use -scoped with operator:port",
+						input.Name, addresses[input.Name].operator, prior.Input.Type, table.Operator, input.Input.Type)
 				}
 				continue
 			}
 			names[input.Name] = input
-			owners[input.Name] = table.Operator
+			addresses[input.Name] = decisionInputAddress{operator: table.Operator, port: port}
 			result.Inputs = append(result.Inputs, input)
 		}
 		for _, after := range table.After {
@@ -133,9 +159,25 @@ func decisionRecordInputs(loaded workspace.Result, root workspace.DecisionTable)
 		return nil
 	}
 	if err := visit(root); err != nil {
-		return workspace.DecisionTable{}, err
+		return workspace.DecisionTable{}, nil, err
 	}
-	return result, nil
+	return result, addresses, nil
+}
+
+// scopeDecisionRecord receives only keys already checked against the explicit
+// vocabulary. No unqualified fallback or cross-operator copying is performed.
+func scopeDecisionRecord(record workspace.DecisionRecord, addresses map[string]decisionInputAddress) workspace.DecisionScopedRecord {
+	scoped := workspace.DecisionScopedRecord{}
+	for key, value := range record {
+		address := addresses[key]
+		local := scoped[address.operator]
+		if local == nil {
+			local = workspace.DecisionRecord{}
+			scoped[address.operator] = local
+		}
+		local[address.port] = value
+	}
+	return scoped
 }
 
 // parseDecisionRecord reads the `-values` pairs against the input vocabulary.
@@ -411,6 +453,7 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	feeds := fs.String("feed", "", "decide: how a predecessor's answer reaches an input, as <operator>=<input> pairs separated by commas")
 	recordsPath := fs.String("records", "", "decide: a JSON file of records, each an object of name to value")
 	format := fs.String("format", "text", "decide: text or json")
+	scoped := fs.Bool("scoped", false, "decide: input names are operator:port in -values or -records; no bare names")
 	if err := fs.Parse(args); err != nil {
 		return 2, fmt.Errorf("decide: %w", err)
 	}
@@ -430,12 +473,12 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		return 2, fmt.Errorf("decide: %w", err)
 	}
 	if *recordsPath != "" {
-		if err := runDecideRecordsCommand(*workspacePath, *operatorID, *recordsPath, bindings, *format, out); err != nil {
+		if err := runDecideRecordsCommandWithScope(*workspacePath, *operatorID, *recordsPath, bindings, *format, out, *scoped); err != nil {
 			return 1, err
 		}
 		return 0, nil
 	}
-	if err := runDecideCommand(*workspacePath, *operatorID, *values, bindings, *format, out); err != nil {
+	if err := runDecideCommandWithScope(*workspacePath, *operatorID, *values, bindings, *format, out, *scoped); err != nil {
 		return 1, err
 	}
 	return 0, nil
@@ -476,6 +519,10 @@ func parseDecisionFeeds(feeds string) ([]workspace.DecisionAnswerBinding, error)
 
 // runDecideRecordsCommand applies one decision table to every record in a file.
 func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
+	return runDecideRecordsCommandWithScope(workspacePath, operatorID, recordsPath, bindings, format, out, false)
+}
+
+func runDecideRecordsCommandWithScope(workspacePath, operatorID, recordsPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer, scoped bool) error {
 	if workspacePath == "" {
 		return fmt.Errorf("decide requires -workspace")
 	}
@@ -490,7 +537,7 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	if err != nil {
 		return err
 	}
-	inputs, err := decisionRecordInputs(loaded, decision)
+	inputs, addresses, err := decisionInputVocabulary(loaded, decision, scoped)
 	if err != nil {
 		return err
 	}
@@ -501,7 +548,16 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	// The order is stated on the table and the bindings are the caller's, so a
 	// batch asks the same ordered question of every record independently. A
 	// predecessor's answer for one record never feeds another.
-	ordered, err := workspace.ApplyOrderedDecisionToRecords(loaded, decision.Operator, records, bindings)
+	var ordered workspace.DecisionOrderedBatch
+	if scoped {
+		scopedRecords := make([]workspace.DecisionScopedRecord, 0, len(records))
+		for _, record := range records {
+			scopedRecords = append(scopedRecords, scopeDecisionRecord(record, addresses))
+		}
+		ordered, err = workspace.ApplyOrderedDecisionToScopedRecords(loaded, decision.Operator, scopedRecords, bindings)
+	} else {
+		ordered, err = workspace.ApplyOrderedDecisionToRecords(loaded, decision.Operator, records, bindings)
+	}
 	if err != nil {
 		return err
 	}
