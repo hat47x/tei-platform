@@ -972,6 +972,37 @@ SQL realization や persistence mapping の不在・重複など、表で扱っ�
 
 **17すべてを実測で分類した。** 推測で埋めた行は無い。
 
+### 15.5.2 undecided の理由6の分類（実測で確定）
+
+`validationeval` の `UndecidedReason` は6ある。`partial` の17（§15.5.1）と同じ方法で、**製品経路（実PostgreSQL + 実CLI）で観測できるか**を1つずつ実測した。
+
+| # | 理由（実装の文言） | 実DB経路 | 実測した形 / 止まる理由 | 試験 |
+| --- | --- | --- | --- | --- |
+| 1 | `value-null` | **到達** | 最後の日を持たない行を、`or open` を述えない期間規則が読む | `no_overlap_null_branches_real_db_test.go` |
+| 2 | `value-not-fetched` | **到達** | Query が期間の日を SELECT しない | `no_overlap_unread_branches_real_db_test.go` |
+| 3 | `relation-key-not-fetched` | **到達** | Query が group の値を SELECT しない | 同上 |
+| 4 | `relation-partially-read` | **到達** | `covers` を落とした Workspace で一部だけ読む | `existential_partial_real_db_test.go` ほか |
+| 5 | `relation-key-null` | **到達** | 2行の group がどちらも NULL で、期間が日を共有する | `no_overlap_null_branches_real_db_test.go` |
+| 6 | `read-attempt-unknown` | **到達しない** | 実DBのリーダは常に read attempt を述べる | `undecided_read_attempt_real_db_test.go` |
+
+**#6 だけが実DB経路で観測できない。** 理由は「読む値が足りない」ではなく「**リーダが attempt を述べない**」であり、実DB経路の2つのリーダはどちらも常に述べる:
+
+- `validationread.Detail` は構築時に `readAttemptIdentity()` で `read:<n>` を無条件に設定する（プロセス通番）。空になる経路が無い。
+- `validationeval.legacySource`（状態を報告できない旧 Source の包み）は `legacy-single-record` を返す。
+
+**同じ理由が、scenario 経路では到達する。** `tei scenario run` が使う `scenarioValidationSource` は `AttributedSource` を実装しない。Validation Fixture は名前付きの値の集まりで、attempt の概念を持たないためである。`cmd/tei/undecided_read_attempt_scenario_test.go` が、**データ由来の入力が2つある規則**（`quantity is within low: 0 high: unit_price`）に対して `TEI_VALIDATION_UNDECIDED: … read-attempt-unknown` が返ることを実測する。
+
+**両面を測ることで「条件が実際に踏まれた」ことを示す。** 実DB側の試験は、まず規則が本物の判定（受注1001の3行で satisfied/satisfied/not-satisfied）を返すことを要求し、そのうえで報告に `read-attempt-unknown` が現れないことを確かめる。**文字列が無いことだけを見る試験は、規則が一度も評価されなくても通る。**
+
+**試験が本物であることを両方向で確かめた**（実測）:
+
+- `validationread.Detail.ReadAttempt` を一時的に「述べない」に変えると、実DB側の試験は **FAIL** した。
+- `scenarioValidationSource` に `ReadAttempt`（述べる）を一時的に足すと、scenario 側の試験は **FAIL** した。
+
+どちらも元に戻して PASS を再確認している。
+
+**棚卸しの方法を一度誤った（記録）。** 最初は「DSN 環境変数名をファイル内に含む試験」だけを実DB試験として数え、`relation-key-null` と `relation-key-not-fetched` を「実DB未検証」と誤判定した。実際には両方とも共通 fixture（`noOverlapFixture`）経由で DSN gate されており、実DBで断言されていた。**共通ヘルパ経由の gate を見落とす数え方は誤りである。**
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
