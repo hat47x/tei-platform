@@ -275,6 +275,16 @@ func Emit(input Input) Output {
 			}
 		case v.Kind == semantic.ValidationOperator && rule.Within != nil:
 			b.Kind = "within"
+		case v.Kind == semantic.ValidationOperator && rule.NonNegative:
+			// A non-negative rule is an operator rule whose selected
+			// implementation is the built-in tei.number.non-negative. It
+			// accepts zero, which the positive kind does not; the decision
+			// is one comparison against the value's sign bit.
+			b.Kind, b.Decision = "non-negative", stem+"_decision"
+			if !canonical(v.Attribute) || v.Relation != "" || rule.Within != nil {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID, "non-negative rule %s requires one canonical attribute and no relation or within binding", v.ID)
+				continue
+			}
 		case v.Kind == semantic.ValidationNotAfter:
 			// A not-after rule compares two dates of one record. The
 			// evaluator decides it from the two date readings and their
