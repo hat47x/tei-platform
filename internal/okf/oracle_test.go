@@ -59,12 +59,10 @@ var oracleKnownGaps = map[string]oracleGap{
 		"concepts.functions/links.links":                  "oracle=[[/data/order.md data/order] [./submit.md functions/submit] [../business/submit.md business/submit] [submit.md functions/submit] [../data/order.md#attrs data/order]] reader=[[/data/order.md data/order] [./submit.md functions/submit] [../business/submit.md business/submit] [submit.md functions/submit]]",
 		"concepts.functions/links.unresolvedTargetsAsSet": "oracle=[../missing/concept.md /missing/abs.md] reader=[../data/order.md#attrs ../missing/concept.md /inline/missing.md /missing/abs.md]",
 	}, "Reader side: ../data/order.md#attrs is reported unresolved (no #fragment strip) and a link inside an inline code span is counted; both are 'should' in the oracle strengthSplit."},
-	"R02e-root-extra-key":      {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: root index.md frontmatter keys other than okf_version are accepted; spec 8 names only okf_version (oracle 'should', D10)."},
-	"R02f-root-no-version-key": {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: root index.md frontmatter without okf_version (type: Index) is accepted; spec 8/12 permit only okf_version (oracle 'should', D10)."},
-	"R04b-short-month":         {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: a non-ISO log date is only an F1 warning (LOG_DATE_NOT_ISO); spec 9 MUST + 11(3) make F0 false."},
-	"R04c-slashes":             {map[string]string{"formatConformant": "oracle=false reader=true"}, "same as R04b (spec 9 MUST)."},
-	"R04d-prose-date":          {map[string]string{"formatConformant": "oracle=false reader=true"}, "same as R04b (spec 9 MUST)."},
-	"R04e-impossible-date":     {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader checks only the YYYY-MM-DD shape and downgrades it to a warning; 2026-02-30 is not an ISO 8601 date (oracle 'should')."},
+	"R04b-short-month":     {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: a non-ISO log date is only an F1 warning (LOG_DATE_NOT_ISO); spec 9 MUST + 11(3) make F0 false."},
+	"R04c-slashes":         {map[string]string{"formatConformant": "oracle=false reader=true"}, "same as R04b (spec 9 MUST)."},
+	"R04d-prose-date":      {map[string]string{"formatConformant": "oracle=false reader=true"}, "same as R04b (spec 9 MUST)."},
+	"R04e-impossible-date": {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader checks only the YYYY-MM-DD shape and downgrades it to a warning; 2026-02-30 is not an ISO 8601 date (oracle 'should')."},
 }
 
 // gapSeen records which pinned (run, field) pairs were observed in this process.
