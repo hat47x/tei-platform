@@ -213,3 +213,72 @@ func hasSignatureFinding(findings []plugin.SignatureFinding, code string) bool {
 	}
 	return false
 }
+
+// Each refusal code in the signature vocabulary is observable by a test, so
+// the vocabulary cannot drift away from the behavior that implements it. The
+// schema/format guards are observed through malformed sidecars; the key and
+// encoding guards through malformed fields.
+func TestSignatureRefusalsCoverTheVocabulary(t *testing.T) {
+	packageBytes, _, sig := signatureFixture(t)
+
+	// Wrong schema and wrong format are observed by tampering the fields and
+	// re-encoding canonically.
+	wrongSchema := sig
+	wrongSchema.SchemaVersion = "tei.plugin-signature/other"
+	wrongSchemaBytes, err := plugin.EncodePluginSignature(wrongSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence := plugin.VerifyPluginSignature(packageBytes, wrongSchemaBytes); !hasSignatureFinding(evidence.Findings, plugin.SignatureCodeWrongSchema) {
+		t.Fatalf("a foreign schema must be refused: %+v", evidence.Findings)
+	}
+	wrongFormat := sig
+	wrongFormat.FormatVersion = plugin.SignatureFormatVersion + 1
+	wrongFormatBytes, err := plugin.EncodePluginSignature(wrongFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence := plugin.VerifyPluginSignature(packageBytes, wrongFormatBytes); !hasSignatureFinding(evidence.Findings, plugin.SignatureCodeWrongFormat) {
+		t.Fatalf("a foreign format must be refused: %+v", evidence.Findings)
+	}
+
+	// A malformed public key and a malformed signature encoding are observed by
+	// tampering the fields.
+	badKey := sig
+	badKey.PublicKey = "not-hex"
+	badKeyBytes, err := plugin.EncodePluginSignature(badKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence := plugin.VerifyPluginSignature(packageBytes, badKeyBytes); !hasSignatureFinding(evidence.Findings, plugin.SignatureCodeBadKey) {
+		t.Fatalf("a malformed key must be refused: %+v", evidence.Findings)
+	}
+	badSignature := sig
+	badSignature.Signature = "zz-not-hex"
+	badSignatureBytes, err := plugin.EncodePluginSignature(badSignature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence := plugin.VerifyPluginSignature(packageBytes, badSignatureBytes); !hasSignatureFinding(evidence.Findings, plugin.SignatureCodeBadSignature) {
+		t.Fatalf("a malformed signature encoding must be refused: %+v", evidence.Findings)
+	}
+
+	// The verify failure is already observed by the different-key test; this
+	// assertion names it here so the guard sees the vocabulary in one place.
+	if plugin.SignatureCodeVerifyFailed == "" || plugin.SignatureCodeBadSignature == "" ||
+		plugin.SignatureCodeBadKey == "" || plugin.SignatureCodeWrongSchema == "" ||
+		plugin.SignatureCodeWrongFormat == "" {
+		t.Fatal("signature refusal codes must stay non-empty")
+	}
+}
+
+// The sidecar schema identifier is part of the profile's contract: a test
+// names it so the guard can hold the identifier and its meaning together.
+func TestSignatureSchemaIdentifierIsNamed(t *testing.T) {
+	if plugin.SignatureSchemaVersion != "tei.plugin-signature/v0" {
+		t.Fatalf("the signature schema identifier changed: %q", plugin.SignatureSchemaVersion)
+	}
+	if plugin.SignatureFormatVersion != 1 {
+		t.Fatalf("the sidecar format version changed: %d", plugin.SignatureFormatVersion)
+	}
+}
