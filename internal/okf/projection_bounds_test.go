@@ -216,8 +216,11 @@ func completenessBundle() *Bundle {
 			Resolution: ResolutionDocumentRelative, Resolved: []string{"res.md"},
 		}},
 		UnknownKeys: []string{"x-k"},
-		Links:       []bodyLink{{Text: "y", Target: "y.md", Line: 3}, {Text: "gone", Target: "gone.md", Line: 4}},
-		Footnotes:   []bodyFootnote{{Label: "1", Uses: 1, Defined: true, Line: 5}},
+		Links: []bodyLink{
+			{Text: "y", Target: "y.md", Line: 3, ref: ResolvedRef{Resolution: ResolutionDocumentRelative, Resolved: []string{"y.md"}}},
+			{Text: "gone", Target: "gone.md", Line: 4},
+		},
+		Footnotes: []bodyFootnote{{Label: "1", Uses: 1, Defined: true, Line: 5}},
 
 		FormatConformant: false,
 		Diagnostics:      []Diagnostic{diag(CodeStatusAbsent, "x")},

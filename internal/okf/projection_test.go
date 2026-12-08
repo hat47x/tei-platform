@@ -279,3 +279,71 @@ func TestProjectIsDeterministicAndEmptyBundleHasNonNilSlices(t *testing.T) {
 		}
 	}
 }
+
+// Review of #7754: sources with IDs same, same and same~2 must not yield two
+// candidate:nested/a#same~2; every proposed ID in the output is unique.
+func TestProjectCandidateIDsStayUniqueAfterSuffixing(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"nested/a.md": "---\ntype: Note\nsources:\n  - id: same\n    resource: one\n  - id: same\n    resource: two\n  - id: same~2\n    resource: three\n---\n\nbody\n",
+	})
+	bundle, err := Read(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := Project(bundle)
+	seen := map[string]bool{}
+	for _, c := range first.Candidates {
+		if seen[c.ProposedID] {
+			t.Fatalf("duplicate proposed ID %s in %+v", c.ProposedID, first.Candidates)
+		}
+		seen[c.ProposedID] = true
+	}
+	for _, id := range []string{"candidate:nested/a#same", "candidate:nested/a#same~2", "candidate:nested/a#same~3"} {
+		if !seen[id] {
+			t.Fatalf("missing %s; got %v", id, seen)
+		}
+	}
+	a, _ := json.Marshal(first)
+	b, _ := json.Marshal(Project(bundle))
+	if string(a) != string(b) {
+		t.Fatal("projection is not deterministic")
+	}
+}
+
+// Review of #7754: with t.md at the root and in nested/, the link from
+// nested/a.md to t.md is ambiguous for the Reader. A partial read that drops one
+// of them must not turn it into a relation candidate; it stays unresolved and is
+// counted as a loss.
+func TestProjectAmbiguousLinkIsNotARelationInAPartialRead(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"t.md":        "---\ntype: Note\n---\n\nroot\n",
+		"nested/t.md": "---\ntype: Note\n---\n\nnested\n",
+		"nested/a.md": "---\ntype: Note\n---\n\nsee [t](t.md)\n",
+	})
+	for _, max := range []int{0, 2} {
+		bundle, err := Read(dir, Options{MaxConcepts: max})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ambiguous := false
+		for _, ref := range bundle.UnresolvedReferences {
+			if ref.Kind == "body-link" && ref.Raw == "t.md" && ref.Resolution == ResolutionAmbiguous {
+				ambiguous = true
+			}
+		}
+		if !ambiguous {
+			t.Fatalf("max=%d: setup: the Reader must report t.md as ambiguous: %+v", max, bundle.UnresolvedReferences)
+		}
+		p := Project(bundle)
+		for _, c := range p.Candidates {
+			if c.Kind == CandidateRelation {
+				t.Fatalf("max=%d: ambiguous link became a relation candidate: %+v", max, c)
+			}
+		}
+		if findConcept(bundle, "nested/a") != nil && !hasLoss(p, "nested/a", "body links not projected (1)") {
+			t.Fatalf("max=%d: losses = %v", max, lossesOf(p, "nested/a"))
+		}
+	}
+}
