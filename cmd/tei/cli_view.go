@@ -704,6 +704,29 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
+		// The template check runs before the render: a required field the
+		// document does not carry would print as missing, and a reader could not
+		// tell a business gap from a forgotten fetch. The check names the fields
+		// instead, and the caller decides whether to render anyway.
+		if document.Source.Template != nil {
+			asset := *document.Source.Template
+			content, err := os.ReadFile(asset.Path)
+			if err != nil {
+				return fail("VIEW_FAILED", "view -template: "+err.Error(), 1)
+			}
+			semantics, err := reportmedia.TemplateSemanticsOf(asset, content)
+			if err == nil {
+				check := reportmedia.CheckTemplate(document, semantics)
+				if !check.OK() {
+					return fail("VIEW_FAILED",
+						"the template requires "+strings.Join(check.Missing, ", ")+
+							" which the report does not carry", 1)
+				}
+			}
+			// A template whose semantics cannot be read does not stop the
+			// render: the semantics are an extra statement about the layout,
+			// not a licence to print.
+		}
 		layout := reportmedia.LayoutOptions{Book: *reportBook}
 		if *reportFont != "" {
 			if *format != "pdf" {
