@@ -57,6 +57,19 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
           test -z "$(git ls-files -v | awk '/^[a-zS]/ {print}')"
+      - name: API成果物の実効許可を取り込み先の版と比較
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
+          inspector=tools/reference-first-web-two-unit-e1/inspect_artifact_exclusion.py
+          baseline="$(mktemp "$RUNNER_TEMP/e1-base-policy.XXXXXX.py")"
+          trap 'rm -f -- "$baseline"' EXIT
+          git show "$BASE_SHA:$inspector" > "$baseline"
+          python3 -I -B "$inspector" --compare-to-policy "$baseline"
       - name: Browserフォームの拒否・失敗表示と静的構成を検査
         shell: bash
         run: |
