@@ -180,58 +180,88 @@ func (d *Detail) ApplyOrderedDecision(
 	if table.HitPolicy == "" {
 		return OrderedDecisionRead{}, fmt.Errorf("decision %s states no hit policy", table.Operator)
 	}
-	if len(itemOf) != len(table.Inputs) {
-		return OrderedDecisionRead{}, fmt.Errorf("decision %s reads %d inputs, but %d items were named", table.Operator, len(table.Inputs), len(itemOf))
-	}
-	for _, input := range table.Inputs {
-		attribute, named := itemOf[input.Name]
-		if !named {
-			return OrderedDecisionRead{}, fmt.Errorf("decision %s reads input %s, but no item was named for it", table.Operator, input.Name)
-		}
-		if _, err := d.kindOf(attribute); err != nil {
-			return OrderedDecisionRead{}, fmt.Errorf("decision %s, input %s: %w", table.Operator, input.Name, err)
-		}
-	}
-	// The evaluator resolves the predecessors by operator among the tables it is
-	// given, so the table itself leads the set and the predecessors follow.
+	// Keep the provider's existing operator-to-attribute mapping intact.
+	// A feed-only input does not need a physical attribute. A supplied legacy
+	// mapping for it is checked for identity, but never read as a value.
 	tables := append(decisiontable.DecisionTables{table}, predecessors...)
-	out := OrderedDecisionRead{Decision: table.Operator, Coverage: d.coverage}
+	type mappedInput struct {
+		input     decisiontable.DecisionInput
+		attribute core.CanonicalID
+	}
+	mapped := make(map[core.CanonicalID][]mappedInput, len(tables))
+	known := make(map[core.CanonicalID]bool, len(tables))
+	for _, current := range tables {
+		if known[current.Operator] {
+			return OrderedDecisionRead{}, fmt.Errorf("decision %s has more than one table", current.Operator)
+		}
+		known[current.Operator] = true
+		items := predecessorItems[string(current.Operator)]
+		root := current.Operator == table.Operator
+		if root {
+			items = itemOf
+		}
+		fed := map[string]bool{}
+		for _, after := range current.After {
+			if after.Takes != "" {
+				fed[after.Takes] = true
+			}
+		}
+		if root {
+			for _, binding := range bindings {
+				fed[binding.To] = true
+			}
+		}
+		declared := make(map[string]bool, len(current.Inputs))
+		for _, input := range current.Inputs {
+			declared[input.Name] = true
+			attribute, named := items[input.Name]
+			if !named {
+				if root && !fed[input.Name] {
+					return OrderedDecisionRead{}, fmt.Errorf("decision %s reads input %s, but no item was named for it", current.Operator, input.Name)
+				}
+				continue
+			}
+			if _, err := d.kindOf(attribute); err != nil {
+				return OrderedDecisionRead{}, fmt.Errorf("decision %s, input %s: %w", current.Operator, input.Name, err)
+			}
+			if !fed[input.Name] {
+				mapped[current.Operator] = append(mapped[current.Operator], mappedInput{input: input, attribute: attribute})
+			}
+		}
+		for name := range items {
+			if !declared[name] {
+				return OrderedDecisionRead{}, fmt.Errorf("decision %s reads no input named %s", current.Operator, name)
+			}
+		}
+	}
+	for id := range predecessorItems {
+		if !known[core.CanonicalID(id)] || core.CanonicalID(id) == table.Operator {
+			return OrderedDecisionRead{}, fmt.Errorf("no predecessor table for %s", id)
+		}
+	}
+	records := make([]decisiontable.DecisionScopedRecord, 0, len(d.rows))
 	for index := range d.rows {
-		record := decisiontable.DecisionRecord{}
-		for _, input := range table.Inputs {
-			value, err := d.decisionValue(index, input, itemOf[input.Name])
-			if err != nil {
-				return OrderedDecisionRead{}, fmt.Errorf("row %d: %w", index, err)
-			}
-			record[input.Name] = value
-		}
-		// The predecessors read the same row. A predecessor whose input the
-		// caller did not name reads it as not fetched: the evaluator offers no
-		// answer from it, and the later decision says undecided rather than
-		// being answered from nothing.
-		for _, predecessor := range predecessors {
-			items := predecessorItems[string(predecessor.Operator)]
-			for _, input := range predecessor.Inputs {
-				if _, stated := record[input.Name]; stated {
-					continue
-				}
-				attribute, named := items[input.Name]
-				if !named {
-					record[input.Name] = decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}
-					continue
-				}
-				value, err := d.decisionValue(index, input, attribute)
+		record := decisiontable.DecisionScopedRecord{}
+		for _, current := range tables {
+			local := decisiontable.DecisionRecord{}
+			for _, source := range mapped[current.Operator] {
+				value, err := d.decisionValue(index, source.input, source.attribute)
 				if err != nil {
-					return OrderedDecisionRead{}, fmt.Errorf("row %d, predecessor %s, input %s: %w", index, predecessor.Operator, input.Name, err)
+					return OrderedDecisionRead{}, fmt.Errorf("row %d, decision %s, input %s: %w", index, current.Operator, source.input.Name, err)
 				}
-				record[input.Name] = value
+				local[source.input.Name] = value
 			}
+			record[current.Operator] = local
 		}
-		ordered, err := decisiontable.ApplyOrderedDecision(tables, table.Operator, record, bindings)
-		if err != nil {
-			return OrderedDecisionRead{}, fmt.Errorf("row %d: %w", index, err)
-		}
-		out.Rows = append(out.Rows, OrderedDecisionRowInference{Row: index, Ordered: ordered})
+		records = append(records, record)
+	}
+	batch, err := decisiontable.ApplyOrderedDecisionToScopedRecords(tables, table.Operator, records, bindings)
+	if err != nil {
+		return OrderedDecisionRead{}, err
+	}
+	out := OrderedDecisionRead{Decision: table.Operator, Coverage: d.coverage}
+	for _, row := range batch.Records {
+		out.Rows = append(out.Rows, OrderedDecisionRowInference{Row: row.Index, Ordered: row.Ordered})
 	}
 	return out, nil
 }
