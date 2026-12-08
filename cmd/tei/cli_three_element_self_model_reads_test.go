@@ -20,7 +20,7 @@ import (
 // "output" edge, and the element types are what a consumer of the response reads.
 var subcommandResultData = map[string][]string{
 	"check-rows":            {"rowCheckReport", "rowFinding"},
-	"persistence":           {"persistenceMapping", "persistenceTable", "persistenceColumn", "persistenceProblem", "uniqueConstraintDeclaration"},
+	"persistence":           {"persistenceMapping", "persistenceTable", "persistenceColumn", "persistenceProblem", "uniqueConstraintDeclaration", "foreignKeyConstraintDeclaration"},
 	"test-data":             {"generatedDataset", "generatedRow"},
 	"diagnose":              {"diagnosisReport", "diagnosis"},
 	"diagnose-progress":     {"diagnosisComparison", "diagnosisProgress"},

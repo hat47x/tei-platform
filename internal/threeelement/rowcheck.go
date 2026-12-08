@@ -362,6 +362,46 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 					dedupeInts(constraintDuplicates), constraintValue,
 					"no two rows may share the declared unique attributes"))
 		}
+
+		// The declared references. A reference is resolved against the target element's
+		// rows, so it can only be judged when this set carries rows for the target. When it
+		// does not, the finding is not-evaluable rather than satisfied: an absent parent set
+		// settles nothing, and reporting it as satisfied would claim the references resolve
+		// without having looked.
+		for _, reference := range element.ForeignKeys {
+			if len(reference.Attributes) == 0 || len(reference.TargetAttributes) == 0 {
+				continue
+			}
+			parentRows := rowsByData[reference.TargetDataID]
+			if len(parentRows) == 0 {
+				out.Findings = append(out.Findings, RowFinding{
+					DataID: id, Obligation: ObligationForeignKeyResolves,
+					Verdict: RowVerdictNotEvaluable,
+					Detail: fmt.Sprintf("the set carries no row for %s, so the reference cannot be resolved",
+						reference.TargetDataID),
+				})
+				continue
+			}
+			parents := map[string]bool{}
+			for _, parent := range parentRows {
+				parents[tupleOf(parent, reference.TargetAttributes)] = true
+			}
+			missing := []int{}
+			missingValue := ""
+			for _, row := range rows {
+				tuple := tupleOf(row, reference.Attributes)
+				if parents[tuple] {
+					continue
+				}
+				missing = append(missing, row.Index)
+				if missingValue == "" {
+					missingValue = tupleDisplayOf(row, reference.Attributes)
+				}
+			}
+			out.Findings = append(out.Findings,
+				findingFor(id, ObligationForeignKeyResolves, rows, missing, missingValue,
+					fmt.Sprintf("every declared reference must exist in %s", reference.TargetDataID)))
+		}
 		// An empty row list settles nothing: neither obligation is satisfied by
 		// having no rows to check.
 		if len(rows) == 0 {

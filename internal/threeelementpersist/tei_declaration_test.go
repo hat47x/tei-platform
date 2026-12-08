@@ -190,3 +190,152 @@ func TestReadTEIDeclaredTableAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("the null in a column TEI declares required was not reported")
 	}
 }
+
+// The declaration for a child table that references a parent mapping. TEI's parser reads
+// one mapping per declaration, so a reference to another mapping needs that mapping too.
+const teiChildDeclaration = `persist sales_core.order {
+    database sales_core
+    semantic sales.order
+    table tei_three_element_fk_orders
+
+    column sales.order.order_id -> orderId storage varchar required
+    column sales.order.customer_id -> customerId storage varchar required
+
+    primary-key sales.order.order_id
+
+    foreign-key order_customer {
+        source sales.order.customer_id
+        references sales_core.customer
+        target sales.customer.customer_id
+    }
+}
+`
+
+const teiParentDeclaration = `persist sales_core.customer {
+    database sales_core
+    semantic sales.customer
+    table tei_three_element_fk_customers
+
+    column sales.customer.customer_id -> customerId storage varchar required
+
+    primary-key sales.customer.customer_id
+}
+`
+
+// Real PostgreSQL: a child row whose declared reference has no parent must be reported.
+//
+// Two limitations are enforced rather than papered over: with no child rows the reference
+// cannot be judged, and with no parent set it is not-evaluable. Only when both sets are
+// present can a dangling reference be found.
+func TestReadDeclaredReferenceAgainstRealPostgres(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_THREE_ELEMENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create the reference tables without the explicit disposable "+
+			"database confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+
+	parentMapping, err := syntax.NewParser(teiParentDeclaration).ParsePersistence()
+	if err != nil {
+		t.Fatalf("the parent declaration does not parse: %v", err)
+	}
+	childMapping, err := syntax.NewParser(teiChildDeclaration).ParsePersistence()
+	if err != nil {
+		t.Fatalf("the child declaration does not parse: %v", err)
+	}
+
+	// The model states no mapping and no reference: both come from the declarations.
+	model := threeelement.NewThreeElementModel("sales-core", "Sales core")
+	model.DataElements = []threeelement.DataElement{
+		{ID: "sales.order", Name: "Order", Attributes: []threeelement.DataAttribute{
+			{ID: "sales.order.order_id", Name: "Order ID", Type: "text"},
+			{ID: "sales.order.customer_id", Name: "Customer ID", Type: "text"},
+		}},
+		{ID: "sales.customer", Name: "Customer", Attributes: []threeelement.DataAttribute{
+			{ID: "sales.customer.customer_id", Name: "Customer ID", Type: "text"},
+		}},
+	}
+	applied := ApplyPersistenceDeclarations(model,
+		[]persistence.Mapping{parentMapping, childMapping})
+	if len(applied.UnresolvedRefs) != 0 {
+		t.Fatalf("the reference did not resolve: %+v", applied.UnresolvedRefs)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	var actual string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil {
+		t.Fatalf("current_database: %v", err)
+	}
+	if actual != databaseName {
+		t.Fatalf("connected to %q, want %q", actual, databaseName)
+	}
+
+	drops := []string{
+		"drop table if exists tei_three_element_fk_orders",
+		"drop table if exists tei_three_element_fk_customers",
+	}
+	for _, statement := range drops {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("drop: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range drops {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+	// The child table is created WITHOUT the constraint, which is what a source that does
+	// not enforce it looks like: a dangling reference can exist and the read must find it.
+	for _, statement := range []string{
+		`create table tei_three_element_fk_customers ("customerId" varchar)`,
+		`create table tei_three_element_fk_orders ("orderId" varchar, "customerId" varchar)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_three_element_fk_customers ("customerId") values ('c-1')`); err != nil {
+		t.Fatalf("insert parent: %v", err)
+	}
+	// o-1 references c-1 (exists); o-2 references c-9 (does not).
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_three_element_fk_orders ("orderId", "customerId") values
+		 ('o-1', 'c-1'), ('o-2', 'c-9')`); err != nil {
+		t.Fatalf("insert child: %v", err)
+	}
+
+	dataset, _, err := threeelementpg.ReadRows(ctx, db, applied.Model,
+		threeelementpg.ReadOptions{RowsPerElement: 100})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if len(dataset.Rows) != 3 {
+		t.Fatalf("read %d row(s), want 3 (one parent, two children)", len(dataset.Rows))
+	}
+
+	report := threeelement.CheckRows(applied.Model, dataset)
+	found := false
+	for _, finding := range report.Findings {
+		if finding.Obligation != threeelement.ObligationForeignKeyResolves {
+			continue
+		}
+		found = true
+		if finding.Verdict != threeelement.RowVerdictViolated {
+			t.Fatalf("the dangling reference read from the table is %q, want violated",
+				finding.Verdict)
+		}
+	}
+	if !found {
+		t.Fatalf("no finding is stated for the declared reference")
+	}
+}

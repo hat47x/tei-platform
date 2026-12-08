@@ -103,6 +103,22 @@ violated: 1 | satisfied: 2
 
 **キーは満たされ、宣言した一意制約だけが破られている**——キーだけを見ていた頃はこの違反を見られなかった。制御実行で確かめた: 制約の判定を外すと `TestRowCheckJudgesADeclaredUniqueConstraint` が「no finding is stated for the declared unique constraint」で落ちる。
 
+## 宣言された外部参照を実DBで観測した（同じ使い捨てクラスタ）
+
+TEI の宣言は外部参照も述べられる（`foreign-key <name> { source … references … target … }`）。三要素モデルは `foreignKeys` と義務種別 `declared-foreign-key-resolves` を持ち、行判定が「子の値に親が無い」を見つけられるようになった。
+
+2つの宣言（子＝注文、親＝顧客）を同じモデルに適用し、実DBの2表を読んだ。子の表は制約を課さずに作った（制約を課す源では違反が存在できないため）。実測:
+
+```
+--- PASS: TestReadDeclaredReferenceAgainstRealPostgres
+# o-1 -> c-1（親あり）, o-2 -> c-9（親なし）を読み、
+# declared-foreign-key-resolves が violated
+```
+
+**親の行集合が無いときは not-evaluable** になる（空の親集合は何も決めないので、satisfied と言えば見ずに解決したと主張することになる）。制御実行で確かめた: 親が無いときに violated とする実装へ変えると `TestRowCheckCannotJudgeAReferenceWithoutParentRows` が落ちる。
+
+CLI の `-persist-file` は1ファイル1宣言なので、他の mapping を指す参照は `UnresolvedRefs` として名指される（名前から対象を推測しない）。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。

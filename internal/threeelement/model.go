@@ -100,12 +100,27 @@ type DataElement struct {
 	// without this the row check had no way to know it: the key was the only thing it
 	// could test for uniqueness.
 	UniqueConstraints []UniqueConstraint `json:"uniqueConstraints,omitempty"`
+	// ForeignKeys are the references this element's rows make into another element's
+	// rows. Without this the row check could not tell that a child value has no parent,
+	// so a dangling reference read as ordinary data.
+	ForeignKeys []ForeignKeyConstraint `json:"foreignKeys,omitempty"`
 }
 
 // UniqueConstraint is one declared attribute set that must not repeat.
 type UniqueConstraint struct {
 	// Attributes are the attribute identities that together must be unique.
 	Attributes []string `json:"attributes"`
+}
+
+// ForeignKeyConstraint is one declared reference from this element's rows to another
+// element's rows.
+type ForeignKeyConstraint struct {
+	// Attributes are the attribute identities whose values must exist in the target.
+	Attributes []string `json:"attributes"`
+	// TargetDataID identifies the Data element the values must exist in.
+	TargetDataID string `json:"targetDataId"`
+	// TargetAttributes are the target attributes the values are matched against.
+	TargetAttributes []string `json:"targetAttributes"`
 }
 
 // DataAttribute describes one field of a DataElement.

@@ -213,9 +213,10 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	for _, status := range ObligationStatuses() {
 		publishedStatuses[status] = true
 	}
-	if len(publishedKinds) != 8 {
-		t.Fatalf("ObligationKinds has %d values, want 8: the six declaration kinds plus the "+
-			"cross reference kind and the declared unique constraint kind", len(publishedKinds))
+	if len(publishedKinds) != 9 {
+		t.Fatalf("ObligationKinds has %d values, want 9: the six declaration kinds plus the "+
+			"cross reference kind, the declared unique constraint kind and the declared "+
+			"foreign key kind", len(publishedKinds))
 	}
 	if len(publishedStatuses) != 3 {
 		t.Fatalf("ObligationStatuses has %d values, want 3", len(publishedStatuses))
@@ -258,6 +259,11 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	// constraint a source can state on a column that is not the primary key.
 	model.DataElements[0].UniqueConstraints = []UniqueConstraint{
 		{Attributes: []string{"orderId"}},
+	}
+	// A declared reference into another declared element, so that kind is emitted too.
+	model.DataElements[0].ForeignKeys = []ForeignKeyConstraint{
+		{Attributes: []string{"orderId"}, TargetDataID: "line",
+			TargetAttributes: []string{"orderId"}},
 	}
 
 	report := DiscoverObligations(model)

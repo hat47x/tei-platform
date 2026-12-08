@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/threeelement"
 )
@@ -37,10 +38,21 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 
 	// Build the declarations the mapping states, keyed by Data element identity and then
 	// by attribute identity.
+	unresolved := []UnresolvedReference{}
 	tables := map[string]string{}
 	columns := map[string]map[string]DeclaredColumn{}
 	primaryKeys := map[string][]string{}
 	uniqueConstraints := map[string][][]string{}
+	foreignKeys := map[string][]threeelement.ForeignKeyConstraint{}
+	// The referenced mapping's identity resolves to a semantic Data through this lookup.
+	// A reference to a mapping that is not among the mappings given here cannot be
+	// resolved, and guessing the target from a name would invent a declaration.
+	semanticByMapping := map[string]string{}
+	for i := range mappings {
+		semanticByMapping[strings.TrimSpace(string(mappings[i].ID))] =
+			strings.TrimSpace(string(mappings[i].SemanticData))
+	}
+
 	for i := range mappings {
 		mapping := mappings[i]
 		dataID := strings.TrimSpace(string(mapping.SemanticData))
@@ -74,6 +86,34 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 				}
 			}
 			uniqueConstraints[dataID] = byKey
+		}
+		if len(mapping.ForeignKeys) > 0 {
+			references := make([]threeelement.ForeignKeyConstraint, 0, len(mapping.ForeignKeys))
+			for _, reference := range mapping.ForeignKeys {
+				attributes := trimIDs(reference.Attributes)
+				targetAttributes := trimIDs(reference.ReferencedAttributes)
+				if len(attributes) == 0 || len(targetAttributes) == 0 {
+					continue
+				}
+				targetDataID := semanticByMapping[strings.TrimSpace(string(reference.ReferencedMapping))]
+				if targetDataID == "" {
+					unresolved = append(unresolved, UnresolvedReference{
+						DataID:            dataID,
+						Attributes:        attributes,
+						ReferencedMapping: strings.TrimSpace(string(reference.ReferencedMapping)),
+						Reason:            "the referenced mapping is not among the mappings given, so the target Data cannot be resolved",
+					})
+					continue
+				}
+				references = append(references, threeelement.ForeignKeyConstraint{
+					Attributes:       attributes,
+					TargetDataID:     targetDataID,
+					TargetAttributes: targetAttributes,
+				})
+			}
+			if len(references) > 0 {
+				foreignKeys[dataID] = references
+			}
 		}
 		if len(mapping.PrimaryKey) > 0 {
 			key := make([]string, 0, len(mapping.PrimaryKey))
@@ -156,6 +196,12 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 			element.UniqueConstraints = constraints
 		}
 
+		// The declared references become the model's, so the row check can tell that a
+		// child value has no parent.
+		if declared, ok := foreignKeys[element.ID]; ok && len(declared) > 0 {
+			element.ForeignKeys = declared
+		}
+
 		element.Attributes = attributes
 		out.DataElements[i] = element
 	}
@@ -177,8 +223,19 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 	sort.Slice(keyDisagreements, func(i, j int) bool {
 		return keyDisagreements[i].DataID < keyDisagreements[j].DataID
 	})
+	sort.Slice(unresolved, func(i, j int) bool {
+		if unresolved[i].DataID != unresolved[j].DataID {
+			return unresolved[i].DataID < unresolved[j].DataID
+		}
+		return unresolved[i].ReferencedMapping < unresolved[j].ReferencedMapping
+	})
 
-	return Applied{Model: out, Unmatched: unmatched, KeyDisagreements: keyDisagreements}
+	return Applied{
+		Model:            out,
+		Unmatched:        unmatched,
+		UnresolvedRefs:   unresolved,
+		KeyDisagreements: keyDisagreements,
+	}
 }
 
 // Unmatched is a persistence mapping that names a Data element the model does not
@@ -207,9 +264,40 @@ type Applied struct {
 	// Unmatched names the declarations that identify a Data element the model does not
 	// declare.
 	Unmatched []Unmatched
+	// UnresolvedRefs names the declared references whose target mapping was not among the
+	// mappings given, so the target Data could not be resolved.
+	UnresolvedRefs []UnresolvedReference
 	// KeyDisagreements names the elements whose key the model states differently from the
 	// declaration. Neither side is preferred.
 	KeyDisagreements []KeyDisagreement
+}
+
+// UnresolvedReference is a declared reference whose target mapping is not among the
+// mappings given, so the target Data cannot be resolved.
+type UnresolvedReference struct {
+	DataID            string   `json:"dataId"`
+	Attributes        []string `json:"attributes"`
+	ReferencedMapping string   `json:"referencedMapping"`
+	Reason            string   `json:"reason"`
+}
+
+// DescribeUnresolvedReference renders one unresolved reference as a line.
+func DescribeUnresolvedReference(r UnresolvedReference) string {
+	return fmt.Sprintf("%s: reference %v targets mapping %s, which was not given (%s)",
+		r.DataID, r.Attributes, r.ReferencedMapping, r.Reason)
+}
+
+// trimIDs trims each identity and drops empty ones, so a declaration with trailing spaces
+// still matches.
+func trimIDs(ids []core.CanonicalID) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(string(id))
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // KeyDisagreement is a key the model states differently from TEI's declaration.

@@ -388,3 +388,141 @@ func TestApplyWithoutUniqueConstraintsAddsNone(t *testing.T) {
 		t.Fatalf("constraints invented: %+v", applied.Model.DataElements[0].UniqueConstraints)
 	}
 }
+
+// A declared reference names the MAPPING it points at, not the semantic data, so the target
+// Data is resolved from the mappings given. Carrying it lets the row check tell that a
+// child value has no parent.
+func TestApplyCarriesADeclaredReference(t *testing.T) {
+	parent := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.customer"),
+		SemanticData: core.CanonicalID("sales.customer"),
+		Table:        "public.xtea_customers",
+		PrimaryKey:   []core.CanonicalID{core.CanonicalID("sales.customer.customer_id")},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.customer.customer_id"), Column: "customer_id"},
+		},
+	}
+	child := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		PrimaryKey:   []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+		ForeignKeys: []persistence.ForeignKeyMapping{
+			{
+				Name:                 "order_customer",
+				Attributes:           []core.CanonicalID{core.CanonicalID("sales.order.status")},
+				ReferencedMapping:    core.CanonicalID("sales_core.customer"),
+				ReferencedAttributes: []core.CanonicalID{core.CanonicalID("sales.customer.customer_id")},
+			},
+		},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
+			{Attribute: core.CanonicalID("sales.order.status"), Column: "status"},
+		},
+	}
+
+	model := probeModel()
+	// The target element must exist for the reference to resolve.
+	model.DataElements = append(model.DataElements, threeelement.DataElement{
+		ID: "sales.customer", Name: "Customer",
+		Attributes: []threeelement.DataAttribute{
+			{ID: "sales.customer.customer_id", Name: "Customer ID", Type: "text"},
+		},
+	})
+
+	applied := ApplyPersistenceDeclarations(model, []persistence.Mapping{parent, child})
+	if len(applied.UnresolvedRefs) != 0 {
+		t.Fatalf("unresolved references = %+v, want none", applied.UnresolvedRefs)
+	}
+
+	var order *threeelement.DataElement
+	for i := range applied.Model.DataElements {
+		if applied.Model.DataElements[i].ID == "sales.order" {
+			order = &applied.Model.DataElements[i]
+		}
+	}
+	if order == nil || len(order.ForeignKeys) != 1 {
+		t.Fatalf("the declared reference was not carried: %+v", order)
+	}
+	reference := order.ForeignKeys[0]
+	if reference.TargetDataID != "sales.customer" {
+		t.Fatalf("target = %q, want sales.customer", reference.TargetDataID)
+	}
+	if len(reference.TargetAttributes) != 1 ||
+		reference.TargetAttributes[0] != "sales.customer.customer_id" {
+		t.Fatalf("target attributes = %v", reference.TargetAttributes)
+	}
+
+	// The obligation list states the reference.
+	obligations := threeelement.DiscoverObligations(applied.Model)
+	stated := false
+	for _, obligation := range obligations.Obligations {
+		if obligation.Kind == threeelement.ObligationForeignKeyResolves &&
+			obligation.SubjectID == "sales.order" {
+			stated = true
+		}
+	}
+	if !stated {
+		t.Fatalf("the declared reference yielded no obligation")
+	}
+}
+
+// A reference to a mapping that was not among the mappings given cannot be resolved, and
+// guessing the target from a name would invent a declaration. It is reported instead.
+func TestApplyReportsAReferenceWhoseTargetWasNotGiven(t *testing.T) {
+	child := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		ForeignKeys: []persistence.ForeignKeyMapping{
+			{
+				Name:                 "order_customer",
+				Attributes:           []core.CanonicalID{core.CanonicalID("sales.order.status")},
+				ReferencedMapping:    core.CanonicalID("sales_core.customer"),
+				ReferencedAttributes: []core.CanonicalID{core.CanonicalID("sales.customer.customer_id")},
+			},
+		},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.status"), Column: "status"},
+		},
+	}
+
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{child})
+	if len(applied.UnresolvedRefs) != 1 {
+		t.Fatalf("unresolved references = %+v, want one", applied.UnresolvedRefs)
+	}
+	unresolved := applied.UnresolvedRefs[0]
+	if unresolved.DataID != "sales.order" {
+		t.Fatalf("dataId = %q", unresolved.DataID)
+	}
+	if unresolved.ReferencedMapping != "sales_core.customer" {
+		t.Fatalf("referencedMapping = %q", unresolved.ReferencedMapping)
+	}
+	if unresolved.Reason == "" {
+		t.Fatalf("the unresolved reference states no reason")
+	}
+	// And no reference is invented on the model.
+	for _, element := range applied.Model.DataElements {
+		if element.ID == "sales.order" && len(element.ForeignKeys) != 0 {
+			t.Fatalf("a reference was invented: %+v", element.ForeignKeys)
+		}
+	}
+	if line := DescribeUnresolvedReference(unresolved); line == "" {
+		t.Fatalf("DescribeUnresolvedReference returned an empty line")
+	}
+}
+
+// A reference naming no attribute states nothing to resolve, so it yields nothing.
+func TestApplyIgnoresAReferenceWithNoAttributes(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		ForeignKeys:  []persistence.ForeignKeyMapping{{Name: "empty"}},
+	}
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	if len(applied.UnresolvedRefs) != 0 || len(applied.Model.DataElements[0].ForeignKeys) != 0 {
+		t.Fatalf("an empty reference produced something: %+v %+v",
+			applied.UnresolvedRefs, applied.Model.DataElements[0].ForeignKeys)
+	}
+}
