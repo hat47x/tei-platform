@@ -37,7 +37,7 @@ func TestGraphCommandProjectsTheReferenceWorkspace(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0: %s", code, text)
 	}
-	if envelope["schemaVersion"] != "tei.cli.graph/v0" {
+	if envelope["schemaVersion"] != "tei.cli.graph/v1" {
 		t.Fatalf("schemaVersion = %v", envelope["schemaVersion"])
 	}
 	if envelope["ok"] != true {
