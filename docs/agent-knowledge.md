@@ -1,4 +1,4 @@
-# 開発知識の蓄積と自律開発
+﻿# 開発知識の蓄積と自律開発
 
 [AGENTS.md](../AGENTS.md)から参照する。開発の途中で得た知見を、次の担当が再利用できる形に育てるための規約と索引である。個々の作業の履歴や製品仕様の第二の正本は作らない。文書の書き方・構成は[文書品質](documentation-quality.md)と[命名規則](naming.md)、作業の進め方は[作業ガイド](agent-development-guide.md)に従う。
 
@@ -110,6 +110,8 @@
 | 規則は、規則が観測できる試験を書くまで「動いているように見える」だけである。能力依存の候補選択は「新しい版を選ぶ」と設計に書いたが、実装は ID を第一キーに並べていたため、alphabetically 早期のベンダーの古い版が選ばれ続けていた。規則（設計文書 §2）と実装の乖離は、**規則が適用された結果を観測する試験**でしか見つからない（2026-12-07、能力依存の境界試験 #7615） | 2026-12-07、`plan/design/PLUGIN_CAPABILITY_SELECTION_RULE_2026-12-06.md` §2、`internal/plugin/capability_boundary_test.go` |
 | 宣言を検査する仕組みを足す・直すとき | §2の3項目（実データで走らせる／同じ種類の検査を別の軸で比べる／provider もまた経路）。**合成試験の緑は偽陽性を排除しない。実 Workspace で走らせ、発火する形を持つ件数まで数える。** 実例: [#7673](https://github.com/hat47x/tei-platform/pull/7673)・[#7685](https://github.com/hat47x/tei-platform/pull/7685)・[#7696](https://github.com/hat47x/tei-platform/pull/7696)。**新しい検査を足す前に、そのパッケージがファイル数上限に達していないかを見る**（`tools/repository-plan-check/package_size.go`。上限ちょうどのパッケージへ1ファイル足すと、検査が正しくてもリポジトリ健全性が落ちる） |
 | provider を変える・provider の拒否を数えるとき | **`tei validate` が `ok` でも `tei desired-schema -provider X` が拒む宣言が在る。** provider の `fmt.Errorf` を数え、まず「静的な宣言」と「変更（migration）」に分ける。静的な拒否は検証の層へ移せる。移せないものは「検証の対象外」と書く。根拠と実測: [#7708](https://github.com/hat47x/tei-platform/pull/7708)・[#7720](https://github.com/hat47x/tei-platform/pull/7720)・[#7733](https://github.com/hat47x/tei-platform/pull/7733)、[経路間の機能同等性 §1.2](../plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md) |
+| CLIワーカーへ委任した実装の検証で、既定のGoビルドキャッシュが拒否される | 2026-12-09、Codex CLI（`--sandbox workspace-write`）へ委任した実装の `go test`・`go build` が **5回の委任すべて**で `open C:\Users\yhata\AppData\Local\go-build\…: Access is denied. FAIL … [setup failed]` と落ちた。**パッケージのコンパイルの前に**キャッシュへの読み書きが拒まれるので、ワーカーのコードが原因ではなく、検証が1往復余計に消える。**仕様書に回避を先に書く**: 検証コマンドの前に `$env:GOCACHE = Join-Path $env:TEMP '<作業名>-go-cache'` を置くと、ワーカーは1回で通る（書かない場合も、ワーカーは失敗を解析して自力で同じ回避に到達した——ただし往復が1回増える）。適用限界: Codex側のサンドボックス設定の変更で消える。根拠: #7845・#7857・#7863 の委任セッション（2026-12-09） |
+| 自分の複数PRを統合する前に、組み合わせた状態をscratchのbranchで検証する | 同じ領域へ並行して出した自分のPRが5本に達したとき（2026-12-09、`internal/reportmedia` への帳票系5本）、**PRごとのCIは green でも、組み合わせた状態は誰も検証していない**。全branchをscratchのbranchへ順にマージして `go build`＋対象パッケージの試験を走らせると、(1) **2本のPRが設計文書の同じ箇所（§5.3の「残り」と§4の表）を編集して conflict** になる（どちらが先に統合されても、もう片方のrebaseが同じ競合を踏む。解決を先に作っておけば再baseが1手順になる）、(2) **PR #7857の検証範囲に無かったCLI試験が破れている**ことがCIの前に分かった（`TestViewPDFBookAddsACoverAndContents` が書籍の索引頁の追加で頁数前提を外れた。パッケージ試験だけ直してCLI試験を走らせていなかった）。直しは**破れの元のPRへ戻してから**統合する——直しを先に統合される側へ積むと、後続のPRの差分の意味が変わる。限界: プレビューはマージ順に依存し、実DB・実Chromeの必須チェックは別経路のまま。根拠: #7845・#7857・#7863・#7848・#7864 の統合プレビュー（2026-12-09） |
 
 ## 5. 運用の改善
 
