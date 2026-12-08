@@ -58,7 +58,7 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 				if !declared {
 					return input, fmt.Errorf("validation %s reads attribute %s, which the Workspace does not declare", rule.ID, rule.Attribute)
 				}
-				if attributeType != "std.decimal" {
+				if !isNumericCType(attributeType) {
 					return input, fmt.Errorf("validation %s is a positive rule over %s, which cemit does not generate", rule.ID, attributeType)
 				}
 				input.Rules = append(input.Rules, cemit.Rule{Validation: rule, AttributeType: attributeType})
@@ -66,6 +66,17 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 				implementation, selected := implementations[rule.Operator]
 				if !selected {
 					return cemit.Input{}, fmt.Errorf("validation %s uses operator %s with no implementation selection", rule.ID, rule.Operator)
+				}
+				// The built-in non-negative implementation lowers as its own
+				// C kind: it accepts zero, which the positive kind does not.
+				if implementation == "tei.number.non-negative" {
+					if !isNumericCType(types[rule.Attribute]) {
+						return input, fmt.Errorf("validation %s is a non-negative rule over %s, which cemit does not generate", rule.ID, types[rule.Attribute])
+					}
+					input.Rules = append(input.Rules, cemit.Rule{
+						Validation: rule, AttributeType: types[rule.Attribute], NonNegative: true,
+					})
+					continue
 				}
 				if implementation != "tei.number.within" {
 					return cemit.Input{}, fmt.Errorf("validation %s selects implementation %s, which cemit does not generate", rule.ID, implementation)
@@ -79,8 +90,8 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 						high = core.CanonicalID(assignment.Value)
 					}
 				}
-				if types[rule.Attribute] != "std.decimal" || types[high] != "std.decimal" {
-					return input, fmt.Errorf("validation %s requires resolved std.decimal value and high attributes", rule.ID)
+				if !isNumericCType(types[rule.Attribute]) || !isNumericCType(types[high]) {
+					return input, fmt.Errorf("validation %s requires resolved numeric value and high attributes", rule.ID)
 				}
 				var operator semantic.Operator
 				for _, candidate := range loaded.World.Semantics {
@@ -160,4 +171,18 @@ func slicesClone[T any](values []T) []T {
 	out := make([]T, len(values))
 	copy(out, values)
 	return out
+}
+
+// isNumericCType reports whether a declared attribute type is one of the
+// numeric roots the C bundle represents. The evaluator carries every number
+// as a rational, and the C decimal is a fixed-point 96-bit at the generation's
+// scale, so std.integer and std.money lower to the same representation as
+// std.decimal: what differs is how a host reads the value, which the caller
+// does with the parser for the declared type.
+func isNumericCType(id core.CanonicalID) bool {
+	switch id {
+	case "std.integer", "std.decimal", "std.money":
+		return true
+	}
+	return false
 }

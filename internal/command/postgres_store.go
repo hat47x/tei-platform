@@ -70,6 +70,22 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		return Result{}, err
 	}
 
+	// The caller's rows are detail lines of the parent the effect names. They
+	// join the same save unit, so a failure in any row leaves no row behind.
+	// The detail Data is the relation target the pattern's header-detail
+	// contract names; without one, rows have nowhere declared to go.
+	if len(request.Rows) > 0 {
+		rowsTarget, ok := headerDetailChildData(e.World, request.Application, request.Pattern, capability.Effect.Data)
+		if !ok {
+			return Result{}, fmt.Errorf("%s declares no header-detail relation to a detail Data, so rows have nowhere to be applied", capability.Effect.Data)
+		}
+		children, err := postgresRowsToChildren(e.World, capability.Effect.Data, rowsTarget, request.Rows)
+		if err != nil {
+			return Result{}, err
+		}
+		change.Children = append(change.Children, children...)
+	}
+
 	// An update must not change an attribute the meaning declares immutable.
 	// The reference executor refuses this (checkImmutableInputs); a route that
 	// skipped it would let the same accepted Application change a different set
@@ -454,4 +470,167 @@ func PostgresMappingsFromWorld(world ir.World) ([]saveunit.PostgresStoreMapping,
 		return out[i].Mapping.SemanticData < out[j].Mapping.SemanticData
 	})
 	return out, nil
+}
+
+// PostgresRowsToChanges converts the caller's detail rows into EntityChange
+// values that can join a parent's save unit. The caller names the detail Data
+// (rowsTarget), because which Data the rows belong to is business intent the
+// model does not derive for it. It is the exported form of the executor's rows
+// assembly, so a caller that builds its save unit directly shares the same row
+// contract as the executor path.
+func PostgresRowsToChanges(world ir.World, parentData, rowsTarget core.CanonicalID, rows []map[string]string) ([]saveunit.EntityChange, error) {
+	return postgresRowsToChildren(world, parentData, rowsTarget, rows)
+}
+
+// PostgresRowKindReserved is the reserved key inside one row's map that names
+// the row's operation. Every other key is an attribute's local name.
+const PostgresRowKindReserved = "_kind"
+
+// rowKindOf reads a row's operation. A row without the reserved key is an
+// update when it carries key values that address an existing row, but the
+// caller must state the operation explicitly: a guessed default hides whether
+// the row was meant to exist.
+func rowKindOf(row map[string]string) (string, bool, error) {
+	kind, present := row[PostgresRowKindReserved]
+	if !present {
+		return "", false, fmt.Errorf("the reserved key %s, which names the row's operation (create, update or delete), is missing", PostgresRowKindReserved)
+	}
+	switch kind {
+	case "create", "update", "delete":
+		return kind, true, nil
+	default:
+		return "", false, fmt.Errorf("the row kind %q is not one of create, update, delete", kind)
+	}
+}
+
+// postgresRowsToChildren converts the caller's rows into EntityChange children
+// of the parent change. rowsTarget names the detail Data; the persistence
+// mapping and the key attributes come from that declaration.
+func postgresRowsToChildren(world ir.World, parentData, rowsTarget core.CanonicalID, rows []map[string]string) ([]saveunit.EntityChange, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	_ = parentData
+	childData := rowsTarget
+	mapping, ok := persistenceMappingFor(world, childData)
+	if !ok {
+		return nil, fmt.Errorf("%s has no persistence mapping, so the rows have nowhere to be applied", childData)
+	}
+	keyAttributes := keyAttributesFor(world, childData, mapping)
+	if len(keyAttributes) == 0 {
+		return nil, fmt.Errorf("%s declares no candidate key and no primary key, so a row cannot be addressed", childData)
+	}
+	attributes := dataAttributes(world, childData)
+
+	children := make([]saveunit.EntityChange, 0, len(rows))
+	for i, row := range rows {
+		change, err := postgresRowToChange(childData, attributes, keyAttributes, row)
+		if err != nil {
+			return nil, fmt.Errorf("row %d: %w", i+1, err)
+		}
+		children = append(children, *change)
+	}
+	return children, nil
+}
+
+// postgresRowToChange converts one caller row into one EntityChange. Every
+// field name must be a local name of the child Data's attributes; a name
+// outside the meaning is refused, not silently dropped.
+func postgresRowToChange(data core.CanonicalID, attributes map[core.CanonicalID]semantic.Attribute, keyAttributes []core.CanonicalID, row map[string]string) (*saveunit.EntityChange, error) {
+	kindName, _, err := rowKindOf(row)
+	if err != nil {
+		return nil, err
+	}
+	resolve := func(values map[string]string) (map[core.CanonicalID]string, error) {
+		out := make(map[core.CanonicalID]string, len(values))
+		for name, value := range values {
+			if name == PostgresRowKindReserved {
+				continue
+			}
+			attribute, ok := localNameMatch(attributes, name)
+			if !ok {
+				return nil, fmt.Errorf("%s is not an attribute of %s", name, data)
+			}
+			out[attribute] = value
+		}
+		return out, nil
+	}
+	keyValues, err := resolve(row)
+	if err != nil {
+		return nil, err
+	}
+	parts := make([]string, 0, len(keyAttributes))
+	for _, attribute := range keyAttributes {
+		value, provided := keyValues[attribute]
+		if !provided {
+			return nil, fmt.Errorf("%s needs the key value of %s to address a row", data, attribute)
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s", localAttributeName(attribute), value))
+	}
+	key := strings.Join(parts, "/")
+
+	var kind saveunit.ChangeKind
+	switch kindName {
+	case "create":
+		kind = saveunit.ChangeKindCreate
+	case "update":
+		kind = saveunit.ChangeKindUpdate
+	case "delete":
+		kind = saveunit.ChangeKindDelete
+	}
+
+	fields := saveunit.PatchSet{}
+	if kind != saveunit.ChangeKindDelete {
+		keySet := map[core.CanonicalID]bool{}
+		for _, attribute := range keyAttributes {
+			keySet[attribute] = true
+		}
+		for attribute, value := range keyValues {
+			// The key values are already in the change's Key; putting them in
+			// the fields too would read as changing the business key, which is
+			// a delete plus a create, not an update.
+			if keySet[attribute] && kind == saveunit.ChangeKindUpdate {
+				continue
+			}
+			bound := value
+			fields[string(attribute)] = saveunit.FieldChange{Value: &bound}
+		}
+	}
+	return &saveunit.EntityChange{Data: data, Kind: kind, Key: key, Fields: fields}, nil
+}
+
+// headerDetailChildData returns the detail Data the application's pattern
+// declares for the parent's relation. The pattern names the relation (for
+// example "school.course.enrollments"); the semantic relation's target is the
+// detail Data. A pattern without a relation is refused: which rows go where
+// would be a guess.
+func headerDetailChildData(world ir.World, applicationID, patternID, parentData core.CanonicalID) (core.CanonicalID, bool) {
+	var relationID core.CanonicalID
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for i := range app.Patterns {
+			if app.Patterns[i].ID == patternID {
+				relationID = app.Patterns[i].Relation
+				break
+			}
+		}
+	}
+	if relationID == "" {
+		return "", false
+	}
+	for _, namespace := range world.Semantics {
+		for _, entity := range namespace.Data {
+			if entity.ID != parentData {
+				continue
+			}
+			for _, relation := range entity.Relations {
+				if relation.ID == relationID {
+					return relation.Target, true
+				}
+			}
+		}
+	}
+	return "", false
 }

@@ -1,0 +1,54 @@
+namespace game
+
+// The value kinds a game world holds. These are the kinds the read-only
+// adapters below can transfer from an engine or from an exported replay; a
+// kind missing here is a kind the probe refuses to guess.
+type EntityId from std.identifier
+type Tick from std.integer
+type Seconds from std.decimal
+type Stamina from std.decimal
+type Health from std.decimal
+type PositionMetres from std.decimal
+type ModeName from std.code
+
+// A world snapshot: what is true at one tick. TEI records the shape and the
+// identity of each actor. Ranges, finiteness and "this value at this tick" are
+// checked by the probe, not by the declaration.
+data ActorState {
+    attribute actorId type game.entity_id required immutable
+    attribute atTick type game.tick required immutable
+    attribute stamina type game.stamina required
+    attribute health type game.health required
+    attribute xMetres type game.position_metres required
+    attribute yMetres type game.position_metres required
+    attribute mode type game.mode_name required
+}
+
+// Every actor present at one tick. A missing entry is a known gap the caller
+// must state; the DSL cannot say "this relation has no member".
+data WorldSnapshot {
+    attribute snapshotId type std.identifier required immutable
+    attribute atTick type game.tick required immutable
+    relation actors to game.actor_state many
+}
+
+// The transition of one actor between two ticks. The DSL can name the states
+// and the pair of ticks; it cannot say the transition is legal.
+data ActorTransition {
+    attribute transitionId type std.identifier required immutable
+    attribute actorId type game.entity_id required immutable
+    attribute fromTick type game.tick required
+    attribute toTick type game.tick required
+    attribute fromMode type game.mode_name required
+    attribute toMode type game.mode_name required
+}
+
+capability game.world.record_snapshot {
+    input snapshot game.world_snapshot
+    output game.world_snapshot
+}
+
+capability game.world.record_transition {
+    input transition game.actor_transition
+    output game.actor_transition
+}

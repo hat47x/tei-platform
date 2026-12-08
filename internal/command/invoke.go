@@ -18,6 +18,15 @@ type Request struct {
 	Pattern     core.CanonicalID  `json:"pattern"`
 	Capability  core.CanonicalID  `json:"capability"`
 	Inputs      map[string]string `json:"inputs,omitempty"`
+	// Rowsは、親1件に明細行が付く保存（save_collection）の明細行である。
+	// 一つの map が一行を表し、キーは属性の局所名（"line_no" など）、値は
+	// 文字列の属性値である。予約名 "_kind" は行の操作を表し、create・update・
+	// delete のいずれかを取る。親の属性値は Inputs に置き、明細の属性値は
+	// ここに置くので、同じ名前の属性が両方に現れても混同されない。
+	//
+	// 行の適用の意味は差分である。明示した削除操作（_kind=delete）だけが
+	// 行を消し、渡さなかった行を勝手に消さない。
+	Rows []map[string]string `json:"rows,omitempty"`
 }
 
 // Resultは、Commandの正常終了で得られる業務上の結末と効果である。
