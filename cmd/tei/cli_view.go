@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -158,12 +159,19 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown, before running it under -lifecycle-owner and -lifecycle-generation")
 	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
 	reportFont := fs.String("report-font", "", "with -format pdf, a TrueType font file (.ttf) to embed for text the built-in faces cannot carry; the caller is responsible for the font license")
-	reportIssuedAt := fs.String("report-issued-at", "", "record the issuance of the rendered medium at this moment (RFC 3339); the issued bytes carry the issuance identity")
+	reportIssuedAt := fs.String("report-issued-at", "", "record the issuance of the rendered medium at this moment (RFC 3339); the issued bytes carry the issuance identity and the face that carried the text")
+	reportDeliveryID := fs.String("report-delivery-id", "", "with -report-inquiry, the delivery whose outcome the inquiry asks about")
+	reportDeliveryChain := fs.String("report-delivery-chain", "", "with -report-inquiry, the file holding the recorded delivery chain (JSON)")
+	reportIssuanceChain := fs.String("report-issuance-chain", "", "with -report-inquiry, the file holding the recorded issuance chain (JSON)")
+	reportInquiry := fs.Bool("report-inquiry", false, "print the inquiry about one unconfirmed delivery instead of rendering a medium; needs -report-delivery-id, -report-delivery-chain and -report-issuance-chain")
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
 	fs.Var(&inputPairs, "input", "command input as name=value; repeatable")
 	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
+	// The inquiry is a print-out, not a render: it reads the delivery records a
+	// caller keeps and answers what is known. It needs no -workspace and no
+	// -pattern, so it runs before those guards and is checked here.
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "view")
@@ -174,6 +182,12 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	// Each guard names the flag that is wrong. One shared message over a chain of
 	// this length told a caller who had passed exactly one selector that they
 	// had passed more than one, which is the opposite of their argv.
+	if *reportInquiry {
+		if *reportDeliveryID == "" {
+			return fail("INVALID_ARGUMENT", "view -report-inquiry requires -report-delivery-id", 2)
+		}
+		return printDeliveryInquiry(out, *reportDeliveryID, *reportDeliveryChain, *reportIssuanceChain, fail)
+	}
 	switch {
 	case fs.NArg() != 0:
 		return fail("INVALID_ARGUMENT", "view does not take positional arguments", 2)
@@ -691,6 +705,30 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
+		// The template check runs before the render: a required field the
+		// document does not carry would print as missing, and a reader could not
+		// tell a business gap from a forgotten fetch. The check names the fields
+		// instead, and the caller decides whether to render anyway.
+		//
+		// The check runs only when the asset's semantics can actually be read.
+		// A missing asset, or one whose bytes cannot be read here, is not a
+		// licence question: the semantics are an extra statement about the
+		// layout, and their absence stops nothing.
+		if document.Source.Template != nil && !document.Source.Template.Missing {
+			assetPath := filepath.Join(*root, document.Source.Template.Path)
+			content, err := os.ReadFile(assetPath)
+			if err == nil {
+				semantics, err := reportmedia.TemplateSemanticsOf(*document.Source.Template, content)
+				if err == nil {
+					check := reportmedia.CheckTemplate(document, semantics)
+					if !check.OK() {
+						return fail("VIEW_FAILED",
+							"the template requires "+strings.Join(check.Missing, ", ")+
+								" which the report does not carry", 1)
+					}
+				}
+			}
+		}
 		layout := reportmedia.LayoutOptions{Book: *reportBook}
 		if *reportFont != "" {
 			if *format != "pdf" {
@@ -733,7 +771,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
-			content = append(issuanceEnvelope(issuance), content...)
+			content = append(issuanceEnvelope(issuance, rendered.Face), content...)
 		}
 		if _, err := out.Write(content); err != nil {
 			return 2, err

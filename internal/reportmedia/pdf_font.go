@@ -52,11 +52,7 @@ func hexOf(raw []byte) string {
 //  3. the CIDFont,
 //  4. the Type0 font that the page resources name.
 func fontObjects(font *embeddedFont) []string {
-	name := font.Name
-	if name == "" {
-		name = "TEIEmbeddedFont"
-	}
-	name = sanitizeFontName(name)
+	name := effectiveFontName(font)
 
 	bbox := fmt.Sprintf("[%d %d %d %d]", font.BBox[0], font.BBox[1], font.BBox[2], font.BBox[3])
 	italicAngle := 0

@@ -2,6 +2,7 @@ package etlbatchslice
 
 import (
 	"fmt"
+	"strings"
 
 	"tei/internal/failure"
 	"tei/internal/runlog"
@@ -77,6 +78,14 @@ type ResumeRequest struct {
 	RecordedRunKey string
 	RecordedStatus runlog.Status
 
+	// RecordedUnresolved is the Unresolved list the checkpoint's record carries,
+	// when it does. The recovery rule (runlog.Record.Unresolved, carried out by
+	// internal/execution.RunPlan) keeps a step whose earlier attempt ended
+	// without saying whether its effect was applied out of the next attempt
+	// until a lookup answers for it. A resume decision must not bypass that
+	// durable state, whatever class the caller claims for itself.
+	RecordedUnresolved []string
+
 	// Found is whether a journal entry was found. Its presence is deliberately
 	// not sufficient.
 	Found bool
@@ -99,6 +108,16 @@ type ResumeDecision struct {
 	// FailedConditions names every condition that did not hold, so a caller
 	// that wants all the reasons gets them instead of the first one.
 	FailedConditions []string `json:"failedConditions,omitempty"`
+	// NotCompared names the conditions the decision could not compare because
+	// one or both sides left them blank. It is different from failed: a
+	// condition that did not hold refuses the resume, a condition that was not
+	// compared grants it without vouching for it. An output the class does not
+	// produce and an output the checkpoint did not record are both blank, and
+	// the decision refuses to say they matched — "not needed" and "not
+	// observed" are different claims, and this field is where the difference
+	// stays visible (#4411 W7 acceptance: a required version left blank on
+	// both sides is not treated as a match).
+	NotCompared []string `json:"notCompared,omitempty"`
 
 	// LookupRequired is true when the class is effect-unknown or
 	// non-idempotent-effect. A resume in those classes must first ask the
@@ -133,6 +152,13 @@ const (
 	ConditionInputDigest    = "input-digest"
 	ConditionOutputVersion  = "output-generation"
 	ConditionAttemptFence   = "attempt-fence"
+	// ConditionUnresolvedSteps names the recovery rule's own state, not a
+	// version comparison: the checkpoint's record carries steps whose earlier
+	// attempt ended without saying whether their effect was applied
+	// (runlog.Record.Unresolved). The stop is the recovery rule's, carried
+	// out by internal/execution.RunPlan; this decision repeats it so a
+	// caller that consults only this answer does not bypass it.
+	ConditionUnresolvedSteps = "unresolved-steps"
 )
 
 // DecideResume decides whether an attempt may start, resume, or be refused.
@@ -176,6 +202,22 @@ func DecideResume(req ResumeRequest) ResumeDecision {
 		return decision
 	}
 
+	// The recovery rule's durable state outranks the declared class: if the
+	// recorded attempt left steps unresolved, the journal says their effects
+	// are unaccounted for, and a class claim does not unsay that. The rule
+	// (internal/execution.RunPlan's recovery, runlog.Record.Unresolved) stops
+	// before such a step until a lookup answers for each; this decision
+	// refuses rather than letting a resume skip the lookup.
+	if len(req.RecordedUnresolved) > 0 {
+		decision.Action = runlog.Refuse
+		decision.Reason = fmt.Sprintf("the recorded attempt left %d step(s) unresolved; look each one up before reprocessing (%s)",
+			len(req.RecordedUnresolved), strings.Join(req.RecordedUnresolved, ", "))
+		decision.LookupRequired = true
+		decision.EffectState = EffectNotObservable
+		decision.FailedConditions = []string{ConditionUnresolvedSteps}
+		return decision
+	}
+
 	// Classes whose effect is not observable stop here, before any condition is
 	// read as a safety argument: a matching checkpoint does not make a resent
 	// effect safe.
@@ -190,24 +232,43 @@ func DecideResume(req ResumeRequest) ResumeDecision {
 	// The conditions must all hold. A checkpoint that does not say what it read
 	// refuses a resume rather than authorizing one: "I do not know what it
 	// read" is not "it read the same".
-	var failed []string
+	var failed, notCompared []string
 	if req.RecordedRunKey != req.RunKey {
 		failed = append(failed, ConditionRunKey)
 	}
 	if req.RecordedVersion == nil {
 		failed = append(failed, ConditionPlanRevision, ConditionSourceRevision, ConditionInputDigest, ConditionOutputVersion)
 	} else {
-		if req.RecordedVersion.Plan != req.Version.Plan {
+		// The plan and source revisions are required: this slice's journal
+		// records both, and a resume over a run whose declaration or input
+		// either side does not name would continue work the earlier attempt
+		// did not describe. A blank on either side fails the condition —
+		// "neither side says" is not "both read the same" (#4411 W7
+		// acceptance).
+		if !versionsAgree(req.Version.Plan, req.RecordedVersion.Plan) {
 			failed = append(failed, ConditionPlanRevision)
 		}
-		if req.RecordedVersion.Source != req.Version.Source {
+		if !versionsAgree(req.Version.Source, req.RecordedVersion.Source) {
 			failed = append(failed, ConditionSourceRevision)
 		}
-		if req.RecordedVersion.Input != req.Version.Input {
-			failed = append(failed, ConditionInputDigest)
+		// The input digest and output generation are compared only when both
+		// sides carry them. The journal's revision columns do not include
+		// them (that shape belongs to #1130), so the usual resume over this
+		// slice's journal cannot vouch for them here — the disagreement must
+		// not be manufactured, and neither may the agreement.
+		if input, recorded := req.Version.Input, req.RecordedVersion.Input; comparableVersion(input, recorded) {
+			if input != recorded {
+				failed = append(failed, ConditionInputDigest)
+			}
+		} else {
+			notCompared = append(notCompared, ConditionInputDigest)
 		}
-		if req.RecordedVersion.Output != req.Version.Output {
-			failed = append(failed, ConditionOutputVersion)
+		if output, recorded := req.Version.Output, req.RecordedVersion.Output; comparableVersion(output, recorded) {
+			if output != recorded {
+				failed = append(failed, ConditionOutputVersion)
+			}
+		} else {
+			notCompared = append(notCompared, ConditionOutputVersion)
 		}
 	}
 	if req.RecordedAttempt != req.Attempt || req.RecordedFenceEpoch != req.FenceEpoch {
@@ -227,10 +288,28 @@ func DecideResume(req ResumeRequest) ResumeDecision {
 	decision.Attempt = req.RecordedAttempt + 1
 	decision.FenceEpoch = req.RecordedFenceEpoch + 1
 	decision.Reason = "the checkpoint agrees with this attempt on every recorded condition"
+	if len(notCompared) > 0 {
+		decision.NotCompared = notCompared
+		decision.Reason += "; not compared because one or both sides do not record them: " + joinConditions(notCompared)
+	}
 	if req.Class == ClassIdempotentWrite {
 		decision.EffectState = EffectNotObservable
 	}
 	return decision
+}
+
+// versionsAgree reports whether a required version holds: both sides must name
+// one, and the two names must be equal. A blank on either side fails the
+// condition — "neither side says" is not "both read the same".
+func versionsAgree(want, recorded string) bool {
+	return want != "" && recorded != "" && want == recorded
+}
+
+// comparableVersion reports whether a version condition can be decided at all:
+// both sides must carry a value. One that cannot is named as not compared,
+// which is neither an agreement nor a disagreement.
+func comparableVersion(want, recorded string) bool {
+	return want != "" && recorded != ""
 }
 
 // FailureKindForClass maps a class to the failure kind a failure in it would
@@ -319,6 +398,7 @@ func DecideResumeFromJournal(journal runlog.File, runKey string, req ResumeReque
 	req.RecordedStatus = last.Status
 	req.RecordedAttempt = last.Attempt
 	req.RecordedFenceEpoch = last.FenceEpoch
+	req.RecordedUnresolved = last.Unresolved
 	req.RecordedVersion = JournalVersion(last)
 	return DecideResume(req), nil
 }

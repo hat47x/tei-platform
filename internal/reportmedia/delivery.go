@@ -168,3 +168,14 @@ func (c DeliveryChain) Unknown() []Delivery {
 func deliveryID(recipient, attemptedAt string) string {
 	return fingerprintOfBytes([]byte(recipient + " at " + attemptedAt))
 }
+
+// Find returns the delivery with this identity, so an inquiry names the
+// handover it asks about rather than the first delivery of the issuance.
+func (c DeliveryChain) Find(id string) (Delivery, bool) {
+	for _, delivery := range c.Deliveries {
+		if delivery.ID == id {
+			return delivery, true
+		}
+	}
+	return Delivery{}, false
+}

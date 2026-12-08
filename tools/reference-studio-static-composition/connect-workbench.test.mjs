@@ -19,7 +19,8 @@ import {
   WORKBENCH_FOREGROUND_OPEN_HEAD, WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
   WORKBENCH_OCCURRENCE_HEAD, WORKBENCH_SNAPSHOT_CLIENT_HEAD, WORKBENCH_SETTINGS_DELEGATION_HEAD,
   WORKBENCH_REQUIRED_SAVE_HEAD, WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
-  WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD,
+  WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD, WORKBENCH_GRAPH_PROJECTION_HEAD,
+  WORKBENCH_VIEW_RECIPES_HEAD, WORKBENCH_VIEW_RECIPES_CLOSURE, WORKBENCH_GRAPH_PROJECTION_CLOSURE,
 } from './connect-workbench.mjs';
 
 const graph = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
@@ -34,14 +35,26 @@ const workbench = 'import { createReadOnlyTextEditor } from "../tei-studio-edito
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 17);
+  assert.equal(WORKBENCH_PINS.length, 19);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
-  const candidate = WORKBENCH_PINS.at(-5);
-  const snapshot = WORKBENCH_PINS.at(-4);
-  const current = WORKBENCH_PINS.at(-3);
-  const requiredSave = WORKBENCH_PINS.at(-2);
-  const combined = WORKBENCH_PINS.at(-1);
+  const candidate = WORKBENCH_PINS.at(-7);
+  const snapshot = WORKBENCH_PINS.at(-6);
+  const current = WORKBENCH_PINS.at(-5);
+  const requiredSave = WORKBENCH_PINS.at(-4);
+  const combined = WORKBENCH_PINS.at(-3);
+  const graphProjection = WORKBENCH_PINS.at(-2);
+  const viewRecipes = WORKBENCH_PINS.at(-1);
+  assert.equal(viewRecipes.head, WORKBENCH_VIEW_RECIPES_HEAD);
+  // The new pin re-pins only the client source; every other blob is the one the
+  // GraphProjection pin held.
+  assert.equal(viewRecipes.mainBlob, graphProjection.mainBlob);
+  assert.equal(viewRecipes.graphBlob, graphProjection.graphBlob);
+  assert.equal(viewRecipes.closureBlobs['cmd/tei-studio/assets/client.mjs'],
+    WORKBENCH_VIEW_RECIPES_CLOSURE['cmd/tei-studio/assets/client.mjs']);
+  assert.equal(graphProjection.head, WORKBENCH_GRAPH_PROJECTION_HEAD);
+  assert.equal(graphProjection.mainBlob, combined.mainBlob);
+  assert.notEqual(graphProjection.closureBlobs['cmd/tei-studio/assets/client.mjs'], combined.closureBlobs['cmd/tei-studio/assets/client.mjs']);
   assert.equal(combined.head, WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD);
   assert.equal(combined.mainBlob, requiredSave.mainBlob);
   assert.equal(combined.closureBlobs['cmd/tei-studio/assets/client.mjs'], current.closureBlobs['cmd/tei-studio/assets/client.mjs']);
@@ -173,14 +186,49 @@ test('new generated Inspector closure is qualified separately from historical na
   const currentClosure = Object.fromEntries(await Promise.all(
     Object.keys(combined.closureBlobs).map(async path =>
       [path, await readFile(new URL(path, root), 'utf8')])));
-  assert.equal(pinnedWorkbenchRevision(currentSource), combined);
-  assert.equal(pinnedWorkbenchRevision(currentSource, graphSource), combined);
+  // #7410: the current closure registers the GraphProjection client call, so
+  // it is qualified by the newest pin (same main/command/responses/graph, only
+  // the client source re-pinned). The settings pin keeps its older client
+  // bytes and no longer qualifies the current checkout alone.
+  const graphProjection = WORKBENCH_PINS.find(value => value.head === WORKBENCH_GRAPH_PROJECTION_HEAD);
+  assert.ok(graphProjection);
+  assert.equal(graphProjection.mainBlob, combined.mainBlob);
+  assert.notEqual(
+    graphProjection.closureBlobs['cmd/tei-studio/assets/client.mjs'],
+    combined.closureBlobs['cmd/tei-studio/assets/client.mjs']);
+  // #7800: the newest pin qualifies the current checkout. It re-pins only the
+  // client source that names viewRecipes; every other blob is the one the
+  // GraphProjection pin held.
+  const viewRecipes = WORKBENCH_PINS.find(value => value.head === WORKBENCH_VIEW_RECIPES_HEAD);
+  assert.ok(viewRecipes);
+  assert.equal(viewRecipes.mainBlob, graphProjection.mainBlob);
+  assert.notEqual(
+    viewRecipes.closureBlobs['cmd/tei-studio/assets/client.mjs'],
+    graphProjection.closureBlobs['cmd/tei-studio/assets/client.mjs']);
+  // The GraphProjection pin predates the ViewRecipes client revision. Its
+  // closure names the client blob it was qualified with, and the current
+  // checkout holds newer bytes, so the graph pin is qualified against its own
+  // pinned blob for that one file (the way every historical pin is qualified
+  // with its snapshot), while every other file comes from the checkout.
+  const projectionClosure = Object.fromEntries(await Promise.all(
+    Object.keys(graphProjection.closureBlobs).map(async path =>
+      [path, path === 'cmd/tei-studio/assets/client.mjs'
+        ? await readFile(new URL('./testdata/historical-client-before-viewrecipes.mjs.snapshot', import.meta.url), 'utf8')
+        : await readFile(new URL(path, root), 'utf8')])));
+  assert.equal(inspectPinnedDependencies(graphProjection, commandSource, responsesSource, graphSource, projectionClosure), true);
+  const viewRecipesClosure = Object.fromEntries(await Promise.all(
+    Object.keys(viewRecipes.closureBlobs).map(async path =>
+      [path, await readFile(new URL(path, root), 'utf8')])));
+  assert.equal(pinnedWorkbenchRevision(currentSource), viewRecipes);
+  assert.equal(pinnedWorkbenchRevision(currentSource, graphSource), viewRecipes);
   assert.throws(() => pinnedWorkbenchRevision(currentSource, historicalGraphSource), /graph_revision_mismatch/);
-  assert.equal(inspectPinnedDependencies(combined, commandSource, responsesSource, graphSource, currentClosure), true);
+  assert.equal(inspectPinnedDependencies(viewRecipes, commandSource, responsesSource, graphSource, viewRecipesClosure), true);
   const clientPath = 'cmd/tei-studio/assets/client.mjs';
   const historicalClient = Buffer.from(await readFile(
     new URL('./testdata/required-save-before/client.mjs.snapshot.b64', import.meta.url), 'utf8'),
   'base64').toString('utf8');
+  // The required-save pin predates both client revisions: qualify it with its
+  // own historical client bytes, never with the newer checkout bytes.
   assert.equal(inspectPinnedDependencies(requiredSave, commandSource, responsesSource, graphSource,
     {...currentClosure, [clientPath]: historicalClient}), true);
   assert.throws(() => inspectPinnedDependencies(pin, commandSource, responsesSource, graphSource,
@@ -253,7 +301,12 @@ test('new generated Inspector closure is qualified separately from historical na
   assert.throws(() => inspectPinnedDependencies(
     oldEvidencePin, commandSource, responsesSource, historicalGraphSource, oldEvidenceClosure),
     /workbench_closure_revision_mismatch:reference\/tei-studio-workbench\/index\.html/);
-  const settingsClosure = {...closureSources, [clientPath]: currentClosure[clientPath]};
+  // The settings-delegation pin keeps the client bytes as of that commit
+  // (extracted fixture); the checkout now carries the newer #7410 client.
+  const settingsClient = await readFile(
+    new URL('./testdata/settings-delegation-client.mjs.snapshot', import.meta.url), 'utf8');
+  assert.equal(gitBlobSHA(settingsClient), current.closureBlobs[clientPath]);
+  const settingsClosure = {...closureSources, [clientPath]: settingsClient};
   assert.equal(inspectPinnedDependencies(current, commandSource, responsesSource, graphSource, settingsClosure), true);
   assert.throws(() => inspectPinnedDependencies(pin, commandSource, responsesSource, graphSource, settingsClosure),
     /workbench_closure_revision_mismatch:cmd\//);

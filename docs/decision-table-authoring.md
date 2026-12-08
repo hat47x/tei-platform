@@ -219,19 +219,21 @@ tei decisions -workspace <workspace> -operator sales.final_rate -format mermaid
 
 ### 8.6 その読みが当てなかった決定を見る
 
-`tei view` は、読んだ行に当てる決定表だけを当てます。**当てられなかった決定は、黙って消えません。** 次のように告げます。
+`tei view` は、読んだ行に当てる決定表だけを当てます。**順序を述べる決定は、前段と一緒に当てます**（`after ... takes band` と書いてあれば、前段を先に決め、その答えを `band` に入れてから当てます）。
+
+それでも当てられなかった決定は、**黙って消えません。** 次のように告げます。
 
 ```
-decision sales.final_rate not-applied (the input band is fed by the earlier decision
-sales.rate, and this read decides each table on its own; reading the rows cannot supply it)
+decision sales.final_rate not-applied (the rows of sales.order_line do not carry the input band,
+so this decision was not applied to them)
 ```
 
 理由は二種類あり、**次にすることが違います**。
 
 | 理由 | 意味 | 次にすること |
 | --- | --- | --- |
-| `is fed by the earlier decision ...reading the rows cannot supply it` | その入力は**先の決定の答え**。この読みは決定表ごとに独立に当てるので、行をいくら読んでも来ない | 先の決定を別に決める |
 | `do not carry the input` | その入力は**その行に無い**。別の Data を読めば来るかもしれない | その入力を読む Data を読む |
+| `is fed by the earlier decision ... reading the rows cannot supply it` | その入力は**先の決定の答え**なのに、前段と一緒に当てられなかった（行に同じ型の項目が無い等） | 表の `takes` と、行が持つ項目の型を見る |
 
 `-format json` では `decisionNotApplied` に、`-format html` では「当てなかった決定」の節に出ます。**三つの形は同じことを告げます。**
 
@@ -294,3 +296,103 @@ sales.rate, and this read decides each table on its own; reading the rows cannot
 | 下の帯の抜けが指摘されない | `within` で答える範囲を宣言していない |
 | 「1 と 2 の間を覆っていない」と指摘される | 数は連続。`0 ..< 2` と `2 ..` のように数直線を隙間なく覆う |
 | 「50 より上を覆っていない」と指摘される | 最後の行を `50 ..`（上限なし）にしていない |
+
+## 13. ひととおり試す
+
+小さな作業領域を作り、書く→確かめる→読む、を一度通します。**下の出力は実物の `tei` で走らせた結果です。**
+
+### 13.1 用意するもの
+
+`tei.workspace.yaml`、Data、演算子、決定表の4つです。
+
+```yaml
+# tei.workspace.yaml
+workspace: walk
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+```
+
+```tei
+namespace sales
+
+data Order {
+    attribute purchase_amount type std.decimal
+}
+```
+
+```tei
+namespace sales
+
+operator sales.band:
+  takes purchase_amount: number
+```
+
+```markdown
+# 数量の区分
+
+<!-- tei: decision of sales.band unique answers text -->
+| purchase_amount | answer |
+| --- | --- |
+| 0 ..< 10000 | "small" |
+| 10000 .. | "large" |
+```
+
+### 13.2 検証する
+
+```
+$ tei validate -workspace <workspace>
+ok
+```
+
+**`ok` は「指摘が無い」**という意味です。この表は数だけを読み、`10000 ..` で上まで覆っているので、穴も重なりも証明されません。
+
+### 13.3 一枚の記録を当てる
+
+```
+$ tei decide -workspace <workspace> -operator sales.band -values purchase_amount=5000
+sales.band	row 1	answer "small"
+```
+
+`-format json` を付けると、**なぜその行か**まで出ます。
+
+```json
+{
+  "operator": "sales.band",
+  "outcome": "matched",
+  "row": 1,
+  "answer": "\"small\"",
+  "reasons": [
+    { "row": 1, "applies": true,
+      "conditions": [ { "input": "purchase_amount", "stated": "[0, 10000)",
+                        "held": "5000", "matched": true } ] },
+    { "row": 2, "applies": false,
+      "conditions": [ { "input": "purchase_amount", "stated": "[10000, +inf)",
+                        "held": "5000", "matched": false } ] }
+  ]
+}
+```
+
+`stated` が**表に書いた範囲**、`held` が**記録の値**、`matched` が**その条件が成り立ったか**です。業務専門家はこの3つを見て、答えが正しいかを自分で確かめられます。
+
+### 13.4 共有できるページにする
+
+```
+$ tei decisions -workspace <workspace> -operator sales.band -format markdown
+```
+
+表・入力・行・指摘・順序・生成Goの可否が、一枚の Markdown ページになります。そのまま業務の関係者へ渡せます。
+
+`-format mermaid` にすると、決定と入力の関係が図になります。
+
+### 13.5 この通しで分かること
+
+| 確かめたこと | どこで分かるか |
+| --- | --- |
+| 表が読める | `tei validate` が `ok` |
+| どの行が当たるか | `tei decide` の `row` |
+| **なぜその行か** | `-format json` の `reasons` |
+| 関係者へ渡せる形 | `tei decisions -format markdown` |
+

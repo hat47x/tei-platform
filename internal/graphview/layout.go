@@ -112,6 +112,10 @@ func figureLayoutMismatch(figure Figure, layout string) *Loss {
 		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a hierarchy is drawn faithfully only by the layered layout"}
 	case figure == FigureSequence && layout != "sequence":
 		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a sequence is drawn faithfully only by the sequence layout"}
+	case figure == FigureFlow && layout != "sequence":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a flow is drawn faithfully only by the sequence layout"}
+	case figure == FigureState && layout != "layered":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a state figure is drawn faithfully only by the layered layout"}
 	case figure == FigureMatrix && layout != "grid":
 		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a matrix is drawn faithfully only by the grid layout"}
 	}
