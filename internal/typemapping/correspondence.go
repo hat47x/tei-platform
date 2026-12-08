@@ -220,7 +220,16 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageDecimal:
 			return convention("a decimal column keeps an integer exactly, but it also admits a fraction the integer meaning forbids; nothing at the column rejects 1.5 (measured on PostgreSQL 17.12: 1.5 is stored as 1.500)"), true
 		case persistence.StorageVarchar, persistence.StorageText:
-			return convention("an integer is kept as its exact decimal spelling, which the number reader accepts"), true
+			// Measured on PostgreSQL 17.12 with a varchar column: the column
+			// keeps the spelling as written (`007` stays `007`, `1.5` stays
+			// `1.5`), but the number reader refuses `007` (a leading zero is not
+			// its decimal form) and ACCEPTS `1.5` as 3/2. So the column does not
+			// keep an integer as such: it keeps a spelling the number reader may
+			// refuse or read as a fraction. The earlier note said the exact
+			// spelling "is accepted by the number reader", which is false for a
+			// leading zero and, in the other direction, does not constrain the
+			// value to a whole number.
+			return convention("an integer is kept as the spelling written, but the number reader refuses a leading zero (007) and accepts a fraction (1.5 as 3/2), so the column keeps an integer only when the written spelling is the plain digits the reader takes as a whole number (measured on PostgreSQL 17.12)"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON value does not say whether it is an integer"), true
 		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
