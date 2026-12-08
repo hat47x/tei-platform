@@ -18,6 +18,27 @@
 - [製品診断・外部宣言の投影・説明/図解/実行の展開・コード生成](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md): §40〜44（2026-11-14）
 - [「読める仕様」から「再構築できる実装」へ、説明・公開・実行の検収](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_REBUILD_2026-11.md): §45以降（2026-11-15）
 
+- [1. 自己記述可能性と自己実行可能性を分離する](#1-自己記述可能性と自己実行可能性を分離する)
+- [2. 循環を二種類に分ける](#2-循環を二種類に分ける)
+- [3. 構文糖衣の同一性をBootstrapの証拠へ還元する](#3-構文糖衣の同一性をbootstrapの証拠へ還元する)
+- [4. 独立Reference：RB-01〜RB-24（有界合成の実行済み、実TEI試験はNOT RUN）](#4-独立referencerb-01rb-24有界合成の実行済み実tei試験はnot-run)
+- [5. 最短の既存TEIへの接続](#5-最短の既存teiへの接続)
+- [6. 2026-11-05 横断統合：自己解釈の必要閉包・観測同値・独立Oracle（設計／NOT RUN）](#6-2026-11-05-横断統合自己解釈の必要閉包観測同値独立oracle設計not-run)
+- [7. 2026-11-05 自己記述定義の改版・移行・自己更新の受入契約（計画／NOT RUN）](#7-2026-11-05-自己記述定義の改版移行自己更新の受入契約計画not-run)
+- [8. 2026-11-05 自己記述の最初の「実接続」試験票：AI生成拡張とClaim上限（計画／未実行）](#8-2026-11-05-自己記述の最初の実接続試験票ai生成拡張とclaim上限計画未実行)
+- [9. 2026-11-05 実Go Product Loader→Source Index→Language Reference最初の接続（テスト追加・CI結果は別）](#9-2026-11-05-実go-product-loadersource-indexlanguage-reference最初の接続テスト追加ci結果は別)
+- [10. 2026-11-06 自己記述の非自己証明契約：義務の出所・実読込・実Interpreterを分ける（限定実証＋未実証）](#10-2026-11-06-自己記述の非自己証明契約義務の出所実読込実interpreterを分ける限定実証未実証)
+- [11. 2026-11-06 同一Source読込の検査契約と段階的な利用資格](#11-2026-11-06-同一source読込の検査契約と段階的な利用資格)
+- [12. 2026-11-06 横断統合：自己記述RoleのAuthoring投影と安全な編集逆写像（設計・NOT RUN）](#12-2026-11-06-横断統合自己記述roleのauthoring投影と安全な編集逆写像設計not-run)
+- [13. 2026-11-06 Role記述の衝突と候補化による情報落ち（実Go Parser特性＋計画）](#13-2026-11-06-role記述の衝突と候補化による情報落ち実go-parser特性計画)
+- [14. 2026-11-06 実Source編集のFit/Gap：下書き保存と受理済みモデルへの昇格を二経路に分ける](#14-2026-11-06-実source編集のfitgap下書き保存と受理済みモデルへの昇格を二経路に分ける)
+- [15. 2026-11-06 SyntaxでのRole重複停止と読取り専用Option Anchor（横断コード接合、Draft／CI別確認）](#15-2026-11-06-syntaxでのrole重複停止と読取り専用option-anchor横断コード接合draftci別確認)
+- [16. 2026-11-06 観測不能なRoleを「存在しない」にしない：実Loader／公開Sliceとの境界（横断実装Fit/Gap）](#16-2026-11-06-観測不能なroleを存在しないにしない実loader公開sliceとの境界横断実装fitgap)
+- [17. 2026-11-08 横断統合：自己記述をAuthoring Providerの実消費・独立Requiredへ接合（設計・NOT RUN）](#17-2026-11-08-横断統合自己記述をauthoring-providerの実消費独立requiredへ接合設計not-run)
+- [18. 2026-11-08：Raw Item・複数Role・表現Occurrence・実行Variantを自己記述の独立関係として検証する](#18-2026-11-08raw-item複数role表現occurrence実行variantを自己記述の独立関係として検証する)
+- [19. 2026-11-08 実Source読取の最初の結節：Raw Document Inventory、11 CLI Reply、用途相対Claim（最小コード試行）](#19-2026-11-08-実source読取の最初の結節raw-document-inventory11-cli-reply用途相対claim最小コード試行)
+- [20. 2026-11-08：自己記述Roleの最初の成立条件を「必要閉包×選択階層×実消費」に限定する（横断P0接続）](#20-2026-11-08自己記述roleの最初の成立条件を必要閉包選択階層実消費に限定する横断p0接続)
+
 ## 1. 自己記述可能性と自己実行可能性を分離する
 
 「Everything is Data」は、Role Definition・Rule・Function・Syntax Pluginの説明を同じデータ構造で記述できることを目指す。ただし任意の記述を、それ自身の「これを信頼せよ」指示によって読み込み／実行することはしない。
