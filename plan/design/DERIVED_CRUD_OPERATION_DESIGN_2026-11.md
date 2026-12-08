@@ -7,6 +7,14 @@ its declared outcomes are conflict, saved (set Outcomes on this adapter or fix t
 ```
 
 これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+**実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
+
+| 手順 | 実測 |
+| --- | --- |
+| `roster.update.school.student` を `student_id=1`・`status=active` で実行 | 結果DOMに **`結果: saved（binding: school.student.save）`** |
+| 独立読取 | `full_name=Ada Lovelace status=active` — **status列だけが pending→active**、full_name は無傷 |
+
+**選択肢1は実在Fixtureに対して動いた。** ただし採用は未決のままである。位置規則（宣言順の最初の非拒否語を成功語とする）が業務として正しいかは Owner の判断であり、この実験は「動くこと」を示しただけで、意味の正しさを述べていない。過程で renderer の閉じた語彙リストが宣言語（`saved`）を拒否する逆説も見つけ、語の形だけを検査する形へ直した（宣言語の照合は capabilityinvoke が既に担う）。
 
 1. **Host合成が、bindingが指すCapabilityの宣言から成功語を読んで設定する。** 汎用で、Workspaceを変えても動く。ただし「成功語が1つ」を仮定する規則（例: `conflict` 以外の最初の語）を導入することになる。宣言だけではどれが成功語かは読めない（`saved` も `cancelled` も宣言に書かれた語で、意味はOwnerのもの）。
 2. **Host合成が、起動時に語彙を引数で受ける。** 意味の判断をHostの運用者に残す。Workspaceごとに設定が要る。
