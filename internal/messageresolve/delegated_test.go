@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // settingsopMapStore is a settingsop.Store over a fixed map, adapted to this
@@ -14,7 +14,7 @@ import (
 type settingsopMapStore map[string]string
 
 // Lookup implements settingsop.Store.
-func (m settingsopMapStore) Lookup(sheet core.CanonicalID, name string) (string, bool, error) {
+func (m settingsopMapStore) Lookup(sheet identity.CanonicalID, name string) (string, bool, error) {
 	text, ok := m[name]
 	return text, ok, nil
 }
@@ -106,7 +106,7 @@ func TestCurrentTextRefusesAnUnknownSheet(t *testing.T) {
 // A store error is refused without forwarding the store's text, which may
 // contain a value.
 func TestCurrentTextRefusesAStoreErrorWithoutLeaking(t *testing.T) {
-	store := StoreFunc(func(core.CanonicalID, core.CanonicalID, string) (string, bool, error) {
+	store := StoreFunc(func(identity.CanonicalID, identity.CanonicalID, string) (string, bool, error) {
 		return "", false, &storeError{message: "dial tcp password=hunter2 failed"}
 	})
 	_, err := CurrentText(delegatedTables(), "sales.messages", "sales.conflict", "ja", store)
@@ -232,12 +232,12 @@ type reviewDisplayStore struct {
 	approved map[string]bool
 }
 
-func (s *reviewDisplayStore) LookupText(sheet, message core.CanonicalID, language string) (string, bool, error) {
+func (s *reviewDisplayStore) LookupText(sheet, message identity.CanonicalID, language string) (string, bool, error) {
 	text, ok := s.texts[language]
 	return text, ok, nil
 }
 
-func (s *reviewDisplayStore) Approved(sheet, message core.CanonicalID, language string) (bool, bool, error) {
+func (s *reviewDisplayStore) Approved(sheet, message identity.CanonicalID, language string) (bool, bool, error) {
 	approved, ok := s.approved[language]
 	return approved, ok, nil
 }
@@ -326,11 +326,11 @@ func TestCurrentTextRefusesAReviewReadFailure(t *testing.T) {
 // failingReviewStore fails only the approval read.
 type failingReviewStore struct{ failApproved bool }
 
-func (s *failingReviewStore) LookupText(core.CanonicalID, core.CanonicalID, string) (string, bool, error) {
+func (s *failingReviewStore) LookupText(identity.CanonicalID, identity.CanonicalID, string) (string, bool, error) {
 	return "先に更新した人がいます", true, nil
 }
 
-func (s *failingReviewStore) Approved(core.CanonicalID, core.CanonicalID, string) (bool, bool, error) {
+func (s *failingReviewStore) Approved(identity.CanonicalID, identity.CanonicalID, string) (bool, bool, error) {
 	if s.failApproved {
 		return false, false, &storeError{message: "review table locked"}
 	}

@@ -45,6 +45,15 @@
 
 落とせない変換は`unsupported`として返します（`unsupported`を成功に丸めない）。
 
+## チャンク集計の有資格merge（N-03、設計§5のチャンク行）
+
+`TransformChunked(reading, contract, chunks)`が、行スパンを連続区間に分割して同じfilter→convert→group段を走らせ、部分状態をmergeします（`chunk.go`）。mergeは**無条件に許されず、二つの資格を検査します**。
+
+1. **被覆**：区間は行1から最終行までを隙間なく重複なく覆うこと（`QualifyChunkCoverage`）。隙間・重複・空区間は行番号つきで拒否します。被覆しなかった行は黙って未処理にはなりません。
+2. **部分状態はexact**：部分は厳密な有理数の金額と整数の数量を運びます（`ChunkPartial`）。**中間丸めをした部分はmerge資格を持たない**——部分ごとにscaleで丸めてからmergeすると、最後に一度だけ丸めた場合と和がずれます（0.3335を2分割で丸めると0.334+0.334=0.668、exactな和は0.667。`chunk_test.go`が実数で固定）。丸めはmerge後のrenderで一度だけ行われます。
+
+正例は、同じcustomerの行が別chunkに分かれていても、**chunk数を変えた複数の分割で一括Transformと同一のgroups・counts・outcomes**になることです。Runはこの経路を選ばない（実行方式の選択は取得と出力の契約の判断であり、このスライスにチャンク取得源はまだ無い）。`Run`ではなく部品としての試験だけが、この版での状態です。
+
 ## 出力（W3）
 
 - `order-summary.tsv`: 列順`customer, quantity, amount_jpy`、LF改行、金額はscale 3の十進文字列。内容で決定的。
@@ -120,7 +129,7 @@ go test ./tools/reference-etl-batch-slice -count=1
 ## この版で未実施のこと
 
 - 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
-- チャンク・ストリーミング・差分・増分（設計§5の比較のみ）
+- ストリーミング・差分・増分（設計§5の比較のみ）。チャンクは**有資格merge（N-03）が部品として実装済み**（試験だけ。`Run`は方式を選ばない——チャンク取得源が無いため）
 - 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
 - CLIサブコマンド名の正式採用（O-02はOwner判断。候補名`batch`は`acceptedCommands`へ入れない）

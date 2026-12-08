@@ -500,6 +500,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nthe projection is read-only. A manual step is kept with its actor and\ninstruction, a business trigger is not an automatic run, approval and\nrejection are separate branches, and a Function reference that does not\nreach exactly one declared target is reported, never guessed.\n")
 			return out.String()
 		}
+		if command == "migration-apply" {
+			// migration-apply parses its own FlagSet, and #7802 added -workspace
+			// and -version to it for applying a migration the Workspace declares.
+			// The listing is derived from the same FlagSet that parses the
+			// arguments, so a flag added to the grammar cannot be missing from
+			// -h (the shared fallback map below was written before them).
+			writeFlagHelp(&out, fs, command, nil)
+			fmt.Fprintf(&out, "\napplying a migration is a write: -confirm must name the database, and -dsn is required with -apply.\nA run with neither -plan nor -workspace with -version only reports what it would do.\n")
+			return out.String()
+		}
 		if strings.HasPrefix(command, "three-element") {
 			// three-element's subcommands parse their own FlagSets and are
 			// dispatched before the shared FlagSet exists, so they cannot carry
@@ -620,7 +630,6 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
-	"migration-apply":                   {"allow-destructive", "apply", "confirm", "dsn", "plan"},
 	"migration-fingerprint":             {"database", "version"},
 	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
 	"observed-index":                    {"analysis", "plan", "schema"},
@@ -637,7 +646,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"application", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
