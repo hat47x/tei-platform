@@ -33,8 +33,6 @@ func Transform(reading Reading, contract Contract) (TransformResult, error) {
 		byRow[outcome.Row] = i
 	}
 
-	aggregate := map[string]*accumulator{}
-	var ordered []string
 	counts := Counts{
 		InputRows:     reading.Counts.InputRows,
 		DuplicateKeys: reading.Counts.DuplicateKeys,
@@ -46,67 +44,107 @@ func Transform(reading Reading, contract Contract) (TransformResult, error) {
 		Undecided: reading.Counts.Undecided,
 	}
 
+	step := newRowStep(outcomes, byRow, &counts)
 	for _, row := range reading.Rows {
-		index, ok := byRow[row.Row]
-		if !ok {
-			// The read dropped this row and already recorded why. Counting it
-			// again here would double-count it.
-			continue
-		}
-		kept, undecided, code := filter(row, contract.Filter)
-		if undecided {
-			outcomes[index].Status = OutcomeUndecided
-			outcomes[index].Codes = unique(append(outcomes[index].Codes, code))
-			counts.Undecided++
-			continue
-		}
-		if !kept {
-			outcomes[index].Status = OutcomeFiltered
-			counts.Filtered++
-			continue
-		}
-		quantity, amount, err := convert(row, contract.Convert)
-		if err != nil {
+		if err := step.apply(row, contract); err != nil {
 			return TransformResult{}, err
 		}
-		if quantity == nil || amount == nil {
-			// A NULL at the arithmetic input is undecided, not a zero (N-01).
-			outcomes[index].Status = OutcomeUndecided
-			outcomes[index].Codes = unique(append(outcomes[index].Codes, "conversion-input-absent"))
-			counts.Undecided++
-			continue
-		}
-		key := row.Cell(contract.Aggregate.GroupAttribute)
-		if !key.Present {
-			outcomes[index].Status = OutcomeUndecided
-			outcomes[index].Codes = unique(append(outcomes[index].Codes, "group-key-absent"))
-			counts.Undecided++
-			continue
-		}
-		accumulatorFor, exists := aggregate[key.Raw]
-		if !exists {
-			accumulatorFor = &accumulator{amount: new(big.Rat)}
-			aggregate[key.Raw] = accumulatorFor
-			ordered = append(ordered, key.Raw)
-		}
-		accumulatorFor.quantity += *quantity
-		accumulatorFor.amount.Add(accumulatorFor.amount, amount)
-		counts.Accepted++
 	}
 
-	groups := make([]Group, 0, len(ordered))
-	for _, key := range ordered {
-		accumulatorFor := aggregate[key]
+	groups := step.renderGroups(contract)
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].Key < groups[j].Key })
+	counts.Groups = len(groups)
+	sort.SliceStable(outcomes, func(i, j int) bool { return outcomes[i].Row < outcomes[j].Row })
+	return TransformResult{Groups: groups, Outcomes: outcomes, Counts: counts}, nil
+}
+
+// rowStep is one row's filter→convert→group step, shared by the single-pass
+// Transform and the chunked path (chunk.go). Sharing the step is what keeps
+// the chunked merge from growing a second aggregate engine: a chunk's partial
+// state is produced by the same code that produces the single-pass state.
+type rowStep struct {
+	outcomes  []RowOutcome
+	byRow     map[int]int
+	counts    *Counts
+	aggregate map[string]*accumulator
+	ordered   []string
+}
+
+func newRowStep(outcomes []RowOutcome, byRow map[int]int, counts *Counts) *rowStep {
+	return &rowStep{
+		outcomes:  outcomes,
+		byRow:     byRow,
+		counts:    counts,
+		aggregate: map[string]*accumulator{},
+	}
+}
+
+// apply runs one row through filter, convert and group accumulation. The
+// outcome, the counters and the accumulator are updated in place; the error
+// is a conversion the contract refuses, never a business rejection.
+func (s *rowStep) apply(row Row, contract Contract) error {
+	index, ok := s.byRow[row.Row]
+	if !ok {
+		// The read dropped this row and already recorded why. Counting it
+		// again here would double-count it.
+		return nil
+	}
+	kept, undecided, code := filter(row, contract.Filter)
+	if undecided {
+		s.outcomes[index].Status = OutcomeUndecided
+		s.outcomes[index].Codes = unique(append(s.outcomes[index].Codes, code))
+		s.counts.Undecided++
+		return nil
+	}
+	if !kept {
+		s.outcomes[index].Status = OutcomeFiltered
+		s.counts.Filtered++
+		return nil
+	}
+	quantity, amount, err := convert(row, contract.Convert)
+	if err != nil {
+		return err
+	}
+	if quantity == nil || amount == nil {
+		// A NULL at the arithmetic input is undecided, not a zero (N-01).
+		s.outcomes[index].Status = OutcomeUndecided
+		s.outcomes[index].Codes = unique(append(s.outcomes[index].Codes, "conversion-input-absent"))
+		s.counts.Undecided++
+		return nil
+	}
+	key := row.Cell(contract.Aggregate.GroupAttribute)
+	if !key.Present {
+		s.outcomes[index].Status = OutcomeUndecided
+		s.outcomes[index].Codes = unique(append(s.outcomes[index].Codes, "group-key-absent"))
+		s.counts.Undecided++
+		return nil
+	}
+	accumulatorFor, exists := s.aggregate[key.Raw]
+	if !exists {
+		accumulatorFor = &accumulator{amount: new(big.Rat)}
+		s.aggregate[key.Raw] = accumulatorFor
+		s.ordered = append(s.ordered, key.Raw)
+	}
+	accumulatorFor.quantity += *quantity
+	accumulatorFor.amount.Add(accumulatorFor.amount, amount)
+	s.counts.Accepted++
+	return nil
+}
+
+// renderGroups writes the accumulated state out at the contract's scale. The
+// rounding happens here, once, after all rows a run (or a merge) accounted
+// for — never per row and never per chunk.
+func (s *rowStep) renderGroups(contract Contract) []Group {
+	groups := make([]Group, 0, len(s.ordered))
+	for _, key := range s.ordered {
+		accumulatorFor := s.aggregate[key]
 		groups = append(groups, Group{
 			Key:       key,
 			Quantity:  accumulatorFor.quantity,
 			AmountJPY: renderDecimal(accumulatorFor.amount, contract.Convert.Scale),
 		})
 	}
-	sort.SliceStable(groups, func(i, j int) bool { return groups[i].Key < groups[j].Key })
-	counts.Groups = len(groups)
-	sort.SliceStable(outcomes, func(i, j int) bool { return outcomes[i].Row < outcomes[j].Row })
-	return TransformResult{Groups: groups, Outcomes: outcomes, Counts: counts}, nil
+	return groups
 }
 
 type accumulator struct {
@@ -181,6 +219,13 @@ func renderDecimal(value *big.Rat, scale int) string {
 	scaleFactor := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)
 	scaled := new(big.Rat).Mul(value, new(big.Rat).SetInt(scaleFactor))
 	return formatRounded(scaled, scale)
+}
+
+// RenderDecimal is renderDecimal under an exported name: the one rounding the
+// contract performs, exposed so a test outside the package states its
+// expected renders through the same function the groups use.
+func RenderDecimal(value *big.Rat, scale int) string {
+	return renderDecimal(value, scale)
 }
 
 // formatRounded rounds half away from zero and writes the digits with the

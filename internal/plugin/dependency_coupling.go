@@ -38,11 +38,12 @@ type CouplingRow struct {
 // DependencyCoupling is the read-only answer to "what am I actually coupled to
 // when I name these plugin ids".
 //
-// It does not propose capability-based requirements and it does not implement
-// them: the declaration language has one requirement form, and this report makes
-// the consequence of that form visible. A caller that wants to know whether a
-// dependency could be expressed as a capability can read the capabilities column
-// and decide; the projection never rewrites the declaration.
+// It does not propose a change to the declaration language and it adds no
+// resolution of its own. The declaration has two requirement forms today — an
+// id form and a capability form — and this report makes the consequence of what
+// the closure chose visible. A caller that wants to know whether a dependency
+// could be expressed as a capability can read the capabilities column and
+// decide; the projection never rewrites the declaration.
 type DependencyCoupling struct {
 	SchemaVersion string `json:"schemaVersion"`
 	// Root is the package the coupling was computed for.
@@ -87,8 +88,9 @@ var couplingNotEstablished = []string{
 // no resolution of its own.
 //
 // It is deliberately NOT a suggestion to change the declaration language. The
-// declaration has one requirement form today; making its consequence visible is
-// what lets a reader judge whether that is enough.
+// declaration has two requirement forms today — an id form and a capability
+// form — so making the consequence of what the closure chose visible is what
+// lets a reader judge whether those forms are enough.
 func ProjectDependencyCoupling(closure DependencyClosure, catalog Catalog) DependencyCoupling {
 	out := DependencyCoupling{
 		SchemaVersion:  DependencyCouplingSchemaVersion,
