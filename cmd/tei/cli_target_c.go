@@ -26,7 +26,7 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
 	}
 	outcome, err := app.PublishOptions(cli.out, targetgen.CPublishOptions{
-		Replace: cli.replace, Atomic: cli.atomic,
+		Replace: cli.replace, Atomic: cli.atomic, SourceInventory: cli.sourceInventory,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)

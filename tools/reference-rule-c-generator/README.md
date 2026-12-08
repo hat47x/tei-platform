@@ -56,4 +56,4 @@ cemitが生成できない規則は、理由と修正者とともに `diagnostic
 
 ## 未実施
 
-- 製品CLIには `tei target -target c` があり、共通の入力記録と発行マニフェストを出す。管理Sourceの一覧を製品の記録・保管・読み戻しへどう結ぶかは [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検討する。
+- 製品CLIの試作では `tei target -target c -source-inventory` を指定すると、既存の入力記録とともに `source-inventory.json` を発行する。発行マニフェストのメンバー一覧で、この世代のファイルとその指紋を確かめる。入力記録と一覧の `sourceRevision` は同じLoadに基づく。原文バイトの保管、世代ごとの保持期間、製品側の採用は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検討する。

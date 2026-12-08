@@ -57,25 +57,32 @@ type Options struct {
 // It does not re-load the Workspace. The caller must lower and record the
 // same loaded snapshot.
 func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error) {
+	input, _, err := FromLoadWithObservation(loaded, opts)
+	return input, err
+}
+
+// FromLoadWithObservation returns the input record and the same observation
+// used to build it, for publishers that also retain its Source inventory.
+func FromLoadWithObservation(loaded workspace.Result, opts Options) (record.InputRecord, WorkspaceObservation, error) {
 	kind := opts.Kind
 	if kind == "" {
 		kind = "semantic-validation"
 	}
 	if kind != "semantic-validation" {
-		return record.InputRecord{}, fmt.Errorf("input record does not know how to observe design kind %q", kind)
+		return record.InputRecord{}, WorkspaceObservation{}, fmt.Errorf("input record does not know how to observe design kind %q", kind)
 	}
 	ids := opts.Rules
 	if ids == nil {
 		if strings.TrimSpace(opts.Rule) == "" {
-			return record.InputRecord{}, fmt.Errorf("input record needs the rule Canonical ID that was lowered")
+			return record.InputRecord{}, WorkspaceObservation{}, fmt.Errorf("input record needs the rule Canonical ID that was lowered")
 		}
 		ids = []string{opts.Rule}
 	} else if opts.Rule != "" || len(ids) == 0 {
-		return record.InputRecord{}, fmt.Errorf("input record needs either a singular rule or a nonempty rules list")
+		return record.InputRecord{}, WorkspaceObservation{}, fmt.Errorf("input record needs either a singular rule or a nonempty rules list")
 	}
 	observation, err := ObserveRules(loaded, opts.Root, ids)
 	if err != nil {
-		return record.InputRecord{}, err
+		return record.InputRecord{}, WorkspaceObservation{}, err
 	}
 	input := record.InputRecord{
 		Schema:         record.InputRecordSchema,
@@ -94,7 +101,11 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 		input.Schema = record.InputRecordSchemaV2
 		input.Rules = observation.Rules
 	}
-	return record.NewInputRecord(input)
+	validated, err := record.NewInputRecord(input)
+	if err != nil {
+		return record.InputRecord{}, WorkspaceObservation{}, err
+	}
+	return validated, observation, nil
 }
 
 // WorkspaceObservation pins the declaring source of each lowered validation
