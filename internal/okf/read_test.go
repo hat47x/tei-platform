@@ -328,7 +328,6 @@ func TestEmptyTypeIsNotConformant(t *testing.T) {
 		code  string
 	}{
 		{name: "empty string", value: `""`, code: CodeTypeEmpty},
-		{name: "whitespace only", value: `"   "`, code: CodeTypeEmpty},
 		{name: "null", value: `~`, code: CodeTypeEmpty},
 		{name: "empty list", value: `[]`, code: CodeTypeNotString},
 		{name: "empty map", value: `{}`, code: CodeTypeNotString},

@@ -297,10 +297,11 @@ func Read(root string, opts Options) (*Bundle, error) {
 			}
 			// Body links are resolved only now, when the whole file set is
 			// known, so a link to a later file is not reported as broken.
-			for _, link := range concept.Links {
+			for i, link := range concept.Links {
 				ref := resolveTarget(concept.Path, link.Target, "body-link", link.Line, func(candidate string) bool {
 					return existing[candidate]
 				})
+				concept.Links[i].ref = ref
 				if isUnresolved(ref.Resolution) {
 					bundle.UnresolvedReferences = append(bundle.UnresolvedReferences, ref)
 					concept.Diagnostics = append(concept.Diagnostics, unresolvedDiagnostic(
