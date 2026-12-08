@@ -143,6 +143,13 @@ func (o *Output) writeFiles(basename string, scale uint8, maxKeys, maxRows int, 
 				fmt.Sprintf("tei_result %s(tei_decimal value)", rule.Decision),
 				"    return tei_decimal_is_positive(value) ? TEI_SATISFIED : TEI_NOT_SATISFIED;\n")
 			body = fmt.Sprintf(positiveCheck, attributeName(rule.ValueAttr), rule.Decision)
+		} else if rule.Kind == "non-negative" {
+			// A non-negative rule accepts zero: the value's sign bit alone
+			// decides, so the check is one comparison against zero.
+			emit(rule, rule.Decision, "decision",
+				fmt.Sprintf("tei_result %s(tei_decimal value)", rule.Decision),
+				"    return value.negative ? TEI_NOT_SATISFIED : TEI_SATISFIED;\n")
+			body = fmt.Sprintf(positiveCheck, attributeName(rule.ValueAttr), rule.Decision)
 		} else if rule.Kind == "not-after" {
 			// A date rule's check takes the two attributes as arguments
 			// rather than embedding them, so one body serves every such
