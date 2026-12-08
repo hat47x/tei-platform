@@ -26,7 +26,7 @@ import (
 // reported as a result with `verified: false`, not as a process failure. The
 // caller decides what to do with the refusal. The same holds for a refused
 // signature: it is a completed observation, not a process failure.
-func pluginPackageVerifyJSON(out io.Writer, packagePath, expectedPlanFingerprint, expectedDefinitionFingerprint, expectedArtifactDigest, signaturePath string, extraArgs int) (int, error) {
+func pluginPackageVerifyJSON(out io.Writer, packagePath, expectedPlanFingerprint, expectedDefinitionFingerprint, expectedArtifactDigest, signaturePath string, trustedKeys []string, extraArgs int) (int, error) {
 	if packagePath == "" {
 		return resultInvalidArgument(out, "plugin-package-verify", "plugin-package-verify requires -package")
 	}
@@ -49,6 +49,24 @@ func pluginPackageVerifyJSON(out io.Writer, packagePath, expectedPlanFingerprint
 			return resultInputLoadFailure(out, "plugin-package-verify", sigErr)
 		}
 		evidence := plugin.VerifyPluginSignature(raw, signatureBytes)
+		// The trusted keys are the caller's own supply of trust. A malformed
+		// entry is refused rather than silently vouched for: a trust set holding
+		// an unusable key would make the binding answer unverifiable.
+		trusted := make([]plugin.TrustedPublisherKey, 0, len(trustedKeys))
+		for _, entry := range trustedKeys {
+			parsed, parseErr := plugin.ParseTrustedPublisherKey(entry)
+			if parseErr != nil {
+				return resultInvalidArgument(out, "plugin-package-verify", parseErr.Error())
+			}
+			trusted = append(trusted, parsed)
+		}
+		// The binding question is asked by supplying trusted keys. Supplying
+		// none asks nothing, so no binding is answered and the field stays
+		// absent: an absent answer cannot be misread as a bound or unbound one.
+		if len(trusted) > 0 {
+			binding := plugin.ProjectPublisherKeyBinding(evidence, trusted)
+			evidence.KeyBinding = &binding
+		}
 		verification.Signature = &evidence
 	}
 	return emitResult(out, resultEnvelope("plugin-package-verify", "", verification), 0)

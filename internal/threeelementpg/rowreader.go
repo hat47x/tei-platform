@@ -53,11 +53,14 @@ const (
 	NotCoveredUndeclaredColumns = "columns-the-model-does-not-declare-are-not-read"
 	// NotCoveredCoverage: the read is bounded, so it is a sample.
 	NotCoveredCoverage = "the-read-is-bounded-so-it-is-a-sample-not-the-whole-table"
+	// NotCoveredNoLimit: no LIMIT was applied, so what the table holds beyond the
+	// query is not established by this read.
+	NotCoveredNoLimit = "no-limit-was-applied-what-the-table-contains-beyond-the-query-is-not-established"
 )
 
 // NotCoveredValues returns the closed list of what a read does not establish.
 func NotCoveredValues() []string {
-	return []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage}
+	return []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage, NotCoveredNoLimit}
 }
 
 // ReadRows reads up to options.RowsPerElement rows from each table the model declares, and
@@ -122,7 +125,7 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 	// sample; an unbounded read that fell short says exactly how far, which is a fact a
 	// caller can act on.
 	if options.RowsPerElement == 0 {
-		note := []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns}
+		note := []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredNoLimit}
 		for _, table := range mapping.Tables {
 			actual, countErr := tableRowCount(ctx, db, table.Table)
 			if countErr != nil {
