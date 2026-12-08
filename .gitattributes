@@ -17,6 +17,13 @@
 /plan/evidence/COMPOSITION_FIRST_CONSUMER_RUN_2026-11-07/** -text
 /plan/evidence/DSH_H2_TOOL_ONLY_READ_ONLY_2026-11-07/** -text
 
+# Upstream game fixtures are hashed as captured bytes by the probe's
+# transcription test. Two of them carry CRLF upstream; checkout must not
+# rewrite them, or the digest recorded in testdata/godot/README.md would
+# describe bytes that no longer exist.
+/research/tei-game-domain-probe-2026-12/godot/gamedomain/testdata/godot/*.jsonl -text
+/research/tei-game-domain-probe-2026-12/godot/gamedomain/testdata/godot/*.json -text
+
 # Workspace source trees are fingerprinted byte-wise (sourceIndexFingerprint,
 # modelRevision). Checkout must not rewrite their bytes (#2399).
 /examples/first-capability-effect/** -text

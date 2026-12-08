@@ -1469,6 +1469,13 @@ func (p *Parser) ParseBundle() (plugin.Bundle, error) {
 		if err != nil {
 			return b, err
 		}
+		// `optional` belongs to the capability form of a plugin requirement, not
+		// to a bundle entry. Read as an id it would consume the word and then
+		// fail on the version caret, naming a token the author never wrote there.
+		if pidTok.Text == "optional" {
+			return b, p.errAt(pidTok,
+				"`optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a bundle lists plugins the bundle always contains")
+		}
 		pid, err := core.ParseCanonicalID(pidTok.Text)
 		if err != nil {
 			return b, p.errAt(pidTok, err.Error())
