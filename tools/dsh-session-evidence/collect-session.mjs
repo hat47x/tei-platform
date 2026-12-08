@@ -727,15 +727,17 @@ export function collectSession(logText, options = {}) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
-    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>]");
+    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>] [--fail-on <key>=<max>[,<key>=<max>...]]");
     process.exit(2);
   }
   let input = argv[0];
   let out = null;
   let taskFile = null;
+  let failOn = null;
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === "-o") { out = argv[++i]; continue; }
     if (argv[i] === "--task-file") { taskFile = argv[++i]; continue; }
+    if (argv[i] === "--fail-on") { failOn = argv[++i]; continue; }
   }
   if (fs.existsSync(input) && fs.statSync(input).isDirectory()) {
     input = path.join(input, "session.v4.jsonl.zstd");
@@ -755,6 +757,47 @@ async function main() {
   if (out) fs.writeFileSync(out, text);
   else console.log(text);
   if (out) console.error(`wrote ${out} (${text.length} bytes)`);
+
+  // --fail-on turns repeated measurement into an automatic check: a session
+  // whose evidence exceeds a declared limit makes the run fail, so the pattern
+  // the knowledge index describes is asserted instead of only observed. Counts
+  // come from the same aggregates the summary reports (errorFamilies keys are
+  // matched by prefix, digits already blanked).
+  if (failOn) {
+    const exceeded = [];
+    for (const part of failOn.split(",")) {
+      const eq = part.indexOf("=");
+      if (eq <= 0) {
+        console.error(`--fail-on: expected <key>=<max>, got "${part}"`);
+        process.exit(2);
+      }
+      const key = part.slice(0, eq).trim();
+      const max = Number(part.slice(eq + 1).trim());
+      if (!Number.isFinite(max) || max < 0) {
+        console.error(`--fail-on: <max> must be a non-negative number, got "${part}"`);
+        process.exit(2);
+      }
+      let count;
+      if (key === "errors" || key === "errorCount") {
+        count = (result.calls ?? []).filter((c) => c.resultIsError === true).length;
+      } else if (key === "unknownTools") {
+        count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
+      } else if (key.startsWith("missingArgs:")) {
+        count = result.missingArgs?.[key.slice("missingArgs:".length)] ?? 0;
+      } else {
+        count = Object.entries(result.errorFamilies ?? {})
+          .filter(([family]) => family.startsWith(key))
+          .reduce((a, [, n]) => a + n, 0);
+      }
+      if (count > max) {
+        exceeded.push(`${key}: ${count} > ${max}`);
+      }
+    }
+    if (exceeded.length > 0) {
+      console.error(`--fail-on exceeded: ${exceeded.join("; ")}`);
+      process.exit(1);
+    }
+  }
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
