@@ -351,7 +351,7 @@ func TestProjectAmbiguousLinkIsNotARelationInAPartialRead(t *testing.T) {
 // #7755 item 3: Reader and K3 decide from the same type classification. Every
 // case keeps the source and relation candidates; only the subject depends on type.
 func TestTypeClassDrivesReaderAndProjection(t *testing.T) {
-	const fullWidthSpace = "　"
+	const fullWidthSpace = "　" // written as an escape so this file stays ASCII
 	cases := []struct {
 		name, typeLine string
 		class          string
