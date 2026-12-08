@@ -134,10 +134,14 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 		t.Fatalf("the declaration produced no fingerprint: %q", fingerprint)
 	}
 
-	// Stage 5: apply the plan to the real database through the product path.
+	// Stage 5: apply the declaration itself — not the plan — to the real
+	// database. This is the step that makes the declaration one place a
+	// migration's judgment lives: the thing a person maintains is the thing
+	// that runs.
 	runCLI(t, cli,
 		"migration-apply",
-		"-plan", planPath,
+		"-workspace", wsRoot,
+		"-version", "20261208_001",
 		"-confirm", "sales_core",
 		"-apply",
 		"-dsn", dsn)
