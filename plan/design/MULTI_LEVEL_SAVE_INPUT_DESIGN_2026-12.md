@@ -90,6 +90,7 @@
 
 **実装しなかったもの（この文書の停止条件どおり）:**
 
-- `detailGuard digest` と `receipt required` は汎用経路では満たさない。評価: 明細集合のダイジェストの計算には「集合の正準化の契約」（行の並びを無視するか、キーの順序を正本とするか）と、操作IDの発行点（呼び出し側か、Storeか、effectcommit.Runnerか）が要る。手書き経路（`effectcommit.Runner`）は両方を持つ。汎用経路がそれを真似るには、`Store.ApplyChanges` が読んだ明細集合のダイジェストを返すか、Saver が保存前に読むかの**どちらかの契約追加**が必要であり、これは[標準CRUDの設計 §6](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md#6-作業の分担) の実装方式の判断（Owner）に含まれる。弱い守りのまま実行可能に広げることはしない。
-- `save_collection` 操作（`internal/operations`）から実行器への配線は未実装。現在地は `Request.Rows` → `PostgresRowsToChanges` → `SaveUnit` であり、操作面の契約がどの入力を `Rows` に写すかは、操作面の設計の15章（未決）の後で決まる。
+- `detailGuard digest` は**満たす**（設計の推しのうち、この守りは実装済み）。評価と実装: 集合の正準化は「子キーの列順で並べた行のテキスト」とし、`Store` の任意能力 `DetailDigestReader`（`DetailDigest(ctx, ref, tx)`）が読む。`Store` インタフェースは変えない（能力の不在は `SAVE_DETAIL_DIGEST_UNSUPPORTED` として拒否し、守りを黙って落とさない）。`RelationChange.ExpectedDetailDigest` を述べた保存は、Saver が**同じトランザクション**内で比較する（不一致は `SAVE_DETAIL_DIGEST_CONFLICT` = 業務拒否・効果なし）。実PostgreSQLで、現在のダイジェストは保存でき、古いダイジェストは行を書かずに拒否されることを観測した（`case17_request_rows_save_test.go`）。**ダイジェストは行バージョンではない**: 元の集合へ戻すと同じ値になるので、守るのは読み取りから保存までの窓だけである（U11 の負の結果がそのまま当てはまる）。
+- `receipt required`（操作IDと確定結果の記録）は汎用経路では満たさない。これは別の機構（`effectcommit.Runner`）が持つ。契約（`operations.DetailSetContract.Receipt`）は引き続き要件として述べ、実装されていないことを隠さない。実装するには、操作IDの発行点（呼び出し側か、Hostか、effectcommit.Runnerか）の判断が要る。
+- `save_collection` 操作（`internal/operations`）から汎用保存経路への配線は、**契約から入力名を導出するところまで**実装した（`CollectionSaveInputFor`）。ヘッダの名前は契約の `Inputs` が、明細の名前は明細Dataの属性が決める（canonical でも local でも受け、local へ正規化する）。契約が `Guard: digest` を述べていればダイジェストは必須、述べていなければ述べられたダイジェストは拒否する（守りの意味を二つにしない）。CLI/Host からの結線は未実施。
 - 三階層以上（孫）は表現していない。二階層の検収が済んだ段階である。

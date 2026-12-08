@@ -557,7 +557,7 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 	}
 	if entry.Mapping.Table == "" {
 		return "", &ConfigError{
-			Code:    "SAVE_PG_NO_TABLE",
+			Code:    "SAVE_PG_NO_MAPPING",
 			Message: fmt.Sprintf("%s has no table in its persistence mapping", ref.Target),
 		}
 	}
@@ -567,7 +567,7 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 	keys := declaredRelationKeys(s.world, ref.Parent, ref.Relation)
 	if len(keys) == 0 {
 		return "", &SaveError{
-			Code:    "SAVE_DETAIL_DIGEST_NO_RELATION_KEYS",
+			Code:    "SAVE_PG_KEY_MISMATCH",
 			Message: fmt.Sprintf("relation %s declares no key correspondence, so the detail set cannot be scoped to its parent", ref.Relation),
 		}
 	}
@@ -587,14 +587,14 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 		childColumn, ok := columnForAttribute(entry.Mapping, key.TargetAttribute)
 		if !ok {
 			return "", &ConfigError{
-				Code:    "SAVE_DETAIL_DIGEST_CHILD_COLUMN_UNMAPPED",
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
 				Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
 			}
 		}
 		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
 		if !ok {
 			return "", &SaveError{
-				Code:    "SAVE_DETAIL_DIGEST_PARENT_KEY_UNMAPPED",
+				Code:    "SAVE_PG_KEY_MISMATCH",
 				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
 			}
 		}
@@ -611,7 +611,7 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 	}
 	if len(orderColumns) == 0 {
 		return "", &ConfigError{
-			Code:    "SAVE_DETAIL_DIGEST_NO_CHILD_KEY",
+			Code:    "SAVE_PG_KEY_EMPTY",
 			Message: fmt.Sprintf("%s declares no key, so the rows have no canonical order", ref.Target),
 		}
 	}
@@ -626,7 +626,7 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 
 	var rows string
 	if err := pgTx.tx.QueryRowContext(ctx, query, args...).Scan(&rows); err != nil {
-		return "", &SaveError{Code: "SAVE_DETAIL_DIGEST_READ_FAILED", Message: err.Error(), Cause: err}
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
 	if rows == "" {
 		// An empty detail set has its own digest, distinct from "one row whose

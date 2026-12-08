@@ -567,7 +567,7 @@ func (s *Saver) checkDetailDigests(ctx context.Context, unit *SaveUnit, tx Trans
 				ParentKey: change.Key,
 			}, tx)
 			if err != nil {
-				return &SaveError{Code: "SAVE_DETAIL_DIGEST_READ_FAILED", Message: err.Error(), Cause: err}
+				return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 			}
 			if current != relation.ExpectedDetailDigest {
 				return &SaveError{
