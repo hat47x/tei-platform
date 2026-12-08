@@ -56,4 +56,4 @@ cemitが生成できない規則は、理由と修正者とともに `diagnostic
 
 ## 未実施
 
-- 製品CLIの試作では `tei target -target c -source-inventory` を指定すると、既存の入力記録とともに `source-inventory.json` を発行する。CLIが返す `manifestDigest`（`sha256:<hex>`）は、発行時の `codegen-manifest.json` の実バイトを指す。この指紋を発行先と別に控え、マニフェストのメンバー一覧で、この世代のファイルとその指紋を確かめる。入力記録と一覧の `sourceRevision` は同じLoadに基づく。原文バイトの保管、世代ごとの保持期間、製品側の採用は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検討する。
+- 製品CLIの試作では `tei target -target c -source-inventory` を指定すると、既存の入力記録とともに `source-inventory.json` を発行する。CLIが返す `manifestDigest`（`sha256:<hex>`）は、発行時の `codegen-manifest.json` の実バイトを指す。この指紋を発行先と別に控え、マニフェストのメンバー一覧で、この世代のファイルとその指紋を確かめる。入力記録と一覧の `sourceRevision` は同じLoadに基づく。通常発行でこのオプションを外すと、旧一覧は出力先に残り、`diff.removed` に現れる。現在の一覧を読む条件は、新しいマニフェストにそのファイルが載っていることである。原文バイトの保管、世代ごとの保持期間、製品側の採用は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検討する。

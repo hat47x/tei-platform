@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,6 +47,7 @@ func TestTargetCommandCSourceInventoryPublication(t *testing.T) {
 	}
 
 	defaultDir := filepath.Join(root, "default")
+	normalDir := filepath.Join(root, "normal")
 	optedDir := filepath.Join(root, "opted")
 	if result := requireC(defaultDir); result.ManifestDigest != "" {
 		t.Fatalf("default result reported a manifest digest: %s", result.ManifestDigest)
@@ -54,7 +56,7 @@ func TestTargetCommandCSourceInventoryPublication(t *testing.T) {
 		dir   string
 		flags []string
 	}{
-		{filepath.Join(root, "normal"), []string{"-source-inventory"}},
+		{normalDir, []string{"-source-inventory"}},
 		{optedDir, []string{"-source-inventory", "-atomic"}},
 	} {
 		result := requireC(publishCase.dir, publishCase.flags...)
@@ -99,6 +101,18 @@ func TestTargetCommandCSourceInventoryPublication(t *testing.T) {
 	if !found || len(extended.Files) != len(legacy.Files)+1 {
 		t.Fatalf("unexpected published members: %+v", extended.Files)
 	}
+	ordinary := requireC(normalDir)
+	retired, _, exists, err := publish.ReadPrevious(normalDir)
+	if err != nil || !exists || !slices.Equal(retired.Files, legacy.Files) {
+		t.Fatalf("new ordinary manifest still names the retired inventory: exists=%t manifest=%+v err=%v", exists, retired, err)
+	}
+	if !slices.Equal(ordinary.Diff.Removed, []string{name}) {
+		t.Fatalf("removed members = %v, want %s", ordinary.Diff.Removed, name)
+	}
+	if !bytes.Equal(readGenerationFile(t, normalDir, name), raw) {
+		t.Fatal("ordinary publication did not preserve the retired file")
+	}
+
 	var inventory struct {
 		Schema          string
 		SourceRevision  string
