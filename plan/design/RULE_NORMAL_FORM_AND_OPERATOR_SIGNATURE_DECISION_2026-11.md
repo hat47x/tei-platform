@@ -1007,6 +1007,47 @@ SQL realization や persistence mapping の不在・重複など、表で扱っ�
 
 **棚卸しの方法を一度誤った（記録）。** 最初は「DSN 環境変数名をファイル内に含む試験」だけを実DB試験として数え、`relation-key-null` と `relation-key-not-fetched` を「実DB未検証」と誤判定した。実際には両方とも共通 fixture（`noOverlapFixture`）経由で DSN gate されており、実DBで断言されていた。**共通ヘルパ経由の gate を見落とす数え方は誤りである。**
 
+### 15.5.3 undecided の理由が二つの経路で同じ名前か（実測で確定）
+
+undecided の理由は**二つの語彙**に存在する。
+
+| 経路 | 語彙 | 在処 |
+| --- | --- | --- |
+| Go 評価器 | ワイヤ文字列6つ | `internal/semantic/validationeval/reading.go` |
+| 組み込み（生成C） | `tei_reason` enum 6つ＋`NONE` | `internal/codegen/cemit/internal/stdpart/api.h` |
+
+**6つは一致している**（`value-null`・`value-not-fetched`・`read-attempt-unknown`・`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null`）。
+
+**宣言順は意図的に違う**: Go は `read-attempt-unknown` が6番目（最後）、C は3番目（`TEI_REASON_READ_ATTEMPT_UNKNOWN`）。**したがって順序を突き合わせてはならない。** 位置の安定性は組み込みアダプタの試験が `value-null=1 … relation-key-null=6` の対応で押さえている。
+
+**測定した穴**: このリポジトリには**両方の語彙を同時に名指す試験が1つも無かった**。そのため
+
+- 評価器に理由を足しても enum が追随しない（組み込み経路はその理由を報告できない）
+- 理由を消しても enum の成員が残る（どの規則も止まれない理由を名指す）
+
+のどちらも、**何も失敗せずに起こる**。
+
+**検査を2つ足した**（`tools/repository-architecture-check/reason_vocabulary_parity_test.go`）:
+
+| 検査 | 何を見るか |
+| --- | --- |
+| `TestTheUndecidedReasonsMatchTheEmbeddedReasonEnum` | `reading.go` の6文字列と `api.h` の enum 成員が**集合として一致**するか（`NONE` は除く）|
+| `TestEveryEmbeddedReasonIsSetBySomeEmbeddedSource` | enum が宣言する理由を、**どれかの `.c` が実際に設定しているか**（宣言だけで誰も設定しない理由＝決して報告されない理由）|
+
+**両方向・独立して機能することを実測した**:
+
+| 一時的な変更 | 結果 |
+| --- | --- |
+| `reading.go` にだけ理由を足す | 検査1 **FAIL**（「enum に成員が無い」）|
+| `api.h` にだけ成員を足す | 検査1 **FAIL**（「評価器が返さない」）／検査2 **FAIL**（「どの `.c` も設定しない」）|
+| 両方に足し、`.c` は触らない | 検査1 **PASS**、検査2 **FAIL**（**独立して効く**）|
+
+すべて元に戻して PASS を再確認している。
+
+**6理由すべてが期待表に現れることを実測した**（`internal/codegen/*expectations/table.go` の `WantUndecided`）: `value-null` は date・nonnegative・overlap・within、`value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は within、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique。**組み込み経路の意味の対応は、この期待表と組み込みアダプタの試験が担っている。**
+
+**これらの検査が見ていないこと**: 二つの経路が**同じ条件で**その理由を報告するかは見ていない。意味の対応は期待表（`internal/codegen/*expectations/table.go`）と組み込みアダプタの試験が測っている。検査は語彙の集合だけを扱う。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
