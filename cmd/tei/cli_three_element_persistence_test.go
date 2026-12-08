@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -41,6 +42,12 @@ type persistenceEnvelope struct {
 			ModelSays []string `json:"modelSays"`
 			TEISays   []string `json:"teiSays"`
 		} `json:"keyDisagreements"`
+		UnresolvedRefs []struct {
+			DataID            string   `json:"dataId"`
+			Attributes        []string `json:"attributes"`
+			ReferencedMapping string   `json:"referencedMapping"`
+			Reason            string   `json:"reason"`
+		} `json:"unresolvedRefs"`
 		ColumnSources []string `json:"columnSources"`
 		ProblemKinds  []string `json:"problemKinds"`
 		Described     []string `json:"described"`
@@ -119,7 +126,7 @@ func writePersist(t *testing.T, text string) string {
 func TestPersistenceCopiesTEIsDeclaration(t *testing.T) {
 	envelope, code := runPersistence(t,
 		"-model", writeSalesModel(t),
-		"-persist-file", writePersist(t, teiPersistDeclaration))
+		"-persist", writePersist(t, teiPersistDeclaration))
 	if code != 0 {
 		t.Fatalf("exited %d", code)
 	}
@@ -186,7 +193,7 @@ func TestPersistenceReportsADeclarationTheModelDoesNotDeclare(t *testing.T) {
 }
 `
 	envelope, code := runPersistence(t,
-		"-model", writeSalesModel(t), "-persist-file", writePersist(t, ghost))
+		"-model", writeSalesModel(t), "-persist", writePersist(t, ghost))
 	if code != 0 {
 		t.Fatalf("exited %d", code)
 	}
@@ -205,7 +212,7 @@ func TestPersistenceReportsADeclarationTheModelDoesNotDeclare(t *testing.T) {
 // broken declaration from a broken model.
 func TestPersistenceRefusesADeclarationThatDoesNotParse(t *testing.T) {
 	envelope, code := runPersistence(t,
-		"-model", writeSalesModel(t), "-persist-file", writePersist(t, "persist {"))
+		"-model", writeSalesModel(t), "-persist", writePersist(t, "persist {"))
 	if code != 2 {
 		t.Fatalf("exited %d, want 2", code)
 	}
@@ -214,7 +221,7 @@ func TestPersistenceRefusesADeclarationThatDoesNotParse(t *testing.T) {
 	}
 }
 
-// Without -persist-file the command keeps its old behaviour: it reports what the model
+// Without -persist the command keeps its old behaviour: it reports what the model
 // itself declares. The two forms must not be confused.
 func TestPersistenceWithoutADeclarationReportsTheModelsOwnMapping(t *testing.T) {
 	// The model declares nothing, so the answer says so.
@@ -251,4 +258,131 @@ func TestPersistencePublishesTheClosedVocabularies(t *testing.T) {
 			t.Fatalf("problemKinds names %q", kind)
 		}
 	}
+}
+
+// A declaration can reference another mapping (`references sales_core.customer`), and that
+// mapping is usually in its own file. Reading only one file left such a reference
+// unresolvable, so the flag accepts a directory: every declaration in it is applied, and
+// the reference resolves.
+func TestPersistenceResolvesAReferenceAcrossADirectory(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	write("customer.tei", `persist sales_core.customer {
+    database sales_core
+    semantic sales.customer
+    table public.customers
+
+    column sales.customer.customer_id -> customer_id storage varchar required
+
+    primary-key sales.customer.customer_id
+}
+`)
+	write("order.tei", `persist sales_core.order {
+    database sales_core
+    semantic sales.order
+    table public.orders
+
+    column sales.order.order_id -> order_id storage varchar required
+    column sales.order.customer_id -> customer_id storage varchar required
+
+    primary-key sales.order.order_id
+
+    foreign-key order_customer {
+        source sales.order.customer_id
+        references sales_core.customer
+        target sales.customer.customer_id
+    }
+}
+`)
+	// A workspace's persistence directory also holds capability files; they are not
+	// declarations and must be ignored rather than reported as broken.
+	write("capability.tei", "namespace sales\ncapability update_order_status {\n}\n")
+
+	model := writeSalesModelWithCustomer(t)
+
+	envelope, code := runPersistence(t, "-model", model, "-persist", dir)
+	if code != 0 {
+		t.Fatalf("exited %d", code)
+	}
+	if !envelope.OK {
+		t.Fatalf("the projection failed: %+v", envelope.Error)
+	}
+	if len(envelope.Result.Tables) != 2 {
+		t.Fatalf("tables = %d, want 2 (both declarations applied)", len(envelope.Result.Tables))
+	}
+	// Neither declaration identifies a Data the model does not declare.
+	if len(envelope.Result.Unmatched) != 0 {
+		t.Fatalf("unmatched = %+v", envelope.Result.Unmatched)
+	}
+	// And the reference resolved, so nothing is reported as unresolved.
+	if len(envelope.Result.UnresolvedRefs) != 0 {
+		t.Fatalf("unresolvedRefs = %+v, want none (the directory form has the target)",
+			envelope.Result.UnresolvedRefs)
+	}
+}
+
+// A file that begins with `persist` and does not parse is a broken declaration, so it is
+// refused rather than skipped: skipping would silently drop a declaration the caller meant
+// to be read.
+func TestPersistenceRefusesABrokenDeclarationInADirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ok.tei"), []byte(teiPersistDeclaration), 0o600); err != nil {
+		t.Fatalf("write ok: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.tei"), []byte("persist {"), 0o600); err != nil {
+		t.Fatalf("write bad: %v", err)
+	}
+	envelope, code := runPersistence(t, "-model", writeSalesModel(t), "-persist", dir)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "PERSIST_DECLARATION_FAILED" {
+		t.Fatalf("error = %+v, want PERSIST_DECLARATION_FAILED", envelope.Error)
+	}
+}
+
+// A directory holding no declaration at all is refused, because the caller asked for a
+// mapping and got none.
+func TestPersistenceRefusesADirectoryWithNoDeclaration(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "capability.tei"), []byte("namespace sales\n"), 0o600); err != nil {
+		t.Fatalf("write capability: %v", err)
+	}
+	envelope, code := runPersistence(t, "-model", writeSalesModel(t), "-persist", dir)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "PERSIST_DECLARATION_FAILED" {
+		t.Fatalf("error = %+v, want PERSIST_DECLARATION_FAILED", envelope.Error)
+	}
+}
+
+// writeSalesModelWithCustomer is a model declaring the two elements the declarations name.
+func writeSalesModelWithCustomer(t *testing.T) string {
+	t.Helper()
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "sales-core",
+  "name": "Sales core",
+  "dataElements": [
+    {"id": "sales.customer", "name": "Customer", "attributes": [
+      {"id": "sales.customer.customer_id", "name": "Customer ID", "type": "text"}
+    ]},
+    {"id": "sales.order", "name": "Order", "attributes": [
+      {"id": "sales.order.order_id", "name": "Order ID", "type": "text"},
+      {"id": "sales.order.customer_id", "name": "Customer ID", "type": "text"}
+    ]}
+  ]
+}`
+	path := t.TempDir() + "/sales-both.json"
+	if err := os.WriteFile(path, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	return path
 }
