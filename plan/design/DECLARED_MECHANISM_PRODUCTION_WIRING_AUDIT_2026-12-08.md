@@ -249,7 +249,49 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 
 **ただし、これも「不要」とは書かない。** ①将来の経路のために先に置かれた、②別のバイナリ（`cmd/tei-studio` など別モジュール）から使う予定である、③この測定が `import` しか数えていない——**どれも排除していない。** 本稿が書くのは**「今この瞬間、本番の経路からは呼ばれない」**という事実だけである。
 
-## 10. この文書が主張しないこと
+## 10. 試験専用の28件を四つに分けた（2026-12-09 追記）
+
+§8.1 で「試験だけが import する28件」と書いたが、**28件を一括して扱うと意味が薄い。** 誰の試験が import しているかで性質が違うので、四つに分けた。
+
+**分類の軸:** (1) 自分のディレクトリに試験を持つか、(2) **別のパッケージの試験**から import されているか。**同じディレクトリの外部テストパッケージ（`package X_test`）からの import は「自ディレクトリの試験」として数える。**
+
+| 分類 | 件数 | 何を言えるか |
+| --- | --- | --- |
+| **HELPER** | **7** | 自分の試験を持たず、**別のパッケージの試験から2つ以上** import される。**試験の補助として正しい** |
+| **IMPL-n** | **3** | 自分の試験を持ち、**別のパッケージの試験から2つ以上** import される |
+| **IMPL-1** | **7** | 自分の試験を持ち、**別のパッケージの試験から1つ** import される |
+| **SELF-ONLY** | **11** | **自分のディレクトリの外部テストパッケージからしか import されない** |
+
+### 10.1 内訳
+
+| 分類 | パッケージ |
+| --- | --- |
+| **HELPER**（試験補助） | `codegen/dateexpectations`・`codegen/goemit/goemittest`・`codegen/nonnegativeexpectations`・`codegen/overlapexpectations`・`codegen/presenceexpectations`・`codegen/uniqueexpectations`・`codegen/withinexpectations` |
+| **IMPL-1** | `command/lifecyclepg`（226行/試験333）・`currencyrate`（873/877）・`desktophost`（559/812）・`driver/queryruntime/sqlite`（262/231）・**`query/standard`（2,296/1,459）**・`taxrate`（361/341）・`usersetting`（484/428） |
+| **IMPL-n** | `plugin/inputprofile`（415/115）・`security/effectcommit/commandadapter`（176/688）・`semantic/validationgen`（34/3,313） |
+| **SELF-ONLY** | `codegen/constrainedadapter`・`codegen/decisiongen`・`codegen/diag/fromworkspace`・**`directexecution`**・`formatversion/teicodec`・`numberingcommand`・`numberingsqlite`・`plugin/database`・`security/legacyauthorization/commandbinding`・`security/orgperson/postgres`・`security/personresolution` |
+
+### 10.2 SELF-ONLY の意味
+
+**SELF-ONLY の11件は、自分のディレクトリの外部テストパッケージからしか import されない。** 例: `internal/directexecution` の importer は `direct_test.go:11` と `negative_test.go:8` の**2つだけで、どちらも同じディレクトリ**にある。
+
+**つまり「試験が在る」ことは「誰かが使っている」ことを意味しない。** 自分の試験が自分を呼ぶのは、**閉じた輪**である。別のパッケージの試験からも本番からも呼ばれない。
+
+### 10.3 見出しの数
+
+**§8.1 の6件（参照0件）と、ここで分けた11件（自ディレクトリの試験のみ）を合わせると、17件になる。**
+
+> **`internal` の179パッケージのうち、17パッケージは「自分以外に呼び出す者が居ない」（6件は誰も、11件は自分の試験だけ）。**
+
+**これは欠陥とは書かない。** 試験専用に置かれたもの、将来の経路のために先に置かれたもの、別モジュールから使う予定のものを排除しない。**本稿が書くのは、外から呼ぶ者が今いないという事実だけである。**
+
+### 10.4 分類を作るときに踏んだ誤り
+
+**最初の分類は28件を17件と数えた。** 原因は、`imp == p`（同じパッケージへの import）を一律に除外したことである。**Go の外部テストパッケージ（`package X_test`）は同じディレクトリに在り、`import "tei/internal/X"` と書く。** この形を除外すると、**自ディレクトリの試験しか無い11件が「試験専用」から消える。**
+
+**「同じパッケージへの import を除く」は、通常のコードでは正しい（自分を import できない）。だが外部テストパッケージでは誤りである。** 数える対象に `_test.go` が入るときは、この除外を外す。
+
+## 11. この文書が主張しないこと
 
 - **「dead な関数は消すべき」とは書かない。** 残す・除く・接続するのいずれも設計判断であり、本稿は状態を測って名指すまでである。
 - **`internal/directexecution` が不要だとは書かない。** 本番未到達と文書0件という**事実**だけを書く。意図的に試験専用として置かれた可能性を排除しない。
@@ -264,3 +306,6 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 - **§9.2 の「利用経路が見えない」は、この測定の範囲での話である。** `numbering` の保存先を選ぶ経路が別の形（設定・環境変数・プラグイン登録）で存在する可能性を排除しない。
 - **§9.4 の行数は `Get-Content` の行数であり、`parse.go` 1,319＋`generate.go` 661＋`model.go` 207 = 2,187 行である。** 改行文字を数える別の方法では 2,296 と出た——**数え方で 100 行以上違う**ので、行数を引用するときは数え方を添える。
 - **§9.4 の「1つの試験ファイルだけが import する」は、`import` 文の数である。** 別モジュール（`cmd/tei-studio/go.mod`）や、文字列・リフレクションによる参照は数えていない。
+- **§10 の分類は「試験が import しているか」だけを見ている。** 試験が**そのパッケージの何を**確かめているか（公開 API の一部だけか、全体か）は読んでいない。**HELPER の7件が「補助として正しい」と断定するのは、名前と使われ方からの推測であり、中身を1行ずつ確かめた結論ではない。**
+- **§10.3 の17件は、`internal` の179パッケージのうちである。** `cmd/`・`tools/`・`core/` のパッケージは含めていない。
+- **§10.4 の誤りは、私が一度出した数を訂正した記録である。** 28 と 17 のどちらが正しいかは「何を数えるか」で決まり、**本稿は外部テストパッケージからの import を数える側（28）を採る。** 採らなかった側の数（17）も、**別の問い（「別のパッケージから使われているか」）への答えとしては正しい。**
