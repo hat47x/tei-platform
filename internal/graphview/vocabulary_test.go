@@ -22,9 +22,12 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 		graphview.FigureMatrix:    "matrix",
 		graphview.FigureTable:     "table",
 		graphview.FigureSequence:  "sequence",
+		graphview.FigureFlow:      "flow",
+		graphview.FigureState:     "state",
+		graphview.FigureMap:       "map",
 	}
-	if len(figures) != 5 {
-		t.Fatalf("figures = %d, want 5", len(figures))
+	if len(figures) != 8 {
+		t.Fatalf("figures = %d, want 8", len(figures))
 	}
 	for figure, want := range figures {
 		if string(figure) != want {
@@ -33,17 +36,20 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 	}
 
 	losses := map[graphview.LossCode]string{
-		graphview.LossEdgeNotDrawable:     "edge-not-drawable",
-		graphview.LossSecondParent:        "second-parent",
-		graphview.LossRelationNotInMatrix: "relation-not-in-matrix",
-		graphview.LossSelfEdge:            "self-edge",
-		graphview.LossParallelEdge:        "parallel-edge",
-		graphview.LossUnresolvableEdge:    "unresolvable-edge",
-		graphview.LossTruncated:           "truncated",
-		graphview.LossNodeLimit:           "node-limit",
+		graphview.LossEdgeNotDrawable:        "edge-not-drawable",
+		graphview.LossSecondParent:           "second-parent",
+		graphview.LossRelationNotInMatrix:    "relation-not-in-matrix",
+		graphview.LossSelfEdge:               "self-edge",
+		graphview.LossParallelEdge:           "parallel-edge",
+		graphview.LossUnresolvableEdge:       "unresolvable-edge",
+		graphview.LossTruncated:              "truncated",
+		graphview.LossNodeLimit:              "node-limit",
+		graphview.LossBackEdge:               "back-edge",
+		graphview.LossTransitionWithoutEvent: "transition-without-event",
+		graphview.LossPositionMissing:        "position-missing",
 	}
-	if len(losses) != 8 {
-		t.Fatalf("loss codes = %d, want 8", len(losses))
+	if len(losses) != 11 {
+		t.Fatalf("loss codes = %d, want 11", len(losses))
 	}
 	for code, want := range losses {
 		if string(code) != want {
@@ -52,8 +58,8 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 	}
 
 	// The two closed sets are advertised rather than enumerated by a caller.
-	if len(graphview.Layouts) != 4 {
-		t.Fatalf("layouts = %v, want 4", graphview.Layouts)
+	if len(graphview.Layouts) != 5 {
+		t.Fatalf("layouts = %v, want 5", graphview.Layouts)
 	}
 	if len(modelref.WalkDirections) != 3 {
 		t.Fatalf("walk directions = %v, want the trace directions", modelref.WalkDirections)
