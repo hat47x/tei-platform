@@ -38,7 +38,9 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 	rowsDSN := fs.String("rows-dsn", "",
 		"read rows from this PostgreSQL DSN using the mapping the model declares")
 	persist := fs.String("persist", "",
-		"path to a TEI .tei file holding a persist declaration to take the mapping from")
+		"path to a TEI .tei file or directory holding persist declarations to take the mapping from")
+	dbLimit := fs.String("db-limit", "100",
+		"most rows read per mapped element from the database (0 = no limit)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element check-rows")
@@ -95,8 +97,13 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 			return failThreeElement("ROWS_LOAD_FAILED", openErr.Error(), 2, out)
 		}
 		defer func() { _ = db.Close() }()
+		limit, convErr := strconv.Atoi(strings.TrimSpace(*dbLimit))
+		if convErr != nil {
+			return failThreeElement("INVALID_ARGUMENT",
+				"three-element check-rows -db-limit must be an integer", 2, out)
+		}
 		dataset, _, err = threeelementpg.ReadRows(context.Background(), db, model,
-			threeelementpg.ReadOptions{RowsPerElement: 3})
+			threeelementpg.ReadOptions{RowsPerElement: limit})
 		if err != nil {
 			return failThreeElement("ROWS_LOAD_FAILED", err.Error(), 2, out)
 		}
@@ -156,10 +163,16 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 			// RowSetSource says who produced the set, so a reader learns the
 			// provenance from the answer rather than from the invocation.
 			RowSetSource string `json:"rowSetSource"`
+			// RowSetNotCovered is what the SOURCE of the rows does not establish, as the
+			// loader stated it. A database read states the bound it applied here, so a
+			// caller who passed -db-limit sees what the read actually did rather than
+			// having to remember what they asked for.
+			RowSetNotCovered []string `json:"rowSetNotCovered"`
 		}{
-			RowCheckReport: report,
-			Described:      described,
-			RowSetSource:   threeelement.DescribeRowSetSource(dataset),
+			RowCheckReport:   report,
+			Described:        described,
+			RowSetSource:     threeelement.DescribeRowSetSource(dataset),
+			RowSetNotCovered: dataset.NotCovered,
 		},
 	}, 0)
 }

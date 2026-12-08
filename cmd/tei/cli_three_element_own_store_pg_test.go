@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -235,4 +236,115 @@ func TestTheStoreDeclarationUsedAboveParses(t *testing.T) {
 	}
 	_ = persistence.Mapping{}
 	_ = fmt.Sprintf
+}
+
+// The bound the CLI applied to its database read must be visible in the answer. Before this
+// was fixed, check-rows read at most THREE rows with no flag and no statement, so a caller
+// judging their own table silently saw three rows of it.
+//
+// -db-limit states the bound, and 0 means no LIMIT at all rather than `LIMIT 0`.
+func TestCheckRowsStatesTheDatabaseBoundItApplied(t *testing.T) {
+	const databaseName = "tei_command_pg_e2e"
+	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_COMMAND_STORE_PG_DSN unset")
+	}
+	if os.Getenv("TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to touch public.xtea_orders without the explicit disposable "+
+			"database confirmation (want TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	if _, err := db.ExecContext(ctx, "drop table if exists public.xtea_bound"); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `create table public.xtea_bound (
+		order_id bigint,
+		status varchar(32)
+	)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists public.xtea_bound")
+	})
+	// Four rows: more than the old hard-coded bound of three, so the bound is observable.
+	if _, err := db.ExecContext(ctx,
+		`insert into public.xtea_bound (order_id, status) values
+		 (1, 'open'), (2, 'open'), (3, 'open'), (4, 'open')`); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	dir := t.TempDir()
+	declaration := `persist sales_core.bound {
+    database sales_core
+    semantic sales.bound
+    table public.xtea_bound
+
+    column sales.bound.order_id -> order_id storage int64 required
+    column sales.bound.status -> status storage varchar required
+
+    primary-key sales.bound.order_id
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "bound.tei"), []byte(declaration), 0o600); err != nil {
+		t.Fatalf("write declaration: %v", err)
+	}
+	modelPath := filepath.Join(t.TempDir(), "model.json")
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "bound",
+  "name": "Bound",
+  "dataElements": [{"id": "sales.bound", "name": "Bound", "attributes": [
+    {"id": "sales.bound.order_id", "name": "Order ID", "type": "number"},
+    {"id": "sales.bound.status", "name": "Status", "type": "text"}
+  ]}]
+}`
+	if err := os.WriteFile(modelPath, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+
+	runCheckRows := func(t *testing.T, extra ...string) map[string]any {
+		t.Helper()
+		args := append([]string{"check-rows", "-model", modelPath, "-persist", dir,
+			"-rows-dsn", dsn}, extra...)
+		var out bytes.Buffer
+		code, err := runThreeElementCommand(args, &out)
+		if err != nil {
+			t.Fatalf("check-rows: %v", err)
+		}
+		if code != 0 {
+			t.Fatalf("check-rows exited %d: %s", code, out.String())
+		}
+		var envelope struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				RowSetNotCovered []string `json:"rowSetNotCovered"`
+				Satisfied        int      `json:"satisfied"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+			t.Fatalf("invalid JSON: %v (%s)", err, out.String())
+		}
+		joined := strings.Join(envelope.Result.RowSetNotCovered, "\n")
+		return map[string]any{"joined": joined, "satisfied": envelope.Result.Satisfied}
+	}
+
+	// -db-limit 2 states "at most 2".
+	got := runCheckRows(t, "-db-limit", "2")
+	if !strings.Contains(got["joined"].(string), "at most 2 row(s) per element") {
+		t.Fatalf("the answer does not state the applied bound: %v", got["joined"])
+	}
+
+	// -db-limit 0 means no LIMIT, and the answer says so instead of claiming a bound.
+	got = runCheckRows(t, "-db-limit", "0")
+	if !strings.Contains(got["joined"].(string), "no-limit-was-applied") {
+		t.Fatalf("the unbounded read does not say it applied no limit: %v", got["joined"])
+	}
 }

@@ -151,6 +151,21 @@ violated: 1 | satisfied: 4
 
 表は宣言が述べる制約を課さずに作った（制約を課す源では違反が存在できないため）。
 
+## 読み取りの上限が「見えない3行」だったのを直した（同じ使い捨てクラスタ）
+
+これまでの `check-rows -rows-dsn` は、**DB から最大3行しか読まない**ことをどこにも書かずに固定していた。呼び手は自分の表の3行だけを判定していて、それを知る手段が無かった。
+
+`-db-limit` を足し（既定 100、**0 は LIMIT なし**）、読んだ側が適用した上限を `rowSetNotCovered` に載せるようにした。実測:
+
+```
+-db-limit 5 → {} the-read-is-bounded-so-it-is-a-sample-not-the-whole-table (at most 5 row(s) per element)
+-db-limit 0 → no-limit-was-applied-what-the-table-contains-beyond-the-query-is-not-established
+```
+
+`-db-limit 0` は `LIMIT 0`（0行）ではなく **LIMIT 句を付けない**。最初この2つを取り違えて 0 行を読み、行判定が空になった——自分で書いた変更を実測して直した。
+
+制御実行で確かめた: 固定の3に戻すと `TestCheckRowsStatesTheDatabaseBoundItApplied` が「the answer does not state the applied bound」で落ちる。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。

@@ -195,6 +195,7 @@ type threeElementCheckRowsArgs struct {
 	rows     string
 	rowsFile string
 	rowsDSN  string
+	dbLimit  string
 	persist  string
 }
 
@@ -207,6 +208,8 @@ func threeElementCheckRowsFlagSet(command string, a *threeElementCheckRowsArgs) 
 	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
 	fs.StringVar(&a.rowsDSN, "rows-dsn", "",
 		"read rows from this PostgreSQL DSN using the mapping the model declares")
+	fs.StringVar(&a.dbLimit, "db-limit", "100",
+		"most rows read per mapped element from the database (0 = no limit)")
 	fs.StringVar(&a.persist, "persist", "",
 		"path to a TEI .tei file holding a persist declaration to take the mapping from")
 	return fs
@@ -220,6 +223,7 @@ type threeElementDevCheckArgs struct {
 	rows     string
 	rowsFile string
 	rowsDSN  string
+	dbLimit  string
 	persist  string
 	gates    bool
 }
@@ -235,6 +239,8 @@ func threeElementDevCheckFlagSet(command string, a *threeElementDevCheckArgs) *f
 	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
 	fs.StringVar(&a.rowsDSN, "rows-dsn", "",
 		"read rows from this PostgreSQL DSN using the mapping the model declares")
+	fs.StringVar(&a.dbLimit, "db-limit", "100",
+		"most rows read per mapped element from the database (0 = no limit)")
 	fs.StringVar(&a.persist, "persist", "",
 		"path to a TEI .tei file holding a persist declaration to take the mapping from")
 	fs.BoolVar(&a.gates, "gate", false, "exit non-zero when the model is merge-blocking")

@@ -36,8 +36,12 @@ var ErrTableReadFailed = errors.New("table read failed")
 
 // ReadOptions bounds the read.
 type ReadOptions struct {
-	// RowsPerElement is the most rows read from each mapped table. It must be positive:
-	// the caller decides how much data to judge, and a default would hide that choice.
+	// RowsPerElement is the most rows read from each mapped table. Zero means no LIMIT, so
+	// the whole table is read; the answer states which of the two applied, because a bound
+	// the caller cannot see is a bound they cannot account for.
+	//
+	// A negative value is refused: it has no meaning, and treating it as "unbounded" would
+	// make a typo read an entire table.
 	RowsPerElement int
 }
 
@@ -49,11 +53,14 @@ const (
 	NotCoveredUndeclaredColumns = "columns-the-model-does-not-declare-are-not-read"
 	// NotCoveredCoverage: the read is bounded, so it is a sample.
 	NotCoveredCoverage = "the-read-is-bounded-so-it-is-a-sample-not-the-whole-table"
+	// NotCoveredNoLimit: no LIMIT was applied, so every row the query returned was read;
+	// whether that is the whole table is not established here.
+	NotCoveredNoLimit = "no-limit-was-applied-what-the-table-contains-beyond-the-query-is-not-established"
 )
 
 // NotCoveredValues returns the closed list of what a read does not establish.
 func NotCoveredValues() []string {
-	return []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage}
+	return []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage, NotCoveredNoLimit}
 }
 
 // ReadRows reads up to options.RowsPerElement rows from each table the model declares, and
@@ -67,9 +74,9 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 	options ReadOptions) (threeelement.GeneratedDataset, threeelement.PersistenceMapping, error) {
 
 	mapping := threeelement.DerivePersistenceMapping(model)
-	if options.RowsPerElement <= 0 {
+	if options.RowsPerElement < 0 {
 		return threeelement.GeneratedDataset{}, mapping, fmt.Errorf(
-			"the read needs a positive row bound, got %d", options.RowsPerElement)
+			"the row bound must be 0 (unbounded) or positive, got %d", options.RowsPerElement)
 	}
 	if !mapping.Mapped {
 		// The model states nothing about where its rows live. Deriving a table name from
@@ -102,6 +109,22 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 	}
 
 	dataset.RowsPerData = options.RowsPerElement
+	// The read states what bounded it, so the notCovered list is true for this run rather
+	// than for the worst case. A run with no LIMIT is not a sample; it still does not
+	// establish that the query returned the whole table.
+	if options.RowsPerElement > 0 {
+		dataset.NotCovered = []string{
+			NotCoveredValueMeaning,
+			NotCoveredUndeclaredColumns,
+			fmt.Sprintf("%s (at most %d row(s) per element)", NotCoveredCoverage, options.RowsPerElement),
+		}
+	} else {
+		dataset.NotCovered = []string{
+			NotCoveredValueMeaning,
+			NotCoveredUndeclaredColumns,
+			NotCoveredNoLimit,
+		}
+	}
 	return dataset, mapping, nil
 }
 
@@ -132,8 +155,12 @@ func readTable(ctx context.Context, db *sql.DB, model threeelement.ThreeElementM
 		return nil, fmt.Errorf("table %q: %w", table.Table, err)
 	}
 
-	query := fmt.Sprintf("SELECT %s FROM %s LIMIT %d",
-		strings.Join(columnList, ", "), quotedTable, limit)
+	// Zero means no LIMIT, so the clause is omitted rather than written as `LIMIT 0`,
+	// which would return no rows at all and read as "the table is empty".
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(columnList, ", "), quotedTable)
+	if limit > 0 {
+		query = fmt.Sprintf("%s LIMIT %d", query, limit)
+	}
 	readRows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
