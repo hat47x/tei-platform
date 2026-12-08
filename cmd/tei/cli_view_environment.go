@@ -602,10 +602,11 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 		}
 		predecessorTables = append(predecessorTables, predecessor.AsDecisionTable())
 	}
-	placeholder, hasPlaceholder := viewPlaceholderItem(loaded.World, detail)
+	placeholders := viewPlaceholderItems(loaded.World, detail)
 	itemOf := map[string]core.CanonicalID{}
 	for _, input := range table.Inputs {
 		if _, isFed := fed[input.Name]; isFed {
+			placeholder, hasPlaceholder := placeholders[input.Input.Type]
 			if !hasPlaceholder {
 				// No item the rows carry can even stand in: the read cannot
 				// build a record for this table.
@@ -709,21 +710,51 @@ func findViewDecisionTable(loaded workspace.Result, operator core.CanonicalID) (
 	return workspace.DecisionTable{}, false
 }
 
-// viewPlaceholderItem returns one item the rows carry, to stand in for a fed
-// input while the record is built. Its value never answers the decision: the
-// evaluator discards it before the predecessor's answer is considered (ﾂｧ88).
-func viewPlaceholderItem(world ir.World, detail *validationread.Detail) (core.CanonicalID, bool) {
+// viewPlaceholderItems returns, per input kind, one item the rows carry that can
+// stand in for a fed input while the record is built.
+//
+// The value never answers the decision: the shared evaluator discards it before
+// the predecessor's answer is considered (§88). But the Detail converts the
+// placeholder with the fed input's declared type before that, so the item must
+// hold a value of the same kind -- a text item cannot stand in for a number
+// input. A kind with no matching item is left out, and the caller reports the
+// table as not applied rather than failing the read.
+func viewPlaceholderItems(world ir.World, detail *validationread.Detail) map[semantic.OperatorInput]core.CanonicalID {
+	out := map[semantic.OperatorInput]core.CanonicalID{}
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
 			if data.ID != detail.TargetData() {
 				continue
 			}
 			for _, attribute := range data.Attributes {
-				if detail.HoldsItem(attribute.ID) {
-					return attribute.ID, true
+				if !detail.HoldsItem(attribute.ID) {
+					continue
+				}
+				kind, known := viewInputKindOfType(attribute.TypeRef)
+				if !known {
+					continue
+				}
+				if _, filled := out[kind]; !filled {
+					out[kind] = attribute.ID
 				}
 			}
 		}
+	}
+	return out
+}
+
+// viewInputKindOfType maps a declared attribute type to the input kind a
+// decision reads. Only the builtin types a decision can read are mapped; a type
+// this does not know leaves the kind unfilled rather than guessing, because the
+// placeholder must convert without error or the read fails.
+func viewInputKindOfType(typeRef core.CanonicalID) (semantic.OperatorInput, bool) {
+	switch string(typeRef) {
+	case "std.decimal", "std.money", "std.integer", "std.number":
+		return semantic.OperatorInputNumber, true
+	case "std.text", "std.varchar", "std.string":
+		return semantic.OperatorInputText, true
+	case "std.boolean", "std.bool":
+		return semantic.OperatorInputTruth, true
 	}
 	return "", false
 }
