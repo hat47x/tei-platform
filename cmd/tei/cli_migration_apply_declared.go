@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"tei/internal/database/migration"
 	"tei/internal/environment"
@@ -71,10 +72,34 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed,
 			fmt.Errorf("connect: %w", err)), 1)
 	}
-	// The whole declaration lands in one transaction or none of it does. A
-	// declaration whose second statement fails must not leave the first
-	// applied, because the next attempt would then start from a state the
-	// declaration does not describe.
+	// The record has to be read before the declaration runs: a declaration
+	// already applied must not run a second time, and one that changed after
+	// it ran must not be applied as if it were the same declaration. Reading
+	// it needs the connection, so the connection is opened first and the
+	// decision is made on what the database remembers.
+	history, err := migration.ReadHistoryFromDatabase(context.Background(), conn, definition.Database)
+	if err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
+	}
+	state, err := migration.DeclaredMigrationState(definition.Database,
+		declaredMigrationsFor(loaded), history, definition.ID)
+	if err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
+	}
+	switch state.State {
+	case migration.RepoApplied:
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
+			fmt.Errorf("migration %s was already applied to %s at %s (checksum %s); refusing to apply it again, because running the same declaration twice changes a database the first run already changed",
+				definition.ID, definition.Database, state.AppliedAt, state.AppliedChecksum)), 1)
+	case migration.RepoDiverged:
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
+			fmt.Errorf("migration %s was applied to %s with checksum %s but the declaration now has checksum %s; the declaration changed after it ran, so applying it would be a different migration under the same name",
+				definition.ID, definition.Database, state.AppliedChecksum, state.RepositoryChecksum)), 1)
+	}
+	// The whole declaration and its record land in one transaction or none of
+	// it does. A declaration whose second statement fails must not leave the
+	// first applied, and a run that recorded itself without running must not
+	// make the next attempt skip a declaration that never happened.
 	failed := false
 	err = migration.ApplyDeclaredSteps(context.Background(), definition,
 		func(ctx context.Context, statements []string) error {
@@ -88,6 +113,19 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 					_ = tx.Rollback()
 					return err
 				}
+			}
+			if err := migration.EnsureHistoryTable(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			entry, err := migration.NewAppliedEntry(definition.Database, definition, time.Now())
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if err := migration.RecordAppliedMigration(ctx, tx, entry); err != nil {
+				_ = tx.Rollback()
+				return err
 			}
 			return tx.Commit()
 		})
@@ -152,6 +190,18 @@ func declaredStatementsOf(definition migration.Definition) []string {
 	}
 	if out == nil {
 		return []string{}
+	}
+	return out
+}
+
+// declaredMigrationsFor returns every migration the Workspace declares for this
+// database, so the record is compared against the whole declaration set rather
+// than against the one being applied: a migration that is pending, absent or
+// orphaned changes what the record means.
+func declaredMigrationsFor(loaded workspace.Result) []migration.Definition {
+	var out []migration.Definition
+	for _, candidate := range loaded.World.Migrations {
+		out = append(out, candidate)
 	}
 	return out
 }
