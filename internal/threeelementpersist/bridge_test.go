@@ -320,3 +320,71 @@ func TestApplyCarriesTheDeclaredNullability(t *testing.T) {
 		}
 	}
 }
+
+// TEI's declaration can state uniqueness on a column that is not the primary key. Carrying
+// it makes the model's uniqueness obligations come from the declaration instead of from the
+// key alone.
+func TestApplyCarriesTheDeclaredUniqueConstraints(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		PrimaryKey:   []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+		UniqueConstraints: []persistence.UniqueConstraintMapping{
+			{Name: "by_reference", Attributes: []core.CanonicalID{
+				core.CanonicalID("sales.order.status"),
+			}},
+		},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id",
+				Nullability: persistence.Required},
+			{Attribute: core.CanonicalID("sales.order.status"), Column: "status",
+				Nullability: persistence.Required},
+		},
+	}
+
+	model := probeModel()
+	model.DataElements[0].CompositeKey = nil
+	for i := range model.DataElements[0].Attributes {
+		model.DataElements[0].Attributes[i].Key = false
+	}
+
+	applied := ApplyPersistenceDeclarations(model, []persistence.Mapping{mapping})
+	constraints := applied.Model.DataElements[0].UniqueConstraints
+	if len(constraints) != 1 {
+		t.Fatalf("uniqueConstraints = %+v, want one", constraints)
+	}
+	if len(constraints[0].Attributes) != 1 || constraints[0].Attributes[0] != "sales.order.status" {
+		t.Fatalf("constraint attributes = %v", constraints[0].Attributes)
+	}
+
+	// The obligation list states it, so a consumer reading only the list learns the source
+	// requires uniqueness there.
+	obligations := threeelement.DiscoverObligations(applied.Model)
+	stated := false
+	for _, obligation := range obligations.Obligations {
+		if obligation.Kind == threeelement.ObligationUniqueConstraint &&
+			obligation.SubjectID == "sales.order" {
+			stated = true
+		}
+	}
+	if !stated {
+		t.Fatalf("the declared unique constraint yielded no obligation")
+	}
+}
+
+// A declaration stating no unique constraint leaves the model's alone.
+func TestApplyWithoutUniqueConstraintsAddsNone(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
+		},
+	}
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	if len(applied.Model.DataElements[0].UniqueConstraints) != 0 {
+		t.Fatalf("constraints invented: %+v", applied.Model.DataElements[0].UniqueConstraints)
+	}
+}

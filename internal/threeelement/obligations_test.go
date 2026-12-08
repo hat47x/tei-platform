@@ -213,8 +213,9 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	for _, status := range ObligationStatuses() {
 		publishedStatuses[status] = true
 	}
-	if len(publishedKinds) != 7 {
-		t.Fatalf("ObligationKinds has %d values, want 7: the six declaration kinds plus the cross reference kind", len(publishedKinds))
+	if len(publishedKinds) != 8 {
+		t.Fatalf("ObligationKinds has %d values, want 8: the six declaration kinds plus the "+
+			"cross reference kind and the declared unique constraint kind", len(publishedKinds))
 	}
 	if len(publishedStatuses) != 3 {
 		t.Fatalf("ObligationStatuses has %d values, want 3", len(publishedStatuses))
@@ -252,6 +253,11 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 			ToKind: "data", ToID: "order", Directed: true},
 		{ID: "xref-bad", Kind: "function-to-data", FromKind: "function", FromID: "submit",
 			ToKind: "data", ToID: "absent", Directed: true},
+	}
+	// A declared unique constraint besides the key, so that kind is emitted too. This is a
+	// constraint a source can state on a column that is not the primary key.
+	model.DataElements[0].UniqueConstraints = []UniqueConstraint{
+		{Attributes: []string{"orderId"}},
 	}
 
 	report := DiscoverObligations(model)

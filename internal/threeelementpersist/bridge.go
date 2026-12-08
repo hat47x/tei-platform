@@ -40,6 +40,7 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 	tables := map[string]string{}
 	columns := map[string]map[string]DeclaredColumn{}
 	primaryKeys := map[string][]string{}
+	uniqueConstraints := map[string][][]string{}
 	for i := range mappings {
 		mapping := mappings[i]
 		dataID := strings.TrimSpace(string(mapping.SemanticData))
@@ -61,6 +62,19 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 			}
 		}
 		columns[dataID] = byAttribute
+		if len(mapping.UniqueConstraints) > 0 {
+			byKey := make([][]string, 0, len(mapping.UniqueConstraints))
+			for _, constraint := range mapping.UniqueConstraints {
+				attributes := make([]string, 0, len(constraint.Attributes))
+				for _, attribute := range constraint.Attributes {
+					attributes = append(attributes, strings.TrimSpace(string(attribute)))
+				}
+				if len(attributes) > 0 {
+					byKey = append(byKey, attributes)
+				}
+			}
+			uniqueConstraints[dataID] = byKey
+		}
 		if len(mapping.PrimaryKey) > 0 {
 			key := make([]string, 0, len(mapping.PrimaryKey))
 			for _, attribute := range mapping.PrimaryKey {
@@ -128,6 +142,18 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 					TEISays:   declaredKey,
 				})
 			}
+		}
+
+		// The declared unique constraints become the model's, so the row check judges the
+		// uniqueness the declaration states rather than only the key.
+		if declared, ok := uniqueConstraints[element.ID]; ok && len(declared) > 0 {
+			constraints := make([]threeelement.UniqueConstraint, 0, len(declared))
+			for _, attributes := range declared {
+				constraints = append(constraints, threeelement.UniqueConstraint{
+					Attributes: attributes,
+				})
+			}
+			element.UniqueConstraints = constraints
 		}
 
 		element.Attributes = attributes

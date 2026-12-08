@@ -334,6 +334,34 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 			findingFor(id, ObligationKeyUnique, rows, duplicates, duplicateValue,
 				"no two rows may share the declared key"),
 		)
+
+		// The constraints the model declares unique besides the key. Each is judged on its
+		// own attribute set, because a source can require uniqueness on a column that is
+		// not the primary key and the key check would never look at it.
+		for _, constraint := range element.UniqueConstraints {
+			attributes := constraint.Attributes
+			if len(attributes) == 0 {
+				continue
+			}
+			constraintDuplicates := []int{}
+			constraintSeen := map[string]int{}
+			constraintValue := ""
+			for _, row := range rows {
+				tuple := tupleOf(row, attributes)
+				if first, ok := constraintSeen[tuple]; ok {
+					constraintDuplicates = append(constraintDuplicates, first, row.Index)
+					if constraintValue == "" {
+						constraintValue = tupleDisplayOf(row, attributes)
+					}
+					continue
+				}
+				constraintSeen[tuple] = row.Index
+			}
+			out.Findings = append(out.Findings,
+				findingFor(id, ObligationUniqueConstraint, rows,
+					dedupeInts(constraintDuplicates), constraintValue,
+					"no two rows may share the declared unique attributes"))
+		}
 		// An empty row list settles nothing: neither obligation is satisfied by
 		// having no rows to check.
 		if len(rows) == 0 {
@@ -509,4 +537,25 @@ func valueReadsAsType(value, declaredType string) bool {
 	// A type the vocabulary does not publish has no shape to check against, so the
 	// value is not called a mismatch on a guess.
 	return true
+}
+
+// tupleOf builds the comparison tuple for one row over the given attributes, so a declared
+// unique constraint can be judged without reusing the key's tuple.
+func tupleOf(row GeneratedRow, attributes []string) string {
+	var builder strings.Builder
+	for _, attribute := range attributes {
+		builder.WriteString(rowValue(row, attribute))
+		builder.WriteString("\x00")
+	}
+	return builder.String()
+}
+
+// tupleDisplayOf renders the tuple for a reader, naming each attribute, so "rows 0 and 1
+// collide" also says on what.
+func tupleDisplayOf(row GeneratedRow, attributes []string) string {
+	parts := make([]string, 0, len(attributes))
+	for _, attribute := range attributes {
+		parts = append(parts, attribute+"="+rowValue(row, attribute))
+	}
+	return strings.Join(parts, ",")
 }
