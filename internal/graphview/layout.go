@@ -27,11 +27,14 @@ type Bounds struct {
 	Padding float64 `json:"padding"`
 }
 
-// maxRoundableCanvas is the largest canvas whose coordinates the drawing
-// precision can still round to three decimals: multiplying a larger value by
-// 1000 would overflow the 53-bit mantissa, and the rounding error would grow
-// past the 0.0005 the drawn-point contract promises.
-const maxRoundableCanvas = (1 << 53) / 1000
+// maxRoundableCanvas is the largest canvas whose drawn coordinates can honour
+// the three-decimal contract in binary64. At 2^42 and above, the coordinate's
+// own ulp is 0.0009765625 — already past the 0.0005 the contract promises —
+// and no rounding of the value can recover that: round(v*1000)/1000 adds the
+// product's and the division's rounding on top. Below 2^42 the coordinate's
+// ulp is at most 0.00048828125, and the total rounding error of
+// round(v*1000)/1000 stays within half a thousandth of a pixel.
+const maxRoundableCanvas = 1 << 42
 
 // Point is one node's position. It is the only coordinate shape the layouts
 // produce, so a renderer does not need a per-figure coordinate type.
@@ -157,11 +160,10 @@ func Lay(request LayoutRequest) (Placement, error) {
 	if !isFinite(request.Bounds.Width) || !isFinite(request.Bounds.Height) || !isFinite(request.Bounds.Padding) {
 		return Placement{}, fmt.Errorf("graphview: bounds must be finite numbers")
 	}
-	// Beyond this size the three-decimal rounding is no longer representable
-	// in binary64: multiplying by 1000 overflows the 53-bit mantissa, so the
-	// rounding error grows past the 0.0005 the drawn-point contract promises.
-	// A canvas that large cannot honour the rounding contract at all and is
-	// refused rather than drawn loosely.
+	// Beyond this size the drawn coordinates' own binary64 ulp grows past the
+	// 0.0005 the three-decimal contract promises, so the rounding error of
+	// every placed point would exceed what the recorded transform can honour.
+	// Such a canvas is refused rather than drawn loosely.
 	if request.Bounds.Width > maxRoundableCanvas || request.Bounds.Height > maxRoundableCanvas {
 		return Placement{}, fmt.Errorf("graphview: bounds are larger than the drawing precision can round to three decimals")
 	}
