@@ -91,6 +91,10 @@ type DataElement struct {
 	Relations       []DataRelation  `json:"relations,omitempty"`
 	CompositeKey    []string        `json:"compositeKey,omitempty"`
 	AuthorityLimits []string        `json:"authorityLimits,omitempty"`
+	// Table is the database table that stores this element's rows. An empty field
+	// means the model declares no persistence mapping for this element, and a reader
+	// must then refuse to read rather than guess a name from the identity.
+	Table string `json:"table,omitempty"`
 }
 
 // DataAttribute describes one field of a DataElement.
@@ -100,6 +104,11 @@ type DataAttribute struct {
 	Type     string `json:"type"`
 	Nullable bool   `json:"nullable,omitempty"`
 	Key      bool   `json:"key,omitempty"`
+	// Column is the database column that stores this attribute. An empty field means
+	// the attribute's identity is used as the column name; the derivation states which
+	// names came from an explicit declaration and which fell back to the identity, so a
+	// consumer is never left guessing which it got.
+	Column string `json:"column,omitempty"`
 }
 
 // DataRelation describes a directed or undirected relation between data entities.
