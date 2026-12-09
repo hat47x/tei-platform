@@ -142,6 +142,12 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 まま残る状態を作らないためです。承認の権限・署名・実Hostの認可はこの層の外に
 あり、既存のOwnerが所有します。
 
+**認可の境界は一つにします。** 例外・承認の付与/失効をEffect境界へ接続するとき、
+認可は既存の `command.Authorizer`・Permission Precondition・Hostの現在Grantが行い、
+横断関心基盤のauthorization Guardを重ねません（#8018）。期限付き例外・世代付きの
+管理主体が変わった場合の現在Grant失効の判定も、このモデルでは行いません。参照実装の
+`lifecycle` は `writes=false` の試算であり、Authorityではありません。
+
 ## 7. 検証と根拠
 
 実行した検証は、参照実装の
@@ -177,11 +183,13 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 
 | 残作業 | 次の最小の一歩 |
 | --- | --- |
-| 実DBの記録に対する適用範囲・例外被覆 | 既存 `tei view -environment` のApplicationへ条項・例外のDataとQueryを足し、決定表を当てる。`internal/workspace` のLoaderを再利用する |
+| 実DBの記録に対する適用範囲・例外被覆 | 既存 `tei view -environment` のApplicationへ条項・例外のDataとQueryを足し、決定表を当てる。`internal/workspace` のLoaderを再利用する（#8017） |
 | 承認roleの実在 | 組織・所属・時点の契約（#2386）と承認のOwnerへ、roleの解決を返す。参照実装はroleを推測しない |
-| 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する |
-| 実行時の規則評価 | 記録の形はモデルの規則、事実はReader、判断は決定表という分離を保ったまま、`internal/semantic/validationeval` の実行経路へ接続する |
-| 時点の反転の受入 | 独立した時点Fixtureで、A→B→A・境界日・終了日を含む負例を足す |
+| Effect境界の認可・失効管理 | 例外と承認の付与/失効を既存Authorizer・現在Grant・effect-commitへ接続し、期限切れ・失効・職務分掌を業務拒否として区別する。横断関心のauthorizationは重ねない（#8018） |
+| 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |
+| 製品CLIの入口 | 適用範囲・例外被覆・変更影響・事前検証を、既存の封筒・失敗コード・help・`authorityLimits` で問える入口を決める（#8020） |
+| 実行時の規則評価 | 記録の形はモデルの規則、事実はReader、判断は決定表という分離を保ったまま、`internal/semantic/validationeval` の実行経路へ接続する（#8017） |
+| 時点の反転の受入 | 独立した時点Fixtureで、A→B→A・境界日・終了日を含む負例を足す（#8017/#8019） |
 
 この参照実装は、新しいRule Engine・承認台帳・影響分析基盤・DB Storeを作りません。
 適用範囲と例外の判断はTEIの決定表、モデルの検査は製品のValidator、変更影響と
@@ -200,3 +208,7 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 - 操作の事前検証：[`reference-purpose-preflight`](../../tools/reference-purpose-preflight/README.md)
 - 承認・代理・職務分掌：[`reference-order-assist-provider-offline`](../../tools/reference-order-assist-provider-offline/README.md)
 - 組織・所属・時点の契約：[#2386](https://github.com/hat47x/tei-platform/issues/2386)
+- 後続の受入と接続：[#8017](https://github.com/hat47x/tei-platform/issues/8017)（実DB行の判定）、
+  [#8018](https://github.com/hat47x/tei-platform/issues/8018)（Effect境界の認可・失効）、
+  [#8019](https://github.com/hat47x/tei-platform/issues/8019)（change-assuranceとの接続）、
+  [#8020](https://github.com/hat47x/tei-platform/issues/8020)（製品CLIの入口）
