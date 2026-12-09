@@ -336,6 +336,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **再生成に使う設定。** ロック付き C99 発行は `c-replay-settings.json`（`tei.codegen.c-replay-settings/draft.1`）を同じ発行マニフェストに含める。ターゲット、Git 作業ツリーの観測の有無、ソース一覧の発行の有無、原子的発行の選択を記録する。再生成では Workspace とロックを復元した場所から指定し、別の発行先を選ぶ。既存の発行先を置き換える判断（`-replace`）は、再生成を行う人が発行先ごとに明示する。Git を観測した記録から同じ発行を作るには、記録したコミットと作業ツリーの変更を復元する。ソース一覧を発行しなかった世代は、原文一式を別の根拠から取得できることが再生成の前提になる。
 
+**旧 Runtime と併用する場合。** この試作では、既存の Runtime ロックを引き続き `-plugin-lock` に渡し、実行物のピン一件だけを持つ v4 ファイルを生成側の `-generator-lock` に明示する。後者に Runtime 環境、生成器の原文のピン、追加の生成入力が含まれる場合は、Workspace を読み込む前に拒否する。この入口では、それらの宣言を発行記録の照合済み入力として扱うための検収ができていない。[旧版と試作版の比較](https://github.com/hat47x/tei-platform/pull/7963#issuecomment-7558084465)では、共有 v4 に実行物のピンを加えると旧 CLI が拒否し、試作 CLI の Runtime 計画は変わらなかった。共有ファイルの配布に進むときは、読取り側の版と、追加した各ピンを使用時に照合する入口を先に確かめる。
+
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
 
 **関係一意規則の検収（#4553、設計案）。** 公開mainは、`relation-unique` のC99生成とWorkspaceから規則を渡す参照CLIを持つ。評価器と生成Cは、手書きの [共有期待表](../../internal/codegen/uniqueexpectations/table.go) に照らして検証している。[#7449の統合後の確認](https://github.com/hat47x/tei-platform/issues/4553#issuecomment-7475518581)
