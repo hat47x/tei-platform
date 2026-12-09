@@ -83,18 +83,30 @@ def compare_handoff(operations, set_doc, app):
     for field in shared:
         require(projected.get(field) == operations.get(field),
                 f"real CLI operation surface / artifact field differs: {field}")
-    require(len(surface_artifact.get("unresolved") or []) == len(operations["gaps"]),
-            "gaps were not carried into artifact unresolved list")
-    expected_gaps = Counter((g["target"], g["reason"],
-                             f"{g['kind']}: {g['detail']}") for g in operations["gaps"])
-    actual_gaps = Counter((u["subject"], u["reason"], u["detail"])
-                          for u in (surface_artifact.get("unresolved") or []))
-    require(expected_gaps == actual_gaps,
-            "unresolved artifact reasons differ from actual CLI gaps")
+    # The artifact rule v2 carries one unresolved entry per gap and one per
+    # declaration conflict: a conflict is not a gap ("this rule does not choose
+    # one" is a recorded refusal, not a missing derivation). Compare the union,
+    # with the conflict entries mapped to reason "conflict" and to the kind
+    # prefix the artifact puts in front of the conflict detail.
+    gaps = operations["gaps"]
+    conflicts = operations.get("conflicts") or []
+    unresolved = surface_artifact.get("unresolved") or []
+    require(len(unresolved) == len(gaps) + len(conflicts),
+            "gaps/conflicts were not carried into artifact unresolved list")
+    expected_unresolved = Counter((g["target"], g["reason"],
+                                   f"{g['kind']}: {g['detail']}") for g in gaps)
+    expected_unresolved.update(
+        (c["target"], "conflict", f"{c['kind']}: {c['detail']}") for c in conflicts)
+    actual_unresolved = Counter((u["subject"], u["reason"], u["detail"])
+                                for u in unresolved)
+    require(expected_unresolved == actual_unresolved,
+            "unresolved artifact reasons differ from actual CLI gaps and conflicts")
 
     # The content format is intentionally a *subset*: it does not carry
-    # worldFingerprint, modelRevision, authorityLimits, or conflicts.
-    # Never call byte correspondence of this subset full consumer equivalence.
+    # worldFingerprint, modelRevision or authorityLimits. Conflicts are carried
+    # in the artifact's unresolved list, not in its content; the comparison
+    # above counts them there. Never call byte correspondence of this subset
+    # full consumer equivalence.
     require("authorityLimits" in operations and operations["authorityLimits"],
             "actual operations did not declare their authority limitations")
     require("authorityLimits" not in projected,
@@ -137,10 +149,33 @@ def observe(binary, workspace, app, expect_negative):
         require(set_doc["manifest"]["complete"] is False,
                 "negative fixture was silently called complete")
     else:
-        # Independent observed counterexample at this reference revision:
-        # all standard operations derived does not mean every document did.
-        require(len(ops["gaps"]) == 0,
+        # Re-qualified for the declared-pattern priority rules (W3): the
+        # reference Workspace now records gaps and conflicts the previous
+        # fixture did not have. The expected entries below are the declaration
+        # facts this fixture qualifies, not a count copied from the output:
+        #   - customer.customer has a declared read pattern that cannot replace
+        #     the derived read operation (missing input);
+        #   - sales.order.submit has a declared command pattern whose capability
+        #     declares no effect, so no derived write operation exists to
+        #     replace it (out of scope);
+        #   - order_lines and order_lines_from_day both claim sales.order_line's
+        #     list and read operations, so the rule refuses to choose.
+        expected_gaps = Counter((
+            ("customer.customer", "read", "missing-input"),
+            ("sales.order.submit", "command", "out-of-scope"),
+        ))
+        actual_gaps = Counter((g["target"], g["kind"], g["reason"])
+                              for g in ops["gaps"])
+        require(actual_gaps == expected_gaps,
                 "order_entry operation gaps changed: re-qualify the fixture")
+        expected_conflicts = Counter((
+            ("sales.order_line", "list"),
+            ("sales.order_line", "read"),
+        ))
+        actual_conflicts = Counter((c["target"], c["kind"])
+                                   for c in (ops.get("conflicts") or []))
+        require(actual_conflicts == expected_conflicts,
+                "order_entry surface conflicts changed: re-qualify the fixture")
         require(set_doc["manifest"]["complete"] is False,
                 "order_entry manifest completeness changed: re-qualify the fixture")
         other_unresolved = sum(len(item.get("unresolved") or [])
@@ -148,8 +183,6 @@ def observe(binary, workspace, app, expect_negative):
                                if item.get("kind") != "operation-surface")
         require(other_unresolved > 0,
                 "manifest incompleteness must originate outside operation-surface")
-        require(not (artifact_surface(set_doc).get("unresolved") or []),
-                "surface must have no unresolved when operation gaps are empty")
         require(any(x.get("id") == "order_entry.update.sales.order"
                     for x in ops["operations"]),
                 "expected accepted-model standard update is not listed")
