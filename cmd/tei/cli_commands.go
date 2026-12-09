@@ -713,4 +713,3 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"validate":        {},
 	"workbench-model": {"analysis", "plan", "schema"},
 }
-
