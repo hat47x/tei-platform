@@ -92,9 +92,9 @@
 | `operation`（`kind=read`） | 対象 Data を読む `record` Pattern がある | `pattern=<Pattern ID>`、`expect=record:<data>` |
 | `query` | そのクエリを束ねる `browse` Pattern があり、その Pattern が `data` を宣言している | `pattern=<Pattern ID>`、`expect=browse:<data>,query:<query>` |
 
-生成物は `tei-scenario-md` のフェンス付き表として描画し、**既存のシナリオ読者（`internal/scenariotest`）で解析できたかを `parsed` に出す**。解析できない描画は生成器の不具合であり、`parsed:false` と `parseError` のまま同じ一覧に残して提案として使わない（自動で別の表に作り直さない）。生成しなかった step は `notGenerated` に理由（`operation-kind-not-pattern-capable`・`no-record-pattern`・`no-browse-pattern-for-query`・`unresolved-operation`・`expectation-is-not-a-pattern-observation`・`scenario-step-id-collision` など）を必ず出し、黙って落とさない。描画の step ID は `<manual>-<step>` で、両方に `-` を含められるため連結は単射でない。衝突した step は生成せず `scenario-step-id-collision` として報告する。読み取りの拒否（`diagnostics`）は `notGenerated` に混ぜず、`consistency.diagnostics` にそのまま出す。**実行はしていない**（`notEvaluated` に `tests-not-run`）。
+生成物は `tei-scenario-md` のフェンス付き表として描画し、**既存のシナリオ読者（`internal/scenariotest`）で解析できたかを `parsed` に出す**。解析できない描画は生成器の不具合であり、`parsed:false` と `parseError` のまま同じ一覧に残して提案として使わない（自動で別の表に作り直さない）。生成しなかった step は `notGenerated` に理由（`operation-kind-not-pattern-capable`・`no-record-pattern`・`no-browse-pattern-for-query`・`unresolved-operation`・`expectation-is-not-a-pattern-observation`・`scenario-step-id-collision` など）を必ず出し、黙って落とさない。描画の step ID は `<manual>-<step>` で、両方に `-` を含められるため連結は単射でない。衝突した step は生成せず `scenario-step-id-collision` として報告する。読み取りの拒否（`diagnostics`）は `notGenerated` に混ぜず、`consistency.diagnostics` にそのまま出す。**このコマンド自身は実行していない**（`notEvaluated` に `tests-not-run`）。生成物を既存の `tei scenario verify` に渡した結果は §8 に記すが、それは静的検証であって実行結果の受理ではない。
 
-生成物が既存 CLI に受理されることは実測した（§8）：描画した Markdown を `tei scenario translate -scenario-md ... -workspace reference/workspace` に渡すと `tei.driver-scenario/v0` の Scenario 文書が生成され、Pattern ID は参照 Workspace の実在 Pattern を指す。
+生成物が既存 CLI に受理されることは実測した（§8）：描画した Markdown を `tei scenario translate -scenario-md ... -workspace reference/workspace` に渡すと `tei.driver-scenario/v0` の Scenario 文書が生成され、その Scenario を `tei scenario verify` に渡すと 3 step すべてが `verified:true`（`evidenceNature: canonical-pattern-resolution-only`、`executionMode: static-verification`）で通った。これは**静的検証**（Pattern の解決のみ）であり、実DB・Auth・Command・Web の E2E でも、手順書の期待が実挙動で成立したことでもない。
 
 ## 7. 生成AIによる運用支援
 
@@ -110,7 +110,7 @@
 - 実装：`internal/opsmanual`（`manual.go` 読み取りと資産識別、`check.go` 双方向検査・候補・生成、`context.go` 根拠）、`cmd/tei/ops_manual.go`（`tei operations-manual`）、`testdata/operations-manual/order-entry/order-entry.ops.md`（試験用の手順書）。
 - 独立Expected：`internal/opsmanual/manual_test.go`（読み取り・拒否の各局面。期待は形式の規則から手で書いた）、`internal/opsmanual/check_test.go`（参照 Workspace と試験用手順書の突き合わせ。検査の集合・方向・対象、候補、生成 step の Pattern と expect、`citation` の `declared` を**実装の出力からではなく**手順書と Workspace の宣言から決めた）、`cmd/tei/operations_manual_test.go`（CLI 封筒・`ok`・Workspace の同定・失敗時の `INVALID_ARGUMENT`）、`manual_boundary_test.go`（2つ目のフェンス・procedure前の表・未閉フェンス・表をまたぐstep ID重複・manual ID重複・`\\|`）と`check_direction_test.go`（未知Applicationのstepを未解決として報告しない・scenario step ID衝突）。
 - 実測（2026-12-09、この checkout）：`go test ./internal/opsmanual` = ok、`go test ./cmd/tei -run 'TestOperationsManualCommand'` = ok、`go test ./cmd/tei -run 'TestSharedFlagNamesFollowTheDispatchTable|TestAcceptedCommandsMatchDiscovery|TestCommandCatalogReadOnlyDiscovery|TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion|TestContractDocumentCoversEveryAdvertisedCommand'` = ok、`go test ./cmd/tei -run 'TestDiscoverySchemaVersionsMatchActualResponses|TestAdvertisedOutputAgreesWithJSONContract|TestTextDefaultsDoNotEmitTheJSONEnvelope|TestEmptyStringArgumentsAreRejected|TestOmittedArgumentsKeepTheirDefault'` = ok。
-- 実 CLI の実測：`tei operations-manual -root testdata/operations-manual/order-entry -workspace reference/workspace` は `tei.cli.operations-manual/v0` の封筒で `ok:true`、手順書 1 冊・step 11、`checks` 8（`manual-to-design` 4・`design-to-manual` 4）、候補 5、生成シナリオ 1（3 step、`parsed:true`）、`notGenerated` 8 を返した。生成 Markdown を `tei scenario translate` に渡すと `tei.driver-scenario/v0` の Scenario 文書が返り、Pattern は参照 Workspace の実在 Pattern（`order_entry.recent_orders`・`order_entry.order_record`）を指した。
+- 実 CLI の実測：`tei operations-manual -root testdata/operations-manual/order-entry -workspace reference/workspace` は `tei.cli.operations-manual/v0` の封筒で `ok:true`、手順書 1 冊・step 11、`checks` 8（`manual-to-design` 4・`design-to-manual` 4）、候補 5、生成シナリオ 1（3 step、`parsed:true`）、`notGenerated` 8 を返した。生成 Markdown を `tei scenario translate` に渡すと `tei.driver-scenario/v0` の Scenario 文書が返り、Pattern は参照 Workspace の実在 Pattern（`order_entry.recent_orders`・`order_entry.order_record`）を指した。その Scenario を `tei scenario verify` に渡すと 3 step すべてが `verified:true`（`evidenceNature: canonical-pattern-resolution-only`、`executionMode: static-verification`）で、静的検証（Pattern 解決のみ）は通る。実DB・Auth・Command・Web の E2E、手順書の期待の実挙動確認は未実施。
 
 ## 9. 未実装・限界
 
@@ -129,6 +129,7 @@
 2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。
 3. SHO の Writer と接続し、手順書の編集・レビュー・固定版を知識資産の identity として扱う。
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
+
 
 
 
