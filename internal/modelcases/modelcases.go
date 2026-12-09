@@ -99,9 +99,13 @@ const (
 
 // Not-covered values. They name, as values, what this answer does not judge.
 const (
-	NotCoveredRealDatabase      = "real-database-rows"
-	NotCoveredOwnerMeaning      = "owner-meaning-acceptance"
-	NotCoveredRowSetRules       = "rules-over-a-relation"
+	NotCoveredRealDatabase = "real-database-rows"
+	NotCoveredOwnerMeaning = "owner-meaning-acceptance"
+	// NotCoveredRowOperatorRules names the operator rules over a relation that
+	// are not derived yet: any-typed inputs (some-same-as, some-different-from
+	// and their every-* forms). All other row operators are derived as row-set
+	// cases.
+	NotCoveredRowOperatorRules  = "operator-rules-over-a-relation"
 	NotCoveredAttributeRanges   = "ranges-stated-by-other-attributes"
 	NotCoveredBusinessProcedure = "business-procedure-execution"
 	NotCoveredDataRealism       = "business-realism-of-the-values"
@@ -114,7 +118,7 @@ const (
 // NotCoveredValues returns the closed list of what this answer does not judge.
 func NotCoveredValues() []string {
 	return []string{
-		NotCoveredRealDatabase, NotCoveredOwnerMeaning, NotCoveredRowSetRules,
+		NotCoveredRealDatabase, NotCoveredOwnerMeaning, NotCoveredRowOperatorRules,
 		NotCoveredAttributeRanges, NotCoveredBusinessProcedure,
 		NotCoveredDataRealism, NotCoveredFormatRules, NotCoveredVerificationNotAsked,
 	}
@@ -201,6 +205,12 @@ type Coverage struct {
 	ChecksDisagree         int `json:"checksDisagree"`
 	ChecksNotDerived       int `json:"checksNotDerived"`
 	ChecksNotEvaluated     int `json:"checksNotEvaluated"`
+	// Relation fields count the relation-scoped rules and their row-set cases.
+	// They are separate from the per-Data single-record counts above.
+	RelationRules           int `json:"relationRules"`
+	RelationRulesDerived    int `json:"relationRulesDerived"`
+	RelationRulesNotDerived int `json:"relationRulesNotDerived"`
+	RelationCases           int `json:"relationCases"`
 	// Example fields count the authored example baseline, which is checked
 	// against the evaluator, not against the generated cases. Examples counts
 	// example tables and ExampleFiles the documents that hold them.
@@ -232,10 +242,14 @@ type Finding struct {
 
 // Report is the whole answer of one run.
 type Report struct {
-	SchemaVersion string             `json:"schemaVersion"`
-	ModelID       string             `json:"modelId,omitempty"`
-	Datasets      []Dataset          `json:"datasets"`
-	Procedures    []ProcedureSummary `json:"procedures,omitempty"`
+	SchemaVersion string    `json:"schemaVersion"`
+	ModelID       string    `json:"modelId,omitempty"`
+	Datasets      []Dataset `json:"datasets"`
+	// RelationDatasets holds the cases of rules that read every row of a
+	// relation: one record cannot state their answer, so they get their own
+	// shape (a row set plus the read coverage).
+	RelationDatasets []RelationDataset  `json:"relationDatasets,omitempty"`
+	Procedures       []ProcedureSummary `json:"procedures,omitempty"`
 	// Examples is the authored example baseline compared with the evaluator.
 	// It is separate from the generated cases' verification: an authored
 	// example is a hand-written expectation, and its disagreement with the
@@ -250,7 +264,11 @@ type Report struct {
 
 // workspaceFacts is the projection of one Load the generation reads.
 type workspaceFacts struct {
-	types                    map[core.CanonicalID]semantic.Type
+	types map[core.CanonicalID]semantic.Type
+	// relationByID holds every relation a Data element declares. A relation
+	// belongs to its declaring Data element; the target is the Data whose rows
+	// a relation-scoped rule reads.
+	relationByID             map[core.CanonicalID]semantic.Relation
 	rules                    []semantic.Validation
 	ruleByID                 map[core.CanonicalID]semantic.Validation
 	operators                []semantic.Operator
@@ -304,15 +322,34 @@ func GenerateWithProcedures(loaded workspace.Result, procedures []ProcedureConte
 		Implementations: facts.implementations,
 	}
 
+	var relationPlans []*relationRulePlan
 	for _, rawID := range ids {
 		data := facts.dataByID[core.CanonicalID(rawID)]
-		dataset, dataFindings, err := generateDataset(facts, data, operators)
+		dataset, rowPlans, dataFindings, err := generateDataset(facts, data, operators)
 		if err != nil {
 			return Report{}, fmt.Errorf("data %s: %w", data.ID, err)
 		}
 		report.Findings = append(report.Findings, dataFindings...)
 		report.Datasets = append(report.Datasets, dataset)
+		relationPlans = append(relationPlans, rowPlans...)
 	}
+
+	// Render the relation-scoped cases. A plan the generator could not derive
+	// already carries its own finding; it contributes no dataset.
+	var relationDatasets []RelationDataset
+	report.Coverage.RelationRules = len(relationPlans)
+	for _, plan := range relationPlans {
+		if !plan.derived {
+			report.Coverage.RelationRulesNotDerived++
+			continue
+		}
+		report.Coverage.RelationRulesDerived++
+		dataset := relationDataset(plan)
+		report.Coverage.RelationCases += len(dataset.Cases)
+		relationDatasets = append(relationDatasets, dataset)
+	}
+	sortRelationDatasets(relationDatasets)
+	report.RelationDatasets = relationDatasets
 
 	// Link the derived cases to the read-only business procedure steps that
 	// name their rules. A step naming a rule is navigation, not a run.
@@ -323,7 +360,7 @@ func GenerateWithProcedures(loaded workspace.Result, procedures []ProcedureConte
 	}
 
 	// Verify: every case's derived expectation is asked of the evaluator.
-	verification, verifyFindings := verifyReport(facts, report.Datasets, operators)
+	verification, verifyFindings := verifyReport(facts, report.Datasets, report.RelationDatasets, operators)
 	report.Verification = verification
 	report.Findings = append(report.Findings, verifyFindings...)
 
@@ -355,7 +392,7 @@ func GenerateWithProcedures(loaded workspace.Result, procedures []ProcedureConte
 
 // verifyReport asks every case's stated expectation of the evaluator and
 // compares the two answers.
-func verifyReport(facts workspaceFacts, datasets []Dataset, operators validationeval.Operators) (Verification, []Finding) {
+func verifyReport(facts workspaceFacts, datasets []Dataset, relationDatasets []RelationDataset, operators validationeval.Operators) (Verification, []Finding) {
 	verification := Verification{Checks: []Check{}}
 	var findings []Finding
 	for _, dataset := range datasets {
@@ -363,39 +400,56 @@ func verifyReport(facts workspaceFacts, datasets []Dataset, operators validation
 			source := caseSource{caseID: c.CaseID, cells: verifyCase(facts, c)}
 			for _, expectation := range c.Expectations {
 				check := verifyExpectation(facts, source, expectation, operators)
-				verification.Checks = append(verification.Checks, check)
-				switch {
-				case expectation.Expected == ExpectNotDerived:
-					verification.NotDerived++
-				case check.Got == "":
-					// The evaluator did not answer a derived expectation. That is
-					// not an agreement and not a disagreement: nothing was
-					// established, and the answer says so.
-					verification.NotEvaluated++
-					findings = append(findings, Finding{
-						Code:     FindingVerificationNotAsked,
-						Severity: SeverityWarning,
-						Subject:  expectation.RuleID,
-						Message: fmt.Sprintf("case %s stated %s for rule %s, but the evaluator did not answer: %s",
-							c.CaseID, expectation.Expected, expectation.RuleID, check.Detail),
-					})
-				case check.Agrees:
-					verification.Agrees++
-				default:
-					verification.Disagrees++
-					findings = append(findings, Finding{
-						Code:     FindingVerificationDisagrees,
-						Severity: SeverityError,
-						Subject:  expectation.RuleID,
-						Message: fmt.Sprintf("case %s expects %s but the evaluator answered %s%s",
-							c.CaseID, expectation.Expected, check.Got, detailSuffix(check.Detail)),
-					})
-				}
+				recordCheck(&verification, &findings, c.CaseID, expectation, check)
 			}
 		}
 	}
+	for _, dataset := range relationDatasets {
+		checks, relationFindings := verifyRelationDataset(facts, dataset, operators)
+		for index, check := range checks {
+			relationCase := dataset.Cases[index]
+			expectation := Expectation{RuleID: dataset.Subject, Expected: ExpectNotDerived}
+			if len(relationCase.Expectations) == 1 {
+				expectation = relationCase.Expectations[0]
+			}
+			recordCheck(&verification, &findings, relationCase.CaseID, expectation, check)
+		}
+		findings = append(findings, relationFindings...)
+	}
 	verification.Evaluated = verification.Agrees + verification.Disagrees
 	return verification, findings
+}
+
+// recordCheck counts one check and turns a disagreement or a check nobody
+// answered into a finding.
+func recordCheck(verification *Verification, findings *[]Finding, caseID string, expectation Expectation, check Check) {
+	verification.Checks = append(verification.Checks, check)
+	switch {
+	case expectation.Expected == ExpectNotDerived:
+		verification.NotDerived++
+	case check.Got == "":
+		// The evaluator did not answer a derived expectation. That is not an
+		// agreement and not a disagreement: nothing was established.
+		verification.NotEvaluated++
+		*findings = append(*findings, Finding{
+			Code:     FindingVerificationNotAsked,
+			Severity: SeverityWarning,
+			Subject:  expectation.RuleID,
+			Message: fmt.Sprintf("case %s stated %s for rule %s, but the evaluator did not answer: %s",
+				caseID, expectation.Expected, expectation.RuleID, check.Detail),
+		})
+	case check.Agrees:
+		verification.Agrees++
+	default:
+		verification.Disagrees++
+		*findings = append(*findings, Finding{
+			Code:     FindingVerificationDisagrees,
+			Severity: SeverityError,
+			Subject:  expectation.RuleID,
+			Message: fmt.Sprintf("case %s expects %s but the evaluator answered %s%s",
+				caseID, expectation.Expected, check.Got, detailSuffix(check.Detail)),
+		})
+	}
 }
 
 // VerifyExisting re-verifies the cases of a report against the loaded model,
@@ -416,7 +470,7 @@ func VerifyExisting(loaded workspace.Result, report Report) (Verification, []Fin
 		Declared:        facts.operators,
 		Implementations: facts.implementations,
 	}
-	verification, findings := verifyReport(facts, report.Datasets, operators)
+	verification, findings := verifyReport(facts, report.Datasets, report.RelationDatasets, operators)
 	return verification, append(append([]Finding{}, initialFindings...), findings...), nil
 }
 
@@ -433,6 +487,7 @@ func detailSuffix(detail string) string {
 func collectFacts(loaded workspace.Result) (workspaceFacts, []Finding, error) {
 	out := workspaceFacts{
 		types:                    map[core.CanonicalID]semantic.Type{},
+		relationByID:             map[core.CanonicalID]semantic.Relation{},
 		ruleByID:                 map[core.CanonicalID]semantic.Validation{},
 		dataByAttr:               map[core.CanonicalID]semantic.Data{},
 		dataByID:                 map[core.CanonicalID]semantic.Data{},
@@ -447,6 +502,12 @@ func collectFacts(loaded workspace.Result) (workspaceFacts, []Finding, error) {
 		}
 		for _, declared := range namespace.Data {
 			out.dataByID[declared.ID] = declared
+			for _, relation := range declared.Relations {
+				if relation.ID == "" {
+					continue
+				}
+				out.relationByID[relation.ID] = relation
+			}
 			attributes := make([]core.CanonicalID, 0, len(declared.Attributes))
 			for _, attribute := range declared.Attributes {
 				if attribute.ID == "" {
