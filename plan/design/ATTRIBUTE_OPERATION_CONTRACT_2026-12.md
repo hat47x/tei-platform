@@ -137,6 +137,8 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 
 **`on-delete` と update policy を混ぜない。** 属性ごとの `relatedUpdates` は Relation の `on-delete`（関連行の**削除**の政策）だけで、更新時の振る舞いを `on-delete` から読み替えない。更新時の関連行ポリシー（cascade／preserve／restrict）は、宣言が無い限り `not-declared` であり、文章で「こう動くはず」と補わない。
 
+**物理層への運搬との境界（実測）。** `Relation.OnDelete` の宣言は DDL へ運ばれない。2026-12-09 に最小Workspaceで実測した: (1) 意味の関係に `on-delete cascade` を書き、persistence に `foreign-key` を宣言しない場合、`tei desired-schema -format sql` は `FOREIGN KEY` も `ON DELETE` も出さない。(2) 物理の `foreign-key ... on-delete cascade` を宣言した場合だけ `ON DELETE CASCADE` を出す。コード上も `internal/database/persistence/realize.go` は `ForeignKeyMapping.OnDelete` だけを `physical.ForeignKey` へ写し、`semantic.Relation.OnDelete` を読む経路は無い。したがって属性契約の `relatedUpdates` は**宣言の読み**であり、物理制約が存在する・強制されることを主張しない（`AuthorityLimits` に固定済み）。意味の `on-delete` を物理へ運ぶ作業は未統合（旧PR [#8124](https://github.com/hat47x/tei-platform/pull/8124) はclose）であり、**物理強制の有無は未確認**。統合後は同様の実測をこの節へ追記し、属性契約側の欄は変えない（宣言と物理は別の資格）。
+
 **受入（設計と最小実装）:** `examples/stock-ledger` の実Worldで `relatedUpdateEffects` が `declared` と規則を返すこと、bindingや規則を外した変異で `not-declared` と理由コードになること、属性契約の他の6項目が変わらないこと。実DB・実行・受領は未確認（宣言の読みのみ）。
 
 ### 8.2 「宣言が無い」ことの実測と閉包試験（2026-12-09、#8011）

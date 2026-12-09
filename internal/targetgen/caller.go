@@ -54,10 +54,13 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"context\"\n")
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
+		b.WriteString("\t\"html/template\"\n")
 		b.WriteString("\t\"math/big\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
+		b.WriteString("\t\"strconv\"\n")
+		b.WriteString("\t\"strings\"\n")
 		b.WriteString("\t\"time\"\n")
 		b.WriteString(")\n\n")
 	} else {
@@ -250,6 +253,10 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t})\n")
+		b.WriteString("\t// / is the page a person opens: the rows the declared SQL returns,\n")
+		b.WriteString("\t// with each generated Rule's answer beside them. It reads through\n")
+		b.WriteString("\t// the same openReader, readRows and evaluate the JSON routes use.\n")
+		b.WriteString("\tmux.HandleFunc(\"/\", screenPage)\n")
 		b.WriteString("}\n\n")
 	} else {
 		b.WriteString("// serveRoutes adds the routes this application answers beyond /healthz and\n")
@@ -297,6 +304,13 @@ func serve() {
 	}
 }
 `)
+	// The page a person opens. It is emitted beside the routes rather than
+	if reader != nil {
+		// The page a person opens. It is emitted only when the application
+		// carries a reader: a program that takes a record has no page to show,
+		// and the handler would refer to symbols it does not carry.
+		writeScreenHandler(&b, reader, rules)
+	}
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
 // A value the record does not hold, or holds as null, is undecided; so is a
 // value the declared type cannot carry.
