@@ -29,6 +29,12 @@ type Citation struct {
 	// SourceFile is the Workspace-relative Source that declares the subject,
 	// when the declaring read carries one (a decision table names its file).
 	SourceFile string `json:"sourceFile,omitempty"`
+	// Effects are the declared effects of the operation a failure or recovery
+	// step names. They are declared meaning, not observed side effects.
+	Effects []string `json:"effects,omitempty"`
+	// RecordKinds are the operations-timeline sources a recovery step says it
+	// reads. An empty list means the step names none.
+	RecordKinds []string `json:"recordKinds,omitempty"`
 	// MediaTemplate is the print-template a report pattern declares, when the
 	// citation is a report step.
 	MediaTemplate string `json:"mediaTemplate,omitempty"`
@@ -232,6 +238,38 @@ func citationFor(design Design, manual Manual, step Step) Citation {
 		citation.DeclaredIn = "governance"
 		citation.SourceFile = file
 		return citation
+	case ActionFail:
+		kind, target, found := operationShape(design, manual.Application, step.Action.Target)
+		if !found {
+			citation.Detail = "the application declares no derived operation of this id"
+			return citation
+		}
+		citation.Declared = true
+		citation.OperationKind = kind
+		citation.Target = target
+		citation.Effects = operationEffects(design, manual.Application, step.Action.Target)
+		return citation
+	case ActionRecover:
+		recordKind, operationID, ok := parseRecoverTarget(step.Action.Target)
+		if !ok {
+			citation.Detail = "the recover action must be written recover:<record-kind>:<operation-id>"
+			return citation
+		}
+		kind, target, found := operationShape(design, manual.Application, operationID)
+		if !found {
+			citation.Detail = "the application declares no derived operation of this id"
+			return citation
+		}
+		if !recordKindKnown(recordKind) {
+			citation.Detail = "the record kind " + recordKind + " is not one of the operations-timeline sources"
+			return citation
+		}
+		citation.Declared = true
+		citation.OperationKind = kind
+		citation.Target = target
+		citation.Effects = operationEffects(design, manual.Application, operationID)
+		citation.RecordKinds = []string{recordKind}
+		return citation
 	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
 		pattern, found := patternByID(design, step.Action.Target)
 		if !found {
@@ -285,6 +323,10 @@ func contextNotDerived(reading Reading, design Design) []NotDerived {
 			Detail: "the following operations declare no confirmed business outcome: " + strings.Join(keys, "; "),
 		})
 	}
+	details = append(details, NotDerived{
+		Code:   "timeline-not-read",
+		Detail: "no operations-timeline journal was read; the context carries the manual expectation, not observed facts",
+	})
 	if design.Governance == nil {
 		details = append(details, NotDerived{
 			Code:   "governance-not-read",

@@ -65,6 +65,14 @@ const (
 	// ActionUI names a user-interface action (`ui:<key>`). TEI declares no
 	// subject for it.
 	ActionUI ActionKind = "ui"
+	// ActionFail names an operation whose failure this step documents
+	// (`fail:<operation-id>`). The step names what can go wrong; it is not an
+	// assertion that the operation failed.
+	ActionFail ActionKind = "fail"
+	// ActionRecover names a recovery step and the record kind it must read to
+	// decide it (`recover:<record-kind>:<operation-id>`). The record kinds are
+	// the operations-timeline sources; no second vocabulary is introduced.
+	ActionRecover ActionKind = "recover"
 	// ActionReportIssue names the issuance of a declared report pattern
 	// (`report-issue:<pattern-id>`). The pattern must declare a print template;
 	// the media itself is a rendering an operator performs, not an operation.
@@ -113,7 +121,8 @@ func (k ActionKind) isGovernancePractice() bool {
 func (k ActionKind) isTEISubject() bool {
 	switch k {
 	case ActionOperation, ActionQuery, ActionRule, ActionDecision,
-		ActionReportIssue, ActionReportReissue, ActionReportCorrect:
+		ActionReportIssue, ActionReportReissue, ActionReportCorrect,
+		ActionFail, ActionRecover:
 		return true
 	}
 	return false
@@ -699,11 +708,11 @@ func rowCells(cells []string, headers map[int]string) (map[string]string, cellEr
 func parseAction(raw string) (Action, string) {
 	parts := strings.SplitN(strings.TrimSpace(raw), ":", 2)
 	if len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
-		return Action{}, "the action must be written <kind>:<target> (operation, query, rule, decision, report-issue, report-reissue, report-correct, approval, exception, control, manual, screen, ui or job)"
+		return Action{}, "the action must be written <kind>:<target> (operation, query, rule, decision, report-issue, report-reissue, report-correct, fail, recover, approval, exception, control, manual, screen, ui or job)"
 	}
 	kind, target := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 	switch ActionKind(kind) {
-	case ActionOperation, ActionQuery, ActionRule, ActionDecision, ActionReportIssue, ActionReportReissue, ActionReportCorrect, ActionApproval, ActionException, ActionControl, ActionManual, ActionScreen, ActionUI, ActionJob:
+	case ActionOperation, ActionQuery, ActionRule, ActionDecision, ActionReportIssue, ActionReportReissue, ActionReportCorrect, ActionFail, ActionRecover, ActionApproval, ActionException, ActionControl, ActionManual, ActionScreen, ActionUI, ActionJob:
 		return Action{Kind: ActionKind(kind), Target: target}, ""
 	}
 	return Action{}, "the action kind " + kind + " is not one the manual reader knows"
