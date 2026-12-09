@@ -194,11 +194,15 @@ func TestTheDeclaredTemplateReceivesTheRealRows(t *testing.T) {
 		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
 	}
 
-	// The Pattern's declared asset is committed in the fixture with exactly
-	// the shape the real read produces (the row key's display name doubled,
-	// then the mapped columns), so the write below only makes the committed
-	// bytes explicit: writing the same bytes leaves the tree as committed.
-	asset := filepath.Join("..", "..", "testdata", "template-fill", "templates", "order-lines.xlsx")
+	// The CLI must read the declared asset from a workspace this test may
+	// write. Copying the committed fixture keeps the repository's working tree
+	// unchanged: writing into testdata/ instead made the CI cleanup check count
+	// the test's own output as a modification (measured 2026-12-09: every PR's
+	// browse-read job failed at 検証後の変更を検出).
+	fixtureRoot := filepath.Join("..", "..", "testdata", "template-fill")
+	workspaceRoot := filepath.Join(t.TempDir(), "template-fill")
+	copyTreeForDestination(t, fixtureRoot, workspaceRoot)
+	asset := filepath.Join(workspaceRoot, "templates", "order-lines.xlsx")
 	if err := os.WriteFile(asset, fillTemplate(t, realRowsFillSheet), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +229,7 @@ func TestTheDeclaredTemplateReceivesTheRealRows(t *testing.T) {
 
 	binary := buildCLIForLifecycle(t)
 	workbook := runCLIProcessWithStreams(t, binary,
-		"view", "-workspace", filepath.Join("..", "..", "testdata", "template-fill"),
+		"view", "-workspace", workspaceRoot,
 		"-application", "order_entry",
 		"-pattern", "order_entry.lines",
 		"-environment", "development",
