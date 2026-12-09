@@ -5,21 +5,21 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/core"
+	"tei/core/identity"
 	"tei/internal/settingsop"
 	"tei/internal/syntax"
 )
 
 func setting(name, typ string) settingsop.Setting {
-	return settingsop.Setting{Name: name, Type: core.CanonicalID(typ)}
+	return settingsop.Setting{Name: name, Type: identity.CanonicalID(typ)}
 }
 
 func required(name, typ string) settingsop.Setting {
-	return settingsop.Setting{Name: name, Type: core.CanonicalID(typ), Required: true}
+	return settingsop.Setting{Name: name, Type: identity.CanonicalID(typ), Required: true}
 }
 
 func sheetOf(name string, mode settingsop.ReadMode, interval time.Duration, settings ...settingsop.Setting) settingsop.Sheet {
-	return settingsop.Sheet{Sheet: core.CanonicalID(name), Mode: mode, Interval: interval, Settings: settings}
+	return settingsop.Sheet{Sheet: identity.CanonicalID(name), Mode: mode, Interval: interval, Settings: settings}
 }
 
 func fixedNow(at time.Time) settingsop.Options {
@@ -119,7 +119,7 @@ func TestReadValuesRefusesAStoreErrorWithoutLeaking(t *testing.T) {
 		sheetOf("sales.tax_rate", settingsop.ReadModeInterval, time.Minute,
 			required("standard", "std.decimal")),
 	}
-	store := settingsop.StoreFunc(func(core.CanonicalID, string) (string, bool, error) {
+	store := settingsop.StoreFunc(func(identity.CanonicalID, string) (string, bool, error) {
 		return "", false, &storeError{message: "dial tcp password=hunter2 failed"}
 	})
 	_, err := settingsop.ReadValues(sheets, store, settingsop.Options{})
@@ -318,7 +318,7 @@ func TestSheetNamesAreStable(t *testing.T) {
 		{Sheet: "b.two"}, {Sheet: "a.one"}, {Sheet: "c.three"},
 	}
 	got := settingsop.SheetNames(sheets)
-	want := []core.CanonicalID{"a.one", "b.two", "c.three"}
+	want := []identity.CanonicalID{"a.one", "b.two", "c.three"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("names=%v, want %v", got, want)

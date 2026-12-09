@@ -1,0 +1,8 @@
+pattern order_entry.record_gap record {
+    data sales.order
+    print-template order-lines
+    interaction {
+        item sales.order.order_no
+        item sales.order.memo
+    }
+}

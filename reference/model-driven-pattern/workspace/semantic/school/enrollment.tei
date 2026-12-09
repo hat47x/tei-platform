@@ -45,3 +45,15 @@ capability school.enrollment.save_all {
     detailGuard digest
     receipt required
 }
+
+// The direct save carries no operation identity, so it cannot honour
+// `receipt required`. The owner declares that difference here: the plain
+// transaction route serves this capability, and the receipt-bearing one
+// serves school.enrollment.save_all.
+capability school.enrollment.save_all_direct {
+    input enrollment school.enrollment
+    outcome saved school.course
+    outcome conflict school.course
+    effect update school.course
+    detailGuard digest
+}

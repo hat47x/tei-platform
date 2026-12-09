@@ -489,6 +489,22 @@ export function collectSession(logText, options = {}) {
     };
     if (c.tool === "pwsh" && c.arguments && typeof c.arguments.command === "string") {
       const argv = unwrapCmd(tokenizeCommand(resolvePowerShellVars(c.arguments.command)));
+      // A `python ... tools/reference-pr-duplicate-scan/scan.py` run is not a
+      // tei command, so classifyTeiInvocations never sees it. Detect it here so
+      // the duplicate-avoidance habit (fetch → --recent → --touching) is
+      // observable: the 2026-12 cycles reported "0 executions" from a view that
+      // was structurally blind to these runs, which is a false negative, not an
+      // observation.
+      const scanIdx = argv.findIndex((t) => typeof t === "string"
+        && t.replace(/\\/g, "/").toLowerCase().endsWith("reference-pr-duplicate-scan/scan.py"));
+      if (scanIdx >= 0) {
+        const rest = argv.slice(scanIdx + 1);
+        const mode = rest.includes("--recent") ? "--recent"
+          : rest.includes("--touching") ? "--touching"
+          : "(default scan)";
+        const pathCount = rest.filter((t) => typeof t === "string" && !t.startsWith("-")).length;
+        row.duplicateScanUse = { mode, paths: pathCount };
+      }
       const invocations = classifyTeiInvocations(argv);
       if (invocations.length > 0) {
         // record each invocation from the executable (or `go run`) onward, so
@@ -509,6 +525,15 @@ export function collectSession(logText, options = {}) {
     }
     return row;
   });
+
+  // Duplicate-avoidance runs, grouped by mode. A session that checks main
+  // before starting work reports here; a session that does not reports an empty
+  // object, which is now a real zero instead of a blind spot.
+  const duplicateScanUses = {};
+  for (const row of calls) {
+    if (!row.duplicateScanUse) continue;
+    duplicateScanUses[row.duplicateScanUse.mode] = (duplicateScanUses[row.duplicateScanUse.mode] || 0) + 1;
+  }
 
   // --- truncation ---------------------------------------------------------
   // DSH's tool-result pruner (default thresholdChars 8192, head 4096, tail 1024)
@@ -697,6 +722,7 @@ export function collectSession(logText, options = {}) {
     },
     unknownToolNames: unknownTools,
     errorFamilies,
+    duplicateScanUses,
     pairing: {
       unpairedCallIds: unpairedCalls,
       orphanResultCallIds: orphanResults,

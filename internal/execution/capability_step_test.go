@@ -107,8 +107,9 @@ func TestAPlanStepRunsThroughTheCommandBoundary(t *testing.T) {
 	world := shopWorld()
 	journal := &runJournal{}
 	executor := &recordingExecutor{result: command.Result{
-		Outcome: &semantic.Outcome{Name: "submitted", Payload: "sales.order"},
-		Effect:  &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"},
+		Outcome:     &semantic.Outcome{Name: "submitted", Payload: "sales.order"},
+		Effect:      &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"},
+		Persistence: command.PersistenceResourceObserved,
 	}}
 	runner := referenceRunner(t, world, executor, journal)
 
@@ -128,6 +129,23 @@ func TestAPlanStepRunsThroughTheCommandBoundary(t *testing.T) {
 	}
 	if len(results) != 1 || results[0].Status != "resolved" {
 		t.Fatalf("results=%+v", results)
+	}
+	// The decision contents ride with the answer: what the capability declared
+	// and applied, and the independent observer's confirmation, in the
+	// boundary's own words.
+	if results[0].Decision == nil {
+		t.Fatal("the step carries no decision contents")
+	}
+	if results[0].Decision.EffectKind != "update" || results[0].Decision.EffectData != "sales.order" {
+		t.Fatalf("the decision does not name the effect: %+v", results[0].Decision)
+	}
+	if results[0].Decision.Persistence != "not-applicable" {
+		t.Fatalf("the decision does not carry the confirmation: %+v", results[0].Decision)
+	}
+	// The journal carries the same decision contents.
+	last := journal.records[len(journal.records)-1]
+	if last.StepResults[0].Decision == nil || last.StepResults[0].Decision.EffectData != "sales.order" {
+		t.Fatalf("the journal does not carry the decision: %+v", last.StepResults[0])
 	}
 	if len(executor.got) != 1 {
 		t.Fatalf("the executor received %d calls", len(executor.got))

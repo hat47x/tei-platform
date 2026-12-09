@@ -19,7 +19,9 @@
 // The check builds the CLI once, asks `tei commands` for the catalog, then runs
 // each enveloped command with `-json` and a nonexistent workspace and compares
 // the envelope's schemaVersion with the advertised one. Commands that take no
-// workspace get the argument-free invocation.
+// workspace get the argument-free invocation. `decide` and `decisions` name
+// JSON with `-format json` rather than `-json`, so they are probed with that
+// flag.
 //
 // What it does not do: it does not judge the envelope's other fields, and it
 // does not prove the success path carries the same version (the failure path
@@ -51,13 +53,21 @@ type advertisedCatalog struct {
 // schemaVersion of the envelope it prints. The second result is false when the
 // command printed no envelope, which the caller reports as a failure rather than
 // a skip: a command that answers "nothing" has not been checked.
-func probeEmittedSchemaVersion(t *testing.T, binary string, words []string, takesWorkspace bool) (string, bool) {
+//
+// formatJSON selects the commands that name JSON with -format json instead of a
+// -json flag (`decide` and `decisions`); asking them for -json would be an
+// unknown flag and would answer in text.
+func probeEmittedSchemaVersion(t *testing.T, binary string, words []string, takesWorkspace, formatJSON bool) (string, bool) {
 	t.Helper()
 	args := append([]string(nil), words...)
 	if takesWorkspace {
 		args = append(args, "-workspace", filepath.Join(t.TempDir(), "absent-workspace"))
 	}
-	args = append(args, "-json")
+	if formatJSON {
+		args = append(args, "-format", "json")
+	} else {
+		args = append(args, "-json")
+	}
 	run := exec.Command(binary, args...)
 	out, _ := run.CombinedOutput()
 	text := string(out)
@@ -122,7 +132,8 @@ func TestEveryAdvertisedSchemaVersionIsTheEmittedOne(t *testing.T) {
 			words = []string{"model", strings.TrimPrefix(cmd.Name, "model ")}
 		}
 		{
-			got, ok := probeEmittedSchemaVersion(t, binary, words, takesWorkspace)
+			formatJSON := cmd.Name == "decide" || cmd.Name == "decisions"
+			got, ok := probeEmittedSchemaVersion(t, binary, words, takesWorkspace, formatJSON)
 			if !ok {
 				failures = append(failures, cmd.Name+": printed no envelope")
 				continue
