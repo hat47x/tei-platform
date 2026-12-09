@@ -52,6 +52,10 @@ const (
 	// CheckManualWithoutApplication: a manual declares no application, so no
 	// operation surface can be compared with it.
 	CheckManualWithoutApplication = "manual-without-application"
+	// CheckUnresolvedProseReference: the manual prose names a canonical ID in
+	// inline code that no World source declares. The prose is not interpreted;
+	// only the spelling it names is resolved.
+	CheckUnresolvedProseReference = "unresolved-prose-reference"
 	// CheckManualGap: an operation of the application appears in no manual step.
 	// It is a navigation observation, not a defect verdict: the operation may be
 	// operated elsewhere.
@@ -341,6 +345,9 @@ func Compare(reading Reading, design Design) Report {
 			}
 			generatedByApplication[applicationID] = append(generatedByApplication[applicationID], generated)
 		}
+		for _, mention := range manual.ProseMentions {
+			report.Checks = append(report.Checks, checkProseMention(design, manual, mention)...)
+		}
 	}
 
 	// The design-to-manual direction is reported only for the applications the
@@ -459,6 +466,68 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 		}
 	}
 	return checks
+}
+
+// checkProseMention reports a canonical reference written in prose that no
+// World source declares. A resolved reference produces no check: naming something
+// is not evidence that the manual operates it, so it never covers a manual gap.
+func checkProseMention(design Design, manual Manual, mention ProseMention) []Check {
+	if proseReferenceDeclared(design, mention) {
+		return nil
+	}
+	kind := mention.Kind
+	if kind == "" {
+		kind = "unqualified"
+	}
+	return []Check{{
+		Direction: DirectionManualToDesign,
+		Code:      CheckUnresolvedProseReference,
+		ManualID:  manual.ID,
+		Procedure: mention.Procedure,
+		Subject:   mention.Reference,
+		Detail:    "the prose names " + mention.Reference + " (" + kind + ") in inline code, but no World source declares it",
+		Line:      mention.Line,
+	}}
+}
+
+// proseReferenceDeclared resolves one prose reference against the declared
+// subjects. An unqualified reference may name an operation, a query, a
+// validation or a pattern; a prefixed one must resolve in its own kind.
+func proseReferenceDeclared(design Design, mention ProseMention) bool {
+	reference := mention.Reference
+	switch mention.Kind {
+	case "operation":
+		for _, surface := range design.surfaces {
+			for _, operation := range surface.Operations {
+				if operation.ID == reference {
+					return true
+				}
+			}
+		}
+		return false
+	case "query":
+		return design.queries[reference]
+	case "rule":
+		return design.validations[reference]
+	}
+	if design.queries[reference] || design.validations[reference] {
+		return true
+	}
+	for _, surface := range design.surfaces {
+		for _, operation := range surface.Operations {
+			if operation.ID == reference {
+				return true
+			}
+		}
+	}
+	for _, patterns := range design.patterns {
+		for _, pattern := range patterns {
+			if string(pattern.ID) == reference {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // outcomeExpectation reads an `expect` cell in the `outcome:<name>` form. Other
@@ -684,7 +753,7 @@ func dropCollidingScenarioStepIDs(steps []GeneratedStep) (kept, colliding []Gene
 func reportNotEvaluated() []NotEvaluated {
 	return []NotEvaluated{
 		{Code: "runtime-not-observed", Detail: "no runtime state is read; the report compares a manual with declared meaning"},
-		{Code: "prose-not-interpreted", Detail: "only tei-ops-step tables are read; prose in the same manual is not interpreted"},
+		{Code: "prose-not-interpreted", Detail: "prose is not interpreted as a statement; only canonical-shaped inline-code references in prose are resolved"},
 		{Code: "meaning-not-accepted", Detail: "no Owner meaning acceptance is recorded or implied"},
 		{Code: "tests-not-run", Detail: "generated scenarios were parsed, not executed"},
 	}

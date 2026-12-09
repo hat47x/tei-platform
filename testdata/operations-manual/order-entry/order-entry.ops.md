@@ -31,6 +31,8 @@ verified-at: 2026-12-01
 | check-quantity | rule:sales.order_line.quantity_positive | - | - |
 ```
 
+直近の受注は `order_entry.recent_orders` を照会する。
+
 ## 取消と帳票
 
 ```tei-ops-step
@@ -42,3 +44,5 @@ verified-at: 2026-12-01
 | typo-rule | rule:sales.order_line.line_nuber_positive | - | 手順書の誤記 |
 | typo-query | query:order_entry.recent_order | - | 手順書の誤記 |
 ```
+
+取消は `sales.order.cancel` を経由する（未設計）。

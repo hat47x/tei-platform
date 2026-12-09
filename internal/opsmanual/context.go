@@ -44,6 +44,19 @@ type ProcedureContext struct {
 	Steps []StepContext `json:"steps"`
 }
 
+// ProseMentionContext is one prose reference plus whether it was declared. A
+// resolved mention is a documented name, not evidence that the manual operates
+// the subject; it never covers a step.
+type ProseMentionContext struct {
+	Written   string `json:"written"`
+	Reference string `json:"reference"`
+	Kind      string `json:"kind,omitempty"`
+	Procedure string `json:"procedure,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Declared  bool   `json:"declared"`
+	Detail    string `json:"detail,omitempty"`
+}
+
 // ManualContext is the per-manual half of the grounds.
 type ManualContext struct {
 	ManualID    string             `json:"manual"`
@@ -55,6 +68,9 @@ type ManualContext struct {
 	Path        string             `json:"path"`
 	Digest      string             `json:"artifactDigest"`
 	Procedures  []ProcedureContext `json:"procedures"`
+	// ProseMentions are the inline-code references written in prose, resolved
+	// where the Workspace declares them. They are documented names, not steps.
+	ProseMentions []ProseMentionContext `json:"proseReferences"`
 }
 
 // NotDerived is one fact the context does not carry. It is delivered so the
@@ -115,6 +131,21 @@ func BuildContext(reading Reading, design Design) Context {
 		}
 		if manualContext.Procedures == nil {
 			manualContext.Procedures = []ProcedureContext{}
+		}
+		for _, mention := range manual.ProseMentions {
+			declared := proseReferenceDeclared(design, mention)
+			detail := ""
+			if !declared {
+				detail = "no World source declares this reference"
+			}
+			manualContext.ProseMentions = append(manualContext.ProseMentions, ProseMentionContext{
+				Written: mention.Written, Reference: mention.Reference, Kind: mention.Kind,
+				Procedure: mention.Procedure, Line: mention.Line,
+				Declared: declared, Detail: detail,
+			})
+		}
+		if manualContext.ProseMentions == nil {
+			manualContext.ProseMentions = []ProseMentionContext{}
 		}
 		context.Manuals = append(context.Manuals, manualContext)
 	}
@@ -198,7 +229,7 @@ func contextNotDerived(reading Reading, design Design) []NotDerived {
 		{Code: "operation-transport-not-derived", Detail: "no route, verb, media type or security scheme is declared for any operation"},
 		{Code: "runtime-state-not-observed", Detail: "no runtime state, deployment status or database content is read"},
 		{Code: "operator-contacts-not-declared", Detail: "escalation contacts, on-call rosters and shift rules are not part of the Workspace"},
-		{Code: "manual-prose-not-interpreted", Detail: "prose outside tei-ops-step tables is not read as a statement"},
+		{Code: "manual-prose-not-interpreted", Detail: "prose outside tei-ops-step tables is not read as a statement; only canonical-shaped inline-code references are resolved"},
 	}
 	if len(keys) > 0 {
 		details = append(details, NotDerived{

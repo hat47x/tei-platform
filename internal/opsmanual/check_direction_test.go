@@ -145,3 +145,20 @@ func TestCompareReportsGapsOnlyForApplicationsTheManualsClaim(t *testing.T) {
 		t.Fatalf("checks = %v, want none: the only manual covers covered_app and no operation is missing", report.Checks)
 	}
 }
+
+// testDesignForProse is the synthetic design the prose check test resolves
+// against: one application, one derived operation, no patterns or rules.
+func testDesignForProse() Design {
+	return Design{
+		applications: map[string]bool{"covered_app": true},
+		surfaces: map[string]operations.OperationSurface{
+			"covered_app": {Application: "covered_app", Operations: []operations.Operation{
+				{ID: "covered_app.list.data", Kind: "list", Target: "data"},
+			}},
+		},
+		patterns:    map[string][]application.Pattern{},
+		validations: map[string]bool{"sales.order_line.quantity_positive": true},
+		queries:     map[string]bool{"covered_app.recent": true},
+		outcomes:    map[string][]string{},
+	}
+}
