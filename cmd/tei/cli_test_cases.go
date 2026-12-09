@@ -1,0 +1,170 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"tei/internal/businessprocedure"
+	"tei/internal/modelcases"
+	"tei/internal/workspace"
+)
+
+// testCasesResponse is the answer envelope of the case generator. It uses the
+// same ok/okScope/error shape as the other JSON commands so a caller reads one
+// envelope form.
+type testCasesResponse struct {
+	SchemaVersion string                `json:"schemaVersion"`
+	OK            bool                  `json:"ok"`
+	OKScope       string                `json:"okScope,omitempty"`
+	Result        *modelcases.Report    `json:"result,omitempty"`
+	Error         *cliInspectionFailure `json:"error,omitempty"`
+}
+
+func writeTestCasesJSON(out io.Writer, response testCasesResponse, exit int) (int, error) {
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(response); err != nil {
+		return 2, err
+	}
+	return exit, nil
+}
+
+func failTestCases(out io.Writer, code, message string, exit int) (int, error) {
+	return writeTestCasesJSON(out, testCasesResponse{
+		SchemaVersion: "tei.cli.model-test-cases/v0",
+		Error:         &cliInspectionFailure{Code: code, Message: message},
+	}, exit)
+}
+
+// runTestCasesCommand derives candidate test cases from a declared Workspace.
+//
+// The command writes no file and reads no database: it loads the Workspace from
+// disk and answers with the candidate cases, the evaluator's answers compared
+// with them, and the declarations that stopped a case from being derived.
+// Candidate cases are not accepted business data and passing the comparison is
+// not a verdict on the model; the answer says both.
+//
+// With -procedure, it also reads one read-only business procedure projection and
+// names the procedure steps that use each derived rule's cases. The step linkage
+// is navigation; nothing here executes a step.
+func runTestCasesCommand(args []string, out io.Writer) (int, error) {
+	fs := flag.NewFlagSet("test-cases", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	workspacePath := fs.String("workspace", "", "TEI workspace directory (required)")
+	procedurePath := fs.String("procedure", "", "path to a one-level business procedure reference JSON (optional)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printTestCasesHelp(out)
+			return 0, nil
+		}
+		return failTestCases(out, "INVALID_ARGUMENT", err.Error(), 2)
+	}
+	if requestedHelp(args) {
+		printTestCasesHelp(out)
+		return 0, nil
+	}
+	// This command parses its own FlagSet, so the shared pass that refuses a
+	// repeated single-value flag does not run for it.
+	if err := validateRepeatableArguments("test-cases", args); err != nil {
+		return failTestCases(out, "INVALID_ARGUMENT", err.Error(), 2)
+	}
+	if strings.TrimSpace(*workspacePath) == "" {
+		return failTestCases(out, "INVALID_ARGUMENT",
+			"test-cases requires -workspace: the declared Workspace names the Data elements and rules the cases are derived from", 2)
+	}
+	loaded, err := workspace.Load(*workspacePath)
+	if err != nil {
+		return failTestCases(out, "WORKSPACE_LOAD_FAILED", err.Error(), 2)
+	}
+
+	var procedures []modelcases.ProcedureContext
+	if strings.TrimSpace(*procedurePath) != "" {
+		fixture, err := readBusinessProcedureFixture(*procedurePath)
+		if err != nil {
+			return failTestCases(out, "PROCEDURE_LOAD_FAILED", err.Error(), 2)
+		}
+		declared, err := businessprocedure.DeclaredFromWorkspace(*workspacePath, loaded)
+		if err != nil {
+			return failTestCases(out, "PROCEDURE_LOAD_FAILED", err.Error(), 2)
+		}
+		projection := businessprocedure.Project(
+			fixture,
+			businessprocedure.Fingerprint(fixture),
+			businessprocedure.NewResolver(declared),
+		)
+		procedures = append(procedures, procedureContextFromProjection(projection))
+	}
+
+	report, err := modelcases.GenerateWithProcedures(loaded, procedures)
+	if err != nil {
+		return failTestCases(out, "GENERATION_FAILED", err.Error(), 1)
+	}
+	return writeTestCasesJSON(out, testCasesResponse{
+		SchemaVersion: "tei.cli.model-test-cases/v0",
+		// The candidate set was produced. It is not accepted business data and
+		// it carries no independent owner baseline; the report states both.
+		OK:      true,
+		OKScope: modelcases.OKScopeCandidatesProducedOnly,
+		Result:  &report,
+	}, 0)
+}
+
+// procedureContextFromProjection maps the read-only procedure projection onto
+// the part the case generator uses: the step identities, their realization, and
+// the validation identities a step names. The procedure's meaning is not
+// restated; statuses travel so the answer can state that a candidate meaning was
+// not treated as accepted.
+func procedureContextFromProjection(projection businessprocedure.Projection) modelcases.ProcedureContext {
+	out := modelcases.ProcedureContext{
+		ProcedureID:   projection.ProcedureID,
+		Name:          projection.Name,
+		Application:   projection.Application,
+		TriggerStatus: string(projection.Trigger.State),
+		ActorStatus:   string(projection.Actor.BusinessActorState),
+		Steps:         []modelcases.ProcedureStepContext{},
+	}
+	for _, step := range projection.Steps {
+		stepContext := modelcases.ProcedureStepContext{
+			ID:          step.ID,
+			Action:      step.Action,
+			Realization: string(step.Realization),
+		}
+		// A step naming a rule connects the business procedure to the rule. Only
+		// a resolved validation reference is carried: an unresolved one names no
+		// target the World declares, and the projection already reports it.
+		if step.Function != nil && step.Function.Kind == businessprocedure.ReferenceValidation {
+			stepContext.RuleIDs = append(stepContext.RuleIDs, step.Function.ID)
+		}
+		out.Steps = append(out.Steps, stepContext)
+	}
+	for _, branch := range projection.Branches {
+		out.Branches = append(out.Branches, modelcases.ProcedureBranchContext{
+			ID:      branch.ID,
+			Label:   branch.Label,
+			OnStep:  branch.OnStep,
+			Outcome: string(branch.Outcome),
+		})
+	}
+	return out
+}
+
+// printTestCasesHelp describes this command's own grammar. The command is not
+// part of the discovery catalogue (`tei commands`), which lists the read-only
+// model commands; its help says so rather than pointing at a page that omits it.
+func printTestCasesHelp(out io.Writer) {
+	fmt.Fprintf(out, "usage: tei test-cases -workspace <dir> [-procedure <json>]\n")
+	fmt.Fprintf(out, "  -workspace path\n    \tTEI workspace directory whose declarations are read (required)\n")
+	fmt.Fprintf(out, "  -procedure path\n    \tone-level business procedure reference JSON whose steps name rules (optional)\n")
+	fmt.Fprintf(out, "\n`test-cases` is a developer-support command and is not in `tei commands`.\n")
+	fmt.Fprintf(out, "It derives candidate test cases (normal, boundary, abnormal, undecided) from the\n")
+	fmt.Fprintf(out, "Workspace's Data elements and rules, asks the running evaluator about each derived\n")
+	fmt.Fprintf(out, "answer, and names the declarations it could not turn into a case. With -procedure\n")
+	fmt.Fprintf(out, "it names the procedure steps that use each derived rule's cases; that linkage is\n")
+	fmt.Fprintf(out, "navigation, not execution. It writes no file and reads no database. The cases are\n")
+	fmt.Fprintf(out, "candidates; they are not accepted business data, and agreeing with the evaluator\n")
+	fmt.Fprintf(out, "does not mean the model is right.\n")
+}
