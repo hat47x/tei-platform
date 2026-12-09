@@ -934,7 +934,7 @@ LarkLaTeXParser(transform=False) の未変換構文木には、上記のz、sin�
 
 #2619の数学的等価性と精度・丸めを含む実装等価性、#7756のOperator別の入力束縛、#6091の意味IDと出現位置、#4198の実行可能性・最適性・実行資格の分離を接続する。多次元の計算では「同じ型・同じ長さ」だけでは演算対象を確定できない。行列の添字を、単なる整数位置ではなく、**既存の型付きRelationや入力Roleに対応する添字集合**として扱うことを検討する。添字記法は共通構造の糖衣であり、専用のTensor Registryは作らない。
 
-例えば機械学習の設計で、サンプルの集合 S、特徴量の集合 F、X:S×F→実数、w:F→実数、y:S→実数とする。予測 p(s)=Σ[f∈F] X(s,f)w(f)、損失 L=Σ[s∈S](p(s)−y(s))²/|S| と記述する。総和の束縛変数と自由変数を別々に解決し、束縛された添字の名前変更は意味を変えないが、SとFの交換は同じ要素数でも許容しない。欠落・重複・異なるキー集合・範囲外・空のSは、計算に先立つ資格検査または定義域の条件として扱う。未取得集合は空集合ではない。キーの順序の違いは、完全性と一意性が確認でき、明示的な対応付けを行う場合に限り吸収できる。物理配列へのLoweringで順序を固定し、結果と勾配を対応する意味上の添字集合に戻す。
+例えば機械学習の設計で、サンプルの集合 S、特徴量の集合 F、X:S×F→実数、w:F→実数、y:S→実数とする。予測 p(s)=Σ（f∈F） X(s,f)w(f)、損失 L=Σ（s∈S） (p(s)−y(s))²/|S| と記述する。総和の束縛変数と自由変数を別々に解決し、束縛された添字の名前変更は意味を変えないが、SとFの交換は同じ要素数でも許容しない。欠落・重複・異なるキー集合・範囲外・空のSは、計算に先立つ資格検査または定義域の条件として扱う。未取得集合は空集合ではない。キーの順序の違いは、完全性と一意性が確認でき、明示的な対応付けを行う場合に限り吸収できる。物理配列へのLoweringで順序を固定し、結果と勾配を対応する意味上の添字集合に戻す。
 
 **現行実装のFit/Gap（main d2f70ef0の静的確認）**
 
@@ -960,3 +960,59 @@ LarkLaTeXParser(transform=False) の未変換構文木には、上記のz、sin�
 実験コードはローカルの /tmp/tei5683-axis/probe.py（SHA256 13d2a0ac1837d71d3f1aa375545663d250ada2d69daef91e46bb674614db871e）。計算には JAX の `jnp.mean((a @ b - c)**2)` と `jax.grad(loss, argnums=1)` を使用し、各順序についてキー照合後の配列と位置だけの配列の結果を比較した。この実験のキー照合は固定fixtureの縮小模型であり、TEIのRelation取得・型推論・一般の添字解析・Lowering・Providerの実装ではない。製品への依存追加も行っていない。
 
 **次の製品検収**：#2620/#4359の既存Function Role/Language選択に、まずスカラーの入力名・意味型・定義域・数値結果を持つ式の一往復を接続する。その後この固定fixtureをRelationのキー・入力Port・添字集合から導出し、欠落と未取得を区別した上で実ProviderへLoweringする。数学的な束縛の正しさ、数値結果の同等性、実行方式選択、実行資格を別々に検収する。空入力でも不正なRole/束縛は拒否し、並列化やキャッシュ再利用は別のOperator性質と実行条件で判定する。既存のP0、数式表示のK0〜K3、SHOの出力検収は独立に保持する。
+
+
+### 26.6 数学的同値、浮動小数点同値、微分同値を別々に検収する（2026-12-09）
+
+直近の数理CS・Forma・DSLの議論では、条件付き変形、単位と精度、値と診断、意味選択と実行方式選択の分離が進んだ（他担当の試験は今回再実行していない）。E1/E3の具体的な反例として、機械学習の活性化関数 Softplus を用いる。実数上の関数は log(1+exp(x)) であり、導関数は sigmoid(x)。同値な数式の数値計算を安定化するため、max(x,0)+log1p(exp(-abs(x))) や logaddexp(x,0) を選べる。しかし、数学上同じ関数であること、所定の浮動小数点契約に適合すること、ADが所定の導関数を返すことは別条件である。
+
+固定した13点 (-1000,-100,-40,-20,-1,-1e-8,0,1e-8,1,20,40,100,1000) で、JAX 0.9.0.1 CPU、NumPy 2.3.5、mpmath 1.3.0（120桁）を用いて実行。独立Expectedは高精度の log1p(exp(x)) と 1/(1+exp(-x)) を対象dtypeへ丸めた値。比較はfloat32の相対許容差2e-6、float64の1e-12、絶対許容差0。非有限値は失敗とし、このfixtureでは非ゼロのsubnormalをゼロにしてよいとはしない。
+
+| 実現方式 | float32 関数値 | float32 AD | float64 関数値 | float64 AD |
+| --- | ---: | ---: | ---: | ---: |
+| log(1+exp(x)) | 8/13 | 10/13 | 9/13 | 12/13 |
+| max(x,0)+log1p(exp(-abs(x))) | 12/13 | 11/13 | 13/13 | 12/13 |
+| logaddexp(x,0) | 12/13 | 12/13 | 13/13 | 13/13 |
+
+観測：単純式の x=1000 では値inf・AD nan。安定化した max/abs 式はfloat64の関数値全点で合格した一方、x=0 のADが0（Expected 0.5）となった。全体の数学的関数は原点でも微分可能だが、個々の非滑らかな構成演算のAD規則が合成後の数学的導関数と一致するとは限らない。またfloat32の x=-100 では logaddexp も値と勾配を0にし、対象dtypeへ丸めた非ゼロExpected約3.78e-44と一致しなかった。これは今回のCPU・ライブラリ・dtype・比較条件での結果で、すべてのProviderやCPU/GPUでの挙動を断定しない。
+
+再現用スクリプト（固定・信頼済み入力、外部依存を製品へ追加しない）：
+
+```python
+import math
+import jax
+jax.config.update('jax_enable_x64', True)
+import jax.numpy as jnp
+import numpy as np
+import mpmath as mp
+mp.mp.dps = 120
+
+def naive(x): return jnp.log(1+jnp.exp(x))
+def split(x): return jnp.maximum(x,0)+jnp.log1p(jnp.exp(-jnp.abs(x)))
+def stable(x): return jnp.logaddexp(x,0)
+
+points = [-1000.,-100.,-40.,-20.,-1.,-1e-8,0.,1e-8,1.,20.,40.,100.,1000.]
+for dtype, rtol in [(jnp.float32,2e-6),(jnp.float64,1e-12)]:
+    for name, fn in [('naive',naive),('split',split),('logaddexp',stable)]:
+        counts = [0,0]
+        for x in points:
+            z = mp.mpf(x)
+            v = float(np.asarray(float(mp.log1p(mp.exp(z))), dtype=np.dtype(dtype)))
+            g = float(np.asarray(float(1/(1+mp.exp(-z))), dtype=np.dtype(dtype)))
+            a = float(fn(jnp.asarray(x,dtype=dtype)))
+            b = float(jax.grad(fn)(jnp.asarray(x,dtype=dtype)))
+            counts[0] += math.isclose(a,v,rel_tol=rtol,abs_tol=0)
+            counts[1] += math.isclose(b,g,rel_tol=rtol,abs_tol=0)
+        print(dtype,name,counts)
+```
+
+元の診断付き実行スクリプト SHA256 c1e8762d4838b7c4774f8d2c4439e44471856d85d13c869dcb5edd414eb65fab。上記は同じ計算・Expected・比較条件を記録した短縮再現コードであり、元ファイルそのものではない。
+
+**既存契約への引渡し（設計候補）**
+
+- #2620/#4359/#988：数式の意味は関数Role・型・定義域・数学的導関数の要求として確定する。単なるAST変形で定義域・束縛・単位・微分条件を失わない。既存Ruleの真偽Operatorを数値計算の万能評価器としない。
+- #1121/#2619：Lowering候補の数学的同値と、指定dtype・誤差・非有限値・subnormal・丸め・実行資源の適合を別に検査する。学習用に微分が必要なら微分同値も必須にする。各条件を満たす候補の中でのみ速度や費用を比較する。数学的同値を証明しても実装全体の適合を証明したことにはならない。
+- #1180/#2514：独立Expectedで関数値・微分・定義域境界（原点・極端値）を別に観測し、Provider・版・dtype・実入力と紐付ける。有限の点での一致は一般の同値証明ではない。Lean等の実数上の証明と数値実装/ADの実測は併用する。
+- #5683：表示上は同じ数学的関数を保持できる。内部の実現方式・微分規則・数値契約の変更によって学習用Artifactの検収が失効しても、原文の表示や数学的定義まで変更したと扱わない。原文選択や描画成功は計算・学習・配布の資格を与えない。
+
+今回はE3の固定外部実験と設計追補まで。正式な数学Reader、Function Role接続、AD Provider、Proof、GPU実行、性能、Studio/SHOの製品実証は未実施。P0はplan/NOW.mdに従い維持する。

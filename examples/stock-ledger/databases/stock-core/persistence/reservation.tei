@@ -1,0 +1,14 @@
+persist stock_core.reservation {
+    database stock_core
+    semantic stock.reservation
+    table public.stock_reservations
+
+    column stock.reservation.reservation_id -> reservation_id storage int64 required
+    column stock.reservation.warehouse_id -> warehouse_id storage int64 required
+    column stock.reservation.sku -> sku storage varchar required
+    column stock.reservation.quantity -> quantity storage decimal required
+    column stock.reservation.state -> state storage varchar required
+    column stock.reservation.order_ref -> order_ref storage varchar optional
+
+    primary-key stock.reservation.reservation_id
+}
