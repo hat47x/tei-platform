@@ -79,12 +79,23 @@ type ChunkPartial struct {
 // MergeChunkPartials sums the partials per group key. The addition is exact:
 // quantities are summed as integers, amounts as rationals, and no rounding
 // happens until the merged group is rendered at the contract's scale, once.
-func MergeChunkPartials(partials []ChunkPartial) (map[string]int64, map[string]*big.Rat) {
+//
+// A quantity total that does not fit in int64 is refused instead of wrapped:
+// a wrapped total is a different number, and a merge that publishes it would
+// claim a sum the inputs do not add up to.
+func MergeChunkPartials(partials []ChunkPartial) (map[string]int64, map[string]*big.Rat, error) {
 	quantities := map[string]int64{}
 	amounts := map[string]*big.Rat{}
 	for _, partial := range partials {
 		for key, quantity := range partial.Quantities {
-			quantities[key] += quantity
+			merged, ok := addQuantity(quantities[key], quantity)
+			if !ok {
+				return nil, nil, &ErrUnsupported{
+					What:   "quantity-total",
+					Detail: "the merged quantity for group " + key + " does not fit in int64",
+				}
+			}
+			quantities[key] = merged
 		}
 		for key, amount := range partial.Amounts {
 			merged, exists := amounts[key]
@@ -95,7 +106,7 @@ func MergeChunkPartials(partials []ChunkPartial) (map[string]int64, map[string]*
 			merged.Add(merged, amount)
 		}
 	}
-	return quantities, amounts
+	return quantities, amounts, nil
 }
 
 // TransformChunked runs the three steps over the declared chunks and merges
@@ -157,7 +168,10 @@ func TransformChunked(reading Reading, contract Contract, chunks []RowRange) (Tr
 		undecided += chunkCounts.Undecided
 	}
 
-	quantities, amounts := MergeChunkPartials(partials)
+	quantities, amounts, mergeErr := MergeChunkPartials(partials)
+	if mergeErr != nil {
+		return TransformResult{}, mergeErr
+	}
 	counts := Counts{
 		InputRows:     reading.Counts.InputRows,
 		DuplicateKeys: reading.Counts.DuplicateKeys,
