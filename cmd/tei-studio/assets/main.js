@@ -424,6 +424,38 @@ function renderExecutionControls(output, plan) {
     form.appendChild(label);
     inputs.push(input);
   }
+  // A save_collection carries two more inputs the contract derives, and the
+  // run control cannot work without either: the digest the caller states for
+  // the detail set it read (the guard compares it), and the replacement detail
+  // set itself. The digest is declared read-only (it names what the caller
+  // must state, not a value the model owns), and the detail set is a set of
+  // rows, so neither appears among the editable fields.
+  for (const field of plan.detailFields) {
+    if (!field.attribute || offered.has(field.attribute)) continue;
+    offered.add(field.attribute);
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（明細集合・JSON配列）");
+    const input = document.createElement("textarea");
+    input.name = field.attribute;
+    input.setAttribute("data-attribute", field.attribute);
+    input.setAttribute("data-detail-set", "true");
+    if (field.required) input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+  for (const field of plan.detailDigestFields) {
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（ガード用ダイジェスト）");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = field.name;
+    input.setAttribute("data-digest-input", field.name);
+    if (field.required) input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
 
   const button = document.createElement("button");
   button.type = "submit";
@@ -449,6 +481,30 @@ async function runDerivedOperation(output, plan, form) {
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;
+  }
+  // A detail set arrives as JSON the caller typed into its textarea. It is
+  // parsed here rather than sent as a string, because the Host reads a set of
+  // rows: sending the literal text would turn a syntax error in the JSON into
+  // a database error instead of the input problem it is. A set the caller did
+  // not type is left absent, so the Host answers with its reason rather than
+  // with an empty replacement.
+  for (const area of form.querySelectorAll("textarea[data-attribute]")) {
+    const attribute = area.getAttribute("data-attribute");
+    const text = area.value.trim();
+    if (!text) continue;
+    try {
+      inputs[attribute] = JSON.parse(text);
+    } catch {
+      const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+      if (result) result.textContent = "実行できず: " + attribute + " はJSON配列として解釈できません";
+      return;
+    }
+  }
+  // The guard's digest is keyed by the input NAME the contract declares
+  // (detail_digest), not by an attribute identity: it names what the caller
+  // must state, and the Host passes it through to the binding under that name.
+  for (const input of form.querySelectorAll("input[data-digest-input]")) {
+    inputs[input.getAttribute("data-digest-input")] = input.value;
   }
   const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
   const button = form.querySelector('[data-execute-operation="' + plan.operation + '"]');

@@ -121,12 +121,13 @@ func (p perBindingWords) ResolveAdapter(_ context.Context, binding realization.C
 		if declaration != nil && declaration.DetailGuard != "" {
 			c := *p.collection
 			c.Database = ""
+			collection := &c
 			words, err := deriveOutcomeWords(p.world, binding.Capability)
 			if err != nil {
 				return nil, err
 			}
-			c.OutcomeWords = words
-			return c, nil
+			collection.OutcomeWords = words
+			return collection, nil
 		}
 	}
 	words, err := deriveOutcomeWords(p.world, binding.Capability)
