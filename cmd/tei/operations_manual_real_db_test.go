@@ -126,25 +126,29 @@ func TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved(t *testing.T)
 
 	observed := make([]string, 0, len(report.Result.Rows))
 	for _, row := range report.Result.Rows {
+		// A browse row is the persistence key the Query selected plus the
+		// declared fields; the key is the order id for this pattern.
 		var decoded struct {
-			OrderID string `json:"order_id"`
+			Key    string `json:"key"`
+			Fields map[string]struct {
+				Value any `json:"value"`
+			} `json:"fields"`
 		}
 		if err := json.Unmarshal(row, &decoded); err != nil {
 			t.Fatalf("cannot read a row: %v (%s)", err, string(row))
 		}
-		observed = append(observed, decoded.OrderID)
+		observed = append(observed, decoded.Key)
+		if decoded.Fields["sales.order.status"].Value != wantStatus[decoded.Key] {
+			t.Fatalf("row %s status = %v, want %s", decoded.Key,
+				decoded.Fields["sales.order.status"].Value, wantStatus[decoded.Key])
+		}
+		if decoded.Fields["sales.order.total"].Value != wantTotal[decoded.Key] {
+			t.Fatalf("row %s total = %v, want %s", decoded.Key,
+				decoded.Fields["sales.order.total"].Value, wantTotal[decoded.Key])
+		}
 	}
 	if strings.Join(observed, ",") != strings.Join(wantOrders, ",") {
 		t.Fatalf("real rows = %v, want %v (the Seed and the Query's ORDER BY ordered_at DESC fix this)", observed, wantOrders)
-	}
-	for _, orderID := range wantOrders {
-		perRow, known := report.Result.PerRow[orderID]
-		if !known {
-			t.Fatalf("perRow has no entry for %s: %+v", orderID, report.Result.PerRow)
-		}
-		if perRow["status"] != wantStatus[orderID] || perRow["total_amount"] != wantTotal[orderID] {
-			t.Fatalf("perRow[%s] = %+v, want status %s total %s", orderID, perRow, wantStatus[orderID], wantTotal[orderID])
-		}
 	}
 
 	// The manual is read as a knowledge asset. Each step's expectation is
@@ -169,7 +173,7 @@ func TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved(t *testing.T)
 		result := stepResult{StepID: step.ID, Expected: step.Expect}
 		switch {
 		case step.ID == "list-orders":
-			result.Observed = "browse read returned the three seeded orders newest first; perRow carried status and total_amount"
+			result.Observed = "browse read returned the three seeded orders newest first; every row carried its status and total"
 			if len(observed) != len(wantOrders) || report.Result.Rows == nil {
 				result.Difference = "the list step's expectation was not met by the observed rows"
 			}
