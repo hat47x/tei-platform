@@ -175,6 +175,45 @@ func TestStatisticsFamilyNeedsDeclaredPresence(t *testing.T) {
 	assertHasDiagnostic(t, got, GapPresenceFacet)
 }
 
+// A solver family must say which result-status vocabulary it carries:
+// feasible, optimal, infeasible and unknown are different claims, and a
+// descriptor that declares none cannot say whether a returned value is a
+// proven optimum or merely a feasible point.
+func TestSolverFamilyNeedsDeclaredStatusVocabulary(t *testing.T) {
+	c := Case{
+		ID: "solver",
+		Structure: Structure{ID: "s", Family: "solver",
+			Facets: Facets{Identity: "subject", Grain: "variable"}},
+		Judgment: Judgment{Destination: DestPlugin, Evidence: []string{"a run returned a value, so it is assumed optimal"}},
+	}
+	report := Check(CaseFile{SchemaVersion: InputSchema, Cases: []Case{c}}, Options{})
+	got := report.Results[0]
+	if got.Verdict != VerdictGap {
+		t.Fatalf("a missing solver status must be a gap, got %q", got.Verdict)
+	}
+	assertGap(t, got, GapSolverStatusFacet)
+	assertHasDiagnostic(t, got, GapSolverStatusFacet)
+}
+
+// A DOE family must say whether the runs were randomized, blocked or
+// replicated: a full cross-product is not a designed experiment, and a
+// descriptor that declares no design structure cannot tell them apart.
+func TestDOEFamilyNeedsDeclaredDesignStructure(t *testing.T) {
+	c := Case{
+		ID: "doe",
+		Structure: Structure{ID: "s", Family: "doe",
+			Facets: Facets{Identity: "occurrence", Composition: "sequence", Grain: "experiment-unit"}},
+		Judgment: Judgment{Destination: DestPlugin, Evidence: []string{"a full cross-product is enumerated, so it is assumed a designed experiment"}},
+	}
+	report := Check(CaseFile{SchemaVersion: InputSchema, Cases: []Case{c}}, Options{})
+	got := report.Results[0]
+	if got.Verdict != VerdictGap {
+		t.Fatalf("a missing design structure must be a gap, got %q", got.Verdict)
+	}
+	assertGap(t, got, GapDesignStructureFacet)
+	assertHasDiagnostic(t, got, GapDesignStructureFacet)
+}
+
 // A planning family's dependency DAG is a relation structure, so its direction
 // and multiplicity are declared facets, not inferences from the hierarchy.
 func TestPlanningFamilyNeedsADeclaredArity(t *testing.T) {
