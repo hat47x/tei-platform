@@ -479,6 +479,7 @@ export function planOperationForm(form) {
     fields,
     keyFields: fields.filter((field) => field.key),
     detailFields: fields.filter((field) => field.role === "detail-set"),
+    detailDigestFields: fields.filter((field) => field.role === "detail-digest"),
     editFields: fields.filter((field) => !field.readOnly && field.role !== "detail-set"),
     readOnlyFields: fields.filter((field) => field.readOnly),
     actions,
