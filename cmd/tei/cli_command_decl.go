@@ -116,6 +116,57 @@ var (
 	}
 )
 
+var (
+	deploymentStatusCommandDecl = cliCommandDecl{
+		Name:          "deployment-status",
+		Effect:        "read-only",
+		Required:      []string{"-environment", "exactly one of -workspace or -world"},
+		Optional:      []string{"-run: the durable deployment run to judge against the declaration", "-current: a fresh observation to compare with what the run last recorded; requires -run"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.deployment-status/v0",
+		JSONContract:  "enveloped",
+	}
+
+	threeElementCommandDecl = cliCommandDecl{
+		Name:          "three-element",
+		Effect:        "read-only",
+		Required:      []string{"a subcommand: dev-check|diagnose-progress|check-rows|persistence|test-data|diagnose|validate|crud|crud-snapshot|crud-cell|cross-reference|diff|obligation-regression|obligations|impact|merge|rea-intake|rea-candidates|rea-compare"},
+		Optional:      []string{"flags are specific to each subcommand; consult its help"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.three-element/v0",
+		JSONContract:  "enveloped",
+	}
+
+	businessProcedureCommandDecl = cliCommandDecl{
+		Name:          "business-procedure",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-procedure"},
+		Output:        "json; one-level business procedure projected read-only; every Function reference resolves to one declared target and its Source, or is reported unresolved",
+		SchemaVersion: "tei.cli.business-procedure/v0",
+		JSONContract:  "enveloped",
+	}
+
+	runPlanCommandDecl = cliCommandDecl{
+		Name:          "run-plan",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-run-plan"},
+		Optional:      []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-lifecycle", "-execute (with -run-log and -application: runs the plan)", "-operation-input (repeatable, name=value; the capability input names)", "-store-dsn (with -execute: applies the effects to a real database; writes business data)", "-store-confirm (with -store-dsn: the database name, must agree)", "-grant-env (with -execute: the environment whose grants authorize the run)", "-period-states", "-period-state-file", "-run-log"},
+		Output:        "json; what a declared run plan would do, decided without running it; no operation runs and no run record is written, unless -execute says otherwise",
+		SchemaVersion: "tei.cli.run-plan/v0",
+		JSONContract:  "enveloped",
+	}
+
+	validateCommandDecl = cliCommandDecl{
+		Name:          "validate",
+		Effect:        "read-only",
+		Required:      []string{"exactly one of -workspace or -world"},
+		Optional:      []string{"-json"},
+		Output:        "text; json when -workspace -json",
+		SchemaVersion: "tei.cli.validate/v0",
+		JSONContract:  "enveloped",
+	}
+)
+
 // declaredCommandDecls returns the declarations the catalogue currently builds
 // from, in the order they appear in commandCatalog(). It exists so a test can
 // prove every declaration is used exactly once.
@@ -125,5 +176,10 @@ func declaredCommandDecls() []cliCommandDecl {
 		workspaceFilesCommandDecl,
 		settingsSheetsCommandDecl,
 		messagesCommandDecl,
+		deploymentStatusCommandDecl,
+		threeElementCommandDecl,
+		businessProcedureCommandDecl,
+		runPlanCommandDecl,
+		validateCommandDecl,
 	}
 }
