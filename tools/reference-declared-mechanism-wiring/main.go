@@ -2,7 +2,7 @@
 // in internal/ are reachable from the command packages by following the call
 // graph, and prints the ones that are not.
 //
-// It exists because counting call sites by name is not enough. 鬯ｩ蟷｢・ｽ・｢髫ｴ雜｣・ｽ・｢郢晢ｽｻ繝ｻ・ｽ郢晢ｽｻ繝ｻ・ｻ鬯ｩ蟷｢・ｽ・｢郢晢ｽｻ繝ｻ・ｧ鬮ｫ・ｰ郢晢ｽｻ遶乗ｧｭ繝ｻ繝ｻ・ｽ郢晢ｽｻ繝ｻ・ｽ驛｢譎｢・ｽ・ｻ郢晢ｽｻ繝ｻ・ｽ鬩幢ｽ｢隴趣ｽ｢繝ｻ・ｽ繝ｻ・ｻ驛｢譎｢・ｽ・ｻ郢晢ｽｻ繝ｻ・ｧ13 of
+// It exists because counting call sites by name is not enough. §12 of
 // plan/design/DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md records
 // the case that motivated this: `execution.RunPlanBound` has had zero qualified
 // call sites since 2026-12-05, and yet it is reached in production, because a

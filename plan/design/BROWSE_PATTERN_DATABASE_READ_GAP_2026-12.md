@@ -59,7 +59,7 @@ $ TEI_VIEW_PG_DSN=<隔離DB> TEI_VIEW_PG_CONFIRM_ISOLATED=<DB名> \
 - 規則は `perRow` のどの行にも答えていない（関係についての答えと読まれない）。
 - 対照的に、属性がこれらの行に属し関係を名指さない2規則（`quantity_positive`・`line_number_positive`）は**全行で回答**される——読みがこの Data に到達していて、すべてを拒否したのではない。
 
-「関係の全行について」の規則は、まだ実DBでは確かめていない。
+「関係の全行について」の規則は、まだ実DBでは確かめていない。**2026年12月9日の試行で、到達の形が1つ実測で排除された**: Data `sales.order` を読む browse Pattern に、Relation が `sales.order` の relation-unique 規則を足した Workspace は `validate` が通らない。理由は2つ——`UNKNOWN_SEMANTIC_VALIDATION_RELATION`（**`sales.order` は意味モデルの関係として存在しない**。関係の ID は `sales.order.lines` のように親 Data と関係名で決まる）と `HEADER_DETAIL_BINDING_RULE_OTHER_RELATION`（header-detail binding がその関係を読まない規則は、browse が読むかと無関係に受理が止まる）。したがって「規則の関係 == 読みの合成関係（`data.ID`）」を成り立たせるには、**Data の id が実在する関係の id と同じ Workspace**（CanonicalID はセグメント数を制限しないので、宣言の形式自体は可能）を書けるかを次に確かめる。
 
 ### 入出力の拒否
 
