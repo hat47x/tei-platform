@@ -237,7 +237,7 @@
   "authorityLimits": [
     "operation-api-is-derived-from-the-operation-contract",
     "openapi-document-is-not-execution-authority",
-    "http-path-and-method-are-not-derived",
+    "http-path-and-method-come-only-from-a-declared-http-api-binding",
     "document-is-not-a-deployment-or-conformance-claim",
     "document-is-not-owner-meaning-acceptance"
   ]
