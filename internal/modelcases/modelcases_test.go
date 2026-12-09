@@ -7,6 +7,7 @@ import (
 	"tei/internal/ir"
 	"tei/internal/modelcases"
 	"tei/internal/semantic"
+	"tei/internal/syntax"
 	"tei/internal/workspace"
 )
 
@@ -603,8 +604,21 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 			{Operator: "probe.band_high", Implementation: "tei.number.within"},
 			{Operator: "probe.mismatch", Implementation: "tei.number.within"},
 		},
-		// An authored example table is read and deliberately not compared.
-		RuleExamples: []workspace.RuleExample{{File: "probe/example.md", Data: "probe.thing"}},
+		// Two authored expectations: one for a declared rule (whose answer the
+		// evaluator gives and the example states differently) and one for a
+		// rule this hand-built model does not declare (which cannot be asked).
+		RuleExamples: []workspace.RuleExample{{
+			File: "probe/example.md",
+			Data: "probe.thing",
+			Items: []workspace.RuleExampleItem{
+				{Attribute: "probe.thing.a", Symbol: "a", Numeric: true},
+			},
+			Rows: [][]workspace.RuleExampleCell{{{Text: "5.00"}}},
+			Expectations: []workspace.RuleExampleExpectation{
+				{Rule: "probe.thing.a_positive", Row: 0, Expect: syntax.RuleExampleNotSatisfied},
+				{Rule: "probe.thing.no_such_rule", Row: 0, Expect: syntax.RuleExampleSatisfied},
+			},
+		}},
 	}
 	report, err := modelcases.Generate(loaded)
 	if err != nil {
@@ -621,7 +635,9 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 		modelcases.FindingOperatorUnselected:       false,
 		modelcases.FindingDomainConflict:           false,
 
-		modelcases.FindingVerificationNotAsked: false,
+		modelcases.FindingVerificationNotAsked:  false,
+		modelcases.FindingRuleExampleMismatch:   false,
+		modelcases.FindingRuleExampleNotChecked: false,
 	}
 	for _, finding := range report.Findings {
 		if _, known := want[finding.Code]; known {
@@ -713,10 +729,13 @@ func TestAuthoredExampleMismatchIsReportedSeparately(t *testing.T) {
 	if report.Examples == nil {
 		t.Fatal("the authored example baseline was not evaluated")
 	}
-	// Two rows: one agrees with the evaluator, one does not. No row was
-	// unchecked, so all two expectations were asked.
-	if report.Examples.Files != 1 || report.Examples.Expectations != 2 {
+	// One document, one table, two rows: one agrees with the evaluator, one
+	// does not. No row was unchecked, so both expectations were asked.
+	if report.Examples.Files != 1 || report.Examples.Tables != 1 || report.Examples.Expectations != 2 {
 		t.Fatalf("examples = %+v", report.Examples)
+	}
+	if len(report.Examples.Data) != 1 || report.Examples.Data[0] != "cases.order_line" {
+		t.Fatalf("example data = %v", report.Examples.Data)
 	}
 	if report.Examples.Agrees != 1 || report.Examples.Mismatches != 1 || report.Examples.NotChecked != 0 {
 		t.Fatalf("examples counts = agrees %d mismatches %d notChecked %d, want 1/1/0",
@@ -727,6 +746,12 @@ func TestAuthoredExampleMismatchIsReportedSeparately(t *testing.T) {
 	}
 	if report.Examples.Results[0].Rule != "cases.order_line.quantity_positive" {
 		t.Fatalf("result rule = %q", report.Examples.Results[0].Rule)
+	}
+	// The expected answer that disagreed is written on the table's second data
+	// row; the position says which row, not only which rule.
+	if report.Examples.Results[0].Line != 11 || report.Examples.Results[0].Column <= 0 {
+		t.Fatalf("result position = %d:%d, want the second data row (line 11)",
+			report.Examples.Results[0].Line, report.Examples.Results[0].Column)
 	}
 	seen := false
 	for _, finding := range report.Findings {
@@ -744,26 +769,71 @@ func TestAuthoredExampleMismatchIsReportedSeparately(t *testing.T) {
 	}
 }
 
-// TestAuthoredExamplesAgreeInTheShopCatalogExample uses a shipped example
-// Workspace whose example tables `tei validate` accepts. The baseline must show
-// that every authored expectation was asked and agreed, with nothing unchecked.
-func TestAuthoredExamplesAgreeInTheShopCatalogExample(t *testing.T) {
-	loaded, err := workspace.Load("../../examples/shop-catalog")
+// TestAuthoredExamplesAgreeInADedicatedFixture uses a local fixture whose
+// expectations the evaluator agrees with. One document writes two tables, so the
+// table count and the document count must differ; every expectation was asked
+// and agreed, with nothing unchecked.
+func TestAuthoredExamplesAgreeInADedicatedFixture(t *testing.T) {
+	loaded, err := workspace.Load("../../testdata/model-test-cases/example-agreement")
 	if err != nil {
-		t.Fatalf("load shop-catalog example: %v", err)
+		t.Fatalf("load example-agreement fixture: %v", err)
 	}
 	report, err := modelcases.Generate(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Examples == nil || report.Examples.Expectations == 0 {
-		t.Fatalf("examples = %+v", report.Examples)
+	if report.Examples == nil {
+		t.Fatal("the authored example baseline was not evaluated")
+	}
+	// One document holds two tables with two rows each.
+	if report.Examples.Files != 1 || report.Examples.Tables != 2 {
+		t.Fatalf("files = %d tables = %d, want 1/2", report.Examples.Files, report.Examples.Tables)
+	}
+	if report.Examples.Expectations != 4 || report.Examples.Agrees != 4 {
+		t.Fatalf("expectations = %d agrees = %d, want 4/4", report.Examples.Expectations, report.Examples.Agrees)
 	}
 	if report.Examples.Mismatches != 0 || report.Examples.NotChecked != 0 {
-		t.Fatalf("examples mismatches = %d notChecked = %d, want 0/0: %+v",
+		t.Fatalf("mismatches = %d notChecked = %d, want 0/0: %+v",
 			report.Examples.Mismatches, report.Examples.NotChecked, report.Examples.Results)
 	}
-	if report.Examples.Agrees != report.Examples.Expectations {
-		t.Fatalf("agrees = %d of %d expectations", report.Examples.Agrees, report.Examples.Expectations)
+}
+
+// TestAuthoredExampleThatTheEvaluatorCouldNotBeAsked pins RULE_EXAMPLE_NOT_CHECKED:
+// the fixture declares an operator rule but selects no implementation, so the
+// authored expectation cannot be asked. It is not counted as agreement or as a
+// mismatch, and the rule is still named with its position.
+func TestAuthoredExampleThatTheEvaluatorCouldNotBeAsked(t *testing.T) {
+	loaded, err := workspace.Load("../../testdata/model-test-cases/example-unchecked")
+	if err != nil {
+		t.Fatalf("load example-unchecked fixture: %v", err)
+	}
+	report, err := modelcases.Generate(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Examples == nil {
+		t.Fatal("the authored example baseline was not evaluated")
+	}
+	if report.Examples.Files != 1 || report.Examples.Tables != 1 || report.Examples.Expectations != 1 {
+		t.Fatalf("examples = %+v", report.Examples)
+	}
+	if report.Examples.NotChecked != 1 || report.Examples.Agrees != 0 || report.Examples.Mismatches != 0 {
+		t.Fatalf("agrees = %d mismatches = %d notChecked = %d, want 0/0/1",
+			report.Examples.Agrees, report.Examples.Mismatches, report.Examples.NotChecked)
+	}
+	if len(report.Examples.Results) != 1 || report.Examples.Results[0].Code != "RULE_EXAMPLE_NOT_CHECKED" {
+		t.Fatalf("results = %+v", report.Examples.Results)
+	}
+	if report.Examples.Results[0].Rule != "cases.order_line.amount_in_band" || report.Examples.Results[0].Line <= 0 {
+		t.Fatalf("result = %+v", report.Examples.Results[0])
+	}
+	seen := false
+	for _, finding := range report.Findings {
+		if finding.Code == modelcases.FindingRuleExampleNotChecked {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("no %s finding: %+v", modelcases.FindingRuleExampleNotChecked, report.Findings)
 	}
 }

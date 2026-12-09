@@ -77,8 +77,8 @@ const (
 	// the evaluator answers another. Which of the two is wrong is a person's
 	// decision; it is not this generator's verdict.
 	FindingRuleExampleMismatch = "RULE_EXAMPLE_MISMATCH"
-	// FindingRuleExampleNotChecked: an authored example could not be asked
-	// (an unresolved rule, an unselected implementation, or a reading error).
+	// FindingRuleExampleNotChecked: an authored example could not be asked (an
+	// unselected implementation, a contract mismatch, or a reading error).
 	FindingRuleExampleNotChecked        = "RULE_EXAMPLE_NOT_CHECKED"
 	FindingProcedureStepRuleWithoutCase = "PROCEDURE_STEP_RULE_WITHOUT_CASE"
 	FindingProcedureBranchNotLinked     = "PROCEDURE_BRANCH_NOT_LINKED_TO_RULE"
@@ -202,7 +202,9 @@ type Coverage struct {
 	ChecksNotDerived       int `json:"checksNotDerived"`
 	ChecksNotEvaluated     int `json:"checksNotEvaluated"`
 	// Example fields count the authored example baseline, which is checked
-	// against the evaluator, not against the generated cases.
+	// against the evaluator, not against the generated cases. Examples counts
+	// example tables and ExampleFiles the documents that hold them.
+	ExampleFiles        int `json:"exampleFiles"`
 	Examples            int `json:"examples"`
 	ExampleExpectations int `json:"exampleExpectations"`
 	ExampleAgrees       int `json:"exampleAgrees"`
@@ -341,7 +343,8 @@ func GenerateWithProcedures(loaded workspace.Result, procedures []ProcedureConte
 	report.Coverage.ChecksNotDerived = report.Verification.NotDerived
 	report.Coverage.ChecksNotEvaluated = report.Verification.NotEvaluated
 	if baseline := report.Examples; baseline != nil {
-		report.Coverage.Examples = baseline.Files
+		report.Coverage.ExampleFiles = baseline.Files
+		report.Coverage.Examples = baseline.Tables
 		report.Coverage.ExampleExpectations = baseline.Expectations
 		report.Coverage.ExampleAgrees = baseline.Agrees
 		report.Coverage.ExampleMismatches = baseline.Mismatches
@@ -400,6 +403,10 @@ func verifyReport(facts workspaceFacts, datasets []Dataset, operators validation
 // edited, or received a candidate set can ask the evaluator about it without
 // generating a new set, and so a test can prove the verifier reports a wrong
 // expectation as a disagreement.
+//
+// It also re-runs the authored-example comparison because the same facts are
+// read; the returned findings therefore include RULE_EXAMPLE_MISMATCH and
+// RULE_EXAMPLE_NOT_CHECKED beside the generated cases' verification findings.
 func VerifyExisting(loaded workspace.Result, report Report) (Verification, []Finding, error) {
 	facts, initialFindings, err := collectFacts(loaded)
 	if err != nil {

@@ -17,6 +17,10 @@ type ExampleCompare struct {
 	File string `json:"file,omitempty"`
 	// Rule is the rule whose answer the example expects.
 	Rule string `json:"rule,omitempty"`
+	// Line and Column are where the expected answer is written, so a table
+	// with several rows says which row disagreed instead of only which rule.
+	Line   int `json:"line,omitempty"`
+	Column int `json:"column,omitempty"`
 	// Code is the checker's word for this result.
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -31,8 +35,12 @@ type ExampleCompare struct {
 // expectation and the evaluator disagree; which of the two is wrong is a
 // person's decision.
 type ExampleBaseline struct {
-	Files        int `json:"files"`
-	Expectations int `json:"expectations"`
+	// Files is the number of documents that hold example tables and Tables is
+	// the number of tables: one document may write several tables.
+	Files        int      `json:"files"`
+	Tables       int      `json:"tables"`
+	Data         []string `json:"data,omitempty"`
+	Expectations int      `json:"expectations"`
 	// Agrees is the number of expectations the evaluator confirmed. It is
 	// Expectations minus the mismatches and the ones nobody could ask.
 	Agrees     int `json:"agrees"`
@@ -51,13 +59,17 @@ func compareAuthoredExamples(loaded workspace.Result, available []validationeval
 	if len(loaded.RuleExamples) == 0 {
 		return nil, nil, nil
 	}
+	files := map[string]bool{}
 	baseline := &ExampleBaseline{
-		Files:   len(loaded.RuleExamples),
+		Tables:  len(loaded.RuleExamples),
+		Data:    exampleDataIDs(loaded),
 		Results: []ExampleCompare{},
 	}
 	for _, example := range loaded.RuleExamples {
+		files[example.File] = true
 		baseline.Expectations += len(example.Expectations)
 	}
+	baseline.Files = len(files)
 	diagnostics := operations.CheckRuleExamples(loaded, available)
 
 	var findings []Finding
@@ -71,6 +83,8 @@ func compareAuthoredExamples(loaded workspace.Result, available []validationeval
 		}
 		if len(diagnostic.Sources) > 0 {
 			compare.File = diagnostic.Sources[0].ArtifactPath
+			compare.Line = diagnostic.Sources[0].Range.Start.Line
+			compare.Column = diagnostic.Sources[0].Range.Start.Column
 		}
 		switch diagnostic.Diagnostic.Code {
 		case operations.RuleExampleMismatchCode:
@@ -122,11 +136,15 @@ func compareAuthoredExamples(loaded workspace.Result, available []validationeval
 	return baseline, findings, nil
 }
 
-// exampleMessage renders one comparison for a finding.
+// exampleMessage renders one comparison for a finding. The position is part of
+// the message because a table with several rows must say which row disagreed.
 func exampleMessage(compare ExampleCompare) string {
 	where := compare.File
 	if where == "" {
 		where = "a Workspace example table"
+	}
+	if compare.Line > 0 {
+		where = fmt.Sprintf("%s:%d", where, compare.Line)
 	}
 	if compare.Rule == "" {
 		return fmt.Sprintf("authored example %s: %s", where, compare.Message)
