@@ -26,8 +26,8 @@
 
 ## 順序・失敗・取引
 
-1. `before-effect`の貢献（Guard）を宣言順で実行する。必須Guardの失敗は**効果の前**に止める。
-2. 計画が`transaction`を宣言していれば取引を開く。`UnitOfWork`未設定なら**操作の前に**拒否する（宣言を不活性にしない）。取引は1操作に1つだけ。
+1. `before-effect`の貢献（Guard）を宣言順で実行する。必須Guardの失敗は**効果の前**に止める。任意Guardでも、失敗が効果不明を含むなら警告にせず停止する（同じ効果を二度適用させない）。
+2. 計画が`transaction`を宣言していれば、まず境界の前提検査（取引contributionsのHandler）を実行し、その後に取引を開く。取引は任意指定できず（`CONCERN_TRANSACTION_OPTIONAL`）、`UnitOfWork`未設定なら**どのGuardよりも前に**拒否する（宣言を不活性にしない）。取引は1操作に1つだけ。
 3. 保護対象の操作を**ちょうど1回**実行する。貢献には操作を実行する手段を渡さない。
 4. 取引をCommitする。Commit失敗は効果不明として記録し、Observerを`skipped-unresolved`にする。
 5. `after-effect`の貢献（Observer）を宣言順で実行する。Observerは確定済みの効果を書き換えられない。
