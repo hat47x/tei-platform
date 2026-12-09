@@ -1,4 +1,4 @@
-name: TEI 一覧（browse）の実PostgreSQL受入
+﻿name: TEI 一覧（browse）の実PostgreSQL受入
 
 # 一覧Patternを実PostgreSQLから読む検収である。DDLは同じWorkspaceの宣言から
 # `desired-schema` で出し、Seedは testdata/destination-order-change/、期待は
