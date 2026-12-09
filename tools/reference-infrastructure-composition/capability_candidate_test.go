@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -33,18 +34,22 @@ func TestCapabilityCandidateProjectsTheGroup(t *testing.T) {
 		effect string
 		req    string
 		res    string
+		ops    []string
 	}{
-		"tei.tool.infrastructure-composition/target-profiles":     {"read-only", SheetSchema, PlanSchema},
-		"tei.tool.infrastructure-composition/artifact-generation": {"local-write", PlanSchema, RecordSchema},
-		"tei.tool.infrastructure-composition/asset-import":        {"read-only", "not-declared", ObservationSchema},
+		"tei.tool.infrastructure-composition/target-profiles":     {"read-only", SheetSchema, PlanSchema, []string{"plan"}},
+		"tei.tool.infrastructure-composition/artifact-generation": {"local-write", PlanSchema, RecordSchema, []string{"generate"}},
+		"tei.tool.infrastructure-composition/asset-import":        {"read-only", "not-declared", ObservationSchema, []string{"import", "reconcile"}},
 	}
 	for _, candidate := range set.Candidates {
 		want, ok := wantContracts[candidate.ContractID]
 		if !ok {
 			t.Fatalf("unexpected contract %q", candidate.ContractID)
 		}
-		if candidate.ContractVersion != "1" || candidate.ContractFingerprint == "" {
+		if candidate.ContractVersion != "1" || candidate.ContractFingerprint == "" || candidate.FingerprintScope != "surface-description-only" {
 			t.Fatalf("%s identity: %#v", candidate.ContractID, candidate)
+		}
+		if !reflect.DeepEqual(candidate.Operations, want.ops) {
+			t.Fatalf("%s operations = %v, want %v", candidate.ContractID, candidate.Operations, want.ops)
 		}
 		if candidate.Effect != want.effect || candidate.RequestSchema != want.req || candidate.ResultSchema != want.res {
 			t.Fatalf("%s surface: %#v", candidate.ContractID, candidate)

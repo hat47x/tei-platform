@@ -131,3 +131,25 @@ func TestReconcileAgainstDockerCompose(t *testing.T) {
 		t.Fatalf("a mapped service appears as unmapped: %v", report.UnmappedAssets)
 	}
 }
+
+// A non-scalar declaration key has no identity this importer can read; it is
+// named rather than coerced into a string.
+func TestImportDockerComposeKeepsNonScalarKeyUnresolved(t *testing.T) {
+	raw := []byte("services:\n  ? [web]\n  : {}\n")
+	observation, err := importDockerCompose(raw)
+	if err != nil {
+		t.Fatalf("import Docker Compose: %v", err)
+	}
+	if len(observation.Assets) != 0 {
+		t.Fatalf("a non-scalar key became an asset: %#v", observation.Assets)
+	}
+	var found bool
+	for _, unresolved := range observation.Unresolved {
+		if unresolved.Code == "IMPORT_COMPOSE_KEY_NOT_SCALAR" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("non-scalar key was not named: %#v", observation.Unresolved)
+	}
+}

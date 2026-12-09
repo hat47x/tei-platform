@@ -55,8 +55,13 @@ type capabilityCandidate struct {
 	ContractID          string `json:"contractId"`
 	ContractVersion     string `json:"contractVersion"`
 	ContractFingerprint string `json:"contractFingerprint"`
-	RequestSchema       string `json:"requestSchema"`
-	ResultSchema        string `json:"resultSchema"`
+	// FingerprintScope names what the fingerprint covers. It is a surface
+	// description of the projected fields, not a full Contract meaning
+	// fingerprint (request/result semantics, failure and effect are not proven).
+	FingerprintScope string   `json:"fingerprintScope"`
+	Operations       []string `json:"operations"`
+	RequestSchema    string   `json:"requestSchema"`
+	ResultSchema     string   `json:"resultSchema"`
 	// Effect is "read-only" for analysis/import units and "local-write" for
 	// generators. It is a tool-scope classification, not a Runtime Effect.
 	Effect         string              `json:"effect"`
@@ -81,6 +86,7 @@ type capabilityCandidateSet struct {
 type GroupUnit struct {
 	ContractID    string
 	Group         string
+	Operations    []string
 	RequestSchema string
 	ResultSchema  string
 	Effect        string
@@ -92,6 +98,7 @@ func groupUnits() []GroupUnit {
 		{
 			ContractID:    "tei.tool.infrastructure-composition/target-profiles",
 			Group:         groupTargets,
+			Operations:    []string{"plan"},
 			RequestSchema: SheetSchema,
 			ResultSchema:  PlanSchema,
 			Effect:        "read-only",
@@ -99,6 +106,7 @@ func groupUnits() []GroupUnit {
 		{
 			ContractID:    "tei.tool.infrastructure-composition/artifact-generation",
 			Group:         groupGenerators,
+			Operations:    []string{"generate"},
 			RequestSchema: PlanSchema,
 			ResultSchema:  RecordSchema,
 			Effect:        "local-write",
@@ -106,6 +114,7 @@ func groupUnits() []GroupUnit {
 		{
 			ContractID:    "tei.tool.infrastructure-composition/asset-import",
 			Group:         groupImporters,
+			Operations:    []string{"import", "reconcile"},
 			RequestSchema: "not-declared",
 			ResultSchema:  ObservationSchema,
 			Effect:        "read-only",
@@ -196,6 +205,8 @@ func ProjectCapabilityCandidates(root, environmentID string) (capabilityCandidat
 			ContractID:          unit.ContractID,
 			ContractVersion:     "1",
 			ContractFingerprint: fingerprint,
+			FingerprintScope:    "surface-description-only",
+			Operations:          append([]string{}, unit.Operations...),
 			RequestSchema:       unit.RequestSchema,
 			ResultSchema:        unit.ResultSchema,
 			Effect:              unit.Effect,

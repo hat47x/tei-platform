@@ -87,9 +87,13 @@ func handleServeLine(line []byte) serveResponse {
 	if err := json.Unmarshal(line, &req); err != nil {
 		return serveResponse{OK: false, Error: Refusal{Code: "REQUEST_UNREADABLE", Message: err.Error()}}
 	}
+	// The dispatch metadata is checked against the bytes this process actually
+	// received, then echoed unchanged. The checks are transport integrity only;
+	// the echo says nothing about conformance, authority or the effect.
+	if err := verifyServeCapability(req, line); err != nil {
+		return serveResponse{OK: false, Op: req.Op, Error: asRefusal(err)}
+	}
 	response := handleServeOperation(req)
-	// The dispatch metadata is echoed unchanged so the host can detect whether
-	// the identity it sent arrived. The echo says nothing about conformance.
 	if req.Capability != nil {
 		response.Capability = req.Capability
 	}

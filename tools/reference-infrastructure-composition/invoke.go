@@ -215,18 +215,23 @@ func runInvoke(args []string) envelope {
 			return failEnvelope("invoke", projectErr)
 		}
 	} else {
+		requestOperation, _ := probe["op"].(string)
 		for _, candidate := range set.Candidates {
 			if candidate.Provider.PluginID != pluginID {
 				continue
 			}
-			dispatch, err = newCapabilityDispatch(candidate, raw)
-			if err != nil {
-				return failEnvelope("invoke", err)
+			// describe is protocol discovery, not a projected unit operation;
+			// every other op must be one the candidate declares.
+			if requestOperation != "describe" && !contains(candidate.Operations, requestOperation) {
+				return failEnvelope("invoke", refuse("CAPABILITY_OPERATION_NOT_PROJECTED",
+					"operation %q is not one the projected unit %s declares (%v)",
+					requestOperation, candidate.ContractID, candidate.Operations))
 			}
-			merged, mergeErr := mergeCapabilityIntoRequest(raw, dispatch)
-			if mergeErr != nil {
-				return failEnvelope("invoke", mergeErr)
+			projectedDispatch, merged, prepareErr := prepareCapabilityDispatch(candidate, requestOperation, raw)
+			if prepareErr != nil {
+				return failEnvelope("invoke", prepareErr)
 			}
+			dispatch = projectedDispatch
 			raw = merged
 			capabilityProjected = true
 			break
