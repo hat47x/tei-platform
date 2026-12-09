@@ -104,7 +104,7 @@ go run ./tools/reference-infrastructure-composition capability-candidate \
 | `requirements[]` | 非機能要件。`category`は`availability`・`data-residency`・`secret-storage`・`throughput`・`observability`・`audit-retention`・`backup`・`latency`・`security-compliance`・`capacity`だけ |
 | `requiredTargets[]` | 必ず成立させたい対象。空なら拒否する。**このスライスは対象を選ばない** |
 
-要件の`statement`は散文です。数値が要る区分では、書かれた値を読みます（`throughput`と`capacity`は数値、`latency`は`ms`が付く値）。数値が無ければ推測せず`unresolved`にします。`observability`・`audit-retention`・`backup`・`security-compliance`は仕組みの宣言だけを見ます。**監査記録の保存先・保持期間、backupの復旧目標の実値、暗号化の方式はこのスライスでは扱いません。**
+要件の`statement`は散文です。数値が要る区分では、書かれた値を読みます（`throughput`と`capacity`は数値、`latency`は`ms`が付く値）。数値が無ければ推測せず`unresolved`にします。`observability`・`audit-retention`・`backup`・`security-compliance`は仕組みの宣言だけを見ます。**計画の`summary`は`targets[]`の四値の数え上げであり、独立した判定ではありません。****監査記録の保存先・保持期間、backupの復旧目標の実値、暗号化の方式はこのスライスでは扱いません。**
 
 ### 対象の宣言表
 

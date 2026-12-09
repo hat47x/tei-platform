@@ -174,8 +174,30 @@ func Compose(raw []byte, source SourcePin) (Plan, error) {
 	// plan itself could not decide. An unknown target is refused by
 	// ValidateSheet rather than recorded here, so a typo cannot look like a
 	// requirement the environment did not answer.
+	plan.Summary = summarizePlan(plan)
 	sort.SliceStable(plan.Unresolved, func(i, j int) bool { return plan.Unresolved[i].Code < plan.Unresolved[j].Code })
 	return plan, nil
+}
+
+// summarizePlan counts the four-value answers across the evaluated targets.
+// The counts are derived from Targets and are not an independent judgment.
+func summarizePlan(plan Plan) PlanSummary {
+	summary := PlanSummary{Targets: len(plan.Targets)}
+	for _, target := range plan.Targets {
+		for _, quality := range target.Qualities {
+			switch quality.Verdict {
+			case VerdictSatisfied:
+				summary.Satisfied++
+			case VerdictUnsatisfied:
+				summary.Unsatisfied++
+			case VerdictUnsupported:
+				summary.Unsupported++
+			default:
+				summary.Unresolved++
+			}
+		}
+	}
+	return summary
 }
 
 // PlanFingerprint returns the digest of the plan's canonical JSON. A generation

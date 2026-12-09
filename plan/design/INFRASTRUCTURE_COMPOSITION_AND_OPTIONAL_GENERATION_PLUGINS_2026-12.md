@@ -45,7 +45,7 @@
 | `unsupported` | 宣言表にその要件の置き場所が無い |
 | `unresolved` | シートの記述が足りない、または宣言表が仕組みを宣言していない。**推測で埋めない** |
 
-判定は`measured:false`と`basis`（`profile-declared-availability-tier`など）を伴う。**これは測定値ではない。** 対象全体の答えは要件の最悪値であり、`unsatisfied`と`unresolved`を同じ扱いにしない。
+判定は`measured:false`と`basis`（`profile-declared-availability-tier`など）を伴う。**これは測定値ではない。** 対象全体の答えは要件の最悪値であり、`unsatisfied`と`unresolved`を同じ扱いにしない。計画は`targets[]`に加えて`summary`（評価した対象数と四値の件数）を持ち、件数は`targets[]`の数え上げであって独立した判定ではない。
 
 ## 4. 対象の宣言表
 
@@ -109,7 +109,7 @@
 - `TestPulumiProgramShapeAndRecordCeiling`・`TestPulumiProgramCoversEveryPlacementAndService`・`TestPulumiProjectFilesAreReadable`・`TestPulumiIsOnlyDeclaredForAWS`：生成Pulumiプログラムが型検査で通った形、SDKの資源クラス参照、プロジェクトファイル、AWS以外への拒否を固定する。
 - `TestComposeFullCoverageSheet`・`TestTerraformCoversEveryProfileService`・`TestTerraformFullCoverageVariablesAreDeclared`：全コンポーネント種別・全store種別に対する配置と生成資源種別、外部validateで通った変数の宣言。
 
-- `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`・`TestComposeBackupCategory`・`TestComposeLatencyAndSecurityCategories`・`TestComposeCapacityCategory`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持・バックアップの宣言の有無。
+- `TestComposeOrderEntrySheet`・`TestComposePlanSummary`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`・`TestComposeBackupCategory`・`TestComposeLatencyAndSecurityCategories`・`TestComposeCapacityCategory`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持・バックアップの宣言の有無。
 - `TestASCIIDiagramOfOrderEntrySheet`・`TestSVGDiagramOfOrderEntrySheet`・`TestSVGDiagramIsDeterministic`・`TestAllFourDiagramFormatsShowTheSamePlacements`・`TestPlanForTargetRestrictsOneDrawing`・`TestPlanForTargetRefusesUnknownTarget`・`TestRunDiagramTargetFilter`：四つの描画形式が同じ計画の同じ配置を持ち、SVGがwell-formedで決定的であること。
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。

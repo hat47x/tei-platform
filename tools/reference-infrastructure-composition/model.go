@@ -118,12 +118,25 @@ type Plan struct {
 	Requirements    []Requirement   `json:"requirements"`
 	RequiredTargets []string        `json:"requiredTargets"`
 	Targets         []TargetVerdict `json:"targets"`
+	// Summary counts the answers in Targets so a consumer does not have to
+	// walk them to answer "how many requirements are satisfied?". It is a
+	// count of the same four-value answers, not a score or a quality judgment.
+	Summary PlanSummary `json:"summary"`
 	// Unresolved names everything the plan could not decide. It is a field,
 	// not prose, so a consumer can count it.
 	Unresolved []Unresolved `json:"unresolved"`
 	// AuthorityLimits states what this plan is not. It is repeated in every
 	// public output so a reader cannot read a placement as a measurement.
 	AuthorityLimits []string `json:"authorityLimits"`
+}
+
+// PlanSummary counts the requirement answers across the evaluated targets.
+type PlanSummary struct {
+	Targets     int `json:"targets"`
+	Satisfied   int `json:"satisfied"`
+	Unsatisfied int `json:"unsatisfied"`
+	Unsupported int `json:"unsupported"`
+	Unresolved  int `json:"unresolved"`
 }
 
 // SourcePin names the bytes a plan was derived from.
