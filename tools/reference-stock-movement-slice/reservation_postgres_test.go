@@ -256,7 +256,94 @@ func TestReservationAgainstRealPostgres(t *testing.T) {
 		if reserved := readReserved(t, ctx, pool, schema, 2, "SKU-S"); reserved != "0" {
 			t.Fatalf("product unit: warehouse 2 reserved=%q, want 0", reserved)
 		}
+	}) // ---- lifecycle: the release lifts the waiting queue --------------------
+	t.Run("a release lifts the waiting queue in receiving order", func(t *testing.T) {
+		// Condition 1 left SKU-B at warehouse 1 with reservation 500 holding
+		// 49, reservation 501 holding 1, and reservation 502 waiting. The
+		// free stock is zero. Releasing 500 frees 49, and the SAME
+		// transaction offers that capacity to the waiting queue: 502 stands
+		// earlier than any later order and its one unit now fits, so the
+		// walk places it. The freed capacity does not wait for the next
+		// arrival.
+		rel := reservation{Kind: "release", ReservationID: 500}
+		out := releaseWithRetry(t, ctx, runner, pool, schema, rel)
+		if out.Business != businessRecorded || out.Execution != executionCompleted {
+			t.Fatalf("the release failed: %+v", out)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 500); st != "cancelled" {
+			t.Fatalf("reservation 500 state=%q, want cancelled", st)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 502); st != "placed" {
+			t.Fatalf("reservation 502 state=%q, want placed (the freed capacity lifted it)", st)
+		}
+		// 501 still holds its unit and 502 holds one more: two reserved.
+		if reserved := readReserved(t, ctx, pool, schema, 1, "SKU-B"); reserved != "2" {
+			t.Fatalf("reserved=%q, want 2", reserved)
+		}
+		if onHand := readOnHand(t, ctx, pool, schema, "1/SKU-B"); onHand != "50" {
+			t.Fatalf("on_hand=%q, want 50", onHand)
+		}
 	})
+
+	// ---- lifecycle: the shipment consumes the hold -------------------------
+	t.Run("a shipment consumes the placed reservation", func(t *testing.T) {
+		// SKU-A at warehouse 1 holds 100 and nothing reserved. A placement
+		// takes ten, and the outbound movement that ships them names the
+		// hold: the stock and the hold go down together, in the arrival's
+		// own transaction, and the reservation is fulfilled.
+		pre := reservation{Kind: "place", ReservationID: 700, WarehouseID: 1, SKU: "SKU-A", Quantity: "10", OrderRef: "SO-SHIP"}
+		preOut := placeWithRetry(t, ctx, runner, pool, schema, pre)
+		if preOut.Business != businessRecorded {
+			t.Fatalf("the placement failed: %+v", preOut)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 1, "SKU-A"); reserved != "10" {
+			t.Fatalf("reserved=%q, want 10 after the placement", reserved)
+		}
+
+		mov := movement{MovementID: 310, WarehouseID: 1, SKU: "SKU-A", Quantity: "10",
+			Direction: "out", MovedOn: "2026-12-02", ReservationID: 700}
+		movOut := record(ctx, runner, mov, readVersionFor(t, ctx, pool, schema, sliceResource))
+		if movOut.Business != businessRecorded {
+			t.Fatalf("the shipment was not recorded: %+v", movOut)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 700); st != "fulfilled" {
+			t.Fatalf("reservation 700 state=%q, want fulfilled", st)
+		}
+		if onHand := readOnHand(t, ctx, pool, schema, "1/SKU-A"); onHand != "90" {
+			t.Fatalf("on_hand=%q, want 90 (the goods left)", onHand)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 1, "SKU-A"); reserved != "0" {
+			t.Fatalf("reserved=%q, want 0 (the hold left with the goods)", reserved)
+		}
+
+		// Shipping the same hold again is a business refusal: the hold is
+		// fulfilled, there is nothing left to consume. The movement rolls
+		// back with it.
+		again := movement{MovementID: 311, WarehouseID: 1, SKU: "SKU-A", Quantity: "10",
+			Direction: "out", MovedOn: "2026-12-02", ReservationID: 700}
+		againOut := record(ctx, runner, again, readVersionFor(t, ctx, pool, schema, sliceResource))
+		if againOut.Business != businessRefused {
+			t.Fatalf("a second shipment of the same hold was not refused: %+v", againOut)
+		}
+		if n := countMovementRows(t, ctx, pool, schema, 311); n != 0 {
+			t.Fatalf("the refused shipment left %d row(s) behind", n)
+		}
+		if onHand := readOnHand(t, ctx, pool, schema, "1/SKU-A"); onHand != "90" {
+			t.Fatalf("on_hand=%q after the refusal, want 90", onHand)
+		}
+	})
+
+}
+
+// countMovementRows counts the movements with the given id (0 or 1).
+func countMovementRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema string, id int64) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM "+schema+".stock_movements WHERE movement_id=$1", id).Scan(&n); err != nil {
+		t.Fatalf("cannot count movement %d: %v", id, err)
+	}
+	return n
 }
 
 // placeWithRetry submits a placement and, when the resource version moved

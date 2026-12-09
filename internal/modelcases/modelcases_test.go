@@ -655,17 +655,65 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 		modelcases.FindingVerificationNotAsked:  false,
 		modelcases.FindingRuleExampleMismatch:   false,
 		modelcases.FindingRuleExampleNotChecked: false,
+		// The fixed-candidate comparison is a separate entry (the P0-B shape)
+		// but it is still a declared finding code, so this vocabulary guard
+		// produces it too instead of leaving it unexercised.
+		modelcases.FindingFixedCandidateMismatch:     false,
+		modelcases.FindingFixedCandidateFixtureEmpty: false,
 	}
-	for _, finding := range report.Findings {
+
+	// Produce the fixed-candidate codes from the same generated report: one
+	// fixture whose answer contradicts the candidates, and one that names
+	// nothing at all.
+	brokenFixture := modelcases.FixedCandidateFixture{
+		SchemaVersion:  modelcases.FixedCandidateFixtureSchemaVersion,
+		Workspace:      "probe",
+		GeneratedData:  "probe.thing",
+		AttributeOrder: []string{"probe.thing.a"},
+	}
+	if expectation, ok := firstExpectation(report); ok {
+		brokenFixture.SingleRecordCases = []modelcases.FixedSingleCase{{
+			CaseID: expectation.caseID,
+			Class:  expectation.class,
+			Expect: map[string]string{expectation.ruleID: modelcases.ExpectUndecided},
+		}}
+	}
+	_, brokenFindings := modelcases.CompareFixedCandidates(report, brokenFixture)
+	_, emptyFindings := modelcases.CompareFixedCandidates(report, modelcases.FixedCandidateFixture{
+		SchemaVersion:  modelcases.FixedCandidateFixtureSchemaVersion,
+		Workspace:      "probe",
+		GeneratedData:  "probe.thing",
+		AttributeOrder: []string{"probe.thing.a"},
+	})
+
+	findings := report.Findings
+	findings = append(findings, brokenFindings...)
+	findings = append(findings, emptyFindings...)
+	for _, finding := range findings {
 		if _, known := want[finding.Code]; known {
 			want[finding.Code] = true
 		}
 	}
 	for code, seen := range want {
 		if !seen {
-			t.Errorf("finding code %s was not produced: %+v", code, report.Findings)
+			t.Errorf("finding code %s was not produced: %+v", code, findings)
 		}
 	}
+}
+
+// firstExpectation returns one generated case's first expectation, for the
+// fixed-candidate vocabulary guard above.
+func firstExpectation(report modelcases.Report) (struct {
+	caseID, class, ruleID string
+}, bool) {
+	for _, dataset := range report.Datasets {
+		for _, c := range dataset.Cases {
+			if len(c.Expectations) > 0 {
+				return struct{ caseID, class, ruleID string }{c.CaseID, c.Class, c.Expectations[0].RuleID}, true
+			}
+		}
+	}
+	return struct{ caseID, class, ruleID string }{}, false
 }
 
 // TestVerifyExistingWillNotAnswerARowScopedRuleFromOneRecord is the negative
