@@ -1023,6 +1023,16 @@ func main() {
 		}
 		return
 	}
+	if command == "operations-manual" {
+		code, err := opsManualJSON(os.Stdout, *okfRoot, *workspacePath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "workspace-files" {
 		code, err := workspaceFilesJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
 		if err != nil {
