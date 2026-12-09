@@ -33,15 +33,15 @@ func runThreeElementPersistence(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element persistence")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*modelPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element persistence requires -model", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 
 	if strings.TrimSpace(*persistPath) != "" {
@@ -117,7 +117,7 @@ func runPersistenceFromDeclaration(model threeelement.ThreeElementModel, persist
 	// reference resolve.
 	resolved, applied, err := resolveModelWithDeclaration(model, persistPath)
 	if err != nil {
-		return failThreeElement("PERSIST_DECLARATION_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodePersistDeclarationFailed, err.Error(), 2, out)
 	}
 	_ = resolved
 	// The bridge takes a slice of TEI's mappings; one file states one.
