@@ -23,9 +23,11 @@ func refuse(code, format string, args ...any) *Refusal {
 }
 
 var (
-	componentKinds  = []string{"service", "worker", "scheduler"}
-	storeKinds      = []string{"relational", "object", "cache"}
-	requirementCats = []string{"availability", "data-residency", "secret-storage", "throughput", "observability", "audit-retention", "backup", "latency", "security-compliance", "capacity"}
+	componentKinds = []string{"service", "worker", "scheduler"}
+	storeKinds     = []string{"relational", "object", "cache"}
+	// costTiers is the closed vocabulary of declared billing models.
+	costTiers       = []string{"usage-based", "capital", "reserved"}
+	requirementCats = []string{"availability", "data-residency", "secret-storage", "throughput", "observability", "audit-retention", "backup", "latency", "security-compliance", "capacity", "cost-tier"}
 )
 
 // ParseSheet reads one sheet from pinned bytes. The declared schema identity is
@@ -102,6 +104,14 @@ func ValidateSheet(sheet Sheet) error {
 		}
 		if strings.TrimSpace(r.Statement) == "" {
 			return refuse("SHEET_REQUIREMENT_STATEMENT_EMPTY", "requirement %s has no statement", r.ID)
+		}
+		if r.PreferredTier != "" {
+			if r.Category != "cost-tier" {
+				return refuse("SHEET_PREFERRED_TIER_NOT_COST", "requirement %s carries preferredTier outside the cost-tier category", r.ID)
+			}
+			if !contains(costTiers, r.PreferredTier) {
+				return refuse("SHEET_COST_TIER_UNKNOWN", "requirement %s preferredTier %q is not one of %v", r.ID, r.PreferredTier, costTiers)
+			}
 		}
 	}
 	for _, c := range sheet.Components {

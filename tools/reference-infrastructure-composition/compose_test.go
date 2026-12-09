@@ -307,6 +307,67 @@ func TestComposePlanSummary(t *testing.T) {
 	}
 }
 
+// Cost tier is a structured comparison: the profile's declared billing model
+// (aws/gcp usage-based, onprem capital) against the requirement's preferredTier.
+func TestComposeCostTierCategory(t *testing.T) {
+	plan := composeFixture(t, "cost.sheet.json")
+	for _, target := range []string{"aws", "gcp"} {
+		quality := qualityVerdict(t, targetVerdict(t, plan, target), "cost")
+		if quality.Verdict != VerdictSatisfied || quality.Basis != "profile-declared-billing-model" ||
+			quality.Mechanism != "declared-billing-model" || quality.Measured {
+			t.Fatalf("%s cost verdict: %#v", target, quality)
+		}
+	}
+	onprem := targetVerdict(t, plan, "onprem")
+	if quality := qualityVerdict(t, onprem, "cost"); quality.Verdict != VerdictUnsatisfied || quality.Reason == "" {
+		t.Fatalf("onprem cost verdict: %#v", quality)
+	}
+	if onprem.Verdict != VerdictUnsatisfied {
+		t.Fatalf("onprem overall = %s, want unsatisfied", onprem.Verdict)
+	}
+}
+
+// A prose statement alone is not parsed into a tier: without preferredTier the
+// answer stays unresolved rather than guessed.
+func TestComposeCostTierWithoutPreferredTierIsUnresolved(t *testing.T) {
+	plan := composeFixture(t, "cost-unspecified.sheet.json")
+	for _, target := range plan.Targets {
+		quality := qualityVerdict(t, target, "cost")
+		if quality.Verdict != VerdictUnresolved || quality.Reason == "" {
+			t.Fatalf("%s cost verdict: %#v", target.Target, quality)
+		}
+	}
+}
+
+func TestComposeCostTierValidation(t *testing.T) {
+	cases := []struct {
+		name  string
+		sheet string
+		code  string
+	}{
+		{
+			name:  "unknown tier",
+			sheet: `{"schema":"tei.infrastructure.nfr-sheet/v0","id":"x","components":[{"id":"a","kind":"service"}],"requirements":[{"id":"c","category":"cost-tier","statement":"free","preferredTier":"free"}],"requiredTargets":["aws"]}`,
+			code:  "SHEET_COST_TIER_UNKNOWN",
+		},
+		{
+			name:  "tier outside cost",
+			sheet: `{"schema":"tei.infrastructure.nfr-sheet/v0","id":"x","components":[{"id":"a","kind":"service"}],"requirements":[{"id":"c","category":"latency","statement":"p95 10 ms","preferredTier":"usage-based"}],"requiredTargets":["aws"]}`,
+			code:  "SHEET_PREFERRED_TIER_NOT_COST",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			raw := []byte(c.sheet)
+			_, err := Compose(raw, SourcePin{Path: c.name, SHA256: digestBytes(raw)})
+			refusal, ok := err.(*Refusal)
+			if !ok || refusal.Code != c.code {
+				t.Fatalf("refusal = %#v, want %s", err, c.code)
+			}
+		})
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})
