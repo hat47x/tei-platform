@@ -108,7 +108,7 @@
 ## 8. 実装と独立Expected
 
 - 実装：`internal/opsmanual`（`manual.go` 読み取りと資産識別、`check.go` 双方向検査・候補・生成、`context.go` 根拠）、`cmd/tei/ops_manual.go`（`tei operations-manual`）、`testdata/operations-manual/order-entry/order-entry.ops.md`（試験用の手順書）。
-- 独立Expected：`internal/opsmanual/manual_test.go`（読み取り・拒否の各局面。期待は形式の規則から手で書いた）、`internal/opsmanual/check_test.go`（参照 Workspace と試験用手順書の突き合わせ。検査の集合・方向・対象、候補、生成 step の Pattern と expect、`citation` の `declared` を**実装の出力からではなく**手順書と Workspace の宣言から決めた）、`cmd/tei/operations_manual_test.go`（CLI 封筒・`ok`・Workspace の同定・失敗時の `INVALID_ARGUMENT`）、`manual_boundary_test.go`（2つ目のフェンス・procedure前の表・未閉フェンス・表をまたぐstep ID重複・manual ID重複・`\\|`）と`check_direction_test.go`（未知Applicationのstepを未解決として報告しない・scenario step ID衝突）、`operations_manual_test.go`の`TestGeneratedScenarioIsAcceptedByTheScenarioCLI`（生成Markdownを実バイナリの`scenario translate`と`scenario verify`に通し、`static-verification`のevidenceがすべて`verified:true`であることを固定）。
+- 独立Expected：`internal/opsmanual/manual_test.go`（読み取り・拒否の各局面。期待は形式の規則から手で書いた）、`internal/opsmanual/check_test.go`（参照 Workspace と試験用手順書の突き合わせ。検査の集合・方向・対象、候補、生成 step の Pattern と expect、`citation` の `declared` を**実装の出力からではなく**手順書と Workspace の宣言から決めた）、`cmd/tei/operations_manual_test.go`（CLI 封筒・`ok`・Workspace の同定・失敗時の `INVALID_ARGUMENT`）、`manual_boundary_test.go`（2つ目のフェンス・procedure前の表・未閉フェンス・表をまたぐstep ID重複・manual ID重複・`\\|`）と`check_direction_test.go`（未知Applicationのstepを未解決として報告しない・scenario step ID衝突）、`check_sho_test.go`（SHOの手順書を未モデリングの運用として読む）、`operations_manual_test.go`の`TestGeneratedScenarioIsAcceptedByTheScenarioCLI`（生成Markdownを実バイナリの`scenario translate`と`scenario verify`に通し、`static-verification`のevidenceがすべて`verified:true`であることを固定）。
 - 実測（2026-12-09、この checkout）：`go test ./internal/opsmanual` = ok、`go test ./cmd/tei -run 'TestOperationsManualCommand'` = ok、`go test ./cmd/tei -run 'TestSharedFlagNamesFollowTheDispatchTable|TestAcceptedCommandsMatchDiscovery|TestCommandCatalogReadOnlyDiscovery|TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion|TestContractDocumentCoversEveryAdvertisedCommand'` = ok、`go test ./cmd/tei -run 'TestDiscoverySchemaVersionsMatchActualResponses|TestAdvertisedOutputAgreesWithJSONContract|TestTextDefaultsDoNotEmitTheJSONEnvelope|TestEmptyStringArgumentsAreRejected|TestOmittedArgumentsKeepTheirDefault'` = ok。
 - 実 CLI の実測：`tei operations-manual -root testdata/operations-manual/order-entry -workspace reference/workspace` は `tei.cli.operations-manual/v0` の封筒で `ok:true`、手順書 1 冊・step 11、`checks` 8（`manual-to-design` 4・`design-to-manual` 4）、候補 5、生成シナリオ 1（3 step、`parsed:true`）、`notGenerated` 8 を返した。生成 Markdown を `tei scenario translate` に渡すと `tei.driver-scenario/v0` の Scenario 文書が返り、Pattern は参照 Workspace の実在 Pattern（`order_entry.recent_orders`・`order_entry.order_record`）を指した。その Scenario を `tei scenario verify` に渡すと 3 step すべてが `verified:true`（`evidenceNature: canonical-pattern-resolution-only`、`executionMode: static-verification`）で、静的検証（Pattern 解決のみ）は通る。実DB・Auth・Command・Web の E2E、手順書の期待の実挙動確認は未実施。
 
@@ -117,7 +117,7 @@
 - **実行時状態は観測しない**：現在の受注件数・在庫・デプロイ状態はこの根拠に無い。手順の「今どうなっているか」を答えるには既存の `operations-timeline`・`deployment-status` 等と組み合わせる。
 - **散文は解釈しない**：`tei-ops-step` 表の外の文章（背景説明・注意書き）は仕様発掘の対象外。条件の抽出は表の `note` に限る。
 - **意味受理はしない**：候補・検査・生成試験のいずれも Acceptance ではない。設計への反映は既存の Source 編集・受理経路を通す。
-- **SHO との writer 連携は未実装**：SHO が書く文書をこの形式で読むところまで。SHO の編集画面・保存単位・引用 Occurrence との対応は別段階。
+- **SHO との writer 連携は未実装**：SHO が書く文書をこの形式で読むところまで。SHO の編集画面・保存単位・引用 Occurrence との対応は別段階。\n- **SHO の既存手順書の読取り（2026-12-09 実装・試験）**：SHO リポジトリの `docs/sho-authoring-walkthrough-2026-12.md` は `test/runbook.test.cjs` が手順を実行して主張を検証している、実行可能な運用手順書である。同じ手順を `tei-ops-step` に写した `testdata/operations-manual/sho-walkthrough/sho-walkthrough.ops.md` を `internal/opsmanual/check_sho_test.go` が読むと、Application を宣言しない 1 冊として `manual-without-application` を 1 件、TEI がモデル化しない 8 step を `undesigned-action` の候補 8 件として返し、生成シナリオは 0 件、`notGenerated` 8 件（`manual-application-not-comparable`）になる。SHO の手順を TEI の意味として取り込まず、**運用の事実**として発掘する経路が、別製品の実手順書で動くことを固定した。
 - **OKF との関係**：この形式は OKF v0.2 の Concept そのものではなく、運用支援のための閉じた列を持つドメイン形式である。OKF の形式適合（F0）・完全性の判定はこの実装では行わない（`tei okf-bundle` の担当）。
 - **自動起票はしない**：候補は Issue へ自動で書かない。人が選ぶ。
 - **試験の実行はしない**：生成シナリオは解析まで。実行は `tei scenario verify` 等の既存経路で、人が行う。
@@ -129,6 +129,8 @@
 2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。
 3. SHO の Writer と接続し、手順書の編集・レビュー・固定版を知識資産の identity として扱う。
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
+
+
 
 
 
