@@ -50,6 +50,23 @@ TEI は「宣言を書けば機構が動く」形を採る。**だが機構が�
 
 **未接続の9件は、すべて名前測定とこの呼出しグラフの二重確認済みである**（§14 の道具と、呼出し箇所を実読した名前カウント）。**interface 経由の偽陽性はこの表には入れていない**——表の各行は個別に実読で確かめた。
 
+### 未接続の機構ごとの、接続に欠けているもの（設計判断の材料）
+
+去就そのものは決めない。**接続するために何が欠けているか**を、宣言・契約の側から1行ずつ特定した。**部品が揃っていて渡すだけのもの**と、**実行文脈そのものが無いもの**で、重さが違う。
+
+| 機構 | 接続に欠けているもの | 重さ |
+| --- | --- | --- |
+| `RulePreconditions` | **CLI が `CombinePreconditions` へ渡すことだけ**。部品は揃っている（`HOOK_OUTCOME...` §3.6 が「停止条件に渡せる」状態まで実装し、試験7件で固定済み）。判断は「無人実行が規則の判定で止まるようにするか」 | **軽い** |
+| `PermissionPreconditions` | 同じく **`CombinePreconditions` へ渡すこと**。`RequirementsFromCatalog`・`GrantsFromEnvironment` という部品は在る。判断は「無人実行に権限の停止条件を課すか」 | **軽い** |
+| `RequirementsFromCatalog`・`RequirementsFromWorld` | 単独では不要——`PermissionPreconditions` を渡すなら自然に使われる。World 版は Catalog 版の包む側 | 軽い（従属）|
+| `RunEffect`・`Compensate`・`EffectsOutsideTransaction` | **効果を実行・観測する実行文脈そのもの**——誰が invoker を持ち、誰が observer と journal を渡し、どの操作の後に走らせるか。`-execute` の配線が埋めたのは「Application 選択・入力値の出所」であり、**効果の呼出しの契機は宣言にも経路にも在らない** | **重い** |
+| `RunStep` | **存在理由**——`CapabilityStepRunner` と同じ問題を解く。削除するか置き換えるかの判断 | 軽い（判断）|
+| `hook.RunSequence` | **複数位相を一つの連鎖として走らせたい呼出し側**。現在の生きている入口は位相ごと（`RunBeforeChange`・`RunAfterChange`・`RunReachable`・`RunRows`）。`HOOK_OUTCOME...` §3.3 が「`SequenceResult` ではなく `PhaseReport` で考えるべき」と指摘している | 軽い（判断）|
+
+**欄 `EffectKind` を実行層が読む設計**は、上の「重い」機構と同じ文脈にある——効果を実際に行う層が `EffectData` と一緒に `EffectKind`（create か update か）を検査するのであれば、保存の経路の違いを宣言に応じさせられる。**実行文脈が無い今は、読まれないことが表に出ていない。**
+
+**軽い三件（`RulePreconditions`・`PermissionPreconditions`・`RequirementsFromWorld`）は、渡すという一行の配線で動くようになる。** だから「未接続の9件」を一括で「重い」と扱わない——**重さを測ってから、判断を頼む順番を決める。**
+
 ## 2. 数え方（誤りやすい点）
 
 **名前だけで検索すると、散文と文字列リテラルを拾う。** 実測: `execution.Compensate` の名前は生産コードに2件当たるが、どちらも呼出しではない——`internal/failure/failure.go` の doc コメント中の語と、`internal/validation/effectrule.go` の文字列リテラル `"compensate"`（効果規則の種類名）。

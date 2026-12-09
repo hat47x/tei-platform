@@ -1106,6 +1106,46 @@ Go 経路の読み手は `Cases()` を range で回す構造で、**表の行が
 
 **試験が期待表のすべての行を判定しているかは、機械的に固定した（追記）**: `tools/repository-architecture-check/expectation_table_ranged_test.go` の `TestEveryGoSideReaderRangesOverTheWholeTable` が、各期待表の Go 側読み手が `Cases()` を range していること、さらに **`Cases()[:` の手選別スライスがあったら FAIL** して読み手を名指すことを確かめる。手選別は「表に足された行が判定されない」ことの兆候だからである。この検査は参照Workspace を読まないため数秒で終わる。には確認していない）。また、二つの経路が**同じ条件で**同じ答えを出すかは、期待表の各行が両経路で同じように読めることを前提に、各経路の試験が担保している。
 
+### 15.5.5 実行計画が「判定できない」で止まるとき、失敗モデルには載らない（実測で確定）
+
+**隙間**: 意味評価の undecided 理由6（§15.5.2）と、共通失敗モデル（`internal/failure`、
+設計は [`UNIFIED_FAILURE_MODEL_2026-11.md`](UNIFIED_FAILURE_MODEL_2026-11.md)）の三軸
+（Kind・RetryPolicy・HasEffectUnknown）の間には、接続が無い。
+
+**実測した経路**（2026年12月9日、`internal/execution/precondition_classification_test.go` の
+`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel`）:
+
+1. `execution.RulePreconditions` に「判定できない」規則を1つ渡す（不成立の規則と並べると
+   **不成立の文言が先に返る**ので、単独で渡す）。
+2. 実行計画（`execution.RunPlan`、`Autonomy: "unattended"`）がその規則で止まる。
+3. 止まり方は `StepResult{Status: "blocked", Detail: "the declared rule could not be
+   decided: sales.r2 (value-null (attribute sales.order_line.quantity))"}` で、
+   **error は返さない**。
+4. この Detail を `errors.New` で包んで失敗モデルに渡すと、`failure.AsFailure` は
+   Failure を返さず、`IsBusinessRejection`・`IsTechnicalFailure`・`EffectMayBeUnknown`・
+   `IsRetryable` は**すべて false**。
+
+つまり unattended run が「判定できない」で止まったとき、**呼出し側が失敗モデルから得られる
+区別は無い**。業務拒否か、技術障害か、効果不明かは、Detail 文字列を parse するしかない。
+`rule_preconditions.go` のコメントは「nobody could tell を business condition failed に
+しない」と文言の区別を述べるが、区別は文字列にしか載っていない。
+
+**測定の過程で見つかった2点**:
+
+- 不成立と「判定できない」が並ぶとき、**不成立の文言が先に返る**（`rule_preconditions.go`
+  の `case len(refusals) > 0` が先）。単独で渡さないと「判定できない」分岐は観測できない。
+- precondition 文字列は **error にならない**。RunPlan は `StepResult` に書いて
+  `runlog.Blocked` として記録するだけで、error は返さない。だから failure モデルの
+  分類対象にそもそも入らない。
+
+**これを決めない理由**: 「判定できない」をどの分類へ載せるか（業務拒否に近いか、
+技術障害に近いか、re-run で答えられるので効果不明に近いか、あるいは独立の分類か）は
+Owner と設計の判断である。この記録は「未確定であること」と「実測した事実」に限る。
+
+**残件**: 上記の到達経路を実測したのは **1つの形**（precondition 文字列 → StepResult の
+Detail）である。RunPlan 以外の呼出し側（Studio bridge、CLI の他のコマンド）が
+「判定できない」をどう扱うかは測っていない。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。

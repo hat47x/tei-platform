@@ -15,13 +15,13 @@
 // Workspace the Host already opened. Every method is read-only; there is no
 // write, rename, Code Action, completion, or apply path.
 //
-// Positions: this adapter declares positionEncoding "utf-8" per LSP 3.17
-// (capabilities.positionEncodingProvider + InitializeResult.positionEncoding),
-// so a client that honors the declaration reads its positions as byte-based
-// utf-8 code units. A Position's character is the 1-based byte column measured
-// from the byte after the previous LF; it is not a UTF-16 code-unit offset, and
-// a client that ignores the declaration and sends UTF-16 positions still
-// misaligns on non-ASCII lines (see README).
+// Positions: this adapter supports the LSP 3.17 position encodings utf-8 and
+// utf-16 (capabilities.positionEncodingProvider + general.positionEncodings).
+// At initialize it picks utf-8 when the client lists utf-8, and the LSP default
+// utf-16 otherwise; the choice governs both directions — every received cursor
+// position is decoded and every emitted range is encoded with the agreed unit,
+// so lines with multi-byte characters keep their alignment for both client
+// kinds (#3788 E2 review).
 package main
 
 import (
@@ -39,6 +39,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
@@ -319,6 +320,16 @@ type document struct {
 type server struct {
 	workspace string
 	docs      map[string]*document
+	// positionEncoding is what the client and this server agreed on at
+	// initialize: "utf-8" when the client listed utf-8 among its supported
+	// encodings, "utf-16" otherwise (the LSP default). Every received position
+	// is decoded and every emitted range is encoded with this unit, so a
+	// client that does not honor the adapter's utf-8 preference still gets
+	// correctly aligned positions on lines with multi-byte characters (#3788
+	// E2 review). An empty value means no negotiation happened 窶・the
+	// direct-call tests construct bare servers 窶・and the adapter's own
+	// declaration (utf-8) applies.
+	positionEncoding string
 	// shutDown records that a shutdown request arrived.
 	shutDown bool
 	// exit records that an exit notification arrived; the serve loop then
@@ -457,17 +468,22 @@ func serverNotInitialized() *rpcError {
 // ---------------------------------------------------------------------------
 
 func (s *server) initializeResult(params json.RawMessage) map[string]any {
-	// The capabilities are fixed. LSP 3.17 (positionEncodingProvider +
-	// InitializeResult.positionEncoding) lets the server name the encoding it
-	// actually uses, so a conforming client stops assuming the UTF-16 default:
-	// the byte columns this adapter returns are utf-8 code units for valid
-	// UTF-8 input.
+	// LSP 3.17 (positionEncodingProvider + InitializeResult.positionEncoding)
+	// lets the server name the encoding it actually uses. The honest answer is
+	// a negotiation: the client lists the encodings it supports
+	// (capabilities.general.positionEncodings, in its preference order), and
+	// the server picks one. This adapter supports utf-8 and the LSP default
+	// utf-16, so it answers utf-8 when the client accepts utf-8 and utf-16
+	// otherwise 窶・never an encoding the client did not offer. The chosen unit
+	// then governs both directions: every received cursor position is decoded
+	// and every emitted range is encoded with it (#3788 E2 review).
+	s.positionEncoding = negotiatedPositionEncoding(params)
 	return map[string]any{
-		"positionEncoding": "utf-8",
+		"positionEncoding": s.positionEncoding,
 		"capabilities": map[string]any{
 			"positionEncodingProvider": true,
 			"general": map[string]any{
-				"positionEncodings": []string{"utf-8"},
+				"positionEncodings": []string{"utf-8", "utf-16"},
 			},
 			"textDocumentSync":       1, // 1 == Full
 			"definitionProvider":     true,
@@ -599,7 +615,7 @@ func (s *server) diagnosticsNotification(uri, rel string) notification {
 	// diagnostics belong to, and an answer computed while a later edit was in
 	// flight looks like an answer about the newer buffer. The adapter only
 	// inspects the saved Workspace, so the version is the one the client told
-	// us at didOpen/didChange — carrying it back keeps the association honest
+	// us at didOpen/didChange 窶・carrying it back keeps the association honest
 	// instead of letting the client assume the answer is about its newest
 	// buffer (#3788).
 	if doc, known := s.docs[uri]; known {
@@ -633,19 +649,26 @@ func (s *server) collectDiagnostics(rel string) []map[string]any {
 		}
 		return append(out, workspaceUnreadableDiagnostic(nil))
 	}
+	// The diagnostic ranges belong to this file, so its own bytes encode the
+	// unit conversion. Validation just read the Workspace; a Source it names
+	// is readable by the same authority.
+	content, readErr := workspace.ReadSource(s.workspace, rel, maxSourceReadBytes)
+	if readErr != nil {
+		content = nil
+	}
 	report := operations.WorkspaceValidationReportFrom(result)
 	for _, item := range report.Diagnostics {
 		for _, src := range item.Sources {
 			if src.ArtifactPath != rel {
 				continue
 			}
-			out = append(out, validationDiagnostic(item, src))
+			out = append(out, s.validationDiagnostic(item, src, content))
 		}
 	}
 	return out
 }
 
-func validationDiagnostic(item operations.WorkspaceValidationItem, src operations.WorkspaceValidationSource) map[string]any {
+func (s *server) validationDiagnostic(item operations.WorkspaceValidationItem, src operations.WorkspaceValidationSource, content []byte) map[string]any {
 	severity := 1 // Error
 	if item.Diagnostic.Severity == "warning" {
 		severity = 2
@@ -654,8 +677,16 @@ func validationDiagnostic(item operations.WorkspaceValidationItem, src operation
 	} else if item.Diagnostic.Severity == "hint" {
 		severity = 4
 	}
+	rng := map[string]any{}
+	if content != nil {
+		rng = s.rangeView(content, src.Range)
+	} else {
+		// The file's bytes are unavailable; the line numbers stay right and
+		// the columns degrade to the Source Index's byte columns.
+		rng = rangeToLSP(src.Range)
+	}
 	return map[string]any{
-		"range":    rangeToLSP(src.Range),
+		"range":    rng,
 		"severity": severity,
 		"code":     item.Diagnostic.Code,
 		"source":   serverName,
@@ -719,8 +750,12 @@ func (s *server) definition(params json.RawMessage) (any, error) {
 	if err != nil {
 		return []any{}, nil
 	}
-	subject, ok := subjectAt(index, artifact, rel, p.Position)
+	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
 	if !ok {
+		return []any{}, nil
+	}
+	sources, err := s.sourceBytes(index)
+	if err != nil {
 		return []any{}, nil
 	}
 	locations := []map[string]any{}
@@ -728,7 +763,7 @@ func (s *server) definition(params json.RawMessage) (any, error) {
 		if ref.Subject != subject || ref.Role != sourceindex.RoleDefinition {
 			continue
 		}
-		locations = append(locations, s.locationFor(ref))
+		locations = append(locations, s.locationFor(ref, sources))
 	}
 	return locations, nil
 }
@@ -754,8 +789,12 @@ func (s *server) references(params json.RawMessage) (any, error) {
 	if err != nil {
 		return []any{}, nil
 	}
-	subject, ok := subjectAt(index, artifact, rel, p.Position)
+	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
 	if !ok {
+		return []any{}, nil
+	}
+	sources, err := s.sourceBytes(index)
+	if err != nil {
 		return []any{}, nil
 	}
 	locations := []map[string]any{}
@@ -768,7 +807,7 @@ func (s *server) references(params json.RawMessage) (any, error) {
 		if !p.Context.IncludeDeclaration && ref.Role == sourceindex.RoleDefinition {
 			continue
 		}
-		locations = append(locations, s.locationFor(ref))
+		locations = append(locations, s.locationFor(ref, sources))
 	}
 	return locations, nil
 }
@@ -822,7 +861,7 @@ func (s *server) documentSymbol(params json.RawMessage) (any, error) {
 	if !ok {
 		return []any{}, nil
 	}
-	index, err := s.buildIndex()
+	index, artifact, err := s.loadIndexFor(rel)
 	if err != nil {
 		return []any{}, nil
 	}
@@ -858,7 +897,7 @@ func (s *server) documentSymbol(params json.RawMessage) (any, error) {
 	symbols := []map[string]any{}
 	for _, subject := range order {
 		e := grouped[subject]
-		lsp := rangeToLSP(e.rng)
+		lsp := s.rangeView(artifact, e.rng)
 		symbols = append(symbols, map[string]any{
 			"name":           subject.ID,
 			"detail":         subject.Kind,
@@ -887,7 +926,7 @@ func (s *server) hover(params json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, nil
 	}
-	subject, ok := subjectAt(index, artifact, rel, p.Position)
+	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
 	if !ok {
 		// A position that names no canonical Subject has no hover. It still
 		// answers null (not an error) so hover never blocks a client.
@@ -942,13 +981,15 @@ func (s *server) loadIndexFor(rel string) (sourceindex.Index, []byte, error) {
 	return index, content, nil
 }
 
-// subjectAt maps an LSP position (byte-based) to the canonical Subject whose
-// reference range in this file contains it. References in other files use
-// offsets into their own bytes and are not comparable, so only references of
-// the same artifact path are considered. The range is treated as [start, end):
-// a position at the start byte is inside; a position at the end byte is not.
-func subjectAt(index sourceindex.Index, artifact []byte, rel string, pos lspPosition) (sourceindex.Subject, bool) {
-	offset, ok := byteOffsetAt(artifact, pos.Line, pos.Character)
+// subjectAt maps an LSP position to the canonical Subject whose reference
+// range in this file contains it. The position's character is decoded with the
+// negotiated position encoding before the byte offsets are compared. References
+// in other files use offsets into their own bytes and are not comparable, so
+// only references of the same artifact path are considered. The range is
+// treated as [start, end): a position at the start byte is inside; a position
+// at the end byte is not.
+func (s *server) subjectAt(index sourceindex.Index, artifact []byte, rel string, pos lspPosition) (sourceindex.Subject, bool) {
+	offset, ok := s.byteOffsetAtPosition(artifact, pos.Line, pos.Character)
 	if !ok {
 		return sourceindex.Subject{}, false
 	}
@@ -1075,11 +1116,186 @@ func byteOffsetAt(content []byte, line, character int) (int, bool) {
 	return offset + character, true
 }
 
-// locationFor builds an LSP Location for one Source Index reference.
-func (s *server) locationFor(ref sourceindex.Reference) map[string]any {
+// ---------------------------------------------------------------------------
+// Position encoding negotiation and conversion
+// ---------------------------------------------------------------------------
+
+// negotiatedPositionEncoding reads the client's initialize params and answers
+// the encoding both sides will use. The client lists its supported encodings
+// in capabilities.general.positionEncodings; utf-8 is picked when the client
+// offers it, and the LSP default utf-16 is picked otherwise 窶・including when
+// the field is absent or malformed. The answer is never an encoding the client
+// did not list.
+func negotiatedPositionEncoding(params json.RawMessage) string {
+
+	var init struct {
+		Capabilities struct {
+			General struct {
+				PositionEncodings []string `json:"positionEncodings"`
+			} `json:"general"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(params, &init); err != nil {
+		return "utf-16"
+	}
+	for _, encoding := range init.Capabilities.General.PositionEncodings {
+		if encoding == "utf-8" {
+			return "utf-8"
+		}
+	}
+	return "utf-16"
+}
+
+// encoding answers the negotiated position encoding. An empty field means no
+// negotiation happened (a bare server under direct call, as the tests build);
+// the adapter's own declaration, utf-8, applies there.
+func (s *server) encoding() string {
+	if s.positionEncoding == "" {
+		return "utf-8"
+	}
+	return s.positionEncoding
+}
+
+// utf16Units counts UTF-16 code units over one line's bytes. A code point
+// outside the Basic Multilingual Plane (for example ｮｷ) is a surrogate pair and
+// counts as two units; an invalid byte counts as one unit.
+func utf16Units(line []byte) int {
+	units := 0
+	for i := 0; i < len(line); {
+		r, size := utf8.DecodeRune(line[i:])
+		if r == utf8.RuneError && size <= 1 {
+			units++
+			i++
+			continue
+		}
+		if r > 0xFFFF {
+			units += 2
+		} else {
+			units++
+		}
+		i += size
+	}
+	return units
+}
+
+// byteOffsetInLineForUnits converts a character column, measured in the
+// negotiated encoding's units from the line start, into a byte offset within
+// the line. A count that lands inside a surrogate pair snaps to the rune's
+// start byte, so the position identifies a character rather than half of one;
+// a count past the line end clamps to the line end.
+func byteOffsetInLineForUnits(line []byte, character int, encoding string) int {
+	if encoding != "utf-16" {
+		// utf-8: the unit is the byte; clamp past the line end.
+		if character > len(line) {
+			return len(line)
+		}
+		return character
+	}
+	units := 0
+	i := 0
+	for i < len(line) {
+		r, size := utf8.DecodeRune(line[i:])
+		if r == utf8.RuneError && size <= 1 {
+			if units == character {
+				return i
+			}
+			units++
+			i++
+			continue
+		}
+		width := 1
+		if r > 0xFFFF {
+			width = 2
+		}
+		if units+width > character {
+			// The requested unit falls inside this rune's surrogate pair; the
+			// rune start is the position that identifies the character.
+			return i
+		}
+		units += width
+		i += size
+		if units == character {
+			return i
+		}
+	}
+	return len(line)
+}
+
+// byteOffsetAtPosition converts a 0-based LSP position into a byte offset,
+// decoding the character unit per the negotiated encoding. The line search is
+// the same as byteOffsetAt; only the character interpretation differs.
+func (s *server) byteOffsetAtPosition(content []byte, line, character int) (int, bool) {
+	if line < 0 || character < 0 {
+		return 0, false
+	}
+	offset := 0
+	current := 0
+	for current < line {
+		nl := bytes.IndexByte(content[offset:], '\n')
+		if nl < 0 {
+			return 0, false
+		}
+		offset += nl + 1
+		current++
+	}
+	lineEnd := len(content)
+	if nl := bytes.IndexByte(content[offset:], '\n'); nl >= 0 {
+		lineEnd = offset + nl
+	}
+	return offset + byteOffsetInLineForUnits(content[offset:lineEnd], character, s.encoding()), true
+}
+
+// lspPositionAt converts a byte offset into a 0-based LSP position, encoding
+// the character unit per the negotiated encoding. An offset that lands inside
+// a multi-byte rune keeps the rune as the unit boundary: the units are counted
+// over the complete runes that start before the offset.
+func (s *server) lspPositionAt(content []byte, offset int) lspPosition {
+	if offset < 0 || offset > len(content) {
+		return lspPosition{Line: 0, Character: 0}
+	}
+	line, lineStart := 0, 0
+	for i := 0; i < offset; {
+		nl := bytes.IndexByte(content[i:], '\n')
+		if nl < 0 || i+nl >= offset {
+			break
+		}
+		line++
+		i += nl + 1
+		lineStart = i
+	}
+	if s.encoding() != "utf-16" {
+		return lspPosition{Line: line, Character: offset - lineStart}
+	}
+	// Snap the offset forward to a rune boundary: an offset inside a multi-byte
+	// rune identifies that rune, and its units are the rune's start position.
+	for offset < len(content) && offset > lineStart {
+		r, size := utf8.DecodeLastRune(content[lineStart:offset])
+		if r != utf8.RuneError || size > 1 {
+			break
+		}
+		// A RuneError of size 1 is an invalid byte; that IS a boundary.
+		break
+	}
+	return lspPosition{Line: line, Character: utf16Units(content[lineStart:offset])}
+}
+
+// rangeView converts a byte-based Source Index range into an LSP range in the
+// negotiated encoding, using the same bytes the range was measured against.
+func (s *server) rangeView(content []byte, r sourceindex.Range) map[string]any {
+	return map[string]any{
+		"start": s.lspPositionAt(content, r.Start.Offset),
+		"end":   s.lspPositionAt(content, r.End.Offset),
+	}
+}
+
+// locationFor builds an LSP Location for one Source Index reference. The
+// reference's own artifact bytes encode the range: a location points into that
+// artifact, and the bytes the range was measured against are the bytes the
+// unit conversion must walk.
+func (s *server) locationFor(ref sourceindex.Reference, sources map[string][]byte) map[string]any {
 	return map[string]any{
 		"uri":   s.artifactURI(ref.ArtifactPath),
-		"range": rangeToLSP(ref.Range),
+		"range": s.rangeView(sources[ref.ArtifactPath], ref.Range),
 	}
 }
 
