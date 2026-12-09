@@ -150,7 +150,7 @@ func commandCatalog() cliCommandCatalog {
 			Name: "graph", Effect: "read-only",
 			Required: []string{"exactly one of -figure, -graph-op or -edit", "-workspace or -diagram for projection or walks (-diagram supports walks only)"},
 			Optional: []string{
-				"-layout", "-width", "-height", "-padding", "-direction", "-depth", "-max-depth", "-max-paths",
+				"-layout", "-width", "-height", "-padding", "-declarations (with -layout geo or timeline: a JSON file naming the CRS, axis order, clock, positions and instants)", "-direction", "-depth", "-max-depth", "-max-paths",
 				"neighborhood and reachable require -subject-kind and -subject-id",
 				"paths requires -subject-kind, -subject-id, -to-subject-kind, -to-subject-id and positive -max-depth and -max-paths",
 				"induced requires -nodes <kind>:<id> (comma-separated, repeatable); degrees takes no selectors",
