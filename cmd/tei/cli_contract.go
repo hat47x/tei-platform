@@ -114,6 +114,7 @@ func commandCatalog() cliCommandCatalog {
 		knowledgeReviewHandoffCommandDecl.record(),
 		knowledgeReviewDiscloseCommandDecl.record(),
 		knowledgeDataDesignCandidateReviewCommandDecl.record(),
+		{Name: "operations-manual", Effect: "read-only", Required: []string{"-root", "-workspace"}, Output: "json; manuals read as knowledge assets, bidirectional consistency checks, specification candidates, generated scenario proposals and the grounds a generative assistant may answer from; every proposal is a proposal; the command takes no -world because the manuals are compared with the Workspace's derived meaning", SchemaVersion: "tei.cli.operations-manual/v0", JSONContract: "enveloped"},
 		operationsTimelineCommandDecl.record(),
 		deploymentStatusCommandDecl.record(),
 		{Name: "artifact-status", Effect: "read-only", Required: []string{"-workspace", "-application", "-published"}, Output: "json; the differences between a published artifact set and the set the current declaration derives, and one repair candidate or the current-set fact that leaves each difference without one; not a publication and not a consumer read", SchemaVersion: "tei.cli.artifact-status/v0", JSONContract: "enveloped"},
