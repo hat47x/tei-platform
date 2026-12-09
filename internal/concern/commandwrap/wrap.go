@@ -194,6 +194,37 @@ func WrapInvoker(inner command.Invoker, engine concern.Engine) (CommandInvoke, e
 	}, nil
 }
 
+// Compose builds the Executor composition with the checks a manual composition
+// would leave to the caller.
+//
+// The Executor composition puts the concern transaction inside the invoker's
+// checks. If the wrapped invoker already owns a transaction provider, the plan's
+// transaction would open a second one; that is refused here instead of left to
+// the caller to notice. A plan that requires a transaction and has no engine
+// unit of work is refused before the boundary runs, so the declaration is never
+// left inert.
+//
+// A caller that composes command.Invoker{Executor: Executor{...}, UnitOfWork: ...}
+// by hand bypasses both checks; this helper is the checked path.
+func Compose(inner command.Invoker, engine concern.Engine) (CommandInvoke, error) {
+	if engine.Plan.RequiresUnitOfWork() {
+		if inner.UnitOfWork != nil {
+			return nil, newAdapterError(
+				"CONCERN_TRANSACTION_CONFLICT",
+				"the plan declares a transaction boundary and the wrapped command boundary already owns one; two transaction boundaries around one operation would commit twice",
+			)
+		}
+		if engine.UnitOfWork == nil {
+			return nil, newAdapterError(
+				"CONCERN_TRANSACTION_UNAVAILABLE",
+				"the plan declares a transaction boundary but no engine unit of work is configured",
+			)
+		}
+	}
+	inner.Executor = Executor{Next: inner.Executor, Engine: engine}
+	return inner.Invoke, nil
+}
+
 // adapterError is a refusal this adapter makes before running anything. It
 // implements the shared failure contract so a caller branches on it the same way
 // it branches on a concern chain failure.

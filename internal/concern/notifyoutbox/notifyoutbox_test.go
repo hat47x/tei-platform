@@ -69,13 +69,16 @@ func TestTheMessageBuilderReceivesOnlyTheOperationIdentity(t *testing.T) {
 	}
 }
 
-func TestAnUnwritableOutboxIsATechnicalFailure(t *testing.T) {
+func TestAnUnwritableOutboxIsATechnicalFailureWithAnUnknownIntent(t *testing.T) {
 	// A directory path cannot be opened as a file, so the append fails.
 	directory := t.TempDir()
 	queue := Queue{Path: directory, Now: fixedNow}
-	_, err := queue.Handler("notification").Handle(context.Background(), operation())
+	observation, err := queue.Handler("notification").Handle(context.Background(), operation())
 	if err == nil {
 		t.Fatal("Handle() error = nil, want an append failure")
+	}
+	if observation.Delivery != concern.DeliveryNotAttempted {
+		t.Fatalf("observation delivery = %q, want %q even when the append failed", observation.Delivery, concern.DeliveryNotAttempted)
 	}
 	classified, ok := failure.AsFailure(err)
 	if !ok {
@@ -87,6 +90,65 @@ func TestAnUnwritableOutboxIsATechnicalFailure(t *testing.T) {
 	if classified.Kind() != failure.TechnicalFailure {
 		t.Fatalf("failure kind = %q, want technical failure", classified.Kind())
 	}
+	if classified.Retryable() != failure.LookupFirst {
+		t.Fatalf("retry policy = %q, want %q: the outbox has to be looked at before queueing again", classified.Retryable(), failure.LookupFirst)
+	}
+	if !classified.HasEffectUnknown() {
+		t.Fatal("HasEffectUnknown = false, want true: the append may have written a partial intent")
+	}
+}
+
+func TestAnOptionalNotificationWhoseQueueWriteMayBeUnknownStopsTheChain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "is-a-directory")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatalf("prepare directory fixture: %v", err)
+	}
+	queue := Queue{Path: path, Now: fixedNow}
+	plan, err := concern.Resolve([]concern.Contribution{
+		{
+			ID:       "notification",
+			Kind:     concern.KindNotification,
+			Join:     concern.JoinAfterEffect,
+			Role:     concern.RoleObserver,
+			Order:    0,
+			Required: false,
+			Contract: "tei.concern/v1",
+			Handler:  queue.Handler("notification"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	engine := concern.Engine{Plan: plan}
+	result, runErr := engine.Run(context.Background(), operation(), func(context.Context) (concern.Outcome, error) {
+		return concern.Outcome{EffectApplied: true}, nil
+	})
+	if runErr == nil {
+		t.Fatal("Run() error = nil, want a stop: the intent may already be appended")
+	}
+	classified, ok := failure.AsFailure(runErr)
+	if !ok {
+		t.Fatalf("error %v implements no failure contract", runErr)
+	}
+	if classified.FailureCode() != "CONCERN_OBSERVER_UNRESOLVED" {
+		t.Fatalf("failure code = %q, want CONCERN_OBSERVER_UNRESOLVED", classified.FailureCode())
+	}
+	if classified.Retryable() != failure.LookupFirst {
+		t.Fatalf("retry policy = %q, want %q", classified.Retryable(), failure.LookupFirst)
+	}
+	if record, found := records(result, "notification"); !found || record.Status != concern.StatusFailed {
+		t.Fatalf("notification record = %+v (found=%v), want failed", record, found)
+	}
+}
+
+// records finds a record by contribution ID.
+func records(result concern.Result, contribution string) (concern.Record, bool) {
+	for _, record := range result.Records {
+		if record.Contribution == contribution {
+			return record, true
+		}
+	}
+	return concern.Record{}, false
 }
 
 func TestAMissingOutboxReadsAsEmpty(t *testing.T) {

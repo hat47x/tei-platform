@@ -44,6 +44,8 @@ plan, err := concern.Resolve([]concern.Contribution{ /* 宣言 */ })
 invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: plan})
 ```
 
+`Compose`は`Executor`合成の検査経路である。取引を宣言する計画で、内側の`command.Invoker`が取引を持つ場合（二重取引）と、エンジン側`UnitOfWork`が無い場合を**組成時に**拒否する。手組みの`command.Invoker{Executor: Executor{...}, UnitOfWork: ...}`はこの検査を通らない。
+
 `WrapInvoker`は既存の`command.Invoker`の認可・期間・記録・永続観測をそのまま残す。認可を宣言する計画は`WrapInvoker`では受け付けない（`CONCERN_AUTHORIZATION_CONFLICT`）。境界が既に認可判断を持つため、外側の認可Guardは第二のAuthorityになる。取引を宣言する計画も受け付けない（`CONCERN_TRANSACTION_CONFLICT`）。境界が取引を持つ場合は二重になり、持たない場合は認可より前に`Begin`してしまうため。取引を含む計画は`Executor`合成を使い、認可・期間検査の後に取引を開く。既存の実装・呼出し側は変更しない。
 
 `command`以外の境界（読取り経路など）にも`concern.Engine.Run`の`Base`として包める。接続点の所有と現在のGrantは、その境界のOwnerが決める。
@@ -56,6 +58,8 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `internal/concern/sinkjsonl`は、記録をJSON Linesへ保存するSinkである。既存の`internal/jsonl`（追記専用・所有者限定のファイルモード・欠損行はエラーで先行行を返す）を再利用し、新しい追記ループを作らない。保存された行は証拠であり意味ではない。
 
+取引が文脈に束縛されたことは`Result.OperationTransaction`に出る。これは「操作に取引が**渡された**」事実であり、「操作がその取引を**使った**」証明ではない。操作が自分のpoolで書いた場合、エンジンはそれを検出できずCommit済みと報告し得る。取引に参加する操作は、取引が渡されないとき自分で拒否する必要がある。
+
 `internal/concern/pgunit`は、実PostgreSQLの取引境界を`concern.UnitOfWork`として提供する。既存の`database/sql`トランザクションをそのまま使い、新しい実行器・再試行・第二の文型を持たない。`ContextTransaction`により保護対象の操作は同じ取引の`*sql.Tx`を文脈から受け取れる（`pgunit.TransactionFromContext`）。取引を宣言しない計画では操作に取引は渡らない。
 
 実PostgreSQLの試験（`TEI_CONCERN_PG_DSN`と`TEI_CONCERN_PG_CONFIRM_ISOLATED`で有効化、CIの`tei-postgres-unrun-suites-ci.yml`が起動する）は次を独立した接続で確かめる。**ローカルでも使い捨てクラスタで実測済み**。
@@ -66,13 +70,15 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - Commit後の必須Observer失敗: 行は残り、`CONCERN_OBSERVER_FAILED`/`lookup_first`で返る
 - 取引を宣言しない計画: 操作は「取引が渡されていない」として自分で拒否する
 
-`internal/concern/notifyoutbox`は、通知の「意図」をJSON Linesのoutboxへ記録するHandlerである。既存の`internal/jsonl`を再利用し、送信器・再試行・ACK照会は実装しない。記録するDeliveryは`not-attempted`（queue済みで未試行）であり、`sent`や`acknowledged`と書かない。queueの書込み失敗は`CONCERN_OUTBOX_APPEND_FAILED`（技術的失敗）として返す。
+`internal/concern/notifyoutbox`は、通知の「意図」をJSON Linesのoutboxへ記録するHandlerである。既存の`internal/jsonl`を再利用し、送信器・再試行・ACK照会は実装しない。記録するDeliveryは`not-attempted`（queue済みで未試行）であり、`sent`や`acknowledged`と書かない。queueの書込み失敗は`CONCERN_OUTBOX_APPEND_FAILED`（技術的失敗・`LookupFirst`・効果不明）として返す。部分追記の可能性があるため、任意の通知でもoutboxを確認せず再queueしない（要求されない限り警告にしない）。
 
 ## 限界（自己申告）
 
 - 記録は「貢献が報告したこと」であり、世界が変わった証明ではない
 - Guardが走ったことは、その背後の権限が現在有効である証明ではない
 - 通知はoutboxへの記録まで。実配送（SMTP・webhook・ブローカ）、受領ACK、再送、宛先・本文の資格は未接続
+- 取引分離レベル・並行書込み・行ロック・複数接続の競合は未観測
+- 取引に参加しない操作（自分のpoolで書く操作）を検出できない。
 - 実PostgreSQLの試験は行の可視性を観測する。Commitの耐久性（電源断・fsync）、制約の執行、RLS、分散取引、複数接続の競合は観測していない
 - 記録に秘密・資格情報・接続文字列を載せない。載っていれば検出する仕組みは無い。`Result.Operation`は操作の同一性だけを持ち、宣言入力の値は載せない（貢献は値を見るが、ResultとRecordには残さない）
 - 計画が宣言していない操作は、その計画の対象ではない。貢献の不在は関心の充足の証拠ではない
@@ -86,6 +92,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
 - `internal/concern/notifyoutbox`: queue・Deliveryの区別・append失敗・破損行・Engine経由の記録
+- `internal/concern/commandwrap`: `Compose`組成検査（二重取引・取引不在）
 - `internal/concern/pgunit`: 実PostgreSQL取引のCommit/Rollback/Guard拒否/観測失敗/取引不在の拒否（独立接続で行を照合）
 - `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成
 

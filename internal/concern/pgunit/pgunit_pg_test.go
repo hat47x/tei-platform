@@ -147,6 +147,9 @@ func TestTheConcernChainCommitsOnRealPostgreSQL(t *testing.T) {
 	if result.Transaction != concern.TransactionCommitted {
 		t.Fatalf("transaction state = %q, want committed", result.Transaction)
 	}
+	if !result.OperationTransaction {
+		t.Fatal("Result.OperationTransaction = false, want true: the operation was given the transaction")
+	}
 	if count := rowCount(t, reader, "committed"); count != 1 {
 		t.Fatalf("an independent connection sees %d rows, want 1 after commit", count)
 	}
