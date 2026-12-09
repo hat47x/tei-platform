@@ -1,0 +1,13 @@
+persist governance_core.binding {
+    database governance_core
+    semantic governance.binding
+    table public.governance_bindings
+
+    column governance.binding.binding_id -> binding_id storage varchar required
+    column governance.binding.clause_id -> clause_id storage varchar required
+    column governance.binding.target_kind -> target_kind storage varchar required
+    column governance.binding.target_ref -> target_ref storage varchar required
+    column governance.binding.consumer -> consumer storage text optional
+
+    primary-key governance.binding.binding_id
+}
