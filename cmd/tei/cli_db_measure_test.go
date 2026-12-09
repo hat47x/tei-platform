@@ -212,19 +212,19 @@ func TestDBMeasureCommandRefusesMissingArguments(t *testing.T) {
 		want string
 	}{
 		{"missing workspace", func() error {
-			return runDBMeasureCommand("", "master_data", "find_by_id", "", "", "expected.json", "d", "w", 30, "")
+			return runDBMeasureCommand("", "master_data", "find_by_id", "", "", "expected.json", "d", "w", 30, "", "")
 		}, "-workspace"},
 		{"missing expected rows", func() error {
-			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "", "", "", "d", "w", 30, "")
+			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "", "", "", "d", "w", 30, "", "")
 		}, "-expected-rows"},
 		{"missing digests", func() error {
-			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "", "", "expected.json", "", "w", 30, "")
+			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "", "", "expected.json", "", "w", 30, "", "")
 		}, "-dataset-digest"},
 		{"non-positive samples", func() error {
-			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "", "", "expected.json", "d", "w", 0, "")
+			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "", "", "expected.json", "d", "w", 0, "", "")
 		}, "-samples"},
 		{"unsupported provider", func() error {
-			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "sqlite", "", "expected.json", "d", "w", 30, "")
+			return runDBMeasureCommand("somewhere", "master_data", "find_by_id", "sqlite", "", "expected.json", "d", "w", 30, "", "")
 		}, "PostgreSQL"},
 	}
 	for _, testCase := range cases {

@@ -485,7 +485,8 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -dataset-digest string\n    \tdigest naming the dataset the rows came from; required\n")
 			fmt.Fprintf(&out, "  -workload-digest string\n    \tdigest naming the workload; required\n")
 			fmt.Fprintf(&out, "  -samples int\n    \ttimed samples per form (default 30)\n")
-			fmt.Fprintf(&out, "  -out string\n    \twrite the measurement records here instead of stdout\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the measurement answer here instead of stdout\n")
+			fmt.Fprintf(&out, "  -records-dir string\n    \twrite one measurement record JSON per form here; db-realization-plan -measurement reads them directly\n")
 			fmt.Fprintf(&out, "\nmeasures every execution form the Workspace declares exactly once for one Contract\nQuery on a real PostgreSQL database, inside a read-only transaction. Every\nsample is checked against the caller-supplied independent Expected rows before\nits duration is kept. Records share dataset, workload and Expected digests so a\nlater comparison has one basis; no form is declared faster here.\n")
 			return out.String()
 		}
@@ -719,7 +720,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
 	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
 	"db-callables":                      {"catalog-schema", "check-declarations", "out", "workspace"},
-	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "samples", "workload-digest", "workspace"},
+	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "records-dir", "samples", "workload-digest", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
