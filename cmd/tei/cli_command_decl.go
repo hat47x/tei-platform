@@ -167,6 +167,113 @@ var (
 	}
 )
 
+var (
+	recipesCommandDecl = cliCommandDecl{
+		Name:          "recipes",
+		Effect:        "read-only",
+		Required:      []string{"-workspace"},
+		Optional:      []string{"-application"},
+		Output:        "json; one composition per Data the standard derivation carries, with its declarations, its gaps and one next step",
+		SchemaVersion: "tei.cli.recipes/v0",
+		JSONContract:  "enveloped",
+	}
+
+	externalCandidatesCommandDecl = cliCommandDecl{
+		Name:          "external-candidates",
+		Effect:        "read-only",
+		Required:      []string{"-evidence-path", "-tool-version", "-observation-id", "-relation-id"},
+		Optional:      []string{"-expected-evidence-id", "-expected-received-digest", "-expected-source-revision"},
+		Output:        "json; saved local Evidence only, no remote path/disclosure authority",
+		SchemaVersion: "tei.cli.external-candidates/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginRuntimePlanCommandDecl = cliCommandDecl{
+		Name:          "plugin-runtime-plan",
+		Effect:        "read-only",
+		Required:      []string{"exactly one of -workspace or -world", "-environment", "-plugin-lock"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.plugin-runtime-plan/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginPackageAdoptionCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-adoption",
+		Effect:        "read-only",
+		Required:      []string{"-package", "exactly one of -workspace or -world", "-environment"},
+		Optional:      []string{"-expected-build-plan-fingerprint"},
+		Output:        "json; whether the existing resolver would still resolve with this package and whether the environment already grants its permissions; not an install, enable or runtime grant",
+		SchemaVersion: "tei.cli.plugin-package-adoption/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginPackageSwitchCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-switch",
+		Effect:        "read-only",
+		Required:      []string{"-current", "-target", "exactly one of -workspace or -world", "-environment"},
+		Output:        "json; what changes if this environment moved from the current package to the target package; not a switch, restart or rollback",
+		SchemaVersion: "tei.cli.plugin-package-switch/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginCatalogSearchCommandDecl = cliCommandDecl{
+		Name:          "plugin-catalog-search",
+		Effect:        "read-only",
+		Required:      []string{"exactly one of -workspace or -world"},
+		Optional:      []string{"-plugin", "-version", "-capability-kind", "-capability-id", "-plugin-feature", "-database-provider", "-permission-kind", "-runtime", "-requires-plugin", "-term", "-catalog-limit"},
+		Output:        "json; which declared plugins declare these capabilities, providers, features or dependencies; not a selection, resolution or acceptance",
+		SchemaVersion: "tei.cli.plugin-catalog-search/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginPackageConformanceCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-conformance",
+		Effect:        "read-only",
+		Required:      []string{"-package", "exactly one of -workspace or -world", "-environment"},
+		Optional:      []string{"-current"},
+		Output:        "json; an ordered four-stage report (bytes, declaration, environment, comparison) that names the first stage to fix; composes the existing projections and adds no new refusal vocabulary",
+		SchemaVersion: "tei.cli.plugin-package-conformance/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginDependencyClosureCommandDecl = cliCommandDecl{
+		Name:          "plugin-dependency-closure",
+		Effect:        "read-only",
+		Required:      []string{"-package", "exactly one of -workspace or -world"},
+		Output:        "json; the declared dependency closure of the package with every unsatisfied requirement and the path that reached it; uses the resolver's own version choice and adds no second selection",
+		SchemaVersion: "tei.cli.plugin-dependency-closure/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginVersionCompatibilityCommandDecl = cliCommandDecl{
+		Name:          "plugin-version-compatibility",
+		Effect:        "read-only",
+		Required:      []string{"-package"},
+		Output:        "json; one row per version axis (package format, payload, builder contract, build plan format, runtime kind, environment major) with what was compared and what was not; not a compatibility judgement about a running plugin",
+		SchemaVersion: "tei.cli.plugin-version-compatibility/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginDependencyCouplingCommandDecl = cliCommandDecl{
+		Name:          "plugin-dependency-coupling",
+		Effect:        "read-only",
+		Required:      []string{"-package", "exactly one of -workspace or -world"},
+		Output:        "json; for each resolved dependency, the capability keys it provides and the external requirements it drags in, so an author can see the vendor surface one plugin id binds them to; proposes no declaration change",
+		SchemaVersion: "tei.cli.plugin-dependency-coupling/v0",
+		JSONContract:  "enveloped",
+	}
+
+	pluginCandidateSetCommandDecl = cliCommandDecl{
+		Name:          "plugin-candidate-set",
+		Effect:        "read-only",
+		Required:      []string{"-package", "exactly one of -workspace or -world"},
+		Optional:      []string{"-capability-kind and -capability-id (together; ask which plugins could provide a capability)"},
+		Output:        "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; makes no choice and changes no existing resolution",
+		SchemaVersion: "tei.cli.plugin-candidate-set/v0",
+		JSONContract:  "enveloped",
+	}
+)
+
 // declaredCommandDecls returns the declarations the catalogue currently builds
 // from, in the order they appear in commandCatalog(). It exists so a test can
 // prove every declaration is used exactly once.
