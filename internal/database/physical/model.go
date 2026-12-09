@@ -67,6 +67,9 @@ type ForeignKey struct {
 	ReferencedSchema  string   `json:"referencedSchema,omitempty"`
 	ReferencedTable   string   `json:"referencedTable"`
 	ReferencedColumns []string `json:"referencedColumns"`
+	// OnDelete is the on-delete policy the declared foreign key stated, carried
+	// through so the DDL can create the on delete clause. Empty states no policy.
+	OnDelete string `json:"onDelete,omitempty"`
 }
 
 type IndexOrder string
