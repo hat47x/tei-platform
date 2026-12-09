@@ -526,7 +526,7 @@ jobs:
           # connects. Each case reads the catalogue afterwards rather than the
           # command's own report.
           go test -count=1 -v -timeout 10m \
-            -run 'TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON|TestTheMigrationRoleFromObservationToAppliedDeclaration' \
+            -run 'TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON|TestTheMigrationRoleFromObservationToAppliedDeclaration'|TestOnDeletePolicyIsEnforcedByRealPostgres \
             ./cmd/tei | tee -a "$log"
           # The declared migration the Workspace carries, applied by the CLI: a
           # report changes nothing, applying creates what the declaration says,
