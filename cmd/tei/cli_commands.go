@@ -657,7 +657,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 var sharedFlagNamesForDispatch = map[string][]string{
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
-	"application-screen":                {"application", "out", "workspace"},
+	"application-screen":                {"application", "command-base", "out", "workspace"},
 	"artifacts":                         {"application", "check", "out", "verification-output", "workspace"},
 	"consumer-impact":                   {"database", "deployment", "version"},
 	"data-linkage":                      {"application", "out", "workspace"},
