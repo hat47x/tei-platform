@@ -116,7 +116,7 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 
 | # | 残る作業 | 起票先 | 境界 |
 | --- | --- | --- | --- |
-| 1 | 導出（仮想項目）・関連更新（更新時ポリシー／EffectRule）の宣言への接続。**導出は未宣言のまま**（§8.1）。**EffectRuleは操作レベルの`relatedUpdateEffects`として最小実装済み**（本PR #8053） | [#8011](https://github.com/hat47x/tei-platform/issues/8011)（[#1129](https://github.com/hat47x/tei-platform/issues/1129) 子） | 新しいRule Engine／Hook Engineを作らない。実行順序・原子性・実DB副作用は #1129 の受入のまま |
+| 1 | 導出（仮想項目）・関連更新（更新時ポリシー／EffectRule）の宣言への接続。**導出は未宣言のまま**（§8.1）。**その「宣言が無い」ことをモデルと構文の閉包試験で機械化**（§8.2）。**EffectRuleは操作レベルの`relatedUpdateEffects`として最小実装済み**（PR #8053） | [#8011](https://github.com/hat47x/tei-platform/issues/8011)（[#1129](https://github.com/hat47x/tei-platform/issues/1129) 子） | 新しいRule Engine／Hook Engineを作らない。実行順序・原子性・実DB副作用は #1129 の受入のまま |
 | 2 | Studioの描画計画へ7項目のfacetを写す（初期値のヒント・maxLength・検査・編集可否の理由・関連更新の宣言状態） | [#8010](https://github.com/hat47x/tei-platform/issues/8010) | 画面側で再導出しない。初期値を保存値の既定として自動入力しない |
 | 3 | `not-declared` の理由を閉じたコード集合にし、Consumerの分岐を散文依存から外す | [#8012](https://github.com/hat47x/tei-platform/issues/8012) | `not-declared` の意味と自由文は変えない。追加のみの互換性判断を明記する |
 | 4 | 設定表・メッセージ表のセル宣言と属性契約の7項目の関係（初期値・必須・編集可否の同名の意味を混ぜない） | [#8013](https://github.com/hat47x/tei-platform/issues/8013)、[#7160](https://github.com/hat47x/tei-platform/issues/7160) へ連絡済み | 設定設計の未決（結び付け記録・訳文委譲）を先取りしない |
@@ -137,7 +137,34 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 
 **`on-delete` と update policy を混ぜない。** 属性ごとの `relatedUpdates` は Relation の `on-delete`（関連行の**削除**の政策）だけで、更新時の振る舞いを `on-delete` から読み替えない。更新時の関連行ポリシー（cascade／preserve／restrict）は、宣言が無い限り `not-declared` であり、文章で「こう動くはず」と補わない。
 
+**物理層への運搬との境界。** `Relation.OnDelete` の宣言を DDL の `on delete` 句へ運ぶ作業は別の受入（並行PR [#8124](https://github.com/hat47x/tei-platform/pull/8124) 等）が扱う。属性契約の `relatedUpdates` は**宣言の読み**であり、物理制約が存在する・強制されることを主張しない（`AuthorityLimits` に固定済み）。2026-12-09時点で当該PRは**未統合**であり、**物理強制の有無は未確認**。統合後は `tei desired-schema` の実測をこの節へ追記し、属性契約側の欄は変えない（宣言と物理は別の資格）。
+
 **受入（設計と最小実装）:** `examples/stock-ledger` の実Worldで `relatedUpdateEffects` が `declared` と規則を返すこと、bindingや規則を外した変異で `not-declared` と理由コードになること、属性契約の他の6項目が変わらないこと。実DB・実行・受領は未確認（宣言の読みのみ）。
+
+### 8.2 「宣言が無い」ことの実測と閉包試験（2026-12-09、#8011）
+
+§8.1 の「導出・更新時関連行ポリシーは `not-declared`」を、**推測ではなく受理された語彙の実測**として固定する。追加した試験は `internal/semantic/derivation_and_update_policy_absence_test.go` で、**本番コードは変更しない**。
+
+**実測したこと。**
+
+| 対象 | 実測 | 帰結 |
+| --- | --- | --- |
+| `semantic.Attribute` の宣言欄 | `ID`・`Symbol`・`Description`・`Display`・`TypeRef`・`Required`・`Immutable`・`Role`・`Value`・`MaxLength` の10欄だけ。計算を宣言する欄は無い | `derivation` は `not-declared` のまま |
+| `semantic.Relation` の宣言欄 | `ID`・`Symbol`・`Target`・`Cardinality`・`Keys`・`OnDelete`・`JoinTable` の7欄だけ。**削除**の政策 `OnDelete` はあるが、更新時の政策は無い | 属性ごとの `relatedUpdates` は `on-delete` だけを読み、update policy を読み替えない |
+| `semantic.EffectRule` の宣言欄 | `ID`・`OnCapability`・`Stage`・`EffectKind`・`EffectData`・`ViaCapability`・`OnFailure` の7欄だけ。**どの属性の変更で起こるか**を述べる欄は無い | 操作レベルの `relatedUpdateEffects` は宣言できるが、属性レベルのトリガーは `not-declared` |
+| 構文（属性のoption） | 受理するのは `description`・`display`・`value`・`required`・`max-length`・`immutable`・`role`。`derived`・`computed`・`virtual`・`formula "..."`・`expression "..."` は解析エラー | 著者が計算を書く語が無い |
+| 構文（Relationのpolicy） | 受理するのは `on-delete` だけ。`on-update`・`update-policy` は解析エラー | 更新時ポリシーの語が無い |
+
+**参照した既存整理。** `internal/semantic/derivationref` はパッケージ冒頭で「実験的・隔離された契約圧力試験であり、Canonical model でも汎用式言語でも受理済みAPIでもない」と明記されている。`plan/design/DATA_DERIVATION_REFERENCE_CONTRACT.md` は「検証案」であり、属性には静的な性質（型・Facet・NULL・保存性・**仮想属性**）を置き、**計算式の本文と実行順序は別の場所（Table Script／Data Rule）へ置く**整理を提案している（#1637/#1640/#1641）。どちらも、いま属性の「計算」を宣言する受理済み構文ではない。
+
+**試験の効き方（負例で確認）。** 閉包試験は次の2つの変異で落ちることをローカルで確認した（変異はrevert済み）。
+
+1. `semantic.Attribute` に `DerivationRef` 欄を足す → `semantic.Attribute fields=...; a field was added or removed, so the attribute contract's facets must be re-read`。
+2. `semantic.Relation` に `OnUpdate` 欄を足す → `... an update-time related-row policy would change what the attribute contract may state`。
+
+**決定。** 導出・属性ごとの更新時関連行ポリシーは、**受理済みの宣言が無い限り `not-declared` を維持する**。推測で `declared` にせず、新しいDSLキーワードもこの契約の都合で足さない。将来、宣言を採用する場合は [#4359](https://github.com/hat47x/tei-platform/issues/4359) のDSL統合設計（または #1637／#1640／#1641 の承継先）で意味を決め、**その変更はまず閉包試験を落とす**——落ちた時点が、属性契約の §8.1 と `authorityLimits` を読み直す合図である。新しいRule Engine／Hook Engineは作らない。
+
+**未確認。** この閉包は「受理済み構文に語が無い」ことの確認であり、将来の構想や別DSL（`derivationref` の実験）を否定しない。実DB・実行・受領は未確認。
 
 ## 9. 既存設計との関係
 
