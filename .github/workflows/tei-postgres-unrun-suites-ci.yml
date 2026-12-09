@@ -33,6 +33,7 @@ on:
       - 'cmd/tei/cli_xtea_example_end_to_end_pg_test.go'
       - 'cmd/tei/cli_xtea_example_adoption_pg_test.go'
       - 'cmd/tei/cli_reference_relation_storage_pg_test.go'
+      - 'cmd/tei/cli_saveunit_example_pg_test.go'
       - 'reference/workspace/**'
       - 'internal/database/providers/postgres/**'
       - 'cmd/tei/cli_view_environment.go'
@@ -525,7 +526,7 @@ jobs:
           # was applied to; the provider test observes cascade and restrict.
           go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres' \
             ./internal/database/providers/postgres | tee -a "$log"
-          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows' \
+          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
@@ -885,6 +886,7 @@ jobs:
             'TestCheckRowsJudgesARelationsOwnRowsFromTheCli'
             'TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase'
             'TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows'
+            'TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings'
           )
           for name in "${required[@]}"; do
             grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
