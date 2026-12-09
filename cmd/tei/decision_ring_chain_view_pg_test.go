@@ -101,17 +101,26 @@ func TestOrderedRingInsideAChainIsUndecidedOnRealRows(t *testing.T) {
 				report.Result.DecisionTables, report.Result.DecisionNotApplied)
 		}
 	}
-	// The independent decision still answers: the ring costs only the decisions
-	// inside and above it.
-	for _, key := range []string{"1", "2", "3"} {
+	// The independent decision still answers for the lines its rows cover: rate
+	// answers band 1 for a quantity below 4, so lines 1 and 2 (quantities 2 and
+	// 0) are matched. Line 3 has quantity 5, which rate's rows do not cover, so
+	// rate's outcome there is no-match -- the value was read and no row applies
+	// (§90). The ring costs only the decisions inside and above it; it does not
+	// change what the independent decision says about a row.
+	for _, key := range []string{"1", "2"} {
 		rate := report.Result.DecisionPerRow[key]["sales.rate"]
 		if rate.Outcome != "matched" || rate.Answer != "1" {
-			t.Fatalf("line %s rate: outcome=%q answer=%q, want matched \"1\" (the ring must not cost the independent decision)", key, rate.Outcome, rate.Answer)
+			t.Fatalf("line %s rate: outcome=%q answer=%q, want matched \"1\"", key, rate.Outcome, rate.Answer)
 		}
+	}
+	line3Rate := report.Result.DecisionPerRow["3"]["sales.rate"]
+	if line3Rate.Outcome != "no-match" {
+		t.Fatalf("line 3 rate: outcome = %q, want no-match (quantity 5 is read but covered by no row)", line3Rate.Outcome)
 	}
 	// Every member of the ring and every decision above it stays undecided,
 	// naming the fed input as unread. The caller's placeholder must not answer
-	// at any level of the ring or the chain (§93.1).
+	// at any level of the ring or the chain (§93.1). This holds on every line:
+	// the ring never answers, so no row ever receives a fed band.
 	for _, key := range []string{"1", "2", "3"} {
 		for _, operator := range []string{"sales.ring_a", "sales.ring_b", "sales.mid", "sales.top"} {
 			answer := report.Result.DecisionPerRow[key][operator]
