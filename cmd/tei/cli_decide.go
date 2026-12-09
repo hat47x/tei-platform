@@ -176,6 +176,16 @@ func unquoteDecisionText(text string) string {
 	return text
 }
 
+// decisionAuthorityLimits states what a decision answer is not. It rides in the
+// `authorityLimits` field of the decide envelope, so a caller reading only the
+// JSON sees the same non-claims the README states: the answer is a judgement,
+// not permission to execute, and an undecided record is not "no obligation".
+var decisionAuthorityLimits = []string{
+	"the answer is a judgement, not permission to execute (isApproval=false)",
+	"approval authority, signature and host authorization belong to their owners",
+	"a record the inference could not read stays undecided; undecided is not no-obligation",
+}
+
 // decisionReport is the JSON form of one decision applied to one record.
 type decisionReport struct {
 	Operator string   `json:"operator"`
@@ -186,6 +196,8 @@ type decisionReport struct {
 	Rows     []int    `json:"rows,omitempty"`
 	Missing  []string `json:"missing,omitempty"`
 	Unread   []string `json:"unread,omitempty"`
+	// AuthorityLimits states what this answer is not.
+	AuthorityLimits []string `json:"authorityLimits"`
 	// Reasons says why each row applies or does not, so a reader can check the
 	// answer without running the table again.
 	Reasons []decisionRowReasonReport `json:"reasons,omitempty"`
@@ -258,15 +270,16 @@ func writeDecisionJSONWithPredecessors(
 	predecessors []workspace.DecisionPredecessorAnswer,
 ) error {
 	report := decisionReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Outcome:  string(inference.Outcome),
-		Row:      inference.Row,
-		Answer:   inference.Answer,
-		Rows:     inference.Rows,
-		Missing:  inference.Missing,
-		Unread:   inference.Unread,
-		Reasons:  decideReasonReports(inference.Reasons),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Outcome:         string(inference.Outcome),
+		Row:             inference.Row,
+		Answer:          inference.Answer,
+		Rows:            inference.Rows,
+		Missing:         inference.Missing,
+		Unread:          inference.Unread,
+		Reasons:         decideReasonReports(inference.Reasons),
+		AuthorityLimits: decisionAuthorityLimits,
 	}
 	for _, predecessor := range predecessors {
 		entry, err := writeDecisionPredecessor(out, predecessor, "json")
@@ -280,15 +293,16 @@ func writeDecisionJSONWithPredecessors(
 
 func writeDecisionJSON(out io.Writer, decision workspace.DecisionTable, inference workspace.DecisionInference) error {
 	report := decisionReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Outcome:  string(inference.Outcome),
-		Row:      inference.Row,
-		Answer:   inference.Answer,
-		Rows:     inference.Rows,
-		Missing:  inference.Missing,
-		Unread:   inference.Unread,
-		Reasons:  decideReasonReports(inference.Reasons),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Outcome:         string(inference.Outcome),
+		Row:             inference.Row,
+		Answer:          inference.Answer,
+		Rows:            inference.Rows,
+		Missing:         inference.Missing,
+		Unread:          inference.Unread,
+		Reasons:         decideReasonReports(inference.Reasons),
+		AuthorityLimits: decisionAuthorityLimits,
 	}
 	return emitDecideJSON(out, report)
 }
@@ -560,7 +574,9 @@ type decideBatchReport struct {
 	Operator string                        `json:"operator"`
 	File     string                        `json:"file"`
 	Counts   workspace.DecisionBatchCounts `json:"counts"`
-	Records  []decideBatchRecordReport     `json:"records"`
+	// AuthorityLimits states what these answers are not.
+	AuthorityLimits []string                  `json:"authorityLimits"`
+	Records         []decideBatchRecordReport `json:"records"`
 }
 
 // decideBatchRecordReport is one record's answer in the batch report.
@@ -582,9 +598,10 @@ type decideBatchRecordReport struct {
 // answers that fed it.
 func writeDecideOrderedBatchJSON(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionOrderedBatch) error {
 	report := decideBatchReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Counts:   batch.Counts(),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Counts:          batch.Counts(),
+		AuthorityLimits: decisionAuthorityLimits,
 	}
 	for _, record := range batch.Records {
 		entry := decideBatchRecordReport{
@@ -623,10 +640,11 @@ func writeDecideOrderedBatchText(out io.Writer, decision workspace.DecisionTable
 
 func writeDecideBatchJSON(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionBatch) error {
 	report := decideBatchReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Counts:   batch.Counts(),
-		Records:  make([]decideBatchRecordReport, 0, len(batch.Records)),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Counts:          batch.Counts(),
+		AuthorityLimits: decisionAuthorityLimits,
+		Records:         make([]decideBatchRecordReport, 0, len(batch.Records)),
 	}
 	for _, record := range batch.Records {
 		report.Records = append(report.Records, decideBatchRecordReport{
