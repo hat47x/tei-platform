@@ -8,6 +8,11 @@ name: TEI 認証・認可の実PostgreSQLスイート
 # 本CIの試験スキーマは配備の適合性認証にはならない。
 
 on:
+  schedule:
+    # 週1回、main上で実DB試験を繰り返す。PRのmerge時にpathsフィルタで発火す
+    # るworkflowに加え、pathsに一致するmergeが無くても、実DB試験がSKIPせずに
+    # 緑であり続けることを毎週確かめる。
+    - cron: '0 4 * * 1'
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
@@ -113,7 +118,9 @@ jobs:
           # this step creates the second disposable database by name.
           docker_id="$(docker ps --filter "ancestor=postgres:16" --format "{{.ID}}" | head -1)"
           docker exec "$docker_id" psql -U tei -d tei_consumer_own_row \
-            -c 'CREATE DATABASE tei_consumer_column OWNER tei'      - name: 供給口と所有者の読み経路を実試験で検証する
+            -c 'CREATE DATABASE tei_consumer_column OWNER tei'
+
+      - name: 供給口と所有者の読み経路を実試験で検証する
         shell: bash
         run: |
           set -euo pipefail
@@ -237,7 +244,7 @@ jobs:
           test "${TEI_OAPO_CONFIRM_ISOLATED:-}" = "tei_oapo"
           log="$RUNNER_TEMP/delegation-test.log"
           go test -race -count=1 -v ./tools/reference-order-assist-provider-offline/ \
-            -run 'TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresPWF01|TestPostgresC5' | tee "$log"
+            -run 'TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresDG12|TestPostgresPWF01|TestPostgresC5' | tee "$log"
           required=(
             'TestPostgresDG01DelegationRefusesAmplification'
             'TestPostgresDG01bDelegationRefusesAnUnknownDelegator'
@@ -253,6 +260,9 @@ jobs:
             'TestPostgresDG10DelegationCaseScopeDoesNotTravel'
             'TestPostgresDG11SoDExcludesADecidedStagePerPolicy'
             'TestPostgresDG11bWithoutSoDDeclarationTheSameActorMayDecideTwoStages'
+            'TestPostgresDG12TenantScopedDelegationDoesNotTravel'
+            'TestPostgresDG12bTenantScopedDelegationWorksInItsOwnTenant'
+            'TestPostgresDG12cRefusesAnEmptyTenantId'
             'TestPostgresPWF01ApprovalPinnedToQuoteDigest'
           )
           for name in "${required[@]}"; do

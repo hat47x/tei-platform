@@ -37,7 +37,7 @@ func TestGraphCommandProjectsTheReferenceWorkspace(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0: %s", code, text)
 	}
-	if envelope["schemaVersion"] != "tei.cli.graph/v0" {
+	if envelope["schemaVersion"] != "tei.cli.graph/v1" {
 		t.Fatalf("schemaVersion = %v", envelope["schemaVersion"])
 	}
 	if envelope["ok"] != true {
@@ -162,7 +162,7 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 			args: func() (map[string]any, string, int) {
 				return graphOutcome(t, graphTestWorkspace, "spiral", "", 0, 0, 0, 0)
 			},
-			wantMsg: "network, hierarchy, matrix, table, sequence, flow, state",
+			wantMsg: "network, hierarchy, matrix, table, sequence, flow, state, map, time-series",
 		},
 		{
 			name: "layout without a canvas",
@@ -192,6 +192,26 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 			},
 			wantMsg: "unknown layout",
 		},
+		{
+			// The geo layout draws declared coordinates and the CLI has no
+			// position input yet, so the refusal is the honest answer until
+			// that surface exists.
+			name: "geo layout without declared positions",
+			args: func() (map[string]any, string, int) {
+				return graphOutcome(t, graphTestWorkspace, "map", "geo", 400, 300, 0, 0)
+			},
+			wantMsg: "coordinate reference system",
+		},
+		{
+			// The timeline layout draws declared instants and the CLI has no
+			// instant input yet, so the refusal is the honest answer until
+			// that surface exists.
+			name: "timeline layout without declared instants",
+			args: func() (map[string]any, string, int) {
+				return graphOutcome(t, graphTestWorkspace, "time-series", "timeline", 400, 300, 0, 0)
+			},
+			wantMsg: "clock",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			envelope, text, code := tc.args()
@@ -215,7 +235,7 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 
 func TestGraphFigureNamesMatchTheClosedSet(t *testing.T) {
 	names := graphview.FigureNames()
-	want := []string{"network", "hierarchy", "matrix", "table", "sequence", "flow", "state"}
+	want := []string{"network", "hierarchy", "matrix", "table", "sequence", "flow", "state", "map", "time-series"}
 	if len(names) != len(want) {
 		t.Fatalf("figure names = %v, want %v", names, want)
 	}

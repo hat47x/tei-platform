@@ -152,6 +152,21 @@ func mergeOrderedBindings(table DecisionTable, caller []DecisionAnswerBinding) (
 	return merged, nil
 }
 
+// bindingsOfTable states the feeds the table itself declares: one binding per
+// After entry that takes an input (§78: the table's takes is authoritative).
+// A decision decided inside another one is decided by its own statement, so
+// its fed inputs read as not fetched until its own earlier decisions answer.
+func bindingsOfTable(table DecisionTable) []DecisionAnswerBinding {
+	bindings := make([]DecisionAnswerBinding, 0, len(table.After))
+	for _, after := range table.After {
+		if after.Takes == "" {
+			continue
+		}
+		bindings = append(bindings, DecisionAnswerBinding{From: after.Operator, To: after.Takes})
+	}
+	return bindings
+}
+
 // findOrderedDecision returns the one table of an operator.
 func findOrderedDecision(tables DecisionTables, operator core.CanonicalID) (DecisionTable, error) {
 	var found []DecisionTable
@@ -245,9 +260,15 @@ func applyOrderedDecision(
 			entry.Inference = DecisionInference{Outcome: DecisionUndecided}
 		} else {
 			// The bindings the caller stated name this decision's inputs. A
-			// predecessor is decided with its own order, so it receives no feed
-			// from those bindings: it reads the record as the caller wrote it.
-			nested, err := applyOrderedDecision(tables, predecessor, record, nil, onCycle)
+			// predecessor is decided with its own order: the bindings that feed
+			// ITS inputs are the ones its own table states, never the caller's.
+			// Passing them here is what keeps the predecessor's fed inputs from
+			// reading the caller's record. A caller that builds a record for a
+			// fed input passes a placeholder (§89), and a predecessor that read
+			// that placeholder would answer from a value its table says comes
+			// from its own earlier decision -- the leak §88 rules out, one level
+			// deeper than the reset at this decision's own loop.
+			nested, err := applyOrderedDecision(tables, predecessor, record, bindingsOfTable(predecessor), onCycle)
 			if err != nil {
 				return DecisionOrderedInference{}, err
 			}
