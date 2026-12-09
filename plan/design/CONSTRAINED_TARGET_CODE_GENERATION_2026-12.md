@@ -229,6 +229,8 @@ ROS 2のノードは、購読したメッセージから規則を呼ぶ。参照
 
 出荷Workspaceの規則をROS 2ノード経由で判定する試験も済んだ: shop-catalog の non-negative（#7915）と stock-ledger の on-hand（#7932）。いずれもrclcスタブでのコンパイル・実行であり、実配信の証拠ではない。
 
+**混在束縛（readerの形が違う二規則）の両購読も済んだ**（#8180）: stock-ledger の on_hand_non_negative（十進のreader・汎用 `tei_check_fn`）と moved_on_not_after_counted_on（日付のreader・date wrapper）を、**両方とも `tei_ros2_subscribe` で購読したノード**で判定した。readerの形が違う規則は、購読のコールバックがそれぞれの翻訳を担う——十進側はスタブ経由で `tei_adapter_evaluate` が走り、日付側はdate wrapperを経由して検査を直接呼ぶ。これには **rclcスタブの拡張**（最後の購読だけでなく購読の配列を覚える）が要った。実装中にdate wrapperが厳密なYYYY-MM-DD以外を拒否することも確認した: 日数字のような短いテキストは `TEI_DATE_INVALID` になり、規則は答えない。
+
 ## 10. 次に確かめること
 
 1. **実機での特性**: Cortex-M0+向けのクロスコンパイル・静的計測・エミュレータ実行は、**六つの経路すべて**（十進・日付・required-if・relation-unique・no-overlap・non-negative）で済んだ。残るのは実機でのスタック実測、判定1回の実行時間・消費電力、割込みとの相互作用である。エミュレータの実行は「対象命令列が正しい答えを出す」ことまでを示し、「実時間で間に合う」ことの根拠にはならない。
