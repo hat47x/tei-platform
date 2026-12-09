@@ -52,6 +52,16 @@ type testCasesAnswer struct {
 		NotEvaluated int `json:"notEvaluated"`
 		Evaluated    int `json:"evaluated"`
 	} `json:"verification"`
+	// Examples is the envelope-level authored-example summary. It is separate
+	// from Verification and does not change the exit code.
+	Examples *struct {
+		Files        int `json:"files"`
+		Tables       int `json:"tables"`
+		Expectations int `json:"expectations"`
+		Agrees       int `json:"agrees"`
+		Mismatches   int `json:"mismatches"`
+		NotChecked   int `json:"notChecked"`
+	} `json:"examples"`
 	Result *struct {
 		Datasets []struct {
 			DataID string `json:"dataId"`
@@ -77,15 +87,19 @@ type testCasesAnswer struct {
 			Disagrees int `json:"disagrees"`
 		} `json:"verification"`
 		Examples *struct {
-			Files        int `json:"files"`
-			Expectations int `json:"expectations"`
-			Agrees       int `json:"agrees"`
-			Mismatches   int `json:"mismatches"`
-			NotChecked   int `json:"notChecked"`
+			Files        int      `json:"files"`
+			Tables       int      `json:"tables"`
+			Data         []string `json:"data"`
+			Expectations int      `json:"expectations"`
+			Agrees       int      `json:"agrees"`
+			Mismatches   int      `json:"mismatches"`
+			NotChecked   int      `json:"notChecked"`
 			Results      []struct {
 				Code    string `json:"code"`
 				Rule    string `json:"rule"`
 				File    string `json:"file"`
+				Line    int    `json:"line"`
+				Column  int    `json:"column"`
 				Message string `json:"message"`
 			} `json:"results"`
 		} `json:"examples"`
@@ -93,9 +107,12 @@ type testCasesAnswer struct {
 			Cases               int `json:"cases"`
 			Rules               int `json:"rules"`
 			RulesDerived        int `json:"rulesDerived"`
+			ExampleFiles        int `json:"exampleFiles"`
+			Examples            int `json:"examples"`
 			ExampleExpectations int `json:"exampleExpectations"`
 			ExampleAgrees       int `json:"exampleAgrees"`
 			ExampleMismatches   int `json:"exampleMismatches"`
+			ExampleNotChecked   int `json:"exampleNotChecked"`
 		} `json:"coverage"`
 		Findings []struct {
 			Code    string `json:"code"`
@@ -345,11 +362,26 @@ func TestTestCasesCommandReportsTheAuthoredExampleBaseline(t *testing.T) {
 	// One correct row and one deliberately wrong row: the wrong row is the
 	// author's expectation against the evaluator, reported separately from the
 	// generated cases.
+	if answer.Result.Examples.Files != 1 || answer.Result.Examples.Tables != 1 {
+		t.Fatalf("examples files/tables = %+v", answer.Result.Examples)
+	}
 	if answer.Result.Examples.Mismatches != 1 || answer.Result.Examples.Agrees != 1 {
 		t.Fatalf("examples = %+v", answer.Result.Examples)
 	}
-	if answer.Result.Coverage.ExampleMismatches != 1 {
-		t.Fatalf("coverage exampleMismatches = %d", answer.Result.Coverage.ExampleMismatches)
+	if len(answer.Result.Examples.Results) != 1 || answer.Result.Examples.Results[0].Line != 11 {
+		t.Fatalf("example result position does not name the disagreeing row: %+v", answer.Result.Examples.Results)
+	}
+	if answer.Result.Coverage.ExampleMismatches != 1 || answer.Result.Coverage.ExampleFiles != 1 {
+		t.Fatalf("coverage example fields = %+v", answer.Result.Coverage)
+	}
+	// The envelope carries the same counts without parsing the result.
+	if answer.Examples == nil || answer.Examples.Mismatches != 1 || answer.Examples.Tables != 1 {
+		t.Fatalf("envelope examples = %+v", answer.Examples)
+	}
+	// The exit code reports the generated cases' verification: an authored
+	// mismatch is a warning and does not turn the run into a failure.
+	if answer.Verification == nil || answer.Verification.Disagrees != 0 {
+		t.Fatalf("verification = %+v", answer.Verification)
 	}
 	codes := map[string]bool{}
 	for _, finding := range answer.Result.Findings {
@@ -357,5 +389,30 @@ func TestTestCasesCommandReportsTheAuthoredExampleBaseline(t *testing.T) {
 	}
 	if !codes["RULE_EXAMPLE_MISMATCH"] {
 		t.Fatalf("no RULE_EXAMPLE_MISMATCH finding: %+v", answer.Result.Findings)
+	}
+}
+
+func TestTestCasesCommandReportsAnUncheckedAuthorExample(t *testing.T) {
+	fixture := filepath.Join("..", "..", "testdata", "model-test-cases", "example-unchecked")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", fixture)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (an unchecked authored example is a warning)\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Examples == nil {
+		t.Fatalf("envelope examples missing: %+v", answer.Result)
+	}
+	if answer.Examples.NotChecked != 1 || answer.Examples.Mismatches != 0 || answer.Examples.Agrees != 0 {
+		t.Fatalf("envelope examples = %+v", answer.Examples)
+	}
+	if answer.Result == nil || answer.Result.Examples == nil || answer.Result.Examples.NotChecked != 1 {
+		t.Fatalf("result examples = %+v", answer.Result)
+	}
+	codes := map[string]bool{}
+	for _, finding := range answer.Result.Findings {
+		codes[finding.Code] = true
+	}
+	if !codes["RULE_EXAMPLE_NOT_CHECKED"] {
+		t.Fatalf("no RULE_EXAMPLE_NOT_CHECKED finding: %+v", answer.Result.Findings)
 	}
 }
