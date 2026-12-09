@@ -619,7 +619,7 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 			{Operator: "probe.band_low", Implementation: "tei.number.within"},
 			{Operator: "probe.band_high", Implementation: "tei.number.within"},
 			{Operator: "probe.mismatch", Implementation: "tei.number.within"},
-			{Operator: "probe.some_above", Implementation: "tei.number.some-above"},
+			{Operator: "probe.some_above", Implementation: "tei.text.some-different-from"},
 		},
 		// Two authored expectations: one for a declared rule (whose answer the
 		// evaluator gives and the example states differently) and one for a
@@ -967,7 +967,7 @@ func TestRowOperatorRulesAreStillReportedWhileTheirCasesAreNotBuilt(t *testing.T
 			}},
 		}}},
 		OperatorImplementations: []workspace.OperatorImplementationSelection{
-			{Operator: "probe.some_above", Implementation: "tei.number.some-above"},
+			{Operator: "probe.some_above", Implementation: "tei.text.some-different-from"},
 		},
 	}
 	report, err := modelcases.Generate(loaded)
@@ -1474,5 +1474,154 @@ func TestPresenceEveryRowOperatorCasesFollowTheContract(t *testing.T) {
 				t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
 			}
 		})
+	}
+}
+
+// numericSomeFixture builds one hand model for a numeric some-* row operator.
+func numericSomeFixture(implementation string, policy string) workspace.Result {
+	operatorID := core.CanonicalID("probe." + shortTypeName(implementation))
+	inputNames := []string{"value"}
+	switch implementation {
+	case "tei.number.some-above":
+		inputNames = append(inputNames, "limit")
+	case "tei.number.some-below":
+		inputNames = append(inputNames, "floor")
+	case "tei.number.some-outside":
+		inputNames = append(inputNames, "low", "high")
+	}
+	inputs := []semantic.OperatorInputDeclaration{}
+	for index, name := range inputNames {
+		inputs = append(inputs, semantic.OperatorInputDeclaration{
+			Name: name, Type: semantic.OperatorInputNumber, OfEachRow: index == 0,
+		})
+	}
+	assignments := []semantic.ValidationInputAssignment{}
+	switch implementation {
+	case "tei.number.some-above":
+		assignments = append(assignments, semantic.ValidationInputAssignment{Name: "limit", Value: "5"})
+	case "tei.number.some-below":
+		assignments = append(assignments, semantic.ValidationInputAssignment{Name: "floor", Value: "5"})
+	case "tei.number.some-outside":
+		assignments = append(assignments,
+			semantic.ValidationInputAssignment{Name: "low", Value: "0"},
+			semantic.ValidationInputAssignment{Name: "high", Value: "10"},
+		)
+	}
+	operator := semantic.Operator{
+		ID: operatorID, Symbol: strings.TrimPrefix(implementation, "tei."),
+		Input: semantic.OperatorInputNumber, InputName: "value",
+		Inputs:             inputs,
+		ConfirmsOnSomeRows: policy == "confirms",
+		RefutesOnSomeRows:  policy == "refutes",
+	}
+	return workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.owner",
+					Relations: []semantic.Relation{{
+						ID: "probe.owner.rows", Symbol: "rows",
+						Target: "probe.row", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.row",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.row.amount", TypeRef: "std.money"},
+					},
+				},
+			},
+			Validations: []semantic.Validation{{
+				ID: "probe.owner.rows.rule", Symbol: "rule",
+				Kind: semantic.ValidationOperator, Attribute: "probe.row.amount",
+				Operator: operatorID, Relation: "probe.owner.rows",
+				Inputs: assignments,
+			}},
+			Operators: []semantic.Operator{operator},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: string(operatorID), Implementation: implementation},
+		},
+	}
+}
+
+// TestNumericSomeRowOperatorCasesFollowTheContract pins the numeric some-*
+// cases: a witness holds, no witness refutes, an empty relation refutes, an
+// unread row without a witness cannot be decided, and `confirms on some rows`
+// makes a witnessed witness settle a partly read (or row-unread) relation.
+func TestNumericSomeRowOperatorCasesFollowTheContract(t *testing.T) {
+	implementations := []string{
+		"tei.number.some-above",
+		"tei.number.some-below",
+		"tei.number.some-negative",
+		"tei.number.some-zero",
+		"tei.number.some-outside",
+	}
+	for _, implementation := range implementations {
+		t.Run(implementation, func(t *testing.T) {
+			report, err := modelcases.Generate(numericSomeFixture(implementation, "confirms"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.RelationDatasets) != 1 {
+				t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
+			}
+			dataset := report.RelationDatasets[0]
+			want := []string{
+				modelcases.ExpectSatisfied,    // a witness holds
+				modelcases.ExpectNotSatisfied, // no witness
+				modelcases.ExpectNotSatisfied, // empty relation
+				modelcases.ExpectUndecided,    // unread row without a witness
+				modelcases.ExpectSatisfied,    // witness plus an unread row (confirms)
+				modelcases.ExpectSatisfied,    // partial read with a witness (confirms)
+				modelcases.ExpectUndecided,    // partial read without a witness
+			}
+			if len(dataset.Cases) != len(want) {
+				t.Fatalf("cases = %d, want %d: %+v", len(dataset.Cases), len(want), dataset.Cases)
+			}
+			for index, expected := range want {
+				if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
+					t.Fatalf("case %d (%s) expects %s, want %s", index, dataset.Cases[index].CaseID, got, expected)
+				}
+			}
+			if report.Verification.Disagrees != 0 {
+				t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+			}
+		})
+	}
+}
+
+// TestNumericSomeRowOperatorRefutesOnSomeRows covers the other partial-read
+// statement: without a witness among the rows read, a partly read relation is
+// refuted, while a witness seen there stays undecided.
+func TestNumericSomeRowOperatorRefutesOnSomeRows(t *testing.T) {
+	report, err := modelcases.Generate(numericSomeFixture("tei.number.some-above", "refutes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.RelationDatasets) != 1 {
+		t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
+	}
+	dataset := report.RelationDatasets[0]
+	want := []string{
+		modelcases.ExpectSatisfied,    // a witness holds
+		modelcases.ExpectNotSatisfied, // no witness
+		modelcases.ExpectNotSatisfied, // empty relation
+		modelcases.ExpectUndecided,    // unread row without a witness
+		modelcases.ExpectUndecided,    // witness plus an unread row (refutes does not settle)
+		modelcases.ExpectUndecided,    // partial read with a witness
+		modelcases.ExpectNotSatisfied, // partial read without a witness (refutes)
+	}
+	if len(dataset.Cases) != len(want) {
+		t.Fatalf("cases = %d, want %d", len(dataset.Cases), len(want))
+	}
+	for index, expected := range want {
+		if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
+			t.Fatalf("case %d expects %s, want %s", index, got, expected)
+		}
+	}
+	if report.Verification.Disagrees != 0 {
+		t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
 	}
 }
