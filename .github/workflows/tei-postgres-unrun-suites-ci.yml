@@ -31,6 +31,7 @@ on:
       - 'cmd/tei/cli_postgres_store_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
+      - 'cmd/tei/cli_db_call_test.go'
       - 'cmd/tei/db_callable_execution_pg_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
       - 'cmd/tei/destination_order_runtime_pg_test.go'
@@ -508,7 +509,7 @@ jobs:
           # confirmed before any DDL.
           go test -count=1 -v -timeout 10m -run 'TestPostgresDataExecutorAgainstIsolatedPostgres' \
             ./internal/command | tee -a "$log"
-          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement' \
+          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"

@@ -54,6 +54,7 @@ TEIには標準Query（Database Contract Queryのsignature）、標準Data Opera
 規則:
 
 1. **暗黙のfallbackを禁止する。** providerが違う・formが違う・契約がstaleである候補へ黙って移らない。移れる候補が無ければ`none`と理由を返す。
+   `tei db-call` は、Workspaceの宣言からtarget・provider・formを明示選択して一つのcallable realizationを実行する直接入口である。Pattern・Environmentを推測して構成せず、宣言が一意でないときは停止する。
    product Read経路では、`contract-query-executor-binding`の`form`（省略時`native-sql`）が実行形を明示し、宣言されたformのexecutorを組成する。候補が存在するformを推測して選ばない。
 2. provider capability表（`ProviderCapabilitiesOf`）と**同じ表**で実行可能性を判定する。binaryが組み立てていない経路を計画が「実行可能」と言わない。
 3. **候補を落とすときは理由を名指しする。** 少なくとも `contract-not-found`、`contract-revision-stale`、`invalid-contract-mapping: …`、`provider-does-not-compose-contract-query-execution`、`no-callable-executor-is-composed-in-this-binary`。
@@ -145,6 +146,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `contract-query-executor-binding`の`form`（省略時`native-sql`） | 実装済み（authoring・World・`EffectiveForm`。未知formと重複宣言を拒否）
 | product Read経路（`tei view -environment`）のexecutor組成 | 実装済み（BindingのformからSQL executor/callable executorを組成し、procedure formは明示拒否。**実PostgreSQLでのcallable実行は未検証**）
 | callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | 一部実装（上記compositionと合成試験。実DBの関数実行・product CLIの実DB試行は未実施） |
+| `tei db-call`（宣言から直接one callable realizationを実行する読み取り専用CLI入口） | 実装済み（`-workspace`/`-database`/`-query`/`-provider`/`-input-json`/`-out`。DSNは`TEI_DB_CALL_PG_DSN`、server-enforced read-only transaction、function form限定、procedure formは明示拒否。**実DBはCI実行待ちでこの環境では未実行**） |
+| `tei db-call` の書き込み副作用拒否（read-only transaction） | 実装済み（試験。書き込みを行う関数はDBがread-only transactionで拒否し、行数が変わらないことを実DB試験で確認する予定。**CI実行待ち**） |
 | 実PostgreSQLでのdatabase-function実行の受入 | 試験を追加（`cmd/tei/db_callable_execution_pg_test.go`。seedから手で決めたExpected、独立SQL再読取、missing keyの0行、物理parameter名を変えた負例。実DBはCIの使い捨てPostgreSQLで実行し、DSN未設定時はSKIP。**この環境では未実行**） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 測定レコードの読取りとidentity結合（`-measurement`） | 実装済み（試験だけ。dataset/workload/Expected digestを必須にし、完全identityで結び、平均しない。unmatchedを報告） |
@@ -177,6 +180,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 18. `-measurement` のレコードは、target・provider・実行形・callable objectの完全identityが一致する候補だけに結ばれる。dataset/workload/Expected digest・sample数・p50/p95・measuredAt・hostが欠けたレコード、未知field、`p50>p95`、`sampleCount<=0`は拒否する。複数レコードは平均せず並べ、一致しないレコードは`unmatchedMeasurements`に載せる。
 19. 実PostgreSQLで、native SQLとdatabase functionを同じseed・Contract・Expectedで各30回実行し、全サンプルが期待行を返し、p50<=p95であることを確かめる。値はCIログへ記録し、どちらが速いかは主張しない（実DBはCI実行待ちで、この環境では未実行）。
 20. 同じ実DB試験で、観測サンプルから2つの測定レコード（native-sql／database-function）を組み、`ReadDBRealizationMeasurementsFromBytes` で受口へ読み戻し、`DeriveDBRealizationPlansWithMeasurements` が両formの候補へidentityで結び、記録したp50/p95と候補の値が一致し、unmatchedが0であることを確かめる（実DBはCI実行待ちで、この環境では未実行）。
+21. `tei db-call` が、宣言から解決した一つのdatabase-function realizationを実PostgreSQLで実行し、seedから手で決めた行（42→"Ada"）をJSONで返す。書き込みを行う関数はread-only transactionで拒否され、独立SQLの行数が変わらない。DSN未設定のローカルはSKIPとし、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -212,4 +216,5 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/driver/queryruntime/postgres/callable.go`（PostgreSQL database functionのcall-text runner。procedureは明示拒否）
 - `internal/driver/contract_query_sql_result.go`（native SQLとcallableで共有するraw result→Semantic row写像）
 - `internal/syntax/contract_query_executor_binding.go`（Bindingの`form`宣言）・`internal/realization/contract_query_binding.go`（`EffectiveForm`）・`cmd/tei/cli_contract_query_executor_composition.go`（formからのexecutor組成）
+- `cmd/tei/cli_db_call.go`（`tei db-call` の直接入口。read-only transaction・環境変数DSN・JSON入力）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
