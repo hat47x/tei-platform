@@ -157,7 +157,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 実DBでの両form（native SQL／database function）の同一Dataset/Expected観測 | 実装済み（試験。`TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` が各30サンプルのp50/p95をCIログへ記録。**CI実行待ちでこの環境では未実行**） |
 | 観測サンプル→測定レコード→受口→計画の結合 | 実装済み（試験。`BuildDBRealizationMeasurement` がnearest-rankのp50/p95でレコードを組み、`ReadDBRealizationMeasurementsFromBytes` と `DeriveDBRealizationPlansWithMeasurements` でidentity結合までを実DB試験内で確認。**CI実行待ちでこの環境では未実行**） |
 | 製品の測定producer `tei db-measure`（宣言された複数formを同一dataset/workload/Expectedで測り、レコードを出力） | 実装済み（`-expected-rows`・`-dataset-digest`・`-workload-digest`・`-samples`。各サンプルをExpectedと照合し、read-only transaction、DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI実行待ちでこの環境では未実行**） |
-| 実測結果の比較group（同一dataset/workload/Expectedのform一覧、条件違いの分離、重複identityの明示） | 実装済み（`CompareDBRealizationMeasurements`。`comparable`/`single-form`/`ambiguous-identity`を返し、順位付けはしない。`db-measure`の応答に`comparisons`として載る。**実DBはCI実行待ち**） |
+| 実測結果の比較group（同一dataset/workload/Expectedのform一覧、条件違いの分離、重複identityの明示） | 実装済み（`CompareDBRealizationMeasurements`。`comparable`/`single-form`/`ambiguous-identity`を返し、順位付けはしない。`db-measure`と`db-realization-plan -measurement`の応答に`comparisons`として載る。候補に結んだレコードだけをgroupにし、unmatchedは入れない。**実DBはCI実行待ち**） |
 | 実測結果からの最適化の判断（どちらのformが速いかを決める） | **未実装**（比較groupは材料だけ。判断は別受入・Owner判断） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
@@ -193,6 +193,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 23. `tei db-callables -catalog-schema <schema>` が、実PostgreSQLのschemaから関数とprocedureを読み取り専用で列挙し、fixtureから手で決めたidentity・引数text・結果text・volatility・rowset可否・宣言formを返す。procedureには「CALLはrowsetを返さない」注記が付く。列挙はbodyの意味受理ではない（実DBはCI実行待ちで、この環境では未実行）。
 24b. `tei db-call`が、宣言された`std.date` input（YYYY-MM-DD）をdateとして実PostgreSQLの関数へ渡し、seed由来の行を返す。非date綴りは接続前に変換規則で拒否する。rulesの無い`std.*`はtextとして束縛しない（実DBはCI実行待ちで、この環境では未実行）。
 24. 測定レコードの比較groupは、target/provider/dataset/workload/Expectedが同じdigestのものだけをまとめ、`comparable`/`single-form`/`ambiguous-identity`を返し、entriesをform順に並べて数字を変えない。dataset・workload・Expectedのいずれかが違うレコードは別groupになる。空入力ではgroupを作らない（実DBの`db-measure`はCI実行待ちで、この環境では未実行）。
+25. `db-realization-plan -measurement` は、候補へidentityで結んだ測定レコードだけを`comparisons`groupへまとめ、unmatchedレコードを含めない。両formの測定が同じ条件ならstatusは`comparable`でentriesは2、片方だけなら`single-form`になる。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -220,7 +221,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/realization/contract_query.go`（`ContractQueryTarget`）、`contract_query_sql.go`（native SQL realization）、`callable_realization.go`（本設計のcallable realization）、`mapping_validation.go`（実行形で共有する一つの写像規則）、`contract_signature.go`（digestとdrift）
 - `internal/syntax/contract_query_realization.go`（keywordで実行形を決めるdispatch）、`contract_query_callable_realization.go`（callable構文）
 - `internal/workspace/contract_query_sql_realization_loader.go`（両形式の読込み・authoring位置の追跡）
-- `internal/operations/db_realization.go`（読み取り専用の計画投影）、`cmd/tei/cli_db_realization_plan.go`（CLI入口）
+- `internal/operations/db_realization.go`（読み取り専用の計画投影）、`cmd/tei/cli_db_realization_plan.go`（CLI入口）。測定レコードを候補へ結び、matched分から`comparisons`を作る
 - `internal/operations/db_realization_measurement.go`（測定レコードの検証・identity結合。平均しない）
 - `internal/validation/contract_query_realization_common.go`（native SQLとcallableで共有する参照・写像・result Dataの検証規則）、`contract_query_callable_realization.go`（callableの診断コード）
 - `internal/dbcallexpr/render.go`（provider別call textの描画規則。planとrunnerが同じ規則を使う）

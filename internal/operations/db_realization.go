@@ -64,7 +64,11 @@ type DBRealizationPlanSurface struct {
 	// declared candidate matched, so a typo in a form or callable name is
 	// visible instead of silently detached.
 	UnmatchedMeasurements []DBRealizationUnmatchedMeasurement `json:"unmatchedMeasurements,omitempty"`
-	AuthorityLimits       []string                            `json:"authorityLimits"`
+	// Comparisons groups the measurements that matched candidates by their
+	// comparison conditions, so a reader sees which forms can be compared and
+	// which conditions differ. It never ranks the forms.
+	Comparisons     []DBRealizationComparison `json:"comparisons,omitempty"`
+	AuthorityLimits []string                  `json:"authorityLimits"`
 }
 
 // DBRealizationPlanDeclarations counts what was read so a empty list is
@@ -559,13 +563,15 @@ func decideDBRealizationPlan(target realization.ContractQueryTarget, provider en
 }
 
 // attachDBRealizationMeasurements binds measurement records to candidates by
-// their full identity and reports every record no candidate matched.
+// their full identity, reports every record no candidate matched, and builds
+// comparison groups from the records that did match.
 func attachDBRealizationMeasurements(surface *DBRealizationPlanSurface, measurements []DBRealizationMeasurement) {
 	byIdentity := map[string][]DBRealizationMeasurement{}
 	for _, measurement := range measurements {
 		byIdentity[measurement.Binding().Identity()] = append(byIdentity[measurement.Binding().Identity()], measurement)
 	}
 	matched := map[string]struct{}{}
+	var matchedMeasurements []DBRealizationMeasurement
 	for planIndex := range surface.Plans {
 		for candidateIndex := range surface.Plans[planIndex].Candidates {
 			candidate := &surface.Plans[planIndex].Candidates[candidateIndex]
@@ -579,6 +585,7 @@ func attachDBRealizationMeasurements(surface *DBRealizationPlanSurface, measurem
 				continue
 			}
 			matched[identity] = struct{}{}
+			matchedMeasurements = append(matchedMeasurements, records...)
 			runs := make([]DBRealizationMeasuredRun, 0, len(records))
 			for _, record := range records {
 				runs = append(runs, DBRealizationMeasuredRun{
@@ -612,6 +619,7 @@ func attachDBRealizationMeasurements(surface *DBRealizationPlanSurface, measurem
 	sort.Slice(surface.UnmatchedMeasurements, func(i, j int) bool {
 		return surface.UnmatchedMeasurements[i].Identity < surface.UnmatchedMeasurements[j].Identity
 	})
+	surface.Comparisons = CompareDBRealizationMeasurements(matchedMeasurements)
 }
 
 // hasCandidateReason reports whether a candidate's reasons name the given code,
