@@ -29,6 +29,7 @@
 
 | 文書 | 対象 |
 | --- | --- |
+| [`REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md`](REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md) | 組織規程・業務方針・内部統制・適用範囲・期限付き例外・承認のTEIモデルと実行方式。Readerが事実を読み、モデルの決定表が判断する分離、期限切れ例外を覆いにしない優先順位、宣言された`binding`だけを辿る変更影響、製品Validatorを使う事前検証、付与・失効・延長・期限の遷移と冪等。例と参照実装が動き、実DB・実承認権限・製品CLIは未接続（§7に検証範囲、§8に残作業） |
 | [`REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md`](REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md) | 帳票・Excel・PDF・印刷・書籍を、解決済み投影から作る媒体中立の文書と二つの媒体Rendererへ分ける設計。改ページ・見出し繰返しは宣言を写し、空と未取得を区別し、書体が運べない文字は拒否する。`tei view -format xlsx\|pdf`の初版が動く（#3815/#1130/#5846/#3827/#5864、実装中）。 |
 | [`BOOK_LAYOUT_CONTRACT_2026-12.md`](BOOK_LAYOUT_CONTRACT_2026-12.md) | 書籍版面の付番（章・頁・目次・索引・奥付・継続）を一走りの版面計算から答える契約。三つの答えが食い違う構造を持たない。索引の印字と前付・柱、束ねの判断は未実装（#3815/#1130）。 |
 | [`DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md`](DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md) | 設計書・図・帳票・実ロード版・DB移行に加え、Web／API／一括取込の更新Intent、開示、NULL・省略、確定・採番同期の受入を既存Scenarioへつなぐ横断計画（実装前）。 |
