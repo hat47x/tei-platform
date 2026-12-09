@@ -312,6 +312,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"plugin-lock-status":                     true, // pluginLockStatusFlagSet
 		"settings-status":                        true, // settingsStatusFlagSet
 		"source-status":                          true, // sourceStatusFlagSet
+		"lifecycle-status":                       true, // lifecycleStatusFlagSet
 		"inspect":                                true, // catalogued; dedicated branch
 		"inspect-rule-dependencies":              true, // catalogued
 		"knowledge-context":                      true, // catalogued

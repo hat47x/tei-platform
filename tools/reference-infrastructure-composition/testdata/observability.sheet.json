@@ -1,0 +1,15 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "observability_workload",
+  "components": [
+    {"id": "monitor.api", "kind": "service", "instances": 2}
+  ],
+  "stores": [
+    {"id": "monitor.archive", "kind": "object"}
+  ],
+  "requirements": [
+    {"id": "observability", "category": "observability", "statement": "metrics and traces delivered to a central sink"},
+    {"id": "audit-retention", "category": "audit-retention", "statement": "audit records kept in a managed log store"}
+  ],
+  "requiredTargets": ["aws", "gcp", "onprem"]
+}

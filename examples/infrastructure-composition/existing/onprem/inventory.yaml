@@ -1,0 +1,10 @@
+hosts:
+  - name: legacy-web-1
+    role: web
+    site: tokyo-dc
+  - name: legacy-db-1
+    role: db
+    site: tokyo-dc
+  - name: legacy-appliance-1
+    role: appliance
+    site: osaka-dc

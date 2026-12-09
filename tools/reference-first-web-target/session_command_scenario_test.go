@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"tei/internal/realization"
-	"tei/internal/security/legacyauthorization"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -31,12 +30,11 @@ func sessionReferenceRunner(t *testing.T) *referenceCommandScenarioRunner {
 }
 
 func sessionReferenceAdapters(runner *referenceCommandScenarioRunner) bindingAdapterResolverFunc {
-	authorization := legacyauthorization.Adapter{Store: runner.store, Rule: runner.authorization}
 	return bindingAdapterResolverFunc(func(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
 		if binding.Identity() != "order_entry/security.authorize" {
 			return nil, errors.New("unexpected authorization Binding")
 		}
-		return authorization, nil
+		return runner.currentAuthorizationAdapter()
 	})
 }
 

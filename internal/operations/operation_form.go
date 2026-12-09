@@ -40,8 +40,12 @@ type OperationForm struct {
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
 	// DetailSet is carried unchanged from the contract so a screen cannot present
 	// a multi-level save as detail-guarded when the contract states no guard.
-	DetailSet       *DetailSetContract `json:"detailSet,omitempty"`
-	AuthorityLimits []string           `json:"authorityLimits"`
+	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
+	// RelatedUpdateEffects is the operation-level related-update intent carried
+	// from the contract's attribute contract. The effects are declared for the
+	// operation (around its bound capability), not for one attribute.
+	RelatedUpdateEffects *RelatedUpdateEffectsFacet `json:"relatedUpdateEffects,omitempty"`
+	AuthorityLimits      []string                   `json:"authorityLimits"`
 }
 
 // FormField is one input control a screen renders.
@@ -105,18 +109,24 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 	declared := semanticTypeIndex(world)
 	keyNames := namesFor(contract.BusinessKey)
 	facets := attributeContractFacets(contract)
+	var relatedEffects *RelatedUpdateEffectsFacet
+	if contract.AttributeContract != nil {
+		effects := contract.AttributeContract.RelatedUpdateEffects
+		relatedEffects = &effects
+	}
 
 	out := OperationForm{
-		SchemaVersion: OperationFormSchemaVersion,
-		Effect:        "read-only",
-		Operation:     contract.Operation,
-		Title:         titleFor(contract),
-		Kind:          contract.Kind,
-		Target:        contract.Target,
-		BusinessKey:   keyNames,
-		Binding:       contract.Binding,
-		UpdateScope:   contract.UpdateScope,
-		DetailSet:     contract.DetailSet,
+		SchemaVersion:        OperationFormSchemaVersion,
+		Effect:               "read-only",
+		Operation:            contract.Operation,
+		Title:                titleFor(contract),
+		Kind:                 contract.Kind,
+		Target:               contract.Target,
+		BusinessKey:          keyNames,
+		Binding:              contract.Binding,
+		UpdateScope:          contract.UpdateScope,
+		DetailSet:            contract.DetailSet,
+		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{
 			"form-is-derived-from-the-operation-contract",
 			"form-is-not-execution-authority",

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -178,6 +179,10 @@ type graphArgs struct {
 	// graph is then read from the draft's Diagram content instead of a
 	// Workspace, and -workspace must not be given.
 	DiagramPath string
+	// DeclarationsPath names a JSON file carrying the declared coordinates,
+	// instants and clock that the geo and timeline layouts require. The file
+	// is read only when the layout needs it; the other layouts ignore it.
+	DeclarationsPath string
 }
 
 func (args graphArgs) hasSubjectFlags() bool {
@@ -222,6 +227,12 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 		if args.Padding < 0 {
 			return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -padding")
 		}
+		if args.Layout == "geo" || args.Layout == "timeline" {
+			if args.DeclarationsPath == "" {
+				return resultInvalidArgument(out, graphCommandName,
+					"graph -layout "+args.Layout+" draws declared values; name a JSON file with -declarations")
+			}
+		}
 	}
 	if !graphview.ValidFigure(graphview.Figure(args.Figure)) {
 		return resultInvalidArgument(out, graphCommandName,
@@ -233,17 +244,77 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 	}
 	report := graphReport{Scope: usedScope, Projection: projected}
 	if args.Layout != "" {
-		placement, err := graphview.Lay(graphview.LayoutRequest{
+		layoutRequest := graphview.LayoutRequest{
 			Projection: projected,
 			Layout:     args.Layout,
 			Bounds:     graphview.Bounds{Width: args.Width, Height: args.Height, Padding: args.Padding},
-		})
+		}
+		if args.Layout == "geo" || args.Layout == "timeline" {
+			declarations, err := readGraphDeclarations(args.DeclarationsPath)
+			if err != nil {
+				return resultLoadFailure(out, graphCommandName, err)
+			}
+			layoutRequest.CRS = declarations.CRS
+			layoutRequest.AxisOrder = declarations.AxisOrder
+			layoutRequest.Clock = declarations.Clock
+			// Resolve the declared subjects to the projection's nodes by
+			// matching scope, kind and ID. A declaration for a subject the
+			// projection does not show is out of scope and is silently ignored
+			// (the layout handles this the same way the Go API does).
+			for _, dp := range declarations.Positions {
+				layoutRequest.Positions = append(layoutRequest.Positions, graphview.DeclaredPosition{
+					Key: modelref.Key{Scope: dp.Scope, Subject: subject.Subject{Kind: dp.Kind, ID: dp.ID}},
+					X:   dp.X, Y: dp.Y,
+				})
+			}
+			for _, di := range declarations.Instants {
+				layoutRequest.Instants = append(layoutRequest.Instants, graphview.DeclaredInstant{
+					Key: modelref.Key{Scope: di.Scope, Subject: subject.Subject{Kind: di.Kind, ID: di.ID}},
+					At:  di.At,
+				})
+			}
+		}
+		placement, err := graphview.Lay(layoutRequest)
 		if err != nil {
 			return resultInvalidArgument(out, graphCommandName, err.Error())
 		}
 		report.Placement = &placement
 	}
 	return emitResult(out, resultEnvelope(graphCommandName, "", report), 0)
+}
+
+// graphDeclarationsFile is the shape of the JSON file the -declarations flag
+// names. Subjects are addressed by scope, kind and ID, so a caller never has
+// to know the projection's surface IDs.
+type graphDeclarationsFile struct {
+	CRS       string `json:"crs,omitempty"`
+	AxisOrder string `json:"axisOrder,omitempty"`
+	Clock     string `json:"clock,omitempty"`
+	Positions []struct {
+		Scope string  `json:"scope"`
+		Kind  string  `json:"kind"`
+		ID    string  `json:"id"`
+		X     float64 `json:"x"`
+		Y     float64 `json:"y"`
+	} `json:"positions,omitempty"`
+	Instants []struct {
+		Scope string  `json:"scope"`
+		Kind  string  `json:"kind"`
+		ID    string  `json:"id"`
+		At    float64 `json:"at"`
+	} `json:"instants,omitempty"`
+}
+
+func readGraphDeclarations(path string) (graphDeclarationsFile, error) {
+	var decl graphDeclarationsFile
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return decl, fmt.Errorf("graphview: read declarations file: %w", err)
+	}
+	if err := json.Unmarshal(raw, &decl); err != nil {
+		return decl, fmt.Errorf("graphview: parse declarations file: %w", err)
+	}
+	return decl, nil
 }
 
 // graphOperationJSON answers one walk over the typed graph.
