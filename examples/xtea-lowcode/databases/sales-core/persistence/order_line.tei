@@ -1,0 +1,19 @@
+persist sales_core.order_line {
+    database sales_core
+    semantic sales.order_line
+    table public.xtea_order_lines
+
+    column sales.order_line.order_line_id -> order_line_id storage int64 required
+    column sales.order_line.order_id -> order_id storage int64 required
+    column sales.order_line.quantity -> quantity storage decimal required
+    column sales.order_line.amount -> amount storage decimal optional
+
+    primary-key sales.order_line.order_line_id
+
+    foreign-key order_line_order {
+        source sales.order_line.order_id
+        references sales_core.order
+        target sales.order.order_id
+        on-delete cascade
+    }
+}

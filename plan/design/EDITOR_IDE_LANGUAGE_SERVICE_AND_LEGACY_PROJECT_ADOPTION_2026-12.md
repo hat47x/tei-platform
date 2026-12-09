@@ -139,6 +139,18 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 2. TEIのWorkspaceを隣に置いても、`dotnet build`の入力が変わらないこと。
 3. `TeiFailure`相当の失敗契約をC#へ写したとき、業務拒否と技術障害が別の軸で出ること（Java側の`TeiFailure.java.tmpl`と同じ四軸）。
 
+#### 5.4.2 E2の実IDE経由の適用の設計（設計・未検証）
+
+CLI入口（`tei rename-plan -apply`）は動いた。実IDE経由の適用は、**サーバは書かず、エディタが書く**形で設計する。これはLSPの自然な流れであり、TEIの原則（元のSourceと編集位置を保持する）と一致する。
+
+1. **計画はサーバが算出する**（`PlanRename`。全体か無か）。
+2. **計画をWorkspaceEditへ写す。** occurrenceのバイト区間は位置へ変換済み（`rangeToLSP`）なので、`documentChanges` の各編集は計画の `Text` から `To` への置換になる。
+3. **サーバは `workspace/applyEdit` でエディタに頼む。** エディタが自分のバッファへ適用し、保存する。**サーバは1バイトも書かない** — 読み取り専用の境界は、サーバが書かないという形で保たれる。書く権限はエディタの保存経路にあり、保存されたSourceは既存の意味受理と共有受理を通る。
+4. **計画はエディタのバッファに対して算出する。** diskのbytesではなく、didOpen/didChangeで保持している本文から計画する（Adapterは既に本文を保持する）。stale拒否（`ApplyRename` の `stale_plan`）の相当は、**計画を返す前に算出し直す**ことで満たされる。適用の瞬間にdiskが変わる道はエディタの保存であり、そこはエディタ自身の競合検出に任せる。
+5. **`Uncovered` がある計画はWorkspaceEditへ写さない。** 部分的な適用は、Subjectが二つの綴りで呼ばれるSourceを残す。`Complete: false` なら、未収載の場所を読むようエディタへ答える（計画は提示するが、applyEditは頼まない）。
+
+実行する環境が用意できた時点で、最初に確かめるのは**計画からWorkspaceEditへの写し**である（バイト区間から位置への変換は既存の `rangeToLSP` と同じ写像）。次に、実エディタでのF2が `applyEdit` を受け取り、バッファが変わることを確かめる。
+
 #### 5.4.1 失敗契約のC#への写し方（設計・未検証）
 
 Java側の`TeiFailure.java.tmpl`は四軸を一つの型に持つ。C#へ写すとき、**例外ではなくレコード**で写す。理由は二つある。
@@ -191,7 +203,7 @@ public sealed record TeiFailure(
 - **動く（D0、ブレークポイント相当の停止）**：`internal/execution.Breakpoints` が、**どの操作の前で止めるか**を名指す（行番号ではなく操作単位）。CLI入口は `tei run-plan -execute -breakpoint <operation>`（繰返し可能）である。**boundaryは止まった操作を1度も実行しない**（`PlanRunRequest.Breakpoints` の試験が確かめた）。`RunPlanWithBreakpoints` が止まり、**recordはそこまでに動いたStepを保持する**ので、同じrun keyで再実行すれば止まった位置の続きから始まる。止まったStepのdetailは「ブレークポイントで止まった」ことを名指し、**操作が拒んだのと区別できる**。呼出し側自身の停止理由はそのまま保たれる（ブレークポイントに付け替えない）。
 - **動く（D0、読んだ入力の型）**：`reads` が**宣言済み入力の型**を運ぶ（`std.identifier`・`std.text` など。capabilityの宣言そのもの）。**値と並べて型がある**のは、デバッガの変数ペインと同じ形である。この項目が存在する前に記録されたreadsには型が無く、それは「未記録」であり「型無し」ではない。
 - **動く（D0、判定の中身）**：`decision` が、**その操作が決めたこと**をboundary自身の言葉で運ぶ。capabilityが宣言して適用した効果（`effectKind`・`effectData`）と、独立観測の確認（`persistence`）。**デバッガのスタック相当は、フレームとその変更を示すものであり、これはStepごとのそれである。** リクエストで失敗したStepは決定を持たず、それは「決定なし」であり「決定不明」ではない。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の委譲と生成・C#の実行。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（§5.4.2に設計。CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の委譲と生成・C#の実行。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 
