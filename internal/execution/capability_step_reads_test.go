@@ -69,18 +69,27 @@ func TestAPlanStepRecordsWhatItsDeclaredInputsRead(t *testing.T) {
 	if len(reads) != 3 {
 		t.Fatalf("the step recorded %d reads, want 3: %+v", len(reads), reads)
 	}
-	// A read with a value is carried with the value.
+	// A read with a value is carried with the value and the declared type.
 	if reads[0].Name != "order" || reads[0].Value != "ORD-1" || reads[0].Unread {
 		t.Fatalf("the supplied read is wrong: %+v", reads[0])
+	}
+	if reads[0].Type != "std.identifier" {
+		t.Fatalf("the supplied read does not carry the declared type: %+v", reads[0])
 	}
 	// A read as empty is a value that was read, so Unread must stay false.
 	if reads[1].Name != "note" || reads[1].Value != "" || reads[1].Unread {
 		t.Fatalf("the empty read is wrong: %+v", reads[1])
 	}
+	if reads[1].Type != "std.text" {
+		t.Fatalf("the empty read does not carry the declared type: %+v", reads[1])
+	}
 	// Not read at all is a different statement from a value that was read as
 	// empty, and the value must stay empty.
 	if reads[2].Name != "coupon" || !reads[2].Unread || reads[2].Value != "" {
 		t.Fatalf("the unread input is wrong: %+v", reads[2])
+	}
+	if reads[2].Type != "std.code" {
+		t.Fatalf("the unread input does not carry the declared type: %+v", reads[2])
 	}
 }
 
