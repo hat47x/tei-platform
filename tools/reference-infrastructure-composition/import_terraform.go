@@ -91,6 +91,23 @@ func importTerraform(raw []byte) (Observation, error) {
 				if quoted := terraformFirstQuoted.FindStringSubmatch(trimmed); quoted != nil {
 					name = quoted[1]
 				}
+				if keyword == "module" {
+					// A module block is an asset identity even though its source
+					// and the resources it expands to are not read.
+					assetID := "module." + name
+					assets = append(assets, Asset{
+						ID:       assetID,
+						Type:     "module",
+						Category: "",
+						Origin:   "module",
+					})
+					unresolved = append(unresolved, Unresolved{
+						Code:    "IMPORT_MODULE_SOURCE_NOT_READ",
+						Subject: assetID,
+						Reason:  "the module source and the resources it expands to are not read",
+					})
+					break
+				}
 				subject := keyword + "." + name
 				unresolved = append(unresolved, Unresolved{
 					Code:    "IMPORT_CONSTRUCT_NOT_MAPPED",
