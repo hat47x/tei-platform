@@ -23,6 +23,7 @@
 | 11 | [ETLの最初の一巡（入力TSV→宣言→期待TSV）](etl-first-slice/README.md) | Goだけ | 入力TSVと期待TSVを固定し、宣言だけから同じ結果が得られることを**試験で**確かめる。未宣言通貨の拒否、入力切断時の非公開、二入口の出力digest一致も見る。**実DB・外部APIは使わない** |
 | 12 | [最初の外部接続を宣言する例](first-integration/README.md) | Goだけ | `effect-rule` が「何を・いつ・どの能力を介して」起こすかを宣言し、`integration-surface` がそれを読む。同じトリガに2つの規則が並ぶこと、**宛先・認証・再試行・冪等キー・配信確認は `not-derived`** であることを確かめる。**外部へは何も送らない** |
 | 13 | [決定表を書いて当てる](decision-table/README.md) | Goだけ | 業務の判断を決定表として書き、`decisions` で一覧し、`validate` で重複・抜けを確かめ、`decide` で一枚の記録に当てる。範囲を書き間違えたときに`DECISION_OVERLAP`が名指しされることも見る |
+| 14 | [規程ガバナンス（regulation-governance）の意味モデル](regulation-governance/README.md) | Goだけ | 組織規程・条項・業務方針・内部統制・適用範囲・期限付き例外・承認をData・Rule・決定表で書く。`validate` が規則の例を照合し、`decide` が「期限切れの例外は義務を覆わない」ことを表の行で示す。**実DB・実承認権限・実署名は範囲外** |
 
 ## 投影コマンドを実演する例
 
