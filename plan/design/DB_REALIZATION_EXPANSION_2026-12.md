@@ -1,0 +1,179 @@
+# 標準Query・Data Script・業務処理のDB実現展開（Native SQL・ストアドプロシージャ・DB関数）
+
+- 状態: **実装前設計＋実装済みの初回切片**。本文は、解くべき問題と契約を先に固定し、実装済みの範囲を「動く／試験だけ／未実装」で指示する。未採用の案を確定仕様として扱わない。
+- 対応課題: [#1121](https://github.com/hat47x/tei-platform/issues/1121)（段階的Lowering）、[#2622](https://github.com/hat47x/tei-platform/issues/2622)（Data Operations・2way SQLの多Provider契約）、[#2387](https://github.com/hat47x/tei-platform/issues/2387)（Query構造Explain）、[#4120](https://github.com/hat47x/tei-platform/issues/4120)（SQL/DDLの資格境界）、[#2586](https://github.com/hat47x/tei-platform/issues/2586)（製品Readの縦断）
+- 前提: [モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)、[DB Contract Query v1](DATABASE_CONTRACT_QUERY_V1_DESIGN.md)、[SQL方言の限界](SQL_DIALECT_LIMITATIONS_2026-11.md)、[ADR-0004](../adr/0004-source-to-canonical-traceability.md)
+- この文書の役割: 「標準の意味からDB内の実行へ展開する」機能について、**どの実行形を選べるか、選ぶときに何を保存しなければならないか、既存DB資産をどこまで再利用できるか、性能と保守性をどう主張できるか**の契約を置く。個別Issueの進捗や検証結果はIssueと`docs/status.md`へ戻し、ここでは重複させない。
+
+## 1. 何を解くか
+
+TEIには標準Query（Database Contract Queryのsignature）、標準Data Operations、業務処理（Function・Rule・RunPlan）の意味がある。実装の一部は既にある。
+
+| 既存の部品 | 何を保持するか | 何を保持しないか |
+| --- | --- | --- |
+| `internal/database.QueryContract`（`model.go`） | Query名、型付きinput（名前・型・NULL可否）、result Data、cardinality | 物理parameter名、raw列名、SQL本文、DB object |
+| `internal/realization.ContractQuerySQLRealization` | targetの同一性・provider・native SQL source・input→parameter写像・raw列→Semantic attribute写像 | 意味の正本、実行結果、権限、性能 |
+| `internal/driver/queryruntime/sql.Executor` | target+provider一致のrealizationを一つだけ選ぶ。複数・不在はerror | 意味同値、DB objectの内容、呼出しの成功 |
+| `internal/syntax` の `contract-query-sql-realization` | 上記の宣言をSource位置つきで読み込む | providerの実在、SQLの正当性、結果型 |
+| `internal/database/realization.ProviderCapabilitiesOf` | このbinaryが組み立てるprovider別capabilityと、無い理由 | 特定DBへの到達、実測性能 |
+
+足りないのは、**同じ標準Queryに対して「native SQL」「既存ストアドプロシージャ」「既存DB関数」が並立し得るという事実を扱う層**である。今はnative SQL realizationだけがあり、呼出し可能な既存DB資産を宣言する構文・同一性・選択規則・保守の判定が無い。また、realizationが「どのContract signatureに対して書かれたか」を宣言していないため、Contractが変わった後に**staleを判定できない**。
+
+したがって本設計は、新しい意味モデルや新しいSQLエンジンを作らない。既存の四つ（Contract signature、realization写像、Executor選択、provider capability）を、実行形と保守の軸で拡張する。
+
+## 2. 実行形（DBExecutionForm）と同一性
+
+実行形は三つに固定する。
+
+| 実行形 | 本文の正本 | TEIが宣言するもの | TEIが宣言しないもの |
+| --- | --- | --- | --- |
+| `native-sql` | Workspaceが保持するSQL source byte（または外部SQL file） | input→parameter写像、raw列→attribute写像 | SQLの意味同値、方言の正当性、性能 |
+| `stored-procedure` | **DBに既に在るprocedure body**（Workspace外） | provider、object identity、input→parameter写像、raw列→attribute写像 | bodyの内容、引数の順序、副作用、内部の読取範囲 |
+| `database-function` | **DBに既に在るfunction body**（Workspace外） | 同上 | 同上 |
+
+規則:
+
+1. **実行形はrealizationの同一性の一部であり、Queryの意味の同一性の一部ではない。** 同じContract Queryに三つのrealizationが並立してよい。
+2. realization identityは `target/sql/<provider>`（native SQL、既存互換）と `target/<form>/<provider>`（callable）で分ける。procedureとfunctionが同じQueryに同居しても衝突しない。
+3. native SQL realizationはsource byteを持ち、callable realizationはobject identityを持ち、**両方を同時に持たない**。二つの正本を持つrealizationは拒否する。
+4. callable realizationのobject identityは `schema.name` または `name` の**裸のobject名**である。`fn(:arg)` のような呼出し式や引数順を宣言に書かない。引数はinput→parameter写像で明示する。
+5. callable realizationは既存DB資産の**再利用の宣言**であり、bodyの意味受理ではない。bodyがContractと同値であることは、この層では証明しない（§4・§10）。
+
+## 3. 選択規則
+
+`tei db-realization-plan`（読み取り専用）は、targetとproviderの組ごとに候補を分類し、**選ばれるものを一つに決めるか、決められない理由を返す**。
+
+| 状態 | 意味 |
+| --- | --- |
+| `selected` | 実行可能な候補がちょうど一つ。`selected`にidentity・form・provider・（callableなら）object名を持つ |
+| `ambiguous` | 実行可能な候補が複数。どれも選ばない |
+| `declared-only` | 構造的に妥当なcallable候補だけがある。このbinaryにはcallable executorが無いので実行可能とは言わない |
+| `none` | 妥当な候補が無い。理由を名指しする |
+| `contract-not-found` | 候補が指すContract signatureをWorldから解決できない |
+
+規則:
+
+1. **暗黙のfallbackを禁止する。** providerが違う・formが違う・契約がstaleである候補へ黙って移らない。移れる候補が無ければ`none`と理由を返す。
+2. provider capability表（`ProviderCapabilitiesOf`）と**同じ表**で実行可能性を判定する。binaryが組み立てていない経路を計画が「実行可能」と言わない。
+3. **候補を落とすときは理由を名指しする。** 少なくとも `contract-not-found`、`contract-revision-stale`、`invalid-contract-mapping: …`、`provider-does-not-compose-contract-query-execution`、`no-callable-executor-is-composed-in-this-binary`。
+4. 並び順はidentityの辞書順で固定し、宣言順やmap順に依存しない（同じWorldから同じbyte列）。
+5. 計画は**実行ではない**。接続・procedure呼出し・SQL実行・性能測定を行わない。
+
+## 4. 意味保存の契約
+
+realizationがContractに接続されるとき、次の項目を**明示宣言**で満たす。名前の一致や型の見た目から補完しない。
+
+| 項目 | 契約 | 補完してはいけないこと |
+| --- | --- | --- |
+| inputの同定 | Contract input名→物理parameter名を一対一で宣言。input名とparameter名が同じでも省略しない | 同名からの暗黙接続、順序からの位置引数 |
+| NULL可否 | mappingのnullableがContract inputのnullableと一致する | 「NULLを渡せる」と「未指定」の混同 |
+| 欠落・明示NULL・値 | 実行時mapにkeyが無い＝不足（エラー）。keyがありnil＝明示NULL（nullableでのみ通る） | 不足をNULLへ、NULLを0や空へ |
+| result列 | raw列名→Semantic attributeを一対一で宣言。同じ列・同じattributeの重複を拒否 | raw列名やattribute名からの推測、`SELECT *`の位置対応 |
+| 重複 | 同じ物理parameter・同じraw列・同じattributeを二重に使わない | 片方を黙って選ぶ |
+| cardinality | `one`／`zero-or-one`／`many`はContractが決める。realizationは結果行数の契約を上書きしない | 「行が返った」ことをcardinality成立の証拠にする |
+| 取得範囲・順序・時刻・精度 | **realization宣言からは導出しない。** 必要なら別の契約（coverage・sort・時点・precision）で宣言する | SQLの見た目から全件性・順序保証・同時刻性を推定する |
+
+**この層が保証すること**は、宣言された写像がContract signatureと矛盾しないことまでである。
+**保証しないこと**は、次である。
+
+- native SQLの述語が完全にContractの意味と同値であること。
+- procedure/functionのbodyがContractと同じgrain・NULL・bag・順序を返すこと。
+- 実行結果が全件であること（RLS・LIMIT・内部述語・例外は宣言から見えない）。
+- 実DBへの到達、現在の権限、性能。
+
+反例（この設計が誤るとき）:
+
+1. 同じraw列名を持つ二つのresult mappingの片方を「近い方」として選ぶ。
+2. callable realizationの`fn(a,b)`を書いて引数順を宣言だと思う。
+3. `SELECT *`の列順とattribute宣言順が一致しているとみなす。
+4. Contractのinputにnullableを足した後、mappingのnullableを更新せずに「検証が通った」と読む（→§7のdriftで検出）。
+5. procedureが内部で`WHERE`を足しているのに、宣言の結果行数を全件と表示する。
+6. 同じtarget+providerに二つのrealizationがあり、片方を「新しい方」として自動選択する（→`ambiguous`）。
+
+## 5. 既存DB資産の再利用
+
+TEIが既存DB資産を再利用するときの境界:
+
+1. **bodyはDBの正本。** procedure/functionのbody、既存SQLファイルのbyteは、TEIが生成・改名・書き換えしない。TEIはobject identityと写像だけを持つ。
+2. **既存資産をTEI標準Queryへ「変換」しない。** 逆解析で得た候補は候補であり、業務意味の受理やContractの書き換えではない（ADR-0004）。
+3. **再利用は明示選択。** 既存資産はrealization宣言があって初めて候補になる。名前が似ているだけのDB objectを自動で候補にしない。
+4. **asset revisionは宣言であって観測ではない。** `asset-revision`はWorkspaceが主張する版であり、DBに実在するbodyのdigestをTEIが読んだ結果ではない。計画はこの区別をauthority limitsに載せる。
+5. **bodyの意味受理は別の受入。** 既存procedureを選択した実行がContractの意味を満たすかは、実DBの行・独立Expected・Consumer受領で別に検証する（#2586・#2514）。
+6. **移行・再生成は別契約。** Contractを変えたときにbodyを書き換えるか作り直すかは、DB移行・所有権・互換性（#4125・#4120）の判断であり、この層が自動で行わない。
+
+## 6. 性能
+
+性能は**宣言と実測を分ける**。
+
+1. 計画は「どの実行形が選ばれるか」を返すが、**速いという主張をしない。** 実行形の選択理由に性能を使うなら、同じDataset・同じWorkload・独立Expected・p50/p95の実測（#2018）を伴う。
+2. DB内処理（procedure/function・native SQL）とアプリ側処理の比較は、結果の同値性（NULL・bag・順序・粒度・時点・丸め）を先に確認してから行う。速いが結果が違う候補を「最適化」と呼ぶことを禁止する。
+3. 計画のauthority limitsに `performance-is-not-measured-here-and-a-form-choice-is-not-a-performance-claim` を載せる。
+4. 将来、実測を足すときも、計画と同じtarget+provider+form identityに結び、別Identityの測定結果を流用しない。
+
+## 7. 保守性
+
+Contractが変わったとき、realizationが**古い契約に対して書かれていた**ことを検出できる必要がある。
+
+1. `ContractSignature(contract)` は、Query名・型付きinput（名前・型・NULL可否）・result Data・cardinalityの決定的digest（`sha256:`）を返す。物理parameter名・raw列名・SQL byteは含めない（それらはrealization側の変更）。
+2. realizationは`contract-revision`を任意で宣言できる。計画は次の三状態を区別する。
+   - `current`: 宣言digestが現在のContractと一致。
+   - `stale`: 一致しない。**実行可能候補から外し、理由を名指しする。**
+   - `unbound`: 宣言が無い。**currentとは読まない。**
+3. **再生成を強制しない。** staleは「bodyを書き換えろ」ではなく「宣言と現在のContractを照合して、再利用してよいか決めよ」という信号である。
+4. **同じ変更で三つの正本を更新しない。** Contract signatureの変更、realizationの写像変更、bodyの変更は別の変更として扱い、どれが変わったかを計画が示す。
+5. 保守の入口は既存の`tei validate`・Source Index・CIへ載せる。第二の台帳や第二の検証エンジンを作らない。
+
+## 8. 初回切片（実装済みの範囲）
+
+初回切片は、**宣言を読んで計画を返す読み取り専用の層**に限定した。実行（callableの呼出し・native SQLの実行）は既存Executorの担当のままで、この切片は新しいExecutorを作らない。
+
+| 項目 | 状態 |
+| --- | --- |
+| `contract-query-stored-procedure-realization`／`contract-query-database-function-realization` のauthoring構文 | 実装済み（§9のCLIから到達可能） |
+| Worldへの`contractQueryCallableRealizations`の読込み・Source Indexへのauthoring位置の追跡 | 実装済み |
+| `DBExecutionForm`・`ContractQueryCallable`・`ContractQueryCallableRealization`と、native SQLと共有する写像検証 | 実装済み |
+| `ContractSignature`と`current`／`stale`／`unbound`の判定 | 実装済み |
+| `tei db-realization-plan` による (target, provider) ごとの選択・理由・authority limitsの投影 | 実装済み（試験だけ） |
+| callable realizationの実行（procedure/function呼出し） | **未実装**（このbinaryにはcallable executorが無い。計画は`declared-only`と答える） |
+| 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
+| 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
+| `tei validate`への計画違反（stale宣言など）の組み込み | **未実装**（計画が読取り専用で返す状態であり、保存を止める検査ではない） |
+
+## 9. 受入条件と独立Expected
+
+1. 同じContract Queryに対してnative SQLとprocedureを併記したWorldで、計画が**両方を候補として報告**し、実行可能なnative SQLだけを`selected`にする。procedureは`declared-not-executable`と理由つきで残る。
+2. native SQLだけのWorldで`selected`がちょうど一つ。二つにすると`ambiguous`で、どちらも選ばない。
+3. input写像が欠けたrealizationは`rejected`で、理由`invalid-contract-mapping`を持つ。これが`selected`へ昇格しない。
+4. `contract-revision`が現在digestと違うrealizationは`stale`として`rejected`。宣言が無い場合は`unbound`で、`current`とは表示しない。
+5. provider capability表に無いproviderのrealizationは`rejected`で、`provider-does-not-compose-contract-query-execution`を持つ。
+6. 宣言されたContract Queryにrealizationが一つも無い場合、フィルタ付きの計画は`none`と`no-realization-declared`を返す（黙って空にするのではない）。
+7. 同じWorldから同じ計画byte列が得られる（並び順はidentityの辞書順）。
+8. CLIの`-h`が引数と意味を説明し、`tei commands`の一覧と`acceptedCommands`が一致する（§8のCLI登録検査）。
+
+期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
+
+## 10. 主張しないこと
+
+- native SQL・procedure・functionのいずれも、**Contractの業務意味と同値であることをこの層は証明しない**。
+- 既存DB資産の再利用は、**現在のDB objectの存在・版・権限を観測した結果ではない**。
+- `selected`は「この候補が正しい」ではなく「宣言上、実行可能な候補がこれ一つ」である。
+- `current`は「今のDBと一致している」ではなく「宣言したContract signatureと現在のContractが一致している」。
+- 計画は性能を測っていない。実行形の選択を最適化の証拠にしない。
+- 実DBのprocedure/function呼出し、実Rowset、Consumer受領は、この切片の後にそれぞれ独立に受入れる（#2586・#2514）。
+
+## 11. 引継ぎ（次の作業候補）
+
+1. **callable executor**の追加。既存Executorと同じく、target+provider+formの完全一致で一つだけ選び、複数・不在はerrorにする。Runner interfaceはSQL固有の`ExecuteSQL`を流用せず、呼出し専用のRunnerを注入する（第二のSQL解釈器を作らない）。
+2. **実DBでのobject観測**。procedure/functionの存在・引数型・返却列を実カタログから観測し、宣言との差分を返す。これは§4の写像検証とは別の資格であり、実DB試験として#3270の棚卸しへ接続する。
+3. **性能の実測**。#2018のWorkloadで、native SQL／procedure／function／アプリ側処理のp50/p95を同じExpectedで比較する。結果同値性の検証と性能比較を同じ表に混ぜない。
+4. **`tei validate`への組み込み**。staleな`contract-revision`を保存時に拒否するか警告にするかはOwner判断。現時点では計画の読み取り専用状態であり、保存を止めない。
+5. **既存SQL fileのasset revision**。native SQLのsource digestはSource Indexの版で追える。procedure/functionのbodyはWorkspace外なので、asset revision宣言とDB観測を分ける（§5）。
+
+## 12. 実装位置（現行mainの読み取り）
+
+- `internal/database/model.go`（`QueryContract`・`QueryInput`・`ResultCardinality`）
+- `internal/realization/contract_query.go`（`ContractQueryTarget`）、`contract_query_sql.go`（native SQL realization）、`callable_realization.go`（本設計のcallable realization）、`mapping_validation.go`（実行形で共有する一つの写像規則）、`contract_signature.go`（digestとdrift）
+- `internal/syntax/contract_query_realization.go`（keywordで実行形を決めるdispatch）、`contract_query_callable_realization.go`（callable構文）
+- `internal/workspace/contract_query_sql_realization_loader.go`（両形式の読込み・authoring位置の追跡）
+- `internal/operations/db_realization.go`（読み取り専用の計画投影）、`cmd/tei/cli_db_realization_plan.go`（CLI入口）
+- `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
