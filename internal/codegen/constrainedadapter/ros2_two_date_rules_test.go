@@ -109,7 +109,11 @@ func TestROS2NodeJudgesTwoDateRules(t *testing.T) {
 
 	// Five records. The two rules differ exactly when counted-on is not there: the strict one is undecided, the lenient one satisfies. An unread counted-on is undecided for BOTH: `if present` speaks about records without a value, not about reads that have not happened.
 	records := []struct {
-		name, movedOn, countedOn, wantStrict, wantLenient string
+		name        string
+		movedOn     string
+		countedOn   string
+		wantStrict  string
+		wantLenient string
 	}{
 		{"moved-on before counted-on", "2026-04-01", "2026-04-03", "satisfied", "satisfied"},
 		{"moved-on on counted-on", "2026-04-03", "2026-04-03", "satisfied", "satisfied"},
