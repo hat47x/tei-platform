@@ -157,3 +157,27 @@ func TestInspectCRUDCellAtSnapshotPresenceIsLocalToSelectedPair(t *testing.T) {
 		t.Fatalf("missing operation endpoint or origin not exposed: %+v, %v", broken, err)
 	}
 }
+
+func TestInspectCRUDCellAtSnapshotDistinguishesAbsentPairFromEmptyDeclaration(t *testing.T) {
+	model := NewThreeElementModel("sparse", "Sparse")
+	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	before := ModelFingerprint(model)
+	if _, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order"); !errors.Is(err, ErrCRUDCellNotFound) {
+		t.Fatalf("undeclared pair should not be synthesized: %v", err)
+	}
+	model.CRUDDefinitions = []CRUDDefinition{
+		{ID: "empty", FunctionID: "submit", DataID: "order", Source: CRUDSourceDeclared},
+	}
+	if _, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order"); !errors.Is(err, ErrCRUDSnapshotStale) {
+		t.Fatalf("old snapshot accepted after declaration added: %v", err)
+	}
+	got, err := InspectCRUDCellAtSnapshot(model, ModelFingerprint(model), "submit", "order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.FunctionPresent || !got.DataPresent || got.Row.Create || got.Row.Read ||
+		got.Row.Update || got.Row.Delete || len(got.Facts) != 1 || got.Facts[0].DefinitionID != "empty" {
+		t.Fatalf("explicit empty declaration was lost or changed: %+v", got)
+	}
+}
