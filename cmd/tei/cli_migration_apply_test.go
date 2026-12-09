@@ -143,16 +143,24 @@ func TestMigrationApplyRefusesADestructivePlanWithoutConsent(t *testing.T) {
 			}
 		})
 	}
-	// With the consent flag the command gets past the scope check and fails
-	// later, at the connection, rather than refusing the plan.
+	// With the version named the command gets past the scope check and fails
+	// later, at the connection, rather than refusing the plan. The naming is
+	// per execution: the flag carries the version's ID, not a blanket consent.
 	path := writePlan(t, postgresPlan("sales_core", []string{`DROP TABLE "public"."sl_order"`}))
 	code, envelope := runMigrationApply(t, "-plan", path, "-confirm", "sales_core",
-		"-allow-destructive", "-apply", "-dsn", "postgres://127.0.0.1:1/none?sslmode=disable")
+		"-allow-destructive", "sales_core.1", "-apply", "-dsn", "postgres://127.0.0.1:1/none?sslmode=disable")
 	if code == 0 {
 		t.Fatal("a plan was applied without a reachable database")
 	}
 	if got := migrationErrorCode(envelope); got == resultCodeMigrationScopeRefused {
 		t.Fatalf("the consent flag did not get past the scope check: %+v", envelope)
+	}
+	// A different version's naming does not cover this one: the naming is per
+	// version, so a typo cannot read as another version's ID.
+	code, envelope = runMigrationApply(t, "-plan", path, "-confirm", "sales_core",
+		"-allow-destructive", "sales_core.2", "-apply", "-dsn", "postgres://ignored")
+	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
+		t.Fatalf("another version's naming covered this plan: code=%d envelope=%+v", code, envelope)
 	}
 }
 
@@ -274,8 +282,11 @@ func TestMigrationApplyIsDispatchedAndExplained(t *testing.T) {
 	}
 }
 
-// planIsDestructive reads the statement text, so a plan that drops something
-// is recognised even when its shape looks like an addition.
+// The destructive classification reads each statement's kind, so a statement
+// that mentions a destructive word inside a string literal or a comment is not
+// destructive, while one whose kind removes or overwrites something is —
+// whatever its letter case. A statement whose kind the provider cannot read is
+// destructive too, because hand-written SQL is never assumed safe.
 func TestPlanDestructiveDetection(t *testing.T) {
 	for _, trial := range []struct {
 		statement string
@@ -286,20 +297,29 @@ func TestPlanDestructiveDetection(t *testing.T) {
 		{`DROP TABLE "public"."t"`, true},
 		{`truncate "public"."t"`, true},
 		{`DELETE FROM "public"."t"`, true},
+		{`UPDATE "public"."t" SET "a" = 'x'`, true},
+		{`INSERT INTO "public"."t" ("a") VALUES ('drop delete update truncate')`, false},
+		{`-- DROP TABLE would be destructive here
+CREATE TABLE "public"."t" ("a" text)`, false},
+		{`SELECT 'delete from nowhere'`, false},
+		{`GRANT SELECT ON "public"."t" TO reader`, false},
+		{`smash the table somehow`, true},
 	} {
-		definition := postgresPlan("sales_core", []string{trial.statement})
-		got, err := planIsDestructive(definition)
+		offending, err := migration.DestructiveStatements(environment.ProviderPostgres,
+			"classified", []string{trial.statement})
 		if err != nil {
 			t.Fatal(err)
 		}
+		got := len(offending) != 0
 		if got != trial.want {
 			t.Fatalf("%q destructive=%v, want %v", trial.statement, got, trial.want)
 		}
 	}
-	// A plan with no statement is not destructive.
-	got, err := planIsDestructive(migration.Definition{Realizations: []migration.Realization{{Provider: environment.ProviderPostgres}}})
-	if err != nil || got {
-		t.Fatalf("an empty plan: destructive=%v err=%v", got, err)
+	// A version with no statement has nothing to classify.
+	offending, err := migration.DestructiveStatements(environment.ProviderPostgres,
+		"classified", nil)
+	if err != nil || len(offending) != 0 {
+		t.Fatalf("an empty version: offending=%+v err=%v", offending, err)
 	}
 	_ = schemadiff.Diff{}
 }

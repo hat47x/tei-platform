@@ -163,7 +163,11 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
 		t.Fatalf("an undeclared version was not reported: %+v", envelope)
 	}
 
-	// A destructive declaration without the consent flag.
+	// A destructive declaration is refused unless this execution names the
+	// version. The refusal happens with the database open, because the
+	// exception — starting from an empty database — can only be granted by
+	// looking at the database; this target holds a table, so it is not empty
+	// and the naming is required (ADR-0049, decision 3).
 	destructiveRoot := writeDeclarationProbeWorkspace(t, `migration 20261209_004 {
     database sales_core
     recovery forward-fix
@@ -173,15 +177,23 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
     }
 }
 `)
+	probe := realMigrationApplyDatabase(t)
+	if _, err := probe.Exec(`create table if not exists "public"."held_probe" ("probe_id" text)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = probe.Exec(`drop table if exists "public"."held_probe"`) })
 	code, envelope = runMigrationApply(t,
 		"-workspace", destructiveRoot,
 		"-version", "20261209_004",
 		"-confirm", "sales_core",
 		"-apply",
-		"-dsn", "postgres://ignored",
+		"-dsn", os.Getenv("TEI_TEST_POSTGRES_DSN"),
 	)
 	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
 		t.Fatalf("a destructive declaration was not refused: %+v", envelope)
+	}
+	if message := migrationErrorMessage(envelope); !strings.Contains(message, "20261209_004") || !strings.Contains(message, "DROP") {
+		t.Fatalf("the refusal does not name the version and the statement: %q", message)
 	}
 
 	// -plan and -workspace are exclusive: a caller never wonders which ran.

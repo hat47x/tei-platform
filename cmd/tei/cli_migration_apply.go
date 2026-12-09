@@ -32,10 +32,12 @@ type migrationApplyArgs struct {
 	// command only reports what would run, so a caller has to say twice that
 	// it means to change the database.
 	apply bool
-	// allowDestructive lets a plan that drops or narrows something through.
-	// A destructive step is refused by default because the plan alone does
-	// not show whether the current rows survive it.
-	allowDestructive bool
+	// allowDestructive names the versions whose destructive statements this
+	// one execution may run. A destructive version is refused by default
+	// because the version's text alone does not show whether the current rows
+	// survive it; naming the version says the caller has read it. The naming
+	// is per execution and is recorded nowhere (ADR-0049, decision 3).
+	allowDestructive versionFlags
 	// confirm names the database instance the caller believes it is
 	// changing. The command refuses when the plan names another one, so a
 	// stale plan cannot be applied to the wrong database.
@@ -144,13 +146,19 @@ func runMigrationApplyCommand(args []string, out io.Writer) (int, error) {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
 			fmt.Errorf("the plan's provider is %s; migration-apply executes PostgreSQL plans only", identity.Provider)), 1)
 	}
-	destructive, err := planIsDestructive(definition)
+	var blocks []string
+	for _, realization := range definition.Realizations {
+		blocks = append(blocks, realization.Statements...)
+	}
+	offending, err := migration.DestructiveStatements(environment.DatabaseProvider(identity.Provider),
+		definition.ID, blocks)
 	if err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeInputLoadFailed, err), 2)
 	}
-	if destructive && !cli.allowDestructive {
+	if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
-			errors.New("the plan drops or narrows something; -allow-destructive is required because the plan alone does not show whether the current rows survive it")), 1)
+			fmt.Errorf("the plan carries statements that remove or overwrite what the database holds, or that this provider cannot classify; name this plan with -allow-destructive %s because the plan alone does not show whether the current rows survive it:\n%s",
+				definition.ID, migration.DescribeDestructive(offending))), 1)
 	}
 
 	result := migrationApplyResult{
@@ -266,27 +274,6 @@ func migrationPlanIdentity(definition migration.Definition) (migrationApplyPlanI
 	return migrationApplyPlanIdentity{ID: definition.ID, Database: string(definition.Database), Provider: provider}, nil
 }
 
-// planIsDestructive reports whether the plan drops or narrows something. The
-// statement text is read rather than a flag on the Definition, because the
-// Definition has no such flag: whether a step removes data is a property of
-// the SQL, and the plan does not restate it.
-func planIsDestructive(definition migration.Definition) (bool, error) {
-	for _, realization := range definition.Realizations {
-		for _, statement := range realization.Statements {
-			upper := strings.ToUpper(statement)
-			for _, word := range []string{"DROP ", "TRUNCATE ", "DELETE "} {
-				if strings.Contains(upper, word) {
-					return true, nil
-				}
-			}
-			// ALTER TABLE ... ALTER COLUMN ... SET NOT NULL can fail on
-			// existing rows, but it neither drops nor narrows the type, so it
-			// is not counted as destructive here.
-		}
-	}
-	return false, nil
-}
-
 // plannedStatements returns the statements the plan would run, so a caller
 // that has not applied yet still sees exactly what would change.
 func plannedStatements(definition migration.Definition) []string {
@@ -324,7 +311,7 @@ func migrationApplyFlagSet(args *migrationApplyArgs) *flag.FlagSet {
 	fs.StringVar(&args.planPath, "plan", "", "migration Definition JSON written by plan-migration")
 	fs.StringVar(&args.dsn, "dsn", "", "PostgreSQL DSN; required with -apply")
 	fs.BoolVar(&args.apply, "apply", false, "execute the plan; without it the command only reports what would run")
-	fs.BoolVar(&args.allowDestructive, "allow-destructive", false, "allow a plan that drops or narrows something")
+	fs.Var(&args.allowDestructive, "allow-destructive", "allow this execution to run the named version's destructive statements; repeat the flag per version")
 	fs.StringVar(&args.confirm, "confirm", "", "the database this migration is allowed to change; must equal the migration's database")
 	fs.StringVar(&args.workspace, "workspace", "", "apply the migration this Workspace declares instead of a plan file; requires -version")
 	fs.StringVar(&args.version, "version", "", "with -workspace, the declared migration ID to apply")

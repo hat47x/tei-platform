@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -44,10 +43,14 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 			fmt.Errorf("the declared migration names database %s but -confirm names %s; a migration is applied only to the database it was declared for",
 				definition.Database, cli.confirm)), 1)
 	}
-	destructive := declaredIsDestructive(definition)
-	if destructive && !cli.allowDestructive {
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
-			errors.New("the declared migration drops or narrows something; -allow-destructive is required because the declaration alone does not show whether the current rows survive it")), 1)
+	// The classification needs no connection, so it runs before the report and
+	// the apply branches: a report of a destructive version names the
+	// statements too, so the caller learns the naming requirement before they
+	// execute anything.
+	offending, err := migration.DestructiveStatements(environment.ProviderPostgres,
+		definition.ID, declaredBlocksOf(definition))
+	if err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
 	}
 	result := migrationApplyResult{
 		Planned: migrationApplyPlanIdentity{
@@ -57,6 +60,11 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		Boundary:   migrationApplyBoundary,
 	}
 	if !cli.apply {
+		if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {
+			return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
+				fmt.Errorf("migration %s carries statements that remove or overwrite what the database holds, or that this provider cannot classify; executing it will require -allow-destructive %s:\n%s",
+					definition.ID, definition.ID, migration.DescribeDestructive(offending))), 1)
+		}
 		return emitResult(out, resultEnvelope("migration-apply", "declared-plan", result), 0)
 	}
 	if strings.TrimSpace(cli.dsn) == "" {
@@ -95,6 +103,23 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
 			fmt.Errorf("migration %s was applied to %s with checksum %s but the declaration now has checksum %s; the declaration changed after it ran, so applying it would be a different migration under the same name",
 				definition.ID, definition.Database, state.AppliedChecksum, state.RepositoryChecksum)), 1)
+	}
+	// The destructive gate carries one exception that needs the database:
+	// starting from an empty database — no history and no tables — a version
+	// cannot destroy anything that pre-existed the run, so naming the version
+	// is not required (ADR-0049, decision 3). The gate sits after the
+	// already-applied checks, so a second run of a destructive version is
+	// refused for the earlier reason, not for the naming.
+	if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {
+		emptyStart, err := emptyTargetDatabase(context.Background(), conn, history)
+		if err != nil {
+			return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
+		}
+		if !emptyStart {
+			return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
+				fmt.Errorf("migration %s carries statements that remove or overwrite what the database holds, or that this provider cannot classify; name this version with -allow-destructive %s because the version's text alone does not show whether the current rows survive it:\n%s",
+					definition.ID, definition.ID, migration.DescribeDestructive(offending))), 1)
+		}
 	}
 	// The whole declaration and its record land in one transaction or none of
 	// it does. A declaration whose second statement fails must not leave the
@@ -164,22 +189,6 @@ func declaredMigration(loaded workspace.Result, version string) (migration.Defin
 }
 
 // declaredIsDestructive reports whether a declared migration drops or narrows
-// something. The SQL text is read, because a declaration has no flag saying so.
-func declaredIsDestructive(definition migration.Definition) bool {
-	for _, step := range definition.Steps {
-		if step.SQL == nil {
-			continue
-		}
-		upper := strings.ToUpper(step.SQL.Source)
-		for _, word := range []string{"DROP ", "TRUNCATE ", "DELETE "} {
-			if strings.Contains(upper, word) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // declaredStatementsOf returns the SQL the declaration carries, for a report.
 func declaredStatementsOf(definition migration.Definition) []string {
 	var out []string
