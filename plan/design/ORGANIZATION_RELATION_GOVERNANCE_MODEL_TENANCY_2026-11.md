@@ -4,6 +4,27 @@ What-if世界、E2実Read、テナント接続、商用製品との差分。
 
 このファイルは [組織関係・時点・統制の標準意味モデル](ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md) の一部です。位置づけ・状態・関連する正本と担当は、その入口を正とします。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [55. 組織TransitionのWhat-ifを独立世界として扱う：採用世界・提案差分・Rule評価・実Effectを混同しない（2026-11-03、組織AI/Capacity/SHO/EKI横断、採用前）](#55-組織transitionのwhat-ifを独立世界として扱う採用世界提案差分rule評価実effectを混同しない2026-11-03組織aicapacityshoeki横断採用前)
+- [56. 組織E2にSQLを必須化しない：宣言済みData/Relationから実Function Data Contextへ（2026-11-03、#1126/#2622/#2506/#2586との横断受入案）](#56-組織e2にsqlを必須化しない宣言済みdatarelationから実function-data-contextへ2026-11-031126262225062586との横断受入案)
+- [57. 組織Domain ProfileとAI支援によるPlugin接続（2026-11-03、採用前）](#57-組織domain-profileとai支援によるplugin接続2026-11-03採用前)
+- [58. 組織によるレコード可視性・参照専用を広域設定する：再帰Relation、例外、実Host認可を別契約にする（2026-11-03、#2386／Plugin横断、採用前）](#58-組織によるレコード可視性参照専用を広域設定する再帰relation例外実host認可を別契約にする2026-11-032386plugin横断採用前)
+- [59. 現物TEIでRecord→OrgUnitを保持する：構造関係からPolicy/Grantを生成しない（2026-11-03、§58のE0から実Native E1への限定接続）](#59-現物teiでrecordorgunitを保持する構造関係からpolicygrantを生成しない2026-11-0358のe0から実native-e1への限定接続)
+- [60. 表示後の組織・Policy・Grant変更：後着ResponseとConsumer資格を現在に束縛する（2026-11-03、#2582/#2506/#2516/#2631横断、採用前）](#60-表示後の組織policygrant変更後着responseとconsumer資格を現在に束縛する2026-11-032582250625162631横断採用前)
+- [61. 同じ組織意味でもSource原文が変わる：Read/Policy/Consumer資格の選択的再確認（2026-11-04、Source Index/Org E1/外部Import/AI-firstテスト横断）](#61-同じ組織意味でもsource原文が変わるreadpolicyconsumer資格の選択的再確認2026-11-04source-indexorg-e1外部importai-firstテスト横断)
+- [62. Source・World・Operation三者の同値性は別：移動・ABA・関係多重度の実Go負例（2026-11-04、#2600/#2582/#2811/#2586横断、E1実証）](#62-sourceworldoperation三者の同値性は別移動aba関係多重度の実go負例2026-11-042600258228112586横断e1実証)
+- [63. 組織モデルから実Provider・Commandへ：DB選択と二つのABAを別々に検収する（2026-11-05、#2860/#2862/#2853/#2854/#2822横断、採用前）](#63-組織モデルから実providercommandへdb選択と二つのabaを別々に検収する2026-11-0528602862285328542822横断採用前)
+- [64. 組織Profileの凝集Bundleと未利用モジュールの非干渉：Source選択・Capability・Build含有・実行資格を分ける（2026-11-05、#951/#1130/#2600横断）](#64-組織profileの凝集bundleと未利用モジュールの非干渉source選択capabilitybuild含有実行資格を分ける2026-11-0595111302600横断)
+- [65. 組織Case移管の実行前条件は『チェックがある』ではなく『必須チェックが揃っている』（2026-11-06、#1130/#1129/#2564/#1174/#2882横断、採用前）](#65-組織case移管の実行前条件はチェックがあるではなく必須チェックが揃っている2026-11-0611301129256411742882横断採用前)
+- [66. 組織Caseを横断System Compositionの受入へ接続する：必要条件Closure・時間・Role・Plugin・DB移行（2026-11-06、採用前）](#66-組織caseを横断system-compositionの受入へ接続する必要条件closure時間roleplugindb移行2026-11-06採用前)
+- [67. 組織再編時の未決事項・判断・責任引継ぎ：直接Relationと実体化Relation、歴史的判断と現在資格（2026-11-06、採用前）](#67-組織再編時の未決事項判断責任引継ぎ直接relationと実体化relation歴史的判断と現在資格2026-11-06採用前)
+- [68. 実Provider Readへの接続を最初の製品受入とする：Source・Context・Claim・独立Expected（2026-11-06、採用前）](#68-実provider-readへの接続を最初の製品受入とするsourcecontextclaim独立expected2026-11-06採用前)
+- [69. 組織分割・統合時の業務責任：後継組織、未決案件、実行資格の非自動継承（2026-11-06、採用前）](#69-組織分割統合時の業務責任後継組織未決案件実行資格の非自動継承2026-11-06採用前)
+- [70. 組織モデリングとマルチテナントの一体設計：共有する意味と独立する分離保証（2026-11-06、採用前）](#70-組織モデリングとマルチテナントの一体設計共有する意味と独立する分離保証2026-11-06採用前)
+
 ## 55. 組織TransitionのWhat-ifを独立世界として扱う：採用世界・提案差分・Rule評価・実Effectを混同しない（2026-11-03、組織AI/Capacity/SHO/EKI横断、採用前）
 
 ### 55.1 組織AIは「提案の可視化」と「実際の発令」を一工程にしない

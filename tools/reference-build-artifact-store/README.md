@@ -6,6 +6,27 @@ Build / Runtime Lockが固定したSHA-256 digestからexact artifact bytesを�
 
 production Artifact Registry、cache、Acceptance Authorityではありません。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [Identity](#identity)
+- [Layout](#layout)
+- [Put](#put)
+- [Get](#get)
+- [Bounded Reference profile](#bounded-reference-profile)
+- [Authority](#authority)
+- [Artifact Set](#artifact-set)
+- [非目標](#非目標)
+- [Filesystem boundary](#filesystem-boundary)
+- [Build Lock bridge](#build-lock-bridge)
+- [Evidence runner](#evidence-runner)
+- [選択済み取得サービスと実CASの横断試験（Issue #1570）](#選択済み取得サービスと実casの横断試験issue-1570)
+- [時間差の競合の試験（Issue #1149）](#時間差の競合の試験issue-1149)
+- [Build出力集合の公開と再確認（#1105・PoC補完）](#build出力集合の公開と再確認1105poc補完)
+- [Registry E1-A：別ProcessのPublication P→Consumer C（局所Reference）](#registry-e1-a別processのpublication-pconsumer-c局所reference)
+- [Registry E1-B：HTTP Loopback配布面→別Process Consumer C（transport-only）](#registry-e1-bhttp-loopback配布面別process-consumer-ctransport-only)
+
 ## Identity
 
 ```text
