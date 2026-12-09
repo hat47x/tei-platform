@@ -41,6 +41,14 @@ func TestDecideBatchFeedDecidesEachRecordIndependently(t *testing.T) {
 		parseFeedForTest(t, "sales.rate=band"), "json", &out); err != nil {
 		t.Fatalf("decide: %v", err)
 	}
+	// The batch report rides inside the v1 response envelope (order 6 of #6961).
+	var response v1Response
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+		t.Fatalf("the response is unreadable: %v\n%s", err, out.String())
+	}
+	if response.SchemaVersion != decideSchemaVersionLiteral || !response.OK || response.Error != nil {
+		t.Fatalf("response = %+v, want the decide v1 success envelope", response)
+	}
 	var report struct {
 		Counts struct {
 			Matched   int `json:"matched"`
@@ -61,8 +69,8 @@ func TestDecideBatchFeedDecidesEachRecordIndependently(t *testing.T) {
 			} `json:"predecessors"`
 		} `json:"records"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-		t.Fatalf("the JSON is unreadable: %v\n%s", err, out.String())
+	if err := json.Unmarshal(response.Result, &report); err != nil {
+		t.Fatalf("result is unreadable: %v\n%s", err, response.Result)
 	}
 	// Every record is below or above 10000, so every one matches.
 	if report.Counts.Matched != 3 {
@@ -115,6 +123,13 @@ func TestDecideBatchWithoutFeedSaysUndecided(t *testing.T) {
 	if err := runDecideRecordsCommand(root, "sales.final_rate", recordsPath, nil, "json", &out); err != nil {
 		t.Fatalf("decide: %v", err)
 	}
+	var response v1Response
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+		t.Fatalf("the response is unreadable: %v\n%s", err, out.String())
+	}
+	if response.SchemaVersion != decideSchemaVersionLiteral || !response.OK || response.Error != nil {
+		t.Fatalf("response = %+v, want the decide v1 success envelope", response)
+	}
 	var report struct {
 		Counts struct {
 			Undecided int `json:"undecided"`
@@ -124,8 +139,8 @@ func TestDecideBatchWithoutFeedSaysUndecided(t *testing.T) {
 			Unread  []string `json:"unread"`
 		} `json:"records"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-		t.Fatalf("the JSON is unreadable: %v\n%s", err, out.String())
+	if err := json.Unmarshal(response.Result, &report); err != nil {
+		t.Fatalf("result is unreadable: %v\n%s", err, response.Result)
 	}
 	if report.Counts.Undecided != 1 {
 		t.Fatalf("undecided = %d, want 1", report.Counts.Undecided)
