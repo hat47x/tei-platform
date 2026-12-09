@@ -199,6 +199,37 @@ effect-rule stock.stock_count.adjusts_on_hand {
 - **負例（繰り上げ）**: 解放が待ちの列をスキップすると、解放の事例が **FAIL** する。
 - 消費の宣言により、出入庫の表に任意の `reservation_id` 列が加わった（persistence・生成DDL・スライスの fixture が追随）。
 
+## 確定後に動く派生（after-commit）を実測する
+
+in-transaction の規則（現在高の更新・待ちの消化・引当の消費）に続き、**確定の後に別の取引で動く派生**を業務例として実測する。在庫行の投影 `lastMovementOn`（この行に最後に記録された入出庫の日付）は、原子性に関わらない値なので、確定の後に遅れて動いてよい。
+
+```tei
+capability stock.stock_item.project_last_movement {
+    input movement stock.movement
+    outcome projected stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.movement.projects_last_movement {
+    on capability stock.movement.record
+    stage after-commit
+    effect update stock.stock_item
+    via capability stock.stock_item.project_last_movement
+}
+```
+
+**実測（実PostgreSQL 17.12・使い捨てDB）**——製品の `execution.RunEffect`・effectlog journal・独立した観測をそのまま通す:
+
+| 事例 | 期待 | 結果 |
+| --- | --- | --- |
+| 記録を確定した後に派生を実行 | journal の受領に `Succeeded` と `Observed` が両方立つ。**投影の値は観測側が独立に導出した値**（この倉庫×SKUに記録された最新の入出庫日）と一致する | PASS |
+| 派生ができないとき（未知の在庫行） | **記録の確定は戻らない**。journal に失敗が記録され、投影の値は古いまま残る（遅れる） | PASS |
+| 無人実行の前提条件 | 観測なしでは after-commit の効果は「観測できない」として**実行が止まる**。観測を渡すと進む（`execution.EffectPreconditions` を実測） | PASS |
+
+- **派生の規則は Workspace から読む**。試験が自分で規則を組み立てると、自分の写しを測ることになる。
+- 観測は「書込み側の報告」ではない: journal の受領と、独立した読み取りで導出した期待の一致の両方が立って初めて `Observed` になる。
+
 ## 宣言と実書込みは同じ能力を指している（縦断）
 
 スライスが呼ぶ能力は、在庫台帳が宣言する能力と**名前も effect も**同じでなければならない。ずれても他の試験は通ってしまう（どれも Workspace を読まないため）ので、`capability_contract_test.go` が読む。
@@ -252,10 +283,10 @@ TEI_STOCK_MOVEMENT_PG_DSN='...' ./sms -mode record -movement 201 -warehouse 1 \
 
 - **製品のCLI・Studio・Webからの書込みではない。** このスライスは `effectcommit.Runner` を直接呼ぶ参照ツールである。
 - **在庫の現在高の更新は、所有者の処理が行う。** 製品CLI・Studioが `in-transaction` の effect rule を適用する経路は無い（`RunEffect` は `after-commit`／`compensation` だけを扱い、`in-transaction` は拒否する）。宣言は読め、投影もされるが、実行は能力の実装が同じ取引の中で行う——このスライスの所有者の処理がそうしている。
-- **派生と補償の両方ではない。** 現在の実装は「記録と現在高を同じ取引で書き、失敗すれば両方とも戻す」**原子的な更新**である。`after-commit` のように記録の後で別取引で現在高を動かす派生や、記録=":成功"だが現在高の更新が失敗したときの補償（取り消し記録）は実装していない。
+- **補償（compensation）は未実測。** after-commit の派生（投影）は上の節で実測した。記録=":成功"だが後続が失敗したときの補償（取り消し記録）は、製品の `CompensationsFor` と RunPlan の機構があるが、業務例ではまだ実測していない。
 - **出荷は引当の全量を一度に出す。** 部分出荷（引当の一部だけ出荷し、残りを placed に保つ）は宣言していない。
 - **本番の権限・認可・耐久性を確かめていない。** 所有者のルーチンは固定フィクスチャで、配備先が設置・検証するもの。`Grant` の実値もこのスライスが渡す。
-- **並行実行を確かめていない。** 1接続・逐次のみ。
+- **並行実行は引当で実測済み。** 残り1個への同時引当を2接続で同時提出し、排他の単位ごとの結果を独立した読取りで確かめた（「引当（reservation）」の節）。入出庫・棚卸の経路は1接続・逐次のままである。
 - **製品の Application Pattern（command）への接続は宣言済み。** `stock_ledger.record_movement`（command Pattern）と `realize stock.movement.record with custom go` が Workspace にあり（PR #7244）、契約の試験（`capability_contract_test.go`）が宣言と書込みの一致を確かめる。実書込み自体はこのスライスが Runner を直接呼ぶ参照実装である。
 
 ## 関連

@@ -419,6 +419,28 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 [PR #8114](https://github.com/hat47x/tei-platform/pull/8114) が持ちます。
 実DBの行から事実を導く経路は `tei view -environment` です。
 
+### 13.7 事実の導出を宣言する（`derives`）
+
+決定表の入力のうち真偽値のものは、**どの規則から導くかを宣言**できます。宣言は
+表の mark に書き、新しい演算子や推論器は作りません。
+
+```markdown
+<!-- tei: decision of governance.exception_coverage unique derives exception_granted from governance.exception.approved_on_is_stated -->
+| exception_granted | exception_in_period | answer |
+| --- | --- | --- |
+| true | true | "exception-covers" |
+```
+
+- `derives <input> from <rule>` は、その入力（`truth`）を既存規則の三値評価
+  （`satisfied`／`not-satisfied`／未決）に写します。規則を複数書くとANDです。
+- 導出できるのは**表が持つ真偽値の列**だけです。表に無い入力・真偽値でない入力・
+  Workspaceが宣言していない規則を名指す宣言は、読み込み時に拒否されます。
+  同じ入力に2つの導出を書くことも拒否されます。
+- **宣言の無い入力は導出しません。** `-values` で呼出し側が与えるか、未決のまま
+  残します。既定値で埋めません。
+- この節が定めるのは宣言の読み取りと解決までです。`tei decide -record` が記録から
+  事実を導く実行は [#8141](https://github.com/hat47x/tei-platform/issues/8141) が
+  持ちます。実DBの行から導く経路は `tei view -environment` です。
 ### 13.7 順序つきの決定を試す
 
 決定どうしに順序がある形も、同じ通しで試せます。**先の決定が答えた値を、後の決定が入力として受け取る**形です。二枚の表と、二つの演算子を用意します。
@@ -486,3 +508,16 @@ sales.final_rate	row 4	answer 40
 
 **下の出力は実物の `tei` で走らせた結果です。** 順序の意味（表の `after ... takes`）・実DBの行への適用・環になったときの指摘は、§6・§8.6・§10 に載っています。
 
+### 13.8 記録から導いて答える（	ei decide -record）
+
+`ash
+tei decide -workspace examples/regulation-governance \
+  -operator governance.exception_coverage \
+  -record record.json \
+  -values exception_in_period=true,exception_scope_matches=true
+`
+
+- -record <file> は一つの記録（canonical属性ID→値のJSONオブジェクト）。表が宣言した導出だけを評価し、導出の無い入力は -values で与えるか未決のまま残す。
+- 同じ入力を -record の導出と -values の両方で与えると拒否される。入力の出所は一つ。
+- 記録が値を持たない属性（キー欠落）は未読であり alse に丸めない。空文字は「記録は読めたが値が無い（null）」で、存在規則は不成立になる。
+- 答えは判断であり実行許可ではない（uthorityLimits）。

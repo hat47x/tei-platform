@@ -2065,3 +2065,126 @@ func TestAnySomeRowOperatorCasesFollowTheContract(t *testing.T) {
 		})
 	}
 }
+
+// atMostLengthFixture builds one hand model for a text at-most-length rule:
+// the note Data owns the subject and the rule assigns the limit value.
+func atMostLengthFixture(limitValue string) workspace.Result {
+	return workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.note",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.note.text", TypeRef: "std.text"},
+						{ID: "probe.note.length", TypeRef: "std.integer"},
+					},
+				},
+			},
+			Validations: []semantic.Validation{
+				{
+					ID: "probe.note.short_enough", Symbol: "short_enough", Kind: semantic.ValidationOperator,
+					Attribute: "probe.note.text", Operator: "probe.at_most_length",
+					Inputs: []semantic.ValidationInputAssignment{{Name: "limit", Value: limitValue}},
+				},
+			},
+			Operators: []semantic.Operator{{
+				ID: "probe.at_most_length", Symbol: "at_most_length",
+				Input: semantic.OperatorInputText,
+				Inputs: []semantic.OperatorInputDeclaration{
+					{Name: "value", Type: semantic.OperatorInputText},
+					{Name: "limit", Type: semantic.OperatorInputNumber},
+				},
+			}},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: "probe.at_most_length", Implementation: "tei.text.at-most-length"},
+		},
+	}
+}
+
+// TestTextAtMostLengthRuleCasesFollowTheContract pins the cases of a
+// text at-most-length rule: the exact declared count holds, the empty text
+// holds, one character more is the counterexample, and a record without a value
+// is undecided.
+func TestTextAtMostLengthRuleCasesFollowTheContract(t *testing.T) {
+	report, err := modelcases.Generate(atMostLengthFixture("5"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := map[string]int{}
+	for _, dataset := range report.Datasets {
+		for _, c := range dataset.Cases {
+			for _, expectation := range c.Expectations {
+				if expectation.RuleID == "probe.note.short_enough" {
+					notes[c.Class+" "+expectation.Expected]++
+				}
+			}
+		}
+	}
+	if notes["boundary "+modelcases.ExpectSatisfied] != 2 {
+		t.Fatalf("boundary cases = %v", notes)
+	}
+	if notes["abnormal "+modelcases.ExpectNotSatisfied] != 1 {
+		t.Fatalf("abnormal cases = %v", notes)
+	}
+	if notes["undecided "+modelcases.ExpectUndecided] != 1 {
+		t.Fatalf("undecided cases = %v", notes)
+	}
+	if report.Verification.Disagrees != 0 {
+		t.Fatalf("verification disproved a case: %+v", report.Findings)
+	}
+	for _, check := range report.Verification.Checks {
+		if check.RuleID == "probe.note.short_enough" && !check.Agrees {
+			t.Fatalf("case %s: expected %s got %s detail=%s", check.CaseID, check.Expected, check.Got, check.Detail)
+		}
+	}
+	// The counterexample must actually carry six characters: a case that says
+	// "one more" while writing a different text would be an empty check.
+	for _, dataset := range report.Datasets {
+		for _, c := range dataset.Cases {
+			for _, expectation := range c.Expectations {
+				if expectation.RuleID != "probe.note.short_enough" || expectation.Expected != modelcases.ExpectNotSatisfied {
+					continue
+				}
+				found := false
+				for _, cell := range c.Cells {
+					if len([]rune(cell.Value)) == 6 {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("counterexample cells = %+v, want a six-character text", c.Cells)
+				}
+			}
+		}
+	}
+}
+
+// TestTextAtMostLengthAttributeReferenceIsReported is the negative control:
+// a limit read from another attribute is named as not derived instead of being
+// silently treated as a constant.
+func TestTextAtMostLengthAttributeReferenceIsReported(t *testing.T) {
+	report, err := modelcases.Generate(atMostLengthFixture("probe.note.length"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, finding := range report.Findings {
+		if finding.Code == modelcases.FindingRuleNotDerived && finding.Subject == "probe.note.short_enough" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("attribute-reference limit was not reported: %+v", report.Findings)
+	}
+	for _, dataset := range report.Datasets {
+		for _, c := range dataset.Cases {
+			for _, expectation := range c.Expectations {
+				if expectation.RuleID == "probe.note.short_enough" && expectation.Expected != modelcases.ExpectNotDerived {
+					t.Fatalf("attribute-reference limit produced a derived case: %+v", expectation)
+				}
+			}
+		}
+	}
+}

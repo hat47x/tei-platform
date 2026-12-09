@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"tei/internal/core"
+	"tei/internal/driver"
 	"tei/internal/security/effectcommit"
 	"tei/internal/security/legacyauthorization"
 )
@@ -446,4 +448,73 @@ func releaseReservation(ctx context.Context, runner effectcommit.Runner, r reser
 		out.Message = "the boundary returned an unrecognized status"
 	}
 	return out
+}
+
+// The projection constants. The after-commit effect rule
+// stock.movement.projects_last_movement routes here after the movement's
+// transaction has committed: the via-capability writes the movement's date
+// into the stock row's projection column, through the SAME boundary, on its
+// own resource.
+const (
+	projectCapability = "stock.stock_item.project_last_movement"
+	projectResource   = "stock.stock_item"
+)
+
+// projectionGrant is the authority the caller holds for the projection
+// capability.
+func projectionGrant() legacyauthorization.AuthorizationGrant {
+	return legacyauthorization.AuthorizationGrant{
+		SubjectID: sliceSubject,
+		Action:    "update",
+		Resource:  projectResource,
+		Epochs: &legacyauthorization.AuthorityEpochs{
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+	}
+}
+
+// projectionInvoker implements execution.Invoker for the after-commit effect:
+// the capability it names is executed through the SAME effect-commit boundary,
+// on the projection's own resource, as one committed write outside the
+// movement's transaction. An unknown capability is refused; a business denial
+// or a version conflict surfaces as the error RunEffect records in the
+// journal.
+type projectionInvoker struct {
+	runner effectcommit.Runner
+}
+
+func (i projectionInvoker) InvokeCapability(ctx context.Context, applicationID, capabilityID core.CanonicalID, _ driver.BindingAdapterResolver, input any) (driver.CapabilityInvocation, error) {
+	if capabilityID != projectCapability {
+		return driver.CapabilityInvocation{}, fmt.Errorf("no Command is bound to %s", capabilityID)
+	}
+	m, ok := input.(movement)
+	if !ok {
+		return driver.CapabilityInvocation{}, fmt.Errorf("the projection capability takes a movement payload, got %T", input)
+	}
+	payload, err := json.Marshal(m)
+	if err != nil {
+		return driver.CapabilityInvocation{}, err
+	}
+	req := effectcommit.Request{
+		Scope: effectcommit.Scope{
+			Application: sliceApplication,
+			Capability:  projectCapability,
+			Subject:     sliceSubject,
+			Action:      "update",
+			Resource:    projectResource,
+		},
+		OperationID: fmt.Sprintf("stock-projection/%d/%d", m.MovementID, m.WarehouseID),
+		Payload:     payload,
+	}
+	result, err := i.runner.Execute(ctx, req, projectionGrant())
+	if err != nil {
+		return driver.CapabilityInvocation{}, err
+	}
+	if result.Status != effectcommit.StatusCommitted && result.Status != effectcommit.StatusReplayed {
+		return driver.CapabilityInvocation{}, fmt.Errorf("the projection write ended as %s", result.Status)
+	}
+	return driver.CapabilityInvocation{}, nil
 }

@@ -472,6 +472,72 @@
       ],
       "operators": [
         {
+          "id": "sales.code_at_most_length",
+          "symbol": "code_at_most_length",
+          "input": "text",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "text"
+            },
+            {
+              "name": "limit",
+              "type": "number"
+            }
+          ],
+          "cases": [
+            {
+              "value": "",
+              "satisfied": true,
+              "inputs": {
+                "limit": "0",
+                "value": "\"\""
+              }
+            },
+            {
+              "value": "",
+              "satisfied": true,
+              "inputs": {
+                "limit": "5",
+                "value": "\"A-100\""
+              }
+            },
+            {
+              "value": "",
+              "satisfied": false,
+              "inputs": {
+                "limit": "3",
+                "value": "\"A-100\""
+              }
+            },
+            {
+              "value": "",
+              "satisfied": true,
+              "inputs": {
+                "limit": "3",
+                "value": "\"あいう\""
+              }
+            },
+            {
+              "value": "",
+              "satisfied": false,
+              "inputs": {
+                "limit": "3",
+                "value": "\"あいうえ\""
+              }
+            },
+            {
+              "value": "",
+              "satisfied": true,
+              "inputs": {
+                "limit": "2",
+                "value": "\"😀😀\""
+              }
+            }
+          ]
+        },
+        {
           "id": "sales.code_differs",
           "symbol": "code_differs",
           "input": "any",

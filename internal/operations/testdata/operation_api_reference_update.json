@@ -10,14 +10,14 @@
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
       "surfaceRule": "tei.operation-surface/standard-crud/v3",
-      "worldFingerprint": "sha256:5ef6099a03bdad60de798bbb2c2b4428232d33ea950a42bcb0f39517de8bcd74",
-      "modelRevision": "sha256:3127732a3b7fc6031e1fac679c576d903a6be15b4faa3270059cf704e2b00fdc",
+      "worldFingerprint": "sha256:3d7d283479a4c3394960b529a5ca815b6cb57276c60d6cae481f691f6341f466",
+      "modelRevision": "sha256:7e95d768d98e78512078e2325cf6cbed31a083b1d930d4b0d7a6cd8a890cfa3d",
       "workspace": {
         "name": "tei_reference",
         "formatVersion": 1,
         "manifest": {
           "path": "tei.workspace.yaml",
-          "sha256": "sha256:aa29381fc7f27bea0b0fd6b47afcf2b9c168ed8668dd5d98019152a2bc870f9c"
+          "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
         }
       }
     }
