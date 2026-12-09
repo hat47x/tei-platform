@@ -28,6 +28,7 @@ var acceptedCommands = []string{
 	"database-reconcile",
 	"db-call",
 	"db-introspect",
+	"db-measure",
 	"db-realization-plan",
 	"dbcheck",
 	"decide",
@@ -460,6 +461,22 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\ncalls one declared PostgreSQL database-function realization through the same\nSQL runner and result mapping the product read path uses, inside a server-enforced\nread-only transaction. The DSN comes from TEI_DB_CALL_PG_DSN, not from the Workspace.\nThe answer lists the rows the function returned; it does not prove the function body,\nits grant coverage or its semantics.\n")
 			return out.String()
 		}
+		if command == "db-measure" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \tdatabase ID the Contract Query belongs to\n")
+			fmt.Fprintf(&out, "  -query string\n    \tQuery name to measure\n")
+			fmt.Fprintf(&out, "  -provider string\n    \tDatabase provider; PostgreSQL only (default postgres)\n")
+			fmt.Fprintf(&out, "  -input-json string\n    \tJSON object of Contract Query inputs\n")
+			fmt.Fprintf(&out, "  -expected-rows string\n    \tJSON array of independent Expected rows (attribute to value); required\n")
+			fmt.Fprintf(&out, "  -dataset-digest string\n    \tdigest naming the dataset the rows came from; required\n")
+			fmt.Fprintf(&out, "  -workload-digest string\n    \tdigest naming the workload; required\n")
+			fmt.Fprintf(&out, "  -samples int\n    \ttimed samples per form (default 30)\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the measurement records here instead of stdout\n")
+			fmt.Fprintf(&out, "\nmeasures every execution form the Workspace declares exactly once for one Contract\nQuery on a real PostgreSQL database, inside a read-only transaction. Every\nsample is checked against the caller-supplied independent Expected rows before\nits duration is kept. Records share dataset, workload and Expected digests so a\nlater comparison has one basis; no form is declared faster here.\n")
+			return out.String()
+		}
 		if command == "db-realization-plan" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -680,6 +697,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
 	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
 	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
+	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "samples", "workload-digest", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},

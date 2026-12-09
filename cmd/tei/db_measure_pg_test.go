@@ -1,0 +1,194 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"tei/internal/operations"
+	"tei/internal/realization"
+)
+
+// TestDBMeasureCommandMeasuresBothFormsOnRealPostgres is the real-database
+// acceptance of the measurement producer: one CLI process measures the declared
+// native SQL and database function against the caller-supplied independent
+// Expected rows, inside a read-only transaction, and the emitted records share
+// dataset, workload, Expected and sample count.
+func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; the db-measure real PostgreSQL run was not run")
+	}
+	confirm := os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED")
+	parsed, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("cannot parse the PostgreSQL DSN")
+	}
+	databaseName := strings.TrimPrefix(parsed.Path, "/")
+	if confirm == "" || confirm != databaseName {
+		t.Fatalf("refusing to create a schema without disposable database confirmation: DSN database %q, confirmation %q", databaseName, confirm)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	const schema = "tei_db_measure_slice"
+	for _, statement := range []string{
+		"DROP SCHEMA IF EXISTS " + schema + " CASCADE",
+		"CREATE SCHEMA " + schema,
+		"CREATE TABLE " + schema + ".customer (customer_id bigint PRIMARY KEY, name text NOT NULL)",
+		"INSERT INTO " + schema + ".customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace')",
+		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $$",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("cannot prepare the db-measure fixture: %v", err)
+		}
+	}
+	defer func() {
+		if _, err := db.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
+			t.Logf("could not drop the db-measure schema: %v", err)
+		}
+	}()
+
+	root := t.TempDir()
+	writeDBRealizationFixture(t, filepath.Join(root, "tei.workspace.yaml"), "workspace: fixture\nformatVersion: 1\nsources:\n  - databases\n")
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "database.tei"), "database master_data {\n    kind relational\n    ownership external-observed\n}\n")
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "contracts", "customer.tei"), `contract master_data.customer v1.0 {
+    query find_by_id {
+        input id type customer.customer_id
+        result customer.customer zero-or-one
+    }
+}
+`)
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-id-sql.tei"), fmt.Sprintf(`contract-query-sql-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_id
+    sql postgres {
+        SELECT customer_id, name FROM %s.customer WHERE customer_id = :customer_id
+    }
+    input id -> customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-id-function.tei"), fmt.Sprintf(`contract-query-database-function-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_id
+    function postgres "%s.find_customer"
+    input id -> p_customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	inputPath := filepath.Join(root, "inputs.json")
+	writeDBRealizationFixture(t, inputPath, `{"id": 42}`)
+	expectedPath := filepath.Join(root, "expected.json")
+	expectedContent := fmt.Sprintf(`[{"customer.customer.customer_id": 42, "customer.customer.name": "Ada"}]`)
+	writeDBRealizationFixture(t, expectedPath, expectedContent)
+
+	previousDSN, hadDSN := os.LookupEnv("TEI_DB_CALL_PG_DSN")
+	if err := os.Setenv("TEI_DB_CALL_PG_DSN", dsn); err != nil {
+		t.Fatalf("cannot set the db-measure DSN for the test: %v", err)
+	}
+	defer func() {
+		if hadDSN {
+			_ = os.Setenv("TEI_DB_CALL_PG_DSN", previousDSN)
+			return
+		}
+		_ = os.Unsetenv("TEI_DB_CALL_PG_DSN")
+	}()
+
+	outPath := filepath.Join(root, "measurement.json")
+	const samples = 5
+	if err := runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", inputPath, expectedPath,
+		"sha256:dataset-db-measure", "sha256:workload-db-measure", samples, outPath); err != nil {
+		t.Fatalf("db-measure failed on two declared forms: %v", err)
+	}
+	encoded, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("the db-measure answer was not written: %v", err)
+	}
+	var surface struct {
+		SchemaVersion    string                                `json:"schemaVersion"`
+		Effect           string                                `json:"effect"`
+		DatasetDigest    string                                `json:"datasetDigest"`
+		WorkloadDigest   string                                `json:"workloadDigest"`
+		ExpectedDigest   string                                `json:"expectedDigest"`
+		Samples          int                                   `json:"samples"`
+		Records          []operations.DBRealizationMeasurement `json:"records"`
+		UnavailableForms []dbMeasureUnavailableForm            `json:"unavailableForms"`
+	}
+	if err := json.Unmarshal(encoded, &surface); err != nil {
+		t.Fatalf("the db-measure answer is not valid JSON: %v", err)
+	}
+	if surface.SchemaVersion != DBMeasureSchemaVersion || surface.Effect != "declared-observation" {
+		t.Fatalf("the db-measure envelope changed: %#v", surface)
+	}
+	if surface.ExpectedDigest != digestOfText(expectedContent) {
+		t.Fatalf("the Expected digest is not the caller file digest: %s", surface.ExpectedDigest)
+	}
+	if surface.DatasetDigest != "sha256:dataset-db-measure" || surface.WorkloadDigest != "sha256:workload-db-measure" {
+		t.Fatalf("dataset/workload digests changed: %#v", surface)
+	}
+	if surface.Samples != samples || len(surface.Records) != 2 {
+		t.Fatalf("records or samples changed: samples=%d records=%d", surface.Samples, len(surface.Records))
+	}
+	if len(surface.UnavailableForms) != 0 {
+		t.Fatalf("two declared forms were reported unavailable: %#v", surface.UnavailableForms)
+	}
+	forms := map[realization.DBExecutionForm]bool{}
+	for _, record := range surface.Records {
+		forms[record.Form] = true
+		if record.SampleCount != samples {
+			t.Fatalf("record sample count changed: %#v", record)
+		}
+		if record.P50Microseconds < 0 || record.P95Microseconds < 0 || record.P50Microseconds > record.P95Microseconds {
+			t.Fatalf("record percentiles are not ordered: %#v", record)
+		}
+		if record.DatasetDigest != surface.DatasetDigest || record.WorkloadDigest != surface.WorkloadDigest || record.ExpectedDigest != surface.ExpectedDigest {
+			t.Fatalf("records disagree on the comparison conditions: %#v", record)
+		}
+		// The record the command emitted must be accepted by the plan's intake.
+		recordBytes, err := json.Marshal(record)
+		if err != nil {
+			t.Fatalf("cannot encode a record: %v", err)
+		}
+		if _, err := operations.ReadDBRealizationMeasurementsFromBytes([][]byte{recordBytes}); err != nil {
+			t.Fatalf("an emitted record was not accepted by the intake: %v", err)
+		}
+	}
+	if !forms[realization.DBExecutionFormNativeSQL] || !forms[realization.DBExecutionFormDatabaseFunction] {
+		t.Fatalf("both declared forms were not measured: %#v", forms)
+	}
+
+	// A wrong Expected rows file stops the measurement instead of producing a
+	// record of a wrong answer.
+	wrongPath := filepath.Join(root, "wrong.json")
+	writeDBRealizationFixture(t, wrongPath, `[{"customer.customer.customer_id": 42, "customer.customer.name": "Grace"}]`)
+	wrongOut := filepath.Join(root, "wrong-measurement.json")
+	err = runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", inputPath, wrongPath,
+		"sha256:dataset-db-measure", "sha256:workload-db-measure", samples, wrongOut)
+	if err == nil || !strings.Contains(err.Error(), "independent Expected") {
+		t.Fatalf("a wrong Expected did not stop the measurement: %v", err)
+	}
+	if _, statErr := os.Stat(wrongOut); statErr == nil {
+		t.Fatalf("a wrong Expected still produced a measurement file")
+	}
+	_ = time.Microsecond
+}
