@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"tei/internal/opsmanual"
 )
 
 // operationsManualFixture and operationsManualWorkspace are the inputs the CLI
@@ -58,10 +60,45 @@ func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
 	if envelope.Result.Reading.Revision == "" {
 		t.Fatalf("manual revision is empty")
 	}
-	// The fixture states one check per relation kind in both directions; the
-	// count is what the package test asserts in detail.
-	if len(envelope.Result.Consistency.Checks) != 9 {
-		t.Fatalf("checks = %d, want 8: %+v", len(envelope.Result.Consistency.Checks), envelope.Result.Consistency.Checks)
+	// The manual-to-design direction is fixed by the fixture; the
+	// design-to-manual direction follows the shared reference Workspace, which
+	// other work keeps growing, so it is checked by relation and subject rather
+	// than by a total count.
+	manualToDesign := 0
+	covered := map[string]bool{
+		"order_entry.create.sales.order": true,
+		"order_entry.read.sales.order":   true,
+		"order_entry.list.sales.order":   true,
+		"order_entry.update.sales.order": true,
+	}
+	mustBeGaps := map[string]bool{
+		"order_entry.create.sales.order_line": false,
+		"order_entry.read.sales.order_line":   false,
+		"order_entry.list.sales.order_line":   false,
+		"order_entry.update.sales.order_line": false,
+	}
+	for _, check := range envelope.Result.Consistency.Checks {
+		if check.Direction == opsmanual.DirectionManualToDesign {
+			manualToDesign++
+			continue
+		}
+		if check.Direction != opsmanual.DirectionDesignToManual || check.Code != opsmanual.CheckManualGap {
+			t.Fatalf("unexpected design-to-manual check: %+v", check)
+		}
+		if covered[check.Subject] {
+			t.Fatalf("an operation the fixture names was reported as a gap: %s", check.Subject)
+		}
+		if _, known := mustBeGaps[check.Subject]; known {
+			mustBeGaps[check.Subject] = true
+		}
+	}
+	if manualToDesign != 5 {
+		t.Fatalf("manual-to-design checks = %d, want 5: %+v", manualToDesign, envelope.Result.Consistency.Checks)
+	}
+	for subject, seen := range mustBeGaps {
+		if !seen {
+			t.Fatalf("order_line gap %q is missing: %+v", subject, envelope.Result.Consistency.Checks)
+		}
 	}
 	if len(envelope.Result.Consistency.GeneratedScenarios) != 1 || !envelope.Result.Consistency.GeneratedScenarios[0].Parsed {
 		t.Fatalf("generated scenarios = %+v", envelope.Result.Consistency.GeneratedScenarios)
