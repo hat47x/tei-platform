@@ -231,7 +231,7 @@ func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error
 	// vocabulary: an unstated policy and an observed no-action both mean NO
 	// ACTION, and both render no clause.
 	var action string
-	switch physical.EffectiveOnDelete(fk.OnDelete) {
+	switch physical.EffectiveForeignKeyAction(fk.OnDelete) {
 	case physical.OnDeleteNoAction:
 	case physical.OnDeleteCascade:
 		action = " ON DELETE CASCADE"

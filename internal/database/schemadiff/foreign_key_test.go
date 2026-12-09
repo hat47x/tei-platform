@@ -115,7 +115,7 @@ func TestForeignKeyDeleteActionDifferenceIsDropAndAdd(t *testing.T) {
 	}
 	// The drop names the observed constraint, and the add carries the declared
 	// action, so applying the plan changes what is enforced.
-	if got := diff.Changes[0].ForeignKey.OnDelete; physical.EffectiveOnDelete(got) != physical.OnDeleteNoAction {
+	if got := diff.Changes[0].ForeignKey.OnDelete; physical.EffectiveForeignKeyAction(got) != physical.OnDeleteNoAction {
 		t.Fatalf("the drop names on-delete %q", got)
 	}
 	if got := diff.Changes[1].ForeignKey.OnDelete; got != physical.OnDeleteCascade {
@@ -160,5 +160,99 @@ func TestForeignKeyDeleteActionComparisonNormalizesTheUnstatedPolicy(t *testing.
 				t.Fatalf("changes=%#v, want %d", diff.Changes, tc.wantChanges)
 			}
 		})
+	}
+}
+
+// The update-time action is not expressible in TEI's declaration language
+// (internal/semantic locks the relation to on-delete). A database that enforces
+// something other than NO ACTION is therefore REPORTED as undeclared — neither
+// planned as a change (TEI would rewrite a behaviour the declaration never
+// mentioned) nor silently treated as matching.
+func TestForeignKeyUpdateActionIsReportedAsUndeclared(t *testing.T) {
+	desired := schemaWithForeignKeys(physical.ForeignKey{
+		Name: "orders_customer_fk", Columns: []string{"customer_id"},
+		ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+	})
+	actual := schemaWithForeignKeys(physical.ForeignKey{
+		Name: "orders_customer_fk", Columns: []string{"customer_id"},
+		ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+		OnUpdate: physical.OnDeleteCascade,
+	})
+	diff, err := schemadiff.Compare(desired, actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diff.Changes) != 0 {
+		t.Fatalf("changes=%#v: an update action TEI cannot declare must not be planned as drift", diff.Changes)
+	}
+	if len(diff.Undeclared) != 1 {
+		t.Fatalf("undeclared=%#v, want the update action reported", diff.Undeclared)
+	}
+	entry := diff.Undeclared[0]
+	if entry.Kind != schemadiff.UndeclaredForeignKeyOnUpdate {
+		t.Fatalf("kind=%q", entry.Kind)
+	}
+	if entry.ObjectName != "orders_customer_fk" || entry.FieldPath != "onUpdate" {
+		t.Fatalf("entry names %q/%q", entry.ObjectName, entry.FieldPath)
+	}
+	if physical.EffectiveForeignKeyAction(entry.ActualValue) != physical.OnDeleteCascade {
+		t.Fatalf("actualValue=%q, want the observed action", entry.ActualValue)
+	}
+	if entry.Reason == "" {
+		t.Fatal("the entry states no reason")
+	}
+}
+
+// The default update action is not undeclared: NO ACTION is what an unstated
+// update policy enforces, so both the empty value and the observed word match.
+func TestForeignKeyUpdateActionDefaultIsNotUndeclared(t *testing.T) {
+	for _, action := range []string{"", physical.OnDeleteNoAction} {
+		t.Run(action, func(t *testing.T) {
+			desired := schemaWithForeignKeys(physical.ForeignKey{
+				Name: "orders_customer_fk", Columns: []string{"customer_id"},
+				ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+			})
+			actual := schemaWithForeignKeys(physical.ForeignKey{
+				Name: "orders_customer_fk", Columns: []string{"customer_id"},
+				ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+				OnUpdate: action,
+			})
+			diff, err := schemadiff.Compare(desired, actual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(diff.Undeclared) != 0 || len(diff.Changes) != 0 {
+				t.Fatalf("changes=%#v undeclared=%#v, want nothing", diff.Changes, diff.Undeclared)
+			}
+		})
+	}
+}
+
+// A delete-action change is still a change; the update action is reported in the
+// same diff without turning into another change.
+func TestForeignKeyUpdateAndDeleteActionsAreSeparated(t *testing.T) {
+	desired := schemaWithForeignKeys(physical.ForeignKey{
+		Name: "orders_customer_fk", Columns: []string{"customer_id"},
+		ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+		OnDelete: physical.OnDeleteCascade,
+	})
+	actual := schemaWithForeignKeys(physical.ForeignKey{
+		Name: "orders_customer_fk", Columns: []string{"customer_id"},
+		ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+		OnDelete: physical.OnDeleteNoAction,
+		OnUpdate: physical.OnDeleteRestrict,
+	})
+	diff, err := schemadiff.Compare(desired, actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diff.Changes) != 2 ||
+		diff.Changes[0].Kind != schemadiff.DropForeignKey ||
+		diff.Changes[1].Kind != schemadiff.AddForeignKey {
+		t.Fatalf("changes=%#v, want the delete-action change", diff.Changes)
+	}
+	if len(diff.Undeclared) != 1 ||
+		physical.EffectiveForeignKeyAction(diff.Undeclared[0].ActualValue) != physical.OnDeleteRestrict {
+		t.Fatalf("undeclared=%#v, want the update action", diff.Undeclared)
 	}
 }

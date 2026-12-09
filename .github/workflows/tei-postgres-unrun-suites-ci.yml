@@ -538,7 +538,7 @@ for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expecte
           # was applied to; the provider test observes cascade and restrict. The
           # comparison test reads the action back from the catalog, plans the
           # difference and applies it.
-          go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan' \
+          go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan|TestTheObservedUpdateActionIsReportedAsUndeclared|TestTheObservedUpdateCascadeIsEnforced' \
             ./internal/database/providers/postgres | tee -a "$log"
           go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint' \
             ./cmd/tei | tee -a "$log"
@@ -936,6 +936,8 @@ for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expecte
             'TestTheMigrationRoleFromObservationToAppliedDeclaration'
             'TestOnDeletePolicyIsEnforcedByRealPostgres'
             'TestTheObservedDeleteActionIsComparedAndChangedByARealPlan'
+            'TestTheObservedUpdateActionIsReportedAsUndeclared'
+            'TestTheObservedUpdateCascadeIsEnforced'
             'TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck'
             'TestCheckRowsJudgesARelationsOwnRowsFromTheCli'
             'TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase'

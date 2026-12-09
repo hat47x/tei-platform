@@ -225,7 +225,7 @@ func renderResolvedMigrationSQL(diff schemadiff.Diff, checked map[string]Constra
 			// preserve states. Rendering it silently would promise one behaviour
 			// and enforce the other.
 			var onDeleteClause string
-			switch physical.EffectiveOnDelete(fk.OnDelete) {
+			switch physical.EffectiveForeignKeyAction(fk.OnDelete) {
 			case physical.OnDeleteNoAction:
 				// No clause: PostgreSQL's default is NO ACTION, which is what an
 				// unstated policy means.

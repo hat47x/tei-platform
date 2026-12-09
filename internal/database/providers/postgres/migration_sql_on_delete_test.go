@@ -396,3 +396,230 @@ func TestTheObservedDeleteActionIsComparedAndChangedByARealPlan(t *testing.T) {
 		t.Fatalf("after the change the plan is not empty: %#v", diff.Changes)
 	}
 }
+
+// The update side of a foreign key, on a real database. TEI's declaration
+// language states no update-time related-row policy (internal/semantic locks the
+// relation to on-delete), so the observation records what the database enforces
+// and the diff reports a non-default action as UNDERDECLARED rather than as a
+// change or as a match. A plan for an unrelated change must still render: TEI
+// does not rewrite a behaviour it cannot declare.
+func TestTheObservedUpdateActionIsReportedAsUndeclared(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_ON_DELETE_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_ON_DELETE_PG_DSN unset")
+	}
+	if os.Getenv("TEI_ON_DELETE_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create the update-action tables without the explicit disposable "+
+			"database confirmation (want TEI_ON_DELETE_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	var actual string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil {
+		t.Fatalf("current_database: %v", err)
+	}
+	if actual != databaseName {
+		t.Fatalf("connected to %q, want %q", actual, databaseName)
+	}
+
+	drops := []string{
+		"drop table if exists public.upd_child cascade",
+		"drop table if exists public.upd_parent cascade",
+	}
+	for _, statement := range drops {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("drop: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range drops {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+
+	reader := SQLCatalogReader{DB: db}
+	instance := environment.DatabaseInstance{
+		ID:         core.MustCanonicalID(databaseName),
+		Definition: core.MustCanonicalID(databaseName),
+		Provider:   environment.ProviderPostgres,
+	}
+	introspect := func(t *testing.T) physical.SchemaSnapshot {
+		t.Helper()
+		snapshot, err := Provider{Catalog: reader}.Introspect(ctx, instance)
+		if err != nil {
+			t.Fatalf("introspect: %v", err)
+		}
+		return snapshot
+	}
+	keyOf := func(t *testing.T, snapshot physical.SchemaSnapshot, table, name string) physical.ForeignKey {
+		t.Helper()
+		for _, observed := range snapshot.Tables {
+			if observed.Name != table {
+				continue
+			}
+			for _, fk := range observed.ForeignKeys {
+				if fk.Name == name {
+					return fk
+				}
+			}
+		}
+		t.Fatalf("the observation has no key %s on %s", name, table)
+		return physical.ForeignKey{}
+	}
+
+	// 1. A key created without a clause: the database reports NO ACTION, and the
+	// model's silence about updates is not a difference.
+	for _, statement := range []string{
+		`create table public.upd_parent ("id" bigint primary key)`,
+		`create table public.upd_child (
+			"id" bigint primary key,
+			"parent_id" bigint,
+			"note" text,
+			constraint upd_child_parent_fk foreign key ("parent_id") references public.upd_parent ("id")
+		)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	observed := introspect(t)
+	if got := keyOf(t, observed, "upd_child", "upd_child_parent_fk").OnUpdate; got != physical.OnDeleteNoAction {
+		t.Fatalf("observed on-update = %q, want %q", got, physical.OnDeleteNoAction)
+	}
+	if diff, err := schemadiff.Compare(observed.Normalize(), observed.Normalize()); err != nil {
+		t.Fatalf("compare: %v", err)
+	} else if len(diff.Undeclared) != 0 {
+		t.Fatalf("a default update action is reported undeclared: %#v", diff.Undeclared)
+	}
+
+	// 2. The database enforces ON UPDATE CASCADE. The observation states it, and
+	// the diff reports it as undeclared — not as a change.
+	if _, err := db.ExecContext(ctx, `drop table public.upd_child`); err != nil {
+		t.Fatalf("recreate child: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `create table public.upd_child (
+		"id" bigint primary key,
+		"parent_id" bigint,
+		"note" text,
+		constraint upd_child_parent_fk foreign key ("parent_id") references public.upd_parent ("id") on update cascade
+	)`); err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	observed = introspect(t)
+	if got := keyOf(t, observed, "upd_child", "upd_child_parent_fk").OnUpdate; got != physical.OnDeleteCascade {
+		t.Fatalf("observed on-update = %q, want %q", got, physical.OnDeleteCascade)
+	}
+
+	diff, err := schemadiff.Compare(observed.Normalize(), observed.Normalize())
+	if err != nil {
+		t.Fatalf("compare: %v", err)
+	}
+	if len(diff.Changes) != 0 {
+		t.Fatalf("changes=%#v: the enforced update action must not be planned as drift", diff.Changes)
+	}
+	if len(diff.Undeclared) != 1 {
+		t.Fatalf("undeclared=%#v, want the update action named", diff.Undeclared)
+	}
+	entry := diff.Undeclared[0]
+	if entry.Kind != schemadiff.UndeclaredForeignKeyOnUpdate ||
+		entry.ObjectName != "upd_child_parent_fk" ||
+		physical.EffectiveForeignKeyAction(entry.ActualValue) != physical.OnDeleteCascade {
+		t.Fatalf("undeclared entry=%+v", entry)
+	}
+
+	// 3. It does not block an unrelated plan: a column addition on the same table
+	// still renders while the undeclared update action is reported alongside.
+	desired := observed
+	desired.Tables = append([]physical.Table(nil), observed.Tables...)
+	for i := range desired.Tables {
+		if desired.Tables[i].Name != "upd_child" {
+			continue
+		}
+		desired.Tables[i].Columns = append(append([]physical.Column(nil), desired.Tables[i].Columns...),
+			physical.Column{Name: "added_later", PhysicalType: "text", Nullable: true})
+	}
+	planDiff, err := schemadiff.Compare(desired.Normalize(), observed.Normalize())
+	if err != nil {
+		t.Fatalf("compare: %v", err)
+	}
+	if len(planDiff.Changes) != 1 || planDiff.Changes[0].Kind != schemadiff.AddColumn {
+		t.Fatalf("changes=%#v, want the column addition", planDiff.Changes)
+	}
+	if len(planDiff.Undeclared) != 1 {
+		t.Fatalf("undeclared=%#v, want the update action carried alongside", planDiff.Undeclared)
+	}
+	statements, err := RenderMigrationSQL(planDiff)
+	if err != nil {
+		t.Fatalf("an unrelated plan was blocked by the undeclared update action: %v", err)
+	}
+	if len(statements) != 1 {
+		t.Fatalf("statements=%#v", statements)
+	}
+	if _, err := db.ExecContext(ctx, statements[0]); err != nil {
+		t.Fatalf("%s: %v", statements[0], err)
+	}
+}
+
+// The database still cascades the parent key update, so the undeclared action is
+// real: an update to the referenced key rewrites the referencing rows.
+func TestTheObservedUpdateCascadeIsEnforced(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_ON_DELETE_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_ON_DELETE_PG_DSN unset")
+	}
+	if os.Getenv("TEI_ON_DELETE_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create the update-action tables without the explicit disposable "+
+			"database confirmation (want TEI_ON_DELETE_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	for _, statement := range []string{
+		"drop table if exists public.upd2_child cascade",
+		"drop table if exists public.upd2_parent cascade",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("drop: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range []string{
+			"drop table if exists public.upd2_child cascade",
+			"drop table if exists public.upd2_parent cascade",
+		} {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+	for _, statement := range []string{
+		`create table public.upd2_parent ("id" bigint primary key)`,
+		`create table public.upd2_child ("id" bigint primary key, "parent_id" bigint,
+			constraint upd2_child_parent_fk foreign key ("parent_id") references public.upd2_parent ("id") on update cascade)`,
+		`insert into public.upd2_parent values (1)`,
+		`insert into public.upd2_child values (11, 1)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	// The undeclared action is real: changing the parent key rewrites the child.
+	if _, err := db.ExecContext(ctx, `update public.upd2_parent set id = 2 where id = 1`); err != nil {
+		t.Fatalf("the cascading update was refused: %v", err)
+	}
+	var parentID int64
+	if err := db.QueryRowContext(ctx, `select parent_id from public.upd2_child where id = 11`).Scan(&parentID); err != nil {
+		t.Fatalf("read child: %v", err)
+	}
+	if parentID != 2 {
+		t.Fatalf("child parent_id = %d, want 2: the database did not cascade the update", parentID)
+	}
+}

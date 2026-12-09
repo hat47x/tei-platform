@@ -79,6 +79,31 @@ type Diff struct {
 	Database   string                 `json:"database"`
 	Changes    []Change               `json:"changes,omitempty"`
 	Unresolved []UnresolvedComparison `json:"unresolved,omitempty"`
+	// Undeclared records what the database enforces that TEI's declaration
+	// language cannot state. It is neither a Change (TEI must not rewrite the
+	// database to match a declaration that does not exist) nor a silent match.
+	Undeclared []UndeclaredAction `json:"undeclared,omitempty"`
+}
+
+// UndeclaredForeignKeyOnUpdate is a foreign key whose update-time action the
+// database enforces but the declaration language cannot express.
+const UndeclaredForeignKeyOnUpdate = "foreign-key-on-update"
+
+// UndeclaredAction records an action the database enforces that TEI's
+// declaration language cannot state, so a reader is told rather than left to
+// assume the declaration describes the database.
+//
+// It never blocks rendering: a plan for other changes stays applicable, because
+// TEI does not touch what it cannot declare. Rewriting the action to NO ACTION
+// would destroy a behaviour the author may rely on; reporting equality would
+// claim the model describes something it does not.
+type UndeclaredAction struct {
+	Kind        string `json:"kind"`
+	Table       string `json:"table"`
+	ObjectName  string `json:"objectName"`
+	FieldPath   string `json:"fieldPath"`
+	ActualValue string `json:"actualValue"`
+	Reason      string `json:"reason"`
 }
 
 func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
@@ -126,17 +151,19 @@ func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
 		case !dok && aok:
 			d.Changes = append(d.Changes, Change{Kind: DropTable, Table: n})
 		case dok && aok:
-			changes, unresolved := diffTable(n, dt, at)
+			changes, unresolved, undeclared := diffTable(n, dt, at)
 			d.Changes = append(d.Changes, changes...)
 			d.Unresolved = append(d.Unresolved, unresolved...)
+			d.Undeclared = append(d.Undeclared, undeclared...)
 		}
 	}
 	return d, nil
 }
 
-func diffTable(name string, desired, actual physical.Table) ([]Change, []UnresolvedComparison) {
+func diffTable(name string, desired, actual physical.Table) ([]Change, []UnresolvedComparison, []UndeclaredAction) {
 	var out []Change
 	var unresolved []UnresolvedComparison
+	var undeclared []UndeclaredAction
 	dc, ac := colMap(desired), colMap(actual)
 	var names []string
 	seen := map[string]struct{}{}
@@ -169,7 +196,9 @@ func diffTable(name string, desired, actual physical.Table) ([]Change, []Unresol
 		out = append(out, Change{Kind: ChangePrimaryKey, Table: name, PrimaryKey: append([]string(nil), desired.PrimaryKey...), BeforePrimaryKey: append([]string(nil), actual.PrimaryKey...)})
 	}
 	out = append(out, diffUniqueConstraints(name, desired.UniqueConstraints, actual.UniqueConstraints)...)
-	out = append(out, diffForeignKeys(name, desired.ForeignKeys, actual.ForeignKeys)...)
+	fkChanges, fkUndeclared := diffForeignKeys(name, desired.ForeignKeys, actual.ForeignKeys)
+	out = append(out, fkChanges...)
+	undeclared = append(undeclared, fkUndeclared...)
 	di, ai := idxMap(desired), idxMap(actual)
 	var idxNames []string
 	seenIdx := map[string]struct{}{}
@@ -215,7 +244,7 @@ func diffTable(name string, desired, actual physical.Table) ([]Change, []Unresol
 			out = append(out, Change{Kind: IndexStateDrift, Table: name, Index: &observed})
 		}
 	}
-	return out, unresolved
+	return out, unresolved, undeclared
 }
 
 func diffUniqueConstraints(table string, desired, actual []physical.UniqueConstraint) []Change {
@@ -271,7 +300,27 @@ func uniqueConstraintStructuralKey(constraint physical.UniqueConstraint) string 
 	return strings.Join(normalizedStrings(constraint.Columns), "\x1f")
 }
 
-func diffForeignKeys(table string, desired, actual []physical.ForeignKey) []Change {
+func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Change, []UndeclaredAction) {
+	// A foreign key's update-time action is not expressible in TEI's declaration
+	// language (internal/semantic locks the relation to on-delete), so an
+	// observed action other than NO ACTION is reported here rather than compared
+	// as drift. Reporting it as a Change would make TEI rewrite a behaviour the
+	// declaration never mentioned.
+	var undeclared []UndeclaredAction
+	for _, fk := range actual {
+		action := physical.EffectiveForeignKeyAction(fk.OnUpdate)
+		if action == physical.OnDeleteNoAction {
+			continue
+		}
+		undeclared = append(undeclared, UndeclaredAction{
+			Kind:        UndeclaredForeignKeyOnUpdate,
+			Table:       table,
+			ObjectName:  fk.Name,
+			FieldPath:   "onUpdate",
+			ActualValue: action,
+			Reason:      "the declaration language states no update-time related-row policy, so this enforced action is undeclared: TEI neither rewrites it nor treats the model as describing it",
+		})
+	}
 	dg, ag := foreignKeyGroups(desired), foreignKeyGroups(actual)
 	keys := make([]string, 0, len(dg)+len(ag))
 	seen := map[string]struct{}{}
@@ -299,8 +348,8 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) []Chan
 			// constraint is dropped and added again. Comparing only the name read
 			// a cascade declared against NO ACTION in the database as "no change",
 			// which hid the difference the declaration exists to state.
-			if desiredAction, actualAction := physical.EffectiveOnDelete(p.desired.OnDelete),
-				physical.EffectiveOnDelete(p.actual.OnDelete); desiredAction != actualAction {
+			if desiredAction, actualAction := physical.EffectiveForeignKeyAction(p.desired.OnDelete),
+				physical.EffectiveForeignKeyAction(p.actual.OnDelete); desiredAction != actualAction {
 				observed := p.actual
 				drops = append(drops, Change{Kind: DropForeignKey, Table: table, ForeignKey: &observed})
 				declared := p.desired
@@ -317,7 +366,7 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) []Chan
 			adds = append(adds, Change{Kind: AddForeignKey, Table: table, ForeignKey: &fk})
 		}
 	}
-	return append(append(drops, renames...), adds...)
+	return append(append(drops, renames...), adds...), undeclared
 }
 
 func foreignKeyGroups(keys []physical.ForeignKey) map[string][]physical.ForeignKey {

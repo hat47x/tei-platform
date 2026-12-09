@@ -150,7 +150,8 @@ ORDER BY ns.nspname, cls.relname, con.conname, pos.i`)
 func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, error) {
 	rows, err := r.DB.QueryContext(ctx, `
 SELECT src_ns.nspname, src.relname, con.conname, src_att.attname,
-       dst_ns.nspname, dst.relname, dst_att.attname, con.confdeltype::text
+       dst_ns.nspname, dst.relname, dst_att.attname,
+       con.confdeltype::text, con.confupdtype::text
 FROM pg_catalog.pg_constraint con
 JOIN pg_catalog.pg_class src ON src.oid = con.conrelid
 JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src.relnamespace
@@ -170,14 +171,14 @@ ORDER BY src_ns.nspname, src.relname, con.conname, pos.i`)
 	var out []ForeignKeyMeta
 	byKey := map[string]int{}
 	for rows.Next() {
-		var schema, table, name, column, refSchema, refTable, refColumn, deleteAction string
-		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn, &deleteAction); err != nil {
+		var schema, table, name, column, refSchema, refTable, refColumn, deleteAction, updateAction string
+		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn, &deleteAction, &updateAction); err != nil {
 			return nil, err
 		}
 		k := schema + "." + table + "." + name
 		i, ok := byKey[k]
 		if !ok {
-			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: deleteActionFromConfdeltype(deleteAction)})
+			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: actionFromPgActionCode(deleteAction), OnUpdate: actionFromPgActionCode(updateAction)})
 			i = len(out) - 1
 			byKey[k] = i
 		}
@@ -354,10 +355,11 @@ func normalizeIndexOrder(method string, option int) (string, string) {
 	return order, nullsOrder
 }
 
-// deleteActionFromConfdeltype maps pg_constraint.confdeltype to the physical
-// vocabulary. The five codes are PostgreSQL's own; an unknown code is returned
-// as-is so a reader sees it rather than mistaking it for no action.
-func deleteActionFromConfdeltype(code string) string {
+// actionFromPgActionCode maps pg_constraint.confdeltype or confupdtype to the
+// physical vocabulary. PostgreSQL uses one set of five codes for both events; an
+// unknown code is returned as-is so a reader sees it rather than mistaking it
+// for no action.
+func actionFromPgActionCode(code string) string {
 	switch strings.TrimSpace(code) {
 	case "a":
 		return physical.OnDeleteNoAction

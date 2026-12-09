@@ -15,6 +15,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/semantic/validationeval"
 	"tei/internal/validation"
 	"tei/internal/workspace"
 	"tei/tools/internal/postgresdb"
@@ -25,6 +26,33 @@ import (
 // suite already exports for this target, and it is deliberately not a flag
 // value: a connection string on argv is visible in process listings and logs.
 const readDSNEnv = "TEI_WEB_READ_PG_DSN"
+
+// workspaceOperatorSet resolves what a rule decided by a declared operator is
+// answered with: the declarations the loaded World carries and the
+// implementation the Workspace's own manifest selected. A selection this
+// binary cannot carry, or two selections for one operator, is an error here
+// rather than a per-request fallback.
+func workspaceOperatorSet(loaded workspace.Result) (validationeval.Operators, error) {
+	selected := make([]validationeval.ImplementationSelection, 0, len(loaded.OperatorImplementations))
+	for _, selection := range loaded.OperatorImplementations {
+		selected = append(selected, validationeval.ImplementationSelection{
+			Operator:       core.CanonicalID(selection.Operator),
+			Implementation: selection.Implementation,
+		})
+	}
+	implementations, err := validationeval.ResolveImplementations(
+		selected,
+		validationeval.BuiltinImplementations(),
+		nil,
+	)
+	if err != nil {
+		return validationeval.Operators{}, err
+	}
+	return validationeval.Operators{
+		Declared:        driver.NewResolver(loaded.World).Operators(),
+		Implementations: implementations,
+	}, nil
+}
 
 func main() {
 	// The shipped CLI is the development server: it loads and validates the
@@ -188,7 +216,18 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 	)
 	switch appID {
 	case core.MustCanonicalID("order_entry"):
+		// A rule decided by a declared operator is answered with the World's
+		// declarations and the implementation the Workspace's manifest
+		// selected. Resolution happens before any row is read, like the
+		// product CLI's read does: a selection this binary cannot honour, or
+		// two selections for one operator, stop the server here instead of
+		// falling back to another implementation per request.
+		operatorSet, err := workspaceOperatorSet(loaded)
+		if err != nil {
+			return err
+		}
 		orderRead := newReferenceReadScenarioRunner(loaded.World)
+		orderRead.operators = operatorSet
 		if wiring.readDatabaseError != nil {
 			return wiring.readDatabaseError
 		}
@@ -197,6 +236,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 			if orderRead, err = newPostgresReadRunner(loaded.World, wiring.readDatabase); err != nil {
 				return err
 			}
+			orderRead.operators = operatorSet
 		}
 		// A Host may supply its own browse executor, but not on top of a
 		// database read: that would let the selected order come from one source
@@ -226,6 +266,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		if err != nil {
 			return err
 		}
+		command.operators = operatorSet
 		hostEffect := command.hostEffect
 		if wiring.hostEffect != nil {
 			hostEffect = wiring.hostEffect

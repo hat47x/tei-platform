@@ -70,13 +70,21 @@ type ForeignKey struct {
 	// OnDelete is this key's delete action. On a desired key it is the policy the
 	// declaration stated (empty states none, which the DDL renders as no clause);
 	// on an observed key it is the action the database reports. The two vocabularies
-	// differ on the empty case only, and EffectiveOnDelete normalizes both, so a
-	// comparison never reads "no policy stated" as disagreeing with NO ACTION.
+	// differ on the empty case only, and EffectiveForeignKeyAction normalizes both,
+	// so a comparison never reads "no policy stated" as disagreeing with NO ACTION.
 	OnDelete string `json:"onDelete,omitempty"`
+	// OnUpdate is the action the database enforces when the REFERENCED key changes,
+	// as observed. TEI's declaration language states no update-time policy (see
+	// internal/semantic's closure), so on a desired key this field is empty and its
+	// absence is not a policy: a database that enforces something other than NO
+	// ACTION is reported as undeclared rather than matched or rewritten.
+	OnUpdate string `json:"onUpdate,omitempty"`
 }
 
-// The delete actions a foreign key can have. A stated policy and an observed
-// action are compared through EffectiveOnDelete, never by raw string equality.
+// The actions a foreign key can have on delete or on update. PostgreSQL uses one
+// set of actions for both events, so one vocabulary serves both fields. A stated
+// policy and an observed action are compared through EffectiveForeignKeyAction,
+// never by raw string equality.
 const (
 	// OnDeleteNoAction: deleting the referenced row is refused as if no action was
 	// specified. This is what an empty stated policy means.
@@ -93,14 +101,14 @@ const (
 	OnDeleteSetDefault = "set-default"
 )
 
-// EffectiveOnDelete normalizes a stated policy or an observed action to the
-// action the database will enforce.
+// EffectiveForeignKeyAction normalizes a stated delete policy or an observed
+// delete/update action to the action the database will enforce.
 //
 // An empty stated policy and the observed NO ACTION are the same enforcement, so
 // both normalize to OnDeleteNoAction. An unrecognized word is returned unchanged:
 // the comparison then reports a difference, which is the honest answer for an
 // action this code does not know.
-func EffectiveOnDelete(stated string) string {
+func EffectiveForeignKeyAction(stated string) string {
 	switch strings.TrimSpace(stated) {
 	case "", OnDeleteNoAction:
 		return OnDeleteNoAction

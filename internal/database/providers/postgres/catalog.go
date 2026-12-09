@@ -44,6 +44,10 @@ type ForeignKeyMeta struct {
 	// Reading it is what lets a plan compare the declared policy with the
 	// enforced one instead of assuming they agree.
 	OnDelete string
+	// OnUpdate is the action the database enforces when the referenced key
+	// changes. TEI's declaration language states no update-time policy, so this
+	// is observed so a non-default action is reported rather than absorbed.
+	OnUpdate string
 }
 
 type IndexKeyMeta struct {
