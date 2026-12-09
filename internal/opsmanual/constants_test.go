@@ -52,6 +52,9 @@ func TestPublishedVocabularyIsStable(t *testing.T) {
 		CheckUnresolvedReport,
 		CheckReportWithoutTemplate,
 		CheckReportIssueProcedureGap,
+		CheckUnknownRecordKind,
+		CheckRecoveryWithoutFailure,
+		CheckFailureProcedureGap,
 	}
 	for _, code := range codes {
 		if code == "" {
@@ -69,8 +72,9 @@ func TestPublishedVocabularyIsStable(t *testing.T) {
 		ActionApproval, ActionException, ActionControl,
 		ActionManual, ActionScreen, ActionUI, ActionJob,
 		ActionReportIssue, ActionReportReissue, ActionReportCorrect,
+		ActionFail, ActionRecover,
 	}
-	if len(kinds) != 14 {
+	if len(kinds) != 16 {
 		t.Fatalf("action kinds = %v", kinds)
 	}
 	for _, kind := range kinds {
@@ -83,7 +87,7 @@ func TestPublishedVocabularyIsStable(t *testing.T) {
 			t.Fatalf("%q is not read as governance practice", kind)
 		}
 	}
-	for _, kind := range []ActionKind{ActionOperation, ActionQuery, ActionRule, ActionDecision, ActionReportIssue, ActionReportReissue, ActionReportCorrect} {
+	for _, kind := range []ActionKind{ActionOperation, ActionQuery, ActionRule, ActionDecision, ActionReportIssue, ActionReportReissue, ActionReportCorrect, ActionFail, ActionRecover} {
 		if !kind.isTEISubject() {
 			t.Fatalf("%q is not read as a TEI subject", kind)
 		}

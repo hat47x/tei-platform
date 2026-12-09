@@ -8,6 +8,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/opstimeline"
 	"tei/internal/scenariotest"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -60,6 +61,18 @@ const (
 	// Workspace declares. When no governance Workspace was given, the detail
 	// says the decision tables were not read rather than that they do not exist.
 	CheckUnresolvedDecision = "unresolved-decision"
+	// CheckUnknownRecordKind: a recovery step names a record kind that is not
+	// one of the operations-timeline sources. The Sources list is the only
+	// vocabulary; a second alias would make two spellings look different.
+	CheckUnknownRecordKind = "unknown-record-kind"
+	// CheckRecoveryWithoutFailure: a recovery step names an operation that no
+	// failure step documents. The recovery has no stated trigger; both halves
+	// of the pair are required to read the procedure as one.
+	CheckRecoveryWithoutFailure = "recovery-without-failure"
+	// CheckFailureProcedureGap: an operation with effects has neither a failure
+	// step nor a recovery step. It is a candidate point for adding a procedure,
+	// not a claim that the operation cannot fail.
+	CheckFailureProcedureGap = "failure-procedure-gap"
 	// CheckUnresolvedReport: a step names a report pattern no compared
 	// Workspace declares.
 	CheckUnresolvedReport = "unresolved-report"
@@ -203,6 +216,18 @@ type GovernanceFacts struct {
 	Applications           []string             `json:"applications"`
 }
 
+// FailureProcedure is one operation with effects and what the manuals state
+// about its failure handling. Covered flags are observations about the manuals,
+// not claims that the operation failed or that a recovery ran.
+type FailureProcedure struct {
+	Operation       string   `json:"operation"`
+	Application     string   `json:"application"`
+	Effects         []string `json:"effects"`
+	FailureCovered  bool     `json:"failureCovered"`
+	RecoveryCovered bool     `json:"recoveryCovered"`
+	RecordKinds     []string `json:"recordKinds,omitempty"`
+}
+
 // ReportDeclaration is one declared report media: the pattern, the print template
 // it names, and which procedures the manuals in this read cover. The three
 // booleans are observations about the manuals, not claims that a procedure ran.
@@ -223,6 +248,7 @@ type Report struct {
 	Design             DesignFacts         `json:"design"`
 	Governance         *GovernanceFacts    `json:"governance,omitempty"`
 	Reports            []ReportDeclaration `json:"reports,omitempty"`
+	FailureProcedures  []FailureProcedure  `json:"failureProcedures,omitempty"`
 	Checks             []Check             `json:"checks"`
 	Candidates         []Candidate         `json:"specificationCandidates"`
 	GeneratedScenarios []GeneratedScenario `json:"generatedScenarios"`
@@ -420,6 +446,7 @@ func Compare(reading Reading, design Design) Report {
 
 	var generatedByApplication = map[string][]GeneratedStep{}
 	covered := map[string]map[string]bool{} // application -> operation id -> true
+	failureStates := map[string]*failureState{}
 
 	for _, manual := range reading.Manuals {
 		applicationID := manual.Application
@@ -445,6 +472,9 @@ func Compare(reading Reading, design Design) Report {
 			if covered[applicationID] == nil {
 				covered[applicationID] = map[string]bool{}
 			}
+			if failureStates[applicationID] == nil {
+				failureStates[applicationID] = newFailureState()
+			}
 		}
 
 		for _, step := range manual.Steps {
@@ -469,6 +499,7 @@ func Compare(reading Reading, design Design) Report {
 			if step.Action.Kind == ActionOperation {
 				covered[applicationID][step.Action.Target] = true
 			}
+			failureStates[applicationID].note(step)
 			generated, reason := generateStep(design, applicationID, manual, step)
 			if reason != "" {
 				report.NotGenerated = append(report.NotGenerated, NotGenerated{
@@ -508,6 +539,71 @@ func Compare(reading Reading, design Design) Report {
 		}
 	}
 
+	// Failure and recovery correspondence. A recovery step whose operation has
+	// no failure step has no stated trigger: both halves of the pair are needed
+	// to read the procedure as one. A write operation with neither half is a
+	// candidate point for adding a procedure, not a claim that it cannot fail.
+	failureApplications := make([]string, 0, len(failureStates))
+	for applicationID := range failureStates {
+		failureApplications = append(failureApplications, applicationID)
+	}
+	sort.Strings(failureApplications)
+	writeOperationCount := 0
+	for _, applicationID := range failureApplications {
+		state := failureStates[applicationID]
+		recoveryOperations := make([]string, 0, len(state.recovery))
+		for operationID := range state.recovery {
+			recoveryOperations = append(recoveryOperations, operationID)
+		}
+		sort.Strings(recoveryOperations)
+		for _, operationID := range recoveryOperations {
+			if state.failure[operationID] {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionManualToDesign,
+				Code:      CheckRecoveryWithoutFailure,
+				Subject:   operationID,
+				Detail:    "a recovery step names this operation (" + applicationID + "), but no failure step documents why it can fail",
+			})
+		}
+		surface := design.surfaces[applicationID]
+		writeOperations := make([]operations.Operation, 0, len(surface.Operations))
+		for _, operation := range surface.Operations {
+			if len(operation.Effects) == 0 {
+				continue
+			}
+			writeOperations = append(writeOperations, operation)
+		}
+		sort.Slice(writeOperations, func(i, j int) bool { return writeOperations[i].ID < writeOperations[j].ID })
+		for _, operation := range writeOperations {
+			writeOperationCount++
+			facts := FailureProcedure{
+				Operation:       operation.ID,
+				Application:     applicationID,
+				Effects:         append([]string{}, operation.Effects...),
+				FailureCovered:  state.failure[operation.ID],
+				RecoveryCovered: state.recovery[operation.ID],
+				RecordKinds:     append([]string{}, state.recordKindsByID[operation.ID]...),
+			}
+			report.FailureProcedures = append(report.FailureProcedures, facts)
+			if facts.FailureCovered || facts.RecoveryCovered {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionDesignToManual,
+				Code:      CheckFailureProcedureGap,
+				Subject:   operation.ID,
+				Detail:    "the operation has effects (" + strings.Join(operation.Effects, ",") + ") but no manual step documents its failure or recovery",
+			})
+		}
+	}
+	if writeOperationCount == 0 {
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+			Code:   "no-effect-operation",
+			Detail: "the covered applications derive no operation with effects, so failure procedure gaps were not evaluated",
+		})
+	}
 	scenarioIDs := make([]string, 0, len(generatedByApplication))
 	for applicationID := range generatedByApplication {
 		scenarioIDs = append(scenarioIDs, applicationID)
@@ -691,6 +787,30 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 		if !ruleDeclared(design, step.Action.Target) {
 			add(CheckUnresolvedRule, "no World source declares a validation of this id")
 		}
+	case ActionFail:
+		if _, _, found := operationShape(design, manual.Application, step.Action.Target); !found {
+			add(CheckUnresolvedOperation, "the application declares no derived operation of this id, so a failure step cannot name it")
+		}
+	case ActionRecover:
+		recordKind, operationID, ok := parseRecoverTarget(step.Action.Target)
+		if !ok {
+			add(CheckUnknownRecordKind, "the recover action must be written recover:<record-kind>:<operation-id>")
+			return checks
+		}
+		if !recordKindKnown(recordKind) {
+			checks = append(checks, Check{
+				Direction: DirectionManualToDesign, Code: CheckUnknownRecordKind, ManualID: manual.ID,
+				Procedure: step.Procedure, StepID: step.ID, Subject: recordKind,
+				Detail: "the record kind " + recordKind + " is not one of the operations-timeline sources", Line: step.Line,
+			})
+		}
+		if _, _, found := operationShape(design, manual.Application, operationID); !found {
+			checks = append(checks, Check{
+				Direction: DirectionManualToDesign, Code: CheckUnresolvedOperation, ManualID: manual.ID,
+				Procedure: step.Procedure, StepID: step.ID, Subject: operationID,
+				Detail: "the application declares no derived operation of this id, so a recovery step cannot name it", Line: step.Line,
+			})
+		}
 	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
 		pattern, found := patternByID(design, step.Action.Target)
 		if !found {
@@ -710,6 +830,87 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 		}
 	}
 	return checks
+}
+
+// parseRecoverTarget splits a recover action target into the record kind and the
+// operation ID. The operation ID may contain dots but not colons, so the first
+// colon separates the two halves.
+func parseRecoverTarget(target string) (recordKind, operationID string, ok bool) {
+	parts := strings.SplitN(target, ":", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	recordKind = strings.TrimSpace(parts[0])
+	operationID = strings.TrimSpace(parts[1])
+	if recordKind == "" || operationID == "" {
+		return "", "", false
+	}
+	return recordKind, operationID, true
+}
+
+// recordKindKnown reports whether a record kind is one the operations timeline
+// reads. opstimeline.Sources is the only vocabulary.
+func recordKindKnown(kind string) bool {
+	for _, source := range opstimeline.Sources {
+		if string(source) == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// failureState collects the failure and recovery statements for one application
+// from the steps of the manuals that declare it.
+type failureState struct {
+	failure         map[string]bool
+	recovery        map[string]bool
+	recordKindsByID map[string][]string
+}
+
+func newFailureState() *failureState {
+	return &failureState{
+		failure:         map[string]bool{},
+		recovery:        map[string]bool{},
+		recordKindsByID: map[string][]string{},
+	}
+}
+
+func (s *failureState) note(step Step) {
+	switch step.Action.Kind {
+	case ActionFail:
+		s.failure[step.Action.Target] = true
+	case ActionRecover:
+		recordKind, operationID, ok := parseRecoverTarget(step.Action.Target)
+		if !ok || !recordKindKnown(recordKind) {
+			// An unknown record kind is reported by checkStep; it is not copied
+			// into the facts, where it would look like a source the timeline
+			// could read.
+			return
+		}
+		s.recovery[operationID] = true
+		for _, existing := range s.recordKindsByID[operationID] {
+			if existing == recordKind {
+				return
+			}
+		}
+		s.recordKindsByID[operationID] = append(s.recordKindsByID[operationID], recordKind)
+	}
+}
+
+// operationEffects returns the declared effects of one operation, or nil when
+// the application does not declare the operation. It is a declared fact, not an
+// observed side effect.
+func operationEffects(design Design, applicationID, operationID string) []string {
+	surface, declared := design.surfaces[applicationID]
+	if !declared {
+		return nil
+	}
+	for _, operation := range surface.Operations {
+		if operation.ID == operationID {
+			return append([]string{}, operation.Effects...)
+		}
+	}
+	return nil
 }
 
 // patternByID resolves a pattern ID across every application of the compared
