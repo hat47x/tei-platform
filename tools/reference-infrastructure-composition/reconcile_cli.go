@@ -7,14 +7,19 @@ import (
 	"io"
 )
 
-// runReconcile compares a plan's target with one saved observation. It reads
-// both files, writes nothing to either, and returns the candidate/absent/unmapped
-// report. Nothing in this command changes the plan or the existing asset.
+// runReconcile compares a plan's target with one or more saved observations. It
+// reads the files, writes nothing to them, and returns the
+// candidate/absent/unmapped report. Nothing in this command changes the plan or
+// the existing asset.
 func runReconcile(args []string) envelope {
 	fs := flag.NewFlagSet("reconcile", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	planPath := fs.String("plan", "", "path to the plan JSON file")
-	observationPath := fs.String("observation", "", "path to an observation JSON file a previous import wrote")
+	var observationPaths []string
+	fs.Func("observation", "path to an observation JSON file a previous import wrote (repeatable)", func(value string) error {
+		observationPaths = append(observationPaths, value)
+		return nil
+	})
 	target := fs.String("target", "", "target profile to compare: aws, gcp or onprem")
 	outPath := fs.String("out", "", "write the report here instead of stdout")
 	workspaceRoot := fs.String("workspace", "", "optional TEI workspace whose environment must select the group")
@@ -22,8 +27,8 @@ func runReconcile(args []string) envelope {
 	if err := fs.Parse(args); err != nil {
 		return failEnvelope("reconcile", refuse("INVALID_ARGUMENT", "%v", err))
 	}
-	if *planPath == "" || *observationPath == "" || *target == "" {
-		return failEnvelope("reconcile", refuse("INVALID_ARGUMENT", "reconcile needs -plan, -observation and -target"))
+	if *planPath == "" || len(observationPaths) == 0 || *target == "" {
+		return failEnvelope("reconcile", refuse("INVALID_ARGUMENT", "reconcile needs -plan, at least one -observation and -target"))
 	}
 	selection, err := selectionFor(*workspaceRoot, *environmentID, groupTargets, groupImporters)
 	if err != nil {
@@ -33,11 +38,15 @@ func runReconcile(args []string) envelope {
 	if err != nil {
 		return failEnvelope("reconcile", err)
 	}
-	observation, err := readObservationFile(*observationPath)
-	if err != nil {
-		return failEnvelope("reconcile", err)
+	observations := make([]Observation, 0, len(observationPaths))
+	for _, path := range observationPaths {
+		observation, err := readObservationFile(path)
+		if err != nil {
+			return failEnvelope("reconcile", err)
+		}
+		observations = append(observations, observation)
 	}
-	report, err := Reconcile(plan, observation, *target)
+	report, err := Reconcile(plan, observations, *target)
 	if err != nil {
 		return failEnvelope("reconcile", err)
 	}
@@ -81,5 +90,5 @@ func handleServeReconcile(planRaw, observationRaw json.RawMessage, target string
 	if observation.Schema != ObservationSchema {
 		return nil, refuse("REQUEST_OBSERVATION_SCHEMA_UNKNOWN", "observation schema is %q", observation.Schema)
 	}
-	return Reconcile(plan, observation, target)
+	return Reconcile(plan, []Observation{observation}, target)
 }

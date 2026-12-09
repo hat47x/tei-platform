@@ -84,7 +84,7 @@
 
 未知の型・構文・役割は落とさず、**空の区分のまま`unresolved`に名前を残す。** 取り込みは権威の移転でも、既存資産がTEIの意味へ受理されたことでもない。
 
-計画と観測の突き合わせ（`reconcile`）は**区分だけ**で行う。各配置は`candidate`（同じ区分の資産が観測にある）または`absent`（観測のバイト列に無い）であり、`present`とは言わない。同一性・設定・関係・現在性は`notCompared`に列挙する。`absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではない。
+計画と観測の突き合わせ（`reconcile`）は**区分だけ**で行う。`-observation`は繰り返せ、複数の保存元を一度に比べられる。各配置は`candidate`（同じ区分の資産が観測にある）または`absent`（観測のバイト列に無い）であり、`present`とは言わない。同一性・設定・関係・現在性は`notCompared`に列挙する。候補IDは観測の和集合で、同じIDは一度だけ載るが、**どのファイル由来かは比較しない**（`candidate-asset-to-observation-provenance`）。`absence`は保存されたバイト列に無いことであり、環境に無いことの証明ではない。
 
 **群の選択はTEIの解決結果で確かめる。** `-workspace`と`-environment`を渡したとき、各コマンドは`internal/plugin`の`ResolveEnvironment`でその環境が群のプラグインを選んでいるかを確認し、選ばれていない群を`SELECTION_GROUP_NOT_SELECTED`で拒否する。このスライスはプラグインを第二の規則で選ばない。**確認できるのは選択であり、実行権限・配備の許可ではない。**
 
@@ -109,7 +109,7 @@
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
 - `TestWriteArtifactsRecordsAndReadsBack`・`TestVerifyReadsBackAWrittenGeneration`・`TestVerifyDetectsAChangedFile`・`TestVerifyReportsAMissingFileWithoutRefusing`：読み戻し照合の後に`record.json`を書くこと、`verify`がdigest照合とimporterの写像を分けて返し、変更・欠落を偽の成功にしないこと。
 - `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・modeを残すこと、`terraform show -json`のmodule/resourceの写像。
-- `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileCandidateRowsAgainstTerraformState`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、対象・区分の拒否。
+- `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileCandidateRowsAgainstTerraformState`・`TestReconcileMergesSeveralObservations`・`TestRunReconcileAcceptsSeveralObservationFlags`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、複数観測の和集合とprovenance未比較、対象・区分の拒否。
 - `TestLoadSelectionReadsTheDeclaredGroup`・`TestSelectionWithoutGroupRefusesEveryGroup`・`TestGenerateUsesTheEnvironmentSelection`・`TestGroupPluginIdentifiersMatchTheExampleDeclarations`：TEIの解決結果による群の選択確認、未選択環境の拒否、識別子の一致。
 - `TestExampleWorkspaceDeclaresAnOptionalGroup`：三つの`runtime process`プラグイン・一つの`bundle`・`development`が選択し`minimal`が何も選ばないこと。
 

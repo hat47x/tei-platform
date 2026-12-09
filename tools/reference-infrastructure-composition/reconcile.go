@@ -35,13 +35,15 @@ type ReconcileRow struct {
 }
 
 // ReconcileReport is the result of comparing one target's placements with one
-// existing-asset observation. It never changes the plan or the observation.
+// or more existing-asset observations. It never changes the plan or the
+// observations, and the candidate rows do not say which observation an asset
+// came from.
 type ReconcileReport struct {
-	Schema            string         `json:"schema"`
-	PlanFingerprint   string         `json:"planFingerprint"`
-	Target            string         `json:"target"`
-	ObservationSource SourcePin      `json:"observationSource"`
-	Rows              []ReconcileRow `json:"rows"`
+	Schema             string         `json:"schema"`
+	PlanFingerprint    string         `json:"planFingerprint"`
+	Target             string         `json:"target"`
+	ObservationSources []SourcePin    `json:"observationSources"`
+	Rows               []ReconcileRow `json:"rows"`
 	// UnmappedAssets are observation assets whose category is empty or which no
 	// placement asked for. They are listed, not dropped.
 	UnmappedAssets  []string `json:"unmappedAssets,omitempty"`
@@ -84,10 +86,14 @@ func serviceCategory(target, service string) (string, bool) {
 	return "", false
 }
 
-// Reconcile compares one target's placements with one observation. Matching is
-// by category only: the report says candidate, never present, and it repeats
-// what the two inputs do not say.
-func Reconcile(plan Plan, observation Observation, target string) (ReconcileReport, error) {
+// Reconcile compares one target's placements with one or more observations.
+// Matching is by category only: the report says candidate, never present, and
+// it repeats what the inputs do not say. Candidate asset IDs are the union of
+// the observations; the report does not attribute an ID to one observation.
+func Reconcile(plan Plan, observations []Observation, target string) (ReconcileReport, error) {
+	if len(observations) == 0 {
+		return ReconcileReport{}, refuse("RECONCILE_NO_OBSERVATION", "reconcile needs at least one observation")
+	}
 	var tv *TargetVerdict
 	for i := range plan.Targets {
 		if plan.Targets[i].Target == target {
@@ -103,26 +109,46 @@ func Reconcile(plan Plan, observation Observation, target string) (ReconcileRepo
 		return ReconcileReport{}, refuse("PLAN_FINGERPRINT_FAILED", "compute the plan fingerprint: %v", err)
 	}
 	byCategory := map[string][]string{}
-	for _, asset := range observation.Assets {
-		if asset.Category == "" {
-			continue
+	seenAsset := map[string]bool{}
+	for _, observation := range observations {
+		for _, asset := range observation.Assets {
+			if asset.Category == "" {
+				continue
+			}
+			if seenAsset[asset.ID] {
+				// The same asset may appear in two saved files; the candidate
+				// list names it once.
+				continue
+			}
+			seenAsset[asset.ID] = true
+			byCategory[asset.Category] = append(byCategory[asset.Category], asset.ID)
 		}
-		byCategory[asset.Category] = append(byCategory[asset.Category], asset.ID)
 	}
 	for _, ids := range byCategory {
 		sort.Strings(ids)
 	}
+	sources := make([]SourcePin, 0, len(observations))
+	for _, observation := range observations {
+		sources = append(sources, observation.Source)
+	}
+	sort.SliceStable(sources, func(i, j int) bool {
+		if sources[i].Path != sources[j].Path {
+			return sources[i].Path < sources[j].Path
+		}
+		return sources[i].SHA256 < sources[j].SHA256
+	})
 	report := ReconcileReport{
-		Schema:            reconcileSchema,
-		PlanFingerprint:   fingerprint,
-		Target:            target,
-		ObservationSource: observation.Source,
-		AuthorityLimits:   AuthorityLimits,
+		Schema:             reconcileSchema,
+		PlanFingerprint:    fingerprint,
+		Target:             target,
+		ObservationSources: sources,
+		AuthorityLimits:    AuthorityLimits,
 		NotCompared: []string{
 			"asset-identity-whether-a-candidate-serves-this-placement",
 			"asset-configuration-sizing-and-version",
 			"asset-relationships-references-and-ownership",
 			"asset-currentness-and-completeness-of-the-saved-file",
+			"candidate-asset-to-observation-provenance",
 			"placement-verdict-is-not-evidence-that-the-asset-satisfies-it",
 		},
 	}
@@ -135,11 +161,11 @@ func Reconcile(plan Plan, observation Observation, target string) (ReconcileRepo
 		candidates := byCategory[category]
 		if len(candidates) == 0 {
 			row.State = ReconcileAbsent
-			row.Reason = "observation has no asset of this category"
+			row.Reason = "observations have no asset of this category"
 		} else {
 			row.State = ReconcileCandidate
 			row.Candidates = candidates
-			row.Reason = "observation has assets of this category; identity is not compared"
+			row.Reason = "observations have assets of this category; identity is not compared"
 		}
 		report.Rows = append(report.Rows, row)
 	}
@@ -149,13 +175,16 @@ func Reconcile(plan Plan, observation Observation, target string) (ReconcileRepo
 	for _, row := range report.Rows {
 		used[row.Category] = true
 	}
-	for _, asset := range observation.Assets {
-		if asset.Category == "" {
-			report.UnmappedAssets = append(report.UnmappedAssets, asset.ID)
-			continue
-		}
-		if !used[asset.Category] {
-			report.UnmappedAssets = append(report.UnmappedAssets, asset.ID)
+	seenUnmapped := map[string]bool{}
+	for _, observation := range observations {
+		for _, asset := range observation.Assets {
+			if seenUnmapped[asset.ID] {
+				continue
+			}
+			if asset.Category == "" || !used[asset.Category] {
+				seenUnmapped[asset.ID] = true
+				report.UnmappedAssets = append(report.UnmappedAssets, asset.ID)
+			}
 		}
 	}
 	sort.Strings(report.UnmappedAssets)

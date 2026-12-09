@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +19,7 @@ func reconcileFixture(t *testing.T, plan Plan, format, path, target string) Reco
 		t.Fatalf("import %s: %v", path, err)
 	}
 	observation.Source = SourcePin{Path: path, SHA256: digestBytes(raw)}
-	report, err := Reconcile(plan, observation, target)
+	report, err := Reconcile(plan, []Observation{observation}, target)
 	if err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
@@ -75,7 +77,7 @@ func TestReconcileCandidateRowsAgainstLegacyCloudFormation(t *testing.T) {
 			t.Fatalf("unmapped assets = %v, want %v", report.UnmappedAssets, wantUnmapped)
 		}
 	}
-	if len(report.NotCompared) != 5 {
+	if len(report.NotCompared) != 6 {
 		t.Fatalf("the report does not repeat what it cannot compare: %#v", report.NotCompared)
 	}
 	if len(report.AuthorityLimits) == 0 {
@@ -110,6 +112,56 @@ func TestReconcileCandidateRowsAgainstTerraformState(t *testing.T) {
 	}
 }
 
+// Several saved observations can describe the same environment. The candidate
+// IDs are the union, named once, and the report says which files it read while
+// refusing to attribute an ID to one file.
+func TestReconcileMergesSeveralObservations(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	cloudformationRaw := exampleFile(t, "existing", "cloudformation", "legacy.template.json")
+	stateRaw := exampleFile(t, "existing", "terraform", "state.json")
+	cloudformation, err := importCloudFormation(cloudformationRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloudformation.Source = SourcePin{Path: "existing/cloudformation/legacy.template.json", SHA256: digestBytes(cloudformationRaw)}
+	state, err := importTerraformState(stateRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Source = SourcePin{Path: "existing/terraform/state.json", SHA256: digestBytes(stateRaw)}
+	report, err := Reconcile(plan, []Observation{cloudformation, state}, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.ObservationSources) != 2 {
+		t.Fatalf("report names %d observation sources, want 2: %#v", len(report.ObservationSources), report.ObservationSources)
+	}
+	wantCandidates := map[string][]string{
+		"order_entry.attachments": {"LegacyBucket", "aws_s3_bucket.legacy_assets"},
+		"order_entry.sales":       {"LegacyDb", "aws_db_instance.legacy_db"},
+		"order_entry.web":         {"LegacyService", "module.legacy_app.aws_ecs_service.legacy_web"},
+		"order_entry.batch":       {"LegacyService", "module.legacy_app.aws_ecs_service.legacy_web"},
+	}
+	for _, row := range report.Rows {
+		want := wantCandidates[row.Placement]
+		if len(row.Candidates) != len(want) {
+			t.Fatalf("%s candidates = %v, want %v", row.Placement, row.Candidates, want)
+		}
+		for i := range want {
+			if row.Candidates[i] != want[i] {
+				t.Fatalf("%s candidates = %v, want %v", row.Placement, row.Candidates, want)
+			}
+		}
+	}
+	wantUnmapped := []string{"LegacyCache", "LegacyFunction", "LegacyQueue", "aws_lambda_function.legacy_batch"}
+	if len(report.UnmappedAssets) != len(wantUnmapped) {
+		t.Fatalf("unmapped = %v, want %v", report.UnmappedAssets, wantUnmapped)
+	}
+	if strings.Contains(strings.Join(report.NotCompared, ","), "candidate-asset-to-observation-provenance") == false {
+		t.Fatalf("report does not say provenance is not compared: %v", report.NotCompared)
+	}
+}
+
 func TestReconcileReportsAbsentWhenTheObservationHasNoCategory(t *testing.T) {
 	plan := composeFixture(t, "order-entry.sheet.json")
 	var observation Observation
@@ -123,7 +175,7 @@ func TestReconcileReportsAbsentWhenTheObservationHasNoCategory(t *testing.T) {
 		{Code: "IMPORT_RESOURCE_TYPE_NOT_MAPPED", Subject: "Queue", Reason: "resource type AWS::SQS::Queue is not mapped"},
 	}
 	observation.AuthorityLimits = AuthorityLimits
-	report, err := Reconcile(plan, observation, "aws")
+	report, err := Reconcile(plan, []Observation{observation}, "aws")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +196,64 @@ func TestReconcileReportsAbsentWhenTheObservationHasNoCategory(t *testing.T) {
 	}
 }
 
+// The CLI accepts the repeatable -observation flag, so a takeover can compare
+// one plan with several saved sources in one read-only run.
+func TestRunReconcileAcceptsSeveralObservationFlags(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	dir := t.TempDir()
+	planPath := filepath.Join(dir, "plan.json")
+	rawPlan, err := canonicalJSON(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeText(planPath, string(rawPlan)); err != nil {
+		t.Fatal(err)
+	}
+	cloudformation := exampleFile(t, "existing", "cloudformation", "legacy.template.json")
+	state := exampleFile(t, "existing", "terraform", "state.json")
+	for name, raw := range map[string][]byte{"cfn": cloudformation, "state": state} {
+		observation, err := map[string]func([]byte) (Observation, error){
+			"cfn":   importCloudFormation,
+			"state": importTerraformState,
+		}[name](raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation.Source = SourcePin{Path: name, SHA256: digestBytes(raw)}
+		encoded, err := canonicalJSON(observation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeText(filepath.Join(dir, name+".json"), string(encoded)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	envelope := runReconcile([]string{
+		"-plan", planPath,
+		"-observation", filepath.Join(dir, "cfn.json"),
+		"-observation", filepath.Join(dir, "state.json"),
+		"-target", "aws",
+	})
+	if !envelope.OK {
+		t.Fatalf("reconcile with two observations was refused: %#v", envelope.Error)
+	}
+	result, ok := envelope.Result.(reconcileResult)
+	if !ok {
+		t.Fatalf("reconcile result is %T", envelope.Result)
+	}
+	if len(result.Report.ObservationSources) != 2 {
+		t.Fatalf("report sources = %d, want 2", len(result.Report.ObservationSources))
+	}
+	if len(result.Report.Rows) != 4 {
+		t.Fatalf("report rows = %d, want 4", len(result.Report.Rows))
+	}
+}
+
 func TestReconcileRefusesUnknownTargetAndService(t *testing.T) {
 	plan := composeFixture(t, "order-entry.sheet.json")
 	var observation Observation
 	observation.Schema = ObservationSchema
-	if _, err := Reconcile(plan, observation, "azure"); err == nil {
+	if _, err := Reconcile(plan, []Observation{observation}, "azure"); err == nil {
 		t.Fatal("an unknown target was reconciled")
 	} else if refusal, ok := err.(*Refusal); !ok || refusal.Code != "TARGET_NOT_IN_PLAN" {
 		t.Fatalf("refusal = %#v", err)
@@ -163,7 +268,7 @@ func TestReconcileRefusesUnknownTargetAndService(t *testing.T) {
 			busy.Targets[i].Placements[0].Service = "unknown-service"
 		}
 	}
-	_, err := Reconcile(busy, observation, "aws")
+	_, err := Reconcile(busy, []Observation{observation}, "aws")
 	refusal, ok := err.(*Refusal)
 	if !ok || refusal.Code != "RECONCILE_CATEGORY_NOT_DECLARED" {
 		t.Fatalf("refusal = %#v", err)

@@ -25,6 +25,17 @@ go run ./tools/reference-infrastructure-composition import \
 go run ./tools/reference-infrastructure-composition reconcile \
   -plan /tmp/plan.json -observation /tmp/legacy-observation.json -target aws
 
+# 複数の保存元を一度に比べる（-observation は繰り返せる）
+go run ./tools/reference-infrastructure-composition import \
+  -format terraform-state \
+  -file examples/infrastructure-composition/existing/terraform/state.json \
+  -out /tmp/state-observation.json
+go run ./tools/reference-infrastructure-composition reconcile \
+  -plan /tmp/plan.json \
+  -observation /tmp/legacy-observation.json \
+  -observation /tmp/state-observation.json \
+  -target aws
+
 # Terraformの状態（terraform show -json）も読む
 go run ./tools/reference-infrastructure-composition import \
   -format terraform-state \
@@ -111,7 +122,7 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 
 ### 計画と既存資産を突き合わせる
 
-`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
+`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。`-observation`は繰り返せ、複数の保存元（CloudFormationとTerraform状態など）を一度に比べられます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。候補のIDは観測の和集合で、同じIDは一度だけ載りますが、**どのファイル由来かは比較しません**（`candidate-asset-to-observation-provenance`）。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
 
 `absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではありません。`reconcile`は計画も観測も変更しません。
 
