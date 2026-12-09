@@ -585,6 +585,7 @@ func main() {
 	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
 	var pluginTrustedKeys pathList
 	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
+	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
 	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
@@ -676,7 +677,7 @@ func main() {
 
 	if command == "plugin-package-verify" {
 		code, err := pluginPackageVerifyJSON(os.Stdout, *pluginPackageVerifyPath,
-			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, fs.NArg())
+			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
