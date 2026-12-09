@@ -155,6 +155,11 @@ type Result struct {
 	// whether an effect could have been applied at all: a guard-refused run
 	// never reached the operation.
 	OperationRan bool `json:"operationRan"`
+	// OperationTransaction is true when the declared transaction was bound to
+	// the protected operation's context. It says the operation was GIVEN the
+	// transaction, not that it used it: an operation that writes through its own
+	// pool instead stays outside the boundary, and this flag cannot detect that.
+	OperationTransaction bool `json:"operationTransaction"`
 	// Records holds one entry per declared contribution, in applied order.
 	// Every contribution is present: one that did not run is recorded as
 	// not-reached or skipped-unresolved, so a short list cannot be read as a
@@ -316,9 +321,11 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 	// can bind itself to a context, the operation receives that context so its
 	// statements run on the same transaction.
 	baseContext := ctx
+	operationTransaction := false
 	if transaction != nil {
 		if provider, ok := transaction.(ContextTransaction); ok {
 			baseContext = provider.TransactionContext(ctx)
+			operationTransaction = true
 		}
 	}
 	outcome, baseErr := base(baseContext)
@@ -328,7 +335,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 			if rollbackErr := transaction.Rollback(ctx); rollbackErr != nil {
 				transactionState = TransactionRollbackFailed
 				markAfterEffect(records, contributions, StatusSkippedUnresolved)
-				result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
+				result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, OperationTransaction: operationTransaction, Records: records, Transaction: transactionState}
 				return e.finish(ctx, result, newError(
 					"CONCERN_TRANSACTION_ROLLBACK_FAILED",
 					"the operation failed and its rollback also failed; the effect may be applied",
@@ -345,7 +352,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 			status = StatusSkippedUnresolved
 		}
 		markAfterEffect(records, contributions, status)
-		result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
+		result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, OperationTransaction: operationTransaction, Records: records, Transaction: transactionState}
 		return e.finish(ctx, result, baseErr)
 	}
 
@@ -363,7 +370,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 				message += fmt.Sprintf("; rollback after the failed commit also failed: %s", rollbackErr.Error())
 			}
 			markAfterEffect(records, contributions, StatusSkippedUnresolved)
-			result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
+			result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, OperationTransaction: operationTransaction, Records: records, Transaction: transactionState}
 			return e.finish(ctx, result, newError(
 				"CONCERN_TRANSACTION_COMMIT_FAILED",
 				message,
@@ -421,7 +428,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 		}
 		record.Status = StatusWarned
 	}
-	result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
+	result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, OperationTransaction: operationTransaction, Records: records, Transaction: transactionState}
 	return e.finish(ctx, result, observerErr)
 }
 

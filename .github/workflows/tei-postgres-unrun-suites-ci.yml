@@ -15,6 +15,7 @@ on:
       - 'internal/saveunit/**'
       - 'internal/concern/**'
       - 'internal/concern/pgunit/**'
+      - 'tools/reference-concern-chain/**'
       - 'internal/targetgen/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
@@ -160,6 +161,7 @@ on:
       - 'internal/saveunit/**'
       - 'internal/concern/**'
       - 'internal/concern/pgunit/**'
+      - 'tools/reference-concern-chain/**'
       - 'internal/targetgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
@@ -561,6 +563,18 @@ jobs:
           go test -count=1 -v -timeout 10m \
             -run 'TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase' \
             ./internal/targetgen | tee -a "$log"
+
+      - name: 横断関心パッケージの整形・vet・合成試験
+        shell: bash
+        run: |
+          set -euo pipefail
+          formatted="$(gofmt -l internal/concern tools/reference-concern-chain)"
+          test -z "$formatted" || { echo "$formatted" >&2; exit 1; }
+          go vet ./internal/concern/... ./tools/reference-concern-chain/
+          # The synthetic suites need no database. They run here so the
+          # concern packages are checked by CI even when no real PostgreSQL
+          # suite is selected.
+          go test -count=1 -timeout 10m ./internal/concern/... ./tools/reference-concern-chain/
 
       - name: 横断関心チェーンの実PostgreSQL取引を検証
         shell: bash

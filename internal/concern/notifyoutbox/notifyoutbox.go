@@ -90,9 +90,13 @@ func (h handler) Handle(ctx context.Context, operation concern.Operation) (conce
 		Delivery:     concern.DeliveryNotAttempted,
 	}
 	if err := jsonl.Append(h.queue.Path, journalLabel, intent); err != nil {
-		return concern.Observation{}, newError(
+		// The append may have written a partial line before failing. Reporting
+		// "not attempted" and an unknown effect keeps an optional notification
+		// from being warned through: a re-queue without looking at the file can
+		// duplicate the intent.
+		return concern.Observation{Code: "queue-failed", Delivery: concern.DeliveryNotAttempted}, newError(
 			"CONCERN_OUTBOX_APPEND_FAILED",
-			"the notification intent could not be written to the outbox",
+			"the notification intent could not be written to the outbox; look at the outbox before queueing it again",
 			err,
 		)
 	}
@@ -149,13 +153,13 @@ func (e *Error) FailureCause() error { return e.Cause }
 // nothing about the business request was refused.
 func (e *Error) Kind() failure.Kind { return failure.TechnicalFailure }
 
-// Retryable reports whether the same operation identity may be resent. A write
-// that may have half-appended is not a clean retry; the chain's required-record
-// handling turns an observer failure into lookup-first anyway, so the safe
-// answer here is not-retryable.
-func (e *Error) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+// Retryable reports whether the same operation identity may be resent. An
+// outbox write may have appended a partial line, so the caller has to look at
+// the outbox before queueing again: lookup-first, not a blind retry.
+func (e *Error) Retryable() failure.RetryPolicy { return failure.LookupFirst }
 
-// HasEffectUnknown reports that the queue write may have left a partial file.
-func (e *Error) HasEffectUnknown() bool { return false }
+// HasEffectUnknown reports that the queue write may have left a partial intent.
+// This is why an optional notification stops instead of being warned through.
+func (e *Error) HasEffectUnknown() bool { return true }
 
 var _ failure.Failure = (*Error)(nil)
