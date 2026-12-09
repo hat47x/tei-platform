@@ -62,7 +62,7 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		},
 		Boundary: targetBoundaryC,
 	}
-	if cli.sourceInventory {
+	if cli.sourceInventory || lockDigest != "" {
 		result.ManifestDigest = outcome.ManifestDigest
 	}
 	for _, trace := range app.Emitted.Trace {
