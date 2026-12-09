@@ -1,0 +1,9 @@
+persist crm_core.customer {
+    database crm_core
+    semantic crm.customer
+    table public.customers
+
+    column crm.customer.customer_id -> customer_id storage int64 required
+
+    primary-key crm.customer.customer_id
+}
