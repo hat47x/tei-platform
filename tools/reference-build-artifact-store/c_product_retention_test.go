@@ -30,6 +30,24 @@ type productCGenerationRoot struct {
 	checkoutBinding string
 }
 
+type productCRetentionView struct {
+	revision string
+	retained []productCGenerationRoot
+}
+
+// checkProductCRetentionView compares a preview's basis with a fresh view
+// supplied by the retention owner. It is a read-only check, not an ownership
+// decision or a transaction that permits deletion.
+func checkProductCRetentionView(preview, current productCRetentionView) error {
+	if preview.revision == "" || preview.revision != current.revision {
+		return fmt.Errorf("retention view revision changed or is missing")
+	}
+	if !slices.Equal(preview.retained, current.retained) {
+		return fmt.Errorf("retention roots changed without a new revision")
+	}
+	return nil
+}
+
 func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) {
 	root := t.TempDir()
 	repo, err := filepath.Abs("../..")
