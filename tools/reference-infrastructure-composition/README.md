@@ -52,6 +52,11 @@ go run ./tools/reference-infrastructure-composition import \
   -format kubernetes-manifests \
   -file examples/infrastructure-composition/existing/kubernetes/manifests.yaml
 
+# Docker Composeの宣言キーも読む
+go run ./tools/reference-infrastructure-composition import \
+  -format docker-compose \
+  -file examples/infrastructure-composition/existing/compose/docker-compose.yaml
+
 # Terraformの計画（terraform show -json の plan）も読む
 go run ./tools/reference-infrastructure-composition import \
   -format terraform-plan \
@@ -175,6 +180,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 | `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは資産ではなく`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
 | `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、および`resource_changes`のaction | 計画されたactionは意図であり資産ではない（`IMPORT_PLAN_ACTION_NOT_COMPARED`）。差分・outputs・依存・providerメタデータは読まない |
 | `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ）。`kind: List`は`items`を展開する（深さ上限4） | `spec`・labels・containers・env・volumes・ingress rules・annotations。未知のkindは`IMPORT_KIND_NOT_MAPPED`、空のList・深すぎる入れ子・重複IDも名指しで残す |
+| `docker-compose` | `services`・`networks`・`secrets`・`volumes`の宣言キー（`service.<name>`等のIDへ。services=compute、networks=network、secrets=secret） | images・ports・environment・build・deploy・healthcheck・dependency graph・extension。volumesは区分を推測せず`IMPORT_COMPOSE_VOLUME_ROLE_NOT_DERIVED`に残す |
 | `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
 
 未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。
@@ -199,6 +205,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 - `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと
 - `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
 - `capability-candidate`がEnvironmentの選択と宣言runtimeからunit familyごとのContract/Provider候補を一方向投影し、絶対パスを含めず決定的に返すこと。未選択環境・未知環境の拒否と、artifact digest・Conformance Evidence等の未確立の列挙
+- `docker-compose`が`services`・`networks`・`secrets`の宣言キーを区分へ写し、`volumes`は区分を推測せず名指しで残すこと
 - `adopt`が既存資産の観測から区分候補のドラフトを作り、要件・配置・計画を持たないこと（`planFingerprint`・`requirements`・`placements`がJSONに存在しない）。複数観測の和集合・候補IDの決定的順序・未知targetの拒否
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
 - 生成Terraformの`var.`参照が`variables.tf`に宣言されていること、providerが受け付ける名前の形、`terraform fmt`の整列
