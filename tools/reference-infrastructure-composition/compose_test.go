@@ -243,6 +243,35 @@ func TestComposeFullCoverageSheet(t *testing.T) {
 	}
 }
 
+// Latency is a numeric comparison against the profile's declared assumption,
+// and security-compliance is a declared mechanism. The on-prem profile declares
+// a lower latency budget than the sheet asks for and needs an external key
+// management system, so its overall verdict is unsatisfied.
+func TestComposeLatencyAndSecurityCategories(t *testing.T) {
+	plan := composeFixture(t, "latency.sheet.json")
+	aws := targetVerdict(t, plan, "aws")
+	if q := qualityVerdict(t, aws, "latency"); q.Verdict != VerdictSatisfied || q.Basis != "profile-declared-assumption" || q.Measured {
+		t.Fatalf("aws latency verdict: %#v", q)
+	}
+	if q := qualityVerdict(t, aws, "security"); q.Verdict != VerdictSatisfied || q.Mechanism != "managed-encryption-at-rest" {
+		t.Fatalf("aws security verdict: %#v", q)
+	}
+	gcp := targetVerdict(t, plan, "gcp")
+	if q := qualityVerdict(t, gcp, "latency"); q.Verdict != VerdictSatisfied {
+		t.Fatalf("gcp latency verdict: %#v", q)
+	}
+	onprem := targetVerdict(t, plan, "onprem")
+	if q := qualityVerdict(t, onprem, "latency"); q.Verdict != VerdictUnsatisfied || q.Reason == "" {
+		t.Fatalf("onprem latency verdict: %#v", q)
+	}
+	if q := qualityVerdict(t, onprem, "security"); q.Verdict != VerdictUnresolved || q.Mechanism != "external-key-management-required" {
+		t.Fatalf("onprem security verdict: %#v", q)
+	}
+	if onprem.Verdict != VerdictUnsatisfied {
+		t.Fatalf("onprem overall = %s, want unsatisfied", onprem.Verdict)
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})

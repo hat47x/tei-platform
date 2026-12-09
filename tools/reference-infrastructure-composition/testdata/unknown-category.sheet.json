@@ -5,7 +5,7 @@
     {"id": "bad_category.api", "kind": "service", "instances": 1}
   ],
   "requirements": [
-    {"id": "latency", "category": "latency", "statement": "p95 200 ms"}
+    {"id": "latency", "category": "energy-efficiency", "statement": "p95 200 ms"}
   ],
   "requiredTargets": ["aws"]
 }

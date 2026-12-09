@@ -30,6 +30,13 @@ type TargetProfile struct {
 	// ThroughputPerService is the profile's declared per-service request budget.
 	// Zero means the profile declares no such assumption.
 	ThroughputPerService int
+	// LatencyBudgetMS is the profile's declared per-request latency assumption
+	// in milliseconds. Zero means the profile declares no such assumption.
+	LatencyBudgetMS int
+	// SecurityMechanism is the profile's declared security mechanism (for
+	// example at-rest encryption). "external-...-required" means the target
+	// needs a component this profile does not declare.
+	SecurityMechanism string
 	// ObservabilityMechanism is the profile's declared metrics/trace sink. Empty
 	// means not declared; "external-...-required" means the target needs an
 	// external component this profile does not declare.
@@ -59,6 +66,8 @@ func Profiles() []TargetProfile {
 			AvailabilityTier:        "99.99",
 			SecretMechanism:         "managed",
 			ThroughputPerService:    500,
+			LatencyBudgetMS:         50,
+			SecurityMechanism:       "managed-encryption-at-rest",
 			ObservabilityMechanism:  "cloudwatch-otel-managed",
 			AuditRetentionMechanism: "managed-log-retention",
 			BackupMechanism:         "managed-backup",
@@ -82,6 +91,8 @@ func Profiles() []TargetProfile {
 			AvailabilityTier:        "99.95",
 			SecretMechanism:         "managed",
 			ThroughputPerService:    400,
+			LatencyBudgetMS:         60,
+			SecurityMechanism:       "managed-encryption-at-rest",
 			ObservabilityMechanism:  "cloud-observability-managed",
 			AuditRetentionMechanism: "managed-log-retention",
 			BackupMechanism:         "managed-backup",
@@ -105,6 +116,8 @@ func Profiles() []TargetProfile {
 			AvailabilityTier:        "",
 			SecretMechanism:         "external-vault-required",
 			ThroughputPerService:    100,
+			LatencyBudgetMS:         20,
+			SecurityMechanism:       "external-key-management-required",
 			ObservabilityMechanism:  "external-observability-required",
 			AuditRetentionMechanism: "external-archive-required",
 			BackupMechanism:         "external-backup-required",
@@ -137,6 +150,24 @@ func Profile(id string) (TargetProfile, bool) {
 }
 
 var firstNumber = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?`)
+
+// latencyMilliseconds matches a value followed by an ms unit, so a percentile
+// label such as "p95" is not read as the latency target itself.
+var latencyMilliseconds = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*ms`)
+
+// latencyTargetIn returns the latency value an ms unit follows. It refuses a
+// statement that only names a percentile (no value with an ms unit).
+func latencyTargetIn(s string) (float64, bool) {
+	match := latencyMilliseconds.FindStringSubmatch(s)
+	if match == nil {
+		return 0, false
+	}
+	value, err := strconv.ParseFloat(match[1], 64)
+	if err != nil {
+		return 0, false
+	}
+	return value, true
+}
 
 // firstNumberIn returns the first decimal number in a statement. The sheet's
 // statements are prose, so the tool extracts the number it can see and refuses
@@ -265,6 +296,31 @@ func EvaluateRequirement(p TargetProfile, r Requirement) QualityVerdict {
 		return declaredExternalMechanismVerdict(qv, p.BackupMechanism,
 			"profile-declared-backup-mechanism",
 			"target profile requires an external backup system the sheet does not name")
+	case "latency":
+		if p.LatencyBudgetMS == 0 {
+			qv.Verdict = VerdictUnresolved
+			qv.Reason = "target profile declares no latency assumption"
+			return qv
+		}
+		required, ok := latencyTargetIn(r.Statement)
+		if !ok {
+			qv.Verdict = VerdictUnresolved
+			qv.Reason = "requirement statement has no latency value with an ms unit"
+			return qv
+		}
+		qv.Mechanism = "per-service-latency-assumption"
+		qv.Basis = "profile-declared-assumption"
+		if required > float64(p.LatencyBudgetMS) {
+			qv.Verdict = VerdictUnsatisfied
+			qv.Reason = fmt.Sprintf("requirement %v ms exceeds the declared assumption %d ms", required, p.LatencyBudgetMS)
+			return qv
+		}
+		qv.Verdict = VerdictSatisfied
+		return qv
+	case "security-compliance":
+		return declaredExternalMechanismVerdict(qv, p.SecurityMechanism,
+			"profile-declared-security-mechanism",
+			"target profile requires an external key management system the sheet does not name")
 	}
 	qv.Verdict = VerdictUnresolved
 	qv.Reason = "requirement category is not one this tool evaluates"
