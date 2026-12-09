@@ -166,6 +166,37 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI実行待ちでこの環境では未実行**） |
 | 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
 
+### 8.1 実PostgreSQL観測（2026-12-09、ローカル使い捨てfixture）
+
+上の表の「CI実行待ち」は**CIのキュー待ち**を指す。同じ試験を、この開発環境にある**実PostgreSQL 16.14**（WSL2 Ubuntu-22.04上のDockerコンテナ `tei-pg-fixture`、イメージ `postgres:16-alpine`、Windowsホストから `127.0.0.1:55432`、受入用に作った専用DB `tei_dbreal_e2e`）に対して実行し、**6試験がPASS**した。
+
+| 試験 | 観測 |
+| --- | --- |
+| `TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor` | PASS（宣言したfunction realizationを組成実行し、seed由来の行を照合） |
+| `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` | PASS（native SQL／database function 各30サンプルが同一Expected。観測ログ例: native-sql p50=3368us/p95=6022us、database-function p50=1644us/p95=4914us。**1ホストの観測であり優劣の主張ではない**） |
+| `TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction` | PASS（read-only transaction内で関数を実行し、書き込みを行う関数は拒否され、独立SQLの行数が2のまま） |
+| `TestDBCallBindsTypedDateInputOnRealPostgres` | PASS（`std.date`入力がdateとして実関数へ届き、非date綴りは接続前に拒否） |
+| `TestDBCallablesListsExistingRoutinesOnRealPostgres` | PASS（functionとprocedureのidentity・引数/結果text・volatility・rowset・formを照合） |
+| `TestDBMeasureCommandMeasuresBothFormsOnRealPostgres` | PASS（両formの測定レコードが受口に受理され、dataset/workload/Expected一致・p50<=p95、誤Expectedは記録しない） |
+
+この実行で見つけて直したもの:
+
+- `tei db-callables` がprocedureの`pg_get_function_result`（NULL）をstringへScanしようとして失敗していた → catalog queryで`COALESCE(..., '')`を掛ける（**実DBで発見した製品側の欠陥**）。
+- procedure作成fixtureがPostgreSQLでは許されない`VOLATILE`属性を付けていた → fixtureを修正（**試験側の欠陥**）。
+- db-call CLI応答を`encoding/json`の既定decodeで読む試験が数値を`float64`で受けていた → 期待値をdecode後の表現へ修正。
+
+再現手順:
+
+```
+docker exec tei-pg-fixture psql -U tei_fixture -d tei_fixture -c "CREATE DATABASE tei_dbreal_e2e"
+TEI_VIEW_PG_DSN='postgres://tei_fixture:local_fixture_only@127.0.0.1:55432/tei_dbreal_e2e?sslmode=disable'
+TEI_VIEW_PG_CONFIRM_ISOLATED=tei_dbreal_e2e
+go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothForms...|TestDBCall...|TestDBCallables...|TestDBMeasure...' ./cmd/tei
+```
+
+**境界**: これはこの開発環境の使い捨てDBでの観測であり、CIの`TEI 実PostgreSQL未実行スイートの検証`（登録済み・キュー待ち）を置き換えない。別ホスト・別版・別Roleでの再現は別の受入である。
+
+
 ## 9. 受入条件と独立Expected
 
 1. 同じContract Queryに対してnative SQLとprocedureを併記したWorldで、計画が**両方を候補として報告**し、実行可能なnative SQLだけを`selected`にする。procedureは`declared-not-executable`と理由つきで残る。

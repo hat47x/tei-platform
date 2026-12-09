@@ -83,8 +83,8 @@ func runDBCallablesCommand(schemaFilter, outPath string) error {
 	defer tx.Rollback()
 
 	query := `SELECT n.nspname, p.proname, p.prokind,
-    pg_get_function_identity_arguments(p.oid),
-    pg_get_function_result(p.oid),
+    COALESCE(pg_get_function_identity_arguments(p.oid), ''),
+    COALESCE(pg_get_function_result(p.oid), ''),
     p.provolatile, p.proretset
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
