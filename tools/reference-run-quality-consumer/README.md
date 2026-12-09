@@ -22,7 +22,11 @@
 | `run.json` の改変（digest不一致） | 拒否（member名とmanifestの主張を名指す） |
 | `manifest.json` の改変（digest再計算の不一致） | 拒否 |
 | member の欠落（summaryの削除） | 拒否（欠落member名を名指す） |
+| member の改変（公開後のsummaryへの追記） | 拒否（改変member名を名指す） |
 | 別revisionの `manifest.json` の差し替え（世代混在） | 拒否（`generation` を名指す） |
+| `run.json` の `Summary` 欄だけを別digestへ書き換え、manifestを作り直した組 | 拒否（recordとmanifestのsummary不一致を名指す） |
+
+負例はすべて、検収ゲート（`VerifyPublished` の結果）を無効化する変異で**落ちることを実測**しています（ゲートを素通りさせると6件すべてFAIL）。
 
 ## 使い方
 

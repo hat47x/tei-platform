@@ -288,3 +288,154 @@ func TestTheConsumerRejectsAGenerationMismatch(t *testing.T) {
 		t.Fatalf("the rejection does not name the generation:\n%s", out)
 	}
 }
+
+// TestTheConsumerRejectsATamperedMember fixes that the consumer's
+// qualification covers every member the manifest lists, not only run.json: a
+// summary whose bytes changed after publication is not a qualified set.
+func TestTheConsumerRejectsATamperedMember(t *testing.T) {
+	bin, published := publish(t, etlbatchslice.ReadOptions{})
+	summaryPath := filepath.Join(published, "order-summary.tsv")
+	raw, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(summaryPath, append(raw, []byte("EXTRA\t1\t1.000\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, report, out := runConsumer(t, bin, "-dir", published)
+	if code != 1 {
+		t.Fatalf("a tampered member was accepted: exit=%d\n%s", code, out)
+	}
+	if report.OK {
+		t.Fatalf("the consumer reported success over a tampered member: %+v", report)
+	}
+	if !strings.Contains(out, "order-summary.tsv") {
+		t.Fatalf("the rejection does not name the tampered member:\n%s", out)
+	}
+}
+
+// TestTheConsumerRejectsARecordThatDisagreesAboutTheSummary fixes the
+// record/manifest binding: a run.json whose Summary entry names bytes the
+// manifest does not list describes a different set, even when both files are
+// internally consistent.
+func TestTheConsumerRejectsARecordThatDisagreesAboutTheSummary(t *testing.T) {
+	bin, published := publish(t, etlbatchslice.ReadOptions{})
+
+	// Point the record's Summary digest at bytes the manifest does not claim.
+	recordPath := filepath.Join(published, "run.json")
+	raw, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	summary, ok := record["summary"].(map[string]any)
+	if !ok {
+		t.Fatalf("the published record carries no summary entry: %v", record["summary"])
+	}
+	summary["digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	edited, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited = append(edited, '\n')
+	if err := os.WriteFile(recordPath, edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Rebuild the manifest over the edited record so the byte-level member
+	// check passes and only the record/manifest binding is left to catch it.
+	var manifest map[string]any
+	manifestRaw, err := os.ReadFile(filepath.Join(published, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	members, ok := manifest["members"].([]any)
+	if !ok {
+		t.Fatalf("the manifest carries no member list: %v", manifest["members"])
+	}
+	for _, entry := range members {
+		member, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if member["name"] != "run.json" {
+			continue
+		}
+		member["digest"] = etlbatchslice.DigestOf(edited)
+		member["bytes"] = float64(len(edited))
+	}
+	rebuilt, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuilt = append(rebuilt, '\n')
+	if err := os.WriteFile(filepath.Join(published, "manifest.json"), rebuilt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The manifest's own digest must be recomputed over the edited members,
+	// otherwise the manifest check fails first and the binding is not reached.
+	rebuiltManifest, err := etlbatchslice.NewManifest(
+		mustString(t, manifest["inputRevision"]),
+		membersOf(t, manifest),
+	)
+	if err != nil {
+		t.Fatalf("rebuild the manifest: %v", err)
+	}
+	encoded, err := json.MarshalIndent(rebuiltManifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded = append(encoded, '\n')
+	if err := os.WriteFile(filepath.Join(published, "manifest.json"), encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, report, out := runConsumer(t, bin, "-dir", published)
+	if code != 1 {
+		t.Fatalf("a record that disagrees about the summary was accepted: exit=%d\n%s", code, out)
+	}
+	if report.OK {
+		t.Fatalf("the consumer reported success over a disagreeing record: %+v", report)
+	}
+	if !strings.Contains(out, "summary") && !strings.Contains(out, "record") {
+		t.Fatalf("the rejection does not name the record/summary disagreement:\n%s", out)
+	}
+}
+
+// mustString reads one string field the test needs from a decoded object.
+func mustString(t *testing.T, value any) string {
+	t.Helper()
+	text, ok := value.(string)
+	if !ok {
+		t.Fatalf("the field is not a string: %v", value)
+	}
+	return text
+}
+
+// membersOf rebuilds the manifest's member list from the decoded object.
+func membersOf(t *testing.T, manifest map[string]any) []etlbatchslice.ManifestMember {
+	t.Helper()
+	entries, ok := manifest["members"].([]any)
+	if !ok {
+		t.Fatalf("the manifest carries no member list: %v", manifest["members"])
+	}
+	var out []etlbatchslice.ManifestMember
+	for _, entry := range entries {
+		member, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		bytes, _ := member["bytes"].(float64)
+		out = append(out, etlbatchslice.ManifestMember{
+			Name:   mustString(t, member["name"]),
+			Digest: mustString(t, member["digest"]),
+			Bytes:  int(bytes),
+		})
+	}
+	return out
+}
