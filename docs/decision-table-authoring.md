@@ -508,3 +508,16 @@ sales.final_rate	row 4	answer 40
 
 **下の出力は実物の `tei` で走らせた結果です。** 順序の意味（表の `after ... takes`）・実DBの行への適用・環になったときの指摘は、§6・§8.6・§10 に載っています。
 
+### 13.8 記録から導いて答える（	ei decide -record）
+
+`ash
+tei decide -workspace examples/regulation-governance \
+  -operator governance.exception_coverage \
+  -record record.json \
+  -values exception_in_period=true,exception_scope_matches=true
+`
+
+- -record <file> は一つの記録（canonical属性ID→値のJSONオブジェクト）。表が宣言した導出だけを評価し、導出の無い入力は -values で与えるか未決のまま残す。
+- 同じ入力を -record の導出と -values の両方で与えると拒否される。入力の出所は一つ。
+- 記録が値を持たない属性（キー欠落）は未読であり alse に丸めない。空文字は「記録は読めたが値が無い（null）」で、存在規則は不成立になる。
+- 答えは判断であり実行許可ではない（uthorityLimits）。

@@ -204,3 +204,5 @@ go test ./tools/reference-regulation-governance \
 - 決定表の書き方: [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
 - 決定表の設計記録: [`plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md`](../../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md)
 - 意味と非主張の設計: [`plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md`](../../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)
+
+-record（canonical属性ID→値のJSON）は、決定表のmarkに導出を宣言した入力を記録から導きます。記録が値を持たない属性は未読として undecided のまま残り、alse に丸めません。同じ入力を -record と -values の両方で与えると拒否されます。
