@@ -298,6 +298,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **組込み C99 生成器の実行物を照合する試作（#5774）。** Linux の `tei target -target c -generator-lock <file>` で、Plugin Lock v4 の `generationInputs` にある `generator-executable` ピンを使用する。ピンの `id` は `tei/target-generator-c`、`version` は生成器の版、`digest` は対象となる CLI バイナリの SHA-256（`sha256:` 付き）を指定する。起動済みプロセスに対応する実行物を `/proc/self/exe` から読み、ピンの欠落や不一致、実行物を確認できない場合は Workspace の読み込み前に停止する。成功時は、照合に使用したロックファイルの生バイトの指紋を `lock`、実行物の指紋を `externalInputs` に記録する。照合の対象は実行物一件であり、方式セット、外部 Workspace、コンパイラを含む入力全体の固定や、CLI 自体の起動前の認可は別途検収する。
 
+**再生成に使う設定。** ロック付き C99 発行は `c-replay-settings.json`（`tei.codegen.c-replay-settings/draft.1`）を同じ発行マニフェストに含める。ターゲット、Git 作業ツリーの観測の有無、ソース一覧の発行の有無、原子的発行の選択を記録する。再生成では Workspace とロックを復元した場所から指定し、別の発行先を選ぶ。既存の発行先を置き換える判断（`-replace`）は、再生成を行う人が発行先ごとに明示する。Git を観測した記録から同じ発行を作るには、記録したコミットと作業ツリーの変更を復元する。ソース一覧を発行しなかった世代は、原文一式を別の根拠から取得できることが再生成の前提になる。
+
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
 
 **関係一意規則の検収（#4553、設計案）。** 公開mainは、`relation-unique` のC99生成とWorkspaceから規則を渡す参照CLIを持つ。評価器と生成Cは、手書きの [共有期待表](../../internal/codegen/uniqueexpectations/table.go) に照らして検証している。[#7449の統合後の確認](https://github.com/hat47x/tei-platform/issues/4553#issuecomment-7475518581)

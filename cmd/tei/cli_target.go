@@ -90,7 +90,7 @@ type targetResult struct {
 	Files []record.ManifestFile `json:"files"`
 	// InputRecordDigest names the input record written beside the output.
 	InputRecordDigest string `json:"inputRecordDigest"`
-	// ManifestDigest identifies the C publication when -source-inventory is set.
+	// ManifestDigest identifies a C publication with inventory or a generator lock.
 	ManifestDigest string `json:"manifestDigest,omitempty"`
 	// Diff is the change from the previously published generation.
 	Diff targetDiffResult `json:"diff"`

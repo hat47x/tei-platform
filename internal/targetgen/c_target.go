@@ -102,6 +102,31 @@ type CPublishOptions struct {
 // PublishOptions keeps the C path on the record discipline the Go path walks.
 func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publish.Outcome, error) {
 	files := app.Files
+	if app.Input.Lock != "" || opts.SourceInventory {
+		files = slices.Clone(files)
+	}
+	if app.Input.Lock != "" {
+		// Record effective settings for replay at new paths. Replace is a
+		// decision about an existing destination, not a replay setting.
+		settings := struct {
+			Schema          string `json:"schema"`
+			Target          string `json:"target"`
+			ObserveCheckout bool   `json:"observeCheckout"`
+			SourceInventory bool   `json:"sourceInventory"`
+			Atomic          bool   `json:"atomic"`
+		}{
+			Schema:          "tei.codegen.c-replay-settings/draft.1",
+			Target:          app.Input.Target.Language,
+			ObserveCheckout: app.Input.Commit != "",
+			SourceInventory: opts.SourceInventory,
+			Atomic:          opts.Atomic,
+		}
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			return publish.Outcome{}, fmt.Errorf("encode C replay settings: %w", err)
+		}
+		files = append(files, record.FileContent{Path: "c-replay-settings.json", Content: append(raw, '\n')})
+	}
 	if opts.SourceInventory {
 		origin := app.sourceObservation
 		if len(origin.SourceArtifacts) == 0 || origin.SourceRevision != app.Input.SourceRevision || origin.Workspace != app.Input.Workspace {
@@ -116,7 +141,7 @@ func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publis
 		if err != nil {
 			return publish.Outcome{}, fmt.Errorf("encode C Source inventory: %w", err)
 		}
-		files = append(slices.Clone(files), record.FileContent{Path: "source-inventory.json", Content: append(raw, '\n')})
+		files = append(files, record.FileContent{Path: "source-inventory.json", Content: append(raw, '\n')})
 	}
 	gen := publish.Generation{Files: files, Input: app.Input, Writer: CGeneration, Replace: opts.Replace}
 	if opts.Atomic {

@@ -40,15 +40,47 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 	pin := plugin.LockedGenerationInput{
 		Kind: plugin.GenerationInputGeneratorExecutable, ID: "tei/target-generator-c", Version: "1.0.0", Digest: digest,
 	}
-	run := func(dir, workspace string) ([]byte, int) {
+	run := func(dir, workspace string, flags ...string) ([]byte, int) {
 		t.Helper()
-		return runCLIProcess(t, binary, "target", "-target", "c", "-generator-lock", lockPath,
-			"-workspace", workspace, "-out", dir, "-no-checkout", "-source-inventory", "-atomic")
+		args := []string{"target", "-target", "c", "-generator-lock", lockPath,
+			"-workspace", workspace, "-out", dir, "-no-checkout"}
+		return runCLIProcess(t, binary, append(args, flags...)...)
 	}
 	rawLock := writeLock(pin)
 	existing := filepath.Join(root, "published")
-	if result, code := run(existing, workspace); code != 0 {
+	if result, code := run(existing, workspace, "-source-inventory", "-atomic"); code != 0 {
 		t.Fatalf("matched pin: exit=%d result=%s", code, result)
+	}
+	const replayName = "c-replay-settings.json"
+	wantReplay := []byte("{\"schema\":\"tei.codegen.c-replay-settings/draft.1\",\"target\":\"c\",\"observeCheckout\":false,\"sourceInventory\":true,\"atomic\":true}\n")
+	if raw := readGenerationFile(t, existing, replayName); !bytes.Equal(raw, wantReplay) {
+		t.Fatalf("wrong effective settings: %s", raw)
+	}
+	plain := filepath.Join(root, "ordinary")
+	result, code := run(plain, workspace)
+	if code != 0 {
+		t.Fatalf("matched pin with default publication: exit=%d result=%s", code, result)
+	}
+	var report struct{ Result targetResult }
+	if err := json.Unmarshal(result, &report); err != nil {
+		t.Fatal(err)
+	}
+	if manifest := readGenerationFile(t, plain, "codegen-manifest.json"); record.Fingerprint(manifest) != report.Result.ManifestDigest {
+		t.Fatal("the locked default publication did not report its manifest digest")
+	}
+	found := false
+	for _, entry := range report.Result.Files {
+		if entry.Path == replayName {
+			raw := readGenerationFile(t, plain, replayName)
+			want := []byte("{\"schema\":\"tei.codegen.c-replay-settings/draft.1\",\"target\":\"c\",\"observeCheckout\":false,\"sourceInventory\":false,\"atomic\":false}\n")
+			if !bytes.Equal(raw, want) || entry.SHA256 != record.DigestHex(raw) {
+				t.Fatalf("wrong bound default settings: %s", raw)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("manifest omitted the effective settings")
 	}
 	published := readGenerationFile(t, existing, "input-record.json")
 	var input record.InputRecord
@@ -78,7 +110,7 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 			fresh := filepath.Join(root, tc.name)
 			for _, dest := range []string{existing, fresh} {
 				// The lock must be checked even before trying to load this absent Workspace.
-				result, code := run(dest, filepath.Join(root, "missing-workspace"))
+				result, code := run(dest, filepath.Join(root, "missing-workspace"), "-source-inventory", "-atomic")
 				if code != 2 || !strings.Contains(string(result), tc.want) {
 					t.Fatalf("exit=%d result=%s", code, result)
 				}
