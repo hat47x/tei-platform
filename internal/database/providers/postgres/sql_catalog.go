@@ -148,7 +148,7 @@ ORDER BY ns.nspname, cls.relname, con.conname, pos.i`)
 func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, error) {
 	rows, err := r.DB.QueryContext(ctx, `
 SELECT src_ns.nspname, src.relname, con.conname, src_att.attname,
-       dst_ns.nspname, dst.relname, dst_att.attname
+       dst_ns.nspname, dst.relname, dst_att.attname, con.confdeltype
 FROM pg_catalog.pg_constraint con
 JOIN pg_catalog.pg_class src ON src.oid = con.conrelid
 JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src.relnamespace
@@ -168,14 +168,14 @@ ORDER BY src_ns.nspname, src.relname, con.conname, pos.i`)
 	var out []ForeignKeyMeta
 	byKey := map[string]int{}
 	for rows.Next() {
-		var schema, table, name, column, refSchema, refTable, refColumn string
-		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn); err != nil {
+		var schema, table, name, column, refSchema, refTable, refColumn, confdeltype string
+		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn, &confdeltype); err != nil {
 			return nil, err
 		}
 		k := schema + "." + table + "." + name
 		i, ok := byKey[k]
 		if !ok {
-			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable})
+			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: normalizeOnDeleteAction(confdeltype)})
 			i = len(out) - 1
 			byKey[k] = i
 		}
