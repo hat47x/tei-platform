@@ -245,6 +245,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 [C99の二世代を使う検収](../../tools/reference-build-artifact-store/c_product_retention_test.go) では、共有する生成Cと原文を保護し、期限切れの世代だけに属する四つの指紋を読み取り専用で求める。保持期間・削除の承認者・他の発行経路と共有するストアの管理範囲・ツールチェーンを含む再生成条件は、[#5774](https://github.com/hat47x/tei-platform/issues/5774) で決める。
 
+**保持した世代からの再生成（設計案）。** 発行マニフェストの期待指紋に加え、実行した生成器バイナリの指紋、実効引数、外部入力とツールチェーンの照合に要る記録を、発行世代に結び付ける。現行のC99入力記録が示す生成器のID・版と、実行したバイナリの指紋は、それぞれ記録する。再生成は別の作業領域に原文を復元し、各指紋を起動前に確認してから実行する。Cの再生成では発行物の実バイトを比較し、コンパイル結果の再現が必要なときはコンパイラの内部ツール、ヘッダー、環境も検収する。現時点の試行は、保存した生成器と原文からの再生成と、同一環境でのコンパイルまでを確認した。
+
 ### 10.4 実装順と検収条件
 
 正値規則Goの別モジュール試験は [#5787](https://github.com/hat47x/tei-platform/pull/5787)、診断・Trace・Manifestのdraft.1は [#5790](https://github.com/hat47x/tei-platform/pull/5790)、CLIのセルフビルド計画の引渡しは [#5786](https://github.com/hat47x/tei-platform/pull/5786)・[#5794](https://github.com/hat47x/tei-platform/pull/5794) が基準になる。以下はその先の受入案である。
