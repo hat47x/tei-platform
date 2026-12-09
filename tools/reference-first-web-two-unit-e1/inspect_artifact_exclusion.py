@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 
@@ -300,9 +301,9 @@ def analyze_symbols(names, profile="json-api"):
 # frozen-world rejection; TYPE_ONLY_LINKAGE accepts type descriptors without
 # showing up anywhere else). So the allowance is MEASURED by running the judge on
 # one synthetic symbol per profile x package x symbol kind, not re-derived from
-# the tables. effective_allowance.json is the reviewed allowance: a change that
-# widens it fails until that file is rewritten (--write-allowance) in the same
-# change, so the widening is visible in review; narrowing passes.
+# the tables. The PR gate compares the candidate with the inspector at the
+# exact base revision. effective_allowance.json records the measured allowance
+# for review and for tests run without a base revision.
 # --------------------------------------------------------------------------
 SYMBOL_KINDS = {
     "type-descriptor": "type:.eq.{pkg}.T",
@@ -328,16 +329,24 @@ def table_problems():
     return problems
 
 
-def effective_allowance():
-    """profile -> {package: [symbol kinds analyze_symbols accepts]}."""
-    base = ["main.main"] + [p + ".Run" for p in REQUIRED_PRESENT]
-    packages = sorted(set(KNOWN_INTRUSION) | set(RUNTIME_EXPECTED) | set(TYPE_ONLY_LINKAGE))
+def allowance_packages(policy):
+    return set(policy["KNOWN_INTRUSION"]) | set(policy["RUNTIME_EXPECTED"]) | set(policy["TYPE_ONLY_LINKAGE"])
+
+
+def effective_allowance(policy=None, packages=None):
+    """profile -> {package: [symbol kinds that revision's inspector accepts]}."""
+    if policy is None:
+        policy = globals()
+    if packages is None:
+        packages = allowance_packages(policy)
+    base = ["main.main"] + [p + ".Run" for p in policy["REQUIRED_PRESENT"]]
+    analyze = policy["analyze_symbols"]
     allowance = {}
-    for profile in PROFILES:
+    for profile in policy["PROFILES"]:
         table = {}
-        for pkg in packages:
+        for pkg in sorted(packages):
             kinds = [kind for kind, probe in sorted(SYMBOL_KINDS.items())
-                     if analyze_symbols(base + [probe.format(pkg=pkg)], profile)["passed"]]
+                     if analyze(base + [probe.format(pkg=pkg)], profile)["passed"]]
             if kinds:
                 table[pkg] = kinds
         allowance[profile] = table
@@ -476,17 +485,29 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--api", help="Linux API executable")
     parser.add_argument("--browser", help="Browser asset directory")
-    parser.add_argument("--write-allowance", metavar="PATH",
-                        help="write the measured effective allowance and exit")
+    allowance = parser.add_mutually_exclusive_group()
+    allowance.add_argument("--write-allowance", metavar="PATH",
+                           help="write the measured effective allowance and exit")
+    allowance.add_argument("--compare-to-policy", metavar="PATH",
+                           help="fail on widening relative to an inspector from a trusted base checkout")
     parser.add_argument("--profile", choices=PROFILES, default="json-api")
     parser.add_argument("--go", default=os.environ.get("TEI_GO", "go"))
     parser.add_argument("--out", help="write the JSON receipt here too")
     args = parser.parse_args(argv)
-    if args.write_allowance:
+    if args.write_allowance or args.compare_to_policy:
         problems = table_problems()
         if problems:
             sys.stderr.write("\n".join(problems) + "\n")
             return 1
+    if args.compare_to_policy:
+        baseline = runpy.run_path(args.compare_to_policy)
+        candidate = globals()
+        packages = allowance_packages(baseline) | allowance_packages(candidate)
+        diff = compare_allowance(effective_allowance(baseline, packages),
+                                 effective_allowance(candidate, packages))
+        print(json.dumps(diff, indent=2))
+        return int(bool(diff["widened"]))
+    if args.write_allowance:
         text = json.dumps(effective_allowance(), indent=2, sort_keys=True) + "\n"
         with open(args.write_allowance, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)

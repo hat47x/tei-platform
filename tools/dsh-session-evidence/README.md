@@ -131,6 +131,46 @@ node tools/dsh-session-evidence/collect-session.mjs <session.v4.jsonl.zstd|dir> 
   `|`の両側で別のCLIを起動する形も2件と数える。引用符の中のTEI（引数の文字列）は
   トークン化で区切りにならないため、`echo`等の印刷命令以外の引数に現れる形は未対応
 
+## 測定サイクル（`measure-cycle.mjs`、2026-12-09）
+
+複数の Session ログを1つのサイクル要約へ集約する。2026-12-01〜08 の測定サイクル
+（索引 §4 の実測行のもとになったデータ）は使い捨てスクリプトで集計していたので、
+**どのエージェントでも同じ測定を回せる形**にした。
+
+```
+node measure-cycle.mjs <session-dir>... [-o out.json] [--fail-on "<key>=<max>[,...]"]
+```
+
+- 入力は Session ログ（`session.v4.jsonl.zstd`）かその親ディレクトリ。**収集済みの
+  出力 JSON を入力にしない**（decode できないので総数が 0 になる。誤用に気づけるよう
+  セッション数と call 総数を出力で必ず確認する）
+- 1セッションあたりの集計は `collect-session.mjs` と**同じ `collectSession`** を使うので、
+  サイクルと単一収集が同じセッションについて食い違うことはない
+- 出力: `sessions`（1セッションごとの calls/errors/errorRate/unknownTools/
+  duplicateScanExecutions）と `totals`、そして 4つの集計
+  （`unknownToolNames`・`errorFamilies`・`missingArgs`・`duplicateScanUses`）
+- `--fail-on` は単一収集と**同じ意味**でサイクル集計に適用する（#7799）。
+  しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1
+
+### しきい値の決め方（2026-12-09 の実測から）
+
+しきい値は「健全なサイクルで通る・バーストで止まる」水準に置く。2026-12-01〜09 の
+8サイクルの実測では、健全なサイクルのエラー率は **0.69〜1.19%**、バーストのあった
+サイクルは **2.58〜3.48%** で、その差は特定の型（必須引数の欠落 210〜233件）が
+1セッションに集中することで生じていた。そこで:
+
+| キー | しきい値の根拠 |
+| --- | --- |
+| `unknownTools=<max>` | 健全サイクルは 0〜5。バースト時は 16〜20。**30** |
+| `missingArgs:pwsh: command=<max>` | 健全サイクルは 0〜6。バースト時は 210以上。**25** |
+| `missingArgs:pwsh: description=<max>` | 同上（バースト時 19〜29）。**25** |
+| `errors=<max>` | call 数に比例するので絶対値では置かない。**レートで判断する**（0.02 × calls を目安に、そのサイクルの call 数から計算して渡す） |
+
+実測例（2026-12-09、4セッション・5,409 call・エラー率 0.85%・unknownTools 1・
+missingArgs 1件）は `unknownTools=30,missingArgs:pwsh: command=25,missingArgs:pwsh: description=25`
+で exit 0 で通る。しきい値は固定値ではなく**バースト検知の目安**であり、
+測定サイクルを重ねて型の分布が変わったら見直す。
+
 ## Session棚卸し（`inventory-sessions.mjs`、#4450）
 
 同じリポジトリへ同時に何十ものSessionが向かう運用で、**他のSessionが何を進めているかを
