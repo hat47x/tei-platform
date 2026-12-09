@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	postgresquery "tei/internal/driver/queryruntime/postgres"
 	"tei/internal/environment"
 	"tei/internal/ir"
+	"tei/internal/operations"
 	"tei/internal/query"
 	"tei/internal/realization"
 )
@@ -278,29 +281,130 @@ func TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement(t *testing
 
 	const warmups = 5
 	const samples = 30
-	measure := func(form string, executor driver.ContractQueryExecutor) (int64, int64) {
+	measure := func(form string, executor driver.ContractQueryExecutor) []time.Duration {
 		t.Helper()
 		for i := 0; i < warmups; i++ {
 			checkExpected(form, executor)
 		}
-		durations := make([]int64, 0, samples)
+		durations := make([]time.Duration, 0, samples)
 		for i := 0; i < samples; i++ {
 			start := time.Now()
 			checkExpected(form, executor)
-			durations = append(durations, time.Since(start).Microseconds())
+			durations = append(durations, time.Since(start))
 		}
-		sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
-		p50 := durations[(len(durations)-1)/2]
-		p95 := durations[(95*len(durations)+99)/100-1]
-		return p50, p95
+		return durations
 	}
-	sqlP50, sqlP95 := measure("native SQL", sqlExecutor)
-	callableP50, callableP95 := measure("database function", callableExecutor)
+	sqlDurations := measure("native SQL", sqlExecutor)
+	callableDurations := measure("database function", callableExecutor)
+	sqlP50, err := operations.NearestRankPercentile(sqlDurations, 50)
+	if err != nil {
+		t.Fatalf("native SQL p50 failed: %v", err)
+	}
+	sqlP95, err := operations.NearestRankPercentile(sqlDurations, 95)
+	if err != nil {
+		t.Fatalf("native SQL p95 failed: %v", err)
+	}
+	callableP50, err := operations.NearestRankPercentile(callableDurations, 50)
+	if err != nil {
+		t.Fatalf("database function p50 failed: %v", err)
+	}
+	callableP95, err := operations.NearestRankPercentile(callableDurations, 95)
+	if err != nil {
+		t.Fatalf("database function p95 failed: %v", err)
+	}
 	if sqlP50 > sqlP95 || callableP50 > callableP95 {
-		t.Fatalf("percentiles are not ordered: sql=%d/%d callable=%d/%d", sqlP50, sqlP95, callableP50, callableP95)
+		t.Fatalf("percentiles are not ordered: sql=%v/%v callable=%v/%v", sqlP50, sqlP95, callableP50, callableP95)
 	}
 	t.Logf(`dual-form real-DB observation (same dataset=seed, workload=find_by_id id=42, expected=42/Ada): native-sql samples=%d p50=%dus p95=%dus; database-function samples=%d p50=%dus p95=%dus; this is an observation on one host, not an optimization claim`,
-		samples, sqlP50, sqlP95, samples, callableP50, callableP95)
+		samples, sqlP50.Microseconds(), sqlP95.Microseconds(), samples, callableP50.Microseconds(), callableP95.Microseconds())
+
+	// The observed samples are also built into the measurement records the plan
+	// accepts, read back through the same intake, and attached by identity. This
+	// closes the producer→intake→plan loop on real data: the numbers below are
+	// the ones measured above, not constants written by hand.
+	host, hostErr := os.Hostname()
+	if hostErr != nil || host == "" {
+		host = "unknown-host"
+	}
+	var providerVersion string
+	_ = db.QueryRowContext(ctx, "SELECT current_setting('server_version')").Scan(&providerVersion)
+	datasetDigest := digestOfText(`CREATE TABLE tei_callable_measure.customer (customer_id bigint PRIMARY KEY, name text NOT NULL); INSERT INTO tei_callable_measure.customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace')`)
+	workloadDigest := digestOfText("find_by_id id=42")
+	expectedDigest := digestOfText("customer_id=42 name=Ada")
+	measuredAt := time.Now()
+	nativeMeasurement, err := operations.BuildDBRealizationMeasurement(
+		target, environment.ProviderPostgres, realization.DBExecutionFormNativeSQL, realization.ContractQueryCallable{},
+		datasetDigest, workloadDigest, expectedDigest, sqlDurations, measuredAt, host, providerVersion,
+		"dual-form observation from TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement",
+	)
+	if err != nil {
+		t.Fatalf("the native SQL measurement was not buildable: %v", err)
+	}
+	callableMeasurement, err := operations.BuildDBRealizationMeasurement(
+		target, environment.ProviderPostgres, realization.DBExecutionFormDatabaseFunction, callableRealization.Callable,
+		datasetDigest, workloadDigest, expectedDigest, callableDurations, measuredAt, host, providerVersion,
+		"dual-form observation from TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement",
+	)
+	if err != nil {
+		t.Fatalf("the database-function measurement was not buildable: %v", err)
+	}
+	encodedSQL, err := json.Marshal(nativeMeasurement)
+	if err != nil {
+		t.Fatalf("cannot encode the native SQL measurement: %v", err)
+	}
+	encodedCallable, err := json.Marshal(callableMeasurement)
+	if err != nil {
+		t.Fatalf("cannot encode the database-function measurement: %v", err)
+	}
+	measurements, err := operations.ReadDBRealizationMeasurementsFromBytes([][]byte{encodedSQL, encodedCallable})
+	if err != nil {
+		t.Fatalf("a built measurement did not round-trip through the intake: %v", err)
+	}
+	if len(measurements) != 2 {
+		t.Fatalf("round-tripped measurements = %d, want 2", len(measurements))
+	}
+
+	planWorld := ir.World{
+		Databases: []database.Database{{
+			ID:        "master_data",
+			Kind:      "relational",
+			Ownership: database.OwnershipExternalObserved,
+			Contracts: []database.Contract{{
+				ID:      "master_data.customer",
+				Version: database.ContractVersion{Major: 1, Minor: 0},
+				Queries: []database.QueryContract{contract},
+			}},
+		}},
+		ContractQuerySQLRealizations:      []realization.ContractQuerySQLRealization{sqlRealization},
+		ContractQueryCallableRealizations: []realization.ContractQueryCallableRealization{callableRealization},
+	}
+	surface := operations.DeriveDBRealizationPlansWithMeasurements(planWorld, "", "", "", measurements)
+	if surface.Declarations.Measurements != 2 {
+		t.Fatalf("plan measurement declarations = %d, want 2", surface.Declarations.Measurements)
+	}
+	if len(surface.UnmatchedMeasurements) != 0 {
+		t.Fatalf("the built measurements did not match their own identities: %#v", surface.UnmatchedMeasurements)
+	}
+	attached := map[realization.DBExecutionForm]*operations.DBRealizationMeasuredRun{}
+	for _, plan := range surface.Plans {
+		for _, candidate := range plan.Candidates {
+			if candidate.Performance == nil || !candidate.Performance.Measured || len(candidate.Performance.Measurements) != 1 {
+				t.Fatalf("candidate %s did not receive one measured run: %#v", candidate.Identity, candidate.Performance)
+			}
+			run := candidate.Performance.Measurements[0]
+			attached[candidate.Form] = &run
+		}
+	}
+	if attached[realization.DBExecutionFormNativeSQL] == nil || attached[realization.DBExecutionFormDatabaseFunction] == nil {
+		t.Fatalf("both forms were not attached by identity: %#v", attached)
+	}
+	if attached[realization.DBExecutionFormNativeSQL].P50Microseconds != nativeMeasurement.P50Microseconds ||
+		attached[realization.DBExecutionFormDatabaseFunction].P50Microseconds != callableMeasurement.P50Microseconds {
+		t.Fatalf("the attached percentiles differ from the built records")
+	}
 }
 
-var _ = driver.ContractQueryExecutor(nil)
+func digestOfText(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
