@@ -2,6 +2,7 @@ package concern
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"tei/internal/failure"
@@ -307,13 +308,20 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 	// observers are not asked and are recorded as unresolved.
 	if transaction != nil {
 		if commitErr := transaction.Commit(ctx); commitErr != nil {
-			_ = transaction.Rollback(ctx)
+			rollbackErr := transaction.Rollback(ctx)
 			transactionState = TransactionCommitFailed
+			message := "the operation ran but the provider transaction could not commit; the effect may be applied"
+			if rollbackErr != nil {
+				// The rollback failure is a separate fact: a reader that only
+				// sees "commit failed" would overstate what is known.
+				transactionState = TransactionRollbackFailed
+				message += fmt.Sprintf("; rollback after the failed commit also failed: %s", rollbackErr.Error())
+			}
 			markAfterEffect(records, contributions, StatusSkippedUnresolved)
 			result := Result{Operation: operation, Outcome: outcome, Records: records, Transaction: transactionState}
 			return e.finish(ctx, result, newError(
 				"CONCERN_TRANSACTION_COMMIT_FAILED",
-				"the operation ran but the provider transaction could not commit; the effect may be applied",
+				message,
 				commitErr, failure.TechnicalFailure, failure.LookupFirst, true,
 			))
 		}
@@ -358,18 +366,22 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 //
 // A delivery state outside the declared vocabulary is a failure, not an
 // invented state: a reader that sees "delivered" must be able to trust that it
-// is one of the words this package declares.
+// is one of the words this package declares. The vocabulary is checked even
+// when the handler returned an error: an error and an undeclared delivery word
+// in one answer is still an undeclared word, and the record copies the delivery
+// either way.
 func (e Engine) handle(ctx context.Context, contribution Contribution, operation Operation) (Observation, error) {
 	observation, err := contribution.Handler.Handle(ctx, operation)
-	if err != nil {
-		return observation, err
-	}
 	if observation.Delivery != "" && !KnownDelivery(observation.Delivery) {
-		return observation, newError(
+		deliveryErr := newError(
 			"CONCERN_DELIVERY_INVALID",
 			"the contribution reported a delivery state this vocabulary does not declare",
-			nil, failure.TechnicalFailure, failure.NotRetryable, false,
+			err, failure.TechnicalFailure, failure.NotRetryable, false,
 		)
+		return observation, deliveryErr
+	}
+	if err != nil {
+		return observation, err
 	}
 	return observation, nil
 }
@@ -382,34 +394,35 @@ func (e Engine) finish(ctx context.Context, result Result, err error) (Result, e
 	}
 	if sinkErr := e.Sink.Emit(ctx, result.Records); sinkErr != nil {
 		result.RecordsError = sinkErr.Error()
-		if !e.Plan.requiredAudit() {
+		if !e.Plan.requiredRecord() {
 			return result, err
 		}
-		// A required audit record that could not be stored is not a clean
-		// success. The effect may still exist, so a resend must look up first.
-		retry := failure.Retryable
-		if result.Outcome.EffectApplied {
-			retry = failure.LookupFirst
-		}
+		// A required record that could not be stored is not a clean success. The
+		// resend policy never falls back to a blind retry here: the operation
+		// already ran, so the caller must look up what landed first. The effect
+		// is known only when the transaction committed; without a commit the
+		// effect report is not proof and the failure stays effect-unknown.
+		retry := failure.LookupFirst
+		effectUnknown := result.Transaction != TransactionCommitted
 		if err != nil {
 			classified, ok := failure.AsFailure(err)
 			if ok {
 				return result, newError(
 					"CONCERN_RECORD_FAILED",
-					err.Error()+" (the required audit record could not be stored)",
+					err.Error()+" (a required record could not be stored)",
 					err, classified.Kind(), classified.Retryable(), classified.HasEffectUnknown(),
 				)
 			}
 			return result, newError(
 				"CONCERN_RECORD_FAILED",
-				err.Error()+" (the required audit record could not be stored)",
-				err, failure.TechnicalFailure, retry, false,
+				err.Error()+" (a required record could not be stored)",
+				err, failure.TechnicalFailure, retry, effectUnknown,
 			)
 		}
 		return result, newError(
 			"CONCERN_RECORD_FAILED",
-			"the required audit record could not be stored",
-			sinkErr, failure.TechnicalFailure, retry, false,
+			"a required record could not be stored after the operation ran",
+			sinkErr, failure.TechnicalFailure, retry, effectUnknown,
 		)
 	}
 	return result, err

@@ -504,7 +504,10 @@ func TestRequiredAuditRecordFailureIsAFailureNotASilentSuccess(t *testing.T) {
 		t.Fatalf("failure code = %q, want CONCERN_RECORD_FAILED", got)
 	}
 	if retry := mustRetry(t, err); retry != failure.LookupFirst {
-		t.Fatalf("retry policy = %q, want %q: the effect exists and a resend would duplicate it", retry, failure.LookupFirst)
+		t.Fatalf("retry policy = %q, want %q: the operation already ran, so a resend must look up first", retry, failure.LookupFirst)
+	}
+	if !failure.EffectMayBeUnknown(err) {
+		t.Fatal("EffectMayBeUnknown = false, want true when no commit and no proof of the effect exists")
 	}
 	if result.RecordsError == "" {
 		t.Fatal("Result.RecordsError is empty, want the sink failure stated")

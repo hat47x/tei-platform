@@ -108,6 +108,13 @@ func guardFailure(err error) error {
 // does not claim the effect is unknown; it says the observation did not happen.
 // The retry policy is LookupFirst because resending would duplicate the effect:
 // the caller has to look up what landed and then record or deliver separately.
+//
+// The Kind is TechnicalFailure even when the observer reported a classified
+// business rejection. A decision taken after the effect cannot refuse work that
+// already committed, so carrying the reported Kind here would tell a caller the
+// request was refused when it was not. Only the effect-unknown marker of a
+// classified failure is preserved, because that one still changes what a caller
+// must do next.
 func observerFailure(err error) error {
 	if classified, ok := failure.AsFailure(err); ok {
 		if classified.HasEffectUnknown() {
