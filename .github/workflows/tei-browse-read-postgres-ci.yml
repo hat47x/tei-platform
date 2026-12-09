@@ -15,6 +15,7 @@ on:
       # the filter: a change to the CLI alone must start this job too.
       - 'cmd/tei/**'
       - 'internal/applicationview/**'
+      - 'internal/targetgen/**'
       - 'internal/driver/**'
       - 'internal/environment/**'
       - 'internal/query/**'
