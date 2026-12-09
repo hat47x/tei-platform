@@ -60,6 +60,13 @@ go run ./tools/reference-infrastructure-composition reconcile \
   -observation /tmp/legacy-observation.json \
   -observation /tmp/state-observation.json \
   -target aws
+
+# 6. TEI環境の選択から、宣言されたruntimeで群を起動する
+go run ./tools/reference-infrastructure-composition invoke \
+  -workspace examples/infrastructure-composition -environment development \
+  -plugin tei.infra.composition.generators \
+  -request examples/infrastructure-composition/requests/describe.json \
+  -workdir .
 ```
 
 ## 例が示すこと
@@ -70,6 +77,7 @@ go run ./tools/reference-infrastructure-composition reconcile \
 - `existing/`の三つの既存資産は、未知の型（`AWS::SQS::Queue`など）・未知の構文（`provider`・`module`）・未知の役割（`appliance`）を落とさず、`unresolved`に名前を残す。
 - Terraformの状態（`terraform show -json`）はmoduleとresourceのaddress・mode・typeだけを写し、`data` modeと未対応`format_version`を`unresolved`に残す。属性値・sensitive値・依存・outputsは読まない。
 - `reconcile`は、計画の四つの配置を、既存CloudFormationとTerraform状態の**区分だけ**で`candidate`または`absent`に分類する。候補IDは二つの保存元の和集合で、同じ区分の資産がその配置を担っているかは比較しない。
+- `invoke`は`development`環境の解決結果と、プラグインが宣言した`runtime process`から実際にプロセスを起動し、`describe`の応答を返す。**宣言が実行の入口になっている**が、sandboxの適用・Grant・製品の実行権限は扱わない。
 
 ## 例が示さないこと
 

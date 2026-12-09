@@ -196,7 +196,7 @@ func TestExampleWorkspaceDeclaresAnOptionalGroup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("plugin %s has no plugin.tei: %v", entry.Name(), err)
 		}
-		if !strings.Contains(string(decl), `runtime process "tei-infrastructure-composition" args "serve"`) {
+		if !strings.Contains(string(decl), `runtime process "go" args "run" "./tools/reference-infrastructure-composition" "serve"`) {
 			t.Fatalf("plugin %s does not declare the group's process runtime:\n%s", entry.Name(), decl)
 		}
 		plugins = append(plugins, entry.Name())

@@ -54,6 +54,18 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 
 `serve`は改行区切りJSONのプロセス入出力です。`describe`・`plan`・`diagram`・`generate`・`import`・`reconcile`を受け、同じ封筒を1行ずつ返します。このプロトコルはこのスライスのものであり、製品の通信規約を確定しません。
 
+### TEIの宣言どおりに起動する（`invoke`）
+
+```bash
+go run ./tools/reference-infrastructure-composition invoke \
+  -workspace examples/infrastructure-composition -environment development \
+  -plugin tei.infra.composition.generators \
+  -request examples/infrastructure-composition/requests/describe.json \
+  -workdir .
+```
+
+`invoke`は、環境が選んだプラグインの定義から`runtime process`のコマンドと引数を読み、そのプロセスを一度だけ起動して`serve`形式の要求を一つ送ります。選択は`internal/plugin`の解決結果で確認し、`runtime builtin`のプラグインや、`sandbox required`を宣言していないプロセスは拒否します。応答の`ok:false`はプラグインのコードをそのまま返し、このツールが新しい拒否コードを作りません。**この参照輸送はプロセスのsandboxを適用・検証せず、実行権限・Grantも扱いません。** 一度の起動で一往復だけを行い、再試行しません。`-workdir`を省略すると、起動元の現在ディレクトリでプロセスを開始します。
+
 ## 何を読むか
 
 ### 非機能要件シート
@@ -137,6 +149,7 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 - 既存のCloudFormation・Terraform（設定と`show -json`の状態）・オンプレ台帳が、未知の型・構文・役割・modeを`unresolved`に残すこと
 - `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
 - `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
+- `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと
 - `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
 - 生成Terraformの`var.`参照が`variables.tf`に宣言されていること、providerが受け付ける名前の形、`terraform fmt`の整列
@@ -157,4 +170,4 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 
 `-workspace`と`-environment`を両方渡すと、各コマンドは**TEI自身のプラグイン解決**（`internal/plugin`の`ResolveEnvironment`）で、その環境が群のプラグインを選んでいるかを確かめます。選ばれていない群を使うと`SELECTION_GROUP_NOT_SELECTED`で拒否し、片方だけを渡すと`SELECTION_INCOMPLETE`で拒否します。どちらも渡さなければ、単独利用として選択検査をしません。**この検査は選択の確認であり、実行権限でも配備の許可でもありません。**
 
-TEIの側では、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)が三つの`runtime process`プラグインと一つの`bundle`を宣言し、`development`環境がbundleを選び、`minimal`環境は何も選びません。`development`では三つの群を使え、`minimal`では三つとも`SELECTION_GROUP_NOT_SELECTED`になります。**このことは、TEIの実行時がこの群を呼ぶことを意味しません。** 現在の`CapabilityKind`は閉じた七値であり、生成・取り込みを指す種別が無いため、呼出しはこのスライスのCLIと`serve`が担います。種別の追加は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)の「未実装」に分けてあります。
+TEIの側では、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)が三つの`runtime process`プラグインと一つの`bundle`を宣言し、`development`環境がbundleを選び、`minimal`環境は何も選びません。`development`では三つの群を使え、`minimal`では三つとも`SELECTION_GROUP_NOT_SELECTED`になります。`invoke`は`development`の解決結果と宣言されたruntimeから実際にプラグインを起動できるため、**作業領域の宣言が実行の入口になっています**。ただしこれは参照輸送であり、sandboxの適用・Grant・製品の実行権限は持ちません。**TEIの製品実行時がこの群を呼ぶことは未実装**です。現在の`CapabilityKind`は閉じた七値であり、生成・取り込みを指す種別が無いため、製品側の接続には種別の追加か既存の汎用呼出しへの接続が必要です。追加判断は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)の「未実装」に分けてあります。
