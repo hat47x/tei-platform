@@ -57,3 +57,25 @@ func (f *pdfFlattener) flatten(document Document, options PDFOptions) error {
 	}
 	return nil
 }
+
+// pages returns the pages the reader holds, in the order the file binds them:
+// the cover, every page the contents reserves, then the pages the layout laid
+// in order — the body, the index, and the colophon. It is the same order the
+// assembly writes, so the pages the index sees and a plan counts are the pages
+// the file has.
+func (f *pdfFlattener) pages() []*pdfPage {
+	l := f.layout
+	if len(l.tocs) == 0 {
+		return l.pages
+	}
+	ordered := make([]*pdfPage, 0, len(l.pages)+len(l.tocs))
+	ordered = append(ordered, l.pages[0])
+	ordered = append(ordered, l.tocs...)
+	ordered = append(ordered, l.pages[1:]...)
+	return ordered
+}
+
+// tocPages is the number of pages the contents reserves, so a caller that
+// turns the body's own pages into reader positions shifts by the same count
+// the assembly inserts after the cover.
+func (f *pdfFlattener) tocPages() int { return len(f.layout.tocs) }
