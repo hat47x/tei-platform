@@ -51,7 +51,7 @@
 | 段階 | この群での意味 | 現在 |
 | --- | --- | --- |
 | R0 | 群の参照実装だけがあり、generic Contractは無い | **現在ここ** |
-| R1 | 既存のPlugin宣言・Environment選択・`serve` schemaから、generic Contract/Provider候補を一方向projectionする。projection元fingerprintを保持し、Source変更でstaleにする | 未実装（次段のReference候補） |
+| R1 | 既存のPlugin宣言・Environment選択・`serve` schemaから、generic Contract/Provider候補を一方向projectionする。projection元fingerprintを保持し、Source変更でstaleにする | **実装済み（`capability-candidate`）** |
 | R2 | generic dispatch planを参照輸送で運び、identityのecho・drift検出を行う（Authorityは既存のまま） | 未実装 |
 | P1 | production dispatch planとConformance Evidenceが成立し、Ownerがtool-scopeの接続を受理する | 未実装・Owner判断 |
 
@@ -65,15 +65,18 @@
 | AV-04 認証Plugin不在時の保護 | 群はPrincipalを扱わず、no-authの下落経路も作らない。認証はTarget/Host側の責務 | N/A（tool scope） |
 | AV-05 意味が同じでEffect Targetが違う例 | 生成物はローカル、取込みはread-onlyとして分離し、`record.json`/observationの`authorityLimits`にEffectを明記 | 設計上満たす（Effectの型付き宣言は未実装） |
 
-## 6. 次に作るReference（案）
+## 6. R1 Reference（実装済み: `capability-candidate`）
 
-`capability-candidate`（仮称）を群の参照実装に追加し、R1の一方向projectionを出力する。
+`capability-candidate`を群の参照実装に追加し、R1の一方向projectionを出力する。
 
 - 単位ごとに`contractId`・`contractVersion`・`contractFingerprint`（群の閉じたsurfaceのcanonical JSON）・`requestSchema/resultSchema`・`effect`（read-only / local-write）を返す
-- `provider`はPlugin ID/versionと宣言command/args、`artifactDigest`は未固定として`unresolved`
-- `selection`はEnvironmentの解決結果（workspace/environment/selected plugin identity）
-- `notEstablished`にartifact digest・Conformance Evidence・production dispatch plan・context slot・Owner adoptionを列挙
+- `provider`はPlugin ID/versionと宣言command/args・Sandbox、`artifactDigest`は宣言が固定していなければ空として`notEstablished`に残す
+- `selection`はEnvironmentの解決結果（environment/選択Plugin identity）。workspaceの絶対パスは含めない
+- `notEstablished`にartifact digest・Conformance Evidence・production dispatch plan・context slot・Owner adoptionを列挙し、単位固有の未確立（生成のrequest shapeがtarget/generatorを引数として持たない、取込みのrequest shapeが未宣言）も加える
 - 出力は**候補**であり、production schema・Lock・Grant・実行権限のいずれも変更しない
+- 選択されていない環境は`CAPABILITY_PLUGIN_NOT_SELECTED`、未知の環境は`CAPABILITY_ENVIRONMENT_UNKNOWN`で拒否する
+- 出力はworkspaceの絶対パスを含めず、同じ環境の二回実行で同じbytesになる
+- 試験: `TestCapabilityCandidateProjectsTheGroup`・`TestCapabilityCandidateIsDeterministicAndPathFree`・`TestCapabilityCandidateRefusals`・`TestRunCapabilityCandidateCarriesTheSet`
 
 このReferenceが成立した後に、既存[Capability Transport Reference](../../tools/reference-capability-transport/README.md)のdispatch plan形式へ寄せるかを#951で評価する。
 
