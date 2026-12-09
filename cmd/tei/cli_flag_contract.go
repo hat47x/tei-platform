@@ -331,7 +331,8 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"graph": {
 		"workspace": true, "figure": true, "layout": true,
 		"width": true, "height": true, "padding": true,
-		"graph-op": true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
+		"declarations": true,
+		"graph-op":     true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
 		"depth": true, "max-depth": true, "max-paths": true, "nodes": true,
 		"subject-kind": true, "subject-id": true, "scope": true, "diagram": true,
 		"edit": true, "placement": true, "layout-ops": true, "intent": true,
