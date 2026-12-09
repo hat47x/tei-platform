@@ -1161,6 +1161,7 @@ undecided を satisfied／not-satisfied に書き換えない**——運び先�
 | `cmd/tei/cli_view_browse.go` ほか（view） | `perRowUndecided`／`perRelationUndecided` に理由付きで載せる | 運ぶ |
 | `internal/execution/rule_preconditions.go` | `StepResult{Status: "blocked"}` の Detail で停止 | 運ぶ |
 | `internal/operations/rule_example_check.go` | `RuleExampleUndecided` として理由付きで報告 | 運ぶ |
+| `internal/workspace/derive.go` | 導出入力の `DerivedInput.Undecided` に理由付きで載せ、入力を未決のまま残す（false にしない）| 運ぶ |
 | `tools/reference-etl-batch-slice/quality.go` | Undecided を行数として数え、行を公開しない | 運ぶ |
 | `internal/modelcases/verify.go` | `ExpectUndecided` として報告 | 運ぶ |
 | `internal/modelcases/relations.go` | 関係読みのケースで `ExpectUndecided` として報告 | 運ぶ |
