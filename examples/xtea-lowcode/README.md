@@ -45,7 +45,9 @@ go run ./cmd/tei view \
   -format text
 ```
 
-`validate`は2つの警告を返します。`UNBOUND_DATASOURCE`は、この例が環境へのデータベース束縛を持たないためです。`HEADER_DETAIL_PATTERN_BINDING_REQUIRED`は、`order_lines`のheader-detail Patternを読むために必要なContract Query bindingを、まだ書いていないためです。Patternは構造を述べ、bindingがその構造を実現するので、実現が無い間はエラーではなく警告になります（文が名指すのは、書くべきbindingです）。
+`validate`は4つの警告を返します（2026-12-09実測）。`UNBOUND_DATASOURCE`は、この例が環境へのデータベース束縛を持たないためです。`HEADER_DETAIL_PATTERN_BINDING_REQUIRED`は、`order_lines`のheader-detail Patternを読むために必要なContract Query bindingを、まだ書いていないためです。Patternは構造を述べ、bindingがその構造を実現するので、実現が無い間はエラーではなく警告になります（文が名指すのは、書くべきbindingです）。
+
+残る2つの`ON_DELETE_NOT_CARRIED_BY_STORAGE`は、この例が`databases/sales-core/persistence/`に永続化写像を同梱するようになったことで現れたものです。意味モデルは`sales.order.lines`に`preserve`、`sales.order_line.order`に`cascade`を述べますが、物理層の外部キーにはon-delete方針を運ぶ場所がなく、DDLは`on delete`句を出しません。宣言した方針がデータベースで強制されないことを、この例自身が見せるようにするための警告であり、消すには物理層へ方針を運ぶ実装が必要です。
 
 ### 期間の閉塞
 
