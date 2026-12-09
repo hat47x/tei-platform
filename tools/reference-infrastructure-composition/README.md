@@ -44,6 +44,11 @@ go run ./tools/reference-infrastructure-composition import \
   -format kubernetes-manifests \
   -file examples/infrastructure-composition/existing/kubernetes/manifests.yaml
 
+# Terraformの計画（terraform show -json の plan）も読む
+go run ./tools/reference-infrastructure-composition import \
+  -format terraform-plan \
+  -file examples/infrastructure-composition/existing/terraform/plan.json
+
 # TEIの環境がこの群を選んでいるかを、各コマンドで確かめる
 go run ./tools/reference-infrastructure-composition generate \
   -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf \
@@ -132,6 +137,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 | `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ写す） | Properties・Parameters・Mappings・Conditions・Outputs |
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型だけ | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
 | `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは資産ではなく`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
+| `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、および`resource_changes`のaction | 計画されたactionは意図であり資産ではない（`IMPORT_PLAN_ACTION_NOT_COMPARED`）。差分・outputs・依存・providerメタデータは読まない |
 | `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ） | `spec`・labels・containers・env・volumes・ingress rules・annotations。`List`は展開せず、未知のkindは`IMPORT_KIND_NOT_MAPPED` |
 | `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
 
@@ -151,7 +157,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 - Mermaid・DOT・ASCIIが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
 - 六つの組の生成と、組の外・未評価・`unsatisfied`の拒否
 - 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
-- 既存のCloudFormation・Terraform（設定と`show -json`の状態）・Kubernetesマニフェスト・オンプレ台帳が、未知の型・構文・役割・kind・modeを`unresolved`に残すこと
+- 既存のCloudFormation・Terraform（設定・`show -json`の状態・計画）・Kubernetesマニフェスト・オンプレ台帳が、未知の型・構文・役割・kind・mode・actionを`unresolved`に残すこと
 - `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
 - `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
 - `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと

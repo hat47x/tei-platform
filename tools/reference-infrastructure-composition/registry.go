@@ -152,6 +152,7 @@ func Importers() []Importer {
 		{ID: "cloudformation", Format: "cloudformation", Read: importCloudFormation},
 		{ID: "terraform", Format: "terraform", Read: importTerraform},
 		{ID: "terraform-state", Format: "terraform-state", Read: importTerraformState},
+		{ID: "terraform-plan", Format: "terraform-plan", Read: importTerraformPlan},
 		{ID: "onprem-inventory", Format: "onprem-inventory", Read: importOnPremInventory},
 		{ID: "kubernetes-manifests", Format: "kubernetes-manifests", Read: importKubernetesManifests},
 	}

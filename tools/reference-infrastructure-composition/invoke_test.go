@@ -85,7 +85,7 @@ func TestInvokeStartsTheDeclaredPluginAndCarriesDescribe(t *testing.T) {
 	if err := json.Unmarshal(response.Result, &group); err != nil {
 		t.Fatalf("describe result: %v", err)
 	}
-	if len(group.Generators) != 6 || len(group.Importers) != 5 || len(group.DiagramFormats) != 3 {
+	if len(group.Generators) != 6 || len(group.Importers) != 6 || len(group.DiagramFormats) != 3 {
 		t.Fatalf("described group: %d generators, %d importers, %d formats", len(group.Generators), len(group.Importers), len(group.DiagramFormats))
 	}
 }

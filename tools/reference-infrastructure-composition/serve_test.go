@@ -26,7 +26,7 @@ func TestServeDescribeListsTheGroup(t *testing.T) {
 	if !ok {
 		t.Fatalf("describe result is %T", response.Result)
 	}
-	if len(group.Generators) != 6 || len(group.Importers) != 5 {
+	if len(group.Generators) != 6 || len(group.Importers) != 6 {
 		t.Fatalf("group surface: %d generators, %d importers", len(group.Generators), len(group.Importers))
 	}
 }

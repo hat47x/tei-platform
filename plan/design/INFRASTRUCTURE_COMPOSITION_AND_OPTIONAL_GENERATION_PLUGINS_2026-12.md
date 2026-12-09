@@ -81,6 +81,7 @@
 | `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ） | Properties・Parameters・Mappings・Conditions・Outputs |
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型 | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
 | `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
+| `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、`resource_changes`のaction | 計画されたactionは意図であり資産ではない。差分・outputs・依存は読まない |
 | `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ） | `spec`・labels・containers・env・volumes・ingress rules・annotations。`List`は展開せず、未知のkindは`IMPORT_KIND_NOT_MAPPED` |
 | `onprem-inventory` | `hosts[]`の`name`と`role` | site・サイジング・到達性・所有 |
 
@@ -113,7 +114,7 @@
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
 - `TestWriteArtifactsRecordsAndReadsBack`・`TestVerifyReadsBackAWrittenGeneration`・`TestVerifyDetectsAChangedFile`・`TestVerifyReportsAMissingFileWithoutRefusing`：読み戻し照合の後に`record.json`を書くこと、`verify`がdigest照合とimporterの写像を分けて返し、変更・欠落を偽の成功にしないこと。
-- `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestImportKubernetesManifestsMapsKinds`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・kind・modeを残すこと、`terraform show -json`のmodule/resourceとKubernetesマニフェストのkindの写像。
+- `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestImportTerraformPlanReadsPlannedValuesAndActions`・`TestImportKubernetesManifestsMapsKinds`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・kind・mode・actionを残すこと、`terraform show -json`の状態と計画、Kubernetesマニフェストのkindの写像。
 - `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileCandidateRowsAgainstTerraformState`・`TestReconcileAgainstKubernetesManifests`・`TestReconcileMergesSeveralObservations`・`TestRunReconcileAcceptsSeveralObservationFlags`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、複数観測の和集合とprovenance未比較、対象・区分の拒否。
 - `TestLoadSelectionReadsTheDeclaredGroup`・`TestSelectionWithoutGroupRefusesEveryGroup`・`TestGenerateUsesTheEnvironmentSelection`・`TestGroupPluginIdentifiersMatchTheExampleDeclarations`：TEIの解決結果による群の選択確認、未選択環境の拒否、識別子の一致。
 - `TestInvokeStartsTheDeclaredPluginAndCarriesDescribe`・`TestInvokeCarriesThePluginsRefusal`・`TestLoadPluginRuntimeRefusals`・`TestRunInvokeCarriesOneRequest`：環境が選んだプラグインの宣言runtimeからの起動、`describe`応答の運搬、プラグイン自身の拒否の透過、未選択・builtin・sandbox未宣言の拒否。
