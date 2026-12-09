@@ -64,3 +64,4 @@
 | [`reference-xead-source-adapter/`](../reference-xead-source-adapter/) | Xead資産を読むSource接続例 |
 | [`reference-xead-source-inspect/`](../reference-xead-source-inspect/) | Xead資産の読取り・調査補助 |
 | [`sei-resume-reference/`](../sei-resume-reference/) | SEI参照の再開条件と根拠の確認 |
+| [eference-unit-conversion/](../reference-unit-conversion/) | 宣言した換算係数で数量を単位間で変換する参照。係数の宣言が無い変換と、種類の異なる単位間の変換は計算せずに拒否する（#8009） |
