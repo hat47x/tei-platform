@@ -1,4 +1,4 @@
-# 経路間の業務機能完全性とScenario由来E2Eテスト
+﻿# 経路間の業務機能完全性とScenario由来E2Eテスト
 
 - Status: design contract / **bounded persisted Scenario → CLI implementation confirmed by source** (2026-11-04); Web/other Target E2E emitter, general Scenario/compiler and AI extensibility **not yet verified**
 - Requirements: RQ-012, RQ-013, RQ-019〜021, RQ-034
@@ -958,29 +958,36 @@ T1-Aでは既知の明細行番号0のValidation負例を追加した。これ�
 - `internal/modelcases` は、読み込み済み Workspace から Data 要素ごとに4種の候補を導く。**正常例**（導出した規則がすべて成り立つ）、**境界例**（宣言された限界の上または外）、**異常例**（一つの規則だけを成り立たせない）、**判定不能例**（規則が読む値を記録が持たない）。
 - 導出は演算子の契約から書く。`within(low, high)` は両端を含み1単位外を拒否する、`positive` は0を拒否する、`not-after` はcut-offと同じ日を受け入れる、`non-empty` は空文字を拒否する、`is-present` は値を持たない記録を拒否する。有限の規則種（`positive`・`not-after`・`required-if`・`relation-unique`・`no-overlap`・`operator`）と、組み込み演算子のうち単一記録で定数境界を持つものだけを対象にし、それ以外は**導出できないと述べる**。
 - 導出した答えは、実行中の評価器（`internal/semantic/validationeval.Decide`）に同じ記録を読ませて照合する。検査の期待は宣言から手で導いた表（実装の出力を読み返さない）で、判定不能は理由つきで返る。照合が食い違えば `VERIFICATION_DISAGREES` を出す。**食い違いは実装か宣言のどちらかが誤りであり、人が決める。**
-- 導出できなかった宣言を所見として返す：`ATTRIBUTE_NOT_GENERATED`（型に決定論的な生成器が無い）、`VALUE_RANGE_NOT_DECLARED`（範囲を述べる規則が無く、境界が業務の限界ではない）、`REQUIRED_WITHOUT_RULE`（必須の宣言を規則が判定しない）、`MAX_LENGTH_WITHOUT_RULE`（max-length を評価する規則が出荷されていない）、`RULE_BOUNDS_FROM_ATTRIBUTES`（境界が他の属性で述べられ、定数境界を置けない）、`RULE_ROW_SCOPED`（関係の全行を読む規則で、単一記録のケースを置けない）、`OPERATOR_IMPLEMENTATION_UNSELECTED`、`DECLARED_CONSTRAINTS_CONFLICT`（二つの規則が同じ属性に矛盾する範囲を述べる）、`AUTHORED_EXAMPLE_NOT_CHECKED`（作者の例表は本入口が評価器に問うていない）、`VERIFICATION_NOT_ASKED`（導出した期待を評価器に問えなかった：実装未解決・契約不一致・読取エラー）。
-- 期待を問えなかった件数は「一致」に数えない。報告は `agrees`／`disagrees`／`notDerived`／`notEvaluated` を別々に数え、`tei test-cases` は不一致または未照合があるとき**終了コード1**で返す（候補の生成自体は成功しているので `okScope` は `candidates-produced-only` のまま）。
+- 導出できなかった宣言を所見として返す：`ATTRIBUTE_NOT_GENERATED`（型に決定論的な生成器が無い）、`VALUE_RANGE_NOT_DECLARED`（範囲を述べる規則が無く、境界が業務の限界ではない）、`REQUIRED_WITHOUT_RULE`（必須の宣言を規則が判定しない）、`MAX_LENGTH_WITHOUT_RULE`（max-length を評価する規則が出荷されていない）、`RULE_BOUNDS_FROM_ATTRIBUTES`（境界が他の属性で述べられ、定数境界を置けない）、`RULE_ROW_SCOPED`（関係の全行を読む規則で、単一記録のケースを置けない）、`OPERATOR_IMPLEMENTATION_UNSELECTED`、`DECLARED_CONSTRAINTS_CONFLICT`（二つの規則が同じ属性に矛盾する範囲を述べる）、`VERIFICATION_NOT_ASKED`（導出した期待を評価器に問えなかった：実装未解決・契約不一致・読取エラー）。
+- **関係の全行を読む規則は行集合ケースとして別枠で生成する。** `relation-unique` は関係の対象Dataの行を「3行の一意・空の関係・重複・NULL×2・部分読取（一意／重複）」の6種として、`no-overlap` は「隣接（充足）・境界の共有日（不成立）・重複（不成立）・空の関係（充足）・開始日の欠測（判定不能）・終了日の欠測とOpenEnded（判定不能／不成立）・部分読取（判定不能／不成立）・GroupBy（別群＝充足・同群＝不成立・群値なし＝判定不能）」の変種として `result.relationDatasets` に生成し、既存の三値行評価器（`ReadRelationKeys`・`ReadRelationPeriods`・Coverage）で照合する。さらに**数値の `every-*` 演算子**（`every-within`・`every-at-most`・`every-at-least`・`every-non-negative`・`every-non-zero`）を行集合ケースとして生成する: 全て充足（充足）・境界（充足）・1行の反例（不成立）・空の関係（充足）・NULL行（判定不能）・部分読取（宣言の `refutes on some rows`／`confirms on some rows` に従って不成立／充足／判定不能）。Coverage の `relationRules`／`relationRulesDerived`／`relationCases` に件数を載せ、単一記録の規則数とは混ぜない。**日付（not-after／not-before）・text（non-empty）・truth（is-true／is-false）・presence（every-present／every-absent）の `every-*` も**行集合ケースとして生成する（充足・境界・反例・空・NULL／未読・部分読取と partial-read 宣言の両方）。**数値の `some-*`（some-above／below／negative／zero／outside）も**行集合ケースとして生成する（witness・反例・空・未読・部分読取と `confirms on some rows`／`refutes on some rows` の両方）。**日付・text・truth・presence の `some-*` も**行集合ケースとして生成する（witness・反例・空・未読・部分読取と両方の partial-read 宣言）。**any型入力（same-as／different-from の every／some）も**定数の `other` に対して行集合ケースとして生成する。**定数入力を持つ出荷済みの行演算子はすべて対応**し、残る未判定は「境界・比較値を他の属性から読む入力」と「生成器が埋めない型」に限る（`notCovered: operator-rules-over-a-relation-with-uncaptured-inputs`）。
+- **作者の例表は独立基線として別枠で照合する。** Workspace が `*.tei.md` で書いた例表の期待を、`tei validate` と同じ検査器（`internal/operations.CheckRuleExamples`）で評価器に問い、`result.examples`（`files`／`tables`／`data`／`expectations`／`agrees`／`mismatches`／`notChecked` と、不一致・未照合の位置 `line`／`column` つき一覧）へ返す。生成ケースの検証とは数え方を混ぜず、**作者例の食い違いは `RULE_EXAMPLE_MISMATCH`、問えなかった期待は `RULE_EXAMPLE_NOT_CHECKED` として警告で返す**。どちらが誤りかを本入口は決めない。
+- 期待を問えなかった件数は「一致」に数えない。生成ケース側の報告は `agrees`／`disagrees`／`notDerived`／`notEvaluated` を別々に数え、`tei test-cases` は**生成ケース側の照合**に不一致または未照合があるとき**終了コード1**で返す（候補の生成自体は成功しているので `okScope` は `candidates-produced-only` のまま）。**作者例の不一致・未照合は終了コードを変えない**（封筒の `examples` に件数を載せる）。
 - `tei test-cases -workspace <dir>` がこの報告を JSON で返す（`tei.cli.model-test-cases/v0`、`okScope: candidates-produced-only`）。`-procedure <json>` を渡すと、読み取り専用の業務手順投影（`internal/businessprocedure`）を読み、**各手順ステップが名指す規則のケースにステップIDを付ける**。手順の分岐は `PROCEDURE_BRANCH_NOT_LINKED_TO_RULE`、trigger／actor が `candidate` の手順は `PROCEDURE_MEANING_NOT_ACCEPTED` として返し、手順の意味受理・ステップ実行・分岐の決定を主張しない。
-- 検収：`internal/modelcases` の独立Expected（`within` の両端と1単位外、`positive` の0と1、`not-after` の同日と翌日、`non-empty` の空文字、`is-present` の不在、`is-true` の false）、**負例**（報告の期待を1つ反転させると `VerifyExisting` が不一致を出す）、手組み model による Required／max-length／datetime／`not-after`／`required-if` の所見、fixture Workspace の CLI 実行（7規則・23ケース・157照合・不一致0）。評価器を呼ぶ経路は `internal/modelcases/modelcases_test.go` と `cmd/tei/cli_test_cases_test.go` が固定する。
+- 検収：`internal/modelcases` の独立Expected（`within` の両端と1単位外、`positive` の0と1、`not-after` の同日と翌日、`non-empty` の空文字、`is-present` の不在、`is-true` の false）、**負例**（報告の期待を1つ反転させると `VerifyExisting` が不一致を出す）、手組み model による Required／max-length／datetime／`not-after`／`required-if` の所見、作者例の fixture（一致・不一致・未照合の三種）と位置の照合、行集合の手組み model（relation-unique の6ケースと、行演算子規則が RULE_ROW_SCOPED として残ること）、`reference/workspace` の relation-unique（6ケース／20照合・不一致0）、fixture Workspace の CLI 実行（7規則・23ケース・157照合・不一致0）。評価器を呼ぶ経路は `internal/modelcases/modelcases_test.go` と `cmd/tei/cli_test_cases_test.go` が固定する。
 
 ### 20.2 検収で使った Workspace と所見
 
 | 入力 | Data | 属性（生成できた） | 規則（導出できた） | ケース | 照合一致 | 不一致 | 所見 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `testdata/model-test-cases/workspace`（本入口のfixture） | 1 | 8（8） | 7（7） | 23 | 157 | 0 | 2（範囲未宣言・max-length） |
-| `reference/workspace` | 8 | 22（21） | 3（2） | 14 | 14 | 0 | 5（datetime未生成・関係規則・範囲未宣言2・未導出1） |
-| `examples/shop-catalog` | 3 | − | − | 12 | 18 | 0 | 3 |
+| `reference/workspace` | 8 | 22（21） | 3（3） | 14（＋関係ケース6） | 20 | 0 | 3（datetime未生成・範囲未宣言2） |
+| `examples/shop-catalog` | 3 | − | − | 12 | 18 | 0 | 2（作者例11期待はすべて一致） |
 | `examples/stock-ledger` | 4 | − | − | 16 | 22 | 0 | 4 |
 | `examples/xtea-lowcode` | 9 | − | 0 | 9（正常例のみ） | 0 | 0 | 1 |
 | `testdata/model-test-cases/contradiction`（矛盾する値域） | 1 | 2 | 2（2） | 11 | 11 | 1 | 2（矛盾・照合不一致） |
+| `testdata/model-test-cases/example-mismatch`（作者例の不一致） | 1 | 2 | 1（1） | 4 | 4 | 0 | 2（範囲未宣言・作者例の不一致1） |
+| `testdata/model-test-cases/example-agreement`（作者例の一致） | 1 | 2 | 1（1） | 4 | 4 | 0 | 1（範囲未宣言。作者例は2表1文書4期待すべて一致） |
+| `testdata/model-test-cases/example-unchecked`（作者例を問えない） | 1 | 2 | 1（1） | 1 | 1 | 0 | ＋作者例1期待は未照合（演算子未選択） |
+
+**生成ケースの列（ケース・照合一致・不一致）と作者例の数は別である。** 作者例は `result.examples`（`files`・`tables`・`data`・`expectations`・`agrees`・`mismatches`・`notChecked`）に別枠で載り、`testdata/model-test-cases/example-mismatch` の「不一致0」は**生成ケース側**の不一致0を意味し、作者例の不一致1は `examples.mismatches` が持つ。`examples/shop-catalog` は 2表1文書11期待すべて一致。生成ケース側の不一致・未照合だけが終了コード1を決め、作者例の不一致・未照合は警告で終了コードを変えない。
 
 `reference/workspace` に `-procedure reference/business-system-design/order-acceptance-business-procedure.json` を渡すと、7ステップのうち BP-A04 が `sales.order_line.quantity_positive` を名指し、その規則のケースに `procedureSteps: ["BP-A04"]` が付く。分岐 `BR-A05-APPROVE`／`BR-A05-REJECT` は規則の答えと結ばれていないため所見になる。
 
 ### 20.3 保証境界（この入口が言わないこと）
 
 - 生成物は候補であり、Owner が受理した業務データでも、固定 fixture でも、独立Expected の代用でもない。**評価器と一致したことはモデルの正しさの証拠ではない。**
-- Expected は宣言から導いたものであり、Owner が受理した規則の意味・手で固定した例表との一致は**別の検査**である（作者の例表は `AUTHORED_EXAMPLE_NOT_CHECKED` として `notCovered` に載る）。
-- 関係の全行を読む規則（`relation-unique`・`no-overlap`・`every-*`／`some-*` 演算子）は単一記録では答えを述べられない。行集合の評価器（`NumberRowsReading` 等）はあるが、本入口はそれを使っていない。**`VerifyExisting` は外部から渡された報告も照合するため、行範囲の規則は単一記録では問わず、`VERIFICATION_NOT_ASKED` として返す**（1件の記録を「完全に読んだ関係」として satisfied にしない）。
+- Expected は宣言から導いたものである。**作者の例表は独立基線として評価器に問うが、その一致は Owner の意味受理ではない**（`result.examples` に別枠で返し、食い違いは `RULE_EXAMPLE_MISMATCH`、問えなかった期待は `RULE_EXAMPLE_NOT_CHECKED`）。Owner が受理した規則の意味との一致は、さらに別の検査である。
+- 関係の全行を読む規則は単一記録では答えを述べられない。`relation-unique` は**行集合ケース**（一意・空・重複・NULL×2・部分読取の一意／重複）、`no-overlap` は**期間ケース**（隣接・共有日・重複・空・開始日なし・終了日なしとOpenEnded・部分読取・GroupBy）として `result.relationDatasets` に生成し、既存の三値行評価器（`ReadRelationKeys`・`ReadRelationPeriods`・Coverage）で照合する。数値の `every-*` 演算子（within／at-most／at-least／non-negative／non-zero）は**行集合ケース**（全て充足・境界・1行反例・空・NULL行・部分読取と partial-read 宣言の両方）として生成し、`ReadRelationNumbers` で照合する。日付（not-after／not-before）・text（non-empty）・truth（is-true／is-false）・presence（every-present／every-absent）の `every-*` も行集合ケースとして生成する。数値の `some-*` も行集合ケースとして生成する（witness・反例・空・未読・部分読取と両方の partial-read 宣言）。日付・text・truth・presence の `some-*` も行集合ケースとして生成する。any型入力（same-as／different-from の every／some）も定数の `other` に対して生成する。**定数入力の出荷済み行演算子はすべて対応**し、残る未判定は「他の属性から読む入力」と「生成器が埋めない型」に限る（`notCovered: operator-rules-over-a-relation-with-uncaptured-inputs`）。**`VerifyExisting` は外部から渡された報告も照合するため、単一記録で行範囲の規則を satisfied にしてはいけない**（その防御は残る）。
 - 十進・金額の刻み（1/100）は**生成器の仮定**であり、宣言された scale ではない。規則が `low: 0.005` のような宣言の精度より細かい境界を述べると、生成した境界値が切り捨てで境界の外に出うる。宣言された scale を読む入口はまだ無い。
 - 照合の数は `agrees`（評価器が同じ答えた）、`disagrees`（違う答えた）、`notDerived`（宣言が答えを定めていない）、`notEvaluated`（問えなかった）に分かれる。**`agrees > 0` であっても、`notDerived`・`notEvaluated` の分は何も検証していない。**`ok` は候補を生成できたことだけを言い、`okScope` がそれを限定し、終了コードが不一致・未照合の有無を別に返す。
 - `std.datetime`・`std.time`・`std.json`・`std.binary`・`std.any` に決定論的な値生成器は無い。書式・max-length・列挙を評価する規則は出荷されていない。
@@ -992,15 +999,19 @@ T1-Aでは既知の明細行番号0のValidation負例を追加した。これ�
 1. **範囲を述べない規則の境界は業務の限界ではない。** `reference/workspace` の `quantity`・`line_number` は `positive` だけを述べており、導かれる境界は0である。業務上の上限・下限は宣言されていない。**宣言する側の次の一手**は、`within(low, high)` 等で値域を述べること（または「値域は規則の外で運用する」と明示すること）。
 2. **`max-length` を評価する規則が出荷されていない。** テキストの宣言は長さの上限を持てるが、`tei validate` も本入口もそれを規則として判定しない。`MAX_LENGTH_WITHOUT_RULE` が常に出る。**次の一手**は、`tei.text.at-most-length` のような演算子を「宣言・実装登録・例表・試験・CIの4か所」で足すか、max-length は規則の外の制約だと仕様に述べること（[Operator実装の追加手順](../../docs/adding-an-operator.md)）。
 3. **`std.datetime` に生成器が無く、規則の対象にもなっていない。** `reference/workspace` の `sales.order.ordered_at` は `ATTRIBUTE_NOT_GENERATED` となる。**次の一手**は、瞬間の値に意味型（`std.datetime` の値域・書式）と決定論的な生成契約を与えるか、規則の対象外だと明示すること。
-4. **関係の規則は単一記録のケースで検証できない。** `relation-unique` は行集合の義務であり、既存の三値行評価器へ接続した行集合ケース生成は未実装。**次の一手**は、#4134 の P1 として行集合のケース（全行読取り・Coverage・反例）を扱うこと。
+4. **関係の規則は単一記録のケースで検証できない。** `relation-unique` は行集合ケース（一意・重複・空・NULL・部分読取）、`no-overlap` は期間ケース（隣接・共有日・重複・空・開始日なし・終了日なしとOpenEnded・部分読取・GroupBy）として生成し、三値行評価器で照合するところまで実装した。数値の `every-*` 演算子も行集合ケースとして生成し、部分読取の `refutes on some rows`／`confirms on some rows` の両方を独立Expectedで固定した。残る未判定は「境界・比較値を他の属性から読む入力」と「生成器が埋めない型」に限る。**次の一手**は、同じ行読み契約へ残りを接続し、Coverage と両方の partial-read 宣言の境界を独立Expectedで固定すること。
 5. **手順の分岐が規則の答えに結ばれていない。** 受注手順の承認／差戻しは、どの規則の答えが分岐を選ぶかを宣言していない。**次の一手**は、手順の分岐に「どの規則の答えがどの結末を選ぶか」を宣言させ、その宣言を本入口のケース分類（正常／異常）と結ぶこと。現在は `PROCEDURE_BRANCH_NOT_LINKED_TO_RULE` として所見に留める。
-6. **作者の例表は独立基線になり得るが、本入口はまだ比べていない。** `rule_example_check.go` は既に例表を評価器へ問う。**次の一手**は、本入口の生成ケースと例表の期待を同じ Data・同じ規則で照合し、両者の食い違いを所見にすること（#4134 の「独立基線」受入へ接続）。
+6. **作者の例表は独立基線として照合を始めたが、生成ケースとの対応はまだ無い。** 本入口は作者例を `tei validate` と同じ検査器で評価器に問い、`result.examples` と `RULE_EXAMPLE_MISMATCH`／`RULE_EXAMPLE_NOT_CHECKED` に返す（`examples/shop-catalog` では11期待すべて一致、`testdata/model-test-cases/example-mismatch` では1件を不一致として固定）。**次の一手**は、作者例の各期待がどの生成ケース（正常／境界／異常／判定不能）で代表されるかの対応を返し、生成ケースの被覆を独立基線の側から数えること（#4134 の「独立基線」受入へ接続）。
 7. **手順の trigger／actor が `candidate` の間は、手順の意味は受理されていない。** 本入口は `PROCEDURE_MEANING_NOT_ACCEPTED` を出し、生成ケースの正しさを手順の意味へ広げない。
 
 ### 20.5 次の一手（この入口の外）
 
 - #4134 の P0-B（`order_entry` の1 Function／1 Line の固定有限 fixture と負例）へ、本入口の生成ケースを**候補として**接続し、独立Expected（Owner受理規則・固定Golden Scenario・手で固定した有限表）と照合する。本入口の照合だけを合格にしない。
-- 作者の例表との照合（20.4-6）と、行集合規則のケース（20.4-4）を先に足す。どちらも既存の評価器を再利用できる。
+- 作者例と生成ケースのクラス対応（20.4-6）と、行集合規則の残り（`every-*`／`some-*`、20.4-4）を先に足す。どちらも既存の評価器を再利用できる。
 - 実DBの行へ同じ期待を当てる実行は #4134 の Driver Scenario 経路へ渡す。本入口は DB を読まない。
+
+
+
+
 
 
