@@ -52,7 +52,7 @@ func TestStockListReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 	if ddl.code != 0 {
 		t.Fatalf("desired-schema failed: code=%d stdout=%s stderr=%s", ddl.code, ddl.stdout, ddl.stderr)
 	}
-	tables := []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"}
+	tables := []string{"public.stock_reservations", "public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"}
 	for _, table := range tables {
 		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
 			t.Fatalf("cannot reset %s: %v", table, err)
