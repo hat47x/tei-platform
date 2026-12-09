@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"tei/internal/core"
 	"tei/internal/database/migration"
+	"tei/internal/database/providers/postgres"
 	"tei/internal/environment"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -121,38 +123,72 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 					definition.ID, definition.ID, migration.DescribeDestructive(offending))), 1)
 		}
 	}
-	// The whole declaration and its record land in one transaction or none of
-	// it does. A declaration whose second statement fails must not leave the
-	// first applied, and a run that recorded itself without running must not
-	// make the next attempt skip a declaration that never happened.
+	// One transaction carries everything the ADR orders before the statements:
+	// the advisory lock serializes concurrent applies, the history re-read
+	// inside the lock is the authoritative record, the observation the based-on
+	// is checked against is taken inside the same transaction so nothing can
+	// interleave, and the statements plus the history record land with it
+	// (ADR-0049, decisions 3-4).
+	//
+	// The observation inside the transaction sees the database through the
+	// same introspection the plan's based-on came from.
+	instance := environment.DatabaseInstance{
+		ID:         core.MustCanonicalID(string(environment.ProviderPostgres)),
+		Definition: core.MustCanonicalID(string(environment.ProviderPostgres)),
+		Provider:   environment.ProviderPostgres,
+	}
 	failed := false
-	err = migration.ApplyDeclaredSteps(context.Background(), definition,
-		func(ctx context.Context, statements []string) error {
-			tx, err := conn.BeginTx(ctx, nil)
+	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, conn, cli.dsn,
+		func(ctx context.Context, tx *sql.Tx) (bool, error) {
+			// Inside the lock: the authoritative history. A version already
+			// recorded is not applied a second time — another migrate that
+			// just finished wins.
+			historyInTx, err := migration.ReadHistoryFromDatabase(ctx, tx, definition.Database)
 			if err != nil {
-				return err
+				return true, err
 			}
-			for _, statement := range statements {
+			for _, entry := range historyInTx.Entries {
+				if entry.ID == definition.ID && entry.State == migration.AppliedSucceeded {
+					return true, nil
+				}
+			}
+			// The drift check: the observation is taken inside the transaction,
+			// so nothing can interleave between it and the statements. A version
+			// that carries based-on is checked against it; one a person wrote by
+			// hand carries no observation, and every other check still applies
+			// (ADR-0049, decisions 3 and 6(a)).
+			if definition.BasedOnActualFingerprint != "" {
+				probe := postgres.Provider{Catalog: postgres.SQLCatalogReader{DB: tx}}
+				observed, err := probe.ObserveSchema(ctx, instance)
+				if err != nil {
+					return true, fmt.Errorf("observe the database before applying: %w", err)
+				}
+				fingerprint, err := migration.ObservationFingerprint(observed.Snapshot)
+				if err != nil {
+					return true, err
+				}
+				if fingerprint != definition.BasedOnActualFingerprint {
+					return true, fmt.Errorf("the database changed since version %s was planned: the version is based on %s and the database now is %s; refusing to run against a schema the plan did not see",
+						definition.ID, definition.BasedOnActualFingerprint, fingerprint)
+				}
+			}
+			return false, nil
+		},
+		func(ctx context.Context, tx *sql.Tx) error {
+			for _, statement := range result.Statements {
 				if _, err := tx.ExecContext(ctx, statement); err != nil {
 					failed = true
-					_ = tx.Rollback()
 					return err
 				}
 			}
 			if err := migration.EnsureHistoryTable(ctx, tx); err != nil {
-				_ = tx.Rollback()
 				return err
 			}
 			entry, err := migration.NewAppliedEntry(definition.Database, definition, time.Now())
 			if err != nil {
-				_ = tx.Rollback()
 				return err
 			}
-			if err := migration.RecordAppliedMigration(ctx, tx, entry); err != nil {
-				_ = tx.Rollback()
-				return err
-			}
-			return tx.Commit()
+			return migration.RecordAppliedMigration(ctx, tx, entry)
 		})
 	if err != nil {
 		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, failed, len(result.Statements)), 1)
