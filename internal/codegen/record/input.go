@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 
 	"tei/internal/core"
 )
@@ -34,7 +35,7 @@ type InputRecord struct {
 	SourceRevision string       `json:"sourceRevision"`
 	// Rule is the one design element lowered in draft.1.
 	Rule SourcePin `json:"rule,omitzero"`
-	// Rules are the design elements lowered in draft.2, ordered by unique ID.
+	// Rules are the design elements lowered in multi-rule records, ordered by unique ID.
 	Rules []SourcePin `json:"rules,omitempty"`
 	// Target names where the output was written.
 	Target TargetPin `json:"target"`
@@ -55,7 +56,7 @@ type InputRecord struct {
 type GeneratorPin struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
-	// SourceDigest is omitted in draft.2 when Source bytes were not observed.
+	// SourceDigest is omitted in multi-rule records when Source bytes were not observed.
 	SourceDigest string `json:"sourceDigest,omitempty"`
 }
 
@@ -96,10 +97,12 @@ type SourcePosition struct {
 	Column int `json:"column"`
 }
 
-// TargetPin names the language and package the output was written for.
+// TargetPin describes the effective target settings used by generation.
 type TargetPin struct {
 	Language string `json:"language"`
 	Package  string `json:"package"`
+	// Reader is the selected Go reader realization, when one was emitted.
+	Reader string `json:"reader,omitempty"`
 }
 
 // ChangedFile is one uncommitted path of the checkout. State is one of the
@@ -164,7 +167,7 @@ func NewInputRecord(r InputRecord) (InputRecord, error) {
 // Validate reports the first way r breaks the input record schema, or nil.
 func (r InputRecord) Validate() error {
 	switch {
-	case r.Schema != InputRecordSchema && r.Schema != InputRecordSchemaV2:
+	case r.Schema != InputRecordSchema && r.Schema != InputRecordSchemaV2 && r.Schema != InputRecordSchemaV3:
 		return fmt.Errorf("unsupported input record schema %q", r.Schema)
 	case r.Generator.ID == "":
 		return fmt.Errorf("input record has no generator ID")
@@ -191,6 +194,10 @@ func (r InputRecord) Validate() error {
 		return fmt.Errorf("input record target package %q is not a Go package name", r.Target.Package)
 	case r.Target.Package == "_":
 		return fmt.Errorf("input record target package %q cannot be built", r.Target.Package)
+	case r.Schema == InputRecordSchemaV3 && (r.Target.Reader == "" || r.Target.Language != "go" || strings.TrimSpace(r.Target.Reader) != r.Target.Reader):
+		return fmt.Errorf("input record target reader %q must name a Go reader realization", r.Target.Reader)
+	case r.Schema != InputRecordSchemaV3 && r.Target.Reader != "":
+		return fmt.Errorf("input record target reader requires draft.3")
 	case r.Commit != "" && !commitPattern.MatchString(r.Commit):
 		return fmt.Errorf("input record commit %q is not a git object name", r.Commit)
 	}
@@ -208,7 +215,7 @@ func (r InputRecord) validateRules() error {
 		return r.Rule.validate()
 	}
 	if r.Rule != (SourcePin{}) || len(r.Rules) == 0 {
-		return fmt.Errorf("draft.2 input record requires a nonempty rules list and no singular rule")
+		return fmt.Errorf("%s requires a nonempty rules list and no singular rule", r.Schema)
 	}
 	for i, rule := range r.Rules {
 		if err := rule.validate(); err != nil {
