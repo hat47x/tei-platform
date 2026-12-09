@@ -201,6 +201,19 @@ limit: relation-storage-is-derived-but-a-relations-own-rows-are-not-read
 
 **元の要素の行が集合に無いときは not-evaluable**（空の親集合は何も決めない）。制御実行で確かめた: 関係行の判定を外すと `TestReadRelationStorageAgainstRealPostgres` が「no finding is stated for the relation storage」で落ちる。
 
+## TEI の宣言はリポジトリに同梱されていない（試して分かったこと）
+
+「TEI 自身の宣言を正本にする」を強めるため、`examples/xtea-lowcode` に `persist` 宣言を同梱しようとした。**これは失敗で、戻した。**
+
+理由は2つ、どちらも実測:
+
+1. 同梱すると `validate -workspace examples/xtea-lowcode` の警告が **2 件から 3 件**に増えた。同梱した宣言が `ON_DELETE_NOT_CARRIED_BY_STORAGE` を新たに出し、その理由は「関係 `sales.order.lines` の対象 `sales.order_line` に永続化写像が無いので外部キーを作れない」——つまり例の**別の欠落**が露出した。
+2. 例の README は「`validate` は2つの警告を返す」と明記しており、3件にするのは例の文書化された振る舞いを壊すことになる。
+
+**訂正（2026-12-09）**: 上を書いた時点では「`sales.order_line` が例のどこにも宣言されていない」と述べたが、**これは誤りだった**。`sales.order_line` は `examples/xtea-lowcode/semantic/sales/order.tei` の `data OrderLine`（namespace `sales`）として宣言されている。当時は使用箇所だけを grep して宣言を読んでおらず、名前が `OrderLine` と綴られることを見落とした。したがって警告が3件になったのは「例の意味モデルが不完全だから」ではなく、**`sales.order` の写像だけを足して `sales.order_line` の写像を足さなかったため、関係の on-delete を運ぶ外部キーが作れなかったから**である。例のモデルは完全であり、写像を完備すればこの警告は解消できる見込みである（本項の続きとして確かめる）。
+
+結論として、**TEI 自身の `persist` 宣言はリポジトリに同梱されていない**。存在するのは `cmd/tei/cli_postgres_store_pg_test.go` が実行時に使い捨て DB 用の複製へ書き込む宣言だけである。これまでの観測が「TEI 自身の宣言」として引用してきたのはその文（同ファイルに出典を記した）であり、**同梱物ではない**ことをここに明記する。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。
