@@ -177,6 +177,16 @@ func deriveRelationRules(facts workspaceFacts, data semantic.Data, fields []fiel
 				plan, planFindings := deriveRowNumericEvery(facts, rule, data, implementation)
 				plans = append(plans, plan)
 				findings = append(findings, planFindings...)
+			case strings.HasPrefix(implementation, "tei.day.every-"),
+				implementation == "tei.text.every-non-empty",
+				strings.HasPrefix(implementation, "tei.truth.every-"):
+				plan, planFindings := deriveRowTypedEvery(facts, rule, data, implementation)
+				plans = append(plans, plan)
+				findings = append(findings, planFindings...)
+			case strings.HasPrefix(implementation, "tei.presence.every-"):
+				plan, planFindings := deriveRowPresenceEvery(facts, rule, data, implementation)
+				plans = append(plans, plan)
+				findings = append(findings, planFindings...)
 			default:
 				// The remaining row operators (date/text/truth/presence, the
 				// some-* family and any-typed inputs) are not derived yet; the
@@ -1020,4 +1030,484 @@ func (s relationSource) ReadRelationNumbers(relation, attribute core.CanonicalID
 		}
 	}
 	return reading, nil
+}
+
+// rowTypedKind is the value kind a row operator reads.
+type rowTypedKind string
+
+const (
+	rowTypedDate  rowTypedKind = "date"
+	rowTypedText  rowTypedKind = "text"
+	rowTypedTruth rowTypedKind = "truth"
+)
+
+// deriveRowTypedEvery derives the cases of a date/text/truth/presence every-*
+// operator rule. The expected answer follows the contract's partial-read
+// policy; the satisfiable and violating row values follow the operator's
+// meaning as its declaration and the shipped contract state it.
+func deriveRowTypedEvery(facts workspaceFacts, rule semantic.Validation, ownerData semantic.Data, implementation string) (*relationRulePlan, []Finding) {
+	plan := &relationRulePlan{rule: rule}
+	relation, known := facts.relationByID[rule.Relation]
+	if !known {
+		plan.reason = fmt.Sprintf("the rule names relation %s, which the loaded model does not declare", rule.Relation)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.relation = relation
+	target, known := facts.dataByID[relation.Target]
+	if !known {
+		plan.reason = fmt.Sprintf("relation %s names target Data %s, which the loaded model does not declare", relation.ID, relation.Target)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.targetData = target
+	plan.fields = fieldsOf(facts, target)
+	subject := fieldOfID(plan.fields, rule.Attribute)
+	if subject.attribute.ID == "" {
+		plan.reason = fmt.Sprintf("the rule's attribute %s is not declared by the relation's target Data %s", rule.Attribute, target.ID)
+		return plan, rowRuleFinding(plan)
+	}
+	contract, declared := declaredOperator(facts, rule.Operator)
+	if !declared {
+		plan.reason = "the rule names an operator the loaded model does not declare"
+		return plan, rowRuleFinding(plan)
+	}
+	kind, ok := rowTypedKindFor(implementation, subject)
+	if !ok {
+		plan.reason = fmt.Sprintf("operator %s (implemented by %s) has no row-case derivation for the subject type %s", rule.Operator, implementation, subject.kind)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.derived = true
+	_ = ownerData
+
+	base := func(count int) []relRow {
+		rows := make([]relRow, 0, count)
+		for index := 0; index < count; index++ {
+			row := relRow{values: map[core.CanonicalID]string{}, nulls: map[core.CanonicalID]bool{}}
+			for fieldIndex, f := range plan.fields {
+				row.values[f.attribute.ID] = defaultValue(f, fieldIndex+index)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	set := func(rows []relRow, index int, attribute core.CanonicalID, value string, present bool) {
+		if index >= len(rows) {
+			return
+		}
+		if !present {
+			delete(rows[index].values, attribute)
+			rows[index].nulls[attribute] = true
+			return
+		}
+		rows[index].values[attribute] = value
+		delete(rows[index].nulls, attribute)
+	}
+	setNotFetched := func(rows []relRow, index int, attribute core.CanonicalID) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, attribute)
+		delete(rows[index].nulls, attribute)
+	}
+
+	satisfyingValue := func(index int) string { return "" }
+	violatingValue := func(index int) string { return "" }
+	boundaryValues := []string{}
+	switch kind {
+	case rowTypedDate:
+		// The cut-off is a constant first; an attribute reference uses the
+		// target row's own date, so the pair is still one record.
+		cutoff := fieldOfID(plan.fields, "")
+		cutoffConstant := ""
+		assignment := findAssignment(rule, "cutoff")
+		if implementation == "tei.day.every-not-before" {
+			assignment = findAssignment(rule, "deadline")
+		}
+		if assignment == nil {
+			plan.reason = "the day operator's cut-off is not assigned in this rule"
+			return plan, rowRuleFinding(plan)
+		}
+		if isAttributeReference(assignment.Value) {
+			id, err := core.ParseCanonicalID(strings.TrimSpace(assignment.Value))
+			if err != nil || fieldOfID(plan.fields, id).kind != kindDate {
+				plan.reason = "the day operator's cut-off is not a declared calendar day of the relation's target Data"
+				return plan, rowRuleFinding(plan)
+			}
+			cutoff = fieldOfID(plan.fields, id)
+			cutoffConstant = defaultValue(cutoff, 0)
+		} else {
+			if _, err := semantic.ParseCalendarDate(strings.TrimSpace(assignment.Value)); err != nil {
+				plan.reason = "the day operator's cut-off is neither a calendar day nor an attribute"
+				return plan, rowRuleFinding(plan)
+			}
+			cutoffConstant = strings.TrimSpace(assignment.Value)
+		}
+		baseDay, err := semantic.ParseCalendarDate(cutoffConstant)
+		if err != nil {
+			plan.reason = "the day operator's cut-off is not a calendar day"
+			return plan, rowRuleFinding(plan)
+		}
+		after := implementation == "tei.day.every-not-after"
+		satisfyingValue = func(index int) string {
+			day := baseDay
+			if after {
+				day = addDays(day, -1-index)
+			} else {
+				day = addDays(day, 1+index)
+			}
+			return day.String()
+		}
+		violatingValue = func(index int) string {
+			day := baseDay
+			if after {
+				day = addDays(day, 1)
+			} else {
+				day = addDays(day, -1)
+			}
+			return day.String()
+		}
+		boundaryValues = []string{baseDay.String()}
+		if cutoff.attribute.ID != "" {
+			cutoffAttr := cutoff.attribute.ID
+			setCutoff := func(rows []relRow, index int) {
+				set(rows, index, cutoffAttr, cutoffConstant, true)
+			}
+			set = func(rows []relRow, index int, attribute core.CanonicalID, value string, present bool) {
+				if index >= len(rows) {
+					return
+				}
+				if !present {
+					delete(rows[index].values, attribute)
+					rows[index].nulls[attribute] = true
+					return
+				}
+				rows[index].values[attribute] = value
+				delete(rows[index].nulls, attribute)
+			}
+			_ = setCutoff
+		}
+	case rowTypedText:
+		satisfyingValue = func(index int) string { return fmt.Sprintf("%s-%d", shortName(target.ID), index+1) }
+		violatingValue = func(int) string { return "" }
+	case rowTypedTruth:
+		truth := implementation == "tei.truth.every-is-true"
+		satisfyingValue = func(int) string { return truthText(truth) }
+		violatingValue = func(int) string { return truthText(!truth) }
+	}
+	_ = contract
+
+	// The pairs of satisfying and violating values below are shared by every,
+	// date, text and truth and by every-present.
+	normal := base(3)
+	for index := range normal {
+		set(normal, index, rule.Attribute, satisfyingValue(index), true)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseNormal, expect: ExpectSatisfied,
+		note:     "every row satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: normal,
+	})
+	if len(boundaryValues) > 0 {
+		boundaryRows := base(len(boundaryValues))
+		for index, value := range boundaryValues {
+			set(boundaryRows, index, rule.Attribute, value, true)
+		}
+		plan.cases = append(plan.cases, relationCasePlan{
+			class: CaseBoundary, expect: ExpectSatisfied,
+			note:     "every row sits on the declared limit, which is inside",
+			coverage: validationeval.CoverageComplete, rows: boundaryRows,
+		})
+	}
+	abnormal := base(2)
+	set(abnormal, 0, rule.Attribute, satisfyingValue(0), true)
+	set(abnormal, 1, rule.Attribute, violatingValue(1), true)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "one row is outside the comparison",
+		coverage: validationeval.CoverageComplete, rows: abnormal,
+	})
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectSatisfied,
+		note:     "an empty relation satisfies every-row rule",
+		coverage: validationeval.CoverageComplete, rows: []relRow{},
+	})
+	unknown := base(2)
+	set(unknown, 0, rule.Attribute, satisfyingValue(0), true)
+	set(unknown, 1, rule.Attribute, "", false)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "one row holds no value, so the rows that were read cannot settle the rule",
+		coverage: validationeval.CoverageComplete, rows: unknown,
+	})
+	notRead := base(2)
+	set(notRead, 0, rule.Attribute, satisfyingValue(0), true)
+	setNotFetched(notRead, 1, rule.Attribute)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "one row was not read for the attribute",
+		coverage: validationeval.CoverageComplete, rows: notRead,
+	})
+	partialSatisfying := base(2)
+	for index := range partialSatisfying {
+		set(partialSatisfying, index, rule.Attribute, satisfyingValue(index), true)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: partialExpectation(contract.PartialWrite(), false),
+		note:     "the rows that were read satisfy the comparison, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialSatisfying,
+	})
+	partialCounter := base(2)
+	set(partialCounter, 0, rule.Attribute, satisfyingValue(0), true)
+	set(partialCounter, 1, rule.Attribute, violatingValue(1), true)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: partialExpectation(contract.PartialWrite(), true),
+		note:     "a counterexample was seen among the rows that were read",
+		coverage: validationeval.CoveragePartial, rows: partialCounter,
+	})
+	return plan, nil
+}
+
+// rowTypedKindFor maps the shipped row implementation and the subject's declared
+// type to the reading kind.
+func rowTypedKindFor(implementation string, subject field) (rowTypedKind, bool) {
+	switch {
+	case strings.HasPrefix(implementation, "tei.day.every-"):
+		return rowTypedDate, true
+	case implementation == "tei.text.every-non-empty":
+		return rowTypedText, true
+	case strings.HasPrefix(implementation, "tei.truth.every-"):
+		return rowTypedTruth, true
+	default:
+		return "", false
+	}
+}
+
+// ReadTypedRows answers one typed column of the generated rows.
+func (s relationSource) ReadTypedRows(input semantic.OperatorInputDeclaration, relation, attribute core.CanonicalID) (validationeval.TypedRowReading, error) {
+	reading := validationeval.TypedRowReading{Coverage: s.coverage, State: validationeval.ValuePresent}
+	for _, row := range s.rows {
+		value, err := typedRowValue(input.Type, row, attribute, s.fields[attribute])
+		if err != nil {
+			return validationeval.TypedRowReading{}, err
+		}
+		reading.Values = append(reading.Values, value)
+	}
+	return reading, nil
+}
+
+// typedRowValue reads one row's value in the declared input type.
+func typedRowValue(inputType semantic.OperatorInput, row relRow, attribute core.CanonicalID, f field) (validationeval.RowValueReading, error) {
+	switch {
+	case row.nulls[attribute]:
+		return validationeval.RowValueReading{State: validationeval.ValueNull}, nil
+	}
+	value, present := row.values[attribute]
+	if !present {
+		return validationeval.RowValueReading{State: validationeval.ValueNotFetched}, nil
+	}
+	switch inputType {
+	case semantic.OperatorInputNumber:
+		rat, ok := new(big.Rat).SetString(value)
+		if !ok {
+			return validationeval.RowValueReading{}, fmt.Errorf("relation row writes %q for numeric attribute %s", value, attribute)
+		}
+		return validationeval.RowValueReading{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Number: rat}}, nil
+	case semantic.OperatorInputDate:
+		day, err := semantic.ParseCalendarDate(value)
+		if err != nil {
+			return validationeval.RowValueReading{}, fmt.Errorf("relation row writes %q for date attribute %s: %w", value, attribute, err)
+		}
+		return validationeval.RowValueReading{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Date: &day}}, nil
+	case semantic.OperatorInputText:
+		text := value
+		return validationeval.RowValueReading{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Text: &text}}, nil
+	case semantic.OperatorInputTruth:
+		truth := value == "true"
+		if value != "true" && value != "false" {
+			return validationeval.RowValueReading{}, fmt.Errorf("relation row writes %q for truth attribute %s", value, attribute)
+		}
+		return validationeval.RowValueReading{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Truth: &truth}}, nil
+	case semantic.OperatorInputAny:
+		anyValue, err := anyRowValue(f, value)
+		if err != nil {
+			return validationeval.RowValueReading{}, err
+		}
+		return validationeval.RowValueReading{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Any: anyValue}}, nil
+	default:
+		return validationeval.RowValueReading{}, fmt.Errorf("relation row reading does not support input type %q", inputType)
+	}
+}
+
+// anyRowValue reads one row value as the `any` type, keeping the type the
+// declared attribute gives it.
+func anyRowValue(f field, value string) (*semantic.AnyValue, error) {
+	switch f.kind {
+	case kindNumber, kindInteger:
+		rat, ok := new(big.Rat).SetString(value)
+		if !ok {
+			return nil, fmt.Errorf("relation row writes %q for numeric attribute %s", value, f.attribute.ID)
+		}
+		return &semantic.AnyValue{Type: semantic.OperatorInputNumber, Number: rat}, nil
+	case kindDate:
+		day, err := semantic.ParseCalendarDate(value)
+		if err != nil {
+			return nil, fmt.Errorf("relation row writes %q for date attribute %s: %w", value, f.attribute.ID, err)
+		}
+		return &semantic.AnyValue{Type: semantic.OperatorInputDate, Date: &day}, nil
+	case kindTruth:
+		truth := value == "true"
+		return &semantic.AnyValue{Type: semantic.OperatorInputTruth, Truth: &truth}, nil
+	default:
+		text := value
+		return &semantic.AnyValue{Type: semantic.OperatorInputText, Text: &text}, nil
+	}
+}
+
+// ReadRelationPresence answers whether every generated row holds a value.
+func (s relationSource) ReadRelationPresence(relation, attribute core.CanonicalID) (validationeval.PresenceRowsReading, error) {
+	reading := validationeval.PresenceRowsReading{Coverage: s.coverage}
+	for _, row := range s.rows {
+		switch {
+		case row.nulls[attribute]:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
+		default:
+			if _, present := row.values[attribute]; !present {
+				reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
+				continue
+			}
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+		}
+	}
+	return reading, nil
+}
+
+// deriveRowPresenceEvery derives the cases of a presence every-* row operator:
+// every-present refuses a row without a value, and every-absent refuses a row
+// that holds one. A row nobody read is not a row without a value, so it leaves
+// the rule undecided.
+func deriveRowPresenceEvery(facts workspaceFacts, rule semantic.Validation, ownerData semantic.Data, implementation string) (*relationRulePlan, []Finding) {
+	plan := &relationRulePlan{rule: rule}
+	relation, known := facts.relationByID[rule.Relation]
+	if !known {
+		plan.reason = fmt.Sprintf("the rule names relation %s, which the loaded model does not declare", rule.Relation)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.relation = relation
+	target, known := facts.dataByID[relation.Target]
+	if !known {
+		plan.reason = fmt.Sprintf("relation %s names target Data %s, which the loaded model does not declare", relation.ID, relation.Target)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.targetData = target
+	plan.fields = fieldsOf(facts, target)
+	subject := fieldOfID(plan.fields, rule.Attribute)
+	if subject.attribute.ID == "" || subject.kind == kindUnsupported {
+		plan.reason = fmt.Sprintf("the rule's attribute %s is not a value this generator holds", rule.Attribute)
+		return plan, rowRuleFinding(plan)
+	}
+	contract, declared := declaredOperator(facts, rule.Operator)
+	if !declared {
+		plan.reason = "the rule names an operator the loaded model does not declare"
+		return plan, rowRuleFinding(plan)
+	}
+	plan.derived = true
+	_ = ownerData
+
+	base := func(count int) []relRow {
+		rows := make([]relRow, 0, count)
+		for index := 0; index < count; index++ {
+			row := relRow{values: map[core.CanonicalID]string{}, nulls: map[core.CanonicalID]bool{}}
+			for fieldIndex, f := range plan.fields {
+				row.values[f.attribute.ID] = defaultValue(f, fieldIndex+index)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	hold := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		value := "present"
+		if subject.kind == kindNumber || subject.kind == kindInteger {
+			value = "1"
+		}
+		if subject.kind == kindDate {
+			value = "2026-01-15"
+		}
+		if subject.kind == kindTruth {
+			value = "true"
+		}
+		rows[index].values[rule.Attribute] = value
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	holdNothing := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, rule.Attribute)
+		rows[index].nulls[rule.Attribute] = true
+	}
+	notRead := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, rule.Attribute)
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	everyPresent := implementation == "tei.presence.every-present"
+	satisfying := hold
+	refuting := holdNothing
+	if !everyPresent {
+		satisfying = holdNothing
+		refuting = hold
+	}
+
+	normal := base(2)
+	for index := range normal {
+		satisfying(normal, index)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseNormal, expect: ExpectSatisfied,
+		note:     "every row has the presence the rule requires",
+		coverage: validationeval.CoverageComplete, rows: normal,
+	})
+	abnormal := base(2)
+	satisfying(abnormal, 0)
+	refuting(abnormal, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "one row has the presence the rule refuses",
+		coverage: validationeval.CoverageComplete, rows: abnormal,
+	})
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectSatisfied,
+		note:     "an empty relation satisfies every-row rule",
+		coverage: validationeval.CoverageComplete, rows: []relRow{},
+	})
+	unknown := base(2)
+	satisfying(unknown, 0)
+	notRead(unknown, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "one row was not read, so the rows that were read cannot settle the rule",
+		coverage: validationeval.CoverageComplete, rows: unknown,
+	})
+	partialSatisfying := base(2)
+	for index := range partialSatisfying {
+		satisfying(partialSatisfying, index)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: partialExpectation(contract.PartialWrite(), false),
+		note:     "the rows that were read have the required presence, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialSatisfying,
+	})
+	partialCounter := base(2)
+	satisfying(partialCounter, 0)
+	refuting(partialCounter, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: partialExpectation(contract.PartialWrite(), true),
+		note:     "a row the rule refuses was seen among the rows that were read",
+		coverage: validationeval.CoveragePartial, rows: partialCounter,
+	})
+	return plan, nil
 }
