@@ -43,6 +43,7 @@ func TestEveryDiagnosticCodeIsMentionedByATest(t *testing.T) {
 	}
 	mentioned := testMentions(t, root)
 	named := testMentionedConstantNames(t, root)
+	namesByCode := allConstantNamesByCode(t, root)
 	var uncovered []string
 	for code := range emitted {
 		if mentioned[code] {
@@ -50,7 +51,7 @@ func TestEveryDiagnosticCodeIsMentionedByATest(t *testing.T) {
 		}
 		// A test may name the constant instead of repeating the literal; both
 		// pin the code, and the repository does both.
-		if names := constantNamesByCode(t, root, code); len(names) > 0 {
+		if names := namesByCode[code]; len(names) > 0 {
 			coveredByName := false
 			for _, name := range names {
 				if named[name] {
@@ -109,7 +110,14 @@ var constantIdentPattern = regexp.MustCompile(`(?m)^\s*([A-Za-z0-9_]+)\s*=\s*"([
 // constantNamesByCode maps a code literal to the identifiers bound to it. It is
 // rebuilt per call because a test binary runs the check once; the map is small
 // and keeping it out of package state avoids an init-order dependency.
-func constantNamesByCode(t *testing.T, root, code string) []string {
+// allConstantNamesByCode returns the constant identifiers that hold a
+// diagnostic code, keyed by code.
+//
+// The caller needs this for every code, so the walk happens once. The earlier
+// shape took one argument `code` and walked the tree per call, which made
+// TestEveryDiagnosticCodeIsMentionedByATest the slowest test in the package by an
+// order of magnitude (339 s of 447 s measured on 2026-12-09).
+func allConstantNamesByCode(t *testing.T, root string) map[string][]string {
 	t.Helper()
 	base := filepath.Join(root, "internal")
 	byCode := map[string][]string{}
@@ -135,7 +143,7 @@ func constantNamesByCode(t *testing.T, root, code string) []string {
 		}
 		return nil
 	})
-	return byCode[code]
+	return byCode
 }
 
 // testMentionedConstantNames collects the identifiers that appear in a _test.go
