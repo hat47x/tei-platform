@@ -161,6 +161,18 @@
 
 生成物は `tei-scenario-md` のフェンス付き表として描画し、**既存のシナリオ読者（`internal/scenariotest`）で解析できたかを `parsed` に出す**。表の前に `# sourced from <manual>/<step> (procedure: <title>)` のコメント行を置き、生成試験がどの手順から来たかを描画物自身が持つ（シナリオ読者は `#` 行を無視するので受理は変わらない）。解析できない描画は生成器の不具合であり、`parsed:false` と `parseError` のまま同じ一覧に残して提案として使わない（自動で別の表に作り直さない）。生成しなかった step は `notGenerated` に理由（`operation-kind-not-pattern-capable`・`no-record-pattern`・`no-browse-pattern-for-query`・`unresolved-operation`・`expectation-is-not-a-pattern-observation`・`scenario-step-id-collision` など）を必ず出し、黙って落とさない。描画の step ID は `<manual>-<step>` で、両方に `-` を含められるため連結は単射でない。衝突した step は生成せず `scenario-step-id-collision` として報告する。読み取りの拒否（`diagnostics`）は `notGenerated` に混ぜず、`consistency.diagnostics` にそのまま出す。**このコマンド自身は実行していない**（`notEvaluated` に `tests-not-run`）。生成物を既存の `tei scenario verify` に渡した結果は §8 に記すが、それは静的検証であって実行結果の受理ではない。
 
+### 4.4 生成試験の実行（実CLIのpinned plan、2026-12-10 追加）
+
+生成した `tei-scenario-md` は、既存の CLI 経路で**実行する**。手順書から生成 → 翻訳 → 計画 → 実行の一巡を、統合試験（`cmd/tei/operations_manual_execution_test.go`）が実バイナリで回す。
+
+1. `tei operations-manual` の `generatedScenarios[].markdown` を書く。
+2. `tei scenario translate -scenario-md ... -workspace ...` で Scenario JSON にする。
+3. `tei scenario generate -scenario ... -workspace ...` が `tei.cli-scenario-plan/v0`（`scenarioSha256`・`worldSha256` などの pin と、step ごとの実行 argv）を返す。
+4. 計画の各 argv を実バイナリで実行する。結果は `executionMode:"generated-pinned"`・`evidence[].verified:true`・`evidenceNature:"canonical-pattern-resolution-only"` を持ち、`scope` に **`no Auth/Command/Web E2E`** と書かれている。
+5. 手順書の `expect: ok` は **pattern 解決の範囲で**満たされる。実DB・Auth・Command・Web E2E の差は未観測として残す（`verified:true` を業務期待の成立と読まない）。
+
+独立Expectedは、計画の step 集合が生成 step 集合と一致すること、pin が空でないこと、各実行の evidence が verified かつ canonical-pattern-resolution-only であること、scope が E2E の不在を明示することを固定する。**実DBの行に対する挙動は実行していない**（次の段階）。
+
 生成物が既存 CLI に受理されることは実測した（§8）：描画した Markdown を `tei scenario translate -scenario-md ... -workspace reference/workspace` に渡すと `tei.driver-scenario/v0` の Scenario 文書が生成され、その Scenario を `tei scenario verify` に渡すと 3 step すべてが `verified:true`（`evidenceNature: canonical-pattern-resolution-only`、`executionMode: static-verification`）で通った。これは**静的検証**（Pattern の解決のみ）であり、実DB・Auth・Command・Web の E2E でも、手順書の期待が実挙動で成立したことでもない。
 
 ## 7. 生成AIによる運用支援
@@ -189,7 +201,7 @@
 - **SHO の既存手順書の読取り（2026-12-09 実装・試験）**：SHO リポジトリの `docs/sho-authoring-walkthrough-2026-12.md` は `test/runbook.test.cjs` が手順を実行して主張を検証している、実行可能な運用手順書である。同じ手順を `tei-ops-step` に写した `testdata/operations-manual/sho-walkthrough/sho-walkthrough.ops.md` を `internal/opsmanual/check_sho_test.go` が読むと、Application を宣言しない 1 冊として `manual-without-application` を 1 件、TEI がモデル化しない 8 step を `undesigned-action` の候補 8 件として返し、生成シナリオは 0 件、`notGenerated` 8 件（`manual-application-not-comparable`）になる。SHO の手順を TEI の意味として取り込まず、**運用の事実**として発掘する経路が、別製品の実手順書で動くことを固定した。
 - **OKF との関係**：この形式は OKF v0.2 の Concept そのものではなく、運用支援のための閉じた列を持つドメイン形式である。OKF の形式適合（F0）・完全性の判定はこの実装では行わない（`tei okf-bundle` の担当）。
 - **自動起票はしない**：候補は Issue へ自動で書かない。人が選ぶ。
-- **試験の実行はしない**：生成シナリオは解析まで。実行は `tei scenario verify` 等の既存経路で、人が行う。
+- **このコマンド自身は試験を実行しない**：生成シナリオの解析・提案まで。実行は §4.4 の統合試験が実CLIのpinned planで行う（pattern解決のみ。実DB・Auth・Command・Web E2Eは未実行）。
 - **帳票の発行は実行しない**：発行 envelope・実 XLSX/PDF の生成、再発行・訂正の実操作はこのコマンドでは行わない。
 - **journal は読まない・復旧は実行しない**：run/effect/access/issue/operation log の読み取り、復旧・再送・照会（#5818 の判断）は行わない。`fail:` が無い操作を「失敗しない」と読まない。`reports` の被覆は手順書の事実であり、発行の実行結果ではない（#8153）。
 - **規程ガバナンスは記録までを読む**：宣言（意味モデル・決定表・規則）は読むが、承認・例外・統制の実権限・署名・Grant・失効の現在性、決定表の実記録への適用はこのコマンドでは行わない（#8018 の境界）。`approval`・`exception`・`control` の step を「承認済み」と読まない。
@@ -198,7 +210,7 @@
 ## 10. 次の段階
 
 1. 参照 Workspace の手順書を実運用の手順書へ置き換え、`manual-gap` の候補点から実際に手順書を更新する。
-2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。
+2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。→ **2026-12-10: pinned CLI plan での実行を §4.4 として実装済み。実DB経路は未実施。**
 3. SHO の Writer と接続し、手順書の編集・レビュー・固定版を知識資産の identity として扱う。
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
 5. 規程ガバナンスの決定表を実記録（実DB）で実行し、手順書の期待（`control-required` など）と実挙動の差を記録する（#8017・#8125）。
