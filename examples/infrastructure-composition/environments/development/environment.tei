@@ -1,0 +1,3 @@
+environment development {
+    bundle tei.infra.composition ^1
+}
