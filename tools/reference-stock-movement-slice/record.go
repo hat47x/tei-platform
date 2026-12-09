@@ -31,6 +31,10 @@ type movement struct {
 	Direction   string `json:"direction"`
 	MovedOn     string `json:"movedOn"`
 	CountedOn   string `json:"countedOn"`
+	// ReservationID names the hold this outbound movement ships, when the
+	// shipment consumes a placed reservation. Zero means the movement carries
+	// no hold (arrivals, and shipments that ship unreserved stock).
+	ReservationID int64 `json:"reservationId,omitempty"`
 }
 
 // recordRequest builds the effect-commit Request for one movement.
