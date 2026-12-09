@@ -67,6 +67,7 @@
 | --- | --- | --- | --- |
 | `aws` | `cloudformation` | `cloudformation/aws.template.json` | AWS `validate-template`・資源間参照・IAM/ネットワーク・配備 |
 | `aws` | `cdk` | `cdk/app.ts` | `cdk synth`・constructの配線 |
+| `aws` | `pulumi` | `pulumi/index.ts`・`package.json`・`Pulumi.yaml` | `pulumi preview`/`up`・資源宣言 |
 | `aws` | `terraform` | `terraform/main.tf`・`variables.tf` | 状態/backend・`plan`/`apply`・providerでの実行 |
 | `gcp` | `terraform` | 同上 | 同上 |
 | `onprem` | `onprem-manifest` | `onprem/deploy-plan.yaml` | ホスト割当・unit内容・vault・backup |
@@ -103,6 +104,7 @@
 
 - `TestTerraformVariablesCoverEveryReference`・`TestTerraformProviderNamesAreValidIdentifiers`・`TestTerraformAttributeAlignmentIsCanonical`・`TestTerraformRecordDoesNotClaimValidationIsMissing`：生成Terraformが外部実行で通った性質（変数参照の被覆、providerが受ける名前、`fmt`の整列、記録の天井）を、CIで再現できる形で固定する。
 - `TestCDKAppShapeAndRecordCeiling`・`TestCDKAppListsEveryPlacement`：生成CDKアプリが型検査で通った形と全配置の列挙を固定し、記録が`cdk synth`を天井として残すことを確かめる。
+- `TestPulumiProgramShapeAndRecordCeiling`・`TestPulumiProgramCoversEveryPlacementAndService`・`TestPulumiProjectFilesAreReadable`・`TestPulumiIsOnlyDeclaredForAWS`：生成Pulumiプログラムが型検査で通った形、SDKの資源クラス参照、プロジェクトファイル、AWS以外への拒否を固定する。
 - `TestComposeFullCoverageSheet`・`TestTerraformCoversEveryProfileService`・`TestTerraformFullCoverageVariablesAreDeclared`：全コンポーネント種別・全store種別に対する配置と生成資源種別、外部validateで通った変数の宣言。
 
 - `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`・`TestComposeBackupCategory`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持・バックアップの宣言の有無。
@@ -118,12 +120,12 @@
 
 **実環境で確かめたこと（この変更の時点）。** `tei validate -workspace examples/infrastructure-composition`は`ok`。`tei plugin-resolve`は`development`で三つを解決し、`minimal`で`plugins: null`を返す。**これは作業領域の宣言が任意であることの確認であり、TEIの実行時がこの群を呼ぶことの確認ではない。**
 
-**外部ツールで確かめたこと（2026-12-09）。** 生成Terraform（`aws`・`gcp`）はTerraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）を通った。order-entryシートと、全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシートの双方で通った。生成CloudFormationは`cfn-lint` 1.62.0で指摘0件だった。生成CDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通った（型検査のみ）。**これは構文・型・スキーマ水準の受理であり、配備可能性・資源間参照・IAM・ネットワーク・意味の適合ではない。** この実行はCIではなく、この環境の一時ディレクトリで行った。生成器の整列・変数・名前は、外部実行で見つかった差分（providerが拒否する名前、必須属性、`fmt`の整列）を直した後の結果である。
+**外部ツールで確かめたこと（2026-12-09）。** 生成Terraform（`aws`・`gcp`）はTerraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）を通った。order-entryシートと、全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシートの双方で通った。生成CloudFormationは`cfn-lint` 1.62.0で指摘0件だった。生成CDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通った（型検査のみ）。生成PulumiプログラムはTypeScript 7.0.2と`@pulumi/pulumi` 3.279.0・`@pulumi/aws` 7.56.0で`tsc --noEmit`を通った（型検査のみ）。**これは構文・型・スキーマ水準の受理であり、配備可能性・資源間参照・IAM・ネットワーク・意味の適合ではない。** この実行はCIではなく、この環境の一時ディレクトリで行った。生成器の整列・変数・名前は、外部実行で見つかった差分（providerが拒否する名前、必須属性、`fmt`の整列）を直した後の結果である。
 
 **未実装。**
 
 1. **TEIの実行時経路への接続。** 選択の確認は`internal/plugin`の解決結果を使い、宣言された`runtime process`からの起動は参照輸送`invoke`で確かめた。ただし製品の実行権限・sandbox適用・`CapabilityKind`への接続は未実装であり、群の呼出し（生成・取り込み）はスライスのCLIと`serve`が担う。現在の`CapabilityKind`は閉じた七値（[`internal/plugin/model.go`](../../internal/plugin/model.go)）であり、生成・取り込み・対象プロファイルを指す種別が無い。種別の追加は[ADR-0032](../adr/0032-composition-kernel-replacement.md)の「固定CapabilityKindの将来制約」と#951/#2044の判断を要する。
-2. **配備可能性と意味の妥当性。** `aws cloudformation validate-template`・`cdk synth`・`terraform plan`/`apply`・実providerでの実行は未実施。生成物は骨格であり、資源間参照・IAM・ネットワーク・秘密情報の配線を持たない。
+2. **配備可能性と意味の妥当性。** `aws cloudformation validate-template`・`cdk synth`・`pulumi preview`/`up`・`terraform plan`/`apply`・実providerでの実行は未実施。生成物は骨格であり、資源間参照・IAM・ネットワーク・秘密情報の配線を持たない。
 3. **取り込みの広さ。** Terraformは設定をHCLとして行単位の部分集合で読み、`terraform show -json`の状態はmoduleとresourceのaddress・mode・typeだけを読む。HCL全体・変数展開・参照解決・属性値・依存・sensitive値・outputsは読まない。CloudFormationは`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
 4. **実測。** 可用性・スループット・費用の実測は無い。RQ-024が求める測定条件（Target/Provider/Toolchain、負荷、cache、p50/p95）を扱わない。
 5. **計画と既存資産の突き合わせの深さ。** `reconcile`は区分の有無だけを比べる。資産の同一性・設定・関係・現在性は比較しない。また、取り込んだ観測から計画を作り直す・差分を反映する段は実装していない。二つの権威を黙って混ぜないため、意図的に分けた。

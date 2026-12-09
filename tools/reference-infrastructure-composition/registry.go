@@ -83,6 +83,18 @@ func Generators() []Generator {
 				"secrets-and-backup-are-not-derived",
 			},
 		},
+		{
+			ID:     "pulumi",
+			Target: "aws",
+			Format: "pulumi-typescript",
+			Emit:   generatePulumi,
+			NotEstablished: []string{
+				"program-is-not-previewed",
+				"resources-are-not-declared",
+				"stack-and-credentials-are-not-derived",
+				"security-and-network-policy-are-not-derived",
+			},
+		},
 	}
 }
 

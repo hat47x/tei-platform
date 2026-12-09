@@ -17,6 +17,9 @@ go run ./tools/reference-infrastructure-composition diagram \
 go run ./tools/reference-infrastructure-composition generate \
   -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf
 
+go run ./tools/reference-infrastructure-composition generate \
+  -plan /tmp/plan.json -target aws -generator pulumi -out /tmp/infra-pulumi
+
 go run ./tools/reference-infrastructure-composition import \
   -format cloudformation \
   -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json \
@@ -105,13 +108,14 @@ go run ./tools/reference-infrastructure-composition invoke \
 | --- | --- | --- |
 | `aws` | `cloudformation/aws.template.json` | AWS CloudFormationの`validate-template`、資源間参照・IAM・ネットワーク、配備 |
 | `aws` | `cdk/app.ts` | `cdk synth`、constructの配線 |
+| `aws` | `pulumi/index.ts`・`package.json`・`Pulumi.yaml` | `pulumi preview`/`up`、資源宣言 |
 | `aws` | `terraform/main.tf`・`terraform/variables.tf` | 状態・backend、`plan`/`apply`、providerでの実行 |
 | `gcp` | `terraform/main.tf`・`terraform/variables.tf` | 同上 |
 | `onprem` | `onprem/deploy-plan.yaml` | ホスト割当、unit内容、vault、backup |
 
 生成物は**配置の骨格**です。planが持つ事実（プロファイルが選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、足りない必須属性は`# not derived:`のコメントと`variables.tf`の変数、`record.json`の`notEstablished`に列挙します。**生成はビルドでも配備でもありません。**
 
-**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。order-entryシートに加え、**全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシート**でも同様に通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。生成したCDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通りました（型検査のみ。constructの配線と`cdk synth`は未実施）。**この確認が言うのは構文・型・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`cdk synth`、`terraform plan`/`apply`、実providerでの実行は未実施です。
+**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。order-entryシートに加え、**全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシート**でも同様に通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。生成したCDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通りました。生成したPulumiプログラムはTypeScript 7.0.2と`@pulumi/pulumi` 3.279.0・`@pulumi/aws` 7.56.0で`tsc --noEmit`を通りました（いずれも型検査のみ。`cdk synth`・`pulumi preview`は未実施）。**この確認が言うのは構文・型・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`cdk synth`、`pulumi preview`/`up`、`terraform plan`/`apply`、実providerでの実行は未実施です。
 
 `record.json`は`planFingerprint`・`targetVerdict`・`generator`・各ファイルの`sha256`・`notEstablished`・`authorityLimits`を持ちます。同じplanから作った複数の生成物は同じ`planFingerprint`を名指します。
 
@@ -144,7 +148,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 
 - 三つの対象の判定値と、`unsatisfied`と`unresolved`を混ぜないこと
 - Mermaid・DOT・ASCIIが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
-- 五つの組の生成と、組の外・未評価・`unsatisfied`の拒否
+- 六つの組の生成と、組の外・未評価・`unsatisfied`の拒否
 - 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
 - 既存のCloudFormation・Terraform（設定と`show -json`の状態）・オンプレ台帳が、未知の型・構文・役割・modeを`unresolved`に残すこと
 - `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
@@ -154,6 +158,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
 - 生成Terraformの`var.`参照が`variables.tf`に宣言されていること、providerが受け付ける名前の形、`terraform fmt`の整列
 - 生成CDKアプリの型検査で通った形（imports・interface・stackの継承・全配置の列挙）と、記録が`cdk synth`を天井として残すこと
+- 生成Pulumiプログラムの型検査で通った形（imports・配置・SDKの資源クラス参照）と、記録が`pulumi preview`を天井として残すこと
 
 **外部ツールでの確認（2026-12-09、この環境で実行）:** Terraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）が`aws`・`gcp`双方で成功し、`cfn-lint` 1.62.0が生成CloudFormationに指摘0件でした。この確認が言うのは構文・スキーマ水準の受理だけです。
 
