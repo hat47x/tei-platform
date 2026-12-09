@@ -1,0 +1,20 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "order_entry",
+  "title": "Order entry workload",
+  "components": [
+    {"id": "order_entry.web", "kind": "service", "instances": 2, "needs": ["availability"]},
+    {"id": "order_entry.batch", "kind": "worker", "instances": 1, "needs": ["availability"]}
+  ],
+  "stores": [
+    {"id": "order_entry.sales", "kind": "relational", "engine": "postgres", "needs": ["availability", "residency"]},
+    {"id": "order_entry.attachments", "kind": "object", "needs": ["residency"]}
+  ],
+  "requirements": [
+    {"id": "availability", "category": "availability", "statement": "99.9 percent monthly"},
+    {"id": "residency", "category": "data-residency", "statement": "JP"},
+    {"id": "throughput", "category": "throughput", "statement": "80 requests per second peak"},
+    {"id": "secret-storage", "category": "secret-storage", "statement": "managed secret store, no plaintext secret"}
+  ],
+  "requiredTargets": ["aws", "gcp", "onprem"]
+}
