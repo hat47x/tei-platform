@@ -243,7 +243,7 @@ func TestTargetCommandCRefusesUnrecordedWorkspaceImport(t *testing.T) {
 			absent := filepath.Join(root, mode.name+"-absent")
 			for _, dir := range []string{absent, existing} {
 				code, result := run(dir)
-				if code != 2 || !strings.Contains(result, "input record cannot observe a Workspace with imports") {
+				if code != 2 || !strings.Contains(result, "WORKSPACE_IMPORTS_NOT_BOUND") {
 					t.Fatalf("publication to %s: exit=%d result=%s", dir, code, result)
 				}
 			}
