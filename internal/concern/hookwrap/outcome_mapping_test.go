@@ -197,3 +197,40 @@ func TestWithoutAMappingACleanRefusalStaysTheChainsOwnError(t *testing.T) {
 		t.Fatal("the chain's refusal is not reachable in the cause chain")
 	}
 }
+
+func TestAConfigurationGapIsNeverMappedToAHookOutcome(t *testing.T) {
+	body := &fakeBody{}
+	plan, err := concern.Resolve([]concern.Contribution{
+		contribution(concern.KindTransaction, concern.JoinTransaction, concern.RoleBoundary, 0, true, testHandler{}),
+	})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	// The plan declares a transaction and the engine has no unit of work: the
+	// chain refuses before the hook body as a business rejection, but that is a
+	// configuration gap, not a decision the hook made.
+	adapter, err := New(body, concern.Engine{Plan: plan, Sink: &captureSink{}})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	adapter.RefusalOutcome = func(string) (string, bool) { return "rule-rejected", true }
+	runner := hook.Runner{World: mappedWorld(), Implementation: adapter}
+	runErr := runner.Run(context.Background(), mappedInvocation())
+	if runErr == nil {
+		t.Fatal("Runner.Run() error = nil, want the configuration refusal")
+	}
+	var notSatisfied *hook.NotSatisfied
+	if errors.As(runErr, &notSatisfied) {
+		t.Fatalf("a configuration gap was mapped to a hook outcome: %+v", notSatisfied)
+	}
+	var concernErr *concern.Error
+	if !errors.As(runErr, &concernErr) {
+		t.Fatal("the configuration refusal is not reachable in the cause chain")
+	}
+	if concernErr.FailureCode() != "CONCERN_TRANSACTION_UNAVAILABLE" {
+		t.Fatalf("cause code = %q, want CONCERN_TRANSACTION_UNAVAILABLE", concernErr.FailureCode())
+	}
+	if body.runs != 0 {
+		t.Fatalf("the hook body ran %d times, want 0", body.runs)
+	}
+}

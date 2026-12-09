@@ -60,6 +60,11 @@ func (e *configurationError) HasEffectUnknown() bool         { return false }
 
 var _ failure.Failure = (*configurationError)(nil)
 
+// guardRefusedCode is the concern chain's code for a required guard's refusal.
+// Only that code is a hook decision; other business rejections the chain
+// produces are configuration gaps, not outcomes.
+const guardRefusedCode = "CONCERN_GUARD_REFUSED"
+
 // New builds the adapter. It refuses a nil hook body, and a plan with required
 // records when no sink is configured: the hook contract has no return channel
 // for records, so a required record would be dropped.
@@ -138,6 +143,9 @@ func (i Implementation) refusalOutcome(err error) error {
 	}
 	classified, ok := failure.AsFailure(err)
 	if !ok || classified.Kind() != failure.BusinessRejection {
+		return err
+	}
+	if classified.FailureCode() != guardRefusedCode {
 		return err
 	}
 	if classified.HasEffectUnknown() || classified.Retryable() == failure.LookupFirst {
