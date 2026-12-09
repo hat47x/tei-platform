@@ -16,12 +16,14 @@ import (
 // parser.
 
 const derivationManifest = "workspace: decision_derivation_test\nformatVersion: 1\nsources:\n  - semantic\n" +
-	"languages:\n  - tei.authoring/v1\n"
+	"languages:\n  - tei.authoring/v1\n" +
+	"implementations:\n  - operator: governance.exception.stated\n    use: tei.presence.is-present\n"
 
 const derivationNative = `namespace governance
 
 data Exception {
     attribute approvedOn type std.date
+    attribute approvedBy type std.text
     attribute validFrom type std.date
 }
 `
@@ -38,7 +40,9 @@ const derivationOperators = "```tei\nnamespace governance\n\n" +
 
 const derivationRules = "```tei\nnamespace governance\n\n" +
 	"rule governance.exception.approved_on_is_stated:\n" +
-	"  governance.exception.approved_on is governance.exception.stated\n" +
+	"  governance.exception.approved_on is governance.exception.stated\n\n" +
+	"rule governance.exception.approved_by_is_stated:\n" +
+	"  governance.exception.approved_by is governance.exception.stated\n" +
 	"```\n"
 
 func derivationWorkspace(t *testing.T, markdown string) string {
