@@ -45,7 +45,9 @@ go run ./cmd/tei view \
   -format text
 ```
 
-`validate`は2つの警告を返します。`UNBOUND_DATASOURCE`は、この例が環境へのデータベース束縛を持たないためです。`HEADER_DETAIL_PATTERN_BINDING_REQUIRED`は、`order_lines`のheader-detail Patternを読むために必要なContract Query bindingを、まだ書いていないためです。Patternは構造を述べ、bindingがその構造を実現するので、実現が無い間はエラーではなく警告になります（文が名指すのは、書くべきbindingです）。
+`validate`は3つの警告を返します（2026-12-09実測）。`UNBOUND_DATASOURCE`は、この例が環境へのデータベース束縛を持たないためです。`HEADER_DETAIL_PATTERN_BINDING_REQUIRED`は、`order_lines`のheader-detail Patternを読むために必要なContract Query bindingを、まだ書いていないためです。Patternは構造を述べ、bindingがその構造を実現するので、実現が無い間はエラーではなく警告になります（文が名指すのは、書くべきbindingです）。
+
+`ON_DELETE_NOT_CARRIED_BY_STORAGE`は1件です。`databases/sales-core/persistence/`の写像は`sales.order_line.order`の外部キーに`on-delete cascade`を述べ、DDLは`ON DELETE CASCADE`句を出して実際に強制します（実PostgreSQLで確認済み）。一方、意味モデルの`sales.order.lines`は`preserve`を述べますが、**強制する外部キーはpreserveを運べません**——キーの存在検査は親の削除を拒否するのであって、参照する行を残すのではない。この警告はその不一致を名指すもので、cascadeとpreserveのどちらを例が本意とするかを書き手が決めるべき文を指しています。
 
 ### 期間の閉塞
 

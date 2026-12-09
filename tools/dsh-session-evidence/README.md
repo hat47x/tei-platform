@@ -152,6 +152,25 @@ node measure-cycle.mjs <session-dir>... [-o out.json] [--fail-on "<key>=<max>[,.
 - `--fail-on` は単一収集と**同じ意味**でサイクル集計に適用する（#7799）。
   しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1
 
+### しきい値の決め方（2026-12-09 の実測から）
+
+しきい値は「健全なサイクルで通る・バーストで止まる」水準に置く。2026-12-01〜09 の
+8サイクルの実測では、健全なサイクルのエラー率は **0.69〜1.19%**、バーストのあった
+サイクルは **2.58〜3.48%** で、その差は特定の型（必須引数の欠落 210〜233件）が
+1セッションに集中することで生じていた。そこで:
+
+| キー | しきい値の根拠 |
+| --- | --- |
+| `unknownTools=<max>` | 健全サイクルは 0〜5。バースト時は 16〜20。**30** |
+| `missingArgs:pwsh: command=<max>` | 健全サイクルは 0〜6。バースト時は 210以上。**25** |
+| `missingArgs:pwsh: description=<max>` | 同上（バースト時 19〜29）。**25** |
+| `errors=<max>` | call 数に比例するので絶対値では置かない。**レートで判断する**（0.02 × calls を目安に、そのサイクルの call 数から計算して渡す） |
+
+実測例（2026-12-09、4セッション・5,409 call・エラー率 0.85%・unknownTools 1・
+missingArgs 1件）は `unknownTools=30,missingArgs:pwsh: command=25,missingArgs:pwsh: description=25`
+で exit 0 で通る。しきい値は固定値ではなく**バースト検知の目安**であり、
+測定サイクルを重ねて型の分布が変わったら見直す。
+
 ## Session棚卸し（`inventory-sessions.mjs`、#4450）
 
 同じリポジトリへ同時に何十ものSessionが向かう運用で、**他のSessionが何を進めているかを
