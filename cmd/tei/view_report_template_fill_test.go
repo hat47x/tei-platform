@@ -24,6 +24,18 @@ const fillSheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadshe
 	`<row r="4"><c r="A4" t="inlineStr"><is><t>item</t></is></c><c r="B4" t="inlineStr"><is><t>quantity</t></is></c></row>` +
 	`</sheetData></worksheet>`
 
+// linesFillSheet is the fixture asset as the lines Pattern's projection fills
+// it. The projection's table columns are the Query's declared result columns
+// (order_no, displayed as 受注番号, then item and quantity), so the header row
+// names them in that order. The record's field labels stay named once in the
+// fixed area, so the record Patterns keep filling fillSheet.
+const linesFillSheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+	`<row r="1"><c r="A1" t="inlineStr"><is><t>Order lines</t></is></c></row>` +
+	`<row r="2"><c r="B2" t="inlineStr"><is><t>受注番号</t></is></c></row>` +
+	`<row r="3"><c r="B3" t="inlineStr"><is><t>顧客名</t></is></c></row>` +
+	`<row r="4"><c r="A4" t="inlineStr"><is><t>受注番号</t></is></c><c r="B4" t="inlineStr"><is><t>item</t></is></c><c r="C4" t="inlineStr"><is><t>quantity</t></is></c></row>` +
+	`</sheetData></worksheet>`
+
 // belowFillSheet is the fixture asset drawn as a vertical form: the record's
 // field labels sit with the value places under them, and the table's header
 // row is lower down.
@@ -115,17 +127,21 @@ func runFillView(t *testing.T, root, pattern string, extra ...string) ([]byte, i
 }
 
 func TestViewXLSXRenderIntoTheDeclaredTemplate(t *testing.T) {
-	root := fillWorkspace(t)
+	// The lines projection's columns are the Query's declared result columns,
+	// so the CLI fill needs the asset whose header row names them.
+	root := fillWorkspaceWithTemplate(t, linesFillSheet)
 	stdout, code, stderr := runFillView(t, root, "lines")
 	if code != 0 || stderr != "" || !bytes.HasPrefix(stdout, []byte("PK")) {
 		t.Fatalf("exit=%d stderr=%q output=%s", code, stderr, stdout)
 	}
 	sheet := xlsxSheetOf(t, stdout)
-	if !strings.Contains(sheet, fillSheet[len(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`):len(fillSheet)-len(`</sheetData></worksheet>`)]) {
+	if !strings.Contains(sheet, linesFillSheet[len(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`):len(linesFillSheet)-len(`</sheetData></worksheet>`)]) {
 		t.Fatalf("template rows changed: %s", sheet)
 	}
+	// The synthetic document keeps the two-column shape of the fill itself:
+	// it renders into the asset whose header row names exactly those columns.
 	doc := reportmedia.Document{Source: reportmedia.Source{Template: &reportmedia.TemplateAsset{Path: "templates/order-lines.xlsx"}}, Sections: []reportmedia.Section{{Table: &reportmedia.Table{Columns: []string{"item", "quantity"}, Rows: [][]reportmedia.Cell{{reportmedia.Value("apple"), reportmedia.Value("2")}}}, Notes: []string{"after row"}}}}
-	filled, ok, err := renderXLSXIntoDeclaredTemplate(doc, root, reportmedia.PlaceRight)
+	filled, ok, err := renderXLSXIntoDeclaredTemplate(doc, fillWorkspace(t), reportmedia.PlaceRight)
 	if !ok || err != nil {
 		t.Fatalf("handled=%v err=%v", ok, err)
 	}
@@ -136,7 +152,7 @@ func TestViewXLSXRenderIntoTheDeclaredTemplate(t *testing.T) {
 }
 
 func TestViewXLSXFillPlacesTheNotes(t *testing.T) {
-	stdout, code, stderr := runFillView(t, fillWorkspace(t), "lines")
+	stdout, code, stderr := runFillView(t, fillWorkspaceWithTemplate(t, linesFillSheet), "lines")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit=%d stderr=%q output=%s", code, stderr, stdout)
 	}
@@ -192,7 +208,7 @@ func TestViewXLSXWithoutADeclaredTemplateIsUnchanged(t *testing.T) {
 }
 
 func TestViewXLSXTemplateIssuanceHasNoFace(t *testing.T) {
-	stdout, code, stderr := runFillView(t, fillWorkspace(t), "lines", "-report-issued-at", "2026-12-09T00:00:00Z")
+	stdout, code, stderr := runFillView(t, fillWorkspaceWithTemplate(t, linesFillSheet), "lines", "-report-issued-at", "2026-12-09T00:00:00Z")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit=%d stderr=%q output=%s", code, stderr, stdout)
 	}

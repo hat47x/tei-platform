@@ -197,6 +197,24 @@
 
 **「期限が来た」と「古すぎる」は別である。** 1.5間隔の値は読み直すべきだがまだ使える。2.5間隔の値は使ってはいけない。この二つを同じに扱う駆動は、拒否しすぎるか、設計が「最新であるべき」と言った値で計算するかのどちらかになる。
 
+### 4.10 Data属性の属性操作契約との語彙の区別（2026-12-09、#8013）
+
+設定の表・メッセージ表のセルと、Data属性の**属性操作契約**（`tei.operations.attribute-contract/v0`）は、どちらも「初期値」「必須」「編集可否」という語を使うが、**別の契約面**である。Consumerは同じ画面で二つの語を混ぜない。
+
+| 語 | 設定セル（この文書） | Data属性（属性操作契約） |
+| --- | --- | --- |
+| 初期値 | `owner=design` が与える**現在値の候補**。秘密は初期値を持てない。必須かつ環境持ち主は初期値を持てない | `Attribute.Value` の**入力提案**。保存値の既定でも許容値の制約でもない。createの入力候補にだけ使う |
+| 必須 | 持ち主・配置・表の種類で決まる。Loadが秘密初期値・必須と環境持ち主の矛盾を拒否 | `Attribute.Required`／操作入力の要求／業務キー。3来源を分けて運ぶ |
+| 編集可否 | 委譲表（`editable=`）と持ち主・保守画面の可否 | 操作Kind・導出済み更新範囲・`Attribute.Immutable`・業務キー |
+| 検査 | Loadが構造・二重宣言・秘密初期値・`refresh=`・置換えの名前を拒否 | 操作が前提にする`Validation`（制約する／読むの別） |
+| 値の所有者 | `design`／`operation`／`environment` のいずれか（持ち主へ委譲） | 意味の宣言とpersistの保存列。どの操作が書けるかは操作契約が別に読む |
+
+- **設定の投影（`tei settings-sheets`・messages）は属性契約のfacetを読まない。逆も同様。** 両方が同じWorldから読むことは、同じ値・同じ意味を持つことを意味しない（別の契約面）。この文書の規則（初期値を持てない秘密、`refresh=` の必須など）は設定セルの規則であり、属性契約の `AuthorityLimits` と混同しない。
+- **接続が必要になったら、セルの `owner-cell contract` を別に宣言し、facet型を共有するかは別の設計判断**とする。この節では対応表と区別を固定するに留め、実装を追加しない（設定の実行時値・移行・秘密配送は引き続き未実装）。
+- **受入:** 設定の投影と属性契約の投影を同じWorldから読み、互いの欄を流用しないことを試験で固定する。StudioのSettingsDesignViewと操作フォームの両方で、初期値・必須・編集可否の表示語が混ざらないことを確認する（実画面の受領は別受入）。参照: [`plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md`](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md) §9、[#8013](https://github.com/hat47x/tei-platform/issues/8013)。
+
+**この節は決定であり、実装ではない。** 設定セルの契約型を新設していない。両投影が別契約であることを文章で固定し、実装の追加は別Issue（必要になったとき）に委ねる。
+
 ## 5. 現在の実装状況
 
 **動く。**
@@ -272,3 +290,16 @@
 - 標準メッセージと多言語拡張：[標準メッセージとローカライズのプラグイン分離](STANDARD_MESSAGE_AND_LOCALIZATION_PLUGIN_2026-10.md)
 - 環境と権限：`internal/environment`、[権限の適用計画](PERMISSION_ADOPTION_PLAN_2026-11.md)
 - 設定源・Source 保持・監査・原子性：`internal/usersetting`、`internal/plugin/management`（プラグイン管理側の類似判断）
+
+## 10. 配置の構成観測との照合（2026-12-09、読取り専用の増分）
+
+`tei settings-status` は、`owner=environment` の設定表の構造と、呼び手が集めた**配置構成の観測**を、生成アプリと同じ起動時検査（`internal/settingstartup`）に通し、所見と行為候補を返す。起動時検査を再実装しない。
+
+- **観測は呼び手が渡す。** `-values <file>` は名前→本文のJSONオブジェクト。CLIプロセス自身の環境は、配置先の環境ではないため読まない。
+- **値は応答に出さない。** 観測は名前の有無だけを検査へ渡し（本文は空にして渡す）、所見・応答・診断に値の本文を含めない。秘密が応答へ漏れる経路を作らない。
+- **所見の種類**は `missing-required`・`secret-stated-non-secretly`（経路が `handle`／`file` でない）・`duplicate-setting-declaration`・`settings-check-unreadable`（宣言自体を検査できない）・`undeclared-value`（観測が宣言外の名前を述べた。ただし起動時検査は既定でこれを拒否しないため、通常は `observed.undeclared[]` に列挙するだけで所見にしない）。
+- **状態**は `resolved`・`refused`・`nothing-to-check`・`unchecked`。`unchecked` は Workspace を見なかった場合であり、合格ではない。`resolved` は観測された構成で検査を通ったことだけを言い、配置の健全性・アプリの起動・秘密の実値の一致ではない。
+- **行為候補**は配置側または宣言側の行為であり、この読み取りは実行しない。`provide-required-setting`・`deliver-secret-through-allowed-channel`・`fix-duplicate-setting-declaration`・`remove-or-declare-value`。宣言を検査できない場合は候補を導けない理由を返す。
+- **限界:** 起動時検査は必須不足を先に一つの拒否として返すため、必須不足がある構成では他の規則の失敗を列挙しない（応答の `unchecked` に明記）。型の一致（宣言された型に対する値の型検査）はこの読み取りの範囲外であり、値の本文を読まないので型を検査できない。
+
+**検証:** 合成Workspaceの設定表と観測ファイルで、解決・必須不足・秘密経路・重複宣言・未宣言名・検査不能・不正な観測（配列／null／二文書／非文字列）を固定した。値が応答に現れないことも試験で固定する。**実配置先の環境・秘密管理・生成アプリの起動は確認していない。**
