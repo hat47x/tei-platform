@@ -240,16 +240,42 @@ func TestOrgCaseExplicitPersistenceEnablesReadCandidateOnly(t *testing.T) {
 		verifyNativeCaseReadWithPostgres(t, withPattern)
 	})
 	// The read Pattern adds a source/meaning revision but never derives new
-	// Case grants or write operations merely from its presence.
+	// Case grants or write operations merely from its presence. The browse
+	// Pattern may replace the derived list of the data it names (design §7
+	// W3), so the operation set is compared by identity, kind and target; the
+	// replacement is then fixed explicitly.
 	surfaceWithPattern, err := SurfaceWorkspace(copyRoot, "org_view")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if surfaceWithPattern.ModelRevision == surfaceWithQuery.ModelRevision ||
-		!reflect.DeepEqual(surfaceWithPattern.Operations, surfaceWithQuery.Operations) ||
-		!reflect.DeepEqual(surfaceWithPattern.AuthorityLimits, surfaceWithQuery.AuthorityLimits) {
-		t.Fatalf("browse Pattern must not become a new Host capability: before=%+v after=%+v",
+	if surfaceWithPattern.ModelRevision == surfaceWithQuery.ModelRevision {
+		t.Fatalf("a browse Pattern must change the revision: before=%+v after=%+v",
 			surfaceWithQuery, surfaceWithPattern)
+	}
+	if !reflect.DeepEqual(surfaceWithPattern.AuthorityLimits, surfaceWithQuery.AuthorityLimits) {
+		t.Fatalf("a browse Pattern must not change authority limits: before=%+v after=%+v",
+			surfaceWithQuery.AuthorityLimits, surfaceWithPattern.AuthorityLimits)
+	}
+	if len(surfaceWithPattern.Operations) != len(surfaceWithQuery.Operations) {
+		t.Fatalf("a browse Pattern must not add an operation: before=%d after=%d",
+			len(surfaceWithQuery.Operations), len(surfaceWithPattern.Operations))
+	}
+	for i := range surfaceWithQuery.Operations {
+		before := surfaceWithQuery.Operations[i]
+		after := surfaceWithPattern.Operations[i]
+		if before.ID != after.ID || before.Kind != after.Kind || before.Target != after.Target {
+			t.Fatalf("a browse Pattern must not rename or retarget operations: before=%+v after=%+v", before, after)
+		}
+		if after.Kind == "create" || after.Kind == "update" {
+			t.Fatalf("a browse Pattern must not derive a write: %+v", after)
+		}
+	}
+	if list, ok := findOperation(surfaceWithPattern, "org_view.list.organization.case_record"); !ok ||
+		list.Origin != "overridden" || list.OverriddenBy != "org_view.case_browse" {
+		t.Fatalf("the browse Pattern must replace the derived list of its data: %+v", list)
+	}
+	if read, ok := findOperation(surfaceWithPattern, "org_view.read.organization.case_record"); !ok || read.Origin != "derived" {
+		t.Fatalf("a browse Pattern must not replace the derived read: %+v", read)
 	}
 
 	// A native SQL predicate change must invalidate the Source/Model revision

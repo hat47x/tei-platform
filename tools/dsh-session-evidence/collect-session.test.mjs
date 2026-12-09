@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses, evaluateFailOn } from "./collect-session.mjs";
+import { measureCycle, evaluateCycleFailOn } from "./measure-cycle.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -857,4 +858,85 @@ test("--fail-on: an empty spec is refused, not silently satisfied", () => {
   // `"".split(",")` yields one empty part, which has no `=`, so an empty flag
   // value is reported the same way any malformed part is.
   assert.equal(evaluateFailOn({}, "").error, '--fail-on: expected <key>=<max>, got ""');
+});
+
+// A `python ... tools/reference-pr-duplicate-scan/scan.py --recent <paths>` run
+// is not a tei command, so the tei invocation view never sees it. The 2026-12
+// measurement cycles reported "0 executions" from that blind view, which made
+// the guide's effectiveness unmeasurable. Detecting the run on the tokenized
+// pwsh argv turns "0" into a real zero and records which mode ran.
+test("duplicate-scan runs are detected on the pwsh argv with their mode", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_s1", "pwsh", JSON.stringify({
+      command: "python -B tools/reference-pr-duplicate-scan/scan.py --recent cmd/tei docs"}))
+    + toolResultEvent(2, 1, 1, "call_s1", "paths checked: 2", false)
+    + toolCallEvent(3, 1, 2, "call_s2", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py --touching cmd/tei/cli_flag_contract.go"}))
+    + toolResultEvent(4, 1, 2, "call_s2", "no open PR touches these paths", false)
+    + toolCallEvent(5, 1, 3, "call_s3", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py internal/targetgen"}))
+    + toolResultEvent(6, 1, 3, "call_s3", "scanning", false)
+    + toolCallEvent(7, 1, 4, "call_s4", "pwsh", JSON.stringify({ command: "go build ./..." }))
+    + toolResultEvent(8, 1, 4, "call_s4", "", false)
+    + ev({ type: "turn/end", seq: 9, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // Modes group separately: --recent, --touching, and the default scan.
+  assert.equal(out.duplicateScanUses["--recent"], 1);
+  assert.equal(out.duplicateScanUses["--touching"], 1);
+  assert.equal(out.duplicateScanUses["(default scan)"], 1);
+
+  // The per-call rows keep the mode and the number of path arguments.
+  const s1 = out.calls.find((c) => c.callId === "call_s1");
+  assert.equal(s1.duplicateScanUse.mode, "--recent");
+  assert.equal(s1.duplicateScanUse.paths, 2);
+
+  // A pwsh call that is not a scan run stays unmarked.
+  const s4 = out.calls.find((c) => c.callId === "call_s4");
+  assert.equal(s4.duplicateScanUse, undefined);
+});
+
+// The measurement cycles that produced the knowledge-index rows were run with
+// throwaway scripts. measure-cycle.mjs makes the same aggregation a tool any
+// agent can run: several Session logs in, one cycle summary out, with the same
+// collectSession (so a cycle and a single collection cannot disagree about one
+// session's numbers) and the same --fail-on semantics (so a threshold set once
+// applies everywhere).
+test("measureCycle aggregates several sessions into one cycle summary", async () => {
+  const mk = (n) => {
+    let seq = 1;
+    let log = SESSION_HEADER;
+    for (let k = 0; k < n; k++) {
+      log += toolCallEvent(seq, 1, k + 1, `c${seq}`, "pwsh", JSON.stringify({ command: "go build ./..." }))
+           + toolResultEvent(seq + 1, 1, k + 1, `c${seq}`, "ok", false);
+      seq += 2;
+    }
+    log += toolCallEvent(seq, 1, n + 1, `c${seq}`, "edit", JSON.stringify({ file_path: "a.go" }))
+         + toolResultEvent(seq + 1, 1, n + 1, `c${seq}`,
+             'Error: invalid arguments: missing required property "content"', true)
+         + ev({ type: "turn/end", seq: seq + 2, data: { turn: 1, reason: { kind: "completed" } } });
+    return Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8")));
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cycle-"));
+  const d1 = path.join(dir, "s1");
+  const d2 = path.join(dir, "s2");
+  fs.mkdirSync(d1); fs.mkdirSync(d2);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), mk(2));
+  fs.writeFileSync(path.join(d2, "session.v4.jsonl.zstd"), mk(1));
+
+  const cycle = await measureCycle([d1, d2]);
+  assert.equal(cycle.sessions.length, 2);
+  assert.equal(cycle.totals.calls, 5);
+  assert.equal(cycle.totals.errors, 2);
+  // missingArgs merges across sessions: one "content" refusal per session.
+  assert.equal(cycle.missingArgs["edit: content"], 2);
+  // The per-session rows keep their own error counts.
+  assert.deepEqual(cycle.sessions.map((s) => s.errors).sort(), [1, 1]);
+
+  // The same --fail-on semantics apply to the aggregate: 2 errors pass at 3,
+  // fail at 1.
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errors=3").exceeded, []);
+  assert.ok(evaluateCycleFailOn(cycle, "errors=1").exceeded[0].startsWith("errors:"));
+  assert.ok(evaluateCycleFailOn(cycle, "missingArgs:edit: content=1").exceeded[0]
+    .includes("missingArgs:edit: content: 2 > 1"));
 });
