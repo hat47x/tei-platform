@@ -29,6 +29,9 @@ type Citation struct {
 	// SourceFile is the Workspace-relative Source that declares the subject,
 	// when the declaring read carries one (a decision table names its file).
 	SourceFile string `json:"sourceFile,omitempty"`
+	// MediaTemplate is the print-template a report pattern declares, when the
+	// citation is a report step.
+	MediaTemplate string `json:"mediaTemplate,omitempty"`
 	// DeclaredIn names which of the two reads declared the subject:
 	// "workspace" for the compared Workspace, "governance" for the optional
 	// regulation-governance Workspace. An assistant that cites a rule must be
@@ -228,6 +231,21 @@ func citationFor(design Design, manual Manual, step Step) Citation {
 		}
 		citation.DeclaredIn = "governance"
 		citation.SourceFile = file
+		return citation
+	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
+		pattern, found := patternByID(design, step.Action.Target)
+		if !found {
+			citation.Detail = "no application declares a pattern of this id"
+			return citation
+		}
+		if pattern.PrintTemplate == "" {
+			citation.Detail = "the pattern declares no print-template, so the media this step issues is not declared"
+			return citation
+		}
+		citation.Declared = true
+		citation.DeclaredIn = "workspace"
+		citation.Pattern = string(pattern.ID)
+		citation.MediaTemplate = pattern.PrintTemplate
 		return citation
 	case ActionApproval, ActionException, ActionControl:
 		citation.Detail = "the regulation governance model declares approvals, exceptions and controls as records, not as an executable subject; the manual records practice here"

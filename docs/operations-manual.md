@@ -65,6 +65,21 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+## 帳票・媒体と突き合わせる（`report-issue` など）
+
+帳票の発行・再発行・訂正の手順は、Workspace が宣言する pattern と print-template に対して行う。
+
+- `report-issue:<pattern-id>`: 発行。print-template を宣言する pattern を名指す。
+- `report-reissue:<pattern-id>`: 再発行（任意の被覆）。
+- `report-correct:<pattern-id>`: 訂正（任意の被覆）。
+
+| 結果 | 意味 |
+| --- | --- |
+| `unresolved-report` | 名指した pattern をどの application も宣言しない |
+| `report-without-template` | pattern はあるが print-template が無い（**手順はあるが媒体が無い**） |
+| `report-issue-procedure-gap` | print-template はあるが、発行する手順が無い（**媒体はあるが発行手順が無い**） |
+
+`consistency.reports` に pattern・template・issue/reissue/correct の被覆を出す。**gap の単位は発行だけ**で、再発行・訂正の欠落は任意の被覆として記録し、欠陥としない。比較対象 Workspace が print-template を一つも宣言しない場合は `notEvaluated` に `report-media-not-declared` を出し、媒体 gap を捏造しない。発行 envelope・実 XLSX/PDF の生成はこのコマンドでは実行しない（「発行済み」とは読まない）。
 ## 規程ガバナンスと突き合わせる（`-governance-workspace`）
 
 承認・期限付き例外・統制の手順は、TEIのApplication操作ではなく**規程ガバナンスの記録**である。任意の `-governance-workspace` を渡すと、規程の意味モデル・決定表・規則を二つ目の読みとして照合する。
