@@ -410,6 +410,134 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 // 表示上の幅・部品・配置はここへ入れず、項目の並び・参照入力・遷移だけを構文として固定する。
 // isRecordPatternKind reports whether the pattern kind accepts an interaction
 // block. The first interaction contract is limited to record patterns.
+// The closed dialogue entry vocabulary. An interaction command can bind a
+// transport for one of these entries; the same set the dialogue channel
+// projection derives support for.
+var interactionEntryNames = map[string]bool{
+	"gui-form":         true,
+	"cli":              true,
+	"http-api":         true,
+	"natural-language": true,
+	"voice":            true,
+}
+
+// The transport an http-api binding can declare: one route per method, one body
+// format. The sets are closed on purpose — an entry outside them is a stated
+// gap, not a default.
+var httpBindingMethods = map[string]bool{
+	"delete": true,
+	"get":    true,
+	"patch":  true,
+	"post":   true,
+	"put":    true,
+}
+
+var httpBindingBodyFormats = map[string]bool{
+	"json": true,
+}
+
+// parseCommandBinding reads one entry's transport declaration inside a command
+// block:
+//
+//	bind http-api {
+//	    route "/orders/{order_id}/accept"
+//	    method post
+//	    body json
+//	    secret database-credential
+//	}
+//
+// The entry name must be in the closed dialogue vocabulary; only http-api
+// carries a transport today, so a bind for another entry is refused with that
+// reason instead of being carried as a claim. Binding the same entry twice in
+// one command is refused at the duplicate's position. The route is a quoted
+// string, so `{order_id}` braces are not read as blocks.
+func (p *Parser) parseCommandBinding(boundEntries map[string]bool) (*application.InteractionBinding, error) {
+	entryTok, err := p.expect(TokenIdent)
+	if err != nil {
+		return nil, err
+	}
+	entry := entryTok.Text
+	if !interactionEntryNames[entry] {
+		return nil, p.errAt(entryTok, fmt.Sprintf(
+			"unknown entry %q: the entries a command can bind are gui-form, cli, http-api, natural-language and voice",
+			entry))
+	}
+	if entry != "http-api" {
+		return nil, p.errAt(entryTok, fmt.Sprintf(
+			"entry %q has no transport to declare: only http-api routes a caller to the capability today",
+			entry))
+	}
+	if boundEntries[entry] {
+		return nil, p.errAt(entryTok, fmt.Sprintf("entry %q is bound more than once in this command", entry))
+	}
+	boundEntries[entry] = true
+
+	if _, err := p.expect(TokenLBrace); err != nil {
+		return nil, err
+	}
+	binding := &application.InteractionBinding{Entry: entry}
+	hasRoute := false
+	hasMethod := false
+	for {
+		t, err := p.peek()
+		if err != nil {
+			return nil, err
+		}
+		if t.Kind == TokenRBrace {
+			_, _ = p.next()
+			break
+		}
+		switch t.Text {
+		case "route":
+			_, _ = p.next()
+			routeTok, err := p.expect(TokenString)
+			if err != nil {
+				return nil, err
+			}
+			binding.Route = routeTok.Text
+			hasRoute = true
+		case "method":
+			_, _ = p.next()
+			methodTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return nil, err
+			}
+			if !httpBindingMethods[methodTok.Text] {
+				return nil, p.errAt(methodTok, fmt.Sprintf(
+					"unknown method %q: the methods a binding can declare are delete, get, patch, post and put",
+					methodTok.Text))
+			}
+			binding.Method = methodTok.Text
+			hasMethod = true
+		case "body":
+			_, _ = p.next()
+			bodyTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return nil, err
+			}
+			if !httpBindingBodyFormats[bodyTok.Text] {
+				return nil, p.errAt(bodyTok, fmt.Sprintf(
+					"unknown body format %q: the formats a binding can declare are json",
+					bodyTok.Text))
+			}
+			binding.BodyFormat = bodyTok.Text
+		case "secret":
+			_, _ = p.next()
+			secretTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return nil, err
+			}
+			binding.SecretRef = secretTok.Text
+		default:
+			return nil, p.errAt(t, "expected route, method, body or secret in an http-api binding")
+		}
+	}
+	if !hasRoute || !hasMethod {
+		return nil, fmt.Errorf("http-api binding of command needs a route and a method")
+	}
+	return binding, nil
+}
+
 func isRecordPatternKind(kind application.PatternKind) bool { return kind == application.PatternRecord }
 
 func (p *Parser) parsePatternInteraction() (*application.Interaction, error) {
@@ -490,6 +618,7 @@ func (p *Parser) parsePatternInteraction() (*application.Interaction, error) {
 			command := application.InteractionCommand{Capability: capability}
 			if nt, _ := p.peek(); nt.Kind == TokenLBrace {
 				_, _ = p.next()
+				boundEntries := map[string]bool{}
 				for {
 					entry, err := p.peek()
 					if err != nil {
@@ -499,23 +628,32 @@ func (p *Parser) parsePatternInteraction() (*application.Interaction, error) {
 						_, _ = p.next()
 						break
 					}
-					if entry.Text != "input" {
-						return nil, p.errAt(entry, "expected input in command binding")
+					switch entry.Text {
+					case "input":
+						_, _ = p.next()
+						nameTok, err := p.expect(TokenIdent)
+						if err != nil {
+							return nil, err
+						}
+						attrTok, err := p.expect(TokenIdent)
+						if err != nil {
+							return nil, err
+						}
+						attribute, err := core.ParseCanonicalID(attrTok.Text)
+						if err != nil {
+							return nil, p.errAt(attrTok, err.Error())
+						}
+						command.Inputs = append(command.Inputs, application.CommandInputBinding{Name: nameTok.Text, Attribute: attribute})
+					case "bind":
+						_, _ = p.next()
+						binding, bindErr := p.parseCommandBinding(boundEntries)
+						if bindErr != nil {
+							return nil, bindErr
+						}
+						command.Bindings = append(command.Bindings, *binding)
+					default:
+						return nil, p.errAt(entry, "expected input or bind in command binding")
 					}
-					_, _ = p.next()
-					nameTok, err := p.expect(TokenIdent)
-					if err != nil {
-						return nil, err
-					}
-					attrTok, err := p.expect(TokenIdent)
-					if err != nil {
-						return nil, err
-					}
-					attribute, err := core.ParseCanonicalID(attrTok.Text)
-					if err != nil {
-						return nil, p.errAt(attrTok, err.Error())
-					}
-					command.Inputs = append(command.Inputs, application.CommandInputBinding{Name: nameTok.Text, Attribute: attribute})
 				}
 			}
 			out.Commands = append(out.Commands, command)
