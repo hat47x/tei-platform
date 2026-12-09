@@ -446,3 +446,5 @@ S1 realistic intent / candidate frontier
 - [図表から実装へ：解釈実行・コード生成・委譲・フック拡張の選択設計](DIAGRAM_TO_REALIZATION_STRATEGY_AND_HOOKS_2026-11.md)：`*.tei.md`の図表と定義から、汎用Functionによる解釈実行・Targetコード生成・Provider委譲・その組合せを選ぶ。生成物は原則ノータッチとし、既存Applicationへは契約で定めた接続点を通して取り込む。
 | [`BROWSE_PATTERN_DATABASE_READ_GAP_2026-12.md`](BROWSE_PATTERN_DATABASE_READ_GAP_2026-12.md) | `browse` Pattern を実PostgreSQLから読む経路が製品CLIに無いことの記録（実装前設計）。`tei view -environment` が `header-detail` を前提に拒否する二箇所、Driver 層と参照Consumer には経路があること、Environment の binding に browse 用の型が無いこと、拒否文言を試験で固定していないことを扱う（[#2586](https://github.com/hat47x/tei-platform/issues/2586)・[#1119](https://github.com/hat47x/tei-platform/issues/1119)） |
 | [`ATTRIBUTE_OPERATION_CONTRACT_2026-12.md`](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md) | 操作一件の各属性について、初期値・導出・必須・編集可否・選択範囲・検査・関連更新の7項目をWorldの宣言から一度だけ導出し、GUI・CLI・API・対話が同じ値を読む契約（`tei.operations.attribute-contract/v0`）。A15e-7の`value`を初期値提案として決め、宣言の無い導出・関連更新は`not-declared`と理由で運ぶ。**動く（試験だけ）**で、実DB・実画面での受領は未確認 |
+- [ゲーム領域probeが実測した検証パターンの設計案](VALIDATION_PATTERN_CATALOG_FROM_GAME_PROBE_2026-12.md)：範囲・存在・列値・行集合の検査を既存のOperatorと例の表で表す設計案（#2510・#3475の判断材料）。表せない8点と、列挙の根拠を本番コードの定数に置く規約を含む。採用判断ではありません。
+
