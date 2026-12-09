@@ -216,10 +216,8 @@ jobs:
           # 変更が残ったとき、その一覧がないと原因を追えない。
           # statusは空のとき何も出さないので、落ちる前に必ず出す。
           status="$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
-<<<<<<< HEAD
           if [ -n "$status" ]; then
             echo "the verification left changes in the tree:" >&2
             printf '%s\n' "$status" >&2
             exit 1
           fi
->>>>>>> 9fe7ee91e (fix(ci): 変更検出段の置換で生じた重複を取り除く)
