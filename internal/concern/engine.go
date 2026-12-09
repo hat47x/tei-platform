@@ -28,6 +28,14 @@ type Operation struct {
 	Reads map[string]string
 }
 
+// withoutReads returns the identity part of the operation: name, request
+// identity and attempt. Input values never leave the run in Result: a result is
+// often serialized or stored, and the declared inputs may contain credentials or
+// personal data. Contributions still see the values; records and results do not.
+func (o Operation) withoutReads() Operation {
+	return Operation{Name: o.Name, RequestID: o.RequestID, Attempt: o.Attempt}
+}
+
 // copy returns a snapshot that a contribution cannot mutate through the
 // engine's own reference.
 func (o Operation) copy() Operation {
@@ -131,6 +139,10 @@ type Result struct {
 	// Outcome is the operation's own report. It is the zero value when the
 	// operation did not run.
 	Outcome Outcome `json:"outcome"`
+	// OperationRan is true when the protected operation returned. It says
+	// whether an effect could have been applied at all: a guard-refused run
+	// never reached the operation.
+	OperationRan bool `json:"operationRan"`
 	// Records holds one entry per declared contribution, in applied order.
 	// Every contribution is present: one that did not run is recorded as
 	// not-reached or skipped-unresolved, so a short list cannot be read as a
@@ -179,7 +191,7 @@ type Engine struct {
 func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result, error) {
 	operation = operation.copy()
 	if base == nil {
-		return Result{Operation: operation, Records: []Record{}, Transaction: TransactionNone, Limits: AuthorityLimits()}, newError(
+		return Result{Operation: operation.withoutReads(), Records: []Record{}, Transaction: TransactionNone, Limits: AuthorityLimits()}, newError(
 			"CONCERN_BASE_REQUIRED",
 			"no protected operation was supplied; a chain without an operation would report coverage it does not have",
 			nil, failure.BusinessRejection, failure.NotRetryable, false,
@@ -197,7 +209,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 	// otherwise run first: a declaration the engine cannot honour is a
 	// configuration gap, not a business refusal.
 	if e.Plan.RequiresUnitOfWork() && e.UnitOfWork == nil {
-		result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
+		result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionNone}
 		return e.finish(ctx, result, newError(
 			"CONCERN_TRANSACTION_UNAVAILABLE",
 			"the plan declares a transaction boundary but no unit of work is configured; refusing before the operation",
@@ -232,7 +244,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 			// not a warning, however its declaration was written: continuing
 			// would invite the same effect to be applied a second time.
 			record.Status = StatusFailed
-			result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
+			result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionNone}
 			return e.finish(ctx, result, guardFailure(err))
 		}
 		if contribution.Required || !mayWarn(err) {
@@ -244,7 +256,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 				// crash as a warning, so the chain stops instead.
 				record.Status = StatusFailed
 			}
-			result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
+			result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionNone}
 			return e.finish(ctx, result, guardFailure(err))
 		}
 		record.Status = StatusWarned
@@ -271,14 +283,14 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 				record.Message = messageOf(err)
 				record.EffectUnknown = failure.EffectMayBeUnknown(err)
 				record.Status = StatusFailed
-				result := Result{Operation: operation, Records: records, Transaction: TransactionBeginFailed}
+				result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionBeginFailed}
 				return e.finish(ctx, result, guardFailure(err))
 			}
 			record.Status = StatusApplied
 		}
 		opened, err := e.UnitOfWork.Begin(ctx)
 		if err != nil {
-			result := Result{Operation: operation, Records: records, Transaction: TransactionBeginFailed}
+			result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionBeginFailed}
 			return e.finish(ctx, result, newError(
 				"CONCERN_TRANSACTION_BEGIN_FAILED",
 				"the provider transaction could not begin",
@@ -290,12 +302,13 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 
 	// The protected operation runs exactly once.
 	outcome, baseErr := base(ctx)
+	operationRan := true
 	if baseErr != nil {
 		if transaction != nil {
 			if rollbackErr := transaction.Rollback(ctx); rollbackErr != nil {
 				transactionState = TransactionRollbackFailed
 				markAfterEffect(records, contributions, StatusSkippedUnresolved)
-				result := Result{Operation: operation, Outcome: outcome, Records: records, Transaction: transactionState}
+				result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
 				return e.finish(ctx, result, newError(
 					"CONCERN_TRANSACTION_ROLLBACK_FAILED",
 					"the operation failed and its rollback also failed; the effect may be applied",
@@ -312,7 +325,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 			status = StatusSkippedUnresolved
 		}
 		markAfterEffect(records, contributions, status)
-		result := Result{Operation: operation, Outcome: outcome, Records: records, Transaction: transactionState}
+		result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
 		return e.finish(ctx, result, baseErr)
 	}
 
@@ -330,7 +343,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 				message += fmt.Sprintf("; rollback after the failed commit also failed: %s", rollbackErr.Error())
 			}
 			markAfterEffect(records, contributions, StatusSkippedUnresolved)
-			result := Result{Operation: operation, Outcome: outcome, Records: records, Transaction: transactionState}
+			result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
 			return e.finish(ctx, result, newError(
 				"CONCERN_TRANSACTION_COMMIT_FAILED",
 				message,
@@ -388,7 +401,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 		}
 		record.Status = StatusWarned
 	}
-	result := Result{Operation: operation, Outcome: outcome, Records: records, Transaction: transactionState}
+	result := Result{Operation: operation.withoutReads(), Outcome: outcome, OperationRan: operationRan, Records: records, Transaction: transactionState}
 	return e.finish(ctx, result, observerErr)
 }
 
@@ -467,21 +480,21 @@ func (e Engine) finish(ctx context.Context, result Result, err error) (Result, e
 			return result, err
 		}
 		// A required record that could not be stored is not a clean success. The
-		// resend policy never falls back to a blind retry here: the operation
-		// already ran, so the caller must look up what landed first. The effect
-		// is known only when the transaction committed; without a commit the
-		// effect report is not proof and the failure stays effect-unknown.
+		// resend policy never falls back to a blind retry here: the caller must
+		// look up what landed first. The effect is known only when the operation
+		// ran and the transaction committed; otherwise the failure stays
+		// effect-unknown.
 		retry := failure.LookupFirst
-		effectUnknown := result.Transaction != TransactionCommitted
+		effectUnknown := result.OperationRan && result.Transaction != TransactionCommitted
 		if err != nil {
-			classified, ok := failure.AsFailure(err)
-			if ok {
-				return result, newError(
-					"CONCERN_RECORD_FAILED",
-					err.Error()+" (a required record could not be stored)",
-					err, classified.Kind(), classified.Retryable(), classified.HasEffectUnknown(),
-				)
-			}
+			// The run already has its own failure; the record failure is a
+			// second fact and is reported as one. Keeping the underlying
+			// failure's Kind would let a caller that only reads Kind mistake
+			// "the required record was not stored" for the original business
+			// refusal, and Keeping its NotRetryable policy would contradict the
+			// lookup-first instruction above. The original failure stays the
+			// cause.
+			effectUnknown := effectUnknown || failure.EffectMayBeUnknown(err)
 			return result, newError(
 				"CONCERN_RECORD_FAILED",
 				err.Error()+" (a required record could not be stored)",
@@ -571,5 +584,6 @@ func AuthorityLimits() []string {
 		"records never carry secrets, credentials or connection strings, and this package does not detect them if a contribution puts them there",
 		"an operation the plan did not declare is not covered by the plan",
 		"the absence of a contribution is not evidence that the concern was satisfied",
+		"the run result never carries the declared input values; contributions see them, results and records do not",
 	}
 }

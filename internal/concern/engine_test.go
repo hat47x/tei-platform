@@ -465,8 +465,11 @@ func TestNotificationDeliveryVocabularyIsEnforced(t *testing.T) {
 
 func TestTheOperationRunsExactlyOnceWhateverThePlanDeclares(t *testing.T) {
 	base := &baseCounter{outcome: Outcome{EffectApplied: true}, onCall: func() {}}
+	seenReads := map[string]string{}
+	reader := &testHandler{observation: Observation{Code: "read-ok"}}
+	readingHandler := concernReader{record: seenReads, inner: reader}
 	plan := mustResolve(t,
-		contribution("authentication", KindAuthentication, JoinBeforeEffect, RoleGuard, 0, true, passingHandler()),
+		contribution("authentication", KindAuthentication, JoinBeforeEffect, RoleGuard, 0, true, readingHandler),
 		contribution("authorization", KindAuthorization, JoinBeforeEffect, RoleGuard, 1, true, passingHandler()),
 		contribution("inspection", KindInspection, JoinBeforeEffect, RoleGuard, 2, true, passingHandler()),
 		contribution("prepared-audit", KindAudit, JoinBeforeEffect, RoleGuard, 3, true, passingHandler()),
@@ -485,8 +488,11 @@ func TestTheOperationRunsExactlyOnceWhateverThePlanDeclares(t *testing.T) {
 	if len(result.Records) != 7 {
 		t.Fatalf("records = %d, want one per declared contribution (7)", len(result.Records))
 	}
-	if result.Operation.Reads["customer"] != "C-1" {
-		t.Fatal("the operation snapshot lost a declared read")
+	if result.Operation.Reads != nil {
+		t.Fatalf("the run result carries the declared inputs: %v", result.Operation.Reads)
+	}
+	if seenReads["customer"] != "C-1" {
+		t.Fatal("the contribution did not see the declared read")
 	}
 }
 
@@ -601,4 +607,17 @@ func mustRetry(t *testing.T, err error) failure.RetryPolicy {
 		t.Fatalf("error %v does not implement failure.Failure", err)
 	}
 	return f.Retryable()
+}
+
+// concernReader is a handler that records the declared reads it was given.
+type concernReader struct {
+	record map[string]string
+	inner  *testHandler
+}
+
+func (r concernReader) Handle(ctx context.Context, operation Operation) (Observation, error) {
+	for name, value := range operation.Reads {
+		r.record[name] = value
+	}
+	return r.inner.Handle(ctx, operation)
 }
