@@ -1,4 +1,4 @@
-# TEIのビジネスルール分析・決定表統合（設計候補）
+﻿# TEIのビジネスルール分析・決定表統合（設計候補）
 
 - 状態：**一般Decision Analysisは未採用の横断設計**。限定的な製品実装として、内蔵Markdown Rule Reader→型付きValidation→Go判断処理生成→通常`tei self-build`による実Binary生成・実行まで進展した。ただし正式な生成元束縛、一般Unique決定表、公開Function→実Provider、Studio Stage1→Stage2は別資格。現在の実装・優先順位は§47〜49を参照。
 - 役割：BRMSの有用な機能を、TEI既存のData Script／Validation／Derivation／Operator／Function／Graph／コード生成へ重ねる横断案。新しい製品要件、Gate、Runtime、権限、Canonical schemaを採用する文書ではない。
@@ -2769,7 +2769,7 @@ verdict says lowerable=true but the generator lowered=false
 
 - 当てなかった決定を**当てられるようにしたわけではない。** 三つの形で告げるようにしただけである。
 - Studio の射影はこのページを使っていない（Studio は共有ページ `RenderDecisionReport` を読む）。**この節は CLI の `tei view -format html` だけである。**
-- 実PostgreSQL の行で新しい節が出ることは、まだ確かめていない。試験は `destinationRead` を直接組み立てて描画を確かめた。
+- 実PostgreSQL の行で新しい節が出ることは、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**。契約のDB名の使い捨てPostgreSQLで順序つき決定の読み（第89節と同じ Seed・二つの表）を `-format html` で要求し、ページが描画され、「当てなかった決定」の節が出ない（両方の決定が当たった）こと、NULL の行が `undecided` になっても「当てなかった決定」ではないことを確かめた（`TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied`、PASS 27.15s）。
 
 ## 87. 業務向けガイドに、当てなかった決定の読み方を足す（2026-12-08、試験だけ）
 
@@ -2984,7 +2984,7 @@ sales.a	undecided (not read: band)
 ### 91.4 主張しないこと
 
 - どちらも**実装を変えていない。** ガイドの記述が実装と合っていることを確かめただけである。
-- 環の**実DB**挙動（`tei view` 経由）は、まだ確かめていない（第90.4節に残る）。
+- 環の**実DB**挙動（`tei view` 経由）は、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**（第93節の試験 `TestOrderedDecisionInACycleIsUndecidedOnRealRows`、PASS 32.42s。環の中の決定は `undecided` で、未読は `band` を名指す）。
 - 実測は合成した作業領域で行った。実PostgreSQL ではない。
 
 ## 92. 前段が SQL NULL を読むとき、二つの決定が別の理由を述べることを実DBで確かめる（2026-12-09、実DBで実測）
@@ -3078,7 +3078,7 @@ final: answer = "200", want "100"
 
 ### 93.6 主張しないこと
 
-- 三段の鎖の**実DB**試験はまだない（単体試験で固定済み、実DBは環のみ）。
+- 三段の鎖の**実DB**試験は、~~まだない~~ **2026-12-09 に #7936 が足して、実PostgreSQLで実走した**（`TestOrderedChainFeedsThroughItsOwnOrderOnRealRows`。当時の評価器の実装漏れは #7936 系の `collectViewPredecessors` で直り、環を含めて緑になった）。
 - `tei decide` 経路の合成実測（第91.2節）は、この修正で**変わらない**ことを全試験が示している。
 - codegen は順序つきの表を下げないため、生成Goへの影響は無い。
 - 第90.4節の三項目（uncovered・NULL・環）は**すべて実測済み**になったが、それ以外の条件（複数の前段、`takes` 無しの `after` など）の実DB実測は別の機会である。
