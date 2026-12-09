@@ -21,6 +21,9 @@ import (
 // of the Go target.
 const CGeneration = "tei/target-generator-c"
 
+// CGenerationVersion identifies the built-in C generator in input records.
+const CGenerationVersion = "1.0.0"
+
 // CApplication is one generated C bundle, before anything writes it. It
 // carries the same record discipline as the Go application: what the
 // generation read (Input) and what it wrote (Files).
@@ -53,7 +56,7 @@ func GenerateC(opts Options) (CApplication, error) {
 		}
 		opts.Checkout = Checkout{Commit: observation.Commit, Changes: observation.Changes}
 	}
-	loaded, err := workspace.Load(opts.Root)
+	loaded, err := workspace.LoadForGeneration(opts.Root)
 	if err != nil {
 		return CApplication{}, fmt.Errorf("load the Workspace: %w", err)
 	}
@@ -68,7 +71,7 @@ func GenerateC(opts Options) (CApplication, error) {
 
 	recordOptions := inputrecord.Options{
 		Root:      opts.Root,
-		Generator: record.GeneratorPin{ID: CGeneration, Version: "1.0.0"},
+		Generator: record.GeneratorPin{ID: CGeneration, Version: CGenerationVersion},
 		Target:    record.TargetPin{Language: "c", Package: input.Prefix},
 		Commit:    opts.Checkout.Commit,
 		Changes:   opts.Checkout.Changes,
@@ -99,6 +102,31 @@ type CPublishOptions struct {
 // PublishOptions keeps the C path on the record discipline the Go path walks.
 func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publish.Outcome, error) {
 	files := app.Files
+	if app.Input.Lock != "" || opts.SourceInventory {
+		files = slices.Clone(files)
+	}
+	if app.Input.Lock != "" {
+		// Record effective settings for replay at new paths. Replace is a
+		// decision about an existing destination, not a replay setting.
+		settings := struct {
+			Schema          string `json:"schema"`
+			Target          string `json:"target"`
+			ObserveCheckout bool   `json:"observeCheckout"`
+			SourceInventory bool   `json:"sourceInventory"`
+			Atomic          bool   `json:"atomic"`
+		}{
+			Schema:          "tei.codegen.c-replay-settings/draft.1",
+			Target:          app.Input.Target.Language,
+			ObserveCheckout: app.Input.Commit != "",
+			SourceInventory: opts.SourceInventory,
+			Atomic:          opts.Atomic,
+		}
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			return publish.Outcome{}, fmt.Errorf("encode C replay settings: %w", err)
+		}
+		files = append(files, record.FileContent{Path: "c-replay-settings.json", Content: append(raw, '\n')})
+	}
 	if opts.SourceInventory {
 		origin := app.sourceObservation
 		if len(origin.SourceArtifacts) == 0 || origin.SourceRevision != app.Input.SourceRevision || origin.Workspace != app.Input.Workspace {
@@ -113,7 +141,7 @@ func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publis
 		if err != nil {
 			return publish.Outcome{}, fmt.Errorf("encode C Source inventory: %w", err)
 		}
-		files = append(slices.Clone(files), record.FileContent{Path: "source-inventory.json", Content: append(raw, '\n')})
+		files = append(files, record.FileContent{Path: "source-inventory.json", Content: append(raw, '\n')})
 	}
 	gen := publish.Generation{Files: files, Input: app.Input, Writer: CGeneration, Replace: opts.Replace}
 	if opts.Atomic {

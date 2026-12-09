@@ -111,7 +111,7 @@ func TestTheAdapterRefusesBeforeTheWrappedExecutorWhenARequiredGuardRefuses(t *t
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	next := &fakeExecutor{result: declaredEffect()}
-	adapter := Executor{Next: next, Engine: concern.Engine{Plan: plan}}
+	adapter := Executor{Next: next, Engine: concern.Engine{Plan: plan, Sink: &captureSink{}}}
 	if _, runErr := adapter.Execute(context.Background(), request()); runErr == nil {
 		t.Fatal("Execute() error = nil, want a guard refusal")
 	}
@@ -138,7 +138,7 @@ func TestTheAdapterLeavesTheExistingExecutorAndItsResultUnchanged(t *testing.T) 
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	next := &fakeExecutor{result: declaredEffect()}
-	adapter := Executor{Next: next, Engine: concern.Engine{Plan: plan}}
+	adapter := Executor{Next: next, Engine: concern.Engine{Plan: plan, Sink: &captureSink{}}}
 	result, runErr := adapter.Execute(context.Background(), request())
 	if runErr != nil {
 		t.Fatalf("Execute() error = %v, want nil", runErr)
@@ -183,7 +183,7 @@ func TestOnePlanWrapsTwoDifferentExistingExecutors(t *testing.T) {
 	first := &fakeExecutor{result: command.Result{Outcome: &semantic.Outcome{Name: "submitted"}}}
 	second := &fakeExecutor{result: declaredEffect()}
 	for index, next := range []*fakeExecutor{first, second} {
-		adapter := Executor{Next: next, Engine: concern.Engine{Plan: plan}}
+		adapter := Executor{Next: next, Engine: concern.Engine{Plan: plan, Sink: &captureSink{}}}
 		if _, runErr := adapter.Execute(context.Background(), request()); runErr != nil {
 			t.Fatalf("executor %d: Execute() error = %v", index, runErr)
 		}
@@ -255,7 +255,7 @@ func TestWrapInvokerRefusesATransactionPlanWhenTheBoundaryOwnsATransaction(t *te
 		UnitOfWork: unit,
 		Authorizer: command.ReferenceAuthorizer{},
 	}
-	invoke, wrapErr := WrapInvoker(inner, concern.Engine{Plan: plan})
+	invoke, wrapErr := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if wrapErr == nil {
 		t.Fatal("WrapInvoker() error = nil, want a transaction conflict")
 	}
@@ -291,7 +291,7 @@ func TestWrapInvokerKeepsTheBoundaryCompositionWhenNoTransactionIsDeclared(t *te
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	inner := command.Invoker{Authorizer: command.ReferenceAuthorizer{}}
-	invoke, wrapErr := WrapInvoker(inner, concern.Engine{Plan: plan})
+	invoke, wrapErr := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if wrapErr != nil {
 		t.Fatalf("WrapInvoker() error = %v, want nil", wrapErr)
 	}

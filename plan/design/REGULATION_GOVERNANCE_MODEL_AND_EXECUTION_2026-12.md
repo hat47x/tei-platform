@@ -119,6 +119,31 @@ SKIPなし）を観測しました。
 です。未知の `changeKind` は決定表が答えないので、その意味を推測せず unanswered
 として警告します。
 
+### 共通の変更packet（#8019）
+
+変更の同一性と、二つの読み手の面を一つのpacketに置きます。二つの影響語彙を作らない
+ため、両ツールが同じファイル（
+[`testdata/regulation-governance/shared-change-packet.json`](../../testdata/regulation-governance/shared-change-packet.json)）
+を読みます。
+
+| 面 | キー | 読み手 |
+| --- | --- | --- |
+| 変更の同一性 | `changeId`・`changes[].changeId`・`regulationId`・`fromVersion`・`toVersion` | 両方 |
+| 規程側 | `changes[].changeKind`・`clauseId`・`fromPeriod`・`toPeriod` | `tools/reference-regulation-governance` の影響分析 |
+| 保証側 | `changes[].subject`・`aspects` | `tools/reference-change-assurance` のcase/claim |
+
+- 規程側は自分の面だけを読み、保証側の語（`subject`・`aspects`）を
+  `changeKind` として解釈しません。逆に保証側は `changeKind` を保証の分類として
+  読みません。**同じ変更に二つのidを振らない**ことが接続の条件です。
+- このpacketは変更の記述であって、影響の結論でも保証の合格でもありません。
+  `tools/reference-regulation-governance` の答えは判断であり、変更の受理・適用の
+  許可ではありません。`tools/reference-change-assurance` のclaim/receiptは
+  このpacketから生成されません（別の受入が所有）。
+- 受入: 規程側 `TestImpactReadsTheSharedChangePacket` が、報告の `changeId` が
+  packetのidと一致し、保証側の語が報告に現れないことを照合する。保証側
+  `TestSharedChangePacketCarriesTheAssuranceFacet` が、同じファイルの各変更に
+  `subject` と `aspects` があることを照合する。
+
 有効期間の変更は、`asOf` で期間内/期間外が変わる記録を列挙します。この例では
 条項 `CLAUSE-SALES-3.2` の9件が in-period から out-of-period へ変わります。文言が
 変わっていなくても、時点の答えが変わる変更を見落とさないためです。
