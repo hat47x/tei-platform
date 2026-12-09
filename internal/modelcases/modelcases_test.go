@@ -630,3 +630,64 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyExistingWillNotAnswerARowScopedRuleFromOneRecord is the negative
+// control of the row-scoped guard: a report from elsewhere can carry one record
+// and a "satisfied" expectation for a relation rule. One record is not the
+// relation, and the verifier must not read it as a completely read relation.
+func TestVerifyExistingWillNotAnswerARowScopedRuleFromOneRecord(t *testing.T) {
+	loaded := workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{{
+				ID: "probe.thing",
+				Attributes: []semantic.Attribute{
+					{ID: "probe.thing.a", TypeRef: "std.money"},
+				},
+			}},
+			Validations: []semantic.Validation{{
+				ID: "probe.thing.a_unique", Symbol: "a_unique",
+				Kind: semantic.ValidationRelationUnique, Attribute: "probe.thing.a", Relation: "probe.thing.items",
+			}},
+		}}},
+	}
+	report := modelcases.Report{
+		Datasets: []modelcases.Dataset{{
+			DataID: "probe.thing",
+			Cases: []modelcases.Case{{
+				CaseID: "probe.thing.normal",
+				Class:  modelcases.CaseNormal,
+				DataID: "probe.thing",
+				Cells:  []modelcases.Cell{{State: modelcases.CellPresent, Value: "5.00"}},
+				Expectations: []modelcases.Expectation{{
+					RuleID:   "probe.thing.a_unique",
+					Expected: modelcases.ExpectSatisfied,
+				}},
+			}},
+		}},
+	}
+	verification, findings, err := modelcases.VerifyExisting(loaded, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range verification.Checks {
+		if check.RuleID != "probe.thing.a_unique" {
+			continue
+		}
+		if check.Got != "" {
+			t.Fatalf("a row-scoped rule was answered from one record: got %q", check.Got)
+		}
+		if check.Agrees {
+			t.Fatal("a row-scoped rule was counted as agreeing")
+		}
+	}
+	seen := false
+	for _, finding := range findings {
+		if finding.Code == modelcases.FindingVerificationNotAsked {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("no %s finding: %+v", modelcases.FindingVerificationNotAsked, findings)
+	}
+}
