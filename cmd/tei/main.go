@@ -377,6 +377,7 @@ func main() {
 	}
 	worldPath := fs.String("world", "", "normalized M0 IR JSON")
 	workspacePath := fs.String("workspace", "", "TEI workspace directory")
+	opsManualGovernanceWorkspace := fs.String("governance-workspace", "", "operations-manual: optional regulation-governance Workspace read to resolve approval, exception, control and decision references (read-only; no authority is granted)")
 	reaEvidencePath := fs.String("analysis-output", "", "rea-evidence: saved external analysis output (raw bytes as received)")
 	reaViewPath := fs.String("view", "", "rea-evidence: saved view delivery to inspect")
 	reaRequestPath := fs.String("request", "", "rea-evidence: derived view request to validate")
@@ -1030,7 +1031,7 @@ func main() {
 		return
 	}
 	if command == "operations-manual" {
-		code, err := opsManualJSON(os.Stdout, *okfRoot, *workspacePath, fs.NArg())
+		code, err := opsManualJSON(os.Stdout, *okfRoot, *workspacePath, *opsManualGovernanceWorkspace, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
