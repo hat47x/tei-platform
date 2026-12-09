@@ -200,3 +200,73 @@ func TestWorkflowReadmeCheckDetectsAMissingWorkflow(t *testing.T) {
 		t.Fatalf("a workflow absent from the index was not reported: %v", problems)
 	}
 }
+
+// The "（N件）" claim on each index line was unchecked and had drifted in five
+// sections by 2026-12-10. A reader choosing a category by size was reading a
+// number nobody had verified, and removing duplicate rows made three of those
+// drift further.
+func TestToolsReadmeSectionCountsMatchTheSections(t *testing.T) {
+	problems, err := CheckReadmeSectionCounts(filepath.Join("..", "..", "tools"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) > 0 {
+		t.Errorf("索引の件数が節の実数と合わない:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// A count that does not match must fail, and a row with no count claim at all is
+// left to the other checks (it may describe something that is not a list).
+func TestToolsReadmeSectionCountDetectsADrift(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "readme-sections"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	readme := "# 索引\n\n- [分類A](readme-sections/a.md): 説明（3件）\n"
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Two rows, claim says three.
+	section := "| [`a/`](a/) | x |\n| [`b/`](b/) | y |\n"
+	if err := os.WriteFile(filepath.Join(dir, "readme-sections", "a.md"), []byte(section), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeSectionCounts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "3件") || !strings.Contains(problems[0], "2件") {
+		t.Fatalf("a drifted count was not reported: %v", problems)
+	}
+}
+
+// An entry listed twice in one section is an index defect the presence check
+// cannot see (the name is there, so it reads as "listed"). main carried
+// reference-unit-conversion three times in one section on 2026-12-10.
+func TestToolsReadmeIndexDetectsADuplicateEntry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "readme-sections"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	readme := "# 索引\n\n- [分類A](readme-sections/a.md): 説明（1件）\n"
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	section := "| [`twice/`](twice/) | first |\n| [`twice/`](twice/) | second |\n"
+	if err := os.WriteFile(filepath.Join(dir, "readme-sections", "a.md"), []byte(section), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeIndexMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p, "twice") && strings.Contains(p, "2 回") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("a duplicated entry was not reported: %v", problems)
+	}
+}
