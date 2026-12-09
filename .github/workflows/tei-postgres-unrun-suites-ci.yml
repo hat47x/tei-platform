@@ -953,4 +953,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          # The check stays silent when the tree is clean and names every file
+          # it found when it is not: a residue that cannot name itself cannot be
+          # fixed by the run that left it.
+          status="$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          test -z "$status" || { echo "the verification left files behind:" >&2; echo "$status" >&2; exit 1; }
