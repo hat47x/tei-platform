@@ -136,6 +136,60 @@ func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) 
 			t.Fatalf("read-only comparison changed a candidate object's availability: %v", err)
 		}
 	}
+	t.Run("retained lock and external input are required", func(t *testing.T) {
+		get := func(digest string) []byte {
+			t.Helper()
+			raw, _, err := reopened.GetBytes(digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		put := func(raw []byte) string {
+			t.Helper()
+			saved, err := reopened.PutBytes(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return saved.Digest
+		}
+		var manifest record.Manifest
+		if err := json.Unmarshal(get(retained), &manifest); err != nil {
+			t.Fatal(err)
+		}
+		var input record.InputRecord
+		if err := json.Unmarshal(get("sha256:"+manifest.Input), &input); err != nil {
+			t.Fatal(err)
+		}
+		lock := []byte("example generator lock bytes")
+		executable := []byte("example generator executable bytes")
+		input.Lock = record.Fingerprint(lock)
+		input.ExternalInputs = []record.ExternalInput{{ID: "generator-executable:tei/target-generator-c",
+			Version: "1.0.0", Digest: record.Fingerprint(executable)}}
+		raw, err := input.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(raw)
+		manifest.Input = record.DigestHex(raw)
+		raw, err = json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		locked := put(raw)
+		if got, err := productCRetentionCandidates(reopened, expired, locked); got != nil || !errors.Is(err, errArtifactNotFound) {
+			t.Fatalf("missing lock should stop the comparison: candidates=%v, err=%v", got, err)
+		}
+		put(lock)
+		if got, err := productCRetentionCandidates(reopened, expired, locked); got != nil || !errors.Is(err, errArtifactNotFound) {
+			t.Fatalf("missing executable should stop the comparison: candidates=%v, err=%v", got, err)
+		}
+		put(executable)
+		reached, err := readProductCGeneration(reopened, locked)
+		if err != nil || !reached[input.Lock] || !reached[input.ExternalInputs[0].Digest] {
+			t.Fatalf("locked generation must reach the lock and executable: %v", err)
+		}
+	})
 
 	_, sourceReceipt, err := reopened.GetBytes(record.Fingerprint(newSource))
 	if err != nil {
@@ -203,6 +257,16 @@ func readProductCGeneration(store localArtifactStore, anchor string) (map[string
 	}
 	if _, err := read(input.Workspace.SHA256); err != nil {
 		return nil, err
+	}
+	if input.Lock != "" {
+		if _, err := read(input.Lock); err != nil {
+			return nil, fmt.Errorf("generation lock: %w", err)
+		}
+	}
+	for _, external := range input.ExternalInputs {
+		if _, err := read(external.Digest); err != nil {
+			return nil, fmt.Errorf("external input %s: %w", external.ID, err)
+		}
 	}
 	var inventory productCInventory
 	for _, member := range manifest.Files {
