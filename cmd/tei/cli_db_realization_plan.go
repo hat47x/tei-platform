@@ -15,11 +15,13 @@ import (
 // procedure or function, execute SQL, or measure performance. A plan that
 // selects a realization says which declared candidate is the only executable
 // one; it does not say that the database object or the SQL bytes are correct.
-func runDBRealizationPlanCommand(workspacePath, databaseFilter, queryFilter, providerFilter, outPath string) error {
+// Measurement records are observations declared elsewhere and are attached by
+// identity, never produced or averaged here.
+func runDBRealizationPlanCommand(workspacePath, databaseFilter, queryFilter, providerFilter string, measurementPaths []string, outPath string) error {
 	if workspacePath == "" {
 		return fmt.Errorf("db-realization-plan requires -workspace")
 	}
-	surface, err := operations.DBRealizationWorkspace(workspacePath, databaseFilter, queryFilter, providerFilter)
+	surface, err := operations.DBRealizationWorkspace(workspacePath, databaseFilter, queryFilter, providerFilter, measurementPaths)
 	if err != nil {
 		return err
 	}

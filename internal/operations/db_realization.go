@@ -58,9 +58,13 @@ type DBRealizationPlanSurface struct {
 	Provider string `json:"provider,omitempty"`
 	// Plans lists one entry per (target, provider) pair, in a deterministic
 	// order that is independent of declaration order.
-	Plans           []DBRealizationPlan           `json:"plans"`
-	Declarations    DBRealizationPlanDeclarations `json:"declarations"`
-	AuthorityLimits []string                      `json:"authorityLimits"`
+	Plans        []DBRealizationPlan           `json:"plans"`
+	Declarations DBRealizationPlanDeclarations `json:"declarations"`
+	// UnmatchedMeasurements lists supplied measurement records that no
+	// declared candidate matched, so a typo in a form or callable name is
+	// visible instead of silently detached.
+	UnmatchedMeasurements []DBRealizationUnmatchedMeasurement `json:"unmatchedMeasurements,omitempty"`
+	AuthorityLimits       []string                            `json:"authorityLimits"`
 }
 
 // DBRealizationPlanDeclarations counts what was read so a empty list is
@@ -78,6 +82,7 @@ type DBRealizationPlanDeclarations struct {
 	None                 int `json:"none"`
 	ContractNotFound     int `json:"contractNotFound"`
 	Rejected             int `json:"rejectedCandidates"`
+	Measurements         int `json:"measurements"`
 }
 
 // DBRealizationPlan is one Contract Query, one provider, and the candidates
@@ -125,7 +130,15 @@ type DBRealizationCandidate struct {
 	// the provider/form cannot render one yet. It is a rendering, not an
 	// execution, and it never contains runtime values.
 	Invocation *DBRealizationInvocation `json:"invocation,omitempty"`
-	Reasons    []string                 `json:"reasons,omitempty"`
+	// Performance is the measured state attached to this candidate's full
+	// identity. It is always present: an unmeasured candidate says so with a
+	// reason instead of leaving the field absent.
+	Performance *DBRealizationPerformanceState `json:"performance,omitempty"`
+	Reasons     []string                       `json:"reasons,omitempty"`
+
+	// binding is the measurement identity this candidate matches. It is not
+	// serialised: the candidate carries its own identity string.
+	binding DBRealizationMeasurementBinding
 }
 
 // DBRealizationInvocation is the read-only rendering of how a callable
@@ -143,8 +156,9 @@ type DBRealizationInvocation struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
-// DBRealizationWorkspace reads a Workspace and derives the realization plan.
-func DBRealizationWorkspace(root, databaseFilter, queryFilter, providerFilter string) (DBRealizationPlanSurface, error) {
+// DBRealizationWorkspace reads a Workspace, reads the supplied measurement
+// records, and derives the realization plan.
+func DBRealizationWorkspace(root, databaseFilter, queryFilter, providerFilter string, measurementPaths []string) (DBRealizationPlanSurface, error) {
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return DBRealizationPlanSurface{}, &ValidationFailure{Stage: StageLoad, Err: err}
@@ -153,7 +167,11 @@ func DBRealizationWorkspace(root, databaseFilter, queryFilter, providerFilter st
 	if err != nil {
 		return DBRealizationPlanSurface{}, &ValidationFailure{Stage: StageSourceIndex, Err: err}
 	}
-	out := DeriveDBRealizationPlans(loaded.World, databaseFilter, queryFilter, providerFilter)
+	measurements, err := ReadDBRealizationMeasurements(measurementPaths)
+	if err != nil {
+		return DBRealizationPlanSurface{}, err
+	}
+	out := DeriveDBRealizationPlansWithMeasurements(loaded.World, databaseFilter, queryFilter, providerFilter, measurements)
 	worldFP, _, err := workspaceProjectionFingerprints(loaded.World, idx)
 	if err != nil {
 		return DBRealizationPlanSurface{}, err
@@ -166,6 +184,14 @@ func DBRealizationWorkspace(root, databaseFilter, queryFilter, providerFilter st
 // DeriveDBRealizationPlans derives plans from declarations only. It is the
 // pure part of the projection and is used by the command and by tests.
 func DeriveDBRealizationPlans(w ir.World, databaseFilter, queryFilter, providerFilter string) DBRealizationPlanSurface {
+	return DeriveDBRealizationPlansWithMeasurements(w, databaseFilter, queryFilter, providerFilter, nil)
+}
+
+// DeriveDBRealizationPlansWithMeasurements derives the same plans and attaches
+// supplied measurement records to candidates by full identity. It never
+// aggregates: each matching record is listed as its own dataset/workload
+// question, and an unmatched record is reported.
+func DeriveDBRealizationPlansWithMeasurements(w ir.World, databaseFilter, queryFilter, providerFilter string, measurements []DBRealizationMeasurement) DBRealizationPlanSurface {
 	out := DBRealizationPlanSurface{
 		SchemaVersion: DBRealizationPlanSchemaVersion,
 		Effect:        DBRealizationPlanEffect,
@@ -181,6 +207,8 @@ func DeriveDBRealizationPlans(w ir.World, databaseFilter, queryFilter, providerF
 			"a-supported-provider-capability-row-is-not-evidence-that-a-specific-database-was-reached",
 			"performance-is-not-measured-here-and-a-form-choice-is-not-a-performance-claim",
 			"rendering-the-call-text-is-not-executing-it",
+			"a-measurement-record-is-a-declared-observation-not-a-verification-by-this-projection",
+			"measurements-are-not-aggregated-or-averaged-across-datasets-or-workloads",
 		},
 	}
 	out.Declarations.Databases = len(w.Databases)
@@ -269,6 +297,8 @@ func DeriveDBRealizationPlans(w ir.World, databaseFilter, queryFilter, providerF
 		}
 		return out.Plans[i].Provider < out.Plans[j].Provider
 	})
+	out.Declarations.Measurements = len(measurements)
+	attachDBRealizationMeasurements(&out, measurements)
 	out.Declarations.Plans = len(out.Plans)
 	for _, plan := range out.Plans {
 		switch plan.Status {
@@ -443,7 +473,22 @@ func newDBRealizationCandidate(target realization.ContractQueryTarget, provider 
 		Callable:      callable,
 		ContractDrift: realization.ContractDriftUnbound,
 		Status:        DBRealizationCandidateRejected,
+		binding: DBRealizationMeasurementBinding{
+			Target:   target,
+			Provider: provider,
+			Form:     form,
+			Callable: callableIdentity(callable),
+		},
 	}
+}
+
+// callableIdentity returns the database object identity for a callable
+// candidate, and empty for the native SQL form.
+func callableIdentity(callable *realization.ContractQueryCallable) string {
+	if callable == nil {
+		return ""
+	}
+	return callable.Identity()
 }
 
 // dbContractQueryExecutionSupported asks the same provider-capability table the
@@ -511,6 +556,62 @@ func decideDBRealizationPlan(target realization.ContractQueryTarget, provider en
 		plan.Reasons = []string{"no-valid-realization-for-the-target-and-provider"}
 	}
 	return plan
+}
+
+// attachDBRealizationMeasurements binds measurement records to candidates by
+// their full identity and reports every record no candidate matched.
+func attachDBRealizationMeasurements(surface *DBRealizationPlanSurface, measurements []DBRealizationMeasurement) {
+	byIdentity := map[string][]DBRealizationMeasurement{}
+	for _, measurement := range measurements {
+		byIdentity[measurement.Binding().Identity()] = append(byIdentity[measurement.Binding().Identity()], measurement)
+	}
+	matched := map[string]struct{}{}
+	for planIndex := range surface.Plans {
+		for candidateIndex := range surface.Plans[planIndex].Candidates {
+			candidate := &surface.Plans[planIndex].Candidates[candidateIndex]
+			identity := candidate.binding.Identity()
+			records, exists := byIdentity[identity]
+			if !exists {
+				candidate.Performance = &DBRealizationPerformanceState{
+					Measured: false,
+					Reason:   "no-matching-measurement-record",
+				}
+				continue
+			}
+			matched[identity] = struct{}{}
+			runs := make([]DBRealizationMeasuredRun, 0, len(records))
+			for _, record := range records {
+				runs = append(runs, DBRealizationMeasuredRun{
+					DatasetDigest:   record.DatasetDigest,
+					WorkloadDigest:  record.WorkloadDigest,
+					ExpectedDigest:  record.ExpectedDigest,
+					SampleCount:     record.SampleCount,
+					P50Microseconds: record.P50Microseconds,
+					P95Microseconds: record.P95Microseconds,
+					MeasuredAt:      record.MeasuredAt,
+					Host:            record.Host,
+					ProviderVersion: record.ProviderVersion,
+					Notes:           record.Notes,
+				})
+			}
+			candidate.Performance = &DBRealizationPerformanceState{
+				Measured:     true,
+				Measurements: runs,
+			}
+		}
+	}
+	for identity := range byIdentity {
+		if _, exists := matched[identity]; exists {
+			continue
+		}
+		surface.UnmatchedMeasurements = append(surface.UnmatchedMeasurements, DBRealizationUnmatchedMeasurement{
+			Identity: identity,
+			Reason:   "no-declared-candidate-has-this-identity",
+		})
+	}
+	sort.Slice(surface.UnmatchedMeasurements, func(i, j int) bool {
+		return surface.UnmatchedMeasurements[i].Identity < surface.UnmatchedMeasurements[j].Identity
+	})
 }
 
 // hasCandidateReason reports whether a candidate's reasons name the given code,

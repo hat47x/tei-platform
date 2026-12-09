@@ -32,7 +32,7 @@ func TestDBRealizationPlanCommandWritesTheReadOnlySurface(t *testing.T) {
 `)
 
 	outPath := filepath.Join(root, "plan.json")
-	if err := runDBRealizationPlanCommand(root, "", "", "", outPath); err != nil {
+	if err := runDBRealizationPlanCommand(root, "", "", "", nil, outPath); err != nil {
 		t.Fatalf("db-realization-plan failed: %v", err)
 	}
 	encoded, err := os.ReadFile(outPath)
@@ -89,7 +89,7 @@ func TestDBRealizationPlanCommandWritesTheReadOnlySurface(t *testing.T) {
 }
 
 func TestDBRealizationPlanCommandRequiresAWorkspace(t *testing.T) {
-	if err := runDBRealizationPlanCommand("", "", "", "", ""); err == nil {
+	if err := runDBRealizationPlanCommand("", "", "", "", nil, ""); err == nil {
 		t.Fatalf("db-realization-plan accepted a missing -workspace")
 	}
 }
