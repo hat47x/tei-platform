@@ -129,12 +129,31 @@ func TestVerifyCLIReportsTheSignatureEvidence(t *testing.T) {
 	// signature evidence keeps publisher-key-binding in its own notEstablished,
 	// while the package observation keeps publisher-signature in its ceiling.
 	sigCeiling := toStrings(t, signature["notEstablished"])
+	bindingHeld := false
 	for _, name := range sigCeiling {
 		if name == "publisher-key-binding" {
-			return
+			bindingHeld = true
 		}
 	}
-	t.Fatalf("publisher-key-binding must stay in the signature notEstablished: %s", raw)
+	if !bindingHeld {
+		t.Fatalf("publisher-key-binding must stay in the signature notEstablished: %s", raw)
+	}
+	// The vocabulary decision (§9): a projection's ceiling is FIXED for the
+	// projection. Even though the signature question was asked and answered
+	// here, the package observation's notEstablished keeps publisher-signature
+	// — it names what the byte-level check itself does not establish, and a
+	// ceiling that changed with the envelope's composition would stop being
+	// something a reader can learn from the projection alone.
+	packageCeiling := toStrings(t, result["notEstablished"])
+	sigHeld := false
+	for _, name := range packageCeiling {
+		if name == "publisher-signature" {
+			sigHeld = true
+		}
+	}
+	if !sigHeld {
+		t.Fatalf("publisher-signature must stay in the package ceiling even after the signature was checked: %s", raw)
+	}
 }
 
 // Without -signature the same package verifies with no signature field at all:

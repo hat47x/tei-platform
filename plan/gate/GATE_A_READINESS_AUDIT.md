@@ -1,5 +1,27 @@
 # Gate A 到達性監査
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [評価区分](#評価区分)
+- [結論](#結論)
+- [Gate A項目別評価](#gate-a項目別評価)
+- [Application Pattern — Ready](#application-pattern--ready)
+- [Datasource境界 — Ready](#datasource境界--ready)
+- [Capability Binding — Ready](#capability-binding--ready)
+- [業務Validation — Ready](#業務validation--ready)
+- [Capability結果境界 — Ready](#capability結果境界--ready)
+- [Authentication — Ready](#authentication--ready)
+- [Authorization — Ready](#authorization--ready)
+- [既存認証の実現方式交換 — Ready](#既存認証の実現方式交換--ready)
+- [Secret境界 — Ready](#secret境界--ready)
+- [Driverがlegacy schemaへ直接依存しないための条件 — Ready](#driverがlegacy-schemaへ直接依存しないための条件--ready)
+- [Driver開始判定](#driver開始判定)
+- [Gate A以後へDeferredするもの](#gate-a以後へdeferredするもの)
+- [関連](#関連)
+
 ## 目的
 
 この文書は、第1版の参照アプリケーション`order_entry`をアプリケーションドライバーへ引き渡す前に、判定段階Aの「アプリケーション上の意味をドライバーへ渡せる」という条件を横断的に確認した監査記録です。

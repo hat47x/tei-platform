@@ -402,3 +402,20 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 | **なぜその行か** | `-format json` の `result` の `reasons` |
 | 関係者へ渡せる形 | `tei decisions -format markdown` |
 
+### 13.6 答えが「許可」ではないことの表示
+
+`tei decide`（単一recordと `-records` の両方）のJSON応答は、既存の
+`tei.cli.decide/v1` 封筒の `result.authorityLimits` に非主張を出します。
+
+- 答えは判断であり、実行の許可ではない（`isApproval=false`）
+- 承認権限・署名・Host認可はそれぞれのOwnerが持つ
+- 読めなかった入力は `undecided` のままで、「義務なし」ではない
+
+`undecided`・`no-match` は失敗ではなく判断の答えであり、`ok:true` の `result` に
+入ります。値を既定値で埋めないこと、答えを実行許可へ昇格させないことは、
+この表示とREADMEの両方で述べます。記録の日付・承認・範囲から事実を導く宣言は
+まだ無く、その入口の設計判断は
+[#8020](https://github.com/hat47x/tei-platform/issues/8020) と
+[PR #8114](https://github.com/hat47x/tei-platform/pull/8114) が持ちます。
+実DBの行から事実を導く経路は `tei view -environment` です。
+

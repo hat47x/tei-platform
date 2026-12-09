@@ -33,9 +33,12 @@ python3 -B tools/check-public-boundary/check.py --root .
 `main`へのpushごとにCIが実行する必須経路です。ローカルでも同じものを実行できます（WindowsではWSLの`bash`を使う）。
 
 ```bash
-bash tools/repository-health-check.sh          # すべての段を実行
-bash tools/repository-health-check.sh --fast    # go test を除いて実行
+bash tools/repository-health-check.sh             # すべての段を実行
+bash tools/repository-health-check.sh --fast      # go test を除いて実行
+bash tools/repository-health-check.sh --docs-only # plan/文書の検査だけを実行
 ```
+
+**どの変更にどのCIが走るか（[#7070](https://github.com/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
 
 各段が確かめることは次です。**段の意味を知らずに落ちた段だけを見ると、原因を誤って読みます。**
 
