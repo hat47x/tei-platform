@@ -419,3 +419,26 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 [PR #8114](https://github.com/hat47x/tei-platform/pull/8114) が持ちます。
 実DBの行から事実を導く経路は `tei view -environment` です。
 
+### 13.7 事実の導出を宣言する（`derives`）
+
+決定表の入力のうち真偽値のものは、**どの規則から導くかを宣言**できます。宣言は
+表の mark に書き、新しい演算子や推論器は作りません。
+
+```markdown
+<!-- tei: decision of governance.exception_coverage unique derives exception_granted from governance.exception.approved_on_is_stated -->
+| exception_granted | exception_in_period | answer |
+| --- | --- | --- |
+| true | true | "exception-covers" |
+```
+
+- `derives <input> from <rule>` は、その入力（`truth`）を既存規則の三値評価
+  （`satisfied`／`not-satisfied`／未決）に写します。規則を複数書くとANDです。
+- 導出できるのは**表が持つ真偽値の列**だけです。表に無い入力・真偽値でない入力・
+  Workspaceが宣言していない規則を名指す宣言は、読み込み時に拒否されます。
+  同じ入力に2つの導出を書くことも拒否されます。
+- **宣言の無い入力は導出しません。** `-values` で呼出し側が与えるか、未決のまま
+  残します。既定値で埋めません。
+- この節が定めるのは宣言の読み取りと解決までです。`tei decide -record` が記録から
+  事実を導く実行は [#8141](https://github.com/hat47x/tei-platform/issues/8141) が
+  持ちます。実DBの行から導く経路は `tei view -environment` です。
+

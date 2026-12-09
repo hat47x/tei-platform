@@ -53,6 +53,22 @@ type DecisionTable struct {
 	// the decisions it names, and a chain that comes back to its start is
 	// reported as a cycle.
 	After []DecisionDependency
+	// Derivations state, per truth input, the rules that derive its value. A
+	// table with no derivation for an input leaves that input to the caller.
+	Derivations []DecisionDerivation
+}
+
+// DecisionDerivation is one truth input of a decision and the rules that derive
+// it, resolved against the declarations of the Workspace.
+type DecisionDerivation struct {
+	// Input is the input the derivation fills.
+	Input string
+	// Rules are the rules whose results are combined, in written order.
+	Rules []core.CanonicalID
+	// At is where the derivation is written.
+	At sourceindex.Range
+	// RuleRanges are where each rule reference is written, in the same order.
+	RuleRanges []sourceindex.Range
 }
 
 // DecisionDependency is one decision this decision is applied after.
@@ -145,9 +161,13 @@ func resolveDecisionTables(r *Result) error {
 		return nil
 	}
 	operators := map[core.CanonicalID]semantic.Operator{}
+	declaredRules := map[core.CanonicalID]bool{}
 	for _, namespace := range r.World.Semantics {
 		for _, operator := range namespace.Operators {
 			operators[operator.ID] = operator
+		}
+		for _, rule := range namespace.Validations {
+			declaredRules[rule.ID] = true
 		}
 	}
 	// The decisions this Load will hold, so an fter is checked against the
@@ -286,6 +306,55 @@ func resolveDecisionTables(r *Result) error {
 			continue
 		}
 
+		// A derivation in the mark belongs to one of the table's own columns,
+		// that column must read a truth, and every rule it names must be a rule
+		// the Workspace declares. The derivation states where a fact comes from;
+		// this resolution refuses a statement that names something absent
+		// instead of leaving the input silently unfillable.
+		for _, derivation := range table.Derivations {
+			column, known := decisionInputByName(resolved.Inputs, derivation.Input)
+			if !known {
+				if err := reject(derivation.Span, fmt.Sprintf("the decision derives input %q, but it has no column for it; a derivation names one of the table's inputs", derivation.Input)); err != nil {
+					return err
+				}
+				continue
+			}
+			if column.Input.Type != semantic.OperatorInputTruth {
+				if err := reject(derivation.Span, fmt.Sprintf("the decision derives input %q, but it reads that input as %s; a derivation fills a truth input", derivation.Input, column.Input.Type)); err != nil {
+					return err
+				}
+				continue
+			}
+			resolvedDerivation := DecisionDerivation{
+				Input: derivation.Input,
+				At:    sourceRange(derivation.Span),
+			}
+			missing := false
+			for index, rule := range derivation.Rules {
+				if !declaredRules[rule] {
+					span := derivation.Span
+					if index < len(derivation.RuleSpans) {
+						span = derivation.RuleSpans[index]
+					}
+					if err := reject(span, fmt.Sprintf("the derivation of input %q names rule %s, but no source declares that rule", derivation.Input, rule)); err != nil {
+						return err
+					}
+					missing = true
+					continue
+				}
+				resolvedDerivation.Rules = append(resolvedDerivation.Rules, rule)
+				if index < len(derivation.RuleSpans) {
+					resolvedDerivation.RuleRanges = append(resolvedDerivation.RuleRanges, sourceRange(derivation.RuleSpans[index]))
+				}
+			}
+			if missing {
+				continue
+			}
+			resolved.Derivations = append(resolved.Derivations, resolvedDerivation)
+		}
+		if rejected {
+			continue
+		}
 		// `after` must name a decision the Workspace states, or the cycle check
 		// would pass over a dependency that points nowhere. A decision that names
 		// itself is refused too: one table applied after itself never finishes.
