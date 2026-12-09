@@ -271,6 +271,20 @@ func main() {
 		}
 		return
 	}
+	if command == "artifact-status" {
+		// artifact-status compares a published artifact directory with the set the
+		// current declaration derives. Its three flags name files and a directory
+		// the shared FlagSet does not carry, so it parses its own FlagSet before
+		// the shared one exists.
+		code, err := runArtifactStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")

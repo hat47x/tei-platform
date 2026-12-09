@@ -308,6 +308,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"decide":                                 true, // catalogued; dedicated branch
 		"decisions":                              true, // catalogued; dedicated branch
 		"deployment-status":                      true, // deploymentStatusFlagSet
+		"artifact-status":                        true, // artifactStatusFlagSet
 		"inspect":                                true, // catalogued; dedicated branch
 		"inspect-rule-dependencies":              true, // catalogued
 		"knowledge-context":                      true, // catalogued
