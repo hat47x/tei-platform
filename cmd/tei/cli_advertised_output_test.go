@@ -45,11 +45,10 @@ func TestAdvertisedOutputAgreesWithJSONContract(t *testing.T) {
 			}
 		case "plain":
 			// A plain contract writes its result as JSON when the caller asks
-			// for json, with no envelope around it. Because there is no
-			// envelope, nothing in the contract table gives the declared
-			// schemaVersion a home; `TestPlainContractCommandsNameTheirSchemaVersion`
-			// names it instead. The output column still has to say json, or a
-			// caller would not know the command can print any.
+			// for json, with no envelope around it. No command advertises plain
+			// any more (the last two, `decide` and `decisions`, moved into the
+			// result envelope at v1 in order 6 of #6961), but the case stays so
+			// a new plain command still has to say json in its output column.
 			if !saysJSON {
 				t.Errorf("%s is plain but advertises output %q", cmd.Name, output)
 			}

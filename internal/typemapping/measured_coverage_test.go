@@ -81,6 +81,51 @@ var measuredAgainstARealColumn = map[string]string{
 	"std.time|json":          "§7.21",
 	"std.time|text":          "§7.21",
 	"std.time|varchar":       "§7.21",
+	// §7.22 — the remaining lossy pairs, measured as a matrix: what the
+	// column does with the written value and what the reader does with a value
+	// of another storage kind.
+	"std.boolean|date":           "§7.22",
+	"std.boolean|datetime-tz":    "§7.22",
+	"std.boolean|decimal":        "§7.22",
+	"std.boolean|int64":          "§7.22",
+	"std.code|boolean":           "§7.22",
+	"std.code|date":              "§7.22",
+	"std.code|datetime-tz":       "§7.22",
+	"std.date|boolean":           "§7.22",
+	"std.date|datetime-tz":       "§7.22",
+	"std.date|json":              "§7.22",
+	"std.datetime|boolean":       "§7.22",
+	"std.datetime|date":          "§7.22",
+	"std.datetime|decimal":       "§7.22",
+	"std.datetime|json":          "§7.22",
+	"std.decimal|boolean":        "§7.22",
+	"std.decimal|date":           "§7.22",
+	"std.decimal|datetime-tz":    "§7.22",
+	"std.decimal|int64":          "§7.22",
+	"std.decimal|json":           "§7.22",
+	"std.identifier|boolean":     "§7.22",
+	"std.identifier|date":        "§7.22",
+	"std.identifier|datetime-tz": "§7.22",
+	"std.identifier|json":        "§7.22",
+	"std.integer|boolean":        "§7.22",
+	"std.integer|date":           "§7.22",
+	"std.integer|datetime-tz":    "§7.22",
+	"std.integer|json":           "§7.22",
+	"std.json|boolean":           "§7.22",
+	"std.json|date":              "§7.22",
+	"std.json|datetime-tz":       "§7.22",
+	"std.json|decimal":           "§7.22",
+	"std.json|int64":             "§7.22",
+	"std.money|boolean":          "§7.22",
+	"std.money|date":             "§7.22",
+	"std.money|datetime-tz":      "§7.22",
+	"std.money|json":             "§7.22",
+	"std.money|text":             "§7.22",
+	"std.money|varchar":          "§7.22",
+	"std.text|boolean":           "§7.22",
+	"std.text|date":              "§7.22",
+	"std.text|datetime-tz":       "§7.22",
+	"std.text|decimal":           "§7.22",
 }
 
 // TestTheMeasuredLedgerNamesOnlyRealPairs keeps the ledger from claiming a pair
@@ -141,7 +186,12 @@ func TestTheMeasuredCoverageMatchesTheDesignRecord(t *testing.T) {
 	if got := fmt.Sprintf("**96組のうち %d組。**", measured); !strings.Contains(design, got) {
 		t.Errorf("§7.15 does not state %q (measured from the ledger: %d pairs)", got, measured)
 	}
-	if got := fmt.Sprintf("**残る %d 組は", unmeasured); !strings.Contains(design, got) {
+	if unmeasured == 0 {
+		// Every pair measured: the record must say so, not "残る 0 組".
+		if !strings.Contains(design, "実データベースの列で測っていない組は無い") {
+			t.Error("every pair is measured but §7.15 does not say so")
+		}
+	} else if got := fmt.Sprintf("**残る %d 組は", unmeasured); !strings.Contains(design, got) {
 		t.Errorf("§7.15 does not state %q (unmeasured from the ledger: %d pairs)", got, unmeasured)
 	}
 

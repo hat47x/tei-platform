@@ -46,6 +46,16 @@ const (
 	// FindingSurfaceTargetUnreachable: an operation names a data that the
 	// application can not reach through its persistence.
 	FindingSurfaceTargetUnreachable = "SURFACE_TARGET_UNREACHABLE"
+	// FindingSurfaceConflictMissing: a surface conflict is not carried as
+	// unresolved. A conflicted operation is not a decision.
+	FindingSurfaceConflictMissing = "SURFACE_CONFLICT_UNRESOLVED_MISSING"
+	// FindingSurfaceConflictUnexpected: the unresolved list contains an entry
+	// that claims to be a conflict but matches no surface conflict.
+	FindingSurfaceConflictUnexpected = "SURFACE_CONFLICT_UNRESOLVED_UNEXPECTED"
+	// FindingSurfaceDeclaredBasisUnknown: a declared operation names a pattern
+	// basis the application does not declare. The operation then has no authored
+	// origin, and the rule that produced it cannot be checked.
+	FindingSurfaceDeclaredBasisUnknown = "SURFACE_DECLARED_BASIS_UNKNOWN"
 )
 
 // CheckSet verifies the internal consistency of a rendered set: every artifact
@@ -147,8 +157,8 @@ func CheckSet(set WorkspaceSet) []Finding {
 			}
 		}
 		// Compare the EXACT multiset of the unresolved entries against the
-		// gaps encoded in the content. Subject-only membership hides reason,
-		// kind/detail changes and duplicate/missing entries.
+		// gaps and conflicts encoded in the content. Subject-only membership
+		// hides reason, kind/detail changes and duplicate/missing entries.
 		carried := make(map[Unresolved]int, len(artifact.Unresolved))
 		for _, unresolved := range artifact.Unresolved {
 			carried[unresolved]++
@@ -164,14 +174,29 @@ func CheckSet(set WorkspaceSet) []Finding {
 				Detail: fmt.Sprintf("gap %s/%s is not carried as exact unresolved", gap.Kind, gap.Reason),
 			})
 		}
+		for _, conflict := range payload.Conflicts {
+			key := Unresolved{Subject: conflict.Target, Reason: conflictReason, Detail: fmt.Sprintf("%s: %s", conflict.Kind, conflict.Detail)}
+			if carried[key] > 0 {
+				carried[key]--
+				continue
+			}
+			findings = append(findings, Finding{
+				Code: FindingSurfaceConflictMissing, Subject: conflict.Target,
+				Detail: fmt.Sprintf("conflict %s/%s is not carried as exact unresolved", conflict.Kind, conflict.Detail),
+			})
+		}
 		for _, unresolved := range artifact.Unresolved {
 			if carried[unresolved] <= 0 {
 				continue
 			}
 			carried[unresolved]--
+			code := FindingSurfaceGapUnexpected
+			if unresolved.Reason == conflictReason {
+				code = FindingSurfaceConflictUnexpected
+			}
 			findings = append(findings, Finding{
-				Code: FindingSurfaceGapUnexpected, Subject: unresolved.Subject,
-				Detail: fmt.Sprintf("unresolved %s/%s does not match a surface gap", unresolved.Subject, unresolved.Reason),
+				Code: code, Subject: unresolved.Subject,
+				Detail: fmt.Sprintf("unresolved %s/%s does not match a surface gap or conflict", unresolved.Subject, unresolved.Reason),
 			})
 		}
 	}
