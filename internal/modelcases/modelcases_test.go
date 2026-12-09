@@ -619,7 +619,7 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 			{Operator: "probe.band_low", Implementation: "tei.number.within"},
 			{Operator: "probe.band_high", Implementation: "tei.number.within"},
 			{Operator: "probe.mismatch", Implementation: "tei.number.within"},
-			{Operator: "probe.some_above", Implementation: "tei.text.some-different-from"},
+			{Operator: "probe.some_above", Implementation: "tei.any.some-same-as"},
 		},
 		// Two authored expectations: one for a declared rule (whose answer the
 		// evaluator gives and the example states differently) and one for a
@@ -967,7 +967,7 @@ func TestRowOperatorRulesAreStillReportedWhileTheirCasesAreNotBuilt(t *testing.T
 			}},
 		}}},
 		OperatorImplementations: []workspace.OperatorImplementationSelection{
-			{Operator: "probe.some_above", Implementation: "tei.text.some-different-from"},
+			{Operator: "probe.some_above", Implementation: "tei.any.some-same-as"},
 		},
 	}
 	report, err := modelcases.Generate(loaded)
@@ -1362,6 +1362,9 @@ func TestTypedEveryRowOperatorCasesFollowTheContract(t *testing.T) {
 			if len(report.RelationDatasets) != 1 {
 				t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
 			}
+			if len(report.RelationDatasets) == 0 {
+				t.Fatalf("no relation datasets: %+v", report.Findings)
+			}
 			dataset := report.RelationDatasets[0]
 			want := []string{}
 			if testCase.boundary {
@@ -1452,6 +1455,9 @@ func TestPresenceEveryRowOperatorCasesFollowTheContract(t *testing.T) {
 			}
 			if len(report.RelationDatasets) != 1 {
 				t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
+			}
+			if len(report.RelationDatasets) == 0 {
+				t.Fatalf("no relation datasets: %+v", report.Findings)
 			}
 			dataset := report.RelationDatasets[0]
 			want := []string{
@@ -1567,6 +1573,9 @@ func TestNumericSomeRowOperatorCasesFollowTheContract(t *testing.T) {
 			if len(report.RelationDatasets) != 1 {
 				t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
 			}
+			if len(report.RelationDatasets) == 0 {
+				t.Fatalf("no relation datasets: %+v", report.Findings)
+			}
 			dataset := report.RelationDatasets[0]
 			want := []string{
 				modelcases.ExpectSatisfied,    // a witness holds
@@ -1623,5 +1632,228 @@ func TestNumericSomeRowOperatorRefutesOnSomeRows(t *testing.T) {
 	}
 	if report.Verification.Disagrees != 0 {
 		t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+	}
+}
+
+// typedSomeFixture builds one hand model for a date/text/truth some-* row
+// operator with the given partial-read policy.
+func typedSomeFixture(implementation string, policy string) workspace.Result {
+	operatorID := core.CanonicalID("probe." + shortTypeName(implementation))
+	inputType := semantic.OperatorInputText
+	switch {
+	case strings.HasPrefix(implementation, "tei.day."):
+		inputType = semantic.OperatorInputDate
+	case strings.HasPrefix(implementation, "tei.truth."):
+		inputType = semantic.OperatorInputTruth
+	}
+	declarations := []semantic.OperatorInputDeclaration{
+		{Name: "value", Type: inputType, OfEachRow: true},
+	}
+	assignments := []semantic.ValidationInputAssignment{}
+	switch {
+	case strings.HasPrefix(implementation, "tei.day."):
+		name := "cutoff"
+		if strings.HasSuffix(implementation, "some-before") {
+			name = "deadline"
+		}
+		declarations = append(declarations, semantic.OperatorInputDeclaration{Name: name, Type: semantic.OperatorInputDate})
+		assignments = append(assignments, semantic.ValidationInputAssignment{Name: name, Value: "2026-01-15"})
+	case implementation == "tei.text.some-different-from":
+		declarations = append(declarations, semantic.OperatorInputDeclaration{Name: "other", Type: semantic.OperatorInputText})
+		assignments = append(assignments, semantic.ValidationInputAssignment{Name: "other", Value: "same"})
+	}
+	operator := semantic.Operator{
+		ID: operatorID, Symbol: strings.TrimPrefix(implementation, "tei."),
+		Input: inputType, InputName: "value",
+		Inputs:             declarations,
+		ConfirmsOnSomeRows: policy == "confirms",
+		RefutesOnSomeRows:  policy == "refutes",
+	}
+	subjectType := "std.date"
+	if inputType == semantic.OperatorInputText {
+		subjectType = "std.text"
+	}
+	if inputType == semantic.OperatorInputTruth {
+		subjectType = "std.boolean"
+	}
+	return workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.owner",
+					Relations: []semantic.Relation{{
+						ID: "probe.owner.rows", Symbol: "rows",
+						Target: "probe.row", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.row",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.row.at", TypeRef: core.CanonicalID(subjectType)},
+					},
+				},
+			},
+			Validations: []semantic.Validation{{
+				ID: "probe.owner.rows.rule", Symbol: "rule",
+				Kind: semantic.ValidationOperator, Attribute: "probe.row.at",
+				Operator: operatorID, Relation: "probe.owner.rows",
+				Inputs: assignments,
+			}},
+			Operators: []semantic.Operator{operator},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: string(operatorID), Implementation: implementation},
+		},
+	}
+}
+
+// TestTypedSomeRowOperatorCasesFollowTheContract covers the date, text and
+// truth some-* operators with `confirms on some rows`: a witness holds, no
+// witness refutes, a witnessed row settles even when another row was not read,
+// and a partial read without a witness stays undecided.
+func TestTypedSomeRowOperatorCasesFollowTheContract(t *testing.T) {
+	implementations := []string{
+		"tei.day.some-after",
+		"tei.day.some-before",
+		"tei.text.some-empty",
+		"tei.text.some-different-from",
+		"tei.truth.some-is-true",
+		"tei.truth.some-is-false",
+	}
+	for _, implementation := range implementations {
+		t.Run(implementation, func(t *testing.T) {
+			report, err := modelcases.Generate(typedSomeFixture(implementation, "confirms"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.RelationDatasets) == 0 {
+				t.Fatalf("no relation datasets: %+v", report.Findings)
+			}
+			dataset := report.RelationDatasets[0]
+			want := []string{
+				modelcases.ExpectSatisfied,    // a witness holds
+				modelcases.ExpectNotSatisfied, // no witness
+				modelcases.ExpectNotSatisfied, // empty relation
+				modelcases.ExpectUndecided,    // unread row without a witness
+				modelcases.ExpectSatisfied,    // witness plus an unread row (confirms)
+				modelcases.ExpectSatisfied,    // partial read with a witness (confirms)
+				modelcases.ExpectUndecided,    // partial read without a witness
+			}
+			if len(dataset.Cases) != len(want) {
+				t.Fatalf("cases = %d, want %d", len(dataset.Cases), len(want))
+			}
+			for index, expected := range want {
+				if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
+					t.Fatalf("case %d (%s) expects %s, want %s", index, dataset.Cases[index].CaseID, got, expected)
+				}
+			}
+			if report.Verification.Disagrees != 0 {
+				t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+			}
+		})
+	}
+}
+
+// presenceSomeFixture builds one hand model for a presence some-* row operator.
+func presenceSomeFixture(implementation string, policy string) workspace.Result {
+	operatorID := core.CanonicalID("probe." + shortTypeName(implementation))
+	return workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.owner",
+					Relations: []semantic.Relation{{
+						ID: "probe.owner.rows", Symbol: "rows",
+						Target: "probe.row", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.row",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.row.at", TypeRef: "std.text"},
+					},
+				},
+			},
+			Validations: []semantic.Validation{{
+				ID: "probe.owner.rows.rule", Symbol: "rule",
+				Kind: semantic.ValidationOperator, Attribute: "probe.row.at",
+				Operator: operatorID, Relation: "probe.owner.rows",
+			}},
+			Operators: []semantic.Operator{{
+				ID: operatorID, Symbol: strings.TrimPrefix(implementation, "tei."),
+				Input: semantic.OperatorInputPresence,
+				Inputs: []semantic.OperatorInputDeclaration{
+					{Name: "value", Type: semantic.OperatorInputPresence, OfEachRow: true},
+				},
+				ConfirmsOnSomeRows: policy == "confirms",
+				RefutesOnSomeRows:  policy == "refutes",
+			}},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: string(operatorID), Implementation: implementation},
+		},
+	}
+}
+
+// TestPresenceSomeRowOperatorCasesFollowTheContract covers some-present and
+// some-absent with both partial-read statements.
+func TestPresenceSomeRowOperatorCasesFollowTheContract(t *testing.T) {
+	cases := []struct {
+		implementation string
+		policy         string
+		want           []string
+	}{
+		{
+			implementation: "tei.presence.some-present",
+			policy:         "confirms",
+			want: []string{
+				modelcases.ExpectSatisfied, modelcases.ExpectNotSatisfied, modelcases.ExpectNotSatisfied,
+				modelcases.ExpectUndecided, modelcases.ExpectSatisfied, modelcases.ExpectSatisfied,
+				modelcases.ExpectUndecided,
+			},
+		},
+		{
+			implementation: "tei.presence.some-present",
+			policy:         "refutes",
+			want: []string{
+				modelcases.ExpectSatisfied, modelcases.ExpectNotSatisfied, modelcases.ExpectNotSatisfied,
+				modelcases.ExpectUndecided, modelcases.ExpectUndecided, modelcases.ExpectUndecided,
+				modelcases.ExpectNotSatisfied,
+			},
+		},
+		{
+			implementation: "tei.presence.some-absent",
+			policy:         "confirms",
+			want: []string{
+				modelcases.ExpectSatisfied, modelcases.ExpectNotSatisfied, modelcases.ExpectNotSatisfied,
+				modelcases.ExpectUndecided, modelcases.ExpectSatisfied, modelcases.ExpectSatisfied,
+				modelcases.ExpectUndecided,
+			},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.implementation+"/"+testCase.policy, func(t *testing.T) {
+			report, err := modelcases.Generate(presenceSomeFixture(testCase.implementation, testCase.policy))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.RelationDatasets) == 0 {
+				t.Fatalf("no relation datasets: %+v", report.Findings)
+			}
+			dataset := report.RelationDatasets[0]
+			if len(dataset.Cases) != len(testCase.want) {
+				t.Fatalf("cases = %d, want %d", len(dataset.Cases), len(testCase.want))
+			}
+			for index, expected := range testCase.want {
+				if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
+					t.Fatalf("case %d expects %s, want %s", index, got, expected)
+				}
+			}
+			if report.Verification.Disagrees != 0 {
+				t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+			}
+		})
 	}
 }
