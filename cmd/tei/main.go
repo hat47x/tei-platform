@@ -174,6 +174,18 @@ func main() {
 		}
 		return
 	}
+	if command == "test-cases" {
+		// Dispatched early: its inputs are its own flags (-workspace), not the
+		// shared -workspace/-environment set other commands parse.
+		code, err := runTestCasesCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "three-element" {
 		code, err := runThreeElementCommand(os.Args[2:], os.Stdout)
 		if err != nil {
@@ -325,6 +337,19 @@ func main() {
 		}
 		return
 	}
+	if command == "lifecycle-status" {
+		// lifecycle-status runs the lifecycle reconciliations whose inputs were
+		// supplied and rolls their statuses up for a periodic job. It parses its
+		// own FlagSet because it takes every domain's inputs in one grammar.
+		code, err := runLifecycleStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
@@ -421,10 +446,11 @@ func main() {
 	// the layout and its canvas are optional so a caller that only wants "what
 	// would this figure show" does not have to invent coordinates.
 	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state, map, time-series")
-	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout; geo and timeline are Go-API layouts (the CLI has no position or instant input yet)")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial, sequence, geo or timeline layout")
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
 	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
+	graphDeclarations := fs.String("declarations", "", "graph -layout geo/timeline: JSON file with CRS, axis order, clock, positions and instants")
 	// Walks share trace's starting subject flags. Paths name a second subject.
 	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable, paths or induced")
 	graphToSubjectKind := fs.String("to-subject-kind", "", "graph -graph-op paths: destination subject kind")
@@ -549,7 +575,7 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
-	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify")
+	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify; plugin-plan -action install: the verified package the plan would add")
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
 	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
@@ -1038,7 +1064,7 @@ func main() {
 		return
 	}
 	if command == "plugin-plan" {
-		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
+		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1262,8 +1288,9 @@ func main() {
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
-			ExtraArgs: fs.NArg(),
-			Operation: *graphOperation, Direction: graphDirectionArg,
+			DeclarationsPath: *graphDeclarations,
+			ExtraArgs:        fs.NArg(),
+			Operation:        *graphOperation, Direction: graphDirectionArg,
 			SubjectKind: *subjectKind, SubjectID: *subjectID,
 			ToSubjectKind: *graphToSubjectKind, ToSubjectID: *graphToSubjectID,
 			Depth:    graphDepthArg,

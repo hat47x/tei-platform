@@ -1,0 +1,10 @@
+namespace probe
+
+// OrderLine is the fixture for the contradiction case. The two rules on
+// `amount` say disjoint ranges, so the model contradicts itself. The answer must
+// report DECLARED_CONSTRAINTS_CONFLICT and must not count its own generated
+// answers as verified.
+data OrderLine {
+    attribute orderLineId type std.identifier
+    attribute amount type std.money
+}
