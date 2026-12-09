@@ -187,6 +187,17 @@ func deriveRelationRules(facts workspaceFacts, data semantic.Data, fields []fiel
 				plan, planFindings := deriveRowTypedEvery(facts, rule, data, implementation)
 				plans = append(plans, plan)
 				findings = append(findings, planFindings...)
+			case strings.HasPrefix(implementation, "tei.day.some-"),
+				implementation == "tei.text.some-empty",
+				implementation == "tei.text.some-different-from",
+				strings.HasPrefix(implementation, "tei.truth.some-"):
+				plan, planFindings := deriveRowTypedSome(facts, rule, data, implementation)
+				plans = append(plans, plan)
+				findings = append(findings, planFindings...)
+			case strings.HasPrefix(implementation, "tei.presence.some-"):
+				plan, planFindings := deriveRowPresenceSome(facts, rule, data, implementation)
+				plans = append(plans, plan)
+				findings = append(findings, planFindings...)
 			case strings.HasPrefix(implementation, "tei.presence.every-"):
 				plan, planFindings := deriveRowPresenceEvery(facts, rule, data, implementation)
 				plans = append(plans, plan)
@@ -1704,4 +1715,332 @@ func someExpectation(policy string, witnessSeen bool) string {
 	default:
 		return ExpectUndecided
 	}
+}
+
+// deriveRowTypedSome derives the cases of a date/text/truth some-* operator
+// rule: at least one row must satisfy the comparison.
+func deriveRowTypedSome(facts workspaceFacts, rule semantic.Validation, ownerData semantic.Data, implementation string) (*relationRulePlan, []Finding) {
+	plan := &relationRulePlan{rule: rule}
+	relation, known := facts.relationByID[rule.Relation]
+	if !known {
+		plan.reason = fmt.Sprintf("the rule names relation %s, which the loaded model does not declare", rule.Relation)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.relation = relation
+	target, known := facts.dataByID[relation.Target]
+	if !known {
+		plan.reason = fmt.Sprintf("relation %s names target Data %s, which the loaded model does not declare", relation.ID, relation.Target)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.targetData = target
+	plan.fields = fieldsOf(facts, target)
+	subject := fieldOfID(plan.fields, rule.Attribute)
+	if subject.attribute.ID == "" {
+		plan.reason = fmt.Sprintf("the rule's attribute %s is not declared by the relation's target Data %s", rule.Attribute, target.ID)
+		return plan, rowRuleFinding(plan)
+	}
+	contract, declared := declaredOperator(facts, rule.Operator)
+	if !declared {
+		plan.reason = "the rule names an operator the loaded model does not declare"
+		return plan, rowRuleFinding(plan)
+	}
+	witness, violating, ok := typedSomeValues(rule, implementation, subject, plan.fields)
+	if !ok {
+		plan.reason = fmt.Sprintf("operator %s (implemented by %s) has no row-case derivation for the subject type %s", rule.Operator, implementation, subject.kind)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.derived = true
+	_ = ownerData
+
+	base := func(count int) []relRow {
+		rows := make([]relRow, 0, count)
+		for index := 0; index < count; index++ {
+			row := relRow{values: map[core.CanonicalID]string{}, nulls: map[core.CanonicalID]bool{}}
+			for fieldIndex, f := range plan.fields {
+				row.values[f.attribute.ID] = defaultValue(f, fieldIndex+index)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	set := func(rows []relRow, index int, value string) {
+		if index >= len(rows) {
+			return
+		}
+		rows[index].values[rule.Attribute] = value
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	notRead := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, rule.Attribute)
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	policy := contract.PartialWrite()
+
+	normal := base(2)
+	for index := range normal {
+		set(normal, index, witness)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseNormal, expect: ExpectSatisfied,
+		note:     "a row satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: normal,
+	})
+	abnormal := base(2)
+	for index := range abnormal {
+		set(abnormal, index, violating)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "no row satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: abnormal,
+	})
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectNotSatisfied,
+		note:     "an empty relation holds no witness",
+		coverage: validationeval.CoverageComplete, rows: []relRow{},
+	})
+	unread := base(2)
+	set(unread, 0, violating)
+	notRead(unread, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "a row was not read and no row that was read satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: unread,
+	})
+	witnessWithUnread := base(2)
+	set(witnessWithUnread, 0, witness)
+	notRead(witnessWithUnread, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, true),
+		note:     "a witness was seen and another row was not read",
+		coverage: validationeval.CoverageComplete, rows: witnessWithUnread,
+	})
+	partialWitness := base(2)
+	set(partialWitness, 0, witness)
+	set(partialWitness, 1, violating)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, true),
+		note:     "a witness was seen among the rows that were read, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialWitness,
+	})
+	partialNoWitness := base(2)
+	for index := range partialNoWitness {
+		set(partialNoWitness, index, violating)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, false),
+		note:     "no row that was read satisfies the comparison, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialNoWitness,
+	})
+	return plan, nil
+}
+
+// typedSomeValues reads the witness and a non-witness value for a typed some-*
+// operator.
+func typedSomeValues(rule semantic.Validation, implementation string, subject field, fields []field) (string, string, bool) {
+	switch implementation {
+	case "tei.day.some-after", "tei.day.some-before":
+		if subject.kind != kindDate {
+			return "", "", false
+		}
+		name := "cutoff"
+		if implementation == "tei.day.some-before" {
+			name = "deadline"
+		}
+		assignment := findAssignment(rule, name)
+		if assignment == nil {
+			return "", "", false
+		}
+		cutoffText := strings.TrimSpace(assignment.Value)
+		if isAttributeReference(assignment.Value) {
+			id, err := core.ParseCanonicalID(cutoffText)
+			if err != nil {
+				return "", "", false
+			}
+			f := fieldOfID(fields, id)
+			if f.kind != kindDate {
+				return "", "", false
+			}
+			cutoffText = defaultValue(f, 0)
+		}
+		cutoff, err := semantic.ParseCalendarDate(cutoffText)
+		if err != nil {
+			return "", "", false
+		}
+		if implementation == "tei.day.some-after" {
+			return addDays(cutoff, 1).String(), cutoff.String(), true
+		}
+		return addDays(cutoff, -1).String(), cutoff.String(), true
+	case "tei.text.some-empty":
+		if subject.kind != kindText {
+			return "", "", false
+		}
+		return "", "x", true
+	case "tei.text.some-different-from":
+		if subject.kind != kindText {
+			return "", "", false
+		}
+		assignment := findAssignment(rule, "other")
+		if assignment == nil {
+			return "", "", false
+		}
+		written := strings.TrimSpace(assignment.Value)
+		// A single segment can parse as a canonical identity, so the attribute
+		// reading is decided by whether the model declares that attribute.
+		if id, err := core.ParseCanonicalID(written); err == nil {
+			if f := fieldOfID(fields, id); f.attribute.ID != "" {
+				return "", "", false
+			}
+		}
+		return written + "-witness", written, true
+	case "tei.truth.some-is-true", "tei.truth.some-is-false":
+		if subject.kind != kindTruth {
+			return "", "", false
+		}
+		want := implementation == "tei.truth.some-is-true"
+		return truthText(want), truthText(!want), true
+	default:
+		return "", "", false
+	}
+}
+
+// deriveRowPresenceSome derives the cases of a presence some-* operator rule.
+func deriveRowPresenceSome(facts workspaceFacts, rule semantic.Validation, ownerData semantic.Data, implementation string) (*relationRulePlan, []Finding) {
+	plan := &relationRulePlan{rule: rule}
+	relation, known := facts.relationByID[rule.Relation]
+	if !known {
+		plan.reason = fmt.Sprintf("the rule names relation %s, which the loaded model does not declare", rule.Relation)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.relation = relation
+	target, known := facts.dataByID[relation.Target]
+	if !known {
+		plan.reason = fmt.Sprintf("relation %s names target Data %s, which the loaded model does not declare", relation.ID, relation.Target)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.targetData = target
+	plan.fields = fieldsOf(facts, target)
+	subject := fieldOfID(plan.fields, rule.Attribute)
+	if subject.attribute.ID == "" || subject.kind == kindUnsupported {
+		plan.reason = fmt.Sprintf("the rule's attribute %s is not a value this generator holds", rule.Attribute)
+		return plan, rowRuleFinding(plan)
+	}
+	contract, declared := declaredOperator(facts, rule.Operator)
+	if !declared {
+		plan.reason = "the rule names an operator the loaded model does not declare"
+		return plan, rowRuleFinding(plan)
+	}
+	plan.derived = true
+	_ = ownerData
+
+	base := func(count int) []relRow {
+		rows := make([]relRow, 0, count)
+		for index := 0; index < count; index++ {
+			row := relRow{values: map[core.CanonicalID]string{}, nulls: map[core.CanonicalID]bool{}}
+			for fieldIndex, f := range plan.fields {
+				row.values[f.attribute.ID] = defaultValue(f, fieldIndex+index)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	hold := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		value := "present"
+		switch subject.kind {
+		case kindNumber, kindInteger:
+			value = "1"
+		case kindDate:
+			value = "2026-01-15"
+		case kindTruth:
+			value = "true"
+		}
+		rows[index].values[rule.Attribute] = value
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	holdNothing := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, rule.Attribute)
+		rows[index].nulls[rule.Attribute] = true
+	}
+	notRead := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, rule.Attribute)
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	somePresent := implementation == "tei.presence.some-present"
+	witness := hold
+	nonWitness := holdNothing
+	if !somePresent {
+		witness = holdNothing
+		nonWitness = hold
+	}
+	policy := contract.PartialWrite()
+
+	normal := base(2)
+	for index := range normal {
+		witness(normal, index)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseNormal, expect: ExpectSatisfied,
+		note:     "a row has the presence the rule asks for",
+		coverage: validationeval.CoverageComplete, rows: normal,
+	})
+	abnormal := base(2)
+	for index := range abnormal {
+		nonWitness(abnormal, index)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "no row has the presence the rule asks for",
+		coverage: validationeval.CoverageComplete, rows: abnormal,
+	})
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectNotSatisfied,
+		note:     "an empty relation holds no witness",
+		coverage: validationeval.CoverageComplete, rows: []relRow{},
+	})
+	unread := base(2)
+	nonWitness(unread, 0)
+	notRead(unread, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "a row was not read and no row that was read has the presence",
+		coverage: validationeval.CoverageComplete, rows: unread,
+	})
+	witnessWithUnread := base(2)
+	witness(witnessWithUnread, 0)
+	notRead(witnessWithUnread, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, true),
+		note:     "a witness was seen and another row was not read",
+		coverage: validationeval.CoverageComplete, rows: witnessWithUnread,
+	})
+	partialWitness := base(2)
+	witness(partialWitness, 0)
+	nonWitness(partialWitness, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, true),
+		note:     "a witness was seen among the rows that were read, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialWitness,
+	})
+	partialNoWitness := base(2)
+	for index := range partialNoWitness {
+		nonWitness(partialNoWitness, index)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, false),
+		note:     "no row that was read has the presence, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialNoWitness,
+	})
+	return plan, nil
 }
