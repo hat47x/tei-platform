@@ -192,6 +192,7 @@ func Read(root string, options Options) (Reading, error) {
 	}
 
 	reading := Reading{SchemaVersion: ReadingSchemaVersion, Effect: "read-only", Options: options}
+	seenManualIDs := map[string]string{}
 	for _, name := range files {
 		path := filepath.Join(root, name)
 		info, statErr := os.Stat(path)
@@ -216,6 +217,16 @@ func Read(root string, options Options) (Reading, error) {
 			reading.Diagnostics = append(reading.Diagnostics, manual.Diagnostics...)
 			continue
 		}
+		firstPath, duplicate := seenManualIDs[manual.ID]
+		if duplicate {
+			reading.Diagnostics = append(reading.Diagnostics, Diagnostic{
+				Code:   "manual-id-duplicate",
+				Detail: fmt.Sprintf("the manual id %s is already used by %s, so this file is not read as a separate knowledge asset", manual.ID, firstPath),
+				Path:   name,
+			})
+			continue
+		}
+		seenManualIDs[manual.ID] = name
 		reading.Manuals = append(reading.Manuals, manual)
 	}
 	if len(reading.Manuals) == 0 {
@@ -313,29 +324,43 @@ func parseManual(path string, content []byte) (Manual, bool) {
 	collecting := false
 	var tableLines []string
 	var tableLineNumbers []int
+	tableStart := 0
+	// Step ids are unique within the manual, not within one table: a step
+	// cited by a report must name exactly one row of the document.
+	seenStepIDs := map[string]int{}
 
 	flushTable := func() {
 		if len(tableLines) == 0 {
+			tableLines, tableLineNumbers = nil, nil
 			return
 		}
 		if procedureIndex < 0 {
+			manual.Diagnostics = append(manual.Diagnostics, Diagnostic{
+				Code:   "step-table-outside-procedure",
+				Detail: "a " + StepFenceLanguage + " table appears before the first `##` procedure heading, so its steps belong to no procedure",
+				Path:   path, Line: tableStart,
+			})
+			tableLines, tableLineNumbers = nil, nil
 			return
 		}
-		steps, diagnostics := parseStepTable(tableLines, tableLineNumbers, path)
+		steps, diagnostics := parseStepTable(tableLines, tableLineNumbers, path, tableStart, seenStepIDs)
 		manual.Diagnostics = append(manual.Diagnostics, diagnostics...)
 		title := procedures[procedureIndex].Title
 		for i := range steps {
 			steps[i].Procedure = title
 		}
 		stepsByProcedure[procedureIndex] = append(stepsByProcedure[procedureIndex], steps...)
+		tableLines, tableLineNumbers = nil, nil
 	}
 
 	for i := index; i < len(lines); i++ {
 		line := lines[i]
+		wasInFence := fence.length != 0
 		skip, opened, info := fence.consume(line)
 		if opened {
 			collecting = strings.EqualFold(info, StepFenceLanguage)
 			tableLines, tableLineNumbers = nil, nil
+			tableStart = i + 1
 			continue
 		}
 		if fence.length != 0 {
@@ -346,6 +371,14 @@ func parseManual(path string, content []byte) (Manual, bool) {
 					tableLineNumbers = append(tableLineNumbers, i+1)
 				}
 			}
+			continue
+		}
+		if wasInFence {
+			// The line closed the fence. Parse what it held before the next
+			// heading or fence can replace it; an unparsed table would be lost
+			// without a diagnostic.
+			flushTable()
+			collecting = false
 			continue
 		}
 		if skip {
@@ -360,6 +393,13 @@ func parseManual(path string, content []byte) (Manual, bool) {
 			procedureIndex = len(procedures) - 1
 			stepsByProcedure[procedureIndex] = nil
 		}
+	}
+	if fence.length != 0 {
+		manual.Diagnostics = append(manual.Diagnostics, Diagnostic{
+			Code:   "fence-unclosed",
+			Detail: "a fence opened before the end of the file and was never closed, so the lines after it are not read as structure",
+			Path:   path, Line: len(lines),
+		})
 	}
 	flushTable()
 
@@ -416,12 +456,11 @@ func (f *openFence) consume(line string) (skip, opened bool, info string) {
 // parseStepTable reads one step table. A header the reader does not know fails
 // closed: a table with a column the reader ignored would look like every step
 // was read when only part of it was.
-func parseStepTable(lines []string, lineNumbers []int, path string) ([]Step, []Diagnostic) {
+func parseStepTable(lines []string, lineNumbers []int, path string, startLine int, seen map[string]int) ([]Step, []Diagnostic) {
 	headers := map[int]string{}
 	var rowLines []int
 	var rows [][]string
 	var diagnostics []Diagnostic
-	seen := map[string]bool{}
 	var steps []Step
 	for offset, raw := range lines {
 		lineNumber := 0
@@ -453,7 +492,7 @@ func parseStepTable(lines []string, lineNumbers []int, path string) ([]Step, []D
 		rowLines = append(rowLines, lineNumber)
 	}
 	if len(headers) == 0 {
-		return nil, []Diagnostic{{Code: "step-table-empty", Detail: "the " + StepFenceLanguage + " fence holds no table", Path: path}}
+		return nil, []Diagnostic{{Code: "step-table-empty", Detail: "the " + StepFenceLanguage + " fence holds no table", Path: path, Line: startLine}}
 	}
 	for offset, cells := range rows {
 		lineNumber := 0
@@ -474,11 +513,11 @@ func parseStepTable(lines []string, lineNumbers []int, path string) ([]Step, []D
 			diagnostics = append(diagnostics, Diagnostic{Code: "step-id-invalid", Detail: "the step id must be lower-case ASCII letters, digits, hyphen or underscore and start with a letter", Path: path, Line: lineNumber})
 			continue
 		}
-		if seen[stepID] {
-			diagnostics = append(diagnostics, Diagnostic{Code: "step-id-duplicate", Detail: "the step id " + stepID + " is already used by another step of this manual", Path: path, Line: lineNumber})
+		if firstLine, seenAlready := seen[stepID]; seenAlready {
+			diagnostics = append(diagnostics, Diagnostic{Code: "step-id-duplicate", Detail: fmt.Sprintf("the step id %s is already used by the step at line %d of this manual", stepID, firstLine), Path: path, Line: lineNumber})
 			continue
 		}
-		seen[stepID] = true
+		seen[stepID] = lineNumber
 		action, actionErr := parseAction(strings.TrimSpace(row["action"]))
 		if actionErr != "" {
 			diagnostics = append(diagnostics, Diagnostic{Code: "step-action", Detail: actionErr, Path: path, Line: lineNumber})
@@ -493,7 +532,7 @@ func parseStepTable(lines []string, lineNumbers []int, path string) ([]Step, []D
 		})
 	}
 	if len(steps) == 0 && len(diagnostics) == 0 {
-		diagnostics = append(diagnostics, Diagnostic{Code: "step-table-empty", Detail: "the " + StepFenceLanguage + " table declared no step", Path: path})
+		diagnostics = append(diagnostics, Diagnostic{Code: "step-table-empty", Detail: "the " + StepFenceLanguage + " table declared no step", Path: path, Line: startLine})
 	}
 	return steps, diagnostics
 }
@@ -533,20 +572,39 @@ func normalizeStepHeaders(cells []string) (map[int]string, bool) {
 	return out, true
 }
 
+// splitRow splits one Markdown table row. A backslash escapes the next byte,
+// so a cell can carry `\|` as a literal pipe; without it a note that quotes a
+// condition with a pipe would silently become two cells (or be refused as a
+// column mismatch).
+// splitRow splits one Markdown table row. A `\|` is a literal pipe so a note can
+// quote a condition containing one; any other backslash is an ordinary
+// character. A table cell that still splits into the wrong number of cells is
+// refused by the caller rather than silently re-assigned.
 func splitRow(line string) []string {
 	line = strings.TrimSpace(strings.TrimPrefix(line, "|"))
 	line = strings.TrimSuffix(line, "|")
 	if strings.TrimSpace(line) == "" {
 		return []string{}
 	}
-	parts := strings.Split(line, "|")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		out = append(out, strings.TrimSpace(part))
+	var cells []string
+	var cell strings.Builder
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == 92 && i+1 < len(line) && line[i+1] == 124 { // backslash and pipe
+			cell.WriteByte(124)
+			i++
+			continue
+		}
+		if c == 124 {
+			cells = append(cells, strings.TrimSpace(cell.String()))
+			cell.Reset()
+			continue
+		}
+		cell.WriteByte(c)
 	}
-	return out
+	cells = append(cells, strings.TrimSpace(cell.String()))
+	return cells
 }
-
 func isDivider(cells []string) bool {
 	for _, cell := range cells {
 		if strings.Trim(cell, " -") != "" {

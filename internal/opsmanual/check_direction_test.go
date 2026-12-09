@@ -1,0 +1,108 @@
+package opsmanual
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// TestCompareLeavesStepsOfAnUnknownApplicationUnchecked fixes the direction
+// semantics: a manual that names an application the Workspace does not declare
+// is reported once, and its steps are not also reported as unresolved subjects
+// of an application that does not exist.
+func TestCompareLeavesStepsOfAnUnknownApplicationUnchecked(t *testing.T) {
+	const content = `---
+manual: desk-operations
+application: unknown_app
+---
+## 受付
+` + "```tei-ops-step\n" +
+		"| step id | action | expect | note |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| receive | operation:order_entry.create.sales.order | ok | - |\n" +
+		"```\n"
+	root := writeManual(t, "unknown.ops.md", content)
+	reading, err := Read(root, DefaultOptions())
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	design, err := DesignFromWorkspace(referenceSpace)
+	if err != nil {
+		t.Fatalf("DesignFromWorkspace: %v", err)
+	}
+	report := Compare(reading, design)
+
+	got := checkKeys(report.Checks)
+	foundUnknown := false
+	for _, key := range got {
+		if key == "manual-to-design|unknown-application|unknown_app" {
+			foundUnknown = true
+		}
+		if strings.Contains(key, "unresolved-") {
+			t.Fatalf("a step of an unknown application was reported as unresolved: %v", got)
+		}
+	}
+	if !foundUnknown {
+		t.Fatalf("checks = %v, want the unknown-application report", got)
+	}
+	if !contains(report.NotGenerated, "desk-operations", "receive", "manual-application-not-comparable") {
+		t.Fatalf("notGenerated = %+v", report.NotGenerated)
+	}
+}
+
+// TestCompareStatesScenarioStepIDCollisions fixes the concatenation boundary:
+// `manual-step` is not injective while both ids may carry hyphens, so a
+// collision is stated per step instead of letting the scenario reader fail on a
+// duplicate id or letting a later step overwrite an earlier one.
+func TestCompareStatesScenarioStepIDCollisions(t *testing.T) {
+	const first = `---
+manual: a-b
+application: order_entry
+---
+## 受付
+` + "```tei-ops-step\n" +
+		"| step id | action | expect | note |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| c | operation:order_entry.read.sales.order | ok | - |\n" +
+		"```\n"
+	const second = `---
+manual: a
+application: order_entry
+---
+## 照会
+` + "```tei-ops-step\n" +
+		"| step id | action | expect | note |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| b-c | operation:order_entry.read.sales.order | ok | - |\n" +
+		"```\n"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "one.ops.md"), []byte(first), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "two.ops.md"), []byte(second), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	reading, err := Read(root, DefaultOptions())
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	design, err := DesignFromWorkspace(referenceSpace)
+	if err != nil {
+		t.Fatalf("DesignFromWorkspace: %v", err)
+	}
+	report := Compare(reading, design)
+
+	if len(report.GeneratedScenarios) != 0 {
+		t.Fatalf("generated scenarios = %+v", report.GeneratedScenarios)
+	}
+	var reasons []string
+	for _, entry := range report.NotGenerated {
+		reasons = append(reasons, entry.Reason)
+	}
+	sort.Strings(reasons)
+	if len(reasons) != 2 || reasons[0] != "scenario-step-id-collision" || reasons[1] != "scenario-step-id-collision" {
+		t.Fatalf("notGenerated reasons = %v", reasons)
+	}
+}

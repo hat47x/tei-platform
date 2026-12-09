@@ -45,6 +45,10 @@ func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
 	if envelope.Result.SchemaVersion != OpsManualSchemaVersion || envelope.Result.Effect != "read-only" {
 		t.Fatalf("result identity = %q/%q", envelope.Result.SchemaVersion, envelope.Result.Effect)
 	}
+	// The record version is part of the contract a caller matches.
+	if OpsManualSchemaVersion != "tei.operations.operations-manual/v0" {
+		t.Fatalf("OpsManualSchemaVersion = %q", OpsManualSchemaVersion)
+	}
 	if len(envelope.Result.Reading.Manuals) != 1 {
 		t.Fatalf("manuals = %d, want 1", len(envelope.Result.Reading.Manuals))
 	}

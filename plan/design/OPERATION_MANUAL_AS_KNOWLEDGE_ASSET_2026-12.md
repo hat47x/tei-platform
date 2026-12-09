@@ -1,4 +1,4 @@
-# 運用手順書を知識資産として扱う：双方向整合性・仕様発掘・試験生成・生成AI運用支援
+﻿# 運用手順書を知識資産として扱う：双方向整合性・仕様発掘・試験生成・生成AI運用支援
 
 **位置づけ**：実装済みの一断面（2026-12-09）。`tei operations-manual` は読取り専用で、手順書を**知識資産として識別**し、Workspace が宣言する意味と**双方向に突き合わせ**、仕様の候補を提案し、既存の `tei-scenario-md` として試験案を生成し、生成 AI が依拠してよい**根拠**を返す。検査・候補・生成試験はすべて提案であり、Owner の意味受理、実行権限、Shared Acceptance ではない。
 
@@ -8,7 +8,7 @@
 
 ## 1. 目的と結論
 
-運用手順書・運用マニュアルは、設計文書にも DB にも現れない**運用の事実**（どの操作を、どの条件で、どの観察結果を期待して行うか）を持つ。TEI はこの事実を、意味の正本を複製せずに次の四つへ接続する。
+運用手順書・運用マニュアルは、設計文書にも DB にも現れない**運用の事実**（どの操作を、どの条件で、どの観察結果を期待して行うか）を持つ。TEI はこの事実を、意味の正本を複製せずに次の五つへ接続する。
 
 | 問い | この実装が返すもの | 返さないもの |
 | --- | --- | --- |
@@ -24,7 +24,7 @@
 
 | 対象 | 正本 | この実装が扱う内容 | 推論・昇格しない内容 |
 | --- | --- | --- | --- |
-| 操作・規則・クエリ・型 | Workspace の Source と受理済み意味 | 手順の step が名指す ID の解決、宣言の有無 | 手順書の記述からの意味の生成 |
+| 操作・規則・クエリ | Workspace の Source と受理済み意味 | 手順の step が名指す ID の解決、宣言の有無 | 手順書の記述からの意味の生成 |
 | 運用手順書 | 著者の Markdown 原文（`*.ops.md`） | 原文の digest、`manualRevision`、step の引用 | 手順書の内容の意味受理、原文の書き換え |
 | 業務結果（outcome） | 操作契約 | `expect=outcome:<name>` と契約の照合 | 手順書の期待からの契約の改変 |
 | 試験 | シナリオ試験の既存語彙 | `tei-scenario-md` への描画と解析 | 実行結果、合否、合否からの意味受理 |
@@ -51,9 +51,9 @@
 | `step id`（必須） | 手順書内で一意。引用・生成試験の step ID の元になる |
 | `action`（必須） | `<kind>:<target>`。`kind` は `operation`・`query`・`rule`・`manual`・`screen`・`ui`・`job` |
 | `expect` | `ok`、`outcome:<name>`、`-`（期待なし） |
-| `note` | 手順が依拠する条件・観察（仕様発掘の材料） |
+| `note` | 手順が依拠する条件・観察（仕様発掘の材料）。`-` は記載なしとして扱う |
 
-**閉じた失敗**：未知の列、解釈できない action、重複 step ID は、その表の行を取り込まずに `diagnostics` としてファイル・行番号付きで報告する。「読めなかった行を読んだことにする」ことをしない。`tei-ops-step` 以外のフェンスとフェンス外の散文は解釈しない（散文からの仕様抽出はこの断面では行わない）。
+**閉じた失敗**：未知の列、解釈できない action、重複 step ID は、その表の行を取り込まずに `diagnostics` としてファイル・行番号付きで報告する。「読めなかった行を読んだことにする」ことをしない。次の構造も拒否し、理由を残す：閉じないフェンス（`fence-unclosed`）より後の構造は読まない、最初の `##` より前の表（`step-table-outside-procedure`）は procedure に帰属させない、同じ manual ID の 2 冊目（`manual-id-duplicate`）は別資産として読まない。step ID の一意性は**手順書内**（表をまたぐ）で判定する。セル内の `|` は `\\|` と書く。`tei-ops-step` 以外のフェンスとフェンス外の散文は解釈しない（散文からの仕様抽出はこの断面では行わない）。
 
 ## 4. 双方向の整合性検証
 
@@ -69,7 +69,7 @@
 | `manual-to-design` | `manual-without-application` | Application を宣言しないため比較できない |
 | `design-to-manual` | `manual-gap` | 導出操作をどの手順も扱わない（**更新の候補点**であり欠陥判定ではない） |
 
-`manual-gap` は操作面の全導出操作を対象にする。手順書が扱わない操作（例：明細行だけを画面で扱わない運用）は正当に存在しうるため、これは「手順書を更新する候補」であって「手順書の欠陥」ではない。`checks` の件数・対象は独立した Expected で固定する（§8）。
+`manual-gap` は操作面の全導出操作を対象にする。手順書が扱わない操作（例：明細行だけを画面で扱わない運用）は正当に存在しうるため、これは「手順書を更新する候補」であって「手順書の欠陥」ではない。操作を「扱っている」と数えるのは `action=operation` の step がその操作 ID を名指す場合だけで、同じ業務を `query` や `manual` の step で行っていても `manual-gap` は残る（操作面の操作と step の action は別の語彙であるため）。`checks` の件数・対象は独立した Expected で固定する（§8）。
 
 ## 5. 仕様発掘（提案）
 
@@ -80,19 +80,19 @@
 | `undeclared-condition` | 宣言済みの操作を扱う step に `note` がある | その条件を validation／effect rule として宣言するか、step に宣言済み規則を注記するかを決める |
 | `undesigned-action` | step の action が `manual`・`screen`・`ui`・`job` | 宣言済み capability・画面・ジョブにすべきか、TEI の外の運用として記録するかを決める |
 
-未解決の操作を名指す step には条件候補を出さない。設計に対応する要素が無いため、条件を付ける先が無い（`unresolved-operation` が既に報告している）。候補 ID は `candidate-<種別>-<manual>-<step>` で安定し、根拠（manual・procedure・step・行）を必ず持つ。
+未解決の操作を名指す step には条件候補を出さない。設計に対応する要素が無いため、条件を付ける先が無い（`unresolved-operation` が既に報告している）。候補 ID は種別ごとに `candidate-condition-<manual>-<step>`（`undeclared-condition`）と `candidate-action-<manual>-<step>`（`undesigned-action`）で安定し、根拠（manual・procedure・step・行）を必ず持つ。
 
 ## 6. 試験生成（提案）
 
-`generatedScenarios` は、手順の step を既存の**シナリオ試験の語彙**（`tei-scenario-md` の `resolve-pattern`）に写す。次の写像だけを行う（推測で補わない）。
+`generatedScenarios` は、手順の step を既存の**シナリオ試験の語彙**（`tei-scenario-md` の `resolve-pattern`）に写す。次の写像だけを行う（推測で補わない）。`expect` が `ok`・`-`・空の step だけを生成対象にし、`outcome:<name>` など他の期待は生成しない（契約の outcome を Pattern の観測に読み替えないため）。
 
 | step の action | 条件 | 生成 |
 | --- | --- | --- |
-| `operation`（`kind=list`） | 対象 Data を読む `browse` Pattern がある | `pattern=<Pattern ID>`、`expect=browse:<data>,query:<Pattern の query>` |
+| `operation`（`kind=list`） | 対象 Data を読む `browse` Pattern があり、その Pattern が `query` を宣言している | `pattern=<Pattern ID>`、`expect=browse:<data>,query:<Pattern の query>` |
 | `operation`（`kind=read`） | 対象 Data を読む `record` Pattern がある | `pattern=<Pattern ID>`、`expect=record:<data>` |
-| `query` | そのクエリを束ねる `browse` Pattern がある | `pattern=<Pattern ID>`、`expect=browse:<data>,query:<query>` |
+| `query` | そのクエリを束ねる `browse` Pattern があり、その Pattern が `data` を宣言している | `pattern=<Pattern ID>`、`expect=browse:<data>,query:<query>` |
 
-生成物は `tei-scenario-md` のフェンス付き表として描画し、**既存のシナリオ読者（`internal/scenariotest`）で解析できたかを `parsed` に出す**。解析できない描画は生成器の不具合なので、生成物として出さず `parseError` に載せる。生成しなかった step は `notGenerated` に理由（`operation-kind-not-pattern-capable`・`no-record-pattern`・`no-browse-pattern`・`unresolved-operation` など）を必ず出し、黙って落とさない。**実行はしていない**（`notEvaluated` に `tests-not-run`）。
+生成物は `tei-scenario-md` のフェンス付き表として描画し、**既存のシナリオ読者（`internal/scenariotest`）で解析できたかを `parsed` に出す**。解析できない描画は生成器の不具合であり、`parsed:false` と `parseError` のまま同じ一覧に残して提案として使わない（自動で別の表に作り直さない）。生成しなかった step は `notGenerated` に理由（`operation-kind-not-pattern-capable`・`no-record-pattern`・`no-browse-pattern-for-query`・`unresolved-operation`・`expectation-is-not-a-pattern-observation`・`scenario-step-id-collision` など）を必ず出し、黙って落とさない。描画の step ID は `<manual>-<step>` で、両方に `-` を含められるため連結は単射でない。衝突した step は生成せず `scenario-step-id-collision` として報告する。読み取りの拒否（`diagnostics`）は `notGenerated` に混ぜず、`consistency.diagnostics` にそのまま出す。**実行はしていない**（`notEvaluated` に `tests-not-run`）。
 
 生成物が既存 CLI に受理されることは実測した（§8）：描画した Markdown を `tei scenario translate -scenario-md ... -workspace reference/workspace` に渡すと `tei.driver-scenario/v0` の Scenario 文書が生成され、Pattern ID は参照 Workspace の実在 Pattern を指す。
 
@@ -102,13 +102,13 @@
 
 - 各 step は `citation` を持ち、`operation`・`query`・`rule` は `declared` と、宣言内容（操作の kind・target・preconditions・outcomes、Pattern・Data、規則の有無）を出す。`manual`・`screen`・`ui`・`job` は「TEI が宣言する対象ではない」と明示する（`declared=false` と理由）。
 - `notDerived` は、この根拠が**持たない**事実を列挙する：操作の transport（route・verb・media type・security）は導出されない、実行時状態は観測しない、連絡先・当番は Workspace に無い、散文は解釈しない、outcome を宣言しない操作の一覧。
-- `refusalPolicy` は、`declared=false` や `notDerived` に当たる事実を**推測せず未知と答える**こと、操作を実行した・試験が通った・意味が受理されたと言わないこと、実行を指示しないことを固定する。
+- `refusalPolicy` は、`declared=false` や `notDerived` に当たる事実を**推測せず未知と答える**こと、操作を実行した・試験が通った・意味が受理されたと言わないこと、実行を指示しないことを、回答の規範として**渡す**（回答を強制・検証する機構は持たない）。手順書が 0 冊のときは `no-manual-read` を `notDerived` に加える。
 - `authorityLimits` は、この根拠が read-only で、実行権限・受理・受入れではないことを固定する。
 
 ## 8. 実装と独立Expected
 
 - 実装：`internal/opsmanual`（`manual.go` 読み取りと資産識別、`check.go` 双方向検査・候補・生成、`context.go` 根拠）、`cmd/tei/ops_manual.go`（`tei operations-manual`）、`testdata/operations-manual/order-entry/order-entry.ops.md`（試験用の手順書）。
-- 独立Expected：`internal/opsmanual/manual_test.go`（読み取り・拒否の各局面。期待は形式の規則から手で書いた）、`internal/opsmanual/check_test.go`（参照 Workspace と試験用手順書の突き合わせ。検査の集合・方向・対象、候補、生成 step の Pattern と expect、`citation` の `declared` を**実装の出力からではなく**手順書と Workspace の宣言から決めた）、`cmd/tei/operations_manual_test.go`（CLI 封筒・`ok`・Workspace の同定・失敗時の `INVALID_ARGUMENT`）。
+- 独立Expected：`internal/opsmanual/manual_test.go`（読み取り・拒否の各局面。期待は形式の規則から手で書いた）、`internal/opsmanual/check_test.go`（参照 Workspace と試験用手順書の突き合わせ。検査の集合・方向・対象、候補、生成 step の Pattern と expect、`citation` の `declared` を**実装の出力からではなく**手順書と Workspace の宣言から決めた）、`cmd/tei/operations_manual_test.go`（CLI 封筒・`ok`・Workspace の同定・失敗時の `INVALID_ARGUMENT`）、`manual_boundary_test.go`（2つ目のフェンス・procedure前の表・未閉フェンス・表をまたぐstep ID重複・manual ID重複・`\\|`）と`check_direction_test.go`（未知Applicationのstepを未解決として報告しない・scenario step ID衝突）。
 - 実測（2026-12-09、この checkout）：`go test ./internal/opsmanual` = ok、`go test ./cmd/tei -run 'TestOperationsManualCommand'` = ok、`go test ./cmd/tei -run 'TestSharedFlagNamesFollowTheDispatchTable|TestAcceptedCommandsMatchDiscovery|TestCommandCatalogReadOnlyDiscovery|TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion|TestContractDocumentCoversEveryAdvertisedCommand'` = ok、`go test ./cmd/tei -run 'TestDiscoverySchemaVersionsMatchActualResponses|TestAdvertisedOutputAgreesWithJSONContract|TestTextDefaultsDoNotEmitTheJSONEnvelope|TestEmptyStringArgumentsAreRejected|TestOmittedArgumentsKeepTheirDefault'` = ok。
 - 実 CLI の実測：`tei operations-manual -root testdata/operations-manual/order-entry -workspace reference/workspace` は `tei.cli.operations-manual/v0` の封筒で `ok:true`、手順書 1 冊・step 11、`checks` 8（`manual-to-design` 4・`design-to-manual` 4）、候補 5、生成シナリオ 1（3 step、`parsed:true`）、`notGenerated` 8 を返した。生成 Markdown を `tei scenario translate` に渡すと `tei.driver-scenario/v0` の Scenario 文書が返り、Pattern は参照 Workspace の実在 Pattern（`order_entry.recent_orders`・`order_entry.order_record`）を指した。
 
@@ -129,3 +129,6 @@
 2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。
 3. SHO の Writer と接続し、手順書の編集・レビュー・固定版を知識資産の identity として扱う。
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
+
+
+

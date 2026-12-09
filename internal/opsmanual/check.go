@@ -164,8 +164,11 @@ type Report struct {
 	Candidates         []Candidate         `json:"specificationCandidates"`
 	GeneratedScenarios []GeneratedScenario `json:"generatedScenarios"`
 	NotGenerated       []NotGenerated      `json:"notGenerated"`
-	NotEvaluated       []NotEvaluated      `json:"notEvaluated"`
-	AuthorityLimits    []string            `json:"authorityLimits"`
+	// Diagnostics are the read's refusals, carried next to the comparison so a
+	// refused table or row is not read as "the manual never declared it".
+	Diagnostics     []Diagnostic   `json:"diagnostics"`
+	NotEvaluated    []NotEvaluated `json:"notEvaluated"`
+	AuthorityLimits []string       `json:"authorityLimits"`
 }
 
 // Design is everything the comparison reads from the Workspace, gathered once
@@ -311,7 +314,9 @@ func Compare(reading Reading, design Design) Report {
 		}
 
 		for _, step := range manual.Steps {
-			report.Checks = append(report.Checks, checkStep(design, manual, step)...)
+			if applicationID != "" {
+				report.Checks = append(report.Checks, checkStep(design, manual, step)...)
+			}
 			if candidate, ok := candidateForStep(design, manual, step); ok {
 				report.Candidates = append(report.Candidates, candidate)
 			}
@@ -360,10 +365,23 @@ func Compare(reading Reading, design Design) Report {
 	for _, applicationID := range scenarioIDs {
 		steps := generatedByApplication[applicationID]
 		sort.Slice(steps, func(i, j int) bool { return steps[i].ScenarioStepID < steps[j].ScenarioStepID })
-		report.GeneratedScenarios = append(report.GeneratedScenarios, renderScenario(applicationID, steps))
+		kept, colliding := dropCollidingScenarioStepIDs(steps)
+		for _, duplicate := range colliding {
+			report.NotGenerated = append(report.NotGenerated, NotGenerated{
+				ManualID: duplicate.ManualID, Procedure: duplicate.Procedure, StepID: duplicate.StepID,
+				Action: "operation:" + duplicate.ManualID, Reason: "scenario-step-id-collision", Line: duplicate.Line,
+			})
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		report.GeneratedScenarios = append(report.GeneratedScenarios, renderScenario(applicationID, kept))
 	}
 
-	report.NotGenerated = append(report.NotGenerated, readingNotGenerated(reading)...)
+	if len(reading.Manuals) == 0 {
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{Code: "no-manual-read", Detail: "the read observed no manual, so the design-to-manual direction has nothing to compare"})
+	}
+	report.Diagnostics = append([]Diagnostic{}, reading.Diagnostics...)
 	if report.Checks == nil {
 		report.Checks = []Check{}
 	}
@@ -624,6 +642,25 @@ func renderScenarioMarkdown(scenarioID, applicationID string, steps []GeneratedS
 	}
 	builder.WriteString("```\n")
 	return builder.String()
+}
+
+// dropCollidingScenarioStepIDs removes the steps whose scenario step id is
+// produced by more than one source step. The concatenation `manual-step` is
+// unambiguous only while the ids do not split the same way in two places; a
+// collision is stated per step instead of being hidden by a later overwrite.
+func dropCollidingScenarioStepIDs(steps []GeneratedStep) (kept, colliding []GeneratedStep) {
+	counts := map[string]int{}
+	for _, step := range steps {
+		counts[step.ScenarioStepID]++
+	}
+	for _, step := range steps {
+		if counts[step.ScenarioStepID] > 1 {
+			colliding = append(colliding, step)
+			continue
+		}
+		kept = append(kept, step)
+	}
+	return kept, colliding
 }
 
 func reportNotEvaluated() []NotEvaluated {
