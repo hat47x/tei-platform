@@ -57,3 +57,38 @@ func TestLargeDocumentsHaveASectionIndex(t *testing.T) {
 			len(incomplete), strings.Join(incomplete, "\n  "))
 	}
 }
+
+// A heading like `## #387 final convergence` is an issue-reference label, not a
+// section a reader navigates by number: the anchor check reads the section number
+// from digits after `## `, and `#387` is not digits, so its fragment cannot be
+// verified. It is therefore neither required in the index nor counted as a
+// section, which keeps the completeness check and the anchor check from
+// contradicting each other.
+func TestSectionIndexIgnoresHashPrefixedHeadings(t *testing.T) {
+	lines := []string{
+		"# a",
+		"",
+		"## 節の索引",
+		"",
+		"- [1. 最初](#1-最初)",
+		"",
+		"## 1. 最初",
+		"本文",
+		"",
+		"## #387 final convergence",
+		"図のラベル",
+	}
+	sections, hasIndex, indexed := readSectionsAndIndex(lines)
+	if !hasIndex {
+		t.Fatal("the index was not recognised")
+	}
+	for _, section := range sections {
+		if strings.HasPrefix(section, "#") {
+			t.Fatalf("a hash-prefixed heading was counted as a section: %q", section)
+		}
+	}
+	doc := largeDocument{sections: sections, hasSectionIndex: hasIndex, indexedSlugs: indexed}
+	if unlisted := doc.unlistedSections(); len(unlisted) != 0 {
+		t.Fatalf("the hash-prefixed heading was required in the index: %v", unlisted)
+	}
+}
