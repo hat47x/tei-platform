@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/application"
+	"tei/internal/core"
 	"tei/internal/ir"
 )
 
@@ -191,5 +193,53 @@ func TestDataLinkageOmitsTheFieldWithoutAFilter(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "applicationFound") {
 		t.Fatalf("applicationFound appears although no filter was given: %s", encoded)
+	}
+}
+
+// TestDeclaredApplicationWithNoResultsIsStillFound pins which input answers
+// the question: applicationFound is read from the Workspace's application
+// declarations, not from the size of the derived result. A World that declares
+// an application which reaches no capability, pattern or database alias must
+// answer true with empty content — a future change that derives the answer
+// from result counts would flip this and be caught here.
+func TestDeclaredApplicationWithNoResultsIsStillFound(t *testing.T) {
+	// The World declares one application whose semantic uses name a namespace
+	// that does not exist, so nothing can be derived from it.
+	world := ir.World{
+		Applications: []application.Application{{
+			ID:           "declared.empty",
+			SemanticUses: []core.CanonicalID{"namespace.not.declared"},
+		}},
+	}
+
+	surface := DeriveIntegrationSurface(world, "declared.empty")
+	if surface.ApplicationFound == nil || !*surface.ApplicationFound {
+		t.Fatalf("integration-surface: applicationFound=%v, want true for a declared application with no results", surface.ApplicationFound)
+	}
+	if len(surface.Connections) != 0 || surface.Declarations.EffectRules != 0 {
+		t.Fatalf("integration-surface: the declared-but-empty application must yield empty content, got connections=%d effectRules=%d",
+			len(surface.Connections), surface.Declarations.EffectRules)
+	}
+
+	envelope := DeriveEventEnvelopeSurface(world, "declared.empty")
+	if envelope.ApplicationFound == nil || !*envelope.ApplicationFound {
+		t.Fatalf("event-envelope: applicationFound=%v, want true for a declared application with no results", envelope.ApplicationFound)
+	}
+	if len(envelope.Events) != 0 || envelope.Declarations.Patterns != 0 {
+		t.Fatalf("event-envelope: the declared-but-empty application must yield empty content, got events=%d patterns=%d",
+			len(envelope.Events), envelope.Declarations.Patterns)
+	}
+
+	linkage := DeriveDataLinkageSurface(world, "declared.empty")
+	if linkage.ApplicationFound == nil || !*linkage.ApplicationFound {
+		t.Fatalf("data-linkage: applicationFound=%v, want true for a declared application with no results", linkage.ApplicationFound)
+	}
+	if len(linkage.Links) != 0 {
+		t.Fatalf("data-linkage: the declared-but-empty application must yield no links, got %d", len(linkage.Links))
+	}
+	// The declaration count says the declared application was examined: it
+	// reached no alias, and the count names it as read rather than skipping it.
+	if linkage.Declarations.Applications != 1 {
+		t.Fatalf("data-linkage: applications=%d, want 1 (the declared application was examined)", linkage.Declarations.Applications)
 	}
 }
