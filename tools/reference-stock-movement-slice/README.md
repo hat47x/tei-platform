@@ -179,6 +179,26 @@ effect-rule stock.stock_count.adjusts_on_hand {
 - **負例**: 空きの計算から `reserved` を外す（二重引当を許す）と、同時引当の事例が `placed=2, want exactly 1` で **FAIL** する。排他が測定対象であることを固定した。
 - **実装で踏んだ契約**: 境界の適用関数は資源ごとに1つなので、`payload` の `kind` が place / release を名指す。また資源の版は資源ごとに1つなので、**同時提出は一方が競合になり、呼ぶ側が版を読み直して再提出する**（試験の `placeWithRetry` がその呼ぶ側の作法を行う）。業務の答えは常に表の読みから照合する。
 
+## 引当のライフサイクルを閉じる：出荷が消費し、解放が待ちを繰り上げる
+
+#6085 の決着（place・waiting・placed・release）に続き、ライフサイクルの残り2面を足す。**受注側（別セッションの受注確定スライスが扱う確定）と在庫側の鎖の継ぎ目**がここで閉じる。
+
+**(A) 出荷が引当を消費する。** 出荷（out の出入庫）がどの引当を出荷したかを名指すと（`movement` の `reservationId`）、**同じ取引の中**で現在高と引当を一緒に減らし、引当を `fulfilled` にする。goods が出たのに hold が残る状態、またはその逆を作らない。宣言は effect rule `stock.movement.consumes_reservation`（`in-transaction`・via `stock.reservation.consume`・`on-failure reject`）。出荷は引当の全量を一度に出す（部分出荷は宣言していない）。数量の不一致・waiting な引当の出荷は業務拒否で、出荷も一緒に戻る。
+
+**(B) 解放が待ちを繰り上げる。** 解放で空きが生まれたら、**同じ取引の中**で入荷と同じ受付順（`reservation_id` 昇順）・追い越しなしの消化を行う（effect rule `stock.reservation.release.fulfills_waiting`）。解放で生まれた空きが次の入荷まで待つ状態を作らない。
+
+**実測（実PostgreSQL 17.12・使い捨てDB）:**
+
+| 事例 | 期待（規則の意味と Seed から手で決めた） | 結果 |
+| --- | --- | --- |
+| 引当49（placed）を解放 | `cancelled`。生まれた空きで**待ちの 502 が同じ取引で placed**（受付順）。`reserved` は 50→2 | PASS |
+| 引当10（placed）の出荷（movement が名指す） | `fulfilled`。**on_hand 100→90 と reserved 10→0 が一緒に動く** | PASS |
+| 同じ引当を再度出荷 | 業務拒否（state は fulfilled）。**出荷の行も残らない** | PASS |
+
+- **負例（消費）**: 消費が hold を減らさず fulfilled だけにすると、出荷の事例が `reserved="10", want 0` で **FAIL** する。
+- **負例（繰り上げ）**: 解放が待ちの列をスキップすると、解放の事例が **FAIL** する。
+- 消費の宣言により、出入庫の表に任意の `reservation_id` 列が加わった（persistence・生成DDL・スライスの fixture が追随）。
+
 ## 宣言と実書込みは同じ能力を指している（縦断）
 
 スライスが呼ぶ能力は、在庫台帳が宣言する能力と**名前も effect も**同じでなければならない。ずれても他の試験は通ってしまう（どれも Workspace を読まないため）ので、`capability_contract_test.go` が読む。
@@ -233,6 +253,7 @@ TEI_STOCK_MOVEMENT_PG_DSN='...' ./sms -mode record -movement 201 -warehouse 1 \
 - **製品のCLI・Studio・Webからの書込みではない。** このスライスは `effectcommit.Runner` を直接呼ぶ参照ツールである。
 - **在庫の現在高の更新は、所有者の処理が行う。** 製品CLI・Studioが `in-transaction` の effect rule を適用する経路は無い（`RunEffect` は `after-commit`／`compensation` だけを扱い、`in-transaction` は拒否する）。宣言は読め、投影もされるが、実行は能力の実装が同じ取引の中で行う——このスライスの所有者の処理がそうしている。
 - **派生と補償の両方ではない。** 現在の実装は「記録と現在高を同じ取引で書き、失敗すれば両方とも戻す」**原子的な更新**である。`after-commit` のように記録の後で別取引で現在高を動かす派生や、記録=":成功"だが現在高の更新が失敗したときの補償（取り消し記録）は実装していない。
+- **出荷は引当の全量を一度に出す。** 部分出荷（引当の一部だけ出荷し、残りを placed に保つ）は宣言していない。
 - **本番の権限・認可・耐久性を確かめていない。** 所有者のルーチンは固定フィクスチャで、配備先が設置・検証するもの。`Grant` の実値もこのスライスが渡す。
 - **並行実行を確かめていない。** 1接続・逐次のみ。
 - **製品の Application Pattern（command）への接続は宣言済み。** `stock_ledger.record_movement`（command Pattern）と `realize stock.movement.record with custom go` が Workspace にあり（PR #7244）、契約の試験（`capability_contract_test.go`）が宣言と書込みの一致を確かめる。実書込み自体はこのスライスが Runner を直接呼ぶ参照実装である。

@@ -16,7 +16,7 @@ func TestWrapInvokerRefusesAnAuthorizationContribution(t *testing.T) {
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	inner := command.Invoker{Authorizer: command.ReferenceAuthorizer{}}
-	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan})
+	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if err == nil {
 		t.Fatal("WrapInvoker() error = nil, want an authorization conflict: the wrapped boundary already owns the authorization decision")
 	}
@@ -41,7 +41,7 @@ func TestWrapInvokerAcceptsAuthenticationAndInspectionGuards(t *testing.T) {
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	inner := command.Invoker{Authorizer: command.ReferenceAuthorizer{}}
-	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan})
+	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if err != nil {
 		t.Fatalf("WrapInvoker() error = %v, want nil", err)
 	}

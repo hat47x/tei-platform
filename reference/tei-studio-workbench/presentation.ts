@@ -76,6 +76,92 @@ function sourceRef(value: unknown): { kind: string; id: string } {
   return { kind: v.sourceKind, id: v.sourceID };
 }
 /** Keeps only source metadata approved for the read-only Workbench view. */
+// The standard-recipe composition status (`tei recipes`, rule v6) read for a
+// Workbench section. The boundary it must keep on screen: `usable` is a
+// derivation reading, never a permission to run; `rank` is a coverage order,
+// never a business priority; and a filtered report counts within its filter,
+// which its basis says.
+export type RecipesReport = {
+  rule: string;
+  application: string;
+  compositions: { data: string; state: string; operations: string[] }[];
+  unreached: { pattern: string; reason: string; next: { kind: string; subject: string; where: string } | null }[];
+  proposals: { rank: number; kind: string; subject: string; where: string; clears: string[]; basis: string }[];
+  summary: { usable: number };
+};
+
+export function readRecipesReport(raw: unknown): RecipesReport {
+  const value = record(raw);
+  const requiredLimits = ["composition-status-is-not-execution-authority"];
+  const limits = value.authorityLimits;
+  if (value.effect !== "read-only" ||
+      value.schemaVersion !== "tei.operations.standard-recipes/v0" ||
+      !Array.isArray(limits) ||
+      !requiredLimits.every((limit) => limits.includes(limit)))
+    throw Error("INVALID_RECIPES_RESPONSE");
+  const rule = typeof value.rule === "object" && value.rule !== null &&
+    typeof (value.rule as Record<string, unknown>).version === "string"
+    ? (value.rule as Record<string, unknown>).version as string
+    : "";
+  const compositions = (Array.isArray(value.compositions) ? value.compositions : []).map((raw) => {
+    const composition = record(raw);
+    const state = typeof composition.state === "string" ? composition.state : "";
+    if (state !== "usable" && state !== "partial" && state !== "blocked")
+      throw Error("INVALID_RECIPES_RESPONSE");
+    const operations = Array.isArray(composition.operations)
+      ? composition.operations.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    if (state === "usable" && !(operations.includes("list") && operations.includes("read")))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    if (state === "blocked" && operations.length !== 0)
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return { data: typeof composition.data === "string" ? composition.data : "", state, operations };
+  });
+  const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw) => {
+    const entry = record(raw);
+    const reason = typeof entry.reason === "string" ? entry.reason : "";
+    const next = entry.next === undefined || entry.next === null ? null : record(entry.next);
+    if (next !== null && (typeof next.kind !== "string" || typeof next.subject !== "string"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      pattern: typeof entry.pattern === "string" ? entry.pattern : "",
+      reason,
+      next: next === null ? null : {
+        kind: next.kind as string,
+        subject: next.subject as string,
+        where: typeof next.where === "string" ? next.where : "",
+      },
+    };
+  });
+  const proposals = (Array.isArray(value.proposals) ? value.proposals : []).map((raw) => {
+    const proposal = record(raw);
+    const rank = proposal.rank;
+    if (typeof rank !== "number" || !Number.isInteger(rank) || rank < 1)
+      throw Error("INVALID_RECIPES_RESPONSE");
+    const basis = typeof proposal.basis === "string" ? proposal.basis : "";
+    if (!basis.includes("not which work matters first"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      rank,
+      kind: typeof proposal.kind === "string" ? proposal.kind : "",
+      subject: typeof proposal.subject === "string" ? proposal.subject : "",
+      where: typeof proposal.where === "string" ? proposal.where : "",
+      clears: Array.isArray(proposal.clears)
+        ? proposal.clears.filter((entry): entry is string => typeof entry === "string")
+        : [],
+      basis,
+    };
+  });
+  const summary = record(value.summary);
+  return {
+    rule,
+    application: typeof value.application === "string" ? value.application : "",
+    compositions,
+    unreached,
+    proposals,
+    summary: { usable: typeof summary.usable === "number" ? summary.usable : 0 },
+  };
+}
 export function readXeadObservation(raw: unknown): XeadObservation {
   const value = record(raw), observation = record(value.observation);
   const limits = value.authorityLimits;

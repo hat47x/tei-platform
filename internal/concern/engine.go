@@ -207,13 +207,6 @@ type Engine struct {
 // observers as skipped-unresolved and reports the effect as unknown.
 func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result, error) {
 	operation = operation.copy()
-	if base == nil {
-		return Result{Operation: operation.withoutReads(), Records: []Record{}, Transaction: TransactionNone, Limits: AuthorityLimits()}, newError(
-			"CONCERN_BASE_REQUIRED",
-			"no protected operation was supplied; a chain without an operation would report coverage it does not have",
-			nil, failure.BusinessRejection, failure.NotRetryable, false,
-		)
-	}
 	clock := e.Now
 	if clock == nil {
 		clock = time.Now
@@ -221,11 +214,23 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 	contributions := e.Plan.contributions
 	records := prepareRecords(contributions)
 
+	// A missing protected operation is refused, but every declaration still gets
+	// its not-reached record and the sink sees them: "the chain could not run"
+	// must not be reported as "the chain had nothing to do".
+	if base == nil {
+		result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionNone}
+		return e.finish(ctx, result, newError(
+			"CONCERN_BASE_REQUIRED",
+			"no protected operation was supplied; a chain without an operation would report coverage it does not have",
+			nil, failure.BusinessRejection, failure.NotRetryable, false,
+		))
+	}
+
 	// A declared transaction that the caller cannot open is refused before any
 	// contribution runs. The refusal is not hidden behind guards that would
 	// otherwise run first: a declaration the engine cannot honour is a
 	// configuration gap, not a business refusal.
-	if e.Plan.RequiresUnitOfWork() && e.UnitOfWork == nil {
+	if e.Plan.RequiresUnitOfWork() && (e.UnitOfWork == nil || isNilValue(e.UnitOfWork)) {
 		result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionNone}
 		return e.finish(ctx, result, newError(
 			"CONCERN_TRANSACTION_UNAVAILABLE",
@@ -314,6 +319,17 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 				err, failure.TechnicalFailure, failure.Retryable, false,
 			))
 		}
+		// A unit of work that returns no transaction leaves the declared boundary
+		// unstarted. Running the operation anyway would report a committed run
+		// with no transaction, so the boundary is refused before the effect.
+		if opened == nil || isNilValue(opened) {
+			result := Result{Operation: operation.withoutReads(), Records: records, Transaction: TransactionBeginFailed}
+			return e.finish(ctx, result, newError(
+				"CONCERN_TRANSACTION_BEGIN_FAILED",
+				"the unit of work returned no transaction; the declared boundary cannot be honoured",
+				nil, failure.TechnicalFailure, failure.Retryable, false,
+			))
+		}
 		transaction = opened
 	}
 
@@ -324,8 +340,10 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 	operationTransaction := false
 	if transaction != nil {
 		if provider, ok := transaction.(ContextTransaction); ok {
-			baseContext = provider.TransactionContext(ctx)
-			operationTransaction = true
+			if bound := provider.TransactionContext(ctx); bound != nil {
+				baseContext = bound
+				operationTransaction = true
+			}
 		}
 	}
 	outcome, baseErr := base(baseContext)
@@ -450,7 +468,7 @@ func (e Engine) handle(ctx context.Context, contribution Contribution, operation
 		deliveryErr := newError(
 			"CONCERN_DELIVERY_INVALID",
 			"the contribution reported a delivery state this vocabulary does not declare",
-			err, failure.TechnicalFailure, failure.NotRetryable, false,
+			err, failure.TechnicalFailure, failure.LookupFirst, true,
 		)
 		if classified, ok := failure.AsFailure(err); ok {
 			effectUnknown := uncertainFailureMarker(classified)
@@ -498,7 +516,7 @@ func mayWarn(err error) bool {
 // finish emits the records and combines the result with the run's failure.
 func (e Engine) finish(ctx context.Context, result Result, err error) (Result, error) {
 	result.Limits = AuthorityLimits()
-	if e.Sink == nil {
+	if e.Sink == nil || isNilValue(e.Sink) {
 		return result, err
 	}
 	if sinkErr := e.Sink.Emit(ctx, result.Records); sinkErr != nil {
