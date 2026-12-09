@@ -350,3 +350,25 @@ func TestRegistryV2ChecksSourceListShape(t *testing.T) {
 		})
 	}
 }
+
+func TestRegistryV2RequiresTheDeclaredSourceInActiveBuildPins(t *testing.T) {
+	declared := GoBuildSource{Path: "entry.go", Digest: digest([]byte("declared source"))}
+	support := GoBuildSource{Path: "support.go", Digest: digest([]byte("support source"))}
+	for _, language := range []string{LanguageGo, LanguageWasm, LanguageWasi} {
+		t.Run(language, func(t *testing.T) {
+			entry := RegistryEntry{
+				ID: "example", Version: "1", Status: RegistryActive, Language: language,
+				SourceDigest: declared.Digest, GoSourceFiles: []GoBuildSource{support},
+			}
+			registry := Registry{Schema: RegistrySchemaV2, Entries: []RegistryEntry{entry}}
+			if err := validateRegistryEntries(registry); err == nil ||
+				!strings.Contains(err.Error(), "goSourceFiles must include the declared sourceDigest") {
+				t.Fatalf("unbound declared source: %v", err)
+			}
+			registry.Entries[0].GoSourceFiles = []GoBuildSource{declared, support}
+			if err := validateRegistryEntries(registry); err != nil {
+				t.Fatalf("declared source and support source: %v", err)
+			}
+		})
+	}
+}
