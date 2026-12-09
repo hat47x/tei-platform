@@ -65,6 +65,22 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+## 復旧・失敗時と operations-timeline を突き合わせる
+
+失敗時の把握と復旧の手順を、`operations-timeline` が読む記録種別（run-log・effect-journal・access-journal・issue-log・operation-log）と対応付ける。
+
+- `fail:<operation-id>`: その操作の失敗時の記載（失敗したという主張ではない）。
+- `recover:<record-kind>:<operation-id>`: 復旧を決めるために読む記録種別。
+
+| 結果 | 意味 |
+| --- | --- |
+| `unknown-record-kind` | 記録種別が `operations-timeline` の語彙に無い |
+| `recovery-without-failure` | 復旧 step はあるが、その操作の失敗時の記載が無い（片側だけ） |
+| `failure-procedure-gap` | effect を持つ操作に、失敗時・復旧のどちらの step も無い（候補点） |
+
+`consistency.failureProcedures` に operation・effects・被覆・読む記録種別を出す。**gap の単位は effect を持つ操作**で、effect の無い操作の失敗手順を要求しない。生成AIの根拠では `citation` が effects・`recordKinds` を示し、`notDerived` の `timeline-not-read` で「観測された事実は無く、手順の期待だけ」と明示する。
+
+journal の読み取り・復旧・再送・照会はこのコマンドでは行わない。`fail:` が無いことを「失敗しない」と読まない。
 ## 帳票・媒体と突き合わせる（`report-issue` など）
 
 帳票の発行・再発行・訂正の手順は、Workspace が宣言する pattern と print-template に対して行う。
