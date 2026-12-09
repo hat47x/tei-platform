@@ -293,6 +293,20 @@ func TestComposeCapacityCategory(t *testing.T) {
 	}
 }
 
+// The plan summary is a count of the same answers the targets carry: it must
+// equal a walk of Targets, and the order-entry sheet's counts are pinned by hand.
+func TestComposePlanSummary(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	want := PlanSummary{Targets: 3, Satisfied: 10, Unsatisfied: 0, Unsupported: 0, Unresolved: 2}
+	if plan.Summary != want {
+		t.Fatalf("summary = %#v, want %#v", plan.Summary, want)
+	}
+	derived := summarizePlan(plan)
+	if derived != plan.Summary {
+		t.Fatalf("summary is not derived from the targets: %#v vs %#v", plan.Summary, derived)
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})
