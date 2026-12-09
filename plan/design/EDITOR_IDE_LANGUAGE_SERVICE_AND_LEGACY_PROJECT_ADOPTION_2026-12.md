@@ -139,7 +139,7 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 2. TEIのWorkspaceを隣に置いても、`dotnet build`の入力が変わらないこと。
 3. `TeiFailure`相当の失敗契約をC#へ写したとき、業務拒否と技術障害が別の軸で出ること（Java側の`TeiFailure.java.tmpl`と同じ四軸）。
 
-### 5.5 委譲方式の設計（設計・未検証）
+### 5.5 委譲方式
 
 併存で一致した検査を、**既存コードの一つの入口をTEI経由に変える**形へ進める。既存コードの本体は変更しない。変わるのは、その入口を呼ぶ箇所だけである。
 
@@ -148,7 +148,7 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 3. **比較期間の記録は実行記録（`internal/runlog`）へ書く。** 観測（D0）が読める形である。観測が、TEIの答えと既存の答えが一致した試行を返す。
 4. **一致が続いたこと（試行の回数と期間）を、次の段階（生成）へ進める根拠にする。** 観測の`Complete`が真で、比較の不一致が記録されていないことが根拠である。
 
-実行する環境が用意できた時点で、最初に確かめるのは**Javaの併存例の`legacy.QuantityCheck`を、TEIのOperation呼出しへ一行変えること**である。Javaは動く（Temurin 11.0.20.1）ので、この段階はこの環境でも実行できる。`examples/legacy-java-adoption/`の検収（手順5）が通っていることが前提である。
+**この段階は実行例がある**：[`examples/legacy-java-adoption/`](../../examples/legacy-java-adoption/README.md) の `delegation_test.go` が、上の4段階を確かめる（宣言・入口の変更・比較期間の記録・一致の確認）。Javaは動く（Temurin 11.0.20.1）。併存の検収（手順5）が通っていることが前提である。
 
 #### 5.4.2 E2の実IDE経由の適用の設計（設計・未検証）
 
@@ -214,7 +214,8 @@ public sealed record TeiFailure(
 - **動く（D0、ブレークポイント相当の停止）**：`internal/execution.Breakpoints` が、**どの操作の前で止めるか**を名指す（行番号ではなく操作単位）。CLI入口は `tei run-plan -execute -breakpoint <operation>`（繰返し可能）である。**boundaryは止まった操作を1度も実行しない**（`PlanRunRequest.Breakpoints` の試験が確かめた）。`RunPlanWithBreakpoints` が止まり、**recordはそこまでに動いたStepを保持する**ので、同じrun keyで再実行すれば止まった位置の続きから始まる。止まったStepのdetailは「ブレークポイントで止まった」ことを名指し、**操作が拒んだのと区別できる**。呼出し側自身の停止理由はそのまま保たれる（ブレークポイントに付け替えない）。
 - **動く（D0、読んだ入力の型）**：`reads` が**宣言済み入力の型**を運ぶ（`std.identifier`・`std.text` など。capabilityの宣言そのもの）。**値と並べて型がある**のは、デバッガの変数ペインと同じ形である。この項目が存在する前に記録されたreadsには型が無く、それは「未記録」であり「型無し」ではない。
 - **動く（D0、判定の中身）**：`decision` が、**その操作が決めたこと**をboundary自身の言葉で運ぶ。capabilityが宣言して適用した効果（`effectKind`・`effectData`）と、独立観測の確認（`persistence`）。**デバッガのスタック相当は、フレームとその変更を示すものであり、これはStepごとのそれである。** リクエストで失敗したStepは決定を持たず、それは「決定なし」であり「決定不明」ではない。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（§5.4.2に設計。CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の委譲の実装（§5.5に設計）と生成・C#の実行。
+- **動く（E3、委譲）**：`examples/legacy-java-adoption/delegation_test.go` が、§5.5の委譲方式を確かめる。検査をCapability・Pattern・RunPlanとして宣言し、呼出しをTEIのコマンド境界（`RunPlanThroughCommands`）へ変え、**判定の中身は既存のlegacy Javaへの委譲として残す**（`delegatingJavaExecutor`）。比較期間の記録は実行記録へ書き（読んだ入力は型付き）、観測が読んで一致を返す。語彙の写し（`not-satisfied`→`not_satisfied`）はadapterが運ぶ。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（§5.4.2に設計。CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の生成（委譲の次の段階）・C#の実行。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 
