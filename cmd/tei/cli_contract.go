@@ -90,17 +90,17 @@ type cliCommandRecord struct {
 
 func commandCatalog() cliCommandCatalog {
 	commands := []cliCommandRecord{
-		{Name: "version", Effect: "read-only", Required: []string{"no flags are required"}, Optional: []string{"-json"}, Output: "text; json when -json", SchemaVersion: versionResponseSchemaVersion, JSONContract: "enveloped", SuccessShape: "envelope"},
+		versionCommandDecl.record(),
 		{Name: "model catalog", Effect: "read-only", Required: []string{"-workspace"}, Optional: []string{"-namespace"}, Output: "json", SchemaVersion: "tei.cli.model/v0", JSONContract: "enveloped"},
 		{Name: "model overview", Effect: "read-only", Required: []string{"-workspace"}, Optional: []string{"-limit", "-expected-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.model-overview/v0", JSONContract: "enveloped"},
 		{Name: "model locate", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id"}, Optional: []string{"-limit", "-expected-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.model-locate/v0", JSONContract: "enveloped"},
 		{Name: "model search", Effect: "read-only", Required: []string{"-workspace"}, Optional: []string{"-term (required unless -kind is given)", "-kind", "-limit", "-offset"}, Output: "json", SchemaVersion: "tei.cli.model-search/v0", JSONContract: "enveloped", ArgumentValues: valueSets("model search"), ArgumentType: valueTypes("model search")},
 		{Name: "model document-draft", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id"}, Optional: []string{"-relation-id", "-title"}, Output: "json", SchemaVersion: "tei.cli.model-document-draft/v0", JSONContract: "enveloped"},
 		{Name: "model document-reconcile", Effect: "read-only", Required: []string{"-workspace", "-draft"}, Output: "json", SchemaVersion: "tei.cli.model-document-reconcile/v0", JSONContract: "enveloped"},
-		{Name: "workspace-files", Effect: "read-only", Required: []string{"-workspace"}, Output: "json", SchemaVersion: "tei.cli.workspace-files/v0", JSONContract: "enveloped"},
+		workspaceFilesCommandDecl.record(),
 		{Name: "recipes", Effect: "read-only", Required: []string{"-workspace"}, Optional: []string{"-application"}, Output: "json; one composition per Data the standard derivation carries, with its declarations, its gaps and one next step", SchemaVersion: "tei.cli.recipes/v0", JSONContract: "enveloped"},
-		{Name: "settings-sheets", Effect: "read-only", Required: []string{"-workspace"}, Output: "json; declared settings structure and value owner only, no current value, deployment configuration, or secret", SchemaVersion: "tei.cli.settings-sheets/v0", JSONContract: "enveloped"},
-		{Name: "messages", Effect: "read-only", Required: []string{"-workspace"}, Output: "json; declared message structure, source texts and delegated language columns only, no current translation or fallback result", SchemaVersion: "tei.cli.messages/v0", JSONContract: "enveloped"},
+		settingsSheetsCommandDecl.record(),
+		messagesCommandDecl.record(),
 		{Name: "external-candidates", Effect: "read-only", Required: []string{"-evidence-path", "-tool-version", "-observation-id", "-relation-id"}, Optional: []string{"-expected-evidence-id", "-expected-received-digest", "-expected-source-revision"}, Output: "json; saved local Evidence only, no remote path/disclosure authority", SchemaVersion: "tei.cli.external-candidates/v0", JSONContract: "enveloped"},
 		{Name: "inspect", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id"}, Optional: []string{"-expected-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.inspect/v0", JSONContract: "enveloped", ArgumentValues: valueSets("inspect"), ArgumentType: valueTypes("inspect")},
 		{Name: "inspect-rule-dependencies", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id"}, Optional: []string{"-expected-fingerprint"}, Output: "json; declared direct reads only, transitive dependencies unknown; not actual reads or disclosure authority", SchemaVersion: cliRuleDependencySchema, JSONContract: "enveloped", ArgumentValues: valueSets("inspect-rule-dependencies"), ArgumentType: valueTypes("inspect-rule-dependencies")},
