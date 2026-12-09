@@ -136,6 +136,17 @@
 - journal の読み取り・復旧の実行・結果不明からの照会/再送（#5818 の判断）はこのコマンドでは行わない。
 
 独立Expectedは `internal/opsmanual/check_recovery_test.go` が固定する（reference Workspace の effect 操作4件、fixture 9 step、checks 4件（`unknown-record-kind`・`unresolved-operation`・`recovery-without-failure`・`failure-procedure-gap`）と manual-gap、`failureProcedures` の被覆と `recordKinds`、`timeline-not-read`、effect 操作が無い Workspace での `no-effect-operation`）。対象Issueは [#8157](https://github.com/hat47x/tei-platform/issues/8157)、関連は結果不明・復旧・障害調査の [#5818](https://github.com/hat47x/tei-platform/issues/5818)・[#5876](https://github.com/hat47x/tei-platform/issues/5876)・[#6082](https://github.com/hat47x/tei-platform/issues/6082)。
+### 4.5 実DB経路での期待⇔挙動（2026-12-10 追加）
+
+生成試験の実行（§4.4）は pinned 静的経路（pattern解決）まで。実DBの行に対する挙動は、既存の実PostgreSQL受入の流儀で別に観測する。
+
+- `cmd/tei/operations_manual_real_db_test.go` は `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` でゲートする（未設定は skip。CI は DSN 名指しの skip を失敗させる）。
+- 宣言由来の DDL（`desired-schema`）と Seed（`testdata/destination-order-change/`）を投入し、`tei view -application order_entry -pattern order_entry.recent_orders` を**実DB**で実行する。
+- 期待は Seed と Query の `ORDER BY ordered_at DESC` から**手で決めた独立Expected**（3行・順序・status・total）。CLI 出力からコピーしない。
+- 手順書を `opsmanual.Read` で読み、`list-orders` step の `expect: ok` を実DBの一覧挙動と対応づける。**それ以外の step は「not observed in this read-only browse path」として差を記録**し、沈黙を満たされた期待と読まない。
+- 観測するのは**一覧（browse）の読取り経路だけ**。作成・更新・Effect・通知・外部作用は実行しない。
+
+独立Expectedは `cmd/tei/operations_manual_real_db_test.go` が固定する（行の値・順序・perRow、入力の `list-orders` step の期待成立、他の step すべての未観測記録）。CIは `.github/workflows/tei-operations-manual-postgres-ci.yml` が使い捨てPostgreSQLで実行し、DSN未達のskipを失敗させる。対象Issueは [#8227](https://github.com/hat47x/tei-platform/issues/8227)。
 
 ## 5. 仕様発掘（提案）
 
@@ -203,7 +214,7 @@
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
 5. 規程ガバナンスの決定表を実記録（実DB）で実行し、手順書の期待（`control-required` など）と実挙動の差を記録する（#8017・#8125）。
 6. 復旧・失敗時の step を `operations-timeline` の記録種別と対応付け、生成AI根拠で「観測された事実」と「手順の期待」を分ける（#5818・#5876・#6082）。→ **2026-12-09 実装済み（§4.3）**。次は実 journal を読んだ観測事実を根拠へ足す。
-7. 帳票の発行 envelope と再発行・訂正を実CLIで実行し、手順の期待と実挙動の差を記録する（#8153）。
+7. 帳票の発行 envelope と再発行・訂正を実CLIで実行し、手順の期待と実挙動の差を記録する（#8153）。\n8. 実DB経路を一覧の読取りから作成・更新・Effectへ広げ、手順書の期待と実挙動の差を記録する（#8227）。
 
 
 
