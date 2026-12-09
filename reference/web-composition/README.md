@@ -4,6 +4,38 @@
 
 担当課題は[#1043](https://github.com/hat47x/tei-platform/issues/1043)です。設計の背景と既存機構との分担は[Webアプリケーション構成キットの設計候補](../../plan/design/WEB_APPLICATION_COMPOSITION_DESIGN.md)を参照してください。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [内容](#内容)
+- [実行方法](#実行方法)
+- [この試作が保証しないこと](#この試作が保証しないこと)
+- [次の検証](#次の検証)
+- [E2：Go製HTTP Hostの最小参照実装](#e2go製http-hostの最小参照実装)
+- [既存First Web Targetとの接続に先立つ境界確認](#既存first-web-targetとの接続に先立つ境界確認)
+- [E2接続調査：実行入口の確認](#e2接続調査実行入口の確認)
+- [E2追跡：Runner内部の認証・認可](#e2追跡runner内部の認証認可)
+- [E2.1：認証済み主体のAction引渡し（2026-10-10）](#e21認証済み主体のaction引渡し2026-10-10)
+- [E1追試と依存経路検査の強化（2026-10-10）](#e1追試と依存経路検査の強化2026-10-10)
+- [E2.2：既存の業務認可Capabilityへの接続（2026-10-10）](#e22既存の業務認可capabilityへの接続2026-10-10)
+- [E2.3：資格情報を再送しないSession専用Runner（2026-10-10）](#e23資格情報を再送しないsession専用runner2026-10-10)
+- [E2.4：既存Web Serverの保護されたSession経路へ接続（2026-10-10）](#e24既存web-serverの保護されたsession経路へ接続2026-10-10)
+- [E2.4追試：曖昧な経路構成とJSON入力の拒否](#e24追試曖昧な経路構成とjson入力の拒否)
+- [E2.5：セッション連携時のアカウント状態・失効の再検証](#e25セッション連携時のアカウント状態失効の再検証)
+- [E2.6：副作用直前の主体リンク再確認](#e26副作用直前の主体リンク再確認)
+- [E2.7：Legacy Subject ID重複による業務権限の曖昧さ](#e27legacy-subject-id重複による業務権限の曖昧さ)
+- [E2.8：業務認可失効のHTTP結果と監査の整合性](#e28業務認可失効のhttp結果と監査の整合性)
+- [E2.9：exact-headでのローカル統合資格判定](#e29exact-headでのローカル統合資格判定)
+- [E2.10：Session Action JSONの一意な解釈](#e210session-action-jsonの一意な解釈)
+- [E2.11：副作用直前の業務権限再評価（2026-10-10）](#e211副作用直前の業務権限再評価2026-10-10)
+- [E2.12：Command Adapterの内部まで最終認可を移動（2026-10-10）](#e212command-adapterの内部まで最終認可を移動2026-10-10)
+- [E2.13：Sessionの業務Validation拒否とHTTP／監査の整合](#e213sessionの業務validation拒否とhttp監査の整合)
+- [E2.14：Session実行状態とHTTP結果のfail-closed化](#e214session実行状態とhttp結果のfail-closed化)
+- [E2.15：Session結果分類の契約テストと入力形式の確定](#e215session結果分類の契約テストと入力形式の確定)
+- [E2.16：main包含とSession結果分類の限定Go再検証](#e216main包含とsession結果分類の限定go再検証)
+
 ## 目的
 
 **HTTP Decision Graphとの境界（2026-11-07限定監査）**：[設計 #3274](../../plan/design/HTTP_RESPONSE_DECISION_GRAPH_DESIGN.md)を参照。`composeRequestPlan`はGuardの契約依存DAGとTerminalイベント**宣言集合**を検査するが、実HTTP分岐の全Terminal PathでのAudit強制を証明するわけではない。[HDG-21 characterisation](plan-check.terminal-gap.test.mjs)では、Action因果祖先にならないTerminal宣言Stepがあっても構成上は受理される点を記録した。限定V8で2/2 PASS。追加の[限定Node CI Workflow](../../.github/workflows/tei-http-decision-characterization.yml)はexact checkoutのPlanner/Test Blobを記録して`node --test reference/web-composition/plan-check.terminal-gap.test.mjs`を実行する。**当該Workflowの実Run成功が確認されるまではNode本実行は未検証**。実Hostの分岐・監査については未検証であり、**このGapを実Hostの監査バイパス脆弱性と断定しない**。E1の検査をRuntime Audit Conformanceに昇格させない。

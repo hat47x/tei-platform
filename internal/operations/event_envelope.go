@@ -41,7 +41,13 @@ type EventEnvelopeSurface struct {
 	Effect        string `json:"effect"`
 	// Application is the application whose patterns are read. It is empty when
 	// every application in the World was read.
-	Application      string `json:"application,omitempty"`
+	Application string `json:"application,omitempty"`
+	// ApplicationFound states whether the requested application ID is declared
+	// in the Workspace. It is absent when no filter was given. With a filter it
+	// is always present: false means the name is not declared, so an empty
+	// document reads as "nothing was narrowed to" rather than "this
+	// application declares no events here".
+	ApplicationFound *bool  `json:"applicationFound,omitempty"`
 	WorldFingerprint string `json:"worldFingerprint,omitempty"`
 	ModelRevision    string `json:"modelRevision,omitempty"`
 	// Events lists one entry per declared hook that produces something. A hook
@@ -159,6 +165,11 @@ func DeriveEventEnvelopeSurface(world ir.World, applicationFilter string) EventE
 	capabilities := semanticCapabilityIndex(world)
 	attributes := semanticAttributeIndex(world)
 	data := semanticDataIndex(world)
+
+	if applicationFilter != "" {
+		found := ApplicationDeclaredInWorld(world, core.CanonicalID(applicationFilter))
+		out.ApplicationFound = &found
+	}
 
 	applications := append([]application.Application(nil), world.Applications...)
 	sort.Slice(applications, func(i, j int) bool { return applications[i].ID < applications[j].ID })

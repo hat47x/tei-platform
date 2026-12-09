@@ -222,7 +222,7 @@ func TestTheDriftKindSetIsClosed(t *testing.T) {
 		deploystatus.DriftApplicationMissing, deploystatus.DriftApplicationAdded,
 		deploystatus.DriftApplicationLifecycle, deploystatus.DriftTrafficMoved,
 		deploystatus.DriftAcceptingWorkMoved, deploystatus.DriftDrainMoved,
-		deploystatus.DriftUnobserved,
+		deploystatus.DriftUnobserved, deploystatus.DriftEnvironmentMismatch,
 	}
 	seen := map[deploystatus.DriftKind]bool{}
 	for _, kind := range kinds {
@@ -331,5 +331,54 @@ func TestAnActiveOnlyVersionOnBothSidesDoesNotInventDrift(t *testing.T) {
 	}
 	if len(report.Compared) == 0 {
 		t.Fatal("the active-only version was not compared at all")
+	}
+}
+
+// Two snapshots of different environments are not compared facet by facet:
+// every difference between them would be reported as drift of one environment
+// even though no single environment changed in the way the run recorded.
+func TestDifferentEnvironmentsAreNotCompared(t *testing.T) {
+	before := baseline(t)
+	now := baseline(t)
+	now.Environment = mustID(t, "staging")
+	now.Databases = nil
+	report := deploystatus.CompareObserved(before, now)
+	if len(report.Drifts) != 1 {
+		t.Fatalf("drifts=%+v, want exactly the environment mismatch", report.Drifts)
+	}
+	drift := report.Drifts[0]
+	if drift.Kind != deploystatus.DriftEnvironmentMismatch {
+		t.Fatalf("kind=%q, want environment-mismatch", drift.Kind)
+	}
+	if drift.Recorded != "production" || drift.Current != "staging" {
+		t.Fatalf("drift=%+v, want both environments named", drift)
+	}
+	if len(report.Compared) != 0 {
+		t.Fatalf("compared=%v, want no facet comparison across environments", report.Compared)
+	}
+	if len(report.Unobserved) != 0 {
+		t.Fatalf("unobserved=%v, want none: the comparison stopped before facets", report.Unobserved)
+	}
+	if !strings.Contains(report.Note, "different environments") {
+		t.Fatalf("note=%q, want the mismatch stated", report.Note)
+	}
+}
+
+// A snapshot that names no environment cannot establish that both describe the
+// same one. The comparison proceeds, but the note says the identity was not
+// established instead of treating silence as sameness.
+func TestOneSidedEnvironmentIdentityIsReportedAsUnestablished(t *testing.T) {
+	before := baseline(t)
+	before.Environment = ""
+	now := current(t)
+	report := deploystatus.CompareObserved(before, now)
+	if len(report.Drifts) != 0 {
+		t.Fatalf("drifts=%+v, want none for matching facets", report.Drifts)
+	}
+	if len(report.Compared) == 0 {
+		t.Fatal("the facets were not compared")
+	}
+	if !strings.Contains(report.Note, "not established") {
+		t.Fatalf("note=%q, want the unestablished environment identity stated", report.Note)
 	}
 }

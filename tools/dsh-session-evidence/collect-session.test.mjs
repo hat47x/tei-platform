@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses, evaluateFailOn } from "./collect-session.mjs";
+import { measureCycle, evaluateCycleFailOn, pickRecentSessions } from "./measure-cycle.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -893,4 +894,116 @@ test("duplicate-scan runs are detected on the pwsh argv with their mode", () => 
   // A pwsh call that is not a scan run stays unmarked.
   const s4 = out.calls.find((c) => c.callId === "call_s4");
   assert.equal(s4.duplicateScanUse, undefined);
+});
+
+// The measurement cycles that produced the knowledge-index rows were run with
+// throwaway scripts. measure-cycle.mjs makes the same aggregation a tool any
+// agent can run: several Session logs in, one cycle summary out, with the same
+// collectSession (so a cycle and a single collection cannot disagree about one
+// session's numbers) and the same --fail-on semantics (so a threshold set once
+// applies everywhere).
+test("measureCycle aggregates several sessions into one cycle summary", async () => {
+  const mk = (n) => {
+    let seq = 1;
+    let log = SESSION_HEADER;
+    for (let k = 0; k < n; k++) {
+      log += toolCallEvent(seq, 1, k + 1, `c${seq}`, "pwsh", JSON.stringify({ command: "go build ./..." }))
+           + toolResultEvent(seq + 1, 1, k + 1, `c${seq}`, "ok", false);
+      seq += 2;
+    }
+    log += toolCallEvent(seq, 1, n + 1, `c${seq}`, "edit", JSON.stringify({ file_path: "a.go" }))
+         + toolResultEvent(seq + 1, 1, n + 1, `c${seq}`,
+             'Error: invalid arguments: missing required property "content"', true)
+         + ev({ type: "turn/end", seq: seq + 2, data: { turn: 1, reason: { kind: "completed" } } });
+    return Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8")));
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cycle-"));
+  const d1 = path.join(dir, "s1");
+  const d2 = path.join(dir, "s2");
+  fs.mkdirSync(d1); fs.mkdirSync(d2);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), mk(2));
+  fs.writeFileSync(path.join(d2, "session.v4.jsonl.zstd"), mk(1));
+
+  const cycle = await measureCycle([d1, d2]);
+  assert.equal(cycle.sessions.length, 2);
+  assert.equal(cycle.totals.calls, 5);
+  assert.equal(cycle.totals.errors, 2);
+  // missingArgs merges across sessions: one "content" refusal per session.
+  assert.equal(cycle.missingArgs["edit: content"], 2);
+  // The per-session rows keep their own error counts.
+  assert.deepEqual(cycle.sessions.map((s) => s.errors).sort(), [1, 1]);
+
+  // The same --fail-on semantics apply to the aggregate: 2 errors pass at 3,
+  // fail at 1.
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errors=3").exceeded, []);
+  assert.ok(evaluateCycleFailOn(cycle, "errors=1").exceeded[0].startsWith("errors:"));
+  assert.ok(evaluateCycleFailOn(cycle, "missingArgs:edit: content=1").exceeded[0]
+    .includes("missingArgs:edit: content: 2 > 1"));
+});
+
+// A measurement cycle is one command when the tool can find the recent Session
+// logs itself: scan $DSH_HOME/sessions/<cwd>/session-<id>/, keep logs written
+// within the window, newest first. The freshness signal is the log file's own
+// mtime, which grows while the session runs.
+test("pickRecentSessions finds recent logs in the on-disk layout, newest first", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autopick-"));
+  const now = Date.now();
+  // Two cwd dirs; one filtered out by --cwd-substring. Old log outside the
+  // window is skipped, newest sorts first.
+  const mk = (cwd, id, ageMs) => {
+    const p = path.join(dir, cwd, `session-${id}`, "session.v4.jsonl.zstd");
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, "x");
+    fs.utimesSync(p, new Date(now - ageMs), new Date(now - ageMs));
+    return p;
+  };
+  const newest = mk("--D-GIT-hat47x--", "aaaa", 10 * 60 * 1000);
+  const second = mk("--D-GIT-hat47x--", "bbbb", 60 * 60 * 1000);
+  mk("--D-GIT-hat47x--", "old", 8 * 60 * 60 * 1000);      // outside the 4h window
+  mk("--OTHER-repo--", "cccc", 5 * 60 * 1000);            // filtered by cwd substring
+
+  const picked = pickRecentSessions({
+    root: dir,
+    activeWithinMs: 4 * 60 * 60 * 1000,
+    limit: 4,
+    cwdSubstring: "hat47x",
+    nowMs: now,
+  });
+  assert.deepEqual(picked, [newest, second]);
+
+  // The limit caps the selection.
+  const capped = pickRecentSessions({
+    root: dir, activeWithinMs: 4 * 60 * 60 * 1000, limit: 1, cwdSubstring: "hat47x", nowMs: now,
+  });
+  assert.deepEqual(capped, [newest]);
+});
+
+// errorRate is the size-independent threshold: one value works for a small and
+// a large cycle. The healthy band measured 0.69-1.19%, the burst band 2.58-3.48%.
+test("errorRate thresholds judge by rate, not count", async () => {
+  const mk = (errs, total) => {
+    let seq = 1;
+    let log = SESSION_HEADER;
+    for (let k = 0; k < total; k++) {
+      const isError = k < errs;
+      log += toolCallEvent(seq, 1, k + 1, `c${seq}`, "pwsh", JSON.stringify({ command: "x" }))
+           + toolResultEvent(seq + 1, 1, k + 1, `c${seq}`, isError ? "Error: boom" : "ok", isError);
+      seq += 2;
+    }
+    log += ev({ type: "turn/end", seq, data: { turn: 1, reason: { kind: "completed" } } });
+    return Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8")));
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rate-"));
+  const big = path.join(dir, "s1");
+  fs.mkdirSync(big);
+  fs.writeFileSync(path.join(big, "session.v4.jsonl.zstd"), mk(9, 1000)); // 0.9%
+  const cycle = await measureCycle([big]);
+
+  // 9 errors would fail an absolute errors=5 check, but the rate is healthy.
+  assert.ok(evaluateCycleFailOn(cycle, "errors=5").exceeded.length > 0);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=0.02").exceeded, []);
+  // The burst band (2.58%) exceeds a 2% rate threshold.
+  assert.ok(evaluateCycleFailOn(cycle, "errorRate=0.02").exceeded.length === 0);
+  const bursty = { ...cycle, totals: { ...cycle.totals, errors: 30 } };
+  assert.ok(evaluateCycleFailOn(bursty, "errorRate=0.02").exceeded[0].startsWith("errorRate:"));
 });

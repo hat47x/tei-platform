@@ -83,3 +83,82 @@ func TestOnDeleteIsNotReportedWithoutATable(t *testing.T) {
 		t.Fatalf("diagnostics=%v, want none when no mapping realizes the Data", out)
 	}
 }
+
+// A foreign-key declaration carrying the SAME policy satisfies the relation's
+// statement: the check is about correspondence, not about demanding a policy.
+func TestOnDeleteCarriedWhenTheDeclarationStatesTheSamePolicy(t *testing.T) {
+	w := worldWithOnDeleteRelation("cascade")
+	w.Persistence = append(w.Persistence, persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.od_order",
+		PrimaryKey:   []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
+		},
+	})
+	w.Persistence[0].ForeignKeys = []persistence.ForeignKeyMapping{{
+		Name:                 "order_line_order",
+		Attributes:           []core.CanonicalID{core.CanonicalID("sales.order_line.order_id")},
+		ReferencedMapping:    core.CanonicalID("sales_core.order"),
+		ReferencedAttributes: []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+		OnDelete:             "cascade",
+	}}
+	if out := ValidateRelationOnDeleteCorrespondence(w); len(out) != 0 {
+		t.Fatalf("diagnostics=%v, want none: the declaration states the same policy", out)
+	}
+}
+
+// A foreign-key declaration carrying a DIFFERENT policy is reported, naming both
+// sides so the author sees which declaration to change.
+func TestOnDeleteIsReportedWhenTheDeclarationStatesAnotherPolicy(t *testing.T) {
+	w := worldWithOnDeleteRelation("cascade")
+	w.Persistence = append(w.Persistence, persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.od_order",
+		PrimaryKey:   []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
+		},
+	})
+	w.Persistence[0].ForeignKeys = []persistence.ForeignKeyMapping{{
+		Name:                 "order_line_order",
+		Attributes:           []core.CanonicalID{core.CanonicalID("sales.order_line.order_id")},
+		ReferencedMapping:    core.CanonicalID("sales_core.order"),
+		ReferencedAttributes: []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+		OnDelete:             "restrict",
+	}}
+	out := ValidateRelationOnDeleteCorrespondence(w)
+	if len(out) != 1 {
+		t.Fatalf("diagnostics=%d, want one", len(out))
+	}
+	if !strings.Contains(out[0].Message, "cascade") ||
+		!strings.Contains(out[0].Message, "restrict") {
+		t.Fatalf("message=%q, want both policies named", out[0].Message)
+	}
+}
+
+// A declaration that carries the reference but states no policy is reported: the
+// DDL would create the key without a clause, which is not the stated policy.
+func TestOnDeleteIsReportedWhenTheDeclarationStatesNone(t *testing.T) {
+	w := worldWithOnDeleteRelation("restrict")
+	w.Persistence = append(w.Persistence, persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.od_order",
+	})
+	w.Persistence[0].ForeignKeys = []persistence.ForeignKeyMapping{{
+		Name:                 "order_line_order",
+		Attributes:           []core.CanonicalID{core.CanonicalID("sales.order_line.order_id")},
+		ReferencedMapping:    core.CanonicalID("sales_core.order"),
+		ReferencedAttributes: []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+	}}
+	out := ValidateRelationOnDeleteCorrespondence(w)
+	if len(out) != 1 {
+		t.Fatalf("diagnostics=%d, want one", len(out))
+	}
+	if !strings.Contains(out[0].Message, "states no on-delete policy") {
+		t.Fatalf("message=%q, want the missing policy named", out[0].Message)
+	}
+}

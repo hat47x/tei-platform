@@ -6,6 +6,28 @@
 - **既存担当**: [#951](https://github.com/hat47x/tei-platform/issues/951) Contract identity/definition Authority、[#1016](https://github.com/hat47x/tei-platform/issues/1016) 案件Composition、[#1251](https://github.com/hat47x/tei-platform/issues/1251) サブプロジェクト、[#943](https://github.com/hat47x/tei-platform/issues/943) Build/Artifact/Lock、[#1067](https://github.com/hat47x/tei-platform/issues/1067) 案件間の共有・昇格、[#2091](https://github.com/hat47x/tei-platform/issues/2091) 案件Overlay。
 - **関連設計**: [Plugin入出力対応](PLUGIN_DEPENDENCY_IO_MAPPING_DESIGN_2026-10.md)。データベースのN:Mと複数DB更新はRQ-005を正本とする。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 背景・現在との差分](#1-背景現在との差分)
+- [2. 名前空間・識別子の提案](#2-名前空間識別子の提案)
+- [3. Coreと任意プラグインの境界](#3-coreと任意プラグインの境界)
+- [4. 意味的BindingとGraphの利用例（未採用の構文案）](#4-意味的bindingとgraphの利用例未採用の構文案)
+- [5. 複数データソースは任意のData Capability合成](#5-複数データソースは任意のdata-capability合成)
+- [6. Namespace移行・後方互換の境界](#6-namespace移行後方互換の境界)
+- [7. 最小の反証可能なReference / 受入案](#7-最小の反証可能なreference--受入案)
+- [8. 現時点の未決と反映先](#8-現時点の未決と反映先)
+- [9. 深化検討（2026-10-27）：Type / Instance / Bindingを最小の実Consumerで反証する](#9-深化検討2026-10-27type--instance--bindingを最小の実consumerで反証する)
+- [10. 契約互換性：同じ名前・Major・実装宣言でも意味の互換性は証明されない](#10-契約互換性同じ名前major実装宣言でも意味の互換性は証明されない)
+- [11. Coreに残すのは「合成が成立するための機構」まで（2026-10-27 追加仮説）](#11-coreに残すのは合成が成立するための機構まで2026-10-27-追加仮説)
+- [12. 実証の優先度と比較可能な効果](#12-実証の優先度と比較可能な効果)
+- [13. 読取Projectionからの更新は自動的に導けない（2026-10-29 追加候補）](#13-読取projectionからの更新は自動的に導けない2026-10-29-追加候補)
+- [14. 変更影響の完全性と限定再検証（2026-10-29、設計候補）](#14-変更影響の完全性と限定再検証2026-10-29設計候補)
+- [15. グラフの完全性は保証境界と証拠の範囲を持つ（2026-10-29、設計候補）](#15-グラフの完全性は保証境界と証拠の範囲を持つ2026-10-29設計候補)
+- [16. 分散Registryの公開証拠とConsumer採用資格の接続（2026-11-02、横断設計提案）](#16-分散registryの公開証拠とconsumer採用資格の接続2026-11-02横断設計提案)
+- [17. 役割の異なるIDと成果物引渡しの横断検証（2026-11-06、契約接続）](#17-役割の異なるidと成果物引渡しの横断検証2026-11-06契約接続)
+
 ## 1. 背景・現在との差分
 
 既存のRQ-008は標準名前空間を `std.*` と書いていた。一方、TEIが所有する正式なルートを `tei.*` とすれば、`tei.std.*`、`tei.experimental.*`、`tei.contrib.*` を同じ管理領域で区別できる。旧Referenceには `std.message` / `std.localization`（[#1649](https://github.com/hat47x/tei-platform/issues/1649)）や `tei.migration.atlas` のような別のIDも存在する。新方針を理由に既存IDを無言で置換・再発行しない。

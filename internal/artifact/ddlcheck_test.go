@@ -5,6 +5,9 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/database/physical"
+	"tei/internal/database/realization"
+	"tei/internal/environment"
 	"tei/internal/semantic"
 )
 
@@ -23,10 +26,10 @@ func ddlCheckMapping() persistence.Mapping {
 }
 
 func TestCompareTableDefinitionDetectsADifference(t *testing.T) {
-	target := TableDefinitionSnapshot(ddlCheckMapping(), semanticData())
+	target := mustSnapshot(t, ddlCheckMapping(), semanticData())
 	target.Tables[0].Columns = target.Tables[0].Columns[:1]
 
-	diff, err := CompareTableDefinition(ddlCheckMapping(), semanticData(), target)
+	diff, err := CompareTableDefinition(ddlCheckMapping(), semanticData(), target, postgresPolicy(t))
 	if err != nil {
 		t.Fatalf("compare: %v", err)
 	}
@@ -36,9 +39,9 @@ func TestCompareTableDefinitionDetectsADifference(t *testing.T) {
 }
 
 func TestCompareTableDefinitionIsSilentWhenSchemasAgree(t *testing.T) {
-	target := TableDefinitionSnapshot(ddlCheckMapping(), semanticData())
+	target := mustSnapshot(t, ddlCheckMapping(), semanticData())
 
-	diff, err := CompareTableDefinition(ddlCheckMapping(), semanticData(), target)
+	diff, err := CompareTableDefinition(ddlCheckMapping(), semanticData(), target, postgresPolicy(t))
 	if err != nil {
 		t.Fatalf("compare: %v", err)
 	}
@@ -48,7 +51,7 @@ func TestCompareTableDefinitionIsSilentWhenSchemasAgree(t *testing.T) {
 }
 
 func TestTableDefinitionSnapshotDescribesTheTable(t *testing.T) {
-	snapshot := TableDefinitionSnapshot(ddlCheckMapping(), semanticData())
+	snapshot := mustSnapshot(t, ddlCheckMapping(), semanticData())
 	if snapshot.Database != "sales_core" || len(snapshot.Tables) != 1 {
 		t.Fatalf("unexpected snapshot: %+v", snapshot)
 	}
@@ -56,7 +59,7 @@ func TestTableDefinitionSnapshotDescribesTheTable(t *testing.T) {
 	if table.Schema != "public" || table.Name != "orders" {
 		t.Fatalf("table identity lost: %+v", table)
 	}
-	if len(table.Columns) != 2 || table.Columns[0].Name != "order_id" || table.Columns[0].PhysicalType != "int64" {
+	if len(table.Columns) != 2 || table.Columns[0].Name != "order_id" || table.Columns[0].PhysicalType != "pg_catalog.int8" {
 		t.Fatalf("columns lost: %+v", table.Columns)
 	}
 	if table.Columns[0].Nullable || len(table.PrimaryKey) != 1 {
@@ -72,7 +75,7 @@ func TestTableDefinitionSnapshotCarriesIndexes(t *testing.T) {
 	indexes := []persistence.IndexMapping{{Name: "orders_status_idx", Attributes: []core.CanonicalID{"sales.order.status"}, Unique: true}}
 	mapping.Indexes = indexes
 
-	snapshot := TableDefinitionSnapshot(mapping, semanticData())
+	snapshot := mustSnapshot(t, mapping, semanticData())
 	table := snapshot.Tables[0]
 	if len(table.Indexes) != 1 {
 		t.Fatalf("index lost: %+v", table.Indexes)
@@ -90,10 +93,10 @@ func TestCompareTableDefinitionDetectsAMissingIndex(t *testing.T) {
 	mapping := ddlCheckMapping()
 	mapping.Indexes = []persistence.IndexMapping{{Name: "orders_status_idx", Attributes: []core.CanonicalID{"sales.order.status"}}}
 
-	withIndex := TableDefinitionSnapshot(mapping, semanticData())
-	withoutIndex := TableDefinitionSnapshot(ddlCheckMapping(), semanticData())
+	withIndex := mustSnapshot(t, mapping, semanticData())
+	withoutIndex := mustSnapshot(t, ddlCheckMapping(), semanticData())
 
-	diff, err := CompareTableDefinition(mapping, semanticData(), withoutIndex)
+	diff, err := CompareTableDefinition(mapping, semanticData(), withoutIndex, postgresPolicy(t))
 	if err != nil {
 		t.Fatalf("compare: %v", err)
 	}
@@ -120,12 +123,15 @@ func TestTableDefinitionSnapshotResolvesForeignKeys(t *testing.T) {
 		ReferencedAttributes: []core.CanonicalID{"sales.customer.customer_id"},
 	}}
 
-	snapshot := TableDefinitionSnapshotWith(mapping, semanticData(), func(id core.CanonicalID) (persistence.Mapping, bool) {
+	snapshot, err := TableDefinitionSnapshotWith(mapping, semanticData(), func(id core.CanonicalID) (persistence.Mapping, bool) {
 		if id == customer.ID {
 			return customer, true
 		}
 		return persistence.Mapping{}, false
-	})
+	}, postgresPolicy(t))
+	if err != nil {
+		t.Fatalf("build the snapshot: %v", err)
+	}
 	table := snapshot.Tables[0]
 	if len(table.ForeignKeys) != 1 {
 		t.Fatalf("foreign key lost: %+v", table.ForeignKeys)
@@ -152,8 +158,8 @@ func TestCompareTableDefinitionDetectsAMissingForeignKey(t *testing.T) {
 		ReferencedAttributes: []core.CanonicalID{"sales.customer.customer_id"},
 	}}
 
-	target := TableDefinitionSnapshot(mapping, semanticData())
-	diff, err := CompareTableDefinition(withKey, semanticData(), target)
+	target := mustSnapshot(t, mapping, semanticData())
+	diff, err := CompareTableDefinition(withKey, semanticData(), target, postgresPolicy(t))
 	if err != nil {
 		t.Fatalf("compare: %v", err)
 	}
@@ -168,7 +174,7 @@ func TestTableDefinitionSnapshotCarriesUniqueConstraints(t *testing.T) {
 		Attributes: []core.CanonicalID{"sales.order.status"},
 	}}
 
-	snapshot := TableDefinitionSnapshot(mapping, semanticData())
+	snapshot := mustSnapshot(t, mapping, semanticData())
 	table := snapshot.Tables[0]
 	if len(table.UniqueConstraints) != 1 {
 		t.Fatalf("unique constraint lost: %+v", table.UniqueConstraints)
@@ -183,13 +189,36 @@ func TestCompareTableDefinitionDetectsAMissingUniqueConstraint(t *testing.T) {
 		Name:       "orders_status_key",
 		Attributes: []core.CanonicalID{"sales.order.status"},
 	}}
-	target := TableDefinitionSnapshot(ddlCheckMapping(), semanticData())
+	target := mustSnapshot(t, ddlCheckMapping(), semanticData())
 
-	diff, err := CompareTableDefinition(mapping, semanticData(), target)
+	diff, err := CompareTableDefinition(mapping, semanticData(), target, postgresPolicy(t))
 	if err != nil {
 		t.Fatalf("compare: %v", err)
 	}
 	if len(diff.Changes) == 0 {
 		t.Fatal("a missing unique constraint must be reported")
 	}
+}
+
+// postgresPolicy is the policy the snapshot tests measure against: a physical
+// type is a provider's, so a test states which provider it reads.
+func postgresPolicy(t *testing.T) persistence.PhysicalRealizationPolicy {
+	t.Helper()
+	policy, err := realization.PolicyFor(environment.ProviderPostgres)
+	if err != nil {
+		t.Fatalf("the PostgreSQL realization policy: %v", err)
+	}
+	return policy
+}
+
+// mustSnapshot builds the snapshot through the PostgreSQL policy and fails the
+// test when a declaration does not realize. The tests below are about the
+// table's shape; the type rule itself has its own measurement.
+func mustSnapshot(t *testing.T, mapping persistence.Mapping, element semantic.Data) physical.SchemaSnapshot {
+	t.Helper()
+	snapshot, err := TableDefinitionSnapshot(mapping, element, postgresPolicy(t))
+	if err != nil {
+		t.Fatalf("build the snapshot: %v", err)
+	}
+	return snapshot
 }
