@@ -53,7 +53,7 @@ func GenerateC(opts Options) (CApplication, error) {
 		}
 		opts.Checkout = Checkout{Commit: observation.Commit, Changes: observation.Changes}
 	}
-	loaded, err := workspace.Load(opts.Root)
+	loaded, err := workspace.LoadForGeneration(opts.Root)
 	if err != nil {
 		return CApplication{}, fmt.Errorf("load the Workspace: %w", err)
 	}

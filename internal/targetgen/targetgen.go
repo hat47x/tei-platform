@@ -360,7 +360,7 @@ func Generate(opts Options) (Application, error) {
 		}
 		opts.Checkout = Checkout{Commit: observation.Commit, Changes: observation.Changes}
 	}
-	loaded, err := workspace.Load(opts.Root)
+	loaded, err := workspace.LoadForGeneration(opts.Root)
 	if err != nil {
 		return Application{}, fmt.Errorf("load the Workspace: %w", err)
 	}
