@@ -226,21 +226,23 @@ func renderColumnDefinition(column physical.Column) (string, error) {
 }
 
 func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error) {
-	switch fk.OnDelete {
-	case "", "cascade", "restrict":
-	case "preserve":
-		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
+	// The same desired physical model must mean the same thing to every
+	// provider, so the two renderers read the delete action through the one
+	// vocabulary: an unstated policy and an observed no-action both mean NO
+	// ACTION, and both render no clause.
+	var action string
+	switch physical.EffectiveOnDelete(fk.OnDelete) {
+	case physical.OnDeleteNoAction:
+	case physical.OnDeleteCascade:
+		action = " ON DELETE CASCADE"
+	case physical.OnDeleteRestrict:
+		action = " ON DELETE RESTRICT"
+	case physical.OnDeleteSetNull, physical.OnDeleteSetDefault:
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which the foreign-key declaration language does not offer: declare cascade or restrict, or leave the column's nullability to say what a removed reference means",
 			fk.Name, table, fk.OnDelete)
 	default:
-		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which is not one of cascade, restrict, preserve",
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
 			fk.Name, table, fk.OnDelete)
-	}
-	action := ""
-	switch fk.OnDelete {
-	case "cascade":
-		action = " ON DELETE CASCADE"
-	case "restrict":
-		action = " ON DELETE RESTRICT"
 	}
 	referenced := strings.TrimSpace(fk.ReferencedTable)
 	if strings.TrimSpace(fk.ReferencedSchema) != "" {
