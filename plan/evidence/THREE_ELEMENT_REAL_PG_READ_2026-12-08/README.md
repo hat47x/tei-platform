@@ -214,6 +214,17 @@ limit: relation-storage-is-derived-but-a-relations-own-rows-are-not-read
 
 結論として、**TEI 自身の `persist` 宣言はリポジトリに同梱されていない**。存在するのは `cmd/tei/cli_postgres_store_pg_test.go` が実行時に使い捨て DB 用の複製へ書き込む宣言だけである。これまでの観測が「TEI 自身の宣言」として引用してきたのはその文（同ファイルに出典を記した）であり、**同梱物ではない**ことをここに明記する。
 
+## 出荷例の写像が、保存・照合・移行の入口を直接養う（同じ使い捨てクラスタ）
+
+`examples/xtea-lowcode` に同梱した写像（`databases/sales-core/persistence/`、`relation-storage/`）は、三要素の読み取りだけではなく、TEI の他の保存・照合機構もそのまま養う。実測（試験名は各節の PASS 行）:
+
+- **全経路の実演**（`TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck`）: 出荷例をコピーするだけで、宣言 → DDL（`pg_constraint` の `confdeltype=c` まで確認）→ TEI 自身の保存経路による書込み → 行判定 → `sales.delete_order` による削除と cascade 強制まで一試験で通る。
+- **adoption**（`TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase`）: TEI の DDL が作った表をカタログから観測すると `modelled`。列を1つ足すとその表だけ `mapped-with-drift` になり、宣言が古くなったことを TEI 自身が名指す。
+- **coverage と行判定の接続**（`TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows`）: 参照ワークスペースの `covers sales.order.lines` が消費するのと同じ関係保存宣言を、`-persist` の再帰読み取りが行判定の側も養う。ぶら下がり組は行番号付きで `violated`、直すと `satisfied`。
+- **saveunit の一取引保存**（`TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings`）: 出荷例の写像から `saveunit.PostgresStore` を組み立て、親と明細2行を1単位で保存。子で拒否された単位は親ごと巻き戻る（親の INSERT が成功していても残らない）。
+
+**注意（モデルの違い）**: 例の `sales.order_line` は `order_id` を属性として持つため、関係保存の成分と列マッピングの二重主張になり、検証が `INVALID_PERSISTENCE_RELATION_STORAGE` で拒む。参照ワークスペースは `order_id` を属性に持たない（関係の key だけが組を運ぶ）ため、coverage 実演は参照ワークスペースで行った。これはモデルの書き方の違いであり、どちらが正しいという話ではない。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。
