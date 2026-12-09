@@ -50,7 +50,7 @@ func fixtureStatements(schema string) []string {
 		// reserved amount, keyed by the warehouse and the SKU.
 		"CREATE TABLE " + schema + ".stock_items (" +
 			"warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, on_hand NUMERIC NOT NULL, reserved NUMERIC NOT NULL, " +
-			"PRIMARY KEY (warehouse_id, sku))",
+			"last_movement_on DATE, PRIMARY KEY (warehouse_id, sku))",
 		// The stock counts. Its shape is the stock ledger's persistence
 		// mapping for stock.stock_count. A count is a fact about a moment:
 		// it is never rewritten, and a second count for the same id is a
@@ -86,6 +86,7 @@ func fixtureStatements(schema string) []string {
 		ownerRoutine(schema),
 		stockCountRoutine(schema),
 		reservationRoutine(schema),
+		projectionRoutine(schema),
 	}
 }
 
@@ -171,6 +172,9 @@ func ownerRoutine(schema string) string {
 			END IF;
 			IF p_resource = 'stock.reservation' THEN
 				RETURN ` + schema + `.apply_reservation(p_application, p_resource, p_expected, p_payload, p_operation);
+			END IF;
+			IF p_resource = 'stock.stock_item' THEN
+				RETURN ` + schema + `.apply_projection(p_application, p_resource, p_expected, p_payload, p_operation);
 			END IF;
 
 			-- stock.movement.quantity_positive: 0 and negative are refused.
@@ -457,6 +461,44 @@ func stockCountRoutine(schema string) string {
 			END IF;
 			RETURN v_version;
 		END $count$`
+}
+
+// projectionRoutine is the deployment-owned apply function for the stock
+// items' projection column. The after-commit effect rule
+// stock.movement.projects_last_movement routes here through the boundary AFTER
+// the movement's transaction has committed: it writes the movement's date into
+// the stock row's last_movement_on. It is a projection — a failure here does
+// not roll the committed movement back; the journal carries the failure and
+// the value stays stale until the next run.
+func projectionRoutine(schema string) string {
+	return `CREATE FUNCTION ` + schema + `.apply_projection(
+		p_application TEXT, p_resource TEXT, p_expected BIGINT, p_payload BYTEA, p_operation TEXT)
+		RETURNS BIGINT LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $proj$
+		DECLARE
+			v_version BIGINT;
+			v_body JSONB;
+			v_warehouse_id BIGINT;
+			v_sku TEXT;
+			v_moved_on DATE;
+		BEGIN
+			v_body := convert_from(p_payload, 'UTF8')::JSONB;
+			v_warehouse_id := (v_body->>'warehouseId')::BIGINT;
+			v_sku := v_body->>'sku';
+			v_moved_on := (v_body->>'movedOn')::DATE;
+
+			UPDATE ` + schema + `.stock_items
+				SET last_movement_on = v_moved_on
+				WHERE warehouse_id = v_warehouse_id AND sku = v_sku;
+			IF NOT FOUND THEN RETURN -1; END IF;
+
+			UPDATE ` + schema + `.objects SET value=p_payload, version=version+1
+				WHERE application=p_application AND resource=p_resource AND version=p_expected
+				RETURNING version INTO v_version;
+			IF NOT FOUND THEN
+				RETURN 0;
+			END IF;
+			RETURN v_version;
+		END $proj$`
 }
 
 // reservationRoutine is the deployment-owned apply function for the

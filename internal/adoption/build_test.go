@@ -81,6 +81,25 @@ func legacySchema() physical.SchemaSnapshot {
 					column("name", "varchar", 2, true),
 				},
 			},
+			{
+				// A table whose Mapping declares a column the catalog does not
+				// have: the declaration says tracking_no exists, and it does not.
+				Schema: "public", Name: "shipments", Kind: physical.TableKindTable,
+				Columns: []physical.Column{
+					column("id", "int8", 1, false),
+					column("carrier", "varchar", 2, false),
+				},
+				PrimaryKey: []string{"id"},
+			},
+			{
+				// A table whose Mapping points at Data the World never declared.
+				// The declaration is wrong, not the coverage: nothing accepted
+				// claims this table.
+				Schema: "public", Name: "old_orders", Kind: physical.TableKindTable,
+				Columns: []physical.Column{
+					column("id", "int8", 1, false),
+				},
+			},
 		},
 	}
 }
@@ -115,6 +134,17 @@ func adoptedWorld() ir.World {
 						{ID: "public_order_lines_line_no", Symbol: "line_no", TypeRef: "std.integer", Required: true},
 					},
 				},
+				{
+					ID: "public_shipments", Symbol: "Shipments",
+					Attributes: []semantic.Attribute{
+						{ID: "public_shipments_id", Symbol: "id", TypeRef: "std.integer", Required: true},
+						{ID: "public_shipments_tracking", Symbol: "tracking_no", TypeRef: "std.text", Required: false},
+					},
+					CandidateKeys: []semantic.CandidateKey{{
+						ID: "public_shipments_key", Symbol: "shipment_key",
+						Attributes: []core.CanonicalID{"public_shipments_id"},
+					}},
+				},
 			},
 		}},
 		Persistence: []persistence.Mapping{
@@ -123,10 +153,21 @@ func adoptedWorld() ir.World {
 				[2]string{"public_customers_name", "name"},
 			),
 			// Declares only the two original columns. discount_pct was added
-			// later, so the plan must report drift, not "modelled".
+			// later; under C2 (#6964) an observed column the Mapping does not
+			// declare is a fact, not drift, so this row stays modelled with
+			// discount_pct named in unmappedInMapping.
 			mapping("sales_core.order_lines", "public_order_lines", "public.order_lines",
 				[2]string{"public_order_lines_order_id", "order_id"},
 				[2]string{"public_order_lines_line_no", "line_no"},
+			),
+			// Declares tracking_no, which the catalog does not have: drift.
+			mapping("sales_core.shipments", "public_shipments", "public.shipments",
+				[2]string{"public_shipments_id", "id"},
+				[2]string{"public_shipments_tracking", "tracking_no"},
+			),
+			// Points at Data the World never declared: unexplained.
+			mapping("sales_core.old_orders", "public_old_orders", "public.old_orders",
+				[2]string{"public_shipments_id", "id"},
 			),
 			mapping("sales_core.customer_archive_a", "public_customers", "public.customer_archive",
 				[2]string{"public_customers_id", "id"},
@@ -173,19 +214,48 @@ func TestPlanSeparatesEveryAdoptionState(t *testing.T) {
 		t.Fatalf("public.customers acceptedKeys=%v", customers.AcceptedCandidateKeys)
 	}
 
-	// Drifted: the catalog gained discount_pct after the mapping was written.
+	// Modeled, with a fact beside it: the catalog gained discount_pct after the
+	// mapping was written, and the Mapping does not declare it. Under #6964 C2
+	// an observed column the Mapping leaves out is not drift: the declaration
+	// says what this meaning uses, and the extra column is named in
+	// unmappedInMapping. Drift is the other direction (shipments, below).
 	orderLines := rows["public.order_lines"]
-	if orderLines.State != adoption.CoverageMappedWithDrift {
-		t.Fatalf("public.order_lines state=%q, want %q (reasons=%v)", orderLines.State, adoption.CoverageMappedWithDrift, orderLines.Reasons)
-	}
-	if orderLines.NextStep != adoption.StepReconcileMapping {
-		t.Fatalf("public.order_lines nextStep=%q, want %q", orderLines.NextStep, adoption.StepReconcileMapping)
+	if orderLines.State != adoption.CoverageModelled {
+		t.Fatalf("public.order_lines state=%q, want %q (reasons=%v)", orderLines.State, adoption.CoverageModelled, orderLines.Reasons)
 	}
 	if len(orderLines.UnmappedInMapping) != 1 || orderLines.UnmappedInMapping[0] != "discount_pct" {
 		t.Fatalf("public.order_lines unmappedInMapping=%v, want [discount_pct]", orderLines.UnmappedInMapping)
 	}
 	if len(orderLines.MissingInCatalog) != 0 {
 		t.Fatalf("public.order_lines missingInCatalog=%v, want empty", orderLines.MissingInCatalog)
+	}
+	// order_lines has no business key from the Owner, so the smallest next step
+	// is to author one even though the columns agree.
+	if orderLines.NextStep != adoption.StepAuthorCandidateKey {
+		t.Fatalf("public.order_lines nextStep=%q, want %q", orderLines.NextStep, adoption.StepAuthorCandidateKey)
+	}
+
+	// Drifted: the Mapping declares tracking_no, and the catalog has no such
+	// column. This is the only direction that is drift.
+	shipments := rows["public.shipments"]
+	if shipments.State != adoption.CoverageMappedWithDrift {
+		t.Fatalf("public.shipments state=%q, want %q (reasons=%v)", shipments.State, adoption.CoverageMappedWithDrift, shipments.Reasons)
+	}
+	if shipments.NextStep != adoption.StepReconcileMapping {
+		t.Fatalf("public.shipments nextStep=%q, want %q", shipments.NextStep, adoption.StepReconcileMapping)
+	}
+	if len(shipments.MissingInCatalog) != 1 || shipments.MissingInCatalog[0] != "tracking_no" {
+		t.Fatalf("public.shipments missingInCatalog=%v, want [tracking_no]", shipments.MissingInCatalog)
+	}
+
+	// Unexplained: the Mapping points at Data the World never declared. The
+	// declaration is wrong, so coverage cannot be decided from it.
+	oldOrders := rows["public.old_orders"]
+	if oldOrders.State != adoption.CoverageUnexplained {
+		t.Fatalf("public.old_orders state=%q, want %q (reasons=%v)", oldOrders.State, adoption.CoverageUnexplained, oldOrders.Reasons)
+	}
+	if oldOrders.NextStep != adoption.StepNone {
+		t.Fatalf("public.old_orders nextStep=%q, want %q", oldOrders.NextStep, adoption.StepNone)
 	}
 
 	// CandidateOnly: nothing accepted claims orders, but the projection can.
@@ -217,17 +287,28 @@ func TestPlanSeparatesEveryAdoptionState(t *testing.T) {
 		t.Fatalf("public.audit_log kind=%q", audit.Kind)
 	}
 
-	// Ambiguous: two accepted mappings claim the same view. Picking one by order
-	// would be last-wins, so the plan must stop and say so.
+	// Partitioned: two accepted Mappings claim the same view, and their columns do
+	// not overlap. Each covers the part of the view its own meaning describes, so
+	// the union decides the coverage: the view is modelled, not ambiguous (#6964
+	// C1). The row names both Mappings rather than picking one.
 	archive := rows["public.customer_archive"]
-	if archive.State != adoption.CoverageUnexplained {
-		t.Fatalf("public.customer_archive state=%q, want %q (reasons=%v)", archive.State, adoption.CoverageUnexplained, archive.Reasons)
+	if archive.State != adoption.CoverageModelled {
+		t.Fatalf("public.customer_archive state=%q, want %q (reasons=%v)", archive.State, adoption.CoverageModelled, archive.Reasons)
 	}
 	if archive.MappingCount != 2 {
 		t.Fatalf("public.customer_archive mappingCount=%d, want 2", archive.MappingCount)
 	}
 	if archive.Mapping != "" {
-		t.Fatalf("public.customer_archive picked mapping %q; ambiguity must not be resolved by order", archive.Mapping)
+		t.Fatalf("public.customer_archive named a single mapping %q; a partition has two", archive.Mapping)
+	}
+	if len(archive.Mappings) != 2 || archive.Mappings[0] != "sales_core.customer_archive_a" || archive.Mappings[1] != "sales_core.customer_archive_b" {
+		t.Fatalf("public.customer_archive mappings=%v, want both, sorted", archive.Mappings)
+	}
+	if len(archive.MappedColumns) != 2 || archive.MappedColumns[0] != "id" || archive.MappedColumns[1] != "name" {
+		t.Fatalf("public.customer_archive mappedColumns=%v, want [id name]", archive.MappedColumns)
+	}
+	if len(archive.UnmappedInMapping) != 0 {
+		t.Fatalf("public.customer_archive unmappedInMapping=%v, want empty (the two cover the view)", archive.UnmappedInMapping)
 	}
 	if archive.Kind != string(physical.TableKindView) {
 		t.Fatalf("public.customer_archive kind=%q, want view", archive.Kind)
@@ -247,11 +328,15 @@ func TestTotalsAlwaysSumToTables(t *testing.T) {
 	if sum != totals.Tables {
 		t.Fatalf("state counts sum to %d, want %d (%+v)", sum, totals.Tables, totals)
 	}
-	// Hand-counted from the fixture: 1 modelled, 1 drifted, 2 candidate-only,
-	// 1 unexplained.
-	if totals.Modelled != 1 || totals.MappedWithDrift != 1 ||
+	// Hand-counted from the fixture: customers, order_lines and customer_archive
+	// are modelled (order_lines has an undelcared-but-observed column, which is
+	// a fact, not drift; customer_archive is a two-Mapping partition), shipments
+	// drifts (it declares tracking_no the catalog lacks), orders and audit_log
+	// are candidate-only, and old_orders is unexplained (its Mapping points at
+	// undeclared Data).
+	if totals.Modelled != 3 || totals.MappedWithDrift != 1 ||
 		totals.CandidateOnly != 2 || totals.Unexplained != 1 {
-		t.Fatalf("totals=%+v, want modelled=1 mappedWithDrift=1 candidateOnly=2 unexplained=1", totals)
+		t.Fatalf("totals=%+v, want modelled=3 mappedWithDrift=1 candidateOnly=2 unexplained=1", totals)
 	}
 }
 
@@ -329,7 +414,10 @@ func TestCandidateOnlyNeverClaimsAcceptedMeaning(t *testing.T) {
 
 // TestMappingToUnacceptedDataIsItsOwnGap separates "the Data was never modelled"
 // from "the mapping points at something that does not exist": a mapping whose
-// target Data is absent must not be reported as drift or as modelled.
+// target Data is absent must not be reported as drift or as modelled. When the
+// plan is built through the CLI, validation refuses the World first with
+// UNKNOWN_PERSISTENCE_SEMANTIC_DATA (#6964 C3); this package-level test keeps
+// the plan honest when it is built from an unvalidated World.
 func TestMappingToUnacceptedDataIsItsOwnGap(t *testing.T) {
 	world := ir.World{
 		Persistence: []persistence.Mapping{

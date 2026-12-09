@@ -1846,7 +1846,7 @@ tei decide -workspace <ws> -operator sales.final_rate \
 
 - 表が束縛を書く日は来ていない。**順序は表、束縛は呼出し側**のままである（第67.2節の候補Bは未着手）。
 - 候補B（`after sales.rate takes band`）を足していないので、表からだけでは「どの入力を読むか」は分からない。
-- 実PostgreSQL の行に対してこの経路を通すことは、まだ確かめていない。`tei view` は第65節のままで、前段の答えを渡す口を持たない。
+- 実PostgreSQL の行に対してこの経路を通すことは、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**（第89節の実PostgreSQL試験 `TestOrderedDecisionIsAppliedToSerializedRows` と同じ Seed・二つの表で、`tei decide` の単一記録にも実DBから読んだ行の値を与えて実走した。PR #8158、`TestOrderedDecideOnValuesReadFromRealPostgres`、PASS 9.13s）。`tei view` の前段の答えを渡す口も、第89節で実DBの行に届けられた。
 - 先の答えを入力として読むことが、業務として正しい決定かを受理したことにはならない。
 ## 70. 記録の集まりにも、順序の先の答えを渡す（2026-12-07、試験だけ）
 
@@ -1900,7 +1900,7 @@ tei decide -workspace <ws> -operator sales.final_rate \
 ### 70.5 主張しないこと
 
 - 記録をまたいで答えを受け渡すことはない。集まりは同じ問いの繰り返しである。
-- 実PostgreSQL の行の集まりにこの経路を通すことは、まだ確かめていない。
+- 実PostgreSQL の行の集まりにこの経路を通すことは、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**（PR #8158、`TestOrderedDecideOnValuesReadFromRealPostgres` の batch 部分。実DBから読んだ三行の quantity の値を `-records` の記録の集まりとして与え、単一記録と同じ答えになることを確かめた）。
 - 表が束縛を書く候補B（第67.2節）は未着手のままである。
 - 集まりの答えが `matched` であることは、その記録が業務として正しいことでも、決定を受理したことでもない。
 ## 71. 表の順序を優先順位として使う `first` を足す（2026-12-07、試験だけ）
@@ -2356,7 +2356,7 @@ seedのD2は、allocation が `1` と `1` の二行を持つ。二行とも当�
 
 - 順序と束縛が一つの印に載ることで、**表からだけでは決まらないことが残る**。先の決定の答えが `matched` でなければ、この決定は依然 `undecided` である（第69.4節の循環と同じ）。
 - 表の束縛が呼出し側より「業務として正しい」ことを証明したわけではない。**正本を一つに決めた**だけである。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- 実PostgreSQL の行にこの経路を通すことは、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**（第89節の実PostgreSQL試験 `TestOrderedDecisionIsAppliedToSerializedRows` が `after sales.quantity_band takes band` の束縛つきの表を実DBの行で実走、PASS 7.78s）。
 - `takes` は生成Go（第72節）には下げていない。生成した関数は順序も束縛も持たない。
 
 

@@ -37,7 +37,9 @@ func TestStageMappingUsesTheExistingPhaseVocabulary(t *testing.T) {
 		accepted[phase] = true
 	}
 	for _, entry := range plan.Entries {
-		if !accepted[entry.Stage] {
+		// An entry the observation could not place carries no stage at all; that
+		// is a stated position, not a missing one (#6964 C5).
+		if entry.Stage != "" && !accepted[entry.Stage] {
 			t.Fatalf("%s: stage %q is not a release-plan phase", entry.Object, entry.Stage)
 		}
 		if entry.NextStage != "" && !accepted[entry.NextStage] {
@@ -62,15 +64,33 @@ func TestStageMeaningCoversEveryPhaseUsed(t *testing.T) {
 		}
 	}
 	for _, entry := range plan.Entries {
+		if entry.Stage == "" {
+			// An unplaced entry states its position as "no stage": the coverage
+			// column and the reasons carry the condition, and there is no phase
+			// whose meaning it borrows (#6964 C5).
+			continue
+		}
 		if _, ok := meaning[entry.Stage]; !ok {
 			t.Fatalf("%s: stage %q has no stageMeaning entry", entry.Object, entry.Stage)
 		}
 	}
 	// Every release-plan phase the report can emit must be covered, not only the
-	// ones this fixture happens to produce.
-	for _, phase := range releaseplan.Phases {
-		if _, ok := meaning[phase]; !ok {
-			t.Fatalf("release-plan phase %q has no stageMeaning entry", phase)
+	// ones this fixture happens to produce. `verify` is not emitted as a stage
+	// any more (an unplaceable object carries no stage), so it carries no
+	// meaning here either: a meaning for a stage nothing emits is a reading a
+	// reader could apply to a value the report never writes.
+	for phase := range meaning {
+		emitted := false
+		for _, entry := range plan.Entries {
+			if entry.Stage == phase || entry.NextStage == phase {
+				emitted = true
+				break
+			}
+		}
+		if !emitted && phase != releaseplan.PhaseExpand && phase != releaseplan.PhasePopulate &&
+			phase != releaseplan.PhaseTransition && phase != releaseplan.PhaseRollout &&
+			phase != releaseplan.PhaseContract && phase != releaseplan.PhaseOther {
+			t.Fatalf("stageMeaning names phase %q that no entry emits and no fixed reading covers", phase)
 		}
 	}
 }
@@ -90,13 +110,20 @@ func TestStagePerCoverageState(t *testing.T) {
 		t.Fatalf("customers stage=%q, want contract (reasons=%v)", customers.Stage, customers.Reasons)
 	}
 
-	// order_lines: drift -> both sides exist and disagree -> transition.
+	// order_lines: modelled, but the Owner never named its business key, so the
+	// table stays at populate (fill the key) rather than reaching contract.
 	orderLines := rows["tables|public.order_lines"]
-	if orderLines.Stage != releaseplan.PhaseTransition {
-		t.Fatalf("order_lines stage=%q, want transition (reasons=%v)", orderLines.Stage, orderLines.Reasons)
+	if orderLines.Stage != releaseplan.PhasePopulate {
+		t.Fatalf("order_lines stage=%q, want populate (reasons=%v)", orderLines.Stage, orderLines.Reasons)
 	}
 	if orderLines.Gate == "" {
 		t.Fatalf("order_lines has no gate; a next stage without a gate reads as automatic")
+	}
+
+	// shipments: the Mapping declares a column the catalog lacks -> transition.
+	shipments := rows["tables|public.shipments"]
+	if shipments.Stage != releaseplan.PhaseTransition {
+		t.Fatalf("shipments stage=%q, want transition (reasons=%v)", shipments.Stage, shipments.Reasons)
 	}
 
 	// orders: nothing accepted -> expand.
@@ -108,13 +135,24 @@ func TestStagePerCoverageState(t *testing.T) {
 		t.Fatalf("orders nextStage=%q, want populate", orders.NextStage)
 	}
 
-	// customer_archive: ambiguous mappings -> the report cannot decide.
+	// customer_archive: two Mappings partition the view, so the union covers it
+	// and nothing adoption-wise remains -> contract.
 	archive := rows["tables|public.customer_archive"]
-	if archive.Stage != releaseplan.PhaseVerify {
-		t.Fatalf("customer_archive stage=%q, want verify (reasons=%v)", archive.Stage, archive.Reasons)
+	if archive.Stage != releaseplan.PhaseContract {
+		t.Fatalf("customer_archive stage=%q, want contract (reasons=%v)", archive.Stage, archive.Reasons)
 	}
-	if archive.NextStage != "" {
-		t.Fatalf("customer_archive nextStage=%q; undecidable coverage must not name a next stage", archive.NextStage)
+
+	// old_orders: the Mapping points at undeclared Data, so the observation
+	// cannot place the table: no stage, no next stage, no gate.
+	oldOrders := rows["tables|public.old_orders"]
+	if oldOrders.Stage != "" {
+		t.Fatalf("old_orders stage=%q, want none (reasons=%v)", oldOrders.Stage, oldOrders.Reasons)
+	}
+	if oldOrders.NextStage != "" {
+		t.Fatalf("old_orders nextStage=%q; undecidable coverage must not name a next stage", oldOrders.NextStage)
+	}
+	if oldOrders.GateKind != "" {
+		t.Fatalf("old_orders gateKind=%q; an unplaceable row has no gate", oldOrders.GateKind)
 	}
 }
 
@@ -123,12 +161,26 @@ func TestStageTotalsSumToEntries(t *testing.T) {
 	plan := adoption.BuildStages(adoptedWorld(), legacySchema())
 	totals := plan.Totals
 	sum := totals.Expand + totals.Populate + totals.Transition +
-		totals.Rollout + totals.Contract + totals.Verify
+		totals.Rollout + totals.Contract
 	if totals.Entries != len(plan.Entries) {
 		t.Fatalf("totals.entries=%d but %d rows", totals.Entries, len(plan.Entries))
 	}
-	if sum != totals.Entries {
-		t.Fatalf("stage counts sum to %d, want %d (%+v)", sum, totals.Entries, totals)
+	// An entry the observation could not place carries no stage, so it is
+	// counted in Unplaced rather than in a stage bucket. The two counts must
+	// still account for every row: a row that is neither staged nor explicitly
+	// unplaced would be progress a consumer cannot see.
+	if sum+totals.Unplaced != totals.Entries {
+		t.Fatalf("stage counts (%d) plus unplaced (%d) sum to %d, want %d (%+v)",
+			sum, totals.Unplaced, sum+totals.Unplaced, totals.Entries, totals)
+	}
+	unplacedEntries := 0
+	for _, entry := range plan.Entries {
+		if entry.Stage == "" {
+			unplacedEntries++
+		}
+	}
+	if totals.Unplaced != unplacedEntries {
+		t.Fatalf("totals.unplaced=%d but %d entries carry no stage", totals.Unplaced, unplacedEntries)
 	}
 }
 
