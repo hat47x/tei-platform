@@ -48,17 +48,26 @@ export const CHECK_ROLES = Object.freeze(["constrains", "reads"]);
 // derivation emits a `retire` GAP for a lifecycle-declaring Data, not a delete
 // operation, and listing a kind nothing produces would make this list a claim
 // rather than a contract. A test reads both sources and fails if they disagree.
+// "command" is the declared-rule vocabulary (surface rule v2, W3): a declared
+// command with an unresolved effect is carried as a kind=command declared
+// operation, never as a write the panel offers to run. Listing a kind nothing
+// produces would make this list a claim rather than a contract. A test reads
+// both sources and fails if they disagree.
 export const OPERATION_KINDS = Object.freeze([
   "list",
   "read",
   "create",
   "update",
   "save_collection",
+  "command",
 ]);
 
 // AUTONOMY_CLASSES is the closed set the surface reports. "unattended" is a
 // classification of a derived operation, never a permission to run it.
-export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended"]);
+// "human-gated" is the class of an operation whose effects this rule does not
+// read (interaction hooks or commands): a person decides, and the unread
+// effects are reported as gaps.
+export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended", "human-gated"]);
 
 // WRITE_KINDS are the operation kinds that declare an effect. A derived
 // operation of one of these kinds must never be classified unattended.
@@ -254,6 +263,11 @@ export function planOperationSurface(surface) {
     // an effect cannot be reported as running without a person.
     if (isWriteKind(kind) && autonomy === "unattended") {
       problems.push(`UNATTENDED_WRITE:${id}`);
+    }
+    // A declared command is human-gated: the surface has not resolved its
+    // effect, so the panel must never present it as running without a person.
+    if (kind === "command" && autonomy !== "human-gated") {
+      problems.push(`COMMAND_NOT_HUMAN_GATED:${id}`);
     }
     const effects = strings(operation.effects);
     if (isWriteKind(kind) && effects.length === 0) {
