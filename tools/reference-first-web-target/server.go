@@ -156,6 +156,11 @@ func (s *webTargetServer) Handler() http.Handler {
 	if s.settingSheet != nil {
 		mux.HandleFunc("/settings/maintenance", s.handleSettingMaintenance)
 	}
+	// The comparison read serves only when the deployment attached a store: a
+	// read with no store would answer nothing and call it current.
+	if s.settingSheet != nil && s.settingStore != nil {
+		mux.HandleFunc("/settings/current", s.handleSettingsCurrent)
+	}
 
 	registerCombinedScenarioRoutes(mux, s)
 	return mux

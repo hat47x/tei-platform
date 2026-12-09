@@ -2,6 +2,27 @@
 
 - 状態: 実装済みの現行基線
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [Application Pattern Stage完了時点の記録](#application-pattern-stage完了時点の記録)
+- [Canonical model](#canonical-model)
+- [Pattern Kindごとの契約](#pattern-kindごとの契約)
+- [`OrderLine`をPatternとは独立して追加した理由](#orderlineをpatternとは独立して追加した理由)
+- [Kindごとのfieldを共通化しすぎない](#kindごとのfieldを共通化しすぎない)
+- [正本とAuthoring source](#正本とauthoring-source)
+- [Loader / Normalization](#loader--normalization)
+- [ParserとWorkspace Validation](#parserとworkspace-validation)
+- [Source IndexとDiagnostic](#source-indexとdiagnostic)
+- [Application / Semantic / Persistence / Targetの境界](#application--semantic--persistence--targetの境界)
+- [Reference / Conformance Evidence](#reference--conformance-evidence)
+- [完了したこと](#完了したこと)
+- [まだ固定しないこと](#まだ固定しないこと)
+- [当時のGate Aへの引き継ぎ](#当時のgate-aへの引き継ぎ)
+- [関連文書](#関連文書)
+
 ## 目的
 
 この文書は、`ISSUE-000005` / GitHub Issue #67で実証したApplication Patternについて、v1で成立した設計境界とRepository上のEvidenceを、後続DriverやTargetへ引き継げる形で整理するものです。
