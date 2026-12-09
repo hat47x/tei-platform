@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/operations"
 	"tei/internal/semantic/capabilityinvoke"
 )
 
@@ -337,5 +338,41 @@ func TestTheAllowlistIsCheckedBeforeTheService(t *testing.T) {
 	}
 	if service.ran {
 		t.Fatal("an unallowlisted workspace reached the execution service")
+	}
+}
+
+// TestTheEntranceRunsOnlyOperationsTheSurfaceDerived fixes the origin gate of
+// the derived-write entrance: a declared or overridden operation is authored
+// intent, and this entrance does not take it without going through the route
+// that declared it. The expected codes are written from that rule, not from the
+// function's current branches.
+func TestTheEntranceRunsOnlyOperationsTheSurfaceDerived(t *testing.T) {
+	cases := []struct {
+		name      string
+		operation operations.Operation
+		wantCode  string
+	}{
+		{"declared", operations.Operation{Origin: "declared", Kind: "create", Binding: "sales.order.register"}, "OPERATION_NOT_DERIVED"},
+		{"overridden", operations.Operation{Origin: "overridden", Kind: "update", Binding: "sales.order.cancel"}, "OPERATION_NOT_DERIVED"},
+		{"read", operations.Operation{Origin: "derived", Kind: "read"}, "OPERATION_NOT_WRITE"},
+		{"unbound", operations.Operation{Origin: "derived", Kind: "create"}, "OPERATION_UNBOUND"},
+		{"runnable", operations.Operation{Origin: "derived", Kind: "create", Binding: "sales.order.register"}, ""},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			failure := runnableDerivedOperation(&test.operation)
+			if test.wantCode == "" {
+				if failure != nil {
+					t.Fatalf("a derived, bound write must run: %+v", failure)
+				}
+				return
+			}
+			if failure == nil || failure.Code != test.wantCode {
+				t.Fatalf("failure=%+v, want code %s", failure, test.wantCode)
+			}
+			if failure.Kind != "business_rejection" || failure.Retryable != "not_retryable" {
+				t.Fatalf("classification kind=%q retryable=%q", failure.Kind, failure.Retryable)
+			}
+		})
 	}
 }

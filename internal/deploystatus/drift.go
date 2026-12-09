@@ -46,6 +46,11 @@ const (
 	// facet, so there is nothing to compare against. It is not "no drift": an
 	// absent baseline cannot establish sameness.
 	DriftUnobserved DriftKind = "no-baseline"
+	// DriftEnvironmentMismatch means the two snapshots name different
+	// environments. They describe two environments, so a facet-by-facet
+	// comparison would call changes across environments drift of one of them.
+	// Nothing is compared in that case.
+	DriftEnvironmentMismatch DriftKind = "environment-mismatch"
 )
 
 // Drift is one difference, with both values named so a reader can judge it.
@@ -89,6 +94,24 @@ func CompareObserved(run deploymentSnapshot, current deployment.Snapshot) DriftR
 	}
 	baseline := run.Normalize()
 	current = current.Normalize()
+
+	// The snapshots must describe the same environment before any facet is
+	// compared. Comparing a production baseline with a development observation
+	// would report every difference between the environments as drift of one of
+	// them. Two named environments that differ stop the comparison; a snapshot
+	// that names no environment cannot establish either identity, and the note
+	// says so instead of treating silence as sameness.
+	switch {
+	case baseline.Environment != "" && current.Environment != "" && baseline.Environment != current.Environment:
+		report.Drifts = append(report.Drifts, Drift{
+			Kind: DriftEnvironmentMismatch, Subject: string(baseline.Environment),
+			Recorded: string(baseline.Environment), Current: string(current.Environment),
+		})
+		report.Note = "the two observations name different environments, so no facet was compared; a difference between environments is not drift of one environment"
+		return report
+	case (baseline.Environment == "") != (current.Environment == ""):
+		report.Note = "one of the two observations names no environment, so whether both describe the same environment was not established; the facets are compared as given"
+	}
 
 	// Databases: every database either side names is compared, so a database that
 	// appeared and one that disappeared are both differences.

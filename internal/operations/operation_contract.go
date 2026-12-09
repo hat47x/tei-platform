@@ -36,6 +36,12 @@ type OperationContract struct {
 	// so the field is present with derived=false instead of absent (an absent
 	// field would read like "everything may change").
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// AttributeContract is the per-attribute half of this contract: for every
+	// attribute the operation takes or may change, the facets derived from the
+	// World (initial value, derivation, required, editable, selection range,
+	// checks and related-row policy). The form, the dialogue channel and the API
+	// projection read this one value, so they cannot disagree about an attribute.
+	AttributeContract *AttributeContract `json:"attributeContract,omitempty"`
 	// DetailSet is the multi-level part of a save_collection operation. It names
 	// the rows the operation replaces and carries the rules that govern them, and
 	// it states plainly when the detail-set guard was not derived. It is absent
@@ -100,7 +106,13 @@ type ContractRule struct {
 	ID        core.CanonicalID `json:"id"`
 	Kind      string           `json:"kind"`
 	Attribute core.CanonicalID `json:"attribute,omitempty"`
-	Relation  core.CanonicalID `json:"relation,omitempty"`
+	// Compared names the second attribute a rule reads, when it declares one
+	// (`not-after`, `required-if`). It is carried so an attribute facet can show
+	// the rule as one this attribute takes part in, not only as one it constrains.
+	Compared core.CanonicalID `json:"compared,omitempty"`
+	// GroupBy names the attribute `no-overlap` groups rows by, when declared.
+	GroupBy  core.CanonicalID `json:"groupBy,omitempty"`
+	Relation core.CanonicalID `json:"relation,omitempty"`
 }
 
 // UpdateScope is what an update may change. Derived=false means the surface
@@ -207,6 +219,9 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 			}
 		}
 	}
+	// The attribute facets are derived last: editability reads the update scope,
+	// which is already stated above, so the facet and the scope cannot disagree.
+	out.AttributeContract = attributeContractFor(world, out, data)
 	return out, nil
 }
 
@@ -284,6 +299,8 @@ func ruleFor(world ir.World, ruleID core.CanonicalID) (ContractRule, bool) {
 					ID:        validation.ID,
 					Kind:      string(validation.Kind),
 					Attribute: validation.Attribute,
+					Compared:  validation.Compared,
+					GroupBy:   validation.GroupBy,
 					Relation:  validation.Relation,
 				}, true
 			}
@@ -483,6 +500,8 @@ func ruleForValidation(rule semantic.Validation) ContractRule {
 		ID:        rule.ID,
 		Kind:      string(rule.Kind),
 		Attribute: rule.Attribute,
+		Compared:  rule.Compared,
+		GroupBy:   rule.GroupBy,
 		Relation:  rule.Relation,
 	}
 }

@@ -93,7 +93,7 @@ def main() -> None:
     rule = surface.get("rule", {})
     require(rule.get("id") == "tei.operation-surface/standard-crud",
             "wrong derivation rule")
-    require(rule.get("version") == "v1" and bool(rule.get("fingerprint")),
+    require(rule.get("version") == "v2" and bool(rule.get("fingerprint")),
             "rule version/fingerprint missing")
     require(bool(surface.get("authorityLimits")),
             "surface must explicitly deny being runtime authority")
