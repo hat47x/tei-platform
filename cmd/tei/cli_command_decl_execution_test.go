@@ -612,11 +612,67 @@ func TestCommandDeclExecutionNormalResult(t *testing.T) {
 	if err := os.WriteFile(snapshotPath, []byte(`{"database":"sales-core"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// artifact-status compares a published set with the same declaration that
+	// produced it; `tei artifacts -out` publishes the reference standard-crud
+	// set, the way the command's own test does.
+	publishedPath := declExecutionArtifactsPublish(t, binary)
+	// source-status compares a recorded Source Index with the current bytes;
+	// the recorded index is the envelope `tei source-index` wrote, captured in
+	// one read-only setup invocation.
+	recordedIndexPath := declExecutionRunToFile(t, binary, tmp, "recorded-source-index.json",
+		"source-index", "-workspace", ref)
+	// operations-timeline reads the record files TEI already writes; the
+	// smallest complete read is one access journal line with its vocabulary.
+	accessJournalPath := filepath.Join(tmp, "access.jsonl")
+	if err := os.WriteFile(accessJournalPath,
+		[]byte("{\"capability\":\"c1\",\"allowed\":false}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// run-plan and settings-status need a temp workspace declaring the minimal
+	// document each command reads; the shapes are the ones the commands' own
+	// tests write, so the evidence does not invent a grammar.
+	runPlanWorkspacePath := declExecutionRunPlanWorkspace(t)
+	settingsWorkspacePath := declExecutionSettingsWorkspace(t)
+	settingsValuesPath := filepath.Join(tmp, "settings-values.json")
+	if err := os.WriteFile(settingsValuesPath, []byte(`{"db.url":"postgres://hidden"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := testRepositoryRoot(t)
+	selfModelPath := filepath.Join(root, "testdata", "three-element", "tei-self-model", "model.json")
+	// The ledger application and its published set live in the standard-crud
+	// workspace, not in the read-only reference workspace.
+	standardCrudRef := filepath.Join(root, "reference", "standard-crud", "workspace")
+	// rea-evidence receives the shipped synthetic Evidence record; the same
+	// bytes rea_evidence_test.go pins, written once per run.
+	reaEvidencePath := writeSynthetic(t, tmp, "analysis.json", syntheticEvidence)
+	// external-candidates reads the shipped synthetic Graph fixture, the one
+	// its own selection tests use.
+	externalCandidatesFixture := filepath.Join(root, "internal", "operations", "testdata",
+		"rea_external_candidates_synthetic.json")
+	runLogPath := filepath.Join(tmp, "run.jsonl")
+	// operations-manual reads a directory of .ops.md manuals; the minimal
+	// manual is written here with the shape docs/operations-manual.md pins.
+	opsManualRoot := filepath.Join(tmp, "ops-manuals")
+	if err := os.MkdirAll(opsManualRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	opsManualDoc := "---\nmanual: desk-operations\ntitle: 窓口の手順\napplication: order_entry\n" +
+		"status: current\nverified-by: desk\nverified-at: 2026-12-01\n---\n\n" +
+		"## 受付\n\n```tei-ops-step\n| step id | action | expect | note |\n" +
+		"| --- | --- | --- | --- |\n| receive | operation:order_entry.receive_order | " +
+		"the order is received | |\n```\n"
+	if err := os.WriteFile(filepath.Join(opsManualRoot, "desk.ops.md"),
+		[]byte(opsManualDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		command  string
 		contract string // "envelope", "raw" or "text"
 		args     []string
+		// dispatch marks a parent command whose answer carries the dispatched
+		// subcommand's schemaVersion inside the parent's namespace.
+		dispatch bool
 	}{
 		{command: "version", contract: "envelope",
 			args: []string{"version", "-json"}},
@@ -738,6 +794,36 @@ func TestCommandDeclExecutionNormalResult(t *testing.T) {
 				"-values", "member_class=standard,purchase_amount=5000", "-format", "json"}},
 		{command: "graph", contract: "envelope",
 			args: []string{"graph", "-workspace", ref, "-figure", "network"}},
+		// The three-element parent has no standalone success path: its normal
+		// invocation is a dispatch, proven here through one subcommand.
+		{command: "three-element", contract: "envelope", dispatch: true,
+			args: []string{"three-element", "validate", "-model", selfModelPath}},
+		{command: "run-plan", contract: "envelope",
+			args: []string{"run-plan", "-workspace", runPlanWorkspacePath,
+				"-run-plan", "monthly_close", "-input", "month=2026-10", "-run-log", runLogPath}},
+		{command: "rea-evidence", contract: "envelope",
+			args: []string{"rea-evidence", "-analysis-output", reaEvidencePath}},
+		{command: "external-candidates", contract: "envelope",
+			args: []string{"external-candidates", "-evidence-path", externalCandidatesFixture,
+				"-tool-version", "6.8.0", "-observation-id", "synthetic-node-selected",
+				"-relation-id", "synthetic-relation-selected"}},
+		{command: "operations-timeline", contract: "envelope",
+			args: []string{"operations-timeline", "-access-journal", accessJournalPath}},
+		{command: "operations-manual", contract: "envelope",
+			args: []string{"operations-manual", "-root", opsManualRoot, "-workspace", ref}},
+		{command: "artifact-status", contract: "envelope",
+			args: []string{"artifact-status", "-workspace", standardCrudRef, "-application", "ledger",
+				"-published", publishedPath}},
+		{command: "plugin-lock-status", contract: "envelope",
+			args: []string{"plugin-lock-status", "-workspace", ref,
+				"-environment", "development", "-plugin-lock", lockPath}},
+		{command: "settings-status", contract: "envelope",
+			args: []string{"settings-status", "-workspace", settingsWorkspacePath,
+				"-values", settingsValuesPath}},
+		{command: "source-status", contract: "envelope",
+			args: []string{"source-status", "-workspace", ref, "-recorded", recordedIndexPath}},
+		{command: "lifecycle-status", contract: "envelope",
+			args: []string{"lifecycle-status", "-workspace", ref}},
 	}
 
 	runnable := map[string]bool{}
@@ -773,8 +859,18 @@ func TestCommandDeclExecutionNormalResult(t *testing.T) {
 					t.Fatalf("argv=%q: the envelope answers ok=false: %q", tc.args, got.stdout)
 				}
 				if advertised := versions[tc.command]; advertised != "" && envelope.SchemaVersion != advertised {
-					t.Fatalf("argv=%q: the answer carries schemaVersion %q, the record advertises %q",
-						tc.args, envelope.SchemaVersion, advertised)
+					// A dispatching parent answers with the subcommand's own
+					// schemaVersion joined by a dot inside the parent's family
+					// (three-element -> three-element.validate); the dispatch
+					// carrying the right family is the contract pinned here.
+					// Every other command must carry the advertised version.
+					family := advertised[:strings.Index(advertised, "/")]
+					inFamily := strings.HasPrefix(envelope.SchemaVersion, family+".") ||
+						strings.HasPrefix(envelope.SchemaVersion, family+"/")
+					if !tc.dispatch || !inFamily {
+						t.Fatalf("argv=%q: the answer carries schemaVersion %q, the record advertises %q",
+							tc.args, envelope.SchemaVersion, advertised)
+					}
 				}
 			case "raw":
 				var body map[string]any
@@ -802,18 +898,6 @@ func TestCommandDeclExecutionNormalResult(t *testing.T) {
 // declExecutionNormalSkipReason names, per command, the prerequisite its normal
 // case is missing. The reasons are the skip list the test prints.
 func declExecutionNormalSkipReason(name string) string {
-	switch name {
-	case "three-element":
-		return "the parent dispatches to per-subcommand parsers and has no standalone success path; each subcommand is its own invocation surface"
-	case "run-plan":
-		return "running the documented minimal invocation needs a declared run plan; the reference workspace states none (RUN_PLAN_UNKNOWN_PLAN)"
-	case "rea-evidence":
-		return "needs a saved external analysis output file (-analysis-output); no reference fixture ships one"
-	case "external-candidates":
-		return "needs saved REA Evidence JSON (-evidence-path) with tool-version, observation-id and relation-id; no reference fixture ships one"
-	case "operations-timeline":
-		return "a complete answer (exit 0) needs real TEI record files; an empty journal reads as a partial answer (exit 1)"
-	}
 	return "no runnable minimal invocation is recorded for this command"
 }
 
@@ -850,6 +934,45 @@ func declExecutionMaterializePackage(t *testing.T, binary string) string {
 			got.code, got.stdout, got.stderr)
 	}
 	return out
+}
+
+// declExecutionArtifactsPublish runs `artifacts -out` on the shipped
+// standard-crud workspace, so artifact-status can compare the published set
+// with the declaration that produced it. The command writes manifest.json into
+// the directory the -published flag names.
+func declExecutionArtifactsPublish(t *testing.T, binary string) string {
+	t.Helper()
+	root := testRepositoryRoot(t)
+	dir := t.TempDir()
+	got := runCLIProcessWithStreams(t, binary,
+		"artifacts",
+		"-workspace", filepath.Join(root, "reference", "standard-crud", "workspace"),
+		"-application", "ledger",
+		"-out", dir)
+	if got.code != 0 || got.stderr != "" {
+		t.Fatalf("setup artifacts -out: exit=%d stdout=%q stderr=%q",
+			got.code, got.stdout, got.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
+		t.Fatalf("setup artifacts -out wrote no manifest.json: %v", err)
+	}
+	return dir
+}
+
+// declExecutionRunPlanWorkspace builds the shipped-shape workspace declaring
+// one run plan, reusing the run-plan tests' writer so the evidence does not
+// invent a second grammar.
+func declExecutionRunPlanWorkspace(t *testing.T) string {
+	t.Helper()
+	return runPlanWorkspace(t, "unattended", "checkpoint")
+}
+
+// declExecutionSettingsWorkspace builds the shipped-shape workspace whose
+// settings document declares environment-owned values, reusing the
+// settings-status tests' writer.
+func declExecutionSettingsWorkspace(t *testing.T) string {
+	t.Helper()
+	return settingsStatusWorkspace(t, environmentSettingsDocument)
 }
 
 // declExecutionCandidateFingerprint reads the current Data Design candidate of
