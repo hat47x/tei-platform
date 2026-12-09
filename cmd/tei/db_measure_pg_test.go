@@ -132,6 +132,7 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		ExpectedDigest   string                                `json:"expectedDigest"`
 		Samples          int                                   `json:"samples"`
 		Records          []operations.DBRealizationMeasurement `json:"records"`
+		Comparisons      []operations.DBRealizationComparison  `json:"comparisons"`
 		UnavailableForms []dbMeasureUnavailableForm            `json:"unavailableForms"`
 	}
 	if err := json.Unmarshal(encoded, &surface); err != nil {
@@ -175,6 +176,19 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	}
 	if !forms[realization.DBExecutionFormNativeSQL] || !forms[realization.DBExecutionFormDatabaseFunction] {
 		t.Fatalf("both declared forms were not measured: %#v", forms)
+	}
+
+	// The two records share the comparison conditions, so they form one
+	// comparable group; the group lists both entries and does not rank them.
+	if len(surface.Comparisons) != 1 {
+		t.Fatalf("comparisons = %d, want 1: %#v", len(surface.Comparisons), surface.Comparisons)
+	}
+	comparison := surface.Comparisons[0]
+	if comparison.Status != operations.DBRealizationComparisonComparable || len(comparison.Entries) != 2 {
+		t.Fatalf("the comparable group changed: %#v", comparison)
+	}
+	if comparison.DatasetDigest != surface.DatasetDigest || comparison.ExpectedDigest != surface.ExpectedDigest || comparison.WorkloadDigest != surface.WorkloadDigest {
+		t.Fatalf("the comparison conditions differ from the surface: %#v", comparison)
 	}
 
 	// A wrong Expected rows file stops the measurement instead of producing a
