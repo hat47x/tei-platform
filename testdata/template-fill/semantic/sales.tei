@@ -7,3 +7,7 @@ data Order {
     attribute customer type std.text display "顧客名"
     attribute memo type std.text display "備考"
 }
+
+validation sales.order.quantity_positive positive {
+    attribute sales.order.quantity
+}

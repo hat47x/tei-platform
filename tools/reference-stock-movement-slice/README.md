@@ -151,6 +151,34 @@ effect-rule stock.stock_count.adjusts_on_hand {
 - **負例（訂正）**: 現在高の訂正を省いて実行すると、`after recording the count the on hand of 1/SKU-A is 100, want 97` で **FAIL** する。**宣言（in-transaction の訂正）と実装が一致していることを、独立した読み取りで固定した。**
 - **実装で踏んだ契約**: 所有者のルーチンは `search_path` を `pg_catalog, pg_temp` に固定するため、**同じスキーマ内の関数を呼ぶときもスキーマ名で修飾しなければならない**。修飾せずに呼ぶと `function apply_stock_count(...) does not exist` で実行エラーになった（実測）。この固定は境界の契約そのものであり、修飾するのが正しい。
 
+## 引当（reservation）：同時引当の排他と待ち（Issue #6085）
+
+第3の書込み経路である。引当を確保する能力（`stock.reservation.place`）と解放する能力（`stock.reservation.release`）は、**同じ資源（`stock.reservation`）に対する別々の能力**である。境界の権限は能力ごと、所有者の適用関数は資源ごとに1つなので、資源の中で `payload` の `kind` が操作を名指す。
+
+**待ちの方針（在庫不足でも受注を成立させる）**: 空き（現在高 − 引当）が要求数以上なら `reserved` を増やして `placed`、足りなければ受注を拒否せず `waiting`（引当待ち）として記録する。どちらになったかは、書込みの報告ではなく**引当を読む側**が `state` で知る。
+
+**排他の単位は配備の選択**（`stock_config` の1行。要求ごとの業務データではないので payload は運ばない）:
+
+| 単位 | 空きの計算 | ロック | 結果の違い |
+| --- | --- | --- | --- |
+| `row`（既定） | その倉庫の行（`on_hand − reserved`） | 在庫行の `FOR UPDATE` | 空の倉庫宛の受注は **waiting** |
+| `product` | 商品全体の合計（全倉庫） | 商品の取引アドバイザリロック | 同じ受注が**別倉庫の在庫から placed**（倉庫の昇順で割り当て、1行で足りなければ分割） |
+
+**待ちの消化は受付順**（reservation_id 昇順）で、空きが足りない引当に当たったら**そこで止める**（後の小さい引当を追い越さない——受付順の公正）。消化は入荷の**同じ取引の中**で行う（effect rule `stock.movement.fulfills_waiting`、`in-transaction`・`on-failure reject`）。
+
+**実測（実PostgreSQL 17.12・使い捨てDB）:**
+
+| 事例 | 期待（規則の意味と Seed から手で決めた） | 結果 |
+| --- | --- | --- |
+| 残り1個へ2件の同時引当 | **placed は高々1件**、他方は waiting。`reserved` と `on_hand` は負にならない | PASS |
+| 待ち2件に在庫1個入荷 | 受付順どおり**最初の引当だけ placed**、2件目は waiting（追い越しなし）。入荷と消化は同じ取引 | PASS |
+| 行単位：空倉庫宛の同時引当 | **waiting**（自分の行に確保する在庫がない）。繋ぎのある倉庫宛は placed | PASS |
+| 商品単位：同じ2件 | **両方 placed**。空倉庫宛の引当は繋ぎのある倉庫の在庫から確保され、その引当は繋ぎの倉庫を名指す | PASS |
+| 解放 | placed なら `reserved` を戻し、waiting なら列から外す。どちらも `cancelled`。未知・二重解放は拒否 | PASS |
+
+- **負例**: 空きの計算から `reserved` を外す（二重引当を許す）と、同時引当の事例が `placed=2, want exactly 1` で **FAIL** する。排他が測定対象であることを固定した。
+- **実装で踏んだ契約**: 境界の適用関数は資源ごとに1つなので、`payload` の `kind` が place / release を名指す。また資源の版は資源ごとに1つなので、**同時提出は一方が競合になり、呼ぶ側が版を読み直して再提出する**（試験の `placeWithRetry` がその呼ぶ側の作法を行う）。業務の答えは常に表の読みから照合する。
+
 ## 宣言と実書込みは同じ能力を指している（縦断）
 
 スライスが呼ぶ能力は、在庫台帳が宣言する能力と**名前も effect も**同じでなければならない。ずれても他の試験は通ってしまう（どれも Workspace を読まないため）ので、`capability_contract_test.go` が読む。

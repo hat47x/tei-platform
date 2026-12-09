@@ -198,7 +198,7 @@ func TestGraphSelectorFlagDiscovery(t *testing.T) {
 	record := catalogRecord(t, "graph")
 	wantRequired := []string{"diagram", "edit", "figure", "graph-op", "workspace"}
 	wantOptional := []string{
-		"depth", "direction", "height", "intent", "layout", "layout-ops", "max-depth",
+		"declarations", "depth", "direction", "height", "intent", "layout", "layout-ops", "max-depth",
 		"max-paths", "nodes", "padding", "placement", "scope", "subject-id", "subject-kind",
 		"to-subject-id", "to-subject-kind", "width",
 	}
