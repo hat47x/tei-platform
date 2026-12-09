@@ -30,6 +30,20 @@
 3. **表示の境界**: `usable` を実行許可として読ませない文言、`rank` を業務優先と読ませない文言を、画面にも載せる。
 4. **実Windowでの受入**は Windows Stage2 の担当範囲（#1824）で、本増分では実ブラウザーのsmokeまで。
 
+## 3.5 範囲の実行状況（2026-12-09追記）
+
+確定した範囲のうち、次までが実装・検収済みである。
+
+| 範囲 | 状態 | 根拠 |
+| --- | --- | --- |
+| 1. 投影系UI要素の共通形 | **済** — `cmd/tei-studio/assets/recipes-display.mjs`（`RECIPES_CALL` + 純関数 `planRecipes`）。`operation-form.mjs` と同じ形（ホストメソッド名と読み解く純関数）を選び、Workbench `main.ts` からは読み解く純関数を使う形に揃えた | #7887、独立Expected 16件 |
+| 2. `ViewRecipes` のホスト経路 | **済** — `internal/studiohost/recipe_view.go`（`ViewRecipes`、read-onlyの6つ目）。exposure分類 `"read projection"`。CLI と同じ規則v6の投影を返す | #7800、実CLIとの同一読みを実DB Workspace（stock-ledger）でも固定（#7955） |
+| 3. 表示の境界 | **済（ソースと試験の範囲）** — セクションの冒頭に `usable` は実行許可ではない / `rank` は被覆順で業務優先ではない / 順位の数は範囲内の数 を載せ、`readRecipesReport` が規則v6の封筒を検査する | Workbench セクション（`index.html`・`presentation.ts` の `readRecipesReport`） |
+| 4. 実ブラウザーのsmoke | **未実施** — Workbench bundle の再ビルドと typecheck・単体試験（90/90）までは済んだが、実ブラウザーでの表示確認は未実施 |  |
+| 実Windowでの受入 | **未実施** — Windows Stage2 の担当範囲（#1824） |  |
+| 実DB受入 | **済（読み取り専用投影の範囲）** — 実PostgreSQL 17.12 の使い捨てDBで、実Workspace（stock-ledger）に対して実DB受入試験が PASS、同じ実Workspaceで `tei recipes` が 4 Data 全 usable・決定性を実測 | `plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/`（#7929） |
+
+次に残る範囲は、**実ブラウザーsmoke（Workbench セクションの表示確認）**と、**実Windowでの受入（#1824）**、そして**Owner の意味受理（#3796/#5862）**である。
 ## 4. この調査が示さないこと
 
 - 画面の見た目・操作の設計（#6113、TEI_DESKTOP_PRODUCT_CONTRACT の担当）。
