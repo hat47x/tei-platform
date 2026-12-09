@@ -38,7 +38,7 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 		return raw
 	}
 	pin := plugin.LockedGenerationInput{
-		Kind: "generator-executable", ID: "tei/target-generator-c", Version: "1.0.0", Digest: digest,
+		Kind: plugin.GenerationInputGeneratorExecutable, ID: "tei/target-generator-c", Version: "1.0.0", Digest: digest,
 	}
 	run := func(dir, workspace string) ([]byte, int) {
 		t.Helper()
