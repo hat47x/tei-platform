@@ -51,6 +51,39 @@ func TestTheCLIFormAndAPIReadOneAttributeContract(t *testing.T) {
 	for _, facet := range contract.AttributeContract.Attributes {
 		facets[string(facet.Attribute)] = facet
 	}
+	// The CLI contract carries the closed reason codes, so a script that reads
+	// the CLI output has the same machine-readable "why" as the GUI.
+	keyAttribute := "sales.order.order_id"
+	keyFacet, ok := facets[keyAttribute]
+	if !ok {
+		t.Fatalf("the CLI contract has no facet for %s", keyAttribute)
+	}
+	if keyFacet.InitialValue.ReasonCode != "no-value-clause" {
+		t.Fatalf("initial value reasonCode=%q", keyFacet.InitialValue.ReasonCode)
+	}
+	if keyFacet.Derivation.ReasonCode != "no-derivation-declaration" {
+		t.Fatalf("derivation reasonCode=%q", keyFacet.Derivation.ReasonCode)
+	}
+	if len(keyFacet.Editable.ReasonCodes) != 1 || keyFacet.Editable.ReasonCodes[0] != "business-key-not-an-edit" {
+		t.Fatalf("editable reasonCodes=%v", keyFacet.Editable.ReasonCodes)
+	}
+	if !reflectDeepEqualJSON(t, keyFacet.SelectionRange.ReasonCodes, []string{"no-value-vocabulary", "no-max-length"}) {
+		t.Fatalf("selection reasonCodes=%v", keyFacet.SelectionRange.ReasonCodes)
+	}
+	if keyFacet.Checks.ReasonCode != "no-check-rule" {
+		t.Fatalf("checks reasonCode=%q", keyFacet.Checks.ReasonCode)
+	}
+	if !reflectDeepEqualJSON(t, keyFacet.RelatedUpdates.ReasonCodes, []string{"no-relation-key"}) {
+		t.Fatalf("related reasonCodes=%v", keyFacet.RelatedUpdates.ReasonCodes)
+	}
+	// The API document carries the whole attribute contract verbatim, closed
+	// reason codes included: an API consumer reads the same codes as the form.
+	if api.XTeiOperation.AttributeContract == nil {
+		t.Fatal("the API document carries no attribute contract")
+	}
+	if !reflectDeepEqualJSON(t, api.XTeiOperation.AttributeContract, contract.AttributeContract) {
+		t.Fatal("the API document's attribute contract differs from the CLI contract")
+	}
 
 	// The form carries the contract's facet for every field it renders.
 	for _, field := range form.Fields {

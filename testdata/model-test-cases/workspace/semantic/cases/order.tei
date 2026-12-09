@@ -1,0 +1,25 @@
+namespace cases
+
+type OrderLineId from std.identifier
+
+// OrderLine is one product bought in one order. It is the fixture the
+// model-derived case generator is exercised with: every attribute type the
+// generator fills appears here, and none of the values is data the generator
+// invented a declaration for.
+data OrderLine {
+    attribute orderLineId type cases.order_line_id
+    attribute quantity type std.integer
+    attribute unitPrice type std.money
+    attribute discount type std.decimal
+    attribute orderedOn type std.date
+    attribute deliverBy type std.date
+    attribute note type std.text max-length 20
+    attribute active type std.boolean
+}
+
+// quantity_positive is a built-in rule kind: the value must be greater than
+// zero. The generator derives its boundary from that contract, not from a
+// range the model does not state.
+validation cases.order_line.quantity_positive positive {
+    attribute cases.order_line.quantity
+}
