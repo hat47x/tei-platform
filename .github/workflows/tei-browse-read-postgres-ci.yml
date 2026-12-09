@@ -116,6 +116,30 @@ jobs:
           set -euo pipefail
           PGPASSWORD=local_fixture_only psql -h 127.0.0.1 -U tei_browse -d postgres \
             -v ON_ERROR_STOP=1 -c "CREATE DATABASE tei_browse_read_e2e"
+      - name: 生成した画面を実PostgreSQLと実Chromeで確かめる
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The generated application's page is observed by the same adapter the
+          # browse page uses, because both follow one DOM contract. The DSN is
+          # the disposable database this workflow already created.
+          export TEI_TEST_POSTGRES_DSN='postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_browse_read_e2e?sslmode=disable'
+          export TEI_TEST_POSTGRES_CONFIRM_ISOLATED='tei_browse_read_e2e'
+          test -n "$TEI_TEST_POSTGRES_DSN" || { echo "TEI_TEST_POSTGRES_DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/generated-screen-go-test.log"
+          go test -count=1 -v -timeout 20m \
+            -run '^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$' \
+            ./internal/targetgen | tee "$log"
+          # A SKIP that names the browser or the DSN means the provisioned
+          # environment did not reach the test, so the page was not observed.
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          grep -Eq -- '^[[:space:]]*--- PASS: TestTheGeneratedScreenShowsItsAnswersInARealBrowser' "$log" || {
+            echo "the generated screen was not observed in a real browser" >&2
+            exit 1
+          }
       - name: 一覧を実PostgreSQLから読み、XLSXとPDFへ届ける
         shell: bash
         run: |
@@ -191,3 +215,4 @@ jobs:
             printf '%s\n' "$status" >&2
             exit 1
           fi
+>>>>>>> da67dbc0f (feat(targetgen): 生成したアプリに、実DBの行と規則の答えが見えるWeb画面を出す)
