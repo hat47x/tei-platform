@@ -3,7 +3,6 @@ package migration
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,19 +12,21 @@ import (
 	"tei/internal/database/providers/postgres"
 )
 
-// ObservationFingerprint names the schema one observation saw, so a version
-// that carries `based-on` can be checked against the database just before it
-// runs.
+// ObservationFingerprint names the schema structure one observation saw, so a
+// version that carries `based-on` can be checked against the database just
+// before it runs.
 //
-// The hash covers the normalized structure without the capture time and
-// without the snapshot's own Fingerprint field: two observations of the same
-// schema give the same value even though they were taken at different moments,
-// and a fresh observation may not carry a fingerprint at all. Planning and
-// applying both call this one function — a plan's `based-on` and the apply's
-// pre-run observation are only comparable when the value comes from the same
-// reading.
+// The hash covers the normalized structure without the capture time, without
+// the snapshot's own Fingerprint field, and without the database name: two
+// observations of the same schema give the same value even though they were
+// taken at different moments, a fresh observation may not carry a fingerprint
+// at all, and the database the observation reached is identity — checked by
+// the connection guards — not structure. Planning and applying both call this
+// one function: a plan's `based-on` and the apply's pre-run observation are
+// only comparable when the value comes from the same reading.
 func ObservationFingerprint(snapshot physical.SchemaSnapshot) (string, error) {
 	normalized := snapshot.Normalize()
+	normalized.Database = ""
 	normalized.CapturedAt, normalized.Fingerprint = "", ""
 	raw, err := json.Marshal(normalized)
 	if err != nil {
@@ -42,7 +43,7 @@ func ObservationFingerprint(snapshot physical.SchemaSnapshot) (string, error) {
 // value a version's `based-on` carries — written from a db-introspect
 // snapshot — and the value the apply reads just before running come from the
 // same reading.
-func ObservationFingerprintFromDatabase(ctx context.Context, conn *sql.DB, instance environment.DatabaseInstance) (string, error) {
+func ObservationFingerprintFromDatabase(ctx context.Context, conn postgres.Queryer, instance environment.DatabaseInstance) (string, error) {
 	probe := postgres.Provider{Catalog: postgres.SQLCatalogReader{DB: conn}}
 	observation, err := probe.ObserveSchema(ctx, instance)
 	if err != nil {
