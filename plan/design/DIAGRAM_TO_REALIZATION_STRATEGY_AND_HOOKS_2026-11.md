@@ -5,6 +5,27 @@
 - **関連**：[図表→Build縦断](TEI_MD_DOMAIN_DIAGRAM_TO_BUILD_LOWERING_2026-11.md)、[Critical Lowering](CRITICAL_LOWERING_CONTRACT_DESIGN.md)、[生成器契約の境界](GENERATOR_CONTRACT_BOUNDARIES_DESIGN_2026-10.md)、[Generator選抜](AI_GENERATOR_AUTHORING_STANDARD_2026-11.md)、[意味と宣言的合成](DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md)、[成果物要求の複数実現](DECLARATIVE_RESULT_PROCESS_COMPOSITION_2026-11.md)、[Plugin実現と最適化](PLUGIN_REALIZATION_AND_OPTIMIZATION_REQUIREMENTS_2026-11.md)、[実装→モデルdogfooding](IMPLEMENTATION_TO_MODEL_DOGFOOD_2026-11.md)、[Pluginの第一縦断](PLUGIN_RULE_PRODUCT_VERTICAL_SLICE_2026-11.md)、[Studio部品生成](../../tools/reference-studio-part-generator/README.md)、[ADR-0045（提案中）](../adr/0045-generator-artifact-lifecycle-and-evidence.md)、[生成対象の文脈を限定するSkill](../../skills/yi-tei-realization-scope/SKILL.md)。
 - **Ownerとの境界**：Reader/Languageは#2621/#988、Semantic/Roleは#2619/#2620、Loweringは#1121/#4544、Plugin/Contract/Hookは#951/#1016/#4198、Generator選抜とSource束縛は#2595、BuildとSelf-buildは#943/#2831、独立Expectedは#1180/#2514、Studio実Consumerは#1824/#4583。第二Parser、第二Semantic、別のBuild/Plugin Registry、TEI独自Hostを設けない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 結論：実装方法の選択も、設計の一部である](#1-結論実装方法の選択も設計の一部である)
+- [2. 共通入口と分岐](#2-共通入口と分岐)
+- [3. 図表の属性は、発見された要件の置き場所を確認してから増やす](#3-図表の属性は発見された要件の置き場所を確認してから増やす)
+- [4. 生成物はノータッチ。拡張は契約済みのHookへ](#4-生成物はノータッチ拡張は契約済みのhookへ)
+- [5. 生成物の配置と接続](#5-生成物の配置と接続)
+- [6. 汎用Function、Pattern、Skillの適切な役割](#6-汎用functionpatternskillの適切な役割)
+- [7. 複数の実現方式の意味保存を値の一致より広く試す](#7-複数の実現方式の意味保存を値の一致より広く試す)
+- [8. 実装と計画への引渡し](#8-実装と計画への引渡し)
+- [9. 今回の確定範囲](#9-今回の確定範囲)
+- [10. 他チャットの成果との統合：実現の選択と実使用の照合](#10-他チャットの成果との統合実現の選択と実使用の照合)
+- [11. 生成する文脈を絞り、生成対象をボイラープレートに近づける](#11-生成する文脈を絞り生成対象をボイラープレートに近づける)
+- [12. 既存の進捗と今回の未実証範囲](#12-既存の進捗と今回の未実証範囲)
+- [13. Source・Designer・Resource・生成物を、ファイルの役割として分離する（2026-11-15追補）](#13-sourcedesignerresource生成物をファイルの役割として分離する2026-11-15追補)
+- [14. 部分的な読取りから規則を実現する際の判断と証拠（2026-11-16追補）](#14-部分的な読取りから規則を実現する際の判断と証拠2026-11-16追補)
+- [15. 実Queryの読取結果をRuleへ渡す際の資格を閉じる（2026-11-16）](#15-実queryの読取結果をruleへ渡す際の資格を閉じる2026-11-16)
+- [16. SQLiteの局所到達から正式Query／Ruleへ移すための実証境界（2026-11-17）](#16-sqliteの局所到達から正式queryruleへ移すための実証境界2026-11-17)
+
 ## 1. 結論：実装方法の選択も、設計の一部である
 
 図表に実装上の属性が増えることは、必ずしも「設計が技術に汚染された」ことを意味しない。型、粒度、更新競合、読取りの完全性、再試行、Hookの位置など、詳細化して初めて見える要件を発見した可能性がある。まずその属性が**業務意味の制約**、**実現に必要な保証**、**Target固有の実現方法**、**表示用設定**、**再利用できるPatternのパラメータ**のどれかを見分ける。この発見を元の設計へ戻して検討できることがTEIの強みである。

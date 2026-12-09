@@ -8,6 +8,29 @@
 - 非対象: package配布サービス、Marketplace、Runtime sandboxの再設計
 - 敵対的評価: `plan/research/SEMANTIC_EXTENSION_ADVERSARIAL_REVIEW_2026-10.md`
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. このPre-ADRで決めたいこと](#1-このpre-adrで決めたいこと)
+- [2. 既存方式から採るもの](#2-既存方式から採るもの)
+- [3. TEIでは依存グラフを一つにしない](#3-teiでは依存グラフを一つにしない)
+- [4. Requirementをpackage名だけにしない](#4-requirementをpackage名だけにしない)
+- [5. 異なる意味体系の接続はBridge Extensionへ寄せる](#5-異なる意味体系の接続はbridge-extensionへ寄せる)
+- [6. Extension package dependencyはDAGを基本とする](#6-extension-package-dependencyはdagを基本とする)
+- [7. Semantic compatibilityを別のversion軸へ早期固定しない](#7-semantic-compatibilityを別のversion軸へ早期固定しない)
+- [8. Optional dependencyで既存意味を暗黙変更しない](#8-optional-dependencyで既存意味を暗黙変更しない)
+- [9. Semantic LockをCanonical interpretationの入力として扱う](#9-semantic-lockをcanonical-interpretationの入力として扱う)
+- [10. 更新はdependency updateではなくSemantic Changeとして扱う](#10-更新はdependency-updateではなくsemantic-changeとして扱う)
+- [11. 標準機能は同じextension contractをdogfoodする](#11-標準機能は同じextension-contractをdogfoodする)
+- [12. AI / Toolへresolverの理由を公開する](#12-ai--toolへresolverの理由を公開する)
+- [13. Resolver実装は差し替え可能にする](#13-resolver実装は差し替え可能にする)
+- [14. 現行Reference実装との関係](#14-現行reference実装との関係)
+- [15. ISSUE-000077で追加するdependency pressure](#15-issue-000077で追加するdependency-pressure)
+- [16. 実装順序](#16-実装順序)
+- [17. ADRへ進める判断](#17-adrへ進める判断)
+- [18. 参照した外部設計](#18-参照した外部設計)
+
 ## 1. このPre-ADRで決めたいこと
 
 TEIでは、標準機能を含む多くの意味体系をSemantic Extensionとして提供する方向を採る。この構成では、Extension数と推移依存が大きくなる。

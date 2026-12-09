@@ -5,6 +5,29 @@
 - 関連Issue: #51, #54, #55, #58
 - 前提: ADR-0010 / M0.29 Advanced Index Actual / Diff
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [背景](#背景)
+- [判断](#判断)
+- [simple formとblock formを分ける](#simple-formとblock-formを分ける)
+- [Index key](#index-key)
+- [provider expression](#provider-expression)
+- [expression normalizationは別課題とする](#expression-normalizationは別課題とする)
+- [INCLUDE](#include)
+- [per-key option](#per-key-option)
+- [unique NULL treatment](#unique-null-treatment)
+- [access method](#access-method)
+- [Source Index](#source-index)
+- [Desired realization](#desired-realization)
+- [validation責務](#validation責務)
+- [migration SQLは別課題とする](#migration-sqlは別課題とする)
+- [Reference Workspaceの扱い](#reference-workspaceの扱い)
+- [非目標](#非目標)
+- [影響](#影響)
+- [実装順序](#実装順序)
+
 ## 背景
 
 ADR-0010とM0.29によって、Advanced IndexのPhysical Schemaは、ordered key、INCLUDE、predicate、unique NULL treatment、access method、per-key optionを構造的なintentとして保持し、`valid / ready / live`はActual側のlifecycle stateとして分離できるようになりました。
