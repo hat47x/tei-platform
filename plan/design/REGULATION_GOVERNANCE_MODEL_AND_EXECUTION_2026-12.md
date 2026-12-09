@@ -87,7 +87,9 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 を使い、行別規則と2つの決定表の答えを独立Expectedと照合します。2026-12-09、
 ローカルの使い捨てPostgreSQL（17.12）で **PASS**。CI workflow
 [`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
-を追加したが、**CIでの実行結果は未観測**です。
+で実行され、PR #8054 のRunで
+`--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+SKIPなし）を観測しました。
 
 製品のCLIだけで確かめられる範囲は次のとおりです。
 
@@ -219,12 +221,15 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
   独立Expectedと照合した。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で
   **PASS**。CI workflow
   [`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
-  を追加したが、**CIでの実行結果は未観測**。
+  で実行され、PR #8054 のRunで
+  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+  SKIPなし）を観測した。あわせて `repository-health` と `regulation-governance` も
+  同じRunで **PASS** した。
 
 ### 検証していないこと
 
 - **実DBの書込み・Effectの実行。** 実DBの行は `tei view -environment` で読む
-  （ローカルPASS、CI未観測）。例外・承認の付与/失効をEffectとして実行する経路、
+  （PR #8054 のCIでPASSを観測）。例外・承認の付与/失効をEffectとして実行する経路、
   `effect-rule` の実行、実Storeへの書込みは未接続（#8018）。
 - **実承認権限・実署名・実Hostの認可。** `approverRole` は記録の文字で、
   組織図・権限ストア・署名から解決していない。`Approval` record の署名も検証しない。
@@ -239,7 +244,7 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 
 | 残作業 | 次の最小の一歩 |
 | --- | --- |
-| 実DBの記録に対する適用範囲・例外被覆 | **このブランチで実装**。Workspaceのdatabase/persistence/relation-storage/contract/query-realization/application/environmentと、`cmd/tei` の実DB試験・CI workflowを足した。ローカルPASS、CI実行の観測が残る（#8017） |
+| 実DBの記録に対する適用範囲・例外被覆 | **このブランチで実装**。Workspaceのdatabase/persistence/relation-storage/contract/query-realization/application/environmentと、`cmd/tei` の実DB試験・CI workflowを足した。PR #8054 のCIで実DB試験・`repository-health`・`regulation-governance` のPASSを観測（#8017） |
 | 承認roleの実在 | 組織・所属・時点の契約（#2386）と承認のOwnerへ、roleの解決を返す。参照実装はroleを推測しない |
 | Effect境界の認可・失効管理 | 例外と承認の付与/失効を既存Authorizer・現在Grant・effect-commitへ接続し、期限切れ・失効・職務分掌を業務拒否として区別する。横断関心のauthorizationは重ねない（#8018） |
 | 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |

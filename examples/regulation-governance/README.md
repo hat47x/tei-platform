@@ -118,7 +118,9 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
   返り、決定表は `undecided` を返す（falseに丸めない）。
 - 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（17.12）でこの試験は **PASS**。
   CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDB名・
-  DSNで実行し、SKIPを拒否する。**CIでの実行結果は未観測**（workflow追加時点）。
+  DSNで実行し、SKIPを拒否する。**PR #8054 のCI Runで
+  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+  SKIPなし）を観測した。**
 
 ## この例のファイル
 

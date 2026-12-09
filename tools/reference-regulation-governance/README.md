@@ -179,8 +179,9 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
   `tei view -environment` で例外の行を読み、行別規則と2つの決定表の答えを
   独立Expectedと照合する。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で
   **PASS**。CI workflow
-  `.github/workflows/tei-regulation-governance-postgres-ci.yml` を追加したが、
-  **CIでの実行結果は未観測**。
+  `.github/workflows/tei-regulation-governance-postgres-ci.yml` で実行され、
+  **PR #8054 のRunで `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`
+  （2.93s、SKIPなし）を観測した。**
 
 ### 検証していないこと
 
@@ -235,7 +236,7 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 
 | Issue | 内容 |
 | --- | --- |
-| [#8017](https://github.com/hat47x/tei-platform/issues/8017) | 規程・例外・承認の記録を実PostgreSQLから読み、適用範囲と例外被覆を実DB行で判定する。**このブランチで実装**（ローカルPASS、CI実行は未観測） |
+| [#8017](https://github.com/hat47x/tei-platform/issues/8017) | 規程・例外・承認の記録を実PostgreSQLから読み、適用範囲と例外被覆を実DB行で判定する。**このブランチで実装し、PR #8054 のCIでPASSを観測** |
 | [#8018](https://github.com/hat47x/tei-platform/issues/8018) | 例外・承認の付与/失効を既存Authorizer・現在Grantへ接続し、二重Authorityを作らない |
 | [#8019](https://github.com/hat47x/tei-platform/issues/8019) | 規程変更の影響分析を既存change-assuranceと共通の変更packetで接続する |
 | [#8020](https://github.com/hat47x/tei-platform/issues/8020) | 製品CLIで規程ガバナンスの問いを問える入口を決める |
