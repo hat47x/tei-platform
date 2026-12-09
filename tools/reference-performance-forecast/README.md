@@ -33,7 +33,7 @@
 ```sh
 # 1) 実測レシート（JSONL）からモデルを校正する
 go run ./tools/reference-performance-forecast calibrate \
-  -receipts tools/reference-performance-forecast/testdata/receipts.jsonl \
+  -receipts tools/reference-performance-forecast/testdata/train.jsonl \
   -out /tmp/artifact.json -method hybrid
 
 # 2) 宣言済み作業量を予測する
@@ -41,15 +41,27 @@ go run ./tools/reference-performance-forecast predict \
   -profile tools/reference-performance-forecast/examples/workload.json \
   -model /tmp/artifact.json -out /tmp/prediction.json
 
-# 3) ホールドアウトの実測レシートで評価する
+# 3) 校正に使っていないホールドアウトの実測レシートで独立評価する
 go run ./tools/reference-performance-forecast evaluate \
-  -receipts tools/reference-performance-forecast/testdata/receipts.jsonl \
+  -receipts tools/reference-performance-forecast/testdata/holdout.jsonl \
   -model /tmp/artifact.json
 
-# 4) 実際のconcernツール出力を、観測済みレシートへJoinする（性能値は変えない）
+# 3b) 校正と同じレシートを明示的なin-sample診断として見る（独立評価ではない）
+go run ./tools/reference-performance-forecast evaluate \
+  -receipts tools/reference-performance-forecast/testdata/train.jsonl \
+  -model /tmp/artifact.json -in-sample
+
+# 4) 実際のconcernツール出力は、run/attempt identityがない限り関連資料として扱う
 go run ./tools/reference-performance-forecast join-concern \
-  -receipts tools/reference-performance-forecast/testdata/receipts.jsonl \
   -concern tools/reference-performance-forecast/testdata/concern/read.json \
+  -related-only -out /tmp/related.json
+
+# 4b) 同一runのidentity（実測レシートのJoinと同じもの）が渡された場合だけ実来歴として結合する
+#     1つのidentityは1つのreceiptにしか付かない。既存Join/Concernは上書きしない。
+go run ./tools/reference-performance-forecast join-concern \
+  -receipts /tmp/one-matching-receipt.jsonl \
+  -concern tools/reference-performance-forecast/testdata/concern/read.json \
+  -identity tools/reference-performance-forecast/examples/concern-identity.json \
   -out /tmp/joined.jsonl
 ```
 
@@ -72,6 +84,24 @@ go test ./tools/reference-performance-forecast/...
 含まれるもの: priorの手計算値、ridgeの既知係数復元、conformal分位の有限標本補正、
 予測だけのレシート拒否、実際のconcern出力が観測へ昇格できないこと、CLIの
 calibrate→predict→evaluate→join-concern の一連。
+
+## 指標と同一性（レビュー反映）
+
+- 主指標 `MedAPE` は **median |pred - actual| / max(pred, actual, ε)** で、通常のAPE
+  （実測分母）ではない。通常APEは `med_ape_actual_denom` / `mean_ape_actual_denom` として
+  別欄に報告する。モデル選択の事前登録値は主指標の定義で読む。
+- 数値の有無は `measured_targets` と `measurement.targets` で明示する。欠損は unknown /
+  unmeasured であり、0とは別。欠損targetは校正から除外し、十分な測定がないtargetは
+  priorを使う（n=0の警告を残す）。`logical_temp_mb` の測定された0は明示的に含める。
+- 校正用と独立評価用のレシートはプロファイルID・workload fingerprint・run IDで重複を
+  拒否する。同一ファイル・同一workload・同一runの再評価は独立評価ではない。
+- 測定環境（machine/method/os/arch/cpu）の fingerprint が一致しない比較は拒否する。
+  明示的に許す場合も `comparable=false` として報告する。
+- concern出力はOperation名だけでは実行同一性を証明しない。run/attempt identityが
+  照合した1 receiptにだけ結合し、identity不足の出力は `related-only` で未照合資料として
+  保存する。`durationMs` はハンドラ時間、`AsMeasuredOutcome` は常に拒否する。
+- 単発実行用wall区間の被覆は反復間相関を持つため、Wilson区間だけでなくプロファイル単位の
+  cluster評価を併記する（このツールのCLI評価はprofile単位のholdoutを対象にする）。
 
 ## 既存実装との関係
 

@@ -3,6 +3,7 @@ package forecast
 import (
 	"math"
 	"math/rand"
+	"strconv"
 	"testing"
 
 	spec "tei/tools/reference-performance-forecast/workloadspec"
@@ -110,6 +111,9 @@ func syntheticObservation(w *spec.Workload) TrainObservation {
 	factor := 2.0 * math.Pow(float64(w.Data.Rows)/100000, 0.10)
 	return TrainObservation{
 		ProfileID: w.ID, Profile: w, Reps: 3,
+		WorkloadFingerprint:    spec.WorkloadFingerprint(w),
+		EnvironmentFingerprint: "env-synthetic-test",
+		RunIDs:                 []string{"run-" + w.ID},
 		Medians: map[string]float64{
 			spec.TargetWallMS:  p.WallMS * factor,
 			spec.TargetCPUMS:   p.CPUMS * factor,
@@ -159,8 +163,7 @@ func TestAggregateReceiptsRejectsPredictionOnly(t *testing.T) {
 	if _, err := AggregateReceipts([]spec.Receipt{receipt}); err == nil {
 		t.Fatal("prediction-only receipt was accepted as observed")
 	}
-	receipt.Outcome.Checksum = "x"
-	receipt.Outcome.Measurement = spec.MeasurementMetadata{Method: "test", OS: "test", Arch: "test", CPUCount: 4}
+	receipt = validReceipt(w, "r", 0, spec.AllTargets)
 	if _, err := AggregateReceipts([]spec.Receipt{receipt}); err != nil {
 		t.Fatalf("observed receipt rejected: %v", err)
 	}
@@ -181,4 +184,178 @@ func TestActualConcernOutputCannotBecomeMeasurement(t *testing.T) {
 	if binding.Join.OperationName == "" {
 		t.Fatal("join operation missing")
 	}
+}
+
+func validReceipt(w *spec.Workload, runID string, rep int, measured []string) spec.Receipt {
+	method := "synthetic-test"
+	units := map[string]string{
+		"wall_ms": "ms", "cpu_ms": "ms", "peak_rss_mb": "MB",
+		"logical_read_mb": "MB", "logical_write_mb": "MB", "logical_temp_mb": "MB",
+	}
+	boundaries := map[string]string{
+		"wall_ms": "process wall", "cpu_ms": "process cpu", "peak_rss_mb": "process rss",
+		"logical_read_mb": "logical read", "logical_write_mb": "logical write", "logical_temp_mb": "logical temp",
+	}
+	meta := map[string]spec.TargetMeasurement{}
+	values := map[string]float64{"wall_ms": 10, "cpu_ms": 5, "peak_rss_mb": 12, "logical_read_mb": 1, "logical_write_mb": 0.2, "logical_temp_mb": 0}
+	for _, target := range measured {
+		meta[target] = spec.TargetMeasurement{Unit: units[target], Method: method, Boundary: boundaries[target]}
+	}
+	chosen := map[string]float64{}
+	for _, target := range measured {
+		chosen[target] = values[target]
+	}
+	r := spec.Receipt{
+		Version: spec.SchemaVersion, RunID: runID, ProfileID: w.ID, Profile: *w, Rep: rep,
+		MachineID: "machine-test",
+		Outcome: spec.Outcome{
+			WallMS: chosen["wall_ms"], CPUMS: chosen["cpu_ms"], PeakRSSMB: chosen["peak_rss_mb"],
+			ReadMB: chosen["logical_read_mb"], WriteMB: chosen["logical_write_mb"], TempMB: chosen["logical_temp_mb"],
+			MeasuredTargets: measured,
+			RowsIn:          w.Data.Rows, RowsOut: w.OutputRows(), Groups: w.OutputRows(), Checksum: "observed",
+			Measurement: spec.MeasurementMetadata{Method: method, OS: "test", Arch: "test", CPUCount: 8,
+				MeasuredAt: "2026-12-10T00:00:00Z", Targets: meta},
+		},
+	}
+	return r
+}
+
+func TestB1MissingIsNotZero(t *testing.T) {
+	workloads := workloadSet(t, 12)
+	var receipts []spec.Receipt
+	for _, w := range workloads {
+		receipts = append(receipts, validReceipt(w, "run-wall-"+w.ID, 0, []string{spec.TargetWallMS}))
+	}
+	obs, err := AggregateReceipts(receipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ob := range obs {
+		if _, ok := ob.Medians[spec.TargetCPUMS]; ok {
+			t.Fatalf("missing cpu became a median for %s", ob.ProfileID)
+		}
+		if ob.Measured[spec.TargetCPUMS] {
+			t.Fatalf("missing cpu marked measured for %s", ob.ProfileID)
+		}
+		if !ob.Measured[spec.TargetWallMS] {
+			t.Fatalf("wall not marked measured for %s", ob.ProfileID)
+		}
+	}
+	a, err := Calibrate(obs, FitConfig{Lambda: 1, OffsetPrior: true, Method: MethodHybrid})
+	if err != nil {
+		t.Fatalf("wall-only calibration: %v", err)
+	}
+	if a.Targets[spec.TargetWallMS].TrainN == 0 {
+		t.Fatal("wall model has no training rows")
+	}
+	pred, err := a.Predict(workloads[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pred.Targets[spec.TargetCPUMS].Point <= 0 {
+		t.Fatalf("cpu prior fallback missing: %+v", pred.Targets[spec.TargetCPUMS])
+	}
+	// A measured logical zero must remain a measured zero, not disappear.
+	r := validReceipt(workloads[0], "run-zero", 1, []string{spec.TargetWallMS, spec.TargetTempMB})
+	r.Outcome.WallMS = 10
+	obsZero, err := AggregateReceipts([]spec.Receipt{r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !obsZero[0].Measured[spec.TargetTempMB] {
+		t.Fatal("measured temp=0 was dropped as missing")
+	}
+	if v, ok := obsZero[0].Medians[spec.TargetTempMB]; !ok || v != 0 {
+		t.Fatalf("measured temp zero = %v/%v", v, ok)
+	}
+	// Negative measured values and unlisted non-zero values are rejected.
+	bad := validReceipt(workloads[0], "run-bad", 0, []string{spec.TargetWallMS, spec.TargetCPUMS})
+	bad.Outcome.CPUMS = -1
+	if _, err := AggregateReceipts([]spec.Receipt{bad}); err == nil {
+		t.Fatal("negative measured CPU accepted")
+	}
+	unlisted := validReceipt(workloads[0], "run-unlisted", 0, []string{spec.TargetWallMS})
+	unlisted.Outcome.CPUMS = 99
+	if _, err := AggregateReceipts([]spec.Receipt{unlisted}); err == nil {
+		t.Fatal("unmeasured non-zero CPU accepted")
+	}
+}
+
+func TestB2HoldoutIndependence(t *testing.T) {
+	workloads := workloadSet(t, 54)
+	var obs []TrainObservation
+	for _, w := range workloads {
+		obs = append(obs, syntheticObservation(w))
+	}
+	a, err := Calibrate(obs, FitConfig{Lambda: 1, OffsetPrior: true, Method: MethodHybrid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EvaluateHoldout(a, obs, EvaluateOptions{}); err == nil {
+		t.Fatal("same training observations were accepted as independent holdout")
+	}
+	if _, err := EvaluateHoldout(a, obs, EvaluateOptions{InSample: true}); err != nil {
+		t.Fatalf("explicit in-sample diagnostic rejected: %v", err)
+	}
+	// Renamed profile id but identical declared workload is still overlap.
+	renamed := obs[:3]
+	for i := range renamed {
+		renamed[i].ProfileID = "same-workload-renamed-" + renamed[i].ProfileID
+	}
+	if _, err := EvaluateHoldout(a, renamed, EvaluateOptions{}); err == nil {
+		t.Fatal("same workload fingerprint under another id was accepted as independent")
+	}
+	// A disjoint workload and run passes but is labelled comparable only when
+	// the measurement environment matches.
+	disjoint := []TrainObservation{syntheticObservation(testWorkload("disjoint", 123456, spec.StrategyHash, 1))}
+	disjoint[0].RunIDs = []string{"run-disjoint"}
+	disjoint[0].EnvironmentFingerprint = a.EnvironmentFingerprint
+	if _, err := EvaluateHoldout(a, disjoint, EvaluateOptions{}); err != nil {
+		t.Fatalf("disjoint holdout rejected: %v", err)
+	}
+	disjoint[0].EnvironmentFingerprint = "different-environment"
+	if _, err := EvaluateHoldout(a, disjoint, EvaluateOptions{}); err == nil {
+		t.Fatal("different measurement environment was silently treated as comparable")
+	}
+	if _, err := EvaluateHoldout(a, disjoint, EvaluateOptions{AllowEnvironmentMismatch: true}); err != nil {
+		t.Fatalf("explicit non-comparable environment rejected: %v", err)
+	}
+}
+
+func TestB4WorkloadAndEnvironmentIdentity(t *testing.T) {
+	workloads := workloadSet(t, 12)
+	r1 := validReceipt(workloads[0], "run-a", 0, spec.AllTargets)
+	r2 := validReceipt(workloads[0], "run-b", 1, spec.AllTargets)
+	if _, err := AggregateReceipts([]spec.Receipt{r1, r2}); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate run identity is rejected.
+	r3 := validReceipt(workloads[1], "run-a", 0, spec.AllTargets)
+	if _, err := AggregateReceipts([]spec.Receipt{r1, r3}); err == nil {
+		t.Fatal("duplicate run_id accepted")
+	}
+	// Same profile id with a declaration change that is not a feature must be
+	// detected by the workload fingerprint.
+	r4 := r2
+	r4.RunID = "run-c"
+	r4.Profile.Pipeline.Aggregate.BatchSize = 8192
+	if _, err := AggregateReceipts([]spec.Receipt{r1, r4}); err == nil {
+		t.Fatal("declared workload change hidden by profile id was accepted")
+	}
+	// Different machine/environment is rejected within one calibration set.
+	r5 := r2
+	r5.RunID = "run-env"
+	r5.MachineID = "machine-other"
+	if _, err := AggregateReceipts([]spec.Receipt{r1, r5}); err == nil {
+		t.Fatal("mixed measurement environments accepted for one calibration")
+	}
+}
+
+func workloadSet(t *testing.T, count int) []*spec.Workload {
+	t.Helper()
+	out := make([]*spec.Workload, 0, count)
+	for i := 0; i < count; i++ {
+		out = append(out, testWorkload("w-"+strconv.Itoa(i), 8000+i*700, spec.StrategyHash, 1+i%4))
+	}
+	return out
 }

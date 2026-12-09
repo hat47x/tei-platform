@@ -13,15 +13,20 @@ import (
 // MedAPE is the primary metric: MAPE is reported too, but a single catastrophic
 // extrapolation should not be allowed to hide a systematically useful model.
 type Metrics struct {
-	N                int                `json:"n"`
-	MedAPE           float64            `json:"med_ape"`
-	MAPE             float64            `json:"mean_ape"`
-	RMSE             float64            `json:"rmse_log10"`
-	BiasLog10        float64            `json:"bias_log10"`
-	Coverage80       float64            `json:"coverage80"`
-	Coverage95       float64            `json:"coverage95"`
-	MedianWidthRatio float64            `json:"median_interval_width_ratio80"`
-	PerRegime        map[string]Metrics `json:"per_regime,omitempty"`
+	N int `json:"n"`
+	// MedAPE is the pre-registered decision metric: median |prediction - actual| /
+	// max(prediction, actual, epsilon). It is a bounded symmetric relative error,
+	// not the conventional APE whose denominator is the actual value.
+	MedAPE            float64            `json:"med_ape"`
+	MedAPEActualDenom float64            `json:"med_ape_actual_denom,omitempty"`
+	MAPEActualDenom   float64            `json:"mean_ape_actual_denom,omitempty"`
+	MAPE              float64            `json:"mean_ape"`
+	RMSE              float64            `json:"rmse_log10"`
+	BiasLog10         float64            `json:"bias_log10"`
+	Coverage80        float64            `json:"coverage80"`
+	Coverage95        float64            `json:"coverage95"`
+	MedianWidthRatio  float64            `json:"median_interval_width_ratio80"`
+	PerRegime         map[string]Metrics `json:"per_regime,omitempty"`
 }
 
 // ProfileError is one held-out profile's result; kept so a report can show the
@@ -35,15 +40,21 @@ type ProfileError struct {
 
 // Evaluation is a full report for one artifact on one set of observations.
 type Evaluation struct {
-	ModelID       string             `json:"model_id"`
-	Method        string             `json:"method"`
-	TrainProfiles int                `json:"train_profiles"`
-	TestProfiles  int                `json:"test_profiles"`
-	Targets       map[string]Metrics `json:"targets"`
-	PrimaryMedAPE float64            `json:"primary_med_ape"`
-	AllMedAPE     float64            `json:"all_med_ape"`
-	OODCount      int                `json:"extrapolated_count"`
-	WorstProfiles []ProfileError     `json:"worst_profiles,omitempty"`
+	ModelID               string             `json:"model_id"`
+	Method                string             `json:"method"`
+	TrainProfiles         int                `json:"train_profiles"`
+	TestProfiles          int                `json:"test_profiles"`
+	Targets               map[string]Metrics `json:"targets"`
+	PrimaryMedAPE         float64            `json:"primary_med_ape"`
+	AllMedAPE             float64            `json:"all_med_ape"`
+	OODCount              int                `json:"extrapolated_count"`
+	WorstProfiles         []ProfileError     `json:"worst_profiles,omitempty"`
+	EvaluationKind        string             `json:"evaluation_kind"`
+	MetricDefinition      string             `json:"metric_definition"`
+	InSample              bool               `json:"in_sample"`
+	EnvironmentComparable bool               `json:"environment_comparable"`
+	Comparable            bool               `json:"comparable"`
+	RefusalReasons        []string           `json:"refusal_reasons,omitempty"`
 }
 
 // PrimaryTargets are the targets the design decision is based on: wall time
@@ -67,11 +78,12 @@ func Evaluate(a *Artifact, test []TrainObservation) (Evaluation, error) {
 		return ev, fmt.Errorf("no test observations")
 	}
 	type acc struct {
-		ape    []float64
-		errLog []float64
-		c80    int
-		c95    int
-		width  []float64
+		ape       []float64
+		apeActual []float64
+		errLog    []float64
+		c80       int
+		c95       int
+		width     []float64
 	}
 	accs := map[string]*acc{}
 	for _, target := range spec.AllTargets {
@@ -89,14 +101,16 @@ func Evaluate(a *Artifact, test []TrainObservation) (Evaluation, error) {
 		pe := ProfileError{ProfileID: ob.ProfileID, Targets: map[string]float64{}, OOD: pred.OOD, Details: map[string]string{}}
 		for _, target := range spec.AllTargets {
 			actual, ok := ob.Medians[target]
-			if !ok {
+			if !ok || !measuredTarget(ob, target) {
 				continue
 			}
 			tp := pred.Targets[target]
 			tr := TransformFor(target)
 			denom := math.Max(math.Max(actual, tp.Point), tr.Epsilon)
 			ape := math.Abs(tp.Point-actual) / denom
+			apeActual := math.Abs(tp.Point-actual) / math.Max(actual, tr.Epsilon)
 			accs[target].ape = append(accs[target].ape, ape)
+			accs[target].apeActual = append(accs[target].apeActual, apeActual)
 			pe.Targets[target] = ape
 			errLog := math.Log10(math.Max(0, tp.Point)+tr.Epsilon) - math.Log10(math.Max(0, actual)+tr.Epsilon)
 			accs[target].errLog = append(accs[target].errLog, errLog)
@@ -113,18 +127,25 @@ func Evaluate(a *Artifact, test []TrainObservation) (Evaluation, error) {
 	for _, target := range spec.AllTargets {
 		ac := accs[target]
 		ev.Targets[target] = Metrics{
-			N:                len(ac.ape),
-			MedAPE:           quantile(ac.ape, 0.5),
-			MAPE:             mean(ac.ape),
-			RMSE:             rms(ac.errLog),
-			BiasLog10:        mean(ac.errLog),
-			Coverage80:       coverage(ac.c80, len(ac.ape)),
-			Coverage95:       coverage(ac.c95, len(ac.ape)),
-			MedianWidthRatio: quantile(ac.width, 0.5),
+			N:                 len(ac.ape),
+			MedAPE:            quantile(ac.ape, 0.5),
+			MedAPEActualDenom: quantile(ac.apeActual, 0.5),
+			MAPEActualDenom:   mean(ac.apeActual),
+			MAPE:              mean(ac.ape),
+			RMSE:              rms(ac.errLog),
+			BiasLog10:         mean(ac.errLog),
+			Coverage80:        coverage(ac.c80, len(ac.ape)),
+			Coverage95:        coverage(ac.c95, len(ac.ape)),
+			MedianWidthRatio:  quantile(ac.width, 0.5),
 		}
 	}
 	ev.PrimaryMedAPE = targetMedAPE(ev.Targets, PrimaryTargets)
 	ev.AllMedAPE = targetMedAPE(ev.Targets, spec.AllTargets)
+	ev.MetricDefinition = "MedAPE = median |pred - actual| / max(pred, actual, epsilon); conventional APE is reported separately (actual denominator)"
+	ev.EvaluationKind = "in-sample diagnostic"
+	ev.InSample = true
+	ev.EnvironmentComparable = true
+	ev.Comparable = false
 	sort.Slice(perProfile, func(i, j int) bool {
 		return perProfile[i].Targets[spec.TargetWallMS] > perProfile[j].Targets[spec.TargetWallMS]
 	})
@@ -666,3 +687,89 @@ func EvaluateOODBehavior(a *Artifact, test, ood []TrainObservation, criteria Pre
 }
 
 type Pred = Prediction
+
+// EvaluateOptions controls whether an evaluation may be reported as independent
+// and whether environment differences are admissible.
+type EvaluateOptions struct {
+	// InSample labels an explicit diagnostic on data that overlaps training.
+	InSample bool
+	// AllowEnvironmentMismatch records a comparison as not comparable instead
+	// of silently treating different measurement environments as equivalent.
+	AllowEnvironmentMismatch bool
+}
+
+// EvaluateHoldout evaluates a model only on data that is independent of the
+// calibration set and environment. Overlap by profile id, workload fingerprint,
+// or run id is rejected unless the caller explicitly asks for an in-sample
+// diagnostic. Different measurement environments are rejected unless the caller
+// explicitly accepts a non-comparable comparison.
+func EvaluateHoldout(a *Artifact, test []TrainObservation, opts EvaluateOptions) (Evaluation, error) {
+	ev, err := Evaluate(a, test)
+	if err != nil {
+		return ev, err
+	}
+	ev.InSample = opts.InSample
+	ev.EvaluationKind = "independent holdout"
+	if opts.InSample {
+		ev.EvaluationKind = "in-sample diagnostic"
+		ev.Comparable = false
+	}
+	var reasons []string
+	trainProfiles := map[string]bool{}
+	for _, id := range a.TrainProfileIDs {
+		trainProfiles[id] = true
+	}
+	trainFingerprints := map[string]bool{}
+	for _, fp := range a.TrainWorkloadFingerprints {
+		if fp != "" {
+			trainFingerprints[fp] = true
+		}
+	}
+	trainRuns := map[string]bool{}
+	for _, id := range a.TrainRunIDs {
+		trainRuns[id] = true
+	}
+	if !opts.InSample {
+		for _, ob := range test {
+			if trainProfiles[ob.ProfileID] {
+				return ev, fmt.Errorf("profile %s was used for calibration; repeat the same input is not independent evaluation (pass InSample for an explicit diagnostic)", ob.ProfileID)
+			}
+			fp := ob.WorkloadFingerprint
+			if fp == "" && ob.Profile != nil {
+				fp = spec.WorkloadFingerprint(ob.Profile)
+			}
+			if fp != "" && trainFingerprints[fp] {
+				return ev, fmt.Errorf("test profile %s has the same declared workload fingerprint as a training profile; renamed ids and repeated inputs are not independent", ob.ProfileID)
+			}
+			for _, runID := range ob.RunIDs {
+				if trainRuns[runID] {
+					return ev, fmt.Errorf("test run %s was used for calibration; repeated receipt is not independent", runID)
+				}
+			}
+		}
+	}
+	envComparable := true
+	for _, ob := range test {
+		if ob.EnvironmentFingerprint != "" && a.EnvironmentFingerprint != "" && ob.EnvironmentFingerprint != a.EnvironmentFingerprint {
+			envComparable = false
+			reasons = append(reasons, "test measurement environment differs from calibration environment")
+			break
+		}
+	}
+	if !envComparable && !opts.AllowEnvironmentMismatch {
+		return ev, fmt.Errorf("test measurement environment differs from calibration; comparison is not comparable (pass AllowEnvironmentMismatch to record it as non-comparable)")
+	}
+	if opts.InSample {
+		ev.EvaluationKind = "in-sample diagnostic"
+		ev.Comparable = false
+	} else if envComparable {
+		ev.EvaluationKind = "independent holdout"
+		ev.Comparable = true
+	} else {
+		ev.EvaluationKind = "environment-mismatched comparison (not comparable)"
+		ev.Comparable = false
+	}
+	ev.EnvironmentComparable = envComparable
+	ev.RefusalReasons = reasons
+	return ev, nil
+}

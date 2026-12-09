@@ -9,6 +9,8 @@
 package workloadspec
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -44,6 +46,69 @@ const (
 
 // AllTargets is the canonical target order.
 var AllTargets = []string{TargetWallMS, TargetCPUMS, TargetPeakRSS, TargetReadMB, TargetWriteMB, TargetTempMB}
+
+// TargetMeasurement describes how one target was measured. A target is only
+// "measured" when it appears in Outcome.MeasuredTargets and this metadata
+// declares a unit, a method, and an observation boundary. Missing metadata or
+// an absent MeasuredTargets entry is unknown/unmeasured, never numeric zero.
+type TargetMeasurement struct {
+	Unit     string `json:"unit"`
+	Method   string `json:"method"`
+	Boundary string `json:"boundary"`
+}
+
+// TargetUnits is the canonical unit for each target. Units are units of the
+// recorded value, not of the predicted product decision.
+var TargetUnits = map[string]string{
+	TargetWallMS:  "ms",
+	TargetCPUMS:   "ms",
+	TargetPeakRSS: "MB",
+	TargetReadMB:  "MB",
+	TargetWriteMB: "MB",
+	TargetTempMB:  "MB",
+}
+
+// AllowedMeasurementMethods lists accepted measurement mechanisms. An empty or
+// unlisted method is ineligible for calibration/evaluation even when numeric
+// fields happen to be present.
+var AllowedMeasurementMethods = map[string]bool{
+	"getprocesstimes+psapi-rss":           true,
+	"getrusage+proc-status-rss":           true,
+	"qpc-cycles+wall-frequency+psapi-rss": true,
+	"synthetic-test":                      true,
+}
+
+// TargetValue returns the recorded value for a target and whether the value
+// was measured. For unmeasured targets it returns (0,false); that false must
+// not be read as a measured zero.
+func (o Outcome) TargetValue(target string) (float64, bool) {
+	for _, measured := range o.MeasuredTargets {
+		if measured != target {
+			continue
+		}
+		switch target {
+		case TargetWallMS:
+			return o.WallMS, true
+		case TargetCPUMS:
+			return o.CPUMS, true
+		case TargetPeakRSS:
+			return o.PeakRSSMB, true
+		case TargetReadMB:
+			return o.ReadMB, true
+		case TargetWriteMB:
+			return o.WriteMB, true
+		case TargetTempMB:
+			return o.TempMB, true
+		}
+	}
+	return 0, false
+}
+
+// IsMeasured reports whether target is explicitly present in the receipt.
+func (o Outcome) IsMeasured(target string) bool {
+	_, ok := o.TargetValue(target)
+	return ok
+}
 
 // DistSpec describes the distribution of one generated column.
 type DistSpec struct {
@@ -147,6 +212,20 @@ type Workload struct {
 	Resources Resources    `json:"resources"`
 	MachineID string       `json:"machine_id,omitempty"`
 	Notes     string       `json:"notes,omitempty"`
+	// Identity binds the declared workload to a subject/revision/target.
+	// Provider is recorded as an explicit unconnected marker; this reference
+	// tool does not measure a provider. Empty fields are reported as unknown,
+	// never guessed.
+	Identity *WorkloadIdentity `json:"identity,omitempty"`
+}
+
+// WorkloadIdentity is the declared subject/revision/target/provider identity of
+// a workload. It is not a performance measurement.
+type WorkloadIdentity struct {
+	Subject  string `json:"subject,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	Target   string `json:"target,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // MatrixSpec expands into workloads. The cartesian product is expanded in a
@@ -208,22 +287,25 @@ type DeclaredActual struct {
 
 // Outcome is the measured cost of one run.
 type Outcome struct {
-	WallMS       float64             `json:"wall_ms"`
-	CPUMS        float64             `json:"cpu_ms"`
-	PeakRSSMB    float64             `json:"peak_rss_mb"`
-	ReadMB       float64             `json:"logical_read_mb"`
-	WriteMB      float64             `json:"logical_write_mb"`
-	TempMB       float64             `json:"logical_temp_mb"`
-	RowsIn       int                 `json:"rows_in"`
-	FilteredRows int                 `json:"filtered_rows"`
-	RowsOut      int                 `json:"rows_out"`
-	Groups       int                 `json:"groups"`
-	Spilled      bool                `json:"spilled"`
-	Checksum     string              `json:"checksum"`
-	NumGC        uint32              `json:"num_gc"`
-	GoVersion    string              `json:"go_version"`
-	Remarks      string              `json:"remarks,omitempty"`
-	Measurement  MeasurementMetadata `json:"measurement"`
+	WallMS       float64 `json:"wall_ms"`
+	CPUMS        float64 `json:"cpu_ms"`
+	PeakRSSMB    float64 `json:"peak_rss_mb"`
+	ReadMB       float64 `json:"logical_read_mb"`
+	WriteMB      float64 `json:"logical_write_mb"`
+	TempMB       float64 `json:"logical_temp_mb"`
+	RowsIn       int     `json:"rows_in"`
+	FilteredRows int     `json:"filtered_rows"`
+	RowsOut      int     `json:"rows_out"`
+	Groups       int     `json:"groups"`
+	Spilled      bool    `json:"spilled"`
+	Checksum     string  `json:"checksum"`
+	NumGC        uint32  `json:"num_gc"`
+	GoVersion    string  `json:"go_version"`
+	Remarks      string  `json:"remarks,omitempty"`
+	// MeasuredTargets is the explicit observation set. Absence is unknown,
+	// not zero. Logical_temp_mb measured as zero must be listed.
+	MeasuredTargets []string            `json:"measured_targets"`
+	Measurement     MeasurementMetadata `json:"measurement"`
 }
 
 // MeasurementMetadata records how the numbers were obtained; a prediction
@@ -236,6 +318,9 @@ type MeasurementMetadata struct {
 	MeasuredAt   string `json:"measured_at"`
 	ElapsedNS    int64  `json:"elapsed_ns"`
 	TemporaryDir string `json:"temporary_dir,omitempty"`
+	// Targets records unit/method/boundary per measured target. Metadata for a
+	// target absent from MeasuredTargets does not make it measured.
+	Targets map[string]TargetMeasurement `json:"targets,omitempty"`
 }
 
 // Validate checks that a receipt carries an observed outcome, not a predicted
@@ -263,8 +348,8 @@ func (r *Receipt) Validate() error {
 			return fmt.Errorf("receipt concern: %w", err)
 		}
 	}
-	if r.Outcome.WallMS <= 0 {
-		return fmt.Errorf("receipt %s has no observed wall time; predictions must not be stored as observations", r.RunID)
+	if r.RunID == "" {
+		return fmt.Errorf("receipt run_id is required for identity binding")
 	}
 	if r.Outcome.RowsIn <= 0 {
 		return fmt.Errorf("receipt %s has no observed row count", r.RunID)
@@ -272,8 +357,55 @@ func (r *Receipt) Validate() error {
 	if r.Outcome.Checksum == "" {
 		return fmt.Errorf("receipt %s has no observed result checksum", r.RunID)
 	}
-	if r.Outcome.Measurement.Method == "" {
-		return fmt.Errorf("receipt %s has no measurement method", r.RunID)
+	meta := r.Outcome.Measurement
+	if !AllowedMeasurementMethods[meta.Method] {
+		return fmt.Errorf("receipt %s has unaccepted measurement method %q", r.RunID, meta.Method)
+	}
+	if meta.OS == "" || meta.Arch == "" || meta.CPUCount <= 0 || meta.MeasuredAt == "" {
+		return fmt.Errorf("receipt %s is missing measurement environment (os/arch/cpu_count/measured_at)", r.RunID)
+	}
+	if len(r.Outcome.MeasuredTargets) == 0 {
+		return fmt.Errorf("receipt %s has no measured_targets; missing is unknown, not zero", r.RunID)
+	}
+	seen := map[string]bool{}
+	for _, target := range r.Outcome.MeasuredTargets {
+		if seen[target] {
+			return fmt.Errorf("receipt %s repeats measured target %q", r.RunID, target)
+		}
+		seen[target] = true
+		if _, ok := TargetUnits[target]; !ok {
+			return fmt.Errorf("receipt %s declares unknown measured target %q", r.RunID, target)
+		}
+		tm, ok := meta.Targets[target]
+		if !ok || tm.Unit == "" || tm.Method == "" || tm.Boundary == "" {
+			return fmt.Errorf("receipt %s target %q lacks unit/method/boundary metadata", r.RunID, target)
+		}
+		if tm.Unit != TargetUnits[target] {
+			return fmt.Errorf("receipt %s target %q unit %q, want %q", r.RunID, target, tm.Unit, TargetUnits[target])
+		}
+		if !AllowedMeasurementMethods[tm.Method] {
+			return fmt.Errorf("receipt %s target %q has unaccepted method %q", r.RunID, target, tm.Method)
+		}
+		value, _ := r.Outcome.TargetValue(target)
+		if value < 0 {
+			return fmt.Errorf("receipt %s target %q is negative", r.RunID, target)
+		}
+	}
+	if !seen[TargetWallMS] {
+		return fmt.Errorf("receipt %s has no measured wall time; predictions must not be stored as observations", r.RunID)
+	}
+	if r.Outcome.WallMS <= 0 {
+		return fmt.Errorf("receipt %s measured wall time must be positive", r.RunID)
+	}
+	// Values outside MeasuredTargets must not smuggle in an unverified number.
+	unmeasuredValues := map[string]float64{
+		TargetCPUMS: r.Outcome.CPUMS, TargetPeakRSS: r.Outcome.PeakRSSMB,
+		TargetReadMB: r.Outcome.ReadMB, TargetWriteMB: r.Outcome.WriteMB, TargetTempMB: r.Outcome.TempMB,
+	}
+	for target, value := range unmeasuredValues {
+		if !seen[target] && value != 0 {
+			return fmt.Errorf("receipt %s has non-zero %q outside measured_targets", r.RunID, target)
+		}
 	}
 	return nil
 }
@@ -289,10 +421,19 @@ func AttachConcern(r *Receipt, b *ConcernBinding) error {
 	if err := b.Validate(); err != nil {
 		return err
 	}
+	// A concern output without a concrete run identity is related material, not
+	// evidence about this receipt. Do not invent identity from an operation name.
+	if b.Join.RunID == "" {
+		return fmt.Errorf("concern binding has no run_id; it cannot be attached as this receipt's identity (use related-only handling)")
+	}
 	if r.Join == nil {
-		join := b.Join
-		r.Join = &join
-	} else if r.Join.RequestID != b.Join.RequestID || r.Join.Attempt != b.Join.Attempt || r.Join.OperationName != b.Join.OperationName {
+		return fmt.Errorf("receipt has no measured run identity; refusing to copy concern identity onto it")
+	}
+	if r.Concern != nil {
+		return fmt.Errorf("receipt already has a concern binding; refusing to overwrite")
+	}
+	if r.Join.RunID != b.Join.RunID || r.Join.RequestID != b.Join.RequestID ||
+		r.Join.Attempt != b.Join.Attempt || r.Join.OperationName != b.Join.OperationName {
 		return fmt.Errorf("receipt join %q does not match concern join %q", r.Join.Key(), b.Join.Key())
 	}
 	r.Concern = b
@@ -461,4 +602,49 @@ func StrategyMultiplier(strategy string) float64 {
 		return 1.0
 	}
 	return 0.0
+}
+
+// WorkloadFingerprint hashes the declared workload identity. The display ID is
+// excluded so that two receipts of the same declared workload can be detected
+// even when a producer renames the profile id.
+func WorkloadFingerprint(w *Workload) string {
+	if w == nil {
+		return ""
+	}
+	canonical := struct {
+		Data      DataSpec          `json:"data"`
+		Pipeline  PipelineSpec      `json:"pipeline"`
+		Resources Resources         `json:"resources"`
+		Identity  *WorkloadIdentity `json:"identity,omitempty"`
+	}{w.Data, w.Pipeline, w.Resources, w.Identity}
+	raw, err := json.Marshal(canonical)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// EnvironmentFingerprint hashes the machine and measurement mechanism. Wall
+// load and measurement time are not included: those are covariates, not
+// identity. A different fingerprint means calibration and comparison are not
+// unconditionally interchangeable.
+func EnvironmentFingerprint(r *Receipt) string {
+	if r == nil {
+		return ""
+	}
+	canonical := struct {
+		MachineID string `json:"machine_id"`
+		Method    string `json:"method"`
+		OS        string `json:"os"`
+		Arch      string `json:"arch"`
+		CPUCount  int    `json:"cpu_count"`
+	}{r.MachineID, r.Outcome.Measurement.Method, r.Outcome.Measurement.OS,
+		r.Outcome.Measurement.Arch, r.Outcome.Measurement.CPUCount}
+	raw, err := json.Marshal(canonical)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
