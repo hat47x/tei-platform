@@ -104,6 +104,11 @@ type StepResult struct {
 type ReadValue struct {
 	// Name is the declared input's name.
 	Name string `json:"name"`
+	// Type is the declared input's type, as the capability declares it. A
+	// reader that needs "what the variable is" reads this beside the value;
+	// a record written before this field existed has none here, which reads
+	// as "not recorded".
+	Type string `json:"type,omitempty"`
 	// Value is what the step read, when it read something.
 	Value string `json:"value,omitempty"`
 	// Unread is true when the step did not read this input.
@@ -160,6 +165,7 @@ func stepResultsFrom(records []runlog.StepResult) []StepResult {
 		for _, read := range record.Reads {
 			step.Reads = append(step.Reads, ReadValue{
 				Name:   read.Name,
+				Type:   read.Type,
 				Value:  read.Value,
 				Unread: read.Unread,
 			})
