@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -93,5 +96,89 @@ func TestOperationsManualCommandFailsClosedOnMissingArguments(t *testing.T) {
 	}
 	if envelope.SchemaVersion != "tei.cli.operations-manual/v0" {
 		t.Fatalf("schemaVersion = %q", envelope.SchemaVersion)
+	}
+}
+
+// TestGeneratedScenarioIsAcceptedByTheScenarioCLI closes the loop between the
+// generator and the existing scenario reader: the markdown the command proposes
+// is translated and statically verified by the real CLI. The verification is
+// canonical pattern resolution only; it is not a database, Auth, Command or Web
+// run, and it is not evidence that the manual's expectation held in practice.
+func TestGeneratedScenarioIsAcceptedByTheScenarioCLI(t *testing.T) {
+	var out bytes.Buffer
+	code, err := opsManualJSON(&out, operationsManualFixture, operationsManualWorkspace, 0)
+	if err != nil || code != 0 {
+		t.Fatalf("opsManualJSON: code=%d err=%v", code, err)
+	}
+	var envelope struct {
+		Result opsManualValue `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	scenarios := envelope.Result.Consistency.GeneratedScenarios
+	if len(scenarios) != 1 || !scenarios[0].Parsed || scenarios[0].Markdown == "" {
+		t.Fatalf("generated scenarios = %+v", scenarios)
+	}
+
+	dir := t.TempDir()
+	markdownPath := filepath.Join(dir, "ops-manual.md")
+	if err := os.WriteFile(markdownPath, []byte(scenarios[0].Markdown), 0o600); err != nil {
+		t.Fatalf("write markdown: %v", err)
+	}
+	binary := sharedCLIBinary(t)
+	translateOut, err := exec.Command(binary, "scenario", "translate",
+		"-scenario-md", markdownPath,
+		"-scenario-id", scenarios[0].ScenarioID,
+		"-workspace", operationsManualWorkspace,
+	).Output()
+	if err != nil {
+		t.Fatalf("scenario translate: %v", err)
+	}
+	var scenario struct {
+		SchemaVersion string `json:"schemaVersion"`
+		ID            string `json:"id"`
+		Steps         []struct {
+			ID string `json:"id"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(translateOut, &scenario); err != nil {
+		t.Fatalf("decode scenario: %v\n%s", err, translateOut)
+	}
+	if scenario.SchemaVersion != "tei.driver-scenario/v0" || scenario.ID != scenarios[0].ScenarioID || len(scenario.Steps) != len(scenarios[0].Steps) {
+		t.Fatalf("translated scenario = %+v", scenario)
+	}
+	scenarioPath := filepath.Join(dir, "scenario.json")
+	if err := os.WriteFile(scenarioPath, translateOut, 0o600); err != nil {
+		t.Fatalf("write scenario: %v", err)
+	}
+
+	verifyOut, err := exec.Command(binary, "scenario", "verify",
+		"-scenario", scenarioPath,
+		"-workspace", operationsManualWorkspace,
+	).Output()
+	if err != nil {
+		t.Fatalf("scenario verify: %v", err)
+	}
+	var verification struct {
+		ExecutionMode string `json:"executionMode"`
+		Evidence      []struct {
+			StepID   string `json:"stepId"`
+			Verified bool   `json:"verified"`
+		} `json:"evidence"`
+	}
+	if err := json.Unmarshal(verifyOut, &verification); err != nil {
+		t.Fatalf("decode verification: %v\n%s", err, verifyOut)
+	}
+	if verification.ExecutionMode != "static-verification" {
+		t.Fatalf("executionMode = %q", verification.ExecutionMode)
+	}
+	if len(verification.Evidence) != len(scenario.Steps) {
+		t.Fatalf("evidence = %+v", verification.Evidence)
+	}
+	for _, evidence := range verification.Evidence {
+		if !evidence.Verified {
+			t.Fatalf("step %q was not statically verified", evidence.StepID)
+		}
 	}
 }
