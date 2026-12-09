@@ -523,8 +523,10 @@ jobs:
           go test -count=1 -v -timeout 10m -run 'TestPostgresDataExecutorAgainstIsolatedPostgres' \
             ./internal/command | tee -a "$log"
           # The declared on-delete policy must be enforced by the database the DDL
-          # was applied to; the provider test observes cascade and restrict.
-          go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres' \
+          # was applied to; the provider test observes cascade and restrict. The
+          # comparison test reads the action back from the catalog, plans the
+          # difference and applies it.
+          go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan' \
             ./internal/database/providers/postgres | tee -a "$log"
           go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings' \
             ./cmd/tei | tee -a "$log"
@@ -882,6 +884,7 @@ jobs:
             'TestThePlanFileRoundTripsThroughJSON'
             'TestTheMigrationRoleFromObservationToAppliedDeclaration'
             'TestOnDeletePolicyIsEnforcedByRealPostgres'
+            'TestTheObservedDeleteActionIsComparedAndChangedByARealPlan'
             'TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck'
             'TestCheckRowsJudgesARelationsOwnRowsFromTheCli'
             'TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase'
