@@ -165,8 +165,11 @@ func TestTheConsumerRejectsATamperedRunRecord(t *testing.T) {
 	if report.OK || report.RunRecordDigestMatches {
 		t.Fatalf("the consumer reported success over a tampered record: %+v", report)
 	}
-	if !strings.Contains(out, "does not match the manifest") {
-		t.Fatalf("the rejection does not name the digest mismatch:\n%s", out)
+	// The wording now comes from the publisher's shared check
+	// (VerifyPublished), so the assertion names what the rejection must carry
+	// rather than the exact sentence: the member and the manifest's claim.
+	if !strings.Contains(out, "run.json") || !strings.Contains(out, "manifest") {
+		t.Fatalf("the rejection does not name the member and the manifest's claim:\n%s", out)
 	}
 }
 
@@ -211,5 +214,77 @@ func TestTheConsumerRequiresTheDirectoryFlag(t *testing.T) {
 	}
 	if !strings.Contains(out, "-dir") {
 		t.Fatalf("the rejection does not name -dir:\n%s", out)
+	}
+}
+
+// TestTheConsumerRejectsAMissingMember fixes that the consumer's qualification
+// covers the members on disk, not only the manifest's arithmetic: a set whose
+// manifest lists a member the directory lost is not a qualified publication.
+func TestTheConsumerRejectsAMissingMember(t *testing.T) {
+	bin, published := publish(t, etlbatchslice.ReadOptions{})
+	if err := os.Remove(filepath.Join(published, "order-summary.tsv")); err != nil {
+		t.Fatal(err)
+	}
+	code, report, out := runConsumer(t, bin, "-dir", published)
+	if code != 1 {
+		t.Fatalf("a set with a missing member was accepted: exit=%d\n%s", code, out)
+	}
+	if report.OK {
+		t.Fatalf("the consumer reported success over a missing member: %+v", report)
+	}
+	if !strings.Contains(out, "order-summary.tsv") {
+		t.Fatalf("the rejection does not name the missing member:\n%s", out)
+	}
+}
+
+// TestTheConsumerRejectsAGenerationMismatch fixes that the consumer checks the
+// generation the record and the manifest name: a manifest from another revision
+// describes a different output set, even when its own arithmetic holds.
+func TestTheConsumerRejectsAGenerationMismatch(t *testing.T) {
+	bin, published := publish(t, etlbatchslice.ReadOptions{})
+
+	// A second set from a different revision: the same input under a changed
+	// rate table.
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rates := mustRead(t, filepath.Join(root, "examples", "etl-first-slice", "input", "rates.tsv"))
+	changed := strings.Replace(string(rates), "USD\t2026\t4\t150.000000", "USD\t2026\t4\t151.000000", 1)
+	if changed == string(rates) {
+		t.Fatal("the rate fixture did not contain the USD 2026/4 row to change")
+	}
+	otherDir := t.TempDir()
+	if _, err := etlbatchslice.RunFromWorkspace(etlbatchslice.Request{
+		Workspace:   filepath.Join(root, "examples", "etl-first-slice", "workspace"),
+		Input:       mustRead(t, filepath.Join(root, "examples", "etl-first-slice", "input", "orders.tsv")),
+		Rates:       []byte(changed),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
+		OutDir:      otherDir,
+	}, artifact.CLIBuildIdentity{
+		SchemaVersion: "tei.cli.version/v0",
+		GoVersion:     "test",
+		GOOS:          "test",
+		GOARCH:        "test",
+		Source:        "unavailable",
+	}); err != nil {
+		t.Fatalf("publish the second set: %v", err)
+	}
+
+	// Put the other revision's manifest over this set's members.
+	otherManifest := mustRead(t, filepath.Join(otherDir, "manifest.json"))
+	if err := os.WriteFile(filepath.Join(published, "manifest.json"), otherManifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, report, out := runConsumer(t, bin, "-dir", published)
+	if code != 1 {
+		t.Fatalf("a generation mismatch was accepted: exit=%d\n%s", code, out)
+	}
+	if report.OK || report.GenerationMatched {
+		t.Fatalf("the consumer reported a matched generation over a mismatch: %+v", report)
+	}
+	if !strings.Contains(out, "generation") {
+		t.Fatalf("the rejection does not name the generation:\n%s", out)
 	}
 }

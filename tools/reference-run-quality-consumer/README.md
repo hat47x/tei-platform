@@ -6,15 +6,23 @@
 
 公開ディレクトリ（`run.json`・`summary`・`manifest.json`）を消費者として読み、**別の資格**としての読取結果を返します。
 
-1. `manifest.json` を読み、**digest を再計算して検証**する（`Manifest.Verify` と同じ規則）。検証できない manifest は「読めた」ことの証明にならないため、消費者はそこで止まります。
-2. manifest の member として名指された `run.json` の digest を再計算し、manifest の主張と照合する。
-3. `run.json` の**`quality` 欄**（rule別の行数）・**`relationQuality` 欄**（relationスコープの答え）・**`inputClosed` 欄**（入力の閉包断言）を読み、消費者が読んだ値として報告する。
+1. **公開一式の整合を、生産側の共通検査で確かめる。** `etlbatchslice.VerifyPublished` を呼びます（manifestのdigest再計算・memberの存在とdigest/byte数・`run.json`と`manifest.json`の世代一致・`run.json`の`Summary`欄とmanifestの束縛・recordの由来からの`inputRevision`導出）。**同じ規則を消費者側で書き直さない**——二つ目の写しは生産側からずれるためです。整合しない一式は「読めた」ことの証明にならないため、消費者はそこで止まります。
+2. `run.json` の**`quality` 欄**（rule別の行数）・**`relationQuality` 欄**（relationスコープの答え）・**`inputClosed` 欄**（入力の閉包断言）を、消費者自身のdecodeで読み、報告します。
 
 ## 何をしないこと
 
 - 入力TSVを再読して品質を再計算し**ません**。消費者の答えは公開されたartifactsから読んだ値であり、再計算ではありません（再計算は生産者側の資格）。
 - summary を業務受理し**ません**。digestの一致は意味の受理ではない（authority limitsに明記）。
 - 公開ディレクトリに**何も書き込みません**。
+
+## 負例（実測で固定している拒否）
+
+| 仕込み | 消費者の答え |
+| --- | --- |
+| `run.json` の改変（digest不一致） | 拒否（member名とmanifestの主張を名指す） |
+| `manifest.json` の改変（digest再計算の不一致） | 拒否 |
+| member の欠落（summaryの削除） | 拒否（欠落member名を名指す） |
+| 別revisionの `manifest.json` の差し替え（世代混在） | 拒否（`generation` を名指す） |
 
 ## 使い方
 

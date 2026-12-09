@@ -41,7 +41,7 @@
 | 取得源 | 試験 | 実行 |
 | --- | --- | --- |
 | SQLite（実エンジン、使い捨てDB） | `TestARealDatabaseReadProducesTheExpectedSummary`ほか | **常時**（`go test ./...`で毎回） |
-| 実PostgreSQL（DSN指定） | `TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths` | `TEI_ETL_QUALITY_PG_DSN`＋`TEI_ETL_QUALITY_PG_CONFIRM_ISOLATED`を設定したときのみ。**このDSNを設定するCI workflowは未接線**（ローカル実行は[実PostgreSQLの手順](../../docs/postgres-local-suites.md)に従う） |
+| 実PostgreSQL（DSN指定） | `TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths` | `TEI_ETL_QUALITY_PG_DSN`＋`TEI_ETL_QUALITY_PG_CONFIRM_ISOLATED`を設定したときのみ。**CIでは `.github/workflows/tei-etl-quality-postgres-ci.yml` がこのDSNを設定して実行する**（このスライスを触るPRで起動し、DSNを設定してもSKIPしたら失敗させる）。ローカル実行は[実PostgreSQLの手順](../../docs/postgres-local-suites.md)に従う |
 
 ## 品質ゲート（宣言されたruleの評価、#4410）
 
@@ -149,7 +149,7 @@ go test ./tools/reference-etl-batch-slice -count=1
 
 ## この版で未実施のこと
 
-- REST/OData・メッセージからの取得（`#1656`/`#2542`）。実DB読取は**実装済み**（上の「実データベース読取」の節）が、実PostgreSQL DSNゲート試験を走らせるCI workflowは未接線
+- REST/OData・メッセージからの取得（`#1656`/`#2542`）。実DB読取は**実装済み**（上の「実データベース読取」の節）で、実PostgreSQL DSNゲート試験は`.github/workflows/tei-etl-quality-postgres-ci.yml`がCIで実行する
 - ストリーミング・差分・増分（設計§5の比較のみ）。チャンクは**有資格merge（N-03）が部品として実装済み**（試験だけ。`Run`は方式を選ばない——チャンク取得源が無いため）
 - 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
