@@ -140,7 +140,7 @@ func TestWrapInvokerGuardRefusalHappensBeforeTheWrappedEffectAndTheTransaction(t
 	next := &fakeExecutor{result: submittedResult()}
 	guard := &testHandler{err: businessRefusal{code: "TEST_REFUSAL"}}
 	plan, err := concern.Resolve([]concern.Contribution{
-		contribution(concern.KindAuthorization, concern.JoinBeforeEffect, concern.RoleGuard, 0, true, guard),
+		contribution(concern.KindInspection, concern.JoinBeforeEffect, concern.RoleGuard, 0, true, guard),
 	})
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)

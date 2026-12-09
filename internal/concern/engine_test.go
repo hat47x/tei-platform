@@ -184,9 +184,9 @@ func TestGuardThatMayHaveAppliedAnEffectBlocksABlindRetry(t *testing.T) {
 	}
 }
 
-func TestOptionalGuardFailureIsWarnedAndTheOperationContinues(t *testing.T) {
+func TestAOptionalGuardWithAClassifiedCleanFailureIsWarnedAndTheOperationContinues(t *testing.T) {
 	base := &baseCounter{outcome: Outcome{EffectApplied: true}}
-	guard := &testHandler{err: errProbe()}
+	guard := &testHandler{err: classifiedFailure{code: "ADVISORY_CHECK_FAILED", kind: failure.BusinessRejection, retry: failure.NotRetryable}}
 	plan := mustResolve(t,
 		contribution("optional-check", KindInspection, JoinBeforeEffect, RoleGuard, 0, false, guard),
 		contribution("metrics", KindMetrics, JoinAfterEffect, RoleObserver, 0, false, passingHandler()),
@@ -362,7 +362,7 @@ func TestCommitFailureSkipsObserversAndReportsTheEffectUnknown(t *testing.T) {
 func TestObserversRunAfterCommitAndTheirOptionalFailureDoesNotChangeTheOutcome(t *testing.T) {
 	unit := &fakeUnitOfWork{}
 	base := &baseCounter{outcome: Outcome{EffectApplied: true}}
-	notification := &testHandler{err: errors.New("smtp unavailable"), observation: Observation{Delivery: DeliveryUnknown}}
+	notification := &testHandler{err: classifiedFailure{code: "SMTP_UNAVAILABLE", kind: failure.TechnicalFailure, retry: failure.NotRetryable}, observation: Observation{Delivery: DeliveryUnknown}}
 	plan := mustResolve(t,
 		contribution("transaction", KindTransaction, JoinTransaction, RoleBoundary, 0, true, passingHandler()),
 		contribution("metrics", KindMetrics, JoinAfterEffect, RoleObserver, 0, false, passingHandler()),
