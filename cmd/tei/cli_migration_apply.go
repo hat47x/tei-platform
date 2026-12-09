@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -198,7 +196,11 @@ func runMigrationApplyCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return observation, err
 			}
-			result.ObservationFingerprint = observationFingerprint(observation)
+			fingerprint, fpErr := migration.ObservationFingerprint(observation.Snapshot)
+			if fpErr != nil {
+				return observation, fpErr
+			}
+			result.ObservationFingerprint = fingerprint
 			return observation, nil
 		},
 		func(ctx context.Context, statements []string) error {
@@ -285,22 +287,6 @@ func plannedStatements(definition migration.Definition) []string {
 		return []string{}
 	}
 	return statements
-}
-
-// observationFingerprint names the schema the apply boundary observed. It
-// hashes the normalized structure without the capture time, so two
-// observations of the same schema give the same value even though they were
-// taken at different moments. The snapshot's own Fingerprint field is not
-// used: a fresh observation may not carry one.
-func observationFingerprint(observation postgres.SchemaObservation) string {
-	snapshot := observation.Snapshot.Normalize()
-	snapshot.CapturedAt, snapshot.Fingerprint = "", ""
-	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // migrationApplyFlagSet returns the FlagSet the command parses, so the help
