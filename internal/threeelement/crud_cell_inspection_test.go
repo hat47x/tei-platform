@@ -181,3 +181,27 @@ func TestInspectCRUDCellAtSnapshotDistinguishesAbsentPairFromEmptyDeclaration(t 
 		t.Fatalf("explicit empty declaration was lost or changed: %+v", got)
 	}
 }
+
+func TestInspectCRUDCellAtSnapshotRejectsActivityOnlyChange(t *testing.T) {
+	model := NewThreeElementModel("activity-change", "Activity change")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{
+		ID: "submit", Operations: []FunctionOperation{{DataID: "order", Operations: "C"}},
+	}}
+	model.BusinessElements = []BusinessElement{{
+		ID: "sales", Activities: []BusinessActivity{{ID: "accept", Name: "Accept order", FunctionIDs: []string{"submit"}}},
+	}}
+	before := ModelFingerprint(model)
+	model.BusinessElements[0].Activities[0].Name = "Accept confirmed order"
+	if _, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order"); !errors.Is(err, ErrCRUDSnapshotStale) {
+		t.Fatalf("activity-only change must invalidate the prior model snapshot: %v", err)
+	}
+	got, err := InspectCRUDCellAtSnapshot(model, ModelFingerprint(model), "submit", "order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.FunctionPresent || !got.DataPresent || !got.Row.Create || len(got.Facts) != 1 ||
+		got.Facts[0].Operations != "C" || got.ModelFingerprint == before {
+		t.Fatalf("fresh snapshot lost unchanged CRUD evidence: %+v", got)
+	}
+}
