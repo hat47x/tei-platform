@@ -298,6 +298,20 @@ func main() {
 		}
 		return
 	}
+	if command == "settings-status" {
+		// settings-status runs the startup settings check against a deployment
+		// configuration observation the caller collected. It parses its own
+		// FlagSet because the observation is a file the shared FlagSet does not
+		// carry, and a CLI process's own environment is not the deployment's.
+		code, err := runSettingsStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
