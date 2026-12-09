@@ -325,6 +325,19 @@ func main() {
 		}
 		return
 	}
+	if command == "lifecycle-status" {
+		// lifecycle-status runs the lifecycle reconciliations whose inputs were
+		// supplied and rolls their statuses up for a periodic job. It parses its
+		// own FlagSet because it takes every domain's inputs in one grammar.
+		code, err := runLifecycleStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
