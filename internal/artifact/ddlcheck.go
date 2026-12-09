@@ -17,18 +17,27 @@ import (
 // snapshot. It bridges the readable table definition and the existing schema
 // diff engine, so both read the same source instead of keeping two lists.
 //
+// The physical type of every column comes from the persistence policy — the
+// one rule that turns a declaration into a type — so the snapshot and the
+// desired schema a provider realizes carry the same types. The neutral storage
+// word is not a type and is never emitted here; a storage the policy does not
+// know is an error rather than a column a database cannot create.
+//
 // Indexes carry their column names and uniqueness. Key expressions, collations
 // and predicates are not compared yet: the persistence mapping does not declare
 // them, so they are left empty instead of being guessed.
-func TableDefinitionSnapshot(mapping persistence.Mapping, element semantic.Data) physical.SchemaSnapshot {
-	return TableDefinitionSnapshotWith(mapping, element, nil)
+func TableDefinitionSnapshot(mapping persistence.Mapping, element semantic.Data, policy persistence.PhysicalRealizationPolicy) (physical.SchemaSnapshot, error) {
+	return TableDefinitionSnapshotWith(mapping, element, nil, policy)
 }
 
 // TableDefinitionSnapshotWith also resolves the referenced mappings, so foreign
 // keys carry the table and columns they point at. A nil resolver leaves them to
 // the declared identifiers.
-func TableDefinitionSnapshotWith(mapping persistence.Mapping, element semantic.Data, resolve func(core.CanonicalID) (persistence.Mapping, bool)) physical.SchemaSnapshot {
+func TableDefinitionSnapshotWith(mapping persistence.Mapping, element semantic.Data, resolve func(core.CanonicalID) (persistence.Mapping, bool), policy persistence.PhysicalRealizationPolicy) (physical.SchemaSnapshot, error) {
 	_ = element
+	if policy == nil {
+		return physical.SchemaSnapshot{}, fmt.Errorf("the physical realization policy is nil; a physical type is decided by a provider's policy, not by this snapshot")
+	}
 	table := physical.Table{
 		Name: mapping.Table,
 		Kind: physical.TableKindTable,
@@ -40,9 +49,13 @@ func TableDefinitionSnapshotWith(mapping persistence.Mapping, element semantic.D
 		table.PrimaryKey = append(table.PrimaryKey, string(key))
 	}
 	for _, column := range mapping.Columns {
+		physicalType, err := persistence.ColumnPhysicalType(policy, column)
+		if err != nil {
+			return physical.SchemaSnapshot{}, fmt.Errorf("table %s column %s: %w", mapping.Table, column.Column, err)
+		}
 		table.Columns = append(table.Columns, physical.Column{
 			Name:         column.Column,
-			PhysicalType: string(column.Storage),
+			PhysicalType: physicalType,
 			Nullable:     column.Nullability == persistence.Optional,
 			Ordinal:      len(table.Columns) + 1,
 		})
@@ -112,21 +125,25 @@ func TableDefinitionSnapshotWith(mapping persistence.Mapping, element semantic.D
 	return physical.SchemaSnapshot{
 		Database: mapping.Database,
 		Tables:   []physical.Table{table},
-	}
+	}, nil
 }
 
 // CompareTableDefinition compares the schema the table definition implies
 // against a target snapshot (a desired schema or an observed one). No changes
 // means the artifact and the schema agree; the diff is returned, never silently
 // repaired.
-func CompareTableDefinition(mapping persistence.Mapping, element semantic.Data, target physical.SchemaSnapshot) (schemadiff.Diff, error) {
-	return CompareTableDefinitionWith(mapping, element, target, nil)
+func CompareTableDefinition(mapping persistence.Mapping, element semantic.Data, target physical.SchemaSnapshot, policy persistence.PhysicalRealizationPolicy) (schemadiff.Diff, error) {
+	return CompareTableDefinitionWith(mapping, element, target, nil, policy)
 }
 
 // CompareTableDefinitionWith resolves referenced mappings, so foreign keys are
 // compared by the table and columns they point at.
-func CompareTableDefinitionWith(mapping persistence.Mapping, element semantic.Data, target physical.SchemaSnapshot, resolve func(core.CanonicalID) (persistence.Mapping, bool)) (schemadiff.Diff, error) {
-	diff, err := schemadiff.Compare(TableDefinitionSnapshotWith(mapping, element, resolve).Normalize(), target.Normalize())
+func CompareTableDefinitionWith(mapping persistence.Mapping, element semantic.Data, target physical.SchemaSnapshot, resolve func(core.CanonicalID) (persistence.Mapping, bool), policy persistence.PhysicalRealizationPolicy) (schemadiff.Diff, error) {
+	implied, err := TableDefinitionSnapshotWith(mapping, element, resolve, policy)
+	if err != nil {
+		return schemadiff.Diff{}, fmt.Errorf("compare table definition with the target schema: %w", err)
+	}
+	diff, err := schemadiff.Compare(implied.Normalize(), target.Normalize())
 	if err != nil {
 		return schemadiff.Diff{}, fmt.Errorf("compare table definition with the target schema: %w", err)
 	}
