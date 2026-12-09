@@ -51,6 +51,7 @@ import (
 	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/security/legacyauth"
+	"tei/internal/security/legacyauthorization"
 	"tei/internal/semantic"
 )
 
@@ -68,6 +69,9 @@ func run(stdout, stderr io.Writer, args []string) int {
 	login := flags.String("login", "legacy-order-editor", "read mode: login identity presented to the existing authentication adapter")
 	credential := flags.String("credential", "editor-secret", "read mode: synthetic reference credential presented to the adapter")
 	authDir := flags.String("legacy-auth-dir", "reference/legacy-auth", "directory holding the legacy authentication fixtures")
+	subject := flags.String("subject", "subject-order-editor", "read mode: authenticated subject presented to the existing authorization adapter")
+	action := flags.String("action", "browse", "read mode: action presented to the existing authorization adapter")
+	resource := flags.String("resource", "order_entry.recent_orders", "read mode: resource presented to the existing authorization adapter")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -76,6 +80,9 @@ func run(stdout, stderr io.Writer, args []string) int {
 			login:      *login,
 			credential: *credential,
 			fixtureDir: *authDir,
+			subject:    *subject,
+			action:     *action,
+			resource:   *resource,
 		})
 	}
 
@@ -187,8 +194,15 @@ func runRead(stdout, stderr io.Writer, options readOptions) int {
 	engine := concern.Engine{Plan: plan, Sink: sink, Now: fixedClock(time.Millisecond)}
 	var rows []string
 	_, readErr := engine.Run(context.Background(), concern.Operation{
-		Name:  "read/order_entry.recent_orders",
-		Reads: map[string]string{"from": "2026-09-01", "login": options.login, "credential": options.credential},
+		Name: "read/order_entry.recent_orders",
+		Reads: map[string]string{
+			"from":       "2026-09-01",
+			"login":      options.login,
+			"credential": options.credential,
+			"subject":    options.subject,
+			"action":     options.action,
+			"resource":   options.resource,
+		},
 	}, func(context.Context) (concern.Outcome, error) {
 		read, err := readRecentOrders()
 		if err != nil {
@@ -223,6 +237,13 @@ type readOptions struct {
 	login      string
 	credential string
 	fixtureDir string
+	// subject / action / resource are what the existing authorization adapter
+	// decides on. In a real Host the subject comes from the authenticated
+	// identity, not from a request field; the flag exists so the reference tool
+	// can present a concrete case.
+	subject  string
+	action   string
+	resource string
 }
 
 // resolveFixtureDir finds the fixture directory. The default is relative to the
@@ -262,6 +283,28 @@ func buildReadPlan(options readOptions) (concern.Plan, error) {
 		}
 		return ""
 	}
+	rule, err := legacyauthorization.LoadFixtureRule(filepath.Join(resolveFixtureDir(options.fixtureDir), "authorization.json"))
+	if err != nil {
+		return concern.Plan{}, err
+	}
+	authorization := securityguard.Authorization(
+		legacyauthorization.Adapter{Store: store, Rule: rule, Now: capstoneFixedNowForTool},
+		legacyauthorization.AuthorizationCapability,
+		"allowed",
+		func(operation concern.Operation) (any, error) {
+			return legacyauthorization.Input{
+				SubjectID: operation.Reads["subject"],
+				Action:    operation.Reads["action"],
+				Resource:  operation.Reads["resource"],
+			}, nil
+		},
+	)
+	authorization.DenialReason = func(payload any) string {
+		if denial, ok := payload.(legacyauthorization.AuthorizationDenial); ok {
+			return denial.Reason
+		}
+		return ""
+	}
 	return concern.Resolve([]concern.Contribution{
 		{
 			ID:       "authentication",
@@ -272,6 +315,16 @@ func buildReadPlan(options readOptions) (concern.Plan, error) {
 			Required: true,
 			Contract: "tei.concern/v1",
 			Handler:  authentication,
+		},
+		{
+			ID:       "authorization",
+			Kind:     concern.KindAuthorization,
+			Join:     concern.JoinBeforeEffect,
+			Role:     concern.RoleGuard,
+			Order:    1,
+			Required: true,
+			Contract: "tei.concern/v1",
+			Handler:  authorization,
 		},
 		{
 			ID:       "read-audit",
@@ -409,6 +462,13 @@ func buildPlan(refuse, failObserver bool) (concern.Plan, error) {
 			Handler:  concern.HandlerFunc(staticHandler("delivered", nil, concern.DeliveryNotAttempted)),
 		},
 	})
+}
+
+// capstoneFixedNowForTool pins the clock for the existing authorization adapter
+// so the reference decision does not change with the wall clock. The fixtures
+// are valid in 2026.
+func capstoneFixedNowForTool() time.Time {
+	return time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
 }
 
 // referenceCredentialVerifier checks the synthetic reference credentials the

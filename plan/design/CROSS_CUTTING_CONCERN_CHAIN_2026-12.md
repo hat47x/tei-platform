@@ -51,7 +51,7 @@
 | `command.Invoker`（認可必須・期間・取引・記録・永続観測） | `commandwrap.Executor`（認可・期間検査の後に取引を開く）、`commandwrap.WrapInvoker`（既存合成の外側にGuard/Observerのみ）、`commandwrap.Compose`（二重取引・取引不在を組成時に拒否） | 認可・期間・取引・記録の正本は`internal/command`。`WrapInvoker`は認可宣言・取引宣言を拒否し、第二の判定/取引を作らない |
 | `hook.Implementation`／`hook.Runner` | `hookwrap`（Caller転送、必須記録+未Sink拒否、認可宣言拒否、宣言済み結末名への拒否写像） | 位相・scope・宣言された能力呼出しは`internal/hook`。写像で語彙を広げない |
 | 読取境界（取引を持たない） | 汎用`Engine.Run`の`Base`として包む（参照ツールの`-read`） | 認可・可視範囲はその境界のOwner（現状は未接続） |
-| 認証・認可 | `securityguard`（既存`security.authenticate`／`security.authorize`の`capabilityinvoke.Adapter`へ判断を委譲） | 判定・現在GrantはHost/Adapter。値の漏出防止はHandler側 |
+| 認証・認可 | `securityguard`（既存`security.authenticate`／`security.authorize`の`capabilityinvoke.Adapter`へ判断を委譲）。参照ツール`-read`は両Adapterを実fixtureで同時に使い、viewerのbrowse許可・execute拒否を実Adapterの判断で示す | 判定・現在GrantはHost/Adapter。主体の真正性と提示経路はHost/認証層。値の漏出防止はHandler側 |
 | 記録 | `sinkjsonl`（既存`internal/jsonl`の追記・再読規則を再利用） | 記録の意味は各Owner。行は証拠であり意味ではない |
 | 通知 | `notifyoutbox`（意図をJSON Linesへ記録し、`not-attempted`と書く） | 実際の配送・ACK・再送・宛先資格は未実装（Outbox ConsumerのOwner未定） |
 | 計測 | `Record.Counts`／`Record.DurationMS`（貢献が報告する数値とハンドラ所要時間のみ） | 外部計測（OTel等）への送出は未実装。**`DurationMS`／`Counts`からProvider/SQL実行計画・行数/bytes・cold/warm・queue/tail・エンドツーエンド遅延・CPU/RSS/IO・Effect適用・業務成功を導出しない**。`DurationMS`は同一操作・同一境界の反復比較に限る（性能予測側との接続整理 [#8009](https://github.com/hat47x/tei-platform/issues/8009)） |
