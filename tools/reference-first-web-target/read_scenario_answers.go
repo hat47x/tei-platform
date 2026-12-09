@@ -93,6 +93,7 @@ func ruleAnswers(
 	semantics []semantic.Namespace,
 	applicationID core.CanonicalID,
 	execution driver.HeaderDetailContractQueryExecution,
+	operators validationeval.Operators,
 ) ([]rowAnswerProjection, []string, readCoverage, error) {
 	rules, err := resolver.ResolveApplicationValidations(applicationID)
 	if err != nil {
@@ -103,11 +104,12 @@ func ruleAnswers(
 	if err != nil {
 		return nil, nil, readCoverage{}, err
 	}
-	// The CLI passes an empty operator set for the same read; a rule of kind
-	// operator is then refused rather than answered. Passing declarations
-	// without implementations would be a different statement, so this keeps
-	// what the product CLI does.
-	operators := validationeval.Operators{}
+	// A rule decided by a declared operator is answered with the World's
+	// declarations and the implementation the Workspace's manifest selected —
+	// the same set the product CLI's read resolves before it opens a
+	// connection. A caller that passes the zero value refuses such rules
+	// instead of answering them; neither path falls back to another
+	// implementation.
 
 	rows := make([]rowAnswerProjection, 0, detail.Len())
 	for index := 0; index < detail.Len(); index++ {

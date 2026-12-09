@@ -969,3 +969,96 @@ func TestStandardRecipesRankBasisStatesTheReportScope(t *testing.T) {
 		t.Fatalf("a filtered report must not claim the workspace-wide reach: %q", narrow.Proposals[0].Basis)
 	}
 }
+
+// TestStandardRecipesReportReplacementsBesideTheDerivation fixes that the
+// composition reads the operation surface's declared-pattern priority: the
+// declaration that replaced a derived operation is named beside the operation,
+// and the derived operation stays listed. The expected lists are written from
+// recipeWorld's declarations, not from a run.
+func TestStandardRecipesReportReplacementsBesideTheDerivation(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+
+	want := map[string][]CompositionReplacement{
+		"sales.order": {
+			{Kind: "list", Pattern: "order_entry.recent_orders"},
+			{Kind: "read", Pattern: "order_entry.order_record"},
+			{Kind: "update", Pattern: "order_entry.submit_order"},
+		},
+		"sales.order_line": {
+			{Kind: "list", Pattern: "order_entry.order_lines"},
+			{Kind: "read", Pattern: "order_entry.order_lines"},
+		},
+		"customer.customer": {
+			{Kind: "read", Pattern: "order_entry.customer_reference"},
+		},
+	}
+	for data, replacements := range want {
+		composition := compositionOf(t, report, data)
+		if !reflect.DeepEqual(composition.Replacements, replacements) {
+			t.Fatalf("%s replacements = %+v, want %+v", data, composition.Replacements, replacements)
+		}
+		if len(composition.Conflicts) != 0 {
+			t.Fatalf("%s conflicts = %+v, want none", data, composition.Conflicts)
+		}
+	}
+	if got := len(compositionOf(t, report, "sales.note").Replacements); got != 0 {
+		t.Fatalf("sales.note has %d replacements, want none", got)
+	}
+
+	// A replacement does not remove the derived operation: the composition still
+	// lists the kinds and their operation IDs.
+	order := compositionOf(t, report, "sales.order")
+	if !reflect.DeepEqual(order.Operations, []string{"list", "read", "create", "update"}) {
+		t.Fatalf("sales.order operations = %v, want the derived kinds to stay", order.Operations)
+	}
+	if len(order.OperationIDs) != len(order.Operations) {
+		t.Fatalf("sales.order operationIds = %v", order.OperationIDs)
+	}
+
+	if report.Summary.Replacements != 6 || report.Summary.Conflicts != 0 {
+		t.Fatalf("summary replacements=%d conflicts=%d, want 6 and 0",
+			report.Summary.Replacements, report.Summary.Conflicts)
+	}
+}
+
+// TestStandardRecipesReportConflictsAndDoNotChoose fixes that two declarations
+// competing for one operation are copied into the composition as conflicts:
+// neither is applied, the derived operations stay, and the report states the
+// conflict instead of picking a declaration.
+func TestStandardRecipesReportConflictsAndDoNotChoose(t *testing.T) {
+	world := recipeWorld()
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.order_lines_from_day", Kind: application.PatternHeaderDetail,
+		Relation: "sales.order.lines",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+
+	lines := compositionOf(t, report, "sales.order_line")
+	var kinds []string
+	for _, conflict := range lines.Conflicts {
+		kinds = append(kinds, conflict.Kind)
+		if !strings.Contains(conflict.Detail, "order_entry.order_lines") ||
+			!strings.Contains(conflict.Detail, "order_entry.order_lines_from_day") {
+			t.Fatalf("conflict must name both declarations: %+v", conflict)
+		}
+	}
+	if !reflect.DeepEqual(kinds, []string{"list", "read"}) {
+		t.Fatalf("sales.order_line conflicts = %v, want list and read", kinds)
+	}
+	if len(lines.Replacements) != 0 {
+		t.Fatalf("conflicted declarations must not be applied: %+v", lines.Replacements)
+	}
+	if !reflect.DeepEqual(lines.Operations, []string{"list", "read", "create", "update"}) {
+		t.Fatalf("conflicted declarations must not remove derived operations: %v", lines.Operations)
+	}
+
+	// The other composition keeps its replacements; only the shared target is
+	// conflicted.
+	order := compositionOf(t, report, "sales.order")
+	if len(order.Replacements) != 3 {
+		t.Fatalf("sales.order replacements = %+v, want the three declared replacements", order.Replacements)
+	}
+	if report.Summary.Conflicts != 2 {
+		t.Fatalf("summary conflicts = %d, want 2", report.Summary.Conflicts)
+	}
+}

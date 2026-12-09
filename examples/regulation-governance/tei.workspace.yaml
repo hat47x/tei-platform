@@ -1,9 +1,16 @@
 workspace: regulation_governance_reference
 formatVersion: 1
 sources:
+  - plugins
+  - bundles
   - semantic
+  - applications
+  - databases
+  - environments
+
 languages:
   - tei.authoring/v1
+
 implementations:
   - operator: governance.exception.stated
     use: tei.presence.is-present

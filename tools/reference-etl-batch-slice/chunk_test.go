@@ -168,10 +168,13 @@ func TestRoundedPartialsDivergeFromTheExactSum(t *testing.T) {
 	exactChunk := mustParseDecimal(t, "0.3335")
 
 	// The exact merge: 0.3335 + 0.3335 = 0.667, rendered 0.667 at scale 3.
-	exactQuantities, exactAmounts := etlbatchslice.MergeChunkPartials([]etlbatchslice.ChunkPartial{
+	exactQuantities, exactAmounts, mergeErr := etlbatchslice.MergeChunkPartials([]etlbatchslice.ChunkPartial{
 		{Quantities: map[string]int64{"ACME": 1}, Amounts: map[string]*big.Rat{"ACME": exactChunk}},
 		{Quantities: map[string]int64{"ACME": 1}, Amounts: map[string]*big.Rat{"ACME": mustParseDecimal(t, "0.3335")}},
 	})
+	if mergeErr != nil {
+		t.Fatalf("exact merge: %v", mergeErr)
+	}
 	if got := etlbatchslice.RenderDecimal(exactAmounts["ACME"], scale); got != "0.667" {
 		t.Fatalf("the exact merge rendered %q, want 0.667", got)
 	}
@@ -184,10 +187,13 @@ func TestRoundedPartialsDivergeFromTheExactSum(t *testing.T) {
 	if rounded != "0.334" {
 		t.Fatalf("the chunk's rounding produced %q, want 0.334", rounded)
 	}
-	_, roundedAmounts := etlbatchslice.MergeChunkPartials([]etlbatchslice.ChunkPartial{
+	_, roundedAmounts, roundedErr := etlbatchslice.MergeChunkPartials([]etlbatchslice.ChunkPartial{
 		{Quantities: map[string]int64{"ACME": 1}, Amounts: map[string]*big.Rat{"ACME": mustParseDecimal(t, rounded)}},
 		{Quantities: map[string]int64{"ACME": 1}, Amounts: map[string]*big.Rat{"ACME": mustParseDecimal(t, rounded)}},
 	})
+	if roundedErr != nil {
+		t.Fatalf("rounded merge: %v", roundedErr)
+	}
 	if got := etlbatchslice.RenderDecimal(roundedAmounts["ACME"], scale); got == "0.667" {
 		t.Fatal("the rounded partials summed to the exact merge's value; the divergence the digest comparison relies on does not hold")
 	}

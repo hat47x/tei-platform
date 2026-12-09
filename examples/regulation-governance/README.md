@@ -2,16 +2,16 @@
 
 `examples/regulation-governance` は、組織規程・業務方針・内部統制・適用範囲・
 期限付き例外・承認を、TEIの既存の意味モデル（Data・Rule・Decision）で書いた
-最小の作業領域です。必要なのはGoの開発ツールだけで、認証情報、データベース、
-外部プラグインは使いません。
+最小の作業領域です。モデルと決定表の読み取りはGoの開発ツールだけで動きます。
+実PostgreSQLの行に対して同じモデルを読む受入だけが、PostgreSQLを必要とします。
 
 **この例で確認すること:** 規程と例外の記録の形を規則で縛り、適用範囲と例外の
 被覆を決定表として書き、`tei validate` がその意味を読み、`tei decisions` /
-`tei decide` が一枚の記録に表を当てること。
+`tei decide` が一枚の記録に表を当てること。さらに `tei view -environment` が
+実PostgreSQLの規程・例外の行を読み、**決定表を実DBの行に当てる**こと。
 
-**確認しないこと:** 実PostgreSQLの行を読むこと、実承認権限・実署名・実Hostの
-認可、`tei` のコマンド面への新しい入口。実行モード（評価・影響分析・事前検証・
-承認と失効）の参照実装は
+**確認しないこと:** 実承認権限・実署名・実Hostの認可、`tei` のコマンド面への
+新しい入口。実行モード（評価・影響分析・事前検証・承認と失効）の参照実装は
 [`tools/reference-regulation-governance`](../../tools/reference-regulation-governance/README.md)
 にあります。
 
@@ -87,6 +87,19 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 
 出力は `governance.regulation_applies	row 3	answer "not-applies"` です。
 
+複数の記録をまとめて当てるときは `-records` に記録のJSON配列を渡します。応答は
+既存の `tei.cli.decide/v1` 封筒で、`authorityLimits` には次の非主張が入ります。
+
+- 答えは判断であり実行許可ではない（`isApproval=false`）
+- 承認権限・署名・Host認可はそれぞれのOwnerのもの
+- 読めなかった記録は `undecided` のままで、「義務なし」ではない
+
+`-records` の入力は**事実**（true/false）です。記録の日付・承認・範囲から事実を
+導く宣言はまだ製品に無く、その入口の設計判断は
+[#8020](https://github.com/hat47x/tei-platform/issues/8020)・
+[PR #8114](https://github.com/hat47x/tei-platform/pull/8114)（設計判断）が持ちます。
+実DBの行から事実を導く経路は次の節の `tei view -environment` です。
+
 `validate` を通して記録の形を確かめ、`decide` で一枚の記録への答えを見たあと、
 複数の記録・規程変更・承認の状態遷移を扱うには参照実装を使います。
 
@@ -97,17 +110,75 @@ go run ./tools/reference-regulation-governance/cmd/tei-regulation-governance \
   -input tools/reference-regulation-governance/testdata/packet.json
 ```
 
+## 実PostgreSQLの行を読む
+
+`tei view -environment` で、同じモデルを実PostgreSQLの行に対して読めます。
+
+```bash
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_regulation_governance_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$' -count=1 -v
+```
+
+- 前提: 空の使い捨てDB `tei_regulation_governance_e2e`。DDLはWorkspaceの宣言から
+  `tei desired-schema` で生成し、Seedは
+  [`testdata/regulation-governance/seed.sql`](../../testdata/regulation-governance/seed.sql)。
+- 期待はSeedとモデルの表から独立に書いている。行ごとの規則の答え（形の不成立・
+  `undecided`）と、`governance.regulation_applies`・
+  `governance.exception_coverage` の行・答えを照合する。
+- **評価に使う6つの真偽値は、Contract Query のSQLが現在の日付・対象・組織の入力から
+  導く。** 保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして
+  返り、決定表は `undecided` を返す（falseに丸めない）。
+- 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（17.12）でこの試験は **PASS**。
+  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDB名・
+  DSNで実行し、SKIPを拒否する。**PR #8054 のCI Runで
+  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+  SKIPなし）を観測した。**
+
+## 例外の付与と失効を実DBへ書く
+
+`governance_administration` の `command` Pattern は、例外の付与
+（`governance.exception.grant`）と失効（`governance.exception.revoke`）を宣言します。
+付与は同じ取引で承認を書き（`governance.exception.requires_approval`）、失効は同じ
+取引で例外と承認の両方に取消日を書きます（`governance.exception.revocation_withdraws_approval`）。
+どちらも既存の `command.Invoker` と effect-commit 境界を通り、新しいWriter・Store・
+Authorityを作りません。
+
+```bash
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_regulation_governance_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test ./tools/reference-regulation-governance \
+  -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' -count=1 -v
+```
+
+- 期待は、モデルの7つの例外規則と2つの効果規則、そしてfixtureのOwner契約から
+  独立に書いている。認可拒否（行0・版0）、期限の順序・職務分掌・範囲の
+  不一致の業務拒否、付与の成功（例外1行と承認1行）、再送（同じOperationIDは
+  1記録1行）、失効（両方に同じ取消日）、失効済みの再失効の拒否、失効後の
+  再付与が2つ目の例外を作らないことを照合する。
+- 2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で **PASS**（9サブテスト）。
+  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDBで
+  実行し、SKIPを拒否する。
+- **認可拒否・業務拒否・不明の区別は参照実行の読み取りです。** 製品の
+  `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に包むため、参照実行は
+  原因鎖をたどって区別しています。製品全体の分類は #8018 が所有します。
+
 ## この例のファイル
 
 | ファイル | 役割 |
 | --- | --- |
 | `tei.workspace.yaml` | 管理するSourceの起点と、規則が使う演算子の実装選択 |
-| `semantic/governance/regulations.tei` | Dataの定義と、例外成立を承認と同じ取引に結ぶ効果規則 |
+| `semantic/governance/regulations.tei` | Dataの定義、制約、入力の運び手、効果規則 |
 | `semantic/governance/operators.tei.md` | 三つの決定表が読む入力の宣言 |
 | `semantic/governance/applicability.tei.md` | 適用範囲の決定表 |
 | `semantic/governance/exception-coverage.tei.md` | 例外の被覆の決定表 |
 | `semantic/governance/change-reverify.tei.md` | 規程変更の種別ごとの再検証の決定表 |
 | `semantic/governance/governance-rules.tei.md` | 記録の形の規則と、規則の例 |
+| `databases/governance-core/` | database、persistence、relation-storage、contract、query-realization |
+| `applications/exception-register/` | header-detail Pattern、Contract Query の binding、SQL |
+| `environments/development/` | database-instance、executor binding |
+| `plugins/`・`bundles/` | postgres database provider の参照宣言 |
+| [`testdata/regulation-governance/`](../../testdata/regulation-governance/README.md) | 実DB受入のSeedと期待の説明 |
 
 ## この例が主張しないこと
 
@@ -115,17 +186,21 @@ go run ./tools/reference-regulation-governance/cmd/tei-regulation-governance \
   判断であり、実行の許可・保存・外部効果の成功ではありません。
 - **`DECISION_UNPROVED` が出ていることは「表が正しい」の証明ではありません。**
   数値入力が無いため、表が答える範囲を証明できないという意味です。
-- **効果規則は宣言です。** `governance.exception.requires_approval` は、例外の成立が
-  承認の成立と同じ取引で行われることを宣言しますが、この例はその実行経路を
-  接続していません（実DBの書込みもありません）。
+- **効果規則の実行は参照実行の中だけ。** `governance.exception.requires_approval` と
+  `governance.exception.revocation_withdraws_approval` は、同じ取引で承認を書く/
+  取り消すことを宣言します。`tools/reference-regulation-governance` の受入は
+  fixtureのOwnerルーチンでそれを実行しますが、製品CLIからの書込み入口はまだありません。
 - **承認roleは文字です。** 組織図・権限ストア・実署名から解決していません。
 - **`governance.binding` のConsumerは宣言です。** 実在・到達性・現在の開示を
   保証しません。
-- 実PostgreSQLの行、Studio、Web、MCPの画面・入口は、この例の範囲外です。
+- **実DBの受入の書込みはfixtureスキーマです。** 実運用のスキーマ・Ownerルーチン・
+  権限分離・実承認権限、Studio、Web、MCPの画面・入口は、この例の範囲外です。
 
 ## 関連
 
 - 実行モードと検証の範囲: [`tools/reference-regulation-governance`](../../tools/reference-regulation-governance/README.md)
+- 実DB受入のSeedと期待: [`testdata/regulation-governance`](../../testdata/regulation-governance/README.md)
+- 実DB受入のCI: [`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
 - 決定表の書き方: [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
 - 決定表の設計記録: [`plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md`](../../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md)
 - 意味と非主張の設計: [`plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md`](../../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)
