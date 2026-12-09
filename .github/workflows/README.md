@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 113 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 114 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -28,7 +28,7 @@
 | [`tei-api-only-isolation-ci.yml`](tei-api-only-isolation-ci.yml) | TEI API専用Go成果物の画面依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-auth-security-postgres-ci.yml`](tei-auth-security-postgres-ci.yml) | TEI 認証・認可の実PostgreSQLスイート | `schedule`, `pull_request` | はい |
 | [`tei-binding-execution-reference-ci.yml`](tei-binding-execution-reference-ci.yml) | TEI C-1/C-2 bounded invocation evidence | `pull_request`, `push` | はい |
-| [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | (no name field) | `pull_request` | はい |
+| [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | TEI 一覧（browse）の実PostgreSQL受入 | `pull_request` | はい |
 | [`tei-browser-json-api-e1-ci.yml`](tei-browser-json-api-e1-ci.yml) | TEI BrowserからJSON API専用バイナリへの実経路検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-browser-real-e1-ci.yml`](tei-browser-real-e1-ci.yml) | TEI 第一Web Targetの実Chrome操作と画面証跡（E1） | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-cache-full-vs-incremental-verification.yml`](tei-cache-full-vs-incremental-verification.yml) | TEI Cache Full vs Incremental Verification | `pull_request`, `push` | いいえ |
@@ -39,6 +39,7 @@
 | [`tei-critical-path-offline-ci.yml`](tei-critical-path-offline-ci.yml) | TEI 横断検証のオフライン固定版契約 | `pull_request`, `push` | はい |
 | [`tei-critical-path-offline-real-ci.yml`](tei-critical-path-offline-real-ci.yml) | TEI 固定コミットの実Go・Nodeオフライン横断Smoke | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-dependency-vuln-scan-ci.yml`](tei-dependency-vuln-scan-ci.yml) | TEI 依存の既知脆弱性確認 | `pull_request`, `push`, `schedule`, `workflow_dispatch` | いいえ |
+| [`tei-docs-plan-ci.yml`](tei-docs-plan-ci.yml) | TEI 文書・計画の検査 | `pull_request`, `push` | はい |
 | [`tei-e1-archive-ci.yml`](tei-e1-archive-ci.yml) | TEI E1合成証拠の原本保全検証 | `pull_request`, `push` | はい |
 | [`tei-e2a1-archive-ci.yml`](tei-e2a1-archive-ci.yml) | TEI E2a-1実PostgreSQL先行証拠の原本保全 | `pull_request`, `push` | はい |
 | [`tei-e2a1-temporary-postgres-ci.yml`](tei-e2a1-temporary-postgres-ci.yml) | TEI E2a-1実PostgreSQL先行契約（検証専用） | `pull_request` | はい |

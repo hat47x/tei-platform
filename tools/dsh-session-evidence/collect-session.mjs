@@ -828,6 +828,14 @@ export function evaluateFailOn(result, failOn) {
     let count;
     if (key === "errors" || key === "errorCount") {
       count = (result.calls ?? []).filter((c) => c.resultIsError === true).length;
+    } else if (key === "errorRate") {
+      // Error rate (0..1) over the calls view. Unlike `errors`, this does not
+      // grow with the session size, so one threshold works for a 1,000-call
+      // session and a 12,000-call cycle alike. Measured cycles: healthy
+      // 0.69-1.19%, burst 2.58-3.48%.
+      const calls = result.calls ?? [];
+      const errs = calls.filter((c) => c.resultIsError === true).length;
+      count = calls.length ? errs / calls.length : 0;
     } else if (key === "unknownTools") {
       count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
     } else if (key.startsWith("missingArgs:")) {

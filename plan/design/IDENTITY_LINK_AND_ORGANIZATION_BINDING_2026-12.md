@@ -358,8 +358,11 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 | 列の判断の読み経路 | `internal/security/consumerownrow/postgres/column_table.go` | [#7806](https://github.com/hat47x/tei-platform/pull/7806) | **main統合済み** | 配備が固定した表から、principalとresourceの組を鍵に列の判断を一枚のSELECTで読む。読めた順序のまま、重複を除かずに返す（CT-01〜08、実PostgreSQL） |
 | 配備参照への列Scope接続 | `tools/reference-consumer-own-row-deployment` | [#7837](https://github.com/hat47x/tei-platform/pull/7837)・[#7862](https://github.com/hat47x/tei-platform/pull/7862) | **main統合済み** | configの `columnRow`（任意）から列の表を組み立て、Bodyが読める行に対してOwnerの列を開示する。DEP-02（列の表ありの一往復、実PostgreSQL） |
 | 委任のTenant軸の限定 | `tools/reference-order-assist-provider-offline/schema.go`・`approval.go` | [#7905](https://github.com/hat47x/tei-platform/pull/7905) | **main統合済み** | principal・case・delegationにTenant欄。`tenant_scope` で絞られた委任は、そのTenantの案件でしか判断できない。誰が頼んでも出ない（DG-12〜12c、実PostgreSQL）。fixtureはidを記録するだけで、Tenantの意味は付与しない（TEI Core単一台帳） |
+| B2CのProvider読み機構 | `reference/web-composition/go-host/consumer_provider_read.go` | [#7951](https://github.com/hat47x/tei-platform/pull/7951) | **main統合済み** | 行機構が名指した一つの行だけを、配備が固定した読み経路で読む。**合成順序は固定** — 読みは行決定の後にだけ走り、「読んでから絞る」順序はこの型を通じて選べない（PR-01〜07） |
+| 資源本体の読み経路 | `internal/security/consumerownrow/postgres/read_table.go` | [#7951](https://github.com/hat47x/tei-platform/pull/7951) | **main統合済み** | 配備が固定した表から、resource識別子を鍵に本体列を一枚のSELECTで読む。読めたまま返す（整形される型ではPostgreSQLの正規化もProviderの答えである）（RT-01〜04、実PostgreSQL） |
+| 配備参照へのProvider読み接続 | `tools/reference-consumer-own-row-deployment` | [#7951](https://github.com/hat47x/tei-platform/pull/7951) | **main統合済み** | configの `providerRead`（任意）から本体表を組み立て、Bodyが読める行に対してProviderの答えを開示する。DEP-03（本体表ありの一往復、実PostgreSQL） |
 
-**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜12）、供給口（OP-01〜05）、所有者の読み経路（CO-01〜07）、消費者の四段（COW-01〜07）、列の読み経路（CT-01〜08）、配備一往復（DEP-01・02）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN`・`TEI_CONSUMER_OWN_ROW_PG_DSN`・`TEI_CONSUMER_COLUMN_PG_DSN` を設定した上での実行である。
+**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜12）、供給口（OP-01〜05）、所有者の読み経路（CO-01〜07）、消費者の四段（COW-01〜07）、列の読み経路（CT-01〜08）、本体の読み経路（RT-01〜04）、配備一往復（DEP-01〜03）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN`・`TEI_CONSUMER_OWN_ROW_PG_DSN`・`TEI_CONSUMER_COLUMN_PG_DSN`・`TEI_CONSUMER_READ_PG_DSN` を設定した上での実行である。
 
 **残る共通の限界。**
 
@@ -368,7 +371,7 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 - **SAML Assertion検証は未実装**（#3412）。実IdP接続を要するP2段階であり、合成のみの中途半端な実装はしない。
 - **Personの永続化は未実装**（#2386のOwner）。供給口が読む対象として現実に成立するのは、Personの行を保存する配備か、人事Dataの表である。
 - **列Scopeの機構と読み経路は実装済み。列の判断の正本（どの列を開示可能にするかのschema設計）は #1656 のOwner。** 行Scope機構の `Columns` は引き続きnil（CRS-07で固定）であり、列の判断は合成された `ConsumerColumnScope` が答える。
-- **開示（#2516）は未実装。** B2CのBody が何を見せるかはOwnerのままである。配備参照はOwnerの列の判断をJSONへ写すだけである。
+- **開示（#2516）は未実装。** B2CのBody が何を見せるかはOwnerのままである。配備参照はOwnerの列の判断とProviderの答えをJSONへ写すだけで、整形しない。Provider読み機構は「決定が先、読みが後」の順序を固定するが、読んだ答えをどう見せるかはOwnerのままである。
 - **Ownerの意味受理は NOT ACCEPTED。** 委任の金額上限・対象Case限定・職務分掌の排他・Tenant軸・供給口・行・列Scope機構・四段ハンドラの採否は、各Ownerが判断する。
 
 ## 4. 独立Expected（このPRで実行したもの）
