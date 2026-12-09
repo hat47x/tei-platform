@@ -82,9 +82,17 @@ go run ./tools/reference-facet-structure-check/cmd/tei-facet-structure-check \
 - `go run … -input -expected`：18/18 一致、終了コード0
 - `git diff --stat internal cmd`：空
 
+## 実行した検証（2026-12-09、Solver/DOE 追加）
+
+- `go test ./tools/reference-facet-structure-check/ -count=1`：**PASS**（13テスト、22ケースのExpected一致、3 Mutantの判別、`TestPlanningFamilyNeedsADeclaredTimeUnit`ほか族別テスト、Core型の不受理、corpusRefの一意性、語彙外の拒否、契約の機械可読性）
+- `go vet ./tools/reference-facet-structure-check/...`：PASS、`gofmt -l`：差分なし
+- `go run … -input -expected`：**matched=22/22**、終了コード0
+- 変異確認：expected.json の MCT-07 から `solver-status-facet-absent` を除くと**FAIL**（expected が新 gap を独立に固定）
+- `git diff --stat internal cmd`：空
+
 ## 実行していない検証（NOT RUN）
 
-- 実Provider／実DB／実Consumer／実Renderer／実Studio／実Media。合成descriptorのみ。
+- 実Solver／実DOE Provider／実DB／実Consumer／実Renderer／実Studio。合成descriptorのみ。
 - #2501 Pressure Corpusとの実照合（`corpusRef`列だけ用意し、値は未設定）。
 - 製品`internal/`・`cmd/tei`への接続、Ownerの意味受理、ADR採択、Core型の採用。
 
