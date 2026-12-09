@@ -6,6 +6,27 @@ TEIのBuild modelはすでにexact `BuilderIdentity`をBuildPlanへ記録でき�
 
 このReferenceは、Go / Rust / JavaScript / Wasm等の特定toolchainを実行せず、**resolver semanticsだけ**を検証します。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [責務分担](#責務分担)
+- [Identity](#identity)
+- [Build Intent](#build-intent)
+- [Fresh resolution](#fresh-resolution)
+- [Wrong Authority / drift](#wrong-authority--drift)
+- [exact BuilderIdentity](#exact-builderidentity)
+- [Fresh resolutionとLocked replay](#fresh-resolutionとlocked-replay)
+- [bootstrap](#bootstrap)
+- [Authority limit](#authority-limit)
+- [read-only Evidence runner](#read-only-evidence-runner)
+- [非目標](#非目標)
+- [非選択supportはLock identityではない](#非選択supportはlock-identityではない)
+- [Lock前のcross-field再検証](#lock前のcross-field再検証)
+- [BuildPlan確定後は再解決しない](#buildplan確定後は再解決しない)
+- [support宣言とConformance Evidenceを分ける](#support宣言とconformance-evidenceを分ける)
+- [Conformance Evidence fingerprint](#conformance-evidence-fingerprint)
+
 ## 責務分担
 
 ### #951
