@@ -232,27 +232,55 @@ func TestImportTerraformFile(t *testing.T) {
 		{ID: "aws_ecs_service.api", Type: "aws_ecs_service", Category: "compute", Origin: "aws_ecs_service"},
 		{ID: "aws_kinesis_stream.events", Type: "aws_kinesis_stream", Origin: "aws_kinesis_stream"},
 		{ID: "aws_s3_bucket.assets", Type: "aws_s3_bucket", Category: "object", Origin: "aws_s3_bucket"},
+		{ID: "module.x", Type: "module", Origin: "module"},
 	}
 	if !reflect.DeepEqual(observation.Assets, wantAssets) {
 		t.Fatalf("assets = %#v, want %#v", observation.Assets, wantAssets)
 	}
 	wantCodes := []string{
 		"IMPORT_CONSTRUCT_NOT_MAPPED",     // provider "aws"
-		"IMPORT_CONSTRUCT_NOT_MAPPED",     // module "x"
+		"IMPORT_MODULE_SOURCE_NOT_READ",   // module "x"
 		"IMPORT_RESOURCE_TYPE_NOT_MAPPED", // aws_kinesis_stream
 		"IMPORT_ATTRIBUTES_NOT_COMPARED",
 	}
 	if !reflect.DeepEqual(importTestCodes(observation.Unresolved), wantCodes) {
 		t.Fatalf("unresolved codes = %v, want %v", importTestCodes(observation.Unresolved), wantCodes)
 	}
-	if subjects := importTestSubjectsByCode(observation.Unresolved, "IMPORT_CONSTRUCT_NOT_MAPPED"); !reflect.DeepEqual(subjects, []string{"provider.aws", "module.x"}) {
-		t.Fatalf("construct subjects = %v, want [provider.aws module.x]", subjects)
+	if subjects := importTestSubjectsByCode(observation.Unresolved, "IMPORT_CONSTRUCT_NOT_MAPPED"); !reflect.DeepEqual(subjects, []string{"provider.aws"}) {
+		t.Fatalf("construct subjects = %v, want [provider.aws]", subjects)
+	}
+	if subjects := importTestSubjectsByCode(observation.Unresolved, "IMPORT_MODULE_SOURCE_NOT_READ"); !reflect.DeepEqual(subjects, []string{"module.x"}) {
+		t.Fatalf("module subjects = %v, want [module.x]", subjects)
 	}
 	if subjects := importTestSubjectsByCode(observation.Unresolved, "IMPORT_RESOURCE_TYPE_NOT_MAPPED"); !reflect.DeepEqual(subjects, []string{"aws_kinesis_stream.events"}) {
 		t.Fatalf("unmapped resource subjects = %v, want [aws_kinesis_stream.events]", subjects)
 	}
 	if observation.Source != (SourcePin{}) {
 		t.Fatalf("importer set Source: %#v", observation.Source)
+	}
+}
+
+// A module block is an identity-only asset: its name is read, its source and
+// the resources it expands to are named as unread.
+func TestImportTerraformModuleIsAnIdentityAsset(t *testing.T) {
+	observation, err := importTerraform([]byte("module \"legacy_network\" {\n  source = \"./modules/network\"\n}\n"))
+	if err != nil {
+		t.Fatalf("importTerraform: %v", err)
+	}
+	if len(observation.Assets) != 1 {
+		t.Fatalf("assets = %#v, want the module identity", observation.Assets)
+	}
+	asset := observation.Assets[0]
+	if asset.ID != "module.legacy_network" || asset.Type != "module" || asset.Origin != "module" || asset.Category != "" {
+		t.Fatalf("module asset = %#v", asset)
+	}
+	if subjects := importTestSubjectsByCode(observation.Unresolved, "IMPORT_MODULE_SOURCE_NOT_READ"); !reflect.DeepEqual(subjects, []string{"module.legacy_network"}) {
+		t.Fatalf("module ceilings = %v", subjects)
+	}
+	for _, unresolved := range observation.Unresolved {
+		if unresolved.Code == "IMPORT_CONSTRUCT_NOT_MAPPED" {
+			t.Fatalf("a module was treated as an unmapped construct: %#v", unresolved)
+		}
 	}
 }
 

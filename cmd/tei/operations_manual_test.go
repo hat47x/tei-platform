@@ -22,7 +22,7 @@ const (
 
 func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
 	var out bytes.Buffer
-	code, err := opsManualJSON(&out, operationsManualFixture, operationsManualWorkspace, 0)
+	code, err := opsManualJSON(&out, operationsManualFixture, operationsManualWorkspace, "", 0)
 	if err != nil {
 		t.Fatalf("opsManualJSON: %v", err)
 	}
@@ -82,7 +82,15 @@ func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
 			manualToDesign++
 			continue
 		}
-		if check.Direction != opsmanual.DirectionDesignToManual || check.Code != opsmanual.CheckManualGap {
+		if check.Direction != opsmanual.DirectionDesignToManual {
+			t.Fatalf("unexpected design-to-manual check: %+v", check)
+		}
+		if check.Code == opsmanual.CheckFailureProcedureGap {
+			// This fixture states no failure step, so effect operations of the
+			// shared reference Workspace are reported as candidate points.
+			continue
+		}
+		if check.Code != opsmanual.CheckManualGap {
 			t.Fatalf("unexpected design-to-manual check: %+v", check)
 		}
 		if covered[check.Subject] {
@@ -113,7 +121,7 @@ func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
 
 func TestOperationsManualCommandFailsClosedOnMissingArguments(t *testing.T) {
 	var out bytes.Buffer
-	code, err := opsManualJSON(&out, "", operationsManualWorkspace, 0)
+	code, err := opsManualJSON(&out, "", operationsManualWorkspace, "", 0)
 	if err != nil {
 		t.Fatalf("opsManualJSON: %v", err)
 	}
@@ -143,7 +151,7 @@ func TestOperationsManualCommandFailsClosedOnMissingArguments(t *testing.T) {
 // run, and it is not evidence that the manual's expectation held in practice.
 func TestGeneratedScenarioIsAcceptedByTheScenarioCLI(t *testing.T) {
 	var out bytes.Buffer
-	code, err := opsManualJSON(&out, operationsManualFixture, operationsManualWorkspace, 0)
+	code, err := opsManualJSON(&out, operationsManualFixture, operationsManualWorkspace, "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("opsManualJSON: code=%d err=%v", code, err)
 	}
@@ -217,5 +225,102 @@ func TestGeneratedScenarioIsAcceptedByTheScenarioCLI(t *testing.T) {
 		if !evidence.Verified {
 			t.Fatalf("step %q was not statically verified", evidence.StepID)
 		}
+	}
+}
+
+// TestOperationsManualCommandReadsTheGovernanceWorkspace exercises the
+// governance seam through the CLI: -governance-workspace adds a second read-only
+// comparison against the regulation-governance model.
+func TestOperationsManualCommandReadsTheGovernanceWorkspace(t *testing.T) {
+	var out bytes.Buffer
+	code, err := opsManualJSON(&out,
+		"../../testdata/operations-manual/governance-exception",
+		"../../reference/workspace",
+		"../../examples/regulation-governance", 0)
+	if err != nil {
+		t.Fatalf("opsManualJSON: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code = %d, stdout = %s", code, out.String())
+	}
+	var envelope struct {
+		Result opsManualValue `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode envelope: %v\n%s", err, out.String())
+	}
+	if envelope.Result.Governance == nil || len(envelope.Result.Governance.Decisions) != 3 {
+		t.Fatalf("governance block = %+v", envelope.Result.Governance)
+	}
+	want := map[string]bool{
+		"governance-decision-gap|governance.regulation_applies":      false,
+		"unresolved-decision|governance.exception_covers":            false,
+		"unresolved-rule|governance.exception.valid_until":           false,
+		"manual-without-application|governance-exception-operations": false,
+	}
+	for _, check := range envelope.Result.Consistency.Checks {
+		want[check.Code+"|"+check.Subject] = true
+	}
+	for subject, seen := range want {
+		if !seen {
+			t.Fatalf("check %q is missing: %+v", subject, envelope.Result.Consistency.Checks)
+		}
+	}
+	controlCandidates := 0
+	for _, candidate := range envelope.Result.Consistency.Candidates {
+		if candidate.Kind == opsmanual.CandidateUndeclaredControlStep {
+			controlCandidates++
+		}
+	}
+	if controlCandidates != 2 {
+		t.Fatalf("control candidates = %d, want 2", controlCandidates)
+	}
+	for _, code := range envelope.Result.NotEvaluated {
+		if code == "governance-not-read" {
+			t.Fatalf("notEvaluated claims the governance Workspace was not read: %v", envelope.Result.NotEvaluated)
+		}
+	}
+}
+
+// TestOperationsManualCommandStatesGovernanceNotReadWithoutTheFlag fixes the
+// difference between "not read" and "not declared": without the flag the
+// decision references are not resolved and the output says why.
+func TestOperationsManualCommandStatesGovernanceNotReadWithoutTheFlag(t *testing.T) {
+	var out bytes.Buffer
+	code, err := opsManualJSON(&out,
+		"../../testdata/operations-manual/governance-exception",
+		"../../reference/workspace", "", 0)
+	if err != nil {
+		t.Fatalf("opsManualJSON: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code = %d, stdout = %s", code, out.String())
+	}
+	var envelope struct {
+		Result opsManualValue `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	if envelope.Result.Governance != nil {
+		t.Fatalf("governance block is present although no governance Workspace was read")
+	}
+	notRead := false
+	for _, code := range envelope.Result.NotEvaluated {
+		if code == "governance-not-read" {
+			notRead = true
+		}
+	}
+	if !notRead {
+		t.Fatalf("notEvaluated does not state governance-not-read: %v", envelope.Result.NotEvaluated)
+	}
+	unresolved := 0
+	for _, check := range envelope.Result.Consistency.Checks {
+		if check.Code == opsmanual.CheckUnresolvedDecision {
+			unresolved++
+		}
+	}
+	if unresolved != 3 {
+		t.Fatalf("unresolved decision checks = %d, want 3: %+v", unresolved, envelope.Result.Consistency.Checks)
 	}
 }
