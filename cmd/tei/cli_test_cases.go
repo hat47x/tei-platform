@@ -17,11 +17,28 @@ import (
 // same ok/okScope/error shape as the other JSON commands so a caller reads one
 // envelope form.
 type testCasesResponse struct {
-	SchemaVersion string                `json:"schemaVersion"`
-	OK            bool                  `json:"ok"`
-	OKScope       string                `json:"okScope,omitempty"`
-	Result        *modelcases.Report    `json:"result,omitempty"`
-	Error         *cliInspectionFailure `json:"error,omitempty"`
+	SchemaVersion string                       `json:"schemaVersion"`
+	OK            bool                         `json:"ok"`
+	OKScope       string                       `json:"okScope,omitempty"`
+	Workspace     *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
+	// Verification repeats the counts at the envelope level: a caller that
+	// reads only ok/okScope must not read "the command ran" as "the derived
+	// answers were verified". The result carries the per-check detail.
+	Verification *testCasesVerification `json:"verification,omitempty"`
+	Result       *modelcases.Report     `json:"result,omitempty"`
+	Error        *cliInspectionFailure  `json:"error,omitempty"`
+}
+
+// testCasesVerification is the envelope-level summary of the comparison
+// between the derived expectations and the evaluator's answers.
+type testCasesVerification struct {
+	Agrees       int `json:"agrees"`
+	Disagrees    int `json:"disagrees"`
+	NotDerived   int `json:"notDerived"`
+	NotEvaluated int `json:"notEvaluated"`
+	// Evaluated is agrees+disagrees: the checks the evaluator actually
+	// answered.
+	Evaluated int `json:"evaluated"`
 }
 
 func writeTestCasesJSON(out io.Writer, response testCasesResponse, exit int) (int, error) {
@@ -72,6 +89,13 @@ func runTestCasesCommand(args []string, out io.Writer) (int, error) {
 	if err := validateRepeatableArguments("test-cases", args); err != nil {
 		return failTestCases(out, "INVALID_ARGUMENT", err.Error(), 2)
 	}
+	if fs.NArg() != 0 {
+		// A positional argument would stop the flag parse, and a flag written
+		// after it would be silently ignored. Refuse it instead of running
+		// with less input than the caller wrote.
+		return failTestCases(out, "INVALID_ARGUMENT",
+			fmt.Sprintf("test-cases does not accept positional arguments (got %q)", fs.Arg(0)), 2)
+	}
 	if strings.TrimSpace(*workspacePath) == "" {
 		return failTestCases(out, "INVALID_ARGUMENT",
 			"test-cases requires -workspace: the declared Workspace names the Data elements and rules the cases are derived from", 2)
@@ -83,13 +107,29 @@ func runTestCasesCommand(args []string, out io.Writer) (int, error) {
 
 	var procedures []modelcases.ProcedureContext
 	if strings.TrimSpace(*procedurePath) != "" {
+		// The same document admission the `tei business-procedure` entry
+		// applies: a foreign schema and a foreign artifact role are named as
+		// the refusals they are, not folded into one load error.
 		fixture, err := readBusinessProcedureFixture(*procedurePath)
 		if err != nil {
+			if errors.Is(err, businessprocedure.ErrUnsupportedFixtureSchema) {
+				return failTestCases(out, "PROCEDURE_SCHEMA_UNSUPPORTED", err.Error(), 2)
+			}
 			return failTestCases(out, "PROCEDURE_LOAD_FAILED", err.Error(), 2)
+		}
+		if fixture.SchemaVersion != businessprocedure.FixtureSchemaVersion {
+			return failTestCases(out, "PROCEDURE_SCHEMA_UNSUPPORTED",
+				fmt.Sprintf("procedure schemaVersion %q is not %q",
+					fixture.SchemaVersion, businessprocedure.FixtureSchemaVersion), 2)
+		}
+		if fixture.ArtifactRole != businessprocedure.FixtureArtifactRole {
+			return failTestCases(out, "PROCEDURE_ARTIFACT_ROLE_UNSUPPORTED",
+				fmt.Sprintf("procedure artifactRole %q is not %q",
+					fixture.ArtifactRole, businessprocedure.FixtureArtifactRole), 2)
 		}
 		declared, err := businessprocedure.DeclaredFromWorkspace(*workspacePath, loaded)
 		if err != nil {
-			return failTestCases(out, "PROCEDURE_LOAD_FAILED", err.Error(), 2)
+			return failTestCases(out, resultCodeSourceIndexFailed, err.Error(), 2)
 		}
 		projection := businessprocedure.Project(
 			fixture,
@@ -103,14 +143,32 @@ func runTestCasesCommand(args []string, out io.Writer) (int, error) {
 	if err != nil {
 		return failTestCases(out, "GENERATION_FAILED", err.Error(), 1)
 	}
+	identity := loaded.Identity()
+	report.ModelID = identity.Name
+	verification := &testCasesVerification{
+		Agrees:       report.Verification.Agrees,
+		Disagrees:    report.Verification.Disagrees,
+		NotDerived:   report.Verification.NotDerived,
+		NotEvaluated: report.Verification.NotEvaluated,
+		Evaluated:    report.Verification.Evaluated,
+	}
+	// The candidate set was produced. That is what okScope says. The exit code
+	// additionally reports whether the comparison it carries finished whole:
+	// a disagreement (an error finding) or a derived answer nobody could ask
+	// leaves the command at 1, so a caller that only reads the exit code does
+	// not read silence as agreement.
+	exit := 0
+	if report.Verification.Disagrees > 0 || report.Verification.NotEvaluated > 0 {
+		exit = 1
+	}
 	return writeTestCasesJSON(out, testCasesResponse{
 		SchemaVersion: "tei.cli.model-test-cases/v0",
-		// The candidate set was produced. It is not accepted business data and
-		// it carries no independent owner baseline; the report states both.
-		OK:      true,
-		OKScope: modelcases.OKScopeCandidatesProducedOnly,
-		Result:  &report,
-	}, 0)
+		OK:            true,
+		OKScope:       modelcases.OKScopeCandidatesProducedOnly,
+		Workspace:     workspaceIdentityPointer(loaded),
+		Verification:  verification,
+		Result:        &report,
+	}, exit)
 }
 
 // procedureContextFromProjection maps the read-only procedure projection onto

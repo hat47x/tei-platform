@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,16 @@ type testCasesAnswer struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
+	Workspace *struct {
+		Name string `json:"name"`
+	} `json:"workspace"`
+	Verification *struct {
+		Agrees       int `json:"agrees"`
+		Disagrees    int `json:"disagrees"`
+		NotDerived   int `json:"notDerived"`
+		NotEvaluated int `json:"notEvaluated"`
+		Evaluated    int `json:"evaluated"`
+	} `json:"verification"`
 	Result *struct {
 		Datasets []struct {
 			DataID string `json:"dataId"`
@@ -241,6 +252,66 @@ func TestTestCasesCommandReportsAnUnreadableProcedure(t *testing.T) {
 	}
 	answer := decodeTestCasesAnswer(t, stdout)
 	if answer.Error == nil || answer.Error.Code != "PROCEDURE_LOAD_FAILED" {
+		t.Fatalf("error = %+v", answer.Error)
+	}
+}
+
+func TestTestCasesCommandRefusesAPositionalArgument(t *testing.T) {
+	// A positional argument stops the flag parse, and a flag written after it
+	// would be silently ignored. The command refuses the shape instead.
+	fixture := filepath.Join("..", "..", "testdata", "model-test-cases", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", fixture, "stray", "-procedure", "ignored.json")
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Error == nil || answer.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("error = %+v", answer.Error)
+	}
+}
+
+func TestTestCasesCommandReportsAContradictoryModel(t *testing.T) {
+	// Two rules state disjoint ranges on one attribute. The answer names the
+	// contradiction and its own generated answers cannot be counted as
+	// verified: the command exits 1 while the candidate set was produced.
+	fixture := filepath.Join("..", "..", "testdata", "model-test-cases", "contradiction")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", fixture)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if !answer.OK || answer.OKScope != "candidates-produced-only" {
+		t.Fatalf("ok = %v scope = %q", answer.OK, answer.OKScope)
+	}
+	if answer.Result == nil || answer.Verification == nil {
+		t.Fatalf("result/verification missing: %+v", answer.Result)
+	}
+	if answer.Verification.Disagrees == 0 {
+		t.Fatal("no disagreement was reported for the contradiction")
+	}
+	codes := map[string]bool{}
+	for _, finding := range answer.Result.Findings {
+		codes[finding.Code] = true
+	}
+	for _, want := range []string{"DECLARED_CONSTRAINTS_CONFLICT", "VERIFICATION_DISAGREES"} {
+		if !codes[want] {
+			t.Errorf("finding %s was not reported", want)
+		}
+	}
+}
+
+func TestTestCasesCommandNamesAForeignProcedureSchema(t *testing.T) {
+	workspace := filepath.Join("..", "..", "reference", "workspace")
+	foreign := filepath.Join(t.TempDir(), "foreign.json")
+	if err := os.WriteFile(foreign, []byte(`{"schemaVersion":"another-schema/v0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspace, "-procedure", foreign)
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Error == nil || answer.Error.Code != "PROCEDURE_SCHEMA_UNSUPPORTED" {
 		t.Fatalf("error = %+v", answer.Error)
 	}
 }

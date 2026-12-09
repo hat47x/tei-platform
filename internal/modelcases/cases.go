@@ -163,13 +163,25 @@ func planCases(plan *rulePlan, fields []field) []planCase {
 				putNumber(row, plan.subject, plan.subjectKind, new(big.Rat))
 			},
 		})
+		// The non-zero contract accepts every non-zero value, positive and
+		// negative alike. No side is "the smallest"; each side is named so a
+		// reader does not take one of them for the only accepted side.
 		add(planCase{
 			class:    CaseBoundary,
 			expect:   ExpectSatisfied,
-			note:     "one unit is the smallest value the non-zero contract accepts",
+			note:     "a positive value satisfies the non-zero contract",
 			modified: []core.CanonicalID{plan.subject},
 			apply: func(row *caseRow) {
 				putNumber(row, plan.subject, plan.subjectKind, step)
+			},
+		})
+		add(planCase{
+			class:    CaseBoundary,
+			expect:   ExpectSatisfied,
+			note:     "a negative value satisfies the non-zero contract",
+			modified: []core.CanonicalID{plan.subject},
+			apply: func(row *caseRow) {
+				putNumber(row, plan.subject, plan.subjectKind, new(big.Rat).Neg(step))
 			},
 		})
 	case plan.num != nil:
@@ -309,6 +321,18 @@ func planCases(plan *rulePlan, fields []field) []planCase {
 	case plan.presence == "required-if":
 		trigger := fieldOfID(fields, plan.rule.Compared)
 		modified := []core.CanonicalID{plan.subject, plan.rule.Compared}
+		// The rule speaks only about records whose trigger holds a value. A
+		// record without the trigger satisfies it whatever the subject holds.
+		add(planCase{
+			class:    CaseBoundary,
+			expect:   ExpectSatisfied,
+			note:     "the trigger holds no value, so the rule does not speak about this record",
+			modified: modified,
+			apply: func(row *caseRow) {
+				setNull(row, plan.rule.Compared)
+				setNull(row, plan.subject)
+			},
+		})
 		add(planCase{
 			class:    CaseBoundary,
 			expect:   ExpectSatisfied,
@@ -320,6 +344,18 @@ func planCases(plan *rulePlan, fields []field) []planCase {
 					setValue(row, plan.subject, presentValueFor(fieldOfID(fields, plan.subject)))
 				}
 				delete(row.nulls, plan.subject)
+			},
+		})
+		// A trigger nobody read leaves the rule undecided when the required
+		// attribute holds nothing: reading the trigger could settle it.
+		add(planCase{
+			class:    CaseUndecided,
+			expect:   ExpectUndecided,
+			note:     "the trigger was not read and the required attribute holds no value, so either reading could settle the rule",
+			modified: modified,
+			apply: func(row *caseRow) {
+				removeValue(row, plan.rule.Compared)
+				setNull(row, plan.subject)
 			},
 		})
 		add(planCase{
@@ -403,6 +439,14 @@ func setValue(row *caseRow, id core.CanonicalID, value string) {
 func setNull(row *caseRow, id core.CanonicalID) {
 	delete(row.values, id)
 	row.nulls[id] = true
+}
+
+// removeValue leaves an attribute out of the record altogether: the case says
+// the value was not read, which is different from a value the record holds
+// none of.
+func removeValue(row *caseRow, id core.CanonicalID) {
+	delete(row.values, id)
+	delete(row.nulls, id)
 }
 
 // clone copies one case row.
