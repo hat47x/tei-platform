@@ -21,6 +21,7 @@ var callableRealizationCodes = contractQueryRealizationCodes{
 
 	AttributeOutsideResultDataCode: "CONTRACT_QUERY_CALLABLE_RESULT_ATTRIBUTE_OUTSIDE_RESULT_DATA",
 	ColumnNotPersistedCode:         "CONTRACT_QUERY_CALLABLE_RESULT_COLUMN_NOT_PERSISTED",
+	ContractRevisionStaleCode:      "CONTRACT_QUERY_CALLABLE_REALIZATION_CONTRACT_REVISION_STALE",
 }
 
 // ValidateContractQueryCallableRealizations checks the target reference,
@@ -34,10 +35,11 @@ func ValidateContractQueryCallableRealizations(w ir.World) []Diagnostic {
 	views := make([]contractQueryRealizationView, 0, len(w.ContractQueryCallableRealizations))
 	for _, realizationDef := range w.ContractQueryCallableRealizations {
 		views = append(views, contractQueryRealizationView{
-			Identity:         realizationDef.Identity(),
-			Target:           realizationDef.Target,
-			ResultColumns:    realizationDef.ResultColumns,
-			ValidateContract: realizationDef.ValidateContract,
+			Identity:                 realizationDef.Identity(),
+			Target:                   realizationDef.Target,
+			ResultColumns:            realizationDef.ResultColumns,
+			DeclaredContractRevision: realizationDef.ContractRevision,
+			ValidateContract:         realizationDef.ValidateContract,
 		})
 	}
 	return validateContractQueryRealizations(w, callableRealizationCodes, views)

@@ -16,6 +16,10 @@ type contractQueryRealizationView struct {
 	Identity      string
 	Target        realization.ContractQueryTarget
 	ResultColumns []query.ResultColumnMapping
+	// DeclaredContractRevision is the Contract signature digest the declaration
+	// says it was authored against. Empty means "not declared": the drift of
+	// that realization cannot be decided from it.
+	DeclaredContractRevision string
 	// ValidateContract applies the form's own mapping validation against the
 	// resolved Query signature.
 	ValidateContract func(database.QueryContract) error
@@ -41,6 +45,7 @@ type contractQueryRealizationCodes struct {
 
 	AttributeOutsideResultDataCode string
 	ColumnNotPersistedCode         string
+	ContractRevisionStaleCode      string
 }
 
 // validateContractQueryRealizations checks the shared target reference,
@@ -159,6 +164,24 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 				err,
 			))
 			continue
+		}
+		// A realization may declare which Contract signature it was authored
+		// against. When the declaration carries one and it no longer matches, the
+		// mapping may still validate structurally while describing a different
+		// Query; that is a warning with a name, not a silent current. An empty
+		// declaration is unbound, and one unbound realization is not a drift.
+		if view.DeclaredContractRevision != "" {
+			current := realization.ContractSignature(queryContract)
+			if view.DeclaredContractRevision != current {
+				out = append(out, warnd(
+					codes.ContractRevisionStaleCode,
+					"%s %s declares contract revision %q, which does not match the current Contract signature %q; the realization was authored against a different Query signature",
+					codes.DisplayName,
+					identity,
+					view.DeclaredContractRevision,
+					current,
+				))
+			}
 		}
 
 		resultData, exists := dataByID[queryContract.Result]

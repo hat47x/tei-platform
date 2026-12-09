@@ -23,6 +23,7 @@ var sqlRealizationCodes = contractQueryRealizationCodes{
 
 	AttributeOutsideResultDataCode: "CONTRACT_QUERY_SQL_RESULT_ATTRIBUTE_OUTSIDE_RESULT_DATA",
 	ColumnNotPersistedCode:         "CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED",
+	ContractRevisionStaleCode:      "CONTRACT_QUERY_SQL_REALIZATION_CONTRACT_REVISION_STALE",
 }
 
 // ValidateContractQuerySQLRealizationsは、Database-owned Contract QueryのSQL realizationについて、
@@ -35,10 +36,11 @@ func ValidateContractQuerySQLRealizations(w ir.World) []Diagnostic {
 	views := make([]contractQueryRealizationView, 0, len(w.ContractQuerySQLRealizations))
 	for _, realizationDef := range w.ContractQuerySQLRealizations {
 		views = append(views, contractQueryRealizationView{
-			Identity:         realizationDef.Identity(),
-			Target:           realizationDef.Target,
-			ResultColumns:    realizationDef.ResultColumns,
-			ValidateContract: realizationDef.ValidateContract,
+			Identity:                 realizationDef.Identity(),
+			Target:                   realizationDef.Target,
+			ResultColumns:            realizationDef.ResultColumns,
+			DeclaredContractRevision: realizationDef.ContractRevision,
+			ValidateContract:         realizationDef.ValidateContract,
 		})
 	}
 	return validateContractQueryRealizations(w, sqlRealizationCodes, views)
