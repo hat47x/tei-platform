@@ -1,0 +1,14 @@
+persist governance_core.clause {
+    database governance_core
+    semantic governance.clause
+    table public.governance_clauses
+
+    column governance.clause.clause_id -> clause_id storage varchar required
+    column governance.clause.regulation_id -> regulation_id storage varchar required
+    column governance.clause.clause_no -> clause_no storage varchar required
+    column governance.clause.obligation_class -> obligation_class storage varchar required
+    column governance.clause.target_kind -> target_kind storage varchar required
+    column governance.clause.org_unit -> org_unit storage varchar required
+
+    primary-key governance.clause.clause_id
+}
