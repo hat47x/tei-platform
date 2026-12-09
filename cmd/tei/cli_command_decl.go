@@ -149,13 +149,14 @@ var (
 	}
 
 	runPlanCommandDecl = cliCommandDecl{
-		Name:          "run-plan",
-		Effect:        "read-only",
-		Required:      []string{"-workspace", "-run-plan"},
-		Optional:      []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-lifecycle", "-execute (with -run-log and -application: runs the plan)", "-operation-input (repeatable, name=value; the capability input names)", "-store-dsn (with -execute: applies the effects to a real database; writes business data)", "-store-confirm (with -store-dsn: the database name, must agree)", "-grant-env (with -execute: the environment whose grants authorize the run)", "-period-states", "-period-state-file", "-run-log"},
-		Output:        "json; what a declared run plan would do, decided without running it; no operation runs and no run record is written, unless -execute says otherwise",
-		SchemaVersion: "tei.cli.run-plan/v0",
-		JSONContract:  "enveloped",
+		Name:            "run-plan",
+		Effect:          "read-only",
+		Required:        []string{"-workspace", "-run-plan"},
+		Optional:        []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-lifecycle", "-execute (with -run-log and -application: runs the plan)", "-operation-input (repeatable, name=value; the capability input names)", "-store-dsn (with -execute: applies the effects to a real database; writes business data)", "-store-confirm (with -store-dsn: the database name, must agree)", "-grant-env (with -execute: the environment whose grants authorize the run)", "-period-states", "-period-state-file", "-run-log"},
+		Output:          "json; what a declared run plan would do, decided without running it; no operation runs and no run record is written, unless -execute says otherwise",
+		SchemaVersion:   "tei.cli.run-plan/v0",
+		JSONContract:    "enveloped",
+		RepeatableFlags: []string{"-input", "-operation-input"},
 	}
 
 	validateCommandDecl = cliCommandDecl{
@@ -320,13 +321,14 @@ var (
 	}
 
 	modelDocumentDraftCommandDecl = cliCommandDecl{
-		Name:          "model document-draft",
-		Effect:        "read-only",
-		Required:      []string{"-workspace", "-subject-kind", "-subject-id"},
-		Optional:      []string{"-relation-id", "-title"},
-		Output:        "json",
-		SchemaVersion: "tei.cli.model-document-draft/v0",
-		JSONContract:  "enveloped",
+		Name:            "model document-draft",
+		Effect:          "read-only",
+		Required:        []string{"-workspace", "-subject-kind", "-subject-id"},
+		Optional:        []string{"-relation-id", "-title"},
+		Output:          "json",
+		SchemaVersion:   "tei.cli.model-document-draft/v0",
+		JSONContract:    "enveloped",
+		RepeatableFlags: []string{"-section"},
 	}
 
 	modelDocumentReconcileCommandDecl = cliCommandDecl{
@@ -588,16 +590,17 @@ var (
 	}
 
 	adoptionPlanCommandDecl = cliCommandDecl{
-		Name:           "adoption-plan",
-		Effect:         "read-only",
-		Required:       []string{"-workspace", "-observed"},
-		Optional:       []string{"-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table", "-previous: the earlier snapshot -aspect progress compares against", "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches"},
-		Output:         "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change",
-		SchemaVersion:  "tei.cli.adoption-plan/v0",
-		JSONContract:   "enveloped",
-		Modes:          []string{resultModeAdoptionTables, resultModeAdoptionRelations, resultModeAdoptionStages, resultModeAdoptionProgress, resultModeAdoptionActions, resultModeAdoptionOverview, resultModeAdoptionEvidence, resultModeAdoptionModel},
-		ArgumentValues: valueSets("adoption-plan"),
-		ArgumentType:   valueTypes("adoption-plan"),
+		Name:            "adoption-plan",
+		Effect:          "read-only",
+		Required:        []string{"-workspace", "-observed"},
+		Optional:        []string{"-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table", "-previous: the earlier snapshot -aspect progress compares against", "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches"},
+		Output:          "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change",
+		SchemaVersion:   "tei.cli.adoption-plan/v0",
+		JSONContract:    "enveloped",
+		Modes:           []string{resultModeAdoptionTables, resultModeAdoptionRelations, resultModeAdoptionStages, resultModeAdoptionProgress, resultModeAdoptionActions, resultModeAdoptionOverview, resultModeAdoptionEvidence, resultModeAdoptionModel},
+		ArgumentValues:  valueSets("adoption-plan"),
+		ArgumentType:    valueTypes("adoption-plan"),
+		RepeatableFlags: []string{"-observed"},
 	}
 )
 
@@ -637,11 +640,12 @@ var (
 			"-scope is required with -diagram; use Workspace trace kinds with -workspace and three-element kinds with -diagram",
 			"-placement", "-layout-ops", "-intent",
 		},
-		Output:         "json; with -figure, the typed candidate graph projected into one figure, with the losses that figure cannot show and, when -layout is given, the coordinates for the requested canvas; with -graph-op, one walk (degrees, neighborhood, reachable, paths, induced) with the edges it could not follow; with -edit, either the edited placement (presentation only, projection fingerprint unchanged) or a semantic proposal carrying sourceWrites:[] and accepted:false; the typed graph is read in the scope -scope names (default reference-observation from a Workspace; -diagram reads a document draft's three-element diagram and requires -scope) and projections and walks echo result.scope; no Source, World or Acceptance change",
-		SchemaVersion:  "tei.cli.graph/v1",
-		JSONContract:   "enveloped",
-		ArgumentValues: valueSets("graph"),
-		ArgumentType:   valueTypes("graph"),
+		Output:          "json; with -figure, the typed candidate graph projected into one figure, with the losses that figure cannot show and, when -layout is given, the coordinates for the requested canvas; with -graph-op, one walk (degrees, neighborhood, reachable, paths, induced) with the edges it could not follow; with -edit, either the edited placement (presentation only, projection fingerprint unchanged) or a semantic proposal carrying sourceWrites:[] and accepted:false; the typed graph is read in the scope -scope names (default reference-observation from a Workspace; -diagram reads a document draft's three-element diagram and requires -scope) and projections and walks echo result.scope; no Source, World or Acceptance change",
+		SchemaVersion:   "tei.cli.graph/v1",
+		JSONContract:    "enveloped",
+		ArgumentValues:  valueSets("graph"),
+		ArgumentType:    valueTypes("graph"),
+		RepeatableFlags: []string{"-nodes"},
 	}
 )
 
