@@ -110,31 +110,33 @@ func (s *server) prepareRename(params json.RawMessage) (any, error) {
 	return nil, nil
 }
 
-// rename computes the rename plan for one identifier.
+// computeRenamePlan computes the rename plan one rename request names, with
+// the bytes the plan was computed from.
 //
-// It does not return a WorkspaceEdit and it does not apply anything. The
-// answer is the plan, so a caller can show it and a person can decide.
-func (s *server) rename(params json.RawMessage) (any, error) {
+// The bytes are part of the answer: the plan's offsets mean those bytes, and
+// anything the offsets are projected onto (the editor's ranges) must be
+// projected from the same bytes. One read, one meaning.
+func (s *server) computeRenamePlan(params json.RawMessage) (sourceedit.RenamePlan, map[string][]byte, error) {
 	var p renameParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("rename params are invalid: %w", err)
+		return sourceedit.RenamePlan{}, nil, fmt.Errorf("rename params are invalid: %w", err)
 	}
 	rel, ok := s.relativeURI(p.TextDocument.URI)
 	if !ok {
-		return nil, nil
+		return sourceedit.RenamePlan{}, nil, errNotAWorkspaceSource
 	}
 	index, artifact, err := s.loadIndexFor(rel)
 	if err != nil {
-		return nil, nil
+		return sourceedit.RenamePlan{}, nil, errNotAWorkspaceSource
 	}
 	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
 	if !ok {
-		return nil, nil
+		return sourceedit.RenamePlan{}, nil, errNotAWorkspaceSource
 	}
 
 	sources, err := s.sourceBytes(index)
 	if err != nil {
-		return nil, nil
+		return sourceedit.RenamePlan{}, nil, errNotAWorkspaceSource
 	}
 	plan, err := sourceedit.PlanRename(sourceedit.RenamePlanInput{
 		Sources: sources,
@@ -143,6 +145,26 @@ func (s *server) rename(params json.RawMessage) (any, error) {
 	if err != nil {
 		// The protocol says an invalid name is an error. A plan that cannot be
 		// made is an error too, and the message says why.
+		return sourceedit.RenamePlan{}, nil, err
+	}
+	return plan, sources, nil
+}
+
+// errNotAWorkspaceSource marks a rename request the adapter answers with null:
+// the document is outside the Workspace, or nothing recognised sits there.
+// rename() maps it to nil, the protocol's "no rename here".
+var errNotAWorkspaceSource = fmt.Errorf("not a workspace source with a recognised subject")
+
+// rename computes the rename plan for one identifier.
+//
+// It does not return a WorkspaceEdit and it does not apply anything. The
+// answer is the plan, so a caller can show it and a person can decide.
+func (s *server) rename(params json.RawMessage) (any, error) {
+	plan, sources, err := s.computeRenamePlan(params)
+	if err != nil {
+		if err == errNotAWorkspaceSource {
+			return nil, nil
+		}
 		return nil, err
 	}
 
