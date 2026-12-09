@@ -81,7 +81,7 @@ go test ./reference/model-driven-pattern/verification -count=1 -v
 | 例4（限界1）明細同時変更 | `TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange` | ヘッダ値を変えない2つの保存が両方 `saved`、明細は1組だけ残る（限界の観測であって保証ではない） |
 | 例4（限界2）規則の物理強制 | `TestRuleIsNotEnforcedWithoutPhysicalConstraint` | 物理一意索引ありで `conflict`、索引なしで同じ入力が `saved`（2行） |
 | 例6 明細集合のダイジェスト | `TestDetailSetDigestDetectsAConcurrentDetailOnlyChange` | 古いダイジェストでの保存は`conflict`で明細を変えない。読み直したダイジェストでは保存できる。ダイジェストは同一トランザクション内でDBが計算する |
-| 例7 関連の全件性 | `TestRelationOwnedParentKeyGetsCompleteCoverage` | 関係専用の親キー列＋単表等値読み＋`covers`宣言で`coverage: complete`。窓関数・LIMIT・VIEW・RLSは`partial`のまま |
+| 例7 関連の全件性 | `TestRelationOwnedParentKeyGetsCompleteCoverage` | 関係専用の親キー列＋単表等値読み＋`covers`宣言で`coverage: complete`。窓関数・LIMIT・VIEW・RLSは`partial`のまま。**親キーを子の属性列で運ぶ関係（enrollments）も`partial`**——属性経路の更新が行を再親化することを反例で実測（`TestAttributeCarriedParentKeyStaysPartialAndWhy`・`TestReParentingThroughTheAttributePathBreaksACompleteClaim`） |
 | 例8 外部作用の受信確認 | `TestExternalAcknowledgementIsSeparateFromTheLocalEffect` | ローカル確定＋受信確認ありは`notified`。受信確認が欠けると`not_sent`で、ローカル行は実在したまま`receiverAck=missing`。`Lookup`はローカルにしか答えない |
 | 例9 分離水準の比較 | `TestExpectedStateUpdateUnderOtherIsolationLevels` / `TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation` | 期待状態の比較は4水準で同じ業務結果。比較を持たない更新は低い水準で後勝ち、高い水準で`40001` |
 | 例10 複数階層の導出 | `TestCollectionOperationIsDerivedFromOneDeclaredCapability` | ヘッダの many 関係＋`effect update`＋明細を受け取る能力で `save_collection` を導出。能力が無ければ導出しない。契約は明細集合を `role: detail-set` で返す |
