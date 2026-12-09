@@ -25,6 +25,11 @@ type productCInventory struct {
 	SourceArtifacts []struct{ Path, Fingerprint string }
 }
 
+type productCGenerationRoot struct {
+	manifest        string
+	checkoutBinding string
+}
+
 func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) {
 	root := t.TempDir()
 	repo, err := filepath.Abs("../..")
@@ -119,7 +124,9 @@ func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidates, err := productCRetentionCandidates(reopened, expired, retained)
+	expiredRoot := productCGenerationRoot{manifest: expired}
+	retainedRoot := productCGenerationRoot{manifest: retained}
+	candidates, err := productCRetentionCandidates(reopened, expiredRoot, retainedRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,19 +190,20 @@ func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) 
 			t.Fatal(err)
 		}
 		locked := put(raw)
-		if got, err := productCRetentionCandidates(reopened, expired, locked); got != nil || !errors.Is(err, errArtifactNotFound) {
+		lockedRoot := productCGenerationRoot{manifest: locked}
+		if got, err := productCRetentionCandidates(reopened, expiredRoot, lockedRoot); got != nil || !errors.Is(err, errArtifactNotFound) {
 			t.Fatalf("missing lock should stop the comparison: candidates=%v, err=%v", got, err)
 		}
 		put(lock)
-		if got, err := productCRetentionCandidates(reopened, expired, locked); got != nil || !errors.Is(err, errArtifactNotFound) {
+		if got, err := productCRetentionCandidates(reopened, expiredRoot, lockedRoot); got != nil || !errors.Is(err, errArtifactNotFound) {
 			t.Fatalf("missing executable should stop the comparison: candidates=%v, err=%v", got, err)
 		}
 		put(executable)
-		if got, err := productCRetentionCandidates(reopened, expired, locked); got != nil || !errors.Is(err, errArtifactNotFound) {
+		if got, err := productCRetentionCandidates(reopened, expiredRoot, lockedRoot); got != nil || !errors.Is(err, errArtifactNotFound) {
 			t.Fatalf("missing changed file should stop the comparison: candidates=%v, err=%v", got, err)
 		}
 		put(changed)
-		reached, err := readProductCGeneration(reopened, locked)
+		reached, err := readProductCGeneration(reopened, lockedRoot)
 		if err != nil || !reached[input.Lock] || !reached[input.ExternalInputs[0].Digest] || !reached[input.Changes[0].SHA256] {
 			t.Fatalf("locked generation must reach the lock, executable and changed file: %v", err)
 		}
@@ -208,17 +216,23 @@ func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) 
 	if err := os.Rename(filepath.Join(storeRoot, filepath.FromSlash(sourceReceipt.Locator)), filepath.Join(root, "held")); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := productCRetentionCandidates(reopened, expired, retained); got != nil || !errors.Is(err, errArtifactNotFound) {
+	if got, err := productCRetentionCandidates(reopened, expiredRoot, retainedRoot); got != nil || !errors.Is(err, errArtifactNotFound) {
 		t.Fatalf("incomplete retained generation returned candidates=%v, err=%v", got, err)
 	}
 }
 
 // These readers exercise the proposed reachability rule in a test. They only
 // read digests and do not enumerate or delete objects from the Store.
-func productCRetentionCandidates(store localArtifactStore, expired, retained string) ([]string, error) {
-	protected, err := readProductCGeneration(store, retained)
-	if err != nil {
-		return nil, fmt.Errorf("retained generation: %w", err)
+func productCRetentionCandidates(store localArtifactStore, expired productCGenerationRoot, retained ...productCGenerationRoot) ([]string, error) {
+	protected := make(map[string]bool)
+	for _, root := range retained {
+		reached, err := readProductCGeneration(store, root)
+		if err != nil {
+			return nil, fmt.Errorf("retained generation: %w", err)
+		}
+		for digest := range reached {
+			protected[digest] = true
+		}
 	}
 	former, err := readProductCGeneration(store, expired)
 	if err != nil {
@@ -234,7 +248,7 @@ func productCRetentionCandidates(store localArtifactStore, expired, retained str
 	return candidates, nil
 }
 
-func readProductCGeneration(store localArtifactStore, anchor string) (map[string]bool, error) {
+func readProductCGeneration(store localArtifactStore, root productCGenerationRoot) (map[string]bool, error) {
 	reached := make(map[string]bool)
 	read := func(digest string) ([]byte, error) {
 		raw, _, err := store.GetBytes(digest)
@@ -243,7 +257,7 @@ func readProductCGeneration(store localArtifactStore, anchor string) (map[string
 		}
 		return raw, err
 	}
-	raw, err := read(anchor)
+	raw, err := read(root.manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -264,6 +278,22 @@ func readProductCGeneration(store localArtifactStore, anchor string) (map[string
 	}
 	if err := input.Validate(); err != nil {
 		return nil, err
+	}
+	if root.checkoutBinding != "" {
+		if input.Commit == "" {
+			return nil, fmt.Errorf("checkout binding requires a recorded Git commit")
+		}
+		raw, err := read(root.checkoutBinding)
+		if err != nil {
+			return nil, fmt.Errorf("get checkout binding: %w", err)
+		}
+		binding, err := decodeProductCCheckoutBinding(raw, root.manifest)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := read(binding.BundleDigest); err != nil {
+			return nil, fmt.Errorf("get bundled checkout: %w", err)
+		}
 	}
 	if _, err := read(input.Workspace.SHA256); err != nil {
 		return nil, err
