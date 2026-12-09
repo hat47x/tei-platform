@@ -133,7 +133,7 @@ func TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres(t *testing.T
 	cases := map[string]string{
 		"on_delete_rt_child_cascade":  "cascade",
 		"on_delete_rt_child_restrict": "restrict",
-		"on_delete_rt_child_none":     "",
+		"on_delete_rt_child_none":     physical.OnDeleteNoAction,
 	}
 	for table, want := range cases {
 		var got string
