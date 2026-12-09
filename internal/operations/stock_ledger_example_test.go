@@ -31,12 +31,12 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	// and the stock count's adjustment rule. A projection that collapsed them
 	// into one, or keyed them by trigger, would hide one of the two
 	// connections.
-	if surface.Declarations.EffectRules != 2 {
-		t.Fatalf("read %d effect rules, want the stock ledger's 2: %+v",
+	if surface.Declarations.EffectRules != 3 {
+		t.Fatalf("read %d effect rules, want the stock ledger's 3: %+v",
 			surface.Declarations.EffectRules, surface.Declarations)
 	}
-	if len(surface.Connections) != 2 {
-		t.Fatalf("projected %d connections, want 2: %+v", len(surface.Connections), surface.Connections)
+	if len(surface.Connections) != 3 {
+		t.Fatalf("projected %d connections, want 3: %+v", len(surface.Connections), surface.Connections)
 	}
 	if len(surface.UnattributedRules) != 0 {
 		t.Fatalf("the stock ledger's rules are unattributed: %+v", surface.UnattributedRules)

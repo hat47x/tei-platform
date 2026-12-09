@@ -5,6 +5,27 @@
 - 関連Issue: #54, #58, #59, #60
 - 前提: ADR-0010, ADR-0011 / M0.29〜M0.31
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [背景](#背景)
+- [判断](#判断)
+- [authoredは利用者の記述を表す](#authoredは利用者の記述を表す)
+- [PostgreSQL Actualはprovider-normalizedとして扱う](#postgresql-actualはprovider-normalizedとして扱う)
+- [provider versionを推測しない](#provider-versionを推測しない)
+- [比較規則](#比較規則)
+- [「比較未確定」はChangeではない](#比較未確定はchangeではない)
+- [lifecycle stateとは分離する](#lifecycle-stateとは分離する)
+- [arbitrary textをCoreでcanonicalizeしない](#arbitrary-textをcoreでcanonicalizeしない)
+- [runtime Provider SPIへ直接足さない](#runtime-provider-spiへ直接足さない)
+- [provider identifier normalizationとは分ける](#provider-identifier-normalizationとは分ける)
+- [migrationとの境界](#migrationとの境界)
+- [Source Indexとの関係](#source-indexとの関係)
+- [採用しない案](#採用しない案)
+- [Conformance](#conformance)
+- [影響](#影響)
+
 ## 背景
 
 M0.29では、PostgreSQLのexpression indexとpartial predicateをActual Physical Schemaへ取り込むため、`pg_get_indexdef`や`pg_get_expr`から得た文字列を`ProviderExpression.Source`へ格納しました。

@@ -25,6 +25,10 @@ on:
       - "plan/design/PLUGIN_RULE_PRODUCT_VERTICAL_SLICE_2026-11.md"
       - "plan/workstreams/DIAGRAM_REALIZATION_REFERENCE_EXECUTION_2026-11.md"
       - "reference/workspace"
+      - "docs/operations-manual.md"
+      - "internal/opsmanual/**"
+      - "plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md"
+      - "testdata/operations-manual/**"
   push:
     branches:
       - "docs/tei-portable-modeling-skill-*"

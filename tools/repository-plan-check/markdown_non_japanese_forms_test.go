@@ -26,6 +26,7 @@ var nonJapaneseForms = map[rune]rune{
 	'\u5E94': '\u5FDC', // 应 -> 応
 	'\u7ED3': '\u7D50', // 结 -> 結
 	'\u5B9E': '\u5B9F', // 实 -> 実
+	'\u8D28': '\u8CEA', // 质 -> 質
 	'\u5904': '\u51E6', // 处 -> 処
 	'\u4E3A': '\u70BA', // 为 -> 為
 	'\u8FD9': '\u9019', // 这 -> 這

@@ -25,6 +25,7 @@
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |
+| 足した規則を書き換えて答えが変わるのを確かめる | [二回目の変更](second-change.md) | [はじめての一変更](first-change.md) |
 | 出荷する Operator の実装を一つ足す | [Operator 実装の追加手順](adding-an-operator.md) | [規則の正規形とOperator署名](../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) |
 | 業務の判断を決定表として書き、確かめる | [決定表を書く・読む・確かめる](decision-table-authoring.md) | [BRMS決定表の設計記録](../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) |
 | 実PostgreSQLの試験をローカルで再現する | [実PostgreSQLスイートのローカル実行](postgres-local-suites.md) | [CIの実PostgreSQL試験](../.github/workflows/tei-postgres-unrun-suites-ci.yml) |
@@ -66,6 +67,7 @@ TEIでは、説明、要求、設計判断、計画、検証根拠を一つの�
 | `docs/architecture.md` | 実装構造と技術上の境界を説明する | 現在の構成を説明する基準。要求の第二の正本ではない |
 | `docs/business-system-design.md` | データ、機能、業務をまたぐ設計上の境界を説明する | 業務システム設計の現在の基準文書 |
 | `docs/status.md` | 現在の実装と検証根拠の状態を示す | 更新される現状記録 |
+| [`docs/operations-manual.md`](operations-manual.md) | 運用手順書を知識資産として読み取り、設計と双方向に照合し、仕様発掘の候補・試験案・生成AIの根拠を作る`tei operations-manual`の使い方 | 実装済みの読み取り専用投影。意味受理・実行権限ではない |
 | `reference/` / `tools/` | 設計上の仮説を実例と確認用のツールで検証する | 参照実装と実行可能な検証根拠 |
 | [`docs/conformance/README.md`](conformance/README.md) | 実装に結び付いた準拠条件の確認 | 特定の実装版・検査範囲について、コードと検査への対応を説明 |
 

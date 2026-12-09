@@ -6,6 +6,30 @@
 - 役割: Capability呼出しでsemantic inputと実行時の文脈を分離する設計候補
 - 採用判断: 将来ADRを作成した場合はADRを正とする。現時点では#1118が作業状態を管理する
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [この文書の位置づけ](#この文書の位置づけ)
+- [現在の結論](#現在の結論)
+- [三種類の入力を分ける](#三種類の入力を分ける)
+- [Context Slot Contract](#context-slot-contract)
+- [Requirement declarationをCapability Contractへ束縛する](#requirement-declarationをcapability-contractへ束縛する)
+- [Hostによる注入](#hostによる注入)
+- [Control ContextとExecution Contextを分ける](#control-contextとexecution-contextを分ける)
+- [Authority scopeとの関係](#authority-scopeとの関係)
+- [Generic Runtime Capability Authorityとの関係](#generic-runtime-capability-authorityとの関係)
+- [currentnessとLock](#currentnessとlock)
+- [cacheとreuse partition](#cacheとreuse-partition)
+- [redaction transparency](#redaction-transparency)
+- [failure semantics](#failure-semantics)
+- [Consumer pressure](#consumer-pressure)
+- [Web要求経路へ当てた結果](#web要求経路へ当てた結果)
+- [必須の反例](#必須の反例)
+- [実装方針](#実装方針)
+- [評価と採用判断](#評価と採用判断)
+- [この設計が主張しないこと](#この設計が主張しないこと)
+
 ## この文書の位置づけ
 
 この文書は、Capabilityへ渡す業務上・意味上の入力と、Hostが実行時に与える認可情報などを分けるための設計候補をまとめる。TEI全体の層構造やPlugin Architectureの第二正本にはせず、この機能内部の境界だけを扱う。

@@ -100,13 +100,23 @@ func TestStockLedgerAppliesTheOnHandEffectRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load the stock ledger workspace: %v", err)
 	}
-	var found bool
+	// The movement's capability carries TWO effect rules now: the on-hand
+	// update (records_on_hand) and the waiting-queue fulfillment
+	// (fulfills_waiting). This test is named for the on-hand one, so it
+	// examines THAT rule by id rather than the last rule the loop happens to
+	// see. Measured: iterating without the id check made this test read the
+	// fulfillment rule and fail on its effect data.
+	const onHandRuleID = "stock.movement.records_on_hand"
+	found := false
 	for _, namespace := range loaded.World.Semantics {
 		for _, rule := range namespace.EffectRules {
-			if rule.OnCapability != sliceCapability {
+			if rule.ID != onHandRuleID {
 				continue
 			}
 			found = true
+			if rule.OnCapability != sliceCapability {
+				t.Fatalf("rule %s runs on %q, want %q", onHandRuleID, rule.OnCapability, sliceCapability)
+			}
 			if rule.Stage != "in-transaction" {
 				t.Fatalf("rule %s runs at %q, want in-transaction", rule.ID, rule.Stage)
 			}
@@ -126,6 +136,6 @@ func TestStockLedgerAppliesTheOnHandEffectRule(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("the Workspace declares no effect rule on capability %s", sliceCapability)
+		t.Fatalf("the Workspace declares no effect rule %s", onHandRuleID)
 	}
 }

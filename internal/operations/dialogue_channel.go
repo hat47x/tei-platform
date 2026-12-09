@@ -26,6 +26,12 @@ type DialogueChannel struct {
 	Kind          string `json:"kind"`
 	Target        string `json:"target"`
 	Title         string `json:"title"`
+	// Origin and OverriddenBy are carried from the operation contract so a
+	// channel that booted from this answer can tell that a declaration replaced
+	// the derived operation and which declaration it was. They are a reading,
+	// not execution authority.
+	Origin       string `json:"origin"`
+	OverriddenBy string `json:"overriddenBy,omitempty"`
 	// Binding names the capability that executes a write operation. An empty
 	// value on a write is a real gap: the operation is derived from the surface,
 	// but no declared capability can run it, so no channel can execute it yet.
@@ -75,6 +81,11 @@ type DialogueSlot struct {
 	// type does not resolve: an unresolved type is a gap the channels report,
 	// never a licence to guess a shape.
 	Primitive string `json:"primitive,omitempty"`
+	// AttributeContract is the same per-attribute facet the operation contract
+	// carries, copied unchanged. A channel branches on the facet's closed reason
+	// codes instead of parsing the prompt or a flat flag; the flat fields above
+	// stay for callers that only need them.
+	AttributeContract *AttributeOperationContract `json:"attributeContract,omitempty"`
 }
 
 // DialogueUtterance is one canonical way to say the operation. Template holds
@@ -157,6 +168,8 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 		Kind:            form.Kind,
 		Target:          form.Target,
 		Title:           form.Title,
+		Origin:          form.Origin,
+		OverriddenBy:    form.OverriddenBy,
 		Binding:         contract.Binding,
 		AuthorityLimits: append([]string(nil), dialogueChannelAuthorityLimits...),
 	}
@@ -244,6 +257,8 @@ func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Typ
 		if facet.RelatedUpdates.State == attributeFacetDeclared {
 			slot.RelatedUpdates = attributeFacetDeclared
 		}
+		carried := *facet
+		slot.AttributeContract = &carried
 	}
 	if primitive, ok := primitiveOf(field.Type, declared); ok {
 		slot.Primitive = string(primitive)
