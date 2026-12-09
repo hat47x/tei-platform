@@ -56,7 +56,8 @@
 | [`reference-runtime-change-instruction/`](../reference-runtime-change-instruction/) | 動作中の画面からの変更指示を設計対象へ結び付け、見た目・業務規則・認可の変更を分ける参照 |
 | [`reference-scenario-state-diff/`](../reference-scenario-state-diff/) | 型付きDataset/Snapshotの検証と、Scenario期待値・観測の差の読取り専用参照 |
 | [`reference-scoped-query-preflight/`](../reference-scoped-query-preflight/) | 認可済み行スコープを物理SQLへ適用できるかを実行前に判定する参照 |
-| [`reference-tool-neutral-development/`](../reference-tool-neutral-development/) | 特定の開発道具に依存しない作業経路の確認 |
+| [`reference-tool-neutral-development/`](../reference-tool-neutral-development/) | 特定の開発道具
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量族の操作の参照実装。宣言された換算係数で2つの単位の間を換算し、係数の未宣言と単位種の不一致を計算せずに拒否する（#4660 TA-05 の還元） |に依存しない作業経路の確認 |
 | [`reference-tei-eki-contract/`](../reference-tei-eki-contract/) | TEIのJob/Flow設計がEKI（外部）へ渡す契約を、実OpenAPIの形に照らして検査する参照。射影で落ちる情報（`notBefore`のように独立した時刻）を失わないことを確かめる。test-onlyの圧力試験で、EKIクライアントや実行アダプタではなく、実Provider連携の証拠でもない |
 | [`reference-unit-conversion/`](../reference-unit-conversion/) | 宣言された換算係数だけを使う値の単位換算の参照実装。係数を宣言しなければ計算せず、互換でない単位種別の換算は拒否する。期待値は手計算の独立値 |
 | [`reference-performance-forecast/`](../reference-performance-forecast/) | 作業量の宣言と実測レシートから処理時間・CPU・ピークメモリ・論理I/Oを予測する参照。prior＋ridge校正、conformal区間、構成別残差・負荷補正、予測/実測分離、実concern出力のJoinを独立Expectedで固定し、製品受入・SLO・実Provider性能の証拠ではない（#8009） |
