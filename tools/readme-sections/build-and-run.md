@@ -45,3 +45,4 @@
 | [`reference-access-survey/`](../reference-access-survey/) | `internal/access`を通さずに外部へ触る箇所を**構文木で**数える計器。ファイル・ネットワーク・環境変数の別と、呼び出しの多いディレクトリを出す。数え直せること自体が目的で、**強制の証拠ではない**（`guarded`は「その層を経由する」以上の意味を持たない） |
 | [`reference-plugin-bundle/`](../reference-plugin-bundle/) | 二つの独立プラグインを一つの成果物へ結合し、論理識別子と物理成果物を同一視しないことを確かめる参照試験（#1251） |
 | [`reference-plugin-wasi-smoke/`](../reference-plugin-wasi-smoke/) | 独立プラグインを同一ソースからLinux/amd64とWASIへ構築し、両方の実行結果を比較する試験（#1251） |
+| [`reference-infrastructure-composition/`](../reference-infrastructure-composition/) | 非機能要件シートから決定的な構成案と構成図を作り、AWS・GCP・オンプレミスの対象別にCloudFormation・Terraform・CDK・配備計画の骨格を生成し、既存のCloudFormation・Terraform・オンプレ台帳を`unresolved`と権威限界つきで読み戻す参照スライス。生成器・取り込み器は明示選択で、暗黙の代替をせず、生成物の検証・配備・実測は未実施。TEIの実行時経路とは未接続（[設計](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)） |

@@ -709,6 +709,72 @@ ok  tei/reference/model-driven-pattern/verification  12.719s
 
 **受入条件（Codex提示）の確認**: 同じ実行経路で、古い明細を拒否でき、確定した保存はreceiptで再照会できる——両方とも実測で満たした。
 
+### 7.28 期待状態の比較を水準ごとに測る（2026-12-09 追加）
+
+```text
+$ TEI_TEST_POSTGRES_DSN='postgres://…/postgres?sslmode=disable' \
+  go test ./tools/reference-expected-state-concurrency -count=1 -v -timeout 120s
+--- PASS: TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange (2.94s)
+--- PASS: TestExpectedStateUnderSerializableSurfacesTheConcurrentChange (1.45s)
+--- PASS: TestExpectedStateSurvivesADisconnectedWriter (0.96s)
+--- PASS: TestExpectedStateThreeWritersFromTheSameRead (1.25s)
+--- PASS: TestRepeatableReadReaderSeesTheSnapshotConsistentPast (1.53s)
+```
+
+**4つの新観測**（既定水準の2書込競合に加えて）:
+
+| ケース | 観測 | 意味 |
+| --- | --- | --- |
+| REPEATABLE READ | 単一文の防具は静かな0行ではなく **40001 serialization failure** で拒む | 同時変更を「することなし」と読み違えない。呼出し者は再読取して再試行する |
+| SERIALIZABLE | 同じ形の明示的拒否（40001） | 単一文の防具の答えは READ COMMITTED の答えであり、それ以外の水準では拒否が可視になる |
+| 読取後の接続切断 | **何も残さない**。サーバーのロールバックが次の書込の期待状態を保つ | 中途切断は「書いたか分からない」を作らない |
+| 3書込同時 | **勝者はちょうど1つ**。他の2つは0行 | 二書込の観測は3書込にもそのまま伸びる |
+
+**読取りスナップショットの整合**: REPEATABLE READ の読者は同時確定の後も古い値を見る（一貫した過去）。生の読者は確定した変更を見る。**複数文にまたがる判断は一貫だが古い**——これが、期待状態の防具を単一文に保つ理由の実測裏付けである。
+
+## 7.29 残る判断項目の所有者判断材料（2026-12-09 追加）
+
+**出所**: 方針確認の委任。Codex CLI（GPT-6.2-Sol）は利用枠切れ（2026-12-13 まで）のため、要求ロールを保ったまま crowllm/z-ai/glm-5.3-flash へ差し替えて取得した。**上位モデルによる追認は未了**であり、以下はすべて未採択の所有者判断材料である。
+
+| 判断 | 提案 | 提案の要点（材料） |
+| --- | --- | --- |
+| U19 未知のApplication | (a) 3投影にも APPLICATION_NOT_FOUND を適用し v1 を切る | 未知の選択子を空でなくエラーにする前例は5つ揃い（application-api・operation-api・screen・documentdraft）、3投影だけが例外。exit 0→1 は CLI出力契約 §5 の版上げ変更 |
+| U5 受信確認の結合 | (b) 結ばず「外部の受信は未保証」を契約に明文化 | receipt は不変の確定証拠。receiverAck 欄を足すと確定後に書き換わる欄が入り証拠性が弱る。orphaned（受信側だけ承認）の表現も保てる |
+| U10 DDL生成 | (b) 適用せず proposed を契約面へ昇格、blocked を error へ | TEI がDDLを適用すると authority limit（a-plan-is-not-evidence…）を折る。blocked は「宣言した意味が物理で表現不能」と構造的に確定した状態。validate の重大度変更は CLI契約 §5 の版規則に従う |
+| U12 OperationID 昇格 | (b) 標準昇格は見送り、receipt 経路の観測として契約面に置く | 導出操作は receipt 経路に未接続（契約が理由付きで名指し済み）。要求を満たす経路が無い今、operationIdentity: required は「空の防具」になる。U9 の採択済み方針と同じ構造 |
+| U13〜U18 宣言の置き場所 | (b) 新しいProvider契約として別に持つ（既存語彙を参照、新言語は作らない） | 宛先・host は environment ごとに値が変わる（意味と接続は粒度が違う）。実アドレスの正本は既にホスト側 catalog にある（宣言は論理IDのみ）。最初の一歩は U18 の `source: environment-grant` 解決 |
+
+### 7.30 親キーを属性列で運ぶ関係は、completeを名指せない（2026-12-09 追加）
+
+```text
+$ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification \
+      -run 'TestAttributeCarriedParentKey|TestReParentingThroughTheAttributePath' -count=1 -v
+--- PASS: TestAttributeCarriedParentKeyStaysPartialAndWhy (0.44s)
+--- PASS: TestReParentingThroughTheAttributePathBreaksACompleteClaim (0.41s)
+```
+
+**現状の測定**: `school.course.enrollments` の読み（`enrollments_of`）は受理されるSQL形（単表・等値・ORDER BY）で、`covers school.course.enrollments` を宣言している。しかし親キーは子の属性列（`school.enrollment.course_id`、persistence mapping の書込み対象）で運ばれ、Relation Storage の宣言は無い。**導出は partial を返し、理由を名指す**: 「persistence mapping school_core.enrollment does not say how school.course.enrollments is stored」。
+
+**反例（仮にcompleteを宣言したら何が破綻するか）**: 属性経路の更新が同じ列を書き替え、行を別の親へ移せる。実測では `UPDATE school_enrollments SET course_id=2` の一文で行が動き、completeを宣言していた答えは行を取りこぼしていた。**relation-owned の親キー（roster_line）には属性の書込み経路が無く、completeの答えは揺らがない**（同じ試験内で relation-owned の読みは complete と根拠を保つ）。
+
+**結論（材料）**: 属性列で親キーを運ぶ関係が complete を名指すには、「この属性には書込み経路が無い」ことを宣言が述べる必要がある。それは現状の語彙に無い別の宣言であり、足すか、completeをrelation-storage専用に保つかは所有者判断（#8027 の関連項目）。
+
+### 7.31 生成画面と実行経路の接続を設計として起草（2026-12-09 追加）
+
+保証境界 §7 項6（U8）の残り——生成した保守画面のフォーム送信を実行経路へ接続する——の**設計を起草**した: [GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md](../design/GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md)。
+
+**設計の骨格**:
+
+| 決め | 内容 |
+| --- | --- |
+| 送信先は配備が名指す | 契約は経路を導出しない（U13 not-derived 維持）。テンプレートは配備が供給した `commandBase` だけを受け、無ければ識別子のまま |
+| Runner は一つ | endpoint は `/scenario/submit-bound` と同じ Runner を呼ぶ。画面専用の答えを作らない（OperationID・receipt・処分語彙を共有） |
+| U9・U11 は経路の側で効く | receipt required は素の経路で BeginTx 前に拒否。古いダイジェストは所有者ルーチンが conflict で拒む |
+| 受入条件は5件 | CLI と同じ業務答え・replay で receipt 増えない・素の経路拒否が HTTP に現れる・ダイジェスト conflict は無作用・Browser と CLI の答え一致 |
+
+**実装は別の受入**として実施する（設計文書 §実装の置き場所）。この起草時点では実装・実測は行っていない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

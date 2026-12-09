@@ -27,15 +27,15 @@ func runThreeElementObligations(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element obligations")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*modelPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element obligations requires -model", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	report := threeelement.DiscoverObligations(model)
 	structural := threeelement.ValidateModel(model)
