@@ -644,6 +644,11 @@ func renderScenarioMarkdown(scenarioID, applicationID string, steps []GeneratedS
 	var builder strings.Builder
 	builder.WriteString("---\napplication: " + applicationID + "\n---\n\n")
 	builder.WriteString("```" + "tei-scenario-md\n")
+	// The scenario reader ignores comment lines, so provenance travels with the
+	// rendition without changing what the reader accepts.
+	for _, step := range steps {
+		builder.WriteString("# sourced from " + step.ManualID + "/" + step.StepID + " (procedure: " + step.Procedure + ")\n")
+	}
 	builder.WriteString("| step id | operation | pattern | expect | fixture | expected result |\n")
 	builder.WriteString("| --- | --- | --- | --- | --- | --- |\n")
 	for _, step := range steps {

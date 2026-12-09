@@ -2,6 +2,7 @@ package opsmanual
 
 import (
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -148,6 +149,12 @@ func TestCheckGeneratesParsedScenarioProposals(t *testing.T) {
 		if step.ManualID != "order-entry-operations" {
 			t.Fatalf("generated step %d cites manual %q", i, step.ManualID)
 		}
+	}
+	if !strings.Contains(scenario.Markdown, "# sourced from order-entry-operations/read-order") {
+		t.Fatalf("generated markdown carries no provenance: %q", scenario.Markdown)
+	}
+	if !strings.Contains(scenario.Markdown, "# sourced from order-entry-operations/browse-orders") {
+		t.Fatalf("generated markdown carries no provenance for the query step: %q", scenario.Markdown)
 	}
 	if !contains(report.NotGenerated, "order-entry-operations", "receive", "operation-kind-not-pattern-capable") {
 		t.Fatalf("receive was not stated as not generated: %+v", report.NotGenerated)
