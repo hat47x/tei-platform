@@ -75,6 +75,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 ## 限界（自己申告）
 
 - 記録は「貢献が報告したこと」であり、世界が変わった証明ではない
+- `Record.DurationMS`／`Record.Counts`を性能値・SLO・Provider/SQL実行計画・行数/bytes・cold/warm・queue/tail・エンドツーエンド遅延・CPU/RSS/IO・Effect適用・業務成功へ昇格させない。`DurationMS`は同一操作・同一境界の反復比較に限る「貢献ハンドラの所要時間」である（性能予測側との接続整理は[#8009](https://github.com/hat47x/tei-platform/issues/8009)）
 - Guardが走ったことは、その背後の権限が現在有効である証明ではない
 - 通知はoutboxへの記録まで。実配送（SMTP・webhook・ブローカ）、受領ACK、再送、宛先・本文の資格は未接続
 - 取引分離レベル・並行書込み・行ロック・複数接続の競合は未観測
