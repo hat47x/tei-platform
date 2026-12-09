@@ -49,7 +49,7 @@ func TestPluginPlanCommandsAdvertisement(t *testing.T) {
 	}
 	got := append(append([]string{}, record.RequiredFlags...), record.OptionalFlags...)
 	sort.Strings(got)
-	want := []string{"action", "environment", "plugin", "plugin-lock", "source-index", "target-lock", "workspace", "world"}
+	want := []string{"action", "environment", "package", "plugin", "plugin-lock", "source-index", "target-lock", "workspace", "world"}
 	sort.Strings(want)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("plugin-plan advertises flags %v, want %v", got, want)
