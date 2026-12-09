@@ -290,6 +290,8 @@ v1のregistryは意味の受理・権限・本番配備の許可ではありま�
 
 `tei.reference.generator-registry/v2` は、`language` が `go`・`wasm`・`wasi` のactive版に `goSourceFiles` を要求します。各行は `path`（候補内のGoファイル名）と `digest`（原文のSHA-256）を持ち、パス順に一度だけ列挙します。既存の `sourceDigest` は引き続き候補が宣言した主ファイルを指します。
 
+登録時は、有効な Go・WASM・WASI の `goSourceFiles` に、宣言元の `sourceDigest` と一致する指紋が含まれることを確認します。候補を読むときは、候補マニフェストの宣言元のパスが、実際に選んだファイル集合に含まれることも確認します。
+
 `tei-generator-select -registry` は、ビルド用ディレクトリへ複製したファイルを登録内容と照合してからビルドします。`tei-generator-reconcile` は候補ディレクトリを読んで照合し、不一致を `stale-source` と報告します。候補の実行や適合試験は選抜で扱います。既存の v0・v1 は従来と同じ形式で読み取れます。
 
 ### 候補への影響確認

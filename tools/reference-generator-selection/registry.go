@@ -225,6 +225,7 @@ func validateRegistryEntrySources(schema string, entry RegistryEntry) error {
 
 	names := make(map[string]bool, len(entry.GoSourceFiles))
 	previous := ""
+	sourcePinned := false
 	for _, file := range entry.GoSourceFiles {
 		name := strings.ToLower(file.Path)
 		if path.Base(file.Path) != file.Path || path.Ext(name) != ".go" ||
@@ -237,7 +238,11 @@ func validateRegistryEntrySources(schema string, entry RegistryEntry) error {
 		if !digestPattern.MatchString(file.Digest) {
 			return fmt.Errorf("invalid digest for Go source %q", file.Path)
 		}
+		sourcePinned = sourcePinned || file.Digest == entry.SourceDigest
 		previous, names[name] = file.Path, true
+	}
+	if entry.Status == RegistryActive && len(entry.GoSourceFiles) != 0 && !sourcePinned {
+		return fmt.Errorf("goSourceFiles must include the declared sourceDigest")
 	}
 	return nil
 }
