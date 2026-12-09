@@ -1,0 +1,13 @@
+persist governance_core.regulation {
+    database governance_core
+    semantic governance.regulation
+    table public.governance_regulations
+
+    column governance.regulation.regulation_id -> regulation_id storage varchar required
+    column governance.regulation.title -> title storage text required
+    column governance.regulation.version -> version storage varchar required
+    column governance.regulation.effective_from -> effective_from storage date required
+    column governance.regulation.effective_to -> effective_to storage date optional
+
+    primary-key governance.regulation.regulation_id
+}
