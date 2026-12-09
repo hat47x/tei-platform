@@ -183,7 +183,7 @@ W7 の「束縛ありの create・update が能力呼出しを通る」は `inte
 | --- | --- |
 | `driver.Resolver.InvokeCapability(ctx, applicationID, capabilityID, adapters, input)` は `patternID` を要求しない | `internal/driver/invocation.go` の署名 |
 | 結線を持つ作業領域が実在する（create 3・update 3・save_collection 3 の9件） | `tei operations -workspace reference/model-driven-pattern/workspace` |
-| CLI の全44コマンドに、導出書込みを実行するものが無い | `tei commands`。`run-plan` は「no operation runs」と明記 |
+| CLI に、導出書込みを単発で実行する入口が無い | `tei commands`。`run-plan` は「no operation runs」と明記。`-execute`／`-store-dsn` の旗は #1130 の無人実行（計画ベース・Pattern経由）のためのもので、導出操作の単発実行とは別の経路。この表を最初に測った時点（2026-12-05）の件数は44、その後の変更で増えている |
 | Studio の `studiohost.ReadOnly` は実行 Adapter を保持しない | `readonly.go` の構造。Inspector は読取り専用 |
 | **本番の `capabilityinvoke.Adapter` 実装が無い** | `ResolveAdapter` の定義9件を列挙。すべてテスト用か、特定の binding に固定した参照ツール内（`tools/reference-order-entry-persistence` の `submitAdapter` 等） |
 

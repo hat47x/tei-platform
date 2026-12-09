@@ -1,4 +1,4 @@
-﻿# 開発知識の蓄積と自律開発
+# 開発知識の蓄積と自律開発
 
 [AGENTS.md](../AGENTS.md)から参照する。開発の途中で得た知見を、次の担当が再利用できる形に育てるための規約と索引である。個々の作業の履歴や製品仕様の第二の正本は作らない。文書の書き方・構成は[文書品質](documentation-quality.md)と[命名規則](naming.md)、作業の進め方は[作業ガイド](agent-development-guide.md)に従う。
 
@@ -63,6 +63,7 @@
 | 赤の修復が並ぶと、どれも統合できなくなる | 2026-12-04、`main` が `internal/saveunit [build failed]` で落ちたとき、**同じ `postgres.go` を直す PR が6本同時に開き、6本すべてが DIRTY（競合）で1本も統合できなかった**（[#4450](https://github.com/hat47x/tei-platform/issues/4450) の再測）。6本とも同じ「未定義変数の参照」と「畳んだ拒否コード」を別々に直しており、`main` が進むたびに互いを conflict させ、解消のための新しいブランチがさらに増えた。**この間 `main` は緑に戻らず、6本分の作業は失われた。** 「同じ目的のPRを作り直さない」だけでは足りない: **赤の修復は、着手前に `reference-pr-duplicate-scan` で同じファイルを触る open PR を数え、あれば新規に作らず既存へ push するか、集約されるまで待つ**。代表を選んで寄せる案は、全員が競合しているときには機能しない（先に競合を解く担当が要る） |
 | 作業worktreeで`git stash`を使う | **stashリストはworktree間で共有される**。2026-12-09、作業worktreeで未追跡ファイルを含む`git stash push -- <paths>`がpathspecエラーで失敗し（未追跡は`-u`が要る）、直後の`git stash pop`が**別セッションが積んだstash@{0}を展開**して作業ツリー全体を競合状態にした。stashリストには7件の他人のWIPが積まれていた。**worktreeではstashを使わず、退避は`.scratch/`へのコピーで行う。**競合したpopからの復旧は、(1) 手元の変更を先にscratchへ退避、(2) `git reset --hard HEAD`（trackedを戻しindexを掃除する。未追跡は残る）、(3) junk化した未追跡ファイルを個別に削除、の順で行う。popが競合してもstashエントリは保持されるので、**他人のstashをdropしない**。あわせて**PowerShell 5.1の`Set-Content -Encoding UTF8`はBOMを付け、`Get-Content`の既定エンコーディングは非ASCIIを文字化けさせる**——日本語を含むファイルのテキスト処理をシェルで行わず、編集ツールか、BOMなしUTF-8の.NET `ReadAllBytes`/`WriteAllBytes`を使う（BOMは`git diff`の行頭に出現する） |
 | 複数ブランチを跨ぐworktreeで、statefulなgit操作の前に現在ブランチを確認する | 2026-12-09、同じworktreeで3ブランチへ最新mainを取り込む作業のとき、checkout・merge・pushを1つのコマンドに連結したため、**mergeとpushが意図しないブランチで走った**（reflogで事後特定したところ、docsブランチにmainマージが着陸し、chunkブランチはマージ前のまま残っていた）。出力の断片だけを見て「切り替わった」と読まずに進むと、**pushが正しいheadを更新したように見えて、別のブランチの状態が本番に残る**。**checkout→merge→pushを連結するときは、各ステップの間に`git branch --show-current`を挟み、意図したブランチに居ることを毎回確かめる**。事後の特定はreflog（`git reflog -N`）が正本——`git log`やPRのheadだけでは、どの操作がどのブランチで走ったかを復元できない |
+| 同じ事実を複数の入口（GUI・CLI・API・対話）が別々に導出する | 操作契約は既に一つでも、属性ごとの初期値・必須・編集可否・選択範囲・検査・関連更新は入口ごとに別々に計算されていた。2026-12-09、これらを属性操作契約（`tei.operations.attribute-contract/v0`）として**一度だけ**導出し、全入口が同じ値を読むことを「独立Expected・消費者間一致・宣言変更の負例」の3種で固定した。**宣言が無い項目を空配列や`false`で表さない**（「選択肢なし」「禁止」と読まれる）。`state`と`reason`を運び、APIは標準キーワードに無いものを`x-tei-`拡張と`unresolved`へ分ける。**`value`は、DDLのDEFAULT／許容値検査／初期値提案のどれかを決めてから初めて契約に載せる**——決めずに「既定値」として出すと、意味が物理の宣言を上書きしたことになる。[設計](../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md) |
 | 実DBの読みと更新の検証 | [NOW](../plan/NOW.md)の第一Web到達点。実DB読取り、画面表示、業務更新・Commit・Receiptを混同せず、実際の操作経路と独立Expectedで確かめる |
 | Source移動・保存競合 | [#4583](https://github.com/hat47x/tei-platform/issues/4583)と[NOW](../plan/NOW.md)のStudio到達点。原byteの一致と書込資格・現在位置・履歴の検出を区別する |
 | 実装からの設計改善 | [作業ガイド §6](agent-development-guide.md#6-ai協業と作業別ガイド)。仕様発掘・実装フィードバック・三要素分析に返す |
