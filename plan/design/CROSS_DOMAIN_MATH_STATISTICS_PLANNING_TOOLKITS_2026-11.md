@@ -404,6 +404,20 @@ Toolkitの構成は、既存のPackage、Contract、Provider、Generator、表�
 | 並行する編集検証 | 固定JSON Schemaの読み取り専用表示とSource位置への移動 | [#2497](https://github.com/hat47x/tei-platform/issues/2497)、[#2620](https://github.com/hat47x/tei-platform/issues/2620)、[#1124](https://github.com/hat47x/tei-platform/issues/1124) | 原文の保持、安定した対象選択、編集不能な写像を明示 |
 | 後続の専門実証 | Solver/DOE、物理系・生命科学の連携 | [#951](https://github.com/hat47x/tei-platform/issues/951)、[#1016](https://github.com/hat47x/tei-platform/issues/1016)、[#3791](https://github.com/hat47x/tei-platform/issues/3791) | 専門的な意味、計算品質、外部Provider、配布条件を確認 |
 
+### 18.1 実装済みの参照と未実装の残り（2026-12-10時点）
+
+上の表のうち「並行設計」「次の構造実証」「後続の専門実証」に対応する範囲で、読み取り専用の参照実装が統合された。いずれも手計算の独立Expectedと照合する試験を持ち、facetカタログ（[#4352](https://github.com/hat47x/tei-platform/issues/4352)）へその族を還元している。
+
+| TA | 参照実装 | 実装した演算 | facetカタログへの還元 | していないこと |
+| --- | --- | --- | --- | --- |
+| TA-02 計画 | `tools/reference-planning-cpm` | WBS親子・依存DAG・CPM日程・資源直列化・循環拒否 | planning族のunit+arity要求 | 暦・確率的見積・実データ |
+| TA-03 Solver | `tools/reference-solver-enumeration` | 整数変数の穷举列挙・最適解・infeasible/optimal/unknownの区別 | solver族のsolverStatus要求 | 実Solver Provider・混合整数計画・連続変数 |
+| TA-04 DOE | `tools/reference-doe-full-factorial` | 全因子実験計画の生成・ランダム化種と実行順序の記録 | doe族のdesignStructure要求 | 実DOE Provider・ブロック・交絡 |
+| TA-04 統計 | `tools/reference-statistics-sample` | 記述統計・欠測とnullの区別 | statistics族のpresence要求 | 実DB・推測統計 |
+| TA-05 数量 | `tools/reference-unit-conversion` | 宣言係数による単位変換・互換性の無い組合せの拒否 | quantity族のunit要求 | 複合単位・実Provider |
+
+「実装済みの能力やCI成功として記述しない」という§10の規則に従い、上の表は参照実装の到達点だけを記す。表の受入条件にある「Source→実Provider→結果→独立した期待値を区別して検証」は、実Provider・実DB・実画面・実データがまだ無いため満たされておらず、満たされたときに別の受入として記録する。
+
 ### CLI/MCPから始める、意味のあるセルフビルド
 
 別途進めているTEI本体のセルフビルド設計では、初期段階からStudioのGUIを必要とはしない。むしろ、CLI/MCPから `*.tei.md` の設計要素を読み、受理済みの意味を使ってコードを生成し、その生成結果をテストする経路を先に確立する。数理・統計ツールキットは、この方式が実際に効果を持つかを測る小さな題材になる。
