@@ -99,6 +99,9 @@ func FromLoadWithObservation(loaded workspace.Result, opts Options) (record.Inpu
 		input.Rule = observation.Rules[0]
 	} else {
 		input.Schema = record.InputRecordSchemaV2
+		if opts.Target.Reader != "" {
+			input.Schema = record.InputRecordSchemaV3
+		}
 		input.Rules = observation.Rules
 	}
 	validated, err := record.NewInputRecord(input)
