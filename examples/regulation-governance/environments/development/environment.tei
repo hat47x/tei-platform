@@ -1,0 +1,10 @@
+environment development {
+    bundle tei.reference.providers ^1
+
+    database-instance governance_core.dev {
+        definition governance_core
+        provider postgres
+    }
+
+    bind exception_register.governance -> governance_core.dev
+}

@@ -1,0 +1,14 @@
+persist governance_core.approval {
+    database governance_core
+    semantic governance.approval
+    table public.governance_approvals
+
+    column governance.approval.approval_id -> approval_id storage varchar required
+    column governance.approval.subject_ref -> subject_ref storage varchar required
+    column governance.approval.approver -> approver storage text required
+    column governance.approval.approver_role -> approver_role storage varchar required
+    column governance.approval.approved_on -> approved_on storage date optional
+    column governance.approval.revoked_on -> revoked_on storage date optional
+
+    primary-key governance.approval.approval_id
+}

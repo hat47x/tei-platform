@@ -1,0 +1,8 @@
+contract-query-executor-binding {
+    environment development
+    instance governance_core.dev
+    database governance_core
+    contract governance_core.exception
+    query find_by_regulation
+    executor database.query.postgres
+}

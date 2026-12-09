@@ -316,6 +316,12 @@ func exceptionGranted(exception Exception, control Control, asOf string) Fact {
 		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s states no approval date", exception.ID)}
 	case exception.ApprovedBy == "":
 		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s states no approver", exception.ID)}
+	case exception.ValidFrom == "":
+		return Fact{Value: "unknown", Reason: fmt.Sprintf("exception %s states no start date; the approval order cannot be read", exception.ID)}
+	case exception.ApprovedOn > exception.ValidFrom:
+		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s was approved on %s, after its start %s", exception.ID, exception.ApprovedOn, exception.ValidFrom)}
+	case exception.RevokedOn != "" && exception.RevokedOn < exception.ApprovedOn:
+		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s was revoked on %s, before its approval %s", exception.ID, exception.RevokedOn, exception.ApprovedOn)}
 	case exception.RevokedOn != "" && exception.RevokedOn <= asOf:
 		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s was revoked on %s, on or before the as-of date %s", exception.ID, exception.RevokedOn, asOf)}
 	case exception.ApprovedOn > asOf:

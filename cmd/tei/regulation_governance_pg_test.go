@@ -1,0 +1,282 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// governanceDecision is one decision table's answer for one row, as the view
+// report writes it.
+type governanceDecision struct {
+	Outcome string `json:"outcome"`
+	Row     int    `json:"row"`
+	Answer  string `json:"answer"`
+}
+
+// TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI reads the
+// regulation-governance Workspace from a real, disposable PostgreSQL database
+// through the product CLI.
+//
+// The test is deliberately one layer above the reference tool: it does not
+// call tools/reference-regulation-governance. It asks the product's
+// `tei view -environment` to read exceptions under one regulation and evaluate
+// the model's rules and decision tables against the rows, then compares the
+// answers with expectations written from testdata/regulation-governance/seed.sql
+// and the model's tables. The facts the decision tables read are derived by the
+// Workspace's Contract Query SQL (see the query-realization comment); the
+// decision tables themselves are the model's meaning.
+//
+// A missing DSN skips the test. A skip is not a pass: the workflow that runs
+// this file rejects a skip that names the DSN.
+func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T) {
+	const databaseName = "tei_regulation_governance_e2e"
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; the regulation governance real PostgreSQL read was not run")
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+
+	workspace := filepath.Join("..", "..", "examples", "regulation-governance")
+	fixtures := filepath.Join("..", "..", "testdata", "regulation-governance")
+	binary := buildCLIForLifecycle(t)
+
+	ddl := runCLIProcessWithStreams(t, binary,
+		"desired-schema", "-workspace", workspace,
+		"-database", "governance_core", "-provider", "postgres", "-format", "sql",
+	)
+	if ddl.code != 0 {
+		t.Fatalf("desired-schema failed: code=%d stdout=%s stderr=%s", ddl.code, ddl.stdout, ddl.stderr)
+	}
+	tables := []string{
+		"public.governance_approvals",
+		"public.governance_bindings",
+		"public.governance_clauses",
+		"public.governance_controls",
+		"public.governance_exceptions",
+		"public.governance_policies",
+		"public.governance_regulations",
+		"public.governance_scopes",
+	}
+	for _, table := range tables {
+		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+			t.Fatalf("cannot reset %s: %v", table, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, table := range tables {
+			if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+				t.Errorf("cannot clean up %s: %v", table, err)
+			}
+		}
+	})
+	if _, err := db.Exec(ddl.stdout); err != nil {
+		t.Fatalf("cannot apply the generated DDL: %v", err)
+	}
+	seed, err := os.ReadFile(filepath.Join(fixtures, "seed.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(seed)); err != nil {
+		t.Fatalf("cannot seed the regulation governance rows: %v", err)
+	}
+
+	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", workspace); validated.code != 0 {
+		t.Fatalf("the regulation governance Workspace did not validate: %s%s", validated.stdout, validated.stderr)
+	}
+
+	got := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", workspace,
+		"-application", "exception_register",
+		"-pattern", "exception_register.exceptions",
+		"-environment", "development",
+		"-input", "regulation_id=REG-SALES-01",
+		"-input", "as_of=2026-12-09",
+		"-input", "scope_ref=sales.order.submit",
+		"-input", "subject_kind=operation",
+		"-input", "org_unit=sales",
+		"-format", "json",
+	)
+	if got.code != 0 {
+		t.Fatalf("CLI failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+	}
+	if strings.Contains(got.stdout, dsn) {
+		t.Fatal("the database connection string appeared in the JSON output")
+	}
+	var report struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Application        string                                   `json:"application"`
+			Pattern            string                                   `json:"pattern"`
+			Environment        string                                   `json:"environment"`
+			KeyAttributes      []string                                 `json:"keyAttributes"`
+			Coverage           string                                   `json:"coverage"`
+			Rows               []json.RawMessage                        `json:"rows"`
+			PerRow             map[string]map[string]string             `json:"perRow"`
+			DecisionPerRow     map[string]map[string]governanceDecision `json:"decisionPerRow"`
+			DecisionNotApplied []struct {
+				Operator string `json:"operator"`
+				Reason   string `json:"reason"`
+			} `json:"decisionNotApplied"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
+		t.Fatalf("invalid CLI JSON: %v (%s)", err, got.stdout)
+	}
+	if !report.OK {
+		t.Fatalf("the header-detail read did not succeed: %s", got.stdout)
+	}
+	if report.Result.Application != "exception_register" || report.Result.Pattern != "exception_register.exceptions" ||
+		report.Result.Environment != "development" {
+		t.Fatalf("application=%q pattern=%q environment=%q",
+			report.Result.Application, report.Result.Pattern, report.Result.Environment)
+	}
+	if !reflect.DeepEqual(report.Result.KeyAttributes, []string{"governance.exception.exception_id"}) {
+		t.Fatalf("keyAttributes=%v", report.Result.KeyAttributes)
+	}
+	// A header-detail read never claims every row of the relation; the one
+	// regulation read here happens to hold every exception of that regulation.
+	if report.Result.Coverage != "partial" {
+		t.Fatalf("coverage=%q, want partial", report.Result.Coverage)
+	}
+
+	// The Seed's exceptions under REG-SALES-01, in the Query's ORDER BY
+	// exception_id. EXC-OPS belongs to REG-OPS-02 and must not appear.
+	wantKeys := []string{
+		"EXC-ACTIVE", "EXC-EXPIRED", "EXC-FUTURE", "EXC-LATE",
+		"EXC-NO-APPROVAL", "EXC-NO-APPROVER", "EXC-RETAIN", "EXC-REVERSED",
+		"EXC-REVOKE-EARLY", "EXC-REVOKED", "EXC-ROLE", "EXC-SCOPE",
+		"EXC-SOD", "EXC-UNBOUNDED",
+	}
+	var keys []string
+	for _, raw := range report.Result.Rows {
+		var row struct {
+			Key string `json:"key"`
+		}
+		if err := json.Unmarshal(raw, &row); err != nil {
+			t.Fatalf("row shape: %v", err)
+		}
+		keys = append(keys, row.Key)
+	}
+	if !reflect.DeepEqual(keys, wantKeys) {
+		t.Fatalf("keys=%v, want %v", keys, wantKeys)
+	}
+
+	// The rule answers that are not "satisfied". Every other rule answer on
+	// every row is "satisfied" and is checked below, so a row or rule that
+	// drifts cannot pass silently.
+	wantRuleAnomalies := map[string]map[string]string{
+		"EXC-LATE": {
+			"governance.exception.approved_not_after_valid_from": "not-satisfied",
+		},
+		"EXC-NO-APPROVAL": {
+			"governance.exception.approved_on_is_stated":         "not-satisfied",
+			"governance.exception.approved_not_after_valid_from": "undecided",
+		},
+		"EXC-NO-APPROVER": {
+			"governance.exception.approved_by_is_stated":           "not-satisfied",
+			"governance.exception.requester_differs_from_approver": "undecided",
+		},
+		"EXC-REVERSED": {
+			"governance.exception.valid_from_not_after_valid_to": "not-satisfied",
+		},
+		"EXC-REVOKE-EARLY": {
+			"governance.exception.revocation_not_before_approval": "not-satisfied",
+		},
+		"EXC-SOD": {
+			"governance.exception.requester_differs_from_approver": "not-satisfied",
+		},
+		"EXC-UNBOUNDED": {
+			"governance.exception.valid_to_is_stated":            "not-satisfied",
+			"governance.exception.valid_from_not_after_valid_to": "undecided",
+		},
+	}
+	rules := []string{
+		"governance.exception.valid_to_is_stated",
+		"governance.exception.approved_on_is_stated",
+		"governance.exception.approved_by_is_stated",
+		"governance.exception.valid_from_not_after_valid_to",
+		"governance.exception.approved_not_after_valid_from",
+		"governance.exception.revocation_not_before_approval",
+		"governance.exception.requester_differs_from_approver",
+	}
+	if len(report.Result.PerRow) != len(wantKeys) {
+		t.Fatalf("%d rule-answer rows, want %d", len(report.Result.PerRow), len(wantKeys))
+	}
+	for _, key := range wantKeys {
+		answers := report.Result.PerRow[key]
+		if len(answers) != len(rules) {
+			t.Fatalf("%s has %d rule answers, want %d: %v", key, len(answers), len(rules), answers)
+		}
+		for _, rule := range rules {
+			want := "satisfied"
+			if anomalies, ok := wantRuleAnomalies[key]; ok {
+				if anomaly, ok := anomalies[rule]; ok {
+					want = anomaly
+				}
+			}
+			if answers[rule] != want {
+				t.Errorf("%s %s=%q, want %q", key, rule, answers[rule], want)
+			}
+		}
+	}
+
+	// The decision tables are the model's meaning. The row and answer of each
+	// table are written from the tables as authored and from the Seed's facts;
+	// they are not copied from this run.
+	wantDecisions := map[string]map[string]governanceDecision{
+		"EXC-ACTIVE":       {"governance.exception_coverage": {Outcome: "matched", Row: 1, Answer: `"exception-covers"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-EXPIRED":      {"governance.exception_coverage": {Outcome: "matched", Row: 3, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-FUTURE":       {"governance.exception_coverage": {Outcome: "matched", Row: 7, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-LATE":         {"governance.exception_coverage": {Outcome: "matched", Row: 5, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-NO-APPROVAL":  {"governance.exception_coverage": {Outcome: "matched", Row: 5, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-NO-APPROVER":  {"governance.exception_coverage": {Outcome: "matched", Row: 5, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-RETAIN":       {"governance.exception_coverage": {Outcome: "matched", Row: 2, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 5, Answer: `"not-applies"`}},
+		"EXC-REVERSED":     {"governance.exception_coverage": {Outcome: "matched", Row: 3, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-REVOKE-EARLY": {"governance.exception_coverage": {Outcome: "matched", Row: 5, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-REVOKED":      {"governance.exception_coverage": {Outcome: "matched", Row: 5, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-ROLE":         {"governance.exception_coverage": {Outcome: "matched", Row: 5, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-SCOPE":        {"governance.exception_coverage": {Outcome: "matched", Row: 2, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-SOD":          {"governance.exception_coverage": {Outcome: "matched", Row: 5, Answer: `"control-required"`}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+		"EXC-UNBOUNDED":    {"governance.exception_coverage": {Outcome: "undecided"}, "governance.regulation_applies": {Outcome: "matched", Row: 1, Answer: `"applies"`}},
+	}
+	if len(report.Result.DecisionPerRow) != len(wantKeys) {
+		t.Fatalf("%d decision rows, want %d", len(report.Result.DecisionPerRow), len(wantKeys))
+	}
+	for _, key := range wantKeys {
+		want, ok := wantDecisions[key]
+		if !ok {
+			t.Fatalf("no expected decisions for %s", key)
+		}
+		got := report.Result.DecisionPerRow[key]
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s decisions=%+v, want %+v", key, got, want)
+		}
+	}
+	// The change-reverify table has no row item to read: it is reported as not
+	// applied, with the reason, rather than answered from nothing.
+	if len(report.Result.DecisionNotApplied) != 1 {
+		t.Fatalf("decisionNotApplied=%+v; want exactly change_reverify", report.Result.DecisionNotApplied)
+	}
+	if report.Result.DecisionNotApplied[0].Operator != "governance.change_reverify" ||
+		!strings.Contains(report.Result.DecisionNotApplied[0].Reason, "change_kind") {
+		t.Fatalf("decisionNotApplied=%+v; want change_reverify naming change_kind", report.Result.DecisionNotApplied)
+	}
+}

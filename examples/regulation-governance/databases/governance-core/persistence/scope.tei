@@ -1,0 +1,14 @@
+persist governance_core.scope {
+    database governance_core
+    semantic governance.scope
+    table public.governance_scopes
+
+    column governance.scope.scope_id -> scope_id storage varchar required
+    column governance.scope.subject_kind -> subject_kind storage varchar required
+    column governance.scope.subject_ref -> subject_ref storage varchar required
+    column governance.scope.org_unit -> org_unit storage varchar required
+    column governance.scope.valid_from -> valid_from storage date optional
+    column governance.scope.valid_to -> valid_to storage date optional
+
+    primary-key governance.scope.scope_id
+}
