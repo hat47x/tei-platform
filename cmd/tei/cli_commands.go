@@ -18,6 +18,7 @@ var acceptedCommands = []string{
 	"application-release-compatibility",
 	"adoption-plan",
 	"application-api",
+	"artifact-status",
 	"artifacts",
 	"business-procedure",
 	"commands",
@@ -489,6 +490,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			var args deploymentStatusArgs
 			writeFlagHelp(&out, deploymentStatusFlagSet(&args), command, nil)
 			fmt.Fprintf(&out, "\nthe read is derived: it joins the durable run, the environment declaration and\nthe routing between them, and writes nothing. A ready action that resolves to no\nexecutor, or to more than one, is reported as a configuration defect rather than\na failed deployment: nothing ran and the fix is in the declaration.\n\nwith -current the run's last observation is compared with a fresh one, and the\ndifferences are reported one by one. A database or application that disappeared is\ndrift, not 'nothing to compare': comparing only the keys both sides have would call\na removed database unchanged. A run that recorded no observation has no baseline,\nand every facet is reported as unobserved rather than as equal. The comparison\ndoes not decide whether a difference is an incident.\n\nthe same read derives remediation candidates from the run's own declared command\nactions: a candidate exists only when the run's plan declares a command whose target\nmatches what the run recorded. No inverse action, database creation, or action the\nrun never declared is invented; every other difference is reported as notDerived\nwith the declaration fact that leaves it without a candidate. A candidate is a\nproposal, not a dispatch: nothing is executed or authorized, and whether an executor\nwould treat the run's idempotency key as a new attempt is not established.\n\nstatus.unchecked names what this read did not verify: whether a bound executor is\nreachable, whether a provider answers, and whether the recorded observation is\nstill current. An exit code of 0 means the declaration and the run were read, not\nthat the environment is healthy; a caller that wants to fail on an unconfigured\nenvironment reads configuration.gaps.\n")
+			return out.String()
+		}
+		if command == "artifact-status" {
+			// artifact-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose says
+			// what the comparison can and cannot establish, because a matching
+			// manifest is not a publication and not a consumer read.
+			var args artifactStatusArgs
+			writeFlagHelp(&out, artifactStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it derives the current artifact set from the Workspace,\nreads the manifest a previous `tei artifacts -out` wrote, and states the differences.\nA published artifact whose file is missing or whose bytes differ is named; a file\nthe current derivation does not name is named too. It writes nothing and publishes\nnothing.\n\nthe same read derives one repair candidate, republishing the current set, only when\nthe current derivation recorded no consistency findings, its manifest is complete,\nand no two artifacts want the same output file name. Every other difference names\nthe current-set fact that blocks republishing. A candidate is a proposal: it is not\nauthorization, and a successful publish is not verified here.\n\ncomparison.note and remediation.unchecked name what the read did not establish:\nwhether a consumer serves the published directory, whether files a consumer already\ncopied were updated, and whether republishing succeeds. Status `current` means the\ncompared sets agree, not that the publication or its consumers are healthy.\n")
 			return out.String()
 		}
 		if command == "business-procedure" {
