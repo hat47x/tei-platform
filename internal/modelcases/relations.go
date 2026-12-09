@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/semantic"
@@ -166,6 +167,27 @@ func deriveRelationRules(facts workspaceFacts, data semantic.Data, fields []fiel
 			plan, planFindings := deriveNoOverlap(facts, rule, data)
 			plans = append(plans, plan)
 			findings = append(findings, planFindings...)
+		case semantic.ValidationOperator:
+			if rule.Relation == "" {
+				continue
+			}
+			implementation := facts.implementationByOperator[rule.Operator]
+			switch {
+			case strings.HasPrefix(implementation, "tei.number.every-"):
+				plan, planFindings := deriveRowNumericEvery(facts, rule, data, implementation)
+				plans = append(plans, plan)
+				findings = append(findings, planFindings...)
+			default:
+				// The remaining row operators (date/text/truth/presence, the
+				// some-* family and any-typed inputs) are not derived yet; the
+				// gap is named rather than dropped.
+				findings = append(findings, Finding{
+					Code:     FindingRuleRowScoped,
+					Severity: SeverityInfo,
+					Subject:  string(rule.ID),
+					Message:  fmt.Sprintf("rule %s reads every row of a relation through an operator this generator does not derive yet (%s)", rule.ID, implementation),
+				})
+			}
 		}
 	}
 	return plans, findings
@@ -746,4 +768,256 @@ func relationKeyReading(f field, row relRow, attribute core.CanonicalID) validat
 		}
 		return validationeval.KeyReading{State: validationeval.ValuePresent, Key: key}
 	}
+}
+
+// deriveRowNumericEvery derives the cases of a numeric every-* operator rule:
+// every row of the relation must satisfy the comparison the declaration states.
+//
+// The expected answer is composed from the contract's own partial-read policy
+// (refutes/confirms on some rows), not from the evaluator's implementation.
+func deriveRowNumericEvery(facts workspaceFacts, rule semantic.Validation, ownerData semantic.Data, implementation string) (*relationRulePlan, []Finding) {
+	plan := &relationRulePlan{rule: rule}
+	relation, known := facts.relationByID[rule.Relation]
+	if !known {
+		plan.reason = fmt.Sprintf("the rule names relation %s, which the loaded model does not declare", rule.Relation)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.relation = relation
+	target, known := facts.dataByID[relation.Target]
+	if !known {
+		plan.reason = fmt.Sprintf("relation %s names target Data %s, which the loaded model does not declare", relation.ID, relation.Target)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.targetData = target
+	plan.fields = fieldsOf(facts, target)
+	subject := fieldOfID(plan.fields, rule.Attribute)
+	if subject.attribute.ID == "" {
+		plan.reason = fmt.Sprintf("the rule's attribute %s is not declared by the relation's target Data %s", rule.Attribute, target.ID)
+		return plan, rowRuleFinding(plan)
+	}
+	if subject.kind != kindNumber && subject.kind != kindInteger {
+		plan.reason = fmt.Sprintf("the subject type %s is not a number", subject.kind)
+		return plan, rowRuleFinding(plan)
+	}
+	constraint, ok := readNumericRowConstraint(rule, implementation, subject)
+	if !ok {
+		plan.reason = fmt.Sprintf("operator %s (implemented by %s) states no constant bound this generator derives", rule.Operator, implementation)
+		return plan, rowRuleFinding(plan)
+	}
+	contract, declared := declaredOperator(facts, rule.Operator)
+	if !declared {
+		plan.reason = "the rule names an operator the loaded model does not declare"
+		return plan, rowRuleFinding(plan)
+	}
+	plan.derived = true
+	_ = ownerData
+
+	base := func(count int) []relRow {
+		rows := make([]relRow, 0, count)
+		for index := 0; index < count; index++ {
+			row := relRow{values: map[core.CanonicalID]string{}, nulls: map[core.CanonicalID]bool{}}
+			for fieldIndex, f := range plan.fields {
+				row.values[f.attribute.ID] = defaultValue(f, fieldIndex+index)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	setSubject := func(rows []relRow, index int, value *big.Rat) {
+		if index >= len(rows) {
+			return
+		}
+		rows[index].values[rule.Attribute] = formatNumber(subject, value)
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	nullSubject := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, rule.Attribute)
+		rows[index].nulls[rule.Attribute] = true
+	}
+	satisfying := constraint.satisfying
+	violating := constraint.violating
+	boundaries := constraint.boundaries
+
+	// normal: every row satisfies the comparison.
+	normal := base(3)
+	for index := range normal {
+		setSubject(normal, index, satisfying)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseNormal, expect: ExpectSatisfied,
+		note:     "every row satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: normal,
+	})
+	// boundary: rows sit on the declared limits (all inside).
+	if len(boundaries) > 0 {
+		boundaryRows := base(len(boundaries))
+		for index, value := range boundaries {
+			setSubject(boundaryRows, index, value)
+		}
+		plan.cases = append(plan.cases, relationCasePlan{
+			class: CaseBoundary, expect: ExpectSatisfied,
+			note:     "every row sits on the declared limits, which are inside",
+			coverage: validationeval.CoverageComplete, rows: boundaryRows,
+		})
+	}
+	// abnormal: one counterexample row refutes the row set.
+	abnormal := base(2)
+	setSubject(abnormal, 0, satisfying)
+	setSubject(abnormal, 1, violating)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "one row is outside the comparison",
+		coverage: validationeval.CoverageComplete, rows: abnormal,
+	})
+	// boundary: an empty relation satisfies "every row holds".
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectSatisfied,
+		note:     "an empty relation satisfies every-row rule",
+		coverage: validationeval.CoverageComplete, rows: []relRow{},
+	})
+	// undecided: one row holds no value, so the rows that were read do not
+	// settle the rule.
+	nullRows := base(2)
+	setSubject(nullRows, 0, satisfying)
+	nullSubject(nullRows, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "one row holds no value, so the rows that were read cannot settle the rule",
+		coverage: validationeval.CoverageComplete, rows: nullRows,
+	})
+	// partial read: the rows that were read satisfy the comparison, but the
+	// relation was not fully read. The contract's partial-read policy decides.
+	partialSatisfying := base(2)
+	for index := range partialSatisfying {
+		setSubject(partialSatisfying, index, satisfying)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: partialExpectation(contract.PartialWrite(), false),
+		note:     "the rows that were read satisfy the comparison, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialSatisfying,
+	})
+	// partial read with a counterexample: a refutation settles only when the
+	// declaration states it.
+	partialCounter := base(2)
+	setSubject(partialCounter, 0, satisfying)
+	setSubject(partialCounter, 1, violating)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: partialExpectation(contract.PartialWrite(), true),
+		note:     "a counterexample was seen among the rows that were read",
+		coverage: validationeval.CoveragePartial, rows: partialCounter,
+	})
+	return plan, nil
+}
+
+// numericRowConstraint is the per-row bound a numeric every-* operator states.
+type numericRowConstraint struct {
+	// satisfying is one value every row may hold; violating is a counterexample.
+	satisfying *big.Rat
+	violating  *big.Rat
+	// boundaries are the declared limits (all satisfying for an inclusive
+	// comparison).
+	boundaries []*big.Rat
+}
+
+// numericRowConstraint reads the row constraint from the rule's constants.
+func readNumericRowConstraint(rule semantic.Validation, implementation string, subject field) (*numericRowConstraint, bool) {
+	step := stepOf(subject)
+	value := func(name string) (*big.Rat, bool) {
+		assignment := findAssignment(rule, name)
+		if assignment == nil || isAttributeReference(assignment.Value) {
+			return nil, false
+		}
+		parsed, ok := new(big.Rat).SetString(strings.TrimSpace(assignment.Value))
+		return parsed, ok
+	}
+	switch implementation {
+	case "tei.number.every-within":
+		low, lowOK := value("low")
+		high, highOK := value("high")
+		if !lowOK || !highOK {
+			return nil, false
+		}
+		middle := new(big.Rat).Add(low, high)
+		middle.Quo(middle, new(big.Rat).SetInt64(2))
+		return &numericRowConstraint{
+			satisfying: middle,
+			violating:  new(big.Rat).Sub(new(big.Rat).Set(low), step),
+			boundaries: []*big.Rat{new(big.Rat).Set(low), new(big.Rat).Set(high)},
+		}, true
+	case "tei.number.every-at-most":
+		limit, ok := value("limit")
+		if !ok {
+			return nil, false
+		}
+		return &numericRowConstraint{
+			satisfying: new(big.Rat).Set(limit),
+			violating:  new(big.Rat).Add(new(big.Rat).Set(limit), step),
+			boundaries: []*big.Rat{new(big.Rat).Set(limit)},
+		}, true
+	case "tei.number.every-at-least":
+		// The shipped implementation names its limit input "floor".
+		floor, ok := value("floor")
+		if !ok {
+			return nil, false
+		}
+		return &numericRowConstraint{
+			satisfying: new(big.Rat).Set(floor),
+			violating:  new(big.Rat).Sub(new(big.Rat).Set(floor), step),
+			boundaries: []*big.Rat{new(big.Rat).Set(floor)},
+		}, true
+	case "tei.number.every-non-negative":
+		return &numericRowConstraint{
+			satisfying: new(big.Rat),
+			violating:  new(big.Rat).Neg(step),
+			boundaries: []*big.Rat{new(big.Rat)},
+		}, true
+	case "tei.number.every-non-zero":
+		return &numericRowConstraint{
+			satisfying: step,
+			violating:  new(big.Rat),
+			boundaries: []*big.Rat{step, new(big.Rat).Neg(step)},
+		}, true
+	default:
+		return nil, false
+	}
+}
+
+// partialExpectation composes the contract's partial-read policy with a
+// partial read: a refutation seen among the rows read settles the rule only
+// when the declaration says so, and the same for a witness.
+func partialExpectation(policy string, counterexampleSeen bool) string {
+	switch {
+	case counterexampleSeen && policy == semantic.PartialWriteRefutation:
+		return ExpectNotSatisfied
+	case !counterexampleSeen && policy == semantic.PartialWriteWitness:
+		return ExpectSatisfied
+	default:
+		return ExpectUndecided
+	}
+}
+
+// ReadRelationNumbers answers the numeric column of the generated rows.
+func (s relationSource) ReadRelationNumbers(relation, attribute core.CanonicalID) (validationeval.NumberRowsReading, error) {
+	reading := validationeval.NumberRowsReading{Coverage: s.coverage}
+	for _, row := range s.rows {
+		switch {
+		case row.nulls[attribute]:
+			reading.Rows = append(reading.Rows, validationeval.NumberReading{State: validationeval.ValueNull})
+		default:
+			value, present := row.values[attribute]
+			if !present {
+				reading.Rows = append(reading.Rows, validationeval.NumberReading{State: validationeval.ValueNotFetched})
+				continue
+			}
+			rat, ok := new(big.Rat).SetString(value)
+			if !ok {
+				return validationeval.NumberRowsReading{}, fmt.Errorf("relation row writes %q for numeric attribute %s", value, attribute)
+			}
+			reading.Rows = append(reading.Rows, validationeval.NumberReading{State: validationeval.ValuePresent, Value: rat})
+		}
+	}
+	return reading, nil
 }
