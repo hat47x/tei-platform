@@ -564,7 +564,7 @@ func TestTheStepSetIsClosed(t *testing.T) {
 		deploystatus.StepDispatch, deploystatus.StepObserveReconcile,
 		deploystatus.StepFixConfiguration, deploystatus.StepDecideRecovery,
 		deploystatus.StepStartPlannedRecovery, deploystatus.StepResume,
-		deploystatus.StepNone,
+		deploystatus.StepStartNewRun, deploystatus.StepNone,
 	}
 	seen := map[deploystatus.Step]bool{}
 	for _, step := range steps {
