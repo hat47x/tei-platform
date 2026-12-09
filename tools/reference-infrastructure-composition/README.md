@@ -120,7 +120,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 | 対象 | 生成するもの | 主な未確立 |
 | --- | --- | --- |
 | `aws` | `cloudformation/aws.template.json` | AWS CloudFormationの`validate-template`、資源間参照・IAM・ネットワーク、配備 |
-| `aws` | `cdk/app.ts` | `cdk synth`、constructの配線 |
+| `aws` | `cdk/app.ts`・`bin/app.ts`・`cdk.json`等 | constructの配線（`cdk synth`は空テンプレートで成功済み） |
 | `aws` | `pulumi/index.ts`・`package.json`・`Pulumi.yaml` | `pulumi up`、資源宣言 |
 | `aws` | `terraform/main.tf`・`terraform/variables.tf` | 状態・backend、`plan`/`apply`、providerでの実行 |
 | `gcp` | `terraform/main.tf`・`terraform/variables.tf` | 同上 |
@@ -128,7 +128,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 
 生成物は**配置の骨格**です。planが持つ事実（プロファイルが選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、足りない必須属性は`# not derived:`のコメントと`variables.tf`の変数、`record.json`の`notEstablished`に列挙します。**生成はビルドでも配備でもありません。**
 
-**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。order-entryシートに加え、**全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシート**でも同様に通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。生成したCDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通りました。生成したPulumiプログラムはTypeScript 7.0.2と`@pulumi/pulumi` 3.279.0・`@pulumi/aws` 7.56.0で`tsc --noEmit`を通りました。生成したPulumiプロジェクトはPulumi CLI v3.279.0の`pulumi preview`（ローカルbackend、`npm install`後）を通りました（資源を宣言していないため provider 登録のみ。`pulumi up`は未実施）。**この確認が言うのは構文・型・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`cdk synth`、`pulumi up`、`terraform plan`/`apply`、実providerでの実行は未実施です。
+**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。order-entryシートに加え、**全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシート**でも同様に通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。生成したCDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通りました。生成したCDKプロジェクトはCDK CLI 2.1149.0で`cdk synth`に成功しました（合成結果は`CDKMetadata`のみで、配置資源は宣言していない）。生成したPulumiプログラムはTypeScript 7.0.2と`@pulumi/pulumi` 3.279.0・`@pulumi/aws` 7.56.0で`tsc --noEmit`を通りました。生成したPulumiプロジェクトはPulumi CLI v3.279.0の`pulumi preview`（ローカルbackend、`npm install`後）を通りました（資源を宣言していないため provider 登録のみ。`pulumi up`は未実施）。**この確認が言うのは構文・型・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`pulumi up`、`terraform plan`/`apply`、実providerでの実行は未実施です。生成CDKは空テンプレートを合成するだけで、配置資源を宣言していません。
 
 `record.json`は`planFingerprint`・`targetVerdict`・`generator`・各ファイルの`sha256`・`notEstablished`・`authorityLimits`を持ちます。同じplanから作った複数の生成物は同じ`planFingerprint`を名指します。
 

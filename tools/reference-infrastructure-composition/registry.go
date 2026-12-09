@@ -44,7 +44,6 @@ func Generators() []Generator {
 			Format: "cdk-typescript",
 			Emit:   generateCDK,
 			NotEstablished: []string{
-				"app-is-not-synthesized",
 				"constructs-are-not-wired",
 				"security-and-network-policy-are-not-derived",
 			},
