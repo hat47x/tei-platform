@@ -271,6 +271,47 @@ func main() {
 		}
 		return
 	}
+	if command == "artifact-status" {
+		// artifact-status compares a published artifact directory with the set the
+		// current declaration derives. Its three flags name files and a directory
+		// the shared FlagSet does not carry, so it parses its own FlagSet before
+		// the shared one exists.
+		code, err := runArtifactStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "plugin-lock-status" {
+		// plugin-lock-status compares a recorded Plugin Lock with the selection the
+		// current declaration resolves to. It parses its own FlagSet so the two
+		// declaration inputs and the lock file are exactly the flags it reads.
+		code, err := runPluginLockStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "settings-status" {
+		// settings-status runs the startup settings check against a deployment
+		// configuration observation the caller collected. It parses its own
+		// FlagSet because the observation is a file the shared FlagSet does not
+		// carry, and a CLI process's own environment is not the deployment's.
+		code, err := runSettingsStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
