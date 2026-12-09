@@ -1,4 +1,4 @@
-﻿# 標準データ構造から各媒体へ展開する帳票基盤の設計（2026-12-02）
+# 標準データ構造から各媒体へ展開する帳票基盤の設計（2026-12-02）
 
 - **状態**：実装中の設計。`internal/reportmedia`と`tei view -format xlsx|pdf`の初版が動く。フォント埋込み、様式資産の解決と語彙の検査、発行・再交付と配布照会の記録も動く。残る主な未実装は、様式の原形式の保持（§5.3）と配布の実行経路（§5.4）と書体のライセンス運用（§5.1）。
 - **対象**：#3815（確定データからの多媒体発行）、#1130（帳票・バッチの標準Capability）、#5846（印刷を出力投影として扱う）、#3827（標準表現型）、#5864（版面要件とフォント）
@@ -155,6 +155,7 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 | `-report-book`が表紙・目次・本文の三面を作り、目次が節を載せる | `TestViewPDFBookAddsACoverAndContents` |
 | 頁の並びを持たない媒体には`-report-book`を拒否する | `TestReportBookIsRefusedForXLSX` |
 | 発行されたPDFとXLSXの封筒が`face=`で、その帳票を印字した書体を名指す | `TestIssuedPDFNamesTheFaceItWasPrintedIn`・`TestIssuedXLSXNamesTheWorkbookFace` |
+| 宣言した様式から両媒体と発行までを、呼出し側が受け取る順に一つの試行で通す（様式の書き込み→PDF→書籍→発行封筒→拒否） | `TestWalkthroughFromDeclaredTemplateToBothMediaAndIssuance` |
 
 **未確認**：生成したXLSXを実際のExcel／LibreOfficeで開いて印刷した結果、生成したPDFをPDF閲覧器と実プリンタで出した結果、実業務データを載せた帳票の値の正しさ。これらは「実Consumerの受領」であり、この文書の主張に含めない。
 **日本語PDFの独立した確認**：実CLIで`-report-font C:\Windows\Fonts\yumin.ttf`を渡して`reference/workspace`のheader-detailをPDFにし（13.4MB、`YuMincho-Regular`を埋込み）、別の復号器で次を確かめた。(1) xrefの全14エントリが対応するオブジェクトヘッダを指す。(2) 埋込んだ書体のcmapから逆引き表を作り、ページ本文の`Identity-H`のglyph列を文字へ戻すと、`order_entry.order_lines`・`Header`・`Detail`・`Notes`・項目名・`—`が元の日本語と一致する。(3) 3面（表紙・目次・本文）が意図どおりの順で入る。これは「PDFとして読め、文字が戻る」ことの確認であり、実プリンタでの版面一致ではない。
