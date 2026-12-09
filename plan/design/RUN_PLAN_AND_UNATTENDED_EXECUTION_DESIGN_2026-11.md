@@ -491,3 +491,34 @@ InvokeCapability(ctx, applicationID, capabilityID, adapters BindingAdapterResolv
 > - `internal/validation/run_plan.go`
 
 <!-- STALE-CITATION-NOTE-2026-12-07 -->
+
+### 状態更新（2026-12-09）：宣言の欠けは `-execute` の配線で埋まった
+
+上の節が書いた「足りないもの」三点は、**2026-12-07 の `dcad414d6`（`-execute` で計画を command 境界を通して実行できるようにする）で、既存 Owner の返答という形で埋まった**。この節が保留した「実行の起動」は、翌日に製品の CLI へ接続されている。
+
+| 足りなかったもの | 埋め方 | 根拠 |
+| --- | --- | --- |
+| どの Application の下で走らせるか | **呼出し側が `-application` で渡す**。`-execute` の必須条件であり、無ければ `-execute requires -application` で拒否する | `cmd/tei/cli_run_plan.go:271`・`:353`（`execution.NewPlanCommands(world, application)`） |
+| 操作ごとの入力値の出所 | **`-operation-input`（name=value、repeatable）の値**。能力が宣言する入力ごとに値を引き、**無い入力は Unread として記録する——推測しない** | `cmd/tei/cli_run_plan.go:293`、`internal/execution/capability_step.go` の `readsFor` |
+| 入力の型付き受渡し | **command 境界の既存契約**（`command.Invoker`）を通す。読み取りには宣言した型が並ぶ。`input any` のままである点は変わらない | `internal/execution/capability_step.go` の `StepFunc` |
+
+**到達の連鎖**（1行ずつ実在を確かめた）:
+
+```text
+cmd/tei/cli_run_plan.go:368              execution.RunPlanThroughCommands   ← -execute で呼ばれる
+internal/execution/capability_step.go:295-297   CapabilityStepRunner を組み RunPlanWithBreakpoints へ
+internal/execution/runplan_breakpoint.go:26     return RunPlanBound
+```
+
+**`execution.RunPlanBound(` という修飾呼出しは、配線後も0件のままである**——新しい入口が同一パッケージ内から非修飾で呼ぶため。**名前で呼出し元を数える方法は、この配線を見えない。** この区別と測り方は [宣言的機構の本番接続の棚卸し](DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md) に記録した。
+
+**依然として未接続なもの**（2026-12-09 実測）:
+
+| 未接続 | 何が効かないか |
+| --- | --- |
+| `RulePreconditions`・`PermissionPreconditions` | 無人実行の停止条件としては、**期間と効果だけが効く**（CLI が `CombinePreconditions` に渡すのはその二つ、`cmd/tei/cli_run_plan.go:204-206`）。規則の判定と権限は判定に使われない |
+| `RequirementsFromWorld` | `RequirementsFromCatalog` を World から組み立てる包む側。本番でも試験でも呼ばれていない |
+
+**付与の取得（`GrantsFromEnvironment`）は配線済み**（`cmd/tei/cli_run_plan.go:475`）——**付与を取得することと、付与を判定に使うことは別である。**
+
+**限界**: 「到達する」は呼出しの連鎖で確かめたものであり、`-execute` を実行して効果を観測したわけではない。実行の観測は `-store-dsn` を伴う実PostgreSQLの試験（`5d5dfff36`）が担う。

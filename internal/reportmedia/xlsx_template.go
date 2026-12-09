@@ -54,6 +54,15 @@ type templateRow struct {
 	Cells  []templateCell `xml:"c"`
 }
 
+// XLSXTemplatePlace names the convention the asset's fixed area was drawn
+// with: the value sits beside the label (the default) or under it.
+type XLSXTemplatePlace string
+
+const (
+	PlaceRight XLSXTemplatePlace = "right"
+	PlaceBelow XLSXTemplatePlace = "below"
+)
+
 // XLSXTemplateFill is what one fill places into a template workbook: the
 // repeated table, the fields the asset's fixed area names, and the notes.
 // A fill whose table carries no columns places the fields and the notes only.
@@ -61,6 +70,10 @@ type XLSXTemplateFill struct {
 	Table  Table
 	Fields []XLSXTemplateField
 	Notes  []string
+	// Place is how the asset's fixed area pairs a label with its value.
+	// The empty value and PlaceRight fill the cell to the right of the
+	// label; PlaceBelow fills the cell under it, one row down, same column.
+	Place XLSXTemplatePlace
 }
 
 // XLSXTemplateField is one field the asset's fixed area must name: the
@@ -75,12 +88,13 @@ type XLSXTemplateField struct {
 // template's own form.
 //
 // The fields take the places the asset's fixed area names with the form
-// convention the asset itself carries: a cell whose text equals the field's
-// label names the label's place, and the value is written into the cell one
-// column to the right in the same row, replacing an empty cell only. The
-// label cells keep their text. Only the right-adjacent binding exists in this
-// increment: a label whose value place is below it (a vertical form) is not
-// bound and refuses as not named.
+// convention the fill declares: a cell whose text equals the field's label
+// names the label's place, and the value is written into the cell one column
+// to the right in the same row (the right convention, the default), or one
+// row under the label in the same column (the below convention), replacing
+// an empty cell only. The label cells keep their text. A right-adjacent fill
+// refuses a label whose value place is below it (a vertical form) as not
+// named rather than falling back to the other convention.
 func XLSXIntoTemplate(fill XLSXTemplateFill, template []byte) ([]byte, error) {
 	fail := func(format string, args ...any) ([]byte, error) {
 		return nil, invalidTemplate(format, args...)
@@ -95,6 +109,11 @@ func XLSXIntoTemplate(fill XLSXTemplateFill, template []byte) ([]byte, error) {
 	}
 	if len(fill.Table.Columns) == 0 && len(fill.Fields) == 0 {
 		return nil, fmt.Errorf("table has no columns")
+	}
+	switch fill.Place {
+	case "", PlaceRight, PlaceBelow:
+	default:
+		return nil, fmt.Errorf("unknown field place %q", fill.Place)
 	}
 	z, err := zip.NewReader(bytes.NewReader(template), int64(len(template)))
 	if err != nil {
@@ -395,8 +414,9 @@ type templatePendingLabel struct {
 }
 
 // templateValueWrite is one value the template's fixed area takes: where the
-// write lands (the row and the column beside the label) and the inline-string
-// cell that lands there, expressed the way appended rows are expressed.
+// write lands (the row and the column the fill's convention names beside or
+// under the label) and the inline-string cell that lands there, expressed the
+// way appended rows are expressed.
 type templateValueWrite struct {
 	Row  int
 	Col  int
@@ -404,15 +424,17 @@ type templateValueWrite struct {
 }
 
 // templateFieldWrites resolves every field to the write that places its value
-// beside the one cell that names it, refusing the fields the asset's fixed
-// area does not name for the right-adjacent convention.
+// in the place the fill's convention names beside or under the one cell that
+// names it, refusing the fields the asset's fixed area does not name for that
+// convention.
 func templateFieldWrites(fill XLSXTemplateFill, matches [][]templateLabelMatch, rows []templateRow, rowIndex map[int]int, shared []templateText, fail func(format string, args ...any) error) ([]templateValueWrite, error) {
+	below := fill.Place == PlaceBelow
 	var writes []templateValueWrite
 	claimed := map[string]bool{}
 	for i, field := range fill.Fields {
 		switch len(matches[i]) {
 		case 0:
-			return nil, fail("field %q is not named in the template; the form convention fills the cell to the right of the label it names", field.Label)
+			return nil, fail("field %q is not named in the template; the form convention fills the cell to the right of the label it names; the below convention is declared with -report-template-place below", field.Label)
 		case 1:
 		default:
 			return nil, fail("field %q is named by %d cells; the asset must name one place", field.Label, len(matches[i]))
@@ -423,26 +445,41 @@ func templateFieldWrites(fill XLSXTemplateFill, matches [][]templateLabelMatch, 
 			}
 		}
 		place := matches[i][0]
-		valueCol := place.col + 1
-		valueRef := columnName(valueCol) + strconv.Itoa(place.row)
+		valueRow, valueCol := place.row, place.col+1
+		if below {
+			// The label names the place above the value: one row down, in
+			// the label's own column.
+			valueRow, valueCol = place.row+1, place.col
+		}
+		valueRef := columnName(valueCol) + strconv.Itoa(valueRow)
 		if valueCol > maxTemplateColumns {
 			return nil, fail("the value cell %s beside field %q falls outside the worksheet's 16384-column limit", valueRef, field.Label)
 		}
-		if place.right == rightCellContent {
-			if templateCellBelowIsEmpty(rows, rowIndex, place.row, place.col, shared) {
-				// The asset's form leaves the value place below the label. This
-				// increment binds right-adjacent only, so the label is treated
-				// as not named.
-				return nil, fail("field %q is not named in the template; the form convention fills the cell to the right of the label it names", field.Label)
+		if below {
+			switch templateBelowPlace(rows, rowIndex, place.row, place.col, shared) {
+			case belowPlaceAbsent:
+				return nil, fail("field %q is on the last row; no place is under it", field.Label)
+			case belowPlaceContent:
+				return nil, fail("the value cell %s under field %q already carries content", valueRef, field.Label)
+			}
+		} else if place.right == rightCellContent {
+			if templateBelowPlace(rows, rowIndex, place.row, place.col, shared) == belowPlaceEmpty {
+				// The asset's form leaves the value place below the label: a
+				// vertical form, which the declared right convention does not
+				// bind. The caller declares the below convention instead.
+				return nil, fail("field %q is not named in the template; the form convention fills the cell to the right of the label it names; the below convention is declared with -report-template-place below", field.Label)
 			}
 			return nil, fail("the value cell %s beside field %q already carries content", valueRef, field.Label)
 		}
 		if claimed[valueRef] {
+			if below {
+				return nil, fail("the value cell %s is the place of two fields", valueRef)
+			}
 			return nil, fail("the value cell %s beside field %q already carries content", valueRef, field.Label)
 		}
 		claimed[valueRef] = true
 		writes = append(writes, templateValueWrite{
-			Row:  place.row,
+			Row:  valueRow,
 			Col:  valueCol,
 			Cell: fmt.Sprintf(`<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, valueRef, xmlEscape(field.Value.Display())),
 		})
@@ -456,14 +493,21 @@ func templateFieldWrites(fill XLSXTemplateFill, matches [][]templateLabelMatch, 
 	return writes, nil
 }
 
-// templateCellBelowIsEmpty reports whether the place directly below a cell is
-// blank: the sheet has a row under it, and that row carries no cell, or an
-// empty cell, in the same column. A vertical form leaves the value place
-// there instead of beside the label.
-func templateCellBelowIsEmpty(rows []templateRow, rowIndex map[int]int, row, col int, shared []templateText) bool {
+// The states the place under a label can be in.
+const (
+	belowPlaceAbsent  = iota // no row stands under the label: no place is under it
+	belowPlaceEmpty          // the row under the label leaves the column free: no cell there, or an empty one
+	belowPlaceContent        // the cell there carries text, a value, or a formula
+)
+
+// templateBelowPlace describes the cell directly below a cell: whether the
+// sheet has a row under it at all, and what that row's cell in the same
+// column holds. A vertical form leaves the value place there instead of
+// beside the label.
+func templateBelowPlace(rows []templateRow, rowIndex map[int]int, row, col int, shared []templateText) int {
 	i, ok := rowIndex[row+1]
 	if !ok {
-		return false
+		return belowPlaceAbsent
 	}
 	previous := 0
 	for _, c := range rows[i].Cells {
@@ -476,12 +520,16 @@ func templateCellBelowIsEmpty(rows []templateRow, rowIndex map[int]int, row, col
 				j++
 			}
 			if below == 0 {
-				return false
+				return belowPlaceContent
 			}
 		}
 		previous = below
-		if below != col {
+		if below < col {
 			continue
+		}
+		if below > col {
+			// The row's own cells passed the column: no cell stands there.
+			return belowPlaceEmpty
 		}
 		v := c.Value
 		if c.Type == "inlineStr" {
@@ -490,13 +538,16 @@ func templateCellBelowIsEmpty(rows []templateRow, rowIndex map[int]int, row, col
 		if c.Type == "s" {
 			idx, e := strconv.Atoi(v)
 			if e != nil || idx < 0 || idx >= len(shared) {
-				return false
+				return belowPlaceContent
 			}
 			v = shared[idx].value()
 		}
-		return v == "" && c.Formula == nil
+		if v == "" && c.Formula == nil {
+			return belowPlaceEmpty
+		}
+		return belowPlaceContent
 	}
-	return true
+	return belowPlaceEmpty
 }
 
 // Preserve original XML bytes between the token boundaries we change. The

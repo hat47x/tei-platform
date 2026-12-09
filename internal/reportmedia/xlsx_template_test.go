@@ -250,3 +250,97 @@ func TestXLSXIntoTemplateRefusesAVerticalFormAsNotNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// templateVerticalForm is a form template's fixed area drawn with the below
+// convention: label cells with the empty places under them, and the table's
+// header row lower down.
+func templateVerticalForm() string {
+	return `<row r="1"><c r="A1" t="inlineStr"><is><t>請求書</t></is></c></row>` +
+		`<row r="2"><c r="B2" t="inlineStr"><is><t>受注番号</t></is></c><c r="C2" t="inlineStr"><is><t>顧客名</t></is></c></row>` +
+		`<row r="3"/>` +
+		templateHeaderRow(4)
+}
+func TestXLSXIntoTemplateFillsTheFieldsUnderTheirLabels(t *testing.T) {
+	original := templateVerticalForm()
+	fields := []reportmedia.XLSXTemplateField{
+		{Label: "受注番号", Value: reportmedia.Value("A-100")},
+		{Label: "顧客名", Value: reportmedia.Null()},
+	}
+	fill := templateFill(templateTable(), fields, "note")
+	fill.Place = reportmedia.PlaceBelow
+	out, err := reportmedia.XLSXIntoTemplate(fill, templateWorkbook(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := xlsxSheet(t, out)
+	for _, s := range []string{
+		// The label cells keep their text; the values land in the places
+		// under them.
+		`<c r="B2" t="inlineStr"><is><t>受注番号</t></is></c>`,
+		`<c r="C2" t="inlineStr"><is><t>顧客名</t></is></c>`,
+		`<c r="B3" t="inlineStr"><is><t xml:space="preserve">A-100</t></is></c>`,
+		`<c r="C3" t="inlineStr"><is><t xml:space="preserve">(null)</t></is></c>`,
+		// The table and the notes land as before.
+		`<row r="5">`, `<row r="6">`, `r="A5" t="inlineStr"`, `r="B6" t="inlineStr"`,
+		`<row r="7"><c r="A7" t="inlineStr"><is><t xml:space="preserve">note</t></is></c></row>`,
+	} {
+		if !strings.Contains(sheet, s) {
+			t.Errorf("missing %q in %s", s, sheet)
+		}
+	}
+	if strings.Contains(sheet, "<dimension") {
+		t.Fatal("stale dimension retained")
+	}
+}
+func TestXLSXIntoTemplateBelowRefusesAPlaceThatCarriesContent(t *testing.T) {
+	// The label's value place under it carries text: the below convention
+	// replaces empty cells only, so the asset must be fixed.
+	original := `<row r="1"><c r="A1" t="inlineStr"><is><t>受注番号</t></is></c></row>` +
+		`<row r="2"><c r="A2" t="inlineStr"><is><t>前回値</t></is></c></row>` + templateHeaderRow(3)
+	fields := []reportmedia.XLSXTemplateField{{Label: "受注番号", Value: reportmedia.Value("A-100")}}
+	fill := templateFill(templateTable(), fields)
+	fill.Place = reportmedia.PlaceBelow
+	_, err := reportmedia.XLSXIntoTemplate(fill, templateWorkbook(original))
+	if !errors.Is(err, reportmedia.ErrInvalidTemplate) ||
+		!strings.Contains(err.Error(), `the value cell A2 under field "受注番号" already carries content`) {
+		t.Fatal(err)
+	}
+}
+func TestXLSXIntoTemplateBelowRefusesALabelOnTheLastRow(t *testing.T) {
+	// The label sits on the worksheet's last row, so no place is under it.
+	original := `<row r="1"><c r="A1" t="inlineStr"><is><t>顧客名</t></is></c></row>`
+	fields := []reportmedia.XLSXTemplateField{{Label: "顧客名", Value: reportmedia.Value("abc")}}
+	fill := templateFill(reportmedia.Table{}, fields)
+	fill.Place = reportmedia.PlaceBelow
+	_, err := reportmedia.XLSXIntoTemplate(fill, templateWorkbook(original))
+	if !errors.Is(err, reportmedia.ErrInvalidTemplate) ||
+		!strings.Contains(err.Error(), `field "顧客名" is on the last row; no place is under it`) {
+		t.Fatal(err)
+	}
+}
+func TestXLSXIntoTemplateRefusesAnUnknownPlace(t *testing.T) {
+	fill := templateFill(templateTable(), nil)
+	fill.Place = "under"
+	_, err := reportmedia.XLSXIntoTemplate(fill, templateWorkbook(templateHeader()))
+	if err == nil || !strings.Contains(err.Error(), `unknown field place "under"`) {
+		t.Fatal(err)
+	}
+}
+func TestXLSXIntoTemplateBelowKeepsEveryOtherEntryByteForByte(t *testing.T) {
+	input := templateWorkbook(templateVerticalForm())
+	fields := []reportmedia.XLSXTemplateField{
+		{Label: "受注番号", Value: reportmedia.Value("A-100")},
+		{Label: "顧客名", Value: reportmedia.Null()},
+	}
+	fill := templateFill(templateTable(), fields, "note")
+	fill.Place = reportmedia.PlaceBelow
+	out, err := reportmedia.XLSXIntoTemplate(fill, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml"} {
+		if xlsxEntry(t, input, name) != xlsxEntry(t, out, name) {
+			t.Error(name)
+		}
+	}
+}

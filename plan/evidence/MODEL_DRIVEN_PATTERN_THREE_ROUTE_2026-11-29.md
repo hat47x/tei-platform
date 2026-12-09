@@ -709,6 +709,41 @@ ok  tei/reference/model-driven-pattern/verification  12.719s
 
 **受入条件（Codex提示）の確認**: 同じ実行経路で、古い明細を拒否でき、確定した保存はreceiptで再照会できる——両方とも実測で満たした。
 
+### 7.28 期待状態の比較を水準ごとに測る（2026-12-09 追加）
+
+```text
+$ TEI_TEST_POSTGRES_DSN='postgres://…/postgres?sslmode=disable' \
+  go test ./tools/reference-expected-state-concurrency -count=1 -v -timeout 120s
+--- PASS: TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange (2.94s)
+--- PASS: TestExpectedStateUnderSerializableSurfacesTheConcurrentChange (1.45s)
+--- PASS: TestExpectedStateSurvivesADisconnectedWriter (0.96s)
+--- PASS: TestExpectedStateThreeWritersFromTheSameRead (1.25s)
+--- PASS: TestRepeatableReadReaderSeesTheSnapshotConsistentPast (1.53s)
+```
+
+**4つの新観測**（既定水準の2書込競合に加えて）:
+
+| ケース | 観測 | 意味 |
+| --- | --- | --- |
+| REPEATABLE READ | 単一文の防具は静かな0行ではなく **40001 serialization failure** で拒む | 同時変更を「することなし」と読み違えない。呼出し者は再読取して再試行する |
+| SERIALIZABLE | 同じ形の明示的拒否（40001） | 単一文の防具の答えは READ COMMITTED の答えであり、それ以外の水準では拒否が可視になる |
+| 読取後の接続切断 | **何も残さない**。サーバーのロールバックが次の書込の期待状態を保つ | 中途切断は「書いたか分からない」を作らない |
+| 3書込同時 | **勝者はちょうど1つ**。他の2つは0行 | 二書込の観測は3書込にもそのまま伸びる |
+
+**読取りスナップショットの整合**: REPEATABLE READ の読者は同時確定の後も古い値を見る（一貫した過去）。生の読者は確定した変更を見る。**複数文にまたがる判断は一貫だが古い**——これが、期待状態の防具を単一文に保つ理由の実測裏付けである。
+
+## 7.29 残る判断項目の所有者判断材料（2026-12-09 追加）
+
+**出所**: 方針確認の委任。Codex CLI（GPT-6.2-Sol）は利用枠切れ（2026-12-13 まで）のため、要求ロールを保ったまま crowllm/z-ai/glm-5.3-flash へ差し替えて取得した。**上位モデルによる追認は未了**であり、以下はすべて未採択の所有者判断材料である。
+
+| 判断 | 提案 | 提案の要点（材料） |
+| --- | --- | --- |
+| U19 未知のApplication | (a) 3投影にも APPLICATION_NOT_FOUND を適用し v1 を切る | 未知の選択子を空でなくエラーにする前例は5つ揃い（application-api・operation-api・screen・documentdraft）、3投影だけが例外。exit 0→1 は CLI出力契約 §5 の版上げ変更 |
+| U5 受信確認の結合 | (b) 結ばず「外部の受信は未保証」を契約に明文化 | receipt は不変の確定証拠。receiverAck 欄を足すと確定後に書き換わる欄が入り証拠性が弱る。orphaned（受信側だけ承認）の表現も保てる |
+| U10 DDL生成 | (b) 適用せず proposed を契約面へ昇格、blocked を error へ | TEI がDDLを適用すると authority limit（a-plan-is-not-evidence…）を折る。blocked は「宣言した意味が物理で表現不能」と構造的に確定した状態。validate の重大度変更は CLI契約 §5 の版規則に従う |
+| U12 OperationID 昇格 | (b) 標準昇格は見送り、receipt 経路の観測として契約面に置く | 導出操作は receipt 経路に未接続（契約が理由付きで名指し済み）。要求を満たす経路が無い今、operationIdentity: required は「空の防具」になる。U9 の採択済み方針と同じ構造 |
+| U13〜U18 宣言の置き場所 | (b) 新しいProvider契約として別に持つ（既存語彙を参照、新言語は作らない） | 宛先・host は environment ごとに値が変わる（意味と接続は粒度が違う）。実アドレスの正本は既にホスト側 catalog にある（宣言は論理IDのみ）。最初の一歩は U18 の `source: environment-grant` 解決 |
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

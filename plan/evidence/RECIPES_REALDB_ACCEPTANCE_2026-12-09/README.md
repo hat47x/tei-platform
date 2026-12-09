@@ -41,6 +41,20 @@ SKIP は成功ではないという規則（stock-ledger README）に従い、DS
 - **宣言の無いData（`stock.warehouse`）は `undeclared` として数えられる。** 導出はされるが設計が名指していないDataが報告から消えないことは、#7800までの「黙って消えない」規則と同じである。
 - **実DBと実CLIの両方を通る一つの受入**で、投影が意味の正本（実Workspaceの宣言）と実DBの実体（DDL）の両方に結びつくことを確認した。
 
+## 4.5 出荷例 `shop-catalog` でも同じ規則を検収（追記）
+
+実DB契約を持つもう一つの実Workspace（出荷例 `shop_catalog`）でも同じ投影を検収した。`shop-catalog` は実DBを必要としないWorkspaceであるため、本検収の実DB部分と対になる、**実DBなしの実Workspace**での観測である。
+
+| 欄 | 実測（`raw/recipes-shop-catalog.json`） |
+| --- | --- |
+| 構成 | **3 Data すべて `usable`**（`shop.order`・`shop.order_line`・`shop.product`） |
+| 操作 | 計12件（各Dataに `list`・`read`・`create`・`update`） |
+| `unreached` | 0件 |
+| `proposals` | 0件 |
+| `undeclared` | 0件（3 Data すべて宣言済み） |
+| 決定性 | 2回実行で同一バイト |
+
+**意味**: 2つの実Workspace（stock-ledger は実DB受入済み、shop-catalog は実DB契約を持つ出荷例）で、同じ規則v6が同じ形で返ることを実測。**宣言が完全なWorkspaceでは提案が空、宣言の無いDataは `undeclared` に数える**という規則の振る舞いが、Workspaceの違いで一貫している。
 ## 5. この検収が示さないこと
 
 - **実行許可。** `usable` は「`list` と `read` が導出された」以上の意味を持たない。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。

@@ -73,13 +73,14 @@ func writeReadMedium(
 	format string,
 	book bool,
 	issuedAt string,
+	place reportmedia.XLSXTemplatePlace,
 ) (int, error) {
 	var rendered reportmedia.Rendered
 	var err error
 	handled := false
 	if format == reportmedia.FormatXLSX {
 		var filled []byte
-		filled, handled, err = renderXLSXIntoDeclaredTemplate(document, root)
+		filled, handled, err = renderXLSXIntoDeclaredTemplate(document, root, place)
 		if handled && err == nil {
 			rendered = reportmedia.Rendered{Bytes: filled, MediaType: reportmedia.MediaTypeXLSX, Format: reportmedia.FormatXLSX}
 		}

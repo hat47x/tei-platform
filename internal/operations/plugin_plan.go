@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -27,6 +28,8 @@ const (
 	PlanActionDeleteData  = "delete-data"
 	PlanActionConvertData = "convert-data"
 	PlanActionUpdate      = "update"
+	PlanActionEnable      = "enable"
+	PlanActionInstall     = "install"
 )
 
 // PlanActions returns the closed set in report order. `tei commands` advertises
@@ -34,7 +37,8 @@ const (
 func PlanActions() []string {
 	return []string{
 		PlanActionDisable, PlanActionRemove, PlanActionDeleteData,
-		PlanActionConvertData, PlanActionUpdate,
+		PlanActionConvertData, PlanActionUpdate, PlanActionEnable,
+		PlanActionInstall,
 	}
 }
 
@@ -171,10 +175,15 @@ type Plan struct {
 
 	Requested PlanRequested `json:"requested"`
 
-	Candidates                    []string       `json:"candidates"`
-	Additional                    []string       `json:"additional"`
-	Unchanged                     []string       `json:"unchanged"`
-	OptionalFeaturesLost          []string       `json:"optionalFeaturesLost"`
+	Candidates           []string `json:"candidates"`
+	Additional           []string `json:"additional"`
+	Unchanged            []string `json:"unchanged"`
+	OptionalFeaturesLost []string `json:"optionalFeaturesLost"`
+	// OptionalFeaturesGained is what the environment gains when the plan adds a
+	// plugin to the selection (enable, install). Losing and gaining are
+	// separate fields: a caller that reads one mixed field cannot tell which
+	// way the change goes.
+	OptionalFeaturesGained        []string       `json:"optionalFeaturesGained"`
 	OptionalDependencyNotModelled bool           `json:"optionalDependencyNotModelled"`
 	Unresolved                    []string       `json:"unresolved"`
 	Cycles                        []string       `json:"cycles"`
@@ -214,6 +223,9 @@ type PluginPlanInput struct {
 	Lock *plugin.Lock
 	// TargetLock is the target resolved plugin lock; required by update.
 	TargetLock *plugin.Lock
+	// Incoming is the verified SB-1 package an install plan would add. It must
+	// carry Verified: a plan is never built from bytes the verifier refused.
+	Incoming *plugin.PackageVerification
 	// SourceFingerprint is the Workspace/Source fingerprint the plan was read
 	// at, when the caller has one. It rides in the snapshot so an applier can
 	// detect a Source that moved after the plan.
@@ -394,6 +406,7 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		Additional:                    []string{},
 		Unchanged:                     []string{},
 		OptionalFeaturesLost:          []string{},
+		OptionalFeaturesGained:        []string{},
 		OptionalDependencyNotModelled: true,
 		Unresolved:                    []string{},
 		Cycles:                        []string{},
@@ -447,6 +460,12 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		planDataChange(&plan, g, active, runtimeKind, in.Plugin, in.Action)
 	case PlanActionUpdate:
 		planUpdate(&plan, g, active, runtimeKind, plugins, in)
+	case PlanActionEnable:
+		planEnable(&plan, active, catalog, env, plugins, in.Plugin)
+	case PlanActionInstall:
+		if err := planInstall(&plan, active, catalog, env, in); err != nil {
+			return Plan{}, err
+		}
 	}
 
 	if in.Lock != nil {
@@ -457,6 +476,154 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 
 	finishPlan(&plan)
 	return plan, nil
+}
+
+// planEnable plans returning a declared-but-unselected plugin to the
+// environment's selection: the inverse of disable. The answer comes from the
+// same scoped resolution the resolver and the lock use, so what enable joins is
+// what running with it selected would actually resolve.
+func planEnable(plan *Plan, active map[string]bool, catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition, target core.CanonicalID) {
+	tid := string(target)
+	refuse := func(reason PlanReason) {
+		plan.Reasons = append(plan.Reasons, reason)
+	}
+	var definition plugin.Definition
+	found := false
+	for _, p := range plugins {
+		if string(p.ID) == tid {
+			definition = p
+			found = true
+			break
+		}
+	}
+	if !found {
+		refuse(planReason(PlanReasonPluginNotDeclared, tid, "plugin "+tid+" is not declared"))
+		return
+	}
+	if active[tid] {
+		refuse(planReason(PlanReasonEnvNotSelected, tid, "plugin "+tid+" is already active in this environment"))
+		return
+	}
+	// The selection the enable would produce: this environment plus the target
+	// at the major it declares.
+	withTarget := env
+	withTarget.Plugins = append(append([]environment.ExtensionRequirement(nil), env.Plugins...),
+		environment.ExtensionRequirement{ID: target, CompatibleMajor: declaredMajor(definition.Version)})
+	resolved, err := catalog.ResolveEnvironmentScoped(withTarget)
+	if err != nil {
+		for _, diagnostic := range plugin.ResolveDiagnostics(err) {
+			refuse(planReason(PlanReasonDependencyUnresolved, string(diagnostic.Subject), diagnostic.Message))
+		}
+		if len(plan.Reasons) == 0 {
+			refuse(planReason(PlanReasonDependencyUnresolved, tid, err.Error()))
+		}
+		return
+	}
+	var additional []string
+	for _, ident := range resolved.Plugins {
+		if !active[string(ident.ID)] {
+			additional = append(additional, string(ident.ID))
+		}
+	}
+	sort.Strings(additional)
+	plan.Candidates = append([]string{tid}, additional...)
+	plan.Additional = additional
+	plan.Unchanged = unchangedFrom(active, append(additional, tid))
+	// The capability set the selection gains, from the same resolution.
+	current, _ := catalog.ResolveEnvironmentScoped(env)
+	plan.OptionalFeaturesGained = capabilityGained(current, resolved)
+	plan.RestartRequired = builtinCandidates(append(additional, tid), runtimeKindByID(plugins))
+	plan.ConfirmationRequired = true
+}
+
+// planInstall plans adding a verified package from outside the Workspace to the
+// environment. The package is never added silently: the plan reports what the
+// selection would resolve with it present, and refuses an identity the
+// Workspace already declares.
+func planInstall(plan *Plan, active map[string]bool, catalog plugin.Catalog, env environment.Environment, in PluginPlanInput) error {
+	incoming := in.Incoming
+	if incoming == nil || !incoming.Verified || incoming.Definition == nil {
+		return fmt.Errorf("install plan requires a verified package: the plan is never built from bytes the verifier refused")
+	}
+	tid := string(incoming.Definition.ID)
+	refuse := func(reason PlanReason) {
+		plan.Reasons = append(plan.Reasons, reason)
+	}
+	for _, p := range catalog.Plugins {
+		if string(p.ID) == tid {
+			refuse(planReason(PlanReasonPlanTampered, tid, "plugin "+tid+" is already declared at "+p.Version+"; install would repeat the declaration"))
+			return nil
+		}
+	}
+	augmented := plugin.Catalog{
+		Plugins: append(append([]plugin.Definition(nil), catalog.Plugins...), *incoming.Definition),
+		Bundles: append([]plugin.Bundle(nil), catalog.Bundles...),
+	}
+	withIncoming := env
+	withIncoming.Plugins = append(append([]environment.ExtensionRequirement(nil), env.Plugins...),
+		environment.ExtensionRequirement{ID: incoming.Definition.ID, CompatibleMajor: declaredMajor(incoming.Definition.Version)})
+	resolved, err := augmented.ResolveEnvironmentScoped(withIncoming)
+	if err != nil {
+		for _, diagnostic := range plugin.ResolveDiagnostics(err) {
+			refuse(planReason(PlanReasonDependencyUnresolved, string(diagnostic.Subject), diagnostic.Message))
+		}
+		if len(plan.Reasons) == 0 {
+			refuse(planReason(PlanReasonDependencyUnresolved, tid, err.Error()))
+		}
+		return nil
+	}
+	var additional []string
+	for _, ident := range resolved.Plugins {
+		if !active[string(ident.ID)] {
+			additional = append(additional, string(ident.ID))
+		}
+	}
+	sort.Strings(additional)
+	plan.Candidates = append([]string{tid}, additional...)
+	plan.Additional = additional
+	plan.Unchanged = unchangedFrom(active, append(additional, tid))
+	current, _ := catalog.ResolveEnvironmentScoped(env)
+	plan.OptionalFeaturesGained = capabilityGained(current, resolved)
+	plan.RestartRequired = builtinCandidates(append(additional, tid), runtimeKindByID(augmented.Plugins))
+	plan.ConfirmationRequired = true
+	return nil
+}
+
+// capabilityGained names the capability keys the new resolution carries that
+// the current one does not. Losing and gaining are separate facts in separate
+// fields.
+func capabilityGained(current, resolved plugin.ResolvedSet) []string {
+	held := map[string]bool{}
+	for _, rc := range current.Capabilities {
+		held[capabilityKeyString(rc)] = true
+	}
+	var out []string
+	for _, rc := range resolved.Capabilities {
+		key := capabilityKeyString(rc)
+		if !held[key] {
+			out = append(out, key)
+		}
+	}
+	return sortedUnique(out)
+}
+
+func capabilityKeyString(rc plugin.ResolvedCapability) string {
+	return string(rc.Capability.Kind) + " " + string(rc.Capability.ID)
+}
+
+// declaredMajor returns the major of a declared version string. An
+// unparseable version yields 0, which the resolver treats as no constraint on
+// the major — the same leniency the environment selection itself shows.
+func declaredMajor(version string) int {
+	dot := strings.IndexByte(version, '.')
+	if dot <= 0 {
+		return 0
+	}
+	major, err := strconv.Atoi(version[:dot])
+	if err != nil {
+		return 0
+	}
+	return major
 }
 
 // planStopClosure computes the candidate set for disable/remove: the target
@@ -640,6 +807,7 @@ func finishPlan(plan *Plan) {
 	plan.Additional = sortedUnique(plan.Additional)
 	plan.Unchanged = sortedUnique(plan.Unchanged)
 	plan.OptionalFeaturesLost = sortedUnique(plan.OptionalFeaturesLost)
+	plan.OptionalFeaturesGained = sortedUnique(plan.OptionalFeaturesGained)
 	plan.Unresolved = sortedUnique(plan.Unresolved)
 	plan.Cycles = sortedUnique(plan.Cycles)
 	plan.RestartRequired = sortedUnique(plan.RestartRequired)
@@ -670,6 +838,7 @@ func finishPlan(plan *Plan) {
 	plan.Additional = nonNilStrings(plan.Additional)
 	plan.Unchanged = nonNilStrings(plan.Unchanged)
 	plan.OptionalFeaturesLost = nonNilStrings(plan.OptionalFeaturesLost)
+	plan.OptionalFeaturesGained = nonNilStrings(plan.OptionalFeaturesGained)
 	plan.Unresolved = nonNilStrings(plan.Unresolved)
 	plan.Cycles = nonNilStrings(plan.Cycles)
 	plan.RestartRequired = nonNilStrings(plan.RestartRequired)

@@ -1,0 +1,15 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "latency_workload",
+  "components": [
+    {"id": "latency.api", "kind": "service", "instances": 2}
+  ],
+  "stores": [
+    {"id": "latency.audit", "kind": "relational", "engine": "postgres"}
+  ],
+  "requirements": [
+    {"id": "latency", "category": "latency", "statement": "p95 30 ms per request"},
+    {"id": "security", "category": "security-compliance", "statement": "data encrypted at rest with a managed key"}
+  ],
+  "requiredTargets": ["aws", "gcp", "onprem"]
+}

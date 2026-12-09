@@ -8,6 +8,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/operations"
 
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
@@ -179,14 +180,18 @@ func persistenceForApplication(mappings []persistence.Mapping, app application.A
 }
 
 // checkSurfaceTargets verifies that every operation names a data the
-// application can reach through the mappings it may use. The derivation builds
-// the surface from those mappings, so a mismatch means the surface and the
-// persistence disagree.
+// application can reach. A derived operation must be reachable through the
+// persistence mappings the application may use; the derivation builds it from
+// those mappings, so a mismatch means the surface and the persistence disagree.
+// A declared operation is authored: its basis names a declared Pattern, and the
+// reachability is checked against that declaration instead (a reference read
+// through a declared relation needs no persistence mapping of its own).
 func checkSurfaceTargets(world ir.World, app application.Application, artifacts []Artifact) []Finding {
 	reachable := map[core.CanonicalID]bool{}
 	for _, mapping := range persistenceForApplication(world.Persistence, app) {
 		reachable[mapping.SemanticData] = true
 	}
+	claims := operations.DeclaredPatternClaims(world, app)
 	var findings []Finding
 	for _, artifact := range artifacts {
 		if artifact.Kind != string(KindOperationSurface) {
@@ -197,13 +202,32 @@ func checkSurfaceTargets(world ir.World, app application.Application, artifacts 
 			continue
 		}
 		for _, operation := range payload.Operations {
-			if !reachable[core.CanonicalID(operation.Target)] {
-				findings = append(findings, Finding{
-					Code:    FindingSurfaceTargetUnreachable,
-					Subject: operation.ID,
-					Detail:  "the application can not reach " + operation.Target,
-				})
+			if reachable[core.CanonicalID(operation.Target)] {
+				continue
 			}
+			if operation.Origin == "declared" {
+				declared := false
+				for _, claim := range claims {
+					if operations.MatchesDeclaredClaim(operation, claim) {
+						declared = true
+						break
+					}
+				}
+				if declared {
+					continue
+				}
+				findings = append(findings, Finding{
+					Code:    FindingSurfaceDeclaredBasisUnknown,
+					Subject: operation.ID,
+					Detail:  "declared operation basis " + operation.Basis + " does not match an authored pattern claim",
+				})
+				continue
+			}
+			findings = append(findings, Finding{
+				Code:    FindingSurfaceTargetUnreachable,
+				Subject: operation.ID,
+				Detail:  "the application can not reach " + operation.Target,
+			})
 		}
 	}
 	return findings
