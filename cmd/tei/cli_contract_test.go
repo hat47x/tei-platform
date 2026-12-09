@@ -29,6 +29,19 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 				}
 				break
 			}
+			if cmd.Name == "decide" || cmd.Name == "decisions" {
+				// Order 6 of #6961 moved the decision responses into the same
+				// envelope: the response version is v1 while the report inside
+				// result keeps the fields it printed before.
+				want := decideResponseSchemaVersion
+				if cmd.Name == "decisions" {
+					want = decisionsResponseSchemaVersion
+				}
+				if cmd.SchemaVersion != want {
+					t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
+				}
+				break
+			}
 			// A subcommand's schema joins its words with "-" (model locate ->
 			// tei.cli.model-locate/v0); model catalog keeps its older name.
 			want := "tei.cli." + strings.ReplaceAll(cmd.Name, " ", "-") + "/v0"
@@ -91,6 +104,18 @@ func TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion(t *testing.T) {
 			// advertised version is the envelope's v1, not the identity record's
 			// v0.
 			if cmd.SchemaVersion != versionResponseSchemaVersion {
+				t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
+			}
+			continue
+		}
+		if cmd.Name == "decide" || cmd.Name == "decisions" {
+			// Order 6 of #6961 moved the decision responses into the result
+			// envelope, so the advertised version is the envelope's v1.
+			want := decideResponseSchemaVersion
+			if cmd.Name == "decisions" {
+				want = decisionsResponseSchemaVersion
+			}
+			if cmd.SchemaVersion != want {
 				t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
 			}
 			continue
