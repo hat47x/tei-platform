@@ -29,6 +29,8 @@
 
 | 文書 | 対象 |
 | --- | --- |
+| [`OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md`](OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md) | 運用手順書を知識資産として識別し、Workspaceの宣言と双方向に照合し、仕様発掘の候補・`tei-scenario-md`の試験案・生成AIの根拠を返す`tei operations-manual`の設計と限界。すべて読取り専用の提案で、受理・実行ではない（実装済みの一断面）。 |
+| [CROSS_CUTTING_CONCERN_CHAIN_2026-12.md](CROSS_CUTTING_CONCERN_CHAIN_2026-12.md) | 認証・認可・検査・監査・通知・計測・取引を既存境界への型付き貢献として適用する横断関心チェーンの契約。語彙・順序・失敗の扱い、既存adapter・jsonl・実PostgreSQL取引の再利用、受入差分の引渡し、限界と未決事項を定める。実装は`internal/concern`（PR #8001、main未統合）、通知配送・外部計測・製品CLI入口は未接続 |
 | [`REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md`](REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md) | 組織規程・業務方針・内部統制・適用範囲・期限付き例外・承認のTEIモデルと実行方式。Readerが事実を読み、モデルの決定表が判断する分離、期限切れ例外を覆いにしない優先順位、宣言された`binding`だけを辿る変更影響、製品Validatorを使う事前検証、付与・失効・延長・期限の遷移と冪等。例と参照実装が動き、実DB・実承認権限・製品CLIは未接続（§7に検証範囲、§8に残作業） |
 | [`INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md`](INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md) | 非機能要件シートから構成案・構成図・対象別生成物を作り、既存資産を読み戻す参照スライスと、生成器・取り込み器を任意の単位として明示選択する境界。判定は宣言表に基づき測定ではない。生成は配備でなく、取り込みは権威の移転でない。TEIの実行時経路とCapabilityKindの追加は未実装・未決。 |
 | [`REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md`](REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md) | 帳票・Excel・PDF・印刷・書籍を、解決済み投影から作る媒体中立の文書と二つの媒体Rendererへ分ける設計。改ページ・見出し繰返しは宣言を写し、空と未取得を区別し、書体が運べない文字は拒否する。`tei view -format xlsx\|pdf`の初版が動く（#3815/#1130/#5846/#3827/#5864、実装中）。 |
