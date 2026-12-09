@@ -1,6 +1,8 @@
 package operations
 
 import (
+	"reflect"
+	"sort"
 	"testing"
 
 	"tei/internal/ir"
@@ -78,15 +80,50 @@ func TestTheStockLedgerDeclaresRelatedUpdateEffects(t *testing.T) {
 		t.Fatal("the contract carries no attribute contract")
 	}
 	effects := contract.AttributeContract.RelatedUpdateEffects
-	if effects.State != attributeFacetDeclared || len(effects.Rules) != 1 {
+	if effects.State != attributeFacetDeclared || len(effects.Rules) == 0 {
 		t.Fatalf("relatedUpdateEffects=%+v", effects)
 	}
-	rule := effects.Rules[0]
-	if rule.ID != "stock.movement.records_on_hand" || rule.OnCapability != "stock.movement.record" ||
-		rule.Stage != "in-transaction" || rule.EffectKind != "update" ||
-		rule.EffectData != "stock.stock_item" || rule.ViaCapability != "stock.stock_item.apply_movement" ||
-		rule.OnFailure != "reject" {
-		t.Fatalf("rule=%+v; want the example's effect-rule", rule)
+	// The expected rules are read from the World declarations, not from a fixed
+	// count: another lane can add an effect rule to this example without making
+	// this test fail for the wrong reason (it did once: stock.movement.fulfills_waiting
+	// was added after the first version of this test).
+	var declared []DeclaredEffectRule
+	for _, namespace := range loaded.World.Semantics {
+		for _, rule := range namespace.EffectRules {
+			if string(rule.OnCapability) != contract.Binding {
+				continue
+			}
+			declared = append(declared, DeclaredEffectRule{
+				ID:            rule.ID,
+				OnCapability:  rule.OnCapability,
+				Stage:         rule.Stage,
+				EffectKind:    string(rule.EffectKind),
+				EffectData:    rule.EffectData,
+				ViaCapability: rule.ViaCapability,
+				OnFailure:     rule.OnFailure,
+			})
+		}
+	}
+	sort.Slice(declared, func(i, j int) bool { return declared[i].ID < declared[j].ID })
+	if !reflect.DeepEqual(effects.Rules, declared) {
+		t.Fatalf("relatedUpdateEffects=%+v, want the declarations %+v", effects.Rules, declared)
+	}
+	// Anchor one rule by name and fields so the comparison above cannot pass by
+	// copying whatever the projection produced without the declaration being read.
+	found := false
+	for _, rule := range effects.Rules {
+		if rule.ID != "stock.movement.records_on_hand" {
+			continue
+		}
+		found = true
+		if rule.OnCapability != "stock.movement.record" || rule.Stage != "in-transaction" ||
+			rule.EffectKind != "update" || rule.EffectData != "stock.stock_item" ||
+			rule.ViaCapability != "stock.stock_item.apply_movement" || rule.OnFailure != "reject" {
+			t.Fatalf("rule=%+v; want the example's declared effect-rule", rule)
+		}
+	}
+	if !found {
+		t.Fatal("the example's stock.movement.records_on_hand rule is missing")
 	}
 	// The effects are an operation-level facet: per-attribute facets still carry
 	// only the relation's on-delete state, never an effect list.
