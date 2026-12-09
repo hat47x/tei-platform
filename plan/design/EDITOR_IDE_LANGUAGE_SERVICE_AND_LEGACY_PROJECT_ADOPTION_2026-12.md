@@ -160,7 +160,7 @@ CLI入口（`tei rename-plan -apply`）は動いた。実IDE経由の適用は�
 4. **計画はエディタのバッファに対して算出する。** diskのbytesではなく、didOpen/didChangeで保持している本文から計画する（Adapterは既に本文を保持する）。stale拒否（`ApplyRename` の `stale_plan`）の相当は、**計画を返す前に算出し直す**ことで満たされる。適用の瞬間にdiskが変わる道はエディタの保存であり、そこはエディタ自身の競合検出に任せる。
 5. **`Uncovered` がある計画はWorkspaceEditへ写さない。** 部分的な適用は、Subjectが二つの綴りで呼ばれるSourceを残す。`Complete: false` なら、未収載の場所を読むようエディタへ答える（計画は提示するが、applyEditは頼まない）。
 
-実行する環境が用意できた時点で、最初に確かめるのは**計画からWorkspaceEditへの写し**である（バイト区間から位置への変換は既存の `rangeToLSP` と同じ写像）。次に、実エディタでのF2が `applyEdit` を受け取り、バッファが変わることを確かめる。
+**計画からWorkspaceEditへの写しは確かめた**：`planToWorkspaceEdit` が、完全な計画をURI順のdocumentChangesへ写す（各編集は計画のTextからToへの置換）。**部分的な計画は写さない** — 適用するとSubjectが二つの綴りで呼ばれるSourceが残るため、変換が拒む（実測： 試験が拒否を確かめる）。範囲は計画と同じbytesから計算されるので、offsetsが別のbytesを指すことはない。**次に確かめるのは、実エディタでのF2が `applyEdit` を受け取り、バッファが変わること**である。
 
 #### 5.4.1 失敗契約のC#への写し方（設計・未検証）
 
