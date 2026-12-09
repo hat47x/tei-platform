@@ -218,8 +218,8 @@ Owner 判断を待たずに確かめられる部分から着手し、**汎用 Ad
 | 実 PostgreSQL での create/duplicate/期待状態CAS | **動く** | `postgres_test.go`（17.12、日本語ロケール） |
 | Studio 入口 → 実 PostgreSQL の縦 | **動く** | `internal/studiohost/end_to_end_postgres_test.go` |
 | Studio の `-write-dsn` 合成 | **動く**（起動まで実測） | `cmd/tei-studio/write_composition.go` |
-| Studio の Wails Bridge メソッド | **提案中**（#7122） | `ExecuteDerivedOperation` |
-| **画面（renderer）からの実行** | **未実装** | `main.js` に実行操作が無い |
+| Studio の Wails Bridge メソッド | **動く** | `ExecuteDerivedOperation`。#7122 で統合済み。露出分類と件数（20→21メソッド）の4検査を追随させた |
+| 画面（renderer）からの実行 | **動く** | `main.js` が実行UI（業務キー＋範囲内の入力欄と実行ボタン）を出し、`planDerivedRun` で業務拒否と失敗を区別して表示する（#7270・#7563）。実Chromiumでの実行→実PostgreSQLへのINSERT→独立読取を実測（#7357・#7801） |
 | **`save_collection` の実行** | **拒否する**（実装しない） | `declared_requirements_test.go`。`detailGuard`/`receipt` を宣言した能力を拒否 |
 
 **語彙の問題（実測）。** Adapter は結末の語を既定値（`created`/`updated`/`conflict`/`duplicate`）で持ち、Host が上書きできる。しかし実在の契約は語が揃っていない。
@@ -232,7 +232,7 @@ Owner 判断を待たずに確かめられる部分から着手し、**汎用 Ad
 | `reference/model-driven-pattern` | `school.student.save` | **`saved`** / `conflict` | **足りない**（既定は `updated`） |
 | `reference/model-driven-pattern` | `school.enrollment.save_all` | `saved` / `conflict` | 実装対象外（`detailGuard`/`receipt`） |
 
-Adapter は**宣言外の語を拒否する**（黙って別の語を返さない）ので、既定のままでは2つの作業領域の update が実行できない。実行には Host が語彙を設定する必要がある。**語彙を宣言から自動で選ぶ実装は未着手**であり、これは「単一の正解語」が無いため設計判断を含む（`saved` と `cancelled` のどちらも業務的には正しい）。
+Adapter は**宣言外の語を拒否する**（黙って別の語を返さない）ので、既定のままでは2つの作業領域の update が実行できない。実行には Host が語彙を設定する必要がある。**語彙を宣言から選ぶ実装は、実験として実装済みで実在Fixtureに対して動いた**（#7801。規則: 拒否語は create なら duplicate・update なら conflict、成功語は宣言順で最初の非拒否語）。ただし**採用は未決**である——位置規則が業務として正しいかは Owner の判断であり、saved と cancelled のどちらも業務的には正しいため「単一の正解語」は無い。
 
 **束縛の実測値。** `reference/model-driven-pattern/workspace` の導出は75操作で、うち結線ありは**9件**（create 3・update 3・save_collection 3、対象は `school.student` と `school.course`）。残る**30件の create/update は未結線**である。したがって「全書込みが未結線」ではなく、**結線済み9件・未結線30件**が現状の正確な記述である。
 ### 結線済み9件のうち、契約が実行を許すのは4件（2026-12-05 実測）
