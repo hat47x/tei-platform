@@ -18,11 +18,21 @@ ROOT = Path(__file__).resolve().parent.parent
 HEALTH = ROOT / '.github/workflows/tei-repository-health-manual.yml'
 SMOKE = ROOT / '.github/workflows/tei-runner-smoke-manual.yml'
 AUTO_HEALTH = ROOT / '.github/workflows/tei-repository-health-ci.yml'
+DOCS_PLAN = ROOT / '.github/workflows/tei-docs-plan-ci.yml'
 REMOTE_URL = 'https://github.com/hat47x/tei-platform.git'
 PER_SHA_GROUP = ('tei-health-${{ github.event_name }}-'
                  '${{ github.event.pull_request.number || github.sha }}')
 CANCEL_EXPRESSION = "${{ github.event_name == 'pull_request' }}"
 CANCEL_ONLY_PULL_REQUEST = 'cancel-in-progress: ' + CANCEL_EXPRESSION
+
+# The two path rules that let a docs/plan-only change skip the heaviest lane
+# (#7070). They are pinned exactly, including the absence of '**/*.md':
+# .md files outside plan/ and docs/ are workspace declarations that Go tests
+# read (measured: testdata/** holds .tei.md sources), so ignoring that pattern
+# would stop the full run for a change the tests can catch.
+DOCS_ONLY_IGNORES = ("    paths-ignore:\n"
+                     "      - 'plan/**'\n"
+                     "      - 'docs/**'\n")
 
 
 # The workflow scripts print Japanese, and subprocess with text=True decodes
@@ -184,10 +194,93 @@ def push_path_errors(source):
         failures.append('only pull_request runs may be cancelled')
     if 'ls-remote' in source:
         failures.append('push checks must not depend on the live remote main')
-    if '\n  push:\n    branches: [main]\n' not in source:
-        failures.append('push trigger must stay main-only')
+    # The push trigger must stay main-only AND keep skipping docs/plan-only commits
+    # (#7070). Both are one expectation because dropping either silently changes
+    # which lane a push occupies.
+    expected_push = '\n  push:\n    branches: [main]\n' + DOCS_ONLY_IGNORES
+    if expected_push not in source:
+        failures.append('push trigger must stay main-only and keep the docs/plan-only exclude')
     if source.count('concurrency:') != 1:
         failures.append('concurrency must be declared once at the workflow level')
+    return failures
+
+
+def _path_entries(source):
+    """Return the entries declared under every `paths:` in a workflow."""
+    entries = []
+    # `[ \t]` rather than `\s`: `\s` also matches newlines, which lets the block
+    # continue past its own list and swallow the later `- name:` steps.
+    for block in re.findall(r'(?m)^[ \t]+paths:\n((?:[ \t]+-[^\n]*\n)+)', source):
+        for line in block.splitlines():
+            value = line.strip()
+            if value.startswith('- '):
+                entries.append(value[2:].strip().strip("'\""))
+    return entries
+
+
+def _ignore_entries(source):
+    """Return the entries declared under every `paths-ignore:` in a workflow.
+
+    Only the list items are returned, never the surrounding prose: the workflow
+    explains WHY '**/*.md' is not ignored, and a plain substring search would
+    read that explanation as the thing it warns against.
+    """
+    entries = []
+    for block in re.findall(r'(?m)^[ \t]+paths-ignore:\n((?:[ \t]+-[^\n]*\n)+)', source):
+        for line in block.splitlines():
+            value = line.strip()
+            if value.startswith('- '):
+                entries.append(value[2:].strip().strip("'\""))
+    return entries
+
+
+def docs_split_errors(health_source, docs_source):
+    """Static guard for the docs/plan-only split (#7070).
+
+    Two things have to stay true together:
+
+    1. the heavy workflow skips exactly plan/ and docs/ changes, and
+    2. some workflow still checks those changes.
+
+    Either one alone is the failure this guard exists for: skipping without a
+    replacement leaves documentation unchecked, and a replacement without the
+    skip leaves the heaviest lane occupied by changes it cannot fail on.
+    """
+    failures = []
+    pull = re.search(r'(?ms)^  pull_request:\n(.*?)(?=^\s*push:|^\s*permissions:|\Z)',
+                     health_source)
+    if not pull:
+        failures.append('heavy workflow declares no pull_request trigger')
+    elif DOCS_ONLY_IGNORES not in pull.group(0):
+        failures.append('heavy workflow pull_request must ignore exactly plan/ and docs/')
+
+    # Check the declared entries, not the file text: the workflow's own comment
+    # names '**/*.md' to explain why it is NOT ignored.
+    ignored = _ignore_entries(health_source)
+    if '**/*.md' in ignored:
+        failures.append("heavy workflow must not ignore '**/*.md': .md outside plan/ and "
+                        "docs/ are workspace declarations the Go tests read")
+    unexpected = [e for e in ignored if e not in ('plan/**', 'docs/**')]
+    if unexpected:
+        failures.append('heavy workflow ignores paths outside plan/ and docs/: %s'
+                        % ', '.join(sorted(set(unexpected))))
+
+    if not docs_source:
+        failures.append('no workflow covers plan/ and docs/ changes')
+        return failures
+    checks = [
+        ('the docs workflow must trigger on plan/', "'plan/**'"),
+        ('the docs workflow must trigger on docs/', "'docs/**'"),
+        ('the docs workflow must run the plan/documentation checks',
+         'bash tools/repository-health-check.sh --docs-only'),
+        ('the docs workflow must run the public-boundary check',
+         'tools/check-public-boundary/check.py'),
+    ]
+    for reason, needle in checks:
+        if needle not in docs_source:
+            failures.append(reason)
+    if '**/*.md' in _path_entries(docs_source):
+        failures.append("the docs workflow must not widen to '**/*.md'")
     return failures
 
 
@@ -552,6 +645,39 @@ class StaticWorkflowContract(unittest.TestCase):
             with self.subTest(index=index):
                 self.assertNotEqual(source, changed)
                 self.assertNotEqual([], push_path_errors(changed))
+
+    def test_docs_only_split_keeps_a_workflow_that_checks_docs(self):
+        """A docs/plan-only change skips the heavy lane but is still checked (#7070)."""
+        health = AUTO_HEALTH.read_text(encoding='utf-8')
+        docs = DOCS_PLAN.read_text(encoding='utf-8')
+        self.assertEqual([], docs_split_errors(health, docs))
+
+    def test_docs_only_split_rejects_unsafe_mutations(self):
+        health = AUTO_HEALTH.read_text(encoding='utf-8')
+        docs = DOCS_PLAN.read_text(encoding='utf-8')
+        mutations = [
+            # The heavy lane stops skipping docs, so a docs-only change occupies it
+            # again: the split has been undone without anyone noticing.
+            ('heavy workflow keeps no ignore', health.replace(DOCS_ONLY_IGNORES, '', 1), docs),
+            # Ignoring every .md would stop the full run for a testdata design doc,
+            # which the Go tests read. This is the mutation that would look harmless.
+            ('heavy workflow ignores all markdown',
+             health.replace(DOCS_ONLY_IGNORES,
+                            DOCS_ONLY_IGNORES + "      - '**/*.md'\n", 1), docs),
+            # The replacement disappears: docs changes would then be checked by nothing.
+            ('docs workflow does not run the checks',
+             health, docs.replace('bash tools/repository-health-check.sh --docs-only',
+                                  'echo checked', 1)),
+            # The replacement stops running the public-boundary check.
+            ('docs workflow skips the boundary check',
+             health, docs.replace('tools/check-public-boundary/check.py', 'true', 1)),
+            # The replacement is missing entirely.
+            ('no docs workflow', health, ''),
+        ]
+        self.assertEqual(5, len(mutations))
+        for name, changed_health, changed_docs in mutations:
+            with self.subTest(name=name):
+                self.assertNotEqual([], docs_split_errors(changed_health, changed_docs))
 
     @SKIP_NO_BASH
     def test_runner_smoke_contract(self):
