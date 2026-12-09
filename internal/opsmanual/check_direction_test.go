@@ -6,6 +6,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"tei/internal/application"
+	"tei/internal/operations"
 )
 
 // TestCompareLeavesStepsOfAnUnknownApplicationUnchecked fixes the direction
@@ -104,5 +107,41 @@ application: order_entry
 	sort.Strings(reasons)
 	if len(reasons) != 2 || reasons[0] != "scenario-step-id-collision" || reasons[1] != "scenario-step-id-collision" {
 		t.Fatalf("notGenerated reasons = %v", reasons)
+	}
+}
+
+// TestCompareReportsGapsOnlyForApplicationsTheManualsClaim fixes the scope of
+// the design-to-manual direction: an application no manual of this root mentions
+// is not a gap of this manual set.
+func TestCompareReportsGapsOnlyForApplicationsTheManualsClaim(t *testing.T) {
+	reading := Reading{
+		SchemaVersion: ReadingSchemaVersion,
+		Revision:      "sha256:fixture",
+		Manuals: []Manual{{
+			ID: "desk-operations", Application: "covered_app", Path: "desk.ops.md",
+			Steps: []Step{{
+				ID: "read-order", Procedure: "照会", Expect: "ok",
+				Action: Action{Kind: ActionOperation, Target: "covered_app.list.data"},
+			}},
+		}},
+	}
+	design := Design{
+		applications: map[string]bool{"covered_app": true, "uncovered_app": true},
+		surfaces: map[string]operations.OperationSurface{
+			"covered_app": {Application: "covered_app", Operations: []operations.Operation{
+				{ID: "covered_app.list.data", Kind: "list", Target: "data"},
+			}},
+			"uncovered_app": {Application: "uncovered_app", Operations: []operations.Operation{
+				{ID: "uncovered_app.read.data", Kind: "read", Target: "data"},
+			}},
+		},
+		patterns:    map[string][]application.Pattern{},
+		validations: map[string]bool{},
+		queries:     map[string]bool{},
+		outcomes:    map[string][]string{},
+	}
+	report := Compare(reading, design)
+	if len(report.Checks) != 0 {
+		t.Fatalf("checks = %v, want none: the only manual covers covered_app and no operation is missing", report.Checks)
 	}
 }

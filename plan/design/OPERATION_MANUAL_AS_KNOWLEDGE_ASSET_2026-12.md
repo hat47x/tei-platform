@@ -69,7 +69,7 @@
 | `manual-to-design` | `manual-without-application` | Application を宣言しないため比較できない |
 | `design-to-manual` | `manual-gap` | 導出操作をどの手順も扱わない（**更新の候補点**であり欠陥判定ではない） |
 
-`manual-gap` は操作面の全導出操作を対象にする。手順書が扱わない操作（例：明細行だけを画面で扱わない運用）は正当に存在しうるため、これは「手順書を更新する候補」であって「手順書の欠陥」ではない。操作を「扱っている」と数えるのは `action=operation` の step がその操作 ID を名指す場合だけで、同じ業務を `query` や `manual` の step で行っていても `manual-gap` は残る（操作面の操作と step の action は別の語彙であるため）。`checks` の件数・対象は独立した Expected で固定する（§8）。
+`manual-gap` は操作面の全導出操作を対象にする。手順書が扱わない操作（例：明細行だけを画面で扱わない運用）は正当に存在しうるため、これは「手順書を更新する候補」であって「手順書の欠陥」ではない。操作を「扱っている」と数えるのは `action=operation` の step がその操作 ID を名指す場合だけで、同じ業務を `query` や `manual` の step で行っていても `manual-gap` は残る（操作面の操作と step の action は別の語彙であるため）。`design-to-manual` は、その手順書群が対象と宣言した Application についてだけ報告する（手順書の無い Application の未操作は、この手順書群の gap ではない）。`checks` の件数・対象は独立した Expected で固定する（§8）。
 
 ## 5. 仕様発掘（提案）
 
@@ -129,6 +129,7 @@
 2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。
 3. SHO の Writer と接続し、手順書の編集・レビュー・固定版を知識資産の identity として扱う。
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
+
 
 
 

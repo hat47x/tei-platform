@@ -343,7 +343,16 @@ func Compare(reading Reading, design Design) Report {
 		}
 	}
 
-	for _, applicationID := range applicationIDs {
+	// The design-to-manual direction is reported only for the applications the
+	// manuals claim to cover: an application with no manual is not a gap of this
+	// manual set, and listing every operation of every application would drown
+	// the gaps that concern the manuals actually read.
+	gapApplications := make([]string, 0, len(covered))
+	for applicationID := range covered {
+		gapApplications = append(gapApplications, applicationID)
+	}
+	sort.Strings(gapApplications)
+	for _, applicationID := range gapApplications {
 		surface := design.surfaces[applicationID]
 		for _, operation := range surface.Operations {
 			if covered[applicationID][operation.ID] {
