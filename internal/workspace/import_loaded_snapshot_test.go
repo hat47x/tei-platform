@@ -442,6 +442,45 @@ func TestOneWorkspaceLoadCanObserveTwoVersionsOfTheSameProvider(t *testing.T) {
 	}
 }
 
+func TestGenerationVersionMismatchDoesNotReportNestedProviderDetails(t *testing.T) {
+	consumer, provider := importedEvidenceFixturePair(t)
+	root := filepath.Dir(provider)
+	middle := filepath.Join(root, "private-middle")
+	leaf := filepath.Join(root, "private-leaf")
+	writeImportedEvidenceFixture(t, filepath.Join(provider, "tei.workspace.yaml"),
+		"workspace: provider\nformatVersion: 1\nsources:\n  - semantic\nimports:\n  - alias: private_edge\n    path: ../private-middle\n    namespace: middle\n")
+	writeImportedEvidenceFixture(t, filepath.Join(middle, "tei.workspace.yaml"),
+		"workspace: middle\nformatVersion: 1\nsources:\n  - semantic\nimports:\n  - alias: first\n    path: ../private-leaf\n    namespace: first\n  - alias: second\n    path: ../private-leaf\n    namespace: second\n")
+	writeImportedEvidenceFixture(t, filepath.Join(middle, "semantic/middle.tei"),
+		"namespace middle\n\ntype MiddleId from std.identifier\n")
+	writeImportedEvidenceFixture(t, filepath.Join(leaf, "tei.workspace.yaml"),
+		"workspace: leaf\nformatVersion: 1\nsources:\n  - semantic\n")
+	writeImportedEvidenceFixture(t, filepath.Join(leaf, "semantic/first.tei"),
+		"namespace first\n\ntype FirstId from std.identifier\n")
+	writeImportedEvidenceFixture(t, filepath.Join(leaf, "semantic/second.tei"),
+		"namespace second\n\ntype SecondId from std.identifier\n")
+	notes := filepath.Join(leaf, "semantic/notes.txt")
+	writeImportedEvidenceFixture(t, notes, "original\n")
+	reads := 0
+	_, err := loadForGeneration(consumer, loadHooks{
+		afterLoad: func(loaded Result) {
+			if filepath.Base(loaded.sourceSnapshotRoot) != "private-leaf" {
+				return
+			}
+			reads++
+			if reads == 1 {
+				writeImportedEvidenceFixture(t, notes, "changed\n")
+			}
+		},
+	})
+	if reads != 2 || !errors.Is(err, ErrGenerationInputVersionChanged) {
+		t.Fatalf("expected mixed inputs from the nested provider: reads=%d err=%v", reads, err)
+	}
+	if err != ErrGenerationInputVersionChanged {
+		t.Fatalf("reported context from inside an imported provider: %v", err)
+	}
+}
+
 func TestCaptureImportedParsedLoadRedactsPrivatePaths(t *testing.T) {
 	const canary = "secret-private-provider-source-canary"
 	rawManifest := []byte("workspace: provider\nformatVersion: 1\nsources:\n  - semantic\n")

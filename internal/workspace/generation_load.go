@@ -46,7 +46,13 @@ func loadForGeneration(root string, hooks loadHooks) (Result, error) {
 		}
 		return nil
 	}
-	return loadWithStackHooks(root, make(map[string]bool), hooks)
+	loaded, err := loadWithStackHooks(root, make(map[string]bool), hooks)
+	if errors.Is(err, ErrGenerationInputVersionChanged) {
+		// A nested Load can annotate the error with provider-local import
+		// paths. Only the mismatch code should cross the generation boundary.
+		return Result{}, ErrGenerationInputVersionChanged
+	}
+	return loaded, err
 }
 
 func generationSourceFingerprints(files map[string][]byte) map[string]string {
