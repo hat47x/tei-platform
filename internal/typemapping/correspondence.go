@@ -256,7 +256,12 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a decimal is kept only as its exact spelling; the reader refuses a binary float and an exponent"), true
 		case persistence.StorageInt64:
-			return lossy("an integer column drops the fraction"), true
+			// Measured on PostgreSQL 17.12: a NUMERIC value cast to int8 is
+			// rounded with no error (1234.5678 -> 1235, 0.5 -> 1), while a TEXT
+			// spelling holding a fraction is refused ("1234.5" -> 22P02). The
+			// scale and the fraction are lost in one path and rejected in the
+			// other; neither keeps the decimal.
+			return lossy("a numeric value's fraction is rounded away with no error (measured on PostgreSQL 17.12: 1234.5678 -> 1235) while a text spelling holding a fraction is refused, and the scale is not kept either way"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON number does not state its scale"), true
 		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:

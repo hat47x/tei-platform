@@ -1,4 +1,4 @@
-# 書籍版面の契約（2026-12-09）
+﻿# 書籍版面の契約（2026-12-09）
 
 - **状態**：実装済みの契約を一つの設計としてまとめる文書。章番号・頁番号・目次・索引・奥付・継続の各契約と、それらを一走りの版面計算から答える契約が動く。索引の**印字**、前付・柱、複数文書を束ねる判断は未実装。
 - **対象**：#3815（確定データからの多媒体発行）の書籍版面、#1130（帳票・バッチの標準Capability）
@@ -58,6 +58,7 @@
 | 前巻の最終章から次巻の章番号が続き、空の巻は進めない | `TestContinuationCarriesTheChapterSequence`、`TestAnEmptyVolumeDoesNotAdvanceTheSequence`、`TestLastChapterIsWhatTheNextVolumeContinuesFrom` |
 | 予測が実ファイルと同じ頁数と章の開始頁を返す | `TestPlanLayoutPredictsTheRenderedPageCount`、`TestPlanLayoutNamesTheChaptersInOrder`、`TestPlanLayoutCarriesAContinuation`、`TestPlanLayoutAgreesWithTheContract` |
 | `-report-book`が表紙・目次・本文を作り、頁の並びを持たない媒体は拒否する | `TestViewPDFBookAddsACoverAndContents`、`TestReportBookIsRefusedForXLSX` |
+| 目次がIndex行で索引の開始頁を約束し、章の頁番号をずらさない | `TestRenderedBookContentsListTheIndex`、`TestTheIndexLineDoesNotShiftTheChapters` |
 
 **未確認**：生成したPDFを実プリンタと実閲覧器で出したときの版面一致、実業務データでの頁の割付け。これらは実Consumerの受領であり、この文書の主張に含めない。
 

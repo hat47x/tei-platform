@@ -123,7 +123,8 @@ func TestDecideWithoutFeedSaysUndecided(t *testing.T) {
 }
 
 // The JSON writes the earlier answers beside the answer, so a consumer can see
-// the record the decision read.
+// the record the decision read. The report rides inside the v1 response
+// envelope (order 6 of #6961).
 func TestDecideFeedAppearsInTheJSON(t *testing.T) {
 	root := feedWorkspace(t)
 	var out bytes.Buffer
@@ -131,6 +132,13 @@ func TestDecideFeedAppearsInTheJSON(t *testing.T) {
 		parseFeedForTest(t, "sales.rate=band"), "json", &out)
 	if err != nil {
 		t.Fatalf("decide: %v", err)
+	}
+	var response v1Response
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+		t.Fatalf("the response is unreadable: %v\n%s", err, out.String())
+	}
+	if response.SchemaVersion != decideSchemaVersionLiteral || !response.OK || response.Error != nil {
+		t.Fatalf("response = %+v, want the decide v1 success envelope", response)
 	}
 	var report struct {
 		Operator     string `json:"operator"`
@@ -146,8 +154,8 @@ func TestDecideFeedAppearsInTheJSON(t *testing.T) {
 			Offered  bool   `json:"offered"`
 		} `json:"predecessors"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-		t.Fatalf("the JSON is unreadable: %v\n%s", err, out.String())
+	if err := json.Unmarshal(response.Result, &report); err != nil {
+		t.Fatalf("result is unreadable: %v\n%s", err, response.Result)
 	}
 	if report.Row != 1 || report.Answer != "10" {
 		t.Fatalf("answered row %d as %q, want row 1 as \"10\"", report.Row, report.Answer)

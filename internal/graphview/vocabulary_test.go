@@ -17,17 +17,18 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 	}
 
 	figures := map[graphview.Figure]string{
-		graphview.FigureNetwork:   "network",
-		graphview.FigureHierarchy: "hierarchy",
-		graphview.FigureMatrix:    "matrix",
-		graphview.FigureTable:     "table",
-		graphview.FigureSequence:  "sequence",
-		graphview.FigureFlow:      "flow",
-		graphview.FigureState:     "state",
-		graphview.FigureMap:       "map",
+		graphview.FigureNetwork:    "network",
+		graphview.FigureHierarchy:  "hierarchy",
+		graphview.FigureMatrix:     "matrix",
+		graphview.FigureTable:      "table",
+		graphview.FigureSequence:   "sequence",
+		graphview.FigureFlow:       "flow",
+		graphview.FigureState:      "state",
+		graphview.FigureMap:        "map",
+		graphview.FigureTimeSeries: "time-series",
 	}
-	if len(figures) != 8 {
-		t.Fatalf("figures = %d, want 8", len(figures))
+	if len(figures) != 9 {
+		t.Fatalf("figures = %d, want 9", len(figures))
 	}
 	for figure, want := range figures {
 		if string(figure) != want {
@@ -47,9 +48,10 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 		graphview.LossBackEdge:               "back-edge",
 		graphview.LossTransitionWithoutEvent: "transition-without-event",
 		graphview.LossPositionMissing:        "position-missing",
+		graphview.LossTimeMissing:            "time-missing",
 	}
-	if len(losses) != 11 {
-		t.Fatalf("loss codes = %d, want 11", len(losses))
+	if len(losses) != 12 {
+		t.Fatalf("loss codes = %d, want 12", len(losses))
 	}
 	for code, want := range losses {
 		if string(code) != want {
@@ -58,8 +60,8 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 	}
 
 	// The two closed sets are advertised rather than enumerated by a caller.
-	if len(graphview.Layouts) != 5 {
-		t.Fatalf("layouts = %v, want 5", graphview.Layouts)
+	if len(graphview.Layouts) != 6 {
+		t.Fatalf("layouts = %v, want 6", graphview.Layouts)
 	}
 	axisOrders := map[string]string{
 		"lon-lat": graphview.AxisOrderLonLat,

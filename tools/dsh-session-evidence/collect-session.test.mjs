@@ -858,3 +858,39 @@ test("--fail-on: an empty spec is refused, not silently satisfied", () => {
   // value is reported the same way any malformed part is.
   assert.equal(evaluateFailOn({}, "").error, '--fail-on: expected <key>=<max>, got ""');
 });
+
+// A `python ... tools/reference-pr-duplicate-scan/scan.py --recent <paths>` run
+// is not a tei command, so the tei invocation view never sees it. The 2026-12
+// measurement cycles reported "0 executions" from that blind view, which made
+// the guide's effectiveness unmeasurable. Detecting the run on the tokenized
+// pwsh argv turns "0" into a real zero and records which mode ran.
+test("duplicate-scan runs are detected on the pwsh argv with their mode", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_s1", "pwsh", JSON.stringify({
+      command: "python -B tools/reference-pr-duplicate-scan/scan.py --recent cmd/tei docs"}))
+    + toolResultEvent(2, 1, 1, "call_s1", "paths checked: 2", false)
+    + toolCallEvent(3, 1, 2, "call_s2", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py --touching cmd/tei/cli_flag_contract.go"}))
+    + toolResultEvent(4, 1, 2, "call_s2", "no open PR touches these paths", false)
+    + toolCallEvent(5, 1, 3, "call_s3", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py internal/targetgen"}))
+    + toolResultEvent(6, 1, 3, "call_s3", "scanning", false)
+    + toolCallEvent(7, 1, 4, "call_s4", "pwsh", JSON.stringify({ command: "go build ./..." }))
+    + toolResultEvent(8, 1, 4, "call_s4", "", false)
+    + ev({ type: "turn/end", seq: 9, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // Modes group separately: --recent, --touching, and the default scan.
+  assert.equal(out.duplicateScanUses["--recent"], 1);
+  assert.equal(out.duplicateScanUses["--touching"], 1);
+  assert.equal(out.duplicateScanUses["(default scan)"], 1);
+
+  // The per-call rows keep the mode and the number of path arguments.
+  const s1 = out.calls.find((c) => c.callId === "call_s1");
+  assert.equal(s1.duplicateScanUse.mode, "--recent");
+  assert.equal(s1.duplicateScanUse.paths, 2);
+
+  // A pwsh call that is not a scan run stays unmarked.
+  const s4 = out.calls.find((c) => c.callId === "call_s4");
+  assert.equal(s4.duplicateScanUse, undefined);
+});
