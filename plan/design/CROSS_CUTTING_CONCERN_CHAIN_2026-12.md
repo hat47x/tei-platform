@@ -54,7 +54,7 @@
 | 認証・認可 | `securityguard`（既存`security.authenticate`／`security.authorize`の`capabilityinvoke.Adapter`へ判断を委譲） | 判定・現在GrantはHost/Adapter。値の漏出防止はHandler側 |
 | 記録 | `sinkjsonl`（既存`internal/jsonl`の追記・再読規則を再利用） | 記録の意味は各Owner。行は証拠であり意味ではない |
 | 通知 | `notifyoutbox`（意図をJSON Linesへ記録し、`not-attempted`と書く） | 実際の配送・ACK・再送・宛先資格は未実装（Outbox ConsumerのOwner未定） |
-| 計測 | `Record.Counts`／`Record.DurationMS`（貢献が報告する数値とハンドラ所要時間のみ） | 外部計測（OTel等）への送出は未実装。業務結果の推測には使わない |
+| 計測 | `Record.Counts`／`Record.DurationMS`（貢献が報告する数値とハンドラ所要時間のみ） | 外部計測（OTel等）への送出は未実装。**`DurationMS`／`Counts`からProvider/SQL実行計画・行数/bytes・cold/warm・queue/tail・エンドツーエンド遅延・CPU/RSS/IO・Effect適用・業務成功を導出しない**。`DurationMS`は同一操作・同一境界の反復比較に限る（性能予測側との接続整理 [#8009](https://github.com/hat47x/tei-platform/issues/8009)） |
 | 取引 | `pgunit`（実`database/sql`トランザクション、`ContextTransaction`で保護対象へ同一`*sql.Tx`を文脈で渡す） | 分離レベル・並行制御・取引外書き込みの検出は未実装。`Result.OperationTransaction`は「渡された」事実のみ |
 
 ## 5. 実PostgreSQLの取引（現在地）
