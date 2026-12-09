@@ -28,6 +28,7 @@ func pulumiResource(service string) (string, error) {
 
 // pulumiPackageJSON is the project manifest a human runs `npm install` with.
 // The versions are ranges: the plan does not derive a toolchain version.
+// ts-node is the TypeScript runtime the Pulumi CLI uses to load index.ts.
 const pulumiPackageJSON = `{
   "name": "tei-infrastructure-composition",
   "version": "0.0.0",
@@ -37,6 +38,8 @@ const pulumiPackageJSON = `{
     "@pulumi/pulumi": "*"
   },
   "devDependencies": {
+    "@types/node": "*",
+    "ts-node": "*",
     "typescript": "*"
   }
 }
