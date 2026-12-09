@@ -52,6 +52,33 @@ type testCasesAnswer struct {
 		NotEvaluated int `json:"notEvaluated"`
 		Evaluated    int `json:"evaluated"`
 	} `json:"verification"`
+	// Examples is the envelope-level authored-example summary. It is separate
+	// from Verification and does not change the exit code.
+	Examples *struct {
+		Files        int `json:"files"`
+		Tables       int `json:"tables"`
+		Expectations int `json:"expectations"`
+		Agrees       int `json:"agrees"`
+		Mismatches   int `json:"mismatches"`
+		NotChecked   int `json:"notChecked"`
+	} `json:"examples"`
+	// FixedCandidates is the hand-written fixed fixture comparison. Its
+	// mismatches are errors and change the exit code.
+	FixedCandidates *struct {
+		SchemaVersion       string `json:"schemaVersion"`
+		CasesExpected       int    `json:"casesExpected"`
+		SingleCasesFound    int    `json:"singleCasesFound"`
+		RelationCasesFound  int    `json:"relationCasesFound"`
+		ExpectationsChecked int    `json:"expectationsChecked"`
+		CellChecks          int    `json:"cellChecks"`
+		ViolationsChecked   int    `json:"violationsChecked"`
+		Agrees              int    `json:"agrees"`
+		Mismatches          []struct {
+			CaseID string `json:"caseId"`
+			Kind   string `json:"kind"`
+			Detail string `json:"detail"`
+		} `json:"mismatches"`
+	} `json:"fixedCandidates"`
 	Result *struct {
 		Datasets []struct {
 			DataID string `json:"dataId"`
@@ -76,10 +103,52 @@ type testCasesAnswer struct {
 			Agrees    int `json:"agrees"`
 			Disagrees int `json:"disagrees"`
 		} `json:"verification"`
+		Examples *struct {
+			Files        int      `json:"files"`
+			Tables       int      `json:"tables"`
+			Data         []string `json:"data"`
+			Expectations int      `json:"expectations"`
+			Agrees       int      `json:"agrees"`
+			Mismatches   int      `json:"mismatches"`
+			NotChecked   int      `json:"notChecked"`
+			Results      []struct {
+				Code    string `json:"code"`
+				Rule    string `json:"rule"`
+				File    string `json:"file"`
+				Line    int    `json:"line"`
+				Column  int    `json:"column"`
+				Message string `json:"message"`
+			} `json:"results"`
+		} `json:"examples"`
+		RelationDatasets []struct {
+			DataID     string `json:"dataId"`
+			RelationID string `json:"relationId"`
+			Subject    string `json:"subject"`
+			Cases      []struct {
+				CaseID       string        `json:"caseId"`
+				Class        string        `json:"class"`
+				Coverage     string        `json:"coverage"`
+				Rows         []interface{} `json:"rows"`
+				Expectations []struct {
+					RuleID   string `json:"ruleId"`
+					Expected string `json:"expected"`
+				} `json:"expectations"`
+			} `json:"cases"`
+		} `json:"relationDatasets"`
 		Coverage struct {
-			Cases        int `json:"cases"`
-			Rules        int `json:"rules"`
-			RulesDerived int `json:"rulesDerived"`
+			Cases                   int `json:"cases"`
+			Rules                   int `json:"rules"`
+			RulesDerived            int `json:"rulesDerived"`
+			ExampleFiles            int `json:"exampleFiles"`
+			Examples                int `json:"examples"`
+			ExampleExpectations     int `json:"exampleExpectations"`
+			ExampleAgrees           int `json:"exampleAgrees"`
+			ExampleMismatches       int `json:"exampleMismatches"`
+			ExampleNotChecked       int `json:"exampleNotChecked"`
+			RelationRules           int `json:"relationRules"`
+			RelationRulesDerived    int `json:"relationRulesDerived"`
+			RelationRulesNotDerived int `json:"relationRulesNotDerived"`
+			RelationCases           int `json:"relationCases"`
 		} `json:"coverage"`
 		Findings []struct {
 			Code    string `json:"code"`
@@ -312,6 +381,270 @@ func TestTestCasesCommandNamesAForeignProcedureSchema(t *testing.T) {
 	}
 	answer := decodeTestCasesAnswer(t, stdout)
 	if answer.Error == nil || answer.Error.Code != "PROCEDURE_SCHEMA_UNSUPPORTED" {
+		t.Fatalf("error = %+v", answer.Error)
+	}
+}
+
+func TestTestCasesCommandReportsTheAuthoredExampleBaseline(t *testing.T) {
+	fixture := filepath.Join("..", "..", "testdata", "model-test-cases", "example-mismatch")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", fixture)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (an authored mismatch is a warning, not a generation failure)\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Result == nil || answer.Result.Examples == nil {
+		t.Fatalf("examples section missing: %+v", answer.Result)
+	}
+	// One correct row and one deliberately wrong row: the wrong row is the
+	// author's expectation against the evaluator, reported separately from the
+	// generated cases.
+	if answer.Result.Examples.Files != 1 || answer.Result.Examples.Tables != 1 {
+		t.Fatalf("examples files/tables = %+v", answer.Result.Examples)
+	}
+	if answer.Result.Examples.Mismatches != 1 || answer.Result.Examples.Agrees != 1 {
+		t.Fatalf("examples = %+v", answer.Result.Examples)
+	}
+	if len(answer.Result.Examples.Results) != 1 || answer.Result.Examples.Results[0].Line != 11 {
+		t.Fatalf("example result position does not name the disagreeing row: %+v", answer.Result.Examples.Results)
+	}
+	if answer.Result.Coverage.ExampleMismatches != 1 || answer.Result.Coverage.ExampleFiles != 1 {
+		t.Fatalf("coverage example fields = %+v", answer.Result.Coverage)
+	}
+	// The envelope carries the same counts without parsing the result.
+	if answer.Examples == nil || answer.Examples.Mismatches != 1 || answer.Examples.Tables != 1 {
+		t.Fatalf("envelope examples = %+v", answer.Examples)
+	}
+	// The exit code reports the generated cases' verification: an authored
+	// mismatch is a warning and does not turn the run into a failure.
+	if answer.Verification == nil || answer.Verification.Disagrees != 0 {
+		t.Fatalf("verification = %+v", answer.Verification)
+	}
+	codes := map[string]bool{}
+	for _, finding := range answer.Result.Findings {
+		codes[finding.Code] = true
+	}
+	if !codes["RULE_EXAMPLE_MISMATCH"] {
+		t.Fatalf("no RULE_EXAMPLE_MISMATCH finding: %+v", answer.Result.Findings)
+	}
+}
+
+func TestTestCasesCommandReportsAnUncheckedAuthorExample(t *testing.T) {
+	fixture := filepath.Join("..", "..", "testdata", "model-test-cases", "example-unchecked")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", fixture)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (an unchecked authored example is a warning)\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Examples == nil {
+		t.Fatalf("envelope examples missing: %+v", answer.Result)
+	}
+	if answer.Examples.NotChecked != 1 || answer.Examples.Mismatches != 0 || answer.Examples.Agrees != 0 {
+		t.Fatalf("envelope examples = %+v", answer.Examples)
+	}
+	if answer.Result == nil || answer.Result.Examples == nil || answer.Result.Examples.NotChecked != 1 {
+		t.Fatalf("result examples = %+v", answer.Result)
+	}
+	codes := map[string]bool{}
+	for _, finding := range answer.Result.Findings {
+		codes[finding.Code] = true
+	}
+	if !codes["RULE_EXAMPLE_NOT_CHECKED"] {
+		t.Fatalf("no RULE_EXAMPLE_NOT_CHECKED finding: %+v", answer.Result.Findings)
+	}
+}
+
+func TestTestCasesCommandGeneratesRelationCasesForTheReferenceModel(t *testing.T) {
+	// The reference Workspace declares one relation-unique rule over
+	// sales.order.lines. Its answer cannot be stated by one record, so it is
+	// produced as a row-set dataset and verified by the three-valued row
+	// evaluator; the answer must not count it as a single-record case.
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Result == nil {
+		t.Fatal("result missing")
+	}
+	if len(answer.Result.RelationDatasets) != 1 {
+		t.Fatalf("relationDatasets = %+v", answer.Result.RelationDatasets)
+	}
+	dataset := answer.Result.RelationDatasets[0]
+	if dataset.RelationID != "sales.order.lines" || dataset.DataID != "sales.order_line" {
+		t.Fatalf("dataset = %+v", dataset)
+	}
+	if dataset.Subject != "sales.order.lines.line_number_unique" {
+		t.Fatalf("subject = %q", dataset.Subject)
+	}
+	// Three distinct rows, a duplicate, an empty relation, two nulls, a
+	// partial read without a duplicate and a partial read with one.
+	if len(dataset.Cases) != 6 {
+		t.Fatalf("cases = %d, want 6", len(dataset.Cases))
+	}
+	if answer.Result.Coverage.RelationRules != 1 || answer.Result.Coverage.RelationRulesDerived != 1 {
+		t.Fatalf("relation rule coverage = %+v", answer.Result.Coverage)
+	}
+	if answer.Result.Coverage.RelationCases != 6 {
+		t.Fatalf("relationCases = %d, want 6", answer.Result.Coverage.RelationCases)
+	}
+	if answer.Result.Coverage.Rules != 2 {
+		// Two remaining single-record rules; the relation rule is counted in
+		// the relation fields, not added to the per-Data rule count.
+		t.Fatalf("single-record rules = %d, want 2", answer.Result.Coverage.Rules)
+	}
+	if answer.Verification == nil || answer.Verification.Disagrees != 0 {
+		t.Fatalf("verification = %+v", answer.Verification)
+	}
+	// Classes and derived answers: the normal and empty-row cases hold, two
+	// duplicate row sets are refuted, and two reads that leave the question open
+	// are undecided.
+	classes := map[string]int{}
+	expected := map[string]int{}
+	for _, relationCase := range dataset.Cases {
+		classes[relationCase.Class]++
+		if len(relationCase.Expectations) != 1 {
+			t.Fatalf("case %s has %d expectations", relationCase.CaseID, len(relationCase.Expectations))
+		}
+		expected[relationCase.Expectations[0].Expected]++
+	}
+	if classes["normal"] != 1 || classes["boundary"] != 1 || classes["abnormal"] != 2 || classes["undecided"] != 2 {
+		t.Fatalf("class counts = %v", classes)
+	}
+	if expected["satisfied"] != 2 || expected["not-satisfied"] != 2 || expected["undecided"] != 2 {
+		t.Fatalf("expected counts = %v", expected)
+	}
+}
+
+// fixedCandidateFixturePath is the hand-written fixture beside reference
+// Workspace's generated candidates. The expectations in the file were written
+// from the declarations, not copied from the command's output.
+const fixedCandidateFixturePath = "../../testdata/model-test-cases/fixed-candidates/order-entry-order-line.json"
+
+// TestTestCasesCommandComparesTheHandWrittenFixedCandidates pins the P0-B
+// entry: the same candidates that are derived are compared with a finite fixture
+// whose answers a person wrote, and the counts make the comparison non-vacuous.
+func TestTestCasesCommandComparesTheHandWrittenFixedCandidates(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", fixedCandidateFixturePath)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.FixedCandidates == nil {
+		t.Fatalf("the answer carries no fixedCandidates: %s", stdout)
+	}
+	candidates := answer.FixedCandidates
+	if candidates.SchemaVersion != "tei.modelcases.fixed-candidate-fixture/v0" {
+		t.Fatalf("schemaVersion = %q", candidates.SchemaVersion)
+	}
+	if candidates.CasesExpected != 13 || candidates.SingleCasesFound != 7 || candidates.RelationCasesFound != 6 {
+		t.Fatalf("fixed candidates = %+v; want 7 single and 6 relation candidates", candidates)
+	}
+	if candidates.ExpectationsChecked != 20 {
+		t.Fatalf("expectationsChecked = %d, want 20", candidates.ExpectationsChecked)
+	}
+	if candidates.CellChecks == 0 || candidates.ViolationsChecked == 0 {
+		t.Fatalf("the fixture compares no cells or no violation: %+v", candidates)
+	}
+	if len(candidates.Mismatches) != 0 || candidates.Agrees == 0 {
+		t.Fatalf("mismatches = %+v agrees = %d", candidates.Mismatches, candidates.Agrees)
+	}
+	// The generated-case verification is still reported separately.
+	if answer.Verification == nil || answer.Verification.Disagrees != 0 || answer.Verification.Agrees != 20 {
+		t.Fatalf("verification = %+v", answer.Verification)
+	}
+}
+
+// TestTestCasesCommandRefusesAFixedCandidateAnswerThatChanged is the
+// answer-mutation control through the CLI: flipping one hand-written answer
+// leaves the command at 1 and names the mismatch, while the generated-case
+// verification still agrees.
+func TestTestCasesCommandRefusesAFixedCandidateAnswerThatChanged(t *testing.T) {
+	raw, err := os.ReadFile(fixedCandidateFixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = `"sales.order_line.line_number_positive": "satisfied",
+        "sales.order_line.quantity_positive": "satisfied"`
+	const mutated = `"sales.order_line.line_number_positive": "not-satisfied",
+        "sales.order_line.quantity_positive": "satisfied"`
+	if !strings.Contains(string(raw), original) {
+		t.Fatalf("the fixture no longer holds the answer this test changes:\n%s", raw)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mutated.json")
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), original, mutated, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", path)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a mismatched fixed fixture\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.FixedCandidates == nil || len(answer.FixedCandidates.Mismatches) == 0 {
+		t.Fatalf("the mismatch is not in the answer: %s", stdout)
+	}
+	// The mismatch is reported as the error it is, and the generated-case
+	// verification is not re-labelled as failed: the two baselines stay
+	// separate.
+	found := false
+	for _, finding := range answer.Result.Findings {
+		if finding.Code == "FIXED_CANDIDATE_MISMATCH" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no FIXED_CANDIDATE_MISMATCH finding: %s", stdout)
+	}
+	if answer.Verification == nil || answer.Verification.Agrees != 20 || answer.Verification.Disagrees != 0 {
+		t.Fatalf("the generated-case verification moved: %+v", answer.Verification)
+	}
+}
+
+// TestTestCasesCommandRefusesAnEmptyFixedCandidateFixture is the empty
+// control: a fixture that names no case proves nothing and must not be counted
+// as agreement.
+func TestTestCasesCommandRefusesAnEmptyFixedCandidateFixture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.json")
+	raw := `{"schemaVersion":"tei.modelcases.fixed-candidate-fixture/v0","about":"empty control","workspace":"reference/workspace","generatedData":"sales.order_line","attributeOrder":["sales.order_line.line_number"]}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", path)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for an empty fixture\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	found := false
+	for _, finding := range answer.Result.Findings {
+		if finding.Code == "FIXED_CANDIDATE_FIXTURE_EMPTY" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no FIXED_CANDIDATE_FIXTURE_EMPTY finding: %s", stdout)
+	}
+}
+
+// TestTestCasesCommandRefusesAnUnreadableFixedCandidateFixture checks the
+// boundary: a fixture that cannot be read is an argument failure, not a
+// comparison with nothing.
+func TestTestCasesCommandRefusesAnUnreadableFixedCandidateFixture(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", filepath.Join(t.TempDir(), "missing.json"))
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Error == nil || answer.Error.Code != "FIXED_CANDIDATE_FIXTURE_INVALID" {
 		t.Fatalf("error = %+v", answer.Error)
 	}
 }

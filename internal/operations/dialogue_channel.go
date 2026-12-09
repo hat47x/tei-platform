@@ -26,6 +26,12 @@ type DialogueChannel struct {
 	Kind          string `json:"kind"`
 	Target        string `json:"target"`
 	Title         string `json:"title"`
+	// Origin and OverriddenBy are carried from the operation contract so a
+	// channel that booted from this answer can tell that a declaration replaced
+	// the derived operation and which declaration it was. They are a reading,
+	// not execution authority.
+	Origin       string `json:"origin"`
+	OverriddenBy string `json:"overriddenBy,omitempty"`
 	// Binding names the capability that executes a write operation. An empty
 	// value on a write is a real gap: the operation is derived from the surface,
 	// but no declared capability can run it, so no channel can execute it yet.
@@ -162,6 +168,8 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 		Kind:            form.Kind,
 		Target:          form.Target,
 		Title:           form.Title,
+		Origin:          form.Origin,
+		OverriddenBy:    form.OverriddenBy,
 		Binding:         contract.Binding,
 		AuthorityLimits: append([]string(nil), dialogueChannelAuthorityLimits...),
 	}

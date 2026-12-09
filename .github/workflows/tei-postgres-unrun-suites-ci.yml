@@ -148,6 +148,7 @@ on:
       - 'reference/web-api-contract/**'
       - 'reference/org-staged-axis/**'
       - 'reference/workspace/**'
+      - 'tools/reference-etl-batch-slice/**'
       - 'internal/operations/org_axis_asof_physical_test.go'
       - 'internal/operations/org_axis_asof_postgres_integration_test.go'
       - 'internal/operations/org_axis_bitemporal_rectangle_candidate_test.go'
@@ -294,6 +295,7 @@ on:
       - 'reference/web-api-contract/**'
       - 'reference/org-staged-axis/**'
       - 'reference/workspace/**'
+      - 'tools/reference-etl-batch-slice/**'
       - 'internal/operations/org_axis_asof_physical_test.go'
       - 'internal/operations/org_axis_asof_postgres_integration_test.go'
       - 'internal/operations/org_axis_bitemporal_rectangle_candidate_test.go'
@@ -367,6 +369,11 @@ jobs:
       # tables, so it needs a database of its own.
       TEI_VALIDATION_READ_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_validation_read_e2e?sslmode=disable
       TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED: tei_validation_read_e2e
+      # The ETL quality gate reads real rows from the disposable database and
+      # answers like the file path. The database name is confirmed before any
+      # DDL (#4410, #8030).
+      TEI_ETL_QUALITY_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_etl_quality_e2e?sslmode=disable
+      TEI_ETL_QUALITY_PG_CONFIRM_ISOLATED: tei_etl_quality_e2e
       TEI_VIEW_PG_CONFIRM_ISOLATED: tei_destination_order_e2e
       # The concern-chain suite creates and drops its own probe table and
       # reads committed rows through a second connection, so it needs a
@@ -484,7 +491,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e; do
+          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_etl_quality_e2e; do
             docker exec "${{ job.services.postgres.id }}" \
               psql -v ON_ERROR_STOP=1 -U tei -d postgres -c "CREATE DATABASE ${name}"
           done
@@ -529,6 +536,13 @@ jobs:
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
+          # The ETL quality gate over a real PostgreSQL read answers like the
+          # file path (same gate, same answer). The database name is confirmed
+          # before any DDL, and a SKIP here would mean the DSN never reached
+          # the test, so the required list below demands this test by name
+          # (#4410, #8030).
+          go test -count=1 -v -timeout 10m -run 'TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths' \
+            ./tools/reference-etl-batch-slice | tee -a "$log"
           go test -count=1 -v -timeout 10m -run 'TestScopedPostgres|TestScopedTenantPostgres' \
             ./reference/web-api-contract | tee -a "$log"
           # Native as-of Query, isolated DB probes, and source/IR route contract must execute.
@@ -715,6 +729,7 @@ jobs:
             'TestTheCapstoneCommitsAllConcernsOnARealTransaction'
             'TestTheCapstoneWritesNoRowWhenAuthenticationRefuses'
             'TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored'
+            'TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths'
             'TestScopedPostgresDefaultOrderRevealsUnpublishedOrderedAt'
             'TestScopedTenantPostgresDefaultOrderRevealsUnpublishedOrderedAt'
             'TestOrgAxisAsOfActualPostgresOptIn'
@@ -967,4 +982,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          # The check stays silent when the tree is clean and names every file
+          # it found when it is not: a residue that cannot name itself cannot be
+          # fixed by the run that left it.
+          status="$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          test -z "$status" || { echo "the verification left files behind:" >&2; echo "$status" >&2; exit 1; }

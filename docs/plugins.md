@@ -805,7 +805,19 @@ requires capability optional observation-provider observation.extra
 ```
 
 - **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します
-- 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します
+- 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します  **この「参加」を、2つのプラグイン間の要求と提供で実測しました**（**2026-12-09、main**）。
+  **`requires capability editor-intelligence editor.sqlglot` を宣言するプラグイン A と、
+  `provides editor-intelligence editor.sqlglot { feature editor.sql_analysis }` を宣言する
+  プラグイン B を用意し、環境が両方を選ぶ Workspace で `plugin-resolve` を走らせました**:
+
+  ```json
+  "plugins": ["tei.cap.needy", "tei.cap.other", "tei.memo.store"]
+  ```
+
+  **要求元（`tei.cap.needy`）と提供元（`tei.cap.other`）が両方解決に参加し、
+  例の元のプラグイン（`tei.memo.store`）も保持されます**。
+  **提供元が加わるのは、環境がその提供元を選んでいたからです**
+  （**選ばれていない提供元は、この環境の依存ではありません**）。
 - 満たされているかは、環境ごとに `plugin-optional-dependency` 相当の投影（`ProjectOptionalDependencies`）で確かめられます。満たされた場合に何を得るかも同じところに現れます
 - `optional` を plugin-ID 依存に付けることはできません。plugin-ID依存の任意依存には、今日のResolverが担える意味が無いためです
   **書いた場合は構文エラーになります。** **私は `requires plugin optional <id> ^<major>` を宣言した Workspace で実測しました。** **修正前は `unexpected token "tei.runtime.absent"` という、著者が書いていない位置を名指すメッセージで拒否されていました** （**`optional` が plugin ID として読まれ、その次の `^` を期待した位置で落ちていたため**）。 **修正後は `` `optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a plugin id requirement is always required `` と、書いた語と正しい形を名指します。** **そして `requires capability optional <kind> <id>` は引き続き `ok` です** （**`internal/syntax/optional_id_requirement_test.go` の2つの試験が固定しています**）。
