@@ -65,6 +65,16 @@ const (
 	// ActionUI names a user-interface action (`ui:<key>`). TEI declares no
 	// subject for it.
 	ActionUI ActionKind = "ui"
+	// ActionReportIssue names the issuance of a declared report pattern
+	// (`report-issue:<pattern-id>`). The pattern must declare a print template;
+	// the media itself is a rendering an operator performs, not an operation.
+	ActionReportIssue ActionKind = "report-issue"
+	// ActionReportReissue names a reissue of a declared report pattern
+	// (`report-reissue:<pattern-id>`).
+	ActionReportReissue ActionKind = "report-reissue"
+	// ActionReportCorrect names a correction (re-issuance after a correction)
+	// of a declared report pattern (`report-correct:<pattern-id>`).
+	ActionReportCorrect ActionKind = "report-correct"
 	// ActionJob names a scheduled or batch action (`job:<key>`). TEI
 	// declares no subject for it.
 	ActionJob ActionKind = "job"
@@ -102,7 +112,8 @@ func (k ActionKind) isGovernancePractice() bool {
 // subject. The others are practice the manual records but TEI does not model.
 func (k ActionKind) isTEISubject() bool {
 	switch k {
-	case ActionOperation, ActionQuery, ActionRule, ActionDecision:
+	case ActionOperation, ActionQuery, ActionRule, ActionDecision,
+		ActionReportIssue, ActionReportReissue, ActionReportCorrect:
 		return true
 	}
 	return false
@@ -688,11 +699,11 @@ func rowCells(cells []string, headers map[int]string) (map[string]string, cellEr
 func parseAction(raw string) (Action, string) {
 	parts := strings.SplitN(strings.TrimSpace(raw), ":", 2)
 	if len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
-		return Action{}, "the action must be written <kind>:<target> (operation, query, rule, decision, approval, exception, control, manual, screen, ui or job)"
+		return Action{}, "the action must be written <kind>:<target> (operation, query, rule, decision, report-issue, report-reissue, report-correct, approval, exception, control, manual, screen, ui or job)"
 	}
 	kind, target := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 	switch ActionKind(kind) {
-	case ActionOperation, ActionQuery, ActionRule, ActionDecision, ActionApproval, ActionException, ActionControl, ActionManual, ActionScreen, ActionUI, ActionJob:
+	case ActionOperation, ActionQuery, ActionRule, ActionDecision, ActionReportIssue, ActionReportReissue, ActionReportCorrect, ActionApproval, ActionException, ActionControl, ActionManual, ActionScreen, ActionUI, ActionJob:
 		return Action{Kind: ActionKind(kind), Target: target}, ""
 	}
 	return Action{}, "the action kind " + kind + " is not one the manual reader knows"

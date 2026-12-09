@@ -30,6 +30,7 @@ on:
       - "plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md"
       - "testdata/operations-manual/**"
       - "examples/regulation-governance/**"
+      - "testdata/template-fill/**"
   push:
     branches:
       - "docs/tei-portable-modeling-skill-*"
