@@ -182,4 +182,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          # 変更が残ったとき、その一覧がないと原因を追えない。
+          # statusは空のとき何も出さないので、落ちる前に必ず出す。
+          status="$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          if [ -n "$status" ]; then
+            echo "the verification left changes in the tree:" >&2
+            printf '%s\n' "$status" >&2
+            exit 1
+          fi
