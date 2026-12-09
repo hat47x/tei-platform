@@ -137,7 +137,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | callable realizationの実行（procedure/function呼出し） | **未実装**（このbinaryにはcallable executorが無い。計画は`declared-only`と答える） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
-| `tei validate`への計画違反（stale宣言など）の組み込み | **未実装**（計画が読取り専用で返す状態であり、保存を止める検査ではない） |
+| `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
+| `tei validate`でのstale宣言の保存拒否 | **未実装**（計画が読取り専用で状態を返す段階。保存を止めるか警告にするかはOwner判断） |
 
 ## 9. 受入条件と独立Expected
 
@@ -149,6 +150,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 6. 宣言されたContract Queryにrealizationが一つも無い場合、フィルタ付きの計画は`none`と`no-realization-declared`を返す（黙って空にするのではない）。
 7. 同じWorldから同じ計画byte列が得られる（並び順はidentityの辞書順）。
 8. CLIの`-h`が引数と意味を説明し、`tei commands`の一覧と`acceptedCommands`が一致する（§8のCLI登録検査）。
+9. callable realizationの参照・写像・result Data整合が`tei validate`の共有経路で診断される（不正なmappingなら`INVALID_CONTRACT_QUERY_CALLABLE_REALIZATION`、参照切れなら`UNKNOWN_CONTRACT_QUERY_CALLABLE_REALIZATION_*`）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -176,4 +178,5 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/syntax/contract_query_realization.go`（keywordで実行形を決めるdispatch）、`contract_query_callable_realization.go`（callable構文）
 - `internal/workspace/contract_query_sql_realization_loader.go`（両形式の読込み・authoring位置の追跡）
 - `internal/operations/db_realization.go`（読み取り専用の計画投影）、`cmd/tei/cli_db_realization_plan.go`（CLI入口）
+- `internal/validation/contract_query_realization_common.go`（native SQLとcallableで共有する参照・写像・result Dataの検証規則）、`contract_query_callable_realization.go`（callableの診断コード）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
