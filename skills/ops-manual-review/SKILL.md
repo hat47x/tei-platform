@@ -1,0 +1,60 @@
+---
+name: ops-manual-review
+description: >-
+  運用手順書・運用マニュアル（`*.ops.md`）をTEIの知識資産として点検するときに使う。
+  `tei operations-manual` の双方向検査・仕様発掘の候補・生成シナリオ・生成AIの根拠を
+  読み、手順書と設計のどちらを直すかを人が決めるための材料にする。
+  意味の受理・実行権限・欠陥判定は行わない。
+---
+
+# 運用手順書の点検（Product Skill）
+
+手順書は、設計文書にもDBにも現れない**運用の事実**を持つ。このSkillは、その事実とTEIが宣言する意味を突き合わせるための読み取り専用の手順をまとめる。手順書を第二の意味正本にはしない。
+
+## いつ使うか
+
+- 運用手順書・運用マニュアルを新規に置く、または実運用の手順書へ置き換える前に、形式と設計との対応を点検するとき。
+- 手順書が名指す操作・クエリ・規則が Workspace に宣言されているかを確かめたいとき。
+- 手順書だけが述べている条件・TEIがモデル化しないアクションを見つけ、設計へ戻す候補にしたいとき。
+- 手順書から試験案を作り、既存のシナリオ試験の語彙で扱えるかを確かめたいとき。
+- 生成AIに運用の質問を答えさせる前に、答えの根拠と「答えない範囲」を固定したいとき。
+
+## 手順
+
+1. **手順書を形式に合わせる**：`*.ops.md` を1つのディレクトリに置く。frontmatter の `manual` は必須で、`application` を書くとそのApplicationの導出操作面と比較される。本文の `##` 見出しが procedure、`tei-ops-step` フェンス内の表が step。未知列・解釈できない action・重複step ID・閉じないフェンス・`##` より前の表・manual IDの重複は、行を取り込まずに `diagnostics` に残る。セル内の `|` は `\|`。
+2. **比較して読む**：`-root`（手順書ディレクトリ）と `-workspace`（比較するWorkspace）を指定して実行する。出力は封筒で、`reading`（手順書の同一性と step）・`design`（比較したWorkspaceの指紋）・`consistency`（両方向の checks・候補・生成シナリオ・notGenerated）・`context`（生成AIの根拠）を持つ。
+3. **方向を混ぜない**：`manual-to-design` は手順書が名指した対象が宣言されているか（`unresolved-operation`・`unresolved-query`・`unresolved-rule`・`expectation-not-declared`・`unresolved-prose-reference`）。`design-to-manual` は手順書が対象と宣言したApplicationの導出操作をどの step も扱わないか（`manual-gap`）。`manual-gap` は**更新の候補点**であり欠陥判定ではない。
+4. **候補は提案として扱う**：`specificationCandidates` の `undeclared-condition`（step の note が依拠する条件）と `undesigned-action`（TEIがモデル化しない操作）は、Issueや設計へ戻す候補。要求への昇格は人が決める。
+5. **生成試験を既存経路で確かめる**：`generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案で、`parsed:true` は「既存のシナリオ読者が解析できた」ことだけを言う。生成物をシナリオ翻訳に渡し、静的検証（パターン解決）に通るかを確かめる。実行はこのコマンド自身はしていない。生成しなかった step は `notGenerated` に理由がある。
+6. **生成AIには `context` だけを渡す**：回答には manual・step・citation の subject を引用させ、`declared:false` と `notDerived` に当たる事実は未知と答えさせる。`refusalPolicy` を回答の規範として渡し、実行を指示させない。
+7. **結果を報告する**：使った手順書の revision・Workspace の指紋・checks の方向と対象・候補・生成試験の解析結果・未生成理由・未確認範囲を分けて書く。「点検済み」と「意味受理済み」「実行確認済み」を混ぜない。
+
+```bash
+tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
+```
+
+## このSkillで決めないこと
+
+- 手順書と設計のどちらが正しいか、どちらを直すか。
+- 候補・検査・生成試験の意味受理（Ownerの受理・Shared Acceptance）。
+- 手順書の内容の実行、実DB・認証・Command・WebのE2E結果。
+- 実行時状態・デプロイ状態・連絡先・当番（この根拠には無い）。
+- 散文の文としての解釈（条件・意図の抽出）。インラインコードで書かれたcanonical形のIDだけを参照として拾う。
+
+## 確認できた範囲
+
+2026-12-09 の checkout で、参照Workspaceと試験用手順書（受注運用・SHO手順書の写し）に対して次を実測した。**実運用の手順書、実DBの行、SHO Writerとの保存連携では未確認。**
+
+- 試験手順書: checks 9（両方向4件ずつ＋散文参照1件）・候補5・生成シナリオ1（3 step、解析可）・`notGenerated` 8・`diagnostics` 0。
+- SHO手順書の写し: `manual-without-application` 1件・`undesigned-action` 候補8件・生成0件・`notGenerated` 8件。
+- 生成Markdownはシナリオ翻訳に受理され、静的検証（パターン解決のみ）で3 step すべて検証された。実DB・認証・Command・WebのE2E、手順書の期待が実挙動で成立したことは未実施。
+- 関連するGo試験（`internal/opsmanual` の読み取り・境界・方向・散文・SHO）と repository の plan/architecture 検査は通る。
+
+## 関連
+
+- [設計: 運用手順書を知識資産として扱う](../../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
+- [使い方: `tei operations-manual`](../../docs/operations-manual.md)
+- [独立Expectedの試験](../../internal/opsmanual/check_test.go)
+- [試験用手順書](../../testdata/operations-manual/order-entry/order-entry.ops.md)
+- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)
+- [SHO側の次段階（sho-composer #61）](https://github.com/hat47x/sho-composer/issues/61)

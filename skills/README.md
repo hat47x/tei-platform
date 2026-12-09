@@ -8,6 +8,7 @@
 | --- | --- | --- | --- |
 | [`yi-tei-modeling`](yi-tei-modeling/SKILL.md) | 既存のWorkspace・モデル・Relation・Sourceを、read-onlyのCLIで発見・検証・追跡するとき | 対象版と診断を保持し、書込み・受理・生成物の配布を暗黙に行わない | 本文は main に統合済み（[#2607](https://github.com/hat47x/tei-platform/pull/2607)）。増分効果・二Harness互換・Owner正式受理は未成立 |
 | [`yi-tei-realization-scope`](yi-tei-realization-scope/SKILL.md) | 図表・Rule・Operationからコード生成や実装を依頼する前に、対象と実現方式を絞るとき | 未確定の業務意味や実行権限を生成AIに推測させない。独立Expectedを候補生成の前に固定する | 手順は本文にある。適用結果の測定は未実施 |
+| [`ops-manual-review`](ops-manual-review/SKILL.md) | 運用手順書（`*.ops.md`）を知識資産として点検し、設計との双方向整合性・仕様発掘・生成試験・生成AIの根拠を読むとき | 手順書を第二の意味正本にしない。候補・検査・生成試験を受理・実行・欠陥判定として扱わない。宣言と未確認を分けて報告する | 本文はこのPRにあり（[#7965](https://github.com/hat47x/tei-platform/issues/7965)）。参照Workspaceと試験用手順書で実測、実運用の手順書・実DB・SHO Writer連携は未確認 |
 
 状態の語は、[実行できる例](../examples/README.md)と同じ三つ（動く・試験だけ・未実装）を基準に、Skillでは「本文が main にある」と「効果が測定済みである」を分けて書きます。**Skillがあることと、そのSkillが作業の質を上げたことは別です。**
 
