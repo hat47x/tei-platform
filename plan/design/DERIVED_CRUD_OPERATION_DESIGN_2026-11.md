@@ -7,6 +7,15 @@ its declared outcomes are conflict, saved (set Outcomes on this adapter or fix t
 ```
 
 これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+**複数mappingの作業領域は、語彙の前に契約導出が拒む（2026-12-09 実測）。** `reference/standard-crud/workspace` の update（`ledger.update.sales.order` → `sales.order.cancel`、宣言語は `cancelled`/`conflict`）を実行経路に載せようとして、語彙に届く前に次の拒否を実測した。
+
+```
+data sales.order has more than one persistence mapping, so no contract can choose one
+```
+
+この作業領域は負例を固定するために `sales-core`（読書き）と `sales-archive`（書込み専用）の2つの保存先を持ち、`sales.order` に2つの persistence mapping がある。契約導出はあいまいさを選ばない（`operation_contract.go` の複数mapping拒否）ので、**操作面は出ても契約が出ず、実行UIは動かない**。実Chromiumで formパネルを開くと `OPERATION_NOT_DERIVED` が返ることを実測した。
+
+したがって、語彙導出の一般性を実測できるのは**単一mappingの作業領域だけ**である（`reference/model-driven-pattern/workspace` の `roster` がそれ）。複数mappingの作業領域で導出書込みを実行可能にするには、**別名を指定して契約を選ぶ**仕組みが要る。これは「どの保存先に書くか」を意味として決める判断であり、#1127 の Owner のものである。**私は採用を決めていない。**
 **実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
 
 | 手順 | 実測 |
