@@ -66,10 +66,13 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - Commit後の必須Observer失敗: 行は残り、`CONCERN_OBSERVER_FAILED`/`lookup_first`で返る
 - 取引を宣言しない計画: 操作は「取引が渡されていない」として自分で拒否する
 
+`internal/concern/notifyoutbox`は、通知の「意図」をJSON Linesのoutboxへ記録するHandlerである。既存の`internal/jsonl`を再利用し、送信器・再試行・ACK照会は実装しない。記録するDeliveryは`not-attempted`（queue済みで未試行）であり、`sent`や`acknowledged`と書かない。queueの書込み失敗は`CONCERN_OUTBOX_APPEND_FAILED`（技術的失敗）として返す。
+
 ## 限界（自己申告）
 
 - 記録は「貢献が報告したこと」であり、世界が変わった証明ではない
 - Guardが走ったことは、その背後の権限が現在有効である証明ではない
+- 通知はoutboxへの記録まで。実配送（SMTP・webhook・ブローカ）、受領ACK、再送、宛先・本文の資格は未接続
 - 実PostgreSQLの試験は行の可視性を観測する。Commitの耐久性（電源断・fsync）、制約の執行、RLS、分散取引、複数接続の競合は観測していない
 - 記録に秘密・資格情報・接続文字列を載せない。載っていれば検出する仕組みは無い。`Result.Operation`は操作の同一性だけを持ち、宣言入力の値は載せない（貢献は値を見るが、ResultとRecordには残さない）
 - 計画が宣言していない操作は、その計画の対象ではない。貢献の不在は関心の充足の証拠ではない
@@ -82,6 +85,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、認可宣言の拒否、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
+- `internal/concern/notifyoutbox`: queue・Deliveryの区別・append失敗・破損行・Engine経由の記録
 - `internal/concern/pgunit`: 実PostgreSQL取引のCommit/Rollback/Guard拒否/観測失敗/取引不在の拒否（独立接続で行を照合）
 - `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成
 
