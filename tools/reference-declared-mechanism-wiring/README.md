@@ -15,7 +15,7 @@ exported 関数のうち、**どこからも到達しないもの**を名前で�
 ## なぜ名前で数える方法だけでは足りないか
 
 `パッケージ名.関数名(` の形で本番の呼出し元を数える方法は、**「未接続」を偽って報告する**。
-`plan/design/DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md` §13 が実例を記録している。
+`plan/design/DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md` §12 が実例を記録している。
 
 | | 配線前（2026-12-05）| 配線後（2026-12-09）|
 | --- | --- | --- |
