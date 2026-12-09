@@ -192,6 +192,25 @@ tei self-build \
 
 **`plugin-runtime-plan` は `plugin-lock` の出力を `-plugin-lock` に受け取ります。** **先に固定を得てから、その固定を渡すのがこの三つの順序です。**
 
+### 固定と現在の宣言の差を読む
+
+`plugin-lock-status` は、以前に発行した Plugin Lock と、現在の宣言が解く選択を読み取り専用で比べます。現在の側は Lock の発行と同じ scoped 解決（`ResolveEnvironmentScoped`）を使うので、比較と発行が同じ宣言を別々に解釈することはありません。
+
+| 差 | 意味 |
+| --- | --- |
+| `plugin-version-moved` | Lock が固定した版と、現在の宣言が解く版が違う |
+| `plugin-not-selected` | Lock が固定したプラグインを、現在の宣言が選ばない |
+| `plugin-not-locked` | 現在の宣言が選ぶプラグインを、Lock が固定していない |
+| `plugin-fingerprint-moved` | 同じ ID・版のプラグイン定義（fingerprint）が変わった |
+| `plugin-artifact-digest-moved` | 同じ ID・版の artifact digest が変わった |
+| `locked-plugin-not-in-catalog` | Lock が固定した同一性が Catalog に無い |
+| `lock-environment-missing` | Lock に比較対象の環境の項目が無い |
+| `current-selection-unresolved` | 現在の宣言が選択を解決できない（現在の側が無い） |
+
+**修正候補は `issue-new-plugin-lock` だけです。** 現在の宣言が解決できるとき、差ごとに「新しい Lock を発行して現在の固定を記録する」候補を返します。解決できないときは、Lock を発行しても現在の固定が存在しないため、差ごとに理由を返します。**`plugin-lock -plugin-lock` は再発行であり、固定が変わると拒否する**ので、候補は前の Lock を渡さずに発行する経路を指します。
+
+**候補は提案であり、実行ではありません。** この読み取りは Lock を発行せず、ホストが何を導入・有効化・読込したかも観測しません。`status: current` は Lock と現在の選択が一致したことであり、実行許可・ホスト状態・意味の受理ではありません。
+
 ### 配布されたパッケージを受け取る前に確かめる
 
 `plugin-package-verify`は、**手元にある実バイト列が正規のSB-1パッケージか**だけを観測します。受け取ったJSONをMaterializePluginPackageが同じ定義から作るのと同じ正規バイト列か、manifestが宣言する指紋が同梱の定義と一致するか、呼び手が既に持っている期待値と一致するかを、次の順で確かめます。
