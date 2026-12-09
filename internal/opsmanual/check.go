@@ -394,6 +394,9 @@ func Compare(reading Reading, design Design) Report {
 	if report.NotGenerated == nil {
 		report.NotGenerated = []NotGenerated{}
 	}
+	if report.Diagnostics == nil {
+		report.Diagnostics = []Diagnostic{}
+	}
 	return report
 }
 
