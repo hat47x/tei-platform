@@ -44,9 +44,13 @@ on:
       - 'tools/reference-first-web-target/read_scenario_page_postgres_test.go'
       - 'tools/reference-first-web-target/first_change_walkthrough_test.go'
       - 'tools/reference-first-web-target/first_change_guide_e2e_test.go'
+      - 'tools/reference-first-web-target/second_change_guide_e2e_test.go'
       - 'tools/reference-first-web-target/guide_shipped_form_chrome.mjs'
       - 'tools/reference-first-web-target/first_change_sql_setup_test.go'
       - 'docs/first-change.md'
+      - 'docs/second-change.md'
+      - 'testdata/destination-order-change/edit/rewrite-unit-price.tei.md'
+      - 'testdata/destination-order-change/expected-rewrite-after.json'
       - 'cmd/tei/desired_schema_applied_pg_test.go'
       - 'cmd/tei/declaration_checked_pg_test.go'
       - 'cmd/tei/empty_relation_row_scoped_pg_test.go'
@@ -183,9 +187,13 @@ on:
       - 'tools/reference-first-web-target/read_scenario_page_postgres_test.go'
       - 'tools/reference-first-web-target/first_change_walkthrough_test.go'
       - 'tools/reference-first-web-target/first_change_guide_e2e_test.go'
+      - 'tools/reference-first-web-target/second_change_guide_e2e_test.go'
       - 'tools/reference-first-web-target/guide_shipped_form_chrome.mjs'
       - 'tools/reference-first-web-target/first_change_sql_setup_test.go'
       - 'docs/first-change.md'
+      - 'docs/second-change.md'
+      - 'testdata/destination-order-change/edit/rewrite-unit-price.tei.md'
+      - 'testdata/destination-order-change/expected-rewrite-after.json'
       - 'cmd/tei/desired_schema_applied_pg_test.go'
       - 'cmd/tei/declaration_checked_pg_test.go'
       - 'cmd/tei/empty_relation_row_scoped_pg_test.go'
@@ -630,6 +638,11 @@ jobs:
           # line is required by name below.
           go test -count=1 -v -timeout 10m -run '^TestShippedWebPageShowsRealPostgresRowAnswers$|^TestFirstWebAcceptsARuleChangeEndToEnd$|^TestFirstChangeGuideRunsEndToEnd$' \
             ./tools/reference-first-web-target | tee -a "$log"
+          # The second handbook rewrites an existing rule after the first
+          # change. It reruns the first handbook's steps 0-4 to establish the
+          # documented before state, so it runs with its own timeout.
+          go test -count=1 -v -timeout 10m -run '^TestSecondChangeGuideRewritesTheRuleEndToEnd$' \
+            ./tools/reference-first-web-target | tee -a "$log"
           # Refusal paths must be tested even without a database fixture.
           go test -count=1 -v -timeout 10m -run '^TestServeReadFromDB' \
             ./tools/reference-first-web-target | tee -a "$log"
@@ -903,6 +916,7 @@ jobs:
             'TestFirstWebAcceptsARuleChangeEndToEnd/before/chrome-dom'
             'TestFirstWebAcceptsARuleChangeEndToEnd/after/chrome-dom'
             'TestFirstChangeGuideRunsEndToEnd'
+            'TestSecondChangeGuideRewritesTheRuleEndToEnd'
             'TestServeReadFromDBRefusesAHostSuppliedDatabase'
             'TestServeReadFromDBRequiresTheEnvironmentDSN'
             'TestServeReadFromDBUnusableDoesNotLeakTheDSN'
