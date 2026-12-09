@@ -24,6 +24,7 @@
 | 12 | [最初の外部接続を宣言する例](first-integration/README.md) | Goだけ | `effect-rule` が「何を・いつ・どの能力を介して」起こすかを宣言し、`integration-surface` がそれを読む。同じトリガに2つの規則が並ぶこと、**宛先・認証・再試行・冪等キー・配信確認は `not-derived`** であることを確かめる。**外部へは何も送らない** |
 | 13 | [決定表を書いて当てる](decision-table/README.md) | Goだけ | 業務の判断を決定表として書き、`decisions` で一覧し、`validate` で重複・抜けを確かめ、`decide` で一枚の記録に当てる。範囲を書き間違えたときに`DECISION_OVERLAP`が名指しされることも見る |
 | 14 | [規程ガバナンス（regulation-governance）の意味モデル](regulation-governance/README.md) | Go（モデルと決定表）と PostgreSQL（実DB受入） | 組織規程・条項・業務方針・内部統制・適用範囲・期限付き例外・承認をData・Rule・決定表で書く。`validate` が規則の例を照合し、`decide` が「期限切れの例外は義務を覆わない」ことを表の行で示す。`tei view -environment` は実PostgreSQLの例外14件を読み、行別規則と2つの決定表の行・答えを独立Expectedと照合する。**実承認権限・実署名は範囲外** |
+| 15 | [宣言の対応関係を試す](declaration-correspondence/README.md) | Goだけ | 意味の宣言と保存の宣言が**同じ事実を別々に述べて食い違える**二つの形——必須の意味と NULL を註す列、関係の \on-delete\ と外部キーの方針——を \alidate\ の警告で確かめる。運搬された宣言は警告しないことも同じ Workspace で見る |
 | 15 | [非機能要件からのインフラ構成](infrastructure-composition/README.md) | Goだけ | 固定した非機能要件シートから、対象（AWS・GCP・オンプレミス）別の構成案と構成図、CloudFormation・Terraform・CDKの骨格を作り、既存資産を読み戻す。判定は宣言表に基づき**測定ではない**。生成は配備ではなく、取り込みは権威の移転ではない |
 
 ## 投影コマンドを実演する例

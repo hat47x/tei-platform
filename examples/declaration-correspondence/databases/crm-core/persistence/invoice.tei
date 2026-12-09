@@ -1,0 +1,17 @@
+persist crm_core.invoice {
+    database crm_core
+    semantic crm.invoice
+    table public.invoices
+
+    column crm.invoice.invoice_id -> invoice_id storage int64 required
+    column crm.invoice.customer_id -> customer_id storage int64 required
+
+    primary-key crm.invoice.invoice_id
+
+    foreign-key invoices_customer_fk {
+        source crm.invoice.customer_id
+        references crm_core.customer
+        target crm.customer.customer_id
+        on-delete restrict
+    }
+}
