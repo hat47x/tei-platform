@@ -154,6 +154,14 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 `unresolved-rule` は、ここでは**書換えの対象**を指す更新の候補点である。手順書の誤記でも、設計の漏れでもない。この区別は[結果の読み方](#結果の読み方)のとおりで、手順書を意味の第二正本にしない。
 
+## 実DB経路で手順の期待を確かめる
+
+一覧（browse）の読取りは、実PostgreSQLに対して観測できる（読み取り専用）。
+
+- `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定した使い捨てDBで、`cmd/tei/operations_manual_real_db_test.go` を実行する。DSN未設定はskipで、CIはDSN名指しのskipを失敗させる。
+- テストは宣言由来のDDLとSeedから独立Expected（行の値・順序）を手で決め、製品CLIの実DB読取りと比較する。
+- 手順書の `list-orders` の `expect: ok` はこの一覧挙動と対応づける。**他のstepは「not observed in this read-only browse path」として差を記録**し、満たされた期待と読まない。
+- 観測範囲は一覧の読取りのみ。作成・更新・Effect・通知・外部作用は未実行。
 ## 結果の読み方
 
 - `design-to-manual` の `manual-gap` は「その操作をどの手順も扱っていない」という**更新の候補点**である。手順書の欠陥判定ではない。
