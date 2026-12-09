@@ -7,6 +7,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/environment"
 	"tei/internal/ir"
+	"tei/internal/query"
 	"tei/internal/realization"
 )
 
@@ -201,5 +202,46 @@ func TestCheckCallableDeclarationsReportsNotARowset(t *testing.T) {
 	}
 	if len(checks[0].Reasons) == 0 {
 		t.Fatalf("a not-a-rowset status has no reason: %#v", checks[0])
+	}
+}
+
+func TestCatalogResultColumnNames(t *testing.T) {
+	names, parseable := catalogResultColumnNames("TABLE(customer_id bigint, name text)")
+	if !parseable || len(names) != 2 || names[0] != "customer_id" || names[1] != "name" {
+		t.Fatalf("TABLE result names changed: %#v parseable=%v", names, parseable)
+	}
+	if _, parseable := catalogResultColumnNames("SETOF record"); parseable {
+		t.Fatalf("SETOF record was parsed as named columns")
+	}
+	if _, parseable := catalogResultColumnNames("numeric"); parseable {
+		t.Fatalf("a scalar result was parsed as named columns")
+	}
+	if missing, parseable := missingDeclaredResultColumns([]string{"missing_column"}, "TABLE(customer_id bigint)"); !parseable || len(missing) != 1 {
+		t.Fatalf("a declared column missing from TABLE was not reported: %#v parseable=%v", missing, parseable)
+	}
+	if missing, parseable := missingDeclaredResultColumns([]string{"customer_id"}, "TABLE(customer_id bigint)"); !parseable || len(missing) != 0 {
+		t.Fatalf("a present declared column was reported missing: %#v parseable=%v", missing, parseable)
+	}
+}
+
+func TestCheckCallableDeclarationsReportsMissingResultColumn(t *testing.T) {
+	world := ir.World{ContractQueryCallableRealizations: []realization.ContractQueryCallableRealization{{
+		Target:   realization.ContractQueryTarget{Database: "master_data", Contract: "master_data.customer", Query: "find_by_id"},
+		Provider: environment.ProviderPostgres,
+		Form:     realization.DBExecutionFormDatabaseFunction,
+		Callable: realization.ContractQueryCallable{Schema: "customer_api", Name: "find_customer"},
+		ResultColumns: []query.ResultColumnMapping{
+			{Column: "missing_column", Attribute: "customer.customer.name"},
+		},
+	}}}
+	checks := CheckCallableDeclarations(world, catalogCheckRoutines(), environment.ProviderPostgres)
+	if len(checks) != 1 || checks[0].Status != DBCatalogCheckResultColumnMissing {
+		t.Fatalf("a declared result column missing from TABLE was not reported: %#v", checks)
+	}
+	if len(checks[0].DeclaredResultColumns) != 1 || checks[0].DeclaredResultColumns[0] != "missing_column" {
+		t.Fatalf("declared result columns were not carried: %#v", checks[0])
+	}
+	if len(checks[0].Reasons) == 0 || !strings.Contains(strings.Join(checks[0].Reasons, " "), "missing_column") {
+		t.Fatalf("the missing result column was not named: %#v", checks[0])
 	}
 }

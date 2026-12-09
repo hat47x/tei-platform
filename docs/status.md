@@ -73,6 +73,8 @@ TEIは、分野固有の知識と実装技術を分けて管理するローコ�
 **追加（計画のcomparisons）:** `db-realization-plan -measurement` も、候補に結んだ測定レコードから比較group（`comparable`/`single-form`/`ambiguous-identity`、順位付けなし）を作り、unmatchedはgroupに入れない。
 **実PostgreSQL 16.14で7試験PASS（2026-12-09、ローカル使い捨てDocker fixture）:** callable実行・両form観測・db-call（read-only/write拒否）・typed-date・db-callables・db-measure。この観測で`db-callables`のprocedure結果NULL処理を修正した。CIの実DBスイートもhead `cbc39aac3`（run 48260073335）でsuccessし、7試験のPASSをログで確認済み（ローカル観測とCI受入を別の記録として残す）。
 **追加（typed decimal入力の実DB観測）:** `tei db-call` の`std.decimal`入力（exact decimal spelling）が実PostgreSQLの`numeric`へ届くことを実DBで確認。JSON number・指数表記は接続前に拒否。
+**追加（result column照合）:** 宣言照合は`TABLE(...)`の結果textから宣言raw result column名を照合し、不一致を`result-column-missing`で名指し、名前を公開しない結果textは「照合しなかった」と理由を残す。
+**追加（result column照合）:** 宣言照合は`TABLE(...)`の結果textから宣言raw result column名を照合し、不一致を`result-column-missing`で名指し、名前を公開しない結果textは「照合しなかった」と理由を残す。
 **追加（測定intakeの条件分離）:** 同じidentityの測定でもdataset/workload/Expectedが異なれば別の問いとして受け、同一条件の重複だけをambiguousとして拒否する。実DBの`db-measure`2条件→planで比較group2件（条件混在なし）を確認。
 **追加（計画の実行可能性判定）:** `db-realization-plan` はprovider capability（`callable-query-execution`、postgresのみ）と宣言formからdatabase-function formを実行可能候補として扱い、native SQLと両方実行可能なら`ambiguous`、procedure formは`declared-not-executable`のまま残す。実行は`db-call`／製品Readの別入口。
 **追加（宣言とcatalog factsの照合）:** `tei db-callables -check-declarations -workspace` が、宣言されたcallable realizationを実DB catalogのobject存在・kind・parameter名・rowset有無とread-onlyで照合し、`current`/`object-missing`/`argument-missing`/`kind-mismatch`/`not-a-rowset`/`object-ambiguous`/`declared-not-executable`を返す（body・型・意味の一致は主張しない）。実PostgreSQL 16.14のローカルfixtureでPASS。

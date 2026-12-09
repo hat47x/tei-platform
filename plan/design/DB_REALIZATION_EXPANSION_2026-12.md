@@ -165,7 +165,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 宣言型に従うCLI入力の変換（`tei db-call`／`tei db-measure`） | 実装済み（`std.integer`/`std.decimal`/`std.boolean`/`std.date`/`std.datetime`/`std.text`/`std.identifier`を規則で変換し、未対応std型・binary float・非date綴りは拒否。custom型はstorage表現を推測せずそのまま。**実DBはCIとローカルfixtureでPASS（std.date・std.decimalを実DBで観測）**） |
 | `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS**） |
 | 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
-| 宣言callable realizationと実DB catalogのread-only照合（`tei db-callables -check-declarations -workspace`） | 実装済み（object存在・kind・宣言parameter名・function formのrowset有無をcatalog factsと照合し、`current`／`object-missing`／`object-ambiguous`／`argument-missing`／`kind-mismatch`／`not-a-rowset`／`declared-not-executable`を返す。**body・型・意味の一致は主張しない**。実PostgreSQL 16.14でPASS（ローカルfixture） |
+| 宣言callable realizationと実DB catalogのread-only照合（`tei db-callables -check-declarations -workspace`） | 実装済み（object存在・kind・宣言parameter名・function formのrowset有無をcatalog factsと照合し、`current`／`object-missing`／`object-ambiguous`／`argument-missing`／`kind-mismatch`／`not-a-rowset`／`result-column-missing`／`declared-not-executable`を返す。`TABLE(...)`の結果textから宣言されたraw result column名を照合し、名前を公開しない結果textでは「照合しなかった」と理由に残す。**body・型・意味の一致は主張しない**。実PostgreSQL 16.14でPASS（ローカルfixture） |
 
 ### 8.1 実PostgreSQL観測（2026-12-09、ローカル使い捨てfixture）
 
@@ -244,7 +244,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 25. `db-realization-plan -measurement` は、候補へidentityで結んだ測定レコードだけを`comparisons`groupへまとめ、unmatchedレコードを含めない。両formの測定が同じ条件ならstatusは`comparable`でentriesは2、片方だけなら`single-form`になる。
 29. 同じidentityの測定でもdataset/workload/Expectedが異なればintakeは別の問いとして受け、planは別々の比較groupとして並べる（実DBの`db-measure`2条件→planで2 groupを確認）。同一identity・同一dataset/workload/Expectedの重複だけはambiguousとして拒否する。
 26. `tei view -environment` が、Bindingの`form database-function`を選んだときに既存のDB function経由で実PostgreSQLの明細を読み、seed由来の行と独立fixtureのRule回答を照合できる。native SQL realizationが無い場合はcoverageを`complete`と主張しない（ローカル実PostgreSQLでPASS）。
-27. `tei db-callables -check-declarations -workspace <ws>` が、Workspaceのcallable realizationを実PostgreSQLのcatalog factsと照合し、fixtureから手で決めたstatus（present function→`current`、missing function→`object-missing`、procedure→`declared-not-executable`）を返す。実行はしない（実DBはローカルfixtureでPASS）。
+27. `tei db-callables -check-declarations -workspace <ws>` が、Workspaceのcallable realizationを実PostgreSQLのcatalog factsと照合し、fixtureから手で決めたstatus（present function→`current`、missing function→`object-missing`、procedure→`declared-not-executable`、`TABLE(...)`に無い宣言result column→`result-column-missing`）を返す。実行はしない（実DBはローカルfixtureでPASS）。
 28. `tei db-call` の`std.decimal`入力（exact decimal spelling）が実PostgreSQLの`numeric` parameterへ届き、seed由来の行を返す。JSON numberや指数表記は接続前に拒否する（実DBはローカルfixtureでPASS）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
