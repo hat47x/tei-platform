@@ -65,6 +65,22 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+## 生成シナリオを実行する（pinned CLI plan）
+
+生成した試験案は、既存のCLI経路で実行できる。
+
+```bash
+# 1. 生成シナリオのMarkdownを保存し、Scenarioへ翻訳する
+tei scenario translate -scenario-md <生成Markdown> -scenario-id <id> -workspace <Workspace>
+# 2. 実行計画（pin付きargv）を作る
+tei scenario generate -scenario <Scenario JSON> -workspace <Workspace>
+# 3. 計画の各argvを実行する（-scenario-sha256/-world-sha256などのpinを含む）
+tei scenario run -scenario <Scenario JSON> -workspace <Workspace> -step <stepId> -scenario-sha256 <...> -world-sha256 <...> -plugin-lock-sha256 <...> -operator-selection-sha256 <...>
+```
+
+結果は `executionMode:"generated-pinned"`・`evidence[].verified:true`・`evidenceNature:"canonical-pattern-resolution-only"` で、`scope` に **`no Auth/Command/Web E2E`** と書かれる。
+
+**読み方**：`verified:true` は「patternを解決できた」ことだけを言う。手順書の `expect` が実環境の業務挙動で成立したことではない。実DB・Auth・Command・Web E2E の差は未観測として残る（pinned静的経路）。
 ## 復旧・失敗時と operations-timeline を突き合わせる
 
 失敗時の把握と復旧の手順を、`operations-timeline` が読む記録種別（run-log・effect-journal・access-journal・issue-log・operation-log）と対応付ける。

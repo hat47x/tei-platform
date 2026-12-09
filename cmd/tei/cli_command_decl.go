@@ -649,6 +649,18 @@ var (
 	}
 )
 
+var (
+	operationsManualCommandDecl = cliCommandDecl{
+		Name:          "operations-manual",
+		Effect:        "read-only",
+		Required:      []string{"-root", "-workspace"},
+		Optional:      []string{"-governance-workspace"},
+		Output:        "json; manuals read as knowledge assets, bidirectional consistency checks, specification candidates, generated scenario proposals and the grounds a generative assistant may answer from; every proposal is a proposal; -governance-workspace adds a second read-only comparison with the regulation governance model (validations and decision tables); the command takes no -world because the manuals are compared with the Workspace's derived meaning",
+		SchemaVersion: "tei.cli.operations-manual/v0",
+		JSONContract:  "enveloped",
+	}
+)
+
 // declaredCommandDecls returns the declarations the catalogue currently builds
 // from, in the order they appear in commandCatalog(). It exists so a test can
 // prove every declaration is used exactly once.

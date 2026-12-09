@@ -556,7 +556,7 @@ jobs:
           # confirmed before any DDL.
           go test -count=1 -v -timeout 10m -run 'TestPostgresDataExecutorAgainstIsolatedPostgres' \
             ./internal/command | tee -a "$log"
-# The foreign key's delete and update actions must be read back from the
+          # The foreign key's delete and update actions must be read back from the
           # catalog, compared with the declaration, and a delete-action change
           # must be planned and applied. The update-time action has no
           # declaration to compare with, so it is reported as undeclared.

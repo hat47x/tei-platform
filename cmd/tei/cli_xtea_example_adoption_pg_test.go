@@ -94,11 +94,11 @@ func TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase(t *testing.T) {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders"} {
+	for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_customers"} {
 		exec("drop table if exists " + table)
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders"} {
+		for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_customers"} {
 			_, _ = db.ExecContext(context.Background(), "drop table if exists "+table)
 		}
 	})
