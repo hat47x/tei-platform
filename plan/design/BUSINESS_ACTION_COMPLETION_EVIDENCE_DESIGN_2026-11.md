@@ -5,6 +5,26 @@
 - **関連**：[#1121 Source→Candidate→Lowering](https://github.com/hat47x/tei-platform/issues/1121)、[#2505 Source版間](https://github.com/hat47x/tei-platform/issues/2505)、[#1127/#2506 Function Data Context](https://github.com/hat47x/tei-platform/issues/2506)、[#2500 View→Operation Intent](https://github.com/hat47x/tei-platform/issues/2500)、[#1129 Owner-write Rule](https://github.com/hat47x/tei-platform/issues/1129)、[#1174 Commit/Receipt](https://github.com/hat47x/tei-platform/issues/1174)、[#1131 Scenario](https://github.com/hat47x/tei-platform/issues/1131)。
 - **この文書の役割**：元のFunction利用箇所を保全したまま、実行・確定の記録からOwnerが定めたBusiness Actionの**完了を説明できるか**を、一枚の設計・受入票で比較する。構造のReference、業務的な必要条件、実観測を区別する。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 機能が利用されたことと、業務上達成されたことの間](#1-機能が利用されたことと業務上達成されたことの間)
+- [2. Owner完了条件は「対象範囲に相対的な主張」](#2-owner完了条件は対象範囲に相対的な主張)
+- [3. 完了主張に必要な証拠と保留の粒度](#3-完了主張に必要な証拠と保留の粒度)
+- [4. 反証可能な自作Scenarioと期待値（いずれも提案・NOT RUN）](#4-反証可能な自作scenarioと期待値いずれも提案not-run)
+- [5. 実行順と各Ownerの受入境界](#5-実行順と各ownerの受入境界)
+- [6. 実証済み・未実証・採否の線引き](#6-実証済み未実証採否の線引き)
+- [7. Claimごとの証拠充足を評価する（2026-11-02追補）](#7-claimごとの証拠充足を評価する2026-11-02追補)
+- [8. PR #2518の追加受入計画：Read-only Claim説明と縦断実証の分離](#8-pr-2518の追加受入計画read-only-claim説明と縦断実証の分離)
+- [9. 操作意味と共有確定境界の二世界（2026-11-02追補・Claim別反証）](#9-操作意味と共有確定境界の二世界2026-11-02追補claim別反証)
+- [10. 二世界反証から必要証拠の取得資格へ（2026-11-02：限定的なWitness補充試験）](#10-二世界反証から必要証拠の取得資格へ2026-11-02限定的なwitness補充試験)
+- [11. 複数の真正な証拠を誤って接合しない：証拠間の因果接合（2026-11-02追補）](#11-複数の真正な証拠を誤って接合しない証拠間の因果接合2026-11-02追補)
+- [12. 業務完了証拠を支えるデータ取得の資格：Everything is Dataから実Provider／Consumerへ](#12-業務完了証拠を支えるデータ取得の資格everything-is-dataから実providerconsumerへ)
+- [13. 完了の歴史的証拠と現在の利用資格：Claimごとの選択的再資格化](#13-完了の歴史的証拠と現在の利用資格claimごとの選択的再資格化)
+- [14. Claim依存の閉包と、変更観測窓の被覆は別：選択的再資格化のTemporal Witness（2026-11-02追補）](#14-claim依存の閉包と変更観測窓の被覆は別選択的再資格化のtemporal-witness2026-11-02追補)
+- [15. Commit後の独立ReadとBusiness完了は別：経路・因果可視性・Owner対象集合の接合（2026-11-03追補）](#15-commit後の独立readとbusiness完了は別経路因果可視性owner対象集合の接合2026-11-03追補)
+
 ## 1. 機能が利用されたことと、業務上達成されたことの間
 
 [業務システム設計](../../docs/business-system-design.md)は、Business ActionとApplication Function、実行結果と現実の観測、業務上の完了・責任引継ぎを別に扱う。原X-TEAのTaskAction→複数TaskFunctionIOやFunction内IOPanel、Button/Callの宣言は、呼出し可能性と設計時の利用関係を表す根拠にはなる。しかし、実際の一試行でどのFunctionが何度動作し、何を確定し、業務上何を終えたかは別の観測とOwner判断を要する。

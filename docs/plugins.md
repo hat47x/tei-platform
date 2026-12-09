@@ -805,7 +805,19 @@ requires capability optional observation-provider observation.extra
 ```
 
 - **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します
-- 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します
+- 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します  **この「参加」を、2つのプラグイン間の要求と提供で実測しました**（**2026-12-09、main**）。
+  **`requires capability editor-intelligence editor.sqlglot` を宣言するプラグイン A と、
+  `provides editor-intelligence editor.sqlglot { feature editor.sql_analysis }` を宣言する
+  プラグイン B を用意し、環境が両方を選ぶ Workspace で `plugin-resolve` を走らせました**:
+
+  ```json
+  "plugins": ["tei.cap.needy", "tei.cap.other", "tei.memo.store"]
+  ```
+
+  **要求元（`tei.cap.needy`）と提供元（`tei.cap.other`）が両方解決に参加し、
+  例の元のプラグイン（`tei.memo.store`）も保持されます**。
+  **提供元が加わるのは、環境がその提供元を選んでいたからです**
+  （**選ばれていない提供元は、この環境の依存ではありません**）。
 - 満たされているかは、環境ごとに `plugin-optional-dependency` 相当の投影（`ProjectOptionalDependencies`）で確かめられます。満たされた場合に何を得るかも同じところに現れます
 - `optional` を plugin-ID 依存に付けることはできません。plugin-ID依存の任意依存には、今日のResolverが担える意味が無いためです
   **書いた場合は構文エラーになります。** **私は `requires plugin optional <id> ^<major>` を宣言した Workspace で実測しました。** **修正前は `unexpected token "tei.runtime.absent"` という、著者が書いていない位置を名指すメッセージで拒否されていました** （**`optional` が plugin ID として読まれ、その次の `^` を期待した位置で落ちていたため**）。 **修正後は `` `optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a plugin id requirement is always required `` と、書いた語と正しい形を名指します。** **そして `requires capability optional <kind> <id>` は引き続き `ok` です** （**`internal/syntax/optional_id_requirement_test.go` の2つの試験が固定しています**）。
@@ -849,8 +861,11 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
 - **`plugin-resolve`**: 環境が選んだプラグインの能力要求だけを解決します（選ばれていないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます
 - **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります
-- **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます
+- **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
 - **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません
+- **`plugin-runtime-plan`**: **Lock を必須とするため再解決しません**（`BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ）。意味では同じ解決ですが、それは Lock に記録されたものです
+- **`plugin-dependency-coupling`**: 解決された依存の結合の大きさを測る投影です。能力要求は `unresolvedRows[]` に現れ、`capability-requirement-declaration` と `alternative-provider-availability` が `notEstablished[]` に並びます
+- **`plugin-candidate-set`**: 能力要求の候補を返し、複数の実装が提供するときは `ambiguous: true` を名指します
 
 **同じ宣言が、どの入口から見ても同じ答えになります。** 入口ごとに規則がずれていたら、作者はどれを信じて書けばよいかわからない。

@@ -31,7 +31,7 @@
 | [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | TEI 一覧（browse）の実PostgreSQL受入 | `pull_request` | はい |
 | [`tei-browser-json-api-e1-ci.yml`](tei-browser-json-api-e1-ci.yml) | TEI BrowserからJSON API専用バイナリへの実経路検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-browser-real-e1-ci.yml`](tei-browser-real-e1-ci.yml) | TEI 第一Web Targetの実Chrome操作と画面証跡（E1） | `workflow_dispatch`, `pull_request`, `push` | はい |
-| [`tei-cache-full-vs-incremental-verification.yml`](tei-cache-full-vs-incremental-verification.yml) | TEI Cache Full vs Incremental Verification | `pull_request`, `push` | いいえ |
+| [`tei-cache-full-vs-incremental-verification.yml`](tei-cache-full-vs-incremental-verification.yml) | TEI Cache Full vs Incremental Verification | `pull_request`, `push` | はい |
 | [`tei-composition-go-node-integration.yml`](tei-composition-go-node-integration.yml) | TEI アプリケーション構成 Go・Node 結合確認 | `pull_request` | はい |
 | [`tei-core-isolation-ci.yml`](tei-core-isolation-ci.yml) | TEI コア隔離・外部利用者検証 | `pull_request`, `push` | はい |
 | [`tei-critical-path-e1-ci.yml`](tei-critical-path-e1-ci.yml) | TEI 受理Sourceから実Webへの一往復（E1-A） | `pull_request`, `push` | はい |

@@ -4,6 +4,29 @@
 - **関連**：[`*.tei.md`の規則を読む経路と中核構造の判断](TEI_MD_RULE_READER_AND_CORE_STRUCTURE_DECISION_2026-11.md)（以下「規則経路の文書」）の§7.4、§12「設計の判断が要る作業」、§17、§20、§21、§23。[#4362](https://github.com/hat47x/tei-platform/issues/4362)〜[#4366](https://github.com/hat47x/tei-platform/issues/4366)（Operatorの宣言）、[#2619](https://github.com/hat47x/tei-platform/issues/2619)・[#2620](https://github.com/hat47x/tei-platform/issues/2620)（標準データ構造とRole）、[#1129](https://github.com/hat47x/tei-platform/issues/1129)（第二の評価器を作らない停止線）、[ADR-0029](../adr/0029-application-validation-selection-from-canonical-declaration.md)、[ADR-0039](../adr/0039-query-input-presence-and-null.md)。
 - **位置付け**：規則経路の文書が「次に行う」として積み残した判断を、一つの仕組みにまとめて決める。新しい横断Issue、Host、評価器、管理体系は作らない。各判断は既存の担当へ差分として渡す。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 結論](#1-結論)
+- [2. なぜ今決めるか](#2-なぜ今決めるか)
+- [3. 判断：Operatorの署名](#3-判断operatorの署名)
+- [4. 判断：規則の正規形](#4-判断規則の正規形)
+- [5. 判断：評価の入口を一つにする](#5-判断評価の入口を一つにする)
+- [6. 判断：全件かどうかは束縛に書く](#6-判断全件かどうかは束縛に書く)
+- [7. 判断：暦日](#7-判断暦日)
+- [8. 判断：例の表で意味を述べる](#8-判断例の表で意味を述べる)
+- [9. 判断：式の入れ子は入れない](#9-判断式の入れ子は入れない)
+- [10. 判断：組織のための言語は作らない](#10-判断組織のための言語は作らない)
+- [11. 判断：移行候補の読み方](#11-判断移行候補の読み方)
+- [12. 引き渡す作業と、この判断の受入れ](#12-引き渡す作業とこの判断の受入れ)
+- [13. 2026年11月19日：名前付き入力が製品で意味する範囲と、次の接続](#13-2026年11月19日名前付き入力が製品で意味する範囲と次の接続)
+- [14. 2026年11月21日：構文と実行をつなぐ「入力束縛の一巡」](#14-2026年11月21日構文と実行をつなぐ入力束縛の一巡)
+- [15. 2026年11月24日：`of each row` と `refutes on some rows` を評価へ接続する判断](#15-2026年11月24日of-each-row-と-refutes-on-some-rows-を評価へ接続する判断)
+- [16. 2026年12月2日：三値の答えを一つの代数として扱う](#16-2026年12月2日三値の答えを一つの代数として扱う)
+- [17. 2026年12月2日：部分読みの宣言を二つの量化の双対にする](#17-2026年12月2日部分読みの宣言を二つの量化の双対にする)
+- [18. 2026年12月5日：量化の束を型ごとに完成させる](#18-2026年12月5日量化の束を型ごとに完成させる)
+
 ## 1. 結論
 
 **規則は「宣言したOperator一つを、名前の付いた入力へ当てたもの」と定める。規則の種別は今ある六つで閉じ、今後は足さない。** 新しい規則はOperatorの宣言、実装、例の三つを足して作る。解析器、種別の列挙、評価器の分岐、読み手の境界は変えない。
@@ -1082,6 +1105,46 @@ Go 経路の読み手は `Cases()` を range で回す構造で、**表の行が
 **棚卸しの方法を一度誤った（記録）**: 最初「withinexpectations だけが Go 評価器側で読まれていない」と判断したが、検索範囲が `validationeval` 配下のみで、`validationgen/within_acceptance_test.go` の import を見落としていた。**検索範囲を1パッケージに限定する数え方は、期待表の読み手が複数パッケージに分かれている場合誤る。**
 
 **試験が期待表のすべての行を判定しているかは、機械的に固定した（追記）**: `tools/repository-architecture-check/expectation_table_ranged_test.go` の `TestEveryGoSideReaderRangesOverTheWholeTable` が、各期待表の Go 側読み手が `Cases()` を range していること、さらに **`Cases()[:` の手選別スライスがあったら FAIL** して読み手を名指すことを確かめる。手選別は「表に足された行が判定されない」ことの兆候だからである。この検査は参照Workspace を読まないため数秒で終わる。には確認していない）。また、二つの経路が**同じ条件で**同じ答えを出すかは、期待表の各行が両経路で同じように読めることを前提に、各経路の試験が担保している。
+
+### 15.5.5 実行計画が「判定できない」で止まるとき、失敗モデルには載らない（実測で確定）
+
+**隙間**: 意味評価の undecided 理由6（§15.5.2）と、共通失敗モデル（`internal/failure`、
+設計は [`UNIFIED_FAILURE_MODEL_2026-11.md`](UNIFIED_FAILURE_MODEL_2026-11.md)）の三軸
+（Kind・RetryPolicy・HasEffectUnknown）の間には、接続が無い。
+
+**実測した経路**（2026年12月9日、`internal/execution/precondition_classification_test.go` の
+`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel`）:
+
+1. `execution.RulePreconditions` に「判定できない」規則を1つ渡す（不成立の規則と並べると
+   **不成立の文言が先に返る**ので、単独で渡す）。
+2. 実行計画（`execution.RunPlan`、`Autonomy: "unattended"`）がその規則で止まる。
+3. 止まり方は `StepResult{Status: "blocked", Detail: "the declared rule could not be
+   decided: sales.r2 (value-null (attribute sales.order_line.quantity))"}` で、
+   **error は返さない**。
+4. この Detail を `errors.New` で包んで失敗モデルに渡すと、`failure.AsFailure` は
+   Failure を返さず、`IsBusinessRejection`・`IsTechnicalFailure`・`EffectMayBeUnknown`・
+   `IsRetryable` は**すべて false**。
+
+つまり unattended run が「判定できない」で止まったとき、**呼出し側が失敗モデルから得られる
+区別は無い**。業務拒否か、技術障害か、効果不明かは、Detail 文字列を parse するしかない。
+`rule_preconditions.go` のコメントは「nobody could tell を business condition failed に
+しない」と文言の区別を述べるが、区別は文字列にしか載っていない。
+
+**測定の過程で見つかった2点**:
+
+- 不成立と「判定できない」が並ぶとき、**不成立の文言が先に返る**（`rule_preconditions.go`
+  の `case len(refusals) > 0` が先）。単独で渡さないと「判定できない」分岐は観測できない。
+- precondition 文字列は **error にならない**。RunPlan は `StepResult` に書いて
+  `runlog.Blocked` として記録するだけで、error は返さない。だから failure モデルの
+  分類対象にそもそも入らない。
+
+**これを決めない理由**: 「判定できない」をどの分類へ載せるか（業務拒否に近いか、
+技術障害に近いか、re-run で答えられるので効果不明に近いか、あるいは独立の分類か）は
+Owner と設計の判断である。この記録は「未確定であること」と「実測した事実」に限る。
+
+**残件**: 上記の到達経路を実測したのは **1つの形**（precondition 文字列 → StepResult の
+Detail）である。RunPlan 以外の呼出し側（Studio bridge、CLI の他のコマンド）が
+「判定できない」をどう扱うかは測っていない。
 
 ### 15.6 変換時の拒否を維持するか
 

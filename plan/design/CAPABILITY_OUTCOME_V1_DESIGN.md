@@ -4,6 +4,31 @@
 
 この文書は最初の実装へ渡した設計を保持する文書です。本文には実装前時点の「現行実装」や候補表現が残ります。実装済み範囲・残条件・Evidenceの現在地はISSUE-000009と[`docs/status.md`](../../docs/status.md)を正とし、この文書だけからcurrent implementation stateを判定しません。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [現行実装から確認できる前提](#現行実装から確認できる前提)
+- [v1の意味モデル](#v1の意味モデル)
+- [Authoring DSL](#authoring-dsl)
+- [Validation](#validation)
+- [NormalizationとCanonical World](#normalizationとcanonical-world)
+- [Source IndexとDiagnostic](#source-indexとdiagnostic)
+- [Invocation境界](#invocation境界)
+- [Plugin RuntimeとのMapping](#plugin-runtimeとのmapping)
+- [Binding / implementation](#binding--implementation)
+- [Authentication Reference](#authentication-reference)
+- [`sales.order.submit`による圧力試験](#salesordersubmitによる圧力試験)
+- [Driverへの引き継ぎ](#driverへの引き継ぎ)
+- [第一Web Targetへの引き継ぎ](#第一web-targetへの引き継ぎ)
+- [Compatibility](#compatibility)
+- [実装順](#実装順)
+- [Conformance](#conformance)
+- [まだ固定しないこと](#まだ固定しないこと)
+- [完了条件](#完了条件)
+- [関連文書](#関連文書)
+
 ## 目的
 
 この文書は、`ISSUE-000009` / GitHub Issue #77で扱う「Capabilityの業務結果と実行エラーの分離」を、最初の実装へ渡せる粒度まで具体化するものです。
