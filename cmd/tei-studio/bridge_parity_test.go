@@ -99,6 +99,11 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		// source closure, and a write entrance belongs to its own qualified
 		// caller rather than to a port every view uses.
 		"ExecuteDerivedOperation": "write entrance called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
+		// StoredDerivedDigest is the READ half of that write: the screen asks it
+		// for the digest of the detail set the caller is looking at, and states
+		// it back when saving. It is called the same way (main.js, direct), and
+		// client.mjs stays byte-pinned for the same reason.
+		"StoredDerivedDigest": "digest read called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {

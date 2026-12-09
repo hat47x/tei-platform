@@ -279,3 +279,16 @@ func (s DriverExecutionService) Invoke(ctx context.Context, applicationID, capab
 	}
 	return invocation.Result, nil
 }
+
+// StoredDigest answers the digest READ half through the same adapter resolver
+// the write goes through, when that resolver can read detail sets. It is
+// declared here so a Host that composes an adapter resolver which implements
+// DigestResolver is reachable from the digest entrance without a second
+// composition of the same adapters.
+func (s DriverExecutionService) StoredDigest(ctx context.Context, capability core.CanonicalID, parentKey string) (string, error) {
+	resolver, ok := s.Adapters.(DigestResolver)
+	if !ok {
+		return "", fmt.Errorf("the composed adapter resolver cannot read detail-set digests")
+	}
+	return resolver.StoredDigest(ctx, capability, parentKey)
+}
