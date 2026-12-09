@@ -195,7 +195,18 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 | `MapResolutionToCandidate` は既存Dataの属性追加を `attribute-changes-have-no-operation` で拒否する | 条項の項目追加（規程変更の典型）は表せない |
 | 写す側はWorkspaceを読まないので、既存namespaceへのData追加でも `add-data` を作る。受理境界が `NAMESPACE_ALREADY_EXISTS` で拒否する | 責任の所在は受理境界にある（§4.3の制約と同じ） |
 
-**結論**: 規程・手順の変更は「連鎖の最後で拒否される」のではなく、**Deltaに載る表現を持たない**。運ぶには (a) Workspace→モデルの射影を作る、(b) capability/effect-rule/validation/persistを扱うSource水準のOperationを写す側へ足す、(c) 別経路のままにする——のいずれかのOwner判断が要る（issue で起票）。この表がその判断の根拠になる。
+**結論**: 規程・手順の変更は「連鎖の最後で拒否される」のではなく、**Deltaに載る表現を持たない**。運ぶには (a) Workspace→モデルの射影を作る、(b) capability/effect-rule/validation/persistを扱うSource水準のOperationを写す側へ足す、(c) 別経路のままにする——のいずれかのOwner判断が要る（[#8166](https://github.com/hat47x/tei-platform/issues/8166) で起票）。この表がその判断の根拠になる。
+
+**2026-12-09（実測・三つ目の版空間）**: 運用手順書（[#7965](https://github.com/hat47x/tei-platform/issues/7965)、`internal/businessprocedure`）は**三つ目の版空間**を持つ。`businessprocedure.Fingerprint` は手順書fixtureの内容のsha256であり、`Project` の出力は `procedureFingerprint` としてこれを運ぶ。**手順書の指紋はSource revisionではなく、書込みを認可しない**（同関数のdocコメントが明示する）。実測（`tools/sharedacceptance/procedure_version_space_test.go`）:
+
+| 実測した事実 | 何を意味するか |
+| --- | --- |
+| 同じ内容の手順書は同じdigest、内容が変われば違うdigest。`canonical` の主張はdigestに入らない | 内容の指紋であり、受理の状態ではない |
+| モデル指紋と手順書指紋は同じ `sha256:<64hex>` の形をし、値は違う | **形が同じことが混同の原因**。どちらも他方の代わりにならない |
+| `ReviewResolutionArtifact` のfieldは `schema`／`revisions`／`resolvedFingerprint`／`correspondence`／`aggregation`／`applied` の6つだけ | 手順書の指紋・版を入れる場所が無い |
+| `ReviewResolutionCorrespondence` のfieldは `workspaceRevision`／`baseFingerprint`／`verified` の3つだけ | 対応宣言も二つの版空間しか結ばない |
+
+**結論**: 版空間は二つではなく**三つ**ある（モデル文書指紋・Workspace revision・手順書fixture指紋）。三つ目を連鎖に結ぶには、`ReviewResolutionArtifact` に手順書版の欄を足す判断が要る。足すまでは「手順書の変更はレビュー解決の基準版になれない」が正直な答えである。
 
 ### 4.6 レビューの役割（Role）は重みにならない（2026-12-07 実装）
 
