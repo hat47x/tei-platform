@@ -34,8 +34,24 @@ var (
 	_ validationeval.StatefulTextSource     = RecordSource{}
 	_ validationeval.StatefulTruthSource    = RecordSource{}
 	_ validationeval.StatefulPresenceSource = RecordSource{}
+	_ validationeval.StatefulAnySource      = RecordSource{}
 	_ validationeval.AttributedSource       = RecordSource{}
 )
+
+// ReadAny reads one attribute as a value whose type the declaration does not
+// fix. The record holds text, so the value is read as text: this source does not
+// guess a number or a date out of a spelling.
+func (s RecordSource) ReadAny(attribute core.CanonicalID) (validationeval.AnyReading, error) {
+	text, state := s.value(attribute)
+	if state != validationeval.ValuePresent {
+		return validationeval.AnyReading{State: state}, nil
+	}
+	value := text
+	return validationeval.AnyReading{
+		State: validationeval.ValuePresent,
+		Value: semantic.AnyValue{Type: semantic.OperatorInputText, Text: &value},
+	}, nil
+}
 
 // ReadPresence reads whether the record holds a value for one attribute. A
 // value the record does not hold is not fetched, which is not "the record holds
