@@ -393,14 +393,17 @@ func validImportSemanticDigest(value string) bool {
 // loadWorkspaceImports uses the provider's own Workspace loader, preserving its
 // managed-file boundary. It imports only explicitly named, locally declared
 // namespaces; transitive dependencies are not silently re-exported.
-func loadWorkspaceImports(root string, imports []WorkspaceImport, result *Result, visiting map[string]bool) error {
+func loadWorkspaceImports(root string, imports []WorkspaceImport, result *Result, visiting map[string]bool, afterLoad func(Result)) error {
 	owned := make(map[string]bool, len(result.World.Semantics))
 	for _, ns := range result.World.Semantics {
 		owned[string(ns.ID)] = true
 	}
 	for _, imp := range imports {
 		providerPath := filepath.Join(root, filepath.FromSlash(imp.Path))
-		provider, err := loadWithStackHooks(providerPath, visiting, loadHooks{collectSyntax: result.syntaxErrors != nil})
+		provider, err := loadWithStackHooks(providerPath, visiting, loadHooks{
+			collectSyntax: result.syntaxErrors != nil,
+			afterLoad:     afterLoad,
+		})
 		if err != nil {
 			var syntaxErrors *SourceErrors
 			if result.syntaxErrors != nil && errors.As(err, &syntaxErrors) {

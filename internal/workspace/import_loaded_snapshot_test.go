@@ -217,10 +217,49 @@ func TestSelectedImportSnapshotDoesNotCoverTheProviderLoad(t *testing.T) {
 		"workspace: provider\nformatVersion: 1\nsources:\n  - semantic\nimports:\n  - alias: shared\n    path: ../leaf\n    namespace: shared\n")
 	unrelated := filepath.Join(provider, "semantic/unrelated.tei")
 	writeImportedEvidenceFixture(t, unrelated, "namespace unrelated\n\ntype ExtraId from std.identifier\n")
+	const managedPath = "semantic/notes.txt"
+	const managedBytes = "notes enumerated under the provider's Source root\n"
+	writeImportedEvidenceFixture(t, filepath.Join(provider, managedPath), managedBytes)
 
-	loaded, err := Load(consumer)
+	type observedLoad struct {
+		manifest ManifestIdentity
+		parsed   map[string]string
+		managed  map[string]string
+		imports  []ResolvedImport
+	}
+	loadObserved := func() (Result, map[string]observedLoad, error) {
+		t.Helper()
+		trace := make(map[string]observedLoad)
+		result, err := loadWithStackHooks(consumer, map[string]bool{}, loadHooks{
+			afterLoad: func(result Result) {
+				name := filepath.Base(result.sourceSnapshotRoot)
+				if _, exists := trace[name]; exists {
+					t.Fatalf("the fixture loaded %s more than once", name)
+				}
+				observed := observedLoad{manifest: result.ManifestIdentity(), imports: result.Imports,
+					parsed: make(map[string]string), managed: make(map[string]string)}
+				for path, raw := range result.sourceSnapshot {
+					observed.parsed[path] = sourceindex.Fingerprint(raw)
+				}
+				for path, raw := range result.sourceManagedExtra {
+					observed.managed[path] = sourceindex.Fingerprint(raw)
+				}
+				trace[name] = observed
+			},
+		})
+		return result, trace, err
+	}
+	loaded, trace, err := loadObserved()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(trace) != 3 || trace["provider"].managed[managedPath] != sourceindex.Fingerprint([]byte(managedBytes)) ||
+		trace["provider"].parsed[managedPath] != "" ||
+		trace["leaf"].parsed["semantic/shared.tei"] != sourceindex.Fingerprint([]byte(leafOriginal)) {
+		t.Fatalf("incomplete Load observations for the fixture: %+v", trace)
+	}
+	if imports := trace["provider"].imports; len(imports) != 1 || imports[0].Path != "../leaf" {
+		t.Fatalf("the actual provider Load did not resolve the transitive import: %+v", imports)
 	}
 	evidence, read, err := importedParsedLoadSnapshot(loaded, "os")
 	if err != nil {
@@ -260,7 +299,7 @@ func TestSelectedImportSnapshotDoesNotCoverTheProviderLoad(t *testing.T) {
 	t.Run("different transitive bytes leave the selected witness unchanged", func(t *testing.T) {
 		leafChanged := []byte(leafOriginal + "\n")
 		writeImportedEvidenceFixture(t, leafSource, string(leafChanged))
-		updated, err := Load(consumer)
+		updated, updatedTrace, err := loadObserved()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,6 +309,11 @@ func TestSelectedImportSnapshotDoesNotCoverTheProviderLoad(t *testing.T) {
 		}
 		if !reflect.DeepEqual(evidence, updatedEvidence) || !reflect.DeepEqual(loaded.World, updated.World) {
 			t.Fatalf("transitive whitespace changed the selected evidence or consumer World: %+v", updatedEvidence)
+		}
+		if !reflect.DeepEqual(trace["provider"], updatedTrace["provider"]) ||
+			trace["leaf"].manifest != updatedTrace["leaf"].manifest ||
+			updatedTrace["leaf"].parsed["semantic/shared.tei"] != sourceindex.Fingerprint(leafChanged) {
+			t.Fatalf("Load-time observations did not isolate the transitive raw change: %+v", updatedTrace)
 		}
 		original, err := os.ReadFile(filepath.Join(replay, "leaf", "semantic/shared.tei"))
 		if err != nil {

@@ -205,6 +205,9 @@ type loadHooks struct {
 	collectSyntax bool
 	afterPin      func()
 	afterParse    func()
+	// afterLoad observes the completed snapshot of each successful Load,
+	// including nested provider Loads. It receives no open root handle.
+	afterLoad func(Result)
 	// authoringProviders replaces the built-in authoring language
 	// implementations. Production callers leave it nil.
 	authoringProviders []authoringLanguageProvider
@@ -404,7 +407,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 			return Result{}, err
 		}
 	}
-	if err := loadWorkspaceImports(root, imports, &r, visiting); err != nil {
+	if err := loadWorkspaceImports(root, imports, &r, visiting, hooks.afterLoad); err != nil {
 		return Result{}, err
 	}
 	if err := attachOperatorCases(&r); err != nil {
@@ -450,6 +453,9 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 	// The loader snapshot stays available, but an OS handle must not escape
 	// the Load lifetime. Imports close their own pinned roots independently.
 	r.sourceReadRoot = nil
+	if hooks.afterLoad != nil {
+		hooks.afterLoad(r)
+	}
 	return r, nil
 }
 
