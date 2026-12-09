@@ -27,8 +27,8 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 		t.Fatalf("derivations = %+v, want one", table.Derivations)
 	}
 	record := Record{
-		"governance.exception.approved_on": "2026-03-15",
-		"governance.exception.approved_by": "suzuki",
+		"governance.exception.approved_on":  "2026-03-15",
+		"governance.exception.approved_by":  "suzuki",
 		"governance.exception.requested_by": "sato",
 	}
 	values, derived, err := DeriveInputs(loaded, table, record)
