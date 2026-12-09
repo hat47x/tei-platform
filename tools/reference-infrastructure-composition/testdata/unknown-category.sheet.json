@@ -1,0 +1,11 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "bad_category",
+  "components": [
+    {"id": "bad_category.api", "kind": "service", "instances": 1}
+  ],
+  "requirements": [
+    {"id": "latency", "category": "energy-efficiency", "statement": "p95 200 ms"}
+  ],
+  "requiredTargets": ["aws"]
+}
