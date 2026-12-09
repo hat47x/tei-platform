@@ -9,6 +9,7 @@
 | [`reference-example-slide/`](../reference-example-slide/) | 例から関係図を組み立てる参照資料 |
 | [`reference-data-import-check/`](../reference-data-import-check/) | 業務データ取込みの段階D0。タブ区切りの行の形をData定義に照らして検査する参照（#1807） |
 | [`reference-etl-batch-slice/`](../reference-etl-batch-slice/) | 固定TSVを型付きで読み、Filter・Convert・Aggregateを経て決定的な`order-summary.tsv`と`run.json`・`manifest.json`を書く、副作用のない決定論的Batchの参照（#4410 W1/W2/W3/W5）。直接Go実行とCLI候補入口を同じ関数へ通し、独立Expectedとの一致を検査する。実DB・外部API・メッセージは使わず、CLI名`batch`は未採用 |
+| [`reference-run-quality-consumer/`](../reference-run-quality-consumer/) | 公開済みETL/Batch artifacts（`manifest.json`＋`run.json`）を消費者として読む参照（#2604）。manifestのdigestを検算し、`run.json`のmember照合を経て、`quality`・`relationQuality`・`inputClosed`欄を自分の答えとして報告する。入力の再読や再計算はせず、公開ディレクトリに書き込まない |
 | [`reference-function-definition-document/`](../reference-function-definition-document/) | 受理済みの意味から機能定義書を導出する参照（#1803） |
 | [`reference-ddl-entry/`](../reference-ddl-entry/) | 物理対応から提供元が出力できるDDLを表ごとに取り出す入口（#1803） |
 | [`reference-expected-state-concurrency/`](../reference-expected-state-concurrency/) | 期待状態の比較による更新が後勝ちを防ぐことを、実PostgreSQLの使い捨てDBで確かめる参照試験（#2483、仮説H1） |
@@ -41,6 +42,8 @@
 | [`reference-facet-structure-check/`](../reference-facet-structure-check/) | 標準データ構造の族ごとに、直交Facetの記述で載るか・現行Sourceに場所が無い意味は何か・どの採用先（基礎型／合成型／意味Facet／標準Plugin／表現型）へ返すかをread-onlyで判定する参照。Core型の採用は判定せず`core-type`を拒否してADRへ戻す。多重度・単位は推定しない。合成descriptorのみで、実Provider・Owner意味受理は示さない（#4352 / #4350 S2） |
 | [`reference-representation-binding-check/`](../reference-representation-binding-check/) | 意味を伴う表現インスタンスが1つのFunction Data Contextに所有され、Scope・grain・軸role・Selection・操作資格へ束縛されているかをread-onlyで検査する参照。Context外の配置、layoutを意味とする主張、SelectionをIdentityとする主張、Domain TimeとPlayback Timeの同一視、集約点の逆写像を拒否する。合成descriptorのみで、実Renderer・実Media再生・業務意味の受理は示さない（#4353 / #4350 S3） |
 | [`reference-planning-cpm/`](../reference-planning-cpm/) | 計画分野の最初の構造実証。宣言した作業・依存・WBS親子・専有資源から、単位時間のCPM日程を手計算の独立Expectedと照合して返す。WBS親子は先行関係として読まず（読む変異は循環になることを試験で固定）、循環は構成員を名指して拒否し、資源の直列化はCPMの答えを書き換えない別の問いとして返す。暦・確率的見積・実データ・製品CLI公開は未実装（#4660 TA-02） |
+| [`reference-solver-enumeration/`](../reference-solver-enumeration/) | Solver分野の最初の構造実証。宣言した整数変数のドメインを穷举列挙して制約を満たす割当の中から目的関数を最小化する。実行成功を最適性と同一視せず（TA-03 の教訓）、矛盾する制約は infeasible で返す。実 Solver Provider・混合整数計画・連続変数は未実装（#4660 TA-03） |
+| [`reference-doe-full-factorial/`](../reference-doe-full-factorial/) | DOE分野の最初の構造実証。宣言した因子・水準・反復から全因子実験計画を生成し、ランダム化の種と実行順序を記録する。組合せ列挙と実験設計を区別する（TA-04 の教訓）。実 DOE Provider・ランダム化法の実装は未実装（#4660 TA-04） |
 | [`reference-semantic-extension-catalog/`](../reference-semantic-extension-catalog/) | 意味拡張の登録・解決・検証 |
 | [`reference-subsystem-cud/`](../reference-subsystem-cud/) | 部分システムの登録・参照・更新・削除の境界確認 |
 | [`reference-tei-eki-contract/`](../reference-tei-eki-contract/) | TEIのJob・Flow設計がEKIのP0 OpenAPIで失う意味（`notBefore`・期限・effect_mode・資源制約など）を、実contractへの射影で検出する隔離した試験用の参照。実Provider・認可・実行層ではなく、外部contractの受理を示さない |

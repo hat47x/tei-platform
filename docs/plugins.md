@@ -192,6 +192,25 @@ tei self-build \
 
 **`plugin-runtime-plan` は `plugin-lock` の出力を `-plugin-lock` に受け取ります。** **先に固定を得てから、その固定を渡すのがこの三つの順序です。**
 
+### 固定と現在の宣言の差を読む
+
+`plugin-lock-status` は、以前に発行した Plugin Lock と、現在の宣言が解く選択を読み取り専用で比べます。現在の側は Lock の発行と同じ scoped 解決（`ResolveEnvironmentScoped`）を使うので、比較と発行が同じ宣言を別々に解釈することはありません。
+
+| 差 | 意味 |
+| --- | --- |
+| `plugin-version-moved` | Lock が固定した版と、現在の宣言が解く版が違う |
+| `plugin-not-selected` | Lock が固定したプラグインを、現在の宣言が選ばない |
+| `plugin-not-locked` | 現在の宣言が選ぶプラグインを、Lock が固定していない |
+| `plugin-fingerprint-moved` | 同じ ID・版のプラグイン定義（fingerprint）が変わった |
+| `plugin-artifact-digest-moved` | 同じ ID・版の artifact digest が変わった |
+| `locked-plugin-not-in-catalog` | Lock が固定した同一性が Catalog に無い |
+| `lock-environment-missing` | Lock に比較対象の環境の項目が無い |
+| `current-selection-unresolved` | 現在の宣言が選択を解決できない（現在の側が無い） |
+
+**修正候補は `issue-new-plugin-lock` だけです。** 現在の宣言が解決できるとき、差ごとに「新しい Lock を発行して現在の固定を記録する」候補を返します。解決できないときは、Lock を発行しても現在の固定が存在しないため、差ごとに理由を返します。**`plugin-lock -plugin-lock` は再発行であり、固定が変わると拒否する**ので、候補は前の Lock を渡さずに発行する経路を指します。
+
+**候補は提案であり、実行ではありません。** この読み取りは Lock を発行せず、ホストが何を導入・有効化・読込したかも観測しません。`status: current` は Lock と現在の選択が一致したことであり、実行許可・ホスト状態・意味の受理ではありません。
+
 ### 配布されたパッケージを受け取る前に確かめる
 
 `plugin-package-verify`は、**手元にある実バイト列が正規のSB-1パッケージか**だけを観測します。受け取ったJSONをMaterializePluginPackageが同じ定義から作るのと同じ正規バイト列か、manifestが宣言する指紋が同梱の定義と一致するか、呼び手が既に持っている期待値と一致するかを、次の順で確かめます。
@@ -779,7 +798,7 @@ requires capability database-provider database.any
 
 ### 任意依存
 
-「あれば使う、無くても動く」依存は `optional` を capability の前に置きます。
+「あれば使う、無くても動く」依存は `optional` を capability の前に置きます。**この「任意」は宣言の中の旗（`optional`）のことであり、環境が bundle を選ぶ/選ばないという選択の任意性とは別の概念です**——bundle を選ばない環境では、その bundle のプラグイン群は解決の対象にすら入りません（[インフラ構成の例](../examples/infrastructure-composition/README.md)がこの選択の任意性を使います）。
 
 ```text
 requires capability optional observation-provider observation.extra
@@ -794,6 +813,36 @@ requires capability optional observation-provider observation.extra
 validate は、kind が未知のとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND`、IDが正規IDでないとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID` を返します。**任意の要求でも、IDの誤りは拒否されます。** Resolverの許容は環境についてのものであって、作者の綴りについてのものではありません。
 
 
+### 導入と有効化を計画する（2026-12-09）
+
+外部から来たパッケージを環境に**加える**計画（install）と、選択から外れているプラグインを選択に**戻す**計画（enable）は、`plugin-plan` の閉じた動作集合に加わっています。**計画は読み取り専用であり、自分を適用しません**——適用は別の資格ある操作です。
+
+#### install——Workspace外のパッケージを加える
+
+```bash
+tei plugin-plan -workspace <作業領域> -environment <環境> \
+  -action install -package <SB-1パッケージ>
+```
+
+- **コマンドが読んだバイト列を検証し**、その計画を返します。検証を通らないパッケージからは計画を作りません
+- 対象は**パッケージ自身から決まります**。`-plugin` は既に宣言されたプラグインを名指す欄であり、installでは書きません
+- `additional[]` に、解決に新しく加わるプラグイン（パッケージ自身＋その依存と能力要求の答え）が出ます。`optionalFeaturesGained[]` に、環境が**得る**能力が出ます
+- パッケージと同じIDがWorkspaceに既に宣言されていれば拒否します。**計画は重複宣言のどちらかを選ばない**からです
+
+#### enable——選択から外れているプラグインを戻す
+
+```bash
+tei plugin-plan -workspace <作業領域> -environment <環境> \
+  -action enable -plugin <プラグインID>
+```
+
+- 対象はカタログにいることが前提です。既に選択されているなら拒否します——**enable は disable の逆であり、無変化の報告ではありません**
+- `optionalFeaturesGained[]` は、**失うもの（`optionalFeaturesLost[]`）とは別の欄**です。同じ欄に混ぜると、呼び手はどちら向きの変化かを読めなくなります
+
+#### どちらの計画も
+
+- **`confirmationRequired` は常に true** です。計画は自分を適用しない。適用は別の資格ある操作であり、実行時の起動も別です
+- `additional[]`・`unresolved[]`・`reasons[]` は、Resolverと同じ語彙で返ります。**同じ宣言が、どの入口から見ても同じ答えになる**規則は、計画でも保たれます
 ### 製品経路の現在地（2026-12-08）
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
