@@ -131,6 +131,27 @@ node tools/dsh-session-evidence/collect-session.mjs <session.v4.jsonl.zstd|dir> 
   `|`の両側で別のCLIを起動する形も2件と数える。引用符の中のTEI（引数の文字列）は
   トークン化で区切りにならないため、`echo`等の印刷命令以外の引数に現れる形は未対応
 
+## 測定サイクル（`measure-cycle.mjs`、2026-12-09）
+
+複数の Session ログを1つのサイクル要約へ集約する。2026-12-01〜08 の測定サイクル
+（索引 §4 の実測行のもとになったデータ）は使い捨てスクリプトで集計していたので、
+**どのエージェントでも同じ測定を回せる形**にした。
+
+```
+node measure-cycle.mjs <session-dir>... [-o out.json] [--fail-on "<key>=<max>[,...]"]
+```
+
+- 入力は Session ログ（`session.v4.jsonl.zstd`）かその親ディレクトリ。**収集済みの
+  出力 JSON を入力にしない**（decode できないので総数が 0 になる。誤用に気づけるよう
+  セッション数と call 総数を出力で必ず確認する）
+- 1セッションあたりの集計は `collect-session.mjs` と**同じ `collectSession`** を使うので、
+  サイクルと単一収集が同じセッションについて食い違うことはない
+- 出力: `sessions`（1セッションごとの calls/errors/errorRate/unknownTools/
+  duplicateScanExecutions）と `totals`、そして 4つの集計
+  （`unknownToolNames`・`errorFamilies`・`missingArgs`・`duplicateScanUses`）
+- `--fail-on` は単一収集と**同じ意味**でサイクル集計に適用する（#7799）。
+  しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1
+
 ## Session棚卸し（`inventory-sessions.mjs`、#4450）
 
 同じリポジトリへ同時に何十ものSessionが向かう運用で、**他のSessionが何を進めているかを
