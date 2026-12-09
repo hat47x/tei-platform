@@ -82,7 +82,11 @@ func runDBCallCommand(workspacePath, databaseFilter, queryFilter, providerFlag, 
 	if err != nil {
 		return err
 	}
-	inputs, err := readDBCallInputs(inputJSONPath)
+	rawInputs, err := readDBCallInputs(inputJSONPath)
+	if err != nil {
+		return err
+	}
+	inputs, err := convertDBCallInputs(contract, rawInputs)
 	if err != nil {
 		return err
 	}

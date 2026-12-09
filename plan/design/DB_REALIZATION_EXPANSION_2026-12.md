@@ -68,6 +68,7 @@ realizationがContractに接続されるとき、次の項目を**明示宣言**
 | 項目 | 契約 | 補完してはいけないこと |
 | --- | --- | --- |
 | inputの同定 | Contract input名→物理parameter名を一対一で宣言。input名とparameter名が同じでも省略しない | 同名からの暗黙接続、順序からの位置引数 |
+| inputの型 | `tei db-call`／`tei db-measure`は宣言された`std.*`型に従って値を変換する（`std.integer`→whole number、`std.decimal`→exact decimal spellingのみ、`std.boolean`→bool、`std.date`→YYYY-MM-DDのdate、`std.datetime`→RFC3339のinstant、`std.text`／`std.identifier`→text）。規則の無い`std.*`は**textとして束縛せず拒否**する。custom Semantic型はstorage表現がContractから導けないため値をそのまま渡す | binary floatをdecimalとして黙って束縛する、非date綴りをdateとして渡す、未対応std型をtextでごまかす |
 | NULL可否 | mappingのnullableがContract inputのnullableと一致する | 「NULLを渡せる」と「未指定」の混同 |
 | 欠落・明示NULL・値 | 実行時mapにkeyが無い＝不足（エラー）。keyがありnil＝明示NULL（nullableでのみ通る） | 不足をNULLへ、NULLを0や空へ |
 | result列 | raw列名→Semantic attributeを一対一で宣言。同じ列・同じattributeの重複を拒否 | raw列名やattribute名からの推測、`SELECT *`の位置対応 |
@@ -161,6 +162,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
 | `tei validate`によるBindingのformとrealizationの一致検査 | 実装済み（環境・instance・provider・targetの解決、formごとのrealization件数。realization不在は警告、重複Bindingとform内の複数realizationはエラー。選択先のgateは読み取りの同じ規則） |
+| 宣言型に従うCLI入力の変換（`tei db-call`／`tei db-measure`） | 実装済み（`std.integer`/`std.decimal`/`std.boolean`/`std.date`/`std.datetime`/`std.text`/`std.identifier`を規則で変換し、未対応std型・binary float・非date綴りは拒否。custom型はstorage表現を推測せずそのまま。**実DBはCI実行待ち**） |
 | `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI実行待ちでこの環境では未実行**） |
 | 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
 
@@ -189,6 +191,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 21. `tei db-call` が、宣言から解決した一つのdatabase-function realizationを実PostgreSQLで実行し、seedから手で決めた行（42→"Ada"）をJSONで返す。書き込みを行う関数はread-only transactionで拒否され、独立SQLの行数が変わらない。DSN未設定のローカルはSKIPとし、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
 22. `tei db-measure` が、宣言されたnative SQLとdatabase functionを同じdataset/workload/Expected/sample数で測り、formごとの測定レコードを出力する。各サンプルが独立Expectedと一致しない場合は記録せず停止する。出力レコードは`ReadDBRealizationMeasurementsFromBytes`で受口に受理され、dataset/workload/Expected digestが一致し、p50<=p95である（実DBはCI実行待ちで、この環境では未実行）。
 23. `tei db-callables -catalog-schema <schema>` が、実PostgreSQLのschemaから関数とprocedureを読み取り専用で列挙し、fixtureから手で決めたidentity・引数text・結果text・volatility・rowset可否・宣言formを返す。procedureには「CALLはrowsetを返さない」注記が付く。列挙はbodyの意味受理ではない（実DBはCI実行待ちで、この環境では未実行）。
+24b. `tei db-call`が、宣言された`std.date` input（YYYY-MM-DD）をdateとして実PostgreSQLの関数へ渡し、seed由来の行を返す。非date綴りは接続前に変換規則で拒否する。rulesの無い`std.*`はtextとして束縛しない（実DBはCI実行待ちで、この環境では未実行）。
 24. 測定レコードの比較groupは、target/provider/dataset/workload/Expectedが同じdigestのものだけをまとめ、`comparable`/`single-form`/`ambiguous-identity`を返し、entriesをform順に並べて数字を変えない。dataset・workload・Expectedのいずれかが違うレコードは別groupになる。空入力ではgroupを作らない（実DBの`db-measure`はCI実行待ちで、この環境では未実行）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
@@ -226,7 +229,45 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/driver/contract_query_sql_result.go`（native SQLとcallableで共有するraw result→Semantic row写像）
 - `internal/syntax/contract_query_executor_binding.go`（Bindingの`form`宣言）・`internal/realization/contract_query_binding.go`（`EffectiveForm`）・`cmd/tei/cli_contract_query_executor_composition.go`（formからのexecutor組成）
 - `cmd/tei/cli_db_call.go`（`tei db-call` の直接入口。read-only transaction・環境変数DSN・JSON入力）
+- `cmd/tei/cli_db_call_inputs.go`（宣言型に従うCLI入力の変換。未対応std型は拒否、custom型は推測しない）
 - `cmd/tei/cli_db_measure.go`（`tei db-measure` の測定producer。Expected照合・formごとの測定レコード）
 - `cmd/tei/cli_db_callables.go`（`tei db-callables` の既存資産発見。catalog列挙・宣言formの提示）
 - `internal/operations/db_realization_comparison.go`（測定レコードの比較group。条件一致の分離・順位付けなし）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
+
+## 13. Data Script・業務処理への拡張境界（2026-12-09・未採用設計候補）
+
+この機能は**標準QueryのDB実現展開**までを実装した。Data Script・業務処理のDB実現は同じ「既存DB資産を明示宣言で再利用する」形を採れるが、業務意味・Effect・Tx・冪等の正本は別Ownerにあり、ここでは境界だけを固定する。
+
+### 13.1 この文書が決めないこと
+
+- 新しいData Script DSL・Parser・Scheduler・Workflow Engine・Journalを**作らない**。
+- 業務処理のロジックを、自動翻訳でprocedure/function bodyへ**書き換えない**。bodyはDBの正本である（§5）。
+- 「procedureを宣言した」ことを、業務意味の受理・Effectの許可・Tx境界の確定の**代わりにしない**。
+
+### 13.2 既存Ownerと再利用する材料
+
+| 対象 | 既存の正本 | この機能が再利用できるもの |
+| --- | --- | --- |
+| 業務処理の意味（入力・出力・結果・Effect） | `semantic.Capability`・`semantic.RunPlan`（#2622・#2502） | 型付き入出力、Outcomes、Effectの宣言 |
+| 実行・Tx・冪等・回復 | #1129・#1130・#1174・#4502 の実行Owner | 既存のOperation/Entry境界（新しい実行Engineを作らない） |
+| 既存DB objectの発見 | `tei db-callables`（§8） | 関数・procedureの引数text・volatility・rowset可否・宣言form |
+| 測定の比較基盤 | `tei db-measure`・比較group（§6） | dataset/workload/Expectedを固定したform比較 |
+| 保守の判定 | `ContractSignature`・`tei validate`（§7） | stale判定・Binding/form検査の語彙 |
+
+### 13.3 将来の最初の縦断候補（read-only planのみ）
+
+1. **業務procedureの宣言**（未採用）: `semantic.Capability`の一操作に対し、実行形（procedure/function）・object identity・引数/結果写像・Effect種別・Tx境界・冪等キーを**別々の欄**で宣言する。TEIはbodyを読まない。
+2. **read-only計画**（未採用）: `db-realization-plan`と同じ形で、宣言された業務procedure候補を列挙し、Effect・Tx・冪等の宣言が欠けていれば`not-executable`と理由を名指す。**実行はしない**。
+3. **受入の分離**（未採用）: 実DBでのbody観測、Effectの実適用、冪等再送、回復の照会は、それぞれ独立の受入として設計する（この機能の写像検証とは別資格）。
+
+### 13.4 この境界での未実装（明示）
+
+- 業務処理のDB realizations（宣言構文・計画・実行）: **未実装**
+- Effect/Tx/冪等キーの宣言欄と、その検証: **未実装**（Owner判断）
+- bodyの引数型・rowset形状と宣言の照合: **未実装**（`db-callables`はcatalog textの発見まで）
+- 性能比較からの自動選択・最適化の判断: **未実装**
+
+### 13.5 引継ぎ
+
+業務処理のDB実現を始めるときは、まず#2622・#2502・#1129・#1130のOwnerに「Effect・Tx・冪等キーの宣言欄をどこへ置くか」を決めてもらい、その宣言をこの機能の計画・検証・測定の語彙へ接続する。新しい正本をこの文書に作らない。
