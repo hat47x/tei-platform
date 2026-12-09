@@ -151,6 +151,12 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		if err := CheckDeclaredBatchPlan(*declaredPlan); err != nil {
 			return Response{}, err
 		}
+		// The resume strategy is the caller's intent against the declaration,
+		// not a property of the implementation: a "none" declaration forbids
+		// the -resume entry but not a fresh run.
+		if err := CheckResumePermitted(*declaredPlan, request.Resume); err != nil {
+			return Response{}, err
+		}
 	}
 	meaningDeclarations := []any{*data, *rateData}
 	if declaredPlan != nil {
@@ -341,6 +347,12 @@ func bindDeclaredPlan(record RunRecord, plan *DeclaredBatchPlan) RunRecord {
 	}
 	record.DeclaredPlanID = plan.ID
 	record.DeclaredPlanRevision = plan.Revision
+	if plan.Resume != "checkpoint" {
+		// A fresh run is allowed under a "none" declaration; the record names
+		// that resuming this run would not be permitted, so a reader does not
+		// mistake the run for one that may be continued.
+		record.Unchecked = append(record.Unchecked, "batch-declaration:resume-not-declared")
+	}
 	return record
 }
 

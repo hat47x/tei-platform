@@ -53,7 +53,7 @@
   - **部分読取・NULL・未読は`undecided`に区別されます。** 切り詰められた読取は`relation-partially-read`、NULLキーは`relation-key-null`、未読行のキーは`relation-key-not-fetched`。全部を保証できないrelationを`satisfied`と読みません。
 - **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
 - **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
-- **入力の閉包は別Assertion（inputClosed欄）。** 読取が入力の終端まで消費したかはverdictとは別の欄で報告する（設計§18.5 P0）。壊れた行があってもバイトは全消費ならinputClosed=true・verdictはpartial——両方が同時に真になり得る。閉じていない場合は理由（ead-cut-after-row:N等）を名指す。母集団の閉包（主張相対の完全性）は別の未決問題で、uncheckedに名前を残す。
+- **入力の閉包は別Assertion（inputClosed欄）。** 読取が入力の終端まで消費したかはverdictとは別の欄で報告する（設計§18.5 P0）。壊れた行があってもバイトは全消費ならinputClosed=true・verdictはpartial——両方が同時に真になり得る。閉じていない場合は理由（read-cut-after-row:N等）を名指す。母集団の閉包（主張相対の完全性）は別の未決問題で、uncheckedに名前を残す。
 - **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
 
 ## 変換（W2）
@@ -86,7 +86,7 @@
 | 突き合わせる欄 | 一致しないときの答え |
 | --- | --- |
 | 操作と順序（3段・この順） | 何番目の操作が何であるかを名指して拒否 |
-| `resume`（`checkpoint`であること） | `resume none`は拒否（再開入口を禁じる宣言になる） |
+| `resume`（`checkpoint`であること） | `-resume`での実行は拒否（新しい実行は許す。`resume`の宣言が無い/`none`なら`batch-declaration:resume-not-declared`を記録） |
 | `concurrency`（空か`singleton`） | 他の同時実行を宣言したら拒否 |
 | `key`（業務キー） | 宣言が無ければ拒否 |
 | `output`（`etl.order_summary`を含む） | 含まなければ拒否 |
@@ -114,7 +114,7 @@
 
 **出力digestの一致は、意味の受理でも業務確定でもありません。**
 
-**journalは入口ごとではなくrunKeyごとの履歴である（W7、#4411）。** どちらの入口が実行を完了しても、もう一方の入口の-resumeは同じ記録を照合して同じ拒否（un-completed）を返す。両方向（直接Go完了→CLI拒否、CLI完了→直接Go拒否）を試験で固定し、journalを入口ごとに分けた変異で試験が落ちることを確かめた。
+**journalは入口ごとではなくrunKeyごとの履歴である（W7、#4411）。** どちらの入口が実行を完了しても、もう一方の入口の-resumeは同じ記録を照合して同じ拒否（run-completed）を返す。両方向（直接Go完了→CLI拒否、CLI完了→直接Go拒否）を試験で固定し、journalを入口ごとに分けた変異で試験が落ちることを確かめた。
 
 ## 実行
 
