@@ -136,7 +136,7 @@ func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) 
 			t.Fatalf("read-only comparison changed a candidate object's availability: %v", err)
 		}
 	}
-	t.Run("retained lock and external input are required", func(t *testing.T) {
+	t.Run("retained lock, external input and changed file are required", func(t *testing.T) {
 		get := func(digest string) []byte {
 			t.Helper()
 			raw, _, err := reopened.GetBytes(digest)
@@ -163,9 +163,15 @@ func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) 
 		}
 		lock := []byte("example generator lock bytes")
 		executable := []byte("example generator executable bytes")
+		changed := []byte("example changed file outside the Source inventory")
 		input.Lock = record.Fingerprint(lock)
 		input.ExternalInputs = []record.ExternalInput{{ID: "generator-executable:tei/target-generator-c",
 			Version: "1.0.0", Digest: record.Fingerprint(executable)}}
+		input.Commit = "0123456789abcdef0123456789abcdef01234567"
+		input.Changes = []record.ChangedFile{
+			{Path: "notes.md", State: record.ChangeAdded, SHA256: record.Fingerprint(changed)},
+			{Path: "old-notes.md", State: record.ChangeDeleted},
+		}
 		raw, err := input.Bytes()
 		if err != nil {
 			t.Fatal(err)
@@ -185,9 +191,13 @@ func TestProductCSharedBytesStayReachableWhenOneGenerationExpires(t *testing.T) 
 			t.Fatalf("missing executable should stop the comparison: candidates=%v, err=%v", got, err)
 		}
 		put(executable)
+		if got, err := productCRetentionCandidates(reopened, expired, locked); got != nil || !errors.Is(err, errArtifactNotFound) {
+			t.Fatalf("missing changed file should stop the comparison: candidates=%v, err=%v", got, err)
+		}
+		put(changed)
 		reached, err := readProductCGeneration(reopened, locked)
-		if err != nil || !reached[input.Lock] || !reached[input.ExternalInputs[0].Digest] {
-			t.Fatalf("locked generation must reach the lock and executable: %v", err)
+		if err != nil || !reached[input.Lock] || !reached[input.ExternalInputs[0].Digest] || !reached[input.Changes[0].SHA256] {
+			t.Fatalf("locked generation must reach the lock, executable and changed file: %v", err)
 		}
 	})
 
@@ -266,6 +276,14 @@ func readProductCGeneration(store localArtifactStore, anchor string) (map[string
 	for _, external := range input.ExternalInputs {
 		if _, err := read(external.Digest); err != nil {
 			return nil, fmt.Errorf("external input %s: %w", external.ID, err)
+		}
+	}
+	for _, change := range input.Changes {
+		if change.State == record.ChangeDeleted {
+			continue
+		}
+		if _, err := read(change.SHA256); err != nil {
+			return nil, fmt.Errorf("changed file %s: %w", change.Path, err)
 		}
 	}
 	var inventory productCInventory
