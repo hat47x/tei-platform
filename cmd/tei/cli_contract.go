@@ -104,7 +104,7 @@ func commandCatalog() cliCommandCatalog {
 		externalCandidatesCommandDecl.record(),
 		inspectCommandDecl.record(),
 		inspectRuleDependenciesCommandDecl.record(),
-		{Name: "view", Effect: "read-only", Required: []string{"-workspace", "-application"}, Optional: []string{"-format: text|json for -application alone or -package; text|json|html|xlsx|pdf for -environment with -pattern (print rejected; the media carry the read values); text|json|html|print|xlsx|pdf for a record, header-detail or browse -pattern; text|json for a command -pattern; a declared print-template whose asset is an XLSX workbook is used as the workbook's own form for -format xlsx and the document's field values fill the cells the asset names beside their labels", "at most one of -pattern, -package, -command", "-input and -execute with -command", "-reference-store with -execute", "-postgres-store with -execute: apply the declared effect to a real PostgreSQL database through the generic save mechanism; the DSN comes from TEI_COMMAND_STORE_PG_DSN", "-period-state with -execute", "-row-limit with -environment and a browse -pattern: how many rows the report keeps (default 200, 0 keeps every row); rows beyond it are counted, not kept", "-allow-capability with -execute", "-operation-log with -execute", "-lifecycle-state and -lifecycle-command with -execute", "-lifecycle-owner and -lifecycle-generation with -lifecycle-state", "-lifecycle-takeover with -lifecycle-state and -lifecycle-command", "-report-book and -report-font with -format pdf; -report-font names a .ttf the caller supplies and licenses", "-report-template-place with -format xlsx; -report-template-place below fills each field's value into the cell under the label that names it; right is the default", "-report-issued-at with a media format records the issuance of the rendered bytes and the face that carried the text", "-report-inquiry prints the delivery inquiry instead of rendering a medium; with -report-delivery-id, -report-delivery-chain and -report-issuance-chain"}, Output: "text; json when -format json; html when -format html; print when -format print; an XLSX workbook when -format xlsx; a PDF when -format pdf (a successful medium is written to stdout as its own bytes with no envelope; a refused medium, like every other failure, is the JSON envelope on stdout with ok:false). A PDF that must carry text outside the built-in faces needs -report-font, because TEI embeds no font of its own", SchemaVersion: "tei.cli.view/v0", JSONContract: "enveloped", ArgumentValues: valueSets("view"), ArgumentType: valueTypes("view"), ArgumentDefaults: valueDefaults("view"), RepeatableFlags: []string{"-input", "-allow-capability"}, WriteFlags: []string{"-operation-log", "-lifecycle-state"}},
+		viewCommandDecl.record(),
 		traceCommandDecl.record(),
 		okfBundleCommandDecl.record(),
 		sourceIndexCommandDecl.record(),
@@ -122,7 +122,7 @@ func commandCatalog() cliCommandCatalog {
 		validateCommandDecl.record(),
 		decideCommandDecl.record(),
 		decisionsCommandDecl.record(),
-		{Name: "world", Effect: "read-only", Required: []string{"exactly one of -workspace or -world"}, Output: "json", JSONContract: "raw"},
+		worldCommandDecl.record(),
 		requirementsCommandDecl.record(),
 		pluginLockCommandDecl.record(),
 		pluginResolveCommandDecl.record(),
@@ -141,21 +141,7 @@ func commandCatalog() cliCommandCatalog {
 		pluginCandidateSetCommandDecl.record(),
 		reaEvidenceCommandDecl.record(),
 		adoptionPlanCommandDecl.record(),
-		{
-			Name: "graph", Effect: "read-only",
-			Required: []string{"exactly one of -figure, -graph-op or -edit", "-workspace or -diagram for projection or walks (-diagram supports walks only)"},
-			Optional: []string{
-				"-layout", "-width", "-height", "-padding", "-direction", "-depth", "-max-depth", "-max-paths",
-				"neighborhood and reachable require -subject-kind and -subject-id",
-				"paths requires -subject-kind, -subject-id, -to-subject-kind, -to-subject-id and positive -max-depth and -max-paths",
-				"induced requires -nodes <kind>:<id> (comma-separated, repeatable); degrees takes no selectors",
-				"-scope is required with -diagram; use Workspace trace kinds with -workspace and three-element kinds with -diagram",
-				"-placement", "-layout-ops", "-intent",
-			},
-			Output:        "json; with -figure, the typed candidate graph projected into one figure, with the losses that figure cannot show and, when -layout is given, the coordinates for the requested canvas; with -graph-op, one walk (degrees, neighborhood, reachable, paths, induced) with the edges it could not follow; with -edit, either the edited placement (presentation only, projection fingerprint unchanged) or a semantic proposal carrying sourceWrites:[] and accepted:false; the typed graph is read in the scope -scope names (default reference-observation from a Workspace; -diagram reads a document draft's three-element diagram and requires -scope) and projections and walks echo result.scope; no Source, World or Acceptance change",
-			SchemaVersion: "tei.cli.graph/v1", JSONContract: "enveloped",
-			ArgumentValues: valueSets("graph"), ArgumentType: valueTypes("graph"),
-		},
+		graphCommandDecl.record(),
 	}
 	fillFlagNameSets(commands)
 	fillSubcommandSets(commands)
