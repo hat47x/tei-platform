@@ -1,0 +1,6 @@
+workspace: infrastructure_composition
+formatVersion: 1
+sources:
+  - plugins
+  - bundles
+  - environments

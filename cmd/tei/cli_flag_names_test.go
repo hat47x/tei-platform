@@ -78,6 +78,8 @@ func TestAdvertisedFlagNamesAreTheAcceptedSet(t *testing.T) {
 		"artifact-status":     true,
 		"plugin-lock-status":  true,
 		"settings-status":     true,
+		"source-status":       true,
+		"lifecycle-status":    true,
 	}
 	for _, record := range commandCatalog().Commands {
 		if selfParsed[record.Name] {
@@ -113,6 +115,8 @@ func TestSelfParsedFlagNames(t *testing.T) {
 		"artifact-status":          {[]string{"workspace", "application", "published"}, nil},
 		"plugin-lock-status":       {[]string{"environment", "plugin-lock"}, []string{"workspace", "world"}},
 		"settings-status":          {[]string{"workspace", "values"}, []string{"secret-delivery"}},
+		"source-status":            {[]string{"workspace", "recorded"}, nil},
+		"lifecycle-status":         {[]string{"workspace"}, []string{"environment", "run", "current", "application", "published", "plugin-lock", "values", "secret-delivery", "recorded", "fail-on-stale"}},
 	}
 	for name, expect := range want {
 		record := catalogRecord(t, name)
@@ -194,7 +198,7 @@ func TestGraphSelectorFlagDiscovery(t *testing.T) {
 	record := catalogRecord(t, "graph")
 	wantRequired := []string{"diagram", "edit", "figure", "graph-op", "workspace"}
 	wantOptional := []string{
-		"depth", "direction", "height", "intent", "layout", "layout-ops", "max-depth",
+		"declarations", "depth", "direction", "height", "intent", "layout", "layout-ops", "max-depth",
 		"max-paths", "nodes", "padding", "placement", "scope", "subject-id", "subject-kind",
 		"to-subject-id", "to-subject-kind", "width",
 	}
