@@ -39,7 +39,7 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
+	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package"},
 	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key"},
 	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint"},
 	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment"},
@@ -53,7 +53,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"external-candidates":          {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                      {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies":    {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
+	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-template-place", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
 	"trace": {
 		"workspace", "scope", "subject-kind", "subject-id",
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
@@ -82,7 +82,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
 	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
-	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
+	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
 	"decide":        {"workspace", "operator", "values", "records", "format"},
@@ -336,7 +336,8 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"graph": {
 		"workspace": true, "figure": true, "layout": true,
 		"width": true, "height": true, "padding": true,
-		"graph-op": true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
+		"declarations": true,
+		"graph-op":     true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
 		"depth": true, "max-depth": true, "max-paths": true, "nodes": true,
 		"subject-kind": true, "subject-id": true, "scope": true, "diagram": true,
 		"edit": true, "placement": true, "layout-ops": true, "intent": true,
