@@ -25,6 +25,7 @@
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |
+| 足した規則を書き換えて答えが変わるのを確かめる | [二回目の変更](second-change.md) | [はじめての一変更](first-change.md) |
 | 出荷する Operator の実装を一つ足す | [Operator 実装の追加手順](adding-an-operator.md) | [規則の正規形とOperator署名](../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) |
 | 業務の判断を決定表として書き、確かめる | [決定表を書く・読む・確かめる](decision-table-authoring.md) | [BRMS決定表の設計記録](../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) |
 | 実PostgreSQLの試験をローカルで再現する | [実PostgreSQLスイートのローカル実行](postgres-local-suites.md) | [CIの実PostgreSQL試験](../.github/workflows/tei-postgres-unrun-suites-ci.yml) |
