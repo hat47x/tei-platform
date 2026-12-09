@@ -188,6 +188,61 @@ func TestComposeBackupCategory(t *testing.T) {
 	}
 }
 
+// The full-coverage sheet exercises every component kind and every store kind
+// the profiles declare, so a generator cannot pass only for the order-entry
+// subset.
+func TestComposeFullCoverageSheet(t *testing.T) {
+	plan := composeFixture(t, "full-coverage.sheet.json")
+	if len(plan.Targets) != 3 {
+		t.Fatalf("plan evaluates %d targets, want 3", len(plan.Targets))
+	}
+	wantPlacements := map[string]map[string]string{
+		"aws": map[string]string{
+			"cov.web":       "ecs-fargate-service",
+			"cov.worker":    "ecs-fargate-worker",
+			"cov.scheduler": "eventbridge-scheduler",
+			"cov.db":        "rds-postgres",
+			"cov.objects":   "s3-bucket",
+			"cov.cache":     "elasticache-redis",
+		},
+		"gcp": map[string]string{
+			"cov.web":       "cloud-run-service",
+			"cov.worker":    "cloud-run-job",
+			"cov.scheduler": "cloud-scheduler-job",
+			"cov.db":        "cloud-sql-postgres",
+			"cov.objects":   "gcs-bucket",
+			"cov.cache":     "memorystore-redis",
+		},
+		"onprem": map[string]string{
+			"cov.web":       "systemd-service",
+			"cov.worker":    "systemd-worker",
+			"cov.scheduler": "systemd-timer",
+			"cov.db":        "self-managed-postgres",
+			"cov.objects":   "filesystem-volume",
+			"cov.cache":     "self-managed-redis",
+		},
+	}
+	for target, want := range wantPlacements {
+		tv := targetVerdict(t, plan, target)
+		if len(tv.Placements) != len(want) {
+			t.Fatalf("%s has %d placements, want %d", target, len(tv.Placements), len(want))
+		}
+		for id, service := range want {
+			if got := placementVerdict(t, tv, id).Service; got != service {
+				t.Fatalf("%s %s = %q, want %q", target, id, got, service)
+			}
+		}
+		// The full-coverage sheet asks for availability; onprem declares no
+		// availability mechanism, so its overall verdict stays unresolved.
+		if target != "onprem" && tv.Verdict != VerdictSatisfied {
+			t.Fatalf("%s overall = %s, want satisfied", target, tv.Verdict)
+		}
+		if target == "onprem" && tv.Verdict != VerdictUnresolved {
+			t.Fatalf("onprem overall = %s, want unresolved", tv.Verdict)
+		}
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})

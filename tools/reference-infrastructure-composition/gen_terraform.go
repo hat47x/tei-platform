@@ -17,7 +17,7 @@ func terraformResource(target, service string) (string, []string, error) {
 		case "ecs-fargate-service", "ecs-fargate-worker":
 			return "aws_ecs_service", []string{"cluster", "task_definition", "network_configuration"}, nil
 		case "eventbridge-scheduler":
-			return "aws_scheduler_schedule", []string{"schedule_expression", "target", "role_arn"}, nil
+			return "aws_scheduler_schedule", []string{"schedule_expression", "flexible_time_window_mode", "target_arn", "role_arn"}, nil
 		case "rds-postgres":
 			return "aws_db_instance", []string{"instance_class", "allocated_storage", "subnet_group", "password", "backup_retention_period"}, nil
 		case "s3-bucket":
@@ -32,7 +32,7 @@ func terraformResource(target, service string) (string, []string, error) {
 		case "cloud-run-job":
 			return "google_cloud_run_v2_job", []string{"template", "service_account", "scaling"}, nil
 		case "cloud-scheduler-job":
-			return "google_cloud_scheduler_job", []string{"schedule", "target", "service_account"}, nil
+			return "google_cloud_scheduler_job", []string{"schedule_expression", "http_target_uri", "service_account"}, nil
 		case "cloud-sql-postgres":
 			return "google_sql_database_instance", []string{"database_version", "settings", "credentials"}, nil
 		case "gcs-bucket":
@@ -168,6 +168,24 @@ func terraformBlock(tv TargetVerdict, p Placement, name string, missing []string
 			{"database_version", "var.database_version"},
 		}
 		nested = "  settings {\n    tier = var.db_tier\n  }\n"
+	case p.Service == "eventbridge-scheduler":
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"schedule_expression", "var.schedule_expression"},
+		}
+		nested = "  flexible_time_window {\n    mode = var.flexible_time_window_mode\n  }\n" +
+			"  target {\n    arn      = var.scheduler_target_arn\n    role_arn = var.scheduler_role_arn\n  }\n"
+	case p.Service == "cloud-scheduler-job":
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"schedule", "var.schedule_expression"},
+		}
+		nested = "  http_target {\n    uri = var.scheduler_uri\n  }\n"
+	case p.Service == "memorystore-redis":
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"memory_size_gb", "var.memory_size_gb"},
+		}
 	default:
 		attrs = []hclAttr{{"name", hclQuote(resourceName(p.ID))}}
 	}
@@ -249,7 +267,7 @@ func generateTerraform(plan Plan, tv TargetVerdict) ([]genFile, error) {
 	}
 	sort.Strings(requiredNames)
 	for _, name := range requiredNames {
-		vars.WriteString("\nvariable \"" + name + "\" {\n  type        = string\n  description = \"" +
+		vars.WriteString("\nvariable \"" + name + "\" {\n  type        = " + tfvVariableType(name) + "\n  description = \"" +
 			tfvVariableReason(name) + "\"\n  sensitive   = " + boolLiteral(tfvVariableSensitive(name)) + "\n}\n")
 	}
 	return []genFile{
@@ -273,10 +291,16 @@ func terraformRequiredVariables(target string, p Placement, missing []string) []
 	switch {
 	case target == "aws" && p.Service == "rds-postgres":
 		return []string{"db_instance_class"}
+	case target == "aws" && p.Service == "eventbridge-scheduler":
+		return []string{"schedule_expression", "flexible_time_window_mode", "scheduler_target_arn", "scheduler_role_arn"}
 	case target == "gcp" && p.Service == "cloud-run-job":
 		return []string{"image"}
 	case target == "gcp" && p.Service == "cloud-sql-postgres":
 		return []string{"database_version", "db_tier"}
+	case target == "gcp" && p.Service == "cloud-scheduler-job":
+		return []string{"schedule_expression", "scheduler_uri"}
+	case target == "gcp" && p.Service == "memorystore-redis":
+		return []string{"memory_size_gb"}
 	}
 	return nil
 }
@@ -293,8 +317,30 @@ func tfvVariableReason(name string) string {
 		return "database version is not derived from the NFR sheet"
 	case "db_tier":
 		return "database tier is not derived from the NFR sheet"
+	case "schedule_expression":
+		return "schedule expression is not derived from the NFR sheet"
+	case "flexible_time_window_mode":
+		return "flexible time window mode is not derived from the NFR sheet"
+	case "scheduler_target_arn":
+		return "scheduler target ARN is not derived from the NFR sheet"
+	case "scheduler_role_arn":
+		return "scheduler role ARN is not derived from the NFR sheet"
+	case "scheduler_uri":
+		return "scheduler target URI is not derived from the NFR sheet"
+	case "memory_size_gb":
+		return "cache memory size is not derived from the NFR sheet"
 	default:
 		return "the plan does not derive this attribute"
+	}
+}
+
+// tfvVariableType renders the Terraform type of a required variable.
+func tfvVariableType(name string) string {
+	switch name {
+	case "memory_size_gb":
+		return "number"
+	default:
+		return "string"
 	}
 }
 

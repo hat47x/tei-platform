@@ -101,6 +101,7 @@
 
 - `TestTerraformVariablesCoverEveryReference`・`TestTerraformProviderNamesAreValidIdentifiers`・`TestTerraformAttributeAlignmentIsCanonical`・`TestTerraformRecordDoesNotClaimValidationIsMissing`：生成Terraformが外部実行で通った性質（変数参照の被覆、providerが受ける名前、`fmt`の整列、記録の天井）を、CIで再現できる形で固定する。
 - `TestCDKAppShapeAndRecordCeiling`・`TestCDKAppListsEveryPlacement`：生成CDKアプリが型検査で通った形と全配置の列挙を固定し、記録が`cdk synth`を天井として残すことを確かめる。
+- `TestComposeFullCoverageSheet`・`TestTerraformCoversEveryProfileService`・`TestTerraformFullCoverageVariablesAreDeclared`：全コンポーネント種別・全store種別に対する配置と生成資源種別、外部validateで通った変数の宣言。
 
 - `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`・`TestComposeBackupCategory`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持・バックアップの宣言の有無。
 - `TestASCIIDiagramOfOrderEntrySheet`・`TestAllDiagramFormatsShowTheSamePlacements`：三つの描画形式が同じ計画の同じ配置を持つこと。
@@ -114,7 +115,7 @@
 
 **実環境で確かめたこと（この変更の時点）。** `tei validate -workspace examples/infrastructure-composition`は`ok`。`tei plugin-resolve`は`development`で三つを解決し、`minimal`で`plugins: null`を返す。**これは作業領域の宣言が任意であることの確認であり、TEIの実行時がこの群を呼ぶことの確認ではない。**
 
-**外部ツールで確かめたこと（2026-12-09）。** 生成Terraform（`aws`・`gcp`）はTerraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）を通った。生成CloudFormationは`cfn-lint` 1.62.0で指摘0件だった。生成CDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通った（型検査のみ）。**これは構文・型・スキーマ水準の受理であり、配備可能性・資源間参照・IAM・ネットワーク・意味の適合ではない。** この実行はCIではなく、この環境の一時ディレクトリで行った。生成器の整列・変数・名前は、外部実行で見つかった差分（providerが拒否する名前、必須属性、`fmt`の整列）を直した後の結果である。
+**外部ツールで確かめたこと（2026-12-09）。** 生成Terraform（`aws`・`gcp`）はTerraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）を通った。order-entryシートと、全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシートの双方で通った。生成CloudFormationは`cfn-lint` 1.62.0で指摘0件だった。生成CDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通った（型検査のみ）。**これは構文・型・スキーマ水準の受理であり、配備可能性・資源間参照・IAM・ネットワーク・意味の適合ではない。** この実行はCIではなく、この環境の一時ディレクトリで行った。生成器の整列・変数・名前は、外部実行で見つかった差分（providerが拒否する名前、必須属性、`fmt`の整列）を直した後の結果である。
 
 **未実装。**
 
