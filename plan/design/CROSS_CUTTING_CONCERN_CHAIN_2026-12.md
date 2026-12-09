@@ -1,6 +1,6 @@
 # 横断関心チェーン：既存境界への型付き貢献（2026-12）
 
-- **状態**：`internal/concern` 以下は**動く（合成試験）**。実PostgreSQLの取引は**動く（実DB・限定）**、通知の実配送・外部計測・製品CLI入口は**未実装**。PR [#8001](https://github.com/hat47x/tei-platform/pull/8001) はmain未統合。
+- **状態**：`internal/concern` 以下は**動く（合成試験）**。実PostgreSQLの取引は**動く（実DB・限定）**、通知の実配送・外部計測・製品CLI入口は**未実装**。PR [#8001](https://github.com/hat47x/tei-platform/pull/8001) はmainへ統合済み（merge `0061963f9`、main健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は success）。統合後のOwner Proxy Review（[#1119](https://github.com/hat47x/tei-platform/issues/1119) のコメント）のR1〜R7に対する補強を、`fix/concern-proxy-review-20261209` で行った（§9）。
 - **位置づけ**：[横断Plugin設計 §25](PLUGIN_ROLE_COMPOSITION_AND_STUDIO_REENTRY_2026-11.md)（1400〜1487行）の「既存Ownerが公開した接続点への型付き貢献」を、実装可能な最小契約に落とす設計である。§25を複製せず、語彙・順序・失敗の扱い・再利用先だけを固定する。新しいRunner・第二Authority・Global Interceptor・新しい実行Graph正本は作らない。
 - **実装の入口**：[`internal/concern/README.md`](../../internal/concern/README.md)、参照ツール [`tools/reference-concern-chain/`](../../tools/reference-concern-chain/)。
 
@@ -38,17 +38,17 @@
 1. `before-effect`のGuardを宣言順に実行する。必須Guardの失敗は効果の前に止める。任意Guardを警告で継続できるのは**分類済みで効果不明でない失敗**だけ。効果不明・未分類は任意でも停止する。
 2. 取引境界の前提検査（取引contributionsのHandler）を実行し、その後に取引を開く。前提検査が失敗したら取引は開かない。
 3. 保護対象は**ちょうど1回**実行する。貢献には保護対象を実行する手段を渡さない。
-4. Commitする。Commit失敗は効果不明（`LookupFirst`）として返し、Observerは`skipped-unresolved`にする。Commit後のRollback失敗は`rollback-failed`として別事実を残す。
+4. Commitする。Commit失敗は効果不明（`LookupFirst`）として返し、Observerは`skipped-unresolved`にする。Commit後のRollback失敗は`rollback-failed`として別事実を残す。Beginが取引を返さない（nil・型付きnil）場合は、宣言した境界を守れないため操作の前に拒否する。
 5. `after-effect`のObserverを宣言順に実行する。Observerは確定済みの効果を書き換えられない。必須Observerの失敗は`CONCERN_OBSERVER_FAILED`/`LookupFirst`で返し、効果は既知として`EffectUnknown=false`。任意Observerも、効果不明なら`CONCERN_OBSERVER_UNRESOLVED`で停止する。
 6. 記録をSinkへ渡す。記録は必ず`Result.Records`で呼出し側へも返る。必須記録のSink失敗は`CONCERN_RECORD_FAILED`（`LookupFirst`、Commit未観測なら効果不明）で返し、元の失敗は原因鎖に残す。
 
-失敗分類は既存[`internal/failure`](../../internal/failure/failure.go)を再利用する。分類済みの失敗はその`Kind`・再試行方針・効果不明マーカーを保つ（Observer失敗は「効果確定後の観測失敗」として技術的失敗に寄せる）。未分類エラーは技術的失敗であり業務拒否ではない。
+失敗分類は既存[`internal/failure`](../../internal/failure/failure.go)を再利用する。分類済みの失敗はその`Kind`・再試行方針・効果不明マーカーを保つ（**Observer失敗は効果不明の有無にかかわらず「効果確定後の観測失敗」として技術的失敗に寄せる**）。未分類エラーは技術的失敗であり業務拒否ではない。任意貢献が未分類エラーと未宣言のDelivery語を同時に返す場合も、不確実性を消してwarnへ流さない。
 
 ## 4. 既存機能への適用
 
 | 既存境界 | 適用方法 | 残るOwner |
 | --- | --- | --- |
-| `command.Invoker`（認可必須・期間・取引・記録・永続観測） | `commandwrap.Executor`（認可・期間検査の後に取引を開く）、`commandwrap.WrapInvoker`（既存合成の外側にGuard/Observerのみ）、`commandwrap.Compose`（二重取引・取引不在を組成時に拒否） | 認可・期間・取引・記録の正本は`internal/command`。`WrapInvoker`は認可宣言・取引宣言を拒否し、第二の判定/取引を作らない |
+| `command.Invoker`（認可必須・期間・取引・記録・永続観測） | `commandwrap.Executor`（認可・期間検査の後に取引を開く。必須記録+Sink欠落は実行前に拒否）、`commandwrap.WrapInvoker`（既存合成の外側にGuard/Observerのみ。認可宣言・取引宣言・必須記録+Sink欠落を拒否）、`commandwrap.Compose`（認可宣言・二重取引・取引不在・必須記録+Sink欠落を組成時に拒否） | 認可・期間・取引・記録の正本は`internal/command`。第二の判定/取引を作らない |
 | `hook.Implementation`／`hook.Runner` | `hookwrap`（Caller転送、必須記録+未Sink拒否、認可宣言拒否、宣言済み結末名への拒否写像） | 位相・scope・宣言された能力呼出しは`internal/hook`。写像で語彙を広げない |
 | 読取境界（取引を持たない） | 汎用`Engine.Run`の`Base`として包む（参照ツールの`-read`） | 認可・可視範囲はその境界のOwner（現状は未接続） |
 | 認証・認可 | `securityguard`（既存`security.authenticate`／`security.authorize`の`capabilityinvoke.Adapter`へ判断を委譲）。参照ツール`-read`は両Adapterを実fixtureで同時に使い、viewerのbrowse許可・execute拒否を実Adapterの判断で示す | 判定・現在GrantはHost/Adapter。主体の真正性と提示経路はHost/認証層。値の漏出防止はHandler側 |
@@ -92,9 +92,38 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 - 外部計測への送出は未接続。計測は`Record.Counts`/`DurationMS`まで
 - 製品`tei`CLIの通常入口への組込みは未接続。適用はアダプタの試験範囲と参照ツール
 - 認証・認可の実判定は`reference/legacy-auth`の合成fixtureによる参照実装のみ
+- 実PostgreSQLの**限定試験**（行の可視性）と、製品経路での実DB取引参加（未接続）を区別する。限定試験は合成・CIの専用DBで動くが、製品結線・分離レベル・並行制御・取引外書き込み検出は未確認
+- **責任境界**: `Result`は宣言入力を基盤が載せない（Readsの直接非保持は基盤の責務）が、Handlerが`Observation.Message`／`Code`／返したエラーの文言へ書いた内容はRecordへ記録される。基盤はSecretを検出・除去しないため、**Handler（その内容のOwner）が秘密を載せない責任**を持つ
+- CI証拠: 統合後の main 健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は commit `0061963f9` で success。本レビュー対応の回帰試験は repository-health の `go test ./...`、実PostgreSQL試験は専用ジョブで実行される
 - 長寿命Serverの世代切替時の結線再検証、性能・並行性、Windows実機は未確認
 
-## 8. 未決事項
+## 8. 統合後Owner Proxy Review（2026-12-09）への補強
+
+統合後の独立レビュー（#1119のコメント）が指摘したR1〜R7を、対象SHA `0061963f9` と現mainで独立に確認し、次を補強した（詳細は #1119 のコメント）。
+
+| ID | 指摘 | 対応 |
+| --- | --- | --- |
+| R1(P0) | `Compose`が認可宣言を拒否せず第二Authorityを許す | `CONCERN_AUTHORIZATION_CONFLICT`を`Compose`でも拒否 |
+| R2(P0) | Required記録+SinkなしでCommand合成が記録を落とす | `Executor`／`WrapInvoker`／`Compose`が`CONCERN_RECORD_SINK_UNAVAILABLE`で拒否（hookwrapと同じ責任境界） |
+| R3(P0) | 未分類+未宣言Delivery、securityguardの不確実性消失 | 未分類の失敗は効果不明のまま停止。securityguardはadapter失敗の`LookupFirst`／効果不明を引き継ぐ |
+| R4(P1) | 型付きnil Handler、取引を返さないBegin、hookの文脈破棄 | 宣言時・Begin直後で拒否。hookwrapはEngineが渡すcontextを本体へ転送 |
+| R5(P1) | 非空Plan+Baseなしで記録が空 | 全貢献の`not-reached`記録を返しSinkへ渡す |
+| R6(P1) | Observerの不確実な業務拒否Kind、秘密の責任境界 | 効果不明でもObserver失敗は技術的失敗。HandlerがMessage/errorへ書いた内容はHandlerの責任（§7） |
+| R7(P2) | 文書と実装・CIの整合 | 本文書とREADMEの状態・保証範囲を更新（§7・§9） |
+
+再レビュー（2026-12-09、PR #8149コメント）で反証された境界を追加で閉じた。
+
+| ID | 指摘 | 対応 |
+| --- | --- | --- |
+| B1(P0) | 型付きnil Sinkが通常nil判定をすり抜け、EngineがEmitをskipするため必須記録が消える | Command 3経路と`hookwrap.New`が型付きnil Sinkを`CONCERN_RECORD_SINK_UNAVAILABLE`で拒否（Engine直呼びはResult返却契約として区別） |
+| B2(P0) | `commandwrap.UnitOfWork`がnil/型付きnil取引を非nil wrapperに隠し、EngineのBegin実在検査を迂回してCommitでpanicし得る | `Next`と`Begin`戻り値のnil/型付きnilを拒否（wrapperのCommit/Rollbackも防御）。Base/Commit/Rollback=0を試験 |
+| B2-2 | hookwrapのexported構造体の直接構築が`New`の検査を迂回できる | 実行経路でも同じ検査（本体・認可・必須記録+Sink）を適用 |
+| B2-3 | `ContextTransaction`がnil contextを返しても参加済みと報告しない | 元contextで続行し`OperationTransaction=false`を試験で固定（参加済みとは報告しない。旧版でも成立する契約pin） |
+| B3 | securityguardの未分類adapter失敗が任意Guardでwarnへ流れ得る | 効果不明・LookupFirstとしてfail-closed（任意Guardは停止） |
+
+回帰試験は`internal/concern/*_proxyreview_test.go`、`commandwrap/proxyreview_test.go`・`boundary_nil_test.go`、`hookwrap/proxyreview_test.go`・`boundary_nil_test.go`、`securityguard/proxyreview_test.go`・`boundary_nil_test.go`、`engine_boundary_nil_test.go`に置く。B1の旧版反例は合成3経路を個別の試験で観測する。
+
+## 9. 未決事項
 
 1. 製品経路で関心計画を**どこから宣言するか**（既存のHook宣言に相乗りするか、Plugin ManifestにContributionsを持たせるか）。この決定まで、製品CLIへの組込みは行わない。
 2. 通知OutboxのConsumer（配送器・ACK・再送・宛先/開示資格）のOwner。

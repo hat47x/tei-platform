@@ -126,6 +126,18 @@ SHO の `docs/sho-authoring-walkthrough-2026-12.md` は、SHO リポジトリの
 
 SHO Writer との保存・レビュー単位の連携は未実装（[sho-composer#61](https://github.com/hat47x/sho-composer/issues/61)）。
 
+## 変更手順書も同じ形で読める
+
+[二回目の変更](second-change.md)（既存規則の書換え）を、`tei-ops-step` に写した例が `testdata/operations-manual/destination-order-change/second-change.ops.md` である。`internal/opsmanual/change_manual_test.go` が次を固定している。
+
+- 手順書は 10 step で読まれ、診断は無い。
+- **初回の変更を終えた状態**では、書換え前の規則 `sales.order_line.unit_price_positive` が解決し、書換え後の規則 `sales.order_line.unit_price_non_negative` だけが `unresolved-rule` になる。
+- **二回目の変更を終えた状態**では逆になり、書換え後の規則が解決し、置き換えられた規則だけが `unresolved-rule` になる。
+
+**`reference/workspace` そのものと照合すると、両方の規則が `unresolved-rule` になる。** 初回の規則は初回の変更の後だけに存在し、二回目の規則は二回目の変更の後だけに存在するためである。したがってこの例は、**手順書が扱う二つの状態をそれぞれ作って**比較する。片方の状態だけで「手順書が名指す規則が解決した」と読まない。
+
+`unresolved-rule` は、ここでは**書換えの対象**を指す更新の候補点である。手順書の誤記でも、設計の漏れでもない。この区別は[結果の読み方](#結果の読み方)のとおりで、手順書を意味の第二正本にしない。
+
 ## 結果の読み方
 
 - `design-to-manual` の `manual-gap` は「その操作をどの手順も扱っていない」という**更新の候補点**である。手順書の欠陥判定ではない。

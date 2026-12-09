@@ -1,4 +1,4 @@
-# 形式・移行・分野別の参照
+﻿# 形式・移行・分野別の参照
 
 形式・版移行・分野別の意味づけを扱う参照ツール。各行の固有の使い方や判定条件は、そのディレクトリ内のREADME・実装・Issueを正とします。
 
@@ -41,10 +41,12 @@
 | [`reference-facet-mapping-check/`](../reference-facet-mapping-check/) | 標準データ構造と標準表現型の間の写像を、12列の写像契約と両側のFacetで突き合わせ、保持・損失・不適合・不明を判定する参照。読み取りの成功を編集逆写像の成功から分け、証拠のない保存主張は`unknown`へ落とす。合成fixtureのみで、実Provider・実Renderer・業務意味の受理は示さない（#4351 / #4350 S1） |
 | [`reference-facet-structure-check/`](../reference-facet-structure-check/) | 標準データ構造の族ごとに、直交Facetの記述で載るか・現行Sourceに場所が無い意味は何か・どの採用先（基礎型／合成型／意味Facet／標準Plugin／表現型）へ返すかをread-onlyで判定する参照。Core型の採用は判定せず`core-type`を拒否してADRへ戻す。多重度・単位は推定しない。合成descriptorのみで、実Provider・Owner意味受理は示さない（#4352 / #4350 S2） |
 | [`reference-representation-binding-check/`](../reference-representation-binding-check/) | 意味を伴う表現インスタンスが1つのFunction Data Contextに所有され、Scope・grain・軸role・Selection・操作資格へ束縛されているかをread-onlyで検査する参照。Context外の配置、layoutを意味とする主張、SelectionをIdentityとする主張、Domain TimeとPlayback Timeの同一視、集約点の逆写像を拒否する。合成descriptorのみで、実Renderer・実Media再生・業務意味の受理は示さない（#4353 / #4350 S3） |
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 量の単位変換を、呼び手が宣言した換算係数だけで行う読み取り専用の参照。係数を宣言しない変換・非互換の単位種別は計算せず拒否し、期待値は宣言された係数から手計算する |
 | [`reference-planning-cpm/`](../reference-planning-cpm/) | 計画分野の最初の構造実証。宣言した作業・依存・WBS親子・専有資源から、単位時間のCPM日程を手計算の独立Expectedと照合して返す。WBS親子は先行関係として読まず（読む変異は循環になることを試験で固定）、循環は構成員を名指して拒否し、資源の直列化はCPMの答えを書き換えない別の問いとして返す。暦・確率的見積・実データ・製品CLI公開は未実装（#4660 TA-02） |
 | [`reference-solver-enumeration/`](../reference-solver-enumeration/) | Solver分野の最初の構造実証。宣言した整数変数のドメインを穷举列挙して制約を満たす割当の中から目的関数を最小化する。実行成功を最適性と同一視せず（TA-03 の教訓）、矛盾する制約は infeasible で返す。実 Solver Provider・混合整数計画・連続変数は未実装（#4660 TA-03） |
 | [`reference-statistics-sample/`](../reference-statistics-sample/) | 統計分野の最初の構造実証。宣言した観測の標本から記述統計（mean・stdDev・min・max）を手計算の独立Expectedと照合して返す。欠測（missing）と null を区別する——欠測は計算から除外し、null は解決を求める。facet カタログの統計族（DSF-12）の presence 要求を演算で実行する。実DB・推測統計は未実装（#4660 TA-04） |
 | [`reference-doe-full-factorial/`](../reference-doe-full-factorial/) | DOE分野の最初の構造実証。宣言した因子・水準・反復から全因子実験計画を生成し、ランダム化の種と実行順序を記録する。組合せ列挙と実験設計を区別する（TA-04 の教訓）。実 DOE Provider・ランダム化法の実装は未実装（#4660 TA-04） |
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量分野の最初の構造実証。宣言した変換係数だけで値を単位間で変換する——係数は基底型や単位名から推定しない。宣言されていない組合せ（mm→kg など）・非有限な値・ゼロ係数は拒否し、逆方向は宣言された順方向の係数から導出する。複合単位・実Providerは未実装（#4660 TA-05） |
 | [`reference-semantic-extension-catalog/`](../reference-semantic-extension-catalog/) | 意味拡張の登録・解決・検証 |
 | [`reference-subsystem-cud/`](../reference-subsystem-cud/) | 部分システムの登録・参照・更新・削除の境界確認 |
 | [`reference-tei-eki-contract/`](../reference-tei-eki-contract/) | TEIのJob・Flow設計がEKIのP0 OpenAPIで失う意味（`notBefore`・期限・effect_mode・資源制約など）を、実contractへの射影で検出する隔離した試験用の参照。実Provider・認可・実行層ではなく、外部contractの受理を示さない |
@@ -59,8 +61,10 @@
 | [`reference-transform-runtime-engine/`](../reference-transform-runtime-engine/) | 決定的な変換処理の実行例 |
 | [`reference-transform-runtime-engine-build/`](../reference-transform-runtime-engine-build/) | 変換実行基盤の構築確認 |
 | [`reference-transform-seed-builder/`](../reference-transform-seed-builder/) | 変換用の初期データを組み立てる処理 |
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量族の単位変換の参照実装（宣言された変換係数だけを使い、未宣言なら計算を拒否する） |
 | [`reference-xtea-control/`](../reference-xtea-control/) | X-TEAのSwingアプリとXeadServerを、AIが再現可能に操作する参照用テストインターフェース |
 | [`reference-xead-cross-view/`](../reference-xead-cross-view/) | Xeadの複数表示間の意味照合 |
 | [`reference-xead-source-adapter/`](../reference-xead-source-adapter/) | Xead資産を読むSource接続例 |
 | [`reference-xead-source-inspect/`](../reference-xead-source-inspect/) | Xead資産の読取り・調査補助 |
 | [`sei-resume-reference/`](../sei-resume-reference/) | SEI参照の再開条件と根拠の確認 |
+

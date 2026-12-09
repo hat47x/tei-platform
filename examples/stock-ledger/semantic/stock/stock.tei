@@ -39,6 +39,9 @@ data Movement {
     attribute direction type std.code
     attribute movedOn type std.date
     attribute countedOn type std.date
+    // 出荷が引当を消費するとき、どの引当を出荷したかを記録する。
+    // 入荷（in）や引当のない出荷では値を持たない。
+    attribute reservationId type std.identifier
 }
 
 data StockCount {
@@ -185,6 +188,16 @@ capability stock.reservation.fulfill {
     effect update stock.reservation
 }
 
+// 出荷が引当を消費する能力。引当（placed）を持つ受注が出荷されるとき、
+// 現在高と引当を同じ取引の中で一緒に減らし、引当を fulfilled にする。
+// これは受注側（確定）と在庫側（この台帳）の鎖の継ぎ目である。
+capability stock.reservation.consume {
+    input movement stock.movement
+    outcome consumed stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
 // 入出庫の記録が成立したとき、同じ取引の中で引当待ちを消化する。
 //
 // 別の取引にすると、入荷だけ残って待ちが動かない（またはその逆の）状態が起き
@@ -192,6 +205,27 @@ capability stock.reservation.fulfill {
 // 取り消す（`on-failure reject`）。
 effect-rule stock.movement.fulfills_waiting {
     on capability stock.movement.record
+    stage in-transaction
+    effect update stock.reservation
+    via capability stock.reservation.fulfill
+    on-failure reject
+}
+
+// 出荷（out で、どの引当を出荷したかを movement が名指すとき）が、同じ取引の
+// 中で引当を消費する。現在高と引当は一緒に減り、片方だけが残ることはない。
+effect-rule stock.movement.consumes_reservation {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.reservation
+    via capability stock.reservation.consume
+    on-failure reject
+}
+
+// 解放が空きを生んだとき、同じ取引の中で待ちを繰り上げる。入荷と同じ
+// 受付順（reservation_id 昇順）・追い越しなしの消化である。解放で生まれた
+// 空きが次の入荷まで待つ状態を作らない。
+effect-rule stock.reservation.release.fulfills_waiting {
+    on capability stock.reservation.release
     stage in-transaction
     effect update stock.reservation
     via capability stock.reservation.fulfill

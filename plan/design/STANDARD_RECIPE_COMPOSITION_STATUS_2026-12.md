@@ -220,6 +220,17 @@ go test ./cmd/tei -run TestRecipesCommand -count=1
 
 **この観測が示すのは「宣言の組が変われば投影が変わる」ことだけである。** `usable` は実行可否ではなく、足した表名・列名は合成であり、実DB・実Provider・画面・Ownerの意味受理は未検証のままである。記録と再現手順は[宣言一つで機能が一つ増えることの実測](../evidence/RECIPE_ONE_DECLARATION_DELTA_2026-12-03/README.md)、機械で固定した同じ観測は `TestStandardRecipesOneDeclarationBuysOneFunction` にある。
 
+## 追記（2026-12-10）: Studio側の読み取り専用表示の鎖が揃った
+
+本投影を CLI の外から読む Studio 側の鎖が、実ブラウザーでの表示確認まで揃った。どれも本投影の読み取りであって、実行許可・生成・業務優先の決定を加えない。
+
+- **ホスト経路**: `internal/studiohost` の `ViewRecipes`（read-onlyの6つ目、exposure分類 `read projection`）。CLI と同じ規則の投影を、allowlist解決・一つの導出の読み取りという同じホスト境界で返す（#7800）。実CLIとの同一読みを実DB Workspace（stock-ledger・shop-catalog）でも固定した（#7955・#8005）。
+- **読み解く共通形**: `cmd/tei-studio/assets/recipes-display.mjs`。`operation-form.mjs` と同じ形（ホストメソッド名と、封筒を読み解く純関数 `planRecipes`）。`usable` を実行許可と読ませない `authorityLimits` の確認、`state` の不変条件、`rank` の被覆順、`basis` の範囲語を検査し、問題を名指すだけで埋めない（#7887）。
+- **Workbench セクション**: 「標準構成の状態」セクション。Application ID で読み込み、Dataごとの `state`・導出済み操作・未解決の理由・次に書く一つの宣言・被覆順の提案（`rank` と `basis` の全文）を表示する。`usable` は実行許可ではない、`rank` は被覆順であって業務優先ではない、順位の数はこの報告の範囲内の数、をセクションの冒頭に載せる。static composition の閉包に new-pin flow で載せ（#7909）、CI の browser smoke が表示を検収する。
+- **依存解消**: W3 が操作面に宣言 `command` と `human-gated` を載せたとき、Studio 画面側の語彙が追随せず browser smoke が落ちた。実応答の実測で根因を確定し、語彙を追随させ、交差検査の静的盲点（宣言操作IDは変数で組み立てられリテラル読み取りに見えない）を塞いだ（#8098）。
+- **実DB受入**: 実PostgreSQL 17.12 の使い捨てDB（`tei_stock_ledger_e2e`）で、実Workspace（stock-ledger・shop-catalog）に対して実DB受入試験が PASS（SKIP なし）、同じ実Workspaceで `tei recipes` の読みと決定性を実測した（`plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/`、#7929/#7938）。
+
+残る範囲は、実Windowでの受入（Windows Stage2、#1824）と Owner の意味受理（#3796/#5862）である。本投影の読みは、その測定の入力を一つ増やす。
 ## 6. 今回の確定範囲と、次に決めること
 
 **確定したこと**は、少量の宣言から**どこまで機能になっているか**と**次に何を宣言すれば一つ増えるか**を、既存の導出と宣言から一つの読み取り専用投影として返せること、そして**機能に届かなかった宣言も理由付きで応答から読めること**、その読みが独立Expectedで固定されていることである。新しいDSL構文、Recipeの保存形式、第二の導出規則は追加していない。
