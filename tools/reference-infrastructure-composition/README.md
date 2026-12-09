@@ -1,0 +1,193 @@
+# 非機能要件からのアプリケーション・インフラ構成 参照スライス
+
+一つの固定した非機能要件シートから、決定的な構成案・構成図・対象別の生成物を作り、既存のインフラ資産を読み戻す参照実装です。**製品の実行基盤ではなく、参照スライスです。** 配置の判定・生成の成功・取り込みの結果を、受理済みの意味、測定済みの非機能性能、配備の成立、実行権限のいずれにも昇格させません。
+
+対象と到達点の整理は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)を正とし、この README はこのスライスが実際に何を読み・何を書くかだけを述べます。
+
+## 実行する
+
+```bash
+go run ./tools/reference-infrastructure-composition plan \
+  -sheet examples/infrastructure-composition/sheets/order-entry.sheet.json \
+  -out /tmp/plan.json
+
+go run ./tools/reference-infrastructure-composition diagram \
+  -plan /tmp/plan.json -format mermaid -out /tmp/infra.mmd
+
+go run ./tools/reference-infrastructure-composition diagram \
+  -plan /tmp/plan.json -format svg -out /tmp/infra.svg
+
+go run ./tools/reference-infrastructure-composition generate \
+  -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf
+
+go run ./tools/reference-infrastructure-composition generate \
+  -plan /tmp/plan.json -target aws -generator pulumi -out /tmp/infra-pulumi
+
+go run ./tools/reference-infrastructure-composition import \
+  -format cloudformation \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json \
+  -out /tmp/legacy-observation.json
+
+# YAML形式のCloudFormationテンプレートも同じ写像で読む
+go run ./tools/reference-infrastructure-composition import \
+  -format cloudformation \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.yaml
+
+go run ./tools/reference-infrastructure-composition reconcile \
+  -plan /tmp/plan.json -observation /tmp/legacy-observation.json -target aws
+
+# 複数の保存元を一度に比べる（-observation は繰り返せる）
+go run ./tools/reference-infrastructure-composition import \
+  -format terraform-state \
+  -file examples/infrastructure-composition/existing/terraform/state.json \
+  -out /tmp/state-observation.json
+go run ./tools/reference-infrastructure-composition reconcile \
+  -plan /tmp/plan.json \
+  -observation /tmp/legacy-observation.json \
+  -observation /tmp/state-observation.json \
+  -target aws
+
+# Kubernetesマニフェスト（複数文書YAML）も読む
+go run ./tools/reference-infrastructure-composition import \
+  -format kubernetes-manifests \
+  -file examples/infrastructure-composition/existing/kubernetes/manifests.yaml
+
+# Terraformの計画（terraform show -json の plan）も読む
+go run ./tools/reference-infrastructure-composition import \
+  -format terraform-plan \
+  -file examples/infrastructure-composition/existing/terraform/plan.json
+
+# TEIの環境がこの群を選んでいるかを、各コマンドで確かめる
+go run ./tools/reference-infrastructure-composition generate \
+  -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf \
+  -workspace examples/infrastructure-composition -environment development
+
+# 書き出した生成物を、record と importer で読み戻す
+go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
+```
+
+出力はどの副コマンドも`tei.cli.infrastructure-composition/v0`の封筒で返します。成功は`ok:true`、拒否は`ok:false`と閉じた`error.code`です。生成は出力先へファイルと`record.json`を書き、**record が名指すファイルを読み戻して digest を照合した後**にだけ record を書きます。
+
+`serve`は改行区切りJSONのプロセス入出力です。`describe`・`plan`・`diagram`・`generate`・`import`・`reconcile`を受け、同じ封筒を1行ずつ返します。`diagram`は要求の`target`で一つの対象に絞れます。このプロトコルはこのスライスのものであり、製品の通信規約を確定しません。
+
+### TEIの宣言どおりに起動する（`invoke`）
+
+```bash
+go run ./tools/reference-infrastructure-composition invoke \
+  -workspace examples/infrastructure-composition -environment development \
+  -plugin tei.infra.composition.generators \
+  -request examples/infrastructure-composition/requests/describe.json \
+  -workdir .
+```
+
+`invoke`は、環境が選んだプラグインの定義から`runtime process`のコマンドと引数を読み、そのプロセスを一度だけ起動して`serve`形式の要求を一つ送ります。選択は`internal/plugin`の解決結果で確認し、`runtime builtin`のプラグインや、`sandbox required`を宣言していないプロセスは拒否します。応答の`ok:false`はプラグインのコードをそのまま返し、このツールが新しい拒否コードを作りません。**この参照輸送はプロセスのsandboxを適用・検証せず、実行権限・Grantも扱いません。** 一度の起動で一往復だけを行い、再試行しません。`-workdir`を省略すると、起動元の現在ディレクトリでプロセスを開始します。
+
+## 何を読むか
+
+### 非機能要件シート
+
+入力は1枚のJSONで、`tei.infrastructure.nfr-sheet/v0`を名乗ります。未知の項目は拒否し、既定値で補いません。現在読むのは次の四つです。
+
+| 区分 | 内容 |
+| --- | --- |
+| `components[]` | アプリケーションの処理単位。`kind`は`service`・`worker`・`scheduler`だけ |
+| `stores[]` | 保存先。`kind`は`relational`・`object`・`cache`だけ |
+| `requirements[]` | 非機能要件。`category`は`availability`・`data-residency`・`secret-storage`・`throughput`・`observability`・`audit-retention`・`backup`・`latency`・`security-compliance`だけ |
+| `requiredTargets[]` | 必ず成立させたい対象。空なら拒否する。**このスライスは対象を選ばない** |
+
+要件の`statement`は散文です。数値が要る区分では、書かれた値を読みます（`throughput`は数値、`latency`は`ms`が付く値）。数値が無ければ推測せず`unresolved`にします。`observability`・`audit-retention`・`backup`・`security-compliance`は仕組みの宣言だけを見ます。**監査記録の保存先・保持期間、backupの復旧目標の実値、暗号化の方式はこのスライスでは扱いません。**
+
+### 対象の宣言表
+
+`aws`・`gcp`・`onprem`の三つは**コード内の宣言表**です。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではありません。
+
+| 対象 | 可用性の仕組み / 宣言値 | 秘密情報 | スループットの仮定 | ラテンシの仮定 | セキュリティ | 可観測性 | 監査保持 | バックアップ |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | 50 ms/service | managed-encryption-at-rest | cloudwatch-otel-managed | managed-log-retention | managed-backup |
+| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | 60 ms/service | managed-encryption-at-rest | cloud-observability-managed | managed-log-retention | managed-backup |
+| `onprem` | **未宣言** | **外部 vault が必要（未宣言）** | 100 rps/service | 20 ms/service | **外部鍵管理が必要（未宣言）** | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** | **外部バックアップが必要（未宣言）** |
+
+`onprem`は可用性の仕組みも秘密情報の置き場所も宣言しません。そのため、それらを求める要件は`unsatisfied`ではなく`unresolved`になります。**宣言が無いことを「満たせない」と読み替えない**ための区別です。
+
+## 判定の語
+
+一つの対象に対する一つの要件の答えは、`satisfied`・`unsatisfied`・`unsupported`・`unresolved`の四値だけです。判定は`measured:false`と`basis`（`profile-declared-availability-tier`など）を伴い、**測定値ではありません**。対象全体の判定は要件の最悪値です。
+
+## 生成する
+
+生成は`-target`と`-generator`を**呼び手が明示**します。既定値も自動選択もありません。組の外は`GENERATOR_TARGET_NOT_APPLICABLE`、未評価の対象は`TARGET_NOT_IN_PLAN`、`unsatisfied`の対象は`GENERATION_TARGET_UNSATISFIED`で拒否します。
+
+| 対象 | 生成するもの | 主な未確立 |
+| --- | --- | --- |
+| `aws` | `cloudformation/aws.template.json` | AWS CloudFormationの`validate-template`、資源間参照・IAM・ネットワーク、配備 |
+| `aws` | `cdk/app.ts` | `cdk synth`、constructの配線 |
+| `aws` | `pulumi/index.ts`・`package.json`・`Pulumi.yaml` | `pulumi up`、資源宣言 |
+| `aws` | `terraform/main.tf`・`terraform/variables.tf` | 状態・backend、`plan`/`apply`、providerでの実行 |
+| `gcp` | `terraform/main.tf`・`terraform/variables.tf` | 同上 |
+| `onprem` | `onprem/deploy-plan.yaml` | ホスト割当、unit内容、vault、backup |
+
+生成物は**配置の骨格**です。planが持つ事実（プロファイルが選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、足りない必須属性は`# not derived:`のコメントと`variables.tf`の変数、`record.json`の`notEstablished`に列挙します。**生成はビルドでも配備でもありません。**
+
+**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。order-entryシートに加え、**全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシート**でも同様に通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。生成したCDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通りました。生成したPulumiプログラムはTypeScript 7.0.2と`@pulumi/pulumi` 3.279.0・`@pulumi/aws` 7.56.0で`tsc --noEmit`を通りました。生成したPulumiプロジェクトはPulumi CLI v3.279.0の`pulumi preview`（ローカルbackend、`npm install`後）を通りました（資源を宣言していないため provider 登録のみ。`pulumi up`は未実施）。**この確認が言うのは構文・型・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`cdk synth`、`pulumi up`、`terraform plan`/`apply`、実providerでの実行は未実施です。
+
+`record.json`は`planFingerprint`・`targetVerdict`・`generator`・各ファイルの`sha256`・`notEstablished`・`authorityLimits`を持ちます。同じplanから作った複数の生成物は同じ`planFingerprint`を名指します。
+
+### 書き出した生成物を読み戻す
+
+`verify -out <生成先>`は、`record.json`が名指す各ファイルを読み、digestを照合します。読めたが一致しない場合は`verified:false`と`mismatches[]`を返し、拒否（`ok:false`）とは区別します。CloudFormationとTerraformでは、生成物を対応するimporterでもう一度読み、**写せる区分だけ**の資産数と`unresolved`のコードを返します。**この読み戻しは生成物の意味の証明ではなく、記録とバイト列・importerの写像の一致だけを言います。** 記録の`notEstablished`は変わりません。
+
+## 取り込む
+
+既存資産は**保存されたローカルファイル**だけを読み、観測を返します。元ファイルは書き換えません。観測は`assets[]`と`unresolved[]`を持ち、`authorityLimits`を必ず伴います。
+
+| 形式 | 写すもの | 写さないもの |
+| --- | --- | --- |
+| `cloudformation` | JSONまたはYAMLテンプレートの`Resources`の論理IDと型（既知の型だけ区分へ写す） | Properties・Parameters・Mappings・Conditions・Outputs |
+| `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型だけ | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
+| `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは資産ではなく`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
+| `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、および`resource_changes`のaction | 計画されたactionは意図であり資産ではない（`IMPORT_PLAN_ACTION_NOT_COMPARED`）。差分・outputs・依存・providerメタデータは読まない |
+| `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ）。`kind: List`は`items`を展開する（深さ上限4） | `spec`・labels・containers・env・volumes・ingress rules・annotations。未知のkindは`IMPORT_KIND_NOT_MAPPED`、空のList・深すぎる入れ子・重複IDも名指しで残す |
+| `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
+
+未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。
+
+### 計画と既存資産を突き合わせる
+
+`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。`-observation`は繰り返せ、複数の保存元（CloudFormationとTerraform状態など）を一度に比べられます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。候補のIDは観測の和集合で、同じIDは一度だけ載りますが、**どのファイル由来かは比較しません**（`candidate-asset-to-observation-provenance`）。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
+
+`absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではありません。`reconcile`は計画も観測も変更しません。
+
+## 何を確かめたか
+
+`go test -count=1 ./tools/reference-infrastructure-composition`で確かめたのは次です（実クラウド・実配備は未実施）。
+
+- 三つの対象の判定値と、`unsatisfied`と`unresolved`を混ぜないこと
+- Mermaid・DOT・ASCII・SVGが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと。`-target`は一つの対象だけを描き、計画全体のfingerprintを保つこと
+- 六つの組の生成と、組の外・未評価・`unsatisfied`の拒否
+- 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
+- 既存のCloudFormation・Terraform（設定・`show -json`の状態・計画）・Kubernetesマニフェスト・オンプレ台帳が、未知の型・構文・役割・kind・mode・actionを`unresolved`に残すこと
+- `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
+- `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
+- `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと
+- `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
+- 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
+- 生成Terraformの`var.`参照が`variables.tf`に宣言されていること、providerが受け付ける名前の形、`terraform fmt`の整列
+- 生成CDKアプリの型検査で通った形（imports・interface・stackの継承・全配置の列挙）と、記録が`cdk synth`を天井として残すこと
+- 生成Pulumiプログラムの型検査で通った形（imports・配置・SDKの資源クラス参照）と、記録が`pulumi preview`を天井として残すこと
+
+**外部ツールでの確認（2026-12-09、この環境で実行）:** Terraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）が`aws`・`gcp`双方で成功し、`cfn-lint` 1.62.0が生成CloudFormationに指摘0件でした。この確認が言うのは構文・スキーマ水準の受理だけです。
+
+## 何を確かめていないか
+
+- 実AWS・実GCP・実オンプレ環境への適用、`aws cloudformation validate-template`・`cdk synth`・`terraform plan`/`apply`の成功
+- 生成した骨格が配備可能なこと、資源間の参照・IAM・ネットワーク・秘密情報の配線
+- 参照スライスの外での実行、既存資産の現在性・完全性、取り込みの意味受理
+- 可用性・スループットの実測。判定は宣言表の値だけに基づく
+
+## 任意プラグイン群としての位置づけ
+
+このスライスは`describe`で、対象・生成器・取り込み器・図形式の一覧を返します。呼び手はその中から**明示的に**組を選び、無い組は拒否されます。**暗黙の代替はしません。**
+
+`-workspace`と`-environment`を両方渡すと、各コマンドは**TEI自身のプラグイン解決**（`internal/plugin`の`ResolveEnvironment`）で、その環境が群のプラグインを選んでいるかを確かめます。選ばれていない群を使うと`SELECTION_GROUP_NOT_SELECTED`で拒否し、片方だけを渡すと`SELECTION_INCOMPLETE`で拒否します。どちらも渡さなければ、単独利用として選択検査をしません。**この検査は選択の確認であり、実行権限でも配備の許可でもありません。**
+
+TEIの側では、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)が三つの`runtime process`プラグインと一つの`bundle`を宣言し、`development`環境がbundleを選び、`minimal`環境は何も選びません。`development`では三つの群を使え、`minimal`では三つとも`SELECTION_GROUP_NOT_SELECTED`になります。`invoke`は`development`の解決結果と宣言されたruntimeから実際にプラグインを起動できるため、**作業領域の宣言が実行の入口になっています**。ただしこれは参照輸送であり、sandboxの適用・Grant・製品の実行権限は持ちません。**TEIの製品実行時がこの群を呼ぶことは未実装**です。現在の`CapabilityKind`は閉じた七値であり、生成・取り込みを指す種別が無いため、製品側の接続には種別の追加か既存の汎用呼出しへの接続が必要です。追加判断は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)の「未実装」に分けてあります。

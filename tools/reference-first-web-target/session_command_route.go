@@ -13,7 +13,6 @@ import (
 
 	"tei/internal/composition"
 	"tei/internal/realization"
-	"tei/internal/security/legacyauthorization"
 	"tei/internal/semantic/capabilityinvoke"
 	webcomposition "tei/reference/web-composition/go-host"
 )
@@ -74,12 +73,12 @@ func (s *webTargetServer) configureProtectedSessionCommand() error {
 	if !ok || legacyRunner != config.Runner {
 		return errors.New("session command must share the configured order_entry command runner")
 	}
-	adapter := legacyauthorization.Adapter{Store: config.Runner.store, Rule: config.Runner.authorization}
+	// The early authorization reads the files per decision, like the Runner.
 	adapters := bindingAdapterResolverFunc(func(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
 		if binding.Identity() != "order_entry/security.authorize" {
 			return nil, fmt.Errorf("unexpected authorization Binding %s", binding.Identity())
 		}
-		return adapter, nil
+		return config.Runner.currentAuthorizationAdapter()
 	})
 	authorize, err := webcomposition.NewCanonicalActionAuthorizer(
 		config.Runner.resolver, "order_entry", "order_entry.submit_order", config.SubjectLinks, adapters)

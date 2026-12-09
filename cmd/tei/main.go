@@ -174,6 +174,18 @@ func main() {
 		}
 		return
 	}
+	if command == "test-cases" {
+		// Dispatched early: its inputs are its own flags (-workspace), not the
+		// shared -workspace/-environment set other commands parse.
+		code, err := runTestCasesCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "three-element" {
 		code, err := runThreeElementCommand(os.Args[2:], os.Stdout)
 		if err != nil {
