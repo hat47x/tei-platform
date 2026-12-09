@@ -28,6 +28,19 @@ type Reading struct {
 	Completeness   Verdict      `json:"completeness"`
 	Order          string       `json:"order"`
 	SourceRevision string       `json:"sourceRevision"`
+	// InputClosed is its own assertion, separate from Completeness: did the
+	// read reach the end of its input bytes? Completeness judges the rows
+	// (rejections, undecided cells, header findings); closure judges the
+	// bytes. A malformed last row leaves the bytes fully consumed
+	// (InputClosed=true) while Completeness is partial — the two answers are
+	// different, and folding one into the other is exactly the conflation
+	// design §18.5 P0 forbids. Population completeness relative to a claim is
+	// a further, undecided question and stays in Unchecked.
+	InputClosed bool `json:"inputClosed"`
+	// InputClosureReason names why the input was not closed: the read hit a
+	// parse error, a reader failure, or was cut before the end. Empty when
+	// InputClosed is true.
+	InputClosureReason string `json:"inputClosureReason,omitempty"`
 	// KeyObservations records one observation per well-formed row for the
 	// attribute a relation-scope rule reads, before the row can be excluded.
 	// It exists because a relation-unique rule speaks about every row of the
@@ -99,7 +112,9 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 	if len(input) == 0 {
 		// An empty input is not "nothing was read": it is readable and empty.
 		// The caller sees readRows=0 with completeness=complete, which is
-		// different from an unavailable read (N-11).
+		// different from an unavailable read (N-11). The whole input — zero
+		// bytes — was consumed, so the closure assertion holds.
+		reading.InputClosed = true
 		reading.Unchecked = append(reading.Unchecked, "empty-input")
 		return reading, nil
 	}
@@ -110,12 +125,17 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 	reader.LazyQuotes = false
 	records, err := reader.ReadAll()
 	if err != nil {
-		// A cut or malformed input is not silently a short read.
+		// A cut or malformed input is not silently a short read. The parse
+		// stopped before the end of the bytes, so the closure assertion does
+		// not hold, and it names the reason.
 		reading.Completeness = VPartial
+		reading.InputClosed = false
+		reading.InputClosureReason = "input-unreadable:" + err.Error()
 		reading.Unchecked = append(reading.Unchecked, "input-unreadable:"+err.Error())
 		return reading, nil
 	}
 	if len(records) == 0 {
+		reading.InputClosed = true
 		reading.Unchecked = append(reading.Unchecked, "empty-input")
 		return reading, nil
 	}
@@ -157,14 +177,25 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 
 	seen := map[string]int{}
 	rows := records[1:]
+	// The closure assertion starts as "the bytes were all consumed" (ReadAll
+	// read the whole input) and a stop below — a reader failure or a cut —
+	// revokes it with its reason. A malformed row does not revoke it: the
+	// bytes were still read to the end, and that difference from the row
+	// verdict is the point of the separate assertion.
+	inputClosed := true
+	inputClosureReason := ""
 	for index, record := range rows {
 		if opts.FailAtRow > 0 && index+1 == opts.FailAtRow {
 			reading.Completeness = VPartial
+			inputClosed = false
+			inputClosureReason = fmt.Sprintf("reader-failed-at-row:%d", index+2)
 			reading.Unchecked = append(reading.Unchecked, fmt.Sprintf("reader-failed-at-row:%d", index+2))
 			break
 		}
 		if opts.TruncateAtRow > 0 && index == opts.TruncateAtRow {
 			reading.Completeness = VPartial
+			inputClosed = false
+			inputClosureReason = fmt.Sprintf("read-cut-after-row:%d", index+1)
 			reading.Unchecked = append(reading.Unchecked, fmt.Sprintf("read-cut-after-row:%d", index+1))
 			break
 		}
@@ -234,6 +265,9 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 		}
 		reading.Rows = append(reading.Rows, Row{Row: rowNumber, Cells: cells})
 	}
+	// The closure assertion holds unless a stop above revoked it.
+	reading.InputClosed = inputClosed
+	reading.InputClosureReason = inputClosureReason
 
 	reading.Counts.InputRows = len(rows)
 	for _, outcome := range reading.Outcomes {

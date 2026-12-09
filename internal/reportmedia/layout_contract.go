@@ -32,8 +32,12 @@ type LayoutContract struct {
 //
 // The prior continuation, when given, continues the chapter sequence from the
 // volume before this one.
+//
+// The run lays the contents' reserved pages exactly as the renderer does, so
+// the contract's numbers agree with the feet and the file's page order for a
+// contents of any page count.
 func LayoutContractOf(document Document, options PDFOptions, prior *BookContinuation) (LayoutContract, error) {
-	texts, body, err := pageTextsBreakdown(document, options)
+	texts, body, tocPages, err := pageTextsBreakdown(document, options)
 	if err != nil {
 		return LayoutContract{}, err
 	}
@@ -41,10 +45,10 @@ func LayoutContractOf(document Document, options PDFOptions, prior *BookContinua
 	sectionPages := sectionPagesOf(document, body)
 	offset := 0
 	if options.Book {
-		offset = 1
-		if len(texts) > 1 && len(texts[1]) > 0 && texts[1][0] == "Contents" {
-			offset++
-		}
+		// The body's pages follow the cover and every page the contents
+		// reserves, so a body page's reader position is the cover, the
+		// reserved contents pages, and the page's place in the body.
+		offset = 1 + tocPages
 		for heading, page := range sectionPages {
 			sectionPages[heading] = page + offset
 		}

@@ -36,7 +36,7 @@
 
 この Target は開発用サーバーです。起動は `workspace.Load` と Validation だけで、検証エラーがあれば HTTP を公開する前に診断を出して `WORKSPACE_INVALID` で止まります（読込みの失敗は `WORKSPACE_LOAD_FAILED`）。Host の受理照合（Source Reader）、`.tei/decisions/`、診断用の起動フラグはありません。
 
-状態を変える直前の確認は `command.hostEffect` が受け持ちます。Host はここへ本番の IAM を差し込みます（埋め込みでは `webHostWiring.hostEffect`）。標準の実装は、効果のたびに `-legacy-users` と `-legacy-authorization` のファイルを読み直して認可をやり直すため、送信の合間にファイルで取り消した権限は再起動なしで効きます。拒否は状態更新前に `HOST_EFFECT_GRANT_UNAVAILABLE`（Stage `host-effect-grant-denied`）になります。この開発用サーバーの Evidence は G2 に数えません。実DBへの書込みフラグ（判断2の4点目。環境変数名は #7160 判断3 を待ちます）と、Evidenceの既存欄で開発サーバーの実行と見分ける仕組みはまだありません。出荷CLIの受注確定は合成状態にだけ書きます。この経路を実Chromeで確かめることは、まだしていません。
+状態を変える直前の確認は `command.hostEffect` が受け持ちます。Host はここへ本番の IAM を差し込みます（埋め込みでは `webHostWiring.hostEffect`）。認可の判断（最初の確認、セッション経路の確認、標準の `hostEffect`）は、そのたびに `-legacy-users` と `-legacy-authorization` のファイルを読み直します。そのため、送信の合間にファイルで足した権限も取り消した権限も、再起動なしで次の送信から効きます。起動時の読込みは、ファイルが読めることの確認だけに使います。効果の直前で権限が無いと分かったときは、最初の確認と同じく業務の結果として拒否し（Stage `authorization-denied`）、状態は変えません。ファイルが読めない、または壊れているときは、状態を変える前に `HOST_EFFECT_GRANT_UNAVAILABLE`（Stage `host-effect-grant-denied`）の実行エラーになります。Host が差し込む `hostEffect` は、拒否を `errHostEffectDenied` で返すと同じ扱いになります。効果の直前の `hostEffect` が拒否したときは、結果の `authorization` は最初の確認の判断（allowed）のまま残ります。拒否は Stage で判断してください。ログイン（認証）とセッションの紐付けは起動時に読んだ利用者を使うため、後から足した利用者がログインするには再起動が要ります。対象は今は `order/<id>` で渡しており、Source ID で渡すことは後続の課題です。この開発用サーバーの Evidence は G2 に数えません。実DBへの書込みフラグ（判断2の4点目。環境変数名は #7160 判断3 を待ちます）と、Evidenceの既存欄で開発サーバーの実行と見分ける仕組みはまだありません。出荷CLIの受注確定は合成状態にだけ書きます。この経路を実Chromeで確かめることは、まだしていません。
 
 ## 実行
 

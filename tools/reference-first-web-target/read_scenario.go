@@ -15,6 +15,7 @@ import (
 	"tei/internal/ir"
 	"tei/internal/query"
 	"tei/internal/semantic"
+	"tei/internal/semantic/validationeval"
 )
 
 type referenceReadScenarioRunner struct {
@@ -24,6 +25,11 @@ type referenceReadScenarioRunner struct {
 	applicationID core.CanonicalID
 	browse        driver.BrowseQueryExecutor
 	contracts     driver.ContractQueryExecutorRegistry
+	// operators is what a rule decided by a declared operator is answered
+	// with: the World's declarations and the implementation the Workspace's
+	// own manifest selected. The zero value keeps the old behaviour of
+	// refusing such rules instead of answering them.
+	operators validationeval.Operators
 }
 
 func newReferenceReadScenarioRunner(world ir.World) *referenceReadScenarioRunner {
@@ -119,7 +125,7 @@ func (r *referenceReadScenarioRunner) Run(ctx context.Context, input readScenari
 	// Answer every rule the Application declares for each line that was read.
 	// The rows and the rules come from the same Workspace the read used, so the
 	// page cannot show an answer this read did not produce.
-	lineAnswers, relationAnswers, coverage, err := ruleAnswers(r.resolver, r.semantics, r.applicationID, lines.Execution)
+	lineAnswers, relationAnswers, coverage, err := ruleAnswers(r.resolver, r.semantics, r.applicationID, lines.Execution, r.operators)
 	if err != nil {
 		return readScenarioResult{}, err
 	}

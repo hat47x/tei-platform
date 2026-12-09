@@ -19,3 +19,15 @@ var Header []byte
 //
 //go:embed internal/stdpart/adapter.c
 var Source []byte
+
+// Ros2DateAdapterHeader is the date delivery's public C header. A node that
+// judges a not-after rule from a message's date texts includes it beside the
+// adapter header, and passes its reader to the date check.
+//
+//go:embed internal/ros2/ros2_date_adapter.h
+var Ros2DateAdapterHeader []byte
+
+// Ros2DateAdapterSource is the date delivery's C implementation.
+//
+//go:embed internal/ros2/ros2_date_adapter.c
+var Ros2DateAdapterSource []byte

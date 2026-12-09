@@ -109,14 +109,25 @@ func ProposalRetentionFacts() []string {
 	return out
 }
 
+// ProposalRetentionPolicy is the Owner-decided policy for how long records
+// are kept. It is a policy statement, not a behavior fact: it lives in its own
+// field so the two can never be read as one. The value's provenance is the
+// Owner decision recorded in the parallel-editing design (§4.4, 2026-12-09):
+// records are kept indefinitely, aligned with the Decision ledger, which has
+// no expiry either.
+const ProposalRetentionPolicyIndefinite = "retention-period-indefinite"
+
 // ProposalIndex is the result of reading the proposal ledger.
 type ProposalIndex struct {
 	Schema  string           `json:"schema"`
 	Records []ProposalRecord `json:"records"`
 	// Retention states the lifetime facts the package guarantees. It is a
-	// statement about behavior, not a policy decision: the actual period is the
-	// Owner's call and is not recorded here.
+	// statement about behavior, not a policy decision.
 	Retention []string `json:"retention"`
+	// RetentionPolicy is the Owner-decided policy for how long records are
+	// kept. One closed value today; a change to it is an explicit Owner
+	// decision and must revisit the behavior facts above.
+	RetentionPolicy string `json:"retentionPolicy"`
 }
 
 // RecordProposal stores one merge proposal in the ledger and returns its
@@ -166,9 +177,10 @@ func RecordProposal(root string, proposal threeelement.MergeResult, claimStatus,
 // package does not verify claims and the index does not grade them.
 func LoadProposalRecords(root string) (ProposalIndex, error) {
 	index := ProposalIndex{
-		Schema:    "tei.reference.proposal-index/v0",
-		Records:   []ProposalRecord{},
-		Retention: ProposalRetentionFacts(),
+		Schema:          "tei.reference.proposal-index/v0",
+		Records:         []ProposalRecord{},
+		Retention:       ProposalRetentionFacts(),
+		RetentionPolicy: ProposalRetentionPolicyIndefinite,
 	}
 	files, err := os.OpenRoot(root)
 	if err != nil {

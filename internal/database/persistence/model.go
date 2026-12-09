@@ -266,6 +266,13 @@ type ForeignKeyMapping struct {
 	Attributes           []core.CanonicalID `json:"attributes"`
 	ReferencedMapping    core.CanonicalID   `json:"referencedMapping"`
 	ReferencedAttributes []core.CanonicalID `json:"referencedAttributes"`
+	// OnDelete is the on-delete policy this foreign key carries to the database:
+	// cascade (deleting the referenced row deletes the rows that reference it) or
+	// restrict (deleting the referenced row is refused). Empty states no policy,
+	// and the DDL creates no on delete clause. preserve is refused by the
+	// realization: an enforcing foreign key cannot preserve the referencing rows,
+	// because the reference's existence is exactly what the key enforces.
+	OnDelete string `json:"onDelete,omitempty"`
 }
 
 func (m Mapping) RelationStorageByRelation(id core.CanonicalID) (RelationStorageMapping, bool) {

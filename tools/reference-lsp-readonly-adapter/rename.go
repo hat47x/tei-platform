@@ -87,7 +87,7 @@ func (s *server) prepareRename(params json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, nil
 	}
-	subject, ok := subjectAt(index, artifact, rel, p.Position)
+	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
 	if !ok {
 		return nil, nil
 	}
@@ -100,7 +100,10 @@ func (s *server) prepareRename(params json.RawMessage) (any, error) {
 			continue
 		}
 		return map[string]any{
-			"range":       rangeToLSP(reference.Range),
+			// The range is encoded with the negotiated position encoding, from
+			// the same bytes the identifier was read from: an editor applies F2
+			// at this range, so a unit mismatch would rename the wrong span.
+			"range":       s.rangeView(artifact, reference.Range),
 			"placeholder": string(artifact[start:end]),
 		}, nil
 	}
@@ -124,7 +127,7 @@ func (s *server) rename(params json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, nil
 	}
-	subject, ok := subjectAt(index, artifact, rel, p.Position)
+	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
 	if !ok {
 		return nil, nil
 	}
@@ -152,10 +155,10 @@ func (s *server) rename(params json.RawMessage) (any, error) {
 		Limits:   plan.AuthorityLimits,
 	}
 	for _, occurrence := range plan.Occurrences {
-		result.Occurrences = append(result.Occurrences, s.renameOccurrenceView(occurrence))
+		result.Occurrences = append(result.Occurrences, s.renameOccurrenceView(sources[occurrence.ArtifactPath], occurrence))
 	}
 	for _, occurrence := range plan.Uncovered {
-		result.Uncovered = append(result.Uncovered, s.renameOccurrenceView(sourceedit.RenameOccurrence{
+		result.Uncovered = append(result.Uncovered, s.renameOccurrenceView(sources[occurrence.ArtifactPath], sourceedit.RenameOccurrence{
 			ArtifactPath: occurrence.ArtifactPath,
 			Start:        occurrence.Start,
 			End:          occurrence.End,
@@ -166,29 +169,26 @@ func (s *server) rename(params json.RawMessage) (any, error) {
 }
 
 // renameOccurrenceView projects one planned occurrence into the editor's terms.
-func (s *server) renameOccurrenceView(occurrence sourceedit.RenameOccurrence) renameOccurrenceView {
+//
+// The bytes are the ones the plan was computed from, not a fresh read of the
+// file: if the file changed between the two reads, the emitted range would
+// point into different bytes than the plan's offsets mean, and an editor that
+// applies the rename at that range would rewrite the wrong span (#3788 E2
+// review). One read, one meaning.
+func (s *server) renameOccurrenceView(content []byte, occurrence sourceedit.RenameOccurrence) renameOccurrenceView {
 	view := renameOccurrenceView{
 		URI:  s.artifactURI(occurrence.ArtifactPath),
 		Text: occurrence.Text,
 		Role: string(occurrence.Role),
 	}
-	content, err := workspace.ReadSource(s.workspace, occurrence.ArtifactPath, maxSourceReadBytes)
-	if err != nil {
+	if content == nil {
 		return view
 	}
 	if occurrence.Start < 0 || occurrence.End > len(content) || occurrence.End < occurrence.Start {
 		return view
 	}
-	start, err := sourceindex.PositionAt(content, occurrence.Start)
-	if err != nil {
-		return view
-	}
-	end, err := sourceindex.PositionAt(content, occurrence.End)
-	if err != nil {
-		return view
-	}
-	view.Range.Start = lspPosition{Line: start.Line - 1, Character: start.Column - 1}
-	view.Range.End = lspPosition{Line: end.Line - 1, Character: end.Column - 1}
+	view.Range.Start = s.lspPositionAt(content, occurrence.Start)
+	view.Range.End = s.lspPositionAt(content, occurrence.End)
 	return view
 }
 

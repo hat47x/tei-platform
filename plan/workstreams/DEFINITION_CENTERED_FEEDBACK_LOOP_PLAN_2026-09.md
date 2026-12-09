@@ -2,6 +2,29 @@
 
 Status: **planning baseline / Phase 0 static baseline complete / Gate C-dependent execution pending / no new Gate / no new production schema**
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的](#1-目的)
+- [2. 上位Requirement / PASとの関係](#2-上位requirement--pasとの関係)
+- [3. 既存Issueの責務を一つのloopへ接続する](#3-既存issueの責務を一つのloopへ接続する)
+- [4. 現行Referenceのdefinition baseline](#4-現行referenceのdefinition-baseline)
+- [5. Reference Modelから継承する開発方法](#5-reference-modelから継承する開発方法)
+- [6. Phase 0 — Gate C前の設計準備](#6-phase-0--gate-c前の設計準備)
+- [7. Phase 1 — Gate C後の最初のclosed loop](#7-phase-1--gate-c後の最初のclosed-loop)
+- [8. Phase 2 — Reference Pattern Memoryをcandidate sourceへ加える](#8-phase-2--reference-pattern-memoryをcandidate-sourceへ加える)
+- [9. Phase 3 — Derived cognitionをcandidate generationへ比較導入](#9-phase-3--derived-cognitionをcandidate-generationへ比較導入)
+- [10. Phase 4 — Actual Observationをfeedbackへ接続する](#10-phase-4--actual-observationをfeedbackへ接続する)
+- [11. Phase 5 — Derived Experience Knowledge / local learning](#11-phase-5--derived-experience-knowledge--local-learning)
+- [12. Editor / UX方向](#12-editor--ux方向)
+- [13. Definition authoringの改善仮説](#13-definition-authoringの改善仮説)
+- [14. Feedback record](#14-feedback-record)
+- [15. Reopen conditions](#15-reopen-conditions)
+- [16. 非目標](#16-非目標)
+- [17. 現在の作業順](#17-現在の作業順)
+- [18. 関連](#18-関連)
+
 ## 1. 目的
 
 `docs/definition-centered-feedback-loop.md`で定めた設計方向を、既存のStudio、knowledge-first exploration、AI Proposal、derived cognition、Reference Model、Driver / Observationへ段階的に接続する。
