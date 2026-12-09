@@ -182,6 +182,9 @@ func declaredKey(declared driver.DeclaredBrowseRelations, columns []Column, rows
 	for _, row := range rows {
 		var parts []string
 		for _, i := range index {
+			if row[i].State != StateValue || row[i].Value == nil {
+				return KeyNotCheckable
+			}
 			parts = append(parts, fmt.Sprintf("%s:%v", row[i].State, row[i].Value))
 		}
 		key := strings.Join(parts, "\x1f")
