@@ -798,7 +798,7 @@ requires capability database-provider database.any
 
 ### 任意依存
 
-「あれば使う、無くても動く」依存は `optional` を capability の前に置きます。
+「あれば使う、無くても動く」依存は `optional` を capability の前に置きます。**この「任意」は宣言の中の旗（`optional`）のことであり、環境が bundle を選ぶ/選ばないという選択の任意性とは別の概念です**——bundle を選ばない環境では、その bundle のプラグイン群は解決の対象にすら入りません（[インフラ構成の例](../examples/infrastructure-composition/README.md)がこの選択の任意性を使います）。
 
 ```text
 requires capability optional observation-provider observation.extra
@@ -836,12 +836,12 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
   -action enable -plugin <プラグインID>
 ```
 
-- 対象はカタログにいることが前提です。既に選択されているなら拒否します——**enable は disable の逆であり、無変化の報告ではありません**
+- 対象はカタログにいることが前提です。**既に選択されている場合、`reasons[]` に `env-not-selected` を載せ、`selectionChanged` は false になります**——変化しないことの報告であり、`ok` は true のままです
 - `optionalFeaturesGained[]` は、**失うもの（`optionalFeaturesLost[]`）とは別の欄**です。同じ欄に混ぜると、呼び手はどちら向きの変化かを読めなくなります
 
 #### どちらの計画も
 
-- **`confirmationRequired` は常に true** です。計画は自分を適用しない。適用は別の資格ある操作であり、実行時の起動も別です
+- **`confirmationRequired` は、変化がある計画で true です**。計画は自分を適用しない。適用は別の資格ある操作であり、実行時の起動も別です。**変化しない計画（既に選択されているプラグインへの enable）では false になります**——適用すべき変化が無いためです
 - `additional[]`・`unresolved[]`・`reasons[]` は、Resolverと同じ語彙で返ります。**同じ宣言が、どの入口から見ても同じ答えになる**規則は、計画でも保たれます
 ### 製品経路の現在地（2026-12-08）
 

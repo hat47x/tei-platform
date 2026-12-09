@@ -1050,6 +1050,39 @@ undecided の理由は**二つの語彙**に存在する。
 
 **これらの検査が見ていないこと**: 二つの経路が**同じ条件で**その理由を報告するかは見ていない。意味の対応は期待表（`internal/codegen/*expectations/table.go`）と組み込みアダプタの試験が測っている。検査は語彙の集合だけを扱う。
 
+### 15.5.4 期待表は二つの経路で読まれる（実測で固定）
+
+出荷する operator の受入真理表は `internal/codegen/<operator>expectations` に置かれ、
+表のコメントは「The Go evaluator and the C generator both read this table, so a
+disagreement between the two paths shows up as a table entry one of them cannot meet」
+と宣言する。**この宣言が成立していることを、`tools/repository-architecture-check/expectation_table_parity_test.go` の `TestEveryExpectationTableIsReadByBothPaths` が検査する。**
+
+**検査の内容**: `internal/codegen` 配下の `*expectations` パッケージを走査し、それぞれが
+
+- Go 評価器側（`internal/semantic/validationeval` または `validationgen`）の試験で import され、
+- 組み込み側（`internal/codegen/cemit` または `constrainedadapter`）の試験で import される
+
+ことを確かめる。**どちらか一方しか import していない期待表は FAIL する。**
+
+**実測した現状**: 6つの期待表（date 13 cases・nonnegative 9・overlap 22・presence 9・unique 15・within 11）はすべて両経路で読まれている（検査 PASS）。Go 経路の読み手は:
+
+| 期待表 | Go 経路の読み手 | 組み込み経路の読み手 |
+| --- | --- | --- |
+| `dateexpectations` | `validationeval/not_after_test.go` | `cemit/not_after_test.go`、`constrainedadapter/cortex_m_date_test.go` |
+| `nonnegativeexpectations` | `validationeval/shared_nonnegative_table_test.go` | `cemit/non_negative_compiler_test.go` ほか2 |
+| `overlapexpectations` | `validationeval/shared_overlap_table_test.go` | `cemit/no_overlap_compiler_test.go`、`constrainedadapter/cortex_m_overlap_test.go` |
+| `presenceexpectations` | `validationeval/required_if_test.go` | `cemit/required_if_test.go`、`constrainedadapter/cortex_m_presence_test.go` |
+| `uniqueexpectations` | `validationeval/shared_unique_table_test.go` | `cemit/relation_unique_compiler_test.go`、`constrainedadapter/cortex_m_unique_test.go` |
+| `withinexpectations` | `validationgen/within_acceptance_test.go` | `cemit/compiler_test.go`、`constrainedadapter/cortex_m_test.go` ほか2 |
+
+Go 経路の読み手は `Cases()` を range で回す構造で、**表の行が増減すれば試験も追従する**。
+
+**偽陽性でないことを実測した**: `overlapexpectations` の組み込み側 import を両方消すと検査は **FAIL**（`overlapexpectations` を名指し）、復元で **PASS**。片方だけ消した場合は constrainedadapter が残るため PASS になる（どれか1つでも組み込み側で読まれていれば宣言は成立する、という設計）。
+
+**棚卸しの方法を一度誤った（記録）**: 最初「withinexpectations だけが Go 評価器側で読まれていない」と判断したが、検索範囲が `validationeval` 配下のみで、`validationgen/within_acceptance_test.go` の import を見落としていた。**検索範囲を1パッケージに限定する数え方は、期待表の読み手が複数パッケージに分かれている場合誤る。**
+
+**試験が期待表のすべての行を判定しているかは、機械的に固定した（追記）**: `tools/repository-architecture-check/expectation_table_ranged_test.go` の `TestEveryGoSideReaderRangesOverTheWholeTable` が、各期待表の Go 側読み手が `Cases()` を range していること、さらに **`Cases()[:` の手選別スライスがあったら FAIL** して読み手を名指すことを確かめる。手選別は「表に足された行が判定されない」ことの兆候だからである。この検査は参照Workspace を読まないため数秒で終わる。には確認していない）。また、二つの経路が**同じ条件で**同じ答えを出すかは、期待表の各行が両経路で同じように読めることを前提に、各経路の試験が担保している。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。

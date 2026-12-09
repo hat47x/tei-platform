@@ -34,6 +34,7 @@ func serve(
 	links identitylinkpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
 	columns *ownerpostgres.ColumnTable,
+	reads *ownerpostgres.ReadTable,
 	c config,
 	listen string,
 	stdout *os.File,
@@ -41,7 +42,7 @@ func serve(
 ) error {
 	// The whole four-stage composition lives in composeHandler, which the E2E
 	// test calls too: the test cannot pass while this wiring is broken.
-	handler, err := composeHandler(links, owners, columns, c, func(record webcomposition.ConsumerAuditRecord) {
+	handler, err := composeHandler(links, owners, columns, reads, c, func(record webcomposition.ConsumerAuditRecord) {
 		// The audit never receives the token. Stage and reason only.
 		_, _ = fmt.Fprintf(stderr, "audit stage=%s reason=%s\n", record.Stage, record.Reason)
 	})
