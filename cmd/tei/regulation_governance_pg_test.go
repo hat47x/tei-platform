@@ -279,4 +279,57 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		!strings.Contains(report.Result.DecisionNotApplied[0].Reason, "change_kind") {
 		t.Fatalf("decisionNotApplied=%+v; want change_reverify naming change_kind", report.Result.DecisionNotApplied)
 	}
+
+	// The applicability decision must also be answered on real rows when the
+	// facts are false. The same exceptions are read with org_unit=logistics:
+	// the clause reaching org unit sales no longer matches (row 3 of the
+	// applicability table), and the clause reaching every org unit has a
+	// subject-kind mismatch (row 5). The coverage table's own facts do not
+	// depend on the organization input, so its answers stay as above.
+	otherOrg := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", workspace,
+		"-application", "exception_register",
+		"-pattern", "exception_register.exceptions",
+		"-environment", "development",
+		"-input", "regulation_id=REG-SALES-01",
+		"-input", "as_of=2026-12-09",
+		"-input", "scope_ref=sales.order.submit",
+		"-input", "subject_kind=operation",
+		"-input", "org_unit=logistics",
+		"-format", "json",
+	)
+	if otherOrg.code != 0 {
+		t.Fatalf("the other-organization read failed: code=%d stdout=%s stderr=%s", otherOrg.code, otherOrg.stdout, otherOrg.stderr)
+	}
+	var otherReport struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			DecisionPerRow map[string]map[string]governanceDecision `json:"decisionPerRow"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(otherOrg.stdout), &otherReport); err != nil {
+		t.Fatalf("invalid other-organization JSON: %v (%s)", err, otherOrg.stdout)
+	}
+	if !otherReport.OK {
+		t.Fatalf("the other-organization read did not succeed: %s", otherOrg.stdout)
+	}
+	for _, key := range wantKeys {
+		decisions := otherReport.Result.DecisionPerRow[key]
+		applicability, ok := decisions["governance.regulation_applies"]
+		if !ok {
+			t.Fatalf("%s: no applicability decision in the other-organization read", key)
+		}
+		wantRow := 3
+		if key == "EXC-RETAIN" {
+			wantRow = 5
+		}
+		if applicability.Outcome != "matched" || applicability.Row != wantRow || applicability.Answer != `"not-applies"` {
+			t.Errorf("%s applicability in the other organization = %+v; want row %d not-applies", key, applicability, wantRow)
+		}
+		coverage := decisions["governance.exception_coverage"]
+		if coverage != wantDecisions[key]["governance.exception_coverage"] {
+			t.Errorf("%s coverage in the other organization = %+v; want %+v",
+				key, coverage, wantDecisions[key]["governance.exception_coverage"])
+		}
+	}
 }
