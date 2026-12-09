@@ -4,7 +4,7 @@ package main
 // expectations that were derived by reading the call sites by hand and not from
 // the analyser's own output.
 //
-// The cases come from §13 of
+// The cases come from §5 and §12 of
 // plan/design/DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md:
 //
 //   - RunPlanBound has zero qualified call sites and is still reached, because
@@ -59,7 +59,7 @@ func TestTheCallGraphReachesTheRunPlanEntryPoint(t *testing.T) {
 		"internal/execution.PreflightRun",
 	} {
 		if containsFinding(findings, want) {
-			t.Errorf("%s is reported as not reached, but it is reached from cmd/ (see §13 of the audit): "+
+			t.Errorf("%s is reported as not reached, but it is reached from cmd/ (see §12 of the audit): "+
 				"if this is now true, the audit document is stale", want)
 		}
 	}
