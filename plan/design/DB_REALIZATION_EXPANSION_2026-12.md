@@ -168,7 +168,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 
 ### 8.1 実PostgreSQL観測（2026-12-09、ローカル使い捨てfixture）
 
-上の表の「CI実行待ち」は**CIのキュー待ち**を指す。同じ試験を、この開発環境にある**実PostgreSQL 16.14**（WSL2 Ubuntu-22.04上のDockerコンテナ `tei-pg-fixture`、イメージ `postgres:16-alpine`、Windowsホストから `127.0.0.1:55432`、受入用に作った専用DB `tei_dbreal_e2e`）に対して実行し、**6試験がPASS**した。
+上の表には、試験を登録した時点の状態を書いた行が残っている。現在は、この開発環境の**実PostgreSQL 16.14**（WSL2 Ubuntu-22.04上のDockerコンテナ `tei-pg-fixture`、イメージ `postgres:16-alpine`、Windowsホストから `127.0.0.1:55432`、受入用に作った専用DB `tei_dbreal_e2e`）と、CI（§8.2、run 48260073335）の**双方で同じ7試験がPASS**している。
 
 | 試験 | 観測 |
 | --- | --- |
