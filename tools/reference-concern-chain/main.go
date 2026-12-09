@@ -52,10 +52,14 @@ func main() {
 func run(stdout, stderr io.Writer, args []string) int {
 	flags := flag.NewFlagSet("reference-concern-chain", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	refuse := flags.Bool("refuse", false, "make the inspection guard refuse before the effect")
+	refuse := flags.Bool("refuse", false, "make the guard refuse before the effect or the read")
 	failObserver := flags.Bool("fail-observer", false, "make the required audit observer fail after the commit")
+	readMode := flags.Bool("read", false, "demonstrate a read boundary: authentication, audit and metrics, with no transaction")
 	if err := flags.Parse(args); err != nil {
 		return 2
+	}
+	if *readMode {
+		return runRead(stdout, stderr, *refuse)
 	}
 
 	world := referenceWorld()
@@ -86,6 +90,7 @@ func run(stdout, stderr io.Writer, args []string) int {
 	result, invokeErr := invoker.Invoke(context.Background(), request)
 	commits, rollbacks := unit.Counts()
 	output := outputEnvelope{
+		Mode:                 "command",
 		Operation:            "order_entry/order_entry.order_record#sales.submit",
 		Records:              sink.records,
 		AuthorizationMode:    string(result.AuthorizationMode),
@@ -97,21 +102,13 @@ func run(stdout, stderr io.Writer, args []string) int {
 	if invokeErr != nil {
 		output.Failure = describeFailure(invokeErr)
 	}
-	encoded, err := json.MarshalIndent(output, "", "  ")
-	if err != nil {
-		fmt.Fprintf(stderr, "encode output: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(encoded))
-	if invokeErr != nil {
-		return 1
-	}
-	return 0
+	return writeEnvelope(stdout, stderr, output, invokeErr != nil)
 }
 
 // outputEnvelope is what the tool prints: the concern evidence, the existing
 // boundary's own answer, and the failure when one was reported.
 type outputEnvelope struct {
+	Mode                 string           `json:"mode"`
 	Operation            string           `json:"operation"`
 	Records              []concern.Record `json:"records"`
 	AuthorizationMode    string           `json:"authorizationMode,omitempty"`
@@ -119,6 +116,7 @@ type outputEnvelope struct {
 	TransactionCommits   int              `json:"transactionCommits"`
 	TransactionRollbacks int              `json:"transactionRollbacks"`
 	Failure              *failureSummary  `json:"failure,omitempty"`
+	ReadRows             int              `json:"readRows,omitempty"`
 	Limits               []string         `json:"authorityLimits"`
 }
 
@@ -153,6 +151,110 @@ func describeFailure(err error) *failureSummary {
 		summary.Cause = describeFailure(cause)
 	}
 	return summary
+}
+
+// runRead demonstrates the same foundation on a boundary that has no
+// transaction: the read path. Authentication runs before the read; the audit
+// and metrics observers run after it; the operation reports no effect.
+//
+// This is the generic engine path, not the command adapter. There is no existing
+// command boundary to wrap, so a guard refusal keeps its own code and
+// classification instead of being re-wrapped as COMMAND_EXECUTION_FAILED.
+func runRead(stdout, stderr io.Writer, refuse bool) int {
+	plan, err := buildReadPlan(refuse)
+	if err != nil {
+		fmt.Fprintf(stderr, "concern plan: %v\n", err)
+		return 1
+	}
+	sink := &captureSink{}
+	engine := concern.Engine{Plan: plan, Sink: sink, Now: fixedClock(time.Millisecond)}
+	var rows []string
+	_, readErr := engine.Run(context.Background(), concern.Operation{
+		Name:  "read/order_entry.recent_orders",
+		Reads: map[string]string{"from": "2026-09-01"},
+	}, func(context.Context) (concern.Outcome, error) {
+		read, err := readRecentOrders()
+		if err != nil {
+			return concern.Outcome{}, err
+		}
+		rows = read
+		// A read reports no effect: it observed rows, it did not change them.
+		return concern.Outcome{EffectApplied: false}, nil
+	})
+	output := outputEnvelope{
+		Mode:      "read",
+		Operation: "read/order_entry.recent_orders",
+		Records:   sink.records,
+		ReadRows:  len(rows),
+		Limits:    concern.AuthorityLimits(),
+	}
+	if readErr != nil {
+		output.Failure = describeFailure(readErr)
+	}
+	return writeEnvelope(stdout, stderr, output, readErr != nil)
+}
+
+// readRecentOrders is the read boundary the plan wraps. It returns reference
+// rows; nothing here touches a database.
+func readRecentOrders() ([]string, error) {
+	return []string{"1001", "1002"}, nil
+}
+
+// buildReadPlan declares the read plan: authentication before the read, an audit
+// record and metrics after it, and no transaction (a read opens none).
+func buildReadPlan(refuse bool) (concern.Plan, error) {
+	authenticationErr := error(nil)
+	if refuse {
+		authenticationErr = referenceRefusal{code: "REFERENCE_AUTHENTICATION_REFUSED"}
+	}
+	return concern.Resolve([]concern.Contribution{
+		{
+			ID:       "authentication",
+			Kind:     concern.KindAuthentication,
+			Join:     concern.JoinBeforeEffect,
+			Role:     concern.RoleGuard,
+			Order:    0,
+			Required: true,
+			Contract: "tei.concern/v1",
+			Handler:  concern.HandlerFunc(staticHandler("subject-verified", authenticationErr, "")),
+		},
+		{
+			ID:       "read-audit",
+			Kind:     concern.KindAudit,
+			Join:     concern.JoinAfterEffect,
+			Role:     concern.RoleObserver,
+			Order:    0,
+			Required: true,
+			Contract: "tei.concern/v1",
+			Handler:  concern.HandlerFunc(staticHandler("read-logged", nil, "")),
+		},
+		{
+			ID:       "read-metrics",
+			Kind:     concern.KindMetrics,
+			Join:     concern.JoinAfterEffect,
+			Role:     concern.RoleObserver,
+			Order:    1,
+			Required: false,
+			Contract: "tei.concern/v1",
+			Handler: concern.HandlerFunc(func(context.Context, concern.Operation) (concern.Observation, error) {
+				return concern.Observation{Code: "read-counted", Counts: map[string]int64{"reads": 1}}, nil
+			}),
+		},
+	})
+}
+
+// writeEnvelope encodes and prints the envelope, returning the process code.
+func writeEnvelope(stdout, stderr io.Writer, output outputEnvelope, failed bool) int {
+	encoded, err := json.MarshalIndent(output, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "encode output: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(encoded))
+	if failed {
+		return 1
+	}
+	return 0
 }
 
 // captureSink keeps the records so the tool can print them.

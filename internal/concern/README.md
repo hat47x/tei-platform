@@ -50,7 +50,9 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `internal/concern/hookwrap`は、既存の`hook.Implementation`（宣言済みフック本体）を変更せず包む。フック契約は記録を返さないため、必須記録のある計画でSinkが無ければ`New`が拒否する（必須記録を黙って落とさない）。`CallingImplementation`のCallerは転送し、実装が持たない場合は`Run`へ落とす。
 
-`tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。
+`tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。`-read`は取引を持たない読取境界に同じ基盤を適用する例で、既存境界が包まない場合はGuard拒否のコードと分類がそのまま残ることを示す。
+
+`internal/concern/sinkjsonl`は、記録をJSON Linesへ保存するSinkである。既存の`internal/jsonl`（追記専用・所有者限定のファイルモード・欠損行はエラーで先行行を返す）を再利用し、新しい追記ループを作らない。保存された行は証拠であり意味ではない。
 
 ## 限界（自己申告）
 
@@ -65,7 +67,8 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗、Delivery語彙とその不確実性の継承、時計注入による計測
 - `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言の合成拒否
 - `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
-- `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果
+- `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
+- `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
 
 ```bash
 go test ./internal/concern/... ./tools/reference-concern-chain/

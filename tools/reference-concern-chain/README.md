@@ -6,6 +6,7 @@
 go run ./tools/reference-concern-chain              # 成功
 go run ./tools/reference-concern-chain -refuse      # 必須Guardが効果の前に拒否
 go run ./tools/reference-concern-chain -fail-observer # Commit後の必須Observerが失敗
+go run ./tools/reference-concern-chain -read              # 取引を持たない読取境界（認証・監査・計測）
 ```
 
 ## 何を確かめるか
@@ -19,6 +20,7 @@ go run ./tools/reference-concern-chain -fail-observer # Commit後の必須Observ
 | 記録 | 全貢献ぶんの記録を返し、未実行は`not-reached`として残る |
 | 失敗 | Guard拒否は`COMMAND_EXECUTION_FAILED`の原因に`CONCERN_GUARD_REFUSED`として残る（既存境界の包み方を変えない） |
 | 観測失敗 | Commit後のObserver失敗はCommitを取り消さず、`CONCERN_OBSERVER_FAILED`として`lookup_first`で返る |
+| 読取境界（`-read`） | 取引を宣言しない。認証Guardが読取の前に走り、監査・計測Observerが後に走る。既存境界が包まないため、拒否コードは`CONCERN_GUARD_REFUSED`のまま（`COMMAND_EXECUTION_FAILED`の外皮が付かない） |
 
 ## 何を確かめないか
 
