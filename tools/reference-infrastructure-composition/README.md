@@ -28,6 +28,11 @@ go run ./tools/reference-infrastructure-composition import \
   -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json \
   -out /tmp/legacy-observation.json
 
+# YAML形式のCloudFormationテンプレートも同じ写像で読む
+go run ./tools/reference-infrastructure-composition import \
+  -format cloudformation \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.yaml
+
 go run ./tools/reference-infrastructure-composition reconcile \
   -plan /tmp/plan.json -observation /tmp/legacy-observation.json -target aws
 
@@ -97,7 +102,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 `aws`・`gcp`・`onprem`の三つは**コード内の宣言表**です。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではありません。
 
 | 対象 | 可用性の仕組み / 宣言値 | 秘密情報 | スループットの仮定 | ラテンシの仮定 | セキュリティ | 可観測性 | 監査保持 | バックアップ |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | 50 ms/service | managed-encryption-at-rest | cloudwatch-otel-managed | managed-log-retention | managed-backup |
 | `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | 60 ms/service | managed-encryption-at-rest | cloud-observability-managed | managed-log-retention | managed-backup |
 | `onprem` | **未宣言** | **外部 vault が必要（未宣言）** | 100 rps/service | 20 ms/service | **外部鍵管理が必要（未宣言）** | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** | **外部バックアップが必要（未宣言）** |
@@ -137,7 +142,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 
 | 形式 | 写すもの | 写さないもの |
 | --- | --- | --- |
-| `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ写す） | Properties・Parameters・Mappings・Conditions・Outputs |
+| `cloudformation` | JSONまたはYAMLテンプレートの`Resources`の論理IDと型（既知の型だけ区分へ写す） | Properties・Parameters・Mappings・Conditions・Outputs |
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型だけ | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
 | `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは資産ではなく`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
 | `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、および`resource_changes`のaction | 計画されたactionは意図であり資産ではない（`IMPORT_PLAN_ACTION_NOT_COMPARED`）。差分・outputs・依存・providerメタデータは読まない |

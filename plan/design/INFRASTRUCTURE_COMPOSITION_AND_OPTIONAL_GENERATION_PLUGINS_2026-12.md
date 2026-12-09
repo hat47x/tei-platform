@@ -52,7 +52,7 @@
 `aws`・`gcp`・`onprem`はコード内の宣言表である。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではない。
 
 | 対象 | 可用性 | 秘密情報 | スループットの仮定 | ラテンシの仮定 | セキュリティ | 可観測性 | 監査保持 | バックアップ |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | 50 ms/service | managed-encryption-at-rest | cloudwatch-otel-managed | managed-log-retention | managed-backup |
 | `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | 60 ms/service | managed-encryption-at-rest | cloud-observability-managed | managed-log-retention | managed-backup |
 | `onprem` | **未宣言** | **外部vaultが必要（未宣言）** | 100 rps/service | 20 ms/service | **外部鍵管理が必要（未宣言）** | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** | **外部バックアップが必要（未宣言）** |
@@ -78,7 +78,7 @@
 
 | 形式 | 写す | 写さない |
 | --- | --- | --- |
-| `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ） | Properties・Parameters・Mappings・Conditions・Outputs |
+| `cloudformation` | JSONまたはYAMLテンプレートの`Resources`の論理IDと型（既知の型だけ区分へ） | Properties・Parameters・Mappings・Conditions・Outputs |
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型 | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
 | `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
 | `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、`resource_changes`のaction | 計画されたactionは意図であり資産ではない。差分・outputs・依存は読まない |
@@ -114,7 +114,7 @@
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
 - `TestWriteArtifactsRecordsAndReadsBack`・`TestVerifyReadsBackAWrittenGeneration`・`TestVerifyDetectsAChangedFile`・`TestVerifyReportsAMissingFileWithoutRefusing`：読み戻し照合の後に`record.json`を書くこと、`verify`がdigest照合とimporterの写像を分けて返し、変更・欠落を偽の成功にしないこと。
-- `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestImportTerraformPlanReadsPlannedValuesAndActions`・`TestImportKubernetesManifestsMapsKinds`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・kind・mode・actionを残すこと、`terraform show -json`の状態と計画、Kubernetesマニフェストのkindの写像。
+- `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestImportCloudFormationReadsYAMLTemplates`・`TestImportCloudFormationYAMLPropertiesAreNotRead`・`TestImportCloudFormationYAMLRefusalsAndDeterminism`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestImportTerraformPlanReadsPlannedValuesAndActions`・`TestImportKubernetesManifestsMapsKinds`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・kind・mode・actionを残すこと、`terraform show -json`の状態と計画、Kubernetesマニフェストのkindの写像。
 - `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileCandidateRowsAgainstTerraformState`・`TestReconcileAgainstKubernetesManifests`・`TestReconcileMergesSeveralObservations`・`TestRunReconcileAcceptsSeveralObservationFlags`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、複数観測の和集合とprovenance未比較、対象・区分の拒否。
 - `TestLoadSelectionReadsTheDeclaredGroup`・`TestSelectionWithoutGroupRefusesEveryGroup`・`TestGenerateUsesTheEnvironmentSelection`・`TestGroupPluginIdentifiersMatchTheExampleDeclarations`：TEIの解決結果による群の選択確認、未選択環境の拒否、識別子の一致。
 - `TestInvokeStartsTheDeclaredPluginAndCarriesDescribe`・`TestInvokeCarriesThePluginsRefusal`・`TestLoadPluginRuntimeRefusals`・`TestRunInvokeCarriesOneRequest`：環境が選んだプラグインの宣言runtimeからの起動、`describe`応答の運搬、プラグイン自身の拒否の透過、未選択・builtin・sandbox未宣言の拒否。
@@ -128,7 +128,7 @@
 
 1. **TEIの実行時経路への接続。** 選択の確認は`internal/plugin`の解決結果を使い、宣言された`runtime process`からの起動は参照輸送`invoke`で確かめた。ただし製品の実行権限・sandbox適用・`CapabilityKind`への接続は未実装であり、群の呼出し（生成・取り込み）はスライスのCLIと`serve`が担う。現在の`CapabilityKind`は閉じた七値（[`internal/plugin/model.go`](../../internal/plugin/model.go)）であり、生成・取り込み・対象プロファイルを指す種別が無い。種別の追加は[ADR-0032](../adr/0032-composition-kernel-replacement.md)の「固定CapabilityKindの将来制約」と#951/#2044の判断を要する。
 2. **配備可能性と意味の妥当性。** `aws cloudformation validate-template`・`cdk synth`・`pulumi preview`/`up`・`terraform plan`/`apply`・実providerでの実行は未実施。生成物は骨格であり、資源間参照・IAM・ネットワーク・秘密情報の配線を持たない。
-3. **取り込みの広さ。** Terraformは設定をHCLとして行単位の部分集合で読み、`terraform show -json`の状態はmoduleとresourceのaddress・mode・typeだけを読む。HCL全体・変数展開・参照解決・属性値・依存・sensitive値・outputsは読まない。CloudFormationは`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
+3. **取り込みの広さ。** Terraformは設定をHCLとして行単位の部分集合で読み、`terraform show -json`の状態はmoduleとresourceのaddress・mode・typeだけを読む。HCL全体・変数展開・参照解決・属性値・依存・sensitive値・outputsは読まない。CloudFormationはJSONまたはYAMLの`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
 4. **実測。** 可用性・スループット・費用の実測は無い。RQ-024が求める測定条件（Target/Provider/Toolchain、負荷、cache、p50/p95）を扱わない。
 5. **計画と既存資産の突き合わせの深さ。** `reconcile`は区分の有無だけを比べる。資産の同一性・設定・関係・現在性は比較しない。また、取り込んだ観測から計画を作り直す・差分を反映する段は実装していない。二つの権威を黙って混ぜないため、意図的に分けた。
 

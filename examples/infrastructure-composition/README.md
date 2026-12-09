@@ -37,7 +37,10 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-gcp-t
 # 4. 既存資産を読み戻す（元ファイルは書き換えない）
 go run ./tools/reference-infrastructure-composition import \
   -format cloudformation \
-  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json\
+go run ./tools/reference-infrastructure-composition import \
+  -format cloudformation \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.yaml
 go run ./tools/reference-infrastructure-composition import \
   -format terraform \
   -file examples/infrastructure-composition/existing/terraform/legacy.tf
@@ -57,7 +60,10 @@ go run ./tools/reference-infrastructure-composition import \
 # 5. 計画と、読み戻した既存資産を区分だけで突き合わせる
 go run ./tools/reference-infrastructure-composition import \
   -format cloudformation \
-  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json\
+go run ./tools/reference-infrastructure-composition import \
+  -format cloudformation \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.yaml \
   -out /tmp/legacy-observation.json
 go run ./tools/reference-infrastructure-composition import \
   -format terraform-state \
@@ -82,7 +88,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 - `sheets/order-entry.sheet.json`の三つの必須対象について、`aws`と`gcp`は宣言表の仕組みで`availability`を満たし、`onprem`は可用性の仕組みも秘密の置き場所も宣言しないため`unresolved`に留まる。
 - 同じ構成案から作ったCloudFormationとTerraformは、同じ`planFingerprint`を`record.json`に持つ。
 - 生成したCloudFormationを`import`で読み戻すと、写した四つの資源だけが写り、`Metadata`の`notEstablished`が未確立を列挙する。
-- `existing/`の三つの既存資産は、未知の型（`AWS::SQS::Queue`など）・未知の構文（`provider`・`module`）・未知の役割（`appliance`）を落とさず、`unresolved`に名前を残す。
+- `existing/`の既存資産は、未知の型（`AWS::SQS::Queue`など）・未知の構文（`provider`・`module`）・未知の役割（`appliance`）を落とさず、`unresolved`に名前を残す。CloudFormationテンプレートはJSONとYAMLのどちらでも同じ写像になる。
 - Terraformの状態（`terraform show -json`）はmoduleとresourceのaddress・mode・typeだけを写し、`data` modeと未対応`format_version`を`unresolved`に残す。属性値・sensitive値・依存・outputsは読まない。
 - Kubernetesマニフェスト（複数文書YAML）は`kind`と`metadata.name`だけを写す。Deployment・StatefulSetはcompute、Service・Ingressはnetwork、PVCはobject、Secretはsecretへ写し、ConfigMapなど未知のkindは`IMPORT_KIND_NOT_MAPPED`、`List`は展開せず`IMPORT_LIST_KIND_NOT_READ`に残す。
 - Terraformの計画（`terraform show -json`のplan）は`planned_values`の管理resourceを資産として写し、`resource_changes`のactionは意図として`IMPORT_PLAN_ACTION_NOT_COMPARED`／`no-op`は`IMPORT_PLAN_NO_CHANGE`に残す。差分・outputsは読まない。
