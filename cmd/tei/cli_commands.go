@@ -101,6 +101,7 @@ var acceptedCommands = []string{
 	"type-storage",
 	"target",
 	"target-readers",
+	"test-cases",
 	"validate",
 	"version",
 	"view",
@@ -760,6 +761,9 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
-	"validate":                          {},
-	"workbench-model":                   {"analysis", "plan", "schema"},
+	// test-cases parses its own FlagSet before the shared flags, so it reads
+	// none of them.
+	"test-cases":      {},
+	"validate":        {},
+	"workbench-model": {"analysis", "plan", "schema"},
 }
