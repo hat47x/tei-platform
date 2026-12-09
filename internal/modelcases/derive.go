@@ -103,13 +103,15 @@ type planCase struct {
 }
 
 // generateDataset derives the cases of one Data element.
-func generateDataset(facts workspaceFacts, data semantic.Data, operators validationeval.Operators) (Dataset, []Finding, error) {
+func generateDataset(facts workspaceFacts, data semantic.Data, operators validationeval.Operators) (Dataset, []*relationRulePlan, []Finding, error) {
 	dataset := Dataset{DataID: string(data.ID), Symbol: data.Symbol, Cases: []Case{}}
 	var findings []Finding
 
 	fields := fieldsOf(facts, data)
 	plans, planFindings := derivePlans(facts, data, fields, operators)
 	findings = append(findings, planFindings...)
+	rowPlans, relationFindings := deriveRelationRules(facts, data, fields, operators)
+	findings = append(findings, relationFindings...)
 
 	dataset.Attributes = len(fields)
 	for _, f := range fields {
@@ -165,7 +167,7 @@ func generateDataset(facts workspaceFacts, data semantic.Data, operators validat
 			Message:  fmt.Sprintf("rule %s: %s", plan.rule.ID, plan.reason),
 		})
 	}
-	return dataset, findings, nil
+	return dataset, rowPlans, findings, nil
 }
 
 // fieldsOf reads one Data element's attributes in identity order.
@@ -257,11 +259,9 @@ func derivePlans(facts workspaceFacts, data semantic.Data, fields []field, opera
 		case semantic.ValidationRequiredIf:
 			deriveRequiredIf(plan, byAttribute)
 		case semantic.ValidationRelationUnique, semantic.ValidationNoOverlap:
-			plan.reason = "the rule reads every row of a relation; this generator writes one record and states no case for it"
-			findings = append(findings, Finding{
-				Code: FindingRuleRowScoped, Severity: SeverityInfo, Subject: string(rule.ID),
-				Message: fmt.Sprintf("rule %s reads a relation, so a single-record case cannot state its answer", rule.ID),
-			})
+			// Relation-scoped rules get their own row-set datasets; a single
+			// record cannot state their answer.
+			continue
 		case semantic.ValidationOperator:
 			deriveOperator(plan, byAttribute, facts, &findings)
 		default:

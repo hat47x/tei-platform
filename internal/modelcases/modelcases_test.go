@@ -508,7 +508,7 @@ func TestDeclaredVocabulariesAreStable(t *testing.T) {
 	for _, want := range []string{
 		modelcases.NotCoveredRealDatabase,
 		modelcases.NotCoveredOwnerMeaning,
-		modelcases.NotCoveredRowSetRules,
+		modelcases.NotCoveredRowOperatorRules,
 		modelcases.NotCoveredAttributeRanges,
 		modelcases.NotCoveredBusinessProcedure,
 		modelcases.NotCoveredDataRealism,
@@ -557,6 +557,18 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 			{Name: "high", Type: semantic.OperatorInputNumber},
 		},
 	}
+	// A row-scoped operator contract, so the row-operator gap has a rule to
+	// name and RULE_ROW_SCOPED is produced by a declaration.
+	everyWithin := semantic.Operator{
+		ID: "probe.every_within", Symbol: "every_within",
+		Input: semantic.OperatorInputNumber, InputName: "value",
+		Inputs: []semantic.OperatorInputDeclaration{
+			{Name: "value", Type: semantic.OperatorInputNumber, OfEachRow: true},
+			{Name: "low", Type: semantic.OperatorInputNumber},
+			{Name: "high", Type: semantic.OperatorInputNumber},
+		},
+		RefutesOnSomeRows: true,
+	}
 	loaded := workspace.Result{
 		World: ir.World{Semantics: []semantic.Namespace{{
 			ID: "probe",
@@ -588,8 +600,12 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 				// An operator nobody selected: the rule cannot be asked.
 				{ID: "probe.thing.a_unselected", Symbol: "a_unselected", Kind: semantic.ValidationOperator, Attribute: "probe.thing.a", Operator: "probe.unselected",
 					Inputs: []semantic.ValidationInputAssignment{{Name: "limit", Value: "5"}}},
-				// A row-scoped rule: no single-record case.
+				// A relation-scoped rule: it gets its own row-set dataset.
 				{ID: "probe.thing.b_unique", Symbol: "b_unique", Kind: semantic.ValidationRelationUnique, Attribute: "probe.thing.b", Relation: "probe.thing.items"},
+				// A row-scoped operator rule whose cases are not built yet: the
+				// gap is named rather than dropped.
+				{ID: "probe.thing.a_rows", Symbol: "a_rows", Kind: semantic.ValidationOperator, Attribute: "probe.thing.a", Operator: "probe.every_within", Relation: "probe.thing.items",
+					Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "0"}, {Name: "high", Value: "10"}}},
 				// A conditional requirement.
 				{ID: "probe.thing.note_required_if_flag", Symbol: "note_required_if_flag", Kind: semantic.ValidationRequiredIf, Attribute: "probe.thing.note", Compared: "probe.thing.flag"},
 				// A rule whose contract mismatches the selected implementation:
@@ -597,12 +613,13 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 				{ID: "probe.thing.m_mismatch", Symbol: "m_mismatch", Kind: semantic.ValidationOperator, Attribute: "probe.thing.m", Operator: "probe.mismatch",
 					Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "10"}, {Name: "high", Value: "20"}}},
 			},
-			Operators: []semantic.Operator{within, withinHigh, mismatch},
+			Operators: []semantic.Operator{within, withinHigh, mismatch, everyWithin},
 		}}},
 		OperatorImplementations: []workspace.OperatorImplementationSelection{
 			{Operator: "probe.band_low", Implementation: "tei.number.within"},
 			{Operator: "probe.band_high", Implementation: "tei.number.within"},
 			{Operator: "probe.mismatch", Implementation: "tei.number.within"},
+			{Operator: "probe.every_within", Implementation: "tei.number.every-within"},
 		},
 		// Two authored expectations: one for a declared rule (whose answer the
 		// evaluator gives and the example states differently) and one for a
@@ -835,5 +852,135 @@ func TestAuthoredExampleThatTheEvaluatorCouldNotBeAsked(t *testing.T) {
 	}
 	if !seen {
 		t.Fatalf("no %s finding: %+v", modelcases.FindingRuleExampleNotChecked, report.Findings)
+	}
+}
+
+// TestRelationUniqueCasesAreGeneratedAndVerified uses a hand-built model: one
+// Data element declares the relation and the target Data element owns the
+// constrained attribute. The row-set cases must be generated for the
+// relation-scoped rule, and every derived expectation must be what the
+// evaluator answers from those rows and that coverage.
+func TestRelationUniqueCasesAreGeneratedAndVerified(t *testing.T) {
+	loaded := workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.order",
+					Relations: []semantic.Relation{{
+						ID: "probe.order.lines", Symbol: "lines",
+						Target: "probe.order_line", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.order_line",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.order_line.line_number", TypeRef: "std.integer"},
+					},
+				},
+			},
+			Validations: []semantic.Validation{{
+				ID: "probe.order.lines.line_number_unique", Symbol: "line_number_unique",
+				Kind: semantic.ValidationRelationUnique, Attribute: "probe.order_line.line_number",
+				Relation: "probe.order.lines",
+			}},
+		}}},
+	}
+	report, err := modelcases.Generate(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.RelationDatasets) != 1 {
+		t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
+	}
+	dataset := report.RelationDatasets[0]
+	if dataset.RelationID != "probe.order.lines" || dataset.DataID != "probe.order_line" {
+		t.Fatalf("dataset = %+v", dataset)
+	}
+	// Six cases: three distinct rows holds, a duplicate refutes, an empty
+	// relation holds, two nulls cannot be decided, a partial read with no
+	// duplicate cannot be decided, and a partial read with a duplicate refutes.
+	if len(dataset.Cases) != 6 {
+		t.Fatalf("cases = %d, want 6", len(dataset.Cases))
+	}
+	if report.Coverage.RelationRules != 1 || report.Coverage.RelationRulesDerived != 1 || report.Coverage.RelationRulesNotDerived != 0 {
+		t.Fatalf("relation rule counts = %+v", report.Coverage)
+	}
+	if report.Coverage.RelationCases != 6 {
+		t.Fatalf("relationCases = %d", report.Coverage.RelationCases)
+	}
+	if report.Verification.Disagrees != 0 {
+		t.Fatalf("verification disproved a relation expectation: %+v", report.Findings)
+	}
+	// The expected answers come from the rule's contract, not from the output.
+	want := map[string]string{
+		"order_line.normal.probe-order-lines-line_number_unique-1":    modelcases.ExpectSatisfied,
+		"order_line.boundary.probe-order-lines-line_number_unique-2":  modelcases.ExpectSatisfied,
+		"order_line.abnormal.probe-order-lines-line_number_unique-3":  modelcases.ExpectNotSatisfied,
+		"order_line.undecided.probe-order-lines-line_number_unique-4": modelcases.ExpectUndecided,
+		"order_line.undecided.probe-order-lines-line_number_unique-5": modelcases.ExpectUndecided,
+		"order_line.abnormal.probe-order-lines-line_number_unique-6":  modelcases.ExpectNotSatisfied,
+	}
+	seen := 0
+	for _, check := range report.Verification.Checks {
+		expected, known := want[check.CaseID]
+		if !known {
+			continue
+		}
+		seen++
+		if check.Expected != expected || !check.Agrees || check.Got != expected {
+			t.Fatalf("case %s: expected %s got %s agrees=%v detail=%s",
+				check.CaseID, expected, check.Got, check.Agrees, check.Detail)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("relation checks found = %d, want %d", seen, len(want))
+	}
+}
+
+// TestRowOperatorRulesAreStillReportedWhileTheirCasesAreNotBuilt keeps the
+// incremental gap honest: a row-scoped operator rule is named as not derived
+// instead of silently disappearing, until its row cases exist.
+func TestRowOperatorRulesAreStillReportedWhileTheirCasesAreNotBuilt(t *testing.T) {
+	loaded := workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{{
+				ID: "probe.thing",
+				Attributes: []semantic.Attribute{
+					{ID: "probe.thing.a", TypeRef: "std.money"},
+				},
+			}},
+			Validations: []semantic.Validation{{
+				ID: "probe.thing.rows_within", Symbol: "rows_within",
+				Kind: semantic.ValidationOperator, Attribute: "probe.thing.a",
+				Operator: "probe.every_within", Relation: "probe.thing.items",
+				Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "0"}, {Name: "high", Value: "10"}},
+			}},
+			Operators: []semantic.Operator{{
+				ID: "probe.every_within", Symbol: "every_within",
+				Inputs: []semantic.OperatorInputDeclaration{
+					{Name: "value", Type: semantic.OperatorInputNumber, OfEachRow: true},
+					{Name: "low", Type: semantic.OperatorInputNumber},
+					{Name: "high", Type: semantic.OperatorInputNumber},
+				},
+			}},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: "probe.every_within", Implementation: "tei.number.every-within"},
+		},
+	}
+	report, err := modelcases.Generate(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, finding := range report.Findings {
+		if finding.Code == modelcases.FindingRuleRowScoped {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("no %s finding for the row operator rule: %+v", modelcases.FindingRuleRowScoped, report.Findings)
 	}
 }

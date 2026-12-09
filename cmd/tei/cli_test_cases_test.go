@@ -103,16 +103,35 @@ type testCasesAnswer struct {
 				Message string `json:"message"`
 			} `json:"results"`
 		} `json:"examples"`
+		RelationDatasets []struct {
+			DataID     string `json:"dataId"`
+			RelationID string `json:"relationId"`
+			Subject    string `json:"subject"`
+			Cases      []struct {
+				CaseID       string        `json:"caseId"`
+				Class        string        `json:"class"`
+				Coverage     string        `json:"coverage"`
+				Rows         []interface{} `json:"rows"`
+				Expectations []struct {
+					RuleID   string `json:"ruleId"`
+					Expected string `json:"expected"`
+				} `json:"expectations"`
+			} `json:"cases"`
+		} `json:"relationDatasets"`
 		Coverage struct {
-			Cases               int `json:"cases"`
-			Rules               int `json:"rules"`
-			RulesDerived        int `json:"rulesDerived"`
-			ExampleFiles        int `json:"exampleFiles"`
-			Examples            int `json:"examples"`
-			ExampleExpectations int `json:"exampleExpectations"`
-			ExampleAgrees       int `json:"exampleAgrees"`
-			ExampleMismatches   int `json:"exampleMismatches"`
-			ExampleNotChecked   int `json:"exampleNotChecked"`
+			Cases                   int `json:"cases"`
+			Rules                   int `json:"rules"`
+			RulesDerived            int `json:"rulesDerived"`
+			ExampleFiles            int `json:"exampleFiles"`
+			Examples                int `json:"examples"`
+			ExampleExpectations     int `json:"exampleExpectations"`
+			ExampleAgrees           int `json:"exampleAgrees"`
+			ExampleMismatches       int `json:"exampleMismatches"`
+			ExampleNotChecked       int `json:"exampleNotChecked"`
+			RelationRules           int `json:"relationRules"`
+			RelationRulesDerived    int `json:"relationRulesDerived"`
+			RelationRulesNotDerived int `json:"relationRulesNotDerived"`
+			RelationCases           int `json:"relationCases"`
 		} `json:"coverage"`
 		Findings []struct {
 			Code    string `json:"code"`
@@ -414,5 +433,68 @@ func TestTestCasesCommandReportsAnUncheckedAuthorExample(t *testing.T) {
 	}
 	if !codes["RULE_EXAMPLE_NOT_CHECKED"] {
 		t.Fatalf("no RULE_EXAMPLE_NOT_CHECKED finding: %+v", answer.Result.Findings)
+	}
+}
+
+func TestTestCasesCommandGeneratesRelationCasesForTheReferenceModel(t *testing.T) {
+	// The reference Workspace declares one relation-unique rule over
+	// sales.order.lines. Its answer cannot be stated by one record, so it is
+	// produced as a row-set dataset and verified by the three-valued row
+	// evaluator; the answer must not count it as a single-record case.
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Result == nil {
+		t.Fatal("result missing")
+	}
+	if len(answer.Result.RelationDatasets) != 1 {
+		t.Fatalf("relationDatasets = %+v", answer.Result.RelationDatasets)
+	}
+	dataset := answer.Result.RelationDatasets[0]
+	if dataset.RelationID != "sales.order.lines" || dataset.DataID != "sales.order_line" {
+		t.Fatalf("dataset = %+v", dataset)
+	}
+	if dataset.Subject != "sales.order.lines.line_number_unique" {
+		t.Fatalf("subject = %q", dataset.Subject)
+	}
+	// Three distinct rows, a duplicate, an empty relation, two nulls, a
+	// partial read without a duplicate and a partial read with one.
+	if len(dataset.Cases) != 6 {
+		t.Fatalf("cases = %d, want 6", len(dataset.Cases))
+	}
+	if answer.Result.Coverage.RelationRules != 1 || answer.Result.Coverage.RelationRulesDerived != 1 {
+		t.Fatalf("relation rule coverage = %+v", answer.Result.Coverage)
+	}
+	if answer.Result.Coverage.RelationCases != 6 {
+		t.Fatalf("relationCases = %d, want 6", answer.Result.Coverage.RelationCases)
+	}
+	if answer.Result.Coverage.Rules != 2 {
+		// Two remaining single-record rules; the relation rule is counted in
+		// the relation fields, not added to the per-Data rule count.
+		t.Fatalf("single-record rules = %d, want 2", answer.Result.Coverage.Rules)
+	}
+	if answer.Verification == nil || answer.Verification.Disagrees != 0 {
+		t.Fatalf("verification = %+v", answer.Verification)
+	}
+	// Classes and derived answers: the normal and empty-row cases hold, two
+	// duplicate row sets are refuted, and two reads that leave the question open
+	// are undecided.
+	classes := map[string]int{}
+	expected := map[string]int{}
+	for _, relationCase := range dataset.Cases {
+		classes[relationCase.Class]++
+		if len(relationCase.Expectations) != 1 {
+			t.Fatalf("case %s has %d expectations", relationCase.CaseID, len(relationCase.Expectations))
+		}
+		expected[relationCase.Expectations[0].Expected]++
+	}
+	if classes["normal"] != 1 || classes["boundary"] != 1 || classes["abnormal"] != 2 || classes["undecided"] != 2 {
+		t.Fatalf("class counts = %v", classes)
+	}
+	if expected["satisfied"] != 2 || expected["not-satisfied"] != 2 || expected["undecided"] != 2 {
+		t.Fatalf("expected counts = %v", expected)
 	}
 }
