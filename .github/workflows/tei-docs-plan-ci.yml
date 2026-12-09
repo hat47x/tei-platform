@@ -1,0 +1,85 @@
+name: TEI 文書・計画の検査
+
+# plan/ と docs/ だけを変えた変更を、その変更が壊しうる検査だけで確かめる（#7070）。
+#
+# なぜ分けるか: `tei-repository-health-ci.yml` は `go test -count=1 -timeout 60m ./...`
+# を走らせる最重のワークフローであり、文書だけの変更でも同じ枠を使う。文書だけの
+# 変更は Go のコンパイルも振る舞いも変えないので、その重い検査は何も確かめない。
+# 一方、文書だけの変更が壊しうる検査は別に在る: 公開境界のマーカー
+# （`tools/check-public-boundary`）、計画・文書の規則（`tools/repository-plan-check`）、
+# ADR 索引、claim 再資格の fixture である。このワークフローはその4つだけを走らせる。
+#
+# **`**/*.md` で絞らない。** `plan/` と `docs/` の外にも `.md` はあり、
+# `testdata/**` の設計文書は workspace の宣言として Go の試験が読む。そこを変えた
+# ときに `go test ./...` を止めると、試験が捕まえるはずの破壊を見逃す。
+# 絞るのは文書木である `plan/` と `docs/` に限る。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'plan/**'
+      - 'docs/**'
+      - '.github/workflows/tei-docs-plan-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'plan/**'
+      - 'docs/**'
+      - '.github/workflows/tei-docs-plan-ci.yml'
+
+permissions:
+  contents: read
+
+# PRは同じ番号の古い実行だけを取り消す。mainへのpushはコミットごとに別の集合とする。
+concurrency:
+  group: tei-docs-plan-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docs-plan-check:
+    runs-on: ubuntu-24.04
+    # 重い全体健全性（90分）とは別の枠である。ここが伸び始めたら、文書検査が
+    # 重くなったという合図であり、枠を広げるのではなく中身を見る。
+    timeout-minutes: 30
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # 文書検査は作業木を読むだけで履歴を辿らない（`git ls-files` は
+          # depth 1 でも動く）。全体健全性の depth 0 は E1 の blob 照合のためで、
+          # ここには要らない。
+          fetch-depth: 1
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      # 文書は非公開資料を指してしまう事故がいちばん起きやすい。公開境界の
+      # マーカー検査は全体健全性の側にだけ在るので、ここでも同じものを通す。
+      - name: 公開境界のマーカーを検査
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/check-public-boundary/check_test.py
+          python3 -B tools/check-public-boundary/check.py --root .
+
+      # 計画・文書の規則、ADR 索引、claim 再資格の fixture をまとめて通す。
+      # どれを走らせるかはスクリプトの --docs-only が一箇所で決めており、
+      # 将来ここへ計画検査が増えても、このワークフローを書き換えずに済む。
+      - name: 計画・文書の検査を実行
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          bash tools/repository-health-check.sh --docs-only
