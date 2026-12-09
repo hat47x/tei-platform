@@ -227,14 +227,14 @@ VSクマ側の期待結果は、上流に書かれた事実から独立に用意
 
 | 票 | 親Issue | 要求ロール | 概要 | 状態 |
 | --- | --- | --- | --- | --- |
-| VOC-01 | [#2510](https://github.com/hat47x/tei-platform/issues/2510) | `implementer` | 範囲・列値の検証を`validation`へ追加する設計案とADR草案 | 未着手 |
+| VOC-01 | [#2510](https://github.com/hat47x/tei-platform/issues/2510) | `implementer` | 範囲・列値の検証を`validation`へ追加する設計案とADR草案 | **設計案あり**（2026-12-09、[ゲーム領域probeの実測を根拠にした検証パターンの設計案](../design/VALIDATION_PATTERN_CATALOG_FROM_GAME_PROBE_2026-12.md)。ADR草案は未着手） |
 | SM-01 | [#4193](https://github.com/hat47x/tei-platform/issues/4193) | `reviewer` | 状態機械のread-only投影の成果を#4193の受入条件へ接続するreview | **実施済み**（blocking 1件を修正） |
 | SM-02 | [#4193](https://github.com/hat47x/tei-platform/issues/4193) | `implementer` | UI非同期と通信Sessionのread-only解釈（#4193 §6のS1） | **実施済み**（domain2/、独立Expected 13件） |
-| OPEN-01 | [#2533](https://github.com/hat47x/tei-platform/issues/2533) | `architect` | 開いた集合を列挙型として書くときの規約 | **設計案あり**（[OPEN_SET_POLICY.md](../../research/tei-cross-domain-probe-2026-11/OPEN_SET_POLICY.md)） |
+| OPEN-01 | [#2533](https://github.com/hat47x/tei-platform/issues/2533) | `architect` | 開いた集合を列挙型として書くときの規約 | **設計案あり**（[OPEN_SET_POLICY.md](../../research/tei-cross-domain-probe-2026-11/OPEN_SET_POLICY.md)。2026-12-09にゲーム領域probeの実測2件と「標本から列挙を作る」失敗を§9へ追記） |
 | TRACE-01 | [#4134](https://github.com/hat47x/tei-platform/issues/4134) | `implementer` | 外部Repository転記の照合下限と証跡の記録 | **実施済み**（CI接続は未実施） |
 | CSW-01 | CSW [#593](https://github.com/hat47x/cultural-substrate-weaving/issues/593) | Owner判断 | 型付き受け渡しを任意の道具として残す場合の仕様 | **決定：残す**（2026-11-11。補足1節をCSWリポジトリへ追加） |
 | BEAR-01 | VSクマ [#95](https://github.com/hat47x/vs-bear-simulator/issues/95) | Owner判断 | 契約の写しを受け入れる場合の条件と同期手順 | **決定：保留**（2026-11-11） |
-| PLACE-01 | [#4193](https://github.com/hat47x/tei-platform/issues/4193) | `integrator` | `research/`から`tools/`への昇格基準 | **設計案あり**（[PLACEMENT_POLICY.md](../../research/tei-cross-domain-probe-2026-11/PLACEMENT_POLICY.md)） |
+| PLACE-01 | [#4193](https://github.com/hat47x/tei-platform/issues/4193) | `integrator` | `research/`から`tools/`への昇格基準 | **設計案あり**（[PLACEMENT_POLICY.md](../../research/tei-cross-domain-probe-2026-11/PLACEMENT_POLICY.md)。2026-12-09にゲーム領域probeのparser・照合patternを評価対象として§8へ追記） |
 
 共通の開始base SHA：`b987b38e741f8cfda74159e405979cf369521b88`（2026-11-11時点の`origin/main`）。
 共通の非目標：製品の受入Gateへの接続、CI必須検査の追加、CSWの3 Skillの変更、VSクマのGDScript生成、第二の意味正本の作成。
@@ -243,7 +243,7 @@ VSクマ側の期待結果は、上流に書かれた事実から独立に用意
 
 ### VOC-01
 
-**親Issue**：[#2510](https://github.com/hat47x/tei-platform/issues/2510)（多分野Pressure Corpusと独立Conformance）。**要求ロール**：`implementer`。**状態**：未着手。
+**親Issue**：[#2510](https://github.com/hat47x/tei-platform/issues/2510)（多分野Pressure Corpusと独立Conformance）。**要求ロール**：`implementer`。**状態**：**設計案あり**（2026-12-09、[ゲーム領域probeの実測を根拠にした検証パターンの設計案](../design/VALIDATION_PATTERN_CATALOG_FROM_GAME_PROBE_2026-12.md)。ADR草案は未着手）。
 
 **目的**：範囲・有限性・列値の検査を`validation`で表せるようにするかどうかの**採用判断に必要な設計案**を作る。判断そのものはADRで行う。
 
@@ -326,7 +326,7 @@ VSクマ側の期待結果は、上流に書かれた事実から独立に用意
 
 ### OPEN-01
 
-**親Issue**：[#2533](https://github.com/hat47x/tei-platform/issues/2533)。**要求ロール**：`architect`。**状態**：未着手（probeには暫定対処あり）。
+**親Issue**：[#2533](https://github.com/hat47x/tei-platform/issues/2533)。**要求ロール**：\rchitect\。**状態**：**設計案あり＋ゲーム領域実測の追記済み**（2026-12-09、[OPEN_SET_POLICY.md](../../research/tei-cross-domain-probe-2026-11/OPEN_SET_POLICY.md) §9）。
 
 **目的**：開いた集合（上流が新しい値を宣言できる）を列挙型として書くときの規約を決める。VSクマのdecision sourceが実例。
 
@@ -428,7 +428,7 @@ VSクマ側の期待結果は、上流に書かれた事実から独立に用意
 
 ### PLACE-01
 
-**親Issue**：[#4193](https://github.com/hat47x/tei-platform/issues/4193)（横断の記録先）。**要求ロール**：`integrator`。**状態**：未着手。
+**親Issue**：[#4193](https://github.com/hat47x/tei-platform/issues/4193)（横断の記録先）。**要求ロール**：`integrator`。**状態**：**設計案あり＋ゲーム領域probeの評価対象を追記済み**（2026-12-09、[PLACEMENT_POLICY.md](../../research/tei-cross-domain-probe-2026-11/PLACEMENT_POLICY.md) §8）。
 
 **目的**：probeを`research/`に残すか`tools/`へ移すかの基準を決める。[AGENTS.md](../../AGENTS.md)の情報の置き場所の区分（`research/`は研究目的と有効な制約があり既存の参照実装で代替できない実装・データ、`tools/`は再現可能な検証・参照ツール）を、このprobeにどう当てはめるかを確認する。
 
