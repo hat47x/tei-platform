@@ -160,7 +160,7 @@ CLI入口（`tei rename-plan -apply`）は動いた。実IDE経由の適用は�
 4. **計画はエディタのバッファに対して算出する。** diskのbytesではなく、didOpen/didChangeで保持している本文から計画する（Adapterは既に本文を保持する）。stale拒否（`ApplyRename` の `stale_plan`）の相当は、**計画を返す前に算出し直す**ことで満たされる。適用の瞬間にdiskが変わる道はエディタの保存であり、そこはエディタ自身の競合検出に任せる。
 5. **`Uncovered` がある計画はWorkspaceEditへ写さない。** 部分的な適用は、Subjectが二つの綴りで呼ばれるSourceを残す。`Complete: false` なら、未収載の場所を読むようエディタへ答える（計画は提示するが、applyEditは頼まない）。
 
-**計画からWorkspaceEditへの写しは確かめた**：`planToWorkspaceEdit` が、完全な計画をURI順のdocumentChangesへ写す（各編集は計画のTextからToへの置換）。**部分的な計画は写さない** — 適用するとSubjectが二つの綴りで呼ばれるSourceが残るため、変換が拒む（実測： 試験が拒否を確かめる）。範囲は計画と同じbytesから計算されるので、offsetsが別のbytesを指すことはない。**次に確かめるのは、実エディタでのF2が `applyEdit` を受け取り、バッファが変わること**である。
+**計画からWorkspaceEditへの写しは確かめた**：`planToWorkspaceEdit` が、完全な計画をURI順のdocumentChangesへ写す（各編集は計画のTextからToへの置換）。**部分的な計画は写さない** — 適用するとSubjectが二つの綴りで呼ばれるSourceが残るため、変換が拒む（実測： 試験が拒否を確かめる）。範囲は計画と同じbytesから計算されるので、offsetsが別のbytesを指すことはない。**実エディタでの適用も確かめた**：クライアント拡張が `applyPlan.applyRenamePlan` で計画をWorkspaceEditへ写し、`Workspace.applyEdit` に渡す。実測は `raw-plan complete=true occurrences=1` と `apply-path=applied`（バッファが新しい綴りを持ち、古い綴りは消える）。**サーバは1バイトも書いていない。**
 
 #### 5.4.1 失敗契約のC#への写し方（設計・未検証）
 
@@ -209,13 +209,14 @@ public sealed record TeiFailure(
 - **動く（E1、F2とquick fixの経路）**：`e1-editor.test.ts`が、エディタ自身の `executeDocumentRenameProvider`（F2が押す道）と `executeCodeActionProvider`（quick fixが押す道）を呼び、**読み取り専用の境界そのもの**を確かめた。実測は`rename-path=not-applicable`（改名計画は提供され、何も適用されない）と`codeActions=0`（Adapterが宣言しないので、0件が正しい答え）である。もし改名経路がWorkspaceEditを返していたら、Adapterが読み取り専用の境界を破っており、試験がFAILする。
 - **動く（E1、非ASCII行の整合）**：`e1-editor.test.ts`が、**日本語の見出しを持つ**`predicates.tei.md`の`sales.code_non_empty`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。VS CodeはAdapterが宣言した `positionEncoding: "utf-8"` を尊重した。
 - **動く（E1、絵文字行の整合）**：`e1-editor.test.ts`が、**BMP外の絵文字（😀）を日本語の見出しに含む**`emoji-probe.tei.md`の`sales.emoji_probe`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。fixtureはlauncherが作る一時copyへ置く。**tracked な `reference/workspace` に置くと、受理baselineを固定している定数が壊れる**（実測： CIの`tagged-target-binaries`が赤になった）。確かめ用のfixtureは共有の対象ではなく、各自の一時copyに置く。
+- **動く（E2、実IDE経由の適用）**：クライアント拡張の `applyPlan.applyRenamePlan` が、完全な計画をWorkspaceEditへ写して `Workspace.applyEdit` に渡す。**書く権限はエディタの保存経路にあり、サーバは書かない**（§5.4.2の設計どおり）。部分的な計画は拡張側でも拒む（adapterの `planToWorkspaceEdit` と同じguard）。
 - **動く（E2、CLI入口）**：`tei rename-plan` が、計画の算出と適用の**二つの入口のうちのCLI側**を提供する。既定は読み取り専用（計画を答えて何も書かない）、`-apply` で `ApplyRename` 経由の**全体か無か**の適用（diskが計画と違えば `RENAME_APPLY_REFUSED` で拒否し、何も書かない）。旗は `{-workspace, -subject-kind, -subject-id, -new-name, -apply}`。**計画することと適用することは二つの決断**であり、既定が書かないのはそのためである。
 - **一部動く（E2、適用）**：`internal/sourceedit.ApplyRename` が、改名計画をSourceへ書く。**計画は適用されるか、何も起きないかのどちらか**である。全fileをまず検査し、どれか一つでも計画が記録したtextとdisk上のbytesが違えば、**1バイトも書かずに拒否する**（`stale_plan`）。部分的な改名は、Subjectが二つの綴りで呼ばれるSourceを残すので、設計が禁じる。部分的な計画（`Complete: false`）は、未収載の場所を読むまで適用を拒む（`incomplete_plan`）。
 - **動く（D0、ブレークポイント相当の停止）**：`internal/execution.Breakpoints` が、**どの操作の前で止めるか**を名指す（行番号ではなく操作単位）。CLI入口は `tei run-plan -execute -breakpoint <operation>`（繰返し可能）である。**boundaryは止まった操作を1度も実行しない**（`PlanRunRequest.Breakpoints` の試験が確かめた）。`RunPlanWithBreakpoints` が止まり、**recordはそこまでに動いたStepを保持する**ので、同じrun keyで再実行すれば止まった位置の続きから始まる。止まったStepのdetailは「ブレークポイントで止まった」ことを名指し、**操作が拒んだのと区別できる**。呼出し側自身の停止理由はそのまま保たれる（ブレークポイントに付け替えない）。
 - **動く（D0、読んだ入力の型）**：`reads` が**宣言済み入力の型**を運ぶ（`std.identifier`・`std.text` など。capabilityの宣言そのもの）。**値と並べて型がある**のは、デバッガの変数ペインと同じ形である。この項目が存在する前に記録されたreadsには型が無く、それは「未記録」であり「型無し」ではない。
 - **動く（D0、判定の中身）**：`decision` が、**その操作が決めたこと**をboundary自身の言葉で運ぶ。capabilityが宣言して適用した効果（`effectKind`・`effectData`）と、独立観測の確認（`persistence`）。**デバッガのスタック相当は、フレームとその変更を示すものであり、これはStepごとのそれである。** リクエストで失敗したStepは決定を持たず、それは「決定なし」であり「決定不明」ではない。
 - **動く（E3、委譲）**：`examples/legacy-java-adoption/delegation_test.go` が、§5.5の委譲方式を確かめる。検査をCapability・Pattern・RunPlanとして宣言し、呼出しをTEIのコマンド境界（`RunPlanThroughCommands`）へ変え、**判定の中身は既存のlegacy Javaへの委譲として残す**（`delegatingJavaExecutor`）。比較期間の記録は実行記録へ書き（読んだ入力は型付き）、観測が読んで一致を返す。語彙の写し（`not-satisfied`→`not_satisfied`）はadapterが運ぶ。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（§5.4.2に設計。CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の生成（委譲の次の段階）・C#の実行。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E3の生成（委譲の次の段階）・C#の実行。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 

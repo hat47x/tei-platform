@@ -344,6 +344,16 @@ tei plugin-package-switch \
 ### 採用する前に、何が宣言されているかを探す
 
 外部作者のプラグインを含め、どのプラグインが何を宣言しているかを探す入口が`plugin-catalog-search`です。**探すのは宣言であり、その環境で選ばれるかではありません。** 選択は`plugin-resolve`、変更計画は`plugin-plan`の責務のままです。
+  **この対比を、#7988 のインフラ構成の例で実測しました**（**2026-12-10、main**）:
+
+  | 環境 | `plugin-resolve` | `plugin-catalog-search` |
+  | --- | --- | --- |
+  | `minimal`（**bundle を選ばない**） | **`ok: true`・`plugins: []`**（何も解決しない） | **`totalMatched=3`**（宣言は3件見つかる） |
+  | `development`（bundle を選ぶ） | 3件を解決 | **`totalMatched=3`**（同じ） |
+
+  **search の `notEstablished[]` には `environment-selection` と `dependency-resolution` が載り、
+  「選択と解決を答えない」ことを機械的に明示します。**
+  **つまり選ばれていないプラグインでも、宣言は探せます。**
 
 ```bash
 tei plugin-catalog-search -workspace <作業領域>
@@ -569,7 +579,7 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 | **解決の関数**（環境が選んだプラグインの要求だけを解く） | **在る。** `Catalog.ResolveEnvironmentScoped`・`Catalog.BuildLockScoped`。**変異（無限定版へ差し替え）で2つの試験が落ちることを私は確認した。** |
 | **製品経路**（`tei plugin-lock` が何を呼ぶか） | **旧来の `plugin.BuildLock` を呼ぶ**（`cmd/tei/cli_result.go:440`）。**`BuildLockScoped` は製品コードから0回しか呼ばれない**（`git grep` で全呼び出しを列挙して確認）。 |
 
-**つまり能力要求は「関数としては実装され、試験で固定されている」が、「製品経路には入っていない」という状態です。**
+**この表は #7565 の検証時点（2026-12-07）の記録です。** **その時点では、能力要求は「関数としては実装され、試験で固定されている」が、「製品経路には入っていない」という状態でした。** **現在は、この表の後に更新された（下の「製品経路の現在地」に記した7つの入口）を通じています。**
 **この記述は 2026-12-07 に更新されました。** **`fa10f5a154`（#7565）が、四つの製品経路をスコープ付き解決へ切り替えました。**
 
 **私は `git grep` で製品からの呼び出しを数え直しました:**
