@@ -39,6 +39,7 @@ type targetCLIArgs struct {
 	// rules into a Go application, "c" lowers them into a C99 bundle.
 	language        string
 	sourceInventory bool
+	generatorLock   string
 }
 
 // stringList collects a repeatable flag.
@@ -67,6 +68,13 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
+	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
+		if strings.TrimSpace(path) == "" {
+			return fmt.Errorf("generator-lock requires a file path")
+		}
+		args.generatorLock = path
+		return nil
+	})
 	return fs
 }
 
@@ -160,6 +168,9 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	}
 	if cli.sourceInventory && cli.language != "c" {
 		return resultInvalidArgument(out, targetCommand, "-source-inventory requires -target c")
+	}
+	if cli.generatorLock != "" && cli.language != "c" {
+		return resultInvalidArgument(out, targetCommand, "-generator-lock requires -target c")
 	}
 	if cli.language == "c" {
 		return runTargetCommandC(cli, out)
