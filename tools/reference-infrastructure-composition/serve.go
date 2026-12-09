@@ -22,14 +22,18 @@ type serveRequest struct {
 	Plan        json.RawMessage `json:"plan,omitempty"`
 	Observation json.RawMessage `json:"observation,omitempty"`
 	Bytes       string          `json:"bytes,omitempty"` // base64 of an asset file
+	// Capability is the reference dispatch metadata a host may attach. The
+	// process echoes it unchanged; it is not an accepted Contract.
+	Capability *capabilityDispatch `json:"capability,omitempty"`
 }
 
 // serveResponse is one line of the group's process protocol response.
 type serveResponse struct {
-	OK     bool   `json:"ok"`
-	Op     string `json:"op"`
-	Result any    `json:"result,omitempty"`
-	Error  any    `json:"error,omitempty"`
+	OK         bool                `json:"ok"`
+	Op         string              `json:"op"`
+	Result     any                 `json:"result,omitempty"`
+	Error      any                 `json:"error,omitempty"`
+	Capability *capabilityDispatch `json:"capability,omitempty"`
 }
 
 // serveFile is one generated file in a protocol response.
@@ -83,6 +87,21 @@ func handleServeLine(line []byte) serveResponse {
 	if err := json.Unmarshal(line, &req); err != nil {
 		return serveResponse{OK: false, Error: Refusal{Code: "REQUEST_UNREADABLE", Message: err.Error()}}
 	}
+	// The dispatch metadata is checked against the bytes this process actually
+	// received, then echoed unchanged. The checks are transport integrity only;
+	// the echo says nothing about conformance, authority or the effect.
+	if err := verifyServeCapability(req, line); err != nil {
+		return serveResponse{OK: false, Op: req.Op, Error: asRefusal(err)}
+	}
+	response := handleServeOperation(req)
+	if req.Capability != nil {
+		response.Capability = req.Capability
+	}
+	return response
+}
+
+// handleServeOperation answers one decoded request.
+func handleServeOperation(req serveRequest) serveResponse {
 	switch req.Op {
 	case "describe":
 		return serveResponse{OK: true, Op: req.Op, Result: DescribeGroup()}
