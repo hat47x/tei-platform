@@ -107,13 +107,17 @@ type APISourceShape struct {
 
 // APIOperationRef is the contract's non-schema half, carried unchanged.
 type APIOperationRef struct {
-	Kind        string           `json:"kind"`
-	Target      core.CanonicalID `json:"target"`
-	Origin      string           `json:"origin"`
-	Autonomy    string           `json:"autonomy,omitempty"`
-	Concurrency string           `json:"concurrency,omitempty"`
-	Binding     string           `json:"binding,omitempty"`
-	Basis       string           `json:"basis,omitempty"`
+	Kind   string           `json:"kind"`
+	Target core.CanonicalID `json:"target"`
+	Origin string           `json:"origin"`
+	// OverriddenBy names the declared Pattern that replaced the derived
+	// operation when origin is "overridden", copied from the contract so an
+	// API consumer can reach the authored route.
+	OverriddenBy string `json:"overriddenBy,omitempty"`
+	Autonomy     string `json:"autonomy,omitempty"`
+	Concurrency  string `json:"concurrency,omitempty"`
+	Binding      string `json:"binding,omitempty"`
+	Basis        string `json:"basis,omitempty"`
 	// UpdateScope is copied from the contract. A non-derived scope is carried
 	// with its reason instead of being omitted, so a reader cannot mistake
 	// "no writable attribute was derived" for "everything may change".
@@ -259,6 +263,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 			Kind:              contract.Kind,
 			Target:            target,
 			Origin:            contract.Origin,
+			OverriddenBy:      contract.OverriddenBy,
 			Autonomy:          contract.Autonomy,
 			Concurrency:       contract.Concurrency,
 			Binding:           contract.Binding,
@@ -750,9 +755,14 @@ type ApplicationAPI struct {
 	Operations []APIOperationEntry `json:"x-tei-operations"`
 	// Gaps carries the surface's own gaps verbatim: an operation that could not
 	// be derived at all is stated here rather than silently missing.
-	Gaps            []SurfaceGap    `json:"x-tei-gaps,omitempty"`
-	Unresolved      []APIUnresolved `json:"unresolved,omitempty"`
-	AuthorityLimits []string        `json:"authorityLimits"`
+	Gaps []SurfaceGap `json:"x-tei-gaps,omitempty"`
+	// Conflicts carries the surface's declaration conflicts verbatim. A
+	// conflicted operation is not a decision, so a document that dropped it
+	// would read as a complete interface while two declarations still compete
+	// for the same operation.
+	Conflicts       []SurfaceConflict `json:"x-tei-conflicts,omitempty"`
+	Unresolved      []APIUnresolved   `json:"unresolved,omitempty"`
+	AuthorityLimits []string          `json:"authorityLimits"`
 }
 
 // APIOperationEntry is one operation inside an application document, with the
@@ -816,6 +826,7 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 		},
 		Components:      APIComponents{Schemas: map[string]any{}},
 		Gaps:            append([]SurfaceGap(nil), surface.Gaps...),
+		Conflicts:       append([]SurfaceConflict(nil), surface.Conflicts...),
 		AuthorityLimits: ApplicationAPIAuthorityLimits(),
 	}
 
@@ -828,7 +839,8 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 			out.Unresolved = append(out.Unresolved, APIUnresolved{
 				Subject: operation.ID,
 				Reason:  "contract-unavailable",
-				Detail:  "the surface lists this operation but no contract could be derived for it, so it has no schema in this document",
+				Detail: "the surface lists this operation but no contract could be derived for it, so it has no schema in this document: " +
+					err.Error(),
 			})
 			continue
 		}

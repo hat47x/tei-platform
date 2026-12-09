@@ -1,4 +1,4 @@
-# 検証・参照用ツール
+﻿# 検証・参照用ツール
 
 `tools/`には、構成検査、受入根拠の取得、参照実装、再現可能な実験に使う道具を置きます。製品の再利用可能な実装は`internal/`、入力と期待結果は`reference/`、利用例は`examples/`にあります。
 
@@ -17,3 +17,4 @@
 - [データベースと外部接続](readme-sections/database-and-external.md): 実DB・外部接続を扱う参照ツール（17件）
 - [形式・移行・分野別の参照](readme-sections/formats-and-migrations.md): 形式・版移行・分野別の意味づけを扱う参照ツール（55件）
 - [直下の実行用ファイル](readme-sections/direct-executables.md): `tools/` 直下に置く実行用ファイル（47件）
+

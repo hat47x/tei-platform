@@ -18,17 +18,22 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v6"
+	standardRecipeRuleVersion = "v7"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v6
+const standardRecipeRulePolicy = `standard-recipes/v7
 one composition per Data an Application reaches through a database alias and a persistence mapping
 operations: the kinds the standard derivation produced for that Data, read from the
             same operation surface and never derived a second time
+replacements: the declaration that replaced a derived operation of this Data
+              (origin=overridden), copied from the operation surface. The derived
+              operation stays listed: a replacement does not remove it
+conflicts: two declarations competing for one operation of this Data, copied from
+           the operation surface; reported and never resolved here
 declarations: the declared Patterns that name the Data directly, the target of the
               relation they name, or the target of the capability effect they name;
               ordered by pattern kind and then by pattern ID
@@ -58,8 +63,8 @@ proposals: the same declarations grouped by the declaration they name, so one
            the rank counts cover the reported set: a filtered report counts only the
            entries the filter kept, and its basis says so, so a filtered rank is
            never read as a workspace-wide one
-a declared Pattern is reported beside the derivation; this projection does not
-decide whether a declaration replaces a derived operation`
+a declared Pattern is reported beside the derivation; whether it replaced a derived
+operation is copied from the operation surface and never decided here`
 
 // Unreached reasons. Each names why a declaration could not be placed beside a
 // Data. None of them says the declaration is wrong: a missing persistence
@@ -198,9 +203,16 @@ type DataComposition struct {
 	// composition to tei operation-contract without a second lookup.
 	OperationIDs []string `json:"operationIds"`
 	// Declarations lists the declared Patterns that name this Data. A
-	// declaration is a design intent beside the derivation; it is not reported
-	// as replacing a derived operation.
+	// declaration is a design intent beside the derivation.
 	Declarations []PatternDeclaration `json:"declarations"`
+	// Replacements lists the declarations the operation surface reports as
+	// replacing a derived operation of this Data (origin=overridden). The
+	// derived operation stays in Operations: a replacement does not remove it.
+	Replacements []CompositionReplacement `json:"replacements"`
+	// Conflicts lists the declarations that compete for one operation of this
+	// Data, copied from the operation surface. They are reported and never
+	// resolved by this projection.
+	Conflicts []CompositionConflict `json:"conflicts"`
 	// Gaps are the derivation gaps the operation surface reported for this Data,
 	// unchanged. They are the vocabulary a reader uses to decide what to
 	// declare next.
@@ -210,6 +222,22 @@ type DataComposition struct {
 	// invented when the derivation reported no gap.
 	NextStep *SurfaceGap `json:"nextStep,omitempty"`
 	Basis    string      `json:"basis"`
+}
+
+// CompositionReplacement is one declaration that replaced a derived operation of
+// a Data. It names the operation kind and the declared Pattern; it is a copying
+// of the operation surface, not a second decision.
+type CompositionReplacement struct {
+	Kind    string `json:"kind"`
+	Pattern string `json:"pattern"`
+}
+
+// CompositionConflict is two declarations competing for one operation of a Data,
+// as the operation surface reported it. This projection does not choose between
+// them.
+type CompositionConflict struct {
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
 }
 
 // PatternDeclaration is one declared Pattern reported beside a Data.
@@ -239,10 +267,16 @@ type RecipeSummary struct {
 	Proposals int `json:"proposals"`
 	// Undeclared counts Data with no declared Pattern beside them. They still
 	// have derived operations; the count says the design has not named them.
-	Undeclared    int `json:"undeclared"`
-	Declared      int `json:"declared"`
-	Operations    int `json:"operations"`
-	Gaps          int `json:"gaps"`
+	Undeclared int `json:"undeclared"`
+	Declared   int `json:"declared"`
+	Operations int `json:"operations"`
+	Gaps       int `json:"gaps"`
+	// Replacements counts derived operations a declaration replaced, as the
+	// operation surface reported them.
+	Replacements int `json:"replacements"`
+	// Conflicts counts declarations competing for one operation, as the
+	// operation surface reported them.
+	Conflicts     int `json:"conflicts"`
 	MaxOperations int `json:"maxOperationsPerData"`
 }
 
@@ -293,6 +327,8 @@ func DeriveStandardRecipes(world ir.World, applicationFilter string) StandardRec
 			"composition-status-is-a-derived-read-only-projection",
 			"composition-status-is-not-execution-authority",
 			"declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+			"a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+			"a-conflict-is-reported-and-never-resolved-by-this-projection",
 			"a-missing-declaration-is-reported-and-never-invented",
 			"next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
 			"an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong",
@@ -768,6 +804,10 @@ func deriveDataCompositions(
 	for _, gap := range surface.Gaps {
 		gapsByData[gap.Target] = append(gapsByData[gap.Target], gap)
 	}
+	conflictsByData := map[string][]SurfaceConflict{}
+	for _, conflict := range surface.Conflicts {
+		conflictsByData[conflict.Target] = append(conflictsByData[conflict.Target], conflict)
+	}
 
 	seen := map[string]struct{}{}
 	known := semanticDataIndex(world)
@@ -800,13 +840,32 @@ func deriveDataCompositions(
 				Operations:   make([]string, 0, len(operations)),
 				OperationIDs: make([]string, 0, len(operations)),
 				Declarations: append([]PatternDeclaration{}, declarations[data]...),
+				Replacements: []CompositionReplacement{},
+				Conflicts:    []CompositionConflict{},
 				Gaps:         append([]SurfaceGap{}, gapsByData[string(data)]...),
 				Basis:        "derived by the operation surface from alias " + string(alias.Alias) + " and mapping " + string(mapping.ID),
 			}
 			for _, operation := range operations {
 				composition.Operations = append(composition.Operations, operation.Kind)
 				composition.OperationIDs = append(composition.OperationIDs, operation.ID)
+				if operation.Origin == "overridden" {
+					composition.Replacements = append(composition.Replacements, CompositionReplacement{
+						Kind: operation.Kind, Pattern: operation.OverriddenBy,
+					})
+				}
 			}
+			sortReplacementKinds(composition.Replacements)
+			for _, conflict := range conflictsByData[string(data)] {
+				composition.Conflicts = append(composition.Conflicts, CompositionConflict{
+					Kind: conflict.Kind, Detail: conflict.Detail,
+				})
+			}
+			sort.Slice(composition.Conflicts, func(i, j int) bool {
+				if composition.Conflicts[i].Kind != composition.Conflicts[j].Kind {
+					return composition.Conflicts[i].Kind < composition.Conflicts[j].Kind
+				}
+				return composition.Conflicts[i].Detail < composition.Conflicts[j].Detail
+			})
 			composition.State = compositionState(composition.Operations)
 			composition.NextStep = firstGap(composition.Gaps)
 			out = append(out, composition)
@@ -857,6 +916,20 @@ func firstGap(gaps []SurfaceGap) *SurfaceGap {
 	return &first
 }
 
+// sortReplacementKinds orders replacements by operation kind rank, then by the
+// declared pattern id, so the report does not depend on declaration order.
+func sortReplacementKinds(replacements []CompositionReplacement) {
+	sort.Slice(replacements, func(i, j int) bool {
+		if left, right := operationKindRank(replacements[i].Kind), operationKindRank(replacements[j].Kind); left != right {
+			return left < right
+		}
+		if replacements[i].Kind != replacements[j].Kind {
+			return replacements[i].Kind < replacements[j].Kind
+		}
+		return replacements[i].Pattern < replacements[j].Pattern
+	})
+}
+
 func sortCompositions(compositions []DataComposition) {
 	sort.Slice(compositions, func(i, j int) bool {
 		if compositions[i].Application != compositions[j].Application {
@@ -887,6 +960,8 @@ func summarizeCompositions(compositions []DataComposition, applications int) Rec
 			summary.MaxOperations = len(composition.Operations)
 		}
 		summary.Gaps += len(composition.Gaps)
+		summary.Replacements += len(composition.Replacements)
+		summary.Conflicts += len(composition.Conflicts)
 	}
 	return summary
 }
