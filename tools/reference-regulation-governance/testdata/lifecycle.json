@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "tei.reference.regulation-governance/v0",
+  "asOf": "2027-02-15",
+  "regulations": [
+    {"id": "REG-SALES-01", "title": "受注業務規程", "version": "2", "effectiveFrom": "2026-04-01", "effectiveTo": "2027-03-31"}
+  ],
+  "clauses": [
+    {"id": "CLAUSE-SALES-3.2", "regulationId": "REG-SALES-01", "clauseNo": "3.2", "targetKind": "operation", "scopeRefs": ["sales.order.submit"], "orgUnit": "sales"}
+  ],
+  "policies": [
+    {"id": "POL-SALES-APPROVAL", "clauseId": "CLAUSE-SALES-3.2", "statement": "受注確定の前に承認を受ける", "enforcement": "blocking"}
+  ],
+  "controls": [
+    {"id": "CTRL-APPROVAL-10K", "policyId": "POL-SALES-APPROVAL", "controlKind": "preventive", "evidenceClass": "blocking-approval", "approvalRole": "sales-manager"}
+  ],
+  "bindings": [],
+  "exceptions": [
+    {"id": "EXC-2026-045", "clauseId": "CLAUSE-SALES-3.2", "scopeRef": "sales.order.submit", "validFrom": "2026-04-01", "validTo": "2026-06-30", "approvedOn": "2026-03-15", "requestedBy": "sato", "approvedBy": "suzuki", "approverRole": "sales-manager"},
+    {"id": "EXC-2026-046", "clauseId": "CLAUSE-SALES-3.2", "scopeRef": "sales.order.submit", "validFrom": "2027-01-01", "validTo": "2027-03-31", "approvedOn": "2026-12-20", "requestedBy": "sato", "approvedBy": "tanaka", "approverRole": "sales-manager"}
+  ],
+  "approvals": [
+    {"id": "APR-EXC-2026-046", "subjectRef": "EXC-2026-046", "approver": "tanaka", "approverRole": "sales-manager", "approvedOn": "2026-12-20"}
+  ],
+  "cases": [],
+  "transitions": [
+    {"operationId": "OP-GRANT-1", "action": "grant", "subjectRef": "EXC-2026-040", "clauseId": "CLAUSE-SALES-3.2", "scopeRef": "sales.order.submit", "approver": "tanaka", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2026-12-01", "validFrom": "2027-01-01", "validTo": "2027-03-31"},
+    {"operationId": "OP-GRANT-1", "action": "grant", "subjectRef": "EXC-2026-040", "clauseId": "CLAUSE-SALES-3.2", "scopeRef": "sales.order.submit", "approver": "tanaka", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2026-12-01", "validFrom": "2027-01-01", "validTo": "2027-03-31"},
+    {"operationId": "OP-GRANT-2", "action": "grant", "subjectRef": "EXC-2026-041", "clauseId": "CLAUSE-SALES-3.2", "scopeRef": "sales.order.submit", "approver": "sato", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2026-12-01", "validFrom": "2027-01-01", "validTo": "2027-03-31"},
+    {"operationId": "OP-GRANT-3", "action": "grant", "subjectRef": "EXC-2026-042", "clauseId": "CLAUSE-SALES-3.2", "scopeRef": "sales.order.submit", "approver": "tanaka", "approverRole": "ops-manager", "requestedBy": "sato", "at": "2026-12-01", "validFrom": "2027-01-01", "validTo": "2027-03-31"},
+    {"operationId": "OP-GRANT-4", "action": "grant", "subjectRef": "EXC-2026-043", "clauseId": "CLAUSE-SALES-3.2", "scopeRef": "sales.order.submit", "approver": "tanaka", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2026-12-01", "validFrom": "2027-01-01"},
+    {"operationId": "OP-REVOKE-1", "action": "revoke", "subjectRef": "EXC-2026-040", "clauseId": "CLAUSE-SALES-3.2", "approver": "tanaka", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2027-02-01"},
+    {"operationId": "OP-REVOKE-2", "action": "revoke", "subjectRef": "EXC-2026-040", "clauseId": "CLAUSE-SALES-3.2", "approver": "tanaka", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2027-02-01"},
+    {"operationId": "OP-EXTEND-1", "action": "extend", "subjectRef": "EXC-2026-040", "clauseId": "CLAUSE-SALES-3.2", "approver": "tanaka", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2027-02-01"},
+    {"operationId": "OP-EXPIRE-1", "action": "expire", "subjectRef": "EXC-2026-040", "clauseId": "CLAUSE-SALES-3.2", "approver": "tanaka", "approverRole": "sales-manager", "requestedBy": "sato", "at": "2027-02-15"}
+  ]
+}
