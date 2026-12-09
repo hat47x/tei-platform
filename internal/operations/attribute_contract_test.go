@@ -355,6 +355,16 @@ func equalIntPtr(a, b *int) bool {
 	return *a == *b
 }
 
+// TestTheAttributeContractSchemaVersionLiteralIsFixed stops a silent renumbering
+// of a published read model. The coverage check requires a test that names the
+// literal, not only the constant: a constant renamed in one place would otherwise
+// change the wire schema without a failing test.
+func TestTheAttributeContractSchemaVersionLiteralIsFixed(t *testing.T) {
+	if AttributeContractSchemaVersion != "tei.operations.attribute-contract/v0" {
+		t.Fatalf("attribute contract schema version literal changed: %q", AttributeContractSchemaVersion)
+	}
+}
+
 // TestTheAttributeContractFollowsTheUpdateScope fixes the update half: what an
 // update may write is read from the derived update scope, and the business key is
 // carried as not editable with the reason the declaration states.
