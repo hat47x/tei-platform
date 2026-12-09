@@ -197,6 +197,10 @@ var declExecutionMissingRequiredMasked = map[string]string{
 	// business-procedure requires -procedure before -workspace, so the bare
 	// refusal names -procedure; the record also lists it as required.
 	"business-procedure": "the -procedure requirement is checked before -workspace",
+	// plugin-lock-status checks "exactly one of -workspace or -world" before
+	// -environment and -plugin-lock, so the bare refusal names -workspace; the
+	// record also lists it as required.
+	"plugin-lock-status": "the workspace-or-world requirement is checked before -environment",
 }
 
 // declExecutionMissingRequiredBase adds the minimal arguments a command needs

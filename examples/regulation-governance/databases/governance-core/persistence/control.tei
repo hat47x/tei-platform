@@ -1,0 +1,13 @@
+persist governance_core.control {
+    database governance_core
+    semantic governance.control
+    table public.governance_controls
+
+    column governance.control.control_id -> control_id storage varchar required
+    column governance.control.policy_id -> policy_id storage varchar required
+    column governance.control.control_kind -> control_kind storage varchar required
+    column governance.control.evidence_class -> evidence_class storage varchar required
+    column governance.control.approval_role -> approval_role storage varchar required
+
+    primary-key governance.control.control_id
+}

@@ -609,3 +609,116 @@ test("update scope refuses foreign, missing and key identities without local-nam
   }
   assert.equal(plan({...base, attribute: "other.order.status", readOnly: true}).ok, true);
 });
+
+
+// attributeFacet is a hand-written attribute contract facet, written from the
+// contract vocabulary (not from the Go output). The tests below say what a screen
+// may show: the initial value is a suggestion, "not-declared" is not an empty
+// value, and the reason codes are copied rather than reworded.
+function attributeFacet(overrides = {}) {
+  return {
+    schemaVersion: "tei.operations.attribute-contract/v0",
+    derivation: {state: "not-declared", reasonCode: "no-derivation-declaration"},
+    initialValue: {state: "not-declared", value: "", reasonCode: "no-value-clause"},
+    required: {required: true, state: "declared", sources: ["attribute"]},
+    editable: {editable: true, state: "declared", reasons: [], reasonCodes: []},
+    selectionRange: {state: "not-declared", reasonCodes: ["no-value-vocabulary", "no-max-length"]},
+    checks: {state: "not-declared", reasonCode: "no-check-rule", rules: []},
+    relatedUpdates: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: []},
+    ...overrides,
+  };
+}
+
+test("planOperationForm carries the attribute contract facets without re-deriving them", () => {
+  const declared = attributeFacet({
+    initialValue: {state: "declared", value: "NEW", reasonCode: ""},
+    selectionRange: {state: "declared", values: ["open", "closed"], maxLength: 20, reasonCodes: []},
+    checks: {state: "declared", rules: [{id: "sales.order.status_present", kind: "positive", role: "constrains"}]},
+    editable: {editable: false, state: "declared", reasons: ["the attribute is declared immutable"], reasonCodes: ["immutable-attribute"]},
+    relatedUpdates: {
+      state: "declared",
+      reasonCodes: [],
+      relations: [{relation: "sales.order.lines", target: "sales.order_line", cardinality: "many", onDelete: "restrict", onDeleteState: "declared"}],
+    },
+    required: {required: false, state: "declared", sources: [], reasonCode: "no-requirement-declaration"},
+  });
+  const form = createForm({
+    fields: [{name: "status", label: "status", type: "sales.order_status", control: "text", required: false, values: ["open", "closed"], attributeContract: declared}],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, true);
+  const field = plan.fields[0];
+  assert.deepEqual(field.values, ["open", "closed"]);
+  assert.equal(field.facet.initialValue.state, "declared");
+  assert.equal(field.facet.initialValue.value, "NEW");
+  assert.equal(field.initialValueHint, "NEW");
+  assert.equal(field.maxLength, 20);
+  assert.deepEqual(field.checkIds, ["sales.order.status_present"]);
+  assert.deepEqual(field.facet.checks.rules.map((rule) => rule.role), ["constrains"]);
+  assert.deepEqual(field.editableReasonCodes, ["immutable-attribute"]);
+  assert.deepEqual(field.facet.relatedUpdates.relations.map((relation) => relation.relation), ["sales.order.lines"]);
+  assert.equal(field.facet.relatedUpdates.relations[0].onDeleteState, "declared");
+});
+
+test("an update does not propose a create initial value", () => {
+  const declared = attributeFacet({initialValue: {state: "declared", value: "NEW", reasonCode: ""}});
+  const form = createForm({
+    kind: "update",
+    operation: "order_entry.update.sales.order",
+    updateScope: {derived: true, attributes: ["sales.order.status"]},
+    fields: [{name: "status", label: "status", attribute: "sales.order.status", control: "text", required: true, attributeContract: declared}],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.fields[0].initialValueHint, "");
+  assert.equal(plan.fields[0].facet.initialValue.value, "NEW");
+});
+
+test("not-declared is kept distinct from an empty initial value", () => {
+  const missing = attributeFacet({initialValue: {state: "not-declared", value: "", reasonCode: "no-value-clause"}});
+  const empty = attributeFacet({initialValue: {state: "explicit-empty", value: "", reasonCode: ""}});
+  const form = createForm({
+    fields: [
+      {name: "a", label: "a", control: "text", required: true, attributeContract: missing},
+      {name: "b", label: "b", control: "text", required: true, attributeContract: empty},
+    ],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.fields[0].facet.initialValue.state, "not-declared");
+  assert.equal(plan.fields[1].facet.initialValue.state, "explicit-empty");
+});
+
+test("unknown facet states, roles and widths are reported", () => {
+  const invalid = attributeFacet({
+    initialValue: {state: "mystery", value: "x"},
+    checks: {state: "declared", rules: [{id: "r1", kind: "positive", role: "frobnicate"}]},
+    selectionRange: {state: "declared", maxLength: 0, reasonCodes: []},
+    relatedUpdates: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: [{relation: "rel", onDeleteState: "odd"}]},
+  });
+  const form = createForm({fields: [{name: "status", control: "text", attributeContract: invalid}]});
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, false);
+  for (const problem of [
+    "FACET_STATE_UNKNOWN:status:initialValue",
+    "FACET_CHECK_ROLE_UNKNOWN:status:frobnicate",
+    "FACET_MAX_LENGTH_INVALID:status",
+    "FACET_STATE_UNKNOWN:status:onDeleteState",
+  ]) {
+    assert.ok(plan.problems.includes(problem), problem);
+  }
+});
+
+test("the flat field flags must agree with the facet the screen shows", () => {
+  const facet = attributeFacet({
+    required: {required: false, state: "declared", sources: []},
+    selectionRange: {state: "declared", values: ["open"], reasonCodes: []},
+  });
+  const form = createForm({
+    fields: [{name: "status", control: "text", required: true, values: ["closed"], attributeContract: facet}],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("FACET_VALUES_MISMATCH:status"));
+  assert.ok(plan.problems.includes("FACET_REQUIRED_MISMATCH:status"));
+});

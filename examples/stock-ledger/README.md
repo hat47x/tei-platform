@@ -172,10 +172,4 @@ DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `
 - **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
 - **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
 - **棚卸（stock_count）の記録と訂正**: 宣言だけがあって使われていなかった。棚卸を記録する能力（`stock.stock_count.record`）と、現在高を訂正する能力（`stock.stock_item.adjust_to_count`）、両者をつなぐ effect rule（`stock.stock_count.adjusts_on_hand`、`in-transaction`・`on-failure reject`）を足した。実PostgreSQLで確かめた書込みは [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「棚卸（stock count）も同じ形で書ける」にある。**訂正は同じ取引の中で行われる**: 棚卸を記録すれば現在高は実地に揃い、拒否されれば記録も現在高も残らない。実測では、数量97の棚卸で現在高が 100→97、数量0の棚卸で 97→0 に動くことを、独立した読み取りで確かめた。
-- **引当（reserved）は意図的に動かさない。** 引当は受注や出荷指示のような上位の業務が「この数量を確保する」と決めることであり、在庫台帳はその結果を記録する側である。引当を動かす能力を在庫台帳に置くと、上位の業務との契約を在庫台帳が持ち始める。また、`on_hand` は入出庫の記録から動くが、`reserved` を動かす記録はまだ宣言されていない。能力を足すなら、引当を確保・解放する業務能力（受注の側）と、その結果として在庫行を更新する能力の二つが必要になり、在庫台帳単独では完結しない。したがって `reserved` は「読めるが、動かす能力はない」という状態のまま残し、ここでその理由を記録する。
-
-## この例を作る中で直した製品側の不足（PR #6817）
-
-- **browse Query の宣言型入力が束縛できなかった。** `internal/driver` の browse 経路は入力を `std.datetime`・`std.date` の**型名の完全一致**でしか束縛せず、Workspace が宣言した型（`stock.warehouse_id` = `std.identifier` の別名）を拒否していた。整数で表される値を整数として受け取れるようにした。宣言した型の意味は変えていない。
-- **CLI の入力値の束縛が型名の対応表だった。** `cmd/tei` の browse 読み取りは、入力の型を Persistence Mapping の storage（int64・date・datetime・varchar）へ辿って値を読むようにした。header-detail の経路が既に使っている規則と同じであり、Workspace ごとの型名を CLI が知る必要がない。
-
+- **引当（reserved）を動かす能力を足した（Issue #6085 の決着）**: `stock.reservation.place`（確保）・`stock.reservation.release`（解放）を宣言し、`stock.reservation` を Data として持つ。**待ちの方針**: 在庫不足でも受注を成立させる——空きが足りない引当は `waiting`（引当待ち）として記録され、拒否されない。**排他の単位は配備の選択**（`stock_config` の1行で切り替える）: `row` なら空きはその倉庫の行そのもの（`FOR UPDATE`）、`product` なら商品全体が一つの繋ぎで（取引スコープのアドバイザリロック）、倉庫の昇順で在庫を割り当てる。単位の違いは**結果に現れる**: 空の倉庫宛の受注は、行単位では waiting、商品単位では別倉庫の在庫から placed になる。**待ちの消化は受付順**（reservation_id 昇順）で、空きが足りない引当に当たったらそこで止める（後の小さい引当を追い越さない）。消化は入荷の**同じ取引の中**で行う（effect rule `stock.movement.fulfills_waiting`、`in-transaction`・`on-failure reject`）。実PostgreSQLでの同時実行の実測は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「引当（reservation）」にある。
