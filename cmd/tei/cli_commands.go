@@ -781,7 +781,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operations":                        {"application", "out", "workspace"},
 	"operations-manual":                 {"root", "workspace", "governance-workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
-	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version"},
+	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version", "workspace", "write-version"},
 	"provider-capabilities":             {"out"},
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
