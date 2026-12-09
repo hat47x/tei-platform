@@ -1007,3 +1007,56 @@ test("errorRate thresholds judge by rate, not count", async () => {
   const bursty = { ...cycle, totals: { ...cycle.totals, errors: 30 } };
   assert.ok(evaluateCycleFailOn(bursty, "errorRate=0.02").exceeded[0].startsWith("errorRate:"));
 });
+
+// A measurement that selects a long-lived session used to count its whole
+// history, so an 8-day-old failure was re-reported as if it had just happened
+// (Issue #8145, blocking finding B-1: 228 of 243 refusals were on two days the
+// week before the cycle that "detected" them). sinceMs drops calls before the
+// period BEFORE any aggregate reads them, so the totals describe the period.
+test("sinceMs scopes the totals and every aggregate to the period", () => {
+  const base = 1794000000000;
+  const mk = (seq, at, callId, text, isError) =>
+    ev({
+      type: "tool/result", seq, time: at,
+      data: {
+        turn: 1, step: 1,
+        message: {
+          role: "tool", source: { kind: "tool", callId }, toolCallId: callId,
+          content: [{ type: "text", text }], isError, id: `r-${callId}`,
+        },
+        meta: { cwd: "D:\\exp\\slot" },
+      },
+    });
+  const call = (seq, at, callId, name, args) =>
+    ev({ type: "tool/call", seq, time: at, data: { turn: 1, step: 1, callId, name, arguments: args } });
+
+  // Day 1: an old burst of refusals. Day 2: one healthy call.
+  const day1 = base;
+  const day2 = base + 24 * 60 * 60 * 1000;
+  let log = SESSION_HEADER;
+  for (let k = 0; k < 5; k++) {
+    log += call(10 + k * 2, day1 + k, `old${k}`, "pwsh", JSON.stringify({ description: "x" }))
+         + mk(11 + k * 2, day1 + k,
+              `old${k}`, 'Error: invalid arguments: missing required property "command"', true);
+  }
+  log += call(100, day2, "new1", "pwsh", JSON.stringify({ command: "go build ./..." }))
+       + mk(101, day2, "new1", "ok", false);
+  log += ev({ type: "turn/end", seq: 200, time: day2 + 1, data: { turn: 1, reason: { kind: "completed" } } });
+
+  // Whole history: 6 calls, 5 errors, 5 missing-arg refusals.
+  const whole = collectSession(log);
+  assert.equal(whole.calls.length, 6);
+  assert.equal(whole.calls.filter((c) => c.resultIsError).length, 5);
+  assert.equal(whole.missingArgs["pwsh: command"], 5);
+
+  // Scoped to day 2: only the healthy call, and NO inherited refusal counts.
+  const scoped = collectSession(log, { sinceMs: day2 });
+  assert.equal(scoped.calls.length, 1);
+  assert.equal(scoped.calls.filter((c) => c.resultIsError).length, 0);
+  assert.equal(scoped.missingArgs["pwsh: command"], undefined);
+  assert.deepEqual(scoped.errorFamilies, {});
+
+  // The call rows now carry the event time so the filter can use it.
+  assert.equal(whole.calls[0].time, day1);
+  assert.equal(whole.calls[5].time, day2);
+});
