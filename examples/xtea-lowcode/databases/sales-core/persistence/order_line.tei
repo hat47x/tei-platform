@@ -14,5 +14,6 @@ persist sales_core.order_line {
         source sales.order_line.order_id
         references sales_core.order
         target sales.order.order_id
+        on-delete cascade
     }
 }
