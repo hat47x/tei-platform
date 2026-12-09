@@ -433,6 +433,7 @@ func main() {
 	dbMeasureDatasetDigest := fs.String("dataset-digest", "", "db-measure: digest naming the dataset")
 	dbMeasureWorkloadDigest := fs.String("workload-digest", "", "db-measure: digest naming the workload")
 	dbMeasureSamples := fs.Int("samples", 30, "db-measure: timed samples per form")
+	dbMeasureRecordsDir := fs.String("records-dir", "", "db-measure: write one measurement record JSON per form here")
 	dbCallablesSchema := fs.String("catalog-schema", "", "db-callables: restrict the catalog listing to one schema")
 	dbCallablesCheckDeclarations := fs.Bool("check-declarations", false, "db-callables: compare the Workspace's declared callable realizations with the catalog facts")
 	fs.Var(&analysisPaths, "analysis", "SQL analyzer result JSON; repeatable")
@@ -1870,7 +1871,7 @@ func main() {
 		}
 		return
 	case "db-measure":
-		if err := runDBMeasureCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *dbMeasureExpectedRows, *dbMeasureDatasetDigest, *dbMeasureWorkloadDigest, *dbMeasureSamples, *artifactOutDir); err != nil {
+		if err := runDBMeasureCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *dbMeasureExpectedRows, *dbMeasureDatasetDigest, *dbMeasureWorkloadDigest, *dbMeasureSamples, *artifactOutDir, *dbMeasureRecordsDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

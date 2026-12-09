@@ -116,8 +116,9 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 
 	outPath := filepath.Join(root, "measurement.json")
 	const samples = 5
+	recordsDirA := filepath.Join(root, "records-a")
 	if err := runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", inputPath, expectedPath,
-		"sha256:dataset-db-measure", "sha256:workload-db-measure", samples, outPath); err != nil {
+		"sha256:dataset-db-measure", "sha256:workload-db-measure", samples, outPath, recordsDirA); err != nil {
 		t.Fatalf("db-measure failed on two declared forms: %v", err)
 	}
 	encoded, err := os.ReadFile(outPath)
@@ -195,40 +196,27 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	// different question. The plan's comparison groups must keep it apart from
 	// the first run instead of comparing numbers across datasets.
 	secondOut := filepath.Join(root, "measurement-b.json")
+	recordsDirB := filepath.Join(root, "records-b")
 	if err := runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", inputPath, expectedPath,
-		"sha256:dataset-db-measure-b", "sha256:workload-db-measure-b", samples, secondOut); err != nil {
+		"sha256:dataset-db-measure-b", "sha256:workload-db-measure-b", samples, secondOut, recordsDirB); err != nil {
 		t.Fatalf("the second db-measure run failed: %v", err)
 	}
 	// The plan's intake reads measurement records, one record per file; this
 	// test writes the records the producer emitted (the producer's answer is an
 	// envelope, so the records are extracted here rather than treating the
 	// envelope as a record).
-	var secondSurface struct {
-		Records []operations.DBRealizationMeasurement `json:"records"`
-	}
-	secondEncoded, err := os.ReadFile(secondOut)
-	if err != nil {
-		t.Fatalf("the second measurement answer was not written: %v", err)
-	}
-	if err := json.Unmarshal(secondEncoded, &secondSurface); err != nil {
-		t.Fatalf("the second measurement answer is not valid JSON: %v", err)
-	}
-	if len(secondSurface.Records) != 2 {
-		t.Fatalf("second run records = %d, want 2", len(secondSurface.Records))
-	}
+	// The producer writes one plan-intake-ready record file per form; both run
+	// directories are passed to the plan without extracting the envelope.
 	var measurementPaths []string
-	for runIndex, records := range [][]operations.DBRealizationMeasurement{surface.Records, secondSurface.Records} {
-		for recordIndex, record := range records {
-			recordPath := filepath.Join(root, fmt.Sprintf("record-%d-%d.json", runIndex, recordIndex))
-			recordBytes, err := json.Marshal(record)
-			if err != nil {
-				t.Fatalf("cannot encode a record: %v", err)
-			}
-			if err := os.WriteFile(recordPath, recordBytes, 0o644); err != nil {
-				t.Fatalf("cannot write a record for the plan: %v", err)
-			}
-			measurementPaths = append(measurementPaths, recordPath)
+	for _, dir := range []string{recordsDirA, recordsDirB} {
+		matches, err := filepath.Glob(filepath.Join(dir, "*.json"))
+		if err != nil || len(matches) != 2 {
+			t.Fatalf("records dir %s = %v (err=%v), want 2 record files", dir, matches, err)
 		}
+		measurementPaths = append(measurementPaths, matches...)
+	}
+	if _, err := operations.ReadDBRealizationMeasurements(measurementPaths); err != nil {
+		t.Fatalf("the producer's record files were not accepted by the intake: %v", err)
 	}
 	planOut := filepath.Join(root, "plan.json")
 	if err := runDBRealizationPlanCommand(root, "", "", "", measurementPaths, planOut); err != nil {
@@ -285,7 +273,7 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	writeDBRealizationFixture(t, wrongPath, `[{"customer.customer.customer_id": 42, "customer.customer.name": "Grace"}]`)
 	wrongOut := filepath.Join(root, "wrong-measurement.json")
 	err = runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", inputPath, wrongPath,
-		"sha256:dataset-db-measure", "sha256:workload-db-measure", samples, wrongOut)
+		"sha256:dataset-db-measure", "sha256:workload-db-measure", samples, wrongOut, "")
 	if err == nil || !strings.Contains(err.Error(), "independent Expected") {
 		t.Fatalf("a wrong Expected did not stop the measurement: %v", err)
 	}

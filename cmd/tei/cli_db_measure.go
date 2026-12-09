@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"time"
 
@@ -40,21 +41,25 @@ type dbMeasureUnavailableForm struct {
 }
 
 type dbMeasureSurface struct {
-	SchemaVersion    string                                `json:"schemaVersion"`
-	Effect           string                                `json:"effect"`
-	Database         core.CanonicalID                      `json:"database"`
-	Contract         core.CanonicalID                      `json:"contract"`
-	Query            core.LocalName                        `json:"query"`
-	Provider         environment.DatabaseProvider          `json:"provider"`
-	DatasetDigest    string                                `json:"datasetDigest"`
-	WorkloadDigest   string                                `json:"workloadDigest"`
-	ExpectedDigest   string                                `json:"expectedDigest"`
-	Samples          int                                   `json:"samples"`
-	Warmups          int                                   `json:"warmups"`
-	Records          []operations.DBRealizationMeasurement `json:"records"`
-	Comparisons      []operations.DBRealizationComparison  `json:"comparisons,omitempty"`
-	UnavailableForms []dbMeasureUnavailableForm            `json:"unavailableForms,omitempty"`
-	AuthorityLimits  []string                              `json:"authorityLimits"`
+	SchemaVersion  string                                `json:"schemaVersion"`
+	Effect         string                                `json:"effect"`
+	Database       core.CanonicalID                      `json:"database"`
+	Contract       core.CanonicalID                      `json:"contract"`
+	Query          core.LocalName                        `json:"query"`
+	Provider       environment.DatabaseProvider          `json:"provider"`
+	DatasetDigest  string                                `json:"datasetDigest"`
+	WorkloadDigest string                                `json:"workloadDigest"`
+	ExpectedDigest string                                `json:"expectedDigest"`
+	Samples        int                                   `json:"samples"`
+	Warmups        int                                   `json:"warmups"`
+	Records        []operations.DBRealizationMeasurement `json:"records"`
+	// RecordsDir is the directory the per-form record files were written to
+	// (when -records-dir is given); each file is accepted by the plan intake.
+	RecordsDir       string                               `json:"recordsDir,omitempty"`
+	WrittenRecords   []string                             `json:"writtenRecords,omitempty"`
+	Comparisons      []operations.DBRealizationComparison `json:"comparisons,omitempty"`
+	UnavailableForms []dbMeasureUnavailableForm           `json:"unavailableForms,omitempty"`
+	AuthorityLimits  []string                             `json:"authorityLimits"`
 }
 
 // runDBMeasureCommand measures the declared realizations of one Contract Query
@@ -68,7 +73,7 @@ type dbMeasureSurface struct {
 func runDBMeasureCommand(
 	workspacePath, databaseFilter, queryFilter, providerFlag,
 	inputJSONPath, expectedRowsPath, datasetDigest, workloadDigest string,
-	samples int, outPath string,
+	samples int, outPath, recordsDir string,
 ) error {
 	if workspacePath == "" {
 		return fmt.Errorf("db-measure requires -workspace")
@@ -180,6 +185,24 @@ func runDBMeasureCommand(
 		return fmt.Errorf("db-measure matched no declared realization for %s / provider %s", target.Identity(), provider)
 	}
 
+	var writtenRecordPaths []string
+	if recordsDir != "" {
+		if err := os.MkdirAll(recordsDir, 0o755); err != nil {
+			return fmt.Errorf("cannot create the records directory: %w", err)
+		}
+		for index, record := range records {
+			recordPath := filepath.Join(recordsDir, fmt.Sprintf("record-%02d-%s.json", index, record.Form))
+			encoded, err := json.MarshalIndent(record, "", "  ")
+			if err != nil {
+				return fmt.Errorf("cannot encode measurement record %d: %w", index, err)
+			}
+			if err := os.WriteFile(recordPath, append(encoded, byte(10)), 0o644); err != nil {
+				return fmt.Errorf("cannot write measurement record %d: %w", index, err)
+			}
+			writtenRecordPaths = append(writtenRecordPaths, recordPath)
+		}
+	}
+
 	surface := dbMeasureSurface{
 		SchemaVersion:    DBMeasureSchemaVersion,
 		Effect:           "declared-observation",
@@ -193,6 +216,8 @@ func runDBMeasureCommand(
 		Samples:          samples,
 		Warmups:          measureWarmups,
 		Records:          records,
+		RecordsDir:       recordsDir,
+		WrittenRecords:   writtenRecordPaths,
 		Comparisons:      operations.CompareDBRealizationMeasurements(records),
 		UnavailableForms: forms.unavailable,
 		AuthorityLimits: []string{
