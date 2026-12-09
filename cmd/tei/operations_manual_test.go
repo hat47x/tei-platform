@@ -1,0 +1,93 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+)
+
+// operationsManualFixture and operationsManualWorkspace are the inputs the CLI
+// reads in this test. They are the same fixture and reference Workspace the
+// package test uses, so the CLI is checked against facts and not against its
+// own output.
+const (
+	operationsManualFixture   = "../../testdata/operations-manual/order-entry"
+	operationsManualWorkspace = "../../reference/workspace"
+)
+
+func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
+	var out bytes.Buffer
+	code, err := opsManualJSON(&out, operationsManualFixture, operationsManualWorkspace, 0)
+	if err != nil {
+		t.Fatalf("opsManualJSON: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code = %d, stdout = %s", code, out.String())
+	}
+	var envelope struct {
+		SchemaVersion string           `json:"schemaVersion"`
+		OK            bool             `json:"ok"`
+		Workspace     *json.RawMessage `json:"workspace"`
+		Result        opsManualValue   `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode envelope: %v\n%s", err, out.String())
+	}
+	if envelope.SchemaVersion != "tei.cli.operations-manual/v0" {
+		t.Fatalf("schemaVersion = %q", envelope.SchemaVersion)
+	}
+	if !envelope.OK {
+		t.Fatalf("ok = false: %s", out.String())
+	}
+	if envelope.Workspace == nil {
+		t.Fatalf("the Workspace the result was read from is not named")
+	}
+	if envelope.Result.SchemaVersion != OpsManualSchemaVersion || envelope.Result.Effect != "read-only" {
+		t.Fatalf("result identity = %q/%q", envelope.Result.SchemaVersion, envelope.Result.Effect)
+	}
+	if len(envelope.Result.Reading.Manuals) != 1 {
+		t.Fatalf("manuals = %d, want 1", len(envelope.Result.Reading.Manuals))
+	}
+	if envelope.Result.Reading.Revision == "" {
+		t.Fatalf("manual revision is empty")
+	}
+	// The fixture states one check per relation kind in both directions; the
+	// count is what the package test asserts in detail.
+	if len(envelope.Result.Consistency.Checks) != 8 {
+		t.Fatalf("checks = %d, want 8: %+v", len(envelope.Result.Consistency.Checks), envelope.Result.Consistency.Checks)
+	}
+	if len(envelope.Result.Consistency.GeneratedScenarios) != 1 || !envelope.Result.Consistency.GeneratedScenarios[0].Parsed {
+		t.Fatalf("generated scenarios = %+v", envelope.Result.Consistency.GeneratedScenarios)
+	}
+	if len(envelope.Result.Context.Manuals) != 1 || len(envelope.Result.Context.RefusalPolicy) == 0 {
+		t.Fatalf("context = %+v", envelope.Result.Context)
+	}
+	if len(envelope.Result.AuthorityLimits) == 0 || len(envelope.Result.NotEvaluated) == 0 {
+		t.Fatalf("limits = %v / notEvaluated = %v", envelope.Result.AuthorityLimits, envelope.Result.NotEvaluated)
+	}
+}
+
+func TestOperationsManualCommandFailsClosedOnMissingArguments(t *testing.T) {
+	var out bytes.Buffer
+	code, err := opsManualJSON(&out, "", operationsManualWorkspace, 0)
+	if err != nil {
+		t.Fatalf("opsManualJSON: %v", err)
+	}
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	var envelope struct {
+		SchemaVersion string      `json:"schemaVersion"`
+		OK            bool        `json:"ok"`
+		Error         *cliFailure `json:"error"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	if envelope.OK || envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("failure envelope = %+v", envelope)
+	}
+	if envelope.SchemaVersion != "tei.cli.operations-manual/v0" {
+		t.Fatalf("schemaVersion = %q", envelope.SchemaVersion)
+	}
+}

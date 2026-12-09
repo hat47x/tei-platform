@@ -1,0 +1,667 @@
+package opsmanual
+
+import (
+	"sort"
+	"strings"
+
+	"tei/internal/application"
+	"tei/internal/core"
+	"tei/internal/ir"
+	"tei/internal/operations"
+	"tei/internal/scenariotest"
+	"tei/internal/sourceindex"
+	"tei/internal/workspace"
+)
+
+// ReportSchemaVersion identifies the consistency report.
+const ReportSchemaVersion = "tei.operations.ops-manual-consistency/v0"
+
+// Direction names which side of the comparison a check speaks for. The two
+// directions are separate lists because they answer different questions: a
+// manual-to-design check says the manual names something the design does not
+// declare, a design-to-manual check says the design declares something no
+// manual step operates.
+type Direction string
+
+const (
+	// DirectionManualToDesign reads: does every TEI subject the manual names
+	// exist in the Workspace, and is every expectation a declared outcome?
+	DirectionManualToDesign Direction = "manual-to-design"
+	// DirectionDesignToManual reads: does every derived operation of the
+	// application appear in at least one manual step?
+	DirectionDesignToManual Direction = "design-to-manual"
+)
+
+// Check codes. They are stable strings a caller may match; the detail text is
+// for humans and may change.
+const (
+	// CheckUnresolvedOperation: a step names an operation the application's
+	// derived surface does not carry.
+	CheckUnresolvedOperation = "unresolved-operation"
+	// CheckUnresolvedQuery: a step names a query no World source declares.
+	CheckUnresolvedQuery = "unresolved-query"
+	// CheckUnresolvedRule: a step names a validation no World source declares.
+	CheckUnresolvedRule = "unresolved-rule"
+	// CheckExpectationNotDeclared: a step expects a business outcome the
+	// operation's contract does not declare. It is not read as a failure: the
+	// manual and the contract disagree about what the operation answers.
+	CheckExpectationNotDeclared = "expectation-not-declared"
+	// CheckUnknownApplication: a manual names an application the Workspace does
+	// not declare.
+	CheckUnknownApplication = "unknown-application"
+	// CheckManualWithoutApplication: a manual declares no application, so no
+	// operation surface can be compared with it.
+	CheckManualWithoutApplication = "manual-without-application"
+	// CheckManualGap: an operation of the application appears in no manual step.
+	// It is a navigation observation, not a defect verdict: the operation may be
+	// operated elsewhere.
+	CheckManualGap = "manual-gap"
+)
+
+// Candidate kinds. A candidate is a proposal for the Owner to review; none of
+// them is a declared requirement.
+const (
+	// CandidateUndeclaredCondition: a step note states a condition the manual
+	// relies on, and no declared rule is named by the same step.
+	CandidateUndeclaredCondition = "undeclared-condition"
+	// CandidateUndesignedAction: a step performs an action kind TEI does not
+	// model (manual, screen, ui, job).
+	CandidateUndesignedAction = "undesigned-action"
+	// CandidateUndeclaredOutcome was considered and folded into the
+	// expectation-not-declared check: the contract says nothing, which is not a
+	// proposal about a missing design element.
+)
+
+// Check is one bidirectional consistency observation.
+type Check struct {
+	Direction Direction `json:"direction"`
+	Code      string    `json:"code"`
+	ManualID  string    `json:"manual"`
+	Procedure string    `json:"procedure,omitempty"`
+	StepID    string    `json:"step,omitempty"`
+	Subject   string    `json:"subject"`
+	Detail    string    `json:"detail"`
+	Line      int       `json:"line,omitempty"`
+}
+
+// Candidate is one specification-discovery proposal, derived from what a manual
+// states but the design does not declare. It is never a requirement.
+type Candidate struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	ManualID  string `json:"manual"`
+	Procedure string `json:"procedure,omitempty"`
+	StepID    string `json:"step,omitempty"`
+	Subject   string `json:"subject"`
+	Note      string `json:"note,omitempty"`
+	Proposal  string `json:"proposal"`
+	Line      int    `json:"line,omitempty"`
+}
+
+// GeneratedStep is one executable test step proposed from a manual step. It is
+// expressed in the existing `tei-scenario-md` vocabulary so the proposal can be
+// parsed by the scenario test reader; it was not run.
+type GeneratedStep struct {
+	ScenarioStepID string `json:"scenarioStepId"`
+	Operation      string `json:"operation"`
+	Pattern        string `json:"pattern"`
+	ExpectKind     string `json:"expectKind"`
+	ExpectData     string `json:"expectData"`
+	ExpectQuery    string `json:"expectQuery,omitempty"`
+	ManualID       string `json:"manual"`
+	Procedure      string `json:"procedure"`
+	StepID         string `json:"step"`
+	Line           int    `json:"line,omitempty"`
+}
+
+// GeneratedScenario groups the steps proposed for one application and states
+// whether the rendered `tei-scenario-md` block parses. Parsed means the shape
+// is readable; it does not mean the test would pass or that it was run.
+type GeneratedScenario struct {
+	ScenarioID  string          `json:"scenarioId"`
+	Application string          `json:"application"`
+	Steps       []GeneratedStep `json:"steps"`
+	Markdown    string          `json:"markdown"`
+	Parsed      bool            `json:"parsed"`
+	ParseError  string          `json:"parseError,omitempty"`
+}
+
+// NotGenerated records why one manual step produced no test proposal. Silence
+// is refused: every step either yields a proposal or a stated reason.
+type NotGenerated struct {
+	ManualID  string `json:"manual"`
+	Procedure string `json:"procedure,omitempty"`
+	StepID    string `json:"step"`
+	Action    string `json:"action"`
+	Reason    string `json:"reason"`
+	Line      int    `json:"line,omitempty"`
+}
+
+// NotEvaluated is one thing this report did not read. It is stated rather than
+// omitted so an empty list of a category is not read as "nothing to report".
+type NotEvaluated struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+}
+
+// DesignFacts records which Workspace observations the report was computed
+// against. The fingerprints identify the World and the complete Source Index;
+// they are not a Shared Acceptance revision.
+type DesignFacts struct {
+	WorldFingerprint       string   `json:"worldFingerprint"`
+	SourceIndexFingerprint string   `json:"sourceIndexFingerprint"`
+	ModelRevision          string   `json:"modelRevision"`
+	Applications           []string `json:"applications"`
+}
+
+// Report is the read-only result of one manual/design comparison.
+type Report struct {
+	SchemaVersion      string              `json:"schemaVersion"`
+	Effect             string              `json:"effect"`
+	ManualRevision     string              `json:"manualRevision"`
+	Design             DesignFacts         `json:"design"`
+	Checks             []Check             `json:"checks"`
+	Candidates         []Candidate         `json:"specificationCandidates"`
+	GeneratedScenarios []GeneratedScenario `json:"generatedScenarios"`
+	NotGenerated       []NotGenerated      `json:"notGenerated"`
+	NotEvaluated       []NotEvaluated      `json:"notEvaluated"`
+	AuthorityLimits    []string            `json:"authorityLimits"`
+}
+
+// Design is everything the comparison reads from the Workspace, gathered once
+// so the checks stay pure functions over read facts.
+type Design struct {
+	WorldFingerprint       string
+	SourceIndexFingerprint string
+	ModelRevision          string
+	Identity               *workspace.WorkspaceIdentity
+
+	surfaces     map[string]operations.OperationSurface
+	validations  map[string]bool
+	queries      map[string]bool
+	patterns     map[string][]application.Pattern
+	outcomes     map[string][]string
+	applications map[string]bool
+}
+
+// DesignFromWorkspace reads the Workspace observations the comparison uses.
+func DesignFromWorkspace(root string) (Design, error) {
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return Design{}, err
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		return Design{}, err
+	}
+	worldFingerprint, sourceFingerprint, err := operations.WorkspaceProjectionFingerprints(loaded.World, index)
+	if err != nil {
+		return Design{}, err
+	}
+	design := newDesign(loaded.World)
+	design.WorldFingerprint = worldFingerprint
+	design.SourceIndexFingerprint = sourceFingerprint
+	design.ModelRevision = sourceindex.ModelRevision(index)
+	identity := loaded.Identity()
+	design.Identity = &identity
+	return design, nil
+}
+
+// newDesign indexes the World once. It is exported to the package for tests that
+// build a World without a Workspace directory.
+func newDesign(world ir.World) Design {
+	design := Design{
+		surfaces:     map[string]operations.OperationSurface{},
+		validations:  map[string]bool{},
+		queries:      map[string]bool{},
+		patterns:     map[string][]application.Pattern{},
+		outcomes:     map[string][]string{},
+		applications: map[string]bool{},
+	}
+	for _, declared := range world.Applications {
+		appID := string(declared.ID)
+		design.applications[appID] = true
+		design.patterns[appID] = declared.Patterns
+		design.surfaces[appID] = operations.DeriveOperationSurface(world, appID)
+	}
+	for _, surface := range design.surfaces {
+		for _, operation := range surface.Operations {
+			design.outcomes[operation.ID] = declaredOutcomes(world, surface.Application, operation.ID)
+		}
+	}
+	for _, namespace := range world.Semantics {
+		for _, validation := range namespace.Validations {
+			design.validations[string(validation.ID)] = true
+		}
+	}
+	for _, query := range world.Queries {
+		design.queries[string(query.ID)] = true
+	}
+	for _, query := range world.RelationQueries {
+		design.queries[string(query.ID)] = true
+	}
+	return design
+}
+
+// declaredOutcomes returns the confirmed business outcomes of one operation, or
+// nil when the contract declares none (or could not be derived). Nil is not the
+// same as "no outcomes allowed", so callers report a missing expectation as
+// undeclared rather than as a contradiction.
+func declaredOutcomes(world ir.World, applicationID, operationID string) []string {
+	api, err := operations.BuildOperationAPI(world, core.CanonicalID(applicationID), core.CanonicalID(operationID))
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(api.XTeiOutcomes))
+	for _, outcome := range api.XTeiOutcomes {
+		out = append(out, string(outcome.Name))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Check compares one manual reading with one Workspace reading.
+func Compare(reading Reading, design Design) Report {
+	report := Report{
+		SchemaVersion:  ReportSchemaVersion,
+		Effect:         "read-only",
+		ManualRevision: reading.Revision,
+		Design: DesignFacts{
+			WorldFingerprint:       design.WorldFingerprint,
+			SourceIndexFingerprint: design.SourceIndexFingerprint,
+			ModelRevision:          design.ModelRevision,
+		},
+		NotEvaluated:    reportNotEvaluated(),
+		AuthorityLimits: reportAuthorityLimits(),
+	}
+	applicationIDs := make([]string, 0, len(design.applications))
+	for id := range design.applications {
+		applicationIDs = append(applicationIDs, id)
+	}
+	sort.Strings(applicationIDs)
+	report.Design.Applications = applicationIDs
+
+	var generatedByApplication = map[string][]GeneratedStep{}
+	covered := map[string]map[string]bool{} // application -> operation id -> true
+
+	for _, manual := range reading.Manuals {
+		applicationID := manual.Application
+		if applicationID == "" {
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionManualToDesign,
+				Code:      CheckManualWithoutApplication,
+				ManualID:  manual.ID,
+				Subject:   manual.ID,
+				Detail:    "the manual declares no application, so its steps cannot be compared with an operation surface",
+			})
+		} else if !design.applications[applicationID] {
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionManualToDesign,
+				Code:      CheckUnknownApplication,
+				ManualID:  manual.ID,
+				Subject:   applicationID,
+				Detail:    "the Workspace declares no application of this id",
+			})
+			applicationID = ""
+		}
+		if applicationID != "" {
+			if covered[applicationID] == nil {
+				covered[applicationID] = map[string]bool{}
+			}
+		}
+
+		for _, step := range manual.Steps {
+			report.Checks = append(report.Checks, checkStep(design, manual, step)...)
+			if candidate, ok := candidateForStep(design, manual, step); ok {
+				report.Candidates = append(report.Candidates, candidate)
+			}
+			if applicationID == "" {
+				report.NotGenerated = append(report.NotGenerated, NotGenerated{
+					ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
+					Action: step.Action.String(), Reason: "manual-application-not-comparable", Line: step.Line,
+				})
+				continue
+			}
+			if step.Action.Kind == ActionOperation {
+				covered[applicationID][step.Action.Target] = true
+			}
+			generated, reason := generateStep(design, applicationID, manual, step)
+			if reason != "" {
+				report.NotGenerated = append(report.NotGenerated, NotGenerated{
+					ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
+					Action: step.Action.String(), Reason: reason, Line: step.Line,
+				})
+				continue
+			}
+			generatedByApplication[applicationID] = append(generatedByApplication[applicationID], generated)
+		}
+	}
+
+	for _, applicationID := range applicationIDs {
+		surface := design.surfaces[applicationID]
+		for _, operation := range surface.Operations {
+			if covered[applicationID][operation.ID] {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionDesignToManual,
+				Code:      CheckManualGap,
+				Subject:   operation.ID,
+				Detail:    "no manual step of " + applicationID + " names this derived operation (kind " + operation.Kind + ", target " + operation.Target + ")",
+			})
+		}
+	}
+
+	scenarioIDs := make([]string, 0, len(generatedByApplication))
+	for applicationID := range generatedByApplication {
+		scenarioIDs = append(scenarioIDs, applicationID)
+	}
+	sort.Strings(scenarioIDs)
+	for _, applicationID := range scenarioIDs {
+		steps := generatedByApplication[applicationID]
+		sort.Slice(steps, func(i, j int) bool { return steps[i].ScenarioStepID < steps[j].ScenarioStepID })
+		report.GeneratedScenarios = append(report.GeneratedScenarios, renderScenario(applicationID, steps))
+	}
+
+	report.NotGenerated = append(report.NotGenerated, readingNotGenerated(reading)...)
+	if report.Checks == nil {
+		report.Checks = []Check{}
+	}
+	if report.Candidates == nil {
+		report.Candidates = []Candidate{}
+	}
+	if report.GeneratedScenarios == nil {
+		report.GeneratedScenarios = []GeneratedScenario{}
+	}
+	if report.NotGenerated == nil {
+		report.NotGenerated = []NotGenerated{}
+	}
+	return report
+}
+
+// checkStep reports the manual-to-design observations of one step.
+func checkStep(design Design, manual Manual, step Step) []Check {
+	if !step.Action.Kind.isTEISubject() {
+		return nil
+	}
+	var checks []Check
+	add := func(code, detail string) {
+		checks = append(checks, Check{
+			Direction: DirectionManualToDesign, Code: code, ManualID: manual.ID,
+			Procedure: step.Procedure, StepID: step.ID, Subject: step.Action.Target,
+			Detail: detail, Line: step.Line,
+		})
+	}
+	switch step.Action.Kind {
+	case ActionOperation:
+		surface := design.surfaces[manual.Application]
+		found := false
+		for _, operation := range surface.Operations {
+			if operation.ID == step.Action.Target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			add(CheckUnresolvedOperation, "the application declares no derived operation of this id")
+			return checks
+		}
+		if name, ok := outcomeExpectation(step.Expect); ok {
+			declared := false
+			for _, outcome := range design.outcomes[step.Action.Target] {
+				if outcome == name {
+					declared = true
+					break
+				}
+			}
+			if !declared {
+				add(CheckExpectationNotDeclared, "the operation contract declares no outcome "+name+"; the step and the contract disagree")
+			}
+		}
+	case ActionQuery:
+		if !design.queries[step.Action.Target] {
+			add(CheckUnresolvedQuery, "no World source declares a query of this id")
+		}
+	case ActionRule:
+		if !design.validations[step.Action.Target] {
+			add(CheckUnresolvedRule, "no World source declares a validation of this id")
+		}
+	}
+	return checks
+}
+
+// outcomeExpectation reads an `expect` cell in the `outcome:<name>` form. Other
+// expected spellings are not interpreted here; the generator reports them.
+func outcomeExpectation(expect string) (string, bool) {
+	const prefix = "outcome:"
+	if !strings.HasPrefix(expect, prefix) {
+		return "", false
+	}
+	name := strings.TrimSpace(strings.TrimPrefix(expect, prefix))
+	if name == "" {
+		return "", false
+	}
+	return name, true
+}
+
+// candidateForStep turns what a step states but the design does not declare into
+// a specification-discovery proposal. A step that names a declared subject and
+// declares no condition yields no candidate: the design already states what the
+// step relies on.
+func candidateForStep(design Design, manual Manual, step Step) (Candidate, bool) {
+	base := manual.ID + "-" + step.ID
+	note := strings.TrimSpace(step.Note)
+	if note == "-" {
+		note = ""
+	}
+	// A condition candidate is proposed only for a step whose operation the
+	// design declares: when the operation is unresolved there is no declared
+	// element to attach a condition to, and the unresolved check already
+	// reports the disagreement.
+	_, _, operationDeclared := operationShape(design, manual.Application, step.Action.Target)
+	switch {
+	case step.Action.Kind == ActionOperation && operationDeclared && note != "":
+		return Candidate{
+			ID: "candidate-condition-" + base, Kind: CandidateUndeclaredCondition,
+			ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
+			Subject: note, Note: note, Line: step.Line,
+			Proposal: "the manual step relies on the stated condition; declare it as a validation or effect rule (or annotate the step with a declared rule) before treating it as design",
+		}, true
+	case !step.Action.Kind.isTEISubject():
+		return Candidate{
+			ID: "candidate-action-" + base, Kind: CandidateUndesignedAction,
+			ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
+			Subject: step.Action.String(), Note: note, Line: step.Line,
+			Proposal: "the manual performs an action kind TEI does not model; decide whether a declared capability, screen or job should exist, or record it as practice outside TEI",
+		}, true
+	}
+	return Candidate{}, false
+}
+
+// generateStep proposes one executable scenario step from one manual step, or
+// states why none can be proposed. The proposal is expressed in the existing
+// scenario vocabulary, so the caller can feed it to the scenario reader.
+func generateStep(design Design, applicationID string, manual Manual, step Step) (GeneratedStep, string) {
+	switch step.Action.Kind {
+	case ActionOperation:
+		_, ok := expectationCode(step.Expect)
+		if !ok {
+			return GeneratedStep{}, "expectation-is-not-a-pattern-observation"
+		}
+		kind, target, found := operationShape(design, applicationID, step.Action.Target)
+		if !found {
+			return GeneratedStep{}, "unresolved-operation"
+		}
+		scenarioStepID := manual.ID + "-" + step.ID
+		switch kind {
+		case "read":
+			pattern, ok := recordPattern(design, applicationID, target)
+			if !ok {
+				return GeneratedStep{}, "no-record-pattern"
+			}
+			return GeneratedStep{
+				ScenarioStepID: scenarioStepID, Operation: "resolve-pattern",
+				Pattern: pattern, ExpectKind: "record", ExpectData: target,
+				ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID, Line: step.Line,
+			}, ""
+		case "list":
+			pattern, ok := browsePatternForData(design, applicationID, target)
+			if !ok || pattern.Query == "" {
+				return GeneratedStep{}, "no-browse-pattern"
+			}
+			return GeneratedStep{
+				ScenarioStepID: scenarioStepID, Operation: "resolve-pattern",
+				Pattern: string(pattern.ID), ExpectKind: "browse", ExpectData: target,
+				ExpectQuery: string(pattern.Query),
+				ManualID:    manual.ID, Procedure: step.Procedure, StepID: step.ID, Line: step.Line,
+			}, ""
+		}
+		return GeneratedStep{}, "operation-kind-not-pattern-capable"
+	case ActionQuery:
+		if expect := strings.TrimSpace(step.Expect); expect != "" && expect != "-" {
+			return GeneratedStep{}, "expectation-is-not-a-pattern-observation"
+		}
+		pattern, ok := browsePatternForQuery(design, applicationID, step.Action.Target)
+		if !ok {
+			return GeneratedStep{}, "no-browse-pattern-for-query"
+		}
+		if pattern.Data == "" {
+			return GeneratedStep{}, "browse-pattern-declares-no-data"
+		}
+		return GeneratedStep{
+			ScenarioStepID: manual.ID + "-" + step.ID, Operation: "resolve-pattern",
+			Pattern: string(pattern.ID), ExpectKind: "browse", ExpectData: string(pattern.Data),
+			ExpectQuery: step.Action.Target,
+			ManualID:    manual.ID, Procedure: step.Procedure, StepID: step.ID, Line: step.Line,
+		}, ""
+	}
+	return GeneratedStep{}, "action-kind-not-pattern-capable"
+}
+
+// expectationCode reads the expectation forms the scenario vocabulary can carry.
+func expectationCode(expect string) (string, bool) {
+	trimmed := strings.TrimSpace(expect)
+	if trimmed == "" || trimmed == "-" || trimmed == "ok" {
+		return "ok", true
+	}
+	return "", false
+}
+
+func operationShape(design Design, applicationID, operationID string) (kind, target string, ok bool) {
+	surface, declared := design.surfaces[applicationID]
+	if !declared {
+		return "", "", false
+	}
+	for _, operation := range surface.Operations {
+		if operation.ID == operationID {
+			return operation.Kind, operation.Target, true
+		}
+	}
+	return "", "", false
+}
+
+func recordPattern(design Design, applicationID, data string) (string, bool) {
+	for _, pattern := range design.patterns[applicationID] {
+		if string(pattern.Kind) == "record" && string(pattern.Data) == data {
+			return string(pattern.ID), true
+		}
+	}
+	return "", false
+}
+
+func browsePatternForData(design Design, applicationID, data string) (application.Pattern, bool) {
+	for _, pattern := range design.patterns[applicationID] {
+		if string(pattern.Kind) == "browse" && string(pattern.Data) == data {
+			return pattern, true
+		}
+	}
+	return application.Pattern{}, false
+}
+
+func browsePatternForQuery(design Design, applicationID, query string) (application.Pattern, bool) {
+	for _, pattern := range design.patterns[applicationID] {
+		if string(pattern.Kind) == "browse" && string(pattern.Query) == query {
+			return pattern, true
+		}
+	}
+	return application.Pattern{}, false
+}
+
+// renderScenario writes the proposed steps in the existing `tei-scenario-md`
+// form and records whether the scenario reader accepts the rendition. A
+// rendition the reader refuses is a defect of the generator, reported instead of
+// emitted.
+func renderScenario(applicationID string, steps []GeneratedStep) GeneratedScenario {
+	scenario := GeneratedScenario{
+		ScenarioID:  "ops-manual-" + applicationID,
+		Application: applicationID,
+		Steps:       steps,
+		Markdown:    renderScenarioMarkdown("ops-manual-"+applicationID, applicationID, steps),
+	}
+	if _, err := scenariotest.ParseMarkdownScenarioTables(scenario.Markdown, scenario.ScenarioID); err != nil {
+		scenario.ParseError = err.Error()
+		return scenario
+	}
+	scenario.Parsed = true
+	return scenario
+}
+
+// renderScenarioMarkdown writes one `tei-scenario-md` block. Only the
+// resolve-pattern form is emitted, because the generator only proposes steps
+// whose expectation is a resolved pattern.
+func renderScenarioMarkdown(scenarioID, applicationID string, steps []GeneratedStep) string {
+	var builder strings.Builder
+	builder.WriteString("---\napplication: " + applicationID + "\n---\n\n")
+	builder.WriteString("```" + "tei-scenario-md\n")
+	builder.WriteString("| step id | operation | pattern | expect | fixture | expected result |\n")
+	builder.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+	for _, step := range steps {
+		expect := step.ExpectKind + ":" + step.ExpectData
+		if step.ExpectQuery != "" {
+			expect += ",query:" + step.ExpectQuery
+		}
+		builder.WriteString("| " + step.ScenarioStepID + " | resolve-pattern | " + step.Pattern + " | " + expect + " | - | - |\n")
+	}
+	builder.WriteString("```\n")
+	return builder.String()
+}
+
+func reportNotEvaluated() []NotEvaluated {
+	return []NotEvaluated{
+		{Code: "runtime-not-observed", Detail: "no runtime state is read; the report compares a manual with declared meaning"},
+		{Code: "prose-not-interpreted", Detail: "only tei-ops-step tables are read; prose in the same manual is not interpreted"},
+		{Code: "meaning-not-accepted", Detail: "no Owner meaning acceptance is recorded or implied"},
+		{Code: "tests-not-run", Detail: "generated scenarios were parsed, not executed"},
+	}
+}
+
+func reportAuthorityLimits() []string {
+	return []string{
+		"ops-manual-consistency-is-read-only",
+		"a-manual-step-is-not-an-acceptance-or-execution-authority",
+		"a-manual-gap-is-a-navigation-observation-not-a-defect-verdict",
+		"a-specification-candidate-is-a-proposal-not-a-declared-requirement",
+		"a-generated-test-is-a-proposal-and-was-not-run",
+		"workspace-meaning-remains-the-owner-authority",
+	}
+}
+
+// readingNotGenerated states why diagnostics of the read produced no proposal.
+func readingNotGenerated(reading Reading) []NotGenerated {
+	var out []NotGenerated
+	for _, diagnostic := range reading.Diagnostics {
+		out = append(out, NotGenerated{
+			ManualID: diagnostic.Path,
+			StepID:   "",
+			Action:   "",
+			Reason:   "read-diagnostic:" + diagnostic.Code,
+			Line:     diagnostic.Line,
+		})
+	}
+	return out
+}
+
+// String renders one check for a human report.
+func (c Check) String() string {
+	return string(c.Direction) + " " + c.Code + " " + c.Subject
+}

@@ -1,0 +1,79 @@
+# 運用手順書を知識資産として扱う（`tei operations-manual`）
+
+運用手順書・運用マニュアルを、設計情報と突き合わせて使うための読み取り専用コマンドである。設計は[運用手順書を知識資産として扱う設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)を参照。
+
+## 何をするか
+
+```bash
+tei operations-manual -root <手順書のディレクトリ> -workspace <Workspace>
+```
+
+一つの JSON 封筒で、四つを返す。
+
+| 欄 | 内容 |
+| --- | --- |
+| `result.reading` | 手順書の読取り。`manualRevision`（読んだ手順書の集合の同一性）、各 manual の `artifactDigest`・`status`・procedure・step、拒否した行の `diagnostics` |
+| `result.design` | 比較した Workspace の `worldFingerprint`・`sourceIndexFingerprint`・`modelRevision` と、宣言された Application の一覧 |
+| `result.consistency` | 双方向の `checks`、仕様発掘の `specificationCandidates`、生成した `generatedScenarios` と `notGenerated` |
+| `result.context` | 生成 AI が答えに使ってよい根拠。`declared` な citation、`notDerived`、`refusalPolicy` |
+
+`ok:true`・終了コード 0 は「読めて比較できた」だけを言う。検査・候補・生成試験は**提案**であり、受理でも実行結果でもない。
+
+## 手順書の書き方
+
+`*.ops.md` の Markdown 文書を手順書のディレクトリに置く。
+
+```markdown
+---
+manual: desk-operations
+title: 窓口の手順
+application: order_entry
+status: current
+verified-by: desk
+verified-at: 2026-12-01
+---
+
+## 受付
+
+```tei-ops-step
+| step id | action | expect | note |
+| --- | --- | --- | --- |
+| receive | operation:order_entry.create.sales.order | ok | 締め前のみ |
+| browse | query:order_entry.recent_orders | - | - |
+```
+```
+
+- `manual` は必須。英小文字・数字・`-`・`_` だけを使う。
+- `application` を書くと、その Application の導出操作面と比較する。書かないと比較できない（`manual-without-application`）。
+- `## ` 見出しが手順（procedure）を切る。`tei-ops-step` フェンスの中の表が step。
+- `action` は `<kind>:<target>`。`operation`・`query`・`rule` は Workspace の宣言と照合される。`manual`・`screen`・`ui`・`job` は TEI が宣言しない運用として扱われ、仕様発掘の候補になる。
+- `expect` は `ok`・`outcome:<name>`・`-`。`outcome:<name>` は操作契約の outcome と照合される。
+- 未知の列・解釈できない action・重複 step ID は、その行を取り込まずに `diagnostics` に残る。**行番号付きで**残るので、直す場所が分かる。
+
+## 結果の読み方
+
+- `design-to-manual` の `manual-gap` は「その操作をどの手順も扱っていない」という**更新の候補点**である。手順書の欠陥判定ではない。
+- `manual-to-design` の `unresolved-*` は、手順書が名指した対象が Workspace に無いことを言う。手順書の誤記か、設計の漏れかを人が決める。
+- `expected-not-declared` は、手順書の期待と操作契約の食い違いを言う。どちらが正しいかは決めない。
+- `specificationCandidates` は提案である。条件（`undeclared-condition`）や未設計アクション（`undesigned-action`）を、要求へ昇格させるかは人が決める。
+- `generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案である。`parsed` は「既存のシナリオ読者が解析できた」ことだけを言い、実行はしていない。実行するなら `tei scenario verify` など既存の経路を使う。
+- `context` は生成 AI への入力である。`declared:false` の citation と `notDerived` に当たる事実は、**推測せず未知と答える**。この根拠は実行権限も受理も与えない。
+
+## 生成 AI に渡すときの注意
+
+- 回答には `manual`・`step`・`citation.subject` を引用させる。
+- `notDerived` に列挙された事実（transport・実行時状態・連絡先・散文）は、この根拠に無い。他のコマンド（`operations-timeline`・`deployment-status` など）の出力を別途渡さない限り、答えに使わない。
+- `refusalPolicy` は回答の規範である。同意しない場合でも、回答が何を根拠にしたかを `citation` で示せる形にする。
+
+## 検査と限界
+
+- 実行時状態・デプロイ状態は観測しない。現在値は他の読み取りコマンドで確かめる。
+- `tei-ops-step` の外の散文は解釈しない。
+- 意味受理・実行権限・Shared Acceptance はこのコマンドの外にある。
+- 手順書 1 冊は 1 Application を名指す。複数 Application にまたがる手順は冊子を分ける。
+
+## 関連
+
+- [設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
+- [操作面](../plan/design/OPERATION_SURFACE_DESIGN_2026-11.md)・[操作ダイアログ](../plan/design/OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md)・[運用タイムラインと復旧診断](../plan/design/OPERATIONS_TIMELINE_AND_RECOVERY_DIAGNOSIS_2026-12.md)
+- [CLI JSON 出力契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
