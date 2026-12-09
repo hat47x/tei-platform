@@ -28,6 +28,21 @@
 
 読取結果は件数だけでなく、**完全性（`complete`/`partial`/`unavailable`）・順序保証（`source-order`）・Source Revision（TSVバイトのSHA-256）**を持ちます。重複・型不一致などを検出した行は、**行番号と理由コードだけ**を残し、セルの値を持ちません。
 
+## 実データベース読取（W1の取得源）
+
+`database.go`の`DatabaseSource`が、**実データベースエンジンからの取得**を同じFilter→Convert→Aggregateの流れに接続します。設計の誠実さの規則は次のとおりです。
+
+- **第二のreaderを作らない。** 取得した行はTSVとして整形され、ファイル経路と同じ`Read`に渡ります。ヘッダー照合・型検査・キー重複・finding codeはファイル経路と同一のコードです（設計が禁じる「第二の型システム」を避ける）。
+- **業務期と換算表は呼出し側が決める。** データベース読取がrateの適用を決めません。
+- **SQLは呼出し側が書く。** 意味モデルが行を記述しますが、SQLがそこから導出されたとは主張しません（`#2622`のData Operations・Provider契約の担当範囲）。
+
+試験の状態:
+
+| 取得源 | 試験 | 実行 |
+| --- | --- | --- |
+| SQLite（実エンジン、使い捨てDB） | `TestARealDatabaseReadProducesTheExpectedSummary`ほか | **常時**（`go test ./...`で毎回） |
+| 実PostgreSQL（DSN指定） | `TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths` | `TEI_ETL_QUALITY_PG_DSN`＋`TEI_ETL_QUALITY_PG_CONFIRM_ISOLATED`を設定したときのみ。**このDSNを設定するCI workflowは未接線**（ローカル実行は[実PostgreSQLの手順](../../docs/postgres-local-suites.md)に従う） |
+
 ## 品質ゲート（宣言されたruleの評価、#4410）
 
 読取った行は、Workspaceが`etl.order_row`に宣言した`validation ... positive`を、`internal/semantic/validationeval`の三値評価（`satisfied` / `not-satisfied` / 未決）で通します。ruleはこのパッケージが再宣言せず、Workspaceの宣言をそのまま読みます。
@@ -134,7 +149,7 @@ go test ./tools/reference-etl-batch-slice -count=1
 
 ## この版で未実施のこと
 
-- 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
+- REST/OData・メッセージからの取得（`#1656`/`#2542`）。実DB読取は**実装済み**（上の「実データベース読取」の節）が、実PostgreSQL DSNゲート試験を走らせるCI workflowは未接線
 - ストリーミング・差分・増分（設計§5の比較のみ）。チャンクは**有資格merge（N-03）が部品として実装済み**（試験だけ。`Run`は方式を選ばない——チャンク取得源が無いため）
 - 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
