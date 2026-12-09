@@ -1,0 +1,16 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: legacy order assets in YAML form
+Resources:
+  LegacyBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "legacy-${Environment}-assets"
+  LegacyDb:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      Engine: postgres
+      DBSubnetGroupName: !Ref LegacySubnetGroup
+  LegacyQueue:
+    Type: AWS::SQS::Queue
+  LegacyFunction:
+    Type: AWS::Lambda::Function
