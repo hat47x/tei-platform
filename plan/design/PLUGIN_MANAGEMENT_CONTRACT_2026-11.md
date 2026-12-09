@@ -178,3 +178,24 @@ go run ./cmd/tei plugin-inventory -workspace reference/workspace -environment pr
 **提供元の被覆を再実装しない。** Database Instance・Feature・Executor・Providerの結び付けはWorkspace検証（`tei validate`）の規則であり、`plugin-package-adoption`と`plugin-package-switch`は**意図的に評価しない**。再導出すると第二の規則エンジンになるため、`notChecked[]`に名前を残して`tei validate`へ渡す。
 
 **未実装のまま残すもの**：Publisher署名の検証、実Build入力とArtifactの対応、公開・readback、契約の意味的な適合、Consumerの採用、実行権限の発行、導入・有効化。これらは#2589・#1104・#1105・#2604・#951・#2044 S2〜S5の既存Ownerに属する。五つの入口が揃ったことは、これらの資格が成立したことを意味しない。
+
+## 12. 固定したLockと現在の宣言の差（2026-12-09、読取り専用の増分）
+
+`plugin-lock-status` は、以前に発行した Plugin Lock と、現在の宣言が解く選択を比べる。**Lockは構成の記録であり、ホスト状態の観測ではない。** この入口は、Lockと宣言の不一致を差として列挙し、発行済みの固定を更新するかどうかの材料を返す。発行・置換は行わない。
+
+| 差 | 意味 |
+| --- | --- |
+| `plugin-version-moved` | Lockの固定版と現在の解決版が違う |
+| `plugin-not-selected` | Lockが固定したプラグインを現在の宣言が選ばない |
+| `plugin-not-locked` | 現在の宣言が選ぶプラグインをLockが固定していない |
+| `plugin-fingerprint-moved` | 同じ同一性の定義fingerprintが変わった |
+| `plugin-artifact-digest-moved` | 同じ同一性のartifact digestが変わった |
+| `locked-plugin-not-in-catalog` | 固定した同一性がCatalogに無い |
+| `lock-environment-missing` | Lockに比較対象の環境項目が無い |
+| `current-selection-unresolved` | 現在の宣言が選択を解決できない |
+
+**規則を第二実装しない。** 現在の側はLock発行と同じ`ResolveEnvironmentScoped`を通す。`ResolveEnvironmentWithLock`が最初の不一致で止まるのに対し、この読み取りは差を列挙するために現在の選択とLockの項目を別々に比べる。どちらもLockを書かない。
+
+**候補は一つだけ。** 現在の宣言が解決できるとき、差ごとに`issue-new-plugin-lock`（前のLockを渡さずに発行する）を返す。`plugin-lock -plugin-lock`は再発行であり、固定が変われば拒否するため候補にしない。解決できないときは、発行しても現在の固定が無いので理由を返す。
+
+**主張しないこと。** Lockの発行・ホストへの導入・有効化・実読込・実行許可・意味の受理は確かめない。`status: current`はLockと現在の選択の一致だけを言う。Lockのbuild-plan fingerprintとgeneration inputsは比較しない（`unchecked`に明記する）。**差は障害と決めない。** 環境ごとの対象は`-environment`で限定し、Lockの他の環境項目は比較しない。
