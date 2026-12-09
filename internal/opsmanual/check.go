@@ -111,6 +111,7 @@ type GeneratedStep struct {
 	ManualID       string `json:"manual"`
 	Procedure      string `json:"procedure"`
 	StepID         string `json:"step"`
+	SourceAction   string `json:"sourceAction,omitempty"`
 	Line           int    `json:"line,omitempty"`
 }
 
@@ -369,7 +370,7 @@ func Compare(reading Reading, design Design) Report {
 		for _, duplicate := range colliding {
 			report.NotGenerated = append(report.NotGenerated, NotGenerated{
 				ManualID: duplicate.ManualID, Procedure: duplicate.Procedure, StepID: duplicate.StepID,
-				Action: "operation:" + duplicate.ManualID, Reason: "scenario-step-id-collision", Line: duplicate.Line,
+				Action: duplicate.SourceAction, Reason: "scenario-step-id-collision", Line: duplicate.Line,
 			})
 		}
 		if len(kept) == 0 {
@@ -523,7 +524,7 @@ func generateStep(design Design, applicationID string, manual Manual, step Step)
 			return GeneratedStep{
 				ScenarioStepID: scenarioStepID, Operation: "resolve-pattern",
 				Pattern: pattern, ExpectKind: "record", ExpectData: target,
-				ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID, Line: step.Line,
+				ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID, SourceAction: step.Action.String(), Line: step.Line,
 			}, ""
 		case "list":
 			pattern, ok := browsePatternForData(design, applicationID, target)
