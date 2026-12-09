@@ -1,0 +1,228 @@
+package operations
+
+import (
+	"sort"
+	"strings"
+
+	"tei/internal/core"
+	"tei/internal/environment"
+	"tei/internal/ir"
+	"tei/internal/realization"
+)
+
+// DBCatalogDeclarationCheck statuses. A check compares a declared callable
+// realization with the facts the database catalog reports; it never executes
+// the object and never accepts its body semantics.
+const (
+	DBCatalogCheckCurrent               = "current"
+	DBCatalogCheckObjectMissing         = "object-missing"
+	DBCatalogCheckObjectAmbiguous       = "object-ambiguous"
+	DBCatalogCheckArgumentMissing       = "argument-missing"
+	DBCatalogCheckKindMismatch          = "kind-mismatch"
+	DBCatalogCheckNotRowset             = "not-a-rowset"
+	DBCatalogCheckDeclaredNotExecutable = "declared-not-executable"
+)
+
+// DBCatalogRoutine is the part of a routine's catalog facts a declaration can
+// be checked against. The text fields are carried as the catalog wrote them.
+type DBCatalogRoutine struct {
+	Schema        string `json:"schema"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	Arguments     string `json:"arguments"`
+	Result        string `json:"result"`
+	Volatility    string `json:"volatility"`
+	ReturnsRowset bool   `json:"returnsRowset"`
+}
+
+// DBCatalogDeclarationCheck is one declared callable realization compared with
+// the catalog. Status is a conservative finding: "current" means the named
+// object exists with the declared-kind and declared parameter names (and, for
+// the function form, a rowset); it does not mean the body or types match the
+// Contract semantics.
+type DBCatalogDeclarationCheck struct {
+	Database           core.CanonicalID             `json:"database"`
+	Contract           core.CanonicalID             `json:"contract"`
+	Query              core.LocalName               `json:"query"`
+	Form               realization.DBExecutionForm  `json:"form"`
+	Provider           environment.DatabaseProvider `json:"provider"`
+	CatalogObject      string                       `json:"catalogObject"`
+	Status             string                       `json:"status"`
+	DeclaredParameters []string                     `json:"declaredParameters,omitempty"`
+	Reasons            []string                     `json:"reasons,omitempty"`
+}
+
+// CheckCallableDeclarations compares the callable realizations of the given
+// provider with the catalog facts. Routines of other providers are not checked
+// because the catalog answer only describes one provider's database.
+func CheckCallableDeclarations(world ir.World, routines []DBCatalogRoutine, provider environment.DatabaseProvider) []DBCatalogDeclarationCheck {
+	checks := make([]DBCatalogDeclarationCheck, 0, len(world.ContractQueryCallableRealizations))
+	for _, callableRealization := range world.ContractQueryCallableRealizations {
+		if callableRealization.Provider != provider {
+			continue
+		}
+		check := DBCatalogDeclarationCheck{
+			Database:      callableRealization.Target.Database,
+			Contract:      callableRealization.Target.Contract,
+			Query:         callableRealization.Target.Query,
+			Form:          callableRealization.Form,
+			Provider:      callableRealization.Provider,
+			CatalogObject: callableRealization.Callable.Identity(),
+		}
+		for _, mapping := range callableRealization.Inputs {
+			if strings.TrimSpace(mapping.Parameter) != "" {
+				check.DeclaredParameters = append(check.DeclaredParameters, mapping.Parameter)
+			}
+		}
+
+		matches := matchingCatalogRoutines(routines, callableRealization.Callable.Schema, callableRealization.Callable.Name)
+		switch {
+		case len(matches) == 0:
+			check.Status = DBCatalogCheckObjectMissing
+			check.Reasons = []string{"no catalog routine has this schema and name"}
+		case len(matches) > 1:
+			check.Status = DBCatalogCheckObjectAmbiguous
+			check.Reasons = []string{"more than one catalog routine has this name and the declaration names no schema; the check does not pick one"}
+		default:
+			setDBCatalogDeclarationStatus(&check, matches[0], callableRealization.Form)
+		}
+		checks = append(checks, check)
+	}
+	sort.Slice(checks, func(i, j int) bool {
+		if checks[i].Database != checks[j].Database {
+			return checks[i].Database < checks[j].Database
+		}
+		if checks[i].Contract != checks[j].Contract {
+			return checks[i].Contract < checks[j].Contract
+		}
+		if checks[i].Query != checks[j].Query {
+			return checks[i].Query < checks[j].Query
+		}
+		if checks[i].Form != checks[j].Form {
+			return checks[i].Form < checks[j].Form
+		}
+		return checks[i].CatalogObject < checks[j].CatalogObject
+	})
+	return checks
+}
+
+// setDBCatalogDeclarationStatus fills the status for exactly one matching
+// routine. The procedure form is never executable here, so a matching
+// procedure is reported as declared-not-executable rather than current.
+func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBCatalogRoutine, form realization.DBExecutionForm) {
+	wantedKind := "function"
+	if form == realization.DBExecutionFormStoredProcedure {
+		wantedKind = "procedure"
+	}
+	if routine.Kind != wantedKind {
+		check.Status = DBCatalogCheckKindMismatch
+		check.Reasons = []string{"the catalog routine is a " + routine.Kind + ", but the " + string(form) + " form needs a " + wantedKind}
+		return
+	}
+	missing := missingDeclaredParameters(check.DeclaredParameters, routine.Arguments)
+	if len(missing) > 0 {
+		check.Status = DBCatalogCheckArgumentMissing
+		check.Reasons = []string{"the catalog argument text does not name " + strings.Join(missing, ", ")}
+		return
+	}
+	if form == realization.DBExecutionFormStoredProcedure {
+		check.Status = DBCatalogCheckDeclaredNotExecutable
+		check.Reasons = []string{"the stored-procedure form is declared but not executed by this binary"}
+		return
+	}
+	if !routine.ReturnsRowset {
+		check.Status = DBCatalogCheckNotRowset
+		check.Reasons = []string{"the catalog routine does not return a rowset, so it cannot answer the Query as a function"}
+		return
+	}
+	check.Status = DBCatalogCheckCurrent
+	check.Reasons = []string{"the catalog names this routine with the declared kind and parameter names; this is not a body or type match"}
+}
+
+// matchingCatalogRoutines finds the routines a declaration names. A declaration
+// without a schema matches by name in any schema; the caller reports the
+// ambiguity instead of choosing one.
+func matchingCatalogRoutines(routines []DBCatalogRoutine, schema, name string) []DBCatalogRoutine {
+	matches := make([]DBCatalogRoutine, 0, 1)
+	for _, routine := range routines {
+		if routine.Name != name {
+			continue
+		}
+		if schema != "" && routine.Schema != schema {
+			continue
+		}
+		matches = append(matches, routine)
+	}
+	return matches
+}
+
+// catalogArgumentNames reads the parameter names out of a catalog argument
+// text such as "p_customer_id bigint, p_status text". Chunks are split at top
+// level commas so a type like numeric(12,3) stays one chunk. A chunk whose
+// first token is only a type (an unnamed argument) contributes no name.
+func catalogArgumentNames(arguments string) []string {
+	arguments = strings.TrimSpace(arguments)
+	if arguments == "" {
+		return nil
+	}
+	chunks := splitTopLevelCatalogArguments(arguments)
+	names := make([]string, 0, len(chunks))
+	for _, chunk := range chunks {
+		fields := strings.Fields(chunk)
+		if len(fields) < 2 {
+			// A single token is a type without a name; it cannot be matched by
+			// name and the declaration check must not pretend it did.
+			continue
+		}
+		names = append(names, fields[0])
+	}
+	return names
+}
+
+// splitTopLevelCatalogArguments splits on commas outside parentheses, so
+// numeric(12,3) and other type modifiers do not split an argument.
+func splitTopLevelCatalogArguments(arguments string) []string {
+	var chunks []string
+	depth := 0
+	start := 0
+	for index, character := range arguments {
+		switch character {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				chunks = append(chunks, arguments[start:index])
+				start = index + 1
+			}
+		}
+	}
+	chunks = append(chunks, arguments[start:])
+	return chunks
+}
+
+// missingDeclaredParameters reports which declared parameter names the catalog
+// argument text does not carry as a named argument.
+func missingDeclaredParameters(declared []string, catalogArguments string) []string {
+	catalogNames := catalogArgumentNames(catalogArguments)
+	if len(declared) == 0 {
+		return nil
+	}
+	var missing []string
+	for _, parameter := range declared {
+		found := false
+		for _, catalogName := range catalogNames {
+			if catalogName == parameter {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, parameter)
+		}
+	}
+	return missing
+}
