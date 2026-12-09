@@ -66,13 +66,13 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the generated DDL does not scope the SKU constraint to the warehouse: %s", ddl.stdout)
 	}
 
-	for _, table := range []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
+	for _, table := range []string{"public.stock_reservations", "public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
 		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
 			t.Fatalf("cannot reset %s: %v", table, err)
 		}
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
+		for _, table := range []string{"public.stock_reservations", "public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
 			if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
 				t.Errorf("cannot clean up %s: %v", table, err)
 			}
