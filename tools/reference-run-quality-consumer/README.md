@@ -38,6 +38,17 @@ tei-run-quality-consumer -dir <published output directory> [-json]
 
 | コード | 意味 |
 | --- | --- |
-| 0 | manifest検証・member照合・quality欄の読取がすべて成功 |
-| 1 | 読取または検証の失敗（manifest破損、member不在、digest不一致） |
+| 0 | 検収（manifest・member・世代・記録束縛）と quality欄の読取がすべて成功 |
+| 1 | 読取または検証の失敗。`problems` に不一致が名前で並ぶ |
 | 2 | 引数の誤り |
+
+## 出力（JSON、`-json` 既定）
+
+| 欄 | 内容 |
+| --- | --- |
+| `manifestVerified` | manifestのdigestがmember一覧と一致するか |
+| `runRecordDigestMatches` | `run.json` と manifest が一式の内容について一致するか（digest・byte数・member名、または両側ともsummary無し） |
+| `generationMatched` | `run.json` と `manifest.json` が同じinput revisionを名指すか |
+| `problems` | 検収が見つけた不一致（memberの欠落/改変、世代混在、summary不一致など） |
+| `quality` / `relationQuality` / `inputClosed` / `unchecked` | 消費者が読んだ値（再計算しない） |
+| `authorityLimits` | この答えが何を主張しないか |
