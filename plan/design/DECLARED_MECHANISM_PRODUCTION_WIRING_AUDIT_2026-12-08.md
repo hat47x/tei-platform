@@ -393,9 +393,9 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 
 ```text
 cmd/tei/cli_run_plan.go:368   execution.RunPlanThroughCommands(...)      ← -execute で呼ばれる
-internal/execution/capability_step.go:279   func RunPlanThroughCommands(...)
-internal/execution/capability_step.go:280   step := CapabilityStepRunner{...}
-internal/execution/capability_step.go:281   return RunPlanWithBreakpoints(...)
+internal/execution/capability_step.go:295   func RunPlanThroughCommands(...)
+internal/execution/capability_step.go:296   step := CapabilityStepRunner{...}
+internal/execution/capability_step.go:297   return RunPlanWithBreakpoints(...)
 internal/execution/runplan_breakpoint.go:26 return RunPlanBound(...)
 ```
 
@@ -541,3 +541,5 @@ CLI が `run-plan` のために組み立てる前提条件は `cmd/tei/cli_run_p
 - **§13 の道具は「到達しない」を結論として出さない。** 実測1,351件の候補の大半は interface 経由の偽陽性であり、**一覧を読んで未接続と結論することはできない**。§13.2 の併用規則（両方が「呼ばれない」と言ったときだけ候補）を守って使う。
 - **§13.3 の10事例は、`internal/execution` の関数に限った。** 他のパッケージの関数で同じ検証はしていない。
 - **§13.4 の「0件を出した」は、私がこの道具を作る途中で踏んだ誤りである。** **同じ種類の誤りが他の検査にも在るとは書かない。**
+- **この文書が引用する行番号は、測定した時点の main のものである。** main が進むと行番号はずれる——**実際に `capability_step.go` の連鎖は 279-281 から 295-297 へ動いた**（他の統合が同ファイルにコードを足したため）。**行番号は場所の目安であり、引用して内容を検証するときは現行 main で読み直す。**
+- **§12.2 が「古い」と書いた `RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md` の節は、**本稿と同じ変更で**状態更新（2026-12-09）を足した**——古い本文は書いた時点の事実として残し、その後に配線の現在地を足す形である。**「古い」を「間違い」と読まない。
