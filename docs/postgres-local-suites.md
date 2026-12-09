@@ -1,4 +1,4 @@
-# 実PostgreSQLスイートをローカルで実行する
+﻿# 実PostgreSQLスイートをローカルで実行する
 
 [`tei-postgres-unrun-suites-ci.yml`](../.github/workflows/tei-postgres-unrun-suites-ci.yml) がCIで実行する実PostgreSQLの試験を、手元でも同じ条件で再現するための手順です。単一DBの利用者向け手順は[はじめての一変更](first-change.md)にあります。
 
@@ -30,6 +30,7 @@ for name in \
   tei_expected_state_e2e \
   tei_web_scoped_e2e \
   tei_org_axis_e2e \
+  tei_regulation_governance_e2e \
   tei_destination_order_e2e \
   tei_fixture
 do
@@ -81,6 +82,7 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |
 | 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_NUMBERING_POSTGRES_DSN` があればそちらを優先） |
 | 到達点のCLI・Operator | `TEI_VIEW_PG_DSN` | `cmd/tei/*_pg_test.go`・`*_real_db_test.go` |
+| 規程ガバナンスの実DB受入 | `TEI_VIEW_PG_DSN`（DB名を `tei_regulation_governance_e2e` に切り替える） | `cmd/tei/regulation_governance_pg_test.go` |
 | Web Read | `TEI_WEB_READ_PG_DSN` | `tools/reference-first-web-target/read_scenario_*` |
 
 ## 4. 試験を実行する
@@ -155,6 +157,27 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
 
+### 4.6 規程ガバナンスを実DBの行から読む（オプトイン）
+
+空の使い捨てDB `tei_regulation_governance_e2e` を作り、`TEI_VIEW_PG_DSN` と
+`TEI_VIEW_PG_CONFIRM_ISOLATED` をこのDBへ切り替えます。DDLは Workspace の
+`tei desired-schema` から生成し、Seedは `testdata/regulation-governance/seed.sql`
+を使います。
+
+```bash
+createdb tei_regulation_governance_e2e
+export TEI_VIEW_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_regulation_governance_e2e?sslmode=disable"
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test -count=1 -v -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$' ./cmd/tei
+```
+
+この試験は、header-detail の Contract Query のSQLが導いた6つの真偽値を用いて、
+行別規則と `governance.regulation_applies`・`governance.exception_coverage` の
+行・答えを独立Expectedと照合します。CIは
+`tei-regulation-governance-postgres-ci.yml` が同じDB名で実行し、SKIPを拒否します。
+
+
+
 別途、空の使い捨てDB `tei_validation_read_e2e` を用意します。この試験は読取り専用トランザクションで、実際のContract Queryから得た値・SQL NULL・未取得とRead Attemptを、独立した生成Goの実行ファイルへ渡します。
 
 ```bash
@@ -195,7 +218,7 @@ fi
 ```bash
 for name in \
   tei_command_e2e tei_standard_crud_e2e tei_expected_state_e2e \
-  tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture
+  tei_web_scoped_e2e tei_org_axis_e2e tei_regulation_governance_e2e tei_destination_order_e2e tei_fixture
 do
   dropdb "$name"
 done

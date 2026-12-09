@@ -28,6 +28,60 @@ const (
 	attributeFacetNotDeclared   = "not-declared"
 )
 
+// Reason codes are a CLOSED set. A consumer branches on a code, not on the
+// free-text Reason: prose may be reworded or translated without breaking a
+// consumer that reads a code, and a code added here is a contract change a
+// consumer can see. Reason stays for people; the code is the machine contract.
+//
+// The closed set is enumerated once in AttributeReasonCodes; the design document
+// carries the same list and a test keeps the two in sync. "not-declared" keeps
+// its meaning: no declaration exists, which is not "the facet is forbidden".
+const (
+	reasonNoValueClause              = "no-value-clause"
+	reasonNoDerivationDeclaration    = "no-derivation-declaration"
+	reasonNoRequirementDeclaration   = "no-requirement-declaration"
+	reasonImmutableAttribute         = "immutable-attribute"
+	reasonReadOperationWritesNothing = "read-operation-writes-nothing"
+	reasonBusinessKeyNotAnEdit       = "business-key-not-an-edit"
+	reasonNoUpdateScope              = "no-update-scope"
+	reasonAttributeNotInUpdateScope  = "attribute-not-in-update-scope"
+	reasonNoValueVocabulary          = "no-value-vocabulary"
+	reasonNoMaxLength                = "no-max-length"
+	reasonNoCheckRule                = "no-check-rule"
+	reasonNoRelationKey              = "no-relation-key"
+	reasonNoOnDeletePolicy           = "no-on-delete-policy"
+	reasonNoBoundCapability          = "no-bound-capability"
+	reasonNoEffectRuleForOperation   = "no-effect-rule-for-operation"
+)
+
+// attributeReasonCodes is the closed set in report order. AttributeReasonCodes
+// returns a copy because a consumer must not be able to append to the contract's
+// own vocabulary.
+var attributeReasonCodes = []string{
+	reasonAttributeNotInUpdateScope,
+	reasonBusinessKeyNotAnEdit,
+	reasonImmutableAttribute,
+	reasonNoBoundCapability,
+	reasonNoCheckRule,
+	reasonNoDerivationDeclaration,
+	reasonNoEffectRuleForOperation,
+	reasonNoMaxLength,
+	reasonNoOnDeletePolicy,
+	reasonNoRelationKey,
+	reasonNoRequirementDeclaration,
+	reasonNoUpdateScope,
+	reasonNoValueClause,
+	reasonNoValueVocabulary,
+	reasonReadOperationWritesNothing,
+}
+
+// AttributeReasonCodes lists every reason code this derivation may emit, in
+// report order. A consumer that branches on a code reads this set, so a new
+// reason is a visible vocabulary change rather than a silent string change.
+func AttributeReasonCodes() []string {
+	return append([]string(nil), attributeReasonCodes...)
+}
+
 // AttributeContract is the set of per-attribute facets of one operation. It is
 // carried inside OperationContract and read by the form, the dialogue channel and
 // the API projection, so the three consumers cannot disagree about one attribute.
@@ -37,8 +91,37 @@ type AttributeContract struct {
 	Effect string `json:"effect"`
 	// Attributes is ordered by canonical attribute ID, so the document is
 	// deterministic and two readings of the same World compare byte for byte.
-	Attributes      []AttributeOperationContract `json:"attributes"`
-	AuthorityLimits []string                     `json:"authorityLimits"`
+	Attributes []AttributeOperationContract `json:"attributes"`
+	// RelatedUpdateEffects is the operation-level related-update intent the World
+	// declares through EffectRule. Per-attribute facets carry the relation's
+	// on-delete (delete) policy only; an update-time related-row policy is not
+	// read out of that deletion policy.
+	RelatedUpdateEffects RelatedUpdateEffectsFacet `json:"relatedUpdateEffects"`
+	AuthorityLimits      []string                  `json:"authorityLimits"`
+}
+
+// RelatedUpdateEffectsFacet is the operation-level half of "related updates": the
+// EffectRule declarations whose OnCapability is the capability the operation is
+// bound to. It is an operation facet, not an attribute facet, because an
+// EffectRule declares what runs around a capability and does not name which
+// attribute change triggers it.
+type RelatedUpdateEffectsFacet struct {
+	State      string               `json:"state"`
+	Reason     string               `json:"reason,omitempty"`
+	ReasonCode string               `json:"reasonCode,omitempty"`
+	Rules      []DeclaredEffectRule `json:"rules,omitempty"`
+}
+
+// DeclaredEffectRule is one EffectRule as the contract reads it. It is copied from
+// the declaration; the contract does not claim the rule ran or was received.
+type DeclaredEffectRule struct {
+	ID            core.CanonicalID `json:"id"`
+	OnCapability  core.CanonicalID `json:"onCapability"`
+	Stage         string           `json:"stage,omitempty"`
+	EffectKind    string           `json:"effectKind"`
+	EffectData    core.CanonicalID `json:"effectData"`
+	ViaCapability core.CanonicalID `json:"viaCapability,omitempty"`
+	OnFailure     string           `json:"onFailure,omitempty"`
 }
 
 // AttributeOperationContract is the contract for one attribute of one operation.
@@ -67,14 +150,19 @@ type InitialValueFacet struct {
 	State  string `json:"state"`
 	Value  string `json:"value,omitempty"`
 	Source string `json:"source,omitempty"`
+	// Reason and ReasonCode are set when State is not-declared. The code is the
+	// machine-readable "why"; the reason is for people.
+	Reason     string `json:"reason,omitempty"`
+	ReasonCode string `json:"reasonCode,omitempty"`
 }
 
 // DerivationFacet states whether the World declares that the attribute's value is
 // computed from other values. No declaration states that today, so the facet
 // reports the gap instead of inventing a computation.
 type DerivationFacet struct {
-	State  string `json:"state"`
-	Reason string `json:"reason,omitempty"`
+	State      string `json:"state"`
+	Reason     string `json:"reason,omitempty"`
+	ReasonCode string `json:"reasonCode,omitempty"`
 }
 
 // RequiredFacet states the attribute is required and where that requirement comes
@@ -84,26 +172,34 @@ type RequiredFacet struct {
 	Required bool     `json:"required"`
 	State    string   `json:"state"`
 	Sources  []string `json:"sources,omitempty"`
+	// Reason and ReasonCode explain a not-required attribute; required=true has
+	// no gap to name because the sources say what asked for the value.
+	Reason     string `json:"reason,omitempty"`
+	ReasonCode string `json:"reasonCode,omitempty"`
 }
 
 // EditableFacet states whether this operation may write the attribute's stored
 // value. Editable=false does not mean a screen must not accept a value: a read
 // operation's key is typed by the caller although the operation writes nothing.
-// Reasons name the declarations that made the answer.
+// Reasons and ReasonCodes name the declarations that made the answer; the two
+// lists are aligned (Reasons[i] explains ReasonCodes[i]).
 type EditableFacet struct {
-	Editable bool     `json:"editable"`
-	State    string   `json:"state"`
-	Reasons  []string `json:"reasons,omitempty"`
+	Editable    bool     `json:"editable"`
+	State       string   `json:"state"`
+	Reasons     []string `json:"reasons,omitempty"`
+	ReasonCodes []string `json:"reasonCodes,omitempty"`
 }
 
 // SelectionRangeFacet states the value vocabulary the attribute's declared type
 // declares and the character limit the attribute declares. Both are declarations;
-// a missing one is "not-declared", not an empty allowed set.
+// a missing one is "not-declared", not an empty allowed set. ReasonCodes lists
+// which declaration is missing: a facet can miss the vocabulary and the width.
 type SelectionRangeFacet struct {
-	State     string   `json:"state"`
-	Values    []string `json:"values,omitempty"`
-	MaxLength *int     `json:"maxLength,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
+	State       string   `json:"state"`
+	Values      []string `json:"values,omitempty"`
+	MaxLength   *int     `json:"maxLength,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	ReasonCodes []string `json:"reasonCodes,omitempty"`
 }
 
 // ChecksFacet lists the operation's validation rules that name this attribute.
@@ -111,12 +207,15 @@ type SelectionRangeFacet struct {
 // attribute is the constrained one ("constrains") or the attribute whose value
 // the rule reads ("reads").
 type ChecksFacet struct {
-	State  string           `json:"state"`
-	Reason string           `json:"reason,omitempty"`
-	Rules  []AttributeCheck `json:"rules,omitempty"`
+	State      string           `json:"state"`
+	Reason     string           `json:"reason,omitempty"`
+	ReasonCode string           `json:"reasonCode,omitempty"`
+	Rules      []AttributeCheck `json:"rules,omitempty"`
 }
 
-// AttributeCheck is one validation rule as it touches one attribute.
+// AttributeCheck is one validation rule as it touches one attribute. Role is one
+// of the closed set constrains / reads: the attribute's own value is constrained,
+// or the attribute is read by the rule as the second subject.
 type AttributeCheck struct {
 	ID       core.CanonicalID `json:"id"`
 	Kind     string           `json:"kind"`
@@ -124,24 +223,34 @@ type AttributeCheck struct {
 	Role     string           `json:"role"`
 }
 
+const (
+	attributeCheckConstrains = "constrains"
+	attributeCheckReads      = "reads"
+)
+
 // RelatedUpdatesFacet states the related-row policy the World declares for
 // attributes that a Relation uses as a key. The World declares `on-delete` only:
 // it says what a related delete does, not what an update does. A relation with no
 // `on-delete` is carried with OnDeleteState "not-declared"; the facet is not
 // silently read as an empty policy.
 type RelatedUpdatesFacet struct {
-	State     string                 `json:"state"`
-	Reason    string                 `json:"reason,omitempty"`
-	Relations []RelationUpdatePolicy `json:"relations,omitempty"`
+	State       string                 `json:"state"`
+	Reason      string                 `json:"reason,omitempty"`
+	ReasonCodes []string               `json:"reasonCodes,omitempty"`
+	Relations   []RelationUpdatePolicy `json:"relations,omitempty"`
 }
 
-// RelationUpdatePolicy is one declared related-row policy for one relation.
+// RelationUpdatePolicy is one declared related-row policy for one relation. When
+// OnDeleteState is not-declared, OnDeleteReasonCode says which declaration is
+// missing; a relation without an on-delete policy is a stated gap, not an empty
+// policy that reads like "nothing happens on delete".
 type RelationUpdatePolicy struct {
-	Relation      core.CanonicalID `json:"relation"`
-	Target        core.CanonicalID `json:"target"`
-	Cardinality   string           `json:"cardinality,omitempty"`
-	OnDelete      string           `json:"onDelete,omitempty"`
-	OnDeleteState string           `json:"onDeleteState"`
+	Relation           core.CanonicalID `json:"relation"`
+	Target             core.CanonicalID `json:"target"`
+	Cardinality        string           `json:"cardinality,omitempty"`
+	OnDelete           string           `json:"onDelete,omitempty"`
+	OnDeleteState      string           `json:"onDeleteState"`
+	OnDeleteReasonCode string           `json:"onDeleteReasonCode,omitempty"`
 }
 
 // AttributeContractAuthorityLimits is the fixed set of statements this derivation
@@ -153,7 +262,9 @@ func AttributeContractAuthorityLimits() []string {
 		"attribute-contract-is-not-execution-authority",
 		"initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value",
 		"not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden",
+		"reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract",
 		"related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it",
+		"related-update-effects-are-declared-intent-not-proof-that-a-provider-ran-them",
 	}
 }
 
@@ -200,9 +311,10 @@ func attributeContractFor(world ir.World, contract OperationContract, data seman
 	}
 	ids = dedupeIDs(ids)
 	out := &AttributeContract{
-		SchemaVersion:   AttributeContractSchemaVersion,
-		Effect:          "read-only",
-		AuthorityLimits: AttributeContractAuthorityLimits(),
+		SchemaVersion:        AttributeContractSchemaVersion,
+		Effect:               "read-only",
+		RelatedUpdateEffects: relatedUpdateEffectsFacet(world, contract.Binding),
+		AuthorityLimits:      AttributeContractAuthorityLimits(),
 	}
 	for _, attributeID := range ids {
 		attribute, ok := attributes[attributeID]
@@ -242,7 +354,11 @@ func attributeContractFor(world ir.World, contract OperationContract, data seman
 // other pointer is "declared".
 func initialValueFacet(attribute semantic.Attribute) InitialValueFacet {
 	if attribute.Value == nil {
-		return InitialValueFacet{State: attributeFacetNotDeclared}
+		return InitialValueFacet{
+			State:      attributeFacetNotDeclared,
+			Reason:     "the attribute declares no value clause, so there is no initial value to propose",
+			ReasonCode: reasonNoValueClause,
+		}
 	}
 	if *attribute.Value == "" {
 		return InitialValueFacet{State: attributeFacetExplicitEmpty, Source: "attribute-value-clause"}
@@ -255,8 +371,9 @@ func initialValueFacet(attribute semantic.Attribute) InitialValueFacet {
 // derivation does not guess one from the presence of a rule or an operator.
 func derivationFacet() DerivationFacet {
 	return DerivationFacet{
-		State:  attributeFacetNotDeclared,
-		Reason: "no declaration states that this attribute's value is computed from other values; a rule that checks a value is not a declaration that computes it",
+		State:      attributeFacetNotDeclared,
+		Reason:     "no declaration states that this attribute's value is computed from other values; a rule that checks a value is not a declaration that computes it",
+		ReasonCode: reasonNoDerivationDeclaration,
 	}
 }
 
@@ -274,11 +391,13 @@ func requiredFacet(attribute semantic.Attribute, input ContractField, key bool) 
 	if key {
 		sources = append(sources, "business-key")
 	}
-	return RequiredFacet{
-		Required: len(sources) > 0,
-		State:    attributeFacetDeclared,
-		Sources:  sources,
+	required := len(sources) > 0
+	facet := RequiredFacet{Required: required, State: attributeFacetDeclared, Sources: sources}
+	if !required {
+		facet.Reason = "neither the attribute, the operation input, nor the business key requires this attribute"
+		facet.ReasonCode = reasonNoRequirementDeclaration
 	}
+	return facet
 }
 
 // editableFacet states whether the operation may write the attribute's stored
@@ -286,38 +405,38 @@ func requiredFacet(attribute semantic.Attribute, input ContractField, key bool) 
 // update writes only the attributes its derived scope names (never the business
 // key). An immutable attribute is never written, whatever the operation kind.
 func editableFacet(attribute semantic.Attribute, contract OperationContract, attributeID core.CanonicalID, key bool, inputs map[core.CanonicalID]ContractField, scope map[core.CanonicalID]bool) EditableFacet {
-	var reasons []string
+	var reasons, codes []string
 	editable := true
-	if attribute.Immutable {
+	deny := func(reason, code string) {
 		editable = false
-		reasons = append(reasons, "the attribute is declared immutable")
+		reasons = append(reasons, reason)
+		codes = append(codes, code)
+	}
+	if attribute.Immutable {
+		deny("the attribute is declared immutable", reasonImmutableAttribute)
 	}
 	switch contract.Kind {
 	case "read":
-		editable = false
-		reasons = append(reasons, "the operation only reads; it declares no write")
+		deny("the operation only reads; it declares no write", reasonReadOperationWritesNothing)
 	case "update":
 		if key {
-			editable = false
-			reasons = append(reasons, "the business key identifies the row; an update does not change it")
+			deny("the business key identifies the row; an update does not change it", reasonBusinessKeyNotAnEdit)
 		}
-		switch {
-		case contract.UpdateScope == nil || !contract.UpdateScope.Derived:
-			if editable {
-				editable = false
-				reasons = append(reasons, "the contract derives no update scope, so no attribute is stated as writable")
-			}
-		case !scope[attributeID]:
-			if editable {
-				editable = false
-				reasons = append(reasons, "the derived update scope does not name this attribute")
+		// A key is already not an edit; the scope gap is reported only for the
+		// attributes whose editability would otherwise be read as allowed.
+		if editable {
+			switch {
+			case contract.UpdateScope == nil || !contract.UpdateScope.Derived:
+				deny("the contract derives no update scope, so no attribute is stated as writable", reasonNoUpdateScope)
+			case !scope[attributeID]:
+				deny("the derived update scope does not name this attribute", reasonAttributeNotInUpdateScope)
 			}
 		}
 	}
 	if len(reasons) == 0 {
-		reasons = nil
+		reasons, codes = nil, nil
 	}
-	return EditableFacet{Editable: editable, State: attributeFacetDeclared, Reasons: reasons}
+	return EditableFacet{Editable: editable, State: attributeFacetDeclared, Reasons: reasons, ReasonCodes: codes}
 }
 
 // selectionRangeFacet reads the declared value vocabulary of the attribute's type
@@ -337,6 +456,7 @@ func selectionRangeFacet(attribute semantic.Attribute, values map[core.Canonical
 	}
 	if facet.State == attributeFacetNotDeclared {
 		facet.Reason = "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared"
+		facet.ReasonCodes = []string{reasonNoValueVocabulary, reasonNoMaxLength}
 	}
 	return facet
 }
@@ -349,21 +469,22 @@ func checksFacet(contract OperationContract, attributeID core.CanonicalID) Check
 	var rules []AttributeCheck
 	for _, rule := range contract.Rules {
 		if rule.Attribute == attributeID {
-			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: "constrains"})
+			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: attributeCheckConstrains})
 			continue
 		}
 		if rule.Compared == attributeID {
-			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: "reads"})
+			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: attributeCheckReads})
 			continue
 		}
 		if rule.GroupBy == attributeID {
-			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: "reads"})
+			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: attributeCheckReads})
 		}
 	}
 	if len(rules) == 0 {
 		return ChecksFacet{
-			State:  attributeFacetNotDeclared,
-			Reason: "no validation rule the operation must satisfy names this attribute",
+			State:      attributeFacetNotDeclared,
+			Reason:     "no validation rule the operation must satisfy names this attribute",
+			ReasonCode: reasonNoCheckRule,
 		}
 	}
 	sort.Slice(rules, func(i, j int) bool {
@@ -397,6 +518,7 @@ func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) Relat
 				policy.OnDeleteState = attributeFacetDeclared
 			} else {
 				policy.OnDeleteState = attributeFacetNotDeclared
+				policy.OnDeleteReasonCode = reasonNoOnDeletePolicy
 			}
 			relations = append(relations, policy)
 			break
@@ -404,8 +526,9 @@ func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) Relat
 	}
 	if len(relations) == 0 {
 		return RelatedUpdatesFacet{
-			State:  attributeFacetNotDeclared,
-			Reason: "no relation of this data declares this attribute as a key, so no related-row policy names it",
+			State:       attributeFacetNotDeclared,
+			Reason:      "no relation of this data declares this attribute as a key, so no related-row policy names it",
+			ReasonCodes: []string{reasonNoRelationKey},
 		}
 	}
 	declared := false
@@ -417,12 +540,55 @@ func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) Relat
 	}
 	state := attributeFacetNotDeclared
 	reason := "the relation(s) using this attribute as a key declare no on-delete policy; the facet states that gap instead of an empty policy"
+	var codes []string
 	if declared {
 		state = attributeFacetDeclared
 		reason = ""
+	} else {
+		codes = []string{reasonNoOnDeletePolicy}
 	}
 	sort.Slice(relations, func(i, j int) bool { return relations[i].Relation < relations[j].Relation })
-	return RelatedUpdatesFacet{State: state, Reason: reason, Relations: relations}
+	return RelatedUpdatesFacet{State: state, Reason: reason, ReasonCodes: codes, Relations: relations}
+}
+
+// relatedUpdateEffectsFacet reads the EffectRule declarations bound to the
+// capability the operation runs through. An operation with no binding, or a
+// binding with no rule, states the gap with a reason code instead of an empty
+// list: an empty list would read like "this operation has no related effects".
+func relatedUpdateEffectsFacet(world ir.World, binding string) RelatedUpdateEffectsFacet {
+	if binding == "" {
+		return RelatedUpdateEffectsFacet{
+			State:      attributeFacetNotDeclared,
+			Reason:     "the operation declares no bound capability, so no effect rule can be read for it",
+			ReasonCode: reasonNoBoundCapability,
+		}
+	}
+	var rules []DeclaredEffectRule
+	for _, namespace := range world.Semantics {
+		for _, rule := range namespace.EffectRules {
+			if string(rule.OnCapability) != binding {
+				continue
+			}
+			rules = append(rules, DeclaredEffectRule{
+				ID:            rule.ID,
+				OnCapability:  rule.OnCapability,
+				Stage:         rule.Stage,
+				EffectKind:    string(rule.EffectKind),
+				EffectData:    rule.EffectData,
+				ViaCapability: rule.ViaCapability,
+				OnFailure:     rule.OnFailure,
+			})
+		}
+	}
+	if len(rules) == 0 {
+		return RelatedUpdateEffectsFacet{
+			State:      attributeFacetNotDeclared,
+			Reason:     "the bound capability declares no effect rule, so no related-update intent names this operation",
+			ReasonCode: reasonNoEffectRuleForOperation,
+		}
+	}
+	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
+	return RelatedUpdateEffectsFacet{State: attributeFacetDeclared, Rules: rules}
 }
 
 // attributeContractFacets indexes the contract's attributes for consumers that
