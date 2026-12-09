@@ -52,6 +52,8 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。`-read`は取引を持たない読取境界に同じ基盤を適用する例で、既存境界が包まない場合はGuard拒否のコードと分類がそのまま残ることを示す。
 
+`internal/concern/securityguard`は、既存の認証・認可capability adapter（`security.authenticate`／`security.authorize`の`capabilityinvoke.Adapter`）を`concern.Handler`にする。判断はadapterが行い、このパッケージは判定しない。正常な拒否は業務拒否（既定コード`CONCERN_AUTHENTICATION_DENIED`／`CONCERN_AUTHORIZATION_DENIED`）、判断を完了できない場合は技術的失敗（`CONCERN_SECURITY_DECISION_FAILED`）として区別する。`reference/legacy-auth`のfixtureを使った実Adapterの統合試験がある。
+
 `internal/concern/sinkjsonl`は、記録をJSON Linesへ保存するSinkである。既存の`internal/jsonl`（追記専用・所有者限定のファイルモード・欠損行はエラーで先行行を返す）を再利用し、新しい追記ループを作らない。保存された行は証拠であり意味ではない。
 
 ## 限界（自己申告）
@@ -69,6 +71,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
+- `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成
 
 ```bash
 go test ./internal/concern/... ./tools/reference-concern-chain/

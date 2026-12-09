@@ -219,21 +219,28 @@ func TestTheReadModeAppliesAuthenticationAndObserversWithoutATransaction(t *test
 	}
 }
 
-func TestTheReadModeGuardRefusalIsNotRewrapped(t *testing.T) {
-	code, output, _ := execute(t, "-read", "-refuse")
+func TestTheReadModeUsesTheExistingAuthenticationAdapterForItsDecision(t *testing.T) {
+	code, output, stderr := execute(t, "-read", "-credential", "wrong")
 	if code != 1 {
-		t.Fatalf("run(-read -refuse) exit = %d, want 1", code)
+		t.Fatalf("run(-read -credential wrong) exit = %d, want 1 (stderr: %s)", code, stderr)
 	}
 	if output.Failure == nil {
-		t.Fatal("run(-read -refuse) reported no failure")
+		t.Fatal("run(-read -credential wrong) reported no failure")
 	}
-	// The read path has no existing boundary that wraps the executor, so the
-	// guard's own code is the reported code: no COMMAND_EXECUTION_FAILED layer.
+	// No existing boundary wraps this read path, so the guard refusal is the
+	// reported code; the existing authentication adapter's denial is the cause.
 	if output.Failure.Code != "CONCERN_GUARD_REFUSED" {
-		t.Fatalf("failure code = %q, want CONCERN_GUARD_REFUSED without an outer command wrapper", output.Failure.Code)
+		t.Fatalf("failure code = %q, want CONCERN_GUARD_REFUSED", output.Failure.Code)
 	}
 	if output.Failure.Kind != "business_rejection" {
 		t.Fatalf("failure kind = %q, want business_rejection", output.Failure.Kind)
+	}
+	codes := causeCodes(output.Failure)
+	if !containsCode(codes, "CONCERN_AUTHENTICATION_DENIED") {
+		t.Fatalf("failure cause chain = %v, want the existing adapter's denial", codes)
+	}
+	if !strings.Contains(output.Failure.Cause.Message, "credential_mismatch") {
+		t.Fatalf("the adapter's denial reason is not in the message: %q", output.Failure.Cause.Message)
 	}
 	if output.ReadRows != 0 {
 		t.Fatalf("readRows = %d, want 0: a refused guard runs before the read", output.ReadRows)
@@ -244,5 +251,18 @@ func TestTheReadModeGuardRefusalIsNotRewrapped(t *testing.T) {
 	}
 	if got["read-audit"] != "not-reached" {
 		t.Fatalf("read-audit status = %q, want not-reached", got["read-audit"])
+	}
+}
+
+func TestTheReadModeCarriesTheLockedAccountReasonFromTheAdapter(t *testing.T) {
+	code, output, _ := execute(t, "-read", "-login", "legacy-order-locked", "-credential", "locked-secret")
+	if code != 1 {
+		t.Fatalf("run(-read locked) exit = %d, want 1", code)
+	}
+	if output.Failure == nil || output.Failure.Cause == nil {
+		t.Fatal("run(-read locked) reported no failure cause")
+	}
+	if !strings.Contains(output.Failure.Cause.Message, "account_locked") {
+		t.Fatalf("the adapter's locked-account reason is not in the message: %q", output.Failure.Cause.Message)
 	}
 }

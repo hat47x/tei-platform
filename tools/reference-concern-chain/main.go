@@ -1,6 +1,13 @@
 // Command reference-concern-chain runs one command boundary through the
 // cross-cutting concern chain and prints the records the chain produced.
 //
+// The read mode (-read) uses the existing legacy authentication adapter
+// (internal/security/legacyauth) as the concern handler: the guard delegates the
+// decision to the same adapter a Host would use for security.authenticate, and
+// this tool does not decide credentials itself. The fixtures are the synthetic
+// reference values in reference/legacy-auth; they are not production
+// credentials.
+//
 // It is a reference tool, not a product entry point. Its purpose is to show,
 // with a runnable program rather than a test-only fixture, that the concerns
 // attach to an existing command boundary without changing it:
@@ -32,15 +39,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"tei/internal/application"
 	"tei/internal/command"
 	"tei/internal/concern"
 	"tei/internal/concern/commandwrap"
+	"tei/internal/concern/securityguard"
 	"tei/internal/core"
 	"tei/internal/failure"
 	"tei/internal/ir"
+	"tei/internal/security/legacyauth"
 	"tei/internal/semantic"
 )
 
@@ -55,11 +65,18 @@ func run(stdout, stderr io.Writer, args []string) int {
 	refuse := flags.Bool("refuse", false, "make the guard refuse before the effect or the read")
 	failObserver := flags.Bool("fail-observer", false, "make the required audit observer fail after the commit")
 	readMode := flags.Bool("read", false, "demonstrate a read boundary: authentication, audit and metrics, with no transaction")
+	login := flags.String("login", "legacy-order-editor", "read mode: login identity presented to the existing authentication adapter")
+	credential := flags.String("credential", "editor-secret", "read mode: synthetic reference credential presented to the adapter")
+	authDir := flags.String("legacy-auth-dir", "reference/legacy-auth", "directory holding the legacy authentication fixtures")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if *readMode {
-		return runRead(stdout, stderr, *refuse)
+		return runRead(stdout, stderr, readOptions{
+			login:      *login,
+			credential: *credential,
+			fixtureDir: *authDir,
+		})
 	}
 
 	world := referenceWorld()
@@ -160,8 +177,8 @@ func describeFailure(err error) *failureSummary {
 // This is the generic engine path, not the command adapter. There is no existing
 // command boundary to wrap, so a guard refusal keeps its own code and
 // classification instead of being re-wrapped as COMMAND_EXECUTION_FAILED.
-func runRead(stdout, stderr io.Writer, refuse bool) int {
-	plan, err := buildReadPlan(refuse)
+func runRead(stdout, stderr io.Writer, options readOptions) int {
+	plan, err := buildReadPlan(options)
 	if err != nil {
 		fmt.Fprintf(stderr, "concern plan: %v\n", err)
 		return 1
@@ -171,7 +188,7 @@ func runRead(stdout, stderr io.Writer, refuse bool) int {
 	var rows []string
 	_, readErr := engine.Run(context.Background(), concern.Operation{
 		Name:  "read/order_entry.recent_orders",
-		Reads: map[string]string{"from": "2026-09-01"},
+		Reads: map[string]string{"from": "2026-09-01", "login": options.login, "credential": options.credential},
 	}, func(context.Context) (concern.Outcome, error) {
 		read, err := readRecentOrders()
 		if err != nil {
@@ -200,12 +217,50 @@ func readRecentOrders() ([]string, error) {
 	return []string{"1001", "1002"}, nil
 }
 
+// readOptions is what the read mode presents to the existing authentication
+// adapter.
+type readOptions struct {
+	login      string
+	credential string
+	fixtureDir string
+}
+
+// resolveFixtureDir finds the fixture directory. The default is relative to the
+// repository root; a test runs with the package directory as its working
+// directory, so the same name is also tried one directory family up.
+func resolveFixtureDir(dir string) string {
+	if _, err := os.Stat(dir); err == nil {
+		return dir
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", dir)); err == nil {
+		return filepath.Join("..", "..", dir)
+	}
+	return dir
+}
+
 // buildReadPlan declares the read plan: authentication before the read, an audit
 // record and metrics after it, and no transaction (a read opens none).
-func buildReadPlan(refuse bool) (concern.Plan, error) {
-	authenticationErr := error(nil)
-	if refuse {
-		authenticationErr = referenceRefusal{code: "REFERENCE_AUTHENTICATION_REFUSED"}
+//
+// The authentication guard is backed by the existing legacy authentication
+// adapter. The plan does not carry a reference credential check of its own.
+func buildReadPlan(options readOptions) (concern.Plan, error) {
+	store, err := legacyauth.LoadFixtureStore(filepath.Join(resolveFixtureDir(options.fixtureDir), "users.json"))
+	if err != nil {
+		return concern.Plan{}, err
+	}
+	authentication := securityguard.Authentication(
+		legacyauth.Adapter{Store: store, Verifier: referenceCredentialVerifier{}},
+		legacyauth.AuthenticationCapability,
+		"authenticated",
+		func(operation concern.Operation) (any, error) {
+			return legacyauth.Input{LoginID: operation.Reads["login"], Credential: operation.Reads["credential"]}, nil
+		},
+	)
+	authentication.DenialReason = func(payload any) string {
+		if denial, ok := payload.(legacyauth.AuthenticationDenial); ok {
+			return denial.Reason
+		}
+		return ""
 	}
 	return concern.Resolve([]concern.Contribution{
 		{
@@ -216,7 +271,7 @@ func buildReadPlan(refuse bool) (concern.Plan, error) {
 			Order:    0,
 			Required: true,
 			Contract: "tei.concern/v1",
-			Handler:  concern.HandlerFunc(staticHandler("subject-verified", authenticationErr, "")),
+			Handler:  authentication,
 		},
 		{
 			ID:       "read-audit",
@@ -354,6 +409,22 @@ func buildPlan(refuse, failObserver bool) (concern.Plan, error) {
 			Handler:  concern.HandlerFunc(staticHandler("delivered", nil, concern.DeliveryNotAttempted)),
 		},
 	})
+}
+
+// referenceCredentialVerifier checks the synthetic reference credentials the
+// fixture users declare by credential_ref. It is a reference adapter for the
+// fixtures, not a production credential check.
+type referenceCredentialVerifier struct{}
+
+func (referenceCredentialVerifier) Verify(_ context.Context, credentialRef, presented string) (bool, error) {
+	expected := map[string]string{
+		"credential-ref://legacy/order-editor":   "editor-secret",
+		"credential-ref://legacy/order-viewer":   "viewer-secret",
+		"credential-ref://legacy/order-locked":   "locked-secret",
+		"credential-ref://legacy/order-disabled": "disabled-secret",
+	}
+	value, known := expected[credentialRef]
+	return known && value == presented, nil
 }
 
 // staticHandler builds a handler that reports a fixed answer.

@@ -7,6 +7,7 @@ go run ./tools/reference-concern-chain              # 成功
 go run ./tools/reference-concern-chain -refuse      # 必須Guardが効果の前に拒否
 go run ./tools/reference-concern-chain -fail-observer # Commit後の必須Observerが失敗
 go run ./tools/reference-concern-chain -read              # 取引を持たない読取境界（認証・監査・計測）
+go run ./tools/reference-concern-chain -read -credential wrong   # 既存認証adapterの拒否（理由つき）
 ```
 
 ## 何を確かめるか
@@ -21,13 +22,15 @@ go run ./tools/reference-concern-chain -read              # 取引を持たな�
 | 失敗 | Guard拒否は`COMMAND_EXECUTION_FAILED`の原因に`CONCERN_GUARD_REFUSED`として残る（既存境界の包み方を変えない） |
 | 観測失敗 | Commit後のObserver失敗はCommitを取り消さず、`CONCERN_OBSERVER_FAILED`として`lookup_first`で返る |
 | 読取境界（`-read`） | 取引を宣言しない。認証Guardが読取の前に走り、監査・計測Observerが後に走る。既存境界が包まないため、拒否コードは`CONCERN_GUARD_REFUSED`のまま（`COMMAND_EXECUTION_FAILED`の外皮が付かない） |
+| 既存認証adapterの再利用（`-read`） | 認証Guardは既存の`internal/security/legacyauth` Adapterへ判断を委譲する。正しい合成Credentialは`authenticated`、誤りは`CONCERN_AUTHENTICATION_DENIED`（adapterの理由`credential_mismatch`付き）、ロック済みaccountは`account_locked`を保持する。fixtureは`reference/legacy-auth`の合成値で本番Credentialではない |
 
 ## 何を確かめないか
 
 - 実PostgreSQL・実通知配送（SMTP・webhook）・外部計測（OTel等）は**未接続**。`World`と`ReferenceExecutor`は合成で、記録は「貢献が報告したこと」であって、DBが変わった証明ではない
 - 記録の永続化は`captureSink`（プロセス内）。実ファイル・DBへの保存は未接続
 - 実`tei`CLI経路への組込みではない。`command.Invoker`の合成を正しく包むことの参照実証である
-- 認証・認可の実判定は行わない。`ReferenceAuthorizer`は明示的な参照許可であり、本番認可ではない
+- 認証・認可の実判定は既存adapterへ委譲するが、adapter自体は参照用（`reference/legacy-auth`の合成Credential、`ReferenceAuthorizer`）であり、本番の認証・認可ではない
+- 実DB・実通知・外部計測へは未接続
 - 利用者・テナント・現在Grantの評価は行わない
 
 ## 出力
