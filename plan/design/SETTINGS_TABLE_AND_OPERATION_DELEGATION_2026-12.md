@@ -272,3 +272,16 @@
 - 標準メッセージと多言語拡張：[標準メッセージとローカライズのプラグイン分離](STANDARD_MESSAGE_AND_LOCALIZATION_PLUGIN_2026-10.md)
 - 環境と権限：`internal/environment`、[権限の適用計画](PERMISSION_ADOPTION_PLAN_2026-11.md)
 - 設定源・Source 保持・監査・原子性：`internal/usersetting`、`internal/plugin/management`（プラグイン管理側の類似判断）
+
+## 10. 配置の構成観測との照合（2026-12-09、読取り専用の増分）
+
+`tei settings-status` は、`owner=environment` の設定表の構造と、呼び手が集めた**配置構成の観測**を、生成アプリと同じ起動時検査（`internal/settingstartup`）に通し、所見と行為候補を返す。起動時検査を再実装しない。
+
+- **観測は呼び手が渡す。** `-values <file>` は名前→本文のJSONオブジェクト。CLIプロセス自身の環境は、配置先の環境ではないため読まない。
+- **値は応答に出さない。** 観測は名前の有無だけを検査へ渡し（本文は空にして渡す）、所見・応答・診断に値の本文を含めない。秘密が応答へ漏れる経路を作らない。
+- **所見の種類**は `missing-required`・`secret-stated-non-secretly`（経路が `handle`／`file` でない）・`duplicate-setting-declaration`・`settings-check-unreadable`（宣言自体を検査できない）・`undeclared-value`（観測が宣言外の名前を述べた。ただし起動時検査は既定でこれを拒否しないため、通常は `observed.undeclared[]` に列挙するだけで所見にしない）。
+- **状態**は `resolved`・`refused`・`nothing-to-check`・`unchecked`。`unchecked` は Workspace を見なかった場合であり、合格ではない。`resolved` は観測された構成で検査を通ったことだけを言い、配置の健全性・アプリの起動・秘密の実値の一致ではない。
+- **行為候補**は配置側または宣言側の行為であり、この読み取りは実行しない。`provide-required-setting`・`deliver-secret-through-allowed-channel`・`fix-duplicate-setting-declaration`・`remove-or-declare-value`。宣言を検査できない場合は候補を導けない理由を返す。
+- **限界:** 起動時検査は必須不足を先に一つの拒否として返すため、必須不足がある構成では他の規則の失敗を列挙しない（応答の `unchecked` に明記）。型の一致（宣言された型に対する値の型検査）はこの読み取りの範囲外であり、値の本文を読まないので型を検査できない。
+
+**検証:** 合成Workspaceの設定表と観測ファイルで、解決・必須不足・秘密経路・重複宣言・未宣言名・検査不能・不正な観測（配列／null／二文書／非文字列）を固定した。値が応答に現れないことも試験で固定する。**実配置先の環境・秘密管理・生成アプリの起動は確認していない。**
