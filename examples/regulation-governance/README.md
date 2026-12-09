@@ -87,6 +87,19 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 
 出力は `governance.regulation_applies	row 3	answer "not-applies"` です。
 
+複数の記録をまとめて当てるときは `-records` に記録のJSON配列を渡します。応答は
+既存の `tei.cli.decide/v1` 封筒で、`authorityLimits` には次の非主張が入ります。
+
+- 答えは判断であり実行許可ではない（`isApproval=false`）
+- 承認権限・署名・Host認可はそれぞれのOwnerのもの
+- 読めなかった記録は `undecided` のままで、「義務なし」ではない
+
+`-records` の入力は**事実**（true/false）です。記録の日付・承認・範囲から事実を
+導く宣言はまだ製品に無く、その入口の設計判断は
+[#8020](https://github.com/hat47x/tei-platform/issues/8020)・
+[PR #8114](https://github.com/hat47x/tei-platform/pull/8114)（設計判断）が持ちます。
+実DBの行から事実を導く経路は次の節の `tei view -environment` です。
+
 `validate` を通して記録の形を確かめ、`decide` で一枚の記録への答えを見たあと、
 複数の記録・規程変更・承認の状態遷移を扱うには参照実装を使います。
 
