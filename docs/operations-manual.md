@@ -1,4 +1,4 @@
-﻿# 運用手順書を知識資産として扱う（`tei operations-manual`）
+# 運用手順書を知識資産として扱う（`tei operations-manual`）
 
 運用手順書・運用マニュアルを、設計情報と突き合わせて使うための読み取り専用コマンドである。設計は[運用手順書を知識資産として扱う設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)を参照。
 
@@ -65,6 +65,26 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+## 規程ガバナンスと突き合わせる（`-governance-workspace`）
+
+承認・期限付き例外・統制の手順は、TEIのApplication操作ではなく**規程ガバナンスの記録**である。任意の `-governance-workspace` を渡すと、規程の意味モデル・決定表・規則を二つ目の読みとして照合する。
+
+```bash
+tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace> -governance-workspace <規程のWorkspace>
+```
+
+- `decision:<operator-id>`: 決定表を名指す。決定表は operator ID で宣言される（例: `governance.exception_coverage`）。
+- `rule:<validation-id>`: 比較対象 Workspace と規程 Workspace の両方から解決する。`citation.declaredIn` がどちらで宣言されたかを示す。
+- `approval:`・`exception:`・`control:`: 規程ガバナンスが**記録**として述べるが実行可能な subject ではない運用。`undeclared-control-step` の候補になり、「統制の根拠を宣言するか、TEI の外の運用として記録するか」を人に委ねる。
+
+| 結果 | 意味 |
+| --- | --- |
+| `unresolved-decision` | 名指した決定表をどの読みも宣言しない。`-governance-workspace` 未指定なら「読んでいない」と明示する |
+| `governance-decision-gap` | 規程 Workspace が宣言した決定表を、どの手順も名指さない（手順を足す候補点。欠陥判定ではない） |
+
+`-governance-workspace` を渡さない場合、出力の `notEvaluated` に `governance-not-read` が入り、決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
+
+**この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない。`approval` などの step を「承認済み」と読まない。決定表の評価もこのコマンドでは実行しない。
 ## SHO の手順書も同じ形で読める
 
 SHO の `docs/sho-authoring-walkthrough-2026-12.md` は、SHO リポジトリの `test/runbook.test.cjs` が手順を順に実行して主張を検証している実行可能な手順書である。同じ手順を `tei-ops-step` に写した例が `testdata/operations-manual/sho-walkthrough/sho-walkthrough.ops.md` で、`internal/opsmanual/check_sho_test.go` が次を固定している。

@@ -68,13 +68,41 @@ const (
 	// ActionJob names a scheduled or batch action (`job:<key>`). TEI
 	// declares no subject for it.
 	ActionJob ActionKind = "job"
+	// ActionDecision names a declared decision table (`decision:<operator-id>`).
+	// A decision table is declared by the operator its rows answer for, so the
+	// reference is an operator ID and the table is read from the Workspace that
+	// declares it.
+	ActionDecision ActionKind = "decision"
+	// ActionApproval names an approval action (`approval:<key>`). TEI's
+	// regulation-governance model records approvals as data, not as an
+	// executable subject, so this is practice the manual records.
+	ActionApproval ActionKind = "approval"
+	// ActionException names a time-boxed exception action (`exception:<key>`).
+	// It is practice: the governance model declares the record's shape and the
+	// coverage decision, not a subject an operation runs.
+	ActionException ActionKind = "exception"
+	// ActionControl names a control action (`control:<key>`). It is practice:
+	// a control is a declared record with an evidence class and approval role,
+	// not an operation the manual can name.
+	ActionControl ActionKind = "control"
 )
+
+// isGovernancePractice reports whether an action kind is one the regulation
+// governance model describes as a record rather than an executable subject.
+// The manual may perform it; TEI cannot confirm it.
+func (k ActionKind) isGovernancePractice() bool {
+	switch k {
+	case ActionApproval, ActionException, ActionControl:
+		return true
+	}
+	return false
+}
 
 // teiSubjectKinds are the action kinds that must resolve to a declared TEI
 // subject. The others are practice the manual records but TEI does not model.
 func (k ActionKind) isTEISubject() bool {
 	switch k {
-	case ActionOperation, ActionQuery, ActionRule:
+	case ActionOperation, ActionQuery, ActionRule, ActionDecision:
 		return true
 	}
 	return false
@@ -660,11 +688,11 @@ func rowCells(cells []string, headers map[int]string) (map[string]string, cellEr
 func parseAction(raw string) (Action, string) {
 	parts := strings.SplitN(strings.TrimSpace(raw), ":", 2)
 	if len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
-		return Action{}, "the action must be written <kind>:<target> (operation, query, rule, manual, screen, ui or job)"
+		return Action{}, "the action must be written <kind>:<target> (operation, query, rule, decision, approval, exception, control, manual, screen, ui or job)"
 	}
 	kind, target := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 	switch ActionKind(kind) {
-	case ActionOperation, ActionQuery, ActionRule, ActionManual, ActionScreen, ActionUI, ActionJob:
+	case ActionOperation, ActionQuery, ActionRule, ActionDecision, ActionApproval, ActionException, ActionControl, ActionManual, ActionScreen, ActionUI, ActionJob:
 		return Action{Kind: ActionKind(kind), Target: target}, ""
 	}
 	return Action{}, "the action kind " + kind + " is not one the manual reader knows"
@@ -727,7 +755,7 @@ func proseMentions(path string, line int, procedure, raw string) []ProseMention 
 			continue
 		}
 		kind, reference := "", written
-		for _, explicit := range []string{"operation:", "query:", "rule:"} {
+		for _, explicit := range []string{"operation:", "query:", "rule:", "decision:"} {
 			if strings.HasPrefix(written, explicit) {
 				kind = strings.TrimSuffix(explicit, ":")
 				reference = strings.TrimSpace(strings.TrimPrefix(written, explicit))

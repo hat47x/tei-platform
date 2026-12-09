@@ -1,4 +1,4 @@
-package main
+﻿package main
 
 import (
 	"flag"
@@ -64,7 +64,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"messages":          {"workspace"},
 	"source-index":      {"workspace", "subject-kind", "subject-id"},
 	"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
-	"operations-manual": {"root", "workspace"},
+	"operations-manual": {"root", "workspace", "governance-workspace"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
 		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",
@@ -286,7 +286,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"expected-bundle-revision": true,
 	},
 	"operations-manual": {
-		"root": true, "workspace": true,
+		"root": true, "workspace": true, "governance-workspace": true,
 	},
 	"source-index": {
 		"workspace": true, "subject-kind": true, "subject-id": true,
@@ -355,3 +355,4 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "environment": true, "plugin-lock": true,
 	},
 }
+

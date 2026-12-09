@@ -26,6 +26,14 @@ type Citation struct {
 	Pattern       string   `json:"pattern,omitempty"`
 	Data          string   `json:"data,omitempty"`
 	Query         string   `json:"query,omitempty"`
+	// SourceFile is the Workspace-relative Source that declares the subject,
+	// when the declaring read carries one (a decision table names its file).
+	SourceFile string `json:"sourceFile,omitempty"`
+	// DeclaredIn names which of the two reads declared the subject:
+	// "workspace" for the compared Workspace, "governance" for the optional
+	// regulation-governance Workspace. An assistant that cites a rule must be
+	// able to tell the two apart.
+	DeclaredIn string `json:"declaredIn,omitempty"`
 }
 
 // StepContext is one step plus what it cites.
@@ -197,10 +205,32 @@ func citationFor(design Design, manual Manual, step Step) Citation {
 		}
 		return citation
 	case ActionRule:
-		citation.Declared = design.validations[step.Action.Target]
-		if !citation.Declared {
+		citation.Declared = ruleDeclared(design, step.Action.Target)
+		switch {
+		case !citation.Declared:
 			citation.Detail = "no World source declares a validation of this id"
+		case design.governanceRules[step.Action.Target] && !design.validations[step.Action.Target]:
+			citation.DeclaredIn = "governance"
+		default:
+			citation.DeclaredIn = "workspace"
 		}
+		return citation
+	case ActionDecision:
+		file, declared := design.governanceDecisions[step.Action.Target]
+		citation.Declared = declared
+		if !declared {
+			if design.Governance == nil {
+				citation.Detail = "no governance Workspace was read, so decision tables are unknown rather than absent"
+			} else {
+				citation.Detail = "the governance Workspace declares no decision table for this operator ID"
+			}
+			return citation
+		}
+		citation.DeclaredIn = "governance"
+		citation.SourceFile = file
+		return citation
+	case ActionApproval, ActionException, ActionControl:
+		citation.Detail = "the regulation governance model declares approvals, exceptions and controls as records, not as an executable subject; the manual records practice here"
 		return citation
 	}
 	citation.Detail = "this action kind is not a declared TEI subject; it is operation practice the manual records"
@@ -235,6 +265,17 @@ func contextNotDerived(reading Reading, design Design) []NotDerived {
 		details = append(details, NotDerived{
 			Code:   "operation-outcomes-not-declared",
 			Detail: "the following operations declare no confirmed business outcome: " + strings.Join(keys, "; "),
+		})
+	}
+	if design.Governance == nil {
+		details = append(details, NotDerived{
+			Code:   "governance-not-read",
+			Detail: "no regulation-governance Workspace was read; approvals, time-boxed exceptions, controls and decision tables are unknown rather than absent",
+		})
+	} else {
+		details = append(details, NotDerived{
+			Code:   "governance-execution-not-observed",
+			Detail: "approvals, exception grants and control evidence are declared records; this context does not observe whether they were granted, signed, revoked or still valid",
 		})
 	}
 	if len(reading.Manuals) == 0 {

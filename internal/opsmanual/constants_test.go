@@ -42,10 +42,13 @@ func TestPublishedVocabularyIsStable(t *testing.T) {
 		CheckUnresolvedOperation,
 		CheckUnresolvedQuery,
 		CheckUnresolvedRule,
+		CheckUnresolvedProseReference,
+		CheckUnresolvedDecision,
 		CheckExpectationNotDeclared,
 		CheckUnknownApplication,
 		CheckManualWithoutApplication,
 		CheckManualGap,
+		CheckGovernanceDecisionGap,
 	}
 	for _, code := range codes {
 		if code == "" {
@@ -53,20 +56,32 @@ func TestPublishedVocabularyIsStable(t *testing.T) {
 		}
 	}
 
-	candidates := []string{CandidateUndeclaredCondition, CandidateUndesignedAction}
-	if len(candidates) != 2 || candidates[0] == "" || candidates[1] == "" {
+	candidates := []string{CandidateUndeclaredCondition, CandidateUndesignedAction, CandidateUndeclaredControlStep}
+	if len(candidates) != 3 || candidates[0] == "" || candidates[1] == "" || candidates[2] == "" {
 		t.Fatalf("candidate kinds = %v", candidates)
 	}
 
 	kinds := []ActionKind{
-		ActionOperation, ActionQuery, ActionRule, ActionManual, ActionScreen, ActionUI, ActionJob,
+		ActionOperation, ActionQuery, ActionRule, ActionDecision,
+		ActionApproval, ActionException, ActionControl,
+		ActionManual, ActionScreen, ActionUI, ActionJob,
 	}
-	if len(kinds) != 7 {
+	if len(kinds) != 11 {
 		t.Fatalf("action kinds = %v", kinds)
 	}
 	for _, kind := range kinds {
 		if kind == "" {
 			t.Fatalf("an action kind is empty: %v", kinds)
+		}
+	}
+	for _, kind := range []ActionKind{ActionApproval, ActionException, ActionControl} {
+		if !kind.isGovernancePractice() {
+			t.Fatalf("%q is not read as governance practice", kind)
+		}
+	}
+	for _, kind := range []ActionKind{ActionOperation, ActionQuery, ActionRule, ActionDecision} {
+		if !kind.isTEISubject() {
+			t.Fatalf("%q is not read as a TEI subject", kind)
 		}
 	}
 }

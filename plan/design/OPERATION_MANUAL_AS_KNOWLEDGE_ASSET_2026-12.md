@@ -72,6 +72,25 @@
 | `design-to-manual` | `manual-gap` | 導出操作をどの手順も扱わない（**更新の候補点**であり欠陥判定ではない） |
 
 `manual-gap` は操作面の全導出操作を対象にする。手順書が扱わない操作（例：明細行だけを画面で扱わない運用）は正当に存在しうるため、これは「手順書を更新する候補」であって「手順書の欠陥」ではない。操作を「扱っている」と数えるのは `action=operation` の step がその操作 ID を名指す場合だけで、同じ業務を `query` や `manual` の step で行っていても `manual-gap` は残る（操作面の操作と step の action は別の語彙であるため）。`design-to-manual` は、その手順書群が対象と宣言した Application についてだけ報告する（手順書の無い Application の未操作は、この手順書群の gap ではない）。`checks` の件数・対象は独立した Expected で固定する（§8）。
+### 4.1 規程ガバナンスとの接続（2026-12-09 追加）
+
+手順書の承認・期限付き例外・統制は、TEI の Application 操作ではなく**規程ガバナンスの記録**である。このため任意の `-governance-workspace`（例: `examples/regulation-governance`）を追加で読み取り専用に読み、次の二つを同じ比較に載せる。
+
+- **宣言**: 規程・条項・方針・統制・適用範囲・例外・承認の意味モデルと、判定を述べる決定表（`governance.regulation_applies`・`governance.exception_coverage`・`governance.change_reverify`）、記録の形を縛る規則（`governance.exception.*`）。決定表は operator ID で宣言されるので、手順書の `decision:<operator-id>` がそのまま解決先になる。
+- **語彙の追加**: `decision:` は TEI の宣言済み対象（決定表）。`approval:`・`exception:`・`control:` は、規程ガバナンスが**記録**として述べるが実行可能な subject としては公開していない運用 kind として扱う。
+
+| 方向 | コード | 意味 |
+| --- | --- | --- |
+| `manual-to-design` | `unresolved-decision` | step が名指す決定表をどの読みも宣言しない。`-governance-workspace` 未指定なら「読んでいない」と明示する |
+| `manual-to-design` | `unresolved-rule`（既存） | 規則は比較対象 Workspace と規程 Workspace の両方から解決する。citation の `declaredIn` がどちらかを示す |
+| `design-to-manual` | `governance-decision-gap` | 規程 Workspace が宣言した決定表を、どの手順も `decision:<id>` で名指さない（手順を足す候補点。欠陥判定ではない） |
+| （提案） | `undeclared-control-step` | `approval`・`exception`・`control` の step。統制の根拠を宣言するか、TEI の外の運用として記録するかを決める |
+
+**規則の gap は列挙しない**：規程の規則は決定表が読む事実を形作るもので、すべてに個別の手順を要求すると「記録の形を確かめる手順」が手順書の一覧を埋めてしまう。判定（決定表）だけを gap の単位にする。
+
+**この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない（#8018 の境界）。`approval`・`exception`・`control` の step を「承認済み」と読まない。決定表の評価もこの初版では実行しない。`governance-decision-gap` は手順書または宣言を更新する候補点であり、どちらが正しいかを決めない。
+
+独立Expectedは `internal/opsmanual/check_governance_test.go` が固定する（規程 Workspace の決定表3件と規則の読取り、fixture 手順書9 step での checks 4件・候補3件、`-governance-workspace` 未指定時の `unresolved-decision` 3件と `governance-not-read`、citation の `declaredIn` と `SourceFile`）。対象Issueは [#8125](https://github.com/hat47x/tei-platform/issues/8125)、関連は規程ガバナンスの [#8017](https://github.com/hat47x/tei-platform/issues/8017)–[#8020](https://github.com/hat47x/tei-platform/issues/8020)。
 
 ## 5. 仕様発掘（提案）
 
@@ -81,6 +100,7 @@
 | --- | --- | --- |
 | `undeclared-condition` | 宣言済みの操作を扱う step に `note` がある | その条件を validation／effect rule として宣言するか、step に宣言済み規則を注記するかを決める |
 | `undesigned-action` | step の action が `manual`・`screen`・`ui`・`job` | 宣言済み capability・画面・ジョブにすべきか、TEI の外の運用として記録するかを決める |
+| `undeclared-control-step` | step の action が `approval`・`exception`・`control` | 規程ガバナンスが記録として述べる統制の根拠を宣言するか、TEI の外の運用として記録するかを決める（§4.1） |
 
 未解決の操作を名指す step には条件候補を出さない。設計に対応する要素が無いため、条件を付ける先が無い（`unresolved-operation` が既に報告している）。候補 ID は種別ごとに `candidate-condition-<manual>-<step>`（`undeclared-condition`）と `candidate-action-<manual>-<step>`（`undesigned-action`）で安定し、根拠（manual・procedure・step・行）を必ず持つ。
 
@@ -102,17 +122,18 @@
 
 `context` は生成 AI が運用の質問に答えるための**根拠**である。回答可能性を上げるのではなく、**答えの根拠と、答えない範囲**を明示する。
 
-- 各 step は `citation` を持ち、`operation`・`query`・`rule` は `declared` と、宣言内容（操作の kind・target・preconditions・outcomes、Pattern・Data、規則の有無）を出す。散文の参照は `proseReferences` として `declared` と理由を出す（参照が宣言済みでも、その step を操作している証拠ではないと扱う）。`manual`・`screen`・`ui`・`job` は「TEI が宣言する対象ではない」と明示する（`declared=false` と理由）。
-- `notDerived` は、この根拠が**持たない**事実を列挙する：操作の transport（route・verb・media type・security）は導出されない、実行時状態は観測しない、連絡先・当番は Workspace に無い、散文は解釈しない、outcome を宣言しない操作の一覧。
+- 各 step は `citation` を持ち、`operation`・`query`・`rule`・`decision` は `declared` と、宣言内容（操作の kind・target・preconditions・outcomes、Pattern・Data、規則の有無、決定表の Source と `declaredIn`）を出す。散文の参照は `proseReferences` として `declared` と理由を出す（参照が宣言済みでも、その step を操作している証拠ではないと扱う）。`approval`・`exception`・`control` は「規程ガバナンスが記録として述べる対象で、実行可能な subject ではない」と明示する（`declared=false` と理由）。`manual`・`screen`・`ui`・`job` は「TEI が宣言する対象ではない」と明示する。
+- `notDerived` は、この根拠が**持たない**事実を列挙する：操作の transport（route・verb・media type・security）は導出されない、実行時状態は観測しない、連絡先・当番は Workspace に無い、散文は解釈しない、outcome を宣言しない操作の一覧。規程 Workspace を読まなかったときは `governance-not-read`、読んだときは `governance-execution-not-observed`（承認・例外・統制の付与/署名/失効の現在性は観測しない）を加える。
 - `refusalPolicy` は、`declared=false` や `notDerived` に当たる事実を**推測せず未知と答える**こと、操作を実行した・試験が通った・意味が受理されたと言わないこと、実行を指示しないことを、回答の規範として**渡す**（回答を強制・検証する機構は持たない）。手順書が 0 冊のときは `no-manual-read` を `notDerived` に加える。
 - `authorityLimits` は、この根拠が read-only で、実行権限・受理・受入れではないことを固定する。
 
 ## 8. 実装と独立Expected
 
-- 実装：`internal/opsmanual`（`manual.go` 読み取りと資産識別、`check.go` 双方向検査・候補・生成、`context.go` 根拠）、`cmd/tei/ops_manual.go`（`tei operations-manual`）、`testdata/operations-manual/order-entry/order-entry.ops.md`（試験用の手順書）。
-- 独立Expected：`internal/opsmanual/manual_test.go`（読み取り・拒否の各局面。期待は形式の規則から手で書いた）、`internal/opsmanual/check_test.go`（参照 Workspace と試験用手順書の突き合わせ。検査の集合・方向・対象、候補、生成 step の Pattern と expect、`citation` の `declared` を**実装の出力からではなく**手順書と Workspace の宣言から決めた）、`cmd/tei/operations_manual_test.go`（CLI 封筒・`ok`・Workspace の同定・失敗時の `INVALID_ARGUMENT`）、`manual_boundary_test.go`（2つ目のフェンス・procedure前の表・未閉フェンス・表をまたぐstep ID重複・manual ID重複・`\\|`）と`check_direction_test.go`（未知Applicationのstepを未解決として報告しない・scenario step ID衝突）、`check_sho_test.go`（SHOの手順書を未モデリングの運用として読む）、`operations_manual_test.go`の`TestGeneratedScenarioIsAcceptedByTheScenarioCLI`（生成Markdownを実バイナリの`scenario translate`と`scenario verify`に通し、`static-verification`のevidenceがすべて`verified:true`であることを固定）。
+- 実装：`internal/opsmanual`（`manual.go` 読み取りと資産識別、`check.go` 双方向検査・候補・生成・規程ガバナンスの接続、`context.go` 根拠）、`cmd/tei/ops_manual.go`（`tei operations-manual`、任意の `-governance-workspace`）、`testdata/operations-manual/order-entry/order-entry.ops.md`・`testdata/operations-manual/governance-exception/governance-exception.ops.md`（試験用の手順書）。
+- 独立Expected：`internal/opsmanual/manual_test.go`（読み取り・拒否の各局面。期待は形式の規則から手で書いた）、`internal/opsmanual/check_test.go`（参照 Workspace と試験用手順書の突き合わせ。検査の集合・方向・対象、候補、生成 step の Pattern と expect、`citation` の `declared` を**実装の出力からではなく**手順書と Workspace の宣言から決めた）、`cmd/tei/operations_manual_test.go`（CLI 封筒・`ok`・Workspace の同定・失敗時の `INVALID_ARGUMENT`）、`manual_boundary_test.go`（2つ目のフェンス・procedure前の表・未閉フェンス・表をまたぐstep ID重複・manual ID重複・`\\|`）と`check_direction_test.go`（未知Applicationのstepを未解決として報告しない・scenario step ID衝突）、`check_sho_test.go`（SHOの手順書を未モデリングの運用として読む）、`check_governance_test.go`（規程 Workspace の決定表/規則の読取り、fixture での checks 4件・候補3件、`-governance-workspace` 未指定時の `unresolved-decision` 3件と `governance-not-read`、citation の `declaredIn`・`SourceFile`）、`operations_manual_test.go`の`TestGeneratedScenarioIsAcceptedByTheScenarioCLI`（生成Markdownを実バイナリの`scenario translate`と`scenario verify`に通し、`static-verification`のevidenceがすべて`verified:true`であることを固定）。
 - 実測（2026-12-09、この checkout）：`go test ./internal/opsmanual` = ok、`go test ./cmd/tei -run 'TestOperationsManualCommand'` = ok、`go test ./cmd/tei -run 'TestSharedFlagNamesFollowTheDispatchTable|TestAcceptedCommandsMatchDiscovery|TestCommandCatalogReadOnlyDiscovery|TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion|TestContractDocumentCoversEveryAdvertisedCommand'` = ok、`go test ./cmd/tei -run 'TestDiscoverySchemaVersionsMatchActualResponses|TestAdvertisedOutputAgreesWithJSONContract|TestTextDefaultsDoNotEmitTheJSONEnvelope|TestEmptyStringArgumentsAreRejected|TestOmittedArgumentsKeepTheirDefault'` = ok。
-- 実 CLI の実測：`tei operations-manual -root testdata/operations-manual/order-entry -workspace reference/workspace` は `tei.cli.operations-manual/v0` の封筒で `ok:true`、手順書 1 冊・step 11、`checks` 8（`manual-to-design` 4・`design-to-manual` 4）、候補 5、生成シナリオ 1（3 step、`parsed:true`）、`notGenerated` 8 を返した。生成 Markdown を `tei scenario translate` に渡すと `tei.driver-scenario/v0` の Scenario 文書が返り、Pattern は参照 Workspace の実在 Pattern（`order_entry.recent_orders`・`order_entry.order_record`）を指した。その Scenario を `tei scenario verify` に渡すと 3 step すべてが `verified:true`（`evidenceNature: canonical-pattern-resolution-only`、`executionMode: static-verification`）で、静的検証（Pattern 解決のみ）は通る。実DB・Auth・Command・Web の E2E、手順書の期待の実挙動確認は未実施。
+- 実 CLI の実測（規程ガバナンス接続）：`tei operations-manual -root testdata/operations-manual/governance-exception -workspace reference/workspace -governance-workspace examples/regulation-governance` は `ok:true`、手順書1冊・step 9、checks 4（`manual-without-application`・`unresolved-rule`・`unresolved-decision`・`governance-decision-gap`）、候補3（`undeclared-control-step` 2・`undesigned-action` 1）、規程の決定表3件を読み、`governance-not-read` を出さない。`-governance-workspace` なしでは `unresolved-decision` 3件・`governance-not-read` を出し、決定表の gap は出さない。
+- 実 CLI の実測（既存の初版）：`tei operations-manual -root testdata/operations-manual/order-entry -workspace reference/workspace` は `tei.cli.operations-manual/v0` の封筒で `ok:true`、手順書 1 冊・step 11、`checks` 8（`manual-to-design` 4・`design-to-manual` 4）、候補 5、生成シナリオ 1（3 step、`parsed:true`）、`notGenerated` 8 を返した。生成 Markdown を `tei scenario translate` に渡すと `tei.driver-scenario/v0` の Scenario 文書が返り、Pattern は参照 Workspace の実在 Pattern（`order_entry.recent_orders`・`order_entry.order_record`）を指した。その Scenario を `tei scenario verify` に渡すと 3 step すべてが `verified:true`（`evidenceNature: canonical-pattern-resolution-only`、`executionMode: static-verification`）で、静的検証（Pattern 解決のみ）は通る。実DB・Auth・Command・Web の E2E、手順書の期待の実挙動確認は未実施。
 
 ## 9. 未実装・限界
 
@@ -124,6 +145,7 @@
 - **OKF との関係**：この形式は OKF v0.2 の Concept そのものではなく、運用支援のための閉じた列を持つドメイン形式である。OKF の形式適合（F0）・完全性の判定はこの実装では行わない（`tei okf-bundle` の担当）。
 - **自動起票はしない**：候補は Issue へ自動で書かない。人が選ぶ。
 - **試験の実行はしない**：生成シナリオは解析まで。実行は `tei scenario verify` 等の既存経路で、人が行う。
+- **規程ガバナンスは記録までを読む**：宣言（意味モデル・決定表・規則）は読むが、承認・例外・統制の実権限・署名・Grant・失効の現在性、決定表の実記録への適用はこのコマンドでは行わない（#8018 の境界）。`approval`・`exception`・`control` の step を「承認済み」と読まない。
 - **複数 Application の照合**：手順書 1 冊は 1 Application を名指す。複数 Application にまたがる手順は、冊子を分けるか `manual-gap` として扱う。
 
 ## 10. 次の段階
@@ -132,6 +154,13 @@
 2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。
 3. SHO の Writer と接続し、手順書の編集・レビュー・固定版を知識資産の identity として扱う。
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
+5. 規程ガバナンスの決定表を実記録（実DB）で実行し、手順書の期待（`control-required` など）と実挙動の差を記録する（#8017・#8125）。
+6. 復旧・失敗時の step を `operations-timeline` の記録種別と対応付け、生成AI根拠で「観測された事実」と「手順の期待」を分ける（#5818・#5876・#6082）。
+
+
+
+
+
 
 
 

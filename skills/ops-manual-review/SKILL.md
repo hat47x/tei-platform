@@ -1,4 +1,4 @@
----
+﻿---
 name: ops-manual-review
 description: >-
   運用手順書・運用マニュアル（`*.ops.md`）をTEIの知識資産として点検するときに使う。
@@ -24,7 +24,7 @@ description: >-
 1. **手順書を形式に合わせる**：`*.ops.md` を1つのディレクトリに置く。frontmatter の `manual` は必須で、`application` を書くとそのApplicationの導出操作面と比較される。本文の `##` 見出しが procedure、`tei-ops-step` フェンス内の表が step。未知列・解釈できない action・重複step ID・閉じないフェンス・`##` より前の表・manual IDの重複は、行を取り込まずに `diagnostics` に残る。セル内の `|` は `\|`。
 2. **比較して読む**：`-root`（手順書ディレクトリ）と `-workspace`（比較するWorkspace）を指定して実行する。出力は封筒で、`reading`（手順書の同一性と step）・`design`（比較したWorkspaceの指紋）・`consistency`（両方向の checks・候補・生成シナリオ・notGenerated）・`context`（生成AIの根拠）を持つ。
 3. **方向を混ぜない**：`manual-to-design` は手順書が名指した対象が宣言されているか（`unresolved-operation`・`unresolved-query`・`unresolved-rule`・`expectation-not-declared`・`unresolved-prose-reference`）。`design-to-manual` は手順書が対象と宣言したApplicationの導出操作をどの step も扱わないか（`manual-gap`）。`manual-gap` は**更新の候補点**であり欠陥判定ではない。
-4. **候補は提案として扱う**：`specificationCandidates` の `undeclared-condition`（step の note が依拠する条件）と `undesigned-action`（TEIがモデル化しない操作）は、Issueや設計へ戻す候補。要求への昇格は人が決める。
+4. **候補は提案として扱う**：`specificationCandidates` の `undeclared-condition`（step の note が依拠する条件）、`undesigned-action`（TEIがモデル化しない操作）、`undeclared-control-step`（承認・例外・統制）は、Issueや設計へ戻す候補。要求への昇格は人が決める。
 5. **生成試験を既存経路で確かめる**：`generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案で、`parsed:true` は「既存のシナリオ読者が解析できた」ことだけを言う。生成物をシナリオ翻訳に渡し、静的検証（パターン解決）に通るかを確かめる。実行はこのコマンド自身はしていない。生成しなかった step は `notGenerated` に理由がある。
 6. **生成AIには `context` だけを渡す**：回答には manual・step・citation の subject を引用させ、`declared:false` と `notDerived` に当たる事実は未知と答えさせる。`refusalPolicy` を回答の規範として渡し、実行を指示させない。
 7. **結果を報告する**：使った手順書の revision・Workspace の指紋・checks の方向と対象・候補・生成試験の解析結果・未生成理由・未確認範囲を分けて書く。「点検済み」と「意味受理済み」「実行確認済み」を混ぜない。
@@ -32,6 +32,16 @@ description: >-
 ```bash
 tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 ```
+
+## 規程ガバナンスとの突き合わせ
+
+`-governance-workspace`（例: `examples/regulation-governance`）を渡すと、規程の意味モデル・決定表・規則を二つ目の読みとして照合する。
+
+- `decision:<operator-id>` は決定表を名指す。`rule:` は両方の読みから解決し、`citation.declaredIn` が宣言元を示す。
+- `approval:`・`exception:`・`control:` は TEI が実行可能な subject として公開していない運用で、`undeclared-control-step` の候補になる。
+- `governance-decision-gap` は「決定表はあるが手順が無い」候補点。`unresolved-decision` は「手順はあるが宣言が無い（または読んでいない）」。
+- 渡さない場合は `notEvaluated` に `governance-not-read` が入る。「読んでいない」と「宣言が無い」を混ぜない。
+- 実承認・署名・Grant・失効の現在性、決定表の実行はこのSkillの範囲外。
 
 ## このSkillで決めないこと
 
@@ -56,5 +66,6 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 - [使い方: `tei operations-manual`](../../docs/operations-manual.md)
 - [独立Expectedの試験](../../internal/opsmanual/check_test.go)
 - [試験用手順書](../../testdata/operations-manual/order-entry/order-entry.ops.md)
-- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)
+- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)\n- [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)
 - [SHO側の次段階（sho-composer #61）](https://github.com/hat47x/sho-composer/issues/61)
+

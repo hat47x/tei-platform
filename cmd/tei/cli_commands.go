@@ -1,4 +1,4 @@
-package main
+﻿package main
 
 import (
 	"flag"
@@ -696,7 +696,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
 	"operation-form":                    {"application", "operation", "out", "workspace"},
 	"operations":                        {"application", "out", "workspace"},
-	"operations-manual":                 {"root", "workspace"},
+	"operations-manual":                 {"root", "workspace", "governance-workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
 	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version"},
 	"provider-capabilities":             {"out"},
@@ -713,3 +713,4 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"validate":        {},
 	"workbench-model": {"analysis", "plan", "schema"},
 }
+
