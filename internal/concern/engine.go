@@ -204,6 +204,11 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 			nil, failure.BusinessRejection, failure.NotRetryable, false,
 		))
 	}
+	// A required record with no sink is delivered in Result.Records: the engine
+	// always returns one record per declaration to its caller, so the record is
+	// not inert. A caller that needs the record persisted configures a Sink, and
+	// a sink failure is reported below. The config gap a caller must not ignore
+	// is the transaction one above, where the engine itself has to act.
 
 	// Before the effect: guards and prepared audit records.
 	for index, contribution := range contributions {
@@ -354,6 +359,16 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 		if contribution.Required {
 			record.Status = StatusFailed
 			observerErr = observerFailure(err)
+			continue
+		}
+		if failure.EffectMayBeUnknown(err) {
+			// The observation may itself have applied a partial effect (a
+			// notification ledger half-written, an audit receipt unconfirmed).
+			// Continuing would let the same observation be attempted again as
+			// if nothing had happened, so this is not a warning: the chain stops
+			// and the caller is told to look the observation up first.
+			record.Status = StatusFailed
+			observerErr = observerUnresolvedFailure(err)
 			continue
 		}
 		record.Status = StatusWarned

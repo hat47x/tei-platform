@@ -30,10 +30,10 @@
 2. 計画が`transaction`を宣言していれば、まず境界の前提検査（取引contributionsのHandler）を実行し、その後に取引を開く。取引は任意指定できず（`CONCERN_TRANSACTION_OPTIONAL`）、`UnitOfWork`未設定なら**どのGuardよりも前に**拒否する（宣言を不活性にしない）。取引は1操作に1つだけ。
 3. 保護対象の操作を**ちょうど1回**実行する。貢献には操作を実行する手段を渡さない。
 4. 取引をCommitする。Commit失敗は効果不明として記録し、Observerを`skipped-unresolved`にする。
-5. `after-effect`の貢献（Observer）を宣言順で実行する。Observerは確定済みの効果を書き換えられない。
-6. 記録をSinkへ渡す。必須（`Required`）の記録を保存できなければ、成功扱いにせず`CONCERN_RECORD_FAILED`を返す。操作が走った後の失敗は常に`LookupFirst`で返し、Commitを観測していなければ効果不明として扱う。
+5. `after-effect`の貢献（Observer）を宣言順で実行する。Observerは確定済みの効果を書き換えられない。任意Observerでも、失敗が効果不明を含むなら警告にせず停止する（同じ観測を二度送らない）。
+6. 記録をSinkへ渡す。記録は必ず`Result.Records`として呼出し側へも返る（全貢献ぶん・未実行含む）。`Sink`を設定した場合、必須（`Required`）の記録を保存できなければ成功扱いにせず`CONCERN_RECORD_FAILED`を返す。操作が走った後の失敗は常に`LookupFirst`で返し、Commitを観測していなければ効果不明として扱う。
 
-失敗は既存の[`failure`](../failure)契約で分類する。Guardの失敗は分類済みならその`Kind`・再試行方針・効果不明マーカーを保つ。分類の無いエラーは技術的失敗であって、業務拒否ではない。必須Observerの失敗はCommit後に`LookupFirst`で返す（再送は効果を二重にする）。**Observerの失敗は、報告された`Kind`が業務拒否でも`TechnicalFailure`として返す**。効果が確定した後に下された拒否は、実行済みの仕事を拒否したことにはならないため。
+失敗は既存の[`failure`](../failure)契約で分類する。Guardの失敗は分類済みならその`Kind`・再試行方針・効果不明マーカーを保つ。分類の無いエラーは技術的失敗であって、業務拒否ではない。必須Observerの失敗はCommit後に`LookupFirst`で返す（再送は効果を二重にする）。**Observerの失敗は、報告された`Kind`が業務拒否でも`TechnicalFailure`として返す**。効果が確定した後に下された拒否は、実行済みの仕事を拒否したことにはならないため。`LookupFirst`の射程は**その観測（通知のACK・監査書込み）の照会**であり、保護対象の操作を再送してよいという意味ではない（操作側の再送禁止は既存のlifecycleが持つ）。
 
 ## 既存機能への適用
 
@@ -58,10 +58,11 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 ## 試験
 
-- `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guardの効果不明での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗、Delivery語彙、時計注入による計測
+- `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗、Delivery語彙、時計注入による計測
 - `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること
 
 ```bash
 go test ./internal/concern/...
 ```
+
 
