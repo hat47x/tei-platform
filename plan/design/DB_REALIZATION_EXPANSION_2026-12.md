@@ -134,7 +134,10 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `DBExecutionForm`・`ContractQueryCallable`・`ContractQueryCallableRealization`と、native SQLと共有する写像検証 | 実装済み |
 | `ContractSignature`と`current`／`stale`／`unbound`の判定 | 実装済み |
 | `tei db-realization-plan` による (target, provider) ごとの選択・理由・authority limitsの投影 | 実装済み（試験だけ） |
-| callable realizationの実行（procedure/function呼出し） | **未実装**（このbinaryにはcallable executorが無い。計画は`declared-only`と答える） |
+| callable executor境界（target+providerの完全一致で唯一のcallable realizationを選び、signature検証・parameter写像・result写像を行う） | 実装済み（試験だけ：合成Runnerで確認。product Read経路への組込みは未実装） |
+| PostgreSQL database functionのcall-text builder（named-argument・識別子検証） | 実装済み（試験だけ：呼出しtextの期待一致と注入拒否。実DBでは未実行） |
+| `tei db-realization-plan`のinvocation投影（call textまたは描画できない理由） | 実装済み（試験だけ） |
+| callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | **未実装**（executorとbuilderはbinary内にあるが、通常Readはまだcallableを選ばない） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
@@ -151,6 +154,9 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 7. 同じWorldから同じ計画byte列が得られる（並び順はidentityの辞書順）。
 8. CLIの`-h`が引数と意味を説明し、`tei commands`の一覧と`acceptedCommands`が一致する（§8のCLI登録検査）。
 9. callable realizationの参照・写像・result Data整合が`tei validate`の共有経路で診断される（不正なmappingなら`INVALID_CONTRACT_QUERY_CALLABLE_REALIZATION`、参照切れなら`UNKNOWN_CONTRACT_QUERY_CALLABLE_REALIZATION_*`）。
+10. callable Executorは、同じtarget+providerにcallable realizationが**ちょうど一つ**あるときだけ実行し、複数ならerror、不在ならerror（別form・別providerへfallbackしない）。
+11. callable realizationのinput不足・禁止NULLはRunnerへ到達する前に拒否され、raw resultの列が宣言と一致しなければSemantic rowへ変換しない。
+12. `db-realization-plan`のinvocationは、宣言順のnamed argumentとnamed placeholderを描画し、**値をtextへ入れない**。描画できないprovider/formは理由を名指しし、別候補を選ばない。PostgreSQL procedureは`CALL`がrowsetを返さないため明示拒否する。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -161,11 +167,12 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `selected`は「この候補が正しい」ではなく「宣言上、実行可能な候補がこれ一つ」である。
 - `current`は「今のDBと一致している」ではなく「宣言したContract signatureと現在のContractが一致している」。
 - 計画は性能を測っていない。実行形の選択を最適化の証拠にしない。
+- call-textの描画は実行ではない。`db-realization-plan`のinvocationは、関数のIN引数名やrowset形状をDBから読んだ結果でも、呼出しが成功した証拠でもない。
 - 実DBのprocedure/function呼出し、実Rowset、Consumer受領は、この切片の後にそれぞれ独立に受入れる（#2586・#2514）。
 
 ## 11. 引継ぎ（次の作業候補）
 
-1. **callable executor**の追加。既存Executorと同じく、target+provider+formの完全一致で一つだけ選び、複数・不在はerrorにする。Runner interfaceはSQL固有の`ExecuteSQL`を流用せず、呼出し専用のRunnerを注入する（第二のSQL解釈器を作らない）。
+1. **callable executorの残り**。境界（選択・検証・写像）とPostgreSQL database functionのcall-text runnerは実装済み（試験だけ）。次は、product Read経路のcompositionへ組込み、実DBで関数を呼び、procedure形をどう扱うか（rowsetを返すProvider機能があるか）をOwner判断へ戻す。
 2. **実DBでのobject観測**。procedure/functionの存在・引数型・返却列を実カタログから観測し、宣言との差分を返す。これは§4の写像検証とは別の資格であり、実DB試験として#3270の棚卸しへ接続する。
 3. **性能の実測**。#2018のWorkloadで、native SQL／procedure／function／アプリ側処理のp50/p95を同じExpectedで比較する。結果同値性の検証と性能比較を同じ表に混ぜない。
 4. **`tei validate`への組み込み**。staleな`contract-revision`を保存時に拒否するか警告にするかはOwner判断。現時点では計画の読み取り専用状態であり、保存を止めない。
@@ -179,4 +186,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/workspace/contract_query_sql_realization_loader.go`（両形式の読込み・authoring位置の追跡）
 - `internal/operations/db_realization.go`（読み取り専用の計画投影）、`cmd/tei/cli_db_realization_plan.go`（CLI入口）
 - `internal/validation/contract_query_realization_common.go`（native SQLとcallableで共有する参照・写像・result Dataの検証規則）、`contract_query_callable_realization.go`（callableの診断コード）
+- `internal/dbcallexpr/render.go`（provider別call textの描画規則。planとrunnerが同じ規則を使う）
+- `internal/driver/queryruntime/callable/executor.go`（callable realizationの選択・検証・写像・実行境界）
+- `internal/driver/queryruntime/postgres/callable.go`（PostgreSQL database functionのcall-text runner。procedureは明示拒否）
+- `internal/driver/contract_query_sql_result.go`（native SQLとcallableで共有するraw result→Semantic row写像）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
