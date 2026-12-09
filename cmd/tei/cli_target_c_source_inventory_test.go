@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"tei/internal/codegen/publish"
+	"tei/internal/workspace"
 )
 
 func TestTargetCommandCSourceInventoryPublication(t *testing.T) {
@@ -158,6 +160,100 @@ func TestTargetCommandCSourceInventoryPublication(t *testing.T) {
 	}
 	if code, result := run(filepath.Join(root, "wrong-target"), "-source-inventory"); code != 2 || !strings.Contains(result, "requires -target c") {
 		t.Fatalf("Go should refuse the C inventory flag: exit=%d result=%s", code, result)
+	}
+}
+
+func TestTargetCommandCRefusesUnrecordedWorkspaceImport(t *testing.T) {
+	root := t.TempDir()
+	providerDir := filepath.Join(root, "provider")
+	providerSource := filepath.Join(providerDir, "semantic")
+	if err := os.MkdirAll(providerSource, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(providerDir, "tei.workspace.yaml"),
+		[]byte("workspace: provider\nformatVersion: 1\nsources:\n  - semantic\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(providerSource, "process.tei"),
+		[]byte("namespace os\n\ntype ProcessId from std.identifier\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "atomic_with_inventory", flags: []string{"-atomic", "-source-inventory"}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			workspaceDir := filepath.Join(root, mode.name)
+			fixture := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "date")
+			if err := os.CopyFS(workspaceDir, os.DirFS(fixture)); err != nil {
+				t.Fatal(err)
+			}
+			run := func(dir string) (int, string) {
+				t.Helper()
+				args := append([]string{"-target", "c", "-workspace", workspaceDir, "-no-checkout", "-out", dir}, mode.flags...)
+				var stdout strings.Builder
+				code, err := runTargetCommand(args, &stdout)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return code, stdout.String()
+			}
+			existing := filepath.Join(root, mode.name+"-existing")
+			if code, result := run(existing); code != 0 {
+				t.Fatalf("original publication: exit=%d result=%s", code, result)
+			}
+			snapshot := func() map[string]string {
+				t.Helper()
+				entries := make(map[string]string)
+				err := fs.WalkDir(os.DirFS(existing), ".", func(path string, entry fs.DirEntry, err error) error {
+					if err != nil {
+						return err
+					}
+					if entry.IsDir() {
+						entries[path+"/"] = ""
+					} else {
+						entries[path] = string(readGenerationFile(t, existing, path))
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return entries
+			}
+			before := snapshot()
+
+			manifest := append(readGenerationFile(t, workspaceDir, "tei.workspace.yaml"),
+				"imports:\n  - alias: os\n    path: ../provider\n    namespace: os\n"...)
+			if err := os.WriteFile(filepath.Join(workspaceDir, "tei.workspace.yaml"), manifest, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := workspace.Load(workspaceDir)
+			if err != nil {
+				t.Fatalf("the import must load before generation: %v", err)
+			}
+			if len(loaded.Imports) != 1 || loaded.Imports[0].Namespace != "os" {
+				t.Fatalf("expected a resolved provider for os: %+v", loaded.Imports)
+			}
+
+			absent := filepath.Join(root, mode.name+"-absent")
+			for _, dir := range []string{absent, existing} {
+				code, result := run(dir)
+				if code != 2 || !strings.Contains(result, "input record cannot observe a Workspace with imports") {
+					t.Fatalf("publication to %s: exit=%d result=%s", dir, code, result)
+				}
+			}
+			if _, err := os.Lstat(absent); !os.IsNotExist(err) {
+				t.Fatalf("refused publication must leave its destination absent: %v", err)
+			}
+			if !maps.Equal(before, snapshot()) {
+				t.Fatal("refused publication changed the previous generation")
+			}
+		})
 	}
 }
 
