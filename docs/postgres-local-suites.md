@@ -187,6 +187,16 @@ go test -count=1 -v -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' .
 付与の成功（例外1行と承認1行）・同じOperationIDの再送・失効の連動・失効後の
 再付与を独立Expectedと照合します。CIは同じworkflowがSKIPを拒否して実行します。
 
+同じDBで、after-effectの監査・通知（`internal/concern`、PR #8001）を既存command境界の
+外側に適用する受入も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceConcernAuditAfterEffect$' ./tools/reference-regulation-governance
+```
+
+監査recordは操作の同一性と件数だけを持ち、例外recordの値を持ちません。通知は
+outboxの意図（`not-attempted`）までで、業務拒否ではobserverが`not-reached`・通知0件です。
+
 
 
 別途、空の使い捨てDB `tei_validation_read_e2e` を用意します。この試験は読取り専用トランザクションで、実際のContract Queryから得た値・SQL NULL・未取得とRead Attemptを、独立した生成Goの実行ファイルへ渡します。

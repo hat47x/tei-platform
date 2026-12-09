@@ -186,7 +186,8 @@ func crudOverview(application string, surface operations.OperationSurface) strin
 	lines := []string{
 		"アプリケーション " + application + " について、受理済みモデルから導出した標準操作の一覧です。",
 		"操作は " + itoa(len(surface.Operations)) + " 件、うち導出 " +
-			itoa(surface.Summary.Derived) + " 件・明示 " + itoa(surface.Summary.Declared) +
+			itoa(surface.Summary.Derived) + " 件・置換 " + itoa(surface.Summary.Overridden) +
+			" 件・明示 " + itoa(surface.Summary.Declared) +
 			" 件、無人実行可 " + itoa(surface.Summary.Unattended) + " 件です。",
 		"導出規則は " + surface.Rule.ID + "(" + surface.Rule.Version + ") です。",
 	}

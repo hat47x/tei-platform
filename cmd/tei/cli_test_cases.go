@@ -25,8 +25,24 @@ type testCasesResponse struct {
 	// reads only ok/okScope must not read "the command ran" as "the derived
 	// answers were verified". The result carries the per-check detail.
 	Verification *testCasesVerification `json:"verification,omitempty"`
-	Result       *modelcases.Report     `json:"result,omitempty"`
-	Error        *cliInspectionFailure  `json:"error,omitempty"`
+	// Examples is the authored-example baseline's envelope-level summary. It is
+	// separate from Verification: an authored example's disagreement with the
+	// evaluator is a warning and does not change the exit code, which reports
+	// the generated cases' verification only.
+	Examples *testCasesExamples    `json:"examples,omitempty"`
+	Result   *modelcases.Report    `json:"result,omitempty"`
+	Error    *cliInspectionFailure `json:"error,omitempty"`
+}
+
+// testCasesExamples is the envelope-level summary of the authored-example
+// baseline.
+type testCasesExamples struct {
+	Files        int `json:"files"`
+	Tables       int `json:"tables"`
+	Expectations int `json:"expectations"`
+	Agrees       int `json:"agrees"`
+	Mismatches   int `json:"mismatches"`
+	NotChecked   int `json:"notChecked"`
 }
 
 // testCasesVerification is the envelope-level summary of the comparison
@@ -167,6 +183,7 @@ func runTestCasesCommand(args []string, out io.Writer) (int, error) {
 		OKScope:       modelcases.OKScopeCandidatesProducedOnly,
 		Workspace:     workspaceIdentityPointer(loaded),
 		Verification:  verification,
+		Examples:      testCasesExampleSummary(report.Examples),
 		Result:        &report,
 	}, exit)
 }
@@ -224,5 +241,28 @@ func printTestCasesHelp(out io.Writer) {
 	fmt.Fprintf(out, "it names the procedure steps that use each derived rule's cases; that linkage is\n")
 	fmt.Fprintf(out, "navigation, not execution. It writes no file and reads no database. The cases are\n")
 	fmt.Fprintf(out, "candidates; they are not accepted business data, and agreeing with the evaluator\n")
-	fmt.Fprintf(out, "does not mean the model is right.\n")
+	fmt.Fprintf(out, "does not mean the model is right. The Workspace's authored example tables are\n")
+	fmt.Fprintf(out, "compared with the evaluator separately in result.examples; their disagreement is\n")
+	fmt.Fprintf(out, "a warning and does not change the exit code, which reports the generated cases'\n")
+	fmt.Fprintf(out, "verification only. Rules that read every row of a relation are answered as\n")
+	fmt.Fprintf(out, "row-set cases in result.relationDatasets; relation-unique is covered, while\n")
+	fmt.Fprintf(out, "no-overlap and the every-*/some-* operators are not yet.\n")
+}
+
+// testCasesExampleSummary renders the authored-example baseline for the
+// envelope. The caller's exit code reports the generated cases' verification
+// only; the example counts are carried here so a caller that reads only the
+// envelope still sees them.
+func testCasesExampleSummary(baseline *modelcases.ExampleBaseline) *testCasesExamples {
+	if baseline == nil {
+		return nil
+	}
+	return &testCasesExamples{
+		Files:        baseline.Files,
+		Tables:       baseline.Tables,
+		Expectations: baseline.Expectations,
+		Agrees:       baseline.Agrees,
+		Mismatches:   baseline.Mismatches,
+		NotChecked:   baseline.NotChecked,
+	}
 }
