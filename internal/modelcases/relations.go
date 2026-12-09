@@ -173,6 +173,10 @@ func deriveRelationRules(facts workspaceFacts, data semantic.Data, fields []fiel
 			}
 			implementation := facts.implementationByOperator[rule.Operator]
 			switch {
+			case strings.HasPrefix(implementation, "tei.number.some-"):
+				plan, planFindings := deriveRowNumericSome(facts, rule, data, implementation)
+				plans = append(plans, plan)
+				findings = append(findings, planFindings...)
 			case strings.HasPrefix(implementation, "tei.number.every-"):
 				plan, planFindings := deriveRowNumericEvery(facts, rule, data, implementation)
 				plans = append(plans, plan)
@@ -1510,4 +1514,194 @@ func deriveRowPresenceEvery(facts workspaceFacts, rule semantic.Validation, owne
 		coverage: validationeval.CoveragePartial, rows: partialCounter,
 	})
 	return plan, nil
+}
+
+// deriveRowNumericSome derives the cases of a numeric some-* operator rule:
+// at least one row of the relation must satisfy the comparison.
+//
+// The expected answer is composed from the contract's own partial-read policy:
+// a witness seen among the rows read settles the rule only when the declaration
+// says so, and a partly read relation without a witness stays undecided unless
+// the declaration states that a refutation settles it.
+func deriveRowNumericSome(facts workspaceFacts, rule semantic.Validation, ownerData semantic.Data, implementation string) (*relationRulePlan, []Finding) {
+	plan := &relationRulePlan{rule: rule}
+	relation, known := facts.relationByID[rule.Relation]
+	if !known {
+		plan.reason = fmt.Sprintf("the rule names relation %s, which the loaded model does not declare", rule.Relation)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.relation = relation
+	target, known := facts.dataByID[relation.Target]
+	if !known {
+		plan.reason = fmt.Sprintf("relation %s names target Data %s, which the loaded model does not declare", relation.ID, relation.Target)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.targetData = target
+	plan.fields = fieldsOf(facts, target)
+	subject := fieldOfID(plan.fields, rule.Attribute)
+	if subject.attribute.ID == "" {
+		plan.reason = fmt.Sprintf("the rule's attribute %s is not declared by the relation's target Data %s", rule.Attribute, target.ID)
+		return plan, rowRuleFinding(plan)
+	}
+	if subject.kind != kindNumber && subject.kind != kindInteger {
+		plan.reason = fmt.Sprintf("the subject type %s is not a number", subject.kind)
+		return plan, rowRuleFinding(plan)
+	}
+	witness, violating, ok := numericSomeValues(rule, implementation, subject)
+	if !ok {
+		plan.reason = fmt.Sprintf("operator %s (implemented by %s) states no constant limit this generator derives", rule.Operator, implementation)
+		return plan, rowRuleFinding(plan)
+	}
+	contract, declared := declaredOperator(facts, rule.Operator)
+	if !declared {
+		plan.reason = "the rule names an operator the loaded model does not declare"
+		return plan, rowRuleFinding(plan)
+	}
+	plan.derived = true
+	_ = ownerData
+
+	base := func(count int) []relRow {
+		rows := make([]relRow, 0, count)
+		for index := 0; index < count; index++ {
+			row := relRow{values: map[core.CanonicalID]string{}, nulls: map[core.CanonicalID]bool{}}
+			for fieldIndex, f := range plan.fields {
+				row.values[f.attribute.ID] = defaultValue(f, fieldIndex+index)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	setSubject := func(rows []relRow, index int, value *big.Rat) {
+		if index >= len(rows) {
+			return
+		}
+		rows[index].values[rule.Attribute] = formatNumber(subject, value)
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	notRead := func(rows []relRow, index int) {
+		if index >= len(rows) {
+			return
+		}
+		delete(rows[index].values, rule.Attribute)
+		delete(rows[index].nulls, rule.Attribute)
+	}
+	policy := contract.PartialWrite()
+
+	normal := base(2)
+	for index := range normal {
+		setSubject(normal, index, witness)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseNormal, expect: ExpectSatisfied,
+		note:     "a row satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: normal,
+	})
+	abnormal := base(2)
+	for index := range abnormal {
+		setSubject(abnormal, index, violating)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "no row satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: abnormal,
+	})
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectNotSatisfied,
+		note:     "an empty relation holds no witness",
+		coverage: validationeval.CoverageComplete, rows: []relRow{},
+	})
+	// undecided: a row nobody read could hold the witness.
+	unread := base(2)
+	setSubject(unread, 0, violating)
+	notRead(unread, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "a row was not read and no row that was read satisfies the comparison",
+		coverage: validationeval.CoverageComplete, rows: unread,
+	})
+	// A witness among the rows read settles the rule only when the declaration
+	// states that a witness settles a partial read.
+	witnessWithUnread := base(2)
+	setSubject(witnessWithUnread, 0, witness)
+	notRead(witnessWithUnread, 1)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, true),
+		note:     "a witness was seen and another row was not read",
+		coverage: validationeval.CoverageComplete, rows: witnessWithUnread,
+	})
+	partialWitness := base(2)
+	setSubject(partialWitness, 0, witness)
+	setSubject(partialWitness, 1, violating)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, true),
+		note:     "a witness was seen among the rows that were read, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialWitness,
+	})
+	partialNoWitness := base(2)
+	for index := range partialNoWitness {
+		setSubject(partialNoWitness, index, violating)
+	}
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: someExpectation(policy, false),
+		note:     "no row that was read satisfies the comparison, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partialNoWitness,
+	})
+	return plan, nil
+}
+
+// numericSomeValues reads the witness and a non-witness value from the rule's
+// constants.
+func numericSomeValues(rule semantic.Validation, implementation string, subject field) (*big.Rat, *big.Rat, bool) {
+	step := stepOf(subject)
+	value := func(name string) (*big.Rat, bool) {
+		assignment := findAssignment(rule, name)
+		if assignment == nil || isAttributeReference(assignment.Value) {
+			return nil, false
+		}
+		parsed, ok := new(big.Rat).SetString(strings.TrimSpace(assignment.Value))
+		return parsed, ok
+	}
+	switch implementation {
+	case "tei.number.some-above":
+		limit, ok := value("limit")
+		if !ok {
+			return nil, nil, false
+		}
+		return new(big.Rat).Add(new(big.Rat).Set(limit), step), new(big.Rat).Set(limit), true
+	case "tei.number.some-below":
+		floor, ok := value("floor")
+		if !ok {
+			return nil, nil, false
+		}
+		return new(big.Rat).Sub(new(big.Rat).Set(floor), step), new(big.Rat).Set(floor), true
+	case "tei.number.some-negative":
+		return new(big.Rat).Neg(step), new(big.Rat), true
+	case "tei.number.some-zero":
+		return new(big.Rat), new(big.Rat).Set(step), true
+	case "tei.number.some-outside":
+		low, lowOK := value("low")
+		high, highOK := value("high")
+		if !lowOK || !highOK {
+			return nil, nil, false
+		}
+		middle := new(big.Rat).Add(low, high)
+		middle.Quo(middle, new(big.Rat).SetInt64(2))
+		return new(big.Rat).Sub(new(big.Rat).Set(low), step), middle, true
+	default:
+		return nil, nil, false
+	}
+}
+
+// someExpectation composes the contract's partial-read policy with a seen
+// witness (or none): `confirms on some rows` settles on a witness,
+// `refutes on some rows` settles on a row that is not one.
+func someExpectation(policy string, witnessSeen bool) string {
+	switch {
+	case witnessSeen && policy == semantic.PartialWriteWitness:
+		return ExpectSatisfied
+	case !witnessSeen && policy == semantic.PartialWriteRefutation:
+		return ExpectNotSatisfied
+	default:
+		return ExpectUndecided
+	}
 }
