@@ -196,12 +196,12 @@ func TestTheDeclaredTemplateReceivesTheRealRows(t *testing.T) {
 
 	// The Pattern's declared asset is committed in the fixture with exactly
 	// the shape the real read produces (the row key's display name doubled,
-	// then the mapped columns), so the write below only makes the committed
-	// bytes explicit: writing the same bytes leaves the tree as committed.
-	asset := filepath.Join("..", "..", "testdata", "template-fill", "templates", "order-lines.xlsx")
-	if err := os.WriteFile(asset, fillTemplate(t, realRowsFillSheet), 0644); err != nil {
-		t.Fatal(err)
-	}
+	// then the mapped columns). The fill runs against a temporary copy of the
+	// fixture workspace, not the tracked one: the fill's bytes are not
+	// byte-identical to the committed ones, and writing them in place left the
+	// checkout dirty, which tripped the CI step that refuses a verification
+	// that changed the tree (every PR lane hit that exit 1).
+	workspace := fillWorkspaceWithTemplate(t, realRowsFillSheet)
 
 	// This read seeds its own table, which the sibling tests never touch. The
 	// table is new, so dropping it in the cleanup restores the siblings' world.
@@ -225,7 +225,7 @@ func TestTheDeclaredTemplateReceivesTheRealRows(t *testing.T) {
 
 	binary := buildCLIForLifecycle(t)
 	workbook := runCLIProcessWithStreams(t, binary,
-		"view", "-workspace", filepath.Join("..", "..", "testdata", "template-fill"),
+		"view", "-workspace", workspace,
 		"-application", "order_entry",
 		"-pattern", "order_entry.lines",
 		"-environment", "development",
