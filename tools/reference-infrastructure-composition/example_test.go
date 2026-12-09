@@ -114,15 +114,27 @@ func TestExampleLegacyTerraformKeepsConstructsUnresolved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import the legacy Terraform: %v", err)
 	}
-	if len(observation.Assets) != 3 {
-		t.Fatalf("legacy Terraform was read as %d assets, want 3: %#v", len(observation.Assets), observation.Assets)
+	if len(observation.Assets) != 4 {
+		t.Fatalf("legacy Terraform was read as %d assets, want 4: %#v", len(observation.Assets), observation.Assets)
+	}
+	var hasModule bool
+	for _, asset := range observation.Assets {
+		if asset.ID == "module.legacy_network" && asset.Type == "module" && asset.Category == "" {
+			hasModule = true
+		}
+	}
+	if !hasModule {
+		t.Fatalf("the module asset is missing: %#v", observation.Assets)
 	}
 	var codes []string
 	for _, unresolved := range observation.Unresolved {
 		codes = append(codes, unresolved.Code)
 	}
 	if !strings.Contains(strings.Join(codes, ","), "IMPORT_CONSTRUCT_NOT_MAPPED") {
-		t.Fatalf("provider/module constructs were not named: %#v", observation.Unresolved)
+		t.Fatalf("provider constructs were not named: %#v", observation.Unresolved)
+	}
+	if !strings.Contains(strings.Join(codes, ","), "IMPORT_MODULE_SOURCE_NOT_READ") {
+		t.Fatalf("the module source ceiling was not named: %#v", observation.Unresolved)
 	}
 	if !strings.Contains(strings.Join(codes, ","), "IMPORT_RESOURCE_TYPE_NOT_MAPPED") {
 		t.Fatalf("the unmapped lambda resource was not named: %#v", observation.Unresolved)
