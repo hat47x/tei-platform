@@ -1,4 +1,4 @@
-﻿# データモデルと物理DBの往復：差分・移行・逆解析・互換性の設計
+# データモデルと物理DBの往復：差分・移行・逆解析・互換性の設計
 
 - **役割**: 複数のIssueにまたがる機能設計。データモデル（受理済みの意味）と物理DBのあいだを往復する五つの作業——差分検出、スキーマ変更、データ移行、既存DBの逆解析、互換性検査——を、どの層が何を決めるかという境界として定める。
 - **正本との関係**: 本書は設計の本文であり、状態の正本ではない。作業の進行はIssue、採用した設計判断はADR、現行実装の構成は[アーキテクチャ](../../docs/architecture.md)、実装状況は[実装状況](../../docs/status.md)が正本である。段階的な移行の語彙は[意味の変更に伴う既存データの移行設計](SEMANTIC_CHANGE_DATA_EVOLUTION_DESIGN_2026-10.md)を先例として参照し、本書はその語彙を実装の層へ落とす。
@@ -80,6 +80,8 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **data手順は書き方の性質を宣言できる。** プロバイダの後に`idempotent`（同じ手順を二度実行しても同じ状態に着く）、`batch <件数>`（1回のトランザクションで書く上限）、`reversible`（Definitionが宣言する回復方針で戻せる）を書ける。いずれも任意で、各一度まで。宣言の無い手順は、宣言のある手順と同じ経路で動く。**宣言が無いことを「繰り返しても安全」とは読まない。** 適用境界は宣言を実行結果に写す。実施するのは報告までで、冪等性の実証（再実行して同じ状態を確かめる）は別の問いである。`reversible`の宣言は、Definitionの回復方針が`not-reversible`のとき矛盾として拒否する（`tei validate`はerror、適用境界の実行は回復方針の仕事のまま）。
 
+**適用は履歴に記録され、再実行は宣言と履歴で判定される。** `ApplyDataStepsWithHistory` は、main が独自に実装した宣言移行の履歴表（`tei_migration_history`、`RecordAppliedMigration`）を読んでから data 手順を実行し、verify 手順の照合が全部通った後に適用を記録する。履歴が「適用済み」を述べるとき、**data 手順がすべて idempotent を宣言していれば再実行は報告付きでスキップ**され、一つでも宣言の無い手順があれば再実行は拒否される。checksum が違う記録（diverged）と failed の記録は、宣言にかかわらず拒否する — idempotent の主張は一つの内容を cover するのであって、すべての内容を cover するのではない。記録は呼び出し側のトランザクションを通して書かれ、この境界が自らトランザクションを開くことはない。この経路が埋める隙間: main の宣言適用は期待件数を照合せず、自分の従来の `ApplyDataSteps` は履歴を記録しなかった。
+
 **verify手順は期待件数を宣言する。** DSLでは`verify sql postgres expect 0 { ... }`と書く。測定値を0と比較するのは、0を期待したと宣言した場合だけである。`expect`句は任意なので、句より前に書かれたSourceはそのまま読める。
 
 **宣言が無い`verify`は二箇所で扱いが違う。** 適用境界（`ApplyDataSteps`）は拒否する。実行しても比較する相手が無いためで、これは手順の実行を止める強い拒否である。`tei validate`は警告（`MIGRATION_VERIFY_EXPECTATION_UNDECLARED`）にする。**警告に留めるのは、句より前に書かれたSourceが検証を通り続ける必要があるからである** — 参照Workspaceの移行がまさにその形で、errorにすると製品の入口の`tei validate`が自分の受理済みSourceで落ちる。Sourceの互換性と適用の安全を同じ強さで扱わない。
@@ -124,3 +126,17 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 - **PostgreSQL以外。** 分類の規則は提供元に依存しないが、SQL化・適用・観測はPostgreSQLの実装だけを持つ。
 - **本番CDC、異種DB、Ownerによる意味受理。** [#4125](https://github.com/hat47x/tei-platform/issues/4125)のG3〜G5は未実施である。
 - **移行の完了。** データ手順が通りverifyが合格したことは、業務上の移行完了の証明ではない。移行後の独立した再読取とOwnerの判断が別に要る。
+
+## 8.1. internal/adoption との境界（2026-12-09に洗い出した隙間）
+
+main の `internal/adoption`（既存資産からの段階移行、`stages.go`）は、観測した物理スキーマと受容済み World を**表ごとに**突き合わせ、`modelled`／`mapped-with-drift`／`candidate-only`／`unexplained` の CoverageState を返す。自分の `changeclass` は、差分の**変更ごとに**利用側への影響を返す。2つは同じ既存DBを扱うが、**問いが違う**:
+
+| | adoption の CoverageState | changeclass の ChangeClassification |
+| --- | --- | --- |
+| 単位 | 表（1行1表） | 変更（1行1変更） |
+| 問い | 受容済みの意味はこの表をどの程度説明するか | この変更を適用すると古い利用側は壊れるか |
+| 答えの性質 | 現在の状態（state） | 移動の性質（sequencing） |
+
+矛盾はない。`mapped-with-drift`（宣言が古いか schema が動いた）は、**差分が生じた**ことを述べる状態であり、その差分を `schemadiff` が出し、`changeclass` が変更ごとに分類する。つまり adoption が「どこにいるか」を述べ、changeclass が「動くと何が起きるか」を述べる。語彙を統合しない理由: 統合すると表の状態と変更の性質が一つの語に押し込まれ、どちらの問いに対しても答えが消える。
+
+機械的な接続は2点だけ確かめた: adoption の `mapped-with-drift` は schemadiff が変更を出す前提と同じ観測から来ること（共通の入口は `schemadiff.Compare`）、changeclass の分類が adoption の状態を前提として読み替えないこと（`mapped-with-drift` の表への変更でも、分類は変更の内容だけから決まる）。

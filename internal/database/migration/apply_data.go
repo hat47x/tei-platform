@@ -58,6 +58,11 @@ type DataStepOutcome struct {
 	// Satisfied is set by a verify step: it says whether the measured number
 	// matched the declared expectation. It is false for a data step.
 	Satisfied bool `json:"satisfied,omitempty"`
+	// AlreadyApplied is set on an outcome for a data step that the history
+	// records as applied and whose idempotent declaration let the run skip it.
+	// The statement was not executed on this run, so RowsAffected says nothing
+	// about this run.
+	AlreadyApplied bool `json:"alreadyApplied,omitempty"`
 }
 
 // DataStepRefusal explains why a data or verify step was not run.
@@ -78,6 +83,12 @@ type DataApplyReport struct {
 	// that were checked.
 	DataStepsRun   int `json:"dataStepsRun"`
 	VerifyStepsRun int `json:"verifyStepsRun"`
+	// AlreadyApplied is set by ApplyDataStepsWithHistory when the history
+	// records this migration as applied and every data step declared
+	// idempotent: the run was skipped, and the outcomes describe the steps as
+	// skipped, not as executed. It is false for ApplyDataSteps, which never
+	// reads history.
+	AlreadyApplied bool `json:"alreadyApplied,omitempty"`
 }
 
 // ApplyDataSteps runs the data steps and checks the verify steps of one
@@ -97,46 +108,7 @@ type DataApplyReport struct {
 // undoing it is the Definition's declared recovery strategy, not this
 // boundary's guess.
 func ApplyDataSteps(ctx context.Context, definition Definition, provider environment.DatabaseProvider, execute MigrationStatementExecutor, query MigrationQueryFunc) (DataApplyReport, error) {
-	report := DataApplyReport{Database: string(definition.Database)}
-
-	dataSteps := 0
-	for _, step := range definition.Steps {
-		switch step.Kind {
-		case StepData:
-			dataSteps++
-		case StepVerify:
-		}
-	}
-	if dataSteps == 0 && !hasVerifyStep(definition) {
-		return report, nil
-	}
-
-	for i, step := range definition.Steps {
-		switch step.Kind {
-		case StepData:
-			outcome, err := runDataStep(ctx, i+1, step, provider, execute)
-			if err != nil {
-				report.Refused = append(report.Refused, DataStepRefusal{Step: i + 1, Kind: step.Kind, Reason: err.Error()})
-				return report, fmt.Errorf("migration %s data step %d: %w", definition.ID, i+1, err)
-			}
-			report.Outcomes = append(report.Outcomes, outcome)
-			report.DataStepsRun++
-		case StepVerify:
-			outcome, err := checkVerifyStep(ctx, i+1, step, provider, query)
-			if err != nil {
-				report.Refused = append(report.Refused, DataStepRefusal{Step: i + 1, Kind: step.Kind, Reason: err.Error()})
-				return report, fmt.Errorf("migration %s verify step %d: %w", definition.ID, i+1, err)
-			}
-			if !outcome.Satisfied {
-				report.Outcomes = append(report.Outcomes, outcome)
-				report.VerifyStepsRun++
-				return report, fmt.Errorf("migration %s verify step %d: measured %d, expected %d", definition.ID, i+1, outcome.Measured, expectedCount(step))
-			}
-			report.Outcomes = append(report.Outcomes, outcome)
-			report.VerifyStepsRun++
-		}
-	}
-	return report, nil
+	return runSteps(ctx, definition, provider, execute, query)
 }
 
 func hasVerifyStep(definition Definition) bool {
