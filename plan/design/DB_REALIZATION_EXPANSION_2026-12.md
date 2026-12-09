@@ -113,9 +113,9 @@ TEIが既存DB資産を再利用するときの境界:
 3. 計画のauthority limitsに `performance-is-not-measured-here-and-a-form-choice-is-not-a-performance-claim` を載せる。
 4. 将来、実測を足すときも、計画と同じtarget+provider+form identityに結び、別Identityの測定結果を流用しない。
 5. **実測の受け口を分ける（実装済み・試験だけ）。** `db-realization-plan -measurement <file>` は、別の場所で観測された測定レコード（`tei.db-realization.measurement/v0`）を読む。レコードはtarget・provider・実行形・callable objectの**完全identity**で候補に結び、dataset digest・workload digest・independent Expected digest・sample数・p50/p95・measuredAt・hostを必須にする。値の異なる複数レコードを平均せず並べ、一致しないレコードは`unmatchedMeasurements`として理由つきで報告する。測定レコードは**宣言された観測**であり、この投影は測定・検証・再実行をしない。
-6. **両formの同一Dataset/Expected比較を実DBで観測する（試験、CI実行待ち）。** `cmd/tei/db_callable_execution_pg_test.go` の `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` は、同じseed・同じContract・同じExpectedでnative SQLとdatabase functionを各30回実行し、全サンプルの答えを確認したうえでp50/p95をCIログへ記録する。**1ホストの30回の観測であり、どちらが速いかの最適化主張ではない。** 実測値をmeasurementレコードとして生産する製品機能は未実装。
-7. **観測サンプルを測定レコードへ組み、受口へ読み戻して計画に結ぶ（試験、CI実行待ち）。** 同じ実DB試験で、観測したサンプルを `operations.BuildDBRealizationMeasurement`（nearest-rankの単一規則）で2つの測定レコードへ組み、`ReadDBRealizationMeasurementsFromBytes` で受口へ読み戻し、`DeriveDBRealizationPlansWithMeasurements` で両formの候補にidentityで結び、記録したp50/p95と候補に付いた値が一致することを確かめる。**producer→intake→planの結合を実データで閉じる試験であり、製品の測定コマンドや最適化の結論ではない。**
-8. **製品の測定producer `tei db-measure`（実装済み・試験だけ）。** `-expected-rows`（呼び出し側が用意した独立ExpectedのJSON配列）・`-dataset-digest`・`-workload-digest`・`-samples` を受け、宣言されている複数form（native SQL／database function）を同じdataset・workload・Expected・sample数で測り、formごとに`tei.db-realization.measurement/v0`レコードを出力する。各サンプルは実行前にExpectedと照合し、**違う答えの所要時間は記録しない**。read-only transactionで走り、DSNは`TEI_DB_CALL_PG_DSN`。**どちらのformが速いかは宣言せず、比較の共通基盤だけを作る。実DBはCI実行待ちでこの環境では未実行。**
+6. **両formの同一Dataset/Expected比較を実DBで観測する（試験、実DBでPASS）。** `cmd/tei/db_callable_execution_pg_test.go` の `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` は、同じseed・同じContract・同じExpectedでnative SQLとdatabase functionを各30回実行し、全サンプルの答えを確認したうえでp50/p95をCIログへ記録する。**1ホストの30回の観測であり、どちらが速いかの最適化主張ではない。** 実測値をmeasurementレコードとして生産する製品機能は未実装。
+7. **観測サンプルを測定レコードへ組み、受口へ読み戻して計画に結ぶ（試験、実DBでPASS）。** 同じ実DB試験で、観測したサンプルを `operations.BuildDBRealizationMeasurement`（nearest-rankの単一規則）で2つの測定レコードへ組み、`ReadDBRealizationMeasurementsFromBytes` で受口へ読み戻し、`DeriveDBRealizationPlansWithMeasurements` で両formの候補にidentityで結び、記録したp50/p95と候補に付いた値が一致することを確かめる。**producer→intake→planの結合を実データで閉じる試験であり、製品の測定コマンドや最適化の結論ではない。**
+8. **製品の測定producer `tei db-measure`（実装済み・試験だけ）。** `-expected-rows`（呼び出し側が用意した独立ExpectedのJSON配列）・`-dataset-digest`・`-workload-digest`・`-samples` を受け、宣言されている複数form（native SQL／database function）を同じdataset・workload・Expected・sample数で測り、formごとに`tei.db-realization.measurement/v0`レコードを出力する。各サンプルは実行前にExpectedと照合し、**違う答えの所要時間は記録しない**。read-only transactionで走り、DSNは`TEI_DB_CALL_PG_DSN`。**どちらのformが速いかは宣言せず、比較の共通基盤だけを作る。実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS。**
 9. **比較は同一条件のgroupとして表す（実装済み・試験だけ）。** 測定レコードは、target・provider・dataset・workload・independent Expectedの**同じdigest**を持つものだけを一つの比較groupにまとめ、異なる条件を混ぜない。groupは`comparable`（複数formを測った）/`single-form`（代替未測定）/`ambiguous-identity`（同じform・同じcallableを同じ条件で重複測定）を返し、**順位付けや優劣の宣言はしない**。
 
 ## 7. 保守性
@@ -149,21 +149,21 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `contract-query-executor-binding`の`form`（省略時`native-sql`） | 実装済み（authoring・World・`EffectiveForm`。未知formと重複宣言を拒否）
 | product Read経路（`tei view -environment`）のexecutor組成 | 実装済み（BindingのformからSQL executor/callable executorを組成し、procedure formは明示拒否。実PostgreSQL 16.14（ローカルfixture）で製品Read経路のcallable読み取りがPASS）
 | callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | 実装済み（`tei view -environment` がBindingの`form database-function`から既存DB functionを経由して実PostgreSQLの明細を読み、seed由来の行と独立fixtureのRule回答を照合。native SQL realizationを外したためcoverageは`partial`のままで全件性を主張しない。`TestCallableRealizationReadsThroughTheProductViewPath`） |
-| `tei db-call`（宣言から直接one callable realizationを実行する読み取り専用CLI入口） | 実装済み（`-workspace`/`-database`/`-query`/`-provider`/`-input-json`/`-out`。DSNは`TEI_DB_CALL_PG_DSN`、server-enforced read-only transaction、function form限定、procedure formは明示拒否。**実DBはCI実行待ちでこの環境では未実行**） |
-| `tei db-call` の書き込み副作用拒否（read-only transaction） | 実装済み（試験。書き込みを行う関数はDBがread-only transactionで拒否し、行数が変わらないことを実DB試験で確認する予定。**CI実行待ち**） |
+| `tei db-call`（宣言から直接one callable realizationを実行する読み取り専用CLI入口） | 実装済み（`-workspace`/`-database`/`-query`/`-provider`/`-input-json`/`-out`。DSNは`TEI_DB_CALL_PG_DSN`、server-enforced read-only transaction、function form限定、procedure formは明示拒否。**実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS**） |
+| `tei db-call` の書き込み副作用拒否（read-only transaction） | 実装済み（試験。書き込みを行う関数はDBがread-only transactionで拒否し、行数が変わらないことを実DB試験で確認する予定。**CIでPASS**） |
 | 実PostgreSQLでのdatabase-function実行の受入 | 試験を追加（`cmd/tei/db_callable_execution_pg_test.go`。seedから手で決めたExpected、独立SQL再読取、missing keyの0行、物理parameter名を変えた負例。実DBはCIの使い捨てPostgreSQLで実行し、DSN未設定時はSKIP。**この環境では未実行**） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 測定レコードの読取りとidentity結合（`-measurement`） | 実装済み（試験だけ。dataset/workload/Expected digestを必須にし、完全identityで結び、平均しない。unmatchedを報告） |
-| 実DBでの両form（native SQL／database function）の同一Dataset/Expected観測 | 実装済み（試験。`TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` が各30サンプルのp50/p95をCIログへ記録。**CI実行待ちでこの環境では未実行**） |
-| 観測サンプル→測定レコード→受口→計画の結合 | 実装済み（試験。`BuildDBRealizationMeasurement` がnearest-rankのp50/p95でレコードを組み、`ReadDBRealizationMeasurementsFromBytes` と `DeriveDBRealizationPlansWithMeasurements` でidentity結合までを実DB試験内で確認。**CI実行待ちでこの環境では未実行**） |
-| 製品の測定producer `tei db-measure`（宣言された複数formを同一dataset/workload/Expectedで測り、レコードを出力） | 実装済み（`-expected-rows`・`-dataset-digest`・`-workload-digest`・`-samples`。各サンプルをExpectedと照合し、read-only transaction、DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI実行待ちでこの環境では未実行**） |
-| 実測結果の比較group（同一dataset/workload/Expectedのform一覧、条件違いの分離、重複identityの明示） | 実装済み（`CompareDBRealizationMeasurements`。`comparable`/`single-form`/`ambiguous-identity`を返し、順位付けはしない。`db-measure`と`db-realization-plan -measurement`の応答に`comparisons`として載る。候補に結んだレコードだけをgroupにし、unmatchedは入れない。**実DBはCI実行待ち**） |
+| 実DBでの両form（native SQL／database function）の同一Dataset/Expected観測 | 実装済み（試験。`TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` が各30サンプルのp50/p95をCIログへ記録。**CI（run 48260073335）とローカルfixtureでPASS**） |
+| 観測サンプル→測定レコード→受口→計画の結合 | 実装済み（試験。`BuildDBRealizationMeasurement` がnearest-rankのp50/p95でレコードを組み、`ReadDBRealizationMeasurementsFromBytes` と `DeriveDBRealizationPlansWithMeasurements` でidentity結合までを実DB試験内で確認。**CI（run 48260073335）とローカルfixtureでPASS**） |
+| 製品の測定producer `tei db-measure`（宣言された複数formを同一dataset/workload/Expectedで測り、レコードを出力） | 実装済み（`-expected-rows`・`-dataset-digest`・`-workload-digest`・`-samples`。各サンプルをExpectedと照合し、read-only transaction、DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS**） |
+| 実測結果の比較group（同一dataset/workload/Expectedのform一覧、条件違いの分離、重複identityの明示） | 実装済み（`CompareDBRealizationMeasurements`。`comparable`/`single-form`/`ambiguous-identity`を返し、順位付けはしない。`db-measure`と`db-realization-plan -measurement`の応答に`comparisons`として載る。候補に結んだレコードだけをgroupにし、unmatchedは入れない。**実DBはCIとローカルfixtureでPASS**） |
 | 実測結果からの最適化の判断（どちらのformが速いかを決める） | **未実装**（比較groupは材料だけ。判断は別受入・Owner判断） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
 | `tei validate`によるBindingのformとrealizationの一致検査 | 実装済み（環境・instance・provider・targetの解決、formごとのrealization件数。realization不在は警告、重複Bindingとform内の複数realizationはエラー。選択先のgateは読み取りの同じ規則） |
-| 宣言型に従うCLI入力の変換（`tei db-call`／`tei db-measure`） | 実装済み（`std.integer`/`std.decimal`/`std.boolean`/`std.date`/`std.datetime`/`std.text`/`std.identifier`を規則で変換し、未対応std型・binary float・非date綴りは拒否。custom型はstorage表現を推測せずそのまま。**実DBはCI実行待ち**） |
-| `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI実行待ちでこの環境では未実行**） |
+| 宣言型に従うCLI入力の変換（`tei db-call`／`tei db-measure`） | 実装済み（`std.integer`/`std.decimal`/`std.boolean`/`std.date`/`std.datetime`/`std.text`/`std.identifier`を規則で変換し、未対応std型・binary float・非date綴りは拒否。custom型はstorage表現を推測せずそのまま。**実DBはCIとローカルfixtureでPASS**） |
+| `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS**） |
 | 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
 
 ### 8.1 実PostgreSQL観測（2026-12-09、ローカル使い捨てfixture）
@@ -187,6 +187,21 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - db-call CLI応答を`encoding/json`の既定decodeで読む試験が数値を`float64`で受けていた → 期待値をdecode後の表現へ修正。
 
 再現手順:
+
+### 8.2 CI実PostgreSQLスイート観測（2026-12-09）
+
+GitHub Actionsの`TEI 実PostgreSQL未実行スイートの検証`が、PR head `cbc39aac3`（run [48260073335](https://github.com/hat47x/tei-platform/actions/runs/48260073335)）で**success**した。ログで次の7試験の`PASS`行を確認している:
+
+- `TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction`
+- `TestDBCallBindsTypedDateInputOnRealPostgres`
+- `TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor`
+- `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement`
+- `TestCallableRealizationReadsThroughTheProductViewPath`
+- `TestDBCallablesListsExistingRoutinesOnRealPostgres`
+- `TestDBMeasureCommandMeasuresBothFormsOnRealPostgres`
+
+**境界**: CIの1ホスト（PostgreSQL 16 service container）での受入であり、ローカルfixtureの観測（§8.1）を置き換えない。両方を記録として残す。
+
 
 ```
 docker exec tei-pg-fixture psql -U tei_fixture -d tei_fixture -c "CREATE DATABASE tei_dbreal_e2e"
@@ -218,13 +233,13 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 16. `tei validate`が、各executor Bindingの環境・instance・provider・targetを解決し、Bindingのformに対してrealizationがちょうど一つあるかを検査する。不在は警告（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`）、同一選択の重複Bindingはエラー、form内の複数realizationはエラー（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_REALIZATION_AMBIGUOUS`）。
 17. 実PostgreSQLで、seedから手で書いたExpected（42→Ada／43→Grace、999→0行）と、独立SQL再読取、物理parameter名を変えた負例を照合する。DSN未設定のSKIPは成功とみなさず、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
 18. `-measurement` のレコードは、target・provider・実行形・callable objectの完全identityが一致する候補だけに結ばれる。dataset/workload/Expected digest・sample数・p50/p95・measuredAt・hostが欠けたレコード、未知field、`p50>p95`、`sampleCount<=0`は拒否する。複数レコードは平均せず並べ、一致しないレコードは`unmatchedMeasurements`に載せる。
-19. 実PostgreSQLで、native SQLとdatabase functionを同じseed・Contract・Expectedで各30回実行し、全サンプルが期待行を返し、p50<=p95であることを確かめる。値はCIログへ記録し、どちらが速いかは主張しない（実DBはCI実行待ちで、この環境では未実行）。
-20. 同じ実DB試験で、観測サンプルから2つの測定レコード（native-sql／database-function）を組み、`ReadDBRealizationMeasurementsFromBytes` で受口へ読み戻し、`DeriveDBRealizationPlansWithMeasurements` が両formの候補へidentityで結び、記録したp50/p95と候補の値が一致し、unmatchedが0であることを確かめる（実DBはCI実行待ちで、この環境では未実行）。
+19. 実PostgreSQLで、native SQLとdatabase functionを同じseed・Contract・Expectedで各30回実行し、全サンプルが期待行を返し、p50<=p95であることを確かめる。値はCIログへ記録し、どちらが速いかは主張しない（実DBはCIとローカルfixtureでPASSで、この環境では未実行）。
+20. 同じ実DB試験で、観測サンプルから2つの測定レコード（native-sql／database-function）を組み、`ReadDBRealizationMeasurementsFromBytes` で受口へ読み戻し、`DeriveDBRealizationPlansWithMeasurements` が両formの候補へidentityで結び、記録したp50/p95と候補の値が一致し、unmatchedが0であることを確かめる（実DBはCIとローカルfixtureでPASSで、この環境では未実行）。
 21. `tei db-call` が、宣言から解決した一つのdatabase-function realizationを実PostgreSQLで実行し、seedから手で決めた行（42→"Ada"）をJSONで返す。書き込みを行う関数はread-only transactionで拒否され、独立SQLの行数が変わらない。DSN未設定のローカルはSKIPとし、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
-22. `tei db-measure` が、宣言されたnative SQLとdatabase functionを同じdataset/workload/Expected/sample数で測り、formごとの測定レコードを出力する。各サンプルが独立Expectedと一致しない場合は記録せず停止する。出力レコードは`ReadDBRealizationMeasurementsFromBytes`で受口に受理され、dataset/workload/Expected digestが一致し、p50<=p95である（実DBはCI実行待ちで、この環境では未実行）。
-23. `tei db-callables -catalog-schema <schema>` が、実PostgreSQLのschemaから関数とprocedureを読み取り専用で列挙し、fixtureから手で決めたidentity・引数text・結果text・volatility・rowset可否・宣言formを返す。procedureには「CALLはrowsetを返さない」注記が付く。列挙はbodyの意味受理ではない（実DBはCI実行待ちで、この環境では未実行）。
-24b. `tei db-call`が、宣言された`std.date` input（YYYY-MM-DD）をdateとして実PostgreSQLの関数へ渡し、seed由来の行を返す。非date綴りは接続前に変換規則で拒否する。rulesの無い`std.*`はtextとして束縛しない（実DBはCI実行待ちで、この環境では未実行）。
-24. 測定レコードの比較groupは、target/provider/dataset/workload/Expectedが同じdigestのものだけをまとめ、`comparable`/`single-form`/`ambiguous-identity`を返し、entriesをform順に並べて数字を変えない。dataset・workload・Expectedのいずれかが違うレコードは別groupになる。空入力ではgroupを作らない（実DBの`db-measure`はCI実行待ちで、この環境では未実行）。
+22. `tei db-measure` が、宣言されたnative SQLとdatabase functionを同じdataset/workload/Expected/sample数で測り、formごとの測定レコードを出力する。各サンプルが独立Expectedと一致しない場合は記録せず停止する。出力レコードは`ReadDBRealizationMeasurementsFromBytes`で受口に受理され、dataset/workload/Expected digestが一致し、p50<=p95である（実DBはCIとローカルfixtureでPASSで、この環境では未実行）。
+23. `tei db-callables -catalog-schema <schema>` が、実PostgreSQLのschemaから関数とprocedureを読み取り専用で列挙し、fixtureから手で決めたidentity・引数text・結果text・volatility・rowset可否・宣言formを返す。procedureには「CALLはrowsetを返さない」注記が付く。列挙はbodyの意味受理ではない（実DBはCIとローカルfixtureでPASSで、この環境では未実行）。
+24b. `tei db-call`が、宣言された`std.date` input（YYYY-MM-DD）をdateとして実PostgreSQLの関数へ渡し、seed由来の行を返す。非date綴りは接続前に変換規則で拒否する。rulesの無い`std.*`はtextとして束縛しない（実DBはCIとローカルfixtureでPASSで、この環境では未実行）。
+24. 測定レコードの比較groupは、target/provider/dataset/workload/Expectedが同じdigestのものだけをまとめ、`comparable`/`single-form`/`ambiguous-identity`を返し、entriesをform順に並べて数字を変えない。dataset・workload・Expectedのいずれかが違うレコードは別groupになる。空入力ではgroupを作らない（実DBの`db-measure`はCIで、この環境では未実行）。
 25. `db-realization-plan -measurement` は、候補へidentityで結んだ測定レコードだけを`comparisons`groupへまとめ、unmatchedレコードを含めない。両formの測定が同じ条件ならstatusは`comparable`でentriesは2、片方だけなら`single-form`になる。
 26. `tei view -environment` が、Bindingの`form database-function`を選んだときに既存のDB function経由で実PostgreSQLの明細を読み、seed由来の行と独立fixtureのRule回答を照合できる。native SQL realizationが無い場合はcoverageを`complete`と主張しない（ローカル実PostgreSQLでPASS）。
 
