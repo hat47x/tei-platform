@@ -367,24 +367,26 @@ func TestSQLiteDecimalWidthIsRefused(t *testing.T) {
 	}
 }
 
-// TestSQLiteIncrementalChangesAreRefusedByName checks the four ALTER TABLE
-// forms SQLite does not implement.
+// TestSQLiteIncrementalChangesAreRefusedByName checks the change kinds SQLite
+// cannot perform incrementally.
 //
-// The renderer must refuse them, because SQLite's only alternative is a table
-// rebuild, which changes rowids and is a decision this layer may not make.
+// Without the Desired schema the renderer cannot write a table rebuild, so each
+// of these kinds is refused with the pointer to the renderer that can. The
+// substance the test pins is that no statement is emitted: a change SQLite
+// cannot perform incrementally must never come back as SQL that silently does
+// something else.
 func TestSQLiteIncrementalChangesAreRefusedByName(t *testing.T) {
 	column := physical.Column{Name: "extra", PhysicalType: "TEXT", Nullable: true}
 	nonNull := physical.Column{Name: "extra", PhysicalType: "TEXT", Nullable: false}
 	cases := []struct {
 		name   string
 		change schemadiff.Change
-		want   string
 	}{
-		{"alter column", schemadiff.Change{Kind: schemadiff.AlterColumn, Table: "t", Column: &nonNull, BeforeColumn: &column}, "ALTER COLUMN"},
-		{"add primary key", schemadiff.Change{Kind: schemadiff.ChangePrimaryKey, Table: "t", PrimaryKey: []string{"id"}}, "ADD PRIMARY KEY"},
-		{"add unique constraint", schemadiff.Change{Kind: schemadiff.AddUniqueConstraint, Table: "t", UniqueConstraint: &physical.UniqueConstraint{Name: "u", Columns: []string{"a"}}}, "ADD CONSTRAINT"},
-		{"add foreign key", schemadiff.Change{Kind: schemadiff.AddForeignKey, Table: "t", ForeignKey: &physical.ForeignKey{Name: "f", Columns: []string{"a"}, ReferencedTable: "r", ReferencedColumns: []string{"b"}}}, "ADD CONSTRAINT"},
-		{"rename constraint", schemadiff.Change{Kind: schemadiff.RenameConstraint, Table: "t", BeforeName: "old", UniqueConstraint: &physical.UniqueConstraint{Name: "new", Columns: []string{"a"}}}, "RENAME CONSTRAINT"},
+		{"alter column", schemadiff.Change{Kind: schemadiff.AlterColumn, Table: "t", Column: &nonNull, BeforeColumn: &column}},
+		{"add primary key", schemadiff.Change{Kind: schemadiff.ChangePrimaryKey, Table: "t", PrimaryKey: []string{"id"}}},
+		{"add unique constraint", schemadiff.Change{Kind: schemadiff.AddUniqueConstraint, Table: "t", UniqueConstraint: &physical.UniqueConstraint{Name: "u", Columns: []string{"a"}}}},
+		{"add foreign key", schemadiff.Change{Kind: schemadiff.AddForeignKey, Table: "t", ForeignKey: &physical.ForeignKey{Name: "f", Columns: []string{"a"}, ReferencedTable: "r", ReferencedColumns: []string{"b"}}}},
+		{"rename constraint", schemadiff.Change{Kind: schemadiff.RenameConstraint, Table: "t", BeforeName: "old", UniqueConstraint: &physical.UniqueConstraint{Name: "new", Columns: []string{"a"}}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -393,8 +395,8 @@ func TestSQLiteIncrementalChangesAreRefusedByName(t *testing.T) {
 			if err == nil {
 				t.Fatalf("the change was rendered instead of refused: %v", statements)
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("refusal does not name %q: %v", tc.want, err)
+			if !strings.Contains(err.Error(), "RenderMigrationSQLWithDesired") {
+				t.Fatalf("the refusal does not name the renderer that can rebuild: %v", err)
 			}
 			if len(statements) != 0 {
 				t.Fatalf("a refused change returned statements: %v", statements)
