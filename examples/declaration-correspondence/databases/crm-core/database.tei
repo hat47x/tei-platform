@@ -1,0 +1,5 @@
+database crm_core {
+    kind relational
+    ownership managed-here
+    uses semantic crm
+}
