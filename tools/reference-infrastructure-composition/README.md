@@ -91,6 +91,25 @@ go run ./tools/reference-infrastructure-composition capability-candidate \
 
 環境が選んだプラグインの宣言と群の表面から、unit family（対象プロファイル・生成器・取込み器）ごとのContract/Provider候補を**一方向に投影**します。返すのは`contractId`・`contractVersion`・`contractFingerprint`、request/result schema、tool scopeの`effect`（read-only/local-write）、provider（Plugin ID/version・宣言runtime・artifact digestの有無）、selection（environment）、`notEstablished`（Conformance Evidence未発行・production dispatch plan未構築・invocation context slot未定義・Owner未採用・artifact digest未固定）です。**候補であり、production schema・`CapabilityKind`・Lock・Grant・実行権限のいずれも変更しません。** 選択されていない環境（例: `minimal`）は`CAPABILITY_PLUGIN_NOT_SELECTED`で拒否します。
 
+### 既存資産から構成候補のドラフトを作る（`adopt`）
+
+```bash
+go run ./tools/reference-infrastructure-composition import \
+  -format cloudformation \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json \
+  -out /tmp/legacy-observation.json
+go run ./tools/reference-infrastructure-composition import \
+  -format terraform-state \
+  -file examples/infrastructure-composition/existing/terraform/state.json \
+  -out /tmp/state-observation.json
+go run ./tools/reference-infrastructure-composition adopt \
+  -observation /tmp/legacy-observation.json \
+  -observation /tmp/state-observation.json \
+  -target aws
+```
+
+`adopt`は、取り込み済みの観測が持つ**区分と候補ID**を対象（aws/gcp/onprem）のドラフトにまとめます。区分は取り込み器の写像をそのまま使い、このコマンドは区分を選び直しません。ドラフトは`tei.infrastructure.adoption-draft/v0`で、`sources`（資産ファイルのformat・digest・asset数）、`categories`（区分ごとの候補ID）、`unresolvedCodes`、`notDerived`を持ちます。**要件・配置サービス・台数・同一性・設定・関係・現在性を導出せず、計画でも受理でもありません。`internal/adoption`の契約を置き換えません。** 未マップの資産は区分の候補にならず、取り込み器の`unresolved`に残ります。
+
 ## 何を読むか
 
 ### 非機能要件シート
@@ -180,6 +199,7 @@ go run ./tools/reference-infrastructure-composition capability-candidate \
 - `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと
 - `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
 - `capability-candidate`がEnvironmentの選択と宣言runtimeからunit familyごとのContract/Provider候補を一方向投影し、絶対パスを含めず決定的に返すこと。未選択環境・未知環境の拒否と、artifact digest・Conformance Evidence等の未確立の列挙
+- `adopt`が既存資産の観測から区分候補のドラフトを作り、要件・配置・計画を持たないこと（`planFingerprint`・`requirements`・`placements`がJSONに存在しない）。複数観測の和集合・候補IDの決定的順序・未知targetの拒否
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
 - 生成Terraformの`var.`参照が`variables.tf`に宣言されていること、providerが受け付ける名前の形、`terraform fmt`の整列
 - 生成CDKアプリの型検査で通った形（imports・interface・stackの継承・全配置の列挙）と、記録が`cdk synth`を天井として残すこと
