@@ -717,7 +717,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
 	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
 	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
-	"db-callables":                      {"catalog-schema", "out"},
+	"db-callables":                      {"catalog-schema", "check-declarations", "out", "workspace"},
 	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "samples", "workload-digest", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},

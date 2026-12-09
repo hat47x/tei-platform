@@ -434,6 +434,7 @@ func main() {
 	dbMeasureWorkloadDigest := fs.String("workload-digest", "", "db-measure: digest naming the workload")
 	dbMeasureSamples := fs.Int("samples", 30, "db-measure: timed samples per form")
 	dbCallablesSchema := fs.String("catalog-schema", "", "db-callables: restrict the catalog listing to one schema")
+	dbCallablesCheckDeclarations := fs.Bool("check-declarations", false, "db-callables: compare the Workspace's declared callable realizations with the catalog facts")
 	fs.Var(&analysisPaths, "analysis", "SQL analyzer result JSON; repeatable")
 	fs.Var(&schemaPaths, "schema", "physical schema snapshot JSON; repeatable")
 	fs.Var(&planPaths, "plan", "normalized execution plan JSON; repeatable")
@@ -1847,7 +1848,7 @@ func main() {
 		}
 		return
 	case "db-callables":
-		if err := runDBCallablesCommand(*dbCallablesSchema, *artifactOutDir); err != nil {
+		if err := runDBCallablesCommand(*dbCallablesSchema, *workspacePath, *dbCallablesCheckDeclarations, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

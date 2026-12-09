@@ -12,6 +12,8 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/environment"
+	"tei/internal/operations"
+	"tei/internal/workspace"
 )
 
 // DBCallablesSchemaVersion identifies the read-only catalog answer
@@ -38,13 +40,17 @@ type dbCallableAsset struct {
 }
 
 type dbCallablesSurface struct {
-	SchemaVersion   string                       `json:"schemaVersion"`
-	Effect          string                       `json:"effect"`
-	Provider        environment.DatabaseProvider `json:"provider"`
-	SchemaFilter    string                       `json:"schemaFilter,omitempty"`
-	Assets          []dbCallableAsset            `json:"assets"`
-	Counts          dbCallablesCounts            `json:"counts"`
-	AuthorityLimits []string                     `json:"authorityLimits"`
+	SchemaVersion string                       `json:"schemaVersion"`
+	Effect        string                       `json:"effect"`
+	Provider      environment.DatabaseProvider `json:"provider"`
+	SchemaFilter  string                       `json:"schemaFilter,omitempty"`
+	Assets        []dbCallableAsset            `json:"assets"`
+	Counts        dbCallablesCounts            `json:"counts"`
+	// DeclarationChecks reports how the declared callable realizations compare
+	// with these catalog facts. It is present only when -check-declarations is
+	// given together with -workspace.
+	DeclarationChecks []operations.DBCatalogDeclarationCheck `json:"declarationChecks,omitempty"`
+	AuthorityLimits   []string                               `json:"authorityLimits"`
 }
 
 type dbCallablesCounts struct {
@@ -60,7 +66,10 @@ type dbCallablesCounts struct {
 // carries each routine's argument text, result text, volatility and whether it
 // returns a rowset. It does not decide that an object matches a Contract Query;
 // that stays with the explicit realization declaration and its mapping.
-func runDBCallablesCommand(schemaFilter, outPath string) error {
+func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations bool, outPath string) error {
+	if checkDeclarations && workspacePath == "" {
+		return fmt.Errorf("db-callables -check-declarations requires -workspace: checks run against the Workspace's own declarations")
+	}
 	dsn := os.Getenv("TEI_DB_CALL_PG_DSN")
 	if dsn == "" {
 		return fmt.Errorf("TEI_DB_CALL_PG_DSN must be set outside the Workspace")
@@ -102,6 +111,7 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 	}
 	defer rows.Close()
 	assets := make([]dbCallableAsset, 0)
+	routines := make([]operations.DBCatalogRoutine, 0)
 	for rows.Next() {
 		var schema, name, kind, arguments, result, volatility string
 		var returnsSet bool
@@ -109,6 +119,15 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 			return fmt.Errorf("cannot read a routine catalog row")
 		}
 		assets = append(assets, newDBCallableAsset(schema, name, kind, arguments, result, volatility, returnsSet))
+		routines = append(routines, operations.DBCatalogRoutine{
+			Schema:        schema,
+			Name:          name,
+			Kind:          callableKindName(kind),
+			Arguments:     arguments,
+			Result:        result,
+			Volatility:    volatilityName(volatility),
+			ReturnsRowset: returnsSet,
+		})
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("cannot finish reading the routine catalog")
@@ -119,17 +138,28 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 	// commit.
 	_ = tx.Rollback()
 
+	var declarationChecks []operations.DBCatalogDeclarationCheck
+	if checkDeclarations {
+		loaded, err := workspace.Load(workspacePath)
+		if err != nil {
+			return err
+		}
+		declarationChecks = operations.CheckCallableDeclarations(loaded.World, routines, environment.ProviderPostgres)
+	}
 	surface := dbCallablesSurface{
-		SchemaVersion: DBCallablesSchemaVersion,
-		Effect:        "read-only",
-		Provider:      environment.ProviderPostgres,
-		SchemaFilter:  schemaFilter,
-		Assets:        assets,
+		SchemaVersion:     DBCallablesSchemaVersion,
+		Effect:            "read-only",
+		Provider:          environment.ProviderPostgres,
+		SchemaFilter:      schemaFilter,
+		Assets:            assets,
+		DeclarationChecks: declarationChecks,
 		AuthorityLimits: []string{
 			"listing-a-catalog-object-is-not-accepting-its-body-semantics",
 			"a-routine-with-matching-arguments-and-result-is-not-yet-a-realization; the explicit mapping is the reuse decision",
 			"procedure-routines-are-listed-as-declarable-but-this-binary-does-not-execute-the-stored-procedure-form",
 			"the-answer-is-an-observation-of-this-database-version-and-role-not-of-other-environments",
+			"declaration-checks-compare-catalog-facts-with-the-declared-names-and-parameter-names; they are not a body, type or semantics match",
+			"a-current-check-does-not-prove-the-Contract-Query-semantics-or-the-object-revision; execution still goes through db-call/db-measure with their own limits",
 		},
 	}
 	for _, asset := range assets {
@@ -151,6 +181,15 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		return err
 	}
 	return os.WriteFile(outPath, append(encoded, byte(10)), 0o644)
+}
+
+// callableKindName maps the pg_proc.prokind code to the word the declaration
+// check uses, keeping the same vocabulary as the discovery asset.
+func callableKindName(prokind string) string {
+	if prokind == "p" {
+		return "procedure"
+	}
+	return "function"
 }
 
 // newDBCallableAsset turns one catalog row into the typed discovery entry. The

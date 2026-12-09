@@ -58,7 +58,7 @@ func TestNewDBCallableAssetReadsTheCatalogFacts(t *testing.T) {
 
 func TestDBCallablesCommandRequiresTheDSN(t *testing.T) {
 	t.Setenv("TEI_DB_CALL_PG_DSN", "")
-	if err := runDBCallablesCommand("", ""); err == nil || !strings.Contains(err.Error(), "TEI_DB_CALL_PG_DSN") {
+	if err := runDBCallablesCommand("", "", false, ""); err == nil || !strings.Contains(err.Error(), "TEI_DB_CALL_PG_DSN") {
 		t.Fatalf("a missing DSN was accepted: %v", err)
 	}
 }
@@ -66,5 +66,13 @@ func TestDBCallablesCommandRequiresTheDSN(t *testing.T) {
 func TestDBCallablesVolatilityKeepsUnknownCodes(t *testing.T) {
 	if got := volatilityName("x"); got != "x" {
 		t.Fatalf("an unknown volatility code was interpreted: %q", got)
+	}
+}
+
+func TestDBCallablesDeclarationCheckRequiresAWorkspace(t *testing.T) {
+	t.Setenv("TEI_DB_CALL_PG_DSN", "postgres://unused")
+	err := runDBCallablesCommand("", "", true, "")
+	if err == nil || !strings.Contains(err.Error(), "-workspace") {
+		t.Fatalf("a declaration check without a Workspace was accepted: %v", err)
 	}
 }

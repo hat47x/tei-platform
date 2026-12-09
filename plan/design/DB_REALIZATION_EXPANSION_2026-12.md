@@ -165,6 +165,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 宣言型に従うCLI入力の変換（`tei db-call`／`tei db-measure`） | 実装済み（`std.integer`/`std.decimal`/`std.boolean`/`std.date`/`std.datetime`/`std.text`/`std.identifier`を規則で変換し、未対応std型・binary float・非date綴りは拒否。custom型はstorage表現を推測せずそのまま。**実DBはCIとローカルfixtureでPASS**） |
 | `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS**） |
 | 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
+| 宣言callable realizationと実DB catalogのread-only照合（`tei db-callables -check-declarations -workspace`） | 実装済み（object存在・kind・宣言parameter名・function formのrowset有無をcatalog factsと照合し、`current`／`object-missing`／`object-ambiguous`／`argument-missing`／`kind-mismatch`／`not-a-rowset`／`declared-not-executable`を返す。**body・型・意味の一致は主張しない**。実PostgreSQL 16.14でPASS（ローカルfixture） |
 
 ### 8.1 実PostgreSQL観測（2026-12-09、ローカル使い捨てfixture）
 
@@ -242,6 +243,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 24. 測定レコードの比較groupは、target/provider/dataset/workload/Expectedが同じdigestのものだけをまとめ、`comparable`/`single-form`/`ambiguous-identity`を返し、entriesをform順に並べて数字を変えない。dataset・workload・Expectedのいずれかが違うレコードは別groupになる。空入力ではgroupを作らない（実DBの`db-measure`はCIで、この環境では未実行）。
 25. `db-realization-plan -measurement` は、候補へidentityで結んだ測定レコードだけを`comparisons`groupへまとめ、unmatchedレコードを含めない。両formの測定が同じ条件ならstatusは`comparable`でentriesは2、片方だけなら`single-form`になる。
 26. `tei view -environment` が、Bindingの`form database-function`を選んだときに既存のDB function経由で実PostgreSQLの明細を読み、seed由来の行と独立fixtureのRule回答を照合できる。native SQL realizationが無い場合はcoverageを`complete`と主張しない（ローカル実PostgreSQLでPASS）。
+27. `tei db-callables -check-declarations -workspace <ws>` が、Workspaceのcallable realizationを実PostgreSQLのcatalog factsと照合し、fixtureから手で決めたstatus（present function→`current`、missing function→`object-missing`、procedure→`declared-not-executable`）を返す。実行はしない（実DBはローカルfixtureでPASS）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -281,6 +283,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 - `cmd/tei/cli_db_call_inputs.go`（宣言型に従うCLI入力の変換。未対応std型は拒否、custom型は推測しない）
 - `cmd/tei/cli_db_measure.go`（`tei db-measure` の測定producer。Expected照合・formごとの測定レコード）
 - `cmd/tei/cli_db_callables.go`（`tei db-callables` の既存資産発見。catalog列挙・宣言formの提示）
+- `internal/operations/db_catalog_declaration_check.go`（宣言callableとcatalog factsのread-only照合）
 - `cmd/tei/db_callable_product_path_pg_test.go`（製品Read経路（`tei view -environment`）がcallable realizationで実DBを読む受入試験）
 - `internal/operations/db_realization_comparison.go`（測定レコードの比較group。条件一致の分離・順位付けなし）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）

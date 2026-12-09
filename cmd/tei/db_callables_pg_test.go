@@ -67,7 +67,7 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 	}()
 
 	outPath := filepath.Join(t.TempDir(), "callables.json")
-	if err := runDBCallablesCommand(schema, outPath); err != nil {
+	if err := runDBCallablesCommand(schema, "", false, outPath); err != nil {
 		t.Fatalf("db-callables failed: %v", err)
 	}
 	encoded, err := os.ReadFile(outPath)
