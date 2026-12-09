@@ -1,4 +1,4 @@
-# 型付きの述語
+﻿# 型付きの述語
 
 `tei.authoring/v1` の演算子宣言と、その意味を述べる例。**例は宣言の近くに置き、`tei validate` が実装と照合する。**
 
@@ -34,6 +34,10 @@ operator sales.code_differs_rows:
   takes value: any of each row
   takes other: any
   refutes on some rows
+
+operator sales.code_at_most_length:
+  takes value: text
+  takes limit: number
 ```
 
 <!-- tei: cases of sales.code_non_empty -->
@@ -59,6 +63,16 @@ operator sales.code_differs_rows:
 | --- | --- | --- |
 | 100 | "100" | satisfied |
 | "A-100" | "A-100" | not-satisfied |
+
+<!-- tei: cases of sales.code_at_most_length -->
+| value | limit | expect |
+| --- | --- | --- |
+| "" | 0 | satisfied |
+| "A-100" | 5 | satisfied |
+| "A-100" | 3 | not-satisfied |
+| "あいう" | 3 | satisfied |
+| "あいうえ" | 3 | not-satisfied |
+| "😀😀" | 2 | satisfied |
 
 <!-- tei: cases of sales.code_non_empty_rows expecting satisfied -->
 | value |
@@ -103,3 +117,4 @@ operator sales.code_differs_rows:
 | value | other |
 | --- | --- |
 | "A-100" | "A-100" |
+

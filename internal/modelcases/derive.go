@@ -58,6 +58,11 @@ type dateConstraint struct {
 }
 
 // rulePlan is what the generator derived for one rule.
+// maxMaterializedTextLength bounds the text length this generator writes into
+// one case. A declared limit larger than this is named as not derived rather
+// than materialized as a megabyte of characters.
+const maxMaterializedTextLength = 4096
+
 type rulePlan struct {
 	rule    semantic.Validation
 	dataID  core.CanonicalID
@@ -82,6 +87,9 @@ type rulePlan struct {
 	truth    *bool
 	nonEmpty bool
 	nonZero  bool
+	// textMaxLength is the count of characters an at-most-length rule
+	// declares; nil means the rule did not state one.
+	textMaxLength *int64
 	// noUndecided says the rule reads the subject through an absence mapping,
 	// so a record without the value is not simply undecided.
 	noUndecided bool
@@ -141,7 +149,7 @@ func generateDataset(facts workspaceFacts, data semantic.Data, operators validat
 				Code:     FindingMaxLengthWithoutRule,
 				Severity: SeverityInfo,
 				Subject:  string(f.attribute.ID),
-				Message: fmt.Sprintf("attribute %s declares max-length %d; the value is generated inside the limit, but no shipped rule evaluates the limit, so it is listed in notCovered as %s",
+				Message: fmt.Sprintf("attribute %s declares max-length %d; the value is generated inside the limit, but no rule evaluates the limit. A rule can now state it with the shipped operator tei.text.at-most-length, so the declaration is listed in notCovered as %s until one does",
 					f.attribute.ID, *f.attribute.MaxLength, NotCoveredFormatRules),
 			})
 		}
@@ -455,6 +463,31 @@ func deriveOperator(plan *rulePlan, byAttribute map[core.CanonicalID]field, fact
 			return
 		}
 		plan.nonEmpty = true
+	case "tei.text.at-most-length":
+		if plan.subjectKind != kindText {
+			plan.reason = fmt.Sprintf("the subject type %s is not a text", plan.subjectKind)
+			return
+		}
+		assignment := findAssignment(plan.rule, "limit")
+		if assignment == nil || isAttributeReference(assignment.Value) {
+			plan.reason = "the at-most-length rule states no constant limit"
+			return
+		}
+		limit, ok := new(big.Rat).SetString(strings.TrimSpace(assignment.Value))
+		if !ok || !limit.IsInt() {
+			plan.reason = "the at-most-length limit is not an integer count of characters"
+			return
+		}
+		count := limit.Num().Int64()
+		if count < 0 {
+			plan.reason = "the at-most-length limit is a negative count of characters"
+			return
+		}
+		if count > maxMaterializedTextLength {
+			plan.reason = fmt.Sprintf("the at-most-length limit %d is larger than the count this generator materializes", count)
+			return
+		}
+		plan.textMaxLength = &count
 	case "tei.truth.is-true", "tei.truth.is-false":
 		if plan.subjectKind != kindTruth {
 			plan.reason = fmt.Sprintf("the subject type %s is not a truth value", plan.subjectKind)
@@ -640,6 +673,16 @@ func buildBase(fields []field, plans []*rulePlan) baseRow {
 		if value, ok := valueInBound(f, interval.bound); ok {
 			out.row.values[f.attribute.ID] = value
 		}
+	}
+
+	// A text at-most-length rule needs a base text inside its declared count.
+	// The exact count is used rather than the type's default, so the normal
+	// record demonstrably meets the limit.
+	for _, plan := range plans {
+		if !plan.derived || plan.textMaxLength == nil {
+			continue
+		}
+		out.row.values[plan.subject] = strings.Repeat("x", int(*plan.textMaxLength))
 	}
 
 	// Date pairs need the cut-off's own base value.
