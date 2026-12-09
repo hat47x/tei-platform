@@ -191,6 +191,94 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		t.Fatalf("the comparison conditions differ from the surface: %#v", comparison)
 	}
 
+	// A second measurement under a different dataset/workload digest is a
+	// different question. The plan's comparison groups must keep it apart from
+	// the first run instead of comparing numbers across datasets.
+	secondOut := filepath.Join(root, "measurement-b.json")
+	if err := runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", inputPath, expectedPath,
+		"sha256:dataset-db-measure-b", "sha256:workload-db-measure-b", samples, secondOut); err != nil {
+		t.Fatalf("the second db-measure run failed: %v", err)
+	}
+	// The plan's intake reads measurement records, one record per file; this
+	// test writes the records the producer emitted (the producer's answer is an
+	// envelope, so the records are extracted here rather than treating the
+	// envelope as a record).
+	var secondSurface struct {
+		Records []operations.DBRealizationMeasurement `json:"records"`
+	}
+	secondEncoded, err := os.ReadFile(secondOut)
+	if err != nil {
+		t.Fatalf("the second measurement answer was not written: %v", err)
+	}
+	if err := json.Unmarshal(secondEncoded, &secondSurface); err != nil {
+		t.Fatalf("the second measurement answer is not valid JSON: %v", err)
+	}
+	if len(secondSurface.Records) != 2 {
+		t.Fatalf("second run records = %d, want 2", len(secondSurface.Records))
+	}
+	var measurementPaths []string
+	for runIndex, records := range [][]operations.DBRealizationMeasurement{surface.Records, secondSurface.Records} {
+		for recordIndex, record := range records {
+			recordPath := filepath.Join(root, fmt.Sprintf("record-%d-%d.json", runIndex, recordIndex))
+			recordBytes, err := json.Marshal(record)
+			if err != nil {
+				t.Fatalf("cannot encode a record: %v", err)
+			}
+			if err := os.WriteFile(recordPath, recordBytes, 0o644); err != nil {
+				t.Fatalf("cannot write a record for the plan: %v", err)
+			}
+			measurementPaths = append(measurementPaths, recordPath)
+		}
+	}
+	planOut := filepath.Join(root, "plan.json")
+	if err := runDBRealizationPlanCommand(root, "", "", "", measurementPaths, planOut); err != nil {
+		t.Fatalf("db-realization-plan with two measurement conditions failed: %v", err)
+	}
+	planEncoded, err := os.ReadFile(planOut)
+	if err != nil {
+		t.Fatalf("the plan answer was not written: %v", err)
+	}
+	var plan struct {
+		Plans []struct {
+			Status     string `json:"status"`
+			Candidates []struct {
+				Form        string `json:"form"`
+				Performance *struct {
+					Measured bool `json:"measured"`
+				} `json:"performance"`
+			} `json:"candidates"`
+		} `json:"plans"`
+		Comparisons []operations.DBRealizationComparison `json:"comparisons"`
+	}
+	if err := json.Unmarshal(planEncoded, &plan); err != nil {
+		t.Fatalf("the plan answer is not valid JSON: %v", err)
+	}
+	if len(plan.Comparisons) != 2 {
+		t.Fatalf("comparison groups = %d, want 2 (different datasets are different questions): %#v",
+			len(plan.Comparisons), plan.Comparisons)
+	}
+	digests := map[string]bool{}
+	for _, group := range plan.Comparisons {
+		if group.Status != operations.DBRealizationComparisonComparable || len(group.Entries) != 2 {
+			t.Fatalf("a condition group changed: %#v", group)
+		}
+		digests[group.DatasetDigest] = true
+	}
+	if len(digests) != 2 || !digests["sha256:dataset-db-measure"] || !digests["sha256:dataset-db-measure-b"] {
+		t.Fatalf("the plan merged conditions across datasets: %#v", digests)
+	}
+	// Both declared forms are executable for postgres, so the plan states the
+	// ambiguity instead of picking one; the performance records are still
+	// attached to both candidates.
+	if len(plan.Plans) != 1 || plan.Plans[0].Status != "ambiguous" {
+		t.Fatalf("two executable forms were not reported ambiguous: %#v", plan.Plans)
+	}
+	for _, candidate := range plan.Plans[0].Candidates {
+		if candidate.Performance == nil || !candidate.Performance.Measured {
+			t.Fatalf("candidate %s lost its measured performance: %#v", candidate.Form, candidate)
+		}
+	}
+
 	// A wrong Expected rows file stops the measurement instead of producing a
 	// record of a wrong answer.
 	wrongPath := filepath.Join(root, "wrong.json")

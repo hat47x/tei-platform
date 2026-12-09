@@ -167,13 +167,14 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 			return nil, fmt.Errorf("measurement %s: %w", source, err)
 		}
 		identity := measurement.Binding().Identity()
-		if previous, exists := seen[identity]; exists {
+		condition := identity + "|" + measurement.DatasetDigest + "|" + measurement.WorkloadDigest + "|" + measurement.ExpectedDigest
+		if previous, exists := seen[condition]; exists {
 			return nil, fmt.Errorf(
-				"measurement %s and %s both declare measurement %s; two measurements for one identity are kept apart by dataset and workload, so a duplicate file is ambiguous",
+				"measurement %s and %s declare the same identity and the same dataset/workload/Expected for %s; two identical conditions are ambiguous",
 				previous, source, identity,
 			)
 		}
-		seen[identity] = source
+		seen[condition] = source
 		out = append(out, measurement)
 	}
 	return out, nil

@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,15 @@ func measurementFixture(overrides func(*DBRealizationMeasurement)) DBRealization
 		overrides(&measurement)
 	}
 	return measurement
+}
+
+func mustMeasurementJSON(t *testing.T, measurement DBRealizationMeasurement) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(measurement)
+	if err != nil {
+		t.Fatalf("cannot encode a measurement fixture: %v", err)
+	}
+	return encoded
 }
 
 func TestAttachMeasurementToTheExactIdentity(t *testing.T) {
@@ -252,5 +262,33 @@ func TestReadMeasurementFilesFailsClosed(t *testing.T) {
 	}
 	if _, err := ReadDBRealizationMeasurements([]string{filepath.Join(root, "absent.json")}); err == nil || !strings.Contains(err.Error(), "cannot read") {
 		t.Fatalf("an absent measurement file was accepted: %v", err)
+	}
+}
+
+func TestMeasurementIntakeKeepsDifferentConditionsApart(t *testing.T) {
+	first := measurementFixture(func(m *DBRealizationMeasurement) {})
+	second := measurementFixture(func(m *DBRealizationMeasurement) {
+		m.DatasetDigest = "sha256:dataset-two"
+		m.WorkloadDigest = "sha256:workload-two"
+	})
+	blobs := [][]byte{mustMeasurementJSON(t, first), mustMeasurementJSON(t, second)}
+	records, err := ReadDBRealizationMeasurementsFromBytes(blobs)
+	if err != nil {
+		t.Fatalf("two datasets for one identity were refused: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("records = %d, want 2", len(records))
+	}
+	if records[0].DatasetDigest == records[1].DatasetDigest {
+		t.Fatalf("the two conditions were not kept apart: %#v", records)
+	}
+}
+
+func TestMeasurementIntakeRefusesIdenticalConditionsTwice(t *testing.T) {
+	record := measurementFixture(func(m *DBRealizationMeasurement) {})
+	blobs := [][]byte{mustMeasurementJSON(t, record), mustMeasurementJSON(t, record)}
+	_, err := ReadDBRealizationMeasurementsFromBytes(blobs)
+	if err == nil || !strings.Contains(err.Error(), "same dataset/workload/Expected") {
+		t.Fatalf("an exact duplicate condition was accepted: %v", err)
 	}
 }
