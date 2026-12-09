@@ -434,10 +434,11 @@ func main() {
 	// the layout and its canvas are optional so a caller that only wants "what
 	// would this figure show" does not have to invent coordinates.
 	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state, map, time-series")
-	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout; geo and timeline are Go-API layouts (the CLI has no position or instant input yet)")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial, sequence, geo or timeline layout")
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
 	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
+	graphDeclarations := fs.String("declarations", "", "graph -layout geo/timeline: JSON file with CRS, axis order, clock, positions and instants")
 	// Walks share trace's starting subject flags. Paths name a second subject.
 	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable, paths or induced")
 	graphToSubjectKind := fs.String("to-subject-kind", "", "graph -graph-op paths: destination subject kind")
@@ -1275,8 +1276,9 @@ func main() {
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
-			ExtraArgs: fs.NArg(),
-			Operation: *graphOperation, Direction: graphDirectionArg,
+			DeclarationsPath: *graphDeclarations,
+			ExtraArgs:        fs.NArg(),
+			Operation:        *graphOperation, Direction: graphDirectionArg,
 			SubjectKind: *subjectKind, SubjectID: *subjectID,
 			ToSubjectKind: *graphToSubjectKind, ToSubjectID: *graphToSubjectID,
 			Depth:    graphDepthArg,

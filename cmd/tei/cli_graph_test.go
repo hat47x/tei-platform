@@ -193,24 +193,23 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 			wantMsg: "unknown layout",
 		},
 		{
-			// The geo layout draws declared coordinates and the CLI has no
-			// position input yet, so the refusal is the honest answer until
-			// that surface exists.
+			// The geo layout draws declared coordinates and the CLI refuses
+			// without a declarations file: the error names the flag the caller
+			// must use, not the CRS itself.
 			name: "geo layout without declared positions",
 			args: func() (map[string]any, string, int) {
 				return graphOutcome(t, graphTestWorkspace, "map", "geo", 400, 300, 0, 0)
 			},
-			wantMsg: "coordinate reference system",
+			wantMsg: "-declarations",
 		},
 		{
-			// The timeline layout draws declared instants and the CLI has no
-			// instant input yet, so the refusal is the honest answer until
-			// that surface exists.
+			// The timeline layout draws declared instants and the CLI refuses
+			// without a declarations file for the same reason.
 			name: "timeline layout without declared instants",
 			args: func() (map[string]any, string, int) {
 				return graphOutcome(t, graphTestWorkspace, "time-series", "timeline", 400, 300, 0, 0)
 			},
-			wantMsg: "clock",
+			wantMsg: "-declarations",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
