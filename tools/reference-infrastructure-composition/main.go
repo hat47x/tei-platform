@@ -137,7 +137,8 @@ func runDiagram(args []string) envelope {
 	fs := flag.NewFlagSet("diagram", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	planPath := fs.String("plan", "", "path to the plan JSON file")
-	format := fs.String("format", "mermaid", "diagram format: mermaid or dot")
+	format := fs.String("format", "mermaid", "diagram format: mermaid, dot, ascii or svg")
+	target := fs.String("target", "", "draw only this target (aws, gcp or onprem); empty draws all")
 	outPath := fs.String("out", "", "write the diagram here instead of stdout")
 	if err := fs.Parse(args); err != nil {
 		return failEnvelope("diagram", refuse("INVALID_ARGUMENT", "%v", err))
@@ -149,7 +150,11 @@ func runDiagram(args []string) envelope {
 	if err != nil {
 		return failEnvelope("diagram", err)
 	}
-	text, err := RenderDiagram(plan, *format)
+	drawingPlan, err := planForTarget(plan, *target)
+	if err != nil {
+		return failEnvelope("diagram", err)
+	}
+	text, err := RenderDiagram(drawingPlan, *format)
 	if err != nil {
 		return failEnvelope("diagram", err)
 	}
@@ -157,7 +162,7 @@ func runDiagram(args []string) envelope {
 	if err != nil {
 		return failEnvelope("diagram", refuse("PLAN_FINGERPRINT_FAILED", "%v", err))
 	}
-	result := diagramResult{Format: *format, PlanFingerprint: fingerprint, Bytes: len([]byte(text)), SHA256: digestBytes([]byte(text))}
+	result := diagramResult{Format: *format, Target: *target, PlanFingerprint: fingerprint, Bytes: len([]byte(text)), SHA256: digestBytes([]byte(text))}
 	if *outPath != "" {
 		if err := writeText(*outPath, text); err != nil {
 			return failEnvelope("diagram", err)
@@ -172,6 +177,7 @@ func runDiagram(args []string) envelope {
 type diagramResult struct {
 	Path            string `json:"path,omitempty"`
 	Format          string `json:"format"`
+	Target          string `json:"target,omitempty"`
 	PlanFingerprint string `json:"planFingerprint"`
 	Bytes           int    `json:"bytes"`
 	SHA256          string `json:"sha256"`

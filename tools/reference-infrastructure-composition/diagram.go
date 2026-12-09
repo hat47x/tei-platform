@@ -5,6 +5,23 @@ import (
 	"strings"
 )
 
+// planForTarget returns the plan restricted to one target's drawing. The plan
+// fingerprint is not recomputed: the drawing of one target is a view of the same
+// plan, not a new plan. An unknown target is refused.
+func planForTarget(plan Plan, target string) (Plan, error) {
+	if target == "" {
+		return plan, nil
+	}
+	for _, tv := range plan.Targets {
+		if tv.Target == target {
+			filtered := plan
+			filtered.Targets = []TargetVerdict{tv}
+			return filtered, nil
+		}
+	}
+	return Plan{}, refuse("TARGET_NOT_IN_PLAN", "target %q was not evaluated by this plan", target)
+}
+
 // renderMermaid draws one plan as a Mermaid flowchart. The output is a pure
 // function of the plan: targets keep the plan's order, placements are already
 // sorted by ID, and every node ID is derived from the placement ID with a

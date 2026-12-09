@@ -105,12 +105,17 @@ func handleServeLine(line []byte) serveResponse {
 		if err != nil {
 			return serveResponse{OK: false, Op: req.Op, Error: asRefusal(err)}
 		}
-		text, err := RenderDiagram(plan, req.Format)
+		drawingPlan, err := planForTarget(plan, req.Target)
+		if err != nil {
+			return serveResponse{OK: false, Op: req.Op, Error: asRefusal(err)}
+		}
+		text, err := RenderDiagram(drawingPlan, req.Format)
 		if err != nil {
 			return serveResponse{OK: false, Op: req.Op, Error: asRefusal(err)}
 		}
 		return serveResponse{OK: true, Op: req.Op, Result: map[string]any{
 			"format":  req.Format,
+			"target":  req.Target,
 			"diagram": text,
 			"sha256":  digestBytes([]byte(text)),
 		}}

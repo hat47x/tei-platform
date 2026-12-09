@@ -68,7 +68,7 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 
 出力はどの副コマンドも`tei.cli.infrastructure-composition/v0`の封筒で返します。成功は`ok:true`、拒否は`ok:false`と閉じた`error.code`です。生成は出力先へファイルと`record.json`を書き、**record が名指すファイルを読み戻して digest を照合した後**にだけ record を書きます。
 
-`serve`は改行区切りJSONのプロセス入出力です。`describe`・`plan`・`diagram`・`generate`・`import`・`reconcile`を受け、同じ封筒を1行ずつ返します。このプロトコルはこのスライスのものであり、製品の通信規約を確定しません。
+`serve`は改行区切りJSONのプロセス入出力です。`describe`・`plan`・`diagram`・`generate`・`import`・`reconcile`を受け、同じ封筒を1行ずつ返します。`diagram`は要求の`target`で一つの対象に絞れます。このプロトコルはこのスライスのものであり、製品の通信規約を確定しません。
 
 ### TEIの宣言どおりに起動する（`invoke`）
 
@@ -162,7 +162,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 `go test -count=1 ./tools/reference-infrastructure-composition`で確かめたのは次です（実クラウド・実配備は未実施）。
 
 - 三つの対象の判定値と、`unsatisfied`と`unresolved`を混ぜないこと
-- Mermaid・DOT・ASCII・SVGが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
+- Mermaid・DOT・ASCII・SVGが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと。`-target`は一つの対象だけを描き、計画全体のfingerprintを保つこと
 - 六つの組の生成と、組の外・未評価・`unsatisfied`の拒否
 - 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
 - 既存のCloudFormation・Terraform（設定・`show -json`の状態・計画）・Kubernetesマニフェスト・オンプレ台帳が、未知の型・構文・役割・kind・mode・actionを`unresolved`に残すこと

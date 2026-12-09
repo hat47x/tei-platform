@@ -96,7 +96,7 @@
 ## 6. 決定性と来歴
 
 - 構成案の`planFingerprint`は、読み元のパスを含めない。同じバイト列を別パスから読んだ二つの計画は同じ指紋になる（`TestPlanFingerprintIsStableAcrossPaths`）。
-- Mermaid・DOT・ASCII・SVGは同じ計画から同じバイト列を出す（`TestDiagramIsDeterministic`）。SVGは描画器もネットワークも要らない単体文書である。対象の順序・配置の順序・ノードIDは計画の値から決まる。
+- Mermaid・DOT・ASCII・SVGは同じ計画から同じバイト列を出す（`TestDiagramIsDeterministic`）。SVGは描画器もネットワークも要らない単体文書である。対象の順序・配置の順序・ノードIDは計画の値から決まる。`-target`は一つの対象だけを描く表示の絞り込みであり、計画全体の`planFingerprint`を保つ（`TestPlanForTargetRestrictsOneDrawing`）。
 - 生成は複数の組でも同じ`planFingerprint`を名指す（`TestGeneratedArtifactsShareOnePlanFingerprint`）。
 - すべての公開出力は`authorityLimits`を持つ。
 
@@ -110,7 +110,7 @@
 - `TestComposeFullCoverageSheet`・`TestTerraformCoversEveryProfileService`・`TestTerraformFullCoverageVariablesAreDeclared`：全コンポーネント種別・全store種別に対する配置と生成資源種別、外部validateで通った変数の宣言。
 
 - `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`・`TestComposeBackupCategory`・`TestComposeLatencyAndSecurityCategories`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持・バックアップの宣言の有無。
-- `TestASCIIDiagramOfOrderEntrySheet`・`TestSVGDiagramOfOrderEntrySheet`・`TestSVGDiagramIsDeterministic`・`TestAllFourDiagramFormatsShowTheSamePlacements`：四つの描画形式が同じ計画の同じ配置を持ち、SVGがwell-formedで決定的であること。
+- `TestASCIIDiagramOfOrderEntrySheet`・`TestSVGDiagramOfOrderEntrySheet`・`TestSVGDiagramIsDeterministic`・`TestAllFourDiagramFormatsShowTheSamePlacements`・`TestPlanForTargetRestrictsOneDrawing`・`TestPlanForTargetRefusesUnknownTarget`・`TestRunDiagramTargetFilter`：四つの描画形式が同じ計画の同じ配置を持ち、SVGがwell-formedで決定的であること。
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
 - `TestWriteArtifactsRecordsAndReadsBack`・`TestVerifyReadsBackAWrittenGeneration`・`TestVerifyDetectsAChangedFile`・`TestVerifyReportsAMissingFileWithoutRefusing`：読み戻し照合の後に`record.json`を書くこと、`verify`がdigest照合とimporterの写像を分けて返し、変更・欠落を偽の成功にしないこと。
