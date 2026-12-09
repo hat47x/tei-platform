@@ -210,6 +210,7 @@ export const WORKBENCH_SETTINGS_TABLE_SECTION_HEAD = '8b9e520e204b5191fea5463332
 export const WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE = Object.freeze({
   ...WORKBENCH_RECIPES_SECTION_CLOSURE,
   'reference/tei-studio-workbench/index.html': 'b2eeb7e07462278b08fe3089817aeb03d407e24b',
+  'reference/tei-studio-workbench/package.json': 'e6b4a2bd7b94d85da32aa0f1c3d24107389525ba',
 });
 
 export const WORKBENCH_PINS = Object.freeze([
