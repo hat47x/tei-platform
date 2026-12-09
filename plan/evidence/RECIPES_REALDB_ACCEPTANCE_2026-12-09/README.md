@@ -122,6 +122,32 @@ SKIP は成功ではないという規則（stock-ledger README）に従い、DS
 | shop-catalog | 3 | 3 | 0 | 0 | 3 | 2 |
 | xtea-lowcode | 2 | 2 | 3 | 2 | 2 | 3 |
 | etl-first-slice/workspace | 0 | — | 0 | 0 | 0 | 0 |
+## 4.9 提案に従って宣言を一つ足す実測（2026-12-10追記）
+
+xtea-lowcode の rank 2 の提案（`customer.customer` の persistence）に従って、**宣言を一つ足した**。読みが提案どおりに変わることを、before/after の生データで固定する（`raw/recipes-xtea-lowcode-before-customer-persistence.json` と `raw/recipes-xtea-lowcode-after-customer-persistence.json`）。
+
+### 足した宣言
+
+`databases/sales-core/persistence/customer.tei`（7行のpersistence mapping。既存の `customer.customer` 意味宣言を `xtea_customers` 表へ写す）と、`database.tei` への `uses semantic customer` の1行。**意味の再導出・SQLの手書き・既存宣言の書換えはしていない。**
+
+### 読みの変化（提案どおり）
+
+| 欄 | before | after |
+| --- | --- | --- |
+| `compositions` | 2 | **3**（`customer.customer` = `usable`、操作 list/read/create/update が導出） |
+| `unreached` | 3件（customer_reference + payment ×2） | **2件**（payment ×2 のみ。`customer_reference` は提案どおり解消） |
+| `proposals` | 2件（rank 1: payment、rank 2: customer） | **1件**（rank 2 を消費し、rank 1 の payment 提案が rank 1 に繰り上がる） |
+
+### 検収した試験
+
+| 試験 | 結果 |
+| --- | --- |
+| `TestXTEAExampleWorkspace` | PASS（初回は宣言の不備 — `uses semantic customer` の欠落 — を検出してFAILし、修正後にPASS。検査が機能した実測） |
+| `TestXTEAExampleLifecycle` | PASS |
+| `TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck`（実DB） | PASS — 宣言→DDL→書込み→読取り→行判定が、新しい `xtea_customers` 表を含めて通る |
+| `TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase`（実DB） | PASS — テーブルのdrop リストに `xtea_customers` を追随させた後 |
+
+「提案が指す宣言を一つ足すと、読みが提案どおりに変わり、4つの操作が導出される」——**提案→宣言→読みの変化のループ**が、最も複雑な実Workspaceで閉じた。
 ## 5. この検収が示さないこと
 
 - **実行許可。** `usable` は「`list` と `read` が導出された」以上の意味を持たない。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。

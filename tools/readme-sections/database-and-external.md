@@ -23,4 +23,3 @@
 | [`reference-postgres-header-detail-runtime/`](../reference-postgres-header-detail-runtime/) | PostgreSQL上の親子明細処理の参照実装 |
 | [`reference-postgres-integration/`](../reference-postgres-integration/) | PostgreSQL接続の統合確認 |
 | [`reference-postgres-migration-rendering/`](../reference-postgres-migration-rendering/) | PostgreSQL向け移行SQLの生成確認 |
-| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量族の型付き述語の参照実装——単位の変換（#4660 TA-05 の還元）。数量の単位（例: kg と g）を宣言データから読み、変換して判定する出荷実装の参照である |
