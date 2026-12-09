@@ -63,17 +63,23 @@ const (
 
 // Finding codes. They are values, not prose.
 const (
-	FindingRuleNotDerived               = "RULE_NOT_DERIVED"
-	FindingAttributeNotGenerated        = "ATTRIBUTE_NOT_GENERATED"
-	FindingValueRangeNotDeclared        = "VALUE_RANGE_NOT_DECLARED"
-	FindingRequiredWithoutRule          = "REQUIRED_WITHOUT_RULE"
-	FindingMaxLengthWithoutRule         = "MAX_LENGTH_WITHOUT_RULE"
-	FindingRuleBoundsFromAttributes     = "RULE_BOUNDS_FROM_ATTRIBUTES"
-	FindingRuleRowScoped                = "RULE_ROW_SCOPED"
-	FindingOperatorUnselected           = "OPERATOR_IMPLEMENTATION_UNSELECTED"
-	FindingDomainConflict               = "DECLARED_CONSTRAINTS_CONFLICT"
-	FindingVerificationDisagrees        = "VERIFICATION_DISAGREES"
-	FindingExampleNotChecked            = "AUTHORED_EXAMPLE_NOT_CHECKED"
+	FindingRuleNotDerived           = "RULE_NOT_DERIVED"
+	FindingAttributeNotGenerated    = "ATTRIBUTE_NOT_GENERATED"
+	FindingValueRangeNotDeclared    = "VALUE_RANGE_NOT_DECLARED"
+	FindingRequiredWithoutRule      = "REQUIRED_WITHOUT_RULE"
+	FindingMaxLengthWithoutRule     = "MAX_LENGTH_WITHOUT_RULE"
+	FindingRuleBoundsFromAttributes = "RULE_BOUNDS_FROM_ATTRIBUTES"
+	FindingRuleRowScoped            = "RULE_ROW_SCOPED"
+	FindingOperatorUnselected       = "OPERATOR_IMPLEMENTATION_UNSELECTED"
+	FindingDomainConflict           = "DECLARED_CONSTRAINTS_CONFLICT"
+	FindingVerificationDisagrees    = "VERIFICATION_DISAGREES"
+	// FindingRuleExampleMismatch: an authored example expects one answer and
+	// the evaluator answers another. Which of the two is wrong is a person's
+	// decision; it is not this generator's verdict.
+	FindingRuleExampleMismatch = "RULE_EXAMPLE_MISMATCH"
+	// FindingRuleExampleNotChecked: an authored example could not be asked
+	// (an unresolved rule, an unselected implementation, or a reading error).
+	FindingRuleExampleNotChecked        = "RULE_EXAMPLE_NOT_CHECKED"
 	FindingProcedureStepRuleWithoutCase = "PROCEDURE_STEP_RULE_WITHOUT_CASE"
 	FindingProcedureBranchNotLinked     = "PROCEDURE_BRANCH_NOT_LINKED_TO_RULE"
 	FindingProcedureMeaningNotAccepted  = "PROCEDURE_MEANING_NOT_ACCEPTED"
@@ -98,7 +104,6 @@ const (
 	NotCoveredRowSetRules       = "rules-over-a-relation"
 	NotCoveredAttributeRanges   = "ranges-stated-by-other-attributes"
 	NotCoveredBusinessProcedure = "business-procedure-execution"
-	NotCoveredAuthoredExamples  = "agreement-of-authored-example-tables"
 	NotCoveredDataRealism       = "business-realism-of-the-values"
 	NotCoveredFormatRules       = "format-and-max-length-rules"
 	// NotCoveredVerificationNotAsked: a derived answer the evaluator was not
@@ -110,7 +115,7 @@ const (
 func NotCoveredValues() []string {
 	return []string{
 		NotCoveredRealDatabase, NotCoveredOwnerMeaning, NotCoveredRowSetRules,
-		NotCoveredAttributeRanges, NotCoveredBusinessProcedure, NotCoveredAuthoredExamples,
+		NotCoveredAttributeRanges, NotCoveredBusinessProcedure,
 		NotCoveredDataRealism, NotCoveredFormatRules, NotCoveredVerificationNotAsked,
 	}
 }
@@ -122,6 +127,7 @@ func authorityLimits() []string {
 		"the-cases-are-candidates-not-accepted-business-data",
 		"passing-the-verification-does-not-mean-the-model-is-right",
 		"the-expected-answers-are-derived-from-the-declaration-not-from-owner-review",
+		"an-authored-example-is-a-hand-written-baseline-not-owner-acceptance",
 		"no-database-or-provider-was-read",
 	}
 }
@@ -195,6 +201,13 @@ type Coverage struct {
 	ChecksDisagree         int `json:"checksDisagree"`
 	ChecksNotDerived       int `json:"checksNotDerived"`
 	ChecksNotEvaluated     int `json:"checksNotEvaluated"`
+	// Example fields count the authored example baseline, which is checked
+	// against the evaluator, not against the generated cases.
+	Examples            int `json:"examples"`
+	ExampleExpectations int `json:"exampleExpectations"`
+	ExampleAgrees       int `json:"exampleAgrees"`
+	ExampleMismatches   int `json:"exampleMismatches"`
+	ExampleNotChecked   int `json:"exampleNotChecked"`
 }
 
 // Verification is the evaluator's answer compared with the derivation.
@@ -217,15 +230,20 @@ type Finding struct {
 
 // Report is the whole answer of one run.
 type Report struct {
-	SchemaVersion   string             `json:"schemaVersion"`
-	ModelID         string             `json:"modelId,omitempty"`
-	Datasets        []Dataset          `json:"datasets"`
-	Procedures      []ProcedureSummary `json:"procedures,omitempty"`
-	Verification    Verification       `json:"verification"`
-	Coverage        Coverage           `json:"coverage"`
-	Findings        []Finding          `json:"findings"`
-	NotCovered      []string           `json:"notCovered"`
-	AuthorityLimits []string           `json:"authorityLimits"`
+	SchemaVersion string             `json:"schemaVersion"`
+	ModelID       string             `json:"modelId,omitempty"`
+	Datasets      []Dataset          `json:"datasets"`
+	Procedures    []ProcedureSummary `json:"procedures,omitempty"`
+	// Examples is the authored example baseline compared with the evaluator.
+	// It is separate from the generated cases' verification: an authored
+	// example is a hand-written expectation, and its disagreement with the
+	// evaluator is not this generator's error count.
+	Examples        *ExampleBaseline `json:"examples,omitempty"`
+	Verification    Verification     `json:"verification"`
+	Coverage        Coverage         `json:"coverage"`
+	Findings        []Finding        `json:"findings"`
+	NotCovered      []string         `json:"notCovered"`
+	AuthorityLimits []string         `json:"authorityLimits"`
 }
 
 // workspaceFacts is the projection of one Load the generation reads.
@@ -239,7 +257,9 @@ type workspaceFacts struct {
 	attributesByData         map[core.CanonicalID][]core.CanonicalID
 	implementations          []validationeval.OperatorImplementation
 	implementationByOperator map[core.CanonicalID]string
-	examples                 int
+	// exampleBaseline is the comparison of the Workspace's authored examples
+	// with the evaluator. It is nil when the Workspace authors none.
+	exampleBaseline *ExampleBaseline
 }
 
 // Generate derives the cases of one loaded Workspace.
@@ -264,6 +284,7 @@ func GenerateWithProcedures(loaded workspace.Result, procedures []ProcedureConte
 	report := Report{
 		SchemaVersion:   SchemaVersion,
 		Datasets:        []Dataset{},
+		Examples:        facts.exampleBaseline,
 		Verification:    Verification{Checks: []Check{}},
 		Findings:        append([]Finding{}, initialFindings...),
 		NotCovered:      NotCoveredValues(),
@@ -319,6 +340,13 @@ func GenerateWithProcedures(loaded workspace.Result, procedures []ProcedureConte
 	report.Coverage.ChecksDisagree = report.Verification.Disagrees
 	report.Coverage.ChecksNotDerived = report.Verification.NotDerived
 	report.Coverage.ChecksNotEvaluated = report.Verification.NotEvaluated
+	if baseline := report.Examples; baseline != nil {
+		report.Coverage.Examples = baseline.Files
+		report.Coverage.ExampleExpectations = baseline.Expectations
+		report.Coverage.ExampleAgrees = baseline.Agrees
+		report.Coverage.ExampleMismatches = baseline.Mismatches
+		report.Coverage.ExampleNotChecked = baseline.NotChecked
+	}
 	return report, nil
 }
 
@@ -403,7 +431,6 @@ func collectFacts(loaded workspace.Result) (workspaceFacts, []Finding, error) {
 		dataByID:                 map[core.CanonicalID]semantic.Data{},
 		attributesByData:         map[core.CanonicalID][]core.CanonicalID{},
 		implementationByOperator: map[core.CanonicalID]string{},
-		examples:                 len(loaded.RuleExamples),
 	}
 	var findings []Finding
 
@@ -457,15 +484,15 @@ func collectFacts(loaded workspace.Result) (workspaceFacts, []Finding, error) {
 	} else {
 		out.implementations = implementations
 	}
-	if out.examples > 0 {
-		findings = append(findings, Finding{
-			Code:     FindingExampleNotChecked,
-			Severity: SeverityInfo,
-			Message: fmt.Sprintf("the Workspace authors %d example table(s); this answer did not ask the evaluator about them. "+
-				"An authored example is a hand-written baseline, so comparing it is a separate check and is listed in notCovered as %s",
-				out.examples, NotCoveredAuthoredExamples),
-		})
+	// The authored example tables are a hand-written baseline. The evaluator is
+	// asked about them here, once, and the answers are reported separately from
+	// the generated cases' verification.
+	baseline, exampleFindings, err := compareAuthoredExamples(loaded, available)
+	if err != nil {
+		return out, findings, err
 	}
+	out.exampleBaseline = baseline
+	findings = append(findings, exampleFindings...)
 	return out, findings, nil
 }
 
