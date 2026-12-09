@@ -125,8 +125,24 @@ type Manual struct {
 	Procedures []Procedure `json:"procedures"`
 	Steps      []Step      `json:"steps"`
 
+	// ProseMentions are inline-code references written in the manual prose
+	// outside the step tables. The prose is not interpreted as a statement; a
+	// mention records only that the document names this spelling in prose.
+	ProseMentions []ProseMention `json:"proseReferences"`
+
 	UnknownFrontmatterKeys []string     `json:"unknownFrontmatterKeys,omitempty"`
 	Diagnostics            []Diagnostic `json:"diagnostics"`
+}
+
+// ProseMention is one inline-code reference written in the manual prose. Kind
+// is empty when the document writes the reference without a `<kind>:` prefix.
+type ProseMention struct {
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	Procedure string `json:"procedure,omitempty"`
+	Written   string `json:"written"`
+	Reference string `json:"reference"`
+	Kind      string `json:"kind,omitempty"`
 }
 
 // Diagnostic is one thing the reader refused or could not interpret. It is
@@ -393,6 +409,11 @@ func parseManual(path string, content []byte) (Manual, bool) {
 			procedureIndex = len(procedures) - 1
 			stepsByProcedure[procedureIndex] = nil
 		}
+		procedureTitle := ""
+		if procedureIndex >= 0 {
+			procedureTitle = procedures[procedureIndex].Title
+		}
+		manual.ProseMentions = append(manual.ProseMentions, proseMentions(path, i+1, procedureTitle, line)...)
 	}
 	if fence.length != 0 {
 		manual.Diagnostics = append(manual.Diagnostics, Diagnostic{
@@ -688,6 +709,114 @@ func validStepID(id string) bool {
 			continue
 		}
 		return false
+	}
+	return true
+}
+
+// proseMentions reads inline-code references from one prose line. Only a
+// canonical-shaped reference (lower-case dotted identifiers, optionally
+// prefixed by `operation:`, `query:` or `rule:`) is recorded: a prose line that
+// quotes a file name, a flag, or an example value is not a reference to TEI
+// meaning, and treating it as one would invent subjects the document did not
+// name.
+func proseMentions(path string, line int, procedure, raw string) []ProseMention {
+	var mentions []ProseMention
+	for _, span := range inlineCodeSpans(raw) {
+		written := strings.TrimSpace(span)
+		if written == "" || len(written) > 120 {
+			continue
+		}
+		kind, reference := "", written
+		for _, explicit := range []string{"operation:", "query:", "rule:"} {
+			if strings.HasPrefix(written, explicit) {
+				kind = strings.TrimSuffix(explicit, ":")
+				reference = strings.TrimSpace(strings.TrimPrefix(written, explicit))
+				break
+			}
+		}
+		if !looksCanonicalReference(reference) {
+			continue
+		}
+		mentions = append(mentions, ProseMention{
+			Path: path, Line: line, Procedure: procedure,
+			Written: written, Reference: reference, Kind: kind,
+		})
+	}
+	return mentions
+}
+
+// inlineCodeSpans returns the inline-code spans of one Markdown line. A span
+// opens and closes with the same run length of backticks, so a longer code span
+// that contains a backtick is kept whole.
+func inlineCodeSpans(line string) []string {
+	var spans []string
+	for i := 0; i < len(line); i++ {
+		if line[i] != '`' {
+			continue
+		}
+		run := 0
+		for i+run < len(line) && line[i+run] == '`' {
+			run++
+		}
+		start := i + run
+		end := -1
+		for j := start; j < len(line); {
+			if line[j] != '`' {
+				j++
+				continue
+			}
+			closing := 0
+			for j+closing < len(line) && line[j+closing] == '`' {
+				closing++
+			}
+			if closing == run {
+				end = j
+				break
+			}
+			j += closing
+		}
+		if end < 0 {
+			// An unmatched backtick does not open a span; continue after the
+			// run so a later matched span is still found.
+			i += run - 1
+			continue
+		}
+		spans = append(spans, line[start:end])
+		i = end + run - 1
+	}
+	return spans
+}
+
+// looksCanonicalReference reports whether a spelling has the canonical-ID
+// shape TEI uses: at least two lower-case dotted segments, each made of
+// lower-case letters, digits and underscores. A hyphen, a slash, a colon, or a
+// known file extension is not a canonical reference.
+func looksCanonicalReference(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "/:* \t-") {
+		return false
+	}
+	segments := strings.Split(trimmed, ".")
+	if len(segments) < 2 {
+		return false
+	}
+	for _, segment := range segments {
+		if segment == "" {
+			return false
+		}
+		for i := 0; i < len(segment); i++ {
+			c := segment[i]
+			if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+				continue
+			}
+			return false
+		}
+	}
+	lower := strings.ToLower(trimmed)
+	for _, extension := range []string{".md", ".json", ".cjs", ".js", ".go", ".yml", ".yaml", ".toml", ".txt", ".log", ".tex", ".css", ".html", ".exe", ".tei"} {
+		if strings.HasSuffix(lower, extension) {
+			return false
+		}
 	}
 	return true
 }

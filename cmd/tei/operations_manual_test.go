@@ -60,13 +60,13 @@ func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
 	}
 	// The fixture states one check per relation kind in both directions; the
 	// count is what the package test asserts in detail.
-	if len(envelope.Result.Consistency.Checks) != 8 {
+	if len(envelope.Result.Consistency.Checks) != 9 {
 		t.Fatalf("checks = %d, want 8: %+v", len(envelope.Result.Consistency.Checks), envelope.Result.Consistency.Checks)
 	}
 	if len(envelope.Result.Consistency.GeneratedScenarios) != 1 || !envelope.Result.Consistency.GeneratedScenarios[0].Parsed {
 		t.Fatalf("generated scenarios = %+v", envelope.Result.Consistency.GeneratedScenarios)
 	}
-	if len(envelope.Result.Context.Manuals) != 1 || len(envelope.Result.Context.RefusalPolicy) == 0 {
+	if len(envelope.Result.Context.Manuals) != 1 || len(envelope.Result.Context.Manuals[0].ProseMentions) != 2 || len(envelope.Result.Context.RefusalPolicy) == 0 {
 		t.Fatalf("context = %+v", envelope.Result.Context)
 	}
 	if len(envelope.Result.AuthorityLimits) == 0 || len(envelope.Result.NotEvaluated) == 0 {

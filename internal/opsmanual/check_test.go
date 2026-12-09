@@ -46,6 +46,7 @@ func TestCheckReportsBothDirections(t *testing.T) {
 		"design-to-manual|manual-gap|order_entry.update.sales.order_line",
 		"manual-to-design|expectation-not-declared|order_entry.update.sales.order",
 		"manual-to-design|unresolved-operation|order_entry.submit.sales.order",
+		"manual-to-design|unresolved-prose-reference|sales.order.cancel",
 		"manual-to-design|unresolved-query|order_entry.recent_order",
 		"manual-to-design|unresolved-rule|sales.order_line.line_nuber_positive",
 	}
@@ -63,6 +64,13 @@ func TestCheckReportsBothDirections(t *testing.T) {
 	}
 	if report.ManualRevision != reading.Revision {
 		t.Fatalf("manual revision = %q, want %q", report.ManualRevision, reading.Revision)
+	}
+	if len(reading.Manuals[0].ProseMentions) != 2 {
+		t.Fatalf("prose mentions = %+v", reading.Manuals[0].ProseMentions)
+	}
+	if reading.Manuals[0].ProseMentions[0].Reference != "order_entry.recent_orders" ||
+		reading.Manuals[0].ProseMentions[1].Reference != "sales.order.cancel" {
+		t.Fatalf("prose mentions = %+v", reading.Manuals[0].ProseMentions)
 	}
 	if len(report.Design.Applications) != 2 ||
 		report.Design.Applications[0] != "order_entry" || report.Design.Applications[1] != "repair_intake" {
@@ -233,6 +241,20 @@ func TestContextAnswersOnlyFromDeclaredCitations(t *testing.T) {
 	}
 	if steps["submit-order"].Citation.Declared {
 		t.Fatalf("submit-order citation is declared: %+v", steps["submit-order"].Citation)
+	}
+	if len(manual.ProseMentions) != 2 {
+		t.Fatalf("prose references = %+v", manual.ProseMentions)
+	}
+	declaredProse := 0
+	for _, mention := range manual.ProseMentions {
+		if mention.Declared {
+			declaredProse++
+		} else if mention.Detail == "" {
+			t.Fatalf("undeclared prose reference states no detail: %+v", mention)
+		}
+	}
+	if declaredProse != 1 {
+		t.Fatalf("declared prose references = %d, want 1: %+v", declaredProse, manual.ProseMentions)
 	}
 
 	notDerived := map[string]bool{}
