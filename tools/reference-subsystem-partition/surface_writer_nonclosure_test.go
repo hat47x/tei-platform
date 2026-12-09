@@ -1,6 +1,7 @@
 package partition
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -81,8 +82,20 @@ func TestCharacterizeOperationSurfaceBindingIsNotFunctionWriterClosure(t *testin
 		found[0].Binding == string(pattern.Capability) {
 		t.Fatalf("current derived surface selects a representative, not the Pattern's Function I/O: %+v", found)
 	}
-	if len(surface.Conflicts) != 0 {
-		t.Fatalf("surface now diagnoses ambiguous bindings; revisit characterization: %+v", surface.Conflicts)
+	// The command Pattern names the other Capability with the same effect on the
+	// same Data. The declared-pattern priority rule (ﾂｧ7 W3) refuses to merge the
+	// two ways silently: the derived update keeps its representative binding and
+	// the conflict names both. That is the diagnosis this characterization was
+	// written to observe, not a new decision about which capability is the
+	// business writer.
+	if len(surface.Conflicts) != 1 || surface.Conflicts[0].Target != "sales.order" ||
+		surface.Conflicts[0].Kind != "update" ||
+		!strings.Contains(surface.Conflicts[0].Detail, "sales.order.submit") ||
+		!strings.Contains(surface.Conflicts[0].Detail, "sales.order.approve") {
+		t.Fatalf("surface must report the two declared intentions as one conflict: %+v", surface.Conflicts)
+	}
+	if found[0].Origin != "derived" {
+		t.Fatalf("a conflicted declaration must not replace the derived update: %+v", found[0])
 	}
 
 	// Input declaration order does not matter; the projection selects the

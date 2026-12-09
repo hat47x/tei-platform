@@ -36,6 +36,15 @@ const IntegrationBehaviourNotDerived = "not-derived"
 type IntegrationSurface struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Effect        string `json:"effect"`
+	// Application is the requested -application filter, echoed so the document
+	// states which narrowing produced it. It is absent when no filter was given.
+	Application string `json:"application,omitempty"`
+	// ApplicationFound states whether the requested application ID is declared
+	// in the Workspace. It is absent when no filter was given. With a filter it
+	// is always present: false means the name is not declared, so an empty
+	// document reads as "nothing was narrowed to" rather than "this
+	// application declares nothing here".
+	ApplicationFound *bool `json:"applicationFound,omitempty"`
 	// WorldFingerprint and ModelRevision identify the reading.
 	WorldFingerprint string `json:"worldFingerprint,omitempty"`
 	ModelRevision    string `json:"modelRevision,omitempty"`
@@ -139,6 +148,9 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 	appCapabilities := capabilities
 	if applicationFilter != "" {
 		appCapabilities = capabilitiesOfApplication(world, core.CanonicalID(applicationFilter))
+		found := ApplicationDeclaredInWorld(world, core.CanonicalID(applicationFilter))
+		out.Application = applicationFilter
+		out.ApplicationFound = &found
 	}
 
 	rules := allEffectRules(world)

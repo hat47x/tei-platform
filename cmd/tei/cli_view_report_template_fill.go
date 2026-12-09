@@ -11,10 +11,12 @@ import (
 
 // renderXLSXIntoDeclaredTemplate renders the document's table, the fields the
 // declared template's own fixed area names, and the notes into the declared
-// template's own workbook form.
+// template's own workbook form. place is the convention the asset's fixed
+// area pairs a label with its value by; the empty value and right fill the
+// cell beside the label, below the cell under it.
 // ok=false means the declared template is not an XLSX workbook and the
 // default rendering applies.
-func renderXLSXIntoDeclaredTemplate(document reportmedia.Document, root string) (content []byte, ok bool, err error) {
+func renderXLSXIntoDeclaredTemplate(document reportmedia.Document, root string, place reportmedia.XLSXTemplatePlace) (content []byte, ok bool, err error) {
 	asset := document.Source.Template
 	if asset == nil || asset.Missing {
 		return nil, false, nil
@@ -47,6 +49,7 @@ func renderXLSXIntoDeclaredTemplate(document reportmedia.Document, root string) 
 	}
 	fill.Fields = fields
 	fill.Notes = notes
+	fill.Place = place
 	content, err = reportmedia.XLSXIntoTemplate(fill, template)
 	if err != nil {
 		return nil, true, fmt.Errorf("template %s: %w", asset.Path, err)

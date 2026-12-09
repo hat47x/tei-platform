@@ -50,7 +50,8 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 		parsed.theirs = resolved.Theirs
 	}
 	if strings.TrimSpace(parsed.base) == "" || strings.TrimSpace(parsed.ours) == "" || strings.TrimSpace(parsed.theirs) == "" {
-		return failThreeElement(resultCodeInvalidArgument, "three-element merge requires -base, -ours and -theirs", 2, out)
+		return failThreeElement(resultCodeInvalidArgument,
+			"three-element merge requires -base, -ours and -theirs, or -inputs", 2, out)
 	}
 
 	baseModel, err := loadThreeElementModel(parsed.base)

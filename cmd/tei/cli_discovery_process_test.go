@@ -89,6 +89,11 @@ func discoveryProbeArgs(name string) []string {
 		return []string{"model", "document-reconcile"}
 	case "version":
 		return []string{"version", "-json"}
+	case "decide", "decisions":
+		// Both name JSON with -format json; they have no -json flag, and a bare
+		// invocation answers in text, so the probe has to ask for the form the
+		// contract is about.
+		return []string{name, "-format", "json"}
 	case "validate":
 		// Without -json, validate reports missing -workspace as text on stderr.
 		// -json keeps the probe on the envelope path this contract covers.

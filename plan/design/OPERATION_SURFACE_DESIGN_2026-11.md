@@ -355,6 +355,24 @@ W3（宣言と導出の優先順位）は**未着手**のままです。ここ�
 - `route`・`datasource`のような取得経路の情報を、将来`Operation`の欄として持たせるか。現行の出力契約（9章）を変える判断になるため、この追記では触れない。
 - W3の実装順。W4（書込みの自律区分）との並行可否は、実装時の試験範囲で決める。
 
+## 追記（2026-12-09）: W3（宣言と導出の優先順位）の実装
+
+W3を `internal/operations/surface_declared.go` に実装した。規則の版は `tei.operation-surface/standard-crud` の **v2**（v1の `list`・`read`・`autonomy` の規則は変えない。v2が宣言の優先規則を加える）。
+
+- Pattern Kindとの対応: `browse`→`list`、`record`→`read`、`command`→`create`/`update`（capabilityの効果が対象Dataに一致し、その導出操作の `binding` がそのcapabilityである場合だけ）、`reference`→`read`、`header-detail`→`list`と`read`（いずれもRelationのtarget Data）。名前の類似・prefix・ロード順は使わない。
+- 置換: 同じ種別・同じ対象の宣言は導出操作を置き換える。操作の行は残り、`origin` が `overridden`、`overriddenBy` が宣言の識別子になる。置換は同じ種別・対象だけ（`reference` が `list` を消さない等）。
+- 宣言だけの操作: 導出の対応が無い宣言は `origin=declared` で並び、`gaps` が不足（`missing-input`）を名指す。既定で埋めない。宣言だけの操作の `basis` は `declared:<pattern>` で、Relationからの読み替えは `via relation <relation>` を付けて残す。置き換えられた操作の `basis` は導出の値を保つ（読み替えは `overriddenBy` の宣言から辿れる）。
+- 効果の無い `command`: 対応する導出操作が無いので `out-of-scope` のgapとして報告し、書込み操作を作らない。効果を補わない。**宣言自体は、業務手順（capability）を対象とする `kind=command`・`origin=declared` の操作として載る。** `command` はこの規則の版が足した種別語彙であり、中核の固定列挙値ではない（3章）。
+- 衝突: 二つの宣言が同じ操作を名指したら `conflicts` に出し、どちらも適用しない。`binding` の異なる `command` も同じ扱い。
+- 自律区分: 宣言が `interaction.hooks` / `commands` を持つとき、この規則は効果を読めないので**種別を問わず** `human-gated` へ倒し、`out-of-scope` のgapで名指す。hookの無い宣言が置き換えた操作は導出と同じ区分（readは `unattended`、writeは `attended`）を保つ。
+- `summary` に `overridden` と `conflicts` を足した。`authorityLimits` に「宣言の対応は読み取りであって実行権限ではない」「interaction hooksの効果は読まない」を足した。
+- Studioの導出書込み入口（`studiohost.ExecuteDerivedOperation`）は `origin=derived` の操作だけを実行する。宣言・置換された操作は、その binding を持っていても、宣言した経路（Interaction Command・Acceptance・所有Writer）を通さずに実行しない。
+- 設計成果物（`tei artifacts`）の操作面は `conflicts` も unresolved として運ぶ（artifact規則を v2 へ上げた。conflictの不在は「衝突が無い」であり「調べていない」ではない）。
+
+独立Expected: `internal/operations/surface_declared_test.go`（規則ごと・決定性・衝突・gap）と、参照Workspaceの実宣言 `TestSurfaceWorkspaceReferenceCarriesTheDeclaredPatternLinks`（`recent_orders`/`order_record` が `list`/`read` を置換し、`submit_order` が効果なしで `out-of-scope`、同じRelationを指す二つのheader-detailが `list`/`read` のconflict、`customer_reference` が宣言だけの `read` として現れることを固定）。
+
+この追記が決めないこと: 15章の2（対応表を規則の版に置くかPlugin契約へ移すか）は未決のまま。v2はその案を規則側へ置いた暫定であり、Plugin契約へ移す場合は v3 として移す。`datasource`/`query` を操作の同一性に使わない（同一性は kind・target・binding だけ）。`suppress` は未実装。
+
 > **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
 >
 
