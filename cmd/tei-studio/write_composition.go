@@ -69,25 +69,38 @@ func composeWriteService(ctx context.Context, dsn string, roots []string) (studi
 		writer.Close()
 		return nil, nil, err
 	}
+	collection, err := standardadapter.NewCollection(loaded.World, writer, standardadapter.PostgresDialect(), "")
+	if err != nil {
+		writer.Close()
+		return nil, nil, err
+	}
 	// EXPERIMENT (adoption undecided, Owner call is #1127): the words a
 	// capability may answer are read from that capability's own declaration,
 	// per binding, instead of the adapter's package defaults. The rule is
 	// stated in deriveOutcomeWords below and the measured result is recorded in
 	// plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md.
 	adapter.OutcomeWords = standardadapter.Outcomes{} // defaults stay per-call
+	collection.OutcomeWords = standardadapter.Outcomes{}
 	service := studiohost.DriverExecutionService{
 		Resolver: driver.NewResolver(loaded.World),
-		Adapters: perBindingWords{world: loaded.World, adapter: adapter},
+		Adapters: perBindingWords{world: loaded.World, adapter: adapter, collection: collection},
 	}
 	return service, writer.Close, nil
 }
 
-// perBindingWords hands the adapter to every binding, but sets the outcome
-// words from the capability each binding names before the write runs.
+// perBindingWords chooses the adapter each binding is served by, and sets the
+// outcome words from the capability the binding names before the write runs.
 //
-// The rule (EXPERIMENT, adoption undecided): a write can answer one success
-// word and one refusal word. The refusal words this adapter can produce are
-// `conflict` (a stale expected state on update) and `duplicate` (a unique
+// The adapter choice follows the capability's declaration: a save_collection
+// that declares `detailGuard digest` needs the collection adapter (it reads and
+// replaces the detail set the guard protects), while a plain create or update
+// needs the single-row adapter. Each holds its own transaction boundary, so
+// sharing one write pool is safe; choosing is not guessing, because the
+// declaration states which guard the binding must satisfy.
+//
+// The vocabulary rule (EXPERIMENT, adoption undecided): a write can answer one
+// success word and one refusal word. The refusal words this adapter can produce
+// are `conflict` (a stale expected state on update) and `duplicate` (a unique
 // violation on create); when the declaration carries them they are used as-is.
 // The success word is the FIRST declared outcome that is neither of those, in
 // declaration order - "first declared" is a positional rule because a
@@ -95,17 +108,69 @@ func composeWriteService(ctx context.Context, dsn string, roots []string) (studi
 // Owner's. A capability that declares only refusal words has no success word,
 // and the adapter will refuse rather than invent one.
 type perBindingWords struct {
-	world   ir.World
-	adapter *standardadapter.Adapter
+	world      ir.World
+	adapter    *standardadapter.Adapter
+	collection *standardadapter.CollectionAdapter
 }
 
 func (p perBindingWords) ResolveAdapter(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
+	declaration, detail := capabilityDeclaration(p.world, binding.Capability)
+	if detail != "" {
+		// A save_collection whose capability declares a detail guard: the
+		// collection adapter reads and replaces that detail set.
+		if declaration != nil && declaration.DetailGuard != "" {
+			c := *p.collection
+			c.Database = ""
+			collection := &c
+			words, err := deriveOutcomeWords(p.world, binding.Capability)
+			if err != nil {
+				return nil, err
+			}
+			collection.OutcomeWords = words
+			return collection, nil
+		}
+	}
 	words, err := deriveOutcomeWords(p.world, binding.Capability)
 	if err != nil {
 		return nil, err
 	}
 	p.adapter.OutcomeWords = words
 	return p.adapter, nil
+}
+
+// capabilityDeclaration returns the declared Capability, and whether its
+// effect's Data is carried by a relation (the detail-set shape a
+// save_collection needs).
+func capabilityDeclaration(world ir.World, capability core.CanonicalID) (*semantic.Capability, core.CanonicalID) {
+	var found *semantic.Capability
+	for _, namespace := range world.Semantics {
+		for i := range namespace.Capabilities {
+			if namespace.Capabilities[i].ID == capability {
+				declared := namespace.Capabilities[i]
+				found = &declared
+				break
+			}
+		}
+		if found != nil {
+			break
+		}
+	}
+	if found == nil || found.Effect == nil {
+		return found, ""
+	}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID != found.Effect.Data {
+				continue
+			}
+			for _, relation := range data.Relations {
+				if relation.Cardinality == "many" {
+					return found, relation.Target
+				}
+			}
+		}
+	}
+	return found, ""
 }
 
 // deriveOutcomeWords reads the outcome vocabulary a capability declares, using

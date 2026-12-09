@@ -8,6 +8,7 @@ import (
 
 	"tei/internal/database/migration"
 	"tei/internal/environment"
+	"tei/internal/syntax"
 	"tei/internal/workspace"
 )
 
@@ -217,5 +218,69 @@ func TestADeclarationKeepsABraceInsideAStatement(t *testing.T) {
 	}
 	if declared != definition.Realizations[0].Statements[0] {
 		t.Fatalf("the statement with a brace read back as %q, want %q", declared, definition.Realizations[0].Statements[0])
+	}
+}
+
+// A plan whose data steps declare properties and whose verify steps declare an
+// expectation must come back from RenderSource with those declarations intact.
+// Dropping them would render a declaration a reader trusts that says less than
+// the author stated: the idempotence claim, the batch limit, the reversibility,
+// and the number a verify step is held to would all vanish.
+func TestRenderSourceCarriesDeclarationsAndExpectations(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "20261209_100",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Steps: []migration.Step{
+			{
+				Kind: migration.StepData,
+				SQL: &migration.SQLStep{
+					Provider: environment.ProviderPostgres,
+					Source:   "UPDATE public.orders SET note = '' WHERE note IS NULL",
+				},
+				Declarations: &migration.DataStepDeclarations{
+					Idempotent: true, BatchLimit: 250, Reversible: true,
+				},
+			},
+			{
+				Kind: migration.StepVerify,
+				SQL: &migration.SQLStep{
+					Provider: environment.ProviderPostgres,
+					Source:   "SELECT count(*) FROM public.orders WHERE note IS NULL",
+				},
+				Description: migration.DeclarationFromExpectedRows(0),
+			},
+		},
+	}
+
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	// The declaration tokens sit between the provider and the block.
+	if !strings.Contains(source, "data sql postgres idempotent batch 250 reversible {") {
+		t.Fatalf("rendered source lost the data declarations:\n%s", source)
+	}
+	// The verify expectation is rendered as the authored clause.
+	if !strings.Contains(source, "verify sql postgres expect 0 {") {
+		t.Fatalf("rendered source lost the verify expectation:\n%s", source)
+	}
+
+	// The rendered source parses back to the same declarations.
+	parsed, err := syntax.NewParser(source).ParseMigration()
+	if err != nil {
+		t.Fatalf("re-parse the rendered source: %v\n%s", err, source)
+	}
+	if len(parsed.Steps) != 2 {
+		t.Fatalf("parsed steps=%d, want 2", len(parsed.Steps))
+	}
+	dataDeclarations := parsed.Steps[0].Declarations
+	if dataDeclarations == nil || !dataDeclarations.Idempotent || dataDeclarations.BatchLimit != 250 || !dataDeclarations.Reversible {
+		t.Fatalf("round trip lost the data declarations: %+v", dataDeclarations)
+	}
+	expected, ok := migration.ParseExpectedRows(parsed.Steps[1].Description)
+	if !ok || expected != 0 {
+		t.Fatalf("round trip lost the verify expectation: %d ok=%v", expected, ok)
 	}
 }

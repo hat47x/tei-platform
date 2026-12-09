@@ -31,7 +31,7 @@
 
 次は、初回利用者が公開手順0〜5を一続きで実行できるかを確かめる。新しい`unit_price_positive`の規則と例を追加し、言語宣言・Applicationの利用登録を含む**3ファイルの初回変更**として検収する。既存規則の値だけを書き換える試験を初回追加の代わりにしない。`tei validate`、実PostgreSQLの同じ明細に対するCLI再読取、出荷Webの実フォーム表示を、追加前後の独立した`expected-before.json`／`expected-after.json`と照合する。初回利用者自身の完走は、自動試験の成功とは別に確認する。失敗した操作があれば[#1119](https://github.com/hat47x/tei-platform/issues/1119)へ引き渡し、実際の製品コマンドの結果を直す最小差分を優先する。
 
-初回変更が済んだ後の**既存規則と例の書換え**は、[二回目の手順](../../docs/second-change.md)が別の受入として確かめる。初回の3ファイルと書換えの3ファイルを混ぜて数えず、比較は[#2018](https://github.com/hat47x/tei-platform/issues/2018)が初回と二回目以降を分けて受け取る。
+初回変更が済んだ後の**既存規則と例の書換え**は、[二回目の手順](../../docs/second-change.md)が別の受入として確かめる。初回の3ファイルと書換えの3ファイルを混ぜて数えず、比較は[#2018](https://github.com/hat47x/tei-platform/issues/2018)が初回と二回目以降を分けて受け取る。二回目の手順は、運用手順書の形でも[`testdata/operations-manual/destination-order-change/second-change.ops.md`](../operations-manual/destination-order-change/second-change.ops.md)に写してある（[読み方](../../docs/operations-manual.md)）。
 
 受注1001・1002・1003の明細件数は、この`seed.sql`でそれぞれ**3・2・0行**である。受注1001の明細ID 2と3は、同じ`line_number=2`を持つ異なる実体なので、`perLine`のキーには明細の`order_line_id`を使う。行番号や表示順で二つを合併してはならない。PR #5271の内部PostgreSQL試験が使った3・3・1行の別データを、この到達点の期待へ流用しない。
 
