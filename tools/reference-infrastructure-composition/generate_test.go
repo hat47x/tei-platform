@@ -259,7 +259,7 @@ func TestGroupDescriptionMatchesSelection(t *testing.T) {
 			t.Fatalf("description names %s/%s but selection refuses it: %v", g.Target, g.ID, err)
 		}
 	}
-	if len(group.Targets) != 3 || len(group.Importers) != 6 || len(group.DiagramFormats) != 4 {
+	if len(group.Targets) != 3 || len(group.Importers) != 7 || len(group.DiagramFormats) != 4 {
 		t.Fatalf("group description: targets %d, importers %d, diagram formats %d", len(group.Targets), len(group.Importers), len(group.DiagramFormats))
 	}
 }

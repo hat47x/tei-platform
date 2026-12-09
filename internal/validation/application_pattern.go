@@ -3,10 +3,12 @@ package validation
 import (
 	"strings"
 
+	"sort"
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/ir"
+	"tei/internal/permission"
 	"tei/internal/query"
 	"tei/internal/semantic"
 	"tei/internal/subject"
@@ -126,6 +128,18 @@ func validateApplicationPatterns(w ir.World) []Diagnostic {
 			}
 		}
 	}
+	// secretNames is the set of local names that `resource secret` declarations
+	// in any environment carry. A binding's SecretRef names one of them; the
+	// value stays in the environment and is never carried by the pattern.
+	secretNames := map[string]struct{}{}
+	for _, env := range w.Environments {
+		for _, binding := range env.ResourceBindings {
+			if binding.Kind == permission.KindSecret {
+				secretNames[binding.Scope] = struct{}{}
+			}
+		}
+	}
+
 	// commandCapabilities maps each application to the capabilities its command
 	// patterns declare. A hook reaches a capability only through such a command,
 	// so the lookup is what makes "declared but unreachable" visible.
@@ -169,14 +183,35 @@ func validateApplicationPatterns(w ir.World) []Diagnostic {
 				continue
 			}
 
-			if pattern.Interaction != nil && pattern.Kind != application.PatternRecord {
-				out = append(out, errFor(
-					patternSubject,
-					"APPLICATION_PATTERN_INTERACTION_NOT_ALLOWED",
-					"%s pattern %s does not accept an interaction; the first interaction contract is limited to record patterns",
-					pattern.Kind,
-					pattern.ID,
-				))
+			if pattern.Interaction != nil {
+				// U13 candidate A: a command pattern declares its http-api
+				// transport through an interaction whose commands carry bindings.
+				// A command pattern's interaction stays limited to commands —
+				// items, navigations and hooks are screen-facing and stay on
+				// record patterns — and other pattern kinds do not accept an
+				// interaction at all.
+				if pattern.Kind != application.PatternRecord && pattern.Kind != application.PatternCommand {
+					out = append(out, errFor(
+						patternSubject,
+						"APPLICATION_PATTERN_INTERACTION_NOT_ALLOWED",
+						"%s pattern %s does not accept an interaction; record patterns declare screens and command patterns declare http-api transports",
+						pattern.Kind,
+						pattern.ID,
+					))
+				}
+				if pattern.Kind == application.PatternCommand {
+					screen := len(pattern.Interaction.Items) > 0 ||
+						len(pattern.Interaction.Navigations) > 0 ||
+						len(pattern.Interaction.Hooks) > 0
+					if screen {
+						out = append(out, errFor(
+							patternSubject,
+							"APPLICATION_PATTERN_INTERACTION_NOT_ALLOWED",
+							"command pattern %s declares items, navigations or hooks in its interaction; a command pattern's interaction carries commands only, because those are screen-facing",
+							pattern.ID,
+						))
+					}
+				}
 			}
 
 			if pattern.Kind != application.PatternHeaderDetail && len(pattern.Aggregates) > 0 {
@@ -311,12 +346,120 @@ func validateApplicationPatterns(w ir.World) []Diagnostic {
 				out = append(out, validateReferencePattern(app, pattern, patternSubject, semanticRelations)...)
 			case application.PatternCommand:
 				out = append(out, validateCommandPattern(pattern, patternSubject, semanticCapabilities)...)
+				out = append(out, validateCommandPatternInteraction(app, pattern, patternSubject, secretNames)...)
 			case application.PatternHeaderDetail:
 				out = append(out, validateHeaderDetailPattern(pattern, patternSubject, semanticRelations, semanticDataAttributes)...)
 			}
 		}
 	}
 
+	out = append(out, duplicateBindingRoutes(w)...)
+	return out
+}
+
+// duplicateBindingRoutes reports a route+method pair that two interaction
+// commands in the same application bind. Two commands claiming the same caller
+// address would both look published, and a reader could not tell which one the
+// route reaches.
+func duplicateBindingRoutes(w ir.World) []Diagnostic {
+	type routeKey struct {
+		application core.CanonicalID
+		route       string
+		method      string
+	}
+	owner := map[routeKey]core.CanonicalID{}
+	var out []Diagnostic
+	for _, app := range w.Applications {
+		for _, pattern := range app.Patterns {
+			if pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				for _, binding := range command.Bindings {
+					key := routeKey{application: app.ID, route: binding.Route, method: binding.Method}
+					if first, exists := owner[key]; exists && first != pattern.ID {
+						out = append(out, errFor(
+							subject.Subject{Kind: "application-pattern", ID: string(pattern.ID)},
+							"APPLICATION_PATTERN_INTERACTION_BINDING_ROUTE_DUPLICATE",
+							"pattern %s binds %s %s that pattern %s in application %s already binds",
+							pattern.ID,
+							binding.Method,
+							binding.Route,
+							first,
+							app.ID,
+						))
+					} else if !exists {
+						owner[key] = pattern.ID
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Message < out[j].Message })
+	return out
+}
+
+// validateCommandPatternInteraction validates the bindings a command pattern's
+// interaction declares.
+func validateCommandPatternInteraction(
+	app application.Application,
+	pattern application.Pattern,
+	patternSubject subject.Subject,
+	secretNames map[string]struct{},
+) []Diagnostic {
+	var out []Diagnostic
+	if pattern.Interaction == nil {
+		return nil
+	}
+	for _, command := range pattern.Interaction.Commands {
+		// A command pattern drives its own capability: the operation contract
+		// this binding routes is the pattern's, so a command naming another
+		// capability would route a caller to an operation the pattern does not
+		// describe.
+		if command.Capability != "" && command.Capability != pattern.Capability {
+			out = append(out, errFor(
+				patternSubject,
+				"APPLICATION_PATTERN_INTERACTION_COMMAND_CAPABILITY_MISMATCH",
+				"command pattern %s declares interaction command %s but the pattern's capability is %s",
+				pattern.ID,
+				command.Capability,
+				pattern.Capability,
+			))
+		}
+		for _, binding := range command.Bindings {
+			if binding.Entry != "http-api" {
+				out = append(out, errFor(
+					patternSubject,
+					"APPLICATION_PATTERN_INTERACTION_BINDING_ENTRY",
+					"command %s binds entry %s that has no transport to declare; only http-api is derivable",
+					command.Capability,
+					binding.Entry,
+				))
+				continue
+			}
+			if !strings.HasPrefix(binding.Route, "/") {
+				out = append(out, errFor(
+					patternSubject,
+					"APPLICATION_PATTERN_INTERACTION_BINDING_ROUTE",
+					"command %s binds route %q that does not start with /",
+					command.Capability,
+					binding.Route,
+				))
+			}
+			if binding.SecretRef == "" {
+				continue
+			}
+			if _, ok := secretNames[binding.SecretRef]; !ok {
+				out = append(out, errFor(
+					patternSubject,
+					"UNKNOWN_APPLICATION_PATTERN_INTERACTION_BINDING_SECRET",
+					"command %s binds secret %s that no environment declares as a resource secret",
+					command.Capability,
+					binding.SecretRef,
+				))
+			}
+		}
+	}
 	return out
 }
 
