@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -89,8 +91,36 @@ func CheckReadmeIndexMentionsEntries(dir string) ([]string, error) {
 		}
 	}
 	problems = append(problems, deadLinks...)
+	problems = append(problems, duplicateEntryRows(dir, sectionTexts)...)
 	sort.Strings(problems)
 	return problems, nil
+}
+
+// duplicateEntryRows reports an entry that one section file lists more than
+// once. The presence check above cannot see this: the name appears, so the
+// entry is "listed", and the index reads as if the tool were described twice for
+// two different reasons. Measured 2026-12-10 on main: reference-unit-conversion
+// appeared three times in one section, which no check reported.
+func duplicateEntryRows(dir string, sectionTexts []string) []string {
+	var problems []string
+	rowEntry := regexp.MustCompile(`^\|\s*\[\x60([^\x60/]+)/\x60\]`)
+	for _, sectionText := range sectionTexts {
+		seen := map[string]int{}
+		for _, line := range strings.Split(sectionText, "\n") {
+			m := rowEntry.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			seen[m[1]]++
+		}
+		for name, count := range seen {
+			if count > 1 {
+				problems = append(problems,
+					fmt.Sprintf("%s: 索引の節に %d 回載っている（1回にまとめる）", name, count))
+			}
+		}
+	}
+	return problems
 }
 
 // readLinkedSectionFiles returns the text of the Markdown files the README links
@@ -127,4 +157,45 @@ func readLinkedSectionFiles(dir string) ([]string, []string, error) {
 		texts = append(texts, string(content))
 	}
 	return texts, dead, nil
+}
+
+// CheckReadmeSectionCounts verifies the "（N件）" claim on each index line
+// against the number of entry rows in the section file it links to. The claim
+// was unchecked and had drifted in five sections by 2026-12-10 (a reader
+// picking a category by size was reading a number nobody had verified). The
+// duplicate removal in the same change made three of those drift further, which
+// is exactly the recurrence this check exists to stop.
+func CheckReadmeSectionCounts(dir string) ([]string, error) {
+	readme, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	if err != nil {
+		return nil, err
+	}
+	var problems []string
+	// - [label](readme-sections/<name>): description（N件）
+	claim := regexp.MustCompile(`\(readme-sections/([^)]+\.md)\)[^\n]*?（(\d+)件）`)
+	for _, m := range claim.FindAllStringSubmatch(string(readme), -1) {
+		target := m[1]
+		want, err := strconv.Atoi(m[2])
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: 件数の記載が読めない: %s", target, m[2]))
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash("readme-sections/"+target)))
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: 件数を照合できない: %v", target, err))
+			continue
+		}
+		got := 0
+		for _, line := range strings.Split(string(content), "\n") {
+			if strings.HasPrefix(line, "| ") && strings.Contains(line, "](") {
+				got++
+			}
+		}
+		if got != want {
+			problems = append(problems,
+				fmt.Sprintf("readme-sections/%s: 索引の記載は %d件だが、実際は %d件", target, want, got))
+		}
+	}
+	sort.Strings(problems)
+	return problems, nil
 }
