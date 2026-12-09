@@ -48,6 +48,10 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `command`以外の境界（読取り経路など）にも`concern.Engine.Run`の`Base`として包める。接続点の所有と現在のGrantは、その境界のOwnerが決める。
 
+`internal/concern/hookwrap`は、既存の`hook.Implementation`（宣言済みフック本体）を変更せず包む。フック契約は記録を返さないため、必須記録のある計画でSinkが無ければ`New`が拒否する（必須記録を黙って落とさない）。`CallingImplementation`のCallerは転送し、実装が持たない場合は`Run`へ落とす。
+
+`tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。
+
 ## 限界（自己申告）
 
 - 記録は「貢献が報告したこと」であり、世界が変わった証明ではない
@@ -59,10 +63,13 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 ## 試験
 
 - `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗、Delivery語彙とその不確実性の継承、時計注入による計測
-- `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること
+- `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言の合成拒否
+- `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須
+- `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果
 
 ```bash
-go test ./internal/concern/...
+go test ./internal/concern/... ./tools/reference-concern-chain/
+go run ./tools/reference-concern-chain
 ```
 
 

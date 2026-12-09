@@ -1,0 +1,39 @@
+# reference-concern-chain
+
+横断関心（認証・認可・検査・監査・通知・計測・取引）を既存のCommand境界へ**透過的に**適用する参照ツール。
+
+```bash
+go run ./tools/reference-concern-chain              # 成功
+go run ./tools/reference-concern-chain -refuse      # 必須Guardが効果の前に拒否
+go run ./tools/reference-concern-chain -fail-observer # Commit後の必須Observerが失敗
+```
+
+## 何を確かめるか
+
+既存の`command.Invoker`（認可必須・期間検査・取引・記録・永続観測）を**変更しない**まま、`internal/concern/commandwrap`の`Executor`で計画を差し込み、次を一回の実行で確かめる。
+
+| 段 | 期待 |
+| --- | --- |
+| 認可 | 合成した`command.ReferenceAuthorizer`が`reference-allow-all`を返し、その結果が`authorizationMode`に残る |
+| 取引 | 取引は既存Invokerの認可・期間検査の**後**に開き、Commitは1回だけ |
+| 記録 | 全貢献ぶんの記録を返し、未実行は`not-reached`として残る |
+| 失敗 | Guard拒否は`COMMAND_EXECUTION_FAILED`の原因に`CONCERN_GUARD_REFUSED`として残る（既存境界の包み方を変えない） |
+| 観測失敗 | Commit後のObserver失敗はCommitを取り消さず、`CONCERN_OBSERVER_FAILED`として`lookup_first`で返る |
+
+## 何を確かめないか
+
+- 実PostgreSQL・実通知配送（SMTP・webhook）・外部計測（OTel等）は**未接続**。`World`と`ReferenceExecutor`は合成で、記録は「貢献が報告したこと」であって、DBが変わった証明ではない
+- 記録の永続化は`captureSink`（プロセス内）。実ファイル・DBへの保存は未接続
+- 実`tei`CLI経路への組込みではない。`command.Invoker`の合成を正しく包むことの参照実証である
+- 認証・認可の実判定は行わない。`ReferenceAuthorizer`は明示的な参照許可であり、本番認可ではない
+- 利用者・テナント・現在Grantの評価は行わない
+
+## 出力
+
+JSON。`records`は`contribution`・`kind`・`join`・`role`・`status`・`code`・`durationMs`を含み、`failure`は既存`failure`契約のCode・Kind・Retryable・EffectUnknownを原因連鎖つきで表す。`authorityLimits`は基盤が自ら述べる限界である。
+
+## 実装の対応
+
+- `internal/concern` — 語彙・`Resolve`・`Engine`
+- `internal/concern/commandwrap` — 既存`command.Executor`／`command.UnitOfWork`／`command.Invoker`への透過適用
+- `tools/reference-concern-chain/main_test.go` — 成功・Guard拒否・Observer失敗・決定性・未知フラグを独立Expectedで固定

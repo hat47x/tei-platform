@@ -324,3 +324,9 @@ func (p Plan) requiredRecord() bool {
 	}
 	return false
 }
+
+// HasRequiredRecords reports whether the plan declares a contribution whose
+// record must be stored. An adapter that cannot return the run's records to its
+// caller (a hook adapter, for example) refuses such a plan when no sink is
+// configured, so the required record is not silently dropped.
+func (p Plan) HasRequiredRecords() bool { return p.requiredRecord() }
