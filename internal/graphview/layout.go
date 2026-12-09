@@ -63,6 +63,10 @@ type Placement struct {
 	// transform was applied. A consumer maps a drawn point back to declared
 	// units through it instead of guessing.
 	Geo *GeoFit `json:"geo,omitempty"`
+	// Time is present only for the timeline layout: what was declared and what
+	// transform was applied. A consumer maps a drawn point back to declared
+	// instants through it instead of guessing.
+	Time *TimeFit `json:"time,omitempty"`
 	// AuthorityLimits repeats the projection's limits so a saved placement
 	// carries them without its projection.
 	AuthorityLimits []string `json:"authorityLimits"`
@@ -71,7 +75,7 @@ type Placement struct {
 // Layouts is the closed set of layouts this package implements. A layout is
 // responsible for positions only; which figure a projection declares is
 // independent of which layout draws it, and mismatched pairs are reported.
-var Layouts = []string{"grid", "layered", "radial", "sequence", "geo"}
+var Layouts = []string{"grid", "layered", "radial", "sequence", "geo", "timeline"}
 
 // AxisOrderLonLat names the axis order whose first axis is longitude; a
 // declared position's X is then the longitude and its Y the latitude.
@@ -134,6 +138,46 @@ type GeoFit struct {
 	OffsetY float64 `json:"offsetY"`
 }
 
+// DeclaredInstant is one subject's instant on the declared clock, as the
+// caller declared it. The key is the qualified subject the instant belongs to;
+// the layout resolves it to the projection's surface ID, so a caller never has
+// to know one.
+type DeclaredInstant struct {
+	Key modelref.Key `json:"key"`
+	At  float64      `json:"at"`
+}
+
+// TimeFit records what the timeline layout did to the declared instants: the
+// clock they were declared on, and the uniform transform it applied to fit
+// them along the time axis. A consumer maps a drawn point back to declared
+// instants with
+//
+//	at = origin + (pixel - offset) / scale
+//
+// where origin is the declared minimum of the placed subjects. The transform
+// is uniform (one scale, no clock conversion), so the drawn order along the
+// axis is the declared order.
+//
+// Precision: the timeline layout does not round the drawn points, so the
+// reverse map adds no three-decimal quantization. What it can restore still
+// depends on the offset, the scale and the declared range: a declared
+// difference smaller than the drawing space's ulp divided by the scale does
+// not survive into the drawn points, and the reverse map cannot return it.
+// When Scale is 0 nothing was placed and the transform names no drawable
+// point: it is out of the reverse map's scope.
+type TimeFit struct {
+	Clock string  `json:"clock"`
+	Scale float64 `json:"scale"`
+	// Origin is the declared minimum of the placed subjects, in declared
+	// units. The transform is written relative to it so an instant far from
+	// the declared origin is not scaled through a huge intermediate value.
+	OriginAt float64 `json:"originAt"`
+	// Offset is the applied pixel offset, at applied precision (not rounded):
+	// rounding it would make the recorded transform disagree with the points
+	// it produced.
+	OffsetX float64 `json:"offsetX"`
+}
+
 // LayoutRequest asks for coordinates. Layout is required.
 type LayoutRequest struct {
 	Projection Projection `json:"-"`
@@ -154,6 +198,17 @@ type LayoutRequest struct {
 	// AxisOrder declares which axis is which, from AxisOrders. The geo layout
 	// requires it and never infers it.
 	AxisOrder string `json:"axisOrder,omitempty"`
+	// Instants are the declared instants the timeline layout places at, in the
+	// declared clock. Every other layout ignores them. An instant for a
+	// subject that is not shown is out of this view's scope and is ignored;
+	// two instants for one subject are refused, because the layout cannot
+	// know which one the caller meant.
+	Instants []DeclaredInstant `json:"instants,omitempty"`
+	// Clock names the clock the instants are declared on. The timeline layout
+	// requires it: an instant without a declared clock cannot tell a planned
+	// time from an observed one, and the cross-domain plan keeps those apart.
+	// The layout records the clock and never interprets or converts it.
+	Clock string `json:"clock,omitempty"`
 }
 
 // Lay builds a Placement. It never removes a node from the projection; a node it
@@ -206,6 +261,27 @@ func Lay(request LayoutRequest) (Placement, error) {
 			}
 		}
 	}
+	if request.Layout == "timeline" {
+		// A view without a declared clock cannot tell a planned time from an
+		// observed one, and an instant the layout guessed would be exactly
+		// that inference. Two instants for one subject are equally malformed:
+		// the layout cannot know which one was meant. Non-finite declared
+		// instants would make the transform and every placement meaningless.
+		// All are refused before anything is placed.
+		if strings.TrimSpace(request.Clock) == "" {
+			return Placement{}, fmt.Errorf("graphview: the timeline layout draws declared instants; name the clock they are on")
+		}
+		declared := make(map[modelref.Key]bool, len(request.Instants))
+		for _, instant := range request.Instants {
+			if declared[instant.Key] {
+				return Placement{}, fmt.Errorf("graphview: two instants were declared for %s; declare one", instant.Key.Subject.ID)
+			}
+			declared[instant.Key] = true
+			if !isFinite(instant.At) {
+				return Placement{}, fmt.Errorf("graphview: the declared instant for %s is not a finite time", instant.Key.Subject.ID)
+			}
+		}
+	}
 	placement := Placement{
 		SchemaVersion: SchemaVersion,
 		Layout:        request.Layout,
@@ -218,13 +294,14 @@ func Lay(request LayoutRequest) (Placement, error) {
 		Losses:          []Loss{},
 		AuthorityLimits: append([]string(nil), request.Projection.AuthorityLimits...),
 	}
-	points, losses, fit, placeErr := request.place()
+	points, losses, geoFit, timeFit, placeErr := request.place()
 	if placeErr != nil {
 		return Placement{}, placeErr
 	}
 	placement.Points = points
 	placement.Losses = append(placement.Losses, losses...)
-	placement.Geo = fit
+	placement.Geo = geoFit
+	placement.Time = timeFit
 	sortLosses(placement.Losses)
 	// A figure and a layout are chosen independently, but some pairs cannot
 	// express the figure's claim. The pair is reported instead of refused,
@@ -252,31 +329,36 @@ func figureLayoutMismatch(figure Figure, layout string) *Loss {
 		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a matrix is drawn faithfully only by the grid layout"}
 	case figure == FigureMap && layout != "geo":
 		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a map is drawn faithfully only by the geo layout"}
+	case figure == FigureTimeSeries && layout != "timeline":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a time-series is drawn faithfully only by the timeline layout"}
 	}
 	return nil
 }
 
-// place dispatches to the layout and returns the points it could place. The geo
-// layout also returns what it was given and the transform it applied, so a
-// consumer can map drawn points back to declared units.
-func (request LayoutRequest) place() ([]Point, []Loss, *GeoFit, error) {
+// place dispatches to the layout and returns the points it could place. The
+// geo and timeline layouts also return what they were given and the transform
+// they applied, so a consumer can map drawn points back to declared units.
+func (request LayoutRequest) place() ([]Point, []Loss, *GeoFit, *TimeFit, error) {
 	switch request.Layout {
 	case "grid":
 		points, losses := placeGrid(request)
-		return points, losses, nil, nil
+		return points, losses, nil, nil, nil
 	case "layered":
 		points, losses := placeLayered(request)
-		return points, losses, nil, nil
+		return points, losses, nil, nil, nil
 	case "radial":
 		points, losses := placeRadial(request)
-		return points, losses, nil, nil
+		return points, losses, nil, nil, nil
 	case "sequence":
 		points, losses := placeSequence(request)
-		return points, losses, nil, nil
+		return points, losses, nil, nil, nil
 	case "geo":
 		return placeGeo(request)
+	case "timeline":
+		points, losses, timeFit, err := placeTimeline(request)
+		return points, losses, nil, timeFit, err
 	}
-	return nil, []Loss{{Code: LossEdgeNotDrawable, At: "layout", Detail: "no layout named " + request.Layout}}, nil, nil
+	return nil, []Loss{{Code: LossEdgeNotDrawable, At: "layout", Detail: "no layout named " + request.Layout}}, nil, nil, nil
 }
 
 // interior returns the drawing rectangle inside the padding.
@@ -516,7 +598,7 @@ func placeSequence(request LayoutRequest) ([]Point, []Loss) {
 // Subjects without a declared position get no point and one position-missing
 // loss each; an edge with such an endpoint then has no point at one end, which
 // the renderer input refuses rather than drawing a dangling line.
-func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
+func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, *TimeFit, error) {
 	nodes := request.Projection.Nodes
 	minX, minY, width, height := request.Bounds.interior()
 	declared := make(map[modelref.Key]DeclaredPosition, len(request.Positions))
@@ -548,7 +630,7 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 			CRS:       request.CRS,
 			AxisOrder: request.AxisOrder,
 			Scale:     0,
-		}, nil
+		}, nil, nil
 	}
 	minDeclX, maxDeclX := placed[0].position.X, placed[0].position.X
 	minDeclY, maxDeclY := placed[0].position.Y, placed[0].position.Y
@@ -580,7 +662,7 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 		// drawing it would be a lie about the geography. A positive micro
 		// span is refused exactly like a zero span would have been mistaken
 		// for, because the two mean different geographies.
-		return nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
+		return nil, nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
 	}
 	// The rounded division can multiply the span back to a hair above the
 	// interior extent, which would put the far end past the bounds. Step the
@@ -589,7 +671,7 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 	for (spanX > 0 && scale*spanX > width) || (spanY > 0 && scale*spanY > height) {
 		scale = math.Nextafter(scale, 0)
 		if scale <= 0 {
-			return nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
+			return nil, nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
 		}
 	}
 	contentW := scale * spanX
@@ -612,7 +694,7 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 			// A huge declared extent can survive the fit in declared units
 			// yet overflow the drawing precision; drawing it would produce a
 			// placement no renderer or JSON document can carry.
-			return nil, nil, nil, fmt.Errorf("graphview: the fitted coordinates are not representable at drawing precision")
+			return nil, nil, nil, nil, fmt.Errorf("graphview: the fitted coordinates are not representable at drawing precision")
 		}
 		// Floating-point arithmetic on a canvas at its representational limit
 		// can place an edge-of-extent point a fraction of a unit past the
@@ -640,6 +722,117 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 		OriginY:   minDeclY,
 		OffsetX:   offsetX,
 		OffsetY:   offsetY,
+	}, nil, nil
+}
+
+// placeTimeline places every subject that the caller declared an instant for,
+// along one time axis in the order the declared clock says, and names every
+// subject it was given no instant for. It never computes an instant, never
+// converts the clock, and never reorders the axis by anything but the declared
+// time: a view that quietly ordered subjects by their identifiers would
+// redraw the sequence while looking like the caller's declaration.
+//
+// The transform is written relative to the declared minimum of the placed
+// subjects and scales that relative extent into the bounds' interior, so an
+// instant far from the declared origin is not scaled through a huge
+// intermediate value. The fit (scale, origin, offset) is recorded in the
+// returned TimeFit so a consumer can map a drawn point back to declared
+// instants. Subjects without a declared instant get no point and one
+// time-missing loss each; an edge with such an endpoint then has no point at
+// one end, which the renderer input refuses rather than drawing a dangling
+// line. Subjects declared at the same instant share their x: co-occurrence is
+// what the declaration says, not a collision to spread apart.
+func placeTimeline(request LayoutRequest) ([]Point, []Loss, *TimeFit, error) {
+	nodes := request.Projection.Nodes
+	minX, minY, width, height := request.Bounds.interior()
+	declared := make(map[modelref.Key]DeclaredInstant, len(request.Instants))
+	for _, instant := range request.Instants {
+		declared[instant.Key] = instant
+	}
+	type placedInstant struct {
+		id      string
+		instant DeclaredInstant
+	}
+	points := make([]Point, 0, len(nodes))
+	var losses []Loss
+	placed := make([]placedInstant, 0, len(nodes))
+	for _, node := range nodes {
+		instant, ok := declared[node.Key]
+		if !ok {
+			losses = append(losses, Loss{
+				Code: LossTimeMissing, At: node.ID,
+				Detail: "no instant was declared for this subject; the view does not invent one",
+			})
+			continue
+		}
+		placed = append(placed, placedInstant{id: node.ID, instant: instant})
+	}
+	if len(placed) == 0 {
+		return []Point{}, losses, &TimeFit{
+			Clock: request.Clock,
+			Scale: 0,
+		}, nil
+	}
+	minAt, maxAt := placed[0].instant.At, placed[0].instant.At
+	for _, entry := range placed {
+		minAt = math.Min(minAt, entry.instant.At)
+		maxAt = math.Max(maxAt, entry.instant.At)
+	}
+	span := maxAt - minAt
+	var scale float64
+	if span > 0 {
+		scale = width / span
+	} else {
+		// Every declared subject sits at one instant: there is no extent to
+		// fit, so the transform keeps the declared units and centres the
+		// points. This is a magnification of 1, not a no-op — the centring
+		// translation is part of the recorded transform.
+		scale = 1
+	}
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
+		// A span so small that the fit overflows, or so extreme that the
+		// difference overflows: the transform is not representable, and
+		// drawing it would be a lie about the sequence. A positive micro span
+		// is refused exactly like a zero span would have been mistaken for,
+		// because the two mean different sequences.
+		return nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
+	}
+	// The rounded division can multiply the span back to a hair above the
+	// interior extent, which would put the far end past the bounds. Step the
+	// scale down until the fitted extent fits, so every placed point stays
+	// inside without clamping the drawing.
+	for span > 0 && scale*span > width {
+		scale = math.Nextafter(scale, 0)
+		if scale <= 0 {
+			return nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
+		}
+	}
+	contentW := scale * span
+	offsetX := minX + (width-contentW)/2
+	centerY := minY + height/2
+	for _, entry := range placed {
+		// The timeline layout does NOT round the drawn point, for the same
+		// reason the geo layout does not: the rounding chain has no error
+		// bound at large coordinates, and the unrounded transform output is
+		// exactly what TimeFit records.
+		x := offsetX + scale*(entry.instant.At-minAt)
+		if !isFinite(x) {
+			return nil, nil, nil, fmt.Errorf("graphview: the fitted coordinates are not representable at drawing precision")
+		}
+		if x < 0 {
+			x = 0
+		} else if x > request.Bounds.Width {
+			x = request.Bounds.Width
+		}
+		points = append(points, Point{ID: entry.id, X: x, Y: centerY})
+	}
+	sort.SliceStable(points, func(i, j int) bool { return points[i].ID < points[j].ID })
+	losses = append(losses, request.spacingLosses(points)...)
+	return points, losses, &TimeFit{
+		Clock:    request.Clock,
+		Scale:    scale,
+		OriginAt: minAt,
+		OffsetX:  offsetX,
 	}, nil
 }
 

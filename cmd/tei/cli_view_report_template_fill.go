@@ -5,16 +5,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"tei/internal/reportmedia"
 )
 
-// renderXLSXIntoDeclaredTemplate renders the document's table and notes into
-// the declared template's own workbook form.
+// renderXLSXIntoDeclaredTemplate renders the document's table, the fields the
+// declared template's own fixed area names, and the notes into the declared
+// template's own workbook form. place is the convention the asset's fixed
+// area pairs a label with its value by; the empty value and right fill the
+// cell beside the label, below the cell under it.
 // ok=false means the declared template is not an XLSX workbook and the
 // default rendering applies.
-func renderXLSXIntoDeclaredTemplate(document reportmedia.Document, root string) (content []byte, ok bool, err error) {
+func renderXLSXIntoDeclaredTemplate(document reportmedia.Document, root string, place reportmedia.XLSXTemplatePlace) (content []byte, ok bool, err error) {
 	asset := document.Source.Template
 	if asset == nil || asset.Missing {
 		return nil, false, nil
@@ -24,26 +26,31 @@ func renderXLSXIntoDeclaredTemplate(document reportmedia.Document, root string) 
 		return nil, false, nil
 	}
 	var tables []*reportmedia.Table
-	var fields, notes []string
+	var fields []reportmedia.XLSXTemplateField
+	var notes []string
 	for _, section := range document.Sections {
 		if section.Table != nil {
 			tables = append(tables, section.Table)
 		}
 		for _, field := range section.Fields {
-			fields = append(fields, field.Label)
+			fields = append(fields, reportmedia.XLSXTemplateField{Label: field.Label, Value: field.Value})
 		}
 		notes = append(notes, section.Notes...)
 	}
-	if len(fields) != 0 {
-		return nil, true, fmt.Errorf("the template fill places the table and the notes only; the document's fields would print as nothing in the asset's own fixed area: %s — the asset does not yet name where each field's value goes", strings.Join(fields, ", "))
-	}
-	if len(tables) == 0 {
+	if len(tables) == 0 && len(fields) == 0 {
 		return nil, true, fmt.Errorf("the template fill places one table; the document carries none")
 	}
 	if len(tables) > 1 {
 		return nil, true, fmt.Errorf("the template fill places one table; the document carries %d", len(tables))
 	}
-	content, err = reportmedia.XLSXIntoTemplate(*tables[0], notes, template)
+	var fill reportmedia.XLSXTemplateFill
+	if len(tables) == 1 {
+		fill.Table = *tables[0]
+	}
+	fill.Fields = fields
+	fill.Notes = notes
+	fill.Place = place
+	content, err = reportmedia.XLSXIntoTemplate(fill, template)
 	if err != nil {
 		return nil, true, fmt.Errorf("template %s: %w", asset.Path, err)
 	}
