@@ -159,6 +159,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
 | `tei validate`によるBindingのformとrealizationの一致検査 | 実装済み（環境・instance・provider・targetの解決、formごとのrealization件数。realization不在は警告、重複Bindingとform内の複数realizationはエラー。選択先のgateは読み取りの同じ規則） |
+| `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI実行待ちでこの環境では未実行**） |
+| 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
 
 ## 9. 受入条件と独立Expected
 
@@ -184,6 +186,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 20. 同じ実DB試験で、観測サンプルから2つの測定レコード（native-sql／database-function）を組み、`ReadDBRealizationMeasurementsFromBytes` で受口へ読み戻し、`DeriveDBRealizationPlansWithMeasurements` が両formの候補へidentityで結び、記録したp50/p95と候補の値が一致し、unmatchedが0であることを確かめる（実DBはCI実行待ちで、この環境では未実行）。
 21. `tei db-call` が、宣言から解決した一つのdatabase-function realizationを実PostgreSQLで実行し、seedから手で決めた行（42→"Ada"）をJSONで返す。書き込みを行う関数はread-only transactionで拒否され、独立SQLの行数が変わらない。DSN未設定のローカルはSKIPとし、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
 22. `tei db-measure` が、宣言されたnative SQLとdatabase functionを同じdataset/workload/Expected/sample数で測り、formごとの測定レコードを出力する。各サンプルが独立Expectedと一致しない場合は記録せず停止する。出力レコードは`ReadDBRealizationMeasurementsFromBytes`で受口に受理され、dataset/workload/Expected digestが一致し、p50<=p95である（実DBはCI実行待ちで、この環境では未実行）。
+23. `tei db-callables -catalog-schema <schema>` が、実PostgreSQLのschemaから関数とprocedureを読み取り専用で列挙し、fixtureから手で決めたidentity・引数text・結果text・volatility・rowset可否・宣言formを返す。procedureには「CALLはrowsetを返さない」注記が付く。列挙はbodyの意味受理ではない（実DBはCI実行待ちで、この環境では未実行）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -221,4 +224,5 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/syntax/contract_query_executor_binding.go`（Bindingの`form`宣言）・`internal/realization/contract_query_binding.go`（`EffectiveForm`）・`cmd/tei/cli_contract_query_executor_composition.go`（formからのexecutor組成）
 - `cmd/tei/cli_db_call.go`（`tei db-call` の直接入口。read-only transaction・環境変数DSN・JSON入力）
 - `cmd/tei/cli_db_measure.go`（`tei db-measure` の測定producer。Expected照合・formごとの測定レコード）
+- `cmd/tei/cli_db_callables.go`（`tei db-callables` の既存資産発見。catalog列挙・宣言formの提示）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）

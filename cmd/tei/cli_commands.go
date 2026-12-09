@@ -27,6 +27,7 @@ var acceptedCommands = []string{
 	"database-compatibility",
 	"database-reconcile",
 	"db-call",
+	"db-callables",
 	"db-introspect",
 	"db-measure",
 	"db-realization-plan",
@@ -449,6 +450,14 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
 			return out.String()
 		}
+		if command == "db-callables" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -catalog-schema string\n    \toptional schema name; narrows the catalog listing to that schema\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
+			fmt.Fprintf(&out, "\nlists the functions and procedures a real PostgreSQL database currently holds,\nread-only and without executing any of them. Each entry carries the catalog's\nargument and result text, volatility, whether it returns a rowset, and the\nrealization form a declaration would use. The DSN comes from TEI_DB_CALL_PG_DSN.\nThe listing is discovery, not acceptance: an object that looks similar is still\nbound to a Contract Query only by an explicit realization declaration and its\nmapping.\n")
+			return out.String()
+		}
 		if command == "db-call" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -697,6 +706,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
 	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
 	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
+	"db-callables":                      {"catalog-schema", "out"},
 	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "samples", "workload-digest", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
