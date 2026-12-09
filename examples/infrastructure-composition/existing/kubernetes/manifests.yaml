@@ -47,4 +47,14 @@ kind: List
 metadata:
   name: legacy-bundle
   namespace: legacy
-items: []
+items:
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: legacy-worker
+      namespace: legacy
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: legacy-api
+      namespace: legacy

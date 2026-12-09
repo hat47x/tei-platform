@@ -6,9 +6,9 @@ import (
 )
 
 // The expected assets and unresolved codes below are written by hand from the
-// fixture: five mapped kinds, two unmapped kinds, one List that is not
-// expanded, and the unconditional not-compared entry.
-func TestImportKubernetesManifestsMapsKinds(t *testing.T) {
+// fixture: marked kinds, two unmapped kinds, and one List whose two items are
+// expanded. The unconditional not-compared entry is the only file-level code.
+func TestImportKubernetesManifestsMapsKindsAndExpandsLists(t *testing.T) {
 	raw := exampleFile(t, "existing", "kubernetes", "manifests.yaml")
 	observation, err := importKubernetesManifests(raw)
 	if err != nil {
@@ -22,8 +22,10 @@ func TestImportKubernetesManifestsMapsKinds(t *testing.T) {
 	}
 	want := map[string]string{
 		"Deployment.legacy-web":             "compute",
+		"Deployment.legacy-worker":          "compute",
 		"StatefulSet.legacy-db":             "compute",
 		"Service.legacy-web":                "network",
+		"Service.legacy-api":                "network",
 		"PersistentVolumeClaim.legacy-data": "object",
 		"Secret.legacy-db-credential":       "secret",
 		"ConfigMap.legacy-config":           "",
@@ -43,7 +45,6 @@ func TestImportKubernetesManifestsMapsKinds(t *testing.T) {
 	}
 	for code, count := range map[string]int{
 		"IMPORT_KIND_NOT_MAPPED":                  2,
-		"IMPORT_LIST_KIND_NOT_READ":               1,
 		"IMPORT_MANIFEST_ATTRIBUTES_NOT_COMPARED": 1,
 	} {
 		if codes[code] != count {
@@ -84,24 +85,59 @@ func TestImportKubernetesManifestsRefusalsAndDeterminism(t *testing.T) {
 	}
 }
 
-// Missing identity is named, not guessed, and the document is skipped.
-func TestImportKubernetesManifestsKeepsIdentitylessDocuments(t *testing.T) {
-	raw := []byte("kind: Deployment\n---\nmetadata:\n  name: nameless\n")
+// Identity problems are named and the document is skipped; a repeated identity
+// is not merged into the first one.
+func TestImportKubernetesManifestsKeepsIdentityProblems(t *testing.T) {
+	raw := []byte("kind: Deployment\n---\nmetadata:\n  name: nameless\n---\nkind: Service\nmetadata:\n  name: api\n---\nkind: Service\nmetadata:\n  name: api\n")
 	observation, err := importKubernetesManifests(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(observation.Assets) != 0 {
-		t.Fatalf("identityless documents became assets: %#v", observation.Assets)
+	if len(observation.Assets) != 1 {
+		t.Fatalf("assets = %#v, want the single Service.api", observation.Assets)
 	}
-	var count int
+	codes := map[string]int{}
 	for _, unresolved := range observation.Unresolved {
-		if unresolved.Code == "IMPORT_MANIFEST_IDENTITY_MISSING" {
-			count++
+		codes[unresolved.Code]++
+	}
+	if codes["IMPORT_MANIFEST_IDENTITY_MISSING"] != 2 {
+		t.Fatalf("identity-missing count = %d, want 2: %#v", codes["IMPORT_MANIFEST_IDENTITY_MISSING"], observation.Unresolved)
+	}
+	if codes["IMPORT_MANIFEST_DUPLICATE_ID"] != 1 {
+		t.Fatalf("duplicate count = %d, want 1: %#v", codes["IMPORT_MANIFEST_DUPLICATE_ID"], observation.Unresolved)
+	}
+}
+
+// A List without items and a nesting deeper than the limit stay visible.
+func TestImportKubernetesManifestsListBounds(t *testing.T) {
+	emptyList := []byte("kind: List\nmetadata:\n  name: empty\nitems: []\n")
+	observation, err := importKubernetesManifests(emptyList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hasEmpty bool
+	for _, unresolved := range observation.Unresolved {
+		if unresolved.Code == "IMPORT_LIST_WITHOUT_ITEMS" {
+			hasEmpty = true
 		}
 	}
-	if count != 2 {
-		t.Fatalf("identity-missing count = %d, want 2: %#v", count, observation.Unresolved)
+	if !hasEmpty {
+		t.Fatalf("an empty List was not named: %#v", observation.Unresolved)
+	}
+	// Five nested Lists exceed the depth limit of four.
+	nested := []byte("kind: List\nmetadata:\n  name: l1\nitems:\n  - kind: List\n    metadata:\n      name: l2\n    items:\n      - kind: List\n        metadata:\n          name: l3\n        items:\n          - kind: List\n            metadata:\n              name: l4\n            items:\n              - kind: List\n                metadata:\n                  name: l5\n                items:\n                  - kind: Service\n                    metadata:\n                      name: api\n")
+	observation, err = importKubernetesManifests(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hasDepth bool
+	for _, unresolved := range observation.Unresolved {
+		if unresolved.Code == "IMPORT_LIST_DEPTH_LIMIT" {
+			hasDepth = true
+		}
+	}
+	if !hasDepth {
+		t.Fatalf("the depth limit was not reported: %#v", observation.Unresolved)
 	}
 }
 
@@ -114,15 +150,13 @@ func TestReconcileAgainstKubernetesManifests(t *testing.T) {
 	for _, row := range report.Rows {
 		byPlacement[row.Placement] = row
 	}
-	if row := byPlacement["order_entry.web"]; row.State != ReconcileCandidate || len(row.Candidates) != 2 || row.Candidates[0] != "Deployment.legacy-web" || row.Candidates[1] != "StatefulSet.legacy-db" {
-		t.Fatalf("web row: %#v", row)
+	if row := byPlacement["order_entry.web"]; row.State != ReconcileCandidate || len(row.Candidates) != 3 {
+		t.Fatalf("web row: %#v, want the three compute candidates", row)
 	}
 	if row := byPlacement["order_entry.attachments"]; row.State != ReconcileCandidate || len(row.Candidates) != 1 || row.Candidates[0] != "PersistentVolumeClaim.legacy-data" {
 		t.Fatalf("attachments row: %#v", row)
 	}
-	// network and secret categories exist in the observation but no placement
-	// asks for them, so they are listed rather than matched.
-	for _, want := range []string{"Service.legacy-web", "Secret.legacy-db-credential", "ConfigMap.legacy-config", "Widget.legacy-unknown"} {
+	for _, want := range []string{"Service.legacy-web", "Service.legacy-api", "Secret.legacy-db-credential", "ConfigMap.legacy-config", "Widget.legacy-unknown"} {
 		found := false
 		for _, id := range report.UnmappedAssets {
 			if id == want {

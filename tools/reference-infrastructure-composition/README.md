@@ -146,7 +146,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型だけ | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
 | `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは資産ではなく`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
 | `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、および`resource_changes`のaction | 計画されたactionは意図であり資産ではない（`IMPORT_PLAN_ACTION_NOT_COMPARED`）。差分・outputs・依存・providerメタデータは読まない |
-| `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ） | `spec`・labels・containers・env・volumes・ingress rules・annotations。`List`は展開せず、未知のkindは`IMPORT_KIND_NOT_MAPPED` |
+| `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ）。`kind: List`は`items`を展開する（深さ上限4） | `spec`・labels・containers・env・volumes・ingress rules・annotations。未知のkindは`IMPORT_KIND_NOT_MAPPED`、空のList・深すぎる入れ子・重複IDも名指しで残す |
 | `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
 
 未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。
