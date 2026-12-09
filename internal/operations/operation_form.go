@@ -61,6 +61,11 @@ type FormField struct {
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
 	Role string `json:"role,omitempty"`
+	// AttributeContract is the same per-attribute facet the operation contract
+	// carries, copied unchanged. A screen reads the initial value, selection
+	// range, checks and related-row policy from here instead of deriving its own
+	// meaning; the field's flat flags stay for renderers that only need them.
+	AttributeContract *AttributeOperationContract `json:"attributeContract,omitempty"`
 }
 
 // FormAction is one confirmed outcome a screen may show as a result.
@@ -99,6 +104,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 	// and the API from disagreeing on what one declared type means.
 	declared := semanticTypeIndex(world)
 	keyNames := namesFor(contract.BusinessKey)
+	facets := attributeContractFacets(contract)
 
 	out := OperationForm{
 		SchemaVersion: OperationFormSchemaVersion,
@@ -135,6 +141,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		if !ok {
 			continue
 		}
+		facet, hasFacet := facets[input.Attribute]
 		field := FormField{
 			Attribute: input.Attribute,
 			Name:      name,
@@ -145,6 +152,11 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			Key:       keyed[input.Attribute],
 			Values:    values[input.Type],
 		}
+		if hasFacet {
+			carried := facet
+			field.AttributeContract = &carried
+			field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
+		}
 		// A detail set is a set of rows, not a scalar. Its control says so, and
 		// its label falls back to the reader-facing name of the relation so the
 		// form does not show a blank control.
@@ -154,15 +166,6 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			if field.Label == "" {
 				field.Label = fallbackLabel(input.Attribute)
 			}
-		}
-		// An update whose writable scope the contract did not derive shows its
-		// business key read-only; a derived scope is carried by the scope fields
-		// below instead, so the key stays an identifier rather than an edit.
-		if contract.Kind == "update" {
-			field.ReadOnly = true
-		}
-		if input.Immutable {
-			field.ReadOnly = true
 		}
 		emit(field)
 	}
@@ -188,6 +191,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			if !ok || keyed[attributeID] {
 				continue
 			}
+			facet, hasFacet := facets[attributeID]
 			field := FormField{
 				Attribute: attributeID,
 				Name:      name,
@@ -195,6 +199,11 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 				Type:      attributeTypeOf(types, attributeID),
 				Control:   controlFor(attributeTypeOf(types, attributeID), declared),
 				Values:    values[attributeTypeOf(types, attributeID)],
+			}
+			if hasFacet {
+				carried := facet
+				field.AttributeContract = &carried
+				field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
 			}
 			emit(field)
 		}
