@@ -946,6 +946,7 @@ T1-Aでは既知の明細行番号0のValidation負例を追加した。これ�
 | `examples/shop-catalog` | 3 | − | − | 12 | 18 | 0 | 3 |
 | `examples/stock-ledger` | 4 | − | − | 16 | 22 | 0 | 4 |
 | `examples/xtea-lowcode` | 9 | − | 0 | 9（正常例のみ） | 0 | 0 | 1 |
+| `testdata/model-test-cases/contradiction`（矛盾する値域） | 1 | 2 | 2（2） | 11 | 11 | 1 | 2（矛盾・照合不一致） |
 
 `reference/workspace` に `-procedure reference/business-system-design/order-acceptance-business-procedure.json` を渡すと、7ステップのうち BP-A04 が `sales.order_line.quantity_positive` を名指し、その規則のケースに `procedureSteps: ["BP-A04"]` が付く。分岐 `BR-A05-APPROVE`／`BR-A05-REJECT` は規則の答えと結ばれていないため所見になる。
 
@@ -953,7 +954,9 @@ T1-Aでは既知の明細行番号0のValidation負例を追加した。これ�
 
 - 生成物は候補であり、Owner が受理した業務データでも、固定 fixture でも、独立Expected の代用でもない。**評価器と一致したことはモデルの正しさの証拠ではない。**
 - Expected は宣言から導いたものであり、Owner が受理した規則の意味・手で固定した例表との一致は**別の検査**である（作者の例表は `AUTHORED_EXAMPLE_NOT_CHECKED` として `notCovered` に載る）。
-- 関係の全行を読む規則（`relation-unique`・`no-overlap`・`every-*`／`some-*` 演算子）は単一記録では答えを述べられない。行集合の評価器（`NumberRowsReading` 等）はあるが、本入口はそれを使っていない。
+- 関係の全行を読む規則（`relation-unique`・`no-overlap`・`every-*`／`some-*` 演算子）は単一記録では答えを述べられない。行集合の評価器（`NumberRowsReading` 等）はあるが、本入口はそれを使っていない。**`VerifyExisting` は外部から渡された報告も照合するため、行範囲の規則は単一記録では問わず、`VERIFICATION_NOT_ASKED` として返す**（1件の記録を「完全に読んだ関係」として satisfied にしない）。
+- 十進・金額の刻み（1/100）は**生成器の仮定**であり、宣言された scale ではない。規則が `low: 0.005` のような宣言の精度より細かい境界を述べると、生成した境界値が切り捨てで境界の外に出うる。宣言された scale を読む入口はまだ無い。
+- 照合の数は `agrees`（評価器が同じ答えた）、`disagrees`（違う答えた）、`notDerived`（宣言が答えを定めていない）、`notEvaluated`（問えなかった）に分かれる。**`agrees > 0` であっても、`notDerived`・`notEvaluated` の分は何も検証していない。**`ok` は候補を生成できたことだけを言い、`okScope` がそれを限定し、終了コードが不一致・未照合の有無を別に返す。
 - `std.datetime`・`std.time`・`std.json`・`std.binary`・`std.any` に決定論的な値生成器は無い。書式・max-length・列挙を評価する規則は出荷されていない。
 - 手順のステップ実行・分岐の決定・Effect／Receipt・意味受理は扱わない。ステップとケースの連結は**ナビゲーション**である。
 - 実DB・実Provider・実画面での確認は無い（`notCovered: real-database-rows`）。DB を読まないことは設計上の境界であり、実データに対する受理の証拠にはならない。

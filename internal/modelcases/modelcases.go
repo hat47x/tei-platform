@@ -479,21 +479,5 @@ func shortName(id core.CanonicalID) string {
 	return text
 }
 
-// ErrorReport is the CLI-facing failure shape. It exists so the CLI can print
-// one documented answer when the Workspace cannot be read.
-type ErrorReport struct {
-	SchemaVersion string `json:"schemaVersion"`
-	OK            bool   `json:"ok"`
-	Error         struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-}
-
-// NewErrorReport builds one failed run answer.
-func NewErrorReport(code, message string) ErrorReport {
-	report := ErrorReport{SchemaVersion: SchemaVersion, OK: false}
-	report.Error.Code = code
-	report.Error.Message = message
-	return report
-}
+// The CLI builds its own failure envelope; this package answers only the
+// produced report, so it carries no second envelope shape that could drift.

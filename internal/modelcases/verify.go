@@ -135,6 +135,14 @@ func verifyExpectation(facts workspaceFacts, source caseSource, expectation Expe
 		check.Detail = "the loaded model does not declare this rule"
 		return check
 	}
+	// A rule over a relation cannot be answered by one record, so this source
+	// must not answer it. VerifyExisting accepts reports from elsewhere, and a
+	// caller could otherwise present one synthesized record as a completely
+	// read relation and read "satisfied" from it.
+	if relationScopedRule(rule, operators) {
+		check.Detail = "the rule reads a relation; one synthesized record is not that relation and the rule was not asked"
+		return check
+	}
 	decision, err := validationeval.Decide(rule, source, operators)
 	if err != nil {
 		check.Detail = "the rule could not be asked: " + err.Error()
@@ -162,4 +170,26 @@ func verifyCase(facts workspaceFacts, c Case) map[core.CanonicalID]Cell {
 		}
 	}
 	return out
+}
+
+// relationScopedRule reports whether the rule reads every row of a relation.
+// Such a rule is not asked about one synthesized record: that record is not the
+// relation, and a complete-looking single row would be a fabricated coverage.
+func relationScopedRule(rule semantic.Validation, operators validationeval.Operators) bool {
+	switch rule.Kind {
+	case semantic.ValidationRelationUnique, semantic.ValidationNoOverlap:
+		return true
+	case semantic.ValidationOperator:
+		for _, contract := range operators.Declared {
+			if contract.ID != rule.Operator {
+				continue
+			}
+			for _, input := range contractInputs(contract) {
+				if input.OfEachRow {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
