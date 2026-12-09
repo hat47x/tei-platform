@@ -69,7 +69,7 @@
 
 | 消費者 | どのように読むか | 適用規則 |
 | --- | --- | --- |
-| GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連更新を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま |
+| GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。Studioの描画計画（`cmd/tei-studio/assets/operation-form.mjs`）は、初期値・最大長・検査・編集可否の理由・関連更新の宣言状態をfacetから写し、`main.js` は初期値を **placeholder（入力候補）** で示し、`maxlength` を入力の上限として設定する。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連更新を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま。初期値を `input.value` に入れない（送信値として黙って補完しない） |
 | CLI | `tei operation-form`（フォームJSON）・`tei operation-contract`（契約JSON）・`tei operation-api`（API文書）が、いずれも同じ契約値を出力する | CLIは新しい導出を持たない。`operation-form` のフィールドは契約のfacetを重複して運ぶが、**値は契約と同一**（一致を試験で固定） |
 | API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-related-updates` 拡張。加えて `x-tei-operation.attributeContract` に**契約のfacetをそのまま**（由来と同じ `state`・`reasonCode(s)` で）載せる | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
 | 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`relatedUpdates` と、`attributeContract`（契約のfacetをそのまま）を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す。Consumerは `attributeContract` の理由コードで分岐する |
