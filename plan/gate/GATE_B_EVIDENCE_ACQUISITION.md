@@ -1,5 +1,25 @@
 # Gate B Evidence Acquisition
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [現行Gate B scope](#現行gate-b-scope)
+- [Evidence natureを相互代替しない](#evidence-natureを相互代替しない)
+- [共通Evidence原則](#共通evidence原則)
+- [Required Evidence A — deterministic Repository / #310](#required-evidence-a--deterministic-repository--310)
+- [Required Evidence B — generated artifact reproducibility / #255](#required-evidence-b--generated-artifact-reproducibility--255)
+- [Required Evidence C — real PostgreSQL ephemeral fixture / #308](#required-evidence-c--real-postgresql-ephemeral-fixture--308)
+- [Final convergence Evidence / #387](#final-convergence-evidence--387)
+- [Final runのexecution Evidence境界](#final-runのexecution-evidence境界)
+- [Same-run child exact artifact independent audit](#same-run-child-exact-artifact-independent-audit)
+- [Optional / unresolved Evidence — actual external asset / Oracle](#optional--unresolved-evidence--actual-external-asset--oracle)
+- [Gate B Required Evidence Acquisitionの完了条件](#gate-b-required-evidence-acquisitionの完了条件)
+- [Handoverとの関係](#handoverとの関係)
+- [非目標](#非目標)
+- [関連](#関連)
+
 ## 目的
 
 この文書は、判定段階Bで**どの検証根拠が必要か、それぞれが何を証明し、何を証明しないか**を定めます。

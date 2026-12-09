@@ -4,6 +4,33 @@
 
 このファイルは [組織関係・時点・統制の標準意味モデル](ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md) の一部です。位置づけ・状態・関連する正本と担当は、その入口を正とします。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [71. 組織とTenantを接続する実効Scope Binding：共通Data・多重所属・Provider選択・失効の同一試行検収（2026-11-06、採用前）](#71-組織とtenantを接続する実効scope-binding共通data多重所属provider選択失効の同一試行検収2026-11-06採用前)
+- [72. 組織改編とTenant配備切替の交差：同一Caseの再束縛・Effect unknown・過去時点Read（2026-11-06、採用前）](#72-組織改編とtenant配備切替の交差同一caseの再束縛effect-unknown過去時点read2026-11-06採用前)
+- [73. Tenant Scope相対の不存在と共有Dataの開示：否定依存・実Row・送出の同一試行検収（2026-11-06、採用前）](#73-tenant-scope相対の不存在と共有dataの開示否定依存実row送出の同一試行検収2026-11-06採用前)
+- [74. 商用高度組織製品のRequirement Probe：Workday/SAP/Oracle/Dynamics/ServiceNow/Orgvueとの充足差分（2026-11-06、採用前）](#74-商用高度組織製品のrequirement-probeworkdaysaporacledynamicsservicenoworgvueとの充足差分2026-11-06採用前)
+- [75. 商用仕様の例外・既定動作を一般則へ誤昇格しない：制約／警告／曖昧／現在権限の四境界（2026-11-06、採用前）](#75-商用仕様の例外既定動作を一般則へ誤昇格しない制約警告曖昧現在権限の四境界2026-11-06採用前)
+- [76. 商用階層権限の適合差：組織到達・Record所有・Plugin選択・実行権限の非同一性（2026-11-06、採用前）](#76-商用階層権限の適合差組織到達record所有plugin選択実行権限の非同一性2026-11-06採用前)
+- [77. CaseRecordの最初の実Source接合：Persistence MappingとProduct Readの間を別Gateにする（2026-11-06、採用前）](#77-caserecordの最初の実source接合persistence-mappingとproduct-readの間を別gateにする2026-11-06採用前)
+- [78. E1b局所PASSからE2の一件実Readへ：Case Key、Tenant Scope、実Providerの同一性を固定する（2026-11-06、採用前）](#78-e1b局所passからe2の一件実readへcase-keytenant-scope実providerの同一性を固定する2026-11-06採用前)
+- [79. 実Native Query AuthoringとSQL Sourceの一体追跡：E1c合格とE2実Read未接続の境界（2026-11-06、採用前）](#79-実native-query-authoringとsql-sourceの一体追跡e1c合格とe2実read未接続の境界2026-11-06採用前)
+- [80. TEI Authoring Source `*.tei.md` 標準化に伴う組織E1b/E1cの再資格化（2026-11-06、形式決定と移行実装を区別）](#80-tei-authoring-source-teimd-標準化に伴う組織e1be1cの再資格化2026-11-06形式決定と移行実装を区別)
+- [81. 動的承認の責任・代理委任・実行資格を同一案件で判別する（2026-11-07、採用前）](#81-動的承認の責任代理委任実行資格を同一案件で判別する2026-11-07採用前)
+- [82. 組織承認の実更新対象を束縛する：業務Case・Grant Resource・Provider Rowの同一性（2026-11-07、採用前）](#82-組織承認の実更新対象を束縛する業務casegrant-resourceprovider-rowの同一性2026-11-07採用前)
+- [83. 組織判断の対象集合と計算実証を結び付ける：完了判定・OKF計算契約・AI Harness（2026-11-07、採用前）](#83-組織判断の対象集合と計算実証を結び付ける完了判定okf計算契約ai-harness2026-11-07採用前)
+- [84. 統合済みNative組織E1を製品E2の最短一件へ接続する：Query選択・実消費・再資格化（2026-11-07、採用前）](#84-統合済みnative組織e1を製品e2の最短一件へ接続するquery選択実消費再資格化2026-11-07採用前)
+- [2026-11-09 横断統合：組織変更・案件責務・実行の「別の同一性」を一つの現在main受入へ接続する（設計／未受理）](#2026-11-09-横断統合組織変更案件責務実行の別の同一性を一つの現在main受入へ接続する設計未受理)
+- [2026-11-09 追加：組織改編時の実効責務の切替・未完了作業・外部観測（採用前）](#2026-11-09-追加組織改編時の実効責務の切替未完了作業外部観測採用前)
+- [85. 組織トポロジーと数量・標準表現型の合成Profile：表現力を固定Org図から解放する（2026-11-07、採用前）](#85-組織トポロジーと数量標準表現型の合成profile表現力を固定org図から解放する2026-11-07採用前)
+- [2026-11-09 追加：推移的な組織Policyと実効責務Cutoverを一つのRead／Effect境界で照合する（採用前）](#2026-11-09-追加推移的な組織policyと実効責務cutoverを一つのreadeffect境界で照合する採用前)
+- [2026-11-09 横断深化：組織責務を Read→判断候補→実Effect→引継ぎへつなぐ証拠接合（設計／未受理）](#2026-11-09-横断深化組織責務を-read判断候補実effect引継ぎへつなぐ証拠接合設計未受理)
+- [2026-11-09 追加：外部Observation/Relation候補を組織意味へ勝手に同一化しない最小Admission（T1-A実証との接続）](#2026-11-09-追加外部observationrelation候補を組織意味へ勝手に同一化しない最小admissiont1-a実証との接続)
+- [2026-11-10 横断深化：共有Harness Sessionと組織Scope/実行権限の非継承（設計・受入前）](#2026-11-10-横断深化共有harness-sessionと組織scope実行権限の非継承設計受入前)
+- [2026-11-11 横断深化：探索的Affinity／Islandを組織Meaningへ短絡しない（採用前）](#2026-11-11-横断深化探索的affinityislandを組織meaningへ短絡しない採用前)
+
 ## 71. 組織とTenantを接続する実効Scope Binding：共通Data・多重所属・Provider選択・失効の同一試行検収（2026-11-06、採用前）
 
 ### 71.1 第70節からの次の設計問題：共通意味と分離機構の「あいだ」を証明する
