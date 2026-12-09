@@ -122,9 +122,12 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	},
 	{
 		Name:          "merge",
-		RequiredFlags: []string{"base", "ours", "theirs"},
-		OptionalFlags: []string{"expected-base-fingerprint", "inputs"},
-		Output:        "tei.cli.three-element.merge/v0",
+		RequiredFlags: []string{},
+		OptionalFlags: []string{"base", "ours", "theirs", "expected-base-fingerprint", "inputs"},
+		ConditionalRequirements: []string{
+			"-base/-ours/-theirs の三側または -inputs のどちらかが必要（両方の指定は拒否）",
+		},
+		Output: "tei.cli.three-element.merge/v0",
 	},
 	{
 		Name:          "merge-currentness",
