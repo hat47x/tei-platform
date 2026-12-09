@@ -215,8 +215,11 @@ func TestSecondChangeGuideRewritesTheRuleEndToEnd(t *testing.T) {
 	if strings.Contains(string(rewrittenApplication), "unit_price_positive") {
 		t.Fatal("the rewrite left the first change's registration behind")
 	}
-	if got := strings.Count(string(rewrittenApplication), "uses validation"); got != 3 {
-		t.Fatalf("the rewrite changed the Application's other registrations: %d uses, want 3", got)
+	// The rewrite must not change the Application's other registrations: the
+	// reference Workspace registers three validations and the first change
+	// added one, so the count the rewrite hands back equals the count it took.
+	if got, want := strings.Count(string(rewrittenApplication), "uses validation"), strings.Count(string(application), "uses validation"); got != want {
+		t.Fatalf("the rewrite changed the Application's other registrations: %d uses, want the %d it was given", got, want)
 	}
 	manifest, err := os.ReadFile(filepath.Join(root, "tei.workspace.yaml"))
 	if err != nil {
