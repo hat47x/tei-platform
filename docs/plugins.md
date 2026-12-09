@@ -175,6 +175,8 @@ tei self-build \
 - **既定（`mode` 空）** — `rows[]` が全プラグインを1行ずつ返します（**実測: 8行**）。
 - **`-diagnose`（`mode: diagnose`）** — **`reasonCodes` を持つ行だけに絞ります。** **実測: この例の8行は全て `grant-unverified` と `runtime-unverified` を持つため、絞っても8行**です。**絞り込みが効くのは、理由コードを持たない行が混ざったときです。**
 - **`-plugin <id>`（`mode: detail`）** — **`rows[]` ではなく `row`（単数）を返し、`remediation`・`impact`・`recheck`・`evidence`・`notModelled` と `documentReadPreflight` を伴います。** **`documentReadPreflight` は `selectionStatus`（実測 `lock-unknown`）・`resolvedVersion`・`lockPinned`・`sourceBinding`（実測 `unbound`）・`disclosure`（実測 `not-checked`）・`readEligibility`（実測 `not-assessed`）で、「この行を読む前なら何が分かるか」を答えます。** **`notModelled` はこの投影が扱わない語（`install`・`enable`・`init-failure`・`optional-dependency`・`retained-data`・`invocation`・`effect`・`settings-version`）を列挙します。**
+  **`notModelled` は2箇所に在り、語数が違います。** **私は5つのプラグインで実測し、どちらも毎回同じ語でした。** **結果直下の `notModelled` は8語（固定の天井）**、**`row.notModelled` は5語（`install`・`enable`・`init-failure`・`invocation`・`effect`）**です。 **行の側が3語（`optional-dependency`・`retained-data`・`settings-version`）を落とします。** **私はそのうち2語について、行の外に答えがあることを確かめました** — **`settingsVersion` は結果直下の欄に在り、任意依存は `plugin.ProjectOptionalDependencies` が答えます。** **`retained-data` については、行の外に答えがあることを私は確かめられていません**（**`plugin-plan` も `delete-data`・`convert-data` のときだけ `retained-data` を `notModelled` に足すので、TEI にはこの語を答える投影が無い可能性があります**）。 **つまり行の5語は、行ごとに変わる計算ではなく固定の部分集合です。**
+  **`plugin-plan` はまた別の集合を持ちます。** **私は4つの `-action` で実測しました** — **`disable` と `update` は6語**（`effect`・`enable`・`install`・`invocation`・`optional-dependency`・`settings-version`）、**`delete-data` と `convert-data` は7語**（**`retained-data` が加わります**）。 **`plugin-plan` の6語には `init-failure` が無く、`management` の8語には `optional-dependency` が在ります** — **つまり投影ごとに `notModelled` の集合が違い、一つの語彙へ畳めません。** **私は `internal/operations/plugin_plan.go` の `base` を読み、`retained-data` が `PlanActionDeleteData` と `PlanActionConvertData` のときだけ足されることを確かめました。**
 
 **`plugin-lock` と `plugin-inventory` は同じ問いに別の深さで答えます。** **`plugin-lock` は「固定は何か」、`plugin-inventory` は「環境から見て何が宣言され・選ばれ・検証済みか」です。** **`plugin-inventory` の `reasonCodes` は検証が足りなかった理由であり、実行権限の granted ではありません。**
 
@@ -360,7 +362,7 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 
 ### 作者側：渡す前に自分で確かめる
 
-1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
+1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。**`requires capability <kind> <id>`（と`requires capability optional <kind> <id>`）も書けます** — **ID を名指す代わりに「必要な能力」を名指し、どの実装が満たすかは Resolver が決めます**（下の「能力による依存」と「任意依存」）。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
 2. **`tei validate -workspace <自分の作業領域>`を通す。** 宣言の誤りはここで出ます。
 3. **パッケージを作る。** SB-1の構築経路（`tei self-build`）で作った成果物、または同じ正規形で作ったシリアライズが対象です。
 4. **`tei plugin-package-verify -package <自分のパッケージ>`で読み直す。** `verified:true`でも、`notEstablished[]`に並ぶ「構築の実行」「Source対応」「公開・署名」「契約の意味適合」「実行権限」「導入」は**まだ確かめていません**。作者が保証できるのは、渡すバイト列が正規形であることだけです。
@@ -533,6 +535,10 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 
 `capabilityCount`は解決された依存が持ち込む**能力の種類数**です。この数が大きいほど、一つのIDを名指しすることで受け入れる範囲が広いことを示します。
 
+
+`directCount`と`transitiveCount`は、`rows[]`を深さで分けた件数です（**直接依存と推移的依存**）。**私は `plugin-dependency-coupling` の応答でこの2欄を実測しました**（**依存の無いパッケージでは `0` と `0`**）。
+
+**そして能力による要求は、この2欄のどちらにも入りません。** **私は `requires capability database-provider database.postgres` を宣言するパッケージで実測しました** — **`rows[]` は空で、その要求は `unresolvedRows[]` に1件載りました** （**`capability-requirement-declaration` と `alternative-provider-availability` が `notEstablished[]` に並びます**）。 **環境の選択が無い状態では、どの実装が満たすかが決まらないためです** （**`environment-selection` も `notEstablished[]` に在ります**）。
 `unresolvedRows[]`は解決できなかった依存です。**版が決まっていない依存について「何を提供するか」を書くと、選ばれなかった定義を説明することになる**ため、`rows[]`とは分けています。未解決の依存は`capabilities[]`を空で返し、`capabilityCount`にも数えません。
 
 

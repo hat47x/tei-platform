@@ -32,9 +32,13 @@
 
 読取った行は、Workspaceが`etl.order_row`に宣言した`validation ... positive`を、`internal/semantic/validationeval`の三値評価（`satisfied` / `not-satisfied` / 未決）で通します。ruleはこのパッケージが再宣言せず、Workspaceの宣言をそのまま読みます。
 
-- **宣言されたruleだけを評価する。** `relation-unique`など行スコープで無い種別は、TSV一読では判定できないため、未主張のままにします。
+- **宣言されたruleだけを評価する。** 行スコープの種別は読取行に三値で適用します。**`relation-unique`（relationスコープ）も評価する**（[PR #7538](https://github.com/tei-platform/pull/7538)）：Readが`ObserveAttribute`で名指された属性の値を、行を除外する前に観測して保持し（読取が自分の理由で拒否した行もrelationには現れるため）、`Coverage`（読取自身のCompletenessから写す）＋`Keys`で`validationeval.Decide`に渡します。答えは`run.json`の`relationQuality`欄に、行スコープの`quality`とは別の欄で持ちます。
+  - relationスコープの答えが`not-satisfied`／`undecided`のときも要約を公開しません（行スコープの拒否と同じ規律）。
+  - **半端に判定しない。** 解決しないrelation、観測されていない属性のruleは`unchecked`に理由（`relation-does-not-resolve-to-this-data`、`attribute-not-observed-by-this-read`）を名指しします。
+  - **部分読取・NULL・未読は`undecided`に区別されます。** 切り詰められた読取は`relation-partially-read`、NULLキーは`relation-key-null`、未読行のキーは`relation-key-not-fetched`。全部を保証できないrelationを`satisfied`と読みません。
 - **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
 - **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
+- **入力の閉包は別Assertion（inputClosed欄）。** 読取が入力の終端まで消費したかはverdictとは別の欄で報告する（設計§18.5 P0）。壊れた行があってもバイトは全消費ならinputClosed=true・verdictはpartial——両方が同時に真になり得る。閉じていない場合は理由（ead-cut-after-row:N等）を名指す。母集団の閉包（主張相対の完全性）は別の未決問題で、uncheckedに名前を残す。
 - **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
 
 ## 変換（W2）
@@ -44,6 +48,15 @@
 - **Aggregate**: `customer`ごとの`quantity`合計と`amount`合計。**金額は十進固定小数点（scale 3）**で計算し、丸めは最後に一度だけ行います。合計の精度・丸めの時点を出力に宣言します。
 
 落とせない変換は`unsupported`として返します（`unsupported`を成功に丸めない）。
+
+## チャンク集計の有資格merge（N-03、設計§5のチャンク行）
+
+`TransformChunked(reading, contract, chunks)`が、行スパンを連続区間に分割して同じfilter→convert→group段を走らせ、部分状態をmergeします（`chunk.go`）。mergeは**無条件に許されず、二つの資格を検査します**。
+
+1. **被覆**：区間は行1から最終行までを隙間なく重複なく覆うこと（`QualifyChunkCoverage`）。隙間・重複・空区間は行番号つきで拒否します。被覆しなかった行は黙って未処理にはなりません。
+2. **部分状態はexact**：部分は厳密な有理数の金額と整数の数量を運びます（`ChunkPartial`）。**中間丸めをした部分はmerge資格を持たない**——部分ごとにscaleで丸めてからmergeすると、最後に一度だけ丸めた場合と和がずれます（0.3335を2分割で丸めると0.334+0.334=0.668、exactな和は0.667。`chunk_test.go`が実数で固定）。丸めはmerge後のrenderで一度だけ行われます。
+
+正例は、同じcustomerの行が別chunkに分かれていても、**chunk数を変えた複数の分割で一括Transformと同一のgroups・counts・outcomes**になることです。Runはこの経路を選ばない（実行方式の選択は取得と出力の契約の判断であり、このスライスにチャンク取得源はまだ無い）。`Run`ではなく部品としての試験だけが、この版での状態です。
 
 ## 出力（W3）
 
@@ -117,10 +130,12 @@ go test ./tools/reference-etl-batch-slice -count=1
 
 **部分公開の昇格を拒否する負例：** 完了済みのsummaryが残る出力先で部分実行を公開しようとすると、`PublishPartial`は`order-summary.tsv`が既に存在することを名指して拒否します（この実行が作っていないsummaryの隣に部分一式を置き、残ったbyteを「この実行の完成結果」として読めるようにしない）。また、先頭memberが既存と同byteで通った後、後続memberが衝突した公開は**何も書かず**に拒否され、旧attemptの一式がbyte一致で残ります。
 
+**journalとの照合（W6受入表の「実行由来」行）：** `VerifyPublishedJournal(dir, journal)`が、公開一式のrun.jsonと、実行が追記したjournalを`JournalRecord`と同じ写像で突き合わせます。run keyがjournalに在ること、セット自身のattemptのstatus・fence・plan/source revisionが一致すること、そしてjournalの最終記録がセットより先のattemptに進んでいないことを別々に答え、食い違い・履歴の不在・経過（セットは古いsnapshot）を`Problems`に名指します。journalは実行版（build identity）を運ばないので、実行版の対応はrun.json自身の`Identity`欄が名指すものであり、この照合では比べません（列の形は`#1130`の担当）。
+
 ## この版で未実施のこと
 
 - 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
-- チャンク・ストリーミング・差分・増分（設計§5の比較のみ）
+- ストリーミング・差分・増分（設計§5の比較のみ）。チャンクは**有資格merge（N-03）が部品として実装済み**（試験だけ。`Run`は方式を選ばない——チャンク取得源が無いため）
 - 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
 - CLIサブコマンド名の正式採用（O-02はOwner判断。候補名`batch`は`acceptedCommands`へ入れない）

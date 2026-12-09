@@ -111,7 +111,10 @@ jobs:
                   raise AssertionError(f"{name}: object expected")
           assert docs["commands"].get("schemaVersion") == "tei.cli.discovery/v0"
           assert docs["commands"].get("scope") == "selected-read-only-commands"
-          assert docs["version"].get("schemaVersion") == "tei.cli.version/v0"
+          assert docs["version"].get("schemaVersion") == "tei.cli.version/v1"
+          assert docs["version"].get("ok") is True
+          assert isinstance(docs["version"].get("result"), dict)
+          assert isinstance(docs["version"]["result"].get("vcsRevision"), str)
           for name in ("workspace-files", "catalog", "inspect", "inspect-validation", "inspect-capability", "inspect-application", "source-index",
                        "source-index-all", "trace", "requirements", "validate"):
               assert docs[name].get("ok") is True, (name, docs[name].get("error"))

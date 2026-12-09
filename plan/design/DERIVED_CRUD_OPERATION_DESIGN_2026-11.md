@@ -7,6 +7,15 @@ its declared outcomes are conflict, saved (set Outcomes on this adapter or fix t
 ```
 
 これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+**複数mappingの作業領域は、語彙の前に契約導出が拒む（2026-12-09 実測）。** `reference/standard-crud/workspace` の update（`ledger.update.sales.order` → `sales.order.cancel`、宣言語は `cancelled`/`conflict`）を実行経路に載せようとして、語彙に届く前に次の拒否を実測した。
+
+```
+data sales.order has more than one persistence mapping, so no contract can choose one
+```
+
+この作業領域は負例を固定するために `sales-core`（読書き）と `sales-archive`（書込み専用）の2つの保存先を持ち、`sales.order` に2つの persistence mapping がある。契約導出はあいまいさを選ばない（`operation_contract.go` の複数mapping拒否）ので、**操作面は出ても契約が出ず、実行UIは動かない**。実Chromiumで formパネルを開くと `OPERATION_NOT_DERIVED` が返ることを実測した。
+
+したがって、語彙導出の一般性を実測できるのは**単一mappingの作業領域だけ**である（`reference/model-driven-pattern/workspace` の `roster` がそれ）。複数mappingの作業領域で導出書込みを実行可能にするには、**別名を指定して契約を選ぶ**仕組みが要る。これは「どの保存先に書くか」を意味として決める判断であり、#1127 の Owner のものである。**私は採用を決めていない。**
 **実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
 
 | 手順 | 実測 |
@@ -173,7 +182,7 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 - `retire` は、そのデータへの更新の意図（`effect update`）があるのにライフサイクルの宣言が無い場合に、`missing-input` の未解決として返します。意図が無ければ何も返しません。
 - 同じ保存先へ複数の別名から届く場合、操作と未解決を重複させません。
 
-`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は未検証です。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
+`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は、その後の実測で埋まった。internal/standardadapter/concurrent_cas_pg_test.go が、実PostgreSQL 17.12で同じ期待状態を持つ2つの書込みを**真に同時**に発行し、PostgreSQLの行ロックで1件だけ updated・他方は conflict になり、行が勝者の値で終わることを独立読取で確かめた（2026-12-09。どちらのwriterが勝つかは実行順序に依存するため、断言は結果の組と最終行に対して行う）。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
 
 ### W5とW7の間に残る隙間（2026-12-05 実測）
 
@@ -183,7 +192,7 @@ W7 の「束縛ありの create・update が能力呼出しを通る」は `inte
 | --- | --- |
 | `driver.Resolver.InvokeCapability(ctx, applicationID, capabilityID, adapters, input)` は `patternID` を要求しない | `internal/driver/invocation.go` の署名 |
 | 結線を持つ作業領域が実在する（create 3・update 3・save_collection 3 の9件） | `tei operations -workspace reference/model-driven-pattern/workspace` |
-| CLI の全44コマンドに、導出書込みを実行するものが無い | `tei commands`。`run-plan` は「no operation runs」と明記 |
+| CLI に、導出書込みを単発で実行する入口が無い | `tei commands`。`run-plan` は「no operation runs」と明記。`-execute`／`-store-dsn` の旗は #1130 の無人実行（計画ベース・Pattern経由）のためのもので、導出操作の単発実行とは別の経路。この表を最初に測った時点（2026-12-05）の件数は44、その後の変更で増えている |
 | Studio の `studiohost.ReadOnly` は実行 Adapter を保持しない | `readonly.go` の構造。Inspector は読取り専用 |
 | **本番の `capabilityinvoke.Adapter` 実装が無い** | `ResolveAdapter` の定義9件を列挙。すべてテスト用か、特定の binding に固定した参照ツール内（`tools/reference-order-entry-persistence` の `submitAdapter` 等） |
 

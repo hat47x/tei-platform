@@ -131,8 +131,21 @@ readerを書くときの決めごとは三つ。**鍵の文字列は規則の判
 
 期間を読む規則（no-overlap）のreaderも同じ形で、`tei_overlap_row` に行の始まり・終わり・グループを入れて返す（`cemit/internal/stdpart/overlap.h`）。
 
+## 生成から対象までの経路
+
+スケッチやノードに載せるCは、Workspaceの著者が書いた規則から次の経路で出ます。
+
+```
+Workspace ──(tei target -target c)──> 公開世代（.h/.c + 入力記録 + codegen-manifest）
+             または reference-rule-c-generator -workspace ... -out ... -artifact-out ...
+```
+
+- `tei target -target c` はGo経路と同じ公開手続き（入力記録・codegen-manifest・前回からの差分）でC束縛を公開する。`-target c` は `-build` を実装しない。対象のツールチェインでのコンパイルは呼び出し側の手続きである（#7710）。
+- Workspaceのmanifestに `limits:` 節（`uniqueMaxKeys:`・`overlapMaxRows:`）を書くと、関係規則の記憶域上限が生成物に反映される（#7660）。制約対象のRAMに合わせた上限は、生成器の呼び出し側ではなくWorkspaceの著者が知っていることが多い。
+- 出荷例がこの経路を通ることを確かめている：stock-ledger（non-negative×2・not-after）と shop-catalog（non-negative×2・std.integer）は `tei target -target c` で生成・公開でき、生成したCはgccとArduino AVRコアでコンパイルでき、Cortex-M0+のエミュレータで共有期待値表どおりに動く（#7731・#7775・#7832・#7852・#7874）。
+
 ## 制約
 
-- 生成器（`cemit`）は規則六種別すべて（positive・within・not-after・required-if・relation-unique・no-overlap）をCに落とす。ただし**このアダプタが接続するのは値を受け取る規則**（positive・within・not-after・required-if）である。関係全体を読む規則（relation-unique・no-overlap）は、ホストが関係の行を列挙するreaderを自分で書く形になる。行ごとに鍵や期間を渡すコールバックの形は `cemit/internal/stdpart/unique.h` と `overlap.h` が定める。
-- **実機・実ROS 2・実Arduinoでは動かしていない。** WSLのgccでネイティブに実行し、Cortex-M0+エミュレータで対象命令列を実行しただけである（十進・日付・required-if・relation-unique・no-overlap の五経路）。実機へ書き込んではいない。
+- 生成器（`cemit`）は規則七種別すべて（positive・within・not-after・required-if・relation-unique・no-overlap・non-negative）をCに落とす。ただし**このアダプタが接続するのは値を受け取る規則**（positive・within・not-after・required-if・non-negative）である。関係全体を読む規則（relation-unique・no-overlap）は、ホストが関係の行を列挙するreaderを自分で書く形になる。行ごとに鍵や期間を渡すコールバックの形は `cemit/internal/stdpart/unique.h` と `overlap.h` が定める。
+- **実機・実ROS 2では動かしていない。** WSLのgccでネイティブに実行し、Cortex-M0+エミュレータで対象命令列を実行した（六経路＋出荷例二件）、実Arduino AVRコアでコンパイルした（出荷例の混在束縛を含む）。実機へ書き込んではいない。
 - `float64`で運ばれる値をこのアダプタへ直接渡さない。二進浮動小数から十進への変換は丸めの判断を含むため、丸めた事実はアダプタの外で記録する責任がある。

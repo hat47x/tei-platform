@@ -17,13 +17,8 @@ import (
 //
 // The invocation uses the cheapest path for each command (no workspace, or a
 // deliberate argument failure), because the schemaVersion belongs to the
-// envelope regardless of success or failure. `version` is the exception: with
-// no arguments it prints text, so it is asked for -json.
-//
-// `version -json` also does not carry ok/error: it returns the build identity
-// object with schemaVersion at the top level. The catalogue labels it
-// successShape "identity", and cli_discovery_shape_test.go checks that body.
-// This test still requires the schemaVersion to match for that command.
+// envelope regardless of success or failure. `version` prints text without
+// arguments, so it is asked for -json.
 //
 // Negative control, run by hand before the PR: changing the advertised
 // `tei.cli.model/v0` to `tei.cli.model/v9` in cli_contract.go makes this test
@@ -66,9 +61,6 @@ func TestDiscoverySchemaVersionMatchesTheActualResponse(t *testing.T) {
 			t.Fatalf("%s: discovery advertises %q but the response has %q",
 				cmd.Name, cmd.SchemaVersion, response.SchemaVersion)
 		}
-		if cmd.Name == "version" {
-			continue
-		}
 		if code == 0 && !response.OK {
 			t.Fatalf("%s: exit 0 without ok:true (%q)", cmd.Name, stdout.String())
 		}
@@ -97,6 +89,11 @@ func discoveryProbeArgs(name string) []string {
 		return []string{"model", "document-reconcile"}
 	case "version":
 		return []string{"version", "-json"}
+	case "decide", "decisions":
+		// Both name JSON with -format json; they have no -json flag, and a bare
+		// invocation answers in text, so the probe has to ask for the form the
+		// contract is about.
+		return []string{name, "-format", "json"}
 	case "validate":
 		// Without -json, validate reports missing -workspace as text on stderr.
 		// -json keeps the probe on the envelope path this contract covers.

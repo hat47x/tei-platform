@@ -4,25 +4,25 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/core"
+	"tei/core/identity"
 	"tei/internal/settingsenv"
 )
 
 func sheet(name string, settings ...settingsenv.Setting) settingsenv.Sheet {
-	return settingsenv.Sheet{Sheet: core.CanonicalID(name), Settings: settings}
+	return settingsenv.Sheet{Sheet: identity.CanonicalID(name), Settings: settings}
 }
 
 // required and optional build one setting declaration.
 func required(name, typ string) settingsenv.Setting {
-	return settingsenv.Setting{Name: name, Type: core.CanonicalID(typ), Required: true}
+	return settingsenv.Setting{Name: name, Type: identity.CanonicalID(typ), Required: true}
 }
 
 func optional(name, typ string) settingsenv.Setting {
-	return settingsenv.Setting{Name: name, Type: core.CanonicalID(typ)}
+	return settingsenv.Setting{Name: name, Type: identity.CanonicalID(typ)}
 }
 
 func secret(name, typ string) settingsenv.Setting {
-	return settingsenv.Setting{Name: name, Type: core.CanonicalID(typ), Secret: true}
+	return settingsenv.Setting{Name: name, Type: identity.CanonicalID(typ), Secret: true}
 }
 
 // A deployment that states every required value resolves, and each value comes

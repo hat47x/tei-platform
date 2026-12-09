@@ -33,6 +33,11 @@ type StepResult struct {
 	Operation string `json:"operation"`
 	Status    string `json:"status"`
 	Detail    string `json:"detail,omitempty"`
+	// Decision carries what the operation decided, when the boundary reported
+	// it: the effect the capability declared and applied, and the independent
+	// observer's confirmation. A step that failed at the request has none,
+	// which reads as "no decision", not as "decision unknown".
+	Decision *DecisionContents `json:"decision,omitempty"`
 	// EffectUnknown marks a step whose attempt ended without saying whether its
 	// effect was applied. The run must not process it again until a lookup
 	// answers that; the design's rule is "resolve the unknown before
@@ -56,12 +61,29 @@ type StepResult struct {
 type ReadValue struct {
 	// Name is the declared input's name.
 	Name string `json:"name"`
+	// Type is the declared input's type, as the capability declares it.
+	Type string `json:"type,omitempty"`
 	// Value is what the step read, when it read something.
 	Value string `json:"value,omitempty"`
 	// Unread is true when the step did not read this input. "Not read" is a
 	// different state from a value that was read as empty, and the design
 	// keeps the two apart.
 	Unread bool `json:"unread,omitempty"`
+}
+
+// DecisionContents is what the operation decided, as the command boundary
+// reported it: the data effect the capability declared and applied, and the
+// independent observer's confirmation that the effect landed. The fields are
+// the boundary's own words, carried rather than re-interpreted.
+type DecisionContents struct {
+	// EffectKind is the declared effect kind (create, update, delete).
+	EffectKind string `json:"effectKind,omitempty"`
+	// EffectData is the data the effect touches.
+	EffectData string `json:"effectData,omitempty"`
+	// Persistence is the independent observer's confirmation, as the boundary
+	// reported it (confirmed, absent, …). Empty means the boundary did not
+	// report one, which is different from "not confirmed".
+	Persistence string `json:"persistence,omitempty"`
 }
 
 // StepFunc performs one operation. A failure is reported in the result, not as
@@ -225,6 +247,19 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 		// An unattended run cannot ask anyone, so it stops when a precondition is
 		// not met. An attended run keeps the previous behaviour: a person is
 		// present to handle the operation's refusal.
+		//
+		// A breakpoint is the design's "pause here" specification: it is a stop
+		// the caller asked for, so it applies to an attended run too — that is
+		// what makes it a breakpoint rather than a refusal. The unattended gate
+		// below keeps its own reason, so the two kinds of stop stay apart.
+		if reason := breakpointStops(operation, preconditions); reason != "" {
+			results = append(results, StepResult{Operation: string(operation), Status: "blocked", Detail: reason})
+			record.Status = runlog.Blocked
+			if err := appendIfOwned(journal, record, results); err != nil {
+				return decision, results, err
+			}
+			return decision, results, nil
+		}
 		if plan.Autonomy == "unattended" {
 			reason := reasonNoPreconditionCheck
 			if preconditions != nil {
@@ -340,12 +375,23 @@ func stepResultsFrom(results []StepResult) []runlog.StepResult {
 			Outcome:   result.Status,
 			Detail:    result.Detail,
 		}
+		// The decision contents are carried through with the answer: a reader
+		// of the observation sees what the operation decided, not only that it
+		// answered.
+		if result.Decision != nil {
+			journal.Decision = &runlog.DecisionContents{
+				EffectKind:  result.Decision.EffectKind,
+				EffectData:  result.Decision.EffectData,
+				Persistence: result.Decision.Persistence,
+			}
+		}
 		// The reads are carried through with the answer: a reader of the
 		// observation sees the value each declared input had when the step
 		// read it, not only that the step answered.
 		for _, read := range result.Reads {
 			journal.Reads = append(journal.Reads, runlog.ReadValue{
 				Name:   read.Name,
+				Type:   read.Type,
 				Value:  read.Value,
 				Unread: read.Unread,
 			})

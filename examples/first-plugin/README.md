@@ -131,6 +131,33 @@ go run ./cmd/tei plugin-inventory -workspace examples/first-plugin -environment 
 
 `plugin-inventory` は、宣言・環境での選択・解決の結果を一つの表にします。`confirmed: false` と `reasonCodes` の `grant-unverified`・`runtime-unverified` は、まだ確かめていないことを示します。**`resolved: true` は、機能が実際に呼び出せることの証明ではありません。**
 
+
+### 能力を要求すると、解決がどう応えるか
+
+**この例の宣言に一行足して、能力要求（`requires capability`）を試せます。** **私はこの Workspace の複製で4つの場合を実測しました** （**例そのものは変更していません**）。
+
+```text
+plugin tei.memo.store v1.0.0 {
+    runtime builtin
+
+    requires capability database-provider database.memo
+
+    provides database-provider database.memo {
+        provider postgres
+    }
+}
+```
+
+| 足した行 | `plugin-resolve` | `plugins[]` |
+| --- | --- | --- |
+| （足さない） | **`ok: true`** | **`tei.memo.store` 1件** |
+| `requires capability database-provider database.memo`（**自分が提供する能力を自分が要求**） | **`ok: true`** | **`tei.memo.store` 1件** |
+| `requires capability editor-intelligence editor.absent`（**誰も提供しない**） | **`ok: false`・`PLUGIN_RESOLVE_FAILED`** | **空** |
+| `requires capability optional editor-intelligence editor.absent`（**optional で誰も提供しない**） | **`ok: true`** | **`tei.memo.store` 1件** |
+
+**`validate` は4つの場合すべて `ok` です** — **能力要求の構文はここで受理されます。** **解決を止めるかどうかを決めるのは Resolver です。**
+
+**「自分が提供する能力を自分が要求する」場合、解決は続きます** — **要求を満たす実装は自分自身であり、`plugins[]` は1件のままです。** **そして誰も提供しない必須の要求は解決全体を止めますが、`optional` を付けると「それなしで動く」という宣言になり、解決は続きます。**
 ## 8. プラグインのパッケージを、自分の手で書き出して確かめる
 
 **この例の `plugins/tei-memo-store/1.0.0/plugin.tei` を入力にして、SB-1パッケージを実際に書き出せます。** **私はこの例の入力で実行し、`verified:true`・`written:true` と、書き出したバイト列の指紋を実測しました。**

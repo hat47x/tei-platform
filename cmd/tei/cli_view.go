@@ -159,6 +159,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown, before running it under -lifecycle-owner and -lifecycle-generation")
 	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
 	reportFont := fs.String("report-font", "", "with -format pdf, a TrueType font file (.ttf) to embed for text the built-in faces cannot carry; the caller is responsible for the font license")
+	reportTemplatePlace := fs.String("report-template-place", "right", "how the declared XLSX template's fixed area pairs a label with its value: right fills the cell beside the label, below fills the cell under it")
 	reportIssuedAt := fs.String("report-issued-at", "", "record the issuance of the rendered medium at this moment (RFC 3339); the issued bytes carry the issuance identity and the face that carried the text")
 	reportDeliveryID := fs.String("report-delivery-id", "", "with -report-inquiry, the delivery whose outcome the inquiry asks about")
 	reportDeliveryChain := fs.String("report-delivery-chain", "", "with -report-inquiry, the file holding the recorded delivery chain (JSON)")
@@ -240,6 +241,22 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// html/print/xlsx/pdf worked for a shape that refuses them (#7043).
 		return fail("INVALID_ARGUMENT",
 			"view -format must be one of "+strings.Join(viewFormatsForShape(*patternID, *packageID, *commandID, *environmentID, *execute), ", "), 2)
+	}
+	// -report-template-place is an option of the declared XLSX template's fill:
+	// only the workbook medium has a fixed area whose convention it names, so
+	// accepting it with another format would silently drop it. The explicit set
+	// is watched because the default right is a value the flag also takes.
+	placeGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "report-template-place" {
+			placeGiven = true
+		}
+	})
+	if placeGiven && *format != reportmedia.FormatXLSX {
+		return fail("INVALID_ARGUMENT", "view -report-template-place requires -format xlsx", 2)
+	}
+	if placeGiven && *reportTemplatePlace != string(reportmedia.PlaceRight) && *reportTemplatePlace != string(reportmedia.PlaceBelow) {
+		return fail("INVALID_ARGUMENT", fmt.Sprintf("view -report-template-place must be right or below, not %q", *reportTemplatePlace), 2)
 	}
 
 	loaded, err := workspace.Load(*root)
@@ -606,7 +623,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				if err != nil {
 					return fail("VIEW_FAILED", err.Error(), 1)
 				}
-				return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
+				return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 			}
 			return writeBrowseReadText(out, browse)
 		}
@@ -641,7 +658,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
-			return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
+			return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 		}
 		return writeDestinationReadText(out, result)
 	}
@@ -742,7 +759,21 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			layout.Font = fontBytes
 		}
-		rendered, err := reportmedia.RenderWithOptions(context.Background(), document, *format, layout, reportmedia.DefaultMaxBytes)
+		var rendered reportmedia.Rendered
+		handled := false
+		if *format == reportmedia.FormatXLSX {
+			var filled []byte
+			filled, handled, err = renderXLSXIntoDeclaredTemplate(document, *root, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
+			if handled && err != nil {
+				return fail("VIEW_FAILED", err.Error(), 1)
+			}
+			if handled {
+				rendered = reportmedia.Rendered{Bytes: filled, MediaType: reportmedia.MediaTypeXLSX, Format: reportmedia.FormatXLSX}
+			}
+		}
+		if !handled {
+			rendered, err = reportmedia.RenderWithOptions(context.Background(), document, *format, layout, reportmedia.DefaultMaxBytes)
+		}
 		// The three refusals name different fixes: an unusable font file, a
 		// character the face does not carry, and anything else.
 		switch {

@@ -9,6 +9,16 @@ sys.path.insert(0, str(Path(__file__).parent))
 from verify_cli_surface_artifact import compare, artifact_digest, manifest_digest, WitnessError, main
 
 
+def version_response(identity):
+    """The `version -json` result envelope since #6961 (#2516 W0a)."""
+    return {
+        'schemaVersion': 'tei.cli.version/v1',
+        'ok': True,
+        'result': {'schemaVersion': 'tei.cli.version/v0',
+                   'source': 'build-info', **identity},
+    }
+
+
 def sample():
     operations = {
         'schemaVersion': 'tei.operations.operation-surface/v0', 'effect': 'read-only',
@@ -137,7 +147,7 @@ class RealCommandHandoffShape(unittest.TestCase):
             ws.mkdir()
             (ws / 'tei.workspace.yaml').write_text('fixture: true', encoding='utf-8')
             revision = 'a' * 40
-            with patch('verify_cli_surface_artifact.run_cli', side_effect=[{'vcsRevision': revision}, a, b]) as run:
+            with patch('verify_cli_surface_artifact.run_cli', side_effect=[version_response({'vcsRevision': revision}), a, b]) as run:
                 with patch('builtins.print') as emit:
                     main(['--binary', str(binary), '--workspace', str(ws),
                           '--application', 'order_entry', '--expected-head', revision])
@@ -155,7 +165,7 @@ class RealCommandHandoffShape(unittest.TestCase):
             ws = root / 'workspace'
             ws.mkdir()
             (ws / 'tei.workspace.yaml').touch()
-            with patch('verify_cli_surface_artifact.run_cli', return_value={'vcsRevision': 'b' * 40}) as run:
+            with patch('verify_cli_surface_artifact.run_cli', return_value=version_response({'vcsRevision': 'b' * 40})) as run:
                 with self.assertRaisesRegex(WitnessError, 'binary_head_mismatch'):
                     main(['--binary', str(binary), '--workspace', str(ws),
                           '--application', 'order_entry', '--expected-head', 'a' * 40])

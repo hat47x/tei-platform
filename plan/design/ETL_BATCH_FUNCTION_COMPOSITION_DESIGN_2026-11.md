@@ -202,6 +202,17 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 4. 非冪等・Commit不明なら、Receipt照会を行う。照会できない場合は`unknown`のまま止め、成功にも失敗にも丸めない。
 5. 回復の結果は元のRunとは別のAttemptとして記録し、元のRunの記録を書き換えない。
 
+### 9.5 再開判定の実装済み精度と回復規則の接続（2026-12-09、#7836で統合）
+
+§9.2の再開条件を`tools/reference-etl-batch-slice`に実装した結果、判定の精度として次の四つが試験で固定された。本文はこの節のとおりに読む（実装の説明の正本は[現行実装](../../docs/status.md)）。
+
+1. **必須の版は、片側だけでも両側空欄でも一致扱いにしない。** 空欄は「何も主張しない」のであり、「同じものを読んだ」の証拠ではない（plan/source revision）。journalが運ばない入力digest・出力世代は、**両側が値を持つときだけ比較**し、比べられない条件は`ResumeDecision.NotCompared`として名指す——「出力が不要」と「出力を観測していない」を区別する。journalのrevision列にこの2つを足すかは#1130の担当のまま。
+2. **journalの記録が`runlog.Record.Unresolved`を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する。** §9.1の四級の宣言は、`internal/execution.RunPlan`の回復規則が書いた耐久状態を覆さない。「自分の級は効果を持たない」という主張は、journalに記録された効果の不確実さを消す根拠にならない。
+3. **入口からの再開は、fencingの証明がない限り`attempt-fence`で拒否される。** 再起動したプロセスは旧attemptのfencingが無効になったことを証明できず、数値的一致では安全を主張できない（§9.2の後半）。Shared-Hostのfencingは#4194 W8。拒否は再開判定の失敗ではなく、現時点での正直な答えである。拒否された実行は**出力・journalの双方に何も書かない**。
+4. **公開一式の読み戻しが、W6の照合（§11）を担う。** `VerifyPublished`がrun.jsonの由来（入力・rate・規則・Summary欄）と実memberの存在・digest・byte数・世代を別々の検査で照合し、`VerifyPublishedJournal`がjournalとの対応を実行由来行として照合する。読み戻しはConsumerの実読取ではなく、#2604の担当のまま。
+
+根拠: [PR #7836](https://github.com/hat47x/tei-platform/pull/7836)（統合済み）とその試験。#4411受入の(1)・(3)と、W6受入表（Issueコメント2026-12-04）の入力由来・実行由来・公開済み一式の各行。
+
 ## 10. 実行入口・予定・場所・権限・結果の接続
 
 - **ローカル実行**: `tei`の単一バイナリを直接実行する。既定の入口であり、EKIを必要としない（[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)、[#1130](https://github.com/hat47x/tei-platform/issues/1130) BD-01）。最初の縦断実装はこの経路だけを使う。
@@ -210,6 +221,19 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 - **外部Hostへの組込み**: 既存の.NET/Java/Webプロセスから関数として呼ぶ経路。成果物の形はTarget側が決め、TEIは意味と生成物の追跡を持つ（[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)）。
 - **権限**: 入口ごとに現在のPrincipal・Scope・Grantを判定する。宣言に書いたRole名や能力名を、実行許可の代わりにしない。`internal/execution/permissions.go`の`RequirementsFromCatalog`と`GuardFromGrants`を再利用し、ETL専用の権限エンジンを作らない。
 - **結果**: 入口が違っても、同じ意味ID・同じ入力・同じ意味版なら、生成物のdigestは一致すべきである。一致しない場合は、入口・Binary・Artifact・環境の差を記録し、意味の差と環境の差を混同しない。
+
+### 10.1 EKIへの載せ替え適合判定票（2026-12-09、読み取り専用参照・NOT RUN）
+
+#4411 W8の成果物として、EKIの現行外部契約を**読み取り専用で**参照し、ETL/Batchの意味を外部Taskへ載せられるかを判定した票。接続・実行はしていない。参照した契約の版は次のGit blobに固定する（eki-fabric `256feb8`時点。blob: openapi.json `f41f9ba7bebd2b008970db35a8c330baee8bc76c`、外部README `1df2e911da750193c85517a7d0b6a0e16e51df05`）。作業ツリーは清浄（未コミット変更0件）。
+
+| 載せる対象 | EKI契約が提供するもの（実測） | 意味損失・停止線 | 判定 |
+| --- | --- | --- | --- |
+| 純粋変換級Batchの実行（workspace・入力・換算表の各パスを伴う） | `POST /v1/tasks`（`Idempotency-Key`必須）・`TaskRequest.parameters`（受理は構造検査のみ） | **parametersは実行端末へ配送されない**（外部README「parametersを実行端末へそのまま渡すことはありません」）——実行体が読むべき入力を指定できず、意味損失（O-07） | **NOT RUN**（接続なし） |
+| 純粋変換級の無人実行の前提 | `ReliabilityRequest.effect_mode`のenumは**`none`のみ**（"P0/MVP accepts pure-compute tasks only"） | 第一級（純粋変換）とは整合する。書込みを伴う三級（冪等書込み・非冪等・Commit不明）はこの契約の**外**であり、載せない（O-08） | **NOT RUN** |
+| 実行体の版の指定 | `executor.version_constraint`（指紋値には算入される） | **受理審査で評価されない**（外部README記載）——求めた版の実行体が実際に配られる保証が無い | **NOT RUN** |
+| 実行の同定と記録 | Task ID・Attempt・`Idempotency-Key`の収束（受理記録は無期限保持） | 記録自体は可能だが、TEIのrunlog/journalが運ぶ版・出力世代・fenceとは**別の欄**であり、両者を一つのPASSに畳まない。wire-shape-onlyを「実行済み」と表示しない | **NOT RUN** |
+
+**結論**: parametersの未配送のため、**純粋変換級でさえこの版のEKI Taskへは載せられない**（意味損失）。載せ替えの再評価条件は、parameters配送の契約版が公開されたとき（O-07）、または実行体登録（digest・版・schemaの一体化）が決まって受理審査が形式照合を始めたときである。停止線は設計§14 W8のとおり——EKIの契約版（上記のblob）を固定できないまま接続を主張しない。**この票は読み取り専用の参照であり、接続・実行・EKI側のOwner判断（#4194）を代替しない。**
 
 ## 11. 実行状況・件数・部分成功・失敗行・処理時間・Evidence・Receipt
 
@@ -509,7 +533,7 @@ R1のFile byteが完全でも、業務対象母集団がProvider/OwnerによりC
 
 1. **P0 / #4410 W1/W2**：固定TSVのEOFとClaim-relative Population Completenessを別Assertionにする。N-11の真の空/未取得、N-03のGroup merge、#2593の単位を既存独立Expectedで確認。初回SliceへStream/CDC Engineを足さない。
 2. **P1 / #4410 W3/W5、#2604**：Data Output digest、Run Evidence、R1/R2公開Generationと実Consumer readbackを別資格として比較。新Publisher/Manifestを作らない。
-3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。
+3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。**W7の最初の接線を実装（2026-12-07〜09、[#7675](https://github.com/tei-platform/pull/7675)・[#7693](https://github.com/tei-platform/pull/7693)・[#7798](https://github.com/tei-platform/pull/7798)・[#7827](https://github.com/tei-platform/pull/7827)統合）**：`tei batch -resume -resume-journal`と直接Go入口`tei-etl-batch-slice`の同名旗が、append-onlyなjournal（`runlog.File`そのままのJSON Lines）の最終記録と、この実行が読む版（意味revision＋入力バイトのdigest）を既存の`DecideResumeFromJournal`で照合する。第一級（純粋変換）のみ。拒否は失敗条件（`run-completed`・`plan-revision`・`source-revision`・`attempt-fence`）を名指し、出力ディレクトリには何も書かない。journalは公開成功のたびに追記する。**版が一致しても`attempt-fence`（前attemptのfencing無効の証明）は新プロセスからは不可能で、再開は拒否される**（§9.2の要件どおり。fencingはW8・#4194）。**journalは入口ごとではなくrunKeyごとの履歴であり、どちらの入口が完了してももう一方の`-resume`が同じ`run-completed`で拒否することを両方向の試験と負の対照（journalを入口ごとに分ける変異で試験が落ちる）で固定**（#7827）。**残るW7**：失敗回復の照会（Receipt lookup、外部作用を伴う級が必要）、冪等書込み・非冪等外部作用・Commit結果不明の三級への判定拡張。
 4. **P2 / #2542/#2593/#4502/#4194**：実Provider/TargetのSnapshot・CDC・Event遅着・Trigger occurrence・EKI Resultを実証した範囲から段階的に接続。外部ACKやWorker CompletedはBusiness Acceptedではない。
 5. **Studio / #1124/#4510**：Dataflow/Temporal Dependency/Publication/Evidenceを型付きGraphの用途相対Projectionとし、未取得/非開示を「図に無いので実際に存在しない」と見せない。Source改版後の旧Preview・旧選択は実編集/Effect資格に昇格させない。
 

@@ -133,7 +133,7 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 **SQLite 側（実測 PASS）**: 参照 Workspace を写して4か所を変える（instance の provider、SQLite の capability plugin を bundle へ登録、executor binding、SQL realization の provider と名前空間）。mapping・rule・contract・query は1バイトも変わらない。実 SQLite ファイルへ seed し、`sqlitequery.Runner` で読み、Rule の三値を独立 Expected と照合する。
 
-**PostgreSQL 側（opt-in、本環境では NOT RUN）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**両側を実際に観測した同値の確定は、`tei-postgres-unrun-suites-ci.yml` が DSN を設定する環境で行われる（この PR で -run 式へ登録済み）。
+**PostgreSQL 側（opt-in、2026-12-08 に実 PostgreSQL で実測 PASS）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**2026-12-08 に、WSL Docker の実 PostgreSQL 16（使い捨て DB `tei_validation_read_e2e`、DSN `postgres://tei_fixture:…@localhost:55432/…`）で **`TestD1TheSameRequirementAnswersTheSameOnPostgreSQL` が PASS した**。同じ時刻に SQLite 側も PASS し、**同一業務要件が両 provider で同じ Rule 三値を返すことを両側の実測で確かめた**。CI では `tei-postgres-unrun-suites-ci.yml` が DSN を設定して同じ試験を選ぶ（-run 式へ登録済み）。
 
 実測で名指しできた方言差:
 
@@ -144,7 +144,11 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 | 名前空間 | `main` に解決される（§4b） | 宣言どおり `public` | Desired と Actual が同じ綴りになる |
 | SQL 文 | realization が SQLite 向け | realization が PostgreSQL 向け | **共通 SQL は存在しない。** 各 provider に1つの realization — 「共通 SQL の存在だけで Equivalent としない」はこの形で実測される |
 
-**主張しないこと**: 両DBを実際に観測した同値の確定（実 PostgreSQL のある環境でのみ行える）、CTE・JOIN fanout・COUNT の比較（参照 Workspace の要件が単一の header-detail 読みであるため）、実業務DBでの適用。
+**CTE と COUNT の拡張（2026-12-08 実測）**: 同一業務要件の一つの読みを「一日以降に出荷された行を CTE で選び、品目ごとに count(*) で数える」業務質問として2つの provider で実現し、答えを比較した（`TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders`）。COUNT の読みと JOIN fanout の読みは、参照 Workspace の契約ファイルに無い **新しい query 宣言**（`find_by_customer`）として名指しした。既存の `query find_by_id` は input が合わないため再利用しない。**両 provider とも同じ数え上げを返した**（ITEM-A: 1、ITEM-C: 1。`shipped_on` の無い ITEM-B は日付の条件で除かれる）。方言差は parameter の渡し方に現れた: SQLite は `:ordered_on` を TEXT と比較し（SQLite に date 型は無い）、PostgreSQL は `:ordered_on::date` の cast を要した。数え上げの結果は等しい。
+
+**JOIN fanout の拡張（2026-12-08 実測）**: 一人の顧客が持つ複数の受注と、それぞれの受注が持つ複数の明細を、header と明細を結合して一つの読みで答えた（`TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders`）。**両 provider とも同じ状態ごとの明細数を返した**（submitted: 3、draft: 1）。fanout は header を明細の数だけ繰り返す形なので、読みは繰り返し行を生で返さず、受注ごとに GROUP BY して数える。方言差は名前空間（main/public）と、driver が返す列の型に現れた。数え上げの結果は等しい。測定で得た制約: **SQLite の FK 参照は schema 修飾を受けない**（`references main.customers(...)` は `near "."` で失敗し、`references customers(...)` は通る。3.46.0 で実測）。
+
+**主張しないこと**: 実業務DBでの適用、使い捨て DB 以外（本番・共有環境）での適用。
 
 ## 5. 既知の制限（呼出し側の契約）
 

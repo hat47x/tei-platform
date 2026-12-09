@@ -150,12 +150,15 @@ func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
 	}
 	reads := make([]ReadValue, 0, len(capability.Inputs))
 	for _, parameter := range capability.Inputs {
+		// The declared type rides with the read: a debugger's variable pane
+		// shows the type beside the value, and the record carries both.
+		declaredType := string(parameter.Type)
 		value, supplied := r.Values[string(parameter.Name)]
 		if supplied {
-			reads = append(reads, ReadValue{Name: string(parameter.Name), Value: value})
+			reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Value: value})
 			continue
 		}
-		reads = append(reads, ReadValue{Name: string(parameter.Name), Unread: true})
+		reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Unread: true})
 	}
 	return reads
 }
@@ -202,6 +205,19 @@ func (r CapabilityStepRunner) StepFunc() StepFunc {
 		if invocation.Outcome != nil {
 			result.Detail = "outcome " + string(invocation.Outcome.Name)
 		}
+		// The decision contents ride with the answer: the effect the capability
+		// declared and applied, and whether an independent observer confirmed
+		// it landed. A debugger's call-stack pane shows the frame and what it
+		// changed; this is that, per step.
+		if invocation.Effect != nil {
+			result.Decision = &DecisionContents{
+				EffectKind: string(invocation.Effect.Kind),
+				EffectData: string(invocation.Effect.Data),
+			}
+			if invocation.Persistence != "" {
+				result.Decision.Persistence = string(invocation.Persistence)
+			}
+		}
 		return result
 	}
 }
@@ -239,6 +255,11 @@ type PlanRunRequest struct {
 	Journal Journal
 	// Preconditions is the unattended stop condition.
 	Preconditions PreconditionFunc
+	// Breakpoints are the design's "pause here" specification: the operations
+	// the run must stop before. They apply to an attended run as well — that
+	// is what makes them breakpoints rather than refusals — and they ride the
+	// unattended stop hook there.
+	Breakpoints Breakpoints
 	// Resolve, when set, is asked about recorded-unresolved operations before
 	// they would run again.
 	Resolve StepResolver
@@ -273,5 +294,5 @@ type PlanRunResult struct {
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
 	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values}
-	return RunPlanBound(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding)
+	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding, req.Breakpoints)
 }
