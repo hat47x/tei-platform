@@ -52,7 +52,7 @@ verified-at: 2026-12-01
 - step ID は手順書内（表をまたぐ）で一意にする。`manual` ID はディレクトリ内で一意にする（重複した2冊目は `manual-id-duplicate` で読まない）。
 - 閉じないフェンス（`fence-unclosed`）より後は構造として読まない。最初の `##` より前の表は procedure に属さないので `step-table-outside-procedure` として拒否する。
 - セルに `|` を書きたいときは `\|` と書く。
-## 結果の読み方
+## SHO の手順書も同じ形で読める\n\nSHO の `docs/sho-authoring-walkthrough-2026-12.md` は、SHO リポジトリの `test/runbook.test.cjs` が手順を順に実行して主張を検証している実行可能な手順書である。同じ手順を `tei-ops-step` に写した例が `testdata/operations-manual/sho-walkthrough/sho-walkthrough.ops.md` で、`internal/opsmanual/check_sho_test.go` が次を固定している。\n\n- Application を宣言しない 1 冊として `manual-without-application` を 1 件返す（SHO の CLI・画面は TEI の Application ではない）。\n- TEI がモデル化しない 8 step を `undesigned-action` の候補 8 件として返す（SHO の操作を TEI の意味として取り込まず、運用の事実として発掘する）。\n- 生成シナリオは 0 件、`notGenerated` は 8 件（`manual-application-not-comparable`）。\n\nSHO Writer との保存・レビュー単位の連携は未実装（[sho-composer#61](https://github.com/hat47x/sho-composer/issues/61)）。\n\n## 結果の読み方
 
 - `design-to-manual` の `manual-gap` は「その操作をどの手順も扱っていない」という**更新の候補点**である。手順書の欠陥判定ではない。
 - `manual-to-design` の `unresolved-*` は、手順書が名指した対象が Workspace に無いことを言う。手順書の誤記か、設計の漏れかを人が決める。
@@ -80,6 +80,7 @@ verified-at: 2026-12-01
 - [設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
 - [操作面](../plan/design/OPERATION_SURFACE_DESIGN_2026-11.md)・[操作ダイアログ](../plan/design/OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md)・[運用タイムラインと復旧診断](../plan/design/OPERATIONS_TIMELINE_AND_RECOVERY_DIAGNOSIS_2026-12.md)
 - [CLI JSON 出力契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
+
 
 
 
