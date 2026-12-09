@@ -3,10 +3,12 @@ package validation
 import (
 	"testing"
 
+	"tei/internal/database/persistence"
 	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/query"
 	"tei/internal/realization"
+	"tei/internal/semantic"
 )
 
 // callableValidationWorld reuses the accepted native SQL world and moves the
@@ -23,8 +25,8 @@ func callableValidationWorld() ir.World {
 		Callable: realization.ContractQueryCallable{Schema: "customer_api", Name: "find_customer"},
 		Inputs:   []realization.ContractQueryInputParameterMapping{{Input: "id", Parameter: "customer_id"}},
 		ResultColumns: []query.ResultColumnMapping{
-			{Column: "CUSTOMER_ID", Attribute: "customer.customer.customer_id"},
-			{Column: "NAME", Attribute: "customer.customer.name"},
+			{Column: persistedCustomerColumn, Attribute: "customer.customer.customer_id"},
+			{Column: persistedNameColumn, Attribute: "customer.customer.name"},
 		},
 	}}
 	return world
@@ -51,6 +53,13 @@ func TestCallableRealizationCodesAreProduced(t *testing.T) {
 			want: "UNKNOWN_CONTRACT_QUERY_CALLABLE_REALIZATION_DATABASE",
 		},
 		{
+			name: "ambiguous database",
+			mutate: func(w *ir.World) {
+				w.Databases = append(w.Databases, w.Databases[0])
+			},
+			want: "AMBIGUOUS_CONTRACT_QUERY_CALLABLE_REALIZATION_DATABASE",
+		},
+		{
 			name: "unknown contract",
 			mutate: func(w *ir.World) {
 				w.ContractQueryCallableRealizations[0].Target.Contract = "master_data.missing"
@@ -58,11 +67,26 @@ func TestCallableRealizationCodesAreProduced(t *testing.T) {
 			want: "UNKNOWN_CONTRACT_QUERY_CALLABLE_REALIZATION_CONTRACT",
 		},
 		{
+			name: "ambiguous contract",
+			mutate: func(w *ir.World) {
+				w.Databases[0].Contracts = append(w.Databases[0].Contracts, w.Databases[0].Contracts[0])
+			},
+			want: "AMBIGUOUS_CONTRACT_QUERY_CALLABLE_REALIZATION_CONTRACT",
+		},
+		{
 			name: "unknown query",
 			mutate: func(w *ir.World) {
 				w.ContractQueryCallableRealizations[0].Target.Query = "missing"
 			},
 			want: "UNKNOWN_CONTRACT_QUERY_CALLABLE_REALIZATION_QUERY",
+		},
+		{
+			name: "ambiguous query",
+			mutate: func(w *ir.World) {
+				queryContract := w.Databases[0].Contracts[0].Queries[0]
+				w.Databases[0].Contracts[0].Queries = append(w.Databases[0].Contracts[0].Queries, queryContract)
+			},
+			want: "AMBIGUOUS_CONTRACT_QUERY_CALLABLE_REALIZATION_QUERY",
 		},
 		{
 			name: "duplicate realization",
@@ -96,6 +120,67 @@ func TestCallableRealizationCodesAreProduced(t *testing.T) {
 			testCase.mutate(&world)
 			assertHasDiagnostic(t, ValidateContractQueryCallableRealizations(world), testCase.want)
 		})
+	}
+}
+
+// persistedCallableWorld is the consistent world above, with the persistence
+// mapping that creates the two columns the Query returns.
+func persistedCallableWorld() ir.World {
+	world := callableValidationWorld()
+	world.Persistence = []persistence.Mapping{{
+		ID: "master_data.customer", Database: "master_data", SemanticData: "customer.customer",
+		Table: "public.customer",
+		Columns: []persistence.ColumnMapping{
+			{Attribute: "customer.customer.customer_id", Column: persistedCustomerColumn,
+				Storage: persistence.StorageInt64, Nullability: persistence.Required},
+			{Attribute: "customer.customer.name", Column: persistedNameColumn,
+				Storage: persistence.StorageVarchar, Nullability: persistence.Optional},
+		},
+	}}
+	return world
+}
+
+func TestACallableColumnTheSchemaDoesNotCreateIsRefused(t *testing.T) {
+	// The same rule the native SQL form holds: a column the persistence mapping
+	// does not store is a warning (the attribute arrives as not read), and a
+	// column the mapping stores under another name is an error (the read names a
+	// column the Desired Schema does not create).
+	missing := persistedCallableWorld()
+	missing.Semantics[0].Data[0].Attributes = append(missing.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "customer.customer.note", Symbol: "note", TypeRef: "std.text"})
+	missing.ContractQueryCallableRealizations[0].ResultColumns = append(
+		missing.ContractQueryCallableRealizations[0].ResultColumns,
+		query.ResultColumnMapping{Column: "NOTE", Attribute: "customer.customer.note"})
+
+	renamed := persistedCallableWorld()
+	renamed.ContractQueryCallableRealizations[0].ResultColumns[1].Column = "SURNAME"
+
+	cases := []struct {
+		name     string
+		world    ir.World
+		wanted   bool
+		severity Severity
+	}{
+		{"the read names the stored columns", persistedCallableWorld(), false, ""},
+		{"a column the mapping does not store", missing, true, Warning},
+		{"a column the mapping stores elsewhere", renamed, true, Error},
+	}
+	code := "CONTRACT_QUERY_CALLABLE_RESULT_COLUMN_NOT_PERSISTED"
+	for _, testCase := range cases {
+		diagnostics := ValidateContractQueryCallableRealizations(testCase.world)
+		matched := false
+		for _, diagnostic := range diagnostics {
+			if diagnostic.Code != code {
+				continue
+			}
+			matched = true
+			if diagnostic.Severity != testCase.severity {
+				t.Fatalf("%s: severity = %v, want %v", testCase.name, diagnostic.Severity, testCase.severity)
+			}
+		}
+		if matched != testCase.wanted {
+			t.Fatalf("%s: %s present = %v, want %v", testCase.name, code, matched, testCase.wanted)
+		}
 	}
 }
 
