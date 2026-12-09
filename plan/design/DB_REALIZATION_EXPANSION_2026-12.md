@@ -321,3 +321,40 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 ### 13.5 引継ぎ
 
 業務処理のDB実現を始めるときは、まず#2622・#2502・#1129・#1130のOwnerに「Effect・Tx・冪等キーの宣言欄をどこへ置くか」を決めてもらい、その宣言をこの機能の計画・検証・測定の語彙へ接続する。新しい正本をこの文書に作らない。
+
+## 13.6 Owner判断依頼（2026-12-09）
+
+本節は未採用の意味を確定するものではない。Data Script・業務処理へDB実現を広げる前に、**別Ownerが決めるべき事項**を、質問・選択肢・影響・受入条件の形で並べる。回答があるまで、ここに書いた案は実装しない。
+
+### (1) Effect・Tx境界・冪等キーの宣言欄（宛先: #1129・#1130・#1174・#4502・#2622）
+
+- **質問**: 業務処理の一操作をDB realizationへ展開するとき、Effect種別（read-only／可逆／非可逆）、Commit境界、冪等キー、再送時の扱いを、既存の`semantic.Capability`／`semantic.RunPlan`のどこへ宣言するか。
+- **選択肢A**: 既存Capabilityの操作欄へ追記する（新しい型を作らない）。
+- **選択肢B**: RunPlan（実行計画）側の欄へ追加する（意味と実行計画を分ける）。
+- **選択肢C**: 新しい宣言を作る（**非推奨**: 意味の正本が増える）。
+- **影響**: DB function/procedureの実行可否、測定の意味（同じExpectedで再実行してよいか）、`tei db-call`／`db-measure`の資格表示が変わる。
+- **受入条件（案）**: 同じEffect・Tx・冪等キーの宣言から、read-only計画が`not-executable`と理由を返し、Ownerが受理したEffectだけ実行へ進む。未宣言は拒否（推測しない）。
+
+### (2) procedure formの実行（宛先: Provider Owner・#2622）
+
+- **質問**: PostgreSQLの`CALL`はrowsetを返さないため、このbinaryはprocedure formを「宣言可能・実行は明示拒否」としている。このまま固定してよいか、rowsetを返せるProvider（例: OUTパラメータや結果セットを持つProvider）だけ別formとして実行を許可するか。
+- **選択肢A**: 現状維持（procedureは宣言のみ。bodyのEffectは実行しない）。
+- **選択肢B**: Provider別に「実行可能なprocedure form」を定義し、rowset有無をcapabilityとして宣言する。
+- **影響**: 既存DB procedure資産の再利用範囲、`db-call`の対象、測定の対象form。
+- **受入条件（案）**: 選択肢Aでは、宣言→計画がdeclared-only/実行拒否を返すことを実DBで固定済みにする（C2試験）。選択肢BではProvider capabilityの宣言と、rowsetが無い呼出しのOutcome写像を別設計にする。
+
+### (3) 比較groupからの優劣判断（宛先: 性能Owner・#2387・#4120）
+
+- **質問**: 同一dataset/workload/Expectedの比較groupから、どのformを採るかを誰が・どの証拠で決めるか。
+- **選択肢A**: 判断はOwnerが行い、TEIはgroupとレコードだけを返す（現状）。
+- **選択肢B**: 閾値（例: p95の差がN%以内なら同等）を宣言し、TEIが機械的に候補を絞る。閾値のOwnerと根拠が必要。
+- **影響**: 自動選択の導入可否。誤った性能主張のリスク。
+- **受入条件（案）**: 選択肢Aでは「比較groupは順位付けしない」を試験で固定。選択肢Bでは閾値の宣言と、条件不一致・サンプル不足時の拒否を別受入にする。
+
+### (4) Data Scriptの構文（宛先: #2622・#2502・DSL Owner）
+
+- **質問**: 既存のData Script相当の意味を、この機能の宣言語彙へ接続するのか、既存Ownerの計画語彙のままDB realizationだけを足すのか。
+- **選択肢A**: DB realizationの宣言だけを追加し、Data Scriptの構文は既存Ownerに委ねる。
+- **選択肢B**: Data Scriptの操作列を宣言し、各操作のDB realizationを書けるようにする（新しい構文・Parserが必要）。
+- **影響**: 未採用DSL・Parserの追加可否、意味の正本。
+- **受入条件（案）**: 選択肢Aでは、本機能の計画がData Scriptを読まないことを明記し、混同しない。選択肢BではDSL Ownerの採用決定が前提。
