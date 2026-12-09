@@ -61,14 +61,19 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
+          test "$(git rev-parse HEAD^2)" = "$PR_HEAD_SHA"
+          base_sha="$(git rev-parse HEAD^1)"
+          # The merge ref can use a newer main commit than the webhook payload.
+          git merge-base --is-ancestor "$EVENT_BASE_SHA" "$base_sha"
+          printf 'Comparing the candidate against its merge base %s\n' "$base_sha"
           inspector=tools/reference-first-web-two-unit-e1/inspect_artifact_exclusion.py
           baseline="$(mktemp "$RUNNER_TEMP/e1-base-policy.XXXXXX.py")"
           trap 'rm -f -- "$baseline"' EXIT
-          git show "$BASE_SHA:$inspector" > "$baseline"
+          git show "$base_sha:$inspector" > "$baseline"
           python3 -I -B "$inspector" --compare-to-policy "$baseline"
       - name: Browserフォームの拒否・失敗表示と静的構成を検査
         shell: bash
