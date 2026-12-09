@@ -372,3 +372,42 @@ func TestRegistryV2RequiresTheDeclaredSourceInActiveBuildPins(t *testing.T) {
 		})
 	}
 }
+
+func TestRegistryV2RetainsV1HistoryWithoutLanguage(t *testing.T) {
+	_, contractPath, _, _, registryPath := registryPaths(t)
+	registry, err := LoadRegistry(registryPath, contractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Schema = RegistrySchemaV1
+	source := digest([]byte("reference source"))
+	registry.Entries = []RegistryEntry{
+		{ID: "example", Version: "1", Status: RegistrySuperseded, SourceDigest: source},
+		{ID: "example", Version: "2", Status: RegistryActive, SourceDigest: source, Supersedes: "1"},
+		{ID: "retired", Version: "1", Status: RegistryRevoked, SourceDigest: source, Reason: "retired"},
+	}
+	if _, err := LoadRegistry(writeRegistry(t, registry), contractPath); err != nil {
+		t.Fatalf("legacy registry: %v", err)
+	}
+
+	registry.Schema = RegistrySchemaV2
+	registry.Entries[1].Language = LanguageGo
+	registry.Entries[1].GoSourceFiles = []GoBuildSource{{Path: "entry.go", Digest: source}}
+	upgraded, err := LoadRegistry(writeRegistry(t, registry), contractPath)
+	if err != nil {
+		t.Fatalf("v2 registry with legacy history: %v", err)
+	}
+	old, ok := Entry(upgraded, "example", "1")
+	retired, retiredOK := Entry(upgraded, "retired", "1")
+	active, err := ActiveEntry(upgraded, "example")
+	if !ok || old.Status != RegistrySuperseded || old.Language != "" || old.GoSourceFiles != nil ||
+		!retiredOK || retired.Status != RegistryRevoked || retired.Language != "" || retired.GoSourceFiles != nil ||
+		err != nil || active.Version != "2" || active.Supersedes != "1" {
+		t.Fatalf("upgrade changed registry history: old=%+v retired=%+v active=%+v err=%v", old, retired, active, err)
+	}
+
+	registry.Entries[1].Language = ""
+	if _, err := LoadRegistry(writeRegistry(t, registry), contractPath); err == nil {
+		t.Fatal("v2 accepted an active entry without its language")
+	}
+}

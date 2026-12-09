@@ -210,6 +210,11 @@ func validateRegistryEntrySources(schema string, entry RegistryEntry) error {
 		return nil
 	}
 
+	// v1 allowed historical entries without a language. Keep that history
+	// readable when it has no Go build pins to interpret.
+	if entry.Status != RegistryActive && entry.Language == "" && entry.GoSourceFiles == nil {
+		return nil
+	}
 	switch entry.Language {
 	case LanguageGo, LanguageWasm, LanguageWasi:
 		if entry.Status == RegistryActive && len(entry.GoSourceFiles) == 0 {
