@@ -123,6 +123,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 3. **再生成を強制しない。** staleは「bodyを書き換えろ」ではなく「宣言と現在のContractを照合して、再利用してよいか決めよ」という信号である。
 4. **同じ変更で三つの正本を更新しない。** Contract signatureの変更、realizationの写像変更、bodyの変更は別の変更として扱い、どれが変わったかを計画が示す。
 5. 保守の入口は既存の`tei validate`・Source Index・CIへ載せる。第二の台帳や第二の検証エンジンを作らない。
+6. **選択の宣言と実現の宣言を突き合わせる。** Bindingが選ぶformにrealizationが無い・複数ある・選択先のtargetが無い状態を`tei validate`が名指しする。realization不在は警告（宣言の欠落）、複数はエラー（読み取りが一つを選べない）。
 
 ## 8. 初回切片（実装済みの範囲）
 
@@ -145,6 +146,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
+| `tei validate`によるBindingのformとrealizationの一致検査 | 実装済み（環境・instance・provider・targetの解決、formごとのrealization件数。realization不在は警告、重複Bindingとform内の複数realizationはエラー。選択先のgateは読み取りの同じ規則） |
 
 ## 9. 受入条件と独立Expected
 
@@ -163,6 +165,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 13. 宣言した`contract-revision`が現在のContract signatureと違えば、`tei validate`は警告で両digestを名指しする（`CONTRACT_QUERY_SQL_REALIZATION_CONTRACT_REVISION_STALE`・`CONTRACT_QUERY_CALLABLE_REALIZATION_CONTRACT_REVISION_STALE`）。宣言が無い場合は警告しない（unboundはdriftではない）。
 14. 既存Environment解決・明示Executor Binding・Executor registryの境界から、callable executorをSQL executorの代わりに注入してContract Queryを実行でき、target・parameter・result mapping・Payloadが保存される（合成Runner。実DBは呼ばない）。
 15. `contract-query-executor-binding`の`form`が実行形を決める。省略時は`native-sql`、`database-function`はcallable executorを組成し、function call text・parameter・result mappingが合成Runnerで確認できる。`stored-procedure`（PostgreSQL）はrowsetを返さないため組成時に明示拒否する。未知form・重複formはauthoring時に拒否する。
+16. `tei validate`が、各executor Bindingの環境・instance・provider・targetを解決し、Bindingのformに対してrealizationがちょうど一つあるかを検査する。不在は警告（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`）、同一選択の重複Bindingはエラー、form内の複数realizationはエラー（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_REALIZATION_AMBIGUOUS`）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
