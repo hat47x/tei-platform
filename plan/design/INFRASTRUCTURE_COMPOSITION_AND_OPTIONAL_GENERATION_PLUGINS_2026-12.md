@@ -2,7 +2,7 @@
 
 - **状態:** 設計と参照実装。実装したのは[`tools/reference-infrastructure-composition/`](../../tools/reference-infrastructure-composition/README.md)の参照スライスと、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)の作業領域宣言だけである。**mainへ統合済み（PR #7988、merge commit 81297a582）。製品の実行時経路・配備・実クラウドには接続していない。**
 - **対象:** 固定した非機能要件シートから構成案を作り、構成図と対象別の生成物を出し、既存のインフラ資産を読み戻す一連の境界。
-- **関連:** RQ-005・RQ-006・RQ-019・RQ-021・RQ-024・RQ-029・RQ-037、[製品品質の層](../../docs/product-quality-architecture.md)、[ADR-0032](../adr/0032-composition-kernel-replacement.md)、[ADR-0033](../adr/0033-core-and-plugin-subprojects.md)、[任意Capability合成の設計候補](PLUGIN_NAMESPACE_AND_OPTIONAL_COMPOSITION_2026-10.md)、[Plugin Management契約](PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)、[既存資産からの段階取込み](STAGED_ADOPTION_FROM_EXISTING_ASSETS_2026-12.md)。
+- **関連:** RQ-005・RQ-006・RQ-019・RQ-021・RQ-024・RQ-029・RQ-037、[製品品質の層](../../docs/product-quality-architecture.md)、[ADR-0032](../adr/0032-composition-kernel-replacement.md)、[ADR-0033](../adr/0033-core-and-plugin-subprojects.md)、[任意Capability合成の設計候補](PLUGIN_NAMESPACE_AND_OPTIONAL_COMPOSITION_2026-10.md)、[Plugin Management契約](PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)、[既存資産からの段階取込み](STAGED_ADOPTION_FROM_EXISTING_ASSETS_2026-12.md)、[Capability Contract影響分析](INFRASTRUCTURE_COMPOSITION_CAPABILITY_CONTRACT_IMPACT_2026-12.md)。
 
 ## 1. 何を決め、何を決めないか
 
