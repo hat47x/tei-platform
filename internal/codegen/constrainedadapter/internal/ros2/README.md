@@ -59,6 +59,10 @@ tei_ros2_subscribe(&node, &rcl_node, &executor, &type_support, "quantity",
                     &qos, &message, &rule);
 ```
 
+## 複数の規則を運ぶノード
+
+一つのノードが複数の規則を運ぶこともできます。**readerの形が同じ規則**（汎用の `tei_check_fn` を取る十進の検査）は、規則ごとに `tei_ros2_rule` を作って `tei_ros2_subscribe` をもう一度呼びます。**readerの形が違う規則**（not-after のような日付の検査は `tei_date_read_fn` を取る）は、date wrapper（`ros2_date_adapter`）を介して検査を直接呼ぶ購読コールバックを書きます。readerの形が違う規則は、購読のコールバックがそれぞれの翻訳を担うのが実のノードの形です。
+
 ## 浮動小数点について
 
 ROS 2のメッセージは多くの場合 `float64` を運びます。二進浮動小数点から十進への変換は丸めの判断を含むため、このアダプタは**テキストをそのまま渡す**形にしてあります。`float64` を使う場合は、変換と丸めの判断はノード側の責任で、必要な桁数と丸め方を明示してから渡します。生成された規則は表現できない値を `TEI_DECIMAL_INEXACT` で拒否するので、規則の背後で丸めが起きることはありません。
@@ -68,6 +72,8 @@ ROS 2のメッセージは多くの場合 `float64` を運びます。二進浮�
 - ノードがrclcの形でコールバックを登録し、コンテキストが規則まで届くこと。
 - 一つのメッセージの二つの属性が同じattemptを持つこと、二つのメッセージのattemptが違うこと。
 - 共通の手書き表（`internal/codegen/withinexpectations`）の9ケースについて、ノードの答えがGo経路・素のC経路と同じであること。表のうちattempt不明とattempt混在の2件は、購読では起こせないので理由ごと外しています。
+- **出荷Workspaceの規則の判定**: shop-catalog の non-negative（#7915）、stock-ledger の on-hand（#7932）、二つの日付規則を一つのノードで運ぶ形（#7989）、**混在束縛（十進と日付のreader）の両購読**（#8180）。
+- **date wrapper**: not-after の検査が `tei_date_read_fn` を取ることへの適応（#7961）。メッセージの日付テキストを厳密なYYYY-MM-DDとして読む。
 
 ## 検証していないこと
 
