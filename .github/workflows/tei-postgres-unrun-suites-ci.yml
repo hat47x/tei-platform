@@ -501,7 +501,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_three_element_e2e; do
+          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_three_element_e2e; do
             docker exec "${{ job.services.postgres.id }}" \
               psql -v ON_ERROR_STOP=1 -U tei -d postgres -c "CREATE DATABASE ${name}"
           done
