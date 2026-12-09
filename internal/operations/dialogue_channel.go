@@ -75,6 +75,11 @@ type DialogueSlot struct {
 	// type does not resolve: an unresolved type is a gap the channels report,
 	// never a licence to guess a shape.
 	Primitive string `json:"primitive,omitempty"`
+	// AttributeContract is the same per-attribute facet the operation contract
+	// carries, copied unchanged. A channel branches on the facet's closed reason
+	// codes instead of parsing the prompt or a flat flag; the flat fields above
+	// stay for callers that only need them.
+	AttributeContract *AttributeOperationContract `json:"attributeContract,omitempty"`
 }
 
 // DialogueUtterance is one canonical way to say the operation. Template holds
@@ -244,6 +249,8 @@ func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Typ
 		if facet.RelatedUpdates.State == attributeFacetDeclared {
 			slot.RelatedUpdates = attributeFacetDeclared
 		}
+		carried := *facet
+		slot.AttributeContract = &carried
 	}
 	if primitive, ok := primitiveOf(field.Type, declared); ok {
 		slot.Primitive = string(primitive)
