@@ -198,16 +198,6 @@ func main() {
 	os.Exit(0)
 }
 
-// manifestMember finds the named member in the verified manifest.
-func manifestMember(manifest etlbatchslice.Manifest, name string) (etlbatchslice.ManifestMember, bool) {
-	for _, member := range manifest.Members {
-		if member.Name == name {
-			return member, true
-		}
-	}
-	return etlbatchslice.ManifestMember{}, false
-}
-
 func fail(err error, code int) {
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(code)
