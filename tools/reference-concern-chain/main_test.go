@@ -56,6 +56,9 @@ func TestTheSuccessRunAppliesEveryDeclaredContributionOnce(t *testing.T) {
 	if output.Failure != nil {
 		t.Fatalf("run() reported a failure: %+v", output.Failure)
 	}
+	if output.Mode != "command" {
+		t.Fatalf("mode = %q, want command", output.Mode)
+	}
 	if output.Operation != "order_entry/order_entry.order_record#sales.submit" {
 		t.Fatalf("operation = %q", output.Operation)
 	}
@@ -188,5 +191,58 @@ func TestAnUnknownFlagIsRefused(t *testing.T) {
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("run(-nonesuch) wrote to stdout: %s", stdout.String())
+	}
+}
+
+func TestTheReadModeAppliesAuthenticationAndObserversWithoutATransaction(t *testing.T) {
+	code, output, stderr := execute(t, "-read")
+	if code != 0 {
+		t.Fatalf("run(-read) exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if output.Mode != "read" {
+		t.Fatalf("mode = %q, want read", output.Mode)
+	}
+	if output.TransactionCommits != 0 || output.TransactionRollbacks != 0 {
+		t.Fatalf("read mode opened a transaction: commits=%d rollbacks=%d", output.TransactionCommits, output.TransactionRollbacks)
+	}
+	if output.ReadRows != 2 {
+		t.Fatalf("readRows = %d, want 2", output.ReadRows)
+	}
+	got := statuses(output)
+	for _, ID := range []string{"authentication", "read-audit", "read-metrics"} {
+		if got[ID] != "applied" {
+			t.Fatalf("%s status = %q, want applied", ID, got[ID])
+		}
+	}
+	if len(output.Records) != 3 {
+		t.Fatalf("records = %d, want one per declared contribution (3)", len(output.Records))
+	}
+}
+
+func TestTheReadModeGuardRefusalIsNotRewrapped(t *testing.T) {
+	code, output, _ := execute(t, "-read", "-refuse")
+	if code != 1 {
+		t.Fatalf("run(-read -refuse) exit = %d, want 1", code)
+	}
+	if output.Failure == nil {
+		t.Fatal("run(-read -refuse) reported no failure")
+	}
+	// The read path has no existing boundary that wraps the executor, so the
+	// guard's own code is the reported code: no COMMAND_EXECUTION_FAILED layer.
+	if output.Failure.Code != "CONCERN_GUARD_REFUSED" {
+		t.Fatalf("failure code = %q, want CONCERN_GUARD_REFUSED without an outer command wrapper", output.Failure.Code)
+	}
+	if output.Failure.Kind != "business_rejection" {
+		t.Fatalf("failure kind = %q, want business_rejection", output.Failure.Kind)
+	}
+	if output.ReadRows != 0 {
+		t.Fatalf("readRows = %d, want 0: a refused guard runs before the read", output.ReadRows)
+	}
+	got := statuses(output)
+	if got["authentication"] != "refused" {
+		t.Fatalf("authentication status = %q, want refused", got["authentication"])
+	}
+	if got["read-audit"] != "not-reached" {
+		t.Fatalf("read-audit status = %q, want not-reached", got["read-audit"])
 	}
 }
