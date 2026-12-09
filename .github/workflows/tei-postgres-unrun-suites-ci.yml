@@ -37,6 +37,7 @@ on:
       - 'cmd/tei/cli_xtea_example_adoption_pg_test.go'
       - 'cmd/tei/cli_reference_relation_storage_pg_test.go'
       - 'cmd/tei/cli_saveunit_example_pg_test.go'
+      - 'cmd/tei/cli_migration_on_delete_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
@@ -562,7 +563,7 @@ jobs:
           # declaration to compare with, so it is reported as undeclared.
           go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan|TestTheObservedUpdateActionIsReportedAsUndeclared|TestTheObservedUpdateCascadeIsEnforced' \
             ./internal/database/providers/postgres | tee -a "$log"
-          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings' \
+          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
@@ -762,6 +763,7 @@ jobs:
             'TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase'
             'TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows'
             'TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings'
+            'TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint'
             'TestPGConflictIsABusinessResultAndKeepsTheFirstUpdate'
             'TestPGTwoConnectionsApplyExactlyOneUpdate'
             'TestPGCommitAcknowledgementLossOverSocket'
