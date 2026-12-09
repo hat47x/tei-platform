@@ -559,7 +559,7 @@ var (
 		Name:            "plugin-package-verify",
 		Effect:          "read-only",
 		Required:        []string{"-package"},
-		Optional:        []string{"-expected-build-plan-fingerprint", "-expected-definition-fingerprint", "-expected-artifact-digest", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)"},
+		Optional:        []string{"-expected-build-plan-fingerprint", "-expected-definition-fingerprint", "-expected-artifact-digest", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature; a listed key refuses the signature)>"},
 		Output:          "json; a byte-level package observation, not a build, publication, conformance or runtime grant; -signature checks a publisher sidecar and reports it in the signature field with the key binding when trusted keys were supplied, and no -signature keeps publisher-signature in notEstablished",
 		SchemaVersion:   "tei.cli.plugin-package-verify/v0",
 		JSONContract:    "enveloped",

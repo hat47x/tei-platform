@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 114 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 115 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -61,6 +61,7 @@
 | [`tei-multilingual-overlays-ci.yml`](tei-multilingual-overlays-ci.yml) | TEI 多言語表示オーバーレイ参照検証 | `pull_request`, `push` | はい |
 | [`tei-okf-k1-reference-ci.yml`](tei-okf-k1-reference-ci.yml) | TEI OKF K1 upstream-reference witness (test only) | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-one-revision-capability.yml`](tei-one-revision-capability.yml) | TEI one-revision CLI and artifact real-reader witness | `pull_request`, `workflow_dispatch` | はい |
+| [`tei-operations-manual-postgres-ci.yml`](tei-operations-manual-postgres-ci.yml) | TEI 運用手順書の期待と実PostgreSQL挙動の照合 | `pull_request` | はい |
 | [`tei-order-confirm-slice-postgres-ci.yml`](tei-order-confirm-slice-postgres-ci.yml) | TEI 受注確定の縦の検証（実PostgreSQL・検証専用） | `pull_request` | はい |
 | [`tei-order-entry-postgres-ci.yml`](tei-order-entry-postgres-ci.yml) | TEI order_entry実PostgreSQL保存と別process読取（検証専用） | `pull_request` | はい |
 | [`tei-org-case-mapping-bridge-ci.yml`](tei-org-case-mapping-bridge-ci.yml) | TEI native organization CaseRecord persistence bridge | `push`, `pull_request`, `workflow_dispatch` | はい |
