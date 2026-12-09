@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+
+	"tei/internal/core"
 )
 
 // ReceiptTable is the table a confirmed-result record is written to.
@@ -108,6 +111,42 @@ func (r *ReceiptableStore) RecordReceipt(ctx context.Context, receipt SaveReceip
 		return &SaveError{Code: "SAVE_RECEIPT_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
 	return nil
+}
+
+// LookupReceipt reads the confirmed result of one operation. The second return
+// value says whether one exists: a missing record is a state a caller must be
+// able to tell apart from a read failure, because "no record" means "look
+// further" and an error means "this answer is not known yet".
+//
+// The record is read-only: a caller that retries an operation looks it up here
+// instead of applying it again.
+func (r *ReceiptableStore) LookupReceipt(ctx context.Context, operationID string) (SaveReceipt, bool, error) {
+	if operationID == "" {
+		return SaveReceipt{}, false, &SaveError{Code: "SAVE_RECEIPT_NO_IDENTITY", Message: "a lookup needs an operation identity"}
+	}
+	db, _ := r.PostgresStore.database()
+	query := fmt.Sprintf(
+		`SELECT owner, generation, application, pattern, applied::text FROM %s WHERE operation_id = $1`, r.table)
+	var owner, application, pattern, applied string
+	var generation int
+	err := db.QueryRowContext(ctx, query, operationID).Scan(&owner, &generation, &application, &pattern, &applied)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SaveReceipt{}, false, nil
+	}
+	if err != nil {
+		return SaveReceipt{}, false, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	receipt := SaveReceipt{
+		OperationID: operationID,
+		Owner:       owner,
+		Generation:  generation,
+		Application: core.CanonicalID(application),
+		Pattern:     core.CanonicalID(pattern),
+	}
+	if err := json.Unmarshal([]byte(applied), &receipt.Applied); err != nil {
+		return SaveReceipt{}, false, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	return receipt, true, nil
 }
 
 // database exposes the underlying connection for the recorder.
