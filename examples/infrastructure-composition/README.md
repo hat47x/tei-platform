@@ -54,6 +54,9 @@ go run ./tools/reference-infrastructure-composition import \
   -format kubernetes-manifests \
   -file examples/infrastructure-composition/existing/kubernetes/manifests.yaml
 go run ./tools/reference-infrastructure-composition import \
+  -format docker-compose \
+  -file examples/infrastructure-composition/existing/compose/docker-compose.yaml
+go run ./tools/reference-infrastructure-composition import \
   -format terraform-plan \
   -file examples/infrastructure-composition/existing/terraform/plan.json
 
@@ -90,7 +93,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 - 生成したCloudFormationを`import`で読み戻すと、写した四つの資源だけが写り、`Metadata`の`notEstablished`が未確立を列挙する。
 - `existing/`の既存資産は、未知の型（`AWS::SQS::Queue`など）・未知の構文（`provider`・`module`）・未知の役割（`appliance`）を落とさず、`unresolved`に名前を残す。CloudFormationテンプレートはJSONとYAMLのどちらでも同じ写像になる。
 - Terraformの状態（`terraform show -json`）はmoduleとresourceのaddress・mode・typeだけを写し、`data` modeと未対応`format_version`を`unresolved`に残す。属性値・sensitive値・依存・outputsは読まない。
-- Kubernetesマニフェスト（複数文書YAML）は`kind`と`metadata.name`だけを写す。Deployment・StatefulSetはcompute、Service・Ingressはnetwork、PVCはobject、Secretはsecretへ写し、ConfigMapなど未知のkindは`IMPORT_KIND_NOT_MAPPED`に残す。`kind: List`は`items`を深さ上限4まで展開し、空のList・深すぎる入れ子・重複IDは名指しで`unresolved`に残す。合成fixtureはkubeconform v0.8.0でschema検証済み（既知kindは全てvalid、未知の`Widget`はschema未提供のためskip）。
+- Kubernetesマニフェスト（複数文書YAML）は`kind`と`metadata.name`だけを写す。Deployment・StatefulSetはcompute、Service・Ingressはnetwork、PVCはobject、Secretはsecretへ写し、ConfigMapなど未知のkindは`IMPORT_KIND_NOT_MAPPED`に残す。`kind: List`は`items`を深さ上限4まで展開し、空のList・深すぎる入れ子・重複IDは名指しで`unresolved`に残す。Docker Composeは`services`・`networks`・`secrets`の宣言キーだけを写し、`volumes`は区分を推測せず`unresolved`に残す。合成fixtureはkubeconform v0.8.0でschema検証済み（既知kindは全てvalid、未知の`Widget`はschema未提供のためskip）。
 - Terraformの計画（`terraform show -json`のplan）は`planned_values`の管理resourceを資産として写し、`resource_changes`のactionは意図として`IMPORT_PLAN_ACTION_NOT_COMPARED`／`no-op`は`IMPORT_PLAN_NO_CHANGE`に残す。差分・outputsは読まない。
 - `reconcile`は、計画の四つの配置を、既存CloudFormationとTerraform状態の**区分だけ**で`candidate`または`absent`に分類する。候補IDは二つの保存元の和集合で、同じ区分の資産がその配置を担っているかは比較しない。
 - `invoke`は`development`環境の解決結果と、プラグインが宣言した`runtime process`から実際にプロセスを起動し、`describe`の応答を返す。**宣言が実行の入口になっている**が、sandboxの適用・Grant・製品の実行権限は扱わない。
