@@ -76,6 +76,7 @@ var acceptedCommands = []string{
 	"operation-form",
 	"application-screen",
 	"operations",
+	"operations-manual",
 	"operations-timeline",
 	"rule-constraint-plan",
 	"run-plan",
@@ -97,6 +98,7 @@ var acceptedCommands = []string{
 	"type-storage",
 	"target",
 	"target-readers",
+	"test-cases",
 	"validate",
 	"version",
 	"view",
@@ -694,6 +696,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
 	"operation-form":                    {"application", "operation", "out", "workspace"},
 	"operations":                        {"application", "out", "workspace"},
+	"operations-manual":                 {"root", "workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
 	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version"},
 	"provider-capabilities":             {"out"},
@@ -704,6 +707,9 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
-	"validate":                          {},
-	"workbench-model":                   {"analysis", "plan", "schema"},
+	// test-cases parses its own FlagSet before the shared flags, so it reads
+	// none of them.
+	"test-cases":      {},
+	"validate":        {},
+	"workbench-model": {"analysis", "plan", "schema"},
 }
