@@ -205,6 +205,19 @@ func (r CapabilityStepRunner) StepFunc() StepFunc {
 		if invocation.Outcome != nil {
 			result.Detail = "outcome " + string(invocation.Outcome.Name)
 		}
+		// The decision contents ride with the answer: the effect the capability
+		// declared and applied, and whether an independent observer confirmed
+		// it landed. A debugger's call-stack pane shows the frame and what it
+		// changed; this is that, per step.
+		if invocation.Effect != nil {
+			result.Decision = &DecisionContents{
+				EffectKind: string(invocation.Effect.Kind),
+				EffectData: string(invocation.Effect.Data),
+			}
+			if invocation.Persistence != "" {
+				result.Decision.Persistence = string(invocation.Persistence)
+			}
+		}
 		return result
 	}
 }
