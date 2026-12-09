@@ -219,8 +219,24 @@ func renderResolvedMigrationSQL(diff schemadiff.Diff, checked map[string]Constra
 			if strings.TrimSpace(fk.Name) == "" {
 				return nil, fmt.Errorf("add-foreign-key %s has no constraint name; the realization policy must decide it", change.Table)
 			}
-			foreignKeyStatements = append(foreignKeyStatements, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s);",
-				quoteQualifiedName(change.Table), quoteIdentifier(fk.Name), joinQuotedIdentifiers(fk.Columns), quoteQualifiedName(fk.ReferencedSchema+"."+fk.ReferencedTable), joinQuotedIdentifiers(fk.ReferencedColumns)))
+			// The declared on-delete policy is carried into the clause. preserve is
+			// refused rather than rendered without a clause: no clause means NO
+			// ACTION, which refuses the parent deletion — the opposite of what
+			// preserve states. Rendering it silently would promise one behaviour
+			// and enforce the other.
+			var onDeleteClause string
+			switch fk.OnDelete {
+			case "":
+			case "cascade":
+				onDeleteClause = " ON DELETE CASCADE"
+			case "restrict":
+				onDeleteClause = " ON DELETE RESTRICT"
+			default:
+				return nil, fmt.Errorf("add-foreign-key %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
+					change.Table, fk.OnDelete)
+			}
+			foreignKeyStatements = append(foreignKeyStatements, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)%s;",
+				quoteQualifiedName(change.Table), quoteIdentifier(fk.Name), joinQuotedIdentifiers(fk.Columns), quoteQualifiedName(fk.ReferencedSchema+"."+fk.ReferencedTable), joinQuotedIdentifiers(fk.ReferencedColumns), onDeleteClause))
 		case schemadiff.ChangePrimaryKey:
 			// Adding a primary key to an existing table that has none is P4;
 			// replacing one is P5; removing one drops the observed constraint.

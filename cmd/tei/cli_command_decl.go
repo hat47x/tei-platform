@@ -123,8 +123,8 @@ var (
 		Name:          "deployment-status",
 		Effect:        "read-only",
 		Required:      []string{"-environment", "exactly one of -workspace or -world"},
-		Optional:      []string{"-run: the durable deployment run to judge against the declaration", "-current: a fresh observation to compare with what the run last recorded; requires -run"},
-		Output:        "json",
+		Optional:      []string{"-run: the durable deployment run to judge against the declaration", "-current: a fresh observation to compare with what the run last recorded; requires -run", "-plugin-lock: the current resolved Plugin Lock; requires -run, and compares the run's pinned plugin lock and runtime policy with the current declaration"},
+		Output:        "json; with -plugin-lock the status carries pins (checked, both fingerprints, and drifts) and a step may become start-new-run",
 		SchemaVersion: "tei.cli.deployment-status/v0",
 		JSONContract:  "enveloped",
 	}
@@ -546,8 +546,8 @@ var (
 	pluginPlanCommandDecl = cliCommandDecl{
 		Name:           "plugin-plan",
 		Effect:         "read-only",
-		Required:       []string{"exactly one of -workspace or -world", "-environment", "-action", "-plugin"},
-		Optional:       []string{"-plugin-lock", "-target-lock (update only)", "-source-index"},
+		Required:       []string{"exactly one of -workspace or -world", "-environment", "-action (install requires -package; the other actions require -plugin)"},
+		Optional:       []string{"-plugin-lock", "-target-lock (update only)", "-source-index", "-package (install: the verified SB-1 package the plan would add; never built from bytes the command has not read)"},
 		Output:         "json; a read-only change plan, not an application",
 		SchemaVersion:  "tei.cli.plugin-plan/v0",
 		JSONContract:   "enveloped",
@@ -633,7 +633,7 @@ var (
 		Effect:   "read-only",
 		Required: []string{"exactly one of -figure, -graph-op or -edit", "-workspace or -diagram for projection or walks (-diagram supports walks only)"},
 		Optional: []string{
-			"-layout", "-width", "-height", "-padding", "-direction", "-depth", "-max-depth", "-max-paths",
+			"-layout", "-width", "-height", "-padding", "-declarations (with -layout geo or timeline: a JSON file naming the CRS, axis order, clock, positions and instants)", "-direction", "-depth", "-max-depth", "-max-paths",
 			"neighborhood and reachable require -subject-kind and -subject-id",
 			"paths requires -subject-kind, -subject-id, -to-subject-kind, -to-subject-id and positive -max-depth and -max-paths",
 			"induced requires -nodes <kind>:<id> (comma-separated, repeatable); degrees takes no selectors",

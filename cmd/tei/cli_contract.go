@@ -116,6 +116,11 @@ func commandCatalog() cliCommandCatalog {
 		knowledgeDataDesignCandidateReviewCommandDecl.record(),
 		operationsTimelineCommandDecl.record(),
 		deploymentStatusCommandDecl.record(),
+		{Name: "artifact-status", Effect: "read-only", Required: []string{"-workspace", "-application", "-published"}, Output: "json; the differences between a published artifact set and the set the current declaration derives, and one repair candidate or the current-set fact that leaves each difference without one; not a publication and not a consumer read", SchemaVersion: "tei.cli.artifact-status/v0", JSONContract: "enveloped"},
+		{Name: "plugin-lock-status", Effect: "read-only", Required: []string{"-environment", "-plugin-lock", "exactly one of -workspace or -world"}, Output: "json; the differences between a recorded Plugin Lock and the selection the current declaration resolves to, and one new-lock candidate or the current-declaration fact that leaves each difference without one; not a lock issuance and not a host state observation", SchemaVersion: "tei.cli.plugin-lock-status/v0", JSONContract: "enveloped"},
+		{Name: "settings-status", Effect: "read-only", Required: []string{"-workspace", "-values"}, Optional: []string{"-secret-delivery: handle|file|environment; omit when the deployment declared no channel"}, Output: "json; the startup settings check for one deployment configuration observation, the declared rules it breaks, and one candidate action or the declaration fact that leaves each finding without one; not a deployment read and not an application start", SchemaVersion: "tei.cli.settings-status/v0", JSONContract: "enveloped"},
+		{Name: "source-status", Effect: "read-only", Required: []string{"-workspace", "-recorded"}, Output: "json; the differences between a recorded Source Index and the current managed Source bytes, and one refresh candidate or the fact that leaves each difference without one; not a re-index and not a consumer read", SchemaVersion: "tei.cli.source-status/v0", JSONContract: "enveloped"},
+		{Name: "lifecycle-status", Effect: "read-only", Required: []string{"-workspace"}, Optional: []string{"-environment", "-run", "-current (requires -run)", "-application with -published", "-plugin-lock (requires -environment)", "-values", "-secret-delivery", "-recorded", "-fail-on-stale: exit 3 when the rolled-up status is not current"}, Output: "json; the lifecycle domains whose inputs were supplied, each with its own status/detail/counts, and a rolled-up status; domains without inputs are listed as not-checked. Not a periodic runner and not a health claim", SchemaVersion: "tei.cli.lifecycle-status/v0", JSONContract: "enveloped"},
 		threeElementCommandDecl.record(),
 		businessProcedureCommandDecl.record(),
 		runPlanCommandDecl.record(),
@@ -178,7 +183,25 @@ var selfParsedFlagNames = map[string]struct {
 	// deployment-status parses its own FlagSet so it can accept -run without
 	// sharing the durable-run flags, which require a solution release this
 	// command does not need.
-	"deployment-status": {[]string{"environment"}, []string{"run", "current", "workspace", "world"}},
+	"deployment-status": {[]string{"environment"}, []string{"run", "current", "plugin-lock", "workspace", "world"}},
+	// artifact-status compares a published artifact directory with the set the
+	"artifact-status": {[]string{"workspace", "application", "published"}, nil},
+	// plugin-lock-status compares a recorded Plugin Lock with the current
+	// declaration's selection; it parses its own FlagSet because the lock is a
+	// JSON file named by path and the declaration side has two exclusive forms.
+	"plugin-lock-status": {[]string{"environment", "plugin-lock"}, []string{"workspace", "world"}},
+	// settings-status runs the startup settings check against an observation
+	// the caller collected; it parses its own FlagSet because the observation is
+	// a file and a CLI process's environment is not the deployment's.
+	"settings-status": {[]string{"workspace", "values"}, []string{"secret-delivery"}},
+	// source-status compares a recorded Source Index with the current Sources; it
+	// parses its own FlagSet because the recorded snapshot is a file named by
+	// path.
+	"source-status": {[]string{"workspace", "recorded"}, nil},
+	// lifecycle-status takes every domain's inputs in one grammar; it parses its
+	// own FlagSet because those inputs are files and directories the shared
+	// FlagSet does not carry.
+	"lifecycle-status": {[]string{"workspace"}, []string{"environment", "run", "current", "application", "published", "plugin-lock", "values", "secret-delivery", "recorded", "fail-on-stale"}},
 }
 
 // flagNamePattern matches the flag names a rule sentence mentions.
