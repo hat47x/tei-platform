@@ -189,7 +189,9 @@ public sealed record TeiFailure(
 - **動く（E2、CLI入口）**：`tei rename-plan` が、計画の算出と適用の**二つの入口のうちのCLI側**を提供する。既定は読み取り専用（計画を答えて何も書かない）、`-apply` で `ApplyRename` 経由の**全体か無か**の適用（diskが計画と違えば `RENAME_APPLY_REFUSED` で拒否し、何も書かない）。旗は `{-workspace, -subject-kind, -subject-id, -new-name, -apply}`。**計画することと適用することは二つの決断**であり、既定が書かないのはそのためである。
 - **一部動く（E2、適用）**：`internal/sourceedit.ApplyRename` が、改名計画をSourceへ書く。**計画は適用されるか、何も起きないかのどちらか**である。全fileをまず検査し、どれか一つでも計画が記録したtextとdisk上のbytesが違えば、**1バイトも書かずに拒否する**（`stale_plan`）。部分的な改名は、Subjectが二つの綴りで呼ばれるSourceを残すので、設計が禁じる。部分的な計画（`Complete: false`）は、未収載の場所を読むまで適用を拒む（`incomplete_plan`）。
 - **動く（D0、ブレークポイント相当の停止）**：`internal/execution.Breakpoints` が、**どの操作の前で止めるか**を名指す（行番号ではなく操作単位）。CLI入口は `tei run-plan -execute -breakpoint <operation>`（繰返し可能）である。**boundaryは止まった操作を1度も実行しない**（`PlanRunRequest.Breakpoints` の試験が確かめた）。`RunPlanWithBreakpoints` が止まり、**recordはそこまでに動いたStepを保持する**ので、同じrun keyで再実行すれば止まった位置の続きから始まる。止まったStepのdetailは「ブレークポイントで止まった」ことを名指し、**操作が拒んだのと区別できる**。呼出し側自身の停止理由はそのまま保たれる（ブレークポイントに付け替えない）。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の委譲と生成・C#の実行。D0のうち、Stepが読んだ入力の**型**と判定の中身（DAPの変数・スタック相当の残り）。
+- **動く（D0、読んだ入力の型）**：`reads` が**宣言済み入力の型**を運ぶ（`std.identifier`・`std.text` など。capabilityの宣言そのもの）。**値と並べて型がある**のは、デバッガの変数ペインと同じ形である。この項目が存在する前に記録されたreadsには型が無く、それは「未記録」であり「型無し」ではない。
+- **動く（D0、判定の中身）**：`decision` が、**その操作が決めたこと**をboundary自身の言葉で運ぶ。capabilityが宣言して適用した効果（`effectKind`・`effectData`）と、独立観測の確認（`persistence`）。**デバッガのスタック相当は、フレームとその変更を示すものであり、これはStepごとのそれである。** リクエストで失敗したStepは決定を持たず、それは「決定なし」であり「決定不明」ではない。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の委譲と生成・C#の実行。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 

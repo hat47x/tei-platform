@@ -13,6 +13,16 @@
 // It adds no state. Every answer is derived from those three, and the answer
 // says which of them a conclusion came from.
 //
+// # Differences are not repairs
+//
+// CompareObserved states differences and stops. SuggestRemediation derives a
+// candidate repair for each difference only from a command action the run
+// already declares whose target matches what the run recorded. A difference with
+// no such action is reported as underived with the declaration fact that leaves
+// it without one: TEI does not invent an inverse action, create a missing
+// database, or promote an observation gate to a command. A candidate is a
+// proposal, not a dispatch and not proof that the recorded state can be restored.
+//
 // # Configuration gaps are not deployment failures
 //
 // A ready action that resolves to no executor binding is a configuration defect:

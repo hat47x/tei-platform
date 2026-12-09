@@ -32,9 +32,13 @@
 
 読取った行は、Workspaceが`etl.order_row`に宣言した`validation ... positive`を、`internal/semantic/validationeval`の三値評価（`satisfied` / `not-satisfied` / 未決）で通します。ruleはこのパッケージが再宣言せず、Workspaceの宣言をそのまま読みます。
 
-- **宣言されたruleだけを評価する。** `relation-unique`など行スコープで無い種別は、TSV一読では判定できないため、未主張のままにします。
+- **宣言されたruleだけを評価する。** 行スコープの種別は読取行に三値で適用します。**`relation-unique`（relationスコープ）も評価する**（[PR #7538](https://github.com/tei-platform/pull/7538)）：Readが`ObserveAttribute`で名指された属性の値を、行を除外する前に観測して保持し（読取が自分の理由で拒否した行もrelationには現れるため）、`Coverage`（読取自身のCompletenessから写す）＋`Keys`で`validationeval.Decide`に渡します。答えは`run.json`の`relationQuality`欄に、行スコープの`quality`とは別の欄で持ちます。
+  - relationスコープの答えが`not-satisfied`／`undecided`のときも要約を公開しません（行スコープの拒否と同じ規律）。
+  - **半端に判定しない。** 解決しないrelation、観測されていない属性のruleは`unchecked`に理由（`relation-does-not-resolve-to-this-data`、`attribute-not-observed-by-this-read`）を名指しします。
+  - **部分読取・NULL・未読は`undecided`に区別されます。** 切り詰められた読取は`relation-partially-read`、NULLキーは`relation-key-null`、未読行のキーは`relation-key-not-fetched`。全部を保証できないrelationを`satisfied`と読みません。
 - **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
 - **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
+- **入力の閉包は別Assertion（inputClosed欄）。** 読取が入力の終端まで消費したかはverdictとは別の欄で報告する（設計§18.5 P0）。壊れた行があってもバイトは全消費ならinputClosed=true・verdictはpartial——両方が同時に真になり得る。閉じていない場合は理由（ead-cut-after-row:N等）を名指す。母集団の閉包（主張相対の完全性）は別の未決問題で、uncheckedに名前を残す。
 - **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
 
 ## 変換（W2）
