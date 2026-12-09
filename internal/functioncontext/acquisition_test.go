@@ -185,3 +185,10 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestDeclaredKeyWithNullIsNotCheckable(t *testing.T) {
+	c := assessed(t, declaredOrders, cleanObservation(), [][]any{{nil, "1.00"}})
+	if c.Grain.DeclaredKey != functioncontext.KeyNotCheckable {
+		t.Fatalf("NULL key: %s", c.Grain.DeclaredKey)
+	}
+}
