@@ -49,6 +49,8 @@ go run ./cmd/tei view \
 
 `ON_DELETE_NOT_CARRIED_BY_STORAGE`は1件です。`databases/sales-core/persistence/`の写像は`sales.order_line.order`の外部キーに`on-delete cascade`を述べ、DDLは`ON DELETE CASCADE`句を出して実際に強制します（実PostgreSQLで確認済み）。一方、意味モデルの`sales.order.lines`は`preserve`を述べますが、**強制する外部キーはpreserveを運べません**——キーの存在検査は親の削除を拒否するのであって、参照する行を残すのではない。この警告はその不一致を名指すもので、cascadeとpreserveのどちらを例が本意とするかを書き手が決めるべき文を指しています。
 
+`covers sales.order.lines`のcoverage主張（参照ワークスペースが`complete`まで届けるもの）をこの例にも足すには、関係の保存宣言と、Contract Query・binding・環境束縛が必要です。ただし**この例は`sales.order_line.order_id`を属性として持ち、同じ列を関係保存の成分としても主張できない**（検証が`INVALID_PERSISTENCE_RELATION_STORAGE`で拒む。2026-12-09実測）。参照ワークスペースは`order_id`を属性に持たず、組を関係のkeyだけで運ぶため、そちらでは成立します。例をcoverage主張まで届けるには、(a) 明細モデルから`orderId`属性を外して組を関係のkeyに寄せる（`line-create`のitem・inputがこの属性を使うため、Patternの書き換えを伴う）か、(b) 検証が列と成分の重複を許す規則にするかの、いずれかの意図的な変更が要ります。この例では(a)(b)とも行わず、現状と理由をここに記録します。
+
 ### 期間の閉塞
 
 `sales.month`は`update`を閉期間で拒否します。
