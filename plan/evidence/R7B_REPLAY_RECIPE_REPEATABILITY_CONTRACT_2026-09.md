@@ -7,6 +7,26 @@
 - Input boundary: R7A actual handoff -> R7B execution intake -> exact replay plan
 - Next step: operational replay runner against the exact Gate C Target build T
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. Purpose](#1-purpose)
+- [2. Required input](#2-required-input)
+- [3. First Web Target replay units](#3-first-web-target-replay-units)
+- [4. Initial replay target identity](#4-initial-replay-target-identity)
+- [5. Replay observation](#5-replay-observation)
+- [6. Repeatability rule](#6-repeatability-rule)
+- [7. Coverage boundary](#7-coverage-boundary)
+- [8. Test-only source](#8-test-only-source)
+- [9. Operational intake acquisition runner](#9-operational-intake-acquisition-runner)
+- [10. Machine-readable replay plan](#10-machine-readable-replay-plan)
+- [11. Origin Gate C Evidence locator](#11-origin-gate-c-evidence-locator)
+- [12. Operational replay runner contract](#12-operational-replay-runner-contract)
+- [13. Implementation / verification gate](#13-implementation--verification-gate)
+- [14. Evidence height](#14-evidence-height)
+- [15. Next step](#15-next-step)
+
 ## 1. Purpose
 
 R7B turns an R7A behavior-unit handoff into an explicit replay recipe without treating the recipe itself as replay success.

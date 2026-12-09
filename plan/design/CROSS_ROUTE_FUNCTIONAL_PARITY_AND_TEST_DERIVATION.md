@@ -6,6 +6,32 @@
 - Reuse: #1158 (typed operations / UI adapter), #259 (Target capability / Execution / Trust), #1163 (single-revision Evidence), #70/#270 (First Web Target), #1043/#1174/#1178 (security)
 - 本文は業務操作をCLI/Webそれぞれの独立した正本へ分裂させないための設計契約。新しいproduction schemaやRunnerを実装済みと宣言する文書ではない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 基本原則](#1-基本原則)
+- [2. 同等性の比較単位](#2-同等性の比較単位)
+- [3. Driver ScenarioをシナリオテストのSSOTとする](#3-driver-scenarioをシナリオテストのssotとする)
+- [4. Scenarioからの生成パイプライン](#4-scenarioからの生成パイプライン)
+- [5. Generator / Adapter責任境界](#5-generator--adapter責任境界)
+- [6. Fail-closedと安全な再現](#6-fail-closedと安全な再現)
+- [7. 最初の実証と受入](#7-最初の実証と受入)
+- [非目標](#非目標)
+- [8. AI-first Test Authoring Scaffoldと横断Coverage](#8-ai-first-test-authoring-scaffoldと横断coverage)
+- [9. 既存CLI Referenceに接続するAIテスト足場：実装可能なP0入口（2026-11-04）](#9-既存cli-referenceに接続するaiテスト足場実装可能なp0入口2026-11-04)
+- [10. AI Caseの発見・入場・判別力を実証する最小Consumer（2026-11-04）](#10-ai-caseの発見入場判別力を実証する最小consumer2026-11-04)
+- [11. P0採用ゲート：生成Caseの期待値・契約・Coverageを独立に審査する（2026-11-04）](#11-p0採用ゲート生成caseの期待値契約coverageを独立に審査する2026-11-04)
+- [12. CIで確認した成熟成果と最小実証の停止線（2026-11-04）](#12-ciで確認した成熟成果と最小実証の停止線2026-11-04)
+- [13. AIテスト候補から採用済み回帰資産への公開・受領境界（2026-11-04）](#13-aiテスト候補から採用済み回帰資産への公開受領境界2026-11-04)
+- [14. AIテスト入場前のSource完全性とCLI契約：ゼロ件・未読込を成功にしない（2026-11-04）](#14-aiテスト入場前のsource完全性とcli契約ゼロ件未読込を成功にしない2026-11-04)
+- [15. Driver側AI Case Intakeの最初の実装Reference（Draft #2828、2026-11-04）](#15-driver側ai-case-intakeの最初の実装referencedraft-28282026-11-04)
+- [16. AI生成テストの実行漏れ・SKIP緑・Source再資格化を分離する（2026-11-04）](#16-ai生成テストの実行漏れskip緑source再資格化を分離する2026-11-04)
+- [17. テスト基本設計・証拠台帳への接続（2026-11-06）](#17-テスト基本設計証拠台帳への接続2026-11-06)
+- [18. 実証済みEvidenceの記入例とAI-first最小検収（2026-11-06）](#18-実証済みevidenceの記入例とai-first最小検収2026-11-06)
+- [19. 同一試行と独立検証基準で「現在主張できること」を決める（2026-11-13）](#19-同一試行と独立検証基準で現在主張できることを決める2026-11-13)
+- [20. 宣言モデルからのテストケース生成と、宣言への還元（実装済み・試験だけ）](#20-宣言モデルからのテストケース生成と宣言への還元実装済み試験だけ)
+
 ## 1. 基本原則
 
 **TEIが提供するApplication実行経路は、同じAccepted Applicationに対して業務機能を原則として省略しない。** 

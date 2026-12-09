@@ -3,6 +3,32 @@
 Status: **research-only, synthetic fixtures, not production or TEI Canonical integration** (2026-10-13).
 Design owner: [LOCAL_CPU_COMPONENT_REUSE.md](../../plan/research/LOCAL_CPU_COMPONENT_REUSE.md); related TEI #843, #876, #997, #998, #267, #1121, and SEI #543 / #546.
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [Purpose](#purpose)
+- [Research observation schema (not Canonical)](#research-observation-schema-not-canonical)
+- [Run the tests](#run-the-tests)
+- [Next grounded experiment](#next-grounded-experiment)
+- [Pinned source observation probe (R0 extension, 2026-10-13)](#pinned-source-observation-probe-r0-extension-2026-10-13)
+- [Existing Canonical inspect/v0 feature projection (2026-10-13)](#existing-canonical-inspectv0-feature-projection-2026-10-13)
+- [Opt-in real TEI CLI inspection path (2026-10-13)](#opt-in-real-tei-cli-inspection-path-2026-10-13)
+- [E2E execution availability check (2026-10-13)](#e2e-execution-availability-check-2026-10-13)
+- [Evidence output hardening (2026-10-13)](#evidence-output-hardening-2026-10-13)
+- [Default evidence privacy tightening (2026-10-13)](#default-evidence-privacy-tightening-2026-10-13)
+- [Pairwise candidate search: fail-closed and bounded CPU work (2026-10-13)](#pairwise-candidate-search-fail-closed-and-bounded-cpu-work-2026-10-13)
+- [Verified redaction boundary for the opt-in CLI summary (2026-10-13)](#verified-redaction-boundary-for-the-opt-in-cli-summary-2026-10-13)
+- [Real Node subprocess transport smoke test (synthetic TEI CLI, 2026-10-13)](#real-node-subprocess-transport-smoke-test-synthetic-tei-cli-2026-10-13)
+- [Opt-in genuine Go CLI → Node feature projection integration gate (2026-10-14)](#opt-in-genuine-go-cli--node-feature-projection-integration-gate-2026-10-14)
+- [Two actual Reference Applications: shared customer Query, different Application context (2026-10-14)](#two-actual-reference-applications-shared-customer-query-different-application-context-2026-10-14)
+- [Read-only Query-invocation adapter boundary proposal (2026-10-14)](#read-only-query-invocation-adapter-boundary-proposal-2026-10-14)
+- [M0 Database Contract Query typed-signature observation (2026-10-14)](#m0-database-contract-query-typed-signature-observation-2026-10-14)
+- [Optional Provider routing observation without executor authority (2026-10-14)](#optional-provider-routing-observation-without-executor-authority-2026-10-14)
+- [Go-native executor resolution: real routes, synthetic explicit Capability (2026-10-14)](#go-native-executor-resolution-real-routes-synthetic-explicit-capability-2026-10-14)
+- [Actual checked-in Plugin Catalog + explicit test-only executor selection (2026-10-14)](#actual-checked-in-plugin-catalog--explicit-test-only-executor-selection-2026-10-14)
+- [Real Reference through the existing runtime Registry (2026-10-14)](#real-reference-through-the-existing-runtime-registry-2026-10-14)
+
 ## Purpose
 
 Test a narrow part of reuse discovery **without an LLM, training, embeddings, or network**. It compares caller-provided, pre-extracted feature records from different Applications. It ranks a bounded pair list and keeps `reuse_candidate`, `pattern_candidate`, `needs_semantic_review` and `incompatible` separate. A score derived from labels/IDs is a lexical hint, **not confidence, semantic authority, or an acceptance decision**.

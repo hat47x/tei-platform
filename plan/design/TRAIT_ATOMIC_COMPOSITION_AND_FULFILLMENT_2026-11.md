@@ -5,6 +5,32 @@
 - **関連**：[意味TraitのClaimと観測](SEMANTIC_TRAIT_CLAIMS_AND_CONFORMANCE_2026-11.md)、[Plugin実現計画](PLUGIN_REALIZATION_AND_OPTIMIZATION_REQUIREMENTS_2026-11.md)、[Temporalの意味](TEMPORAL_MEANING_DISTINCTION_2026-10.md)、[Derived値](DATA_DERIVATION_REFERENCE_CONTRACT.md)、[#3267](https://github.com/hat47x/tei-platform/issues/3267) BOM、[#2600](https://github.com/hat47x/tei-platform/issues/2600) build reuse、[#2090](https://github.com/hat47x/tei-platform/issues/2090) 手動実装拡張点。
 - **非目標**：第二のSemantic正本・Trait Registry・Resolver・Host/認可・CAS/Store・Testing Runnerを作らない。提案だけでOwnerのMeaning受理、Build/Runtime適合、Provider副作用成功を主張しない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 結論：Traitは小さな「要求契約」、実装手段とは独立](#1-結論traitは小さな要求契約実装手段とは独立)
+- [2. 宣言・解決・検証を分離する](#2-宣言解決検証を分離する)
+- [3. 合成の規則と境界](#3-合成の規則と境界)
+- [4. 三領域での実用的な合成](#4-三領域での実用的な合成)
+- [5. CLI/MCP/Studioからの利用（コマンドは提案のみ）](#5-climcpstudioからの利用コマンドは提案のみ)
+- [6. 実装順と撤回条件](#6-実装順と撤回条件)
+- [7. 他レーンの成熟差分：Traitを「必要な能力の有向グラフ」に接続する](#7-他レーンの成熟差分traitを必要な能力の有向グラフに接続する)
+- [8. クリティカルパスを二経路に分離する（P0での相互ブロック禁止）](#8-クリティカルパスを二経路に分離するp0での相互ブロック禁止)
+- [9. テストへの接続：Traitのカバレッジと実Target資格は別](#9-テストへの接続traitのカバレッジと実target資格は別)
+- [10. 2026-11-07後半の実証を反映：Traitの「必要集合」とCapabilityの「選択率」は別の指標](#10-2026-11-07後半の実証を反映traitの必要集合とcapabilityの選択率は別の指標)
+- [11. Traitの付与先と有効化境界：Source記述から実装義務へ飛躍しない（2026-11-08追補）](#11-traitの付与先と有効化境界source記述から実装義務へ飛躍しない2026-11-08追補)
+- [12. ADR-0048と実装義務：共通Operationを実際に履行するまで（2026-11-08 横断引継ぎ）](#12-adr-0048と実装義務共通operationを実際に履行するまで2026-11-08-横断引継ぎ)
+- [13. 実装を前進させる二つの独立Consumer：Trait義務と実Provider Readを一件ずつ証明する（2026-11-08追加）](#13-実装を前進させる二つの独立consumertrait義務と実provider-readを一件ずつ証明する2026-11-08追加)
+- [14. Traitと共通Hook Slot：生成・カスタマイズ・状態フローの横断接続（2026-11-08）](#14-traitと共通hook-slot生成カスタマイズ状態フローの横断接続2026-11-08)
+- [15. Lifecycle Graphを生成入力にするためのTrait証明義務（2026-11-08、他レーンからの差分）](#15-lifecycle-graphを生成入力にするためのtrait証明義務2026-11-08他レーンからの差分)
+- [16. DerivedData・高度チューニングを原子的Traitで拘束する（2026-11-08横断）](#16-deriveddata高度チューニングを原子的traitで拘束する2026-11-08横断)
+- [17. AI性能チューニングの観測を原子的Traitの履行へ接続する（2026-11-08横断・受入案）](#17-ai性能チューニングの観測を原子的traitの履行へ接続する2026-11-08横断受入案)
+- [18. D1局所二Consumerのmain実装を、Traitの製品Fulfillmentへつなぐ（2026-11-08：現物に基づく計画収束）](#18-d1局所二consumerのmain実装をtraitの製品fulfillmentへつなぐ2026-11-08現物に基づく計画収束)
+- [19. Trait履行と実行主体の選択：Product S2／外部Host／構成BOMを混同しない（2026-11-09横断）](#19-trait履行と実行主体の選択product-s2外部host構成bomを混同しない2026-11-09横断)
+- [20. 実行Carrier・Hook位相・CLI/MCP公開契約をTraitから分離する（2026-11-09、現main実測の横断照合）](#20-実行carrierhook位相climcp公開契約をtraitから分離する2026-11-09現main実測の横断照合)
+- [21. 11月9日の実装証拠をTrait履行へ引き上げる最小受入（履行候補と実証済みの差）](#21-11月9日の実装証拠をtrait履行へ引き上げる最小受入履行候補と実証済みの差)
+
 ## 1. 結論：Traitは小さな「要求契約」、実装手段とは独立
 
 TEI Traitを、**対象に付与でき、独立して要求・実装・反例検証できる最小の意味的保証**として扱う。単なる属性ラベルではなく、実装の振舞い、必要操作、制約、診断、または検証義務のいずれかに具体的な差を生むことを採用条件とする。

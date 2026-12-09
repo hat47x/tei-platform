@@ -138,7 +138,7 @@ node tools/dsh-session-evidence/collect-session.mjs <session.v4.jsonl.zstd|dir> 
 **どのエージェントでも同じ測定を回せる形**にした。
 
 ```
-node measure-cycle.mjs <session-dir>... [-o out.json] [--fail-on "<key>=<max>[,...]"]
+node measure-cycle.mjs <session-dir>... | --auto [--active-within <min>] [--limit <n>] [--cwd-substring <s>] [-o out.json] [--fail-on "<key>=<max>[,...]"]
 ```
 
 - 入力は Session ログ（`session.v4.jsonl.zstd`）かその親ディレクトリ。**収集済みの
@@ -149,7 +149,14 @@ node measure-cycle.mjs <session-dir>... [-o out.json] [--fail-on "<key>=<max>[,.
 - 出力: `sessions`（1セッションごとの calls/errors/errorRate/unknownTools/
   duplicateScanExecutions）と `totals`、そして 4つの集計
   （`unknownToolNames`・`errorFamilies`・`missingArgs`・`duplicateScanUses`）
-- `--fail-on` は単一収集と**同じ意味**でサイクル集計に適用する（#7799）。
+- **`--auto`** は Session パスを手で渡さない代わりに、`$DSH_HOME/sessions/<cwd>/session-<id>/`
+  のレイアウトを走査し、**ログの mtime が Window 内（既定4時間）の最新 N 件（既定4）**を拾う。
+  `--cwd-substring` でリポジトリを絞れる。2026-12-09 の実測では、この1コマンドで
+  4セッション・10,509 call を集約し、**errorRate 2.88% と missingArgs バースト（216件）を
+  しきい値超過として自動で検知した**（exit 1）。自動検査が初めて実運用で発火した例。
+- **`errorRate=<max>`**（0..1）は call 数に依らないしきい値。`errors=<max>` は call 数に
+  比例して増えるので、サイクルの規模が変わると手計算が要った。測定サイクルの実測
+  （健全 0.69〜1.19%・バースト 2.58〜3.48%）から **0.02** を目安にする。
   しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1
 
 ### しきい値の決め方（2026-12-09 の実測から）
