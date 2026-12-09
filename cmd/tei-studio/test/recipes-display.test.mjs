@@ -175,3 +175,68 @@ test("accepts a coverage-ordered response with proposals and followable entries"
     plan.unreached.map(u => u.next.kind).sort(),
     ["persistence", "persistence"]);
 });
+
+// The rule moved from v6 to v7 (surface rule v2): the response now carries
+// replacements, conflicts, retire gaps and a nextStep, and the summary gained
+// counts the display module does not read. The module must accept the wider
+// shape without re-deriving it — the extra fields are the rule's business, and
+// the module keeps its own boundary checks (effect, authority limits, closed
+// vocabularies, rank order) on everything it does read. The fixture mirrors
+// the real stock-ledger response recorded in
+// plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/raw/
+// recipes-stock-ledger-rule-v7.json.
+test("accepts a rule v7 response that carries replacements, conflicts and a retire gap", () => {
+  const plan = planRecipes(envelope({
+    rule: {id: "tei.operations.standard-recipes", version: "v7", fingerprint: "sha256:v7"},
+    compositions: [
+      {
+        application: "stock_ledger",
+        data: "stock.movement",
+        operations: ["list", "read", "create", "update"],
+        operationIds: ["stock_ledger.list.stock.movement", "stock_ledger.read.stock.movement"],
+        declarations: [{pattern: "stock_ledger.record_movement", kind: "command", via: "capability", subject: "stock.movement"}],
+        replacements: [{kind: "read", pattern: "stock_ledger.warehouse_movements"}],
+        conflicts: [{kind: "list", detail: "two patterns claim this operation"}],
+        gaps: [],
+        state: "usable",
+        basis: "b",
+      },
+      {
+        application: "stock_ledger",
+        data: "stock.reservation",
+        operations: ["list", "read", "create", "update"],
+        operationIds: [],
+        declarations: [],
+        replacements: [],
+        conflicts: [],
+        gaps: [{target: "stock.reservation", kind: "retire", reason: "missing-input", detail: "no lifecycle or state declaration exists for this data"}],
+        state: "usable",
+        nextStep: {target: "stock.reservation", kind: "retire", reason: "missing-input", detail: "no lifecycle or state declaration exists for this data"},
+        basis: "b",
+      },
+    ],
+    gaps: [],
+    summary: {applications: 1, compositions: 2, usable: 2, partial: 0, blocked: 0,
+      unreached: 0, proposals: 0, undeclared: 0, declared: 1, operations: 8,
+      gaps: 1, replacements: 1, conflicts: 1, maxOperationsPerData: 4},
+  }));
+  assert.equal(plan.ok, true, plan.problems.join(","));
+  assert.equal(plan.rule, "v7");
+  assert.equal(plan.compositions.length, 2);
+  // The module reads what it validates and leaves the rule's new fields to the
+  // rule: replacements, conflicts and nextStep stay untouched.
+  assert.equal(plan.summary.usable, 2);
+});
+
+test("a rule v7 summary count the module does not read is not a problem", () => {
+  // The summary gained applications/replacements/conflicts/gaps counts. The
+  // module checks the counts it displays (compositions, usable, unreached,
+  // proposals) and leaves the rule's own bookkeeping alone.
+  const plan = planRecipes(envelope({
+    summary: {applications: 1, compositions: 1, usable: 1, partial: 0, blocked: 0,
+      unreached: 0, proposals: 0, undeclared: 0, declared: 1, operations: 4,
+      gaps: 0, replacements: 2, conflicts: 0, maxOperationsPerData: 4},
+  }));
+  assert.equal(plan.ok, true, plan.problems.join(","));
+  assert.equal(plan.summary.compositions, 1);
+});

@@ -26,6 +26,23 @@ type Citation struct {
 	Pattern       string   `json:"pattern,omitempty"`
 	Data          string   `json:"data,omitempty"`
 	Query         string   `json:"query,omitempty"`
+	// SourceFile is the Workspace-relative Source that declares the subject,
+	// when the declaring read carries one (a decision table names its file).
+	SourceFile string `json:"sourceFile,omitempty"`
+	// Effects are the declared effects of the operation a failure or recovery
+	// step names. They are declared meaning, not observed side effects.
+	Effects []string `json:"effects,omitempty"`
+	// RecordKinds are the operations-timeline sources a recovery step says it
+	// reads. An empty list means the step names none.
+	RecordKinds []string `json:"recordKinds,omitempty"`
+	// MediaTemplate is the print-template a report pattern declares, when the
+	// citation is a report step.
+	MediaTemplate string `json:"mediaTemplate,omitempty"`
+	// DeclaredIn names which of the two reads declared the subject:
+	// "workspace" for the compared Workspace, "governance" for the optional
+	// regulation-governance Workspace. An assistant that cites a rule must be
+	// able to tell the two apart.
+	DeclaredIn string `json:"declaredIn,omitempty"`
 }
 
 // StepContext is one step plus what it cites.
@@ -197,10 +214,79 @@ func citationFor(design Design, manual Manual, step Step) Citation {
 		}
 		return citation
 	case ActionRule:
-		citation.Declared = design.validations[step.Action.Target]
-		if !citation.Declared {
+		citation.Declared = ruleDeclared(design, step.Action.Target)
+		switch {
+		case !citation.Declared:
 			citation.Detail = "no World source declares a validation of this id"
+		case design.governanceRules[step.Action.Target] && !design.validations[step.Action.Target]:
+			citation.DeclaredIn = "governance"
+		default:
+			citation.DeclaredIn = "workspace"
 		}
+		return citation
+	case ActionDecision:
+		file, declared := design.governanceDecisions[step.Action.Target]
+		citation.Declared = declared
+		if !declared {
+			if design.Governance == nil {
+				citation.Detail = "no governance Workspace was read, so decision tables are unknown rather than absent"
+			} else {
+				citation.Detail = "the governance Workspace declares no decision table for this operator ID"
+			}
+			return citation
+		}
+		citation.DeclaredIn = "governance"
+		citation.SourceFile = file
+		return citation
+	case ActionFail:
+		kind, target, found := operationShape(design, manual.Application, step.Action.Target)
+		if !found {
+			citation.Detail = "the application declares no derived operation of this id"
+			return citation
+		}
+		citation.Declared = true
+		citation.OperationKind = kind
+		citation.Target = target
+		citation.Effects = operationEffects(design, manual.Application, step.Action.Target)
+		return citation
+	case ActionRecover:
+		recordKind, operationID, ok := parseRecoverTarget(step.Action.Target)
+		if !ok {
+			citation.Detail = "the recover action must be written recover:<record-kind>:<operation-id>"
+			return citation
+		}
+		kind, target, found := operationShape(design, manual.Application, operationID)
+		if !found {
+			citation.Detail = "the application declares no derived operation of this id"
+			return citation
+		}
+		if !recordKindKnown(recordKind) {
+			citation.Detail = "the record kind " + recordKind + " is not one of the operations-timeline sources"
+			return citation
+		}
+		citation.Declared = true
+		citation.OperationKind = kind
+		citation.Target = target
+		citation.Effects = operationEffects(design, manual.Application, operationID)
+		citation.RecordKinds = []string{recordKind}
+		return citation
+	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
+		pattern, found := patternByID(design, step.Action.Target)
+		if !found {
+			citation.Detail = "no application declares a pattern of this id"
+			return citation
+		}
+		if pattern.PrintTemplate == "" {
+			citation.Detail = "the pattern declares no print-template, so the media this step issues is not declared"
+			return citation
+		}
+		citation.Declared = true
+		citation.DeclaredIn = "workspace"
+		citation.Pattern = string(pattern.ID)
+		citation.MediaTemplate = pattern.PrintTemplate
+		return citation
+	case ActionApproval, ActionException, ActionControl:
+		citation.Detail = "the regulation governance model declares approvals, exceptions and controls as records, not as an executable subject; the manual records practice here"
 		return citation
 	}
 	citation.Detail = "this action kind is not a declared TEI subject; it is operation practice the manual records"
@@ -235,6 +321,21 @@ func contextNotDerived(reading Reading, design Design) []NotDerived {
 		details = append(details, NotDerived{
 			Code:   "operation-outcomes-not-declared",
 			Detail: "the following operations declare no confirmed business outcome: " + strings.Join(keys, "; "),
+		})
+	}
+	details = append(details, NotDerived{
+		Code:   "timeline-not-read",
+		Detail: "no operations-timeline journal was read; the context carries the manual expectation, not observed facts",
+	})
+	if design.Governance == nil {
+		details = append(details, NotDerived{
+			Code:   "governance-not-read",
+			Detail: "no regulation-governance Workspace was read; approvals, time-boxed exceptions, controls and decision tables are unknown rather than absent",
+		})
+	} else {
+		details = append(details, NotDerived{
+			Code:   "governance-execution-not-observed",
+			Detail: "approvals, exception grants and control evidence are declared records; this context does not observe whether they were granted, signed, revoked or still valid",
 		})
 	}
 	if len(reading.Manuals) == 0 {
