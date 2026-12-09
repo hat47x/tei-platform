@@ -4,6 +4,7 @@ import (
 	"sort"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/modelcases"
 	"tei/internal/semantic"
@@ -983,4 +984,136 @@ func TestRowOperatorRulesAreStillReportedWhileTheirCasesAreNotBuilt(t *testing.T
 	if !seen {
 		t.Fatalf("no %s finding for the row operator rule: %+v", modelcases.FindingRuleRowScoped, report.Findings)
 	}
+}
+
+// noOverlapFixture builds a hand model with one relation and one no-overlap
+// rule. The expected answers below are written from the rule's contract: both
+// ends are inclusive, a row without a last day is undecided unless the rule
+// calls it open, a group only compares rows that hold the same value, and a
+// partial read is undecided unless an overlap was seen.
+func noOverlapFixture(groupBy string, openEnded bool) workspace.Result {
+	rule := semantic.Validation{
+		ID: "probe.order.periods.no_overlap", Symbol: "no_overlap",
+		Kind:      semantic.ValidationNoOverlap,
+		Attribute: "probe.period.start_date", Compared: "probe.period.end_date",
+		Relation: "probe.order.periods", GroupBy: core.CanonicalID(groupBy), OpenEnded: openEnded,
+	}
+	return workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.order",
+					Relations: []semantic.Relation{{
+						ID: "probe.order.periods", Symbol: "periods",
+						Target: "probe.period", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.period",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.period.start_date", TypeRef: "std.date"},
+						{ID: "probe.period.end_date", TypeRef: "std.date"},
+						{ID: "probe.period.group", TypeRef: "std.text"},
+					},
+				},
+			},
+			Validations: []semantic.Validation{rule},
+		}}},
+	}
+}
+
+func relationExpectations(t *testing.T, report modelcases.Report) map[string]string {
+	t.Helper()
+	if len(report.RelationDatasets) != 1 {
+		t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
+	}
+	out := map[string]string{}
+	for _, relationCase := range report.RelationDatasets[0].Cases {
+		if len(relationCase.Expectations) != 1 {
+			t.Fatalf("case %s has %d expectations", relationCase.CaseID, len(relationCase.Expectations))
+		}
+		out[relationCase.CaseID] = relationCase.Expectations[0].Expected
+	}
+	return out
+}
+
+func assertRelationChecks(t *testing.T, report modelcases.Report) {
+	t.Helper()
+	if report.Verification.Disagrees != 0 {
+		t.Fatalf("verification disproved a relation expectation: %+v", report.Findings)
+	}
+	for _, check := range report.Verification.Checks {
+		if check.Expected == modelcases.ExpectNotDerived {
+			continue
+		}
+		if !check.Agrees || check.Got != check.Expected {
+			t.Fatalf("case %s: expected %s got %s agrees=%v detail=%s",
+				check.CaseID, check.Expected, check.Got, check.Agrees, check.Detail)
+		}
+	}
+}
+
+// TestNoOverlapCasesFollowTheContractWithoutA Group pins the base cases: adjacency
+// holds, a shared day refutes, a silent row and a partly read relation cannot be
+// decided, and an overlap seen in a partial read refutes.
+func TestNoOverlapCasesFollowTheContractWithoutAGroup(t *testing.T) {
+	report, err := modelcases.Generate(noOverlapFixture("", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectations := relationExpectations(t, report)
+	want := map[string]string{
+		"period.normal.probe-order-periods-no_overlap-1":    modelcases.ExpectSatisfied,
+		"period.boundary.probe-order-periods-no_overlap-2":  modelcases.ExpectNotSatisfied,
+		"period.abnormal.probe-order-periods-no_overlap-3":  modelcases.ExpectNotSatisfied,
+		"period.boundary.probe-order-periods-no_overlap-4":  modelcases.ExpectSatisfied,
+		"period.undecided.probe-order-periods-no_overlap-5": modelcases.ExpectUndecided,
+		"period.undecided.probe-order-periods-no_overlap-6": modelcases.ExpectUndecided,
+		"period.undecided.probe-order-periods-no_overlap-7": modelcases.ExpectUndecided,
+		"period.abnormal.probe-order-periods-no_overlap-8":  modelcases.ExpectNotSatisfied,
+	}
+	if len(expectations) != len(want) {
+		t.Fatalf("cases = %d, want %d: %v", len(expectations), len(want), expectations)
+	}
+	for caseID, expected := range want {
+		if expectations[caseID] != expected {
+			t.Fatalf("case %s expects %s, want %s", caseID, expectations[caseID], expected)
+		}
+	}
+	assertRelationChecks(t, report)
+}
+
+// TestNoOverlapCasesWithGroupAndOpenPeriod pins the declared variations: an
+// open period is overlapped by a later period, rows in different groups are not
+// compared, an overlap inside one group refutes, and two rows without a group
+// value are not stated to be one group.
+func TestNoOverlapCasesWithGroupAndOpenPeriod(t *testing.T) {
+	report, err := modelcases.Generate(noOverlapFixture("probe.period.group", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectations := relationExpectations(t, report)
+	want := map[string]string{
+		"period.normal.probe-order-periods-no_overlap-1":     modelcases.ExpectSatisfied,
+		"period.boundary.probe-order-periods-no_overlap-2":   modelcases.ExpectNotSatisfied,
+		"period.abnormal.probe-order-periods-no_overlap-3":   modelcases.ExpectNotSatisfied,
+		"period.boundary.probe-order-periods-no_overlap-4":   modelcases.ExpectSatisfied,
+		"period.undecided.probe-order-periods-no_overlap-5":  modelcases.ExpectUndecided,
+		"period.abnormal.probe-order-periods-no_overlap-6":   modelcases.ExpectNotSatisfied,
+		"period.undecided.probe-order-periods-no_overlap-7":  modelcases.ExpectUndecided,
+		"period.abnormal.probe-order-periods-no_overlap-8":   modelcases.ExpectNotSatisfied,
+		"period.normal.probe-order-periods-no_overlap-9":     modelcases.ExpectSatisfied,
+		"period.abnormal.probe-order-periods-no_overlap-10":  modelcases.ExpectNotSatisfied,
+		"period.undecided.probe-order-periods-no_overlap-11": modelcases.ExpectUndecided,
+	}
+	if len(expectations) != len(want) {
+		t.Fatalf("cases = %d, want %d: %v", len(expectations), len(want), expectations)
+	}
+	for caseID, expected := range want {
+		if expectations[caseID] != expected {
+			t.Fatalf("case %s expects %s, want %s", caseID, expectations[caseID], expected)
+		}
+	}
+	assertRelationChecks(t, report)
 }
