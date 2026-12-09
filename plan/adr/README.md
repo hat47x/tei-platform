@@ -80,7 +80,7 @@ git grep -n "ADR-0035" -- . ':!plan/adr/0035-autonomy-levels-and-verification-pa
 - [ADR-0046: 業務状態遷移を、標準データ上のLifecycle役割とOwner Actionのガードとして扱う](0046-business-lifecycle-as-standard-data-role.md)（提案中。ADR-0024・0025の統合案）
 - [ADR-0047: ADR-0043・ADR-0044を既存ADRへ適用する範囲を定める](0047-applying-adr-0043-0044-to-existing-adrs.md)（提案中）
 - [ADR-0048: CLI・MCP・API・Web・Desktopの操作を共通アプリケーションAPIに集約する](0048-shared-application-api-and-transport-adapters.md)（採用。HTTPサーバー非必須、意味契約の共有と入口別Adapter、段階移行）
-- [ADR-0049: DBの移行をSourceの版と生成したmigrateに一本化し、deployment-*の状態機械を外す](0049-native-versioned-migration-and-deployment-scope.md)（提案中。ADR-0003の一部を置き換え、#7154の判断3と判断の更新1-5を記録）
+- [ADR-0049: DBの移行をSourceの版と生成したmigrateに一本化し、deployment-*の状態機械を外す](0049-native-versioned-migration-and-deployment-scope.md)（提案中。ADR-0003の一部を置き換え、#7154の判断3と判断の更新1-5を記録し、更新3-5の一部を改める）
 
 ## 判断履歴
 
