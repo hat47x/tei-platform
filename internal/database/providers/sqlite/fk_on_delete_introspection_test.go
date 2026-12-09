@@ -22,10 +22,13 @@ import (
 // table whose policy differs from the declaration must surface as a policy
 // difference, not converge silently.
 //
-// The declared vocabulary is cascade, restrict, and empty (the database's
-// default). SQLite's PRAGMA foreign_key_list reports NO ACTION for the default,
-// so the catalog normalizes it to empty; SET NULL and SET DEFAULT have no
-// declared write path and are reported as the raw lowercase value.
+// The declared vocabulary is cascade, restrict, and the database's default
+// (stated by omitting the policy). SQLite's PRAGMA foreign_key_list reports
+// NO ACTION for the default, so the catalog normalizes it into the canonical
+// no-action form; SET NULL and SET DEFAULT normalize into their canonical
+// forms too, and the diff surfaces a declaration pointed at them as a policy
+// difference because the foreign-key declaration language does not offer
+// them.
 
 func onDeleteDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -143,8 +146,10 @@ func TestSQLiteOnDeletePolicyRoundTripsThroughIntrospection(t *testing.T) {
 		{"cascade", "ON DELETE CASCADE", "cascade"},
 		{"restrict", "ON DELETE RESTRICT", "restrict"},
 		// The database default is declared by omitting the policy, and observed
-		// as empty after NO ACTION is normalized.
-		{"", "", ""},
+		// as NO ACTION, which the catalog normalizes into the canonical
+		// no-action form. The unstated declaration and the observed default are
+		// the same enforcement, so the round trip still converges.
+		{"", "", physical.OnDeleteNoAction},
 	}
 	for _, tc := range cases {
 		t.Run(tc.declared, func(t *testing.T) {
@@ -204,7 +209,7 @@ func TestSQLiteOnDeletePolicyDifferenceSurfacesAsRebuild(t *testing.T) {
 	actual := introspectOnDelete(t, db)
 
 	observed := observedOnDelete(t, actual, "orders")
-	if observed != "set null" {
+	if observed != physical.OnDeleteSetNull {
 		t.Fatalf("the raw policy was not observed as written: %q", observed)
 	}
 

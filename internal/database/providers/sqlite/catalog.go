@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"tei/internal/database/physical"
 )
 
 // TableMeta describes one table or view in a SQLite database.
@@ -651,11 +653,15 @@ func quoteIdentifier(name string) string {
 func normalizeOnDelete(raw string) string {
 	switch strings.ToUpper(strings.TrimSpace(raw)) {
 	case "", "NO ACTION":
-		return ""
+		return physical.OnDeleteNoAction
 	case "CASCADE":
-		return "cascade"
+		return physical.OnDeleteCascade
 	case "RESTRICT":
-		return "restrict"
+		return physical.OnDeleteRestrict
+	case "SET NULL":
+		return physical.OnDeleteSetNull
+	case "SET DEFAULT":
+		return physical.OnDeleteSetDefault
 	default:
 		return strings.ToLower(strings.TrimSpace(raw))
 	}

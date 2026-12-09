@@ -367,7 +367,11 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 			// differently. Neither SQLite nor PostgreSQL can alter the policy
 			// in place, so the change is the drop-and-add pair, which both
 			// providers carry as a table rebuild.
-			if p.desired.OnDelete != p.actual.OnDelete {
+			//
+			// The comparison goes through the effective action: an unstated
+			// policy and the database's NO ACTION are the same enforcement, so
+			// they must not surface as a difference.
+			if physical.EffectiveForeignKeyAction(p.desired.OnDelete) != physical.EffectiveForeignKeyAction(p.actual.OnDelete) {
 				desiredFK := p.desired
 				actualFK := p.actual
 				drops = append(drops, Change{Kind: DropForeignKey, Table: table, ForeignKey: &actualFK})
