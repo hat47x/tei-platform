@@ -58,7 +58,7 @@ verified-at: 2026-12-01
 - `manual-to-design` の `unresolved-*` は、手順書が名指した対象が Workspace に無いことを言う。手順書の誤記か、設計の漏れかを人が決める。
 - `expected-not-declared` は、手順書の期待と操作契約の食い違いを言う。どちらが正しいかは決めない。
 - `specificationCandidates` は提案である。条件（`undeclared-condition`）や未設計アクション（`undesigned-action`）を、要求へ昇格させるかは人が決める。
-- `generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案である。生成対象は `expect` が `ok`・`-`・空の step だけで、`outcome:<name>` などは生成しない。`parsed` は「既存のシナリオ読者が解析できた」ことだけを言い、実行はしていない。`parsed:false` は提案として使わない。実行するなら `tei scenario verify` など既存の経路を使う。
+- `generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案である。表の前の `# sourced from <manual>/<step> (procedure: <title>)` は生成元の手順を示すコメントで、シナリオ読者は無視する。生成対象は `expect` が `ok`・`-`・空の step だけで、`outcome:<name>` などは生成しない。`parsed` は「既存のシナリオ読者が解析できた」ことだけを言い、実行はしていない。`parsed:false` は提案として使わない。実行するなら `tei scenario verify` など既存の経路を使う。
 - 生成しなかった step は `notGenerated` に理由付きで残る。読み取りの拒否は `consistency.diagnostics` に別に残る。
 - `context` は生成 AI への入力である。`declared:false` の citation と `notDerived` に当たる事実は、**推測せず未知と答える**。この根拠は実行権限も受理も与えない。
 
@@ -80,6 +80,7 @@ verified-at: 2026-12-01
 - [設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
 - [操作面](../plan/design/OPERATION_SURFACE_DESIGN_2026-11.md)・[操作ダイアログ](../plan/design/OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md)・[運用タイムラインと復旧診断](../plan/design/OPERATIONS_TIMELINE_AND_RECOVERY_DIAGNOSIS_2026-12.md)
 - [CLI JSON 出力契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
+
 
 
 

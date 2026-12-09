@@ -92,7 +92,7 @@
 | `operation`（`kind=read`） | 対象 Data を読む `record` Pattern がある | `pattern=<Pattern ID>`、`expect=record:<data>` |
 | `query` | そのクエリを束ねる `browse` Pattern があり、その Pattern が `data` を宣言している | `pattern=<Pattern ID>`、`expect=browse:<data>,query:<query>` |
 
-生成物は `tei-scenario-md` のフェンス付き表として描画し、**既存のシナリオ読者（`internal/scenariotest`）で解析できたかを `parsed` に出す**。解析できない描画は生成器の不具合であり、`parsed:false` と `parseError` のまま同じ一覧に残して提案として使わない（自動で別の表に作り直さない）。生成しなかった step は `notGenerated` に理由（`operation-kind-not-pattern-capable`・`no-record-pattern`・`no-browse-pattern-for-query`・`unresolved-operation`・`expectation-is-not-a-pattern-observation`・`scenario-step-id-collision` など）を必ず出し、黙って落とさない。描画の step ID は `<manual>-<step>` で、両方に `-` を含められるため連結は単射でない。衝突した step は生成せず `scenario-step-id-collision` として報告する。読み取りの拒否（`diagnostics`）は `notGenerated` に混ぜず、`consistency.diagnostics` にそのまま出す。**このコマンド自身は実行していない**（`notEvaluated` に `tests-not-run`）。生成物を既存の `tei scenario verify` に渡した結果は §8 に記すが、それは静的検証であって実行結果の受理ではない。
+生成物は `tei-scenario-md` のフェンス付き表として描画し、**既存のシナリオ読者（`internal/scenariotest`）で解析できたかを `parsed` に出す**。表の前に `# sourced from <manual>/<step> (procedure: <title>)` のコメント行を置き、生成試験がどの手順から来たかを描画物自身が持つ（シナリオ読者は `#` 行を無視するので受理は変わらない）。解析できない描画は生成器の不具合であり、`parsed:false` と `parseError` のまま同じ一覧に残して提案として使わない（自動で別の表に作り直さない）。生成しなかった step は `notGenerated` に理由（`operation-kind-not-pattern-capable`・`no-record-pattern`・`no-browse-pattern-for-query`・`unresolved-operation`・`expectation-is-not-a-pattern-observation`・`scenario-step-id-collision` など）を必ず出し、黙って落とさない。描画の step ID は `<manual>-<step>` で、両方に `-` を含められるため連結は単射でない。衝突した step は生成せず `scenario-step-id-collision` として報告する。読み取りの拒否（`diagnostics`）は `notGenerated` に混ぜず、`consistency.diagnostics` にそのまま出す。**このコマンド自身は実行していない**（`notEvaluated` に `tests-not-run`）。生成物を既存の `tei scenario verify` に渡した結果は §8 に記すが、それは静的検証であって実行結果の受理ではない。
 
 生成物が既存 CLI に受理されることは実測した（§8）：描画した Markdown を `tei scenario translate -scenario-md ... -workspace reference/workspace` に渡すと `tei.driver-scenario/v0` の Scenario 文書が生成され、その Scenario を `tei scenario verify` に渡すと 3 step すべてが `verified:true`（`evidenceNature: canonical-pattern-resolution-only`、`executionMode: static-verification`）で通った。これは**静的検証**（Pattern の解決のみ）であり、実DB・Auth・Command・Web の E2E でも、手順書の期待が実挙動で成立したことでもない。
 
@@ -129,6 +129,7 @@
 2. 生成シナリオを `tei scenario verify` で実行し、手順書の期待（`ok`／`outcome`）と実挙動の差を記録する。この断面では**実行していない**ことを先に固定してから行う。
 3. SHO の Writer と接続し、手順書の編集・レビュー・固定版を知識資産の identity として扱う。
 4. `note` 以外の散文からの条件抽出を、意味受理を伴わない提案として設計する（OKF の `Project` と同様に `admission=candidate` を付ける）。
+
 
 
 
