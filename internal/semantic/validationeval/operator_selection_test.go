@@ -456,6 +456,35 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}}},
 			{name: "space is a character", values: map[string]semantic.OperatorValue{"value": {Text: textValue(" ")}}, want: true},
 		},
+		"tei.text.at-most-length": {
+			{name: "empty text at zero", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("")}, "limit": {Number: new(big.Rat)},
+			}, want: true},
+			{name: "exactly the limit", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("A-100")}, "limit": {Number: big.NewRat(5, 1)},
+			}, want: true},
+			{name: "one character over", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("A-100")}, "limit": {Number: big.NewRat(4, 1)},
+			}, want: false},
+			{name: "three code points at the limit", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("あいう")}, "limit": {Number: big.NewRat(3, 1)},
+			}, want: true},
+			{name: "four code points over the limit", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("あいうえ")}, "limit": {Number: big.NewRat(3, 1)},
+			}, want: false},
+			{name: "two emoji at the limit", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("😀😀")}, "limit": {Number: big.NewRat(2, 1)},
+			}, want: true},
+			{name: "a fractional limit", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("A-100")}, "limit": {Number: big.NewRat(5, 2)},
+			}, wantErr: true},
+			{name: "no value input", values: map[string]semantic.OperatorValue{
+				"limit": {Number: new(big.Rat)},
+			}, wantErr: true},
+			{name: "no limit input", values: map[string]semantic.OperatorValue{
+				"value": {Text: textValue("")},
+			}, wantErr: true},
+		},
 		"tei.text.same-as": {
 			{name: "the same text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}, "other": {Text: textValue("A-100")}}, want: true},
 			{name: "a different text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}, "other": {Text: textValue("B-200")}}, want: false},
