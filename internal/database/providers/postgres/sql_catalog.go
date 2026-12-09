@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-
-	"tei/internal/database/physical"
 )
 
 // SQLCatalogReader is the standard-library adapter for a PostgreSQL connection.
@@ -40,30 +38,9 @@ ORDER BY n.nspname, c.relname`)
 }
 
 func (r SQLCatalogReader) Columns(ctx context.Context) ([]ColumnMeta, error) {
-	// The physical type must carry the declared decimal width.
-	// pg_type.typname alone reports "numeric" for both numeric and
-	// numeric(12,3), so a column created with a declared width was observed as
-	// a bare type and never converged with the Desired Schema that declared the
-	// width: the diff kept proposing to change the column it had already
-	// created. pg_attribute.atttypmod carries the modifier, and format_type
-	// renders it the way the declaration spells it.
-	//
-	// The width is appended only for the decimal family, because a declared
-	// width is only expressible in TEI's persistence mapping for a decimal
-	// column (StorageDecimal's Precision and Scale). Appending "(20)" to a
-	// varchar, whose width TEI cannot declare, would make every hand-written
-	// "pg_catalog.varchar" desired column drift against the database it had
-	// just created. The base name keeps the namespace prefix the rest of the
-	// provider's output uses.
 	rows, err := r.DB.QueryContext(ctx, `
 SELECT ns.nspname, cls.relname, att.attname,
-       typ_ns.nspname || '.' || typ.typname ||
-         CASE
-           WHEN typ.typname IN ('numeric', 'decimal') AND att.atttypmod >= 0
-           THEN substring(pg_catalog.format_type(att.atttypid, att.atttypmod)
-                          FROM position('(' IN pg_catalog.format_type(att.atttypid, att.atttypmod)))
-           ELSE ''
-         END,
+       typ_ns.nspname || '.' || typ.typname,
        NOT att.attnotnull,
        COALESCE(pg_catalog.pg_get_expr(def.adbin, def.adrelid), ''),
        att.attnum
@@ -171,8 +148,7 @@ ORDER BY ns.nspname, cls.relname, con.conname, pos.i`)
 func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, error) {
 	rows, err := r.DB.QueryContext(ctx, `
 SELECT src_ns.nspname, src.relname, con.conname, src_att.attname,
-       dst_ns.nspname, dst.relname, dst_att.attname,
-       con.confdeltype::text, con.confupdtype::text
+       dst_ns.nspname, dst.relname, dst_att.attname, con.confdeltype
 FROM pg_catalog.pg_constraint con
 JOIN pg_catalog.pg_class src ON src.oid = con.conrelid
 JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src.relnamespace
@@ -192,14 +168,14 @@ ORDER BY src_ns.nspname, src.relname, con.conname, pos.i`)
 	var out []ForeignKeyMeta
 	byKey := map[string]int{}
 	for rows.Next() {
-		var schema, table, name, column, refSchema, refTable, refColumn, deleteAction, updateAction string
-		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn, &deleteAction, &updateAction); err != nil {
+		var schema, table, name, column, refSchema, refTable, refColumn, confdeltype string
+		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn, &confdeltype); err != nil {
 			return nil, err
 		}
 		k := schema + "." + table + "." + name
 		i, ok := byKey[k]
 		if !ok {
-			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: actionFromPgActionCode(deleteAction), OnUpdate: actionFromPgActionCode(updateAction)})
+			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: normalizeOnDeleteAction(confdeltype)})
 			i = len(out) - 1
 			byKey[k] = i
 		}
@@ -374,25 +350,4 @@ func normalizeIndexOrder(method string, option int) (string, string) {
 		nullsOrder = "last"
 	}
 	return order, nullsOrder
-}
-
-// actionFromPgActionCode maps pg_constraint.confdeltype or confupdtype to the
-// physical vocabulary. PostgreSQL uses one set of five codes for both events; an
-// unknown code is returned as-is so a reader sees it rather than mistaking it
-// for no action.
-func actionFromPgActionCode(code string) string {
-	switch strings.TrimSpace(code) {
-	case "a":
-		return physical.OnDeleteNoAction
-	case "r":
-		return physical.OnDeleteRestrict
-	case "c":
-		return physical.OnDeleteCascade
-	case "n":
-		return physical.OnDeleteSetNull
-	case "d":
-		return physical.OnDeleteSetDefault
-	default:
-		return strings.TrimSpace(code)
-	}
 }
