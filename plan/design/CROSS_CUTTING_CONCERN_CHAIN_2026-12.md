@@ -117,10 +117,11 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 | --- | --- | --- |
 | B1(P0) | 型付きnil Sinkが通常nil判定をすり抜け、EngineがEmitをskipするため必須記録が消える | Command 3経路と`hookwrap.New`が型付きnil Sinkを`CONCERN_RECORD_SINK_UNAVAILABLE`で拒否（Engine直呼びはResult返却契約として区別） |
 | B2(P0) | `commandwrap.UnitOfWork`がnil/型付きnil取引を非nil wrapperに隠し、EngineのBegin実在検査を迂回してCommitでpanicし得る | `Next`と`Begin`戻り値のnil/型付きnilを拒否（wrapperのCommit/Rollbackも防御）。Base/Commit/Rollback=0を試験 |
-| B2-2 | `ContextTransaction`がnil contextを返しても参加済みと報告しない | 元contextで続行し`OperationTransaction=false`を試験で固定（参加済みとは報告しない） |
+| B2-2 | hookwrapのexported構造体の直接構築が`New`の検査を迂回できる | 実行経路でも同じ検査（本体・認可・必須記録+Sink）を適用 |
+| B2-3 | `ContextTransaction`がnil contextを返しても参加済みと報告しない | 元contextで続行し`OperationTransaction=false`を試験で固定（参加済みとは報告しない。旧版でも成立する契約pin） |
 | B3 | securityguardの未分類adapter失敗が任意Guardでwarnへ流れ得る | 効果不明・LookupFirstとしてfail-closed（任意Guardは停止） |
 
-回帰試験は`internal/concern/*_proxyreview_test.go`、`commandwrap/proxyreview_test.go`・`boundary_nil_test.go`、`hookwrap/proxyreview_test.go`・`boundary_nil_test.go`、`securityguard/proxyreview_test.go`・`boundary_nil_test.go`、`engine_boundary_nil_test.go`に置く。
+回帰試験は`internal/concern/*_proxyreview_test.go`、`commandwrap/proxyreview_test.go`・`boundary_nil_test.go`、`hookwrap/proxyreview_test.go`・`boundary_nil_test.go`、`securityguard/proxyreview_test.go`・`boundary_nil_test.go`、`engine_boundary_nil_test.go`に置く。B1の旧版反例は合成3経路を個別の試験で観測する。
 
 ## 9. 未決事項
 

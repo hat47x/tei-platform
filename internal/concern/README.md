@@ -91,7 +91,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 ## 試験
 
 - `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定、型付きnil Handler）、取引前提検査、取引を返さないBegin（nil・型付きnil）の拒否、保護対象なしでも全not-reached記録を返すこと、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗（記録失敗は独自の技術的失敗としてLookupFirst）、Delivery語彙とその不確実性の継承、Resultが入力値を運ばないこと、時計注入による計測
-- `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言・**必須記録+Sink欠落（通常nil・型付きnil）**の合成拒否（WrapInvoker／Compose／直接Executor）、型付きnil Executorの拒否、**取引adapterがnil/型付きnilの取引をwrapperに隠さないこと**（Base/Commit/Rollback=0で拒否、Commit/Rollbackの防御）
+- `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言・**必須記録+Sink欠落（通常nil・型付きnil）**の合成拒否（WrapInvoker／Compose／直接Executor）、型付きnil Executorの拒否、**取引adapterがnil/型付きnilの取引をwrapperに隠さないこと**（Begin拒否でBase=0、Commit/Rollbackは拒否により到達不能、wrapperのCommit/Rollbackもnil防御）
 - `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須（通常nil・型付きnil）、認可宣言の拒否、**取引文脈のフック本体への転送**、型付きnil本体の拒否、**Newを経ない直接構築でも実行前に同じ検査**、宣言済み結末名への拒否写像（語彙外は既存Runnerが拒否、効果不明は写像しない）、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化

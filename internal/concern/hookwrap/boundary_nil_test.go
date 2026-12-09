@@ -65,8 +65,12 @@ func TestB2ADirectlyConstructedHookWrapCannotBypassTheChecks(t *testing.T) {
 	expectRefusalCode(t, adapter.Run(context.Background(), invocation()), "CONCERN_HOOK_IMPLEMENTATION_UNAVAILABLE")
 
 	// Direct struct with a valid body, required record, typed nil sink.
-	adapter = Implementation{Next: &fakeBody{}, Engine: concern.Engine{Plan: plan, Sink: typedNilSinkForTest(t)}}
+	body := &fakeBody{}
+	adapter = Implementation{Next: body, Engine: concern.Engine{Plan: plan, Sink: typedNilSinkForTest(t)}}
 	expectRefusalCode(t, adapter.Run(context.Background(), invocation()), "CONCERN_RECORD_SINK_UNAVAILABLE")
+	if body.runs != 0 {
+		t.Fatalf("the hook body ran %d times, want 0: the check must run before it", body.runs)
+	}
 
 	// Direct struct with an authorization plan: the same second-authority refusal
 	// applies even without New.
