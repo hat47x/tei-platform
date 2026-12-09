@@ -588,6 +588,12 @@ jobs:
           go test -count=1 -v -timeout 10m \
             -run '^TestTheConcernChainCommitsOnRealPostgreSQL$|^TestTheConcernChainRollsBackWhenTheOperationFails$|^TestAGuardRefusalNeverOpensTheTransaction$|^TestARequiredObserverFailureKeepsTheCommittedRow$|^TestWithoutADeclaredBoundaryTheOperationIsRefused$' \
             ./internal/concern/pgunit | tee -a "$log"
+          # The same seven concerns through the existing command.Invoker on a real
+          # transaction: an independent connection reads the committed row, and the
+          # audit/outbox files are read after the run.
+          go test -count=1 -v -timeout 10m \
+            -run '^TestTheCapstoneCommitsAllConcernsOnARealTransaction$|^TestTheCapstoneWritesNoRowWhenAuthenticationRefuses$|^TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored$' \
+            ./internal/concern/commandwrap | tee -a "$log"
 
       - name: Web画面検証用Chromeの存在を確認
         shell: bash
@@ -693,6 +699,9 @@ jobs:
             'TestAGuardRefusalNeverOpensTheTransaction'
             'TestARequiredObserverFailureKeepsTheCommittedRow'
             'TestWithoutADeclaredBoundaryTheOperationIsRefused'
+            'TestTheCapstoneCommitsAllConcernsOnARealTransaction'
+            'TestTheCapstoneWritesNoRowWhenAuthenticationRefuses'
+            'TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored'
             'TestScopedPostgresDefaultOrderRevealsUnpublishedOrderedAt'
             'TestScopedTenantPostgresDefaultOrderRevealsUnpublishedOrderedAt'
             'TestOrgAxisAsOfActualPostgresOptIn'

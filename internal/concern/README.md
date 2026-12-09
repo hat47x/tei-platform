@@ -92,7 +92,8 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、認可宣言の拒否、宣言済み結末名への拒否写像（語彙外は既存Runnerが拒否、効果不明は写像しない）、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
-- `internal/concern/notifyoutbox`: queue・Deliveryの区別・append失敗・破損行・Engine経由の記録
+- `internal/concern/commandwrap` の capstone: **同一の既存`command.Invoker`に7関心を同時適用**する試験（合成と実PostgreSQL）。認証（既存legacyauth adapter）→検査→取引→監査（jsonl sink）→通知（outbox）→計測。独立接続で確定行を確認し、監査ファイルとoutboxを読み、認証拒否では取引開始0回・行0・outbox 0、必須監査記録の保存失敗でもCommit済みの行は残る（`CONCERN_RECORD_FAILED`を原因鎖に残す）
+- `internal/concern/notifyoutbox`:  queue・Deliveryの区別・append失敗・破損行・Engine経由の記録
 - `internal/concern/commandwrap`: `Compose`組成検査（二重取引・取引不在）
 - `internal/concern/pgunit`: 実PostgreSQL取引のCommit/Rollback/Guard拒否/観測失敗/取引不在の拒否（独立接続で行を照合）
 - `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成
