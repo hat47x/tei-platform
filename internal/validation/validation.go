@@ -530,6 +530,14 @@ func Validate(w ir.World) []Diagnostic {
 	}
 
 	seenPersistence := map[core.CanonicalID]struct{}{}
+	// A physical column of one table belongs to one Mapping. Several Mappings
+	// may describe one table when they cover different columns (a person
+	// splitting a table across Data), but two of them claiming the same column
+	// is a duplicate declaration: at most one of them can be the column's
+	// meaning, and choosing by declaration order would be last-wins. The key is
+	// the database plus the table, because the same table name in two databases
+	// is two physical tables.
+	claimedColumn := map[string]core.CanonicalID{}
 	for _, m := range w.Persistence {
 		if _, dup := seenPersistence[m.ID]; dup {
 			out = append(out, errd("DUPLICATE_PERSISTENCE_MAPPING", "duplicate persistence mapping %s", m.ID))
@@ -574,6 +582,19 @@ func Validate(w ir.World) []Diagnostic {
 				out = append(out, errd("DUPLICATE_PERSISTENCE_COLUMN", "persistence mapping %s maps physical column %s more than once", m.ID, c.Column))
 			}
 			seenColumns[strings.ToLower(c.Column)] = struct{}{}
+			// The same column claimed by a different Mapping of the same table
+			// is the cross-Mapping half of the duplicate check. The table name is
+			// compared as written; resolving an unqualified name against the
+			// catalog is the plan's job, not the declaration checker's.
+			if strings.TrimSpace(m.Table) != "" {
+				claimed := strings.ToLower(string(m.Database) + "\x00" + m.Table + "\x00" + strings.TrimSpace(c.Column))
+				if owner, dup := claimedColumn[claimed]; dup && owner != m.ID {
+					out = append(out, errd("DUPLICATE_PERSISTENCE_COLUMN",
+						"persistence mappings %s and %s both map physical column %s of %s", owner, m.ID, c.Column, m.Table))
+				} else if !dup {
+					claimedColumn[claimed] = m.ID
+				}
+			}
 			if _, ok := semanticAttributeByID[c.Attribute]; !ok {
 				out = append(out, errd("UNKNOWN_PERSISTENCE_ATTRIBUTE", "persistence mapping %s refers to unknown semantic attribute %s", m.ID, c.Attribute))
 			} else if !strings.HasPrefix(string(c.Attribute), string(m.SemanticData)+".") {
