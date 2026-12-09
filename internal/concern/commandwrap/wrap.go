@@ -59,7 +59,7 @@ func isNilInterfaceValue(value any) bool {
 // though the chain reported it. hookwrap applies the same rule for the hook
 // contract.
 func ensureRecordChannel(engine concern.Engine) error {
-	if engine.Plan.HasRequiredRecords() && engine.Sink == nil {
+	if engine.Plan.HasRequiredRecords() && (engine.Sink == nil || isNilInterfaceValue(engine.Sink)) {
 		return newAdapterError(
 			"CONCERN_RECORD_SINK_UNAVAILABLE",
 			"the plan declares a required record but no sink is configured; the command composition has no channel that keeps the required record, so it would be dropped",
@@ -158,12 +158,19 @@ type UnitOfWork struct {
 
 // Begin opens the wrapped provider transaction.
 func (u UnitOfWork) Begin(ctx context.Context) (concern.Transaction, error) {
-	if u.Next == nil {
+	if u.Next == nil || isNilInterfaceValue(u.Next) {
 		return nil, fmt.Errorf("no unit of work is wrapped by the concern adapter")
 	}
 	transaction, err := u.Next.Begin(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// The engine checks that Begin returned a transaction, but the wrapper is a
+	// value type: a nil (or typed nil) transaction hidden in a non-nil wrapper
+	// would slip past that check and panic at Commit after the effect ran. The
+	// wrapper must therefore keep the nil fact visible by refusing it here.
+	if transaction == nil || isNilInterfaceValue(transaction) {
+		return nil, fmt.Errorf("the wrapped unit of work returned no transaction; the declared boundary cannot be honoured")
 	}
 	return wrappedTransaction{next: transaction}, nil
 }
@@ -172,9 +179,19 @@ type wrappedTransaction struct {
 	next command.Transaction
 }
 
-func (t wrappedTransaction) Commit(ctx context.Context) error { return t.next.Commit(ctx) }
+func (t wrappedTransaction) Commit(ctx context.Context) error {
+	if t.next == nil || isNilInterfaceValue(t.next) {
+		return fmt.Errorf("the wrapped transaction is unavailable; the declared boundary cannot be honoured")
+	}
+	return t.next.Commit(ctx)
+}
 
-func (t wrappedTransaction) Rollback(ctx context.Context) error { return t.next.Rollback(ctx) }
+func (t wrappedTransaction) Rollback(ctx context.Context) error {
+	if t.next == nil || isNilInterfaceValue(t.next) {
+		return fmt.Errorf("the wrapped transaction is unavailable; the declared boundary cannot be honoured")
+	}
+	return t.next.Rollback(ctx)
+}
 
 // CommandInvoke is a composed command boundary a caller can keep calling.
 type CommandInvoke func(ctx context.Context, request command.Request) (command.Result, error)

@@ -92,6 +92,7 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 - 外部計測への送出は未接続。計測は`Record.Counts`/`DurationMS`まで
 - 製品`tei`CLIの通常入口への組込みは未接続。適用はアダプタの試験範囲と参照ツール
 - 認証・認可の実判定は`reference/legacy-auth`の合成fixtureによる参照実装のみ
+- 実PostgreSQLの**限定試験**（行の可視性）と、製品経路での実DB取引参加（未接続）を区別する。限定試験は合成・CIの専用DBで動くが、製品結線・分離レベル・並行制御・取引外書き込み検出は未確認
 - **責任境界**: `Result`は宣言入力を基盤が載せない（Readsの直接非保持は基盤の責務）が、Handlerが`Observation.Message`／`Code`／返したエラーの文言へ書いた内容はRecordへ記録される。基盤はSecretを検出・除去しないため、**Handler（その内容のOwner）が秘密を載せない責任**を持つ
 - CI証拠: 統合後の main 健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は commit `0061963f9` で success。本レビュー対応の回帰試験は repository-health の `go test ./...`、実PostgreSQL試験は専用ジョブで実行される
 - 長寿命Serverの世代切替時の結線再検証、性能・並行性、Windows実機は未確認
@@ -110,7 +111,16 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 | R6(P1) | Observerの不確実な業務拒否Kind、秘密の責任境界 | 効果不明でもObserver失敗は技術的失敗。HandlerがMessage/errorへ書いた内容はHandlerの責任（§7） |
 | R7(P2) | 文書と実装・CIの整合 | 本文書とREADMEの状態・保証範囲を更新（§7・§9） |
 
-回帰試験は`internal/concern/*_proxyreview_test.go`、`commandwrap/proxyreview_test.go`、`hookwrap/proxyreview_test.go`、`securityguard/proxyreview_test.go`に置く。
+再レビュー（2026-12-09、PR #8149コメント）で反証された境界を追加で閉じた。
+
+| ID | 指摘 | 対応 |
+| --- | --- | --- |
+| B1(P0) | 型付きnil Sinkが通常nil判定をすり抜け、EngineがEmitをskipするため必須記録が消える | Command 3経路と`hookwrap.New`が型付きnil Sinkを`CONCERN_RECORD_SINK_UNAVAILABLE`で拒否（Engine直呼びはResult返却契約として区別） |
+| B2(P0) | `commandwrap.UnitOfWork`がnil/型付きnil取引を非nil wrapperに隠し、EngineのBegin実在検査を迂回してCommitでpanicし得る | `Next`と`Begin`戻り値のnil/型付きnilを拒否（wrapperのCommit/Rollbackも防御）。Base/Commit/Rollback=0を試験 |
+| B2-2 | `ContextTransaction`がnil contextを返しても参加済みと報告しない | 元contextで続行し`OperationTransaction=false`を試験で固定（参加済みとは報告しない） |
+| B3 | securityguardの未分類adapter失敗が任意Guardでwarnへ流れ得る | 効果不明・LookupFirstとしてfail-closed（任意Guardは停止） |
+
+回帰試験は`internal/concern/*_proxyreview_test.go`、`commandwrap/proxyreview_test.go`・`boundary_nil_test.go`、`hookwrap/proxyreview_test.go`・`boundary_nil_test.go`、`securityguard/proxyreview_test.go`・`boundary_nil_test.go`、`engine_boundary_nil_test.go`に置く。
 
 ## 9. 未決事項
 
