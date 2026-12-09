@@ -126,6 +126,12 @@ type APIOperationRef struct {
 	// BusinessKey is the local name of each identifying attribute, in the same
 	// spelling the request schema uses.
 	BusinessKey []core.LocalName `json:"businessKey,omitempty"`
+	// AttributeContract is copied from the contract verbatim: the per-attribute
+	// facets and their closed reason codes, so an API consumer can branch on the
+	// same values a form and the CLI read. Property schemas carry JSON Schema
+	// keywords for the parts that have them; this field carries the parts that do
+	// not, without a second derivation.
+	AttributeContract *AttributeContract `json:"attributeContract,omitempty"`
 }
 
 // APITransport states how a caller reaches the operation. Today it states only
@@ -250,16 +256,17 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		},
 		Components: APIComponents{Schemas: map[string]any{}},
 		XTeiOperation: APIOperationRef{
-			Kind:        contract.Kind,
-			Target:      target,
-			Origin:      contract.Origin,
-			Autonomy:    contract.Autonomy,
-			Concurrency: contract.Concurrency,
-			Binding:     contract.Binding,
-			Basis:       contract.Basis,
-			UpdateScope: contract.UpdateScope,
-			DetailSet:   contract.DetailSet,
-			Rules:       contract.Rules,
+			Kind:              contract.Kind,
+			Target:            target,
+			Origin:            contract.Origin,
+			Autonomy:          contract.Autonomy,
+			Concurrency:       contract.Concurrency,
+			Binding:           contract.Binding,
+			Basis:             contract.Basis,
+			UpdateScope:       contract.UpdateScope,
+			DetailSet:         contract.DetailSet,
+			Rules:             contract.Rules,
+			AttributeContract: contract.AttributeContract,
 		},
 		XTeiTransport: APITransport{
 			Binding:  OperationAPITransportBindingNotDerived,

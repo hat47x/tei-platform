@@ -1,0 +1,64 @@
+name: TEI regulation governance reference
+
+# 規程ガバナンスの意味モデルと参照実装の検証。
+# 例の Workspace を製品の validate が読むこと、三つの決定表を decide が当てること、
+# 参照実装の evaluate / impact / preflight / lifecycle が独立した期待に一致することを
+# 確かめる。実DB・実承認権限・実署名は対象外である。
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'tools/reference-regulation-governance/**'
+      - 'examples/regulation-governance/**'
+      - 'plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md'
+      - '.github/workflows/tei-reference-regulation-governance-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/reference-regulation-governance/**'
+      - 'examples/regulation-governance/**'
+      - 'plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md'
+      - '.github/workflows/tei-reference-regulation-governance-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-reference-regulation-governance-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  regulation-governance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+        with:
+          go-version-file: go.mod
+      - name: Test the reference model and the read-only executor
+        run: |
+          set -euo pipefail
+          go vet ./tools/reference-regulation-governance/...
+          go test ./tools/reference-regulation-governance/... -count=1 -v
+      - name: The product validator reads the example Workspace
+        run: |
+          set -euo pipefail
+          go run ./cmd/tei validate -workspace examples/regulation-governance
+      - name: The product decision engine answers the coverage question
+        run: |
+          set -euo pipefail
+          output="$(go run ./cmd/tei decide -workspace examples/regulation-governance \
+            -operator governance.exception_coverage \
+            -values exception_granted=true,exception_in_period=false,exception_scope_matches=true)"
+          echo "$output"
+          test "$output" = "governance.exception_coverage	row 3	answer \"control-required\""
+      - name: Confirm clean source
+        run: |
+          test -z "$(git status --porcelain)"
