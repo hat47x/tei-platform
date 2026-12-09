@@ -229,8 +229,8 @@ func TestSecondChangeGuideRewritesTheRuleEndToEnd(t *testing.T) {
 	if !strings.Contains(manifestText, "  - operator: sales.non_negative\n    use: tei.number.non-negative\n") {
 		t.Fatal("the rewrite did not select the implementation the documented rule names")
 	}
-	if got := strings.Count(manifestText, "  - operator: "); got != 9 {
-		t.Fatalf("the manifest holds %d implementation selections, want the reference's 8 plus the rewrite's 1", got)
+	if got := strings.Count(manifestText, "  - operator: "); got != 10 {
+		t.Fatalf("the manifest holds %d implementation selections, want the reference's 9 plus the rewrite's 1", got)
 	}
 	if got := strings.Count(manifestText, "  - tei.authoring/v1"); got != 1 {
 		t.Fatalf("the rewrite changed the language declaration: %d entries, want 1", got)
