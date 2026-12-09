@@ -145,23 +145,27 @@ func resolveDeclaredPattern(
 			// The command names a procedure that is not declared. The named
 			// subject is the capability, which §3 of the design admits as a
 			// business procedure target; no data is invented for it.
-			return []patternCandidate{{
+			commandCandidates := []patternCandidate{{
 				kind: "command", target: pattern.Capability,
-			}}, []patternProblem{{
+			}}
+			commandProblems := []patternProblem{{
 				target: string(pattern.Capability), kind: "command", reason: "missing-input",
 				detail: "capability " + string(pattern.Capability) + " is not declared",
 			}}
+			return commandCandidates, commandProblems
 		}
 		if capability.Effect == nil {
 			// A read-only command has no derived write operation to replace. The
 			// rule never adds an effect to make the link appear.
-			return []patternCandidate{{
+			commandCandidates := []patternCandidate{{
 				kind: "command", target: pattern.Capability,
-			}}, []patternProblem{{
+			}}
+			commandProblems := []patternProblem{{
 				target: string(pattern.Capability), kind: "command", reason: "out-of-scope",
 				detail: "pattern " + string(pattern.ID) + ": capability " +
 					string(pattern.Capability) + " declares no effect, so no derived write operation exists to replace",
 			}}
+			return commandCandidates, commandProblems
 		}
 		var kind string
 		switch capability.Effect.Kind {
@@ -170,13 +174,15 @@ func resolveDeclaredPattern(
 		case semantic.DataEffectUpdate:
 			kind = "update"
 		default:
-			return []patternCandidate{{
+			commandCandidates := []patternCandidate{{
 				kind: "command", target: pattern.Capability,
-			}}, []patternProblem{{
+			}}
+			commandProblems := []patternProblem{{
 				target: string(capability.Effect.Data), kind: "command", reason: "out-of-scope",
 				detail: "pattern " + string(pattern.ID) + ": effect " + string(capability.Effect.Kind) +
 					" has no standard operation in this rule",
 			}}
+			return commandCandidates, commandProblems
 		}
 		return []patternCandidate{{
 			kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
