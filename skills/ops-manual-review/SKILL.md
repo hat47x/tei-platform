@@ -25,7 +25,7 @@ description: >-
 2. **比較して読む**：`-root`（手順書ディレクトリ）と `-workspace`（比較するWorkspace）を指定して実行する。出力は封筒で、`reading`（手順書の同一性と step）・`design`（比較したWorkspaceの指紋）・`consistency`（両方向の checks・候補・生成シナリオ・notGenerated）・`context`（生成AIの根拠）を持つ。
 3. **方向を混ぜない**：`manual-to-design` は手順書が名指した対象が宣言されているか（`unresolved-operation`・`unresolved-query`・`unresolved-rule`・`expectation-not-declared`・`unresolved-prose-reference`）。`design-to-manual` は手順書が対象と宣言したApplicationの導出操作をどの step も扱わないか（`manual-gap`）。`manual-gap` は**更新の候補点**であり欠陥判定ではない。
 4. **候補は提案として扱う**：`specificationCandidates` の `undeclared-condition`（step の note が依拠する条件）、`undesigned-action`（TEIがモデル化しない操作）、`undeclared-control-step`（承認・例外・統制）は、Issueや設計へ戻す候補。要求への昇格は人が決める。
-5. **生成試験を既存経路で確かめる**：`generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案で、`parsed:true` は「既存のシナリオ読者が解析できた」ことだけを言う。生成物をシナリオ翻訳に渡し、静的検証（パターン解決）に通るかを確かめる。実行はこのコマンド自身はしていない。生成しなかった step は `notGenerated` に理由がある。
+5. **生成試験を既存経路で実行する**：`generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案で、`parsed:true` は「既存のシナリオ読者が解析できた」ことだけを言う。`scenario translate` → `scenario generate` → `scenario run`（pin付きargv）で実行し、`executionMode:generated-pinned`・`verified:true`・`evidenceNature:canonical-pattern-resolution-only`・`scope:no Auth/Command/Web E2E` を読む。`verified:true` は業務期待の成立ではない。実DB・Auth・Command・Web E2Eは未観測。生成しなかった step は `notGenerated` に理由がある。
 6. **生成AIには `context` だけを渡す**：回答には manual・step・citation の subject を引用させ、`declared:false` と `notDerived` に当たる事実は未知と答えさせる。`refusalPolicy` を回答の規範として渡し、実行を指示させない。
 7. **結果を報告する**：使った手順書の revision・Workspace の指紋・checks の方向と対象・候補・生成試験の解析結果・未生成理由・未確認範囲を分けて書く。「点検済み」と「意味受理済み」「実行確認済み」を混ぜない。
 
@@ -66,8 +66,9 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 - [使い方: `tei operations-manual`](../../docs/operations-manual.md)
 - [独立Expectedの試験](../../internal/opsmanual/check_test.go)
 - [試験用手順書（受注運用）](../../testdata/operations-manual/order-entry/order-entry.ops.md)\n- [試験用手順書（帳票運用）](../../testdata/operations-manual/report-issuance/report-issuance.ops.md)\n- [帳票媒体を宣言する試験Workspace](../../testdata/template-fill)\n- [試験用手順書（復旧運用）](../../testdata/operations-manual/recovery/recovery.ops.md)
-- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)\n- [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)\n- [帳票・媒体との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8153)\n- [復旧・結果不明との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8157)
+- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)\n- [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)\n- [帳票・媒体との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8153)\n- [復旧・結果不明との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8157)\n- [生成試験の実行のIssue](https://github.com/hat47x/tei-platform/issues/8187)
 - [SHO側の次段階（sho-composer #61）](https://github.com/hat47x/sho-composer/issues/61)
+
 
 
 
