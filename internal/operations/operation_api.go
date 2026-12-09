@@ -1,12 +1,15 @@
 package operations
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -77,13 +80,64 @@ type OperationAPI struct {
 	AuthorityLimits []string        `json:"authorityLimits"`
 }
 
-// apiPaths is always the empty OpenAPI paths object. It is a named type so the
-// JSON is `{}` rather than `null`: an absent `paths` would read as "not stated",
-// while an empty one reads as "stated, and nothing is bound".
-type apiPaths struct{}
+// apiPaths is the OpenAPI paths object: route -> method -> operation entry.
+// It marshals `{}` when no binding declares a route, so an empty object still
+// reads as "stated, and nothing is bound" rather than "not stated".
+type apiPaths map[string]APIPathItem
 
-// MarshalJSON writes the empty OpenAPI object.
-func (apiPaths) MarshalJSON() ([]byte, error) { return []byte("{}"), nil }
+// MarshalJSON writes `{}` instead of `null` when nothing is bound.
+func (p apiPaths) MarshalJSON() ([]byte, error) {
+	if len(p) == 0 {
+		return []byte("{}"), nil
+	}
+	// Map iteration order is not stable, so the routes are emitted in order.
+	routes := make([]string, 0, len(p))
+	for route := range p {
+		routes = append(routes, route)
+	}
+	sort.Strings(routes)
+	buf := &bytes.Buffer{}
+	buf.WriteByte('{')
+	for i, route := range routes {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		routeJSON, err := json.Marshal(route)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(routeJSON)
+		buf.WriteByte(':')
+		itemJSON, err := json.Marshal(p[route])
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(itemJSON)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// APIPathItem is one bound route's methods. The key is the verb in lower case,
+// as OpenAPI spells it.
+type APIPathItem map[string]APIOperationPath
+
+// APIOperationPath is one method's operation entry: which operation it runs and
+// which derived schemas answer it. No status codes are named: a business outcome
+// is not an HTTP status, and the mapping between them is not derived.
+type APIOperationPath struct {
+	OperationID  string         `json:"operationId"`
+	Description  string         `json:"description,omitempty"`
+	RequestBody  *APIPathBody   `json:"requestBody,omitempty"`
+	Responses    map[string]any `json:"responses"`
+	XTeiOutcomes []APIOutcome   `json:"x-tei-outcomes,omitempty"`
+}
+
+// APIPathBody is the request body: one JSON schema by reference.
+type APIPathBody struct {
+	Required bool           `json:"required"`
+	Content  map[string]any `json:"content"`
+}
 
 // APIInfo is the OpenAPI info block. Title and version come from the derived
 // operation, not from a hand-written document header.
@@ -181,7 +235,7 @@ func OperationAPIAuthorityLimits() []string {
 	return []string{
 		"operation-api-is-derived-from-the-operation-contract",
 		"openapi-document-is-not-execution-authority",
-		"http-path-and-method-are-not-derived",
+		"http-path-and-method-come-only-from-a-declared-http-api-binding",
 		"document-is-not-a-deployment-or-conformance-claim",
 		"document-is-not-owner-meaning-acceptance",
 	}
@@ -276,6 +330,44 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		AuthorityLimits: OperationAPIAuthorityLimits(),
 	}
 
+	// U13 candidate A: the capability's command pattern can declare how an
+	// external caller reaches it. When it does, the route, verb and body format
+	// stop being not-derived, and the secret name becomes the document's
+	// security statement — the value stays in the environment that declares it.
+	if bound := httpBindingForCapability(world, contract.Binding); bound != nil {
+		out.XTeiTransport = APITransport{
+			Binding:  bound.Entry,
+			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
+			Security: transportSecurityFor(bound.SecretRef),
+		}
+		out.Paths = apiPaths{bound.Route: APIPathItem{bound.Method: {
+			OperationID: contract.Operation,
+			Description: apiTitle(contract) + " (derived from the declared http-api binding)",
+			RequestBody: &APIPathBody{
+				Required: true,
+				Content: map[string]any{
+					"application/json": map[string]any{
+						"schema": map[string]any{
+							"$ref": "#/components/schemas/" + contract.Operation + apiRequestSchemaSuffix,
+						},
+					},
+				},
+			},
+			Responses: map[string]any{
+				"default": map[string]any{
+					"description": "the confirmed business outcomes of this operation",
+					"content": map[string]any{
+						"application/json": map[string]any{
+							"schema": map[string]any{
+								"$ref": "#/components/schemas/" + contract.Operation + apiResponseSchemaSuffix,
+							},
+						},
+					},
+				},
+			},
+		}}}
+	}
+
 	businessKey, err := localNames(contract.BusinessKey)
 	if err != nil {
 		return OperationAPI{}, err
@@ -368,6 +460,48 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		out.Unresolved = nil
 	}
 	return out, nil
+}
+
+// httpBindingForCapability returns the http-api binding the capability's command
+// pattern declares, or nil when none does. The pattern's interaction carries the
+// binding; the lookup reads the World rather than a second declaration, so a
+// pattern and a document cannot disagree about the route.
+func httpBindingForCapability(world ir.World, capabilityID string) *application.InteractionBinding {
+	if capabilityID == "" {
+		return nil
+	}
+	for i := range world.Applications {
+		for j := range world.Applications[i].Patterns {
+			pattern := &world.Applications[i].Patterns[j]
+			if pattern.Kind != application.PatternCommand || string(pattern.Capability) != capabilityID {
+				continue
+			}
+			if pattern.Interaction == nil {
+				continue
+			}
+			for k := range pattern.Interaction.Commands {
+				for _, binding := range pattern.Interaction.Commands[k].Bindings {
+					if binding.Entry == "http-api" {
+						found := binding
+						return &found
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// transportSecurityFor states the document's security claim. The name is the
+// resource secret's, carried as a scheme name; the value stays in the
+// environment. An operation without a secret stays not-derived: an empty
+// requirement would read as "no authentication needed", which a contract that
+// declares no scheme cannot support.
+func transportSecurityFor(secretRef string) string {
+	if secretRef == "" {
+		return OperationAPITransportBindingNotDerived
+	}
+	return secretRef
 }
 
 // contractFieldFor finds the contract field that describes one attribute,
@@ -774,7 +908,7 @@ func ApplicationAPIAuthorityLimits() []string {
 	return []string{
 		"application-api-is-derived-from-the-operation-surface-and-contracts",
 		"openapi-document-is-not-execution-authority",
-		"http-path-and-method-are-not-derived",
+		"http-path-and-method-come-only-from-a-declared-http-api-binding",
 		"document-is-not-a-deployment-or-conformance-claim",
 		"document-is-not-owner-meaning-acceptance",
 		"business-outcomes-are-not-http-status-codes",

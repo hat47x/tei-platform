@@ -121,7 +121,7 @@ func TestApplicationAPINamesNoHTTPRoute(t *testing.T) {
 	found := false
 	for _, limit := range doc.AuthorityLimits {
 		switch limit {
-		case "http-path-and-method-are-not-derived":
+		case "http-path-and-method-come-only-from-a-declared-http-api-binding":
 			found = true
 		case "business-outcomes-are-not-http-status-codes":
 			// A consumer that mapped `conflict` to 409 would have invented a
