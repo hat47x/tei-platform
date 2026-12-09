@@ -45,7 +45,6 @@
 | [`reference-solver-enumeration/`](../reference-solver-enumeration/) | Solver分野の最初の構造実証。宣言した整数変数のドメインを穷举列挙して制約を満たす割当の中から目的関数を最小化する。実行成功を最適性と同一視せず（TA-03 の教訓）、矛盾する制約は infeasible で返す。実 Solver Provider・混合整数計画・連続変数は未実装（#4660 TA-03） |
 | [`reference-statistics-sample/`](../reference-statistics-sample/) | 統計分野の最初の構造実証。宣言した観測の標本から記述統計（mean・stdDev・min・max）を手計算の独立Expectedと照合して返す。欠測（missing）と null を区別する——欠測は計算から除外し、null は解決を求める。facet カタログの統計族（DSF-12）の presence 要求を演算で実行する。実DB・推測統計は未実装（#4660 TA-04） |
 | [`reference-doe-full-factorial/`](../reference-doe-full-factorial/) | DOE分野の最初の構造実証。宣言した因子・水準・反復から全因子実験計画を生成し、ランダム化の種と実行順序を記録する。組合せ列挙と実験設計を区別する（TA-04 の教訓）。実 DOE Provider・ランダム化法の実装は未実装（#4660 TA-04） |
-| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量分野の最初の構造実証。宣言した変換係数だけで値を単位間で変換する——係数は基底型や単位名から推定しない。宣言されていない組合せ（mm→kg など）・非有限な値・ゼロ係数は拒否し、逆方向は宣言された順方向の係数から導出する。複合単位・実Providerは未実装（#4660 TA-05） |
 | [`reference-semantic-extension-catalog/`](../reference-semantic-extension-catalog/) | 意味拡張の登録・解決・検証 |
 | [`reference-subsystem-cud/`](../reference-subsystem-cud/) | 部分システムの登録・参照・更新・削除の境界確認 |
 | [`reference-tei-eki-contract/`](../reference-tei-eki-contract/) | TEIのJob・Flow設計がEKIのP0 OpenAPIで失う意味（`notBefore`・期限・effect_mode・資源制約など）を、実contractへの射影で検出する隔離した試験用の参照。実Provider・認可・実行層ではなく、外部contractの受理を示さない |
@@ -60,11 +59,10 @@
 | [`reference-transform-runtime-engine/`](../reference-transform-runtime-engine/) | 決定的な変換処理の実行例 |
 | [`reference-transform-runtime-engine-build/`](../reference-transform-runtime-engine-build/) | 変換実行基盤の構築確認 |
 | [`reference-transform-seed-builder/`](../reference-transform-seed-builder/) | 変換用の初期データを組み立てる処理 |
-| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量族の単位変換の参照実装（宣言された変換係数だけを使い、未宣言なら計算を拒否する） |
 | [`reference-xtea-control/`](../reference-xtea-control/) | X-TEAのSwingアプリとXeadServerを、AIが再現可能に操作する参照用テストインターフェース |
-| [`reference-unit-conversion/`](../reference-unit-conversion/) | 単位の換算を、宣言された換算係数でのみ行う読取り専用の参照実装（換算係数が宣言されていない換算と、単位種の異なる換算を拒否する） |
 | [`reference-xead-cross-view/`](../reference-xead-cross-view/) | Xeadの複数表示間の意味照合 |
 | [`reference-xead-source-adapter/`](../reference-xead-source-adapter/) | Xead資産を読むSource接続例 |
 | [`reference-xead-source-inspect/`](../reference-xead-source-inspect/) | Xead資産の読取り・調査補助 |
 | [`sei-resume-reference/`](../sei-resume-reference/) | SEI参照の再開条件と根拠の確認 |
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量分野の最初の構造実証。宣言した変換係数だけで値を単位間で変換する——係数は基底型や単位名から推定しない。宣言されていない組合せ（mm→kg など）・非有限な値・ゼロ係数は拒否し、逆方向は宣言された順方向の係数から導出する。複合単位・実Providerは未実装（#4660 TA-05） |
 
