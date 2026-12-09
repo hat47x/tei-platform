@@ -48,6 +48,9 @@ go run ./cmd/tei model catalog -workspace reference/workspace
         self.put("docs/getting-started.md", "Getting started")
         self.put("plan/design/TEI_PRODUCT_SKILL_HARNESS_BINDING_2026-11.md", "Design")
 
+    def read(self, path: Path) -> str:
+        return path.read_text(encoding="utf-8")
+
     def put(self, path: str, text: str) -> None:
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +70,26 @@ go run ./cmd/tei model catalog -workspace reference/workspace
 
     def test_missing_cli_read_only_declaration_is_rejected(self) -> None:
         p = self.root / "cmd/tei/cli_contract.go"
+        p.write_text(
+            self.read(p).replace('{Name: "version", Effect: "read-only"}', '{Name: "version", Effect: "write"}'),
+            encoding="utf-8",
+        )
+        self.has_error("CLI command missing or not read-only: version")
+
+    def test_migrated_declaration_file_is_scanned(self) -> None:
+        # The version row moved into the declaration file (order 4 of #6961);
+        # the checker must still find its effect there.
+        (self.root / "cmd/tei/cli_command_decl.go").write_text(
+            'versionCommandDecl = cliCommandDecl{\n\tName: "version",\n\tEffect: "read-only",\n}\n',
+            encoding="utf-8",
+        )
+        p = self.root / "cmd/tei/cli_contract.go"
+        p.write_text(
+            self.read(p).replace('{Name: "version", Effect: "read-only"}', ''),
+            encoding="utf-8",
+        )
+        errors = checker.check_repository(self.root)
+        self.assertFalse(any("version" in item for item in errors), errors)
         self.put(str(p.relative_to(self.root)), p.read_text().replace('"trace", Effect: "read-only"', '"trace", Effect: "write"'))
         self.has_error("missing or not read-only: trace")
 

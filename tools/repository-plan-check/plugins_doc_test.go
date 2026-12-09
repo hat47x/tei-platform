@@ -29,10 +29,18 @@ func TestPluginsDocNamesEveryAdvertisedPluginCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The migrated rows are declared once in cli_command_decl.go and published
+	// through <name>CommandDecl.record(); scan that file too.
+	declaration, declErr := os.ReadFile(filepath.Join("..", "..", "cmd", "tei", "cli_command_decl.go"))
+	if declErr == nil {
+		catalogue = append(catalogue, []byte("\n")...)
+		catalogue = append(catalogue, declaration...)
+	}
 
 	advertised := map[string]bool{}
 	for _, line := range strings.Split(string(catalogue), "\n") {
-		// The command table states each command as `Name: "..."`.
+		// The command table states each command as `Name: "..."`, and the
+		// declaration file states each migrated command the same way.
 		if !strings.Contains(line, "Name: \"") {
 			continue
 		}
