@@ -58,7 +58,7 @@ go run ./tools/reference-regulation-governance/cmd/tei-regulation-governance \
 | 事実 | 参照実装が読むもの | 不明にする条件 |
 | --- | --- | --- |
 | 期間内か | `asOf` と規程・例外の日付 | 始まりの日付が無い |
-| 例外が承認済みか | 承認日・承認者・承認role・失効日・申請者 | 承認roleが無い |
+| 例外が承認済みか | 承認日が開始以前・承認者・承認role・失効が承認以降 | 承認roleや開始日が無い |
 | 例外の範囲が一致するか | 例外の `scopeRef` と記録の `scopeRef` | どちらかが空 |
 
 **不明は「覆う」でも「義務が残る」でもありません。** 事実のどれかが読めないとき、
@@ -171,19 +171,30 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
   `"exception-covers"` です。
 - 上の evaluate / impact / preflight / lifecycle の数値は、実際にコマンドを
   実行して得た結果です。
+- **実PostgreSQLの行に対する受入**（#8017。このブランチで追加）:
+  `examples/regulation-governance` に database/persistence/relation-storage/
+  contract/query-realization/application/environment を足し、
+  `go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$'`
+  が、`tei desired-schema` のDDLとSeedを適用した使い捨てPostgreSQLから
+  `tei view -environment` で例外の行を読み、行別規則と2つの決定表の答えを
+  独立Expectedと照合する。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で
+  **PASS**。CI workflow
+  `.github/workflows/tei-regulation-governance-postgres-ci.yml` を追加したが、
+  **CIでの実行結果は未観測**。
 
 ### 検証していないこと
 
-- **実PostgreSQL・実Storeからの読み取り。** パケットは合成の記録です。実DBの行に
-  対して同じ決定表を当てる経路は、既存の `tei view -environment` と
-  Workspace の Application 定義が必要で、この参照実装は接続していません。
+- **参照実装の入力は合成パケットのまま。** 実DBの行を読む受入は Workspace 側の
+  `cmd/tei` 試験（#8017）が持つ。この参照実装は実DB・実Storeへ接続せず、実DBの
+  書込みもしない。
 - **実承認権限・実署名・実Hostの認可。** `approverRole` はパケットの文字で、
   組織図や権限ストアから解決していません。`Approval` record の署名も検証しません。
 - **製品CLIの新しいサブコマンド。** この参照実装は `tools/` の実行ファイルであり、
   `tei` のコマンド面を増やしていません。
 - **TEI規則の実行時評価。** preflight が読む記録の形（終了日の有無・日付の順序・
   職務分掌）は、モデルの規則が述べている制約を参照実装が記録に対して読み直した
-  ものです。`governance.rule` を実データへ当てる実行時経路は使っていません。
+  ものです。実DBの受入では行別規則の評価を製品の `tei view -environment` が行うが、
+  参照実装自身は `governance.rule` を実データへ当てる経路を使っていません。
   規則の意味の正本は `examples/regulation-governance` の `*.tei.md` と、
   製品の `tei validate` にある規則例の照合です。
 - **Consumerの実在・到達性。** binding の target は Workspace の宣言IDと照合しますが、
@@ -224,9 +235,9 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 
 | Issue | 内容 |
 | --- | --- |
-| [#8017](https://github.com/hat47x/tei-platform/issues/8017) | 規程・例外・承認の記録を実PostgreSQLから読み、適用範囲と例外被覆を実DB行で判定する |
+| [#8017](https://github.com/hat47x/tei-platform/issues/8017) | 規程・例外・承認の記録を実PostgreSQLから読み、適用範囲と例外被覆を実DB行で判定する。**このブランチで実装**（ローカルPASS、CI実行は未観測） |
 | [#8018](https://github.com/hat47x/tei-platform/issues/8018) | 例外・承認の付与/失効を既存Authorizer・現在Grantへ接続し、二重Authorityを作らない |
 | [#8019](https://github.com/hat47x/tei-platform/issues/8019) | 規程変更の影響分析を既存change-assuranceと共通の変更packetで接続する |
 | [#8020](https://github.com/hat47x/tei-platform/issues/8020) | 製品CLIで規程ガバナンスの問いを問える入口を決める |
 
-これらはこの参照実装の「未接続」を製品側へ引き渡す受入であり、実装済みではありません。
+#8018〜#8020 は製品側の未接続を引き渡す受入であり、実装済みではありません。

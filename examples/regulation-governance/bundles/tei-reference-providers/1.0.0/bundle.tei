@@ -1,0 +1,3 @@
+bundle tei.reference.providers v1.0.0 {
+    plugin tei.database.postgres ^1
+}
