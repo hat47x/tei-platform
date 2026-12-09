@@ -47,6 +47,7 @@
 | [`reference-provider-override-update/`](../reference-provider-override-update/) | 提供元定義の更新で案件側の上書き・追加を失わないよう、旧版・新版・案件を正本識別子ごとに比較し、`unchanged`/`applicable`/`conflict`/`unresolved`に分類する参照。名前の衝突と更新前への復帰を確認する（#2091） |
 | [`reference-query-input-nullability/`](../reference-query-input-nullability/) | Query入力のmissingと明示nullを区別し、NULL可否を契約で明示してSQL実行前に拒否する参照。一時PostgreSQLで許可NULL・省略・空文字・拒否を観測する（#2056） |
 | [`reference-quantity-arith/`](../reference-quantity-arith/) | 数量・単価・金額の単位・通貨・丸めの意味注釈を合成入力で検査する読取り専用の参照（#1705） |
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量の値を宣言された換算係数で2つの単位の間へ変換する読取り専用の参照。係数は宣言からのみ受け、単位種の違う変換（長さ→質量）は計算せず拒否する |
 | [`reference-read-consistency/`](../reference-read-consistency/) | 一回の導出評価の入力読取り整合・Snapshot保証・競合時の失敗境界を合成入力で判定する読取り専用の参照（#1708） |
 | [`reference-realization-compliance/`](../reference-realization-compliance/) | 規則が宣言する業務意味と実現の型・NULL方針・丸め・等価性の適合を合成fixtureで検査する読取り専用の参照（#1694） |
 | [`reference-regulation-governance/`](../reference-regulation-governance/) | 組織規程・業務方針・内部統制・適用範囲・期限付き例外・承認をTEIのData・Rule・決定表で書き、適用範囲と例外被覆の判断をモデルの決定表へ渡すread-onlyの参照。規程変更の影響分析、製品Validatorを使う事前検証、承認と失効の状態管理を同じパケットで実行する。合成パケットのみで、実DB・実承認権限・実署名は未接続 |
