@@ -492,6 +492,13 @@ func TestTheScreenClassifiesEveryOperationKindTheDerivationEmits(t *testing.T) {
 			if writes[kind] {
 				t.Errorf("WRITE_KINDS classifies read kind %q as a write", kind)
 			}
+		case "command":
+			// W3: a declared command's effect is unresolved, so the surface
+			// carries it human-gated and never as a write the panel offers
+			// to run.
+			if writes[kind] {
+				t.Errorf("WRITE_KINDS classifies the declared command %q as a write: its effect is unresolved", kind)
+			}
 		default:
 			if !writes[kind] {
 				t.Errorf("the derivation emits operation kind %q and WRITE_KINDS does not classify it as a write: an effect-declaring operation would be allowed to look unattended", kind)
@@ -525,6 +532,21 @@ func operationKindsInGo(t *testing.T, dir string) []string {
 			}
 			seen[kind] = true
 			out = append(out, kind)
+		}
+		// The declared rule (surface rule v2, W3) names its candidate kinds at
+		// the patternCandidate construction sites, and builds the operation ID
+		// from the candidate's kind variable — invisible to the operationID
+		// literal reader above. surface_declared.go is the only file that
+		// constructs declared candidates, so its kind literals are the
+		// declared vocabulary the screen must also classify.
+		if entry.Name() == "surface_declared.go" {
+			for _, kind := range matchQuoted(t, body, `kind:\s+"([a-z_]+)"`) {
+				if seen[kind] {
+					continue
+				}
+				seen[kind] = true
+				out = append(out, kind)
+			}
 		}
 	}
 	sort.Strings(out)
