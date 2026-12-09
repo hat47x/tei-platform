@@ -60,7 +60,7 @@
 
 - **Filter**: `status == "accepted"`。NULLの`status`は三値論理で`undecided`とし、**黙って除外しません**。集計には入れず、行の理由として残します。
 - **Convert**: `unit_price`を宣言した変換表の版（`rates-v1`）でJPYへ直します。rateは`(currency, rate)`の固定表で、**変換不能な通貨は拒否**し、0や空文字へ置換しません。
-- **Aggregate**: `customer`ごとの`quantity`合計と`amount`合計。**金額は十進固定小数点（scale 3）**で計算し、丸めは最後に一度だけ行います。合計の精度・丸めの時点を出力に宣言します。
+- **Aggregate**: `customer`ごとの`quantity`合計と`amount`合計。**金額は十進固定小数点（scale 3）**で計算し、丸めは最後に一度だけ行います。合計の精度・丸めの時点を出力に宣言します。**数量の合計はint64の範囲を検査します。** 行ごとの数量は`convert`が検査しますが、合計は別の値であり、行がすべて収まっていても合計が範囲を超え得ます。超えた合計はwrapさせず`unsupported: quantity-total`として拒否し、要約を公開しません（wrapした合計は別の数であり、和の主張にならないため）。チャンクのmergeも同じ境界を同じ語彙で拒否します。
 
 落とせない変換は`unsupported`として返します（`unsupported`を成功に丸めない）。
 

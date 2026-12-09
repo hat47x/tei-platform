@@ -67,6 +67,11 @@ type DialogueIndexEntry struct {
 	ParameterNames map[string]string `json:"parameterNames,omitempty"`
 	// DeferredSlots are supplied from the screen, not by speech.
 	DeferredSlots []string `json:"deferredSlots,omitempty"`
+	// Origin and OverriddenBy are copied from the operation surface so an
+	// entry says whether a declaration replaced the derived operation and
+	// which declaration did so. They are a reading, not execution authority.
+	Origin       string `json:"origin"`
+	OverriddenBy string `json:"overriddenBy,omitempty"`
 }
 
 // DialogueTargetAmbiguity is one target that more than one operation names.
@@ -164,6 +169,8 @@ func BuildDialogueIndex(world ir.World, applicationID core.CanonicalID, channelN
 			Operation:      operation.ID,
 			Kind:           operation.Kind,
 			Target:         operation.Target,
+			Origin:         operation.Origin,
+			OverriddenBy:   operation.OverriddenBy,
 			Phrase:         phrase,
 			PhraseDerived:  phrase != "",
 			Slots:          slots,

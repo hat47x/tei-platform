@@ -1,0 +1,14 @@
+namespace cases
+
+// OrderLine is the fixture for the authored-example baseline. The example table
+// in examples.tei.md states one expectation the rule does not agree with; that
+// disagreement is between the author and the evaluator, and the answer reports
+// it separately from the generated cases' verification.
+data OrderLine {
+    attribute orderLineId type std.identifier
+    attribute quantity type std.integer
+}
+
+validation cases.order_line.quantity_positive positive {
+    attribute cases.order_line.quantity
+}

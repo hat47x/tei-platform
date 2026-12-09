@@ -1,0 +1,13 @@
+namespace cases
+
+// OrderLine is the fixture for an example table whose expectations the
+// evaluator agrees with. One document writes two tables, so the answer must
+// count tables and documents separately.
+data OrderLine {
+    attribute orderLineId type std.identifier
+    attribute quantity type std.integer
+}
+
+validation cases.order_line.quantity_positive positive {
+    attribute cases.order_line.quantity
+}
