@@ -1,0 +1,146 @@
+package main
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// The HTML form of a read and the JSON form describe one read (§86). This test
+// runs the read the ordered-decision PostgreSQL test runs over the same
+// disposable database, and asks for the HTML form, so the page is rendered
+// from rows that came from a real database while ordered decisions are applied
+// beside the rules.
+//
+// What the page states, and what it does not: the destination page renders the
+// rules' answers and the decisions the read did not apply. It does not render
+// the decision tables' per-row answers (the JSON read states those, §89). So
+// the expectations here are about the page: it renders, it does not claim a
+// decision went unapplied when the JSON read applied it, and the undecided row
+// the JSON test states does not turn the page into a claim of an unapplied
+// decision either.
+
+func TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied(t *testing.T) {
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; the ordered decision real PostgreSQL read was not run")
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != "tei_browse_read_e2e" {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != "tei_browse_read_e2e" {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+
+	workspaceRoot := t.TempDir()
+	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), workspaceRoot)
+	writeOrderedDecisionSources(t, workspaceRoot)
+
+	binary := buildCLIForLifecycle(t)
+	ddl := runCLIProcessWithStreams(t, binary,
+		"desired-schema", "-workspace", workspaceRoot,
+		"-database", "sales_core", "-provider", "postgres", "-format", "sql",
+	)
+	if ddl.code != 0 {
+		t.Fatalf("desired-schema failed: code=%d stdout=%s stderr=%s", ddl.code, ddl.stdout, ddl.stderr)
+	}
+	for _, table := range []string{"public.orders", "public.order_lines"} {
+		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+			t.Fatalf("cannot reset %s: %v", table, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, table := range []string{"public.orders", "public.order_lines"} {
+			if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+				t.Errorf("cannot clean up %s: %v", table, err)
+			}
+		}
+	})
+	if _, err := db.Exec(ddl.stdout); err != nil {
+		t.Fatalf("cannot apply the generated DDL: %v", err)
+	}
+	for _, seed := range []string{"seed-orders.sql", "seed.sql"} {
+		content, err := os.ReadFile(filepath.Join("..", "..", "testdata", "destination-order-change", seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(content)); err != nil {
+			t.Fatalf("cannot seed %s: %v", seed, err)
+		}
+	}
+	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", workspaceRoot); validated.code != 0 {
+		t.Fatalf("the Workspace with the ordered decisions did not validate: %s%s", validated.stdout, validated.stderr)
+	}
+
+	// Order 1001: every line has a quantity, so both decisions are applied (the
+	// JSON test asserts this). The page renders the same read.
+	page := readOrderLinesHTMLWithDecisions(t, binary, workspaceRoot, "1001")
+	if !strings.Contains(page, "order_entry.order_lines") {
+		t.Fatalf("the page is not the read of the pattern:\n%s", excerptForTest(page, "order_entry"))
+	}
+	if strings.Contains(page, "当てなかった決定") {
+		t.Fatalf("the page claims a decision went unapplied, but both decisions were applied:\n%s",
+			excerptForTest(page, "当てなかった決定"))
+	}
+
+	// Order 1002: its line has quantity 7, which the earlier decision does not
+	// answer. The JSON read states the row undecided; the page renders the same
+	// read, and an undecided row is not an unapplied decision.
+	page1002 := readOrderLinesHTMLWithDecisions(t, binary, workspaceRoot, "1002")
+	if strings.Contains(page1002, "当てなかった決定") {
+		t.Fatalf("the page claims a decision went unapplied for order 1002, but the undecided row is the decision being applied:\n%s",
+			excerptForTest(page1002, "当てなかった決定"))
+	}
+
+	// A SQL NULL quantity is undecided through the JSON read (§90.4). The page
+	// renders the same read, and again the undecided row is not an unapplied
+	// decision.
+	if _, err := db.Exec("alter table public.order_lines alter column quantity drop not null"); err != nil {
+		t.Fatalf("cannot allow a null quantity in the disposable database: %v", err)
+	}
+	if _, err := db.Exec("update public.order_lines set quantity = null where order_line_id = 3"); err != nil {
+		t.Fatalf("cannot set quantity to null on line 3: %v", err)
+	}
+	nullPage := readOrderLinesHTMLWithDecisions(t, binary, workspaceRoot, "1001")
+	if strings.Contains(nullPage, "当てなかった決定") {
+		t.Fatalf("the page claims a decision went unapplied for a null quantity, but the undecided row is the decision being applied:\n%s",
+			excerptForTest(nullPage, "当てなかった決定"))
+	}
+}
+
+// readOrderLinesHTMLWithDecisions runs the same read the JSON test runs, and
+// asks for the HTML form, returning the page.
+func readOrderLinesHTMLWithDecisions(t *testing.T, binary, root, order string) string {
+	t.Helper()
+	got := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", root, "-application", "order_entry",
+		"-pattern", "order_entry.order_lines",
+		"-environment", "development", "-input", "order_id="+order,
+		"-format", "html",
+	)
+	if got.code != 0 {
+		t.Fatalf("order=%s: CLI failed: code=%d stdout=%s stderr=%s", order, got.code, got.stdout, got.stderr)
+	}
+	return got.stdout
+}
+
+// excerptForTest returns the lines of the page that surround a word, so a
+// failure names what the page actually said instead of printing the whole page.
+func excerptForTest(page, word string) string {
+	for _, line := range strings.Split(page, "\n") {
+		if strings.Contains(line, word) {
+			return line
+		}
+	}
+	return "(the word does not appear)"
+}
