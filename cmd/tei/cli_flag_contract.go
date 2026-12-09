@@ -64,6 +64,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"messages":        {"workspace"},
 	"source-index":    {"workspace", "subject-kind", "subject-id"},
 	"okf-bundle":      {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
+	"operations-manual": {"root", "workspace"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
 		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",
@@ -124,6 +125,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"trace":                                  {},
 	"source-index":                           {},
 	"okf-bundle":                             {},
+	"operations-manual":                      {},
 	"workspace-files":                        {},
 	"recipes":                                {},
 	"settings-sheets":                        {},
@@ -282,6 +284,9 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"okf-bundle": {
 		"root": true, "concept": true, "workspace": true,
 		"expected-bundle-revision": true,
+	},
+	"operations-manual": {
+		"root": true, "workspace": true,
 	},
 	"source-index": {
 		"workspace": true, "subject-kind": true, "subject-id": true,
