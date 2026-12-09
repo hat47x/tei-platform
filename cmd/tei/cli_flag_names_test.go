@@ -76,6 +76,7 @@ func TestAdvertisedFlagNamesAreTheAcceptedSet(t *testing.T) {
 		"operations-timeline": true,
 		"deployment-status":   true,
 		"artifact-status":     true,
+		"plugin-lock-status":  true,
 	}
 	for _, record := range commandCatalog().Commands {
 		if selfParsed[record.Name] {
@@ -109,6 +110,7 @@ func TestSelfParsedFlagNames(t *testing.T) {
 		"operations-timeline":      {nil, []string{"run-log", "effect-journal", "access-journal", "issue-log", "operation-log", "find-kind", "find"}},
 		"deployment-status":        {[]string{"environment"}, []string{"run", "current", "plugin-lock", "workspace", "world"}},
 		"artifact-status":          {[]string{"workspace", "application", "published"}, nil},
+		"plugin-lock-status":       {[]string{"environment", "plugin-lock"}, []string{"workspace", "world"}},
 	}
 	for name, expect := range want {
 		record := catalogRecord(t, name)
