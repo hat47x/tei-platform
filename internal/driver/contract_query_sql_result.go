@@ -5,6 +5,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/driver/queryresult"
+	"tei/internal/query"
 	"tei/internal/realization"
 )
 
@@ -17,8 +18,23 @@ func MapContractQuerySQLResult(
 	realizationDef realization.ContractQuerySQLRealization,
 	raw queryresult.RawResult,
 ) (ContractQueryResult, error) {
-	subject := "Contract Query SQL realization " + realizationDef.Identity()
-	mapped, err := queryresult.MapColumns(subject, realizationDef.ResultColumns, raw)
+	return MapContractQueryResultColumns(
+		"Contract Query SQL realization "+realizationDef.Identity(),
+		realizationDef.ResultColumns,
+		raw,
+	)
+}
+
+// MapContractQueryResultColumns applies an explicit raw column → Semantic
+// attribute mapping to an observed raw result. Every execution form that
+// returns a rowset (native SQL and a callable that returns one) uses this one
+// function, so the mapping rules cannot drift between forms.
+func MapContractQueryResultColumns(
+	subject string,
+	columns []query.ResultColumnMapping,
+	raw queryresult.RawResult,
+) (ContractQueryResult, error) {
+	mapped, err := queryresult.MapColumns(subject, columns, raw)
 	if err != nil {
 		return ContractQueryResult{}, err
 	}

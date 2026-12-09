@@ -6,6 +6,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	dbrealization "tei/internal/database/realization"
+	"tei/internal/dbcallexpr"
 	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/realization"
@@ -119,8 +120,27 @@ type DBRealizationCandidate struct {
 	ContractDrift realization.ContractDriftState `json:"contractDrift"`
 	// AssetRevision is the declared revision, or omitted when none is
 	// declared. It is a declaration, not an observation of the object.
-	AssetRevision string   `json:"assetRevision,omitempty"`
-	Reasons       []string `json:"reasons,omitempty"`
+	AssetRevision string `json:"assetRevision,omitempty"`
+	// Invocation is the rendered call text for a callable form, or the reason
+	// the provider/form cannot render one yet. It is a rendering, not an
+	// execution, and it never contains runtime values.
+	Invocation *DBRealizationInvocation `json:"invocation,omitempty"`
+	Reasons    []string                 `json:"reasons,omitempty"`
+}
+
+// DBRealizationInvocation is the read-only rendering of how a callable
+// realization would be invoked. CallText carries named placeholders only.
+type DBRealizationInvocation struct {
+	SchemaVersion string                       `json:"schemaVersion"`
+	Effect        string                       `json:"effect"`
+	Provider      environment.DatabaseProvider `json:"provider"`
+	Object        string                       `json:"object,omitempty"`
+	ArgumentOrder []string                     `json:"argumentOrder,omitempty"`
+	CallText      string                       `json:"callText,omitempty"`
+	Limits        []string                     `json:"limits,omitempty"`
+	// Reasons names why no call text was rendered. A rendering failure is not a
+	// reason to select another form or provider.
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 // DBRealizationWorkspace reads a Workspace and derives the realization plan.
@@ -160,6 +180,7 @@ func DeriveDBRealizationPlans(w ir.World, databaseFilter, queryFilter, providerF
 			"contract-drift-unbound-is-not-current",
 			"a-supported-provider-capability-row-is-not-evidence-that-a-specific-database-was-reached",
 			"performance-is-not-measured-here-and-a-form-choice-is-not-a-performance-claim",
+			"rendering-the-call-text-is-not-executing-it",
 		},
 	}
 	out.Declarations.Databases = len(w.Databases)
@@ -382,7 +403,32 @@ func dbRealizationCandidateForCallable(callableRealization realization.ContractQ
 	}
 	candidate.Status = DBRealizationCandidateDeclared
 	candidate.Reasons = []string{"no-callable-executor-is-composed-in-this-binary"}
+	candidate.Invocation = renderDBRealizationInvocation(callableRealization)
 	return candidate
+}
+
+// renderDBRealizationInvocation renders the call text for a declared callable
+// realization, or records why this provider/form cannot render one yet. The
+// renderer does not connect, read the object signature or execute.
+func renderDBRealizationInvocation(callableRealization realization.ContractQueryCallableRealization) *DBRealizationInvocation {
+	invocation, err := dbcallexpr.Render(callableRealization.Provider, callableRealization)
+	if err != nil {
+		return &DBRealizationInvocation{
+			SchemaVersion: dbcallexpr.SchemaVersion,
+			Effect:        dbcallexpr.Effect,
+			Provider:      callableRealization.Provider,
+			Reasons:       []string{"call-text-rendering-unsupported: " + err.Error()},
+		}
+	}
+	return &DBRealizationInvocation{
+		SchemaVersion: invocation.SchemaVersion,
+		Effect:        invocation.Effect,
+		Provider:      invocation.Provider,
+		Object:        invocation.Object,
+		ArgumentOrder: invocation.ArgumentOrder,
+		CallText:      invocation.CallText,
+		Limits:        invocation.Limits,
+	}
 }
 
 func newDBRealizationCandidate(target realization.ContractQueryTarget, provider environment.DatabaseProvider, form realization.DBExecutionForm, callable *realization.ContractQueryCallable) DBRealizationCandidate {
@@ -426,12 +472,16 @@ func decideDBRealizationPlan(target realization.ContractQueryTarget, provider en
 	sort.Slice(plan.Candidates, func(i, j int) bool { return plan.Candidates[i].Identity < plan.Candidates[j].Identity })
 	var executable []DBRealizationCandidate
 	var declared []DBRealizationCandidate
+	allCandidatesMissContract := len(plan.Candidates) > 0
 	for _, candidate := range plan.Candidates {
 		switch candidate.Status {
 		case DBRealizationCandidateExecutable:
 			executable = append(executable, candidate)
 		case DBRealizationCandidateDeclared:
 			declared = append(declared, candidate)
+		}
+		if !hasCandidateReason(candidate, "contract-not-found") {
+			allCandidatesMissContract = false
 		}
 	}
 	switch {
@@ -450,9 +500,27 @@ func decideDBRealizationPlan(target realization.ContractQueryTarget, provider en
 	case len(declared) > 0:
 		plan.Status = DBRealizationPlanDeclaredOnly
 		plan.Reasons = []string{"only-callable-forms-are-declared-and-this-binary-has-no-callable-executor"}
+	case allCandidatesMissContract:
+		// The declarations name a Contract Query this World does not define.
+		// Reporting the plan as "none" would hide which declaration is
+		// unresolvable; the status names it and the candidates keep the detail.
+		plan.Status = DBRealizationPlanContractNotFound
+		plan.Reasons = []string{"contract-not-found"}
 	default:
 		plan.Status = DBRealizationPlanNone
 		plan.Reasons = []string{"no-valid-realization-for-the-target-and-provider"}
 	}
 	return plan
+}
+
+// hasCandidateReason reports whether a candidate's reasons name the given code,
+// comparing whole reason entries so "contract-not-found" is not matched inside
+// "invalid-contract-mapping: contract-not-found".
+func hasCandidateReason(candidate DBRealizationCandidate, code string) bool {
+	for _, reason := range candidate.Reasons {
+		if reason == code {
+			return true
+		}
+	}
+	return false
 }

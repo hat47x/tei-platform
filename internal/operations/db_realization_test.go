@@ -43,7 +43,7 @@ func dbRealizationPlanFixture() ir.World {
 	callableRealization := realization.ContractQueryCallableRealization{
 		Target:        sqlRealization.Target,
 		Provider:      environment.ProviderPostgres,
-		Form:          realization.DBExecutionFormStoredProcedure,
+		Form:          realization.DBExecutionFormDatabaseFunction,
 		Callable:      realization.ContractQueryCallable{Schema: "customer_api", Name: "find_customer"},
 		Inputs:        sqlRealization.Inputs,
 		ResultColumns: sqlRealization.ResultColumns,
@@ -117,8 +117,48 @@ func TestDBRealizationPlanDeclaresCallableOnlyAsNotExecutable(t *testing.T) {
 	if plan.Selected != nil {
 		t.Fatalf("a declared callable was selected for execution: %#v", plan.Selected)
 	}
-	if len(plan.Candidates) != 1 || plan.Candidates[0].Form != realization.DBExecutionFormStoredProcedure {
+	if len(plan.Candidates) != 1 || plan.Candidates[0].Form != realization.DBExecutionFormDatabaseFunction {
 		t.Fatalf("the declared callable is not reported: %#v", plan.Candidates)
+	}
+	invocation := plan.Candidates[0].Invocation
+	if invocation == nil {
+		t.Fatalf("a renderable postgres function carries no invocation rendering: %#v", plan.Candidates[0])
+	}
+	wantCallText := `SELECT * FROM "customer_api"."find_customer"("customer_id" => :customer_id)`
+	if invocation.CallText != wantCallText {
+		t.Fatalf("rendered call text changed:\n got: %s\nwant: %s", invocation.CallText, wantCallText)
+	}
+	if len(invocation.ArgumentOrder) != 1 || invocation.ArgumentOrder[0] != "customer_id" {
+		t.Fatalf("rendered argument order changed: %#v", invocation.ArgumentOrder)
+	}
+	if len(invocation.Limits) == 0 {
+		t.Fatalf("the invocation rendering states no limits")
+	}
+}
+
+// A provider or form the renderer does not cover is still a declared
+// realization; the plan names the rendering gap instead of selecting a
+// different provider or form.
+func TestDBRealizationPlanNamesUnsupportedCallTextRendering(t *testing.T) {
+	world := dbRealizationPlanFixture()
+	world.ContractQuerySQLRealizations = nil
+	world.ContractQueryCallableRealizations[0].Provider = environment.ProviderOracle
+	world.ContractQueryCallableRealizations[0].Form = realization.DBExecutionFormStoredProcedure
+
+	surface := DeriveDBRealizationPlans(world, "", "", "")
+	if len(surface.Plans) != 1 {
+		t.Fatalf("expected one plan, got %d", len(surface.Plans))
+	}
+	plan := surface.Plans[0]
+	if plan.Status != DBRealizationPlanDeclaredOnly {
+		t.Fatalf("a declared callable must not claim execution, got %s", plan.Status)
+	}
+	invocation := plan.Candidates[0].Invocation
+	if invocation == nil || len(invocation.Reasons) == 0 || invocation.CallText != "" {
+		t.Fatalf("an unsupported rendering was not named: %#v", invocation)
+	}
+	if !strings.Contains(strings.Join(invocation.Reasons, " "), "call-text-rendering-unsupported") {
+		t.Fatalf("the rendering gap reason changed: %#v", invocation.Reasons)
 	}
 }
 
@@ -241,8 +281,11 @@ func TestDBRealizationPlanReportsAContractThatDoesNotExist(t *testing.T) {
 		t.Fatalf("expected one plan, got %d", len(surface.Plans))
 	}
 	plan := surface.Plans[0]
-	if plan.Status == DBRealizationPlanSelected {
-		t.Fatalf("a realization whose contract is absent was selected")
+	if plan.Status != DBRealizationPlanContractNotFound {
+		t.Fatalf("a plan whose candidates all miss the contract must say contract-not-found, got %s", plan.Status)
+	}
+	if len(plan.Reasons) == 0 || plan.Reasons[0] != "contract-not-found" {
+		t.Fatalf("the contract gap was not named: %#v", plan.Reasons)
 	}
 	var rejected bool
 	for _, candidate := range plan.Candidates {

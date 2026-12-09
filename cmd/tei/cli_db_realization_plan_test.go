@@ -74,8 +74,8 @@ func TestDBRealizationPlanCommandWritesTheReadOnlySurface(t *testing.T) {
 	if plan.Selected != nil {
 		t.Fatalf("a plan without a Contract signature selected a realization: %#v", plan.Selected)
 	}
-	if plan.Status != "none" {
-		t.Fatalf("a plan without a Contract signature must be none, got %s", plan.Status)
+	if plan.Status != "contract-not-found" {
+		t.Fatalf("a plan without a Contract signature must say contract-not-found, got %s", plan.Status)
 	}
 	if len(plan.Candidates) != 1 || plan.Candidates[0].Form != "stored-procedure" {
 		t.Fatalf("the declared callable is not reported: %#v", plan.Candidates)
