@@ -36,7 +36,7 @@ func TestLoadContractQuerySQLRealizationSeparatesAuthoringAndNativeSQLSources(t 
 	}
 
 	result := Result{Sources: map[string]SourceLocation{}, sourceSnapshotRoot: root, sourceSnapshot: map[string][]byte{}}
-	if err := loadContractQuerySQLRealizations(root, &result); err != nil {
+	if err := loadContractQueryRealizations(root, &result); err != nil {
 		t.Fatalf("SQL realization sourceを読み込めません: %v", err)
 	}
 	if len(result.World.ContractQuerySQLRealizations) != 1 {
@@ -101,7 +101,7 @@ func TestLoadContractQuerySQLRealizationRejectsDuplicateIdentity(t *testing.T) {
 	}
 
 	result := Result{Sources: map[string]SourceLocation{}, sourceSnapshotRoot: root, sourceSnapshot: map[string][]byte{}}
-	err := loadContractQuerySQLRealizations(root, &result)
+	err := loadContractQueryRealizations(root, &result)
 	if err == nil || !strings.Contains(err.Error(), "already defined") || !strings.Contains(err.Error(), "master_data/master_data.customer/find_by_id/sql/oracle") {
 		t.Fatalf("multiple SQL realizations were allowed to coexist ambiguously for the same target + provider: %v", err)
 	}

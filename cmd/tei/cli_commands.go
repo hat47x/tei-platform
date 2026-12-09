@@ -27,6 +27,7 @@ var acceptedCommands = []string{
 	"database-compatibility",
 	"database-reconcile",
 	"db-introspect",
+	"db-realization-plan",
 	"dbcheck",
 	"decide",
 	"decisions",
@@ -446,6 +447,17 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
 			return out.String()
 		}
+		if command == "db-realization-plan" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \toptional database canonical ID; narrows the answer to that database\n")
+			fmt.Fprintf(&out, "  -query string\n    \toptional query name, or a full database/contract/query identity\n")
+			fmt.Fprintf(&out, "  -provider string\n    \toptional database provider; narrows the answer to that provider\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates, for each declared Contract Query and provider, which realization forms exist\n(native SQL, stored procedure, database function), which one a caller must select, and\nwhy any other candidate is not selectable. A rejected candidate carries its reason;\na plan never falls back to another form or provider.\nThis is a declaration-level plan: no connection is opened, no procedure or function is\ncalled, no SQL runs, and no performance is measured. A callable form is reported as\ndeclared-not-executable while this binary composes no callable executor, and an\nunbound contract revision is not read as current.\n")
+			return out.String()
+		}
 		if command == "external-candidates" {
 			var args externalCandidatesCLIArgs
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
@@ -652,6 +664,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"data-linkage":                      {"application", "out", "workspace"},
 	"database-compatibility":            {"application", "deployment", "state"},
 	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
+	"db-realization-plan":               {"database", "out", "provider", "query", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},

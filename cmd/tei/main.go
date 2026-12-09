@@ -1811,6 +1811,12 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "db-realization-plan":
+		if err := runDBRealizationPlanCommand(*workspacePath, *databaseID, *queryID, *providerName, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "database-compatibility":
 		validateOrExit(w)
 		if *applicationID == "" {

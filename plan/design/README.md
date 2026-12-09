@@ -29,6 +29,7 @@
 
 | 文書 | 対象 |
 | --- | --- |
+| [`DB_REALIZATION_EXPANSION_2026-12.md`](DB_REALIZATION_EXPANSION_2026-12.md) | 標準のDatabase Contract Queryをnative SQL・既存ストアドプロシージャ・既存DB関数へ展開する実行形の契約。実行形ごとのidentity、写像の意味保存、既存DB資産の本文を書き換えない再利用、`ContractSignature`によるcurrent／stale／unboundの保守判定、暗黙fallbackの禁止、性能を宣言と実測に分ける境界を定める。`tei db-realization-plan`の読み取り専用切片が動く（callableの実行は未実装。[#1121](https://github.com/hat47x/tei-platform/issues/1121)・[#2622](https://github.com/hat47x/tei-platform/issues/2622)・[#4120](https://github.com/hat47x/tei-platform/issues/4120)） |
 | [`REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md`](REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md) | 帳票・Excel・PDF・印刷・書籍を、解決済み投影から作る媒体中立の文書と二つの媒体Rendererへ分ける設計。改ページ・見出し繰返しは宣言を写し、空と未取得を区別し、書体が運べない文字は拒否する。`tei view -format xlsx\|pdf`の初版が動く（#3815/#1130/#5846/#3827/#5864、実装中）。 |
 | [`BOOK_LAYOUT_CONTRACT_2026-12.md`](BOOK_LAYOUT_CONTRACT_2026-12.md) | 書籍版面の付番（章・頁・目次・索引・奥付・継続）を一走りの版面計算から答える契約。三つの答えが食い違う構造を持たない。索引の印字と前付・柱、束ねの判断は未実装（#3815/#1130）。 |
 | [`DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md`](DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md) | 設計書・図・帳票・実ロード版・DB移行に加え、Web／API／一括取込の更新Intent、開示、NULL・省略、確定・採番同期の受入を既存Scenarioへつなぐ横断計画（実装前）。 |
