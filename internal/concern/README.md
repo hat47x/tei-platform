@@ -52,7 +52,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `internal/concern/hookwrap`は、既存の`hook.Implementation`（宣言済みフック本体）を変更せず包む。フック契約は記録を返さないため、必須記録のある計画でSinkが無ければ`New`が拒否する（必須記録を黙って落とさない）。認可を宣言する計画も拒否する（`CONCERN_AUTHORIZATION_CONFLICT`）。フック位相は認可判断を持たないため、そこへ第二の認可Guardを置かない。`RefusalOutcome`を設定すると、**分類済みで効果不明でないGuard拒否（`CONCERN_GUARD_REFUSED`）だけ**を宣言済みの`hook.NotSatisfiedOutcomes`の名前へ写像できる。チェーン自身の設定不備（取引未設定など）は業務結末へ写像しない（語彙外の名前は既存Runnerが拒否し、写像で語彙を広げられない）。効果不明・LookupFirstの拒否は業務結末へ写像せず、失敗のまま返す。`CallingImplementation`のCallerは転送し、実装が持たない場合は`Run`へ落とす。フック位相のGuard拒否は既存`hook.Runner`が`HOOK_REJECTED`で包むため、Commandの結末名（`hook.NotSatisfiedOutcomes`の語彙）へは写らない。これは既存Runnerの契約であり、この基盤は変更しない。
 
-`tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。`-read`は取引を持たない読取境界に同じ基盤を適用する例で、既存境界が包まない場合はGuard拒否のコードと分類がそのまま残ることを示す。
+`tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。`-read`は取引を持たない読取境界に同じ基盤を適用する例で、既存境界が包まない場合はGuard拒否のコードと分類がそのまま残ることを示す。読取経路では既存の認証adapter（`legacyauth`）と既存の認可adapter（`legacyauthorization`）を**両方**Guardとして使い、viewerのbrowse許可・execute拒否を実Adapterの判断で示す（subjectはフラグで提示する参照実装）。
 
 `internal/concern/securityguard`は、既存の認証・認可capability adapter（`security.authenticate`／`security.authorize`の`capabilityinvoke.Adapter`）を`concern.Handler`にする。判断はadapterが行い、このパッケージは判定しない。正常な拒否は業務拒否（既定コード`CONCERN_AUTHENTICATION_DENIED`／`CONCERN_AUTHORIZATION_DENIED`）、判断を完了できない場合は技術的失敗（`CONCERN_SECURITY_DECISION_FAILED`）として区別する。`reference/legacy-auth`のfixtureを使った実Adapterの統合試験がある。
 

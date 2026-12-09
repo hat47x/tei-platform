@@ -209,13 +209,13 @@ func TestTheReadModeAppliesAuthenticationAndObserversWithoutATransaction(t *test
 		t.Fatalf("readRows = %d, want 2", output.ReadRows)
 	}
 	got := statuses(output)
-	for _, ID := range []string{"authentication", "read-audit", "read-metrics"} {
+	for _, ID := range []string{"authentication", "authorization", "read-audit", "read-metrics"} {
 		if got[ID] != "applied" {
 			t.Fatalf("%s status = %q, want applied", ID, got[ID])
 		}
 	}
-	if len(output.Records) != 3 {
-		t.Fatalf("records = %d, want one per declared contribution (3)", len(output.Records))
+	if len(output.Records) != 4 {
+		t.Fatalf("records = %d, want one per declared contribution (4)", len(output.Records))
 	}
 }
 
@@ -264,5 +264,61 @@ func TestTheReadModeCarriesTheLockedAccountReasonFromTheAdapter(t *testing.T) {
 	}
 	if !strings.Contains(output.Failure.Cause.Message, "account_locked") {
 		t.Fatalf("the adapter's locked-account reason is not in the message: %q", output.Failure.Cause.Message)
+	}
+}
+
+func TestTheReadModeAppliesTheExistingAuthorizationAdapter(t *testing.T) {
+	// The reference viewer may browse the recent orders.
+	if code, _, stderr := execute(t, "-read"); code != 0 {
+		t.Fatalf("run(-read) exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+
+	// The viewer may not execute of the submit_order resource: the existing
+	// authorization adapter refuses, and the read does not run.
+	code, output, _ := execute(t, "-read", "-subject", "subject-order-viewer", "-action", "execute", "-resource", "order_entry.submit_order")
+	if code != 1 {
+		t.Fatalf("run(-read viewer execute) exit = %d, want 1", code)
+	}
+	if output.Failure == nil {
+		t.Fatal("run(-read viewer execute) reported no failure")
+	}
+	if output.Failure.Code != "CONCERN_GUARD_REFUSED" {
+		t.Fatalf("failure code = %q, want CONCERN_GUARD_REFUSED", output.Failure.Code)
+	}
+	codes := causeCodes(output.Failure)
+	if !containsCode(codes, "CONCERN_AUTHORIZATION_DENIED") {
+		t.Fatalf("failure cause chain = %v, want the existing authorization adapter's denial", codes)
+	}
+	if !strings.Contains(output.Failure.Cause.Message, "not_authorized") {
+		t.Fatalf("the adapter's denial reason is not in the message: %q", output.Failure.Cause.Message)
+	}
+	if output.ReadRows != 0 {
+		t.Fatalf("readRows = %d, want 0: the authorization guard runs before the read", output.ReadRows)
+	}
+	got := statuses(output)
+	if got["authentication"] != "applied" {
+		t.Fatalf("authentication status = %q, want applied before authorization", got["authentication"])
+	}
+	if got["authorization"] != "refused" {
+		t.Fatalf("authorization status = %q, want refused", got["authorization"])
+	}
+	if got["read-audit"] != "not-reached" {
+		t.Fatalf("read-audit status = %q, want not-reached", got["read-audit"])
+	}
+}
+
+func TestTheReadModeAllowsTheEditorToExecuteTheSubmitResource(t *testing.T) {
+	code, output, stderr := execute(t, "-read", "-subject", "subject-order-editor", "-action", "execute", "-resource", "order_entry.submit_order")
+	if code != 0 {
+		t.Fatalf("run(-read editor execute) exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	got := statuses(output)
+	for _, ID := range []string{"authentication", "authorization", "read-audit", "read-metrics"} {
+		if got[ID] != "applied" {
+			t.Fatalf("%s status = %q, want applied", ID, got[ID])
+		}
+	}
+	if output.ReadRows != 2 {
+		t.Fatalf("readRows = %d, want 2", output.ReadRows)
 	}
 }
