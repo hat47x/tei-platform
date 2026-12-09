@@ -185,11 +185,25 @@ func runExecute(ctx context.Context, world ir.World, provider effectcommit.Provi
 	if !ok {
 		return decisionUnknown
 	}
+	invoker := newEffectInvoker(world, provider, prepared, authorized)
+	_, err := invoker.Invoke(ctx, command.Request{
+		Application: effectApplication,
+		Pattern:     core.CanonicalID(pattern),
+		Capability:  core.CanonicalID(prepared.Capability),
+		Inputs:      map[string]string{input: "EX-1"},
+	})
+	return classify(err)
+}
+
+// newEffectInvoker composes the product command boundary around the effect
+// executor. The command boundary keeps its own authorizer; a concern plan is
+// applied outside it (see the S4 acceptance), never in place of it.
+func newEffectInvoker(world ir.World, provider effectcommit.Provider, prepared effectRequest, authorized bool) command.Invoker {
 	allow := command.AllowListAuthorizer{core.CanonicalID(prepared.Capability)}
 	if !authorized {
 		allow = command.AllowListAuthorizer{}
 	}
-	invoker := command.Invoker{
+	return command.Invoker{
 		World:      world,
 		Authorizer: allow,
 		UnitOfWork: &command.MemoryUnitOfWork{},
@@ -202,13 +216,6 @@ func runExecute(ctx context.Context, world ir.World, provider effectcommit.Provi
 			Effect:          declaredEffect(prepared.Capability),
 		},
 	}
-	_, err := invoker.Invoke(ctx, command.Request{
-		Application: effectApplication,
-		Pattern:     core.CanonicalID(pattern),
-		Capability:  core.CanonicalID(prepared.Capability),
-		Inputs:      map[string]string{input: "EX-1"},
-	})
-	return classify(err)
 }
 
 // declaredEffect is the capability's declared effect, which the executor reports
