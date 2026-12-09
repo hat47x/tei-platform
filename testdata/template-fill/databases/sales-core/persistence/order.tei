@@ -1,0 +1,11 @@
+persist sales_core.order {
+    database sales_core
+    semantic sales.order
+    table public.orders
+
+    column sales.order.order_no -> order_no storage varchar required
+    column sales.order.item -> item storage varchar required
+    column sales.order.quantity -> quantity storage decimal required
+
+    primary-key sales.order.order_no
+}
