@@ -63,11 +63,17 @@ func runPlan(args []string) envelope {
 	fs.SetOutput(io.Discard)
 	sheetPath := fs.String("sheet", "", "path to the NFR sheet JSON file")
 	outPath := fs.String("out", "", "write the plan here instead of stdout")
+	workspaceRoot := fs.String("workspace", "", "optional TEI workspace whose environment must select the group")
+	environmentID := fs.String("environment", "", "environment of -workspace whose selection is checked")
 	if err := fs.Parse(args); err != nil {
 		return failEnvelope("plan", refuse("INVALID_ARGUMENT", "%v", err))
 	}
 	if *sheetPath == "" {
 		return failEnvelope("plan", refuse("INVALID_ARGUMENT", "plan needs -sheet"))
+	}
+	selection, err := selectionFor(*workspaceRoot, *environmentID, groupTargets)
+	if err != nil {
+		return failEnvelope("plan", err)
 	}
 	raw, source, err := readSource(*sheetPath)
 	if err != nil {
@@ -90,17 +96,18 @@ func runPlan(args []string) envelope {
 			return failEnvelope("plan", err)
 		}
 		return envelope{SchemaVersion: cliSchemaVersion, OK: true, Command: "plan", Result: planResult{
-			PlanPath: *outPath, PlanFingerprint: fingerprint, Plan: plan,
+			PlanPath: *outPath, PlanFingerprint: fingerprint, Plan: plan, Selection: selectionString(selection),
 		}}
 	}
 	return envelope{SchemaVersion: cliSchemaVersion, OK: true, Command: "plan", Result: planResult{
-		PlanFingerprint: fingerprint, Plan: plan,
+		PlanFingerprint: fingerprint, Plan: plan, Selection: selectionString(selection),
 	}}
 }
 
 type planResult struct {
 	PlanPath        string `json:"planPath,omitempty"`
 	PlanFingerprint string `json:"planFingerprint"`
+	Selection       string `json:"selection,omitempty"`
 	Plan            Plan   `json:"plan"`
 }
 
@@ -174,11 +181,17 @@ func runGenerate(args []string) envelope {
 	target := fs.String("target", "", "target profile: aws, gcp or onprem")
 	generator := fs.String("generator", "", "generator id: cloudformation, cdk, terraform or onprem-manifest")
 	outDir := fs.String("out", "", "directory for the generated files and record.json")
+	workspaceRoot := fs.String("workspace", "", "optional TEI workspace whose environment must select the group")
+	environmentID := fs.String("environment", "", "environment of -workspace whose selection is checked")
 	if err := fs.Parse(args); err != nil {
 		return failEnvelope("generate", refuse("INVALID_ARGUMENT", "%v", err))
 	}
 	if *planPath == "" || *target == "" || *generator == "" || *outDir == "" {
 		return failEnvelope("generate", refuse("INVALID_ARGUMENT", "generate needs -plan, -target, -generator and -out"))
+	}
+	selection, err := selectionFor(*workspaceRoot, *environmentID, groupTargets, groupGenerators)
+	if err != nil {
+		return failEnvelope("generate", err)
 	}
 	plan, err := readPlanFile(*planPath)
 	if err != nil {
@@ -192,13 +205,14 @@ func runGenerate(args []string) envelope {
 		return failEnvelope("generate", err)
 	}
 	return envelope{SchemaVersion: cliSchemaVersion, OK: true, Command: "generate", Result: generateResult{
-		OutDir: *outDir, Record: record,
+		OutDir: *outDir, Record: record, Selection: selectionString(selection),
 	}}
 }
 
 type generateResult struct {
-	OutDir string `json:"outDir"`
-	Record Record `json:"record"`
+	OutDir    string `json:"outDir"`
+	Selection string `json:"selection,omitempty"`
+	Record    Record `json:"record"`
 }
 
 func runImport(args []string) envelope {
@@ -207,11 +221,17 @@ func runImport(args []string) envelope {
 	format := fs.String("format", "", "importer id: cloudformation, terraform or onprem-inventory")
 	file := fs.String("file", "", "local saved file to read")
 	outPath := fs.String("out", "", "write the observation here instead of stdout")
+	workspaceRoot := fs.String("workspace", "", "optional TEI workspace whose environment must select the group")
+	environmentID := fs.String("environment", "", "environment of -workspace whose selection is checked")
 	if err := fs.Parse(args); err != nil {
 		return failEnvelope("import", refuse("INVALID_ARGUMENT", "%v", err))
 	}
 	if *format == "" || *file == "" {
 		return failEnvelope("import", refuse("INVALID_ARGUMENT", "import needs -format and -file"))
+	}
+	selection, err := selectionFor(*workspaceRoot, *environmentID, groupImporters)
+	if err != nil {
+		return failEnvelope("import", err)
 	}
 	importer, err := FindImporter(*format)
 	if err != nil {
@@ -226,7 +246,7 @@ func runImport(args []string) envelope {
 		return failEnvelope("import", err)
 	}
 	observation.Source = source
-	result := importResult{Observation: observation, Format: observation.Format}
+	result := importResult{Observation: observation, Format: observation.Format, Selection: selectionString(selection)}
 	if *outPath != "" {
 		rawObservation, encodeErr := canonicalJSON(observation)
 		if encodeErr != nil {
@@ -243,5 +263,6 @@ func runImport(args []string) envelope {
 type importResult struct {
 	OutPath     string      `json:"outPath,omitempty"`
 	Format      string      `json:"format"`
+	Selection   string      `json:"selection,omitempty"`
 	Observation Observation `json:"observation"`
 }

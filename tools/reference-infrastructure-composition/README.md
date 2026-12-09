@@ -24,6 +24,11 @@ go run ./tools/reference-infrastructure-composition import \
 
 go run ./tools/reference-infrastructure-composition reconcile \
   -plan /tmp/plan.json -observation /tmp/legacy-observation.json -target aws
+
+# TEIの環境がこの群を選んでいるかを、各コマンドで確かめる
+go run ./tools/reference-infrastructure-composition generate \
+  -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf \
+  -workspace examples/infrastructure-composition -environment development
 ```
 
 出力はどの副コマンドも`tei.cli.infrastructure-composition/v0`の封筒で返します。成功は`ok:true`、拒否は`ok:false`と閉じた`error.code`です。生成は出力先へファイルと`record.json`を書き、**record が名指すファイルを読み戻して digest を照合した後**にだけ record を書きます。
@@ -105,6 +110,7 @@ go run ./tools/reference-infrastructure-composition reconcile \
 - 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
 - 既存のCloudFormation・Terraform・オンプレ台帳が、未知の型・構文・役割を`unresolved`に残すこと
 - `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
+- `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
 
 ## 何を確かめていないか
@@ -118,4 +124,6 @@ go run ./tools/reference-infrastructure-composition reconcile \
 
 このスライスは`describe`で、対象・生成器・取り込み器・図形式の一覧を返します。呼び手はその中から**明示的に**組を選び、無い組は拒否されます。**暗黙の代替はしません。**
 
-TEIの側では、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)が三つの`runtime process`プラグインと一つの`bundle`を宣言し、`development`環境がbundleを選び、`minimal`環境は何も選びません。`tei validate`は両方で`ok`、`plugin-resolve`も両方で成功します。**このことは、TEIの実行時がこの群を呼ぶことを意味しません。** 現在の`CapabilityKind`は閉じた七値であり、生成・取り込みを指す種別が無いため、呼出しはこのスライスのCLIと`serve`が担います。種別の追加は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)の「未実装」に分けてあります。
+`-workspace`と`-environment`を両方渡すと、各コマンドは**TEI自身のプラグイン解決**（`internal/plugin`の`ResolveEnvironment`）で、その環境が群のプラグインを選んでいるかを確かめます。選ばれていない群を使うと`SELECTION_GROUP_NOT_SELECTED`で拒否し、片方だけを渡すと`SELECTION_INCOMPLETE`で拒否します。どちらも渡さなければ、単独利用として選択検査をしません。**この検査は選択の確認であり、実行権限でも配備の許可でもありません。**
+
+TEIの側では、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)が三つの`runtime process`プラグインと一つの`bundle`を宣言し、`development`環境がbundleを選び、`minimal`環境は何も選びません。`development`では三つの群を使え、`minimal`では三つとも`SELECTION_GROUP_NOT_SELECTED`になります。**このことは、TEIの実行時がこの群を呼ぶことを意味しません。** 現在の`CapabilityKind`は閉じた七値であり、生成・取り込みを指す種別が無いため、呼出しはこのスライスのCLIと`serve`が担います。種別の追加は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)の「未実装」に分けてあります。

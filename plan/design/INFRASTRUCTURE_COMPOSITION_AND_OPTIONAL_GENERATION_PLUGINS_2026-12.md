@@ -26,6 +26,7 @@
 | `internal/deployment`の配備意図（`application-start`など） | 生成物は配備意図を実行しない。`record.json`が「生成はビルドでも配備でもない」と明示する |
 | `internal/resource`のsecret・network・filesystem Binding | 秘密の置き場所は宣言表の仕組み名まで。値・注入・更新は扱わない |
 | `internal/externalanalysis`・`internal/adoption`の取込み | 同じ形（固定バイト・型付き中間・`unresolved`・権威限界）を踏襲する。第二の取込み契約は作らない |
+| `internal/plugin`の`ResolveEnvironment` | 群の選択確認にだけ使う。第二の選択器を作らない。解決の拒否コードは書き換えない |
 | `docs/product-quality-architecture.md`のQuality Envelope | 判定語を借りるが、新しい要件ID・固定の品質スキーマは作らない |
 | [ADR-0032](../adr/0032-composition-kernel-replacement.md)のContract中心合成 | 本稿はCapabilityKindを増やさない。増やす判断は#951/#2044の担当 |
 
@@ -84,6 +85,8 @@
 
 計画と観測の突き合わせ（`reconcile`）は**区分だけ**で行う。各配置は`candidate`（同じ区分の資産が観測にある）または`absent`（観測のバイト列に無い）であり、`present`とは言わない。同一性・設定・関係・現在性は`notCompared`に列挙する。`absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではない。
 
+**群の選択はTEIの解決結果で確かめる。** `-workspace`と`-environment`を渡したとき、各コマンドは`internal/plugin`の`ResolveEnvironment`でその環境が群のプラグインを選んでいるかを確認し、選ばれていない群を`SELECTION_GROUP_NOT_SELECTED`で拒否する。このスライスはプラグインを第二の規則で選ばない。**確認できるのは選択であり、実行権限・配備の許可ではない。**
+
 ## 6. 決定性と来歴
 
 - 構成案の`planFingerprint`は、読み元のパスを含めない。同じバイト列を別パスから読んだ二つの計画は同じ指紋になる（`TestPlanFingerprintIsStableAcrossPaths`）。
@@ -101,13 +104,14 @@
 - `TestWriteArtifactsRecordsAndReadsBack`：読み戻し照合の後に`record.json`を書くこと。
 - `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割を残すこと。
 - `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、対象・区分の拒否。
+- `TestLoadSelectionReadsTheDeclaredGroup`・`TestSelectionWithoutGroupRefusesEveryGroup`・`TestGenerateUsesTheEnvironmentSelection`・`TestGroupPluginIdentifiersMatchTheExampleDeclarations`：TEIの解決結果による群の選択確認、未選択環境の拒否、識別子の一致。
 - `TestExampleWorkspaceDeclaresAnOptionalGroup`：三つの`runtime process`プラグイン・一つの`bundle`・`development`が選択し`minimal`が何も選ばないこと。
 
 **実環境で確かめたこと（この変更の時点）。** `tei validate -workspace examples/infrastructure-composition`は`ok`。`tei plugin-resolve`は`development`で三つを解決し、`minimal`で`plugins: null`を返す。**これは作業領域の宣言が任意であることの確認であり、TEIの実行時がこの群を呼ぶことの確認ではない。**
 
 **未実装。**
 
-1. **TEIの実行時経路への接続。** 現在の`CapabilityKind`は閉じた七値（[`internal/plugin/model.go`](../../internal/plugin/model.go)）であり、生成・取り込み・対象プロファイルを指す種別が無い。呼出しはスライスのCLIと`serve`が担う。種別の追加は[ADR-0032](../adr/0032-composition-kernel-replacement.md)の「固定CapabilityKindの将来制約」と#951/#2044の判断を要する。
+1. **TEIの実行時経路への接続。** 選択の確認は`internal/plugin`の解決結果を使うが、群の呼出し（生成・取り込み）はスライスのCLIと`serve`が担う。現在の`CapabilityKind`は閉じた七値（[`internal/plugin/model.go`](../../internal/plugin/model.go)）であり、生成・取り込み・対象プロファイルを指す種別が無い。種別の追加は[ADR-0032](../adr/0032-composition-kernel-replacement.md)の「固定CapabilityKindの将来制約」と#951/#2044の判断を要する。
 2. **生成物の妥当性。** `aws cloudformation validate-template`・`terraform validate`・`cdk synth`・`terraform plan`は未実行。生成物は骨格であり、配備可能ではない。
 3. **取り込みの広さ。** Terraformは行単位の部分集合であり、HCL全体・変数展開・参照解決・状態ファイルは読まない。CloudFormationは`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
 4. **実測。** 可用性・スループット・費用の実測は無い。RQ-024が求める測定条件（Target/Provider/Toolchain、負荷、cache、p50/p95）を扱わない。

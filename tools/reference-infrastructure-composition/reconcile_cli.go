@@ -17,11 +17,17 @@ func runReconcile(args []string) envelope {
 	observationPath := fs.String("observation", "", "path to an observation JSON file a previous import wrote")
 	target := fs.String("target", "", "target profile to compare: aws, gcp or onprem")
 	outPath := fs.String("out", "", "write the report here instead of stdout")
+	workspaceRoot := fs.String("workspace", "", "optional TEI workspace whose environment must select the group")
+	environmentID := fs.String("environment", "", "environment of -workspace whose selection is checked")
 	if err := fs.Parse(args); err != nil {
 		return failEnvelope("reconcile", refuse("INVALID_ARGUMENT", "%v", err))
 	}
 	if *planPath == "" || *observationPath == "" || *target == "" {
 		return failEnvelope("reconcile", refuse("INVALID_ARGUMENT", "reconcile needs -plan, -observation and -target"))
+	}
+	selection, err := selectionFor(*workspaceRoot, *environmentID, groupTargets, groupImporters)
+	if err != nil {
+		return failEnvelope("reconcile", err)
 	}
 	plan, err := readPlanFile(*planPath)
 	if err != nil {
@@ -35,7 +41,7 @@ func runReconcile(args []string) envelope {
 	if err != nil {
 		return failEnvelope("reconcile", err)
 	}
-	result := reconcileResult{Report: report, OutPath: *outPath}
+	result := reconcileResult{Report: report, OutPath: *outPath, Selection: selectionString(selection)}
 	if *outPath != "" {
 		rawReport, encodeErr := canonicalJSON(report)
 		if encodeErr != nil {
@@ -50,8 +56,9 @@ func runReconcile(args []string) envelope {
 
 // reconcileResult wraps the report for the CLI envelope.
 type reconcileResult struct {
-	OutPath string          `json:"outPath,omitempty"`
-	Report  ReconcileReport `json:"report"`
+	OutPath   string          `json:"outPath,omitempty"`
+	Selection string          `json:"selection,omitempty"`
+	Report    ReconcileReport `json:"report"`
 }
 
 // handleServeReconcile answers one protocol reconcile request. It decodes both

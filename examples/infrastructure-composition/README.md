@@ -74,4 +74,5 @@ tei plugin-resolve -workspace examples/infrastructure-composition -environment m
 
 - `development`はbundleを選び、三つのプラグインが解決されます。
 - `minimal`は何も選びません。**プラグイン群が無くても作業領域は読め、検証も解決も成功します。**
+- スライスのCLIに`-workspace examples/infrastructure-composition -environment development`を渡すと、この解決結果を使って群の選択を確認できます。`minimal`を渡すと`SELECTION_GROUP_NOT_SELECTED`で拒否されます。
 - どちらの結果も、TEIの実行時がこの群を呼ぶことを意味しません。現在の`CapabilityKind`は閉じた七値であり、生成・取り込みを指す種別がありません。呼出しはこの例ではスライスのCLIが担います。
