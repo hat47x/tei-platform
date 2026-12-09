@@ -137,11 +137,11 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | callable executor境界（target+providerの完全一致で唯一のcallable realizationを選び、signature検証・parameter写像・result写像を行う） | 実装済み（試験だけ：合成Runnerで確認。product Read経路への組込みは未実装） |
 | PostgreSQL database functionのcall-text builder（named-argument・識別子検証） | 実装済み（試験だけ：呼出しtextの期待一致と注入拒否。実DBでは未実行） |
 | `tei db-realization-plan`のinvocation投影（call textまたは描画できない理由） | 実装済み（試験だけ） |
-| callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | **未実装**（executorとbuilderはbinary内にあるが、通常Readはまだcallableを選ばない） |
+| callable realizationをproduct Read経路から実行する組込み | 一部実装（既存Environment解決・明示Binding・Executor registryの境界までcallable executorで実行する合成試験が通る。`internal/driver/reference_contract_query_callable_environment_test.go`。product CLIのReadはまだSQL executorだけを登録する） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
-| `tei validate`でのstale宣言の保存拒否 | **未実装**（計画が読取り専用で状態を返す段階。保存を止めるか警告にするかはOwner判断） |
+| `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
 
 ## 9. 受入条件と独立Expected
 
@@ -157,6 +157,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 10. callable Executorは、同じtarget+providerにcallable realizationが**ちょうど一つ**あるときだけ実行し、複数ならerror、不在ならerror（別form・別providerへfallbackしない）。
 11. callable realizationのinput不足・禁止NULLはRunnerへ到達する前に拒否され、raw resultの列が宣言と一致しなければSemantic rowへ変換しない。
 12. `db-realization-plan`のinvocationは、宣言順のnamed argumentとnamed placeholderを描画し、**値をtextへ入れない**。描画できないprovider/formは理由を名指しし、別候補を選ばない。PostgreSQL procedureは`CALL`がrowsetを返さないため明示拒否する。
+13. 宣言した`contract-revision`が現在のContract signatureと違えば、`tei validate`は警告で両digestを名指しする（`CONTRACT_QUERY_SQL_REALIZATION_CONTRACT_REVISION_STALE`・`CONTRACT_QUERY_CALLABLE_REALIZATION_CONTRACT_REVISION_STALE`）。宣言が無い場合は警告しない（unboundはdriftではない）。
+14. 既存Environment解決・明示Executor Binding・Executor registryの境界から、callable executorをSQL executorの代わりに注入してContract Queryを実行でき、target・parameter・result mapping・Payloadが保存される（合成Runner。実DBは呼ばない）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
