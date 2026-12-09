@@ -53,20 +53,20 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 | --- | --- |
 | `components[]` | アプリケーションの処理単位。`kind`は`service`・`worker`・`scheduler`だけ |
 | `stores[]` | 保存先。`kind`は`relational`・`object`・`cache`だけ |
-| `requirements[]` | 非機能要件。`category`は`availability`・`data-residency`・`secret-storage`・`throughput`・`observability`・`audit-retention`だけ |
+| `requirements[]` | 非機能要件。`category`は`availability`・`data-residency`・`secret-storage`・`throughput`・`observability`・`audit-retention`・`backup`だけ |
 | `requiredTargets[]` | 必ず成立させたい対象。空なら拒否する。**このスライスは対象を選ばない** |
 
-要件の`statement`は散文です。数値が要る区分では、書かれた最初の数値を読みます。数値が無ければ推測せず`unresolved`にします。`observability`と`audit-retention`は仕組みの宣言だけを見ます。**監査記録の保存先・保持期間の実値はこのスライスでは扱いません。**
+要件の`statement`は散文です。数値が要る区分では、書かれた最初の数値を読みます。数値が無ければ推測せず`unresolved`にします。`observability`・`audit-retention`・`backup`は仕組みの宣言だけを見ます。**監査記録の保存先・保持期間、backupの復旧目標の実値はこのスライスでは扱いません。**
 
 ### 対象の宣言表
 
 `aws`・`gcp`・`onprem`の三つは**コード内の宣言表**です。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではありません。
 
-| 対象 | 可用性の仕組み / 宣言値 | 秘密情報 | スループットの仮定 | 可観測性 | 監査保持 |
-| --- | --- | --- | --- | --- | --- |
-| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | cloudwatch-otel-managed | managed-log-retention |
-| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | cloud-observability-managed | managed-log-retention |
-| `onprem` | **未宣言** | **外部 vault が必要（未宣言）** | 100 rps/service | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** |
+| 対象 | 可用性の仕組み / 宣言値 | 秘密情報 | スループットの仮定 | 可観測性 | 監査保持 | バックアップ |
+| --- | --- | --- | --- | --- | --- | --- |
+| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | cloudwatch-otel-managed | managed-log-retention | managed-backup |
+| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | cloud-observability-managed | managed-log-retention | managed-backup |
+| `onprem` | **未宣言** | **外部 vault が必要（未宣言）** | 100 rps/service | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** | **外部バックアップが必要（未宣言）** |
 
 `onprem`は可用性の仕組みも秘密情報の置き場所も宣言しません。そのため、それらを求める要件は`unsatisfied`ではなく`unresolved`になります。**宣言が無いことを「満たせない」と読み替えない**ための区別です。
 

@@ -51,13 +51,13 @@
 
 `aws`・`gcp`・`onprem`はコード内の宣言表である。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではない。
 
-| 対象 | 可用性 | 秘密情報 | スループットの仮定 | 可観測性 | 監査保持 |
-| --- | --- | --- | --- | --- | --- |
-| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | cloudwatch-otel-managed | managed-log-retention |
-| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | cloud-observability-managed | managed-log-retention |
-| `onprem` | **未宣言** | **外部vaultが必要（未宣言）** | 100 rps/service | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** |
+| 対象 | 可用性 | 秘密情報 | スループットの仮定 | 可観測性 | 監査保持 | バックアップ |
+| --- | --- | --- | --- | --- | --- | --- |
+| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | cloudwatch-otel-managed | managed-log-retention | managed-backup |
+| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | cloud-observability-managed | managed-log-retention | managed-backup |
+| `onprem` | **未宣言** | **外部vaultが必要（未宣言）** | 100 rps/service | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** | **外部バックアップが必要（未宣言）** |
 
-`onprem`が可用性の仕組みも秘密の置き場所も宣言しないのは、**宣言が無いことを「満たせない」と読み替えない**ためである。この二つの要件は`unresolved`に留まる。オンプレミスの可用性・秘密管理は案件ごとの運用宣言であり、このスライスが仮定してはならない。可観測性と監査保持も同じ扱いで、オンプレミスは外部の可観測基盤とアーカイブを必要とするが、この表はその所在を宣言しないため`unresolved`になる。**可観測性の仕組み名は宣言であり、記録先・相関ID・Run IDのような記録契約はこのスライスが決めない。**
+`onprem`が可用性の仕組みも秘密の置き場所も宣言しないのは、**宣言が無いことを「満たせない」と読み替えない**ためである。この二つの要件は`unresolved`に留まる。オンプレミスの可用性・秘密管理は案件ごとの運用宣言であり、このスライスが仮定してはならない。可観測性・監査保持・バックアップも同じ扱いで、オンプレミスは外部の可観測基盤・アーカイブ・バックアップを必要とするが、この表はその所在を宣言しないため`unresolved`になる。**可観測性の仕組み名は宣言であり、記録先・相関ID・Run IDのような記録契約はこのスライスが決めない。**
 
 ## 5. 任意の生成器・取り込み器
 
@@ -101,7 +101,7 @@
 
 - `TestTerraformVariablesCoverEveryReference`・`TestTerraformProviderNamesAreValidIdentifiers`・`TestTerraformAttributeAlignmentIsCanonical`・`TestTerraformRecordDoesNotClaimValidationIsMissing`：生成Terraformが外部実行で通った性質（変数参照の被覆、providerが受ける名前、`fmt`の整列、記録の天井）を、CIで再現できる形で固定する。
 
-- `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持の宣言の有無。
+- `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`・`TestComposeBackupCategory`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持・バックアップの宣言の有無。
 - `TestASCIIDiagramOfOrderEntrySheet`・`TestAllDiagramFormatsShowTheSamePlacements`：三つの描画形式が同じ計画の同じ配置を持つこと。
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。

@@ -37,9 +37,13 @@ type TargetProfile struct {
 	// AuditRetentionMechanism is the profile's declared audit record store and
 	// retention. The meaning is the same as ObservabilityMechanism.
 	AuditRetentionMechanism string
-	ServiceByComponent      map[string]string
-	ServiceByStore          map[string]string
-	Notes                   []string
+	// BackupMechanism is the profile's declared backup and restore mechanism.
+	// "external-backup-required" means the target needs a backup system this
+	// profile does not declare.
+	BackupMechanism    string
+	ServiceByComponent map[string]string
+	ServiceByStore     map[string]string
+	Notes              []string
 }
 
 // Profiles returns the built-in target profiles in a fixed order. The order is
@@ -57,6 +61,7 @@ func Profiles() []TargetProfile {
 			ThroughputPerService:    500,
 			ObservabilityMechanism:  "cloudwatch-otel-managed",
 			AuditRetentionMechanism: "managed-log-retention",
+			BackupMechanism:         "managed-backup",
 			ServiceByComponent: map[string]string{
 				"service":   "ecs-fargate-service",
 				"worker":    "ecs-fargate-worker",
@@ -79,6 +84,7 @@ func Profiles() []TargetProfile {
 			ThroughputPerService:    400,
 			ObservabilityMechanism:  "cloud-observability-managed",
 			AuditRetentionMechanism: "managed-log-retention",
+			BackupMechanism:         "managed-backup",
 			ServiceByComponent: map[string]string{
 				"service":   "cloud-run-service",
 				"worker":    "cloud-run-job",
@@ -101,6 +107,7 @@ func Profiles() []TargetProfile {
 			ThroughputPerService:    100,
 			ObservabilityMechanism:  "external-observability-required",
 			AuditRetentionMechanism: "external-archive-required",
+			BackupMechanism:         "external-backup-required",
 			ServiceByComponent: map[string]string{
 				"service":   "systemd-service",
 				"worker":    "systemd-worker",
@@ -254,6 +261,10 @@ func EvaluateRequirement(p TargetProfile, r Requirement) QualityVerdict {
 		return declaredExternalMechanismVerdict(qv, p.AuditRetentionMechanism,
 			"profile-declared-audit-retention-mechanism",
 			"target profile requires an external audit archive the sheet does not name")
+	case "backup":
+		return declaredExternalMechanismVerdict(qv, p.BackupMechanism,
+			"profile-declared-backup-mechanism",
+			"target profile requires an external backup system the sheet does not name")
 	}
 	qv.Verdict = VerdictUnresolved
 	qv.Reason = "requirement category is not one this tool evaluates"

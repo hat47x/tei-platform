@@ -25,7 +25,7 @@ func refuse(code, format string, args ...any) *Refusal {
 var (
 	componentKinds  = []string{"service", "worker", "scheduler"}
 	storeKinds      = []string{"relational", "object", "cache"}
-	requirementCats = []string{"availability", "data-residency", "secret-storage", "throughput", "observability", "audit-retention"}
+	requirementCats = []string{"availability", "data-residency", "secret-storage", "throughput", "observability", "audit-retention", "backup"}
 )
 
 // ParseSheet reads one sheet from pinned bytes. The declared schema identity is

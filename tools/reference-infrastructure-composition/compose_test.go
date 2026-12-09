@@ -167,6 +167,27 @@ func TestComposeObservabilityAndAuditCategories(t *testing.T) {
 	}
 }
 
+// The backup requirement is categorical: the profile either declares a
+// mechanism or needs an external system the sheet does not name.
+func TestComposeBackupCategory(t *testing.T) {
+	plan := composeFixture(t, "backup.sheet.json")
+	for _, target := range []string{"aws", "gcp"} {
+		tv := targetVerdict(t, plan, target)
+		q := qualityVerdict(t, tv, "backup")
+		if q.Verdict != VerdictSatisfied || q.Mechanism != "managed-backup" || q.Measured {
+			t.Fatalf("%s backup verdict: %#v", target, q)
+		}
+	}
+	onprem := targetVerdict(t, plan, "onprem")
+	q := qualityVerdict(t, onprem, "backup")
+	if q.Verdict != VerdictUnresolved || q.Mechanism != "external-backup-required" || q.Reason == "" {
+		t.Fatalf("onprem backup verdict: %#v", q)
+	}
+	if onprem.Verdict != VerdictUnresolved {
+		t.Fatalf("onprem overall = %s, want unresolved", onprem.Verdict)
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})
