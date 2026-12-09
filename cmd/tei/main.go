@@ -408,6 +408,7 @@ func main() {
 	dbMeasureDatasetDigest := fs.String("dataset-digest", "", "db-measure: digest naming the dataset")
 	dbMeasureWorkloadDigest := fs.String("workload-digest", "", "db-measure: digest naming the workload")
 	dbMeasureSamples := fs.Int("samples", 30, "db-measure: timed samples per form")
+	dbCallablesSchema := fs.String("catalog-schema", "", "db-callables: restrict the catalog listing to one schema")
 	fs.Var(&analysisPaths, "analysis", "SQL analyzer result JSON; repeatable")
 	fs.Var(&schemaPaths, "schema", "physical schema snapshot JSON; repeatable")
 	fs.Var(&planPaths, "plan", "normalized execution plan JSON; repeatable")
@@ -1814,6 +1815,12 @@ func main() {
 		writeJSON(reconcile.Build(dbid, hc, diff))
 	case "data-linkage":
 		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "db-callables":
+		if err := runDBCallablesCommand(*dbCallablesSchema, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
