@@ -54,6 +54,7 @@ TEIには標準Query（Database Contract Queryのsignature）、標準Data Opera
 規則:
 
 1. **暗黙のfallbackを禁止する。** providerが違う・formが違う・契約がstaleである候補へ黙って移らない。移れる候補が無ければ`none`と理由を返す。
+   product Read経路では、`contract-query-executor-binding`の`form`（省略時`native-sql`）が実行形を明示し、宣言されたformのexecutorを組成する。候補が存在するformを推測して選ばない。
 2. provider capability表（`ProviderCapabilitiesOf`）と**同じ表**で実行可能性を判定する。binaryが組み立てていない経路を計画が「実行可能」と言わない。
 3. **候補を落とすときは理由を名指しする。** 少なくとも `contract-not-found`、`contract-revision-stale`、`invalid-contract-mapping: …`、`provider-does-not-compose-contract-query-execution`、`no-callable-executor-is-composed-in-this-binary`。
 4. 並び順はidentityの辞書順で固定し、宣言順やmap順に依存しない（同じWorldから同じbyte列）。
@@ -137,7 +138,9 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | callable executor境界（target+providerの完全一致で唯一のcallable realizationを選び、signature検証・parameter写像・result写像を行う） | 実装済み（試験だけ：合成Runnerで確認。product Read経路への組込みは未実装） |
 | PostgreSQL database functionのcall-text builder（named-argument・識別子検証） | 実装済み（試験だけ：呼出しtextの期待一致と注入拒否。実DBでは未実行） |
 | `tei db-realization-plan`のinvocation投影（call textまたは描画できない理由） | 実装済み（試験だけ） |
-| callable realizationをproduct Read経路から実行する組込み | 一部実装（既存Environment解決・明示Binding・Executor registryの境界までcallable executorで実行する合成試験が通る。`internal/driver/reference_contract_query_callable_environment_test.go`。product CLIのReadはまだSQL executorだけを登録する） |
+| `contract-query-executor-binding`の`form`（省略時`native-sql`） | 実装済み（authoring・World・`EffectiveForm`。未知formと重複宣言を拒否）
+| product Read経路（`tei view -environment`）のexecutor組成 | 実装済み（BindingのformからSQL executor/callable executorを組成し、procedure formは明示拒否。**実PostgreSQLでのcallable実行は未検証**）
+| callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | 一部実装（上記compositionと合成試験。実DBの関数実行・product CLIの実DB試行は未実施） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
@@ -159,6 +162,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 12. `db-realization-plan`のinvocationは、宣言順のnamed argumentとnamed placeholderを描画し、**値をtextへ入れない**。描画できないprovider/formは理由を名指しし、別候補を選ばない。PostgreSQL procedureは`CALL`がrowsetを返さないため明示拒否する。
 13. 宣言した`contract-revision`が現在のContract signatureと違えば、`tei validate`は警告で両digestを名指しする（`CONTRACT_QUERY_SQL_REALIZATION_CONTRACT_REVISION_STALE`・`CONTRACT_QUERY_CALLABLE_REALIZATION_CONTRACT_REVISION_STALE`）。宣言が無い場合は警告しない（unboundはdriftではない）。
 14. 既存Environment解決・明示Executor Binding・Executor registryの境界から、callable executorをSQL executorの代わりに注入してContract Queryを実行でき、target・parameter・result mapping・Payloadが保存される（合成Runner。実DBは呼ばない）。
+15. `contract-query-executor-binding`の`form`が実行形を決める。省略時は`native-sql`、`database-function`はcallable executorを組成し、function call text・parameter・result mappingが合成Runnerで確認できる。`stored-procedure`（PostgreSQL）はrowsetを返さないため組成時に明示拒否する。未知form・重複formはauthoring時に拒否する。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -192,4 +196,5 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/driver/queryruntime/callable/executor.go`（callable realizationの選択・検証・写像・実行境界）
 - `internal/driver/queryruntime/postgres/callable.go`（PostgreSQL database functionのcall-text runner。procedureは明示拒否）
 - `internal/driver/contract_query_sql_result.go`（native SQLとcallableで共有するraw result→Semantic row写像）
+- `internal/syntax/contract_query_executor_binding.go`（Bindingの`form`宣言）・`internal/realization/contract_query_binding.go`（`EffectiveForm`）・`cmd/tei/cli_contract_query_executor_composition.go`（formからのexecutor組成）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
