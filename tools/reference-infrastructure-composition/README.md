@@ -183,7 +183,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 | `docker-compose` | `services`・`networks`・`secrets`・`volumes`の宣言キー（`service.<name>`等のIDへ。services=compute、networks=network、secrets=secret） | images・ports・environment・build・deploy・healthcheck・dependency graph・extension。volumesは区分を推測せず`IMPORT_COMPOSE_VOLUME_ROLE_NOT_DERIVED`に残す |
 | `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
 
-未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。
+未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。**Helmの`values.yaml`は構成値であり資産の宣言ではないため、取込み器にしません**（レンダリング済みマニフェストは`kubernetes-manifests`で読めます）。
 
 ### 計画と既存資産を突き合わせる
 
