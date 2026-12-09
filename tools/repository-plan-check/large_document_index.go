@@ -37,9 +37,10 @@ func (d largeDocument) unlistedSections() []string {
 
 // sectionIndexThreshold is the number of top-level sections above which a
 // document needs an index even when it is under the size limit. A document with
-// thirty parts is one a reader navigates rather than reads through, whatever its
-// byte count.
-const sectionIndexThreshold = 30
+// fifteen parts is one a reader navigates rather than reads through, whatever its
+// byte count. It was 30 for the first step and was lowered after the documents
+// between 15 and 29 were measured: 123 of them had no index.
+const sectionIndexThreshold = 15
 
 // largeDocuments measures every tracked Markdown document over the limit and
 // reads whether it carries a section index.
@@ -127,6 +128,14 @@ func readSectionsAndIndex(lines []string) ([]string, bool, map[string]bool) {
 		text := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
 		if indexHeading < 0 && isIndexHeading(text) {
 			indexHeading = i
+			continue
+		}
+		// A heading like `## #387 final convergence` is an issue-reference label,
+		// not a section a reader navigates by number. Its fragment cannot be
+		// verified by the anchor check (the number is read from digits after
+		// `## `, and `#387` is not digits), so it is not a section here and the
+		// generated index does not list it.
+		if strings.HasPrefix(text, "#") {
 			continue
 		}
 		sections = append(sections, text)

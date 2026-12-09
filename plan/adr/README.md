@@ -34,7 +34,7 @@ git grep -n "ADR-0035" -- . ':!plan/adr/0035-autonomy-levels-and-verification-pa
 ## 判断履歴
 
 - [ADR-0001: 設計判断と実行作業をADRとIssueに分ける](0001-adr-and-issue-workflow.md)
-- [ADR-0003: 参照作業領域の基準出力と観測用の試験データをリポジトリに保存する](0003-reference-fixtures.md)
+- [ADR-0003: 参照作業領域の基準出力と観測用の試験データをリポジトリに保存する](0003-reference-fixtures.md)（採用。Durable Runの開始状態と観測fixtureの部分はADR-0049で置き換えを提案）
 - [ADR-0004: 情報源から意味の正本への追跡関係を正本の全体モデルと分ける](0004-source-to-canonical-traceability.md)
 - [ADR-0005: 監督側の権限と実行基盤で古い担当を排除する権限を分ける](0005-supervisor-and-runtime-fencing-authority.md)
 - [ADR-0006: プロセスの実行命令を実行ファイルと引数列に分ける](0006-process-command-and-argv.md)
@@ -80,6 +80,7 @@ git grep -n "ADR-0035" -- . ':!plan/adr/0035-autonomy-levels-and-verification-pa
 - [ADR-0046: 業務状態遷移を、標準データ上のLifecycle役割とOwner Actionのガードとして扱う](0046-business-lifecycle-as-standard-data-role.md)（提案中。ADR-0024・0025の統合案）
 - [ADR-0047: ADR-0043・ADR-0044を既存ADRへ適用する範囲を定める](0047-applying-adr-0043-0044-to-existing-adrs.md)（提案中）
 - [ADR-0048: CLI・MCP・API・Web・Desktopの操作を共通アプリケーションAPIに集約する](0048-shared-application-api-and-transport-adapters.md)（採用。HTTPサーバー非必須、意味契約の共有と入口別Adapter、段階移行）
+- [ADR-0049: DBの移行をSourceの版と生成したmigrateに一本化し、deployment-*の状態機械を外す](0049-native-versioned-migration-and-deployment-scope.md)（提案中。ADR-0003の一部を置き換え、#7154の判断3と判断の更新1-5を記録し、更新3-5の一部を改める）
 
 ## 判断履歴
 
