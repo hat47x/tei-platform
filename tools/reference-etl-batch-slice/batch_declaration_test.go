@@ -131,9 +131,10 @@ func TestADeclarationWithADifferentOperationOrderIsRefused(t *testing.T) {
 	}
 }
 
-// A declaration that forbids resuming (resume none) is refused: the slice
-// resumes from checkpoints, and the declaration would forbid the -resume entry.
-func TestADeclarationThatForbidsResumeIsRefused(t *testing.T) {
+// A declaration that declares resume none does not forbid a fresh run: the
+// strategy is about continuing, not about starting. The record names that
+// resuming this run would not be permitted.
+func TestADeclarationThatForbidsResumeStillAllowsAFreshRun(t *testing.T) {
 	root := copyExampleWorkspace(t)
 	path := filepath.Join(root, "semantic", "etl", "batch.tei")
 	raw, err := os.ReadFile(path)
@@ -147,9 +148,57 @@ func TestADeclarationThatForbidsResumeIsRefused(t *testing.T) {
 	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runAtWorkspace(t, root); err == nil {
-		t.Fatal("a declaration that declares resume none was accepted by a resuming slice")
-	} else if !strings.Contains(err.Error(), "resume") {
+	response, err := runAtWorkspace(t, root)
+	if err != nil {
+		t.Fatalf("a fresh run under resume none was refused: %v", err)
+	}
+	if !response.Complete() {
+		t.Fatalf("verdict=%s, want complete", response.Record.Verdict)
+	}
+	named := false
+	for _, entry := range response.Record.Unchecked {
+		if entry == "batch-declaration:resume-not-declared" {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("unchecked=%v does not name the resume strategy the declaration forbids", response.Record.Unchecked)
+	}
+}
+
+// The -resume entry under a declaration that says resume none is refused before
+// any run decision: the declaration does not permit continuing.
+func TestResumeUnderAResumeNoneDeclarationIsRefused(t *testing.T) {
+	root := copyExampleWorkspace(t)
+	path := filepath.Join(root, "semantic", "etl", "batch.tei")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(raw), "    resume checkpoint", "    resume none", 1)
+	if edited == string(raw) {
+		t.Fatal("the declaration did not contain the resume strategy the test edits")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = etlbatchslice.Run(loaded.World, loaded.Identity().Manifest.SHA256, etlbatchslice.Request{
+		Workspace:     root,
+		Input:         fixedInput(t),
+		Rates:         fixedRates(t),
+		RateOptions:   etlbatchslice.DefaultRateOptions(),
+		OutDir:        t.TempDir(),
+		Resume:        true,
+		ResumeJournal: filepath.Join(t.TempDir(), "run-journal.jsonl"),
+	}, sampleIdentity())
+	if err == nil {
+		t.Fatal("the -resume entry was accepted under a resume none declaration")
+	}
+	if !strings.Contains(err.Error(), "resume") {
 		t.Fatalf("the refusal does not name the resume strategy: %v", err)
 	}
 }

@@ -96,10 +96,10 @@ func CheckDeclaredBatchPlan(plan DeclaredBatchPlan) error {
 				plan.ID, i+1, plan.Operations[i], want)
 		}
 	}
-	if plan.Resume != "checkpoint" {
-		return fmt.Errorf("the declared plan %s declares resume %q; this slice resumes from checkpoints, so the declaration must say \"checkpoint\" (resume=none would forbid the -resume entry)",
-			plan.ID, plan.Resume)
-	}
+	// The resume strategy is checked against the caller's intent, not against
+	// the implementation: a plan that declares "none" may still be run, but a
+	// caller asking to resume under it must be refused. See
+	// CheckResumePermitted.
 	if plan.Concurrency != "" && plan.Concurrency != "singleton" {
 		return fmt.Errorf("the declared plan %s declares concurrency %q; this slice runs one attempt per run key at a time (singleton)",
 			plan.ID, plan.Concurrency)
@@ -130,4 +130,24 @@ func canonicalIDs(ids []core.CanonicalID) []string {
 		out = append(out, string(id))
 	}
 	return out
+}
+
+// CheckResumePermitted decides whether a caller may resume under the declared
+// plan. A declaration that says resume "none" forbids resuming; it does not
+// forbid a fresh run, so this check is separate from CheckDeclaredBatchPlan.
+// An empty strategy is treated as "not declaring resume": a resume is refused
+// and the fresh run continues, recording the absence.
+func CheckResumePermitted(plan DeclaredBatchPlan, wantsResume bool) error {
+	if !wantsResume {
+		return nil
+	}
+	if plan.Resume != "checkpoint" {
+		strategy := plan.Resume
+		if strategy == "" {
+			strategy = "(undeclared)"
+		}
+		return fmt.Errorf("the declared plan %s declares resume %s; resuming from a checkpoint needs a \"checkpoint\" declaration",
+			plan.ID, strategy)
+	}
+	return nil
 }
