@@ -353,22 +353,23 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 | B2Cの行Scope機構と所有者読み | `reference/web-composition/go-host/consumer_own_row.go`・`internal/security/consumerownrow/postgres/owner_table.go` | [#7554](https://github.com/hat47x/tei-platform/pull/7554) | **main統合済み** | 検証済みprincipalと、resource行が記録する所有者を比べる機構。機構であってpolicyではない。列は決めない |
 | B2Cの四段ハンドラ | `reference/web-composition/go-host/consumer_own_row_handler.go` | [#7613](https://github.com/hat47x/tei-platform/pull/7613) | **main統合済み** | token検証 → Identity Link → 行Scope判定 → 開示。順序は呼出側が選べない。他人の行・所有者未記録の行は結び付き無しと同じ403 |
 | B2Cの配備参照 | `tools/reference-consumer-own-row-deployment` | [#7649](https://github.com/hat47x/tei-platform/pull/7649) | **main統合済み** | 四段を実PostgreSQLの保存先で組み立て、実token（Ed25519のIDトークン）で一往復する起動試験（DEP-01、実PostgreSQL） |
-| 実DB試験のCI workflow | `.github/workflows/tei-auth-security-postgres-ci.yml` | [#7697](https://github.com/hat47x/tei-platform/pull/7697)・[#7737](https://github.com/hat47x/tei-platform/pull/7737)・[#7750](https://github.com/hat47x/tei-platform/pull/7750)・[#7871](https://github.com/hat47x/tei-platform/pull/7871) | **main統合済み** | 供給口6試験・委譲16試験（SoD込み）・配備一往復1試験を、DSN空の拒否・名前でPASS行要求・SKIP/FAIL検出つきで走らせる。SKIPは証拠ではない。PR時＋週次（月曜04:00 UTC）で繰り返す |
+| 実DB試験のCI workflow | `.github/workflows/tei-auth-security-postgres-ci.yml` | [#7697](https://github.com/hat47x/tei-platform/pull/7697)・[#7737](https://github.com/hat47x/tei-platform/pull/7737)・[#7750](https://github.com/hat47x/tei-platform/pull/7750)・[#7871](https://github.com/hat47x/tei-platform/pull/7871)・[#7925](https://github.com/hat47x/tei-platform/pull/7925) | **main統合済み** | 供給口6試験・委譲19試験（SoD・Tenant軸込み）・配備一往復1試験を、DSN空の拒否・名前でPASS行要求・SKIP/FAIL検出つきで走らせる。SKIPは証拠ではない。PR時＋週次（月曜04:00 UTC）で繰り返す |
 | B2Cの列Scope機構 | `reference/web-composition/go-host/consumer_column_scope.go` | [#7789](https://github.com/hat47x/tei-platform/pull/7789) | **main統合済み** | Ownerが報告した列の答えをそのまま写す機構。機構であってpolicyではない。絞り込み・並べ替え・重複除去をしない。行機構と合成し、読める行に対してだけ実行する（CX-01〜08） |
 | 列の判断の読み経路 | `internal/security/consumerownrow/postgres/column_table.go` | [#7806](https://github.com/hat47x/tei-platform/pull/7806) | **main統合済み** | 配備が固定した表から、principalとresourceの組を鍵に列の判断を一枚のSELECTで読む。読めた順序のまま、重複を除かずに返す（CT-01〜08、実PostgreSQL） |
 | 配備参照への列Scope接続 | `tools/reference-consumer-own-row-deployment` | [#7837](https://github.com/hat47x/tei-platform/pull/7837)・[#7862](https://github.com/hat47x/tei-platform/pull/7862) | **main統合済み** | configの `columnRow`（任意）から列の表を組み立て、Bodyが読める行に対してOwnerの列を開示する。DEP-02（列の表ありの一往復、実PostgreSQL） |
+| 委任のTenant軸の限定 | `tools/reference-order-assist-provider-offline/schema.go`・`approval.go` | [#7905](https://github.com/hat47x/tei-platform/pull/7905) | **main統合済み** | principal・case・delegationにTenant欄。`tenant_scope` で絞られた委任は、そのTenantの案件でしか判断できない。誰が頼んでも出ない（DG-12〜12c、実PostgreSQL）。fixtureはidを記録するだけで、Tenantの意味は付与しない（TEI Core単一台帳） |
 
-**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜11）、供給口（OP-01〜05）、所有者の読み経路（CO-01〜07）、消費者の四段（COW-01〜07）、列の読み経路（CT-01〜08）、配備一往復（DEP-01・02）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN`・`TEI_CONSUMER_OWN_ROW_PG_DSN`・`TEI_CONSUMER_COLUMN_PG_DSN` を設定した上での実行である。
+**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜12）、供給口（OP-01〜05）、所有者の読み経路（CO-01〜07）、消費者の四段（COW-01〜07）、列の読み経路（CT-01〜08）、配備一往復（DEP-01・02）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN`・`TEI_CONSUMER_OWN_ROW_PG_DSN`・`TEI_CONSUMER_COLUMN_PG_DSN` を設定した上での実行である。
 
 **残る共通の限界。**
 
 - **CI workflowの三つのjobは、PR実行（[#7789](https://github.com/hat47x/tei-platform/pull/7789) の10/10）で最初の全緑を確認済み。** 週次（月曜04:00 UTC）の実行は [#7871](https://github.com/hat47x/tei-platform/pull/7871) で追加し、初回の緑は次の月曜に確認する。
-- **委任のTenant軸の限定は未実装**（fixtureが単一Tenant）。#2020/#2386 のOwner判断を待つ。
+- **委任のTenant軸の機構は実装済み。Tenantの意味（どのUserがどのTenantに属するか）は #2020/#2386 のOwner。** このfixtureはidを記録するだけで、TEI Coreの単一台帳を複製しない。委任のTenant絞りの運用（Grant UI・監査表示）は未実装。
 - **SAML Assertion検証は未実装**（#3412）。実IdP接続を要するP2段階であり、合成のみの中途半端な実装はしない。
 - **Personの永続化は未実装**（#2386のOwner）。供給口が読む対象として現実に成立するのは、Personの行を保存する配備か、人事Dataの表である。
 - **列Scopeの機構と読み経路は実装済み。列の判断の正本（どの列を開示可能にするかのschema設計）は #1656 のOwner。** 行Scope機構の `Columns` は引き続きnil（CRS-07で固定）であり、列の判断は合成された `ConsumerColumnScope` が答える。
 - **開示（#2516）は未実装。** B2CのBody が何を見せるかはOwnerのままである。配備参照はOwnerの列の判断をJSONへ写すだけである。
-- **Ownerの意味受理は NOT ACCEPTED。** 委任の金額上限・対象Case限定・職務分掌の排他・供給口・行・列Scope機構・四段ハンドラの採否は、各Ownerが判断する。
+- **Ownerの意味受理は NOT ACCEPTED。** 委任の金額上限・対象Case限定・職務分掌の排他・Tenant軸・供給口・行・列Scope機構・四段ハンドラの採否は、各Ownerが判断する。
 
 ## 4. 独立Expected（このPRで実行したもの）
 

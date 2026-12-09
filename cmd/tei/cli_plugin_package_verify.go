@@ -37,6 +37,13 @@ func pluginPackageVerifyJSON(out io.Writer, packagePath, expectedPlanFingerprint
 	if err != nil {
 		return resultInputLoadFailure(out, "plugin-package-verify", err)
 	}
+	// The contract and the help text both say -trusted-key requires -signature.
+	// Without a signature the keys would be read nowhere, so a caller who
+	// supplied trust material would get an answer that never used it.
+	if signaturePath == "" && len(trustedKeys) > 0 {
+		return resultInvalidArgument(out, "plugin-package-verify",
+			"plugin-package-verify requires -signature when -trusted-key is given")
+	}
 	verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{
 		Bytes:                         raw,
 		ExpectedPlanFingerprint:       expectedPlanFingerprint,
