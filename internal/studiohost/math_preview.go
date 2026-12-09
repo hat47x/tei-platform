@@ -12,9 +12,12 @@ import (
 // revision, acceptance record, disclosure grant or renderer result.
 // No browser or HTTP binding is added by this Go-only entry point.
 type MathPreviewResponse struct {
-	OK      bool                           `json:"ok"`
-	Value   *workspace.ExplicitMathPreview `json:"value,omitempty"`
-	Failure *Failure                       `json:"failure,omitempty"`
+	// WorkspaceID identifies the successful read within this Host instance.
+	// It is not a persistent Workspace identity or request generation.
+	WorkspaceID string                         `json:"workspaceId,omitempty"`
+	OK          bool                           `json:"ok"`
+	Value       *workspace.ExplicitMathPreview `json:"value,omitempty"`
+	Failure     *Failure                       `json:"failure,omitempty"`
 }
 
 // ReadSavedMathPreview uses the same startup Workspace allowlist as Inspect.
@@ -53,5 +56,5 @@ func (h *ReadOnly) ReadSavedMathPreview(id string, request workspace.ExplicitMat
 			Retryable: string(failure.NotRetryable),
 		}}
 	}
-	return MathPreviewResponse{OK: true, Value: &value}
+	return MathPreviewResponse{WorkspaceID: id, OK: true, Value: &value}
 }

@@ -36,7 +36,7 @@ func TestSavedMathPreviewUsesAllowedRootAndFreshRead(t *testing.T) {
 		EndUTF16:                14,
 	}
 	got := h.ReadSavedMathPreview("workspace-1", request)
-	if !got.OK || got.Value == nil || got.Failure != nil {
+	if !got.OK || got.Value == nil || got.Failure != nil || got.WorkspaceID != "workspace-1" {
 		t.Fatalf("saved preview refused: %+v", got.Failure)
 	}
 	if got.Value.TeX != "x^2" || got.Value.SourceRange.Start.Offset != 15 ||
@@ -45,7 +45,7 @@ func TestSavedMathPreviewUsesAllowedRootAndFreshRead(t *testing.T) {
 	}
 	assertRefused := func(result MathPreviewResponse, code string) {
 		t.Helper()
-		if result.OK || result.Value != nil || result.Failure == nil ||
+		if result.OK || result.WorkspaceID != "" || result.Value != nil || result.Failure == nil ||
 			result.Failure.Code != code || result.Failure.EffectUnknown {
 			t.Fatalf("expected %s without a preview or write effect: %+v", code, result)
 		}
@@ -96,5 +96,52 @@ func TestSavedMathPreviewRejectsReplacedRoot(t *testing.T) {
 	if got.OK || got.Value != nil || got.Failure == nil ||
 		got.Failure.Code != "WORKSPACE_ROOT_CHANGED" {
 		t.Fatalf("replaced root was not refused: %+v", got)
+	}
+}
+
+// A document fingerprint and occurrence identify content, not the Workspace
+// the host read it from. Two allowed roots can contain identical bytes.
+func TestSavedMathPreviewKeepsWorkspaceScopeSeparateFromOccurrence(t *testing.T) {
+	const path = "semantic/sales/order-line-rules.tei.md"
+	roots := []string{t.TempDir(), t.TempDir()}
+	var authored []byte
+	for _, root := range roots {
+		if err := os.CopyFS(root, os.DirFS(filepath.Join("..", "workspace", "testdata", "tei-md-rule"))); err != nil {
+			t.Fatal(err)
+		}
+		filename := filepath.Join(root, filepath.FromSlash(path))
+		old, err := os.ReadFile(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authored = append([]byte("\\(x^2\\)\n\n"), old...)
+		if err := os.WriteFile(filename, authored, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, err := NewReadOnly(roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := workspace.ExplicitMathPreviewUTF16Request{
+		Path:                    path,
+		EditorSourceFingerprint: sourceindex.Fingerprint(authored),
+		StartUTF16:              0,
+		EndUTF16:                7,
+	}
+	a := host.ReadSavedMathPreview("workspace-1", request)
+	b := host.ReadSavedMathPreview("workspace-2", request)
+	if !a.OK || !b.OK || a.Value == nil || b.Value == nil {
+		t.Fatalf("both allowed roots must support the selection: %+v / %+v", a, b)
+	}
+	if a.Value.Occurrence != b.Value.Occurrence ||
+		a.Value.SourceFingerprint != b.Value.SourceFingerprint ||
+		a.WorkspaceID != "workspace-1" || b.WorkspaceID != "workspace-2" {
+		t.Fatalf("content identity must not replace workspace scope: %+v / %+v", a, b)
+	}
+	denied := host.ReadSavedMathPreview("workspace-3", request)
+	if denied.OK || denied.Value != nil || denied.WorkspaceID != "" ||
+		denied.Failure == nil || denied.Failure.Code != "WORKSPACE_NOT_ALLOWED" {
+		t.Fatalf("matching bytes cannot qualify an unallowed root: %+v", denied)
 	}
 }
