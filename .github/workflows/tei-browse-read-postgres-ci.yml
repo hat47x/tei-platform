@@ -1,4 +1,4 @@
-﻿name: TEI 一覧（browse）の実PostgreSQL受入
+name: TEI 一覧（browse）の実PostgreSQL受入
 
 # 一覧Patternを実PostgreSQLから読む検収である。DDLは同じWorkspaceの宣言から
 # `desired-schema` で出し、Seedは testdata/destination-order-change/、期待は
@@ -125,7 +125,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/browse-read-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$' \
+            -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -157,6 +157,7 @@ jobs:
             TestOrderedDecisionIsAppliedToSerializedRows \
             TestOrderedDecisionInACycleIsUndecidedOnRealRows \
             TestOrderedChainFeedsThroughItsOwnOrderOnRealRows \
+            TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow \
             TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied \
             TestABrowseReadDeclinesARuleAboutAnotherRelation; do
             grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
@@ -182,4 +183,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          # 変更が残ったとき、その一覧がないと原因を追えない。
+          # statusは空のとき何も出さないので、落ちる前に必ず出す。
+          status="$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          if [ -n "$status" ]; then
+            echo "the verification left changes in the tree:" >&2
+            printf '%s\n' "$status" >&2
+            exit 1
+          fi

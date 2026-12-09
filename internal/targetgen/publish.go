@@ -36,6 +36,13 @@ const BinaryName = "target-app"
 
 // PublishWithOptions checks the complete Target output before either write path.
 func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (publish.Outcome, error) {
+	var readerID string
+	if app.Reader != nil {
+		readerID = app.Reader.ID
+	}
+	if app.Input.Target.Reader != readerID {
+		return publish.Outcome{}, fmt.Errorf("input record reader %q does not match the selected reader %q", app.Input.Target.Reader, readerID)
+	}
 	if _, err := app.Emitted.ManifestFor(app.Input, Generation); err != nil {
 		return publish.Outcome{}, fmt.Errorf("validate generated Rules before publishing: %w", err)
 	}
