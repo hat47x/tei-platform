@@ -72,17 +72,21 @@ type TargetModel struct {
 // Artifact is the calibrated model. It records enough provenance to answer
 // "what was this prediction based on?" without reading the training logs.
 type Artifact struct {
-	Version             string                  `json:"version"`
-	ModelID             string                  `json:"model_id"`
-	Method              string                  `json:"method"` // prior|global|hybrid
-	CreatedAt           string                  `json:"created_at"`
-	MachineID           string                  `json:"machine_id"`
-	TrainReceipts       int                     `json:"train_receipts"`
-	TrainProfiles       int                     `json:"train_profiles"`
-	Fit                 FitConfig               `json:"fit"`
-	Constants           Constants               `json:"constants"`
-	ConstantsProvenance string                  `json:"constants_provenance"`
-	Targets             map[string]*TargetModel `json:"targets"`
+	Version                   string                  `json:"version"`
+	ModelID                   string                  `json:"model_id"`
+	Method                    string                  `json:"method"` // prior|global|hybrid
+	CreatedAt                 string                  `json:"created_at"`
+	MachineID                 string                  `json:"machine_id"`
+	TrainReceipts             int                     `json:"train_receipts"`
+	TrainProfiles             int                     `json:"train_profiles"`
+	TrainProfileIDs           []string                `json:"train_profile_ids,omitempty"`
+	TrainWorkloadFingerprints []string                `json:"train_workload_fingerprints,omitempty"`
+	TrainRunIDs               []string                `json:"train_run_ids,omitempty"`
+	EnvironmentFingerprint    string                  `json:"environment_fingerprint,omitempty"`
+	Fit                       FitConfig               `json:"fit"`
+	Constants                 Constants               `json:"constants"`
+	ConstantsProvenance       string                  `json:"constants_provenance"`
+	Targets                   map[string]*TargetModel `json:"targets"`
 	// ObservedLoadRatio records how much larger the median wall time was than
 	// the minimum during calibration. It is metadata about the measurement
 	// environment, not a design-time input and not part of the regression.
@@ -148,22 +152,56 @@ type TrainObservation struct {
 	ProfileID string
 	Profile   *spec.Workload
 	Medians   map[string]float64
-	Reps      int
-	FirstSeen string
+	// Measured is the explicit target observation set. It is independent of
+	// the numeric zero values: a target absent from this map is unknown, not a
+	// measured zero. Nil is not accepted for receipts (AggregateReceipts sets
+	// it); hand-authored test observations may use nil only to mean all listed
+	// Medians.
+	Measured               map[string]bool
+	Reps                   int
+	FirstSeen              string
+	WorkloadFingerprint    string
+	EnvironmentFingerprint string
+	RunIDs                 []string
 }
 
-// AggregateReceipts groups receipts by profile and computes per-target
-// medians. It rejects mixed profiles that share an id: silently accepting
-// them would make calibration depend on receipt order.
+func measuredCount(obs []TrainObservation, target string) int {
+	n := 0
+	for _, ob := range obs {
+		if measuredTarget(ob, target) {
+			n++
+		}
+	}
+	return n
+}
+
+func measuredTarget(ob TrainObservation, target string) bool {
+	if ob.Measured == nil {
+		_, ok := ob.Medians[target]
+		return ok
+	}
+	return ob.Measured[target]
+}
+
+// AggregateReceipts groups receipts by declared workload identity and computes
+// per-target medians. It rejects mixed declarations, duplicate runs, mixed
+// measurement environments, and receipts whose measured-target sets disagree
+// within one profile. Missing targets are omitted from Medians/Measured instead
+// of becoming numeric zero.
 func AggregateReceipts(receipts []spec.Receipt) ([]TrainObservation, error) {
 	type group struct {
-		workload *spec.Workload
-		values   map[string][]float64
-		reps     int
-		first    string
+		workload    *spec.Workload
+		fingerprint string
+		measured    map[string]bool
+		values      map[string][]float64
+		reps        int
+		first       string
+		runIDs      []string
 	}
 	groups := map[string]*group{}
 	order := []string{}
+	runIDs := map[string]bool{}
+	var environment string
 	for i, r := range receipts {
 		if r.ProfileID == "" {
 			return nil, fmt.Errorf("receipt %d has empty profile_id", i)
@@ -171,23 +209,53 @@ func AggregateReceipts(receipts []spec.Receipt) ([]TrainObservation, error) {
 		if err := r.Validate(); err != nil {
 			return nil, fmt.Errorf("receipt %d: %w", i, err)
 		}
+		if r.RunID == "" {
+			return nil, fmt.Errorf("receipt %d has empty run_id", i)
+		}
+		if runIDs[r.RunID] {
+			return nil, fmt.Errorf("duplicate run_id %q; repetitions must have distinct run identities", r.RunID)
+		}
+		runIDs[r.RunID] = true
+		env := spec.EnvironmentFingerprint(&r)
+		if environment == "" {
+			environment = env
+		} else if environment != env {
+			return nil, fmt.Errorf("receipts mix measurement environments (%s vs %s); calibrate one environment at a time", environment[:12], env[:12])
+		}
 		w := r.Profile
 		w.ID = r.ProfileID
+		fingerprint := spec.WorkloadFingerprint(&w)
+		if fingerprint == "" {
+			return nil, fmt.Errorf("receipt %s has no workload fingerprint", r.RunID)
+		}
+		measured := map[string]bool{}
+		for _, target := range r.Outcome.MeasuredTargets {
+			measured[target] = true
+		}
 		g, ok := groups[r.ProfileID]
 		if !ok {
-			g = &group{workload: &w, values: map[string][]float64{}, first: r.ReceivedAt}
+			g = &group{workload: &w, fingerprint: fingerprint, measured: measured, values: map[string][]float64{}, first: r.ReceivedAt}
 			groups[r.ProfileID] = g
 			order = append(order, r.ProfileID)
-		} else if !workloadFeaturesEqual(g.workload, &w) {
-			return nil, fmt.Errorf("receipts for profile %s disagree on declared features", r.ProfileID)
+		} else {
+			if g.fingerprint != fingerprint {
+				return nil, fmt.Errorf("receipts for profile %s disagree on declared workload identity (fingerprint mismatch)", r.ProfileID)
+			}
+			if len(g.measured) != len(measured) {
+				return nil, fmt.Errorf("receipts for profile %s disagree on measured targets", r.ProfileID)
+			}
+			for target := range measured {
+				if !g.measured[target] {
+					return nil, fmt.Errorf("receipts for profile %s disagree on measured targets", r.ProfileID)
+				}
+			}
 		}
 		g.reps++
-		g.values[spec.TargetWallMS] = append(g.values[spec.TargetWallMS], r.Outcome.WallMS)
-		g.values[spec.TargetCPUMS] = append(g.values[spec.TargetCPUMS], r.Outcome.CPUMS)
-		g.values[spec.TargetPeakRSS] = append(g.values[spec.TargetPeakRSS], r.Outcome.PeakRSSMB)
-		g.values[spec.TargetReadMB] = append(g.values[spec.TargetReadMB], r.Outcome.ReadMB)
-		g.values[spec.TargetWriteMB] = append(g.values[spec.TargetWriteMB], r.Outcome.WriteMB)
-		g.values[spec.TargetTempMB] = append(g.values[spec.TargetTempMB], r.Outcome.TempMB)
+		g.runIDs = append(g.runIDs, r.RunID)
+		for target := range measured {
+			value, _ := r.Outcome.TargetValue(target)
+			g.values[target] = append(g.values[target], value)
+		}
 	}
 	obs := make([]TrainObservation, 0, len(order))
 	for _, id := range order {
@@ -200,27 +268,18 @@ func AggregateReceipts(receipts []spec.Receipt) ([]TrainObservation, error) {
 			}
 		}
 		obs = append(obs, TrainObservation{
-			ProfileID: id,
-			Profile:   g.workload,
-			Medians:   medians,
-			Reps:      g.reps,
-			FirstSeen: g.first,
+			ProfileID:              id,
+			Profile:                g.workload,
+			Medians:                medians,
+			Measured:               g.measured,
+			Reps:                   g.reps,
+			FirstSeen:              g.first,
+			WorkloadFingerprint:    g.fingerprint,
+			EnvironmentFingerprint: environment,
+			RunIDs:                 g.runIDs,
 		})
 	}
 	return obs, nil
-}
-
-func workloadFeaturesEqual(a, b *spec.Workload) bool {
-	fa, fb := Features(a), Features(b)
-	if len(fa) != len(fb) {
-		return false
-	}
-	for i := range fa {
-		if math.Abs(fa[i]-fb[i]) > 1e-9 {
-			return false
-		}
-	}
-	return true
 }
 
 func minimum(values []float64) float64 {
@@ -249,9 +308,10 @@ func median(values []float64) float64 {
 }
 
 // Calibrate fits the requested family over aggregated observations.
-// It fails closed: an observation whose declared profile is invalid or whose
-// target values are missing aborts the fit instead of silently shrinking the
-// training set.
+// Missing targets are not converted to zero: they are excluded from the fit and
+// a target with fewer than two measured observations keeps the analytic prior
+// with an explicit warning (n=0). A receipt with an invalid declared profile or
+// an unaccepted measurement method aborts before this point.
 func Calibrate(obs []TrainObservation, cfg FitConfig) (*Artifact, error) {
 	if len(obs) < 2 {
 		return nil, fmt.Errorf("need at least two observations to fit a calibrated model")
@@ -279,7 +339,14 @@ func Calibrate(obs []TrainObservation, cfg FitConfig) (*Artifact, error) {
 		artifact.Warnings = append(artifact.Warnings,
 			fmt.Sprintf("only %d training profiles: interval coverage and family comparison have low power", len(obs)))
 	}
+	prior := PriorArtifact()
 	for _, target := range spec.AllTargets {
+		if measuredCount(obs, target) < 2 {
+			artifact.Targets[target] = prior.Targets[target]
+			artifact.Warnings = append(artifact.Warnings,
+				fmt.Sprintf("target %s has fewer than two measured observations; unmeasured targets keep the analytic prior and are reported with n=0", target))
+			continue
+		}
 		tm, err := fitTarget(obs, target, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("fit %s: %w", target, err)
@@ -287,6 +354,20 @@ func Calibrate(obs []TrainObservation, cfg FitConfig) (*Artifact, error) {
 		artifact.Targets[target] = tm
 	}
 	artifact.TrainProfiles = len(obs)
+	artifact.TrainProfileIDs = make([]string, 0, len(obs))
+	artifact.TrainWorkloadFingerprints = make([]string, 0, len(obs))
+	artifact.TrainRunIDs = make([]string, 0)
+	artifact.EnvironmentFingerprint = obs[0].EnvironmentFingerprint
+	for _, ob := range obs {
+		artifact.TrainProfileIDs = append(artifact.TrainProfileIDs, ob.ProfileID)
+		artifact.TrainWorkloadFingerprints = append(artifact.TrainWorkloadFingerprints, ob.WorkloadFingerprint)
+		artifact.TrainRunIDs = append(artifact.TrainRunIDs, ob.RunIDs...)
+		if artifact.EnvironmentFingerprint == "" {
+			artifact.EnvironmentFingerprint = ob.EnvironmentFingerprint
+		} else if ob.EnvironmentFingerprint != "" && ob.EnvironmentFingerprint != artifact.EnvironmentFingerprint {
+			return nil, fmt.Errorf("calibration observations mix measurement environments")
+		}
+	}
 	return artifact, nil
 }
 
@@ -482,6 +563,16 @@ func predictLogFromModel(tm *TargetModel, w *spec.Workload, target string, tr Ta
 
 func fitTargetCore(obs []TrainObservation, target string, cfg FitConfig) (*TargetModel, error) {
 	tr := TransformFor(target)
+	var used []TrainObservation
+	for _, ob := range obs {
+		if measuredTarget(ob, target) {
+			used = append(used, ob)
+		}
+	}
+	if len(used) < 2 {
+		return nil, fmt.Errorf("need at least two %s observations with explicit measurement, got %d", target, len(used))
+	}
+	obs = used
 	n := len(obs)
 	xs := make([][]float64, n)
 	ys := make([]float64, n)

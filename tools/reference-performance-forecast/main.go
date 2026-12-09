@@ -213,6 +213,8 @@ func cmdEvaluate(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("evaluate", flag.ContinueOnError)
 	receiptsPath := fs.String("receipts", "", "comma-separated observed receipts JSONL")
 	modelPath := fs.String("model", "", "artifact JSON")
+	inSample := fs.Bool("in-sample", false, "explicit in-sample diagnostic; overlaps training and is not independent")
+	allowEnv := fs.Bool("allow-environment-mismatch", false, "record a non-comparable evaluation across environments")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -231,11 +233,18 @@ func cmdEvaluate(args []string, stdout io.Writer) error {
 	if err := spec.LoadJSON(*modelPath, &artifact); err != nil {
 		return err
 	}
-	evaluation, err := forecast.Evaluate(&artifact, obs)
+	evaluation, err := forecast.EvaluateHoldout(&artifact, obs, forecast.EvaluateOptions{
+		InSample: *inSample, AllowEnvironmentMismatch: *allowEnv,
+	})
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "model %s (%s), train %d, test %d, extrapolated %d\n", evaluation.ModelID, evaluation.Method, evaluation.TrainProfiles, evaluation.TestProfiles, evaluation.OODCount)
+	fmt.Fprintf(stdout, "evaluation kind: %s; comparable: %v; in-sample: %v\n", evaluation.EvaluationKind, evaluation.Comparable, evaluation.InSample)
+	fmt.Fprintf(stdout, "metric definition: %s\n", evaluation.MetricDefinition)
+	if !evaluation.Comparable {
+		fmt.Fprintf(stdout, "NOT COMPARABLE: environment or independence not established; do not use these numbers as an independent holdout result\n")
+	}
 	fmt.Fprintf(stdout, "%-20s %8s %9s %9s %9s %9s\n", "target", "n", "MedAPE", "MAPE", "cov80", "cov95")
 	for _, target := range spec.AllTargets {
 		m := evaluation.Targets[target]
@@ -247,34 +256,80 @@ func cmdEvaluate(args []string, stdout io.Writer) error {
 
 func cmdJoinConcern(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("join-concern", flag.ContinueOnError)
-	receiptsPath := fs.String("receipts", "", "comma-separated observed receipts JSONL")
-	concernPath := fs.String("concern", "", "actual concern tool output JSON")
-	outPath := fs.String("out", "", "joined receipts JSONL output")
+	receiptsPath := fs.String("receipts", "", "comma-separated observed receipts JSONL (verified mode)")
+	concernPath := fs.String("concern", "", "concern tool output JSON")
+	identityPath := fs.String("identity", "", "run identity JSON (JoinContext) for the concern attempt; required for verified attachment")
+	outPath := fs.String("out", "", "output path (joined receipts JSONL, or related material JSON)")
+	relatedOnly := fs.Bool("related-only", false, "write unverified related material; do not attach it to receipt identity")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *receiptsPath == "" || *concernPath == "" {
-		return fmt.Errorf("-receipts and -concern are required")
-	}
-	receipts, err := loadReceipts(splitComma(*receiptsPath))
-	if err != nil {
-		return err
+	if *concernPath == "" || *outPath == "" {
+		return fmt.Errorf("-concern and -out are required")
 	}
 	concern, err := spec.LoadConcernToolOutput(*concernPath)
 	if err != nil {
 		return err
 	}
-	binding, err := concern.Binding()
+	var binding *spec.ConcernBinding
+	if *identityPath != "" {
+		var identity spec.JoinContext
+		if err := spec.LoadJSON(*identityPath, &identity); err != nil {
+			return err
+		}
+		if identity.OperationName != concern.Operation {
+			return fmt.Errorf("identity operation %q does not match concern output operation %q", identity.OperationName, concern.Operation)
+		}
+		if identity.RunID == "" {
+			return fmt.Errorf("identity file has no run_id; cannot establish run identity")
+		}
+		binding = &spec.ConcernBinding{Join: identity, Records: concern.Records}
+	}
+	if *relatedOnly {
+		doc := struct {
+			Verified  bool                 `json:"verified"`
+			Operation string               `json:"operation"`
+			Records   []spec.ConcernRecord `json:"records"`
+			Reason    string               `json:"reason"`
+		}{false, concern.Operation, concern.Records, "concern output is related material until a same-run identity is supplied"}
+		raw, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := writeOutput(*outPath, append(raw, '\n'), stdout); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "wrote unverified related material for %q; no receipt identity was created\n", concern.Operation)
+		return nil
+	}
+	if *receiptsPath == "" {
+		return fmt.Errorf("-receipts is required for verified attachment")
+	}
+	if binding == nil {
+		return fmt.Errorf("verified attachment requires -identity from the same run; operation name alone cannot prove execution identity (use -related-only for unverified material)")
+	}
+	receipts, err := loadReceipts(splitComma(*receiptsPath))
 	if err != nil {
 		return err
 	}
-	var out strings.Builder
-	for _, receipt := range receipts {
-		joined := receipt
-		if err := spec.AttachConcern(&joined, binding); err != nil {
-			return fmt.Errorf("%s: %w", joined.RunID, err)
+	matches := []int{}
+	for i, receipt := range receipts {
+		join := receipt.Join
+		if join != nil && join.RunID == binding.Join.RunID && join.RequestID == binding.Join.RequestID &&
+			join.Attempt == binding.Join.Attempt && join.OperationName == binding.Join.OperationName {
+			matches = append(matches, i)
 		}
-		raw, err := json.Marshal(joined)
+	}
+	if len(matches) != 1 {
+		return fmt.Errorf("verified concern identity matched %d receipts, want exactly 1; refusing ambiguous or repeated attachment", len(matches))
+	}
+	joined := receipts
+	if err := spec.AttachConcern(&joined[matches[0]], binding); err != nil {
+		return err
+	}
+	var out strings.Builder
+	for _, receipt := range joined {
+		raw, err := json.Marshal(receipt)
 		if err != nil {
 			return err
 		}
@@ -284,7 +339,7 @@ func cmdJoinConcern(args []string, stdout io.Writer) error {
 	if err := writeOutput(*outPath, []byte(out.String()), stdout); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "attached concern %q to %d observed receipts (handler durations are not operation latency)\n", concern.Operation, len(receipts))
+	fmt.Fprintf(stdout, "attached verified concern %q to run %q (handler durations are not operation latency)\n", concern.Operation, binding.Join.RunID)
 	return nil
 }
 
