@@ -28,6 +28,7 @@ func composeHandler(
 	links identitylinkpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
 	columns *ownerpostgres.ColumnTable,
+	reads *ownerpostgres.ReadTable,
 	c config,
 	audit func(webcomposition.ConsumerAuditRecord),
 ) (webcomposition.ConsumerOwnRowHandler, error) {
@@ -48,6 +49,14 @@ func composeHandler(
 			return ot.ColumnsOf(ctx, principal.PrincipalID, resource)
 		}}
 	}
+	// The provider read runs after the row mechanic names the row, and only
+	// for that row. It is optional: without a read table the body discloses
+	// the row name only, and the disclosure shape stays the Owner's (#2516).
+	var providerRead *webcomposition.ConsumerProviderRead
+	if reads != nil {
+		rt := *reads
+		providerRead = &webcomposition.ConsumerProviderRead{ReadRow: rt.PayloadOf}
+	}
 	handler := webcomposition.ConsumerOwnRowHandler{
 		Verifier: verifier,
 		// The row mechanic compares the verified principal with the recorded
@@ -62,6 +71,21 @@ func composeHandler(
 		Body: func(w http.ResponseWriter, principal webcomposition.ConsumerPrincipal, scope webcomposition.ConsumerScope) error {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
+			// The provider read runs on the row the mechanic named. When the
+			// deployment configures a read table, the body discloses the
+			// Provider's answer for that row. The read cannot be ordered
+			// before the decision through this composition: ReadNamedRow
+			// takes the mechanic's decision, not the request's header value.
+			answer := map[string]any{"rows": scope.Rows}
+			if providerRead != nil && scope.Rows != nil {
+				payload, err := providerRead.ReadNamedRow(context.Background(), scope)
+				if err != nil {
+					return fmt.Errorf("the resource payload could not be read: %w", err)
+				}
+				if payload != nil {
+					answer["payload"] = json.RawMessage(payload)
+				}
+			}
 			// The column decision is the Owner's, and it is read with the
 			// principal this request verified: ColumnsOf refuses an empty
 			// principal, so passing one here would make the own row's columns
@@ -72,9 +96,9 @@ func composeHandler(
 				if err != nil {
 					return fmt.Errorf("the column decision could not be read: %w", err)
 				}
-				return json.NewEncoder(w).Encode(map[string]any{"rows": scope.Rows, "columns": cols})
+				answer["columns"] = cols
 			}
-			return json.NewEncoder(w).Encode(map[string]any{"rows": scope.Rows})
+			return json.NewEncoder(w).Encode(answer)
 		},
 		Audit: audit,
 	}

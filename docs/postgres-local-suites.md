@@ -1,4 +1,4 @@
-﻿# 実PostgreSQLスイートをローカルで実行する
+# 実PostgreSQLスイートをローカルで実行する
 
 [`tei-postgres-unrun-suites-ci.yml`](../.github/workflows/tei-postgres-unrun-suites-ci.yml) がCIで実行する実PostgreSQLの試験を、手元でも同じ条件で再現するための手順です。単一DBの利用者向け手順は[はじめての一変更](first-change.md)にあります。
 
@@ -175,6 +175,27 @@ go test -count=1 -v -run '^TestRegulationGovernanceReadsRealPostgresThroughThePr
 行別規則と `governance.regulation_applies`・`governance.exception_coverage` の
 行・答えを独立Expectedと照合します。CIは
 `tei-regulation-governance-postgres-ci.yml` が同じDB名で実行し、SKIPを拒否します。
+
+同じDBで、例外の付与・失効を製品の `command.Invoker` と effect-commit 境界で
+実行する受入（fixtureスキーマを使う）も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' ./tools/reference-regulation-governance
+```
+
+この試験は、認可拒否・業務拒否（期限の順序・職務分掌・範囲不一致・失効済み）・
+付与の成功（例外1行と承認1行）・同じOperationIDの再送・失効の連動・失効後の
+再付与を独立Expectedと照合します。CIは同じworkflowがSKIPを拒否して実行します。
+
+同じDBで、after-effectの監査・通知（`internal/concern`、PR #8001）を既存command境界の
+外側に適用する受入も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceConcernAuditAfterEffect$' ./tools/reference-regulation-governance
+```
+
+監査recordは操作の同一性と件数だけを持ち、例外recordの値を持ちません。通知は
+outboxの意図（`not-attempted`）までで、業務拒否ではobserverが`not-reached`・通知0件です。
 
 
 

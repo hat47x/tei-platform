@@ -1,0 +1,241 @@
+package targetgen
+
+import (
+	"bytes"
+	"fmt"
+)
+
+// screenHTML is the page the generated application serves at GET /.
+//
+// It follows the same DOM contract the product's own browse page uses — the
+// columns in the header, a key cell, answer cells carrying `answer-<state>`,
+// a `.coverage` statement — so one browser adapter can observe both screens
+// and the claim "the same answers are visible" is structural rather than a
+// comparison of two unrelated renderers.
+const screenHTML = `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}
+main{padding:1.5rem 2rem 3rem}
+h1{font-size:1.4rem;margin:0 0 .5rem}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.25rem .9rem;color:#444;margin:.5rem 0}
+.meta span{font-variant-numeric:tabular-nums}
+.coverage{border-left:4px solid #b8860b;padding:.5rem .9rem;margin:1rem 0;background:rgba(184,134,11,.08)}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;margin-top:.75rem}
+th,td{border:1px solid #bbb;padding:.35rem .6rem;text-align:left;vertical-align:top;font-size:.9rem}
+th{background:rgba(127,127,127,.12)}
+.answer-satisfied{color:#186a3b;font-weight:600}
+.answer-not-satisfied{color:#a93226;font-weight:600}
+.answer-undecided{color:#7d6608;font-weight:600}
+.empty{color:#666;font-style:italic}
+@media (max-width:640px){
+main{padding:1rem .75rem 3rem}
+h1{font-size:1.2rem}
+.meta{grid-template-columns:1fr;gap:.2rem}
+th,td{padding:.3rem .45rem;font-size:.85rem}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>{{.Title}}</h1>
+<div class="meta">
+{{range .Meta}}<span>{{.}}</span>
+{{end}}</div>
+<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
+{{if .Rows}}<div class="scroll">
+<table>
+<thead><tr><th>key</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr><td>{{.Key}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}<p class="empty">No rows.</p>
+{{end}}</main>
+</body>
+</html>
+`
+
+// screenAttributesFor returns the Attributes the page shows as value columns:
+// the ones the selected Rules read, in rule order, each named once.
+//
+// Showing only the answers would leave a reader unable to tell which row an
+// answer belongs to, and showing every column the SQL returns would print
+// values the Rules never use.
+func screenAttributesFor(rules []Rule) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		for _, attribute := range []string{rule.Attribute, rule.HighAttribute} {
+			if attribute == "" || seen[attribute] {
+				continue
+			}
+			seen[attribute] = true
+			out = append(out, attribute)
+		}
+	}
+	return out
+}
+
+// writeScreenHandler emits the source of the page handler, its data types and
+// the template constant.
+//
+// The page reads through the same openReader/readRows/evaluate the JSON routes
+// use: the answer a person sees on the screen is the answer the command line
+// printed, made by the same function rather than by a second renderer.
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
+	// A raw string in the generated file holds the template. The emitter
+	// carries the delimiter separately so the template's own text needs no
+	// escaping.
+	const delim = "\x60"
+
+	b.WriteString("// screenData is what the page is given. The columns, the Rules and the\n")
+	b.WriteString("// Attributes are decided when the application is generated, so the page\n")
+	b.WriteString("// cannot show a column or a Rule this build does not carry.\n")
+	b.WriteString("type screenData struct {\n")
+	b.WriteString("\tTitle       string\n")
+	b.WriteString("\tMeta        []string\n")
+	b.WriteString("\tCoverage    string\n")
+	b.WriteString("\tCoverageWhy string\n")
+	b.WriteString("\tColumns     []string\n")
+	b.WriteString("\tRules       []string\n")
+	b.WriteString("\tRows        []screenRow\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// screenRow is one row the declared SQL returned: its key, the values the\n")
+	b.WriteString("// Rules read, and one answer per Rule.\n")
+	b.WriteString("type screenRow struct {\n")
+	b.WriteString("\tKey     string\n")
+	b.WriteString("\tValues  []string\n")
+	b.WriteString("\tAnswers []screenAnswer\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// screenAnswer is one Rule's answer for one row. State is the same word\n")
+	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
+	b.WriteString("type screenAnswer struct{ State string }\n\n")
+
+	fmt.Fprintf(b, "// screenAttributes are the Attributes the page prints as value columns.\n")
+	fmt.Fprintf(b, "var screenAttributes = []string{")
+	for i, attribute := range screenAttributesFor(rules) {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(b, "%s", quote(attribute))
+	}
+	b.WriteString("}\n\n")
+	fmt.Fprintf(b, "// screenRules are the Rules the page answers, in generation order.\n")
+	fmt.Fprintf(b, "var screenRules = []string{")
+	for i, rule := range rules {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(b, "%s", quote(rule.ID))
+	}
+	b.WriteString("}\n\n")
+
+	b.WriteString("// screenTemplateSource is the page itself. It follows the DOM contract the\n")
+	b.WriteString("// product's own browse page uses, so a browser adapter observes both the\n")
+	b.WriteString("// same way: a header row of columns, a key cell, answer cells carrying\n")
+	b.WriteString("// answer-<state>, and a coverage statement.\n")
+	b.WriteString("const screenTemplateSource = " + delim + screenHTML + delim + "\n\n")
+	b.WriteString("// screenTemplate is the parsed page. It is parsed once at start so a\n")
+	b.WriteString("// request cannot decide what the page says.\n")
+	b.WriteString("var screenTemplate = template.Must(template.New(\"screen\").Parse(screenTemplateSource))\n\n")
+
+	b.WriteString("// screenPage answers GET / with the rows the declared SQL returns and\n")
+	b.WriteString("// every generated Rule's answer beside them.\n")
+	b.WriteString("//\n")
+	b.WriteString("// A required input the request does not carry is refused before the database\n")
+	b.WriteString("// is opened, and the refusal names the inputs: a page that read with a missing\n")
+	b.WriteString("// input would either fail with a raw error or, worse, answer fewer rows than\n")
+	b.WriteString("// the request asked for.\n")
+	b.WriteString("func screenPage(w http.ResponseWriter, r *http.Request) {\n")
+	b.WriteString("\tif r.URL.Path != \"/\" {\n")
+	b.WriteString("\t\thttp.NotFound(w, r)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif r.Method != http.MethodGet {\n")
+	b.WriteString("\t\thttp.Error(w, \"use GET with the declared inputs as query parameters\", http.StatusMethodNotAllowed)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tvalues := map[string]any{}\n")
+	b.WriteString("\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
+	b.WriteString("\t\t\tvalues[parameter] = given[len(given)-1]\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tnullable := map[string]bool{\n")
+	for _, input := range reader.Inputs {
+		if input.Nullable {
+			fmt.Fprintf(b, "\t\t%s: true,\n", quote(input.Parameter))
+		}
+	}
+	b.WriteString("\t}\n")
+	b.WriteString("\tvar missing []string\n")
+	b.WriteString("\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\tif nullable[parameter] {\n")
+	b.WriteString("\t\t\tcontinue\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tif _, given := values[parameter]; !given {\n")
+	b.WriteString("\t\t\tmissing = append(missing, parameter)\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif len(missing) != 0 {\n")
+	b.WriteString("\t\thttp.Error(w, \"the screen needs these inputs as query parameters: \"+strings.Join(missing, \", \"), http.StatusBadRequest)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
+	b.WriteString("\tdefer cancel()\n")
+	b.WriteString("\tdb, err := openReader(ctx)\n")
+	b.WriteString("\tif err != nil {\n")
+	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tdefer db.Close()\n")
+	b.WriteString("\trows, err := readRows(ctx, db, values, nullable)\n")
+	b.WriteString("\tif err != nil {\n")
+	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tdata := screenData{\n")
+	b.WriteString("\t\tTitle:       " + quote(reader.ID) + ",\n")
+	b.WriteString("\t\tCoverage:    \"partial\",\n")
+	b.WriteString("\t\tCoverageWhy: \"this page prints the rows the declared query returned and the Rules this build carries; it does not claim the list is complete, that the rows are current, or that anyone accepted the answers\",\n")
+	b.WriteString("\t\tColumns:     screenAttributes,\n")
+	b.WriteString("\t\tRules:       screenRules,\n")
+	fmt.Fprintf(b, "\t\tMeta: []string{\n")
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("reader: "+reader.ID))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("database: "+string(reader.Database)))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("contract: "+string(reader.Contract)))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("query: "+reader.Query))
+	b.WriteString("\t\t},\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tfor index, row := range rows {\n")
+	b.WriteString("\t\tpageRow := screenRow{Key: strconv.Itoa(index + 1)}\n")
+	b.WriteString("\t\tfor _, attribute := range screenAttributes {\n")
+	b.WriteString("\t\t\tvalue := \"NULL\"\n")
+	b.WriteString("\t\t\tif cell := row[attribute]; cell != nil {\n")
+	b.WriteString("\t\t\t\tvalue = *cell\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t\tpageRow.Values = append(pageRow.Values, value)\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tanswers := evaluate(recordOf(row))\n")
+	b.WriteString("\t\tfor _, rule := range screenRules {\n")
+	b.WriteString("\t\t\tstate := answers[rule]\n")
+	b.WriteString("\t\t\tif state == \"\" {\n")
+	b.WriteString("\t\t\t\tstate = \"undecided\"\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t\tpageRow.Answers = append(pageRow.Answers, screenAnswer{State: state})\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tdata.Rows = append(data.Rows, pageRow)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tw.Header().Set(\"Content-Type\", \"text/html; charset=utf-8\")\n")
+	b.WriteString("\tif err := screenTemplate.Execute(w, data); err != nil {\n")
+	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("}\n\n")
+}

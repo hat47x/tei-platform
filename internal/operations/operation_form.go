@@ -19,16 +19,21 @@ const OperationFormSchemaVersion = "tei.operations.operation-form/v0"
 // OperationForm is what a screen needs to build one form for one operation
 // without resolving any meaning of its own.
 type OperationForm struct {
-	SchemaVersion string           `json:"schemaVersion"`
-	Effect        string           `json:"effect"`
-	Operation     string           `json:"operation"`
-	Title         string           `json:"title"`
-	Kind          string           `json:"kind"`
-	Target        string           `json:"target"`
-	Fields        []FormField      `json:"fields,omitempty"`
-	Actions       []FormAction     `json:"actions,omitempty"`
-	Messages      []FormMessage    `json:"messages,omitempty"`
-	BusinessKey   []core.LocalName `json:"businessKey,omitempty"`
+	SchemaVersion string `json:"schemaVersion"`
+	Effect        string `json:"effect"`
+	Operation     string `json:"operation"`
+	Title         string `json:"title"`
+	Kind          string `json:"kind"`
+	Target        string `json:"target"`
+	// Origin and OverriddenBy are carried from the contract so a screen can say
+	// that a declaration replaced the derived operation and which one it was,
+	// instead of presenting the derivation as the authored route.
+	Origin       string           `json:"origin"`
+	OverriddenBy string           `json:"overriddenBy,omitempty"`
+	Fields       []FormField      `json:"fields,omitempty"`
+	Actions      []FormAction     `json:"actions,omitempty"`
+	Messages     []FormMessage    `json:"messages,omitempty"`
+	BusinessKey  []core.LocalName `json:"businessKey,omitempty"`
 	// Binding is the capability that executes this operation, when the
 	// workspace declares one. It is carried unchanged from the contract so a
 	// screen can tell a write it may offer to run from one with no executor.
@@ -122,6 +127,8 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		Title:                titleFor(contract),
 		Kind:                 contract.Kind,
 		Target:               contract.Target,
+		Origin:               contract.Origin,
+		OverriddenBy:         contract.OverriddenBy,
 		BusinessKey:          keyNames,
 		Binding:              contract.Binding,
 		UpdateScope:          contract.UpdateScope,
