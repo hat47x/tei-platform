@@ -97,6 +97,7 @@ var acceptedCommands = []string{
 	"type-storage",
 	"target",
 	"target-readers",
+	"test-cases",
 	"validate",
 	"version",
 	"view",
