@@ -128,30 +128,52 @@ type DBRealizationUnmatchedMeasurement struct {
 // the given files. It fails closed: an unreadable, unknown-field, missing or
 // inconsistent record is an error naming the file, not a measurement dropped.
 func ReadDBRealizationMeasurements(paths []string) ([]DBRealizationMeasurement, error) {
-	var out []DBRealizationMeasurement
-	seen := map[string]string{}
+	var blobs [][]byte
+	var sources []string
 	for _, path := range paths {
 		encoded, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read measurement file %s: %w", path, err)
 		}
+		blobs = append(blobs, encoded)
+		sources = append(sources, path)
+	}
+	return readDBRealizationMeasurements(blobs, sources)
+}
+
+// ReadDBRealizationMeasurementsFromBytes reads measurement records from
+// already-read bytes. A producer uses it so the bytes it built are accepted by
+// exactly the intake the plan uses, without writing a file first.
+func ReadDBRealizationMeasurementsFromBytes(blobs [][]byte) ([]DBRealizationMeasurement, error) {
+	sources := make([]string, len(blobs))
+	for i := range sources {
+		sources[i] = fmt.Sprintf("measurement record %d", i+1)
+	}
+	return readDBRealizationMeasurements(blobs, sources)
+}
+
+func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealizationMeasurement, error) {
+	var out []DBRealizationMeasurement
+	seen := map[string]string{}
+	for i, encoded := range blobs {
+		source := sources[i]
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
 		decoder.DisallowUnknownFields()
 		var measurement DBRealizationMeasurement
 		if err := decoder.Decode(&measurement); err != nil {
-			return nil, fmt.Errorf("measurement file %s is not a valid measurement record: %w", path, err)
+			return nil, fmt.Errorf("measurement %s is not a valid measurement record: %w", source, err)
 		}
 		if err := ValidateDBRealizationMeasurement(measurement); err != nil {
-			return nil, fmt.Errorf("measurement file %s: %w", path, err)
+			return nil, fmt.Errorf("measurement %s: %w", source, err)
 		}
 		identity := measurement.Binding().Identity()
 		if previous, exists := seen[identity]; exists {
 			return nil, fmt.Errorf(
-				"measurement file %s and %s both declare measurement %s; two measurements for one identity are kept apart by dataset and workload, so a duplicate file is ambiguous",
-				previous, path, identity,
+				"measurement %s and %s both declare measurement %s; two measurements for one identity are kept apart by dataset and workload, so a duplicate file is ambiguous",
+				previous, source, identity,
 			)
 		}
-		seen[identity] = path
+		seen[identity] = source
 		out = append(out, measurement)
 	}
 	return out, nil
