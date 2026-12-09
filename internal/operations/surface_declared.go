@@ -146,22 +146,22 @@ func resolveDeclaredPattern(
 			// subject is the capability, which §3 of the design admits as a
 			// business procedure target; no data is invented for it.
 			return []patternCandidate{{
-				kind: "command", target: pattern.Capability,
-			}}, []patternProblem{{
-				target: string(pattern.Capability), kind: "command", reason: "missing-input",
-				detail: "capability " + string(pattern.Capability) + " is not declared",
-			}}
+					kind: "command", target: pattern.Capability,
+				}}, []patternProblem{{
+					target: string(pattern.Capability), kind: "command", reason: "missing-input",
+					detail: "capability " + string(pattern.Capability) + " is not declared",
+				}}
 		}
 		if capability.Effect == nil {
 			// A read-only command has no derived write operation to replace. The
 			// rule never adds an effect to make the link appear.
 			return []patternCandidate{{
-				kind: "command", target: pattern.Capability,
-			}}, []patternProblem{{
-				target: string(pattern.Capability), kind: "command", reason: "out-of-scope",
-				detail: "pattern " + string(pattern.ID) + ": capability " +
-					string(pattern.Capability) + " declares no effect, so no derived write operation exists to replace",
-			}}
+					kind: "command", target: pattern.Capability,
+				}}, []patternProblem{{
+					target: string(pattern.Capability), kind: "command", reason: "out-of-scope",
+					detail: "pattern " + string(pattern.ID) + ": capability " +
+						string(pattern.Capability) + " declares no effect, so no derived write operation exists to replace",
+				}}
 		}
 		var kind string
 		switch capability.Effect.Kind {
@@ -171,12 +171,12 @@ func resolveDeclaredPattern(
 			kind = "update"
 		default:
 			return []patternCandidate{{
-				kind: "command", target: pattern.Capability,
-			}}, []patternProblem{{
-				target: string(capability.Effect.Data), kind: "command", reason: "out-of-scope",
-				detail: "pattern " + string(pattern.ID) + ": effect " + string(capability.Effect.Kind) +
-					" has no standard operation in this rule",
-			}}
+					kind: "command", target: pattern.Capability,
+				}}, []patternProblem{{
+					target: string(capability.Effect.Data), kind: "command", reason: "out-of-scope",
+					detail: "pattern " + string(pattern.ID) + ": effect " + string(capability.Effect.Kind) +
+						" has no standard operation in this rule",
+				}}
 		}
 		return []patternCandidate{{
 			kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
