@@ -85,7 +85,7 @@ go run ./tools/reference-infrastructure-composition invoke \
   -workdir .
 ```
 
-`invoke`は、環境が選んだプラグインの定義から`runtime process`のコマンドと引数を読み、そのプロセスを一度だけ起動して`serve`形式の要求を一つ送ります。選択は`internal/plugin`の解決結果で確認し、`runtime builtin`のプラグインや、`sandbox required`を宣言していないプロセスは拒否します。応答の`ok:false`はプラグインのコードをそのまま返し、このツールが新しい拒否コードを作りません。**この参照輸送はプロセスのsandboxを適用・検証せず、実行権限・Grantも扱いません。** 一度の起動で一往復だけを行い、再試行しません。`-workdir`を省略すると、起動元の現在ディレクトリでプロセスを開始します。
+`invoke`は、環境が選んだプラグインの定義から`runtime process`のコマンドと引数を読み、そのプロセスを一度だけ起動して`serve`形式の要求を一つ送ります。**環境が選んだプラグインが群の単位（対象・生成器・取込み器）である場合、`capability-candidate`の投影からdispatch metadata（contractId/version/fingerprint・provider identity・request/result schema・payload digest）を作り、要求へ添えて送ります。プラグインはそれをそのままechoし、host側で欠落（`CAPABILITY_ECHO_MISSING`）や差分（`CAPABILITY_ECHO_MISMATCH`）を拒否します。**このechoが言うのはidentity metadataが輸送中に変わらなかったことだけであり、Conformance Evidence・実行権限・意味の受理ではありません。選択は`internal/plugin`の解決結果で確認し、`runtime builtin`のプラグインや、`sandbox required`を宣言していないプロセスは拒否します。応答の`ok:false`はプラグインのコードをそのまま返し、このツールが新しい拒否コードを作りません。**この参照輸送はプロセスのsandboxを適用・検証せず、実行権限・Grantも扱いません。** 一度の起動で一往復だけを行い、再試行しません。`-workdir`を省略すると、起動元の現在ディレクトリでプロセスを開始します。
 
 ### 任意Capabilityの候補を導出する（`capability-candidate`）
 
@@ -203,6 +203,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 - `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
 - `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
 - `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと
+- `invoke`が群の単位には`capability-candidate`のdispatch metadataを添え、プラグインのechoと照合する。echo欠落・差分を拒否し、echoをConformance EvidenceやRuntime Authorityと読まないこと
 - `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
 - `capability-candidate`がEnvironmentの選択と宣言runtimeからunit familyごとのContract/Provider候補を一方向投影し、絶対パスを含めず決定的に返すこと。未選択環境・未知環境の拒否と、artifact digest・Conformance Evidence等の未確立の列挙
 - `cost-tier`が`preferredTier`と宣言された課金モデルの比較だけを行い、`preferredTier`が無ければ推測せず`unresolved`にすること

@@ -52,7 +52,7 @@
 | --- | --- | --- |
 | R0 | 群の参照実装だけがあり、generic Contractは無い | **現在ここ** |
 | R1 | 既存のPlugin宣言・Environment選択・`serve` schemaから、generic Contract/Provider候補を一方向projectionする。projection元fingerprintを保持し、Source変更でstaleにする | **実装済み（`capability-candidate`）** |
-| R2 | generic dispatch planを参照輸送で運び、identityのecho・drift検出を行う（Authorityは既存のまま） | 未実装 |
+| R2 | generic dispatch planを参照輸送で運び、identityのecho・drift検出を行う（Authorityは既存のまま） | **実装済み（`invoke`の参照輸送。Authorityなし）** |
 | P1 | production dispatch planとConformance Evidenceが成立し、Ownerがtool-scopeの接続を受理する | 未実装・Owner判断 |
 
 ## 5. AV-01〜05への対応
@@ -79,6 +79,12 @@
 - 試験: `TestCapabilityCandidateProjectsTheGroup`・`TestCapabilityCandidateIsDeterministicAndPathFree`・`TestCapabilityCandidateRefusals`・`TestRunCapabilityCandidateCarriesTheSet`
 
 このReferenceが成立した後に、既存[Capability Transport Reference](../../tools/reference-capability-transport/README.md)のdispatch plan形式へ寄せるかを#951で評価する。
+
+### 6.1 R2 Reference（実装済み: `invoke`のdispatch echo）
+
+`invoke`は、選択された群の単位について`capability-candidate`の投影から`tei.infrastructure.capability-dispatch/v0`を作り、要求へ`capability`として添える。プラグインはそれをそのまま応答へechoし、hostは`contractId`・`contractVersion`・`contractFingerprint`・provider identity・request/result schema・payload codec/digestを照合する。`CAPABILITY_ECHO_MISSING`・`CAPABILITY_ECHO_MISMATCH`で拒否し、dispatchには`dispatch-is-not-an-accepted-contract`・`echo-is-not-conformance-evidence`・`echo-is-not-runtime-authority`・`transport-success-does-not-establise-the-effect`を必ず列挙する。**echoが確立するのはidentity metadataが輸送中に変わらなかったことだけであり、Conformance Evidence・Authority・Effectの成立ではない。** 試験: `TestCapabilityDispatchEchoVerification`・`TestMergeCapabilityIntoRequestKeepsTheRequest`・`TestServeEchoesCapabilityDispatch`・`TestRunInvokeCarriesCapabilityEcho`。
+
+このReferenceを既存[Capability Transport Reference](../../tools/reference-capability-transport/README.md)のdispatch plan形式・`StdioProcessLauncher`へ寄せるかを#951で評価する。
 
 ## 7. Ownerへ残す判断
 
