@@ -52,6 +52,7 @@ type dbMeasureSurface struct {
 	Samples          int                                   `json:"samples"`
 	Warmups          int                                   `json:"warmups"`
 	Records          []operations.DBRealizationMeasurement `json:"records"`
+	Comparisons      []operations.DBRealizationComparison  `json:"comparisons,omitempty"`
 	UnavailableForms []dbMeasureUnavailableForm            `json:"unavailableForms,omitempty"`
 	AuthorityLimits  []string                              `json:"authorityLimits"`
 }
@@ -188,6 +189,7 @@ func runDBMeasureCommand(
 		Samples:          samples,
 		Warmups:          measureWarmups,
 		Records:          records,
+		Comparisons:      operations.CompareDBRealizationMeasurements(records),
 		UnavailableForms: forms.unavailable,
 		AuthorityLimits: []string{
 			"a-measurement-is-an-observation-on-the-named-host-and-dataset-not-a-general-performance-claim",

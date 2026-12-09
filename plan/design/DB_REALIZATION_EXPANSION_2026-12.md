@@ -115,6 +115,7 @@ TEIが既存DB資産を再利用するときの境界:
 6. **両formの同一Dataset/Expected比較を実DBで観測する（試験、CI実行待ち）。** `cmd/tei/db_callable_execution_pg_test.go` の `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` は、同じseed・同じContract・同じExpectedでnative SQLとdatabase functionを各30回実行し、全サンプルの答えを確認したうえでp50/p95をCIログへ記録する。**1ホストの30回の観測であり、どちらが速いかの最適化主張ではない。** 実測値をmeasurementレコードとして生産する製品機能は未実装。
 7. **観測サンプルを測定レコードへ組み、受口へ読み戻して計画に結ぶ（試験、CI実行待ち）。** 同じ実DB試験で、観測したサンプルを `operations.BuildDBRealizationMeasurement`（nearest-rankの単一規則）で2つの測定レコードへ組み、`ReadDBRealizationMeasurementsFromBytes` で受口へ読み戻し、`DeriveDBRealizationPlansWithMeasurements` で両formの候補にidentityで結び、記録したp50/p95と候補に付いた値が一致することを確かめる。**producer→intake→planの結合を実データで閉じる試験であり、製品の測定コマンドや最適化の結論ではない。**
 8. **製品の測定producer `tei db-measure`（実装済み・試験だけ）。** `-expected-rows`（呼び出し側が用意した独立ExpectedのJSON配列）・`-dataset-digest`・`-workload-digest`・`-samples` を受け、宣言されている複数form（native SQL／database function）を同じdataset・workload・Expected・sample数で測り、formごとに`tei.db-realization.measurement/v0`レコードを出力する。各サンプルは実行前にExpectedと照合し、**違う答えの所要時間は記録しない**。read-only transactionで走り、DSNは`TEI_DB_CALL_PG_DSN`。**どちらのformが速いかは宣言せず、比較の共通基盤だけを作る。実DBはCI実行待ちでこの環境では未実行。**
+9. **比較は同一条件のgroupとして表す（実装済み・試験だけ）。** 測定レコードは、target・provider・dataset・workload・independent Expectedの**同じdigest**を持つものだけを一つの比較groupにまとめ、異なる条件を混ぜない。groupは`comparable`（複数formを測った）/`single-form`（代替未測定）/`ambiguous-identity`（同じform・同じcallableを同じ条件で重複測定）を返し、**順位付けや優劣の宣言はしない**。
 
 ## 7. 保守性
 
@@ -155,7 +156,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 実DBでの両form（native SQL／database function）の同一Dataset/Expected観測 | 実装済み（試験。`TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` が各30サンプルのp50/p95をCIログへ記録。**CI実行待ちでこの環境では未実行**） |
 | 観測サンプル→測定レコード→受口→計画の結合 | 実装済み（試験。`BuildDBRealizationMeasurement` がnearest-rankのp50/p95でレコードを組み、`ReadDBRealizationMeasurementsFromBytes` と `DeriveDBRealizationPlansWithMeasurements` でidentity結合までを実DB試験内で確認。**CI実行待ちでこの環境では未実行**） |
 | 製品の測定producer `tei db-measure`（宣言された複数formを同一dataset/workload/Expectedで測り、レコードを出力） | 実装済み（`-expected-rows`・`-dataset-digest`・`-workload-digest`・`-samples`。各サンプルをExpectedと照合し、read-only transaction、DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI実行待ちでこの環境では未実行**） |
-| 実測結果の比較・最適化の主張（どちらのformが速いかを決める） | **未実装**（producerは比較可能なレコードを出すだけ。最適化の判断は別受入） |
+| 実測結果の比較group（同一dataset/workload/Expectedのform一覧、条件違いの分離、重複identityの明示） | 実装済み（`CompareDBRealizationMeasurements`。`comparable`/`single-form`/`ambiguous-identity`を返し、順位付けはしない。`db-measure`の応答に`comparisons`として載る。**実DBはCI実行待ち**） |
+| 実測結果からの最適化の判断（どちらのformが速いかを決める） | **未実装**（比較groupは材料だけ。判断は別受入・Owner判断） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
 | `tei validate`によるBindingのformとrealizationの一致検査 | 実装済み（環境・instance・provider・targetの解決、formごとのrealization件数。realization不在は警告、重複Bindingとform内の複数realizationはエラー。選択先のgateは読み取りの同じ規則） |
@@ -187,6 +189,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 21. `tei db-call` が、宣言から解決した一つのdatabase-function realizationを実PostgreSQLで実行し、seedから手で決めた行（42→"Ada"）をJSONで返す。書き込みを行う関数はread-only transactionで拒否され、独立SQLの行数が変わらない。DSN未設定のローカルはSKIPとし、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
 22. `tei db-measure` が、宣言されたnative SQLとdatabase functionを同じdataset/workload/Expected/sample数で測り、formごとの測定レコードを出力する。各サンプルが独立Expectedと一致しない場合は記録せず停止する。出力レコードは`ReadDBRealizationMeasurementsFromBytes`で受口に受理され、dataset/workload/Expected digestが一致し、p50<=p95である（実DBはCI実行待ちで、この環境では未実行）。
 23. `tei db-callables -catalog-schema <schema>` が、実PostgreSQLのschemaから関数とprocedureを読み取り専用で列挙し、fixtureから手で決めたidentity・引数text・結果text・volatility・rowset可否・宣言formを返す。procedureには「CALLはrowsetを返さない」注記が付く。列挙はbodyの意味受理ではない（実DBはCI実行待ちで、この環境では未実行）。
+24. 測定レコードの比較groupは、target/provider/dataset/workload/Expectedが同じdigestのものだけをまとめ、`comparable`/`single-form`/`ambiguous-identity`を返し、entriesをform順に並べて数字を変えない。dataset・workload・Expectedのいずれかが違うレコードは別groupになる。空入力ではgroupを作らない（実DBの`db-measure`はCI実行待ちで、この環境では未実行）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -225,4 +228,5 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `cmd/tei/cli_db_call.go`（`tei db-call` の直接入口。read-only transaction・環境変数DSN・JSON入力）
 - `cmd/tei/cli_db_measure.go`（`tei db-measure` の測定producer。Expected照合・formごとの測定レコード）
 - `cmd/tei/cli_db_callables.go`（`tei db-callables` の既存資産発見。catalog列挙・宣言formの提示）
+- `internal/operations/db_realization_comparison.go`（測定レコードの比較group。条件一致の分離・順位付けなし）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
