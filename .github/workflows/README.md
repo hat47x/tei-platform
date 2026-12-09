@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 111 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 114 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -28,7 +28,7 @@
 | [`tei-api-only-isolation-ci.yml`](tei-api-only-isolation-ci.yml) | TEI API専用Go成果物の画面依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-auth-security-postgres-ci.yml`](tei-auth-security-postgres-ci.yml) | TEI 認証・認可の実PostgreSQLスイート | `schedule`, `pull_request` | はい |
 | [`tei-binding-execution-reference-ci.yml`](tei-binding-execution-reference-ci.yml) | TEI C-1/C-2 bounded invocation evidence | `pull_request`, `push` | はい |
-| [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | TEI 一覧（browse）の実PostgreSQL受入 | `pull_request` | はい |
+| [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | (no name field) | `pull_request` | はい |
 | [`tei-browser-json-api-e1-ci.yml`](tei-browser-json-api-e1-ci.yml) | TEI BrowserからJSON API専用バイナリへの実経路検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-browser-real-e1-ci.yml`](tei-browser-real-e1-ci.yml) | TEI 第一Web Targetの実Chrome操作と画面証跡（E1） | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-cache-full-vs-incremental-verification.yml`](tei-cache-full-vs-incremental-verification.yml) | TEI Cache Full vs Incremental Verification | `pull_request`, `push` | いいえ |
@@ -46,6 +46,7 @@
 | [`tei-effect-fence-postgres-ci.yml`](tei-effect-fence-postgres-ci.yml) | TEI 認可副作用・実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-effect-fence-sqlite-ci.yml`](tei-effect-fence-sqlite-ci.yml) | TEI 副作用確定・実SQLite検証 | `pull_request`, `push` | はい |
 | [`tei-eki-wire-compat-node.yml`](tei-eki-wire-compat-node.yml) | TEI-EKI external OpenAPI pinned compatibility pressure (Node) | `pull_request`, `push`, `workflow_dispatch` | はい |
+| [`tei-etl-quality-postgres-ci.yml`](tei-etl-quality-postgres-ci.yml) | TEI ETLスライスの実PostgreSQL品質ゲート読取 | `pull_request` | はい |
 | [`tei-first-web-e1-ci.yml`](tei-first-web-e1-ci.yml) | TEI 第一Web配備入口の実バイナリ検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-first-web-two-unit-e1-ci.yml`](tei-first-web-two-unit-e1-ci.yml) | TEI Browser・API二成果物の局所E1検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-frozen-world-api-e1-ci.yml`](tei-frozen-world-api-e1-ci.yml) | TEI 固定Worldを使うBrowser/APIの設計時依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
@@ -78,7 +79,9 @@
 | [`tei-recipes-real-cli-node-ci.yml`](tei-recipes-real-cli-node-ci.yml) | TEI recipes real CLI to independent Node consumer | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-reference-project-advice-lit-browser-ci.yml`](tei-reference-project-advice-lit-browser-ci.yml) | TEI 案件Lit実Chrome参照検証 | `pull_request` | はい |
 | [`tei-reference-project-advice-lit-ci.yml`](tei-reference-project-advice-lit-ci.yml) | TEI 案件Go・Lit補助参照テスト | `pull_request` | はい |
+| [`tei-reference-regulation-governance-ci.yml`](tei-reference-regulation-governance-ci.yml) | TEI regulation governance reference | `pull_request`, `push` | はい |
 | [`tei-reference-xtea-model-cli-ci.yml`](tei-reference-xtea-model-cli-ci.yml) | X-TEAモデルCLIの検査 | `pull_request`, `push` | はい |
+| [`tei-regulation-governance-postgres-ci.yml`](tei-regulation-governance-postgres-ci.yml) | TEI 規程ガバナンスの実PostgreSQL受入 | `pull_request` | はい |
 | [`tei-repository-health-ci.yml`](tei-repository-health-ci.yml) | TEI PR・main 健全性確認 | `pull_request`, `push` | いいえ |
 | [`tei-repository-health-manual.yml`](tei-repository-health-manual.yml) | TEI 全体健全性の確認（手動） | `workflow_dispatch` | いいえ |
 | [`tei-rule-shape-stage-reentry.yml`](tei-rule-shape-stage-reentry.yml) | TEI rule-shape Stage1 to Stage2 generation | `pull_request`, `workflow_dispatch` | はい |
