@@ -118,10 +118,13 @@ func guardFailure(err error) error {
 func observerFailure(err error) error {
 	if classified, ok := failure.AsFailure(err); ok {
 		if classified.HasEffectUnknown() {
+			// The Kind stays technical: the operation committed, so a reported
+			// business rejection cannot refuse it. Only the uncertainty and the
+			// lookup-first policy are carried through.
 			return newError(
 				"CONCERN_EFFECT_UNKNOWN",
 				"an observer failed and may itself have applied a partial effect; look the observation up before deciding anything",
-				err, classified.Kind(), failure.LookupFirst, true,
+				err, failure.TechnicalFailure, failure.LookupFirst, true,
 			)
 		}
 		return newError(
@@ -142,11 +145,11 @@ func observerFailure(err error) error {
 // continuing would let the same delivery be attempted again as if nothing had
 // been sent, so the chain stops and the caller looks the observation up first.
 func observerUnresolvedFailure(err error) error {
-	if classified, ok := failure.AsFailure(err); ok {
+	if _, ok := failure.AsFailure(err); ok {
 		return newError(
 			"CONCERN_OBSERVER_UNRESOLVED",
 			"an optional observer failed and its effect may already be applied; look the observation up before attempting it again",
-			err, classified.Kind(), failure.LookupFirst, true,
+			err, failure.TechnicalFailure, failure.LookupFirst, true,
 		)
 	}
 	return newError(
