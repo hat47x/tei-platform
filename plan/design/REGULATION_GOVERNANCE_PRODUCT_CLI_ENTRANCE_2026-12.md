@@ -35,17 +35,22 @@
 
 ## 事実の導出
 
-- `-record <json>` は、決定表が読む属性名（`validFrom` 等）をキーに持つ一つの記録。
-  `-as-of <YYYY-MM-DD>` は「いま」を明示する入力で、既定値は置かない（省略時は
-  日付比較を `undecided` にする）。時計を暗黙に読まない。
-- 推論境界（既存 `internal/decisiontable` の演算子と、`-record`/`-as-of` の射影）が
-  次を導く: 属性の有無（`tei.presence.is-present`）、日付の順序・期間内か
-  （`not after` / `within`）、二者の相違（`tei.any.different-from`）。
+- `-record <json>` は、決定表が読む入力名とは別に、**記録の属性**（`validFrom` 等）を
+  キーに持つ一つの記録。`-as-of <YYYY-MM-DD>` は「いま」を明示する入力で、既定値は
+  置かない（省略時は日付比較を `undecided` にする）。時計を暗黙に読まない。
+- **事実の導出は推測しない。** どの入力がどの記録属性・演算子から導かれるかは、
+  決定表の隣に宣言する（作業名: `fact` 宣言）。既存
+  `internal/decisiontable` の演算子（`tei.presence.is-present`、`not after`、
+  `within`、`tei.any.different-from`）を再利用し、新しい演算子・Engineは作らない。
+- 宣言の無い入力は `-record` では埋めず、`undecided` のまま返す（`-values` で
+  呼出し側が与えることはできる）。**宣言の無い事実を既定値で埋めない。**
 - 記録や時点から読めない事実は `undecided` として返し、`false` にも `true` にも
   丸めない。**`undecided` を「義務なし」と表示しない。**
 - 範囲一致（`exception_scope_matches`）のように別の記録・Environmentを要する事実は、
   この単位では `-values` で呼出し側が与える。DBからの導出は#8017の
   header-detail経路が所有し、`decide -record` はそれを再実装しない。
+- `fact` 宣言の形式（演算子・属性・期間の読み方）は実装PRでレビューを受ける。
+  この文書は入口と正本の置き場所を決め、宣言形式の詳細はそのPRに譲る。
 
 ## 封筒と非主張
 
