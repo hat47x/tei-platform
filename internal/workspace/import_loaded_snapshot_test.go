@@ -210,8 +210,9 @@ func TestSelectedImportSnapshotDoesNotCoverTheProviderLoad(t *testing.T) {
 	leaf := filepath.Join(root, "leaf")
 	writeImportedEvidenceFixture(t, filepath.Join(leaf, "tei.workspace.yaml"),
 		"workspace: leaf\nformatVersion: 1\nsources:\n  - semantic\n")
-	writeImportedEvidenceFixture(t, filepath.Join(leaf, "semantic/shared.tei"),
-		"namespace shared\n\ntype SharedId from std.identifier\n")
+	leafSource := filepath.Join(leaf, "semantic/shared.tei")
+	const leafOriginal = "namespace shared\n\ntype SharedId from std.identifier\n"
+	writeImportedEvidenceFixture(t, leafSource, leafOriginal)
 	writeImportedEvidenceFixture(t, filepath.Join(provider, "tei.workspace.yaml"),
 		"workspace: provider\nformatVersion: 1\nsources:\n  - semantic\nimports:\n  - alias: shared\n    path: ../leaf\n    namespace: shared\n")
 	unrelated := filepath.Join(provider, "semantic/unrelated.tei")
@@ -255,6 +256,30 @@ func TestSelectedImportSnapshotDoesNotCoverTheProviderLoad(t *testing.T) {
 	if len(replayed.Imports) != 1 || replayed.Imports[0].SemanticDigest != evidence.SemanticDigest {
 		t.Fatalf("the replay selected a different Namespace: %+v", replayed.Imports)
 	}
+
+	t.Run("different transitive bytes leave the selected witness unchanged", func(t *testing.T) {
+		leafChanged := []byte(leafOriginal + "\n")
+		writeImportedEvidenceFixture(t, leafSource, string(leafChanged))
+		updated, err := Load(consumer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updatedEvidence, _, err := importedParsedLoadSnapshot(updated, "os")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(evidence, updatedEvidence) || !reflect.DeepEqual(loaded.World, updated.World) {
+			t.Fatalf("transitive whitespace changed the selected evidence or consumer World: %+v", updatedEvidence)
+		}
+		original, err := os.ReadFile(filepath.Join(replay, "leaf", "semantic/shared.tei"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(original, []byte(leafOriginal)) ||
+			sourceindex.Fingerprint(original) == sourceindex.Fingerprint(leafChanged) {
+			t.Fatal("the test must compare two different versions of the transitive Source")
+		}
+	})
 
 	// The omitted, unselected file also participates in the full provider
 	// load. Selected-source fingerprints would miss a failure caused by it.
