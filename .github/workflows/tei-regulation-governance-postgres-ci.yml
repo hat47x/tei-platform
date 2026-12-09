@@ -1,0 +1,133 @@
+name: TEI 規程ガバナンスの実PostgreSQL受入
+
+# 規程ガバナンスの意味モデル（examples/regulation-governance）を、使い捨ての
+# 実PostgreSQLで読む検収である。DDL は同じ Workspace の宣言から
+# `desired-schema` で出し、Seed は testdata/regulation-governance/seed.sql を
+# 使う。期待は試験側に Seed とモデルの表から独立に書いている。SKIP は成功と
+# みなさない（DSN 未設定なら失敗させる）。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-regulation-governance-postgres-ci.yml'
+      - 'examples/regulation-governance/**'
+      - 'testdata/regulation-governance/**'
+      - 'cmd/tei/regulation_governance_pg_test.go'
+      # The job runs `go test ./cmd/tei`, so the package's directory must be in
+      # the filter: a change to the CLI alone must start this job too.
+      - 'cmd/tei/**'
+      - 'internal/workspace/**'
+      - 'internal/validation/**'
+      - 'internal/semantic/**'
+      - 'internal/driver/**'
+      - 'internal/database/**'
+      - 'internal/query/**'
+      - 'internal/realization/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-regulation-governance-postgres-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regulation-governance-postgres:
+    name: Exact PR merge HEAD - regulation governance read from disposable PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_regulation
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_regulation -d postgres"
+          --health-interval 3s
+          --health-timeout 4s
+          --health-retries 20
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: 検証対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 実行前のheadとcleanを確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+          read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+          test -z "${extra:-}"
+          test "$merge" = "$GITHUB_SHA"
+          test "$head" = "$PR_HEAD_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+      - name: Go実行環境を準備
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: 変更したGoソースの整形
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -d cmd/tei/regulation_governance_pg_test.go | tee "$RUNNER_TEMP/regulation-governance-gofmt.diff"
+          test ! -s "$RUNNER_TEMP/regulation-governance-gofmt.diff"
+      - name: 使い捨てデータベースを作成
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=local_fixture_only psql -h 127.0.0.1 -U tei_regulation -d postgres \
+            -v ON_ERROR_STOP=1 -c "CREATE DATABASE tei_regulation_governance_e2e"
+      - name: 規程・例外・承認を実PostgreSQLから読む
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_VIEW_PG_DSN='postgres://tei_regulation:local_fixture_only@127.0.0.1:5432/tei_regulation_governance_e2e?sslmode=disable'
+          export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_regulation_governance_e2e'
+          test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/regulation-governance-go-test.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$' \
+            ./cmd/tei | tee "$log"
+          # A SKIP that names the DSN means the environment did not reach the
+          # test. A skipped test exits 0, so the skip is rejected here instead.
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_VIEW_PG_DSN' "$log"; then
+            echo "the regulation governance test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "the regulation governance test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI' "$log"
+          echo "regulation governance real-PostgreSQL read: PASS"
+      - name: SKIPとFAILの検証
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -c -- '--- PASS:' "$RUNNER_TEMP/regulation-governance-go-test.log"
+      - name: 検証後の変更を検出
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
