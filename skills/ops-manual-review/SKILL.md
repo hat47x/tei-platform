@@ -39,7 +39,7 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 
 - `decision:<operator-id>` は決定表を名指す。`rule:` は両方の読みから解決し、`citation.declaredIn` が宣言元を示す。
 - `approval:`・`exception:`・`control:` は TEI が実行可能な subject として公開していない運用で、`undeclared-control-step` の候補になる。
-- `governance-decision-gap` は「決定表はあるが手順が無い」候補点。`unresolved-decision` は「手順はあるが宣言が無い（または読んでいない）」。\n\n## 帳票・媒体との突き合わせ\n\n- `report-issue:`・`report-reissue:`・`report-correct:` は、Workspace が宣言する pattern と print-template を名指す。\n- `report-without-template`（手順はあるが媒体が無い）と `report-issue-procedure-gap`（媒体はあるが発行手順が無い）を分けて読む。gap の単位は発行だけで、再発行・訂正の欠落は任意の被覆（`consistency.reports`）。\n- 比較対象 Workspace が print-template を宣言しない場合は `notEvaluated` の `report-media-not-declared` を読む。発行の実行結果は扱わない。
+- `governance-decision-gap` は「決定表はあるが手順が無い」候補点。`unresolved-decision` は「手順はあるが宣言が無い（または読んでいない）」。\n\n## 帳票・媒体との突き合わせ\n\n- `report-issue:`・`report-reissue:`・`report-correct:` は、Workspace が宣言する pattern と print-template を名指す。\n- `report-without-template`（手順はあるが媒体が無い）と `report-issue-procedure-gap`（媒体はあるが発行手順が無い）を分けて読む。gap の単位は発行だけで、再発行・訂正の欠落は任意の被覆（`consistency.reports`）。\n- 比較対象 Workspace が print-template を宣言しない場合は `notEvaluated` の `report-media-not-declared` を読む。発行の実行結果は扱わない。\n\n## 復旧・失敗時との突き合わせ\n\n- `fail:<operation-id>` は失敗時の記載、`recover:<record-kind>:<operation-id>` は復旧を決めるために読む記録種別（`run-log`・`effect-journal`・`access-journal`・`issue-log`・`operation-log`）。\n- `unknown-record-kind`（語彙外）・`recovery-without-failure`（復旧はあるが失敗の記載が無い）・`failure-procedure-gap`（effect を持つ操作にどちらも無い）を分けて読む。gap の単位は effect を持つ操作。\n- `consistency.failureProcedures` の被覆と `recordKinds` を読み、`citation` の effects とあわせて確認する。`notDerived` の `timeline-not-read` は「journal を読んでいない」ことの明示で、観測された事実と手順の期待を混ぜない。\n- journal の読み取り・復旧・再送・照会はこのSkillの範囲外（`tei operations-timeline` が担当）。
 - 渡さない場合は `notEvaluated` に `governance-not-read` が入る。「読んでいない」と「宣言が無い」を混ぜない。
 - 実承認・署名・Grant・失効の現在性、決定表の実行はこのSkillの範囲外。
 
@@ -65,8 +65,9 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 - [設計: 運用手順書を知識資産として扱う](../../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
 - [使い方: `tei operations-manual`](../../docs/operations-manual.md)
 - [独立Expectedの試験](../../internal/opsmanual/check_test.go)
-- [試験用手順書（受注運用）](../../testdata/operations-manual/order-entry/order-entry.ops.md)\n- [試験用手順書（帳票運用）](../../testdata/operations-manual/report-issuance/report-issuance.ops.md)\n- [帳票媒体を宣言する試験Workspace](../../testdata/template-fill)
-- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)\n- [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)\n- [帳票・媒体との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8153)
+- [試験用手順書（受注運用）](../../testdata/operations-manual/order-entry/order-entry.ops.md)\n- [試験用手順書（帳票運用）](../../testdata/operations-manual/report-issuance/report-issuance.ops.md)\n- [帳票媒体を宣言する試験Workspace](../../testdata/template-fill)\n- [試験用手順書（復旧運用）](../../testdata/operations-manual/recovery/recovery.ops.md)
+- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)\n- [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)\n- [帳票・媒体との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8153)\n- [復旧・結果不明との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8157)
 - [SHO側の次段階（sho-composer #61）](https://github.com/hat47x/sho-composer/issues/61)
+
 
 

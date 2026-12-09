@@ -82,7 +82,15 @@ func TestOperationsManualCommandReadsManualsAndWorkspace(t *testing.T) {
 			manualToDesign++
 			continue
 		}
-		if check.Direction != opsmanual.DirectionDesignToManual || check.Code != opsmanual.CheckManualGap {
+		if check.Direction != opsmanual.DirectionDesignToManual {
+			t.Fatalf("unexpected design-to-manual check: %+v", check)
+		}
+		if check.Code == opsmanual.CheckFailureProcedureGap {
+			// This fixture states no failure step, so effect operations of the
+			// shared reference Workspace are reported as candidate points.
+			continue
+		}
+		if check.Code != opsmanual.CheckManualGap {
 			t.Fatalf("unexpected design-to-manual check: %+v", check)
 		}
 		if covered[check.Subject] {
