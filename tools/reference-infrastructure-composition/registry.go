@@ -32,8 +32,8 @@ func Generators() []Generator {
 			Format: "cloudformation-json",
 			Emit:   generateCloudFormation,
 			NotEstablished: []string{
-				"template-is-not-validated-by-cloudformation",
-				"cross-resource-references-are-not-derived",
+				"template-is-not-validated-by-aws-cloudformation-validate-template",
+				"cross-resource-references-and-iam-are-not-derived",
 				"security-and-network-policy-are-not-derived",
 				"stack-is-not-deployed",
 			},
@@ -55,10 +55,9 @@ func Generators() []Generator {
 			Format: "terraform-hcl",
 			Emit:   generateTerraform,
 			NotEstablished: []string{
-				"configuration-is-not-terraform-validated",
-				"required-attributes-are-listed-not-derived",
+				"required-attributes-are-listed-not-derived-as-variables",
 				"cross-resource-references-are-not-derived",
-				"state-and-backend-are-not-derived",
+				"state-backend-and-plan-are-not-verified",
 			},
 		},
 		{
@@ -67,10 +66,9 @@ func Generators() []Generator {
 			Format: "terraform-hcl",
 			Emit:   generateTerraform,
 			NotEstablished: []string{
-				"configuration-is-not-terraform-validated",
-				"required-attributes-are-listed-not-derived",
+				"required-attributes-are-listed-not-derived-as-variables",
 				"cross-resource-references-are-not-derived",
-				"state-and-backend-are-not-derived",
+				"state-backend-and-plan-are-not-verified",
 			},
 		},
 		{

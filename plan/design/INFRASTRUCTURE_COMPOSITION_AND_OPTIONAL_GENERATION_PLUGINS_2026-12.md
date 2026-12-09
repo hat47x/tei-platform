@@ -14,7 +14,7 @@
 2. 対象（AWS・GCP・オンプレミス）ごとに、**宣言した配置の仕組みと、要件への答え（四値）**を返す境界。
 3. 生成器と取り込み器を、**呼び手が明示的に選ぶ任意の単位**として扱い、選ばれなかった・成立しなかったときに暗黙の代替をしない規則。
 
-決めないのは、実クラウドへの配備、生成物の妥当性（CloudFormation・Terraform・CDK の検証）、既存資産の現在性、要件の実測、そして**TEIの実行時がこの群を呼ぶこと**である。後者は §7 の未実装に分けた。
+決めないのは、実クラウドへの配備、生成物の意味・配備可能性（CloudFormation・Terraform・CDKの構文とスキーマは外部ツールで確認したが、配備はしていない）、既存資産の現在性、要件の実測、そして**TEIの実行時がこの群を呼ぶこと**である。後者は §7 の未実装に分けた。
 
 ## 2. 既存の正本と重複させないこと
 
@@ -65,9 +65,9 @@
 
 | 対象 | 生成器 | 出力 | 宣言する未確立 |
 | --- | --- | --- | --- |
-| `aws` | `cloudformation` | `cloudformation/aws.template.json` | 検証・資源間参照・IAM/ネットワーク・配備 |
+| `aws` | `cloudformation` | `cloudformation/aws.template.json` | AWS `validate-template`・資源間参照・IAM/ネットワーク・配備 |
 | `aws` | `cdk` | `cdk/app.ts` | 型検査・constructの配線 |
-| `aws` | `terraform` | `terraform/main.tf`・`variables.tf` | `terraform validate`・状態/backend |
+| `aws` | `terraform` | `terraform/main.tf`・`variables.tf` | 状態/backend・`plan`/`apply`・providerでの実行 |
 | `gcp` | `terraform` | 同上 | 同上 |
 | `onprem` | `onprem-manifest` | `onprem/deploy-plan.yaml` | ホスト割当・unit内容・vault・backup |
 
@@ -97,7 +97,9 @@
 
 ## 7. 現在地（実装・試験・未実装）
 
-**実装（試験だけ）。** 次のテストが通る。実クラウド・実Terraform・実CDK・実配備は未実施。
+**実装（試験だけ）。** 次のテストが通る。実クラウド・実CDK・実配備は未実施。
+
+- `TestTerraformVariablesCoverEveryReference`・`TestTerraformProviderNamesAreValidIdentifiers`・`TestTerraformAttributeAlignmentIsCanonical`・`TestTerraformRecordDoesNotClaimValidationIsMissing`：生成Terraformが外部実行で通った性質（変数参照の被覆、providerが受ける名前、`fmt`の整列、記録の天井）を、CIで再現できる形で固定する。
 
 - `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持の宣言の有無。
 - `TestASCIIDiagramOfOrderEntrySheet`・`TestAllDiagramFormatsShowTheSamePlacements`：三つの描画形式が同じ計画の同じ配置を持つこと。
@@ -111,10 +113,12 @@
 
 **実環境で確かめたこと（この変更の時点）。** `tei validate -workspace examples/infrastructure-composition`は`ok`。`tei plugin-resolve`は`development`で三つを解決し、`minimal`で`plugins: null`を返す。**これは作業領域の宣言が任意であることの確認であり、TEIの実行時がこの群を呼ぶことの確認ではない。**
 
+**外部ツールで確かめたこと（2026-12-09）。** 生成Terraform（`aws`・`gcp`）はTerraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）を通った。生成CloudFormationは`cfn-lint` 1.62.0で指摘0件だった。**これは構文・スキーマ水準の受理であり、配備可能性・資源間参照・IAM・ネットワーク・意味の適合ではない。** この実行はCIではなく、この環境の一時ディレクトリで行った。生成器の整列・変数・名前は、外部実行で見つかった差分（providerが拒否する名前、必須属性、`fmt`の整列）を直した後の結果である。
+
 **未実装。**
 
 1. **TEIの実行時経路への接続。** 選択の確認は`internal/plugin`の解決結果を使うが、群の呼出し（生成・取り込み）はスライスのCLIと`serve`が担う。現在の`CapabilityKind`は閉じた七値（[`internal/plugin/model.go`](../../internal/plugin/model.go)）であり、生成・取り込み・対象プロファイルを指す種別が無い。種別の追加は[ADR-0032](../adr/0032-composition-kernel-replacement.md)の「固定CapabilityKindの将来制約」と#951/#2044の判断を要する。
-2. **生成物の妥当性。** `aws cloudformation validate-template`・`terraform validate`・`cdk synth`・`terraform plan`は未実行。生成物は骨格であり、配備可能ではない。
+2. **配備可能性と意味の妥当性。** `aws cloudformation validate-template`・`cdk synth`・`terraform plan`/`apply`・実providerでの実行は未実施。生成物は骨格であり、資源間参照・IAM・ネットワーク・秘密情報の配線を持たない。
 3. **取り込みの広さ。** Terraformは設定をHCLとして行単位の部分集合で読み、`terraform show -json`の状態はmoduleとresourceのaddress・mode・typeだけを読む。HCL全体・変数展開・参照解決・属性値・依存・sensitive値・outputsは読まない。CloudFormationは`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
 4. **実測。** 可用性・スループット・費用の実測は無い。RQ-024が求める測定条件（Target/Provider/Toolchain、負荷、cache、p50/p95）を扱わない。
 5. **計画と既存資産の突き合わせの深さ。** `reconcile`は区分の有無だけを比べる。資産の同一性・設定・関係・現在性は比較しない。また、取り込んだ観測から計画を作り直す・差分を反映する段は実装していない。二つの権威を黙って混ぜないため、意図的に分けた。

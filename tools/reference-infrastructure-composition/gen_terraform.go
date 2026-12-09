@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -56,6 +58,58 @@ func hclComment(s string) string {
 	return replacer.Replace(s)
 }
 
+// resourceName maps a placement ID to the form provider name arguments accept:
+// lowercase letters, digits and single hyphens. Placement IDs may contain dots
+// and underscores, which masters like aws_db_instance.identifier reject
+// (terraform validate reports the reason, not this comment).
+func resourceName(id string) string {
+	var b strings.Builder
+	previousHyphen := false
+	for _, r := range strings.ToLower(id) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			previousHyphen = false
+		default:
+			if !previousHyphen && b.Len() > 0 {
+				b.WriteRune('-')
+				previousHyphen = true
+			}
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if name == "" {
+		return "x"
+	}
+	if name[0] >= '0' && name[0] <= '9' {
+		return "x-" + name
+	}
+	return name
+}
+
+// hclAttr is one top-level attribute of a Terraform resource block.
+type hclAttr struct {
+	key   string
+	value string
+}
+
+// writeHCLAttrs writes attributes with the alignment `terraform fmt` produces:
+// every `=` in one contiguous group sits one column after the longest key. The
+// generator must emit that canonical form itself; otherwise `terraform fmt
+// -check` changes the file and the generation is not the byte a formatter
+// accepts.
+func writeHCLAttrs(b *strings.Builder, attrs []hclAttr) {
+	width := 0
+	for _, a := range attrs {
+		if len(a.key) > width {
+			width = len(a.key)
+		}
+	}
+	for _, a := range attrs {
+		fmt.Fprintf(b, "  %s%s= %s\n", a.key, strings.Repeat(" ", width-len(a.key)+1), a.value)
+	}
+}
+
 // terraformBlock renders one Terraform resource block for one placement.
 func terraformBlock(tv TargetVerdict, p Placement, name string, missing []string) string {
 	var b strings.Builder
@@ -64,23 +118,61 @@ func terraformBlock(tv TargetVerdict, p Placement, name string, missing []string
 		fmt.Fprintf(&b, "# not derived: %s\n", m)
 	}
 	fmt.Fprintf(&b, "resource %s %s {\n", hclQuote(missingResourceType(tv.Target, p.Service)), hclQuote(name))
+	var attrs []hclAttr
+	var nested string
 	switch {
 	case p.Kind == "component" && (p.Service == "ecs-fargate-service" || p.Service == "ecs-fargate-worker"):
-		fmt.Fprintf(&b, "  name          = %s\n", hclQuote(p.ID))
-		fmt.Fprintf(&b, "  desired_count = %d\n", p.Instances)
-		fmt.Fprintf(&b, "  launch_type   = %s\n", hclQuote("FARGATE"))
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"desired_count", strconv.Itoa(p.Instances)},
+			{"launch_type", hclQuote("FARGATE")},
+		}
 	case p.Kind == "store" && p.Service == "rds-postgres":
-		fmt.Fprintf(&b, "  identifier = %s\n", hclQuote(p.ID))
-		fmt.Fprintf(&b, "  engine     = %s\n", hclQuote("postgres"))
+		attrs = []hclAttr{
+			{"identifier", hclQuote(resourceName(p.ID))},
+			{"engine", hclQuote("postgres")},
+			{"instance_class", "var.db_instance_class"},
+		}
 		if availabilityDeclared(tv) {
-			b.WriteString("  multi_az   = true\n")
+			attrs = append(attrs, hclAttr{"multi_az", "true"})
 		}
 	case p.Kind == "store" && p.Service == "elasticache-redis":
-		fmt.Fprintf(&b, "  cluster_id = %s\n", hclQuote(p.ID))
-		fmt.Fprintf(&b, "  engine     = %s\n", hclQuote("redis"))
+		attrs = []hclAttr{
+			{"cluster_id", hclQuote(resourceName(p.ID))},
+			{"engine", hclQuote("redis")},
+		}
+	case p.Kind == "store" && p.Service == "s3-bucket":
+		// The bucket argument is named "bucket", not "name"; a generic name
+		// attribute is not accepted by the provider and terraform validate
+		// rejects it.
+		attrs = []hclAttr{{"bucket", hclQuote(resourceName(p.ID))}}
+	case p.Service == "cloud-run-service":
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"location", "var.region"},
+		}
+	case p.Service == "cloud-run-job":
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"location", "var.region"},
+		}
+		nested = "  template {\n    template {\n      containers {\n        image = var.image\n      }\n    }\n  }\n"
+	case p.Service == "gcs-bucket":
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"location", "var.region"},
+		}
+	case p.Service == "cloud-sql-postgres":
+		attrs = []hclAttr{
+			{"name", hclQuote(resourceName(p.ID))},
+			{"database_version", "var.database_version"},
+		}
+		nested = "  settings {\n    tier = var.db_tier\n  }\n"
 	default:
-		fmt.Fprintf(&b, "  name = %s\n", hclQuote(p.ID))
+		attrs = []hclAttr{{"name", hclQuote(resourceName(p.ID))}}
 	}
+	writeHCLAttrs(&b, attrs)
+	b.WriteString(nested)
 	b.WriteString("}\n")
 	return b.String()
 }
@@ -140,8 +232,78 @@ func generateTerraform(plan Plan, tv TargetVerdict) ([]genFile, error) {
 	if tv.Target == "gcp" {
 		vars.WriteString("\nvariable \"project\" {\n  type        = string\n  description = \"project is not derived from the NFR sheet\"\n}\n")
 	}
+	required := map[string]bool{}
+	for _, id := range ids {
+		p := placementByID(tv, id)
+		_, missing, err := terraformResource(tv.Target, p.Service)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range terraformRequiredVariables(tv.Target, p, missing) {
+			required[name] = true
+		}
+	}
+	requiredNames := make([]string, 0, len(required))
+	for name := range required {
+		requiredNames = append(requiredNames, name)
+	}
+	sort.Strings(requiredNames)
+	for _, name := range requiredNames {
+		vars.WriteString("\nvariable \"" + name + "\" {\n  type        = string\n  description = \"" +
+			tfvVariableReason(name) + "\"\n  sensitive   = " + boolLiteral(tfvVariableSensitive(name)) + "\n}\n")
+	}
 	return []genFile{
 		{Path: "terraform/main.tf", Content: []byte(mainFile.String())},
 		{Path: "terraform/variables.tf", Content: []byte(vars.String())},
 	}, nil
+}
+
+// boolLiteral renders a Terraform boolean.
+func boolLiteral(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+// terraformRequiredVariables returns the variable names a resource of this
+// target/profile service needs for required attributes the plan does not
+// derive. The names are stable so a caller can fill them once.
+func terraformRequiredVariables(target string, p Placement, missing []string) []string {
+	switch {
+	case target == "aws" && p.Service == "rds-postgres":
+		return []string{"db_instance_class"}
+	case target == "gcp" && p.Service == "cloud-run-job":
+		return []string{"image"}
+	case target == "gcp" && p.Service == "cloud-sql-postgres":
+		return []string{"database_version", "db_tier"}
+	}
+	return nil
+}
+
+// tfvVariableReason explains why a variable exists. It is not derived from the
+// sheet; it is a required argument the generator refuses to invent.
+func tfvVariableReason(name string) string {
+	switch name {
+	case "db_instance_class":
+		return "instance class is not derived from the NFR sheet"
+	case "image":
+		return "container image is not derived from the NFR sheet"
+	case "database_version":
+		return "database version is not derived from the NFR sheet"
+	case "db_tier":
+		return "database tier is not derived from the NFR sheet"
+	default:
+		return "the plan does not derive this attribute"
+	}
+}
+
+// tfvVariableSensitive marks a variable whose value must not be printed.
+func tfvVariableSensitive(name string) bool {
+	switch name {
+	case "db_password":
+		return true
+	default:
+		return false
+	}
 }

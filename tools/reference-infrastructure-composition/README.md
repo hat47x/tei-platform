@@ -80,13 +80,15 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 
 | 対象 | 生成するもの | 主な未確立 |
 | --- | --- | --- |
-| `aws` | `cloudformation/aws.template.json` | CloudFormationによる検証、資源間参照、IAM・ネットワーク、配備 |
+| `aws` | `cloudformation/aws.template.json` | AWS CloudFormationの`validate-template`、資源間参照・IAM・ネットワーク、配備 |
 | `aws` | `cdk/app.ts` | TypeScript型検査、constructの配線 |
-| `aws` | `terraform/main.tf`・`terraform/variables.tf` | `terraform validate`、状態・backend |
+| `aws` | `terraform/main.tf`・`terraform/variables.tf` | 状態・backend、`plan`/`apply`、providerでの実行 |
 | `gcp` | `terraform/main.tf`・`terraform/variables.tf` | 同上 |
 | `onprem` | `onprem/deploy-plan.yaml` | ホスト割当、unit内容、vault、backup |
 
-生成物は**配置の骨格**です。planが持つ事実（プロファイルが選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、それ以外は`# not derived:`のコメントと`record.json`の`notEstablished`に列挙します。**生成はビルドでも配備でもありません。**
+生成物は**配置の骨格**です。planが持つ事実（プロファイルが選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、足りない必須属性は`# not derived:`のコメントと`variables.tf`の変数、`record.json`の`notEstablished`に列挙します。**生成はビルドでも配備でもありません。**
+
+**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。**この確認が言うのは構文・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`cdk synth`、`terraform plan`/`apply`、実providerでの実行は未実施です。
 
 `record.json`は`planFingerprint`・`targetVerdict`・`generator`・各ファイルの`sha256`・`notEstablished`・`authorityLimits`を持ちます。同じplanから作った複数の生成物は同じ`planFingerprint`を名指します。
 
@@ -115,7 +117,7 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 
 ## 何を確かめたか
 
-`go test -count=1 ./tools/reference-infrastructure-composition`で確かめたのは次です（試験だけであり、実クラウド・実Terraform・実配備は未実施）。
+`go test -count=1 ./tools/reference-infrastructure-composition`で確かめたのは次です（実クラウド・実配備は未実施）。
 
 - 三つの対象の判定値と、`unsatisfied`と`unresolved`を混ぜないこと
 - Mermaid・DOT・ASCIIが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
@@ -126,10 +128,13 @@ go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 - `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
 - `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
+- 生成Terraformの`var.`参照が`variables.tf`に宣言されていること、providerが受け付ける名前の形、`terraform fmt`の整列
+
+**外部ツールでの確認（2026-12-09、この環境で実行）:** Terraform v1.17.3の`fmt -check`と`validate`（`init -backend=false`後）が`aws`・`gcp`双方で成功し、`cfn-lint` 1.62.0が生成CloudFormationに指摘0件でした。この確認が言うのは構文・スキーマ水準の受理だけです。
 
 ## 何を確かめていないか
 
-- 実AWS・実GCP・実オンプレ環境への適用、`aws cloudformation validate-template`・`terraform validate`・`cdk synth`の成功
+- 実AWS・実GCP・実オンプレ環境への適用、`aws cloudformation validate-template`・`cdk synth`・`terraform plan`/`apply`の成功
 - 生成した骨格が配備可能なこと、資源間の参照・IAM・ネットワーク・秘密情報の配線
 - 参照スライスの外での実行、既存資産の現在性・完全性、取り込みの意味受理
 - 可用性・スループットの実測。判定は宣言表の値だけに基づく
