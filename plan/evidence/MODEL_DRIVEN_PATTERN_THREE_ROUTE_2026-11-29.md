@@ -760,6 +760,21 @@ $ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
 
 **結論（材料）**: 属性列で親キーを運ぶ関係が complete を名指すには、「この属性には書込み経路が無い」ことを宣言が述べる必要がある。それは現状の語彙に無い別の宣言であり、足すか、completeをrelation-storage専用に保つかは所有者判断（#8027 の関連項目）。
 
+### 7.31 生成画面と実行経路の接続を設計として起草（2026-12-09 追加）
+
+保証境界 §7 項6（U8）の残り——生成した保守画面のフォーム送信を実行経路へ接続する——の**設計を起草**した: [GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md](../design/GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md)。
+
+**設計の骨格**:
+
+| 決め | 内容 |
+| --- | --- |
+| 送信先は配備が名指す | 契約は経路を導出しない（U13 not-derived 維持）。テンプレートは配備が供給した `commandBase` だけを受け、無ければ識別子のまま |
+| Runner は一つ | endpoint は `/scenario/submit-bound` と同じ Runner を呼ぶ。画面専用の答えを作らない（OperationID・receipt・処分語彙を共有） |
+| U9・U11 は経路の側で効く | receipt required は素の経路で BeginTx 前に拒否。古いダイジェストは所有者ルーチンが conflict で拒む |
+| 受入条件は5件 | CLI と同じ業務答え・replay で receipt 増えない・素の経路拒否が HTTP に現れる・ダイジェスト conflict は無作用・Browser と CLI の答え一致 |
+
+**実装は別の受入**として実施する（設計文書 §実装の置き場所）。この起草時点では実装・実測は行っていない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
