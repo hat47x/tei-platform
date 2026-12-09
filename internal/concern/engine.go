@@ -80,6 +80,18 @@ type Transaction interface {
 	Rollback(ctx context.Context) error
 }
 
+// ContextTransaction is a Transaction that can bind itself to a context.
+//
+// When a transaction implements it, the engine passes the derived context to the
+// protected operation, so the operation can run its statements on the same
+// transaction the plan declared. A transaction that does not implement it is
+// still committed or rolled back; the operation then simply cannot participate,
+// which is the existing command boundary's contract too.
+type ContextTransaction interface {
+	Transaction
+	TransactionContext(ctx context.Context) context.Context
+}
+
 // Sink stores the run's records. A sink failure is not a business result; when
 // the plan declares a required audit contribution it is reported as a failure,
 // because an operation whose required record could not be stored is not a clean
@@ -300,8 +312,16 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 		transaction = opened
 	}
 
-	// The protected operation runs exactly once.
-	outcome, baseErr := base(ctx)
+	// The protected operation runs exactly once. When the declared transaction
+	// can bind itself to a context, the operation receives that context so its
+	// statements run on the same transaction.
+	baseContext := ctx
+	if transaction != nil {
+		if provider, ok := transaction.(ContextTransaction); ok {
+			baseContext = provider.TransactionContext(ctx)
+		}
+	}
+	outcome, baseErr := base(baseContext)
 	operationRan := true
 	if baseErr != nil {
 		if transaction != nil {

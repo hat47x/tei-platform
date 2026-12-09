@@ -56,10 +56,21 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `internal/concern/sinkjsonl`は、記録をJSON Linesへ保存するSinkである。既存の`internal/jsonl`（追記専用・所有者限定のファイルモード・欠損行はエラーで先行行を返す）を再利用し、新しい追記ループを作らない。保存された行は証拠であり意味ではない。
 
+`internal/concern/pgunit`は、実PostgreSQLの取引境界を`concern.UnitOfWork`として提供する。既存の`database/sql`トランザクションをそのまま使い、新しい実行器・再試行・第二の文型を持たない。`ContextTransaction`により保護対象の操作は同じ取引の`*sql.Tx`を文脈から受け取れる（`pgunit.TransactionFromContext`）。取引を宣言しない計画では操作に取引は渡らない。
+
+実PostgreSQLの試験（`TEI_CONCERN_PG_DSN`と`TEI_CONCERN_PG_CONFIRM_ISOLATED`で有効化、CIの`tei-postgres-unrun-suites-ci.yml`が起動する）は次を独立した接続で確かめる。**ローカルでも使い捨てクラスタで実測済み**。
+
+- Commit: 独立接続が確定行を見る
+- 操作失敗: Rollback後、独立接続は0行を見る
+- 必須Guard拒否: 取引は開かない（Begin回数0）、行0
+- Commit後の必須Observer失敗: 行は残り、`CONCERN_OBSERVER_FAILED`/`lookup_first`で返る
+- 取引を宣言しない計画: 操作は「取引が渡されていない」として自分で拒否する
+
 ## 限界（自己申告）
 
 - 記録は「貢献が報告したこと」であり、世界が変わった証明ではない
 - Guardが走ったことは、その背後の権限が現在有効である証明ではない
+- 実PostgreSQLの試験は行の可視性を観測する。Commitの耐久性（電源断・fsync）、制約の執行、RLS、分散取引、複数接続の競合は観測していない
 - 記録に秘密・資格情報・接続文字列を載せない。載っていれば検出する仕組みは無い。`Result.Operation`は操作の同一性だけを持ち、宣言入力の値は載せない（貢献は値を見るが、ResultとRecordには残さない）
 - 計画が宣言していない操作は、その計画の対象ではない。貢献の不在は関心の充足の証拠ではない
 - 通知の実配送、計測の外部送出、実PostgreSQLでの取引参加は**未接続**。試験は合成の入出力で契約を固定する
@@ -71,6 +82,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、認可宣言の拒否、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
+- `internal/concern/pgunit`: 実PostgreSQL取引のCommit/Rollback/Guard拒否/観測失敗/取引不在の拒否（独立接続で行を照合）
 - `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成
 
 ```bash
