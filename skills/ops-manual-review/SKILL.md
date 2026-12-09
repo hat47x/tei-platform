@@ -1,4 +1,4 @@
-﻿---
+---
 name: ops-manual-review
 description: >-
   運用手順書・運用マニュアル（`*.ops.md`）をTEIの知識資産として点検するときに使う。
