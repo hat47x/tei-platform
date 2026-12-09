@@ -65,6 +65,57 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+## 復旧・失敗時と operations-timeline を突き合わせる
+
+失敗時の把握と復旧の手順を、`operations-timeline` が読む記録種別（run-log・effect-journal・access-journal・issue-log・operation-log）と対応付ける。
+
+- `fail:<operation-id>`: その操作の失敗時の記載（失敗したという主張ではない）。
+- `recover:<record-kind>:<operation-id>`: 復旧を決めるために読む記録種別。
+
+| 結果 | 意味 |
+| --- | --- |
+| `unknown-record-kind` | 記録種別が `operations-timeline` の語彙に無い |
+| `recovery-without-failure` | 復旧 step はあるが、その操作の失敗時の記載が無い（片側だけ） |
+| `failure-procedure-gap` | effect を持つ操作に、失敗時・復旧のどちらの step も無い（候補点） |
+
+`consistency.failureProcedures` に operation・effects・被覆・読む記録種別を出す。**gap の単位は effect を持つ操作**で、effect の無い操作の失敗手順を要求しない。生成AIの根拠では `citation` が effects・`recordKinds` を示し、`notDerived` の `timeline-not-read` で「観測された事実は無く、手順の期待だけ」と明示する。
+
+journal の読み取り・復旧・再送・照会はこのコマンドでは行わない。`fail:` が無いことを「失敗しない」と読まない。
+## 帳票・媒体と突き合わせる（`report-issue` など）
+
+帳票の発行・再発行・訂正の手順は、Workspace が宣言する pattern と print-template に対して行う。
+
+- `report-issue:<pattern-id>`: 発行。print-template を宣言する pattern を名指す。
+- `report-reissue:<pattern-id>`: 再発行（任意の被覆）。
+- `report-correct:<pattern-id>`: 訂正（任意の被覆）。
+
+| 結果 | 意味 |
+| --- | --- |
+| `unresolved-report` | 名指した pattern をどの application も宣言しない |
+| `report-without-template` | pattern はあるが print-template が無い（**手順はあるが媒体が無い**） |
+| `report-issue-procedure-gap` | print-template はあるが、発行する手順が無い（**媒体はあるが発行手順が無い**） |
+
+`consistency.reports` に pattern・template・issue/reissue/correct の被覆を出す。**gap の単位は発行だけ**で、再発行・訂正の欠落は任意の被覆として記録し、欠陥としない。比較対象 Workspace が print-template を一つも宣言しない場合は `notEvaluated` に `report-media-not-declared` を出し、媒体 gap を捏造しない。発行 envelope・実 XLSX/PDF の生成はこのコマンドでは実行しない（「発行済み」とは読まない）。
+## 規程ガバナンスと突き合わせる（`-governance-workspace`）
+
+承認・期限付き例外・統制の手順は、TEIのApplication操作ではなく**規程ガバナンスの記録**である。任意の `-governance-workspace` を渡すと、規程の意味モデル・決定表・規則を二つ目の読みとして照合する。
+
+```bash
+tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace> -governance-workspace <規程のWorkspace>
+```
+
+- `decision:<operator-id>`: 決定表を名指す。決定表は operator ID で宣言される（例: `governance.exception_coverage`）。
+- `rule:<validation-id>`: 比較対象 Workspace と規程 Workspace の両方から解決する。`citation.declaredIn` がどちらで宣言されたかを示す。
+- `approval:`・`exception:`・`control:`: 規程ガバナンスが**記録**として述べるが実行可能な subject ではない運用。`undeclared-control-step` の候補になり、「統制の根拠を宣言するか、TEI の外の運用として記録するか」を人に委ねる。
+
+| 結果 | 意味 |
+| --- | --- |
+| `unresolved-decision` | 名指した決定表をどの読みも宣言しない。`-governance-workspace` 未指定なら「読んでいない」と明示する |
+| `governance-decision-gap` | 規程 Workspace が宣言した決定表を、どの手順も名指さない（手順を足す候補点。欠陥判定ではない） |
+
+`-governance-workspace` を渡さない場合、出力の `notEvaluated` に `governance-not-read` が入り、決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
+
+**この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない。`approval` などの step を「承認済み」と読まない。決定表の評価もこのコマンドでは実行しない。
 ## SHO の手順書も同じ形で読める
 
 SHO の `docs/sho-authoring-walkthrough-2026-12.md` は、SHO リポジトリの `test/runbook.test.cjs` が手順を順に実行して主張を検証している実行可能な手順書である。同じ手順を `tei-ops-step` に写した例が `testdata/operations-manual/sho-walkthrough/sho-walkthrough.ops.md` で、`internal/opsmanual/check_sho_test.go` が次を固定している。
