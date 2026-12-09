@@ -110,6 +110,8 @@ TEIが既存DB資産を再利用するときの境界:
 2. DB内処理（procedure/function・native SQL）とアプリ側処理の比較は、結果の同値性（NULL・bag・順序・粒度・時点・丸め）を先に確認してから行う。速いが結果が違う候補を「最適化」と呼ぶことを禁止する。
 3. 計画のauthority limitsに `performance-is-not-measured-here-and-a-form-choice-is-not-a-performance-claim` を載せる。
 4. 将来、実測を足すときも、計画と同じtarget+provider+form identityに結び、別Identityの測定結果を流用しない。
+5. **実測の受け口を分ける（実装済み・試験だけ）。** `db-realization-plan -measurement <file>` は、別の場所で観測された測定レコード（`tei.db-realization.measurement/v0`）を読む。レコードはtarget・provider・実行形・callable objectの**完全identity**で候補に結び、dataset digest・workload digest・independent Expected digest・sample数・p50/p95・measuredAt・hostを必須にする。値の異なる複数レコードを平均せず並べ、一致しないレコードは`unmatchedMeasurements`として理由つきで報告する。測定レコードは**宣言された観測**であり、この投影は測定・検証・再実行をしない。
+6. **両formの同一Dataset/Expected比較を実DBで観測する（試験、CI実行待ち）。** `cmd/tei/db_callable_execution_pg_test.go` の `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` は、同じseed・同じContract・同じExpectedでnative SQLとdatabase functionを各30回実行し、全サンプルの答えを確認したうえでp50/p95をCIログへ記録する。**1ホストの30回の観測であり、どちらが速いかの最適化主張ではない。** 実測値をmeasurementレコードとして生産する製品機能は未実装。
 
 ## 7. 保守性
 
@@ -145,7 +147,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 実PostgreSQLでのdatabase-function実行の受入 | 試験を追加（`cmd/tei/db_callable_execution_pg_test.go`。seedから手で決めたExpected、独立SQL再読取、missing keyの0行、物理parameter名を変えた負例。実DBはCIの使い捨てPostgreSQLで実行し、DSN未設定時はSKIP。**この環境では未実行**） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 測定レコードの読取りとidentity結合（`-measurement`） | 実装済み（試験だけ。dataset/workload/Expected digestを必須にし、完全identityで結び、平均しない。unmatchedを報告） |
-| 実測性能・最適化の比較（実DBでの測定の生産） | **未実装**（この機能はレコードを運ぶだけで測らない。計画は性能を主張しない） |
+| 実DBでの両form（native SQL／database function）の同一Dataset/Expected観測 | 実装済み（試験。`TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` が各30サンプルのp50/p95をCIログへ記録。**CI実行待ちでこの環境では未実行**） |
+| 実測性能・最適化の比較（測定レコードの生産、最適化の主張） | **未実装**（計画は性能を主張せず、テストの観測は最適化の結論に使わない） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
 | `tei validate`によるBindingのformとrealizationの一致検査 | 実装済み（環境・instance・provider・targetの解決、formごとのrealization件数。realization不在は警告、重複Bindingとform内の複数realizationはエラー。選択先のgateは読み取りの同じ規則） |
@@ -170,6 +173,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 16. `tei validate`が、各executor Bindingの環境・instance・provider・targetを解決し、Bindingのformに対してrealizationがちょうど一つあるかを検査する。不在は警告（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`）、同一選択の重複Bindingはエラー、form内の複数realizationはエラー（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_REALIZATION_AMBIGUOUS`）。
 17. 実PostgreSQLで、seedから手で書いたExpected（42→Ada／43→Grace、999→0行）と、独立SQL再読取、物理parameter名を変えた負例を照合する。DSN未設定のSKIPは成功とみなさず、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
 18. `-measurement` のレコードは、target・provider・実行形・callable objectの完全identityが一致する候補だけに結ばれる。dataset/workload/Expected digest・sample数・p50/p95・measuredAt・hostが欠けたレコード、未知field、`p50>p95`、`sampleCount<=0`は拒否する。複数レコードは平均せず並べ、一致しないレコードは`unmatchedMeasurements`に載せる。
+19. 実PostgreSQLで、native SQLとdatabase functionを同じseed・Contract・Expectedで各30回実行し、全サンプルが期待行を返し、p50<=p95であることを確かめる。値はCIログへ記録し、どちらが速いかは主張しない（実DBはCI実行待ちで、この環境では未実行）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
