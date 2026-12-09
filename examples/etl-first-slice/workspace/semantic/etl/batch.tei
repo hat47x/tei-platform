@@ -1,0 +1,62 @@
+namespace etl
+
+// Batch is not a new kind of thing: it is the composition of the Data
+// declarations beside this file with the operations below, bound by a run plan.
+// This file declares the three steps the reference slice implements and the
+// output those steps produce, so the Batch's meaning is readable from the
+// Workspace instead of living only in Go constants.
+//
+// What is declared here is the *meaning* (which steps, in which order, over
+// which data, with which resume strategy). It is not a claim that a run
+// happened, that the reference slice was selected to run it, or that an
+// operator authorised it: those are the entry, place, authority and result
+// faces and stay separate.
+
+// OrderSummary is the output meaning of the Aggregate step: one row per
+// customer with the summed quantity and the summed amount in the base
+// currency. Its attribute symbols are the summary file's column names.
+data OrderSummary {
+    attribute customer type std.identifier
+    attribute quantity type std.integer
+    attribute amount_jpy type std.decimal
+}
+
+// filter_orders keeps the rows whose status is the accepted value. It reads
+// and produces OrderRow: the step narrows the population, it does not change
+// what a row means.
+capability etl.filter_orders {
+    input rows etl.order_row
+    output etl.order_row
+}
+
+// convert_to_jpy converts each row's amount with the declared conversion
+// table. The table itself is Data (etl.rate_row), so the step's input names
+// both what it converts and what it converts with.
+capability etl.convert_to_jpy {
+    input rows etl.order_row
+    input rates etl.rate_row
+    output etl.order_row
+}
+
+// aggregate_by_customer groups the converted rows by customer and sums
+// quantity and amount. The grouping key is OrderRow.customer, so the
+// aggregation's grain is declared rather than implied by the code.
+capability etl.aggregate_by_customer {
+    input rows etl.order_row
+    output etl.order_summary
+}
+
+// The Batch definition: the three steps in the order the slice runs them, the
+// business key that identifies a row, a resume strategy and the declared
+// output. The reference slice reads this plan and refuses a run whose
+// declaration does not describe what it is about to do.
+run-plan etl.first_slice.batch {
+    operation etl.filter_orders
+    operation etl.convert_to_jpy
+    operation etl.aggregate_by_customer
+    key etl.order_row.order_id
+    concurrency singleton
+    resume checkpoint
+    output etl.order_summary
+    autonomy attended
+}

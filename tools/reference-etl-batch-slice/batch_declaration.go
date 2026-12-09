@@ -1,0 +1,133 @@
+package etlbatchslice
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"tei/internal/core"
+	"tei/internal/ir"
+	"tei/internal/sourceindex"
+)
+
+// DeclaredBatchPlanID is the run plan the example Workspace declares for this
+// slice. The slice's own PlanID stays the identity of the thing it implements;
+// this constant is the declaration it binds to when the Workspace carries one.
+const DeclaredBatchPlanID = "etl.first_slice.batch"
+
+// DeclaredBatchPlan is the Batch's meaning as the Workspace declares it: the
+// steps in order, the business key, the concurrency and resume strategies, the
+// outputs, and the autonomy. It is read from semantic.RunPlan and not from a
+// second declaration language — the design's W4 face separation asks for the
+// existing declarations to carry these fields, not for a new keyword.
+type DeclaredBatchPlan struct {
+	ID          string   `json:"id"`
+	Operations  []string `json:"operations"`
+	Key         []string `json:"key,omitempty"`
+	Concurrency string   `json:"concurrency,omitempty"`
+	Resume      string   `json:"resume,omitempty"`
+	Outputs     []string `json:"outputs,omitempty"`
+	Autonomy    string   `json:"autonomy,omitempty"`
+	// Revision fingerprints the declaration itself, so two runs that read the
+	// same Data but were bound to different Batch declarations have different
+	// versions.
+	Revision string `json:"revision"`
+}
+
+// FindDeclaredBatchPlan returns the run plan with the given ID, when the World
+// declares one. A nil result with a nil error means the Workspace does not
+// declare this Batch: the slice keeps its fixed contract and records the
+// absence, instead of inventing a declaration.
+func FindDeclaredBatchPlan(world ir.World, id string) (*DeclaredBatchPlan, error) {
+	for _, namespace := range world.Semantics {
+		for i := range namespace.RunPlans {
+			plan := namespace.RunPlans[i]
+			if string(plan.ID) != id {
+				continue
+			}
+			declared := &DeclaredBatchPlan{
+				ID:          string(plan.ID),
+				Operations:  canonicalIDs(plan.Operations),
+				Key:         canonicalIDs(plan.Key),
+				Concurrency: plan.Concurrency,
+				Resume:      plan.Resume,
+				Outputs:     canonicalIDs(plan.Outputs),
+				Autonomy:    plan.Autonomy,
+			}
+			encoded, err := json.Marshal(declared)
+			if err != nil {
+				return nil, fmt.Errorf("encode the declared batch plan: %w", err)
+			}
+			declared.Revision = sourceindex.Fingerprint(encoded)
+			return declared, nil
+		}
+	}
+	return nil, nil
+}
+
+// The steps the slice implements, in the order it runs them. A declaration
+// that names a different sequence is not this Batch's meaning, whatever its ID
+// says: "run the rest of a different plan" is what the resume rules already
+// refuse, and the same refusal applies to a run that never started.
+var implementedStepOrder = []string{
+	"etl.filter_orders",
+	"etl.convert_to_jpy",
+	"etl.aggregate_by_customer",
+}
+
+// RequiredOutput is the declared output the slice publishes: the summary.
+const RequiredOutput = "etl.order_summary"
+
+// CheckDeclaredBatchPlan reports every way the declaration disagrees with what
+// the slice implements. Each failure names the field, so a caller fixes the
+// declaration rather than guessing which condition failed.
+//
+// What this check is not: it does not prove the declaration is the only plan
+// over the same Data, that the named capabilities are *implemented* by this
+// slice (the slice's steps are fixed code), or that an operator authorised the
+// run. Those are the place, authority and result faces.
+func CheckDeclaredBatchPlan(plan DeclaredBatchPlan) error {
+	if len(plan.Operations) != len(implementedStepOrder) {
+		return fmt.Errorf("the declared plan %s names %d operation(s) (%v); this slice implements %d (%v)",
+			plan.ID, len(plan.Operations), plan.Operations, len(implementedStepOrder), implementedStepOrder)
+	}
+	for i, want := range implementedStepOrder {
+		if plan.Operations[i] != want {
+			return fmt.Errorf("the declared plan %s runs operation %d as %q; this slice runs %q there",
+				plan.ID, i+1, plan.Operations[i], want)
+		}
+	}
+	if plan.Resume != "checkpoint" {
+		return fmt.Errorf("the declared plan %s declares resume %q; this slice resumes from checkpoints, so the declaration must say \"checkpoint\" (resume=none would forbid the -resume entry)",
+			plan.ID, plan.Resume)
+	}
+	if plan.Concurrency != "" && plan.Concurrency != "singleton" {
+		return fmt.Errorf("the declared plan %s declares concurrency %q; this slice runs one attempt per run key at a time (singleton)",
+			plan.ID, plan.Concurrency)
+	}
+	if len(plan.Key) == 0 {
+		return fmt.Errorf("the declared plan %s declares no business key, so the run cannot be identified", plan.ID)
+	}
+	found := false
+	for _, output := range plan.Outputs {
+		if output == RequiredOutput {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("the declared plan %s does not declare the output %q this slice publishes", plan.ID, RequiredOutput)
+	}
+	return nil
+}
+
+// canonicalIDs renders canonical IDs as strings for the declaration snapshot.
+func canonicalIDs(ids []core.CanonicalID) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, string(id))
+	}
+	return out
+}
