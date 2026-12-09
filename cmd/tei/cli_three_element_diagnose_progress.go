@@ -28,19 +28,19 @@ func runThreeElementDiagnoseProgress(args []string, out io.Writer) (int, error) 
 			printHelp(out, fs, "three-element diagnose-progress")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*beforePath) == "" || strings.TrimSpace(*afterPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element diagnose-progress requires -before and -after", 2, out)
 	}
 	before, err := loadThreeElementModel(*beforePath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	after, err := loadThreeElementModel(*afterPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	comparison := threeelement.CompareDiagnoses(before, after)
 
