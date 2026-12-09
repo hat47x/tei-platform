@@ -131,9 +131,6 @@ func ObserveRules(loaded workspace.Result, root string, ids []string) (Workspace
 	if len(ids) == 0 {
 		return WorkspaceObservation{}, fmt.Errorf("input record needs at least one lowered rule")
 	}
-	if len(loaded.Imports) != 0 {
-		return WorkspaceObservation{}, fmt.Errorf("input record cannot observe a Workspace with imports; its provider bytes are not part of this Load")
-	}
 	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
 	if err != nil {
 		return WorkspaceObservation{}, fmt.Errorf("index the generation's own Load: %w", err)
