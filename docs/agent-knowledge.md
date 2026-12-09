@@ -124,6 +124,8 @@
 | 2つの実行が同じバイトでも、再現性の証明にはならない | 同じスケジュールを同じtick数だけ駆動する2シナリオが同一ハッシュになったとき、「再現性がある」と書きかけた。**一致は「1回の一致の観測」であり、「別の日に走らせても同じになる」ことの証明ではない。** 再現性を主張するのは、(1) 同じシナリオを別々の時刻に2回走らせて同一バイトになる実測（2026-12-04にsmoke・event-stopで実施）、(2) 観測ツールが上流にコミット済みであること、の2つが揃ったとき。実測と限定の書き方は[ゲーム領域probe](../plan/research/TEI_GAME_DOMAIN_PROBE_2026-12.md) §8.1、`research/tei-game-domain-probe-2026-12/godot/gamedomain/testdata/godot/RERUN.md` |
 | 実DBの行に決定表を当てる（header-detail） | **決定表の入力になる派生属性も persistence mapping に列を宣言する。** 宣言が無いと Contract Query realization は `CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED`（「not persisted; the attribute arrives as not read」）を出し、Query が行に値を返しても決定表はその入力を読まず `undecided` になる。事実は Contract Query のSQLが導き、決定表は行の項目名（入力名と同名の Symbol）を読む。`tei decide` は date 入力を読まないので、日付の事実は Reader/Query 側で真偽値へ写す。実DB受入: `cmd/tei/regulation_governance_pg_test.go`、設計: [規程ガバナンス](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md) §3 |
 
+| ローカルのgofmtとCIのgofmtの版が違うと、PRのhealthは自分の差分以外で落ちる | 2026-12-09、`internal/operations/surface_declared.go` が go1.26 のCIのgofmtではdrift、手元の新しいGoのgofmtでは整形済み、という状態で main が赤になり、**その後に統合した自分のPRのhealthまで継承して落ちた**（repository-healthはマージプレビューを検査するので、mainの赤は自分の差分が無くても届く。[PR #8048](https://github.com/hat47x/tei-platform/pull/8048)が両版で同じ形になる書き方へ直すまで、複数のPRが同じ赤を引き取った）。**ローカルで整形済みでもCIでdriftを報告されたら、版の違いを先に疑う**——手元のgofmtで`gofmt -l`を走らせてクリーンでも、CIの版では同型の書き方が別の形へ変わる。原因の直しは、両版が同じ形へ整形できる形へ書き換える（PR #8048のコミットメッセージが実例）。PRのhealthの赤は、(1)自分の差分、(2)mainの赤の継承、(3)フレーキー、をこの順で切り分ける（§96の切り分けにマージプレビューの継承を加える） |
+
 ## 5. 運用の改善
 
 実装フィードバック担当は、同じ失敗・重複開発・人への問い合わせが繰り返される箇所から優先して、知識・Skill・既存検査の改善を行う。リンク切れや陳腐化を見つけた場合も、小さなPRで修正する。反復的な検査は既存CIへ組み込めるか検討する。現時点では専用サービス、追加の必須台帳、全PRへの一律の知識更新チェックを設けない。

@@ -422,6 +422,9 @@ func Generate(opts Options) (Application, error) {
 		Commit:  opts.Checkout.Commit,
 		Changes: opts.Checkout.Changes,
 	}
+	if reader != nil {
+		recordOptions.Target.Reader = reader.ID
+	}
 	// The built-in path knows its identity, but has not observed its own
 	// Source bytes. Use the record format that represents that distinction.
 	recordOptions.Rules = make([]string, 0, len(chosen))

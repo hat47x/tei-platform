@@ -6,6 +6,7 @@
 
 | 場所 | 役割 |
 | --- | --- |
+| [`reference-concern-chain/`](../reference-concern-chain/) | 認証・認可・検査・監査・通知・計測・取引を、既存のCommand境界（`command.Invoker`）を変更せず適用したときの記録と失敗の扱いを一回の実行で示す参照ツール。実DB・実通知・外部計測は未接続 |
 | [`first-value-ux-audit/`](../first-value-ux-audit/) | 初回利用時の操作上のつまずきの確認 |
 | [`reference-authoring-auxiliary/`](../reference-authoring-auxiliary/) | 設計の補助情報（用語・改訂履歴・注記・区分）の置き場所と意味の版の境界の確認 |
 | [`reference-authoring-witness-openssh/`](../reference-authoring-witness-openssh/) | OpenSSHを使った記述作業の参照確認 |
