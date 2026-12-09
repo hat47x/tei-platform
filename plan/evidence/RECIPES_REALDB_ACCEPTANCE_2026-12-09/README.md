@@ -87,6 +87,41 @@ SKIP は成功ではないという規則（stock-ledger README）に従い、DS
 - **`retire` gap と `nextStep`**: lifecycle 宣言の無い Data は「 lifeサイクルの宣言が無い 」という未入力のgapを名指し、次の一手として同じ1件を提示する。
 
 状態（`usable`）とその境界（実行許可ではない）は v6 と変わらない。`authorityLimits` は8語に増え、境界の明示が広がっている。
+## 4.8 実Workspaceを広げる: xtea-lowcode と etl-first-slice（2026-12-10追記）
+
+2つの実Workspaceでの読みに加え、さらに2つの実Workspaceで同じ投影を測った。生データは `raw/recipes-xtea-lowcode-rule-v7.json` と `raw/recipes-etl-workspace-rule-v7.json`。
+
+### xtea-lowcode（v7）— 境界語彙の全体が現れるWorkspace
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | 2 Data すべて `usable`（`sales.order`・`sales.order_line`）、操作8件 |
+| `conflicts` | 3件 — 三つの宣言（`order_create`・`order_delete`・`order_record`）が同じ `read` を主張する **三重主張** を含む。規則は選ばず報告として運ぶ |
+| `replacements` | 2件 |
+| `gaps` | 5件 — interaction hooks を読まない `out-of-scope` ×3 と、lifecycle 宣言が無い `retire` / `missing-input` |
+| `unreached` | 3件 — `customer.customer` と `sales.payment` ×2 の `no-persistence` |
+| `proposals` | **2件の被覆順** — rank 1 は `sales.payment` の persistence（2宣言を解消）、rank 2 は `customer.customer` の persistence（1宣言を解消）。順位は被覆の広さの順で、`basis` が範囲を述べる |
+| 決定性 | 2回実行で同一バイト |
+
+`authorityLimits` は8語。**被覆順・置換・衝突・gap・未解決・次の一手の全語彙が、一つの実Workspaceで同時に現れる**のはこのWorkspaceが初めてである。
+
+### etl-first-slice（v7）— 空の読みも正しい
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | 0件（空リスト）。このWorkspaceは ETL パイプライン例で、manifest は `workspace/` サブディレクトリにあり、宣言は recipes 規則が読む application/persistence の形を持たない |
+| 決定性 | 2回実行で同一バイト |
+
+空の読みは「無い」という答えであり、欄の欠落ではない。読み取り専用投影は、読む対象が無いWorkspaceでも失敗せず、空を返す。
+
+### 4つの実Workspaceでの全体像
+
+| Workspace | Data | usable | unreached | proposals | replacements | conflicts |
+| --- | --- | --- | --- | --- | --- | --- |
+| stock-ledger | 5 | 5 | 0 | 0 | 5 | 2 |
+| shop-catalog | 3 | 3 | 0 | 0 | 3 | 2 |
+| xtea-lowcode | 2 | 2 | 3 | 2 | 2 | 3 |
+| etl-first-slice/workspace | 0 | — | 0 | 0 | 0 | 0 |
 ## 5. この検収が示さないこと
 
 - **実行許可。** `usable` は「`list` と `read` が導出された」以上の意味を持たない。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。

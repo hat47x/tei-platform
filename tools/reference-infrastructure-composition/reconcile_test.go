@@ -310,3 +310,60 @@ func TestServeReconcileUsesOneRequest(t *testing.T) {
 		t.Fatalf("protocol report has %d rows, want 4", len(report.Rows))
 	}
 }
+
+// The same category-only comparison works for the GCP plan target: the
+// observation's categories are target-independent, so the Terraform state's
+// object/relational/compute assets become candidates here too.
+func TestReconcileAgainstGCPPlanAndTerraformState(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	report := reconcileFixture(t, plan, "terraform-state", "existing/terraform/state.json", "gcp")
+	if report.Target != "gcp" || report.PlanFingerprint == "" || len(report.Rows) != 4 {
+		t.Fatalf("report identity: %#v", report)
+	}
+	byPlacement := map[string]ReconcileRow{}
+	for _, row := range report.Rows {
+		byPlacement[row.Placement] = row
+	}
+	want := map[string]string{
+		"order_entry.attachments": "aws_s3_bucket.legacy_assets",
+		"order_entry.sales":       "aws_db_instance.legacy_db",
+		"order_entry.web":         "module.legacy_app.aws_ecs_service.legacy_web",
+	}
+	for placement, candidate := range want {
+		row, ok := byPlacement[placement]
+		if !ok || row.State != ReconcileCandidate || len(row.Candidates) != 1 || row.Candidates[0] != candidate {
+			t.Fatalf("%s row: %#v, want candidate %s", placement, row, candidate)
+		}
+	}
+	if len(report.UnmappedAssets) != 1 || report.UnmappedAssets[0] != "aws_lambda_function.legacy_batch" {
+		t.Fatalf("unmapped assets = %v", report.UnmappedAssets)
+	}
+}
+
+// The on-prem inventory observation has compute and relational roles and no
+// object category: attachments stay absent, batch/web are candidates.
+func TestReconcileAgainstOnPremPlanAndInventory(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	report := reconcileFixture(t, plan, "onprem-inventory", "existing/onprem/inventory.yaml", "onprem")
+	if report.Target != "onprem" || len(report.Rows) != 4 {
+		t.Fatalf("report identity: %#v", report)
+	}
+	byPlacement := map[string]ReconcileRow{}
+	for _, row := range report.Rows {
+		byPlacement[row.Placement] = row
+	}
+	if row := byPlacement["order_entry.attachments"]; row.State != ReconcileAbsent {
+		t.Fatalf("attachments row: %#v, want absent", row)
+	}
+	for _, placement := range []string{"order_entry.batch", "order_entry.web"} {
+		if row := byPlacement[placement]; row.State != ReconcileCandidate || len(row.Candidates) != 1 || row.Candidates[0] != "legacy-web-1" {
+			t.Fatalf("%s row: %#v, want candidate legacy-web-1", placement, row)
+		}
+	}
+	if row := byPlacement["order_entry.sales"]; row.State != ReconcileCandidate || len(row.Candidates) != 1 || row.Candidates[0] != "legacy-db-1" {
+		t.Fatalf("sales row: %#v, want candidate legacy-db-1", row)
+	}
+	if len(report.UnmappedAssets) != 1 || report.UnmappedAssets[0] != "legacy-appliance-1" {
+		t.Fatalf("unmapped assets = %v", report.UnmappedAssets)
+	}
+}
