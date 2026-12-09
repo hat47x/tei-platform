@@ -1,0 +1,451 @@
+package operations
+
+import (
+	"sort"
+
+	"tei/internal/core"
+	"tei/internal/ir"
+	"tei/internal/semantic"
+)
+
+// AttributeContractSchemaVersion identifies the per-attribute half of one
+// operation contract: for every attribute the operation takes or may change,
+// what the World declares about its initial value, derivation, requiredness,
+// editability, selection range, checks and related-row policy.
+//
+// It is a projection of the same World the operation contract reads, not a second
+// meaning. Every facet states whether the World declared it ("declared") or not
+// ("not-declared") together with the reason; a facet the World does not declare
+// is reported, never invented. The contract carries no execution authority.
+const AttributeContractSchemaVersion = "tei.operations.attribute-contract/v0"
+
+// Facet states. "declared" means a declaration in the World states the facet.
+// "not-declared" means no declaration states it, and Reason says so; it never
+// means the opposite is true.
+const (
+	attributeFacetDeclared      = "declared"
+	attributeFacetExplicitEmpty = "explicit-empty"
+	attributeFacetNotDeclared   = "not-declared"
+)
+
+// AttributeContract is the set of per-attribute facets of one operation. It is
+// carried inside OperationContract and read by the form, the dialogue channel and
+// the API projection, so the three consumers cannot disagree about one attribute.
+type AttributeContract struct {
+	SchemaVersion string `json:"schemaVersion"`
+	// Effect states that this derivation is a read model; it grants nothing.
+	Effect string `json:"effect"`
+	// Attributes is ordered by canonical attribute ID, so the document is
+	// deterministic and two readings of the same World compare byte for byte.
+	Attributes      []AttributeOperationContract `json:"attributes"`
+	AuthorityLimits []string                     `json:"authorityLimits"`
+}
+
+// AttributeOperationContract is the contract for one attribute of one operation.
+// Name is the transport name a screen, the CLI and the API body use.
+type AttributeOperationContract struct {
+	Attribute      core.CanonicalID    `json:"attribute"`
+	Name           core.LocalName      `json:"name"`
+	Type           core.CanonicalID    `json:"type,omitempty"`
+	InitialValue   InitialValueFacet   `json:"initialValue"`
+	Derivation     DerivationFacet     `json:"derivation"`
+	Required       RequiredFacet       `json:"required"`
+	Editable       EditableFacet       `json:"editable"`
+	SelectionRange SelectionRangeFacet `json:"selectionRange"`
+	Checks         ChecksFacet         `json:"checks"`
+	RelatedUpdates RelatedUpdatesFacet `json:"relatedUpdates"`
+}
+
+// InitialValueFacet is the declared initial value of an attribute. State is
+// "not-declared" when the attribute states no `value` clause, "explicit-empty"
+// when it states an empty one, and "declared" otherwise.
+//
+// The `value` clause is an input suggestion for a new record. It is not a stored
+// default (no DEFAULT is emitted) and not an allowed-value constraint (the value
+// is not the only value the attribute may hold); the authority limits say so.
+type InitialValueFacet struct {
+	State  string `json:"state"`
+	Value  string `json:"value,omitempty"`
+	Source string `json:"source,omitempty"`
+}
+
+// DerivationFacet states whether the World declares that the attribute's value is
+// computed from other values. No declaration states that today, so the facet
+// reports the gap instead of inventing a computation.
+type DerivationFacet struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// RequiredFacet states the attribute is required and where that requirement comes
+// from. Sources are the declarations that ask for a value: "attribute",
+// "operation-input", "business-key".
+type RequiredFacet struct {
+	Required bool     `json:"required"`
+	State    string   `json:"state"`
+	Sources  []string `json:"sources,omitempty"`
+}
+
+// EditableFacet states whether this operation may write the attribute's stored
+// value. Editable=false does not mean a screen must not accept a value: a read
+// operation's key is typed by the caller although the operation writes nothing.
+// Reasons name the declarations that made the answer.
+type EditableFacet struct {
+	Editable bool     `json:"editable"`
+	State    string   `json:"state"`
+	Reasons  []string `json:"reasons,omitempty"`
+}
+
+// SelectionRangeFacet states the value vocabulary the attribute's declared type
+// declares and the character limit the attribute declares. Both are declarations;
+// a missing one is "not-declared", not an empty allowed set.
+type SelectionRangeFacet struct {
+	State     string   `json:"state"`
+	Values    []string `json:"values,omitempty"`
+	MaxLength *int     `json:"maxLength,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
+}
+
+// ChecksFacet lists the operation's validation rules that name this attribute.
+// Rule is the same rule the operation contract carries; Role says whether the
+// attribute is the constrained one ("constrains") or the attribute whose value
+// the rule reads ("reads").
+type ChecksFacet struct {
+	State  string           `json:"state"`
+	Reason string           `json:"reason,omitempty"`
+	Rules  []AttributeCheck `json:"rules,omitempty"`
+}
+
+// AttributeCheck is one validation rule as it touches one attribute.
+type AttributeCheck struct {
+	ID       core.CanonicalID `json:"id"`
+	Kind     string           `json:"kind"`
+	Relation core.CanonicalID `json:"relation,omitempty"`
+	Role     string           `json:"role"`
+}
+
+// RelatedUpdatesFacet states the related-row policy the World declares for
+// attributes that a Relation uses as a key. The World declares `on-delete` only:
+// it says what a related delete does, not what an update does. A relation with no
+// `on-delete` is carried with OnDeleteState "not-declared"; the facet is not
+// silently read as an empty policy.
+type RelatedUpdatesFacet struct {
+	State     string                 `json:"state"`
+	Reason    string                 `json:"reason,omitempty"`
+	Relations []RelationUpdatePolicy `json:"relations,omitempty"`
+}
+
+// RelationUpdatePolicy is one declared related-row policy for one relation.
+type RelationUpdatePolicy struct {
+	Relation      core.CanonicalID `json:"relation"`
+	Target        core.CanonicalID `json:"target"`
+	Cardinality   string           `json:"cardinality,omitempty"`
+	OnDelete      string           `json:"onDelete,omitempty"`
+	OnDeleteState string           `json:"onDeleteState"`
+}
+
+// AttributeContractAuthorityLimits is the fixed set of statements this derivation
+// makes about its own authority. A facet never grants a write, a default, an
+// allowed-value constraint or a database policy.
+func AttributeContractAuthorityLimits() []string {
+	return []string{
+		"attribute-contract-is-derived-from-the-same-world-as-the-operation-contract",
+		"attribute-contract-is-not-execution-authority",
+		"initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value",
+		"not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden",
+		"related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it",
+	}
+}
+
+// attributeContractFor derives the per-attribute contract of one operation from
+// the World and the operation contract it belongs to. It reads the same
+// declarations the contract already read, so a facet cannot disagree with the
+// field it describes.
+func attributeContractFor(world ir.World, contract OperationContract, data semantic.Data) *AttributeContract {
+	attributes := make(map[core.CanonicalID]semantic.Attribute, len(data.Attributes))
+	for _, attribute := range data.Attributes {
+		attributes[attribute.ID] = attribute
+	}
+	values := typeValueIndex(world)
+
+	keyed := map[core.CanonicalID]bool{}
+	for _, field := range contract.BusinessKey {
+		keyed[field.Attribute] = true
+	}
+	inputs := map[core.CanonicalID]ContractField{}
+	for _, field := range contract.Inputs {
+		if field.Role == "detail-set" {
+			// A detail set is a relation, not an attribute; its rows carry the
+			// target Data's attributes and are not facets of the header.
+			continue
+		}
+		inputs[field.Attribute] = field
+	}
+	scope := map[core.CanonicalID]bool{}
+	if contract.UpdateScope != nil && contract.UpdateScope.Derived {
+		for _, attributeID := range contract.UpdateScope.Attributes {
+			scope[attributeID] = true
+		}
+	}
+
+	ids := make([]core.CanonicalID, 0, len(inputs)+len(scope)+len(keyed))
+	for attributeID := range inputs {
+		ids = append(ids, attributeID)
+	}
+	for attributeID := range scope {
+		ids = append(ids, attributeID)
+	}
+	for attributeID := range keyed {
+		ids = append(ids, attributeID)
+	}
+	ids = dedupeIDs(ids)
+	out := &AttributeContract{
+		SchemaVersion:   AttributeContractSchemaVersion,
+		Effect:          "read-only",
+		AuthorityLimits: AttributeContractAuthorityLimits(),
+	}
+	for _, attributeID := range ids {
+		attribute, ok := attributes[attributeID]
+		if !ok {
+			// An attribute the Data does not declare cannot be given facets: its
+			// meaning is not in this World, and inventing one would be a second
+			// definition. The operation contract reports the field itself.
+			continue
+		}
+		name, ok := localNameFor(attributeID)
+		if !ok {
+			continue
+		}
+		field := inputs[attributeID]
+		facet := AttributeOperationContract{
+			Attribute:      attributeID,
+			Name:           name,
+			Type:           attribute.TypeRef,
+			InitialValue:   initialValueFacet(attribute),
+			Derivation:     derivationFacet(),
+			Required:       requiredFacet(attribute, field, keyed[attributeID]),
+			Editable:       editableFacet(attribute, contract, attributeID, keyed[attributeID], inputs, scope),
+			SelectionRange: selectionRangeFacet(attribute, values),
+			Checks:         checksFacet(contract, attributeID),
+			RelatedUpdates: relatedUpdatesFacet(data, attributeID),
+		}
+		out.Attributes = append(out.Attributes, facet)
+	}
+	sort.Slice(out.Attributes, func(i, j int) bool {
+		return out.Attributes[i].Attribute < out.Attributes[j].Attribute
+	})
+	return out
+}
+
+// initialValueFacet reads the attribute's `value` clause tri-state. A nil pointer
+// is "not-declared", a pointer to an empty string is "explicit-empty" and any
+// other pointer is "declared".
+func initialValueFacet(attribute semantic.Attribute) InitialValueFacet {
+	if attribute.Value == nil {
+		return InitialValueFacet{State: attributeFacetNotDeclared}
+	}
+	if *attribute.Value == "" {
+		return InitialValueFacet{State: attributeFacetExplicitEmpty, Source: "attribute-value-clause"}
+	}
+	return InitialValueFacet{State: attributeFacetDeclared, Value: *attribute.Value, Source: "attribute-value-clause"}
+}
+
+// derivationFacet reports that the World declares no computed value for any
+// attribute. Adding a "computed" declaration is a separate design decision; this
+// derivation does not guess one from the presence of a rule or an operator.
+func derivationFacet() DerivationFacet {
+	return DerivationFacet{
+		State:  attributeFacetNotDeclared,
+		Reason: "no declaration states that this attribute's value is computed from other values; a rule that checks a value is not a declaration that computes it",
+	}
+}
+
+// requiredFacet combines the attribute's own requirement with the operation's
+// required input and the business key, keeping the sources visible instead of
+// collapsing them into one flag.
+func requiredFacet(attribute semantic.Attribute, input ContractField, key bool) RequiredFacet {
+	sources := make([]string, 0, 3)
+	if attribute.Required {
+		sources = append(sources, "attribute")
+	}
+	if input.Attribute != "" && input.Required {
+		sources = append(sources, "operation-input")
+	}
+	if key {
+		sources = append(sources, "business-key")
+	}
+	return RequiredFacet{
+		Required: len(sources) > 0,
+		State:    attributeFacetDeclared,
+		Sources:  sources,
+	}
+}
+
+// editableFacet states whether the operation may write the attribute's stored
+// value. A read operation writes nothing, a create writes every input, and an
+// update writes only the attributes its derived scope names (never the business
+// key). An immutable attribute is never written, whatever the operation kind.
+func editableFacet(attribute semantic.Attribute, contract OperationContract, attributeID core.CanonicalID, key bool, inputs map[core.CanonicalID]ContractField, scope map[core.CanonicalID]bool) EditableFacet {
+	var reasons []string
+	editable := true
+	if attribute.Immutable {
+		editable = false
+		reasons = append(reasons, "the attribute is declared immutable")
+	}
+	switch contract.Kind {
+	case "read":
+		editable = false
+		reasons = append(reasons, "the operation only reads; it declares no write")
+	case "update":
+		if key {
+			editable = false
+			reasons = append(reasons, "the business key identifies the row; an update does not change it")
+		}
+		switch {
+		case contract.UpdateScope == nil || !contract.UpdateScope.Derived:
+			if editable {
+				editable = false
+				reasons = append(reasons, "the contract derives no update scope, so no attribute is stated as writable")
+			}
+		case !scope[attributeID]:
+			if editable {
+				editable = false
+				reasons = append(reasons, "the derived update scope does not name this attribute")
+			}
+		}
+	}
+	if len(reasons) == 0 {
+		reasons = nil
+	}
+	return EditableFacet{Editable: editable, State: attributeFacetDeclared, Reasons: reasons}
+}
+
+// selectionRangeFacet reads the declared value vocabulary of the attribute's type
+// and the attribute's declared character limit. The vocabulary is read from the
+// declared type itself, the same way the API projection reads it: an alias that
+// carries values states them on the alias.
+func selectionRangeFacet(attribute semantic.Attribute, values map[core.CanonicalID][]string) SelectionRangeFacet {
+	facet := SelectionRangeFacet{State: attributeFacetNotDeclared}
+	if declared := values[attribute.TypeRef]; len(declared) > 0 {
+		facet.Values = append([]string(nil), declared...)
+		facet.State = attributeFacetDeclared
+	}
+	if attribute.MaxLength != nil {
+		width := *attribute.MaxLength
+		facet.MaxLength = &width
+		facet.State = attributeFacetDeclared
+	}
+	if facet.State == attributeFacetNotDeclared {
+		facet.Reason = "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared"
+	}
+	return facet
+}
+
+// checksFacet lists the operation's rules that name the attribute, either as the
+// constrained attribute or as the second attribute the rule reads. Rules the
+// operation does not carry as preconditions are not shown here: the operation
+// contract is the selection.
+func checksFacet(contract OperationContract, attributeID core.CanonicalID) ChecksFacet {
+	var rules []AttributeCheck
+	for _, rule := range contract.Rules {
+		if rule.Attribute == attributeID {
+			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: "constrains"})
+			continue
+		}
+		if rule.Compared == attributeID {
+			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: "reads"})
+			continue
+		}
+		if rule.GroupBy == attributeID {
+			rules = append(rules, AttributeCheck{ID: rule.ID, Kind: rule.Kind, Relation: rule.Relation, Role: "reads"})
+		}
+	}
+	if len(rules) == 0 {
+		return ChecksFacet{
+			State:  attributeFacetNotDeclared,
+			Reason: "no validation rule the operation must satisfy names this attribute",
+		}
+	}
+	sort.Slice(rules, func(i, j int) bool {
+		if rules[i].ID != rules[j].ID {
+			return rules[i].ID < rules[j].ID
+		}
+		return rules[i].Role < rules[j].Role
+	})
+	return ChecksFacet{State: attributeFacetDeclared, Rules: rules}
+}
+
+// relatedUpdatesFacet reads the relations of the owning Data that use the
+// attribute as a source key, and the `on-delete` policy each declares. The
+// declaration states what a related delete does. It does not state what an
+// update to the related row does, so the facet never reads an update policy out
+// of it.
+func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) RelatedUpdatesFacet {
+	var relations []RelationUpdatePolicy
+	for _, relation := range data.Relations {
+		for _, key := range relation.Keys {
+			if key.SourceAttribute != attributeID {
+				continue
+			}
+			policy := RelationUpdatePolicy{
+				Relation:    relation.ID,
+				Target:      relation.Target,
+				Cardinality: string(relation.Cardinality),
+			}
+			if relation.OnDelete != "" {
+				policy.OnDelete = relation.OnDelete
+				policy.OnDeleteState = attributeFacetDeclared
+			} else {
+				policy.OnDeleteState = attributeFacetNotDeclared
+			}
+			relations = append(relations, policy)
+			break
+		}
+	}
+	if len(relations) == 0 {
+		return RelatedUpdatesFacet{
+			State:  attributeFacetNotDeclared,
+			Reason: "no relation of this data declares this attribute as a key, so no related-row policy names it",
+		}
+	}
+	declared := false
+	for _, relation := range relations {
+		if relation.OnDeleteState == attributeFacetDeclared {
+			declared = true
+			break
+		}
+	}
+	state := attributeFacetNotDeclared
+	reason := "the relation(s) using this attribute as a key declare no on-delete policy; the facet states that gap instead of an empty policy"
+	if declared {
+		state = attributeFacetDeclared
+		reason = ""
+	}
+	sort.Slice(relations, func(i, j int) bool { return relations[i].Relation < relations[j].Relation })
+	return RelatedUpdatesFacet{State: state, Reason: reason, Relations: relations}
+}
+
+// attributeContractFacets indexes the contract's attributes for consumers that
+// carry one field at a time (the form, the dialogue channel, the API projection).
+func attributeContractFacets(contract OperationContract) map[core.CanonicalID]AttributeOperationContract {
+	if contract.AttributeContract == nil {
+		return nil
+	}
+	out := make(map[core.CanonicalID]AttributeOperationContract, len(contract.AttributeContract.Attributes))
+	for _, facet := range contract.AttributeContract.Attributes {
+		out[facet.Attribute] = facet
+	}
+	return out
+}
+
+// readOnlyForFacet renders the facet for a form control. A read operation's key is
+// typed by the caller even though the operation writes nothing, so "not writable"
+// is not the same as "the control refuses input". Every other operation shows a
+// control as read-only exactly when the contract states the attribute is not
+// writable by it.
+func readOnlyForFacet(facet AttributeOperationContract, kind string) bool {
+	if kind == "read" {
+		return false
+	}
+	return !facet.Editable.Editable
+}

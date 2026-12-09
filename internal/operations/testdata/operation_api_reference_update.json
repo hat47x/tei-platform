@@ -9,7 +9,7 @@
     "description": "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
-      "surfaceRule": "tei.operation-surface/standard-crud/v1",
+      "surfaceRule": "tei.operation-surface/standard-crud/v2",
       "worldFingerprint": "sha256:5ef6099a03bdad60de798bbb2c2b4428232d33ea950a42bcb0f39517de8bcd74",
       "modelRevision": "sha256:3127732a3b7fc6031e1fac679c576d903a6be15b4faa3270059cf704e2b00fdc",
       "workspace": {
@@ -35,7 +35,9 @@
             "x-tei-attribute": "sales.order.order_id",
             "x-tei-type": "sales.order_id",
             "x-tei-storage": "int64",
-            "x-tei-column": "order_id"
+            "x-tei-column": "order_id",
+            "x-tei-editable": false,
+            "x-tei-editability-reason": "the business key identifies the row; an update does not change it"
           },
           "status": {
             "type": "string",

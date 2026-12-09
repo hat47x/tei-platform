@@ -150,12 +150,15 @@ func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
 	}
 	reads := make([]ReadValue, 0, len(capability.Inputs))
 	for _, parameter := range capability.Inputs {
+		// The declared type rides with the read: a debugger's variable pane
+		// shows the type beside the value, and the record carries both.
+		declaredType := string(parameter.Type)
 		value, supplied := r.Values[string(parameter.Name)]
 		if supplied {
-			reads = append(reads, ReadValue{Name: string(parameter.Name), Value: value})
+			reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Value: value})
 			continue
 		}
-		reads = append(reads, ReadValue{Name: string(parameter.Name), Unread: true})
+		reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Unread: true})
 	}
 	return reads
 }
@@ -201,6 +204,19 @@ func (r CapabilityStepRunner) StepFunc() StepFunc {
 		result.Status = "resolved"
 		if invocation.Outcome != nil {
 			result.Detail = "outcome " + string(invocation.Outcome.Name)
+		}
+		// The decision contents ride with the answer: the effect the capability
+		// declared and applied, and whether an independent observer confirmed
+		// it landed. A debugger's call-stack pane shows the frame and what it
+		// changed; this is that, per step.
+		if invocation.Effect != nil {
+			result.Decision = &DecisionContents{
+				EffectKind: string(invocation.Effect.Kind),
+				EffectData: string(invocation.Effect.Data),
+			}
+			if invocation.Persistence != "" {
+				result.Decision.Persistence = string(invocation.Persistence)
+			}
 		}
 		return result
 	}
