@@ -32,17 +32,17 @@ func runThreeElementClaims(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element claims")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if len(scopePaths) == 0 {
-		return failThreeElement("INVALID_ARGUMENT", "three-element claims requires at least one -scope", 2, out)
+		return failThreeElement(resultCodeInvalidArgument, "three-element claims requires at least one -scope", 2, out)
 	}
 
 	scopes := make([]threeelement.EditScope, 0, len(scopePaths))
 	for _, path := range scopePaths {
 		scope, err := decodeEditScope(path)
 		if err != nil {
-			return failThreeElement("SCOPE_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeScopeLoadFailed, err.Error(), 2, out)
 		}
 		scopes = append(scopes, scope)
 	}
@@ -53,14 +53,14 @@ func runThreeElementClaims(args []string, out io.Writer) (int, error) {
 	if strings.TrimSpace(mergePath) != "" {
 		merge, err := decodeMergeResponse(mergePath)
 		if err != nil {
-			return failThreeElement("MERGE_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeMergeLoadFailed, err.Error(), 2, out)
 		}
 		conflicted = merge.Conflicts
 	}
 
 	report, err := threeelement.CheckClaims(scopes, conflicted)
 	if err != nil {
-		return failThreeElement("CLAIM_CHECK_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeClaimCheckFailed, err.Error(), 2, out)
 	}
 	response := threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.claims/v0",
