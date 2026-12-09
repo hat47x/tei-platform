@@ -114,6 +114,29 @@ func TestPostgresRecordsAConfirmedResult(t *testing.T) {
 		t.Fatalf("a replay error does not name the write refusal: %v", err)
 	}
 
+	// 2. A retry looks the operation up instead of applying it again: the record
+	// that exists is readable and carries the operation's identity and effect.
+	looked, found, err := recorder.LookupReceipt(ctx, receipt.OperationID)
+	if err != nil {
+		t.Fatalf("look the operation up: %v", err)
+	}
+	if !found {
+		t.Fatal("the recorded operation was not found by its identity")
+	}
+	if looked.OperationID != receipt.OperationID || looked.Owner != receipt.Owner ||
+		looked.Application != receipt.Application || len(looked.Applied) != len(receipt.Applied) {
+		t.Fatalf("looked-up receipt = %+v", looked)
+	}
+	if len(looked.Applied) != 1 || looked.Applied[0].Data != "sales.order" {
+		t.Fatalf("the applied effect was not read back: %+v", looked.Applied)
+	}
+
+	// 3. A missing record is a state, not an error: a caller must be able to tell
+	// "no record for this operation" from "the answer is not known yet".
+	if _, found, err := recorder.LookupReceipt(ctx, "op-never-run"); err != nil || found {
+		t.Fatalf("an unknown operation: found=%t err=%v", found, err)
+	}
+
 	// A store without a receipt table cannot carry the capability at all, so the
 	// Saver refuses before writing instead of failing after the commit.
 	if _, err := store.WithReceipts(""); err == nil {
