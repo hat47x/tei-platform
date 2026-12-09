@@ -52,14 +52,29 @@ func RenderSource(definition Definition) (string, error) {
 		b.WriteString("    }\n")
 	}
 	// Steps that carry SQL of their own are rendered by kind, in report order,
-	// so a declaration that names a data or verify step keeps it.
+	// so a declaration that names a data or verify step keeps it. The step's
+	// declared properties are rendered with it: a data step's
+	// idempotent/batch/reversible tokens go between the provider and the
+	// block, and a verify step's `expect <count>` goes there too. Dropping
+	// either would render a declaration that loses what the author stated —
+	// the idempotence claim, the batch limit, or the number a verify step is
+	// held to.
 	for _, kind := range StepKinds {
 		for _, step := range definition.Steps {
 			if step.Kind != kind || step.SQL == nil {
 				continue
 			}
 			b.WriteString("\n")
-			fmt.Fprintf(&b, "    %s sql %s {\n", step.Kind, step.SQL.Provider)
+			switch {
+			case kind == StepData && step.Declarations != nil && !step.Declarations.Empty():
+				fmt.Fprintf(&b, "    %s sql %s %s {\n", step.Kind, step.SQL.Provider,
+					FormatDataStepDeclarations(*step.Declarations))
+			case kind == StepVerify && strings.HasPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix):
+				fmt.Fprintf(&b, "    %s sql %s expect %s {\n", step.Kind, step.SQL.Provider,
+					strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix)))
+			default:
+				fmt.Fprintf(&b, "    %s sql %s {\n", step.Kind, step.SQL.Provider)
+			}
 			b.WriteString(indentBlock(step.SQL.Source, "        "))
 			b.WriteString("\n    }\n")
 		}

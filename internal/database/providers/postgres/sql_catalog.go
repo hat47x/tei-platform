@@ -38,9 +38,30 @@ ORDER BY n.nspname, c.relname`)
 }
 
 func (r SQLCatalogReader) Columns(ctx context.Context) ([]ColumnMeta, error) {
+	// The physical type must carry the declared decimal width.
+	// pg_type.typname alone reports "numeric" for both numeric and
+	// numeric(12,3), so a column created with a declared width was observed as
+	// a bare type and never converged with the Desired Schema that declared the
+	// width: the diff kept proposing to change the column it had already
+	// created. pg_attribute.atttypmod carries the modifier, and format_type
+	// renders it the way the declaration spells it.
+	//
+	// The width is appended only for the decimal family, because a declared
+	// width is only expressible in TEI's persistence mapping for a decimal
+	// column (StorageDecimal's Precision and Scale). Appending "(20)" to a
+	// varchar, whose width TEI cannot declare, would make every hand-written
+	// "pg_catalog.varchar" desired column drift against the database it had
+	// just created. The base name keeps the namespace prefix the rest of the
+	// provider's output uses.
 	rows, err := r.DB.QueryContext(ctx, `
 SELECT ns.nspname, cls.relname, att.attname,
-       typ_ns.nspname || '.' || typ.typname,
+       typ_ns.nspname || '.' || typ.typname ||
+         CASE
+           WHEN typ.typname IN ('numeric', 'decimal') AND att.atttypmod >= 0
+           THEN substring(pg_catalog.format_type(att.atttypid, att.atttypmod)
+                          FROM position('(' IN pg_catalog.format_type(att.atttypid, att.atttypmod)))
+           ELSE ''
+         END,
        NOT att.attnotnull,
        COALESCE(pg_catalog.pg_get_expr(def.adbin, def.adrelid), ''),
        att.attnum
