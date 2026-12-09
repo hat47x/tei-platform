@@ -42,9 +42,10 @@ var kubernetesCategories = map[string]string{
 const kubernetesListDepthLimit = 4
 
 // kubernetesImportState carries the assets already named so a List can be
-// expanded without duplicating an identity.
+// expanded without duplicating an identity. The namespace is kept with the
+// identity: kind and name alone are not a complete Kubernetes identity.
 type kubernetesImportState struct {
-	seen map[string]bool
+	namespaces map[string]string
 }
 
 // importKubernetesManifests reads a saved multi-document Kubernetes manifest
@@ -61,7 +62,7 @@ func importKubernetesManifests(raw []byte) (Observation, error) {
 		Format:          "kubernetes-manifests",
 		AuthorityLimits: AuthorityLimits,
 	}
-	state := &kubernetesImportState{seen: map[string]bool{}}
+	state := &kubernetesImportState{namespaces: map[string]string{}}
 	documents := 0
 	for {
 		var document kubernetesManifest
@@ -124,15 +125,24 @@ func (s *kubernetesImportState) walk(observation *Observation, document kubernet
 		return
 	}
 	assetID := kind + "." + name
-	if s.seen[assetID] {
+	namespace := strings.TrimSpace(document.Metadata.Namespace)
+	if previousNamespace, seen := s.namespaces[assetID]; seen {
+		if previousNamespace != namespace {
+			observation.Unresolved = append(observation.Unresolved, Unresolved{
+				Code:    "IMPORT_MANIFEST_NAMESPACE_COLLISION",
+				Subject: assetID,
+				Reason:  "the same kind and name appear in different namespaces; kind and name alone are not a complete identity, so the repeat is not merged",
+			})
+			return
+		}
 		observation.Unresolved = append(observation.Unresolved, Unresolved{
 			Code:    "IMPORT_MANIFEST_DUPLICATE_ID",
 			Subject: assetID,
-			Reason:  "the same kind and name appear more than once; the first is kept and the repeat is not merged",
+			Reason:  "the same kind, name and namespace appear more than once; the first is kept and the repeat is not merged",
 		})
 		return
 	}
-	s.seen[assetID] = true
+	s.namespaces[assetID] = namespace
 	category, mapped := kubernetesCategories[kind]
 	observation.Assets = append(observation.Assets, Asset{
 		ID:       assetID,

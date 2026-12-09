@@ -35,8 +35,8 @@ func TestPulumiProgramShapeAndRecordCeiling(t *testing.T) {
 	if !strings.Contains(ceiling, "resources-are-not-declared") || !strings.Contains(ceiling, "stack-and-credentials-are-not-derived") {
 		t.Fatalf("record ceiling = %v", record.NotEstablished)
 	}
-	if strings.Contains(ceiling, "program-is-not-previewed") {
-		t.Fatalf("record still claims preview is missing after the 2026-12-09 run: %v", record.NotEstablished)
+	if !strings.Contains(ceiling, "program-is-not-previewed") {
+		t.Fatalf("record lost the per-artifact preview ceiling: %v", record.NotEstablished)
 	}
 }
 
