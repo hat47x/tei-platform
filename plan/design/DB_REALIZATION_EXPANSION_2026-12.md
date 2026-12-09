@@ -166,6 +166,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS**） |
 | 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
 | 宣言callable realizationと実DB catalogのread-only照合（`tei db-callables -check-declarations -workspace`） | 実装済み（object存在・kind・宣言parameter名・function formのrowset有無をcatalog factsと照合し、`current`／`object-missing`／`object-ambiguous`／`argument-missing`／`kind-mismatch`／`not-a-rowset`／`result-column-missing`／`declared-not-executable`を返す。`TABLE(...)`の結果textから宣言されたraw result column名を照合し、名前を公開しない結果textでは「照合しなかった」と理由に残す。**body・型・意味の一致は主張しない**。実PostgreSQL 16.14でPASS（ローカルfixture） |
+| `tei business-procedure -db-realizations`（business-procedure step→Pattern binding→Contract Query→宣言formの接続） | 実装済み（解決済みstepのapplication-pattern参照をheader-detail binding経由でtargetへ接続し、form/status/callableを返す。manual/validation/unresolved/binding不在は推測せずstatusで名指し。**実行・Effect/Tx/冪等の判断はしない**。reference fixture＋reference workspaceでPASS） |
 
 ### 8.1 実PostgreSQL観測（2026-12-09、ローカル使い捨てfixture）
 
@@ -364,3 +365,12 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 - **選択肢B**: Data Scriptの操作列を宣言し、各操作のDB realizationを書けるようにする（新しい構文・Parserが必要）。
 - **影響**: 未採用DSL・Parserの追加可否、意味の正本。
 - **受入条件（案）**: 選択肢Aでは、本機能の計画がData Scriptを読まないことを明記し、混同しない。選択肢BではDSL Ownerの採用決定が前提。
+
+### 13.7 既存business-procedure投影へのDB realization接続（実装済み・read-only）
+
+`tei business-procedure -db-realizations` は、既存の`business-procedure`投影（`tei.business-procedure.projection/v0`）を変えずに、解決済みstepの**application-pattern参照**を、Workspaceの`header-detail-contract-query-binding`を経由してContract Queryへ接続し、宣言された実行形（form/status/callable）を読み取り専用で返す。
+
+- status: `manual-step`／`no-declared-function`／`unresolved-reference`／`reference-not-db-query`（validation等）／`binding-not-declared`（patternにbindingが無い）／`no-declared-realization`／`db-query-bound`。
+- 実行形は計画と同じcandidate分類を再利用し、`executable`／`declared-not-executable`／rejected理由をそのまま載せる。
+- **実行しない・Effect/Tx/冪等を決めない・business procedureの意味受理をしない**。manual stepとnon-pattern参照はDB queryへ推測接続しない。
+- 既存Ownerの語彙（business-procedure・application pattern・header-detail binding・DB realization plan）をそのまま使う。新しいDSL・Effect欄は追加しない。
