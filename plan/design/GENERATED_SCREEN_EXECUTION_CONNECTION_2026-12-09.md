@@ -4,7 +4,13 @@
 
 保証境界文書 §7 項6（U8）の残り——「生成した保守画面のフォーム送信先を実行経路へ接続する」——の設計起草である。この文書は**設計**を確定し、実装は別の受入として名指す。実装PRはこの文書を正本として参照する。
 
-**実装の進捗（2026-12-09）**: 送信先の書き換え（`-command-base`）・描画関数の共有化（`operations.RenderScreenMarkupHTML`・`operations.WithCommandBase`）・参照ホストの受入試験（`TestGeneratedScreenFormReachesTheReceiptRoute`）まで実装し、**受入条件5件を実測**した。条件5は「配信されたHTMLをページとして読み、表示される確定結果・規則をCLIの`operation-form`の答えと比較する」形で測った。**実ブラウザのDOM観測は別の受入**として残す（既存の`reference-browse-read-dom`と同じく、ブラウザとplaywrightを要するため）。
+**実装の進捗（2026-12-09）**: 送信先の書き換え（`-command-base`）・描画関数の共有化（`internal/screenhtml.Render`・`operations.WithCommandBase`）・参照ホストの受入試験（`TestGeneratedScreenFormReachesTheReceiptRoute`）まで実装し、**受入条件5件を実測**した。条件5は「配信されたHTMLをページとして読み、表示される確定結果・規則をCLIの`operation-form`の答えと比較する」形で測った。
+
+**この受入で測っていないもの**:
+
+- **出荷済み `tools/reference-first-web-target` への画面経路**: 受入は検収側の参照ホストで測った（上記「実装の置き場所」の理由）。同じ経路をその Target へ足すのは別の受入
+- **実ブラウザのDOM観測**: 既存の `reference-browse-read-dom` と同じく、ブラウザと playwright を要するため別の受入
+- **複数操作の接続・画面外遷移**: 本受入は1操作の投稿まで
 
 ## 現在地（実装済みの要素）
 
@@ -59,7 +65,7 @@ endpoint は `/scenario/submit-bound` と**同じ Runner** を呼ぶ（`runner.E
 ## 実装の置き場所（別の受入）
 
 - 生成テンプレートへの `commandBase` 受け渡し: `internal/operations/screen_markup.go` は触らず、`cmd/tei/cli_application_screen_html.go` のテンプレート層で受ける（契約モデルを変えない）— **実装済み**（`applyCommandBase`・`TestCommandBaseRewritesFormTargetsAndKeepsTheAuthorityLimit`・`TestCommandBaseAbsentKeepsTheOperationAnchors`・`TestApplicationScreenCLICommandBaseReachesTheGeneratedDocument`）
-- endpoint の実装: `tools/reference-first-web-target` に、Runner を共有する capability ごとの POST 経路を足す
+- endpoint の実装: **受入は検収側の参照ホストで測った**（`reference/model-driven-pattern/verification/case18_screen_execution_connection_test.go` の httptest ホストが `/command/<operationID>` を受け、CLI検収と同じ Runner へ渡す）。**出荷済みの `tools/reference-first-web-target` に同じ経路を足すのは別の受入**として残す——その Target は自前の Runner・binding・起動設定を持ち、画面経路を足すと起動時 binding と配備の受入が別に要るため。受入条件が「契約の形」を測ることを優先し、1プロセスの配線に依存させない
 - 検収: `reference/model-driven-pattern/verification` に HTTP 経路の受入試験（実PostgreSQL + 実ブラウザ）を足す
 
 ## 参照
