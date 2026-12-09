@@ -204,6 +204,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		record.Quality = quality
 		record.RelationQuality = relationQuality
 		record.RateQuality = rates.Quality
+		record.InputClosed = reading.InputClosed
+		record.InputClosureReason = reading.InputClosureReason
 		response.Record = record
 		return response, nil
 	}
@@ -219,6 +221,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			record.Quality = quality
 			record.RelationQuality = relationQuality
 			record.RateQuality = rates.Quality
+			record.InputClosed = reading.InputClosed
+			record.InputClosureReason = reading.InputClosureReason
 			response.Record = record
 			return response, nil
 		}
@@ -266,6 +270,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	record.Quality = quality
 	record.RelationQuality = relationQuality
 	record.RateQuality = rates.Quality
+	record.InputClosed = reading.InputClosed
+	record.InputClosureReason = reading.InputClosureReason
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary
