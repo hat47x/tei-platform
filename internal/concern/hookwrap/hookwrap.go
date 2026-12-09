@@ -15,6 +15,7 @@ package hookwrap
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"tei/internal/concern"
 	"tei/internal/failure"
@@ -60,6 +61,21 @@ func (e *configurationError) HasEffectUnknown() bool         { return false }
 
 var _ failure.Failure = (*configurationError)(nil)
 
+// isNilInterfaceValue reports whether an interface value holds a typed nil. A
+// body assigned that way passes a plain nil check and panics when called.
+func isNilInterfaceValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
+		return reflected.IsNil()
+	default:
+		return false
+	}
+}
+
 // guardRefusedCode is the concern chain's code for a required guard's refusal.
 // Only that code is a hook decision; other business rejections the chain
 // produces are configuration gaps, not outcomes.
@@ -69,7 +85,7 @@ const guardRefusedCode = "CONCERN_GUARD_REFUSED"
 // records when no sink is configured: the hook contract has no return channel
 // for records, so a required record would be dropped.
 func New(next hook.Implementation, engine concern.Engine) (Implementation, error) {
-	if next == nil {
+	if next == nil || isNilInterfaceValue(next) {
 		return Implementation{}, newConfigurationError(
 			"CONCERN_HOOK_IMPLEMENTATION_UNAVAILABLE",
 			"no hook implementation is wrapped by the concern adapter",
@@ -120,11 +136,13 @@ func (i Implementation) run(ctx context.Context, invocation hook.Invocation, nex
 	if i.Operation != nil {
 		operation = i.Operation(invocation)
 	}
-	result, err := i.Engine.Run(ctx, operation, func(context.Context) (concern.Outcome, error) {
+	result, err := i.Engine.Run(ctx, operation, func(engineContext context.Context) (concern.Outcome, error) {
 		// A hook phase is not the command boundary: it returns no reported
 		// effect, so EffectApplied stays false. That is "the hook did not
-		// report one", not "the hook had no effect".
-		return concern.Outcome{EffectApplied: false}, next(ctx)
+		// report one", not "the hook had no effect". The context the engine
+		// passes is the one bound to the declared transaction; discarding it
+		// would silently take the hook body off that transaction.
+		return concern.Outcome{EffectApplied: false}, next(engineContext)
 	})
 	if err != nil {
 		return result, i.refusalOutcome(err)

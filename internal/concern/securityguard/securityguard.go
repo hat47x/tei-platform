@@ -20,6 +20,7 @@ package securityguard
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"tei/internal/concern"
 	"tei/internal/core"
@@ -54,9 +55,25 @@ type Guard struct {
 	DenialReason func(payload any) string
 }
 
+// isNilInterfaceValue reports whether an interface value holds a typed nil. A
+// nil adapter behind an interface would pass a plain nil check and panic on
+// Invoke, so the guard refuses it instead.
+func isNilInterfaceValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
+		return reflected.IsNil()
+	default:
+		return false
+	}
+}
+
 // Handle implements concern.Handler.
 func (g Guard) Handle(ctx context.Context, operation concern.Operation) (concern.Observation, error) {
-	if g.Adapter == nil {
+	if g.Adapter == nil || isNilInterfaceValue(g.Adapter) {
 		return concern.Observation{}, newError(
 			"CONCERN_SECURITY_ADAPTER_UNAVAILABLE",
 			"no security capability adapter is configured; a guard without an adapter would decide nothing",
@@ -77,11 +94,25 @@ func (g Guard) Handle(ctx context.Context, operation concern.Operation) (concern
 	}
 	result, err := g.Adapter.Invoke(ctx, g.Capability, input)
 	if err != nil {
-		// The judgement itself did not complete. That is not a refusal.
+		// The judgement itself did not complete. That is not a refusal. The
+		// shared failure contract may still say the adapter's own work is
+		// uncertain (a partial credential or evidence write); dropping that would
+		// invite a resend the caller must not make, so the retry policy and the
+		// effect-unknown marker are carried through. The Kind stays technical:
+		// an incomplete judgement is not a business decision.
+		retry := failure.NotRetryable
+		effectUnknown := false
+		if classified, ok := failure.AsFailure(err); ok {
+			retry = classified.Retryable()
+			effectUnknown = classified.HasEffectUnknown() || classified.Retryable() == failure.LookupFirst
+			if effectUnknown {
+				retry = failure.LookupFirst
+			}
+		}
 		return concern.Observation{}, newError(
 			"CONCERN_SECURITY_DECISION_FAILED",
 			"the security capability's decision could not be completed",
-			err, failure.TechnicalFailure, failure.NotRetryable, false,
+			err, failure.TechnicalFailure, retry, effectUnknown,
 		)
 	}
 	if result.Capability != g.Capability {
