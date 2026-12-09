@@ -47,6 +47,11 @@ type deploymentStatusReport struct {
 	Configuration deploystatus.EnvironmentConfiguration `json:"configuration"`
 	Status        *deploystatus.Status                  `json:"status,omitempty"`
 	Drift         *deploystatus.DriftReport             `json:"drift,omitempty"`
+	// Remediation answers every drift with either one candidate repair or the
+	// declaration fact that leaves it without one. It is present only when a
+	// drift comparison was made: deriving candidates from a comparison that was
+	// not made would invent a starting point.
+	Remediation *deploystatus.RemediationReport `json:"remediation,omitempty"`
 }
 
 // runDeploymentStatusCommand reads one environment declaration, and one durable
@@ -111,6 +116,12 @@ func deploymentStatusJSON(out io.Writer, args deploymentStatusArgs, extraArgs in
 				}
 				drift := deploystatus.CompareObserved(run.LastObserved, observed)
 				report.Drift = &drift
+				// The remediation read derives candidates from the same run
+				// declaration the drift was measured against, so a candidate
+				// always names an action the run already contains. It reads
+				// nothing extra and executes nothing.
+				remediation := deploystatus.SuggestRemediation(run, drift)
+				report.Remediation = &remediation
 			}
 		} else if args.current != "" {
 			return resultInvalidArgument(out, "deployment-status",

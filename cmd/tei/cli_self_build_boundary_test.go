@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -33,9 +34,18 @@ func TestDriveSelfBuildInKeepsTheChildAsTheRecordedBuilder(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The launcher only fronts the child, so the platform's own command shell is the
+	// direct spelling of it: the POSIX shell execs its arguments, and cmd runs the one
+	// command line it is given. The test runs on both, so the launcher is chosen per GOOS
+	// and the assertions compare against the launcher this test picked.
+	launcher := []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
+	if runtime.GOOS == "windows" {
+		launcher = []string{"cmd", "/c"}
+	}
+
 	boundary := &selfBuildBoundary{
 		Name:     "test-launcher",
-		Launcher: []string{"/bin/sh", "-c", `exec "$@"`, "sh"},
+		Launcher: launcher,
 	}
 	wrapped, err := driveSelfBuildIn(child, argv, artifact, "", boundary)
 	if err != nil {
@@ -52,8 +62,8 @@ func TestDriveSelfBuildInKeepsTheChildAsTheRecordedBuilder(t *testing.T) {
 	if len(wrapped.Invoked.Argv) <= len(direct.Invoked.Argv) {
 		t.Fatalf("argv = %v, want the launcher preceding the child", wrapped.Invoked.Argv)
 	}
-	if wrapped.Invoked.Argv[0] != "/bin/sh" {
-		t.Fatalf("argv[0] = %q, want the launcher", wrapped.Invoked.Argv[0])
+	if wrapped.Invoked.Argv[0] != launcher[0] {
+		t.Fatalf("argv[0] = %q, want the launcher %q", wrapped.Invoked.Argv[0], launcher[0])
 	}
 	if wrapped.ChildArtifact != direct.ChildArtifact {
 		t.Fatalf("artifact digest = %q, want %q", wrapped.ChildArtifact, direct.ChildArtifact)
