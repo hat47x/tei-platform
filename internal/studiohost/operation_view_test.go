@@ -463,30 +463,49 @@ func TestTheScreenClassifiesEveryOperationKindTheDerivationEmits(t *testing.T) {
 		t.Fatal(err)
 	}
 	emitted := operationKindsInGo(t, filepath.Join(root, "internal", "operations"))
+	declared := declaredOperationKindsInGo(t, filepath.Join(root, "internal", "operations"))
 	if len(emitted) == 0 {
 		t.Fatal("no operation kind found in the derivation: the reader is broken, not the contract")
+	}
+	if len(declared) == 0 {
+		t.Fatal("no declared operation kind found: the reader is broken, not the contract")
+	}
+	all := append([]string(nil), emitted...)
+	all = append(all, declared...)
+	sort.Strings(all)
+	isDeclared := map[string]bool{}
+	for _, kind := range declared {
+		isDeclared[kind] = true
 	}
 	mapped := kindsInMJS(t, filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs"), "OPERATION_KINDS")
 	writes := kindsInMJS(t, filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs"), "WRITE_KINDS")
 
-	for _, kind := range emitted {
+	for _, kind := range all {
 		if !mapped[kind] {
 			t.Errorf("the derivation emits operation kind %q and OPERATION_KINDS does not list it: the screen would call a real operation unknown", kind)
 		}
 	}
 	for kind := range mapped {
-		if !contains(emitted, kind) {
+		if !contains(all, kind) {
 			t.Errorf("OPERATION_KINDS lists %q that the derivation does not emit", kind)
 		}
 	}
 	// A write kind the derivation emits must be classified as a write, and a read
 	// kind must not be: the whole point of WRITE_KINDS is the unattended check.
+	// A declared-only kind names a primitive (the capability), not a data effect,
+	// so it is not a write.
 	for kind := range writes {
 		if !mapped[kind] {
 			t.Errorf("WRITE_KINDS lists %q that OPERATION_KINDS does not", kind)
 		}
 	}
-	for _, kind := range emitted {
+	for _, kind := range all {
+		if isDeclared[kind] {
+			if writes[kind] {
+				t.Errorf("declared-only operation kind %q must not be classified as a write", kind)
+			}
+			continue
+		}
 		switch kind {
 		case "list", "read":
 			if writes[kind] {
@@ -547,6 +566,48 @@ func operationKindsInGo(t *testing.T, dir string) []string {
 				seen[kind] = true
 				out = append(out, kind)
 			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// declaredOperationKindsInGo reads the kinds the declared-pattern rule adds for
+// a declaration with no derived counterpart. They are not derived standard
+// operations; the screen's vocabulary must still list them, or a workspace with
+// a declared command would be reported as an unknown kind.
+func declaredOperationKindsInGo(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(values []string) {
+		for _, value := range values {
+			if value == "" || seen[value] {
+				continue
+			}
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") ||
+			strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The rule names its declared kind through a constant and, when several
+		// kinds exist, through the exported list. Read both so the constant stays
+		// the single spelling the code paths use.
+		add(matchQuoted(t, body, `declaredCommandKind\s*=\s*"([a-z_]+)"`))
+		for _, match := range regexp.MustCompile(`(?s)DeclaredOperationKinds\s*=\s*\[\]string\{(.*?)\}`).FindAllSubmatch(body, -1) {
+			add(matchQuoted(t, match[1], `"([a-z_]+)"`))
 		}
 	}
 	sort.Strings(out)
