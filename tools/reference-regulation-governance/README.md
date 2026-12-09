@@ -219,3 +219,14 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 [`reference-order-assist-provider-offline`](../reference-order-assist-provider-offline/README.md)
 と組織・所属・時点の契約（#2386）が所有します。この参照実装はそれらを置き換えず、
 規程側の意味モデルから同じ問いを読める入口を示すだけです。
+
+## 後続のIssue
+
+| Issue | 内容 |
+| --- | --- |
+| [#8017](https://github.com/hat47x/tei-platform/issues/8017) | 規程・例外・承認の記録を実PostgreSQLから読み、適用範囲と例外被覆を実DB行で判定する |
+| [#8018](https://github.com/hat47x/tei-platform/issues/8018) | 例外・承認の付与/失効を既存Authorizer・現在Grantへ接続し、二重Authorityを作らない |
+| [#8019](https://github.com/hat47x/tei-platform/issues/8019) | 規程変更の影響分析を既存change-assuranceと共通の変更packetで接続する |
+| [#8020](https://github.com/hat47x/tei-platform/issues/8020) | 製品CLIで規程ガバナンスの問いを問える入口を決める |
+
+これらはこの参照実装の「未接続」を製品側へ引き渡す受入であり、実装済みではありません。
