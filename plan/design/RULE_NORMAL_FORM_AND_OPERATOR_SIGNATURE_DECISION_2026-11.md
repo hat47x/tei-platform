@@ -1146,6 +1146,39 @@ Owner と設計の判断である。この記録は「未確定であること�
 Detail）である。RunPlan 以外の呼出し側（Studio bridge、CLI の他のコマンド）が
 「判定できない」をどう扱うかは測っていない。
 
+### 15.5.6 undecided を運ぶ呼出し側6（実測で確定）
+
+`validationeval.Decide` の製品コード（非テスト）の呼出し側は6ある。**どの呼出し側も
+undecided を satisfied／not-satisfied に書き換えない**——運び先が違うだけである。
+運び先の違いが見えないと、7つ目の呼出し側が undecided を決定に書き換えても気づけない。
+
+| 呼出し側 | undecided の運び先 | 理由文言 |
+| --- | --- | --- |
+| `cmd/tei/scenario_validation.go` | `TEI_VALIDATION_UNDECIDED` エラーで step 停止 | 運ぶ |
+| `internal/driver/validationread/decide.go` | 読みの中核。行別／関係別の判定を呼出し側へ返す（view の undecided はここから運ばれる）| 運ぶ |
+| `cmd/tei/cli_view_browse.go` ほか（view） | `perRowUndecided`／`perRelationUndecided` に理由付きで載せる | 運ぶ |
+| `internal/execution/rule_preconditions.go` | `StepResult{Status: "blocked"}` の Detail で停止 | 運ぶ |
+| `internal/operations/rule_example_check.go` | `RuleExampleUndecided` として理由付きで報告 | 運ぶ |
+| `tools/reference-etl-batch-slice/quality.go` | Undecided を行数として数え、行を公開しない | 運ぶ |
+| `internal/modelcases/verify.go` | `ExpectUndecided` として報告 | 運ぶ |
+| `internal/modelcases/relations.go` | 関係読みのケースで `ExpectUndecided` として報告 | 運ぶ |
+
+`tools/reference-etl-batch-slice` は参照ツール（`tei` CLI ではない）だが、品質ゲートの
+実装として undecided を運ぶので表に含める。
+
+**RunPlan の precondition は失敗モデルに分類されない**（§15.5.5）。それ以外の呼出し側の
+運び先と失敗モデルの三軸（Kind・RetryPolicy・HasEffectUnknown）の間には接続が無い。
+
+**この表を機械的に固定する検査**: `tools/repository-architecture-check/undecided_caller_record_test.go`
+の `TestEveryUndecidedCallerIsRecorded` が、製品ソース（非テスト）を走査して
+`validationeval.Decide(` の呼出し側を集め、**この表に名前の無い呼出し側が現れたら FAIL**
+する。7つ目の呼出し側が現れたら、その運び先を表に足すか、undecided を書き換えているなら
+設計に戻る。
+
+**検査が見ていないこと**: 呼出し側が undecided を**忠実に運んでいるか**は見ていない
+（運び先と表の対応だけを見る）。忠実さは各呼出し側の試験が担保している
+（`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel` など）。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
