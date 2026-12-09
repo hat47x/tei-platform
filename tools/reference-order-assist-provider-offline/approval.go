@@ -262,10 +262,14 @@ func (s *Server) AddDelegationInTenant(ctx context.Context, delegator, delegate,
 }
 
 func (s *Server) addDelegation(ctx context.Context, delegator, delegate, role, from, to string, amountCapMinor int64, caseScope, tenantScope string) error {
+	// The refusal record carries the scopes the grant tried to declare. An
+	// audit that shows "amplification refused" without the scopes cannot
+	// answer "what would this grant have covered had it succeeded".
 	refuse := func(reason string, err error) error {
 		recordErr := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 			_, err := recordEvent(ctx, tx, "delegation-refused", "", "", map[string]any{
 				"delegator": delegator, "delegate": delegate, "role": role, "reason": reason,
+				"caseScope": caseScope, "tenantScope": tenantScope,
 			})
 			return err
 		})

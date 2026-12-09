@@ -803,38 +803,52 @@ func skipSemanticPeriodBody(lx *Lexer) error {
 	}
 }
 
-// appendEffectRuleTypeAnchor records the Data an effect rule's `effect <kind>
-// <data>` names, under the same role-only pattern as a capability's type.
-func appendEffectRuleTypeAnchor(anchors *[]SubjectAnchor, tok Token) error {
-	id, err := core.ParseCanonicalID(tok.Text)
-	if err != nil {
-		return fmt.Errorf("semantic effect-rule data %s: %w", tok.Text, err)
-	}
-	*anchors = append(*anchors, SubjectAnchor{
-		Kind:   "semantic-effect-rule-data",
-		ID:     string(id),
-		Anchor: tokenAnchor(tok),
-	})
-	return nil
-}
-
 // appendEffectRuleCapabilityAnchor records the capability an effect rule's
 // `on capability <id>` or `via capability <id>` names.
+//
+// The identity is a declared capability, so the anchor is a usage of that
+// subject: the Source Index carries it as a RoleUsage reference, and the
+// back-reference and rename paths see the effect rule's token the same way
+// they see a validation body's attribute reference. The role (trigger or
+// delegated) stays readable in the Source's own wording; the index answers
+// "this capability is named here".
 func appendEffectRuleCapabilityAnchor(anchors *[]SubjectAnchor, tok Token) error {
 	id, err := core.ParseCanonicalID(tok.Text)
 	if err != nil {
 		return fmt.Errorf("semantic effect-rule capability %s: %w", tok.Text, err)
 	}
 	*anchors = append(*anchors, SubjectAnchor{
-		Kind:   "semantic-effect-rule-capability",
+		Kind:   "semantic-capability",
 		ID:     string(id),
 		Anchor: tokenAnchor(tok),
+		Usage:  true,
+	})
+	return nil
+}
+
+// appendEffectRuleTypeAnchor records the Data an effect rule's `effect <kind>
+// <data>` names. Like the capability anchors it is a usage of a declared
+// subject, so the index carries it as a RoleUsage reference.
+func appendEffectRuleTypeAnchor(anchors *[]SubjectAnchor, tok Token) error {
+	id, err := core.ParseCanonicalID(tok.Text)
+	if err != nil {
+		return fmt.Errorf("semantic effect-rule data %s: %w", tok.Text, err)
+	}
+	*anchors = append(*anchors, SubjectAnchor{
+		Kind:   "semantic-data",
+		ID:     string(id),
+		Anchor: tokenAnchor(tok),
+		Usage:  true,
 	})
 	return nil
 }
 
 // appendRunPlanReferenceAnchor records one identity a run plan's `operation`,
-// `key` or `output` member names.
+// `key` or `output` member names. The member keyword alone does not decide the
+// declared kind (an operation names a capability, a key names an attribute, an
+// output names data), so this anchor stays a role-only edit target; indexing
+// it needs the member's kind, which is a later step recorded in #7833's
+// follow-up.
 func appendRunPlanReferenceAnchor(anchors *[]SubjectAnchor, tok Token) error {
 	id, err := core.ParseCanonicalID(tok.Text)
 	if err != nil {

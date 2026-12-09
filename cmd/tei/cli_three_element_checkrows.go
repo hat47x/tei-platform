@@ -46,10 +46,10 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element check-rows")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*modelPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element check-rows requires -model", 2, out)
 	}
 	// Supplying both is ambiguous, so it is refused rather than silently preferring
@@ -65,17 +65,17 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 		rowSources++
 	}
 	if rowSources > 1 {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element check-rows accepts one of -rows, -rows-file or -rows-dsn, not more", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*persist) != "" {
 		resolved, _, resolveErr := resolveModelWithDeclaration(model, strings.TrimSpace(*persist))
 		if resolveErr != nil {
-			return failThreeElement("PERSIST_DECLARATION_FAILED", resolveErr.Error(), 2, out)
+			return failThreeElement(threeElementCodePersistDeclarationFailed, resolveErr.Error(), 2, out)
 		}
 		model = resolved
 	}
@@ -88,39 +88,39 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 		// never made. This refusal happens without a connection, which the test proves by
 		// passing a DSN that cannot be reached.
 		if !threeelement.DerivePersistenceMapping(model).Mapped {
-			return failThreeElement("PERSISTENCE_UNMAPPED",
+			return failThreeElement(threeElementCodePersistenceUnmapped,
 				"the model declares no persistence mapping: no Data element has a table, so "+
 					"there is nothing to read and no name is derived from an identity", 2, out)
 		}
 		db, openErr := sql.Open("pgx", *rowsDSN)
 		if openErr != nil {
-			return failThreeElement("ROWS_LOAD_FAILED", openErr.Error(), 2, out)
+			return failThreeElement(threeElementCodeRowsLoadFailed, openErr.Error(), 2, out)
 		}
 		defer func() { _ = db.Close() }()
 		limit, convErr := strconv.Atoi(strings.TrimSpace(*dbLimit))
 		if convErr != nil {
-			return failThreeElement("INVALID_ARGUMENT",
+			return failThreeElement(resultCodeInvalidArgument,
 				"three-element check-rows -db-limit must be an integer", 2, out)
 		}
 		dataset, _, err = threeelementpg.ReadRows(context.Background(), db, model,
 			threeelementpg.ReadOptions{RowsPerElement: limit})
 		if err != nil {
-			return failThreeElement("ROWS_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeRowsLoadFailed, err.Error(), 2, out)
 		}
 	} else if strings.TrimSpace(*rowsFile) != "" {
 		dataset, err = threeelement.DecodeRowSetFile(*rowsFile, model)
 		if err != nil {
-			return failThreeElement("ROWS_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeRowsLoadFailed, err.Error(), 2, out)
 		}
 	} else {
 		rowCount, convErr := strconv.Atoi(strings.TrimSpace(*rows))
 		if convErr != nil {
-			return failThreeElement("INVALID_ARGUMENT",
+			return failThreeElement(resultCodeInvalidArgument,
 				"three-element check-rows -rows must be an integer", 2, out)
 		}
 		dataset, err = threeelement.GenerateTestData(model, rowCount)
 		if err != nil {
-			return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+			return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 		}
 	}
 
