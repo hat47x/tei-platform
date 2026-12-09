@@ -120,19 +120,38 @@ func observerFailure(err error) error {
 		if classified.HasEffectUnknown() {
 			return newError(
 				"CONCERN_EFFECT_UNKNOWN",
-				"a required observer failed and may itself have applied a partial effect",
+				"an observer failed and may itself have applied a partial effect; look the observation up before deciding anything",
 				err, classified.Kind(), failure.LookupFirst, true,
 			)
 		}
 		return newError(
 			"CONCERN_OBSERVER_FAILED",
-			"a required observer failed after the effect was committed",
+			"a required observer failed after the effect was committed; look up the observation before deciding anything, and do not resend the operation itself",
 			err, failure.TechnicalFailure, failure.LookupFirst, false,
 		)
 	}
 	return newError(
 		"CONCERN_OBSERVER_FAILED",
-		"a required observer returned an error that states no failure classification",
+		"a required observer returned an error that states no failure classification; look up the observation before deciding anything, and do not resend the operation itself",
 		err, failure.TechnicalFailure, failure.LookupFirst, false,
+	)
+}
+
+// observerUnresolvedFailure classifies an optional observer whose failure says
+// the observation may itself have applied a partial effect. It is not a warning:
+// continuing would let the same delivery be attempted again as if nothing had
+// been sent, so the chain stops and the caller looks the observation up first.
+func observerUnresolvedFailure(err error) error {
+	if classified, ok := failure.AsFailure(err); ok {
+		return newError(
+			"CONCERN_OBSERVER_UNRESOLVED",
+			"an optional observer failed and its effect may already be applied; look the observation up before attempting it again",
+			err, classified.Kind(), failure.LookupFirst, true,
+		)
+	}
+	return newError(
+		"CONCERN_OBSERVER_UNRESOLVED",
+		"an optional observer returned an error that states no failure classification; its effect is unknown",
+		err, failure.TechnicalFailure, failure.LookupFirst, true,
 	)
 }
