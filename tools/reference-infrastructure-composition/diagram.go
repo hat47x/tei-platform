@@ -78,7 +78,7 @@ func renderDOT(plan Plan) string {
 }
 
 // DiagramFormats lists the diagram formats this slice emits.
-func DiagramFormats() []string { return []string{"mermaid", "dot", "ascii"} }
+func DiagramFormats() []string { return []string{"mermaid", "dot", "ascii", "svg"} }
 
 // RenderDiagram returns the drawing of one plan in one format.
 func RenderDiagram(plan Plan, format string) (string, error) {
@@ -89,6 +89,8 @@ func RenderDiagram(plan Plan, format string) (string, error) {
 		return renderDOT(plan), nil
 	case "ascii":
 		return renderASCII(plan), nil
+	case "svg":
+		return renderSVG(plan), nil
 	default:
 		return "", refuse("DIAGRAM_FORMAT_UNKNOWN", "diagram format %q is not one of %v", format, DiagramFormats())
 	}

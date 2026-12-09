@@ -14,6 +14,9 @@ go run ./tools/reference-infrastructure-composition plan \
 go run ./tools/reference-infrastructure-composition diagram \
   -plan /tmp/plan.json -format mermaid -out /tmp/infra.mmd
 
+go run ./tools/reference-infrastructure-composition diagram \
+  -plan /tmp/plan.json -format svg -out /tmp/infra.svg
+
 go run ./tools/reference-infrastructure-composition generate \
   -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf
 
@@ -154,7 +157,7 @@ go run ./tools/reference-infrastructure-composition invoke \
 `go test -count=1 ./tools/reference-infrastructure-composition`で確かめたのは次です（実クラウド・実配備は未実施）。
 
 - 三つの対象の判定値と、`unsatisfied`と`unresolved`を混ぜないこと
-- Mermaid・DOT・ASCIIが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
+- Mermaid・DOT・ASCII・SVGが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
 - 六つの組の生成と、組の外・未評価・`unsatisfied`の拒否
 - 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
 - 既存のCloudFormation・Terraform（設定・`show -json`の状態・計画）・Kubernetesマニフェスト・オンプレ台帳が、未知の型・構文・役割・kind・mode・actionを`unresolved`に残すこと

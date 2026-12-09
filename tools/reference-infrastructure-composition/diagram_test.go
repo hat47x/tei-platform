@@ -72,7 +72,7 @@ func TestDiagramIsDeterministic(t *testing.T) {
 
 func TestDiagramRefusesUnknownFormat(t *testing.T) {
 	plan := composeFixture(t, "order-entry.sheet.json")
-	_, err := RenderDiagram(plan, "svg")
+	_, err := RenderDiagram(plan, "png")
 	refusal, ok := err.(*Refusal)
 	if !ok || refusal.Code != "DIAGRAM_FORMAT_UNKNOWN" {
 		t.Fatalf("refusal = %#v", err)
