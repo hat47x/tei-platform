@@ -45,6 +45,8 @@ func TestCommandCatalogFlagsMatchAcceptedFlags(t *testing.T) {
 			record.Name == "artifact-status" ||
 			record.Name == "plugin-lock-status" ||
 			record.Name == "settings-status" ||
+			record.Name == "source-status" ||
+			record.Name == "lifecycle-status" ||
 			record.Name == "business-procedure" {
 			continue // parses its own arguments, not the shared FlagSet
 		}

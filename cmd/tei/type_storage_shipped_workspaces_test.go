@@ -35,7 +35,7 @@ func TestExactlyFiveShippedWorkspacesDisagreeWithTheProposal(t *testing.T) {
 		count int
 	}{
 		{"reference/model-driven-pattern/workspace", filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace"), 13},
-		{"examples/stock-ledger", filepath.Join("..", "..", "examples", "stock-ledger"), 6},
+		{"examples/stock-ledger", filepath.Join("..", "..", "examples", "stock-ledger"), 9},
 		{"examples/shop-catalog", filepath.Join("..", "..", "examples", "shop-catalog"), 4},
 		{"reference/workspace", filepath.Join("..", "..", "reference", "workspace"), 4},
 		{"reference/standard-crud/workspace", filepath.Join("..", "..", "reference", "standard-crud", "workspace"), 1},
