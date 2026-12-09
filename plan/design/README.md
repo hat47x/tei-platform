@@ -29,6 +29,7 @@
 
 | 文書 | 対象 |
 | --- | --- |
+| [CROSS_CUTTING_CONCERN_CHAIN_2026-12.md](CROSS_CUTTING_CONCERN_CHAIN_2026-12.md) | 認証・認可・検査・監査・通知・計測・取引を既存境界への型付き貢献として適用する横断関心チェーンの契約。語彙・順序・失敗の扱い、既存adapter・jsonl・実PostgreSQL取引の再利用、受入差分の引渡し、限界と未決事項を定める。実装は`internal/concern`（PR #8001、main未統合）、通知配送・外部計測・製品CLI入口は未接続 |
 | [`REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md`](REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md) | 帳票・Excel・PDF・印刷・書籍を、解決済み投影から作る媒体中立の文書と二つの媒体Rendererへ分ける設計。改ページ・見出し繰返しは宣言を写し、空と未取得を区別し、書体が運べない文字は拒否する。`tei view -format xlsx\|pdf`の初版が動く（#3815/#1130/#5846/#3827/#5864、実装中）。 |
 | [`BOOK_LAYOUT_CONTRACT_2026-12.md`](BOOK_LAYOUT_CONTRACT_2026-12.md) | 書籍版面の付番（章・頁・目次・索引・奥付・継続）を一走りの版面計算から答える契約。三つの答えが食い違う構造を持たない。索引の印字と前付・柱、束ねの判断は未実装（#3815/#1130）。 |
 | [`DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md`](DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md) | 設計書・図・帳票・実ロード版・DB移行に加え、Web／API／一括取込の更新Intent、開示、NULL・省略、確定・採番同期の受入を既存Scenarioへつなぐ横断計画（実装前）。 |

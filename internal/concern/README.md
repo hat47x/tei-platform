@@ -4,7 +4,7 @@
 
 ## 位置づけ
 
-[横断Plugin設計 §25](../../plan/design/PLUGIN_ROLE_COMPOSITION_AND_STUDIO_REENTRY_2026-11.md)の原則に従う。
+[横断Plugin設計 §25](../../plan/design/PLUGIN_ROLE_COMPOSITION_AND_STUDIO_REENTRY_2026-11.md)の原則に従う。この実装の契約・受入引渡し・限界は[横断関心チェーン設計](../../plan/design/CROSS_CUTTING_CONCERN_CHAIN_2026-12.md)にまとめてある。
 
 - 新しいRunner・第二のAuthority・Global Interceptorを作らない
 - 既存Ownerが公開した接続点（join point）への型付き貢献として扱う
