@@ -147,6 +147,12 @@ type CommandInvoke func(ctx context.Context, request command.Request) (command.R
 // persistence observer and durable-store claim. Guards run before its
 // authorization decision; observers run after it returned.
 //
+// An authorization contribution is refused here. The wrapped command boundary
+// already owns the authorization decision (command.Invoker refuses to run
+// without an Authorizer), so a second authorization guard placed outside it
+// would be a second authority making a second decision. Authentication, input
+// inspection and observers are the concerns this composition can add.
+//
 // A plan that declares a transaction is refused here, in both cases:
 //   - the inner invoker already has a transaction provider: two transaction
 //     boundaries around one operation would commit twice;
@@ -158,6 +164,12 @@ type CommandInvoke func(ctx context.Context, request command.Request) (command.R
 // Callers that need a concern transaction use the Executor composition, which
 // opens the transaction inside the invoker's checks.
 func WrapInvoker(inner command.Invoker, engine concern.Engine) (CommandInvoke, error) {
+	if engine.Plan.Declares(concern.KindAuthorization) {
+		return nil, newAdapterError(
+			"CONCERN_AUTHORIZATION_CONFLICT",
+			"the plan declares an authorization contribution and the wrapped command boundary already owns the authorization decision; a second authorization guard outside it would be a second authority. Add authentication, inspection or observers here, or place authorization in a boundary that has none",
+		)
+	}
 	if engine.Plan.RequiresUnitOfWork() {
 		return nil, newAdapterError(
 			"CONCERN_TRANSACTION_CONFLICT",

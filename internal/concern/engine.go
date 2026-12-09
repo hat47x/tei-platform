@@ -235,8 +235,15 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 			result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
 			return e.finish(ctx, result, guardFailure(err))
 		}
-		if contribution.Required {
-			record.Status = StatusRefused
+		if contribution.Required || !mayWarn(err) {
+			if contribution.Required {
+				record.Status = StatusRefused
+			} else {
+				// An optional guard that failed without a classification is not
+				// "the check passed". Continuing would record an unclassified
+				// crash as a warning, so the chain stops instead.
+				record.Status = StatusFailed
+			}
 			result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
 			return e.finish(ctx, result, guardFailure(err))
 		}
@@ -371,6 +378,14 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 			observerErr = observerUnresolvedFailure(err)
 			continue
 		}
+		if !mayWarn(err) {
+			// An optional observer that failed without a classification is not a
+			// warning: the chain cannot say the observation happened, and the
+			// remaining observers are not run on top of an unexplained failure.
+			record.Status = StatusFailed
+			observerErr = observerFailure(err)
+			continue
+		}
 		record.Status = StatusWarned
 	}
 	result := Result{Operation: operation, Outcome: outcome, Records: records, Transaction: transactionState}
@@ -388,17 +403,56 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 func (e Engine) handle(ctx context.Context, contribution Contribution, operation Operation) (Observation, error) {
 	observation, err := contribution.Handler.Handle(ctx, operation)
 	if observation.Delivery != "" && !KnownDelivery(observation.Delivery) {
+		// The undeclared word is a failure, but it does not erase what the
+		// handler also reported: a failure that may already have applied an
+		// effect keeps its marker, so an optional contribution is still stopped
+		// instead of being warned through as if nothing had happened.
 		deliveryErr := newError(
 			"CONCERN_DELIVERY_INVALID",
 			"the contribution reported a delivery state this vocabulary does not declare",
 			err, failure.TechnicalFailure, failure.NotRetryable, false,
 		)
+		if classified, ok := failure.AsFailure(err); ok {
+			effectUnknown := uncertainFailureMarker(classified)
+			retry := classified.Retryable()
+			if effectUnknown {
+				retry = failure.LookupFirst
+			}
+			deliveryErr = newError(
+				"CONCERN_DELIVERY_INVALID",
+				"the contribution reported a delivery state this vocabulary does not declare",
+				err, classified.Kind(), retry, effectUnknown,
+			)
+		}
 		return observation, deliveryErr
 	}
 	if err != nil {
 		return observation, err
 	}
 	return observation, nil
+}
+
+// uncertainFailureMarker reports whether a classified failure may already have
+// applied an effect, either by its own marker or by requiring a lookup first.
+// It reuses the shared failure contract instead of introducing a second
+// classifier.
+func uncertainFailureMarker(classified failure.Failure) bool {
+	return classified.HasEffectUnknown() || classified.Retryable() == failure.LookupFirst
+}
+
+// mayWarn reports whether an optional contribution failure may be recorded as a
+// warning and the operation continue.
+//
+// Only a classified, clean failure may warn. An unclassified error is a
+// technical failure the chain cannot reason about, and a failure that may
+// already have applied an effect must stop: continuing either one would record
+// "the check crashed" as "the check passed".
+func mayWarn(err error) bool {
+	classified, ok := failure.AsFailure(err)
+	if !ok {
+		return false
+	}
+	return !uncertainFailureMarker(classified)
 }
 
 // finish emits the records and combines the result with the run's failure.

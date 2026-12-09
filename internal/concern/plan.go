@@ -286,6 +286,18 @@ func (p Plan) Contributions() []Contribution {
 // satisfied.
 func (p Plan) Empty() bool { return len(p.contributions) == 0 }
 
+// Declares reports whether the plan declares at least one contribution of kind.
+// An adapter uses it to refuse a plan that would duplicate a decision the
+// wrapped boundary already owns (for example a second authorization).
+func (p Plan) Declares(kind Kind) bool {
+	for _, contribution := range p.contributions {
+		if contribution.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // RequiresUnitOfWork reports whether the plan declares a transaction boundary.
 // A plan that requires one and is run without a UnitOfWork is refused before
 // the operation; the declaration is never left inert.
