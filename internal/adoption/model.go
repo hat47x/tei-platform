@@ -97,8 +97,13 @@ type TableAdoption struct {
 	// Mapping is the Persistence Mapping that claims this table, when exactly
 	// one does.
 	Mapping core.CanonicalID `json:"mapping,omitempty"`
-	// MappingCount is how many Mappings claim this table. More than one is
-	// ambiguity the plan reports rather than resolving.
+	// Mappings lists every accepted Mapping that claims this table when more
+	// than one does. Several Mappings over one table are a partition of the
+	// table's columns, not a contradiction: each covers the part of the table
+	// its own Data describes. The list is sorted so two runs of the same
+	// observation explain themselves the same way.
+	Mappings []core.CanonicalID `json:"mappings,omitempty"`
+	// MappingCount is how many Mappings claim this table.
 	MappingCount int `json:"mappingCount,omitempty"`
 	// CandidateData is the Data ID a fresh projection produces for this table.
 	// It is a candidate: it is not in the World and nothing here accepts it.
