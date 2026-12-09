@@ -27,6 +27,10 @@ data StockItem {
     attribute sku type std.code
     attribute onHand type std.decimal
     attribute reserved type std.decimal
+    // 確定後に遅れて動いてよい投影: この在庫行に最後に記録された入出庫の日付。
+    // 取引の原子性に関わらないので、派生が失敗しても記録の確定は戻らない。
+    // 派生が成功して観測できるまで、値は古いまま残る。
+    attribute lastMovementOn type std.date
 }
 
 data Movement {
@@ -230,6 +234,27 @@ effect-rule stock.reservation.release.fulfills_waiting {
     effect update stock.reservation
     via capability stock.reservation.fulfill
     on-failure reject
+}
+
+// 在庫行の投影を更新する能力。入出庫の記録の確定後に、倉庫×SKUの最新の
+// 入出庫日を在庫行へ写す。取引の原子性に関わらない投影である。
+capability stock.stock_item.project_last_movement {
+    input movement stock.movement
+    outcome projected stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+// 入出庫の記録が確定した後に、別の取引で投影を更新する。
+//
+// `stage after-commit` は、記録の確定の後に別の取引で動く派生である。確定の
+// 中では動かないので、派生が失敗しても記録の確定は戻らない。代わりに、製品の
+// effectlog の受領に失敗が記録され、独立した観測が可視性を確かめる。
+effect-rule stock.movement.projects_last_movement {
+    on capability stock.movement.record
+    stage after-commit
+    effect update stock.stock_item
+    via capability stock.stock_item.project_last_movement
 }
 
 

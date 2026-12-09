@@ -1142,6 +1142,8 @@ Go 経路の読み手は `Cases()` を range で回す構造で、**表の行が
 技術障害に近いか、re-run で答えられるので効果不明に近いか、あるいは独立の分類か）は
 Owner と設計の判断である。この記録は「未確定であること」と「実測した事実」に限る。
 
+**scenario 経路の `TEI_VALIDATION_UNDECIDED` エラーも同じ隙間に載る（実測で確定）**: `cmd/tei/scenario_undecided_classification_test.go` の `TestScenarioUndecidedErrorIsNotClassifiedByTheFailureModel` が、実 `executeScenarioValidations` が返す undecided エラーを失敗モデルに渡し、`failure.AsFailure` は Failure を返さず、`IsBusinessRejection`・`IsTechnicalFailure`・`EffectMayBeUnknown`・`IsRetryable` が**すべて false**であることを確かめる。scenario の戻り値を `failure.PartialError` に変えると **FAIL** して分類の変化を申告する（実測）。この試験は実 `executeScenarioValidations` を呼ぶため、precondition の試験と独立して動く。
+
 **残件**: 上記の到達経路を実測したのは **1つの形**（precondition 文字列 → StepResult の
 Detail）である。RunPlan 以外の呼出し側（Studio bridge、CLI の他のコマンド）が
 「判定できない」をどう扱うかは測っていない。
@@ -1159,6 +1161,7 @@ undecided を satisfied／not-satisfied に書き換えない**——運び先�
 | `cmd/tei/cli_view_browse.go` ほか（view） | `perRowUndecided`／`perRelationUndecided` に理由付きで載せる | 運ぶ |
 | `internal/execution/rule_preconditions.go` | `StepResult{Status: "blocked"}` の Detail で停止 | 運ぶ |
 | `internal/operations/rule_example_check.go` | `RuleExampleUndecided` として理由付きで報告 | 運ぶ |
+| `internal/workspace/derive.go` | 導出入力の `DerivedInput.Undecided` に理由付きで載せ、入力を未決のまま残す（false にしない）| 運ぶ |
 | `tools/reference-etl-batch-slice/quality.go` | Undecided を行数として数え、行を公開しない | 運ぶ |
 | `internal/modelcases/verify.go` | `ExpectUndecided` として報告 | 運ぶ |
 | `internal/modelcases/relations.go` | 関係読みのケースで `ExpectUndecided` として報告 | 運ぶ |

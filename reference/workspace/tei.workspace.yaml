@@ -28,3 +28,5 @@ implementations:
     use: tei.any.different-from
   - operator: sales.code_differs_rows
     use: tei.any.every-different-from
+  - operator: sales.code_at_most_length
+    use: tei.text.at-most-length

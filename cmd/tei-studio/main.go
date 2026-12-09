@@ -186,6 +186,17 @@ func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) 
 func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) studiohost.DerivedOperationRunResponse {
 	return b.host.ExecuteDerivedOperation(workspaceID, applicationID, operationID, inputs)
 }
+
+// StoredDerivedDigest answers with the digest of the detail set one derived
+// save_collection's parent row currently stores.
+//
+// This is the READ half of the detailGuard digest: a caller cannot state the
+// digest the save guard compares unless it can compute it, and computing it is
+// a property of the composed write service's detail set, not something a screen
+// can do. It changes nothing: the digest is read, nothing runs.
+func (b *StudioBridge) StoredDerivedDigest(workspaceID, applicationID, operationID, parentKey string) studiohost.DigestResponse {
+	return b.host.StoredDerivedDigest(workspaceID, applicationID, operationID, parentKey)
+}
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)
 }

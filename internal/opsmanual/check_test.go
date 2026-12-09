@@ -67,12 +67,24 @@ func TestCheckReportsBothDirections(t *testing.T) {
 	}
 	manualToDesign := map[string]bool{}
 	gaps := map[string]bool{}
+	failureGaps := 0
 	for _, check := range report.Checks {
 		if check.Direction == DirectionManualToDesign {
 			manualToDesign[string(check.Direction)+"|"+check.Code+"|"+check.Subject] = true
 			continue
 		}
-		if check.Direction != DirectionDesignToManual || check.Code != CheckManualGap {
+		if check.Direction != DirectionDesignToManual {
+			t.Fatalf("unexpected design-to-manual check: %+v", check)
+		}
+		if check.Code == CheckFailureProcedureGap {
+			// The order-entry fixture states no failure or recovery steps, so
+			// every effect operation of the shared reference Workspace is a
+			// candidate for adding one. The relation is what this test fixes;
+			// the subjects follow the shared Workspace.
+			failureGaps++
+			continue
+		}
+		if check.Code != CheckManualGap {
 			t.Fatalf("unexpected design-to-manual check: %+v", check)
 		}
 		if covered[check.Subject] {
@@ -98,6 +110,9 @@ func TestCheckReportsBothDirections(t *testing.T) {
 	}
 	if len(gaps) < len(mustBeGaps) {
 		t.Fatalf("design-to-manual gaps = %v, want at least %v", gaps, mustBeGaps)
+	}
+	if failureGaps == 0 {
+		t.Fatalf("the fixture states no failure step, so effect operations must be reported as failure-procedure gaps")
 	}
 	if report.SchemaVersion != ReportSchemaVersion || report.Effect != "read-only" {
 		t.Fatalf("report identity = %q/%q", report.SchemaVersion, report.Effect)
