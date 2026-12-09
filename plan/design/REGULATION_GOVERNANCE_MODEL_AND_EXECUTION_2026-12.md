@@ -73,6 +73,24 @@ Dataと属性は [`examples/regulation-governance/semantic/governance/regulation
 Loader・決定表推論を再利用します。独自の表の解析・推論は持ちません。事実の導出は
 Reader側にあり、どの行が答えたかは決定表の答えとして残ります。
 
+**実DBの行では、事実の準備を Workspace の Contract Query が行います。**
+`examples/regulation-governance` の header-detail の Contract Query SQL が、
+評価時点・対象・組織の入力から six 個の真偽値（`exception_granted`・
+`exception_in_period`・`exception_scope_matches`・`subject_kind_matches`・
+`org_unit_matches`・`regulation_in_period`）を導き、Data の項目として返します。
+製品の `tei view -environment` は、その行にモデルの規則と決定表を当てます。
+**SQLは事実を読むだけで、義務が掛かるか・例外が覆うかを決めません。** 読めない
+事実はNULLとして返り、決定表は `undecided` を返します（falseへ丸めない）。
+受入は `cmd/tei/regulation_governance_pg_test.go` が持ち、DDLは
+`tei desired-schema`、Seedは
+[`testdata/regulation-governance/seed.sql`](../../testdata/regulation-governance/seed.sql)
+を使い、行別規則と2つの決定表の答えを独立Expectedと照合します。2026-12-09、
+ローカルの使い捨てPostgreSQL（17.12）で **PASS**。CI workflow
+[`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
+で実行され、PR #8054 のRunで
+`--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+SKIPなし）を観測しました。
+
 製品のCLIだけで確かめられる範囲は次のとおりです。
 
 | 問い | 入口 | 2026-12-09の実測 |
@@ -80,6 +98,7 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 | モデルが読めるか | `tei validate` | `ok` と3件の `DECISION_UNPROVED` |
 | どの決定があるか | `tei decisions` | 三つの決定表と入力・行 |
 | 一枚の記録に当たるか | `tei decide` | 期間外の例外は row 3 `"control-required"`、有効なら row 1 `"exception-covers"` |
+| 実DBの行に当たるか | `tei view -environment` | 例外14件の行別規則と2決定の行・答えを独立Expectedと照合（ローカルPASS） |
 
 ## 4. 規程変更の影響分析
 
@@ -148,6 +167,34 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 管理主体が変わった場合の現在Grant失効の判定も、このモデルでは行いません。参照実装の
 `lifecycle` は `writes=false` の試算であり、Authorityではありません。
 
+### 6.1 Effect境界への接続方針（設計・未接続）
+
+例外・承認の付与/失効をEffectとして実行する場合の境界を、次のように定めます。
+**この節は方針であり、実装は #8018 で扱います。**
+
+| 段階 | 決めること | 担当 |
+| --- | --- | --- |
+| 要求 | 申請者・対象例外・条項・範囲・期間・operation identityを一つの要求にする | 業務のCommand/Operation |
+| 認可 | 既存 `command.Authorizer` とHostの現在Grantで判断する。横断関心のauthorization Guardは重ねない | 既存の認可Owner |
+| 業務ガード | 期間の終了日・承認role・職務分掌・失効順序を、モデルの規則と同じ意味で拒否する | このモデルのガード |
+| Effect | 例外recordと承認recordを同一取引で作り、失効は両方を同じ日に失効させる | 既存effect-commit |
+| 監査 | 決定表の行・答え・読んだ事実の**開示済み投影**だけを監査イベントへ渡す。生record・秘密・大容量本文を渡さない | 既存の監査concern |
+| 結果不明 | 同一operation identityの結果照会を先に行い、自動再送しない | 既存の実行境界 |
+
+拒否は三種を混ぜません。(a) **認可拒否**（権限がない・現在Grant失効・主体不明）、
+(b) **業務拒否**（期限切れ・失効・職務分掌違反・範囲不一致・承認role不一致）、
+(c) **不明**（読めない・結果不明）。拒否理由・再試行方針・効果不明マーカーは
+既存 `failure` 契約に載せ、未知エラーを業務拒否へ読み替えません。`exception-covers`
+は判断であり実行許可ではないため、認可の代用にしません。
+
+| 残作業（#8018） | 受入 |
+| --- | --- |
+| Authorizer拒否時にEffect未実行 | Spyまたは合成Authorizerで、例外も承認も書かれないことを観測 |
+| 例外と承認の同一取引 | 途中失敗・補償失敗の負例で、片方だけ残らないことを区別 |
+| 失効の連動と再送 | 例外と承認が同じ日に失効し、A→B→A・異なる日への再失効を拒否 |
+| 監査の投影 | 決定根拠（table・row・answer・facts）だけが入り、秘密・生recordが入らない |
+| 二重Authority | concern authorizationと既存Authorizerを同時に置かないことを検査 |
+
 ## 7. 検証と根拠
 
 実行した検証は、参照実装の
@@ -166,30 +213,46 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
   impact は affected bindings 3・unresolved target 1・temporal flips 9、preflight は
   `deny`（`APPROVAL_REQUIRED`・`EXCEPTION_UNBOUNDED`・`SOD_VIOLATION`）、
   lifecycle は applied 2・unchanged 3・denied 4 を実測。
+- **実PostgreSQLの行に対する受入**（#8017。このブランチで追加）:
+  `TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI` が、使い捨てPostgreSQL
+  に `tei desired-schema` のDDLとSeedを適用し、`tei view -environment` で
+  `REG-SALES-01` の例外14件を読む。行別の7つの規則の答え（不成立2・`undecided`2を含む）と、
+  `governance.regulation_applies`・`governance.exception_coverage` の行・答えを
+  独立Expectedと照合した。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で
+  **PASS**。CI workflow
+  [`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
+  で実行され、PR #8054 のRunで
+  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+  SKIPなし）を観測した。あわせて `repository-health` と `regulation-governance` も
+  同じRunで **PASS** した。
 
 ### 検証していないこと
 
-- **実PostgreSQL・実Store。** パケットは合成の記録で、実DBの行・実Provider・
-  実Queryへ接続していない。`tei view -environment` の経路は未接続。
-- **実承認権限・実署名・実Hostの認可。** `approverRole` はパケットの文字で、
+- **実DBの書込み・Effectの実行。** 実DBの行は `tei view -environment` で読む
+  （PR #8054 のCIでPASSを観測）。例外・承認の付与/失効をEffectとして実行する経路、
+  `effect-rule` の実行、実Storeへの書込みは未接続（#8018）。
+- **実承認権限・実署名・実Hostの認可。** `approverRole` は記録の文字で、
   組織図・権限ストア・署名から解決していない。`Approval` record の署名も検証しない。
-- **TEI規則の実行時評価。** preflightが読む記録の形は、モデルの規則が述べる制約を
-  参照実装が記録へ読み直したもの。規則を実データへ当てる実行時経路は使っていない。
+- **参照実装自身の規則実行。** preflightが読む記録の形は、モデルの規則が述べる制約を
+  参照実装が記録へ読み直したもの。実DBの受入では行別規則を製品の
+  `tei view -environment` が評価するが、参照実装は `governance.rule` を実データへ
+  当てる経路を使っていない。
 - **製品CLI・Studio・Web・MCP。** 新しいサブコマンド・画面・APIは無い。
 - **Consumerの実在・到達性・現在の開示。** bindingの宣言との照合まで。
-- **`effect-rule` の実行。** 例外と承認を同じ取引に結ぶ宣言はあるが、実行は未接続。
 
 ## 8. 残作業と既存Owner
 
 | 残作業 | 次の最小の一歩 |
 | --- | --- |
-| 実DBの記録に対する適用範囲・例外被覆 | 既存 `tei view -environment` のApplicationへ条項・例外のDataとQueryを足し、決定表を当てる。`internal/workspace` のLoaderを再利用する（#8017） |
+| 実DBの記録に対する適用範囲・例外被覆 | **このブランチで実装**。Workspaceのdatabase/persistence/relation-storage/contract/query-realization/application/environmentと、`cmd/tei` の実DB試験・CI workflowを足した。PR #8054 のCIで実DB試験・`repository-health`・`regulation-governance` のPASSを観測（#8017） |
 | 承認roleの実在 | 組織・所属・時点の契約（#2386）と承認のOwnerへ、roleの解決を返す。参照実装はroleを推測しない |
 | Effect境界の認可・失効管理 | 例外と承認の付与/失効を既存Authorizer・現在Grant・effect-commitへ接続し、期限切れ・失効・職務分掌を業務拒否として区別する。横断関心のauthorizationは重ねない（#8018） |
 | 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |
 | 製品CLIの入口 | 適用範囲・例外被覆・変更影響・事前検証を、既存の封筒・失敗コード・help・`authorityLimits` で問える入口を決める（#8020） |
-| 実行時の規則評価 | 記録の形はモデルの規則、事実はReader、判断は決定表という分離を保ったまま、`internal/semantic/validationeval` の実行経路へ接続する（#8017） |
-| 時点の反転の受入 | 独立した時点Fixtureで、A→B→A・境界日・終了日を含む負例を足す（#8017/#8019） |
+| 参照実装自身の規則実行 | 実DBの受入は製品の `tei view -environment` が行別規則を評価する。参照実装も同じ分離で `internal/semantic/validationeval` の経路へ接続するかをOwnerと決める |
+| 真偽値決定表の範囲証明 | 真偽値の全組み合わせを書いた表が `DECISION_UNPROVED` のままになる。真偽値の有限domainを証明するか、証明できないことを文書で限定するかをOwnerが決める（#8025） |
+| browse Patternでの決定表 | browse の `tei view` は規則を答えるが決定表を当てない（#8052）。当てるか、文書で限定するかをOwnerが決める |
+| 時点の反転の受入 | 独立した時点Fixtureで、A→B→A・境界日・終了日を含む負例を足す（#8019） |
 
 この参照実装は、新しいRule Engine・承認台帳・影響分析基盤・DB Storeを作りません。
 適用範囲と例外の判断はTEIの決定表、モデルの検査は製品のValidator、変更影響と
@@ -201,6 +264,8 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 ## 9. 関連文書
 
 - モデルと実行の入口：[`examples/regulation-governance/README.md`](../../examples/regulation-governance/README.md)
+- 実DB受入のSeedと期待：[`testdata/regulation-governance/README.md`](../../testdata/regulation-governance/README.md)
+- 実DB受入のCI：[`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
 - 参照実装：[`tools/reference-regulation-governance/README.md`](../../tools/reference-regulation-governance/README.md)
 - 決定表の書き方：[`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
 - 決定表の設計記録：[`BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md`](BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md)
