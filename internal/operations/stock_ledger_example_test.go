@@ -31,12 +31,12 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	// and the stock count's adjustment rule. A projection that collapsed them
 	// into one, or keyed them by trigger, would hide one of the two
 	// connections.
-	if surface.Declarations.EffectRules != 5 {
-		t.Fatalf("read %d effect rules, want the stock ledger's 5: %+v",
+	if surface.Declarations.EffectRules != 6 {
+		t.Fatalf("read %d effect rules, want the stock ledger's 6: %+v",
 			surface.Declarations.EffectRules, surface.Declarations)
 	}
-	if len(surface.Connections) != 5 {
-		t.Fatalf("projected %d connections, want 5: %+v", len(surface.Connections), surface.Connections)
+	if len(surface.Connections) != 6 {
+		t.Fatalf("projected %d connections, want 6: %+v", len(surface.Connections), surface.Connections)
 	}
 	if len(surface.UnattributedRules) != 0 {
 		t.Fatalf("the stock ledger's rules are unattributed: %+v", surface.UnattributedRules)
@@ -98,6 +98,23 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	}
 	if relFills.Trigger != "stock.reservation.release" || relFills.ViaCapability != "stock.reservation.fulfill" {
 		t.Fatalf("relFills=%+v", relFills)
+	}
+	// The projection runs AFTER the recording transaction commits, through
+	// its own capability. The stage is the load-bearing field here: an
+	// in-transaction stage would make the projection part of the recording's
+	// atomicity, which the business did not declare.
+	projects, ok := byRule["stock.movement.projects_last_movement"]
+	if !ok {
+		t.Fatalf("the after-commit projection rule was not projected: %+v", surface.Connections)
+	}
+	if projects.Trigger != "stock.movement.record" {
+		t.Fatalf("projects trigger=%q", projects.Trigger)
+	}
+	if projects.Stage != "after-commit" {
+		t.Fatalf("projects stage=%q, want after-commit", projects.Stage)
+	}
+	if projects.ViaCapability != "stock.stock_item.project_last_movement" {
+		t.Fatalf("projects viaCapability=%q", projects.ViaCapability)
 	}
 	counts, ok := byRule["stock.stock_count.adjusts_on_hand"]
 	if !ok {
