@@ -419,3 +419,70 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 [PR #8114](https://github.com/hat47x/tei-platform/pull/8114) が持ちます。
 実DBの行から事実を導く経路は `tei view -environment` です。
 
+### 13.7 順序つきの決定を試す
+
+決定どうしに順序がある形も、同じ通しで試せます。**先の決定が答えた値を、後の決定が入力として受け取る**形です。二枚の表と、二つの演算子を用意します。
+
+```tei
+namespace sales
+
+operator rate:
+  takes purchase_amount: number
+
+operator final_rate:
+  takes purchase_amount: number
+  takes band: number
+```
+
+```markdown
+<!-- tei: decision of sales.rate unique -->
+| purchase_amount | answer |
+| --- | --- |
+| 0 ..< 10000 | 1 |
+| 10000 .. | 2 |
+
+<!-- tei: decision of sales.final_rate unique after sales.rate takes band -->
+| purchase_amount | band | answer |
+| --- | --- | --- |
+| 0 ..< 10000 | 0 ..< 2 | 10 |
+| 0 ..< 10000 | 2 .. | 20 |
+| 10000 .. | 0 ..< 2 | 30 |
+| 10000 .. | 2 .. | 40 |
+```
+
+後の表の印に `after sales.rate takes band` と書いてあるのが順序です。**後の決定は、先の決定が答えた band を入力として受け取る**と、表が述べています。
+
+検証して、後の決定を当てます。**`-feed` は要りません。** 表が `takes` で述べているからです。
+
+```
+$ tei validate -workspace <workspace>
+ok
+
+$ tei decide -workspace <workspace> -operator sales.final_rate -values purchase_amount=5000
+before: sales.rate answered 1 (row 1), fed band
+sales.final_rate	row 1	answer 10
+```
+
+`before:` の行が、**先の決定が何を答え、どの入力へ渡したか**を示します。金額 5000 なら先の決定は band 1 を答え、後の決定は band 1 で 10 を答えます。金額を 50000 に変えると、先の決定は 2 を答え、後の決定は別の行で答えます。
+
+```
+$ tei decide -workspace <workspace> -operator sales.final_rate -values purchase_amount=50000
+before: sales.rate answered 2 (row 2), fed band
+sales.final_rate	row 4	answer 40
+```
+
+呼び出し側が `-feed sales.rate=band` と書いても結果は同じです。**表の `takes` が正本**であり、呼び出し側の繰り返しは答えを変えません。
+
+**先の決定が答えられないとき**、後の決定は答えを出さず、`undecided (not read: band)` と、読まれていない入力の名前を出します（§9・§6）。値を別のところから埋めて答えることはありません。
+
+### 13.8 順序つきの通しで分かること
+
+| 確かめたこと | どこで分かるか |
+| --- | --- |
+| 順序の述べ方が読める | 後の表の印の `after ... takes` |
+| 先の決定が答えた値 | `tei decide` の `before:` の行 |
+| 後の決定がそれを受けた答え | `tei decide` の `answer` |
+| 先が答えられなかったとき | 後の決定が `undecided (not read: <入力>)` |
+
+**下の出力は実物の `tei` で走らせた結果です。** 順序の意味（表の `after ... takes`）・実DBの行への適用・環になったときの指摘は、§6・§8.6・§10 に載っています。
+
