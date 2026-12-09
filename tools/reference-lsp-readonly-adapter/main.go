@@ -590,13 +590,25 @@ func (s *server) didClose(params json.RawMessage) {
 
 func (s *server) diagnosticsNotification(uri, rel string) notification {
 	diagnostics := s.collectDiagnostics(rel)
+	params := map[string]any{
+		"uri":         uri,
+		"diagnostics": diagnostics,
+	}
+	// The version of the open document this answer is about. LSP 3.17 makes it
+	// optional; without it a client cannot tell which buffer state the
+	// diagnostics belong to, and an answer computed while a later edit was in
+	// flight looks like an answer about the newer buffer. The adapter only
+	// inspects the saved Workspace, so the version is the one the client told
+	// us at didOpen/didChange — carrying it back keeps the association honest
+	// instead of letting the client assume the answer is about its newest
+	// buffer (#3788).
+	if doc, known := s.docs[uri]; known {
+		params["version"] = doc.version
+	}
 	return notification{
 		JSONRPC: "2.0",
 		Method:  "textDocument/publishDiagnostics",
-		Params: map[string]any{
-			"uri":         uri,
-			"diagnostics": diagnostics,
-		},
+		Params:  params,
 	}
 }
 
