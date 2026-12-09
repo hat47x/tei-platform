@@ -105,7 +105,7 @@ func TestWrapInvokerAppliesGuardsAndObserversAroundTheExistingCommandBoundary(t 
 		UnitOfWork: unit,
 		Authorizer: command.ReferenceAuthorizer{},
 	}
-	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan})
+	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if err != nil {
 		t.Fatalf("WrapInvoker() error = %v", err)
 	}
@@ -151,7 +151,7 @@ func TestWrapInvokerGuardRefusalHappensBeforeTheWrappedEffectAndTheTransaction(t
 		UnitOfWork: unit,
 		Authorizer: command.ReferenceAuthorizer{},
 	}
-	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan})
+	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if err != nil {
 		t.Fatalf("WrapInvoker() error = %v", err)
 	}
@@ -206,7 +206,7 @@ func TestExecutorCompositionOpensTheTransactionAfterTheExistingInvokerChecks(t *
 	}
 	inner := command.Invoker{
 		World:      commandWorld(),
-		Executor:   Executor{Next: next, Engine: concern.Engine{Plan: plan, UnitOfWork: UnitOfWork{Next: unit}}},
+		Executor:   Executor{Next: next, Engine: concern.Engine{Plan: plan, UnitOfWork: UnitOfWork{Next: unit}, Sink: &captureSink{}}},
 		UnitOfWork: nil,
 		Authorizer: authorizer,
 	}

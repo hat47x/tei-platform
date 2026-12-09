@@ -27,11 +27,46 @@ package commandwrap
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"tei/internal/command"
 	"tei/internal/concern"
 	"tei/internal/failure"
 )
+
+// isNilInterfaceValue reports whether a value stored in an interface is a typed
+// nil: a non-nil interface whose dynamic value is nil. Calling a method on it
+// panics, so the adapter refuses it as "not wrapped" instead.
+func isNilInterfaceValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
+		return reflected.IsNil()
+	default:
+		return false
+	}
+}
+
+// ensureRecordChannel refuses a plan that declares a required record when no
+// sink is configured.
+//
+// The command composition returns command.Result; the concern records travel
+// between the chain and its caller and nowhere else. A sink is the only channel
+// for a required record, so without one the evidence would be dropped even
+// though the chain reported it. hookwrap applies the same rule for the hook
+// contract.
+func ensureRecordChannel(engine concern.Engine) error {
+	if engine.Plan.HasRequiredRecords() && (engine.Sink == nil || isNilInterfaceValue(engine.Sink)) {
+		return newAdapterError(
+			"CONCERN_RECORD_SINK_UNAVAILABLE",
+			"the plan declares a required record but no sink is configured; the command composition has no channel that keeps the required record, so it would be dropped",
+		)
+	}
+	return nil
+}
 
 // Executor applies a resolved concern plan around an existing command.Executor.
 //
@@ -55,11 +90,14 @@ type Executor struct {
 // the failure, because the effect may already be committed and hiding it would
 // invite a caller to resend.
 func (e Executor) Execute(ctx context.Context, request command.Request) (command.Result, error) {
-	if e.Next == nil {
+	if e.Next == nil || isNilInterfaceValue(e.Next) {
 		return command.Result{}, &command.ExecutionError{
 			Code:    "COMMAND_EXECUTOR_UNAVAILABLE",
 			Message: "no executor is wrapped by the concern adapter",
 		}
+	}
+	if err := ensureRecordChannel(e.Engine); err != nil {
+		return command.Result{}, err
 	}
 	operation := concern.Operation{
 		Name:    operationName(request, e.Operation),
@@ -120,12 +158,19 @@ type UnitOfWork struct {
 
 // Begin opens the wrapped provider transaction.
 func (u UnitOfWork) Begin(ctx context.Context) (concern.Transaction, error) {
-	if u.Next == nil {
+	if u.Next == nil || isNilInterfaceValue(u.Next) {
 		return nil, fmt.Errorf("no unit of work is wrapped by the concern adapter")
 	}
 	transaction, err := u.Next.Begin(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// The engine checks that Begin returned a transaction, but the wrapper is a
+	// value type: a nil (or typed nil) transaction hidden in a non-nil wrapper
+	// would slip past that check and panic at Commit after the effect ran. The
+	// wrapper must therefore keep the nil fact visible by refusing it here.
+	if transaction == nil || isNilInterfaceValue(transaction) {
+		return nil, fmt.Errorf("the wrapped unit of work returned no transaction; the declared boundary cannot be honoured")
 	}
 	return wrappedTransaction{next: transaction}, nil
 }
@@ -134,9 +179,19 @@ type wrappedTransaction struct {
 	next command.Transaction
 }
 
-func (t wrappedTransaction) Commit(ctx context.Context) error { return t.next.Commit(ctx) }
+func (t wrappedTransaction) Commit(ctx context.Context) error {
+	if t.next == nil || isNilInterfaceValue(t.next) {
+		return fmt.Errorf("the wrapped transaction is unavailable; the declared boundary cannot be honoured")
+	}
+	return t.next.Commit(ctx)
+}
 
-func (t wrappedTransaction) Rollback(ctx context.Context) error { return t.next.Rollback(ctx) }
+func (t wrappedTransaction) Rollback(ctx context.Context) error {
+	if t.next == nil || isNilInterfaceValue(t.next) {
+		return fmt.Errorf("the wrapped transaction is unavailable; the declared boundary cannot be honoured")
+	}
+	return t.next.Rollback(ctx)
+}
 
 // CommandInvoke is a composed command boundary a caller can keep calling.
 type CommandInvoke func(ctx context.Context, request command.Request) (command.Result, error)
@@ -176,6 +231,9 @@ func WrapInvoker(inner command.Invoker, engine concern.Engine) (CommandInvoke, e
 			"the plan declares a transaction boundary and WrapInvoker cannot place it after the wrapped command boundary's authorization and period checks; use the Executor composition so the transaction opens inside those checks",
 		)
 	}
+	if err := ensureRecordChannel(engine); err != nil {
+		return nil, err
+	}
 	return func(ctx context.Context, request command.Request) (command.Result, error) {
 		operation := concern.Operation{
 			Name:  operationName(request, ""),
@@ -207,6 +265,12 @@ func WrapInvoker(inner command.Invoker, engine concern.Engine) (CommandInvoke, e
 // A caller that composes command.Invoker{Executor: Executor{...}, UnitOfWork: ...}
 // by hand bypasses both checks; this helper is the checked path.
 func Compose(inner command.Invoker, engine concern.Engine) (CommandInvoke, error) {
+	if engine.Plan.Declares(concern.KindAuthorization) {
+		return nil, newAdapterError(
+			"CONCERN_AUTHORIZATION_CONFLICT",
+			"the plan declares an authorization contribution and the wrapped command boundary already owns the authorization decision; the Executor composition sits inside that decision, so a second authorization guard there would be a second authority",
+		)
+	}
 	if engine.Plan.RequiresUnitOfWork() {
 		if inner.UnitOfWork != nil {
 			return nil, newAdapterError(
@@ -220,6 +284,9 @@ func Compose(inner command.Invoker, engine concern.Engine) (CommandInvoke, error
 				"the plan declares a transaction boundary but no engine unit of work is configured",
 			)
 		}
+	}
+	if err := ensureRecordChannel(engine); err != nil {
+		return nil, err
 	}
 	inner.Executor = Executor{Next: inner.Executor, Engine: engine}
 	return inner.Invoke, nil

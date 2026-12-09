@@ -103,6 +103,19 @@ actions 4件です。
 
 変更の種別ごとの次動作は `governance.change_reverify` が答えます。表が答えない種別
 （未知の `changeKind`）は、その意味を推測せず unanswered として警告します。
+
+### 既存change-assuranceとの共通変更packet（#8019）
+
+変更の同一性と、規程側・保証側の面を一つのpacketに置きます。両ツールが同じ
+[`testdata/regulation-governance/shared-change-packet.json`](../../testdata/regulation-governance/shared-change-packet.json)
+を読み、同じ変更に二つのidを振りません。
+
+- 規程側は `changeId`・`changeKind`・`clauseId`・期間だけを読み、保証側の
+  `subject`・`aspects` を `changeKind` として解釈しません。逆に保証側は `changeKind`
+  を保証の分類として読みません。
+- `TestImpactReadsTheSharedChangePacket` が、報告の `changeId` がpacketのidと一致し、
+  保証側の語が報告に現れないことを照合します。
+- このpacketは**変更の記述であり、影響の結論でも保証の合格でもありません**。
 有効期間の変更は、`asOf` で期間内/期間外が変わる記録を `temporalFlips` として
 列挙します（このパケットでは `CLAUSE-SALES-3.2` の9件が in-period → out-of-period）。
 

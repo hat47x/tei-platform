@@ -62,6 +62,23 @@ type testCasesAnswer struct {
 		Mismatches   int `json:"mismatches"`
 		NotChecked   int `json:"notChecked"`
 	} `json:"examples"`
+	// FixedCandidates is the hand-written fixed fixture comparison. Its
+	// mismatches are errors and change the exit code.
+	FixedCandidates *struct {
+		SchemaVersion       string `json:"schemaVersion"`
+		CasesExpected       int    `json:"casesExpected"`
+		SingleCasesFound    int    `json:"singleCasesFound"`
+		RelationCasesFound  int    `json:"relationCasesFound"`
+		ExpectationsChecked int    `json:"expectationsChecked"`
+		CellChecks          int    `json:"cellChecks"`
+		ViolationsChecked   int    `json:"violationsChecked"`
+		Agrees              int    `json:"agrees"`
+		Mismatches          []struct {
+			CaseID string `json:"caseId"`
+			Kind   string `json:"kind"`
+			Detail string `json:"detail"`
+		} `json:"mismatches"`
+	} `json:"fixedCandidates"`
 	Result *struct {
 		Datasets []struct {
 			DataID string `json:"dataId"`
@@ -496,5 +513,138 @@ func TestTestCasesCommandGeneratesRelationCasesForTheReferenceModel(t *testing.T
 	}
 	if expected["satisfied"] != 2 || expected["not-satisfied"] != 2 || expected["undecided"] != 2 {
 		t.Fatalf("expected counts = %v", expected)
+	}
+}
+
+// fixedCandidateFixturePath is the hand-written fixture beside reference
+// Workspace's generated candidates. The expectations in the file were written
+// from the declarations, not copied from the command's output.
+const fixedCandidateFixturePath = "../../testdata/model-test-cases/fixed-candidates/order-entry-order-line.json"
+
+// TestTestCasesCommandComparesTheHandWrittenFixedCandidates pins the P0-B
+// entry: the same candidates that are derived are compared with a finite fixture
+// whose answers a person wrote, and the counts make the comparison non-vacuous.
+func TestTestCasesCommandComparesTheHandWrittenFixedCandidates(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", fixedCandidateFixturePath)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.FixedCandidates == nil {
+		t.Fatalf("the answer carries no fixedCandidates: %s", stdout)
+	}
+	candidates := answer.FixedCandidates
+	if candidates.SchemaVersion != "tei.modelcases.fixed-candidate-fixture/v0" {
+		t.Fatalf("schemaVersion = %q", candidates.SchemaVersion)
+	}
+	if candidates.CasesExpected != 13 || candidates.SingleCasesFound != 7 || candidates.RelationCasesFound != 6 {
+		t.Fatalf("fixed candidates = %+v; want 7 single and 6 relation candidates", candidates)
+	}
+	if candidates.ExpectationsChecked != 20 {
+		t.Fatalf("expectationsChecked = %d, want 20", candidates.ExpectationsChecked)
+	}
+	if candidates.CellChecks == 0 || candidates.ViolationsChecked == 0 {
+		t.Fatalf("the fixture compares no cells or no violation: %+v", candidates)
+	}
+	if len(candidates.Mismatches) != 0 || candidates.Agrees == 0 {
+		t.Fatalf("mismatches = %+v agrees = %d", candidates.Mismatches, candidates.Agrees)
+	}
+	// The generated-case verification is still reported separately.
+	if answer.Verification == nil || answer.Verification.Disagrees != 0 || answer.Verification.Agrees != 20 {
+		t.Fatalf("verification = %+v", answer.Verification)
+	}
+}
+
+// TestTestCasesCommandRefusesAFixedCandidateAnswerThatChanged is the
+// answer-mutation control through the CLI: flipping one hand-written answer
+// leaves the command at 1 and names the mismatch, while the generated-case
+// verification still agrees.
+func TestTestCasesCommandRefusesAFixedCandidateAnswerThatChanged(t *testing.T) {
+	raw, err := os.ReadFile(fixedCandidateFixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = `"sales.order_line.line_number_positive": "satisfied",
+        "sales.order_line.quantity_positive": "satisfied"`
+	const mutated = `"sales.order_line.line_number_positive": "not-satisfied",
+        "sales.order_line.quantity_positive": "satisfied"`
+	if !strings.Contains(string(raw), original) {
+		t.Fatalf("the fixture no longer holds the answer this test changes:\n%s", raw)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mutated.json")
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), original, mutated, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", path)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a mismatched fixed fixture\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.FixedCandidates == nil || len(answer.FixedCandidates.Mismatches) == 0 {
+		t.Fatalf("the mismatch is not in the answer: %s", stdout)
+	}
+	// The mismatch is reported as the error it is, and the generated-case
+	// verification is not re-labelled as failed: the two baselines stay
+	// separate.
+	found := false
+	for _, finding := range answer.Result.Findings {
+		if finding.Code == "FIXED_CANDIDATE_MISMATCH" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no FIXED_CANDIDATE_MISMATCH finding: %s", stdout)
+	}
+	if answer.Verification == nil || answer.Verification.Agrees != 20 || answer.Verification.Disagrees != 0 {
+		t.Fatalf("the generated-case verification moved: %+v", answer.Verification)
+	}
+}
+
+// TestTestCasesCommandRefusesAnEmptyFixedCandidateFixture is the empty
+// control: a fixture that names no case proves nothing and must not be counted
+// as agreement.
+func TestTestCasesCommandRefusesAnEmptyFixedCandidateFixture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.json")
+	raw := `{"schemaVersion":"tei.modelcases.fixed-candidate-fixture/v0","about":"empty control","workspace":"reference/workspace","generatedData":"sales.order_line","attributeOrder":["sales.order_line.line_number"]}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", path)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for an empty fixture\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	found := false
+	for _, finding := range answer.Result.Findings {
+		if finding.Code == "FIXED_CANDIDATE_FIXTURE_EMPTY" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no FIXED_CANDIDATE_FIXTURE_EMPTY finding: %s", stdout)
+	}
+}
+
+// TestTestCasesCommandRefusesAnUnreadableFixedCandidateFixture checks the
+// boundary: a fixture that cannot be read is an argument failure, not a
+// comparison with nothing.
+func TestTestCasesCommandRefusesAnUnreadableFixedCandidateFixture(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "reference", "workspace")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", workspacePath,
+		"-fixed-candidates", filepath.Join(t.TempDir(), "missing.json"))
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Error == nil || answer.Error.Code != "FIXED_CANDIDATE_FIXTURE_INVALID" {
+		t.Fatalf("error = %+v", answer.Error)
 	}
 }

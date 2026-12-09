@@ -183,6 +183,20 @@ const WORKBENCH_SETTINGS_DESIGN_VIEW_CLOSURE = Object.freeze({
   'cmd/tei-studio/assets/client.mjs': '7c977affe448a24658db2c1486e43f76109ef91c',
 });
 
+// #7909: the Workbench section that displays the standard-recipe status
+// (`ViewRecipes`). The section changes index.html and main.ts, and reads the
+// report through presentation.ts, so index.html and presentation.ts are
+// re-pinned and mainBlob carries the section's main.ts — the revision lookup
+// matches the source blob. The client source keeps the bytes the design-view
+// pin holds.
+const WORKBENCH_RECIPES_SECTION_MAIN_BLOB = '5b6913fbbae782d8b9560d3c7f7fb5850bfc82a5';
+export const WORKBENCH_RECIPES_SECTION_HEAD = '252b41ebf3c7a36956f0264973ee4e02daeca703';
+export const WORKBENCH_RECIPES_SECTION_CLOSURE = Object.freeze({
+  ...WORKBENCH_SETTINGS_DESIGN_VIEW_CLOSURE,
+  'reference/tei-studio-workbench/index.html': 'a06ecbe9c10a1263b4cc03e54642a9207fece7c0',
+  'reference/tei-studio-workbench/presentation.ts': '9f8288fa6ced04147ba49da0ff5da5f5c4ae84c5',
+});
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -314,6 +328,17 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_SETTINGS_DESIGN_VIEW_CLOSURE}),
+  // The recipes-section pin is the newest candidate: the Workbench section
+  // that displays the standard-recipe status. It re-pins index.html and
+  // presentation.ts, and its mainBlob is the section's main.ts; the client
+  // source keeps the bytes the design-view pin holds.
+  Object.freeze({head: WORKBENCH_RECIPES_SECTION_HEAD,
+    mainBlob: WORKBENCH_RECIPES_SECTION_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_RECIPES_SECTION_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';
