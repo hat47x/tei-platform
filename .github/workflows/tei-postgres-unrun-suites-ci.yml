@@ -13,6 +13,9 @@ on:
       - 'internal/command/**'
       - 'internal/driver/**'
       - 'internal/saveunit/**'
+      - 'internal/concern/**'
+      - 'internal/concern/pgunit/**'
+      - 'tools/reference-concern-chain/**'
       - 'internal/targetgen/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
@@ -156,6 +159,9 @@ on:
     branches: [main]
     paths:
       - 'internal/saveunit/**'
+      - 'internal/concern/**'
+      - 'internal/concern/pgunit/**'
+      - 'tools/reference-concern-chain/**'
       - 'internal/targetgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
@@ -354,6 +360,11 @@ jobs:
       TEI_VALIDATION_READ_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_validation_read_e2e?sslmode=disable
       TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED: tei_validation_read_e2e
       TEI_VIEW_PG_CONFIRM_ISOLATED: tei_destination_order_e2e
+      # The concern-chain suite creates and drops its own probe table and
+      # reads committed rows through a second connection, so it needs a
+      # database of its own.
+      TEI_CONCERN_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_concern_e2e?sslmode=disable
+      TEI_CONCERN_PG_CONFIRM_ISOLATED: tei_concern_e2e
       TEI_VIEW_BROWSER_BINARY: google-chrome
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
@@ -465,7 +476,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e; do
+          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e; do
             docker exec "${{ job.services.postgres.id }}" \
               psql -v ON_ERROR_STOP=1 -U tei -d postgres -c "CREATE DATABASE ${name}"
           done
@@ -476,7 +487,7 @@ jobs:
           set -euo pipefail
           # A DSN that is empty would make every test below skip, and a skipped
           # test exits 0, so the empty case is rejected before the run.
-          for key in TEI_COMMAND_PG_DSN TEI_COMMAND_STORE_PG_DSN TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED TEI_STANDARD_CRUD_PG_DSN TEI_SAVEUNIT_PG_DSN TEI_EXPECTED_STATE_PG_DSN TEI_WEB_SCOPED_PG_DSN TEI_ORG_AXIS_PG_DSN TEI_VIEW_PG_DSN TEI_WEB_READ_PG_DSN TEI_TEST_POSTGRES_DSN TEI_VALIDATION_READ_PG_DSN; do
+          for key in TEI_COMMAND_PG_DSN TEI_COMMAND_STORE_PG_DSN TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED TEI_STANDARD_CRUD_PG_DSN TEI_SAVEUNIT_PG_DSN TEI_EXPECTED_STATE_PG_DSN TEI_WEB_SCOPED_PG_DSN TEI_ORG_AXIS_PG_DSN TEI_VIEW_PG_DSN TEI_WEB_READ_PG_DSN TEI_TEST_POSTGRES_DSN TEI_VALIDATION_READ_PG_DSN TEI_CONCERN_PG_DSN TEI_CONCERN_PG_CONFIRM_ISOLATED; do
             test -n "${!key:-}" || { echo "${key} is empty; the suites would skip" >&2; exit 1; }
           done
           log="$RUNNER_TEMP/go-test.log"
@@ -526,7 +537,7 @@ jobs:
           # connects. Each case reads the catalogue afterwards rather than the
           # command's own report.
           go test -count=1 -v -timeout 10m \
-            -run 'TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON|TestTheMigrationRoleFromObservationToAppliedDeclaration' \
+            -run 'TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON|TestTheMigrationRoleFromObservationToAppliedDeclaration|TestOnDeletePolicyIsEnforcedByRealPostgres' \
             ./cmd/tei | tee -a "$log"
           # The declared migration the Workspace carries, applied by the CLI: a
           # report changes nothing, applying creates what the declaration says,
@@ -552,6 +563,37 @@ jobs:
           go test -count=1 -v -timeout 10m \
             -run 'TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase' \
             ./internal/targetgen | tee -a "$log"
+
+      - name: 横断関心パッケージの整形・vet・合成試験
+        shell: bash
+        run: |
+          set -euo pipefail
+          formatted="$(gofmt -l internal/concern tools/reference-concern-chain)"
+          test -z "$formatted" || { echo "$formatted" >&2; exit 1; }
+          go vet ./internal/concern/... ./tools/reference-concern-chain/
+          # The synthetic suites need no database. They run here so the
+          # concern packages are checked by CI even when no real PostgreSQL
+          # suite is selected.
+          go test -count=1 -timeout 10m ./internal/concern/... ./tools/reference-concern-chain/
+
+      - name: 横断関心チェーンの実PostgreSQL取引を検証
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/go-test.log"
+          # The concern chain opens the declared transaction after the boundary's
+          # checks, runs the operation on that transaction, and commits or rolls
+          # it back. An independent connection reads the probe table, so the
+          # evidence is the database's rows, not the records the chain reported.
+          go test -count=1 -v -timeout 10m \
+            -run '^TestTheConcernChainCommitsOnRealPostgreSQL$|^TestTheConcernChainRollsBackWhenTheOperationFails$|^TestAGuardRefusalNeverOpensTheTransaction$|^TestARequiredObserverFailureKeepsTheCommittedRow$|^TestWithoutADeclaredBoundaryTheOperationIsRefused$' \
+            ./internal/concern/pgunit | tee -a "$log"
+          # The same seven concerns through the existing command.Invoker on a real
+          # transaction: an independent connection reads the committed row, and the
+          # audit/outbox files are read after the run.
+          go test -count=1 -v -timeout 10m \
+            -run '^TestTheCapstoneCommitsAllConcernsOnARealTransaction$|^TestTheCapstoneWritesNoRowWhenAuthenticationRefuses$|^TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored$' \
+            ./internal/concern/commandwrap | tee -a "$log"
 
       - name: Web画面検証用Chromeの存在を確認
         shell: bash
@@ -652,6 +694,14 @@ jobs:
             'TestPostgresRefusesAForeignFirstWrite'
             'TestPostgresRefusesANegativeCounter'
             'TestPostgresLoadRequiresARuleID'
+            'TestTheConcernChainCommitsOnRealPostgreSQL'
+            'TestTheConcernChainRollsBackWhenTheOperationFails'
+            'TestAGuardRefusalNeverOpensTheTransaction'
+            'TestARequiredObserverFailureKeepsTheCommittedRow'
+            'TestWithoutADeclaredBoundaryTheOperationIsRefused'
+            'TestTheCapstoneCommitsAllConcernsOnARealTransaction'
+            'TestTheCapstoneWritesNoRowWhenAuthenticationRefuses'
+            'TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored'
             'TestScopedPostgresDefaultOrderRevealsUnpublishedOrderedAt'
             'TestScopedTenantPostgresDefaultOrderRevealsUnpublishedOrderedAt'
             'TestOrgAxisAsOfActualPostgresOptIn'

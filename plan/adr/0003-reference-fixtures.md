@@ -1,5 +1,7 @@
 # ADR-0003: Reference Workspaceのgolden出力と観測fixtureをRepositoryに保持する
 
+> **後続判断の提案（2026-12-09）**：[ADR-0049](0049-native-versioned-migration-and-deployment-scope.md)（提案中）が、本ADRのうちDurable Runの開始状態と、deploymentの観測fixture 2件にかかわる部分を置き換えることを提案しています。採用時にその部分を置き換え済みとします。World・Plugin Lockのgoldenと、CIで作り直して差分をレビューする原則は残ります。
+
 - 状態: 採用
 - 日付: 2026-08-30
 - 関連Issue: #2, #3

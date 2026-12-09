@@ -119,7 +119,108 @@
       "derived": true,
       "attributes": ["sales.order.status"]
     },
-    "businessKey": ["order_id"]
+    "businessKey": ["order_id"],
+    "attributeContract": {
+      "schemaVersion": "tei.operations.attribute-contract/v0",
+      "effect": "read-only",
+      "attributes": [
+        {
+          "attribute": "sales.order.order_id",
+          "name": "order_id",
+          "type": "sales.order_id",
+          "initialValue": {
+            "state": "not-declared",
+            "reason": "the attribute declares no value clause, so there is no initial value to propose",
+            "reasonCode": "no-value-clause"
+          },
+          "derivation": {
+            "state": "not-declared",
+            "reason": "no declaration states that this attribute's value is computed from other values; a rule that checks a value is not a declaration that computes it",
+            "reasonCode": "no-derivation-declaration"
+          },
+          "required": {
+            "required": true,
+            "state": "declared",
+            "sources": ["operation-input", "business-key"]
+          },
+          "editable": {
+            "editable": false,
+            "state": "declared",
+            "reasons": ["the business key identifies the row; an update does not change it"],
+            "reasonCodes": ["business-key-not-an-edit"]
+          },
+          "selectionRange": {
+            "state": "not-declared",
+            "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
+            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+          },
+          "checks": {
+            "state": "not-declared",
+            "reason": "no validation rule the operation must satisfy names this attribute",
+            "reasonCode": "no-check-rule"
+          },
+          "relatedUpdates": {
+            "state": "not-declared",
+            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
+            "reasonCodes": ["no-relation-key"]
+          }
+        },
+        {
+          "attribute": "sales.order.status",
+          "name": "status",
+          "type": "sales.order_status",
+          "initialValue": {
+            "state": "not-declared",
+            "reason": "the attribute declares no value clause, so there is no initial value to propose",
+            "reasonCode": "no-value-clause"
+          },
+          "derivation": {
+            "state": "not-declared",
+            "reason": "no declaration states that this attribute's value is computed from other values; a rule that checks a value is not a declaration that computes it",
+            "reasonCode": "no-derivation-declaration"
+          },
+          "required": {
+            "required": false,
+            "state": "declared",
+            "reason": "neither the attribute, the operation input, nor the business key requires this attribute",
+            "reasonCode": "no-requirement-declaration"
+          },
+          "editable": {
+            "editable": true,
+            "state": "declared"
+          },
+          "selectionRange": {
+            "state": "not-declared",
+            "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
+            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+          },
+          "checks": {
+            "state": "not-declared",
+            "reason": "no validation rule the operation must satisfy names this attribute",
+            "reasonCode": "no-check-rule"
+          },
+          "relatedUpdates": {
+            "state": "not-declared",
+            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
+            "reasonCodes": ["no-relation-key"]
+          }
+        }
+      ],
+      "relatedUpdateEffects": {
+        "state": "not-declared",
+        "reason": "the operation declares no bound capability, so no effect rule can be read for it",
+        "reasonCode": "no-bound-capability"
+      },
+      "authorityLimits": [
+        "attribute-contract-is-derived-from-the-same-world-as-the-operation-contract",
+        "attribute-contract-is-not-execution-authority",
+        "initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value",
+        "not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden",
+        "reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract",
+        "related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it",
+        "related-update-effects-are-declared-intent-not-proof-that-a-provider-ran-them"
+      ]
+    }
   },
   "x-tei-transport": {
     "binding": "not-derived",

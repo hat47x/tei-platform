@@ -185,7 +185,11 @@ func (p createTablePlan) render() (string, error) {
 		parts = append(parts, "CONSTRAINT "+quoteIdentifier(constraint.Name)+" UNIQUE ("+joinIdentifiers(constraint.Columns)+")")
 	}
 	for _, fk := range p.foreignKeys {
-		parts = append(parts, renderForeignKeyClause(p.table, fk))
+		clause, err := renderForeignKeyClause(p.table, fk)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, clause)
 	}
 	reference, err := tableReference(p.table)
 	if err != nil {
@@ -221,13 +225,29 @@ func renderColumnDefinition(column physical.Column) (string, error) {
 	return b.String(), nil
 }
 
-func renderForeignKeyClause(table string, fk physical.ForeignKey) string {
+func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error) {
+	switch fk.OnDelete {
+	case "", "cascade", "restrict":
+	case "preserve":
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
+			fk.Name, table, fk.OnDelete)
+	default:
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which is not one of cascade, restrict, preserve",
+			fk.Name, table, fk.OnDelete)
+	}
+	action := ""
+	switch fk.OnDelete {
+	case "cascade":
+		action = " ON DELETE CASCADE"
+	case "restrict":
+		action = " ON DELETE RESTRICT"
+	}
 	referenced := strings.TrimSpace(fk.ReferencedTable)
 	if strings.TrimSpace(fk.ReferencedSchema) != "" {
 		referenced = fk.ReferencedSchema + "." + referenced
 	}
-	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)",
-		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns))
+	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)%s",
+		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns), action), nil
 }
 
 // splitSchema splits a possibly schema-qualified table name.
