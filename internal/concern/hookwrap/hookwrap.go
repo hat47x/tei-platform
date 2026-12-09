@@ -30,6 +30,15 @@ type Implementation struct {
 	// Operation overrides the operation identity written to the records. Nil
 	// uses "application/pattern@phase".
 	Operation func(hook.Invocation) concern.Operation
+	// RefusalOutcome maps a clean guard refusal to one of the hook outcome
+	// names the vocabulary declares (hook.NotSatisfiedOutcomes). Nil leaves a
+	// refusal as the chain's own error.
+	//
+	// The body of the Hook remains the owner of the declared outcome vocabulary:
+	// the adapter never invents a name, and the existing hook.Runner refuses one
+	// that is not declared. A refusal that may already have applied an effect is
+	// never mapped to a business outcome.
+	RefusalOutcome func(failureCode string) (outcome string, mapped bool)
 }
 
 // configurationError is a refusal this adapter makes before running a hook. It
@@ -106,12 +115,39 @@ func (i Implementation) run(ctx context.Context, invocation hook.Invocation, nex
 	if i.Operation != nil {
 		operation = i.Operation(invocation)
 	}
-	return i.Engine.Run(ctx, operation, func(context.Context) (concern.Outcome, error) {
+	result, err := i.Engine.Run(ctx, operation, func(context.Context) (concern.Outcome, error) {
 		// A hook phase is not the command boundary: it returns no reported
 		// effect, so EffectApplied stays false. That is "the hook did not
 		// report one", not "the hook had no effect".
 		return concern.Outcome{EffectApplied: false}, next(ctx)
 	})
+	if err != nil {
+		return result, i.refusalOutcome(err)
+	}
+	return result, nil
+}
+
+// refusalOutcome maps a clean guard refusal to the hook outcome vocabulary.
+//
+// Only a classified business rejection that is neither uncertain nor
+// lookup-first may map: those two would otherwise be read as "the hook decided
+// not to satisfy the condition" when the effect existence is unknown.
+func (i Implementation) refusalOutcome(err error) error {
+	if i.RefusalOutcome == nil {
+		return err
+	}
+	classified, ok := failure.AsFailure(err)
+	if !ok || classified.Kind() != failure.BusinessRejection {
+		return err
+	}
+	if classified.HasEffectUnknown() || classified.Retryable() == failure.LookupFirst {
+		return err
+	}
+	outcome, mapped := i.RefusalOutcome(classified.FailureCode())
+	if !mapped || outcome == "" {
+		return err
+	}
+	return &hook.NotSatisfied{Outcome: outcome, Reason: classified.FailureMessage(), Cause: err}
 }
 
 // operationFor derives the record identity from the invocation.

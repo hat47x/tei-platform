@@ -50,7 +50,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `command`以外の境界（読取り経路など）にも`concern.Engine.Run`の`Base`として包める。接続点の所有と現在のGrantは、その境界のOwnerが決める。
 
-`internal/concern/hookwrap`は、既存の`hook.Implementation`（宣言済みフック本体）を変更せず包む。フック契約は記録を返さないため、必須記録のある計画でSinkが無ければ`New`が拒否する（必須記録を黙って落とさない）。認可を宣言する計画も拒否する（`CONCERN_AUTHORIZATION_CONFLICT`）。フック位相は認可判断を持たないため、そこへ第二の認可Guardを置かない。`CallingImplementation`のCallerは転送し、実装が持たない場合は`Run`へ落とす。フック位相のGuard拒否は既存`hook.Runner`が`HOOK_REJECTED`で包むため、Commandの結末名（`hook.NotSatisfiedOutcomes`の語彙）へは写らない。これは既存Runnerの契約であり、この基盤は変更しない。
+`internal/concern/hookwrap`は、既存の`hook.Implementation`（宣言済みフック本体）を変更せず包む。フック契約は記録を返さないため、必須記録のある計画でSinkが無ければ`New`が拒否する（必須記録を黙って落とさない）。認可を宣言する計画も拒否する（`CONCERN_AUTHORIZATION_CONFLICT`）。フック位相は認可判断を持たないため、そこへ第二の認可Guardを置かない。`RefusalOutcome`を設定すると、**分類済みで効果不明でない**Guard拒否を宣言済みの`hook.NotSatisfiedOutcomes`の名前へ写像できる（語彙外の名前は既存Runnerが拒否し、写像で語彙を広げられない）。効果不明・LookupFirstの拒否は業務結末へ写像せず、失敗のまま返す。`CallingImplementation`のCallerは転送し、実装が持たない場合は`Run`へ落とす。フック位相のGuard拒否は既存`hook.Runner`が`HOOK_REJECTED`で包むため、Commandの結末名（`hook.NotSatisfiedOutcomes`の語彙）へは写らない。これは既存Runnerの契約であり、この基盤は変更しない。
 
 `tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。`-read`は取引を持たない読取境界に同じ基盤を適用する例で、既存境界が包まない場合はGuard拒否のコードと分類がそのまま残ることを示す。
 
@@ -88,7 +88,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 - `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗（記録失敗は独自の技術的失敗としてLookupFirst）、Delivery語彙とその不確実性の継承、Resultが入力値を運ばないこと、時計注入による計測
 - `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言の合成拒否
-- `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、認可宣言の拒否、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
+- `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、認可宣言の拒否、宣言済み結末名への拒否写像（語彙外は既存Runnerが拒否、効果不明は写像しない）、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
 - `internal/concern/notifyoutbox`: queue・Deliveryの区別・append失敗・破損行・Engine経由の記録
