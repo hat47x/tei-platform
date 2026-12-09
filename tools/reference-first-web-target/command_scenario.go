@@ -39,6 +39,11 @@ type referenceCommandScenarioRunner struct {
 	// synthetic Observation.
 	submitStore orderSubmitStore
 	now         time.Time
+	// operators is what a rule of kind operator is decided with: the World's
+	// declarations and the implementation the Workspace's manifest selected.
+	// The zero value keeps the old behaviour of refusing such rules at the
+	// validation stage instead of deciding them.
+	operators validationeval.Operators
 }
 
 // errHostEffectDenied is what a hostEffect returns (possibly wrapped) when the
@@ -225,7 +230,7 @@ func (r *referenceCommandScenarioRunner) runAuthenticatedSubjectCommandWithEffec
 	}
 	for _, rule := range rules {
 		id := rule.ID
-		evaluated, err := evaluateCommandValidation(rule, readResult.OrderLineRows)
+		evaluated, err := evaluateCommandValidation(rule, readResult.OrderLineRows, r.operators)
 		if err != nil {
 			return result, err
 		}
@@ -565,7 +570,11 @@ func (f capabilityAdapterFunc) Invoke(
 func evaluateCommandValidation(
 	rule semantic.Validation,
 	orderLines []semanticRowProjection,
+	operators validationeval.Operators,
 ) (validationeval.Result, error) {
+	if rule.Kind == semantic.ValidationOperator {
+		return evaluateOperatorCommandValidation(rule, orderLines, operators)
+	}
 	if rule.Kind != semantic.ValidationPositive {
 		return validationeval.Evaluate(rule, commandValidationSource{orderLines: orderLines})
 	}
@@ -581,6 +590,58 @@ func evaluateCommandValidation(
 		result, err := validationeval.Evaluate(rule, commandValidationSource{
 			orderLines: []semanticRowProjection{line},
 		})
+		if err != nil {
+			return "", fmt.Errorf("validation %s on order line %d: %w", rule.ID, index, err)
+		}
+		if result != validationeval.ResultSatisfied {
+			aggregate = result
+		}
+	}
+	return aggregate, nil
+}
+
+// evaluateOperatorCommandValidation decides a rule of kind operator through the
+// declared operator and the implementation the Workspace's manifest selected —
+// the same resolution the product CLI's read performs. A one-record rule is
+// decided row by row with the same aggregate discipline as a positive rule:
+// every row is completed before a business denial is reported, and an empty
+// collection is an error, never a silent success. A rule whose operator reads
+// a column of rows is refused here rather than decided from a source that
+// cannot name those rows.
+func evaluateOperatorCommandValidation(
+	rule semantic.Validation,
+	orderLines []semanticRowProjection,
+	operators validationeval.Operators,
+) (validationeval.Result, error) {
+	var contract *semantic.Operator
+	for index := range operators.Declared {
+		if operators.Declared[index].ID == rule.Operator {
+			contract = &operators.Declared[index]
+			break
+		}
+	}
+	if contract == nil {
+		return "", fmt.Errorf("semantic validation %s uses operator %s, which is not declared", rule.ID, rule.Operator)
+	}
+	// Mirror the declaration-shape logic the evaluator uses: a declared input
+	// list falls back to the single subject input "value".
+	declaredInputs := contract.Inputs
+	if len(declaredInputs) == 0 {
+		declaredInputs = []semantic.OperatorInputDeclaration{{Name: "value", Type: contract.Input}}
+	}
+	for _, input := range declaredInputs {
+		if input.OfEachRow {
+			return "", fmt.Errorf("the command scenario cannot decide operator rule %s: its operator reads a column of rows", rule.ID)
+		}
+	}
+	if len(orderLines) == 0 {
+		return "", fmt.Errorf("cannot evaluate operator validation %s over an empty order-line collection", rule.ID)
+	}
+	aggregate := validationeval.ResultSatisfied
+	for index, line := range orderLines {
+		result, err := validationeval.EvaluateWithOperators(rule, commandValidationSource{
+			orderLines: []semanticRowProjection{line},
+		}, operators)
 		if err != nil {
 			return "", fmt.Errorf("validation %s on order line %d: %w", rule.ID, index, err)
 		}
