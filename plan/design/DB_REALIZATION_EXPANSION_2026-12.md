@@ -143,12 +143,12 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `DBExecutionForm`・`ContractQueryCallable`・`ContractQueryCallableRealization`と、native SQLと共有する写像検証 | 実装済み |
 | `ContractSignature`と`current`／`stale`／`unbound`の判定 | 実装済み |
 | `tei db-realization-plan` による (target, provider) ごとの選択・理由・authority limitsの投影 | 実装済み（試験だけ） |
-| callable executor境界（target+providerの完全一致で唯一のcallable realizationを選び、signature検証・parameter写像・result写像を行う） | 実装済み（試験だけ：合成Runnerで確認。product Read経路への組込みは未実装） |
+| callable executor境界（target+providerの完全一致で唯一のcallable realizationを選び、signature検証・parameter写像・result写像を行う） | 実装済み（試験だけ：合成Runnerで確認。product Read経路への組込み済み） |
 | PostgreSQL database functionのcall-text builder（named-argument・識別子検証） | 実装済み（試験だけ：呼出しtextの期待一致と注入拒否。実DBでは未実行） |
 | `tei db-realization-plan`のinvocation投影（call textまたは描画できない理由） | 実装済み（試験だけ） |
 | `contract-query-executor-binding`の`form`（省略時`native-sql`） | 実装済み（authoring・World・`EffectiveForm`。未知formと重複宣言を拒否）
-| product Read経路（`tei view -environment`）のexecutor組成 | 実装済み（BindingのformからSQL executor/callable executorを組成し、procedure formは明示拒否。**実PostgreSQLでのcallable実行は未検証**）
-| callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | 一部実装（上記compositionと合成試験。実DBの関数実行・product CLIの実DB試行は未実施） |
+| product Read経路（`tei view -environment`）のexecutor組成 | 実装済み（BindingのformからSQL executor/callable executorを組成し、procedure formは明示拒否。実PostgreSQL 16.14（ローカルfixture）で製品Read経路のcallable読み取りがPASS）
+| callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | 実装済み（`tei view -environment` がBindingの`form database-function`から既存DB functionを経由して実PostgreSQLの明細を読み、seed由来の行と独立fixtureのRule回答を照合。native SQL realizationを外したためcoverageは`partial`のままで全件性を主張しない。`TestCallableRealizationReadsThroughTheProductViewPath`） |
 | `tei db-call`（宣言から直接one callable realizationを実行する読み取り専用CLI入口） | 実装済み（`-workspace`/`-database`/`-query`/`-provider`/`-input-json`/`-out`。DSNは`TEI_DB_CALL_PG_DSN`、server-enforced read-only transaction、function form限定、procedure formは明示拒否。**実DBはCI実行待ちでこの環境では未実行**） |
 | `tei db-call` の書き込み副作用拒否（read-only transaction） | 実装済み（試験。書き込みを行う関数はDBがread-only transactionで拒否し、行数が変わらないことを実DB試験で確認する予定。**CI実行待ち**） |
 | 実PostgreSQLでのdatabase-function実行の受入 | 試験を追加（`cmd/tei/db_callable_execution_pg_test.go`。seedから手で決めたExpected、独立SQL再読取、missing keyの0行、物理parameter名を変えた負例。実DBはCIの使い捨てPostgreSQLで実行し、DSN未設定時はSKIP。**この環境では未実行**） |
@@ -178,6 +178,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `TestDBCallBindsTypedDateInputOnRealPostgres` | PASS（`std.date`入力がdateとして実関数へ届き、非date綴りは接続前に拒否） |
 | `TestDBCallablesListsExistingRoutinesOnRealPostgres` | PASS（functionとprocedureのidentity・引数/結果text・volatility・rowset・formを照合） |
 | `TestDBMeasureCommandMeasuresBothFormsOnRealPostgres` | PASS（両formの測定レコードが受口に受理され、dataset/workload/Expected一致・p50<=p95、誤Expectedは記録しない） |
+| `TestCallableRealizationReadsThroughTheProductViewPath` | PASS（reference Workspaceを複製し、native SQL realizationを既存のDB functionへ置換、Bindingを`form database-function`に変更して、`tei view -environment`でseed由来の明細3行と独立fixtureのRule回答を照合。native SQL realizationを外したためcoverageは`partial`。**製品CLIがcallable realization経由で実DBを読む実測**） |
 
 この実行で見つけて直したもの:
 
@@ -225,6 +226,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 24b. `tei db-call`が、宣言された`std.date` input（YYYY-MM-DD）をdateとして実PostgreSQLの関数へ渡し、seed由来の行を返す。非date綴りは接続前に変換規則で拒否する。rulesの無い`std.*`はtextとして束縛しない（実DBはCI実行待ちで、この環境では未実行）。
 24. 測定レコードの比較groupは、target/provider/dataset/workload/Expectedが同じdigestのものだけをまとめ、`comparable`/`single-form`/`ambiguous-identity`を返し、entriesをform順に並べて数字を変えない。dataset・workload・Expectedのいずれかが違うレコードは別groupになる。空入力ではgroupを作らない（実DBの`db-measure`はCI実行待ちで、この環境では未実行）。
 25. `db-realization-plan -measurement` は、候補へidentityで結んだ測定レコードだけを`comparisons`groupへまとめ、unmatchedレコードを含めない。両formの測定が同じ条件ならstatusは`comparable`でentriesは2、片方だけなら`single-form`になる。
+26. `tei view -environment` が、Bindingの`form database-function`を選んだときに既存のDB function経由で実PostgreSQLの明細を読み、seed由来の行と独立fixtureのRule回答を照合できる。native SQL realizationが無い場合はcoverageを`complete`と主張しない（ローカル実PostgreSQLでPASS）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -240,7 +242,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 
 ## 11. 引継ぎ（次の作業候補）
 
-1. **callable executorの残り**。境界（選択・検証・写像）とPostgreSQL database functionのcall-text runnerは実装済み（試験だけ）。次は、product Read経路のcompositionへ組込み、実DBで関数を呼び、procedure形をどう扱うか（rowsetを返すProvider機能があるか）をOwner判断へ戻す。
+1. **callable executorの残り**。境界・PostgreSQL database functionのrunner・product Read経路の組込みは実装済みで、実PostgreSQLの製品Read経路でも通った（`TestCallableRealizationReadsThroughTheProductViewPath`）。次はprocedure形をどう扱うか（rowsetを返すProvider機能があるか）をOwner判断へ戻す。
 2. **実DBでのobject観測**。procedure/functionの存在・引数型・返却列を実カタログから観測し、宣言との差分を返す。これは§4の写像検証とは別の資格であり、実DB試験として#3270の棚卸しへ接続する。
 3. **性能の実測**。#2018のWorkloadで、native SQL／procedure／function／アプリ側処理のp50/p95を同じExpectedで比較する。結果同値性の検証と性能比較を同じ表に混ぜない。
 4. **`tei validate`への組み込み**。staleな`contract-revision`を保存時に拒否するか警告にするかはOwner判断。現時点では計画の読み取り専用状態であり、保存を止めない。
@@ -264,6 +266,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 - `cmd/tei/cli_db_call_inputs.go`（宣言型に従うCLI入力の変換。未対応std型は拒否、custom型は推測しない）
 - `cmd/tei/cli_db_measure.go`（`tei db-measure` の測定producer。Expected照合・formごとの測定レコード）
 - `cmd/tei/cli_db_callables.go`（`tei db-callables` の既存資産発見。catalog列挙・宣言formの提示）
+- `cmd/tei/db_callable_product_path_pg_test.go`（製品Read経路（`tei view -environment`）がcallable realizationで実DBを読む受入試験）
 - `internal/operations/db_realization_comparison.go`（測定レコードの比較group。条件一致の分離・順位付けなし）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
 
