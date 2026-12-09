@@ -1127,6 +1127,7 @@ func byteOffsetAt(content []byte, line, character int) (int, bool) {
 // the field is absent or malformed. The answer is never an encoding the client
 // did not list.
 func negotiatedPositionEncoding(params json.RawMessage) string {
+
 	var init struct {
 		Capabilities struct {
 			General struct {
