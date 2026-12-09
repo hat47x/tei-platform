@@ -33,6 +33,9 @@ type TargetProfile struct {
 	// LatencyBudgetMS is the profile's declared per-request latency assumption
 	// in milliseconds. Zero means the profile declares no such assumption.
 	LatencyBudgetMS int
+	// MaxServiceInstances is the profile's declared per-service instance
+	// ceiling. Zero means the profile declares no such assumption.
+	MaxServiceInstances int
 	// SecurityMechanism is the profile's declared security mechanism (for
 	// example at-rest encryption). "external-...-required" means the target
 	// needs a component this profile does not declare.
@@ -67,6 +70,7 @@ func Profiles() []TargetProfile {
 			SecretMechanism:         "managed",
 			ThroughputPerService:    500,
 			LatencyBudgetMS:         50,
+			MaxServiceInstances:     100,
 			SecurityMechanism:       "managed-encryption-at-rest",
 			ObservabilityMechanism:  "cloudwatch-otel-managed",
 			AuditRetentionMechanism: "managed-log-retention",
@@ -92,6 +96,7 @@ func Profiles() []TargetProfile {
 			SecretMechanism:         "managed",
 			ThroughputPerService:    400,
 			LatencyBudgetMS:         60,
+			MaxServiceInstances:     100,
 			SecurityMechanism:       "managed-encryption-at-rest",
 			ObservabilityMechanism:  "cloud-observability-managed",
 			AuditRetentionMechanism: "managed-log-retention",
@@ -117,6 +122,7 @@ func Profiles() []TargetProfile {
 			SecretMechanism:         "external-vault-required",
 			ThroughputPerService:    100,
 			LatencyBudgetMS:         20,
+			MaxServiceInstances:     20,
 			SecurityMechanism:       "external-key-management-required",
 			ObservabilityMechanism:  "external-observability-required",
 			AuditRetentionMechanism: "external-archive-required",
@@ -321,6 +327,27 @@ func EvaluateRequirement(p TargetProfile, r Requirement) QualityVerdict {
 		return declaredExternalMechanismVerdict(qv, p.SecurityMechanism,
 			"profile-declared-security-mechanism",
 			"target profile requires an external key management system the sheet does not name")
+	case "capacity":
+		if p.MaxServiceInstances == 0 {
+			qv.Verdict = VerdictUnresolved
+			qv.Reason = "target profile declares no per-service instance ceiling"
+			return qv
+		}
+		required, ok := firstNumberIn(r.Statement)
+		if !ok {
+			qv.Verdict = VerdictUnresolved
+			qv.Reason = "requirement statement has no numeric instance target"
+			return qv
+		}
+		qv.Mechanism = "per-service-instance-assumption"
+		qv.Basis = "profile-declared-assumption"
+		if required > float64(p.MaxServiceInstances) {
+			qv.Verdict = VerdictUnsatisfied
+			qv.Reason = fmt.Sprintf("requirement %v instances exceeds the declared assumption %d instances", required, p.MaxServiceInstances)
+			return qv
+		}
+		qv.Verdict = VerdictSatisfied
+		return qv
 	}
 	qv.Verdict = VerdictUnresolved
 	qv.Reason = "requirement category is not one this tool evaluates"
