@@ -1,4 +1,4 @@
-# 運用手順書を知識資産として扱う（`tei operations-manual`）
+﻿# 運用手順書を知識資産として扱う（`tei operations-manual`）
 
 運用手順書・運用マニュアルを、設計情報と突き合わせて使うための読み取り専用コマンドである。設計は[運用手順書を知識資産として扱う設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)を参照。
 
@@ -48,7 +48,7 @@ verified-at: 2026-12-01
 - `## ` 見出しが手順（procedure）を切る。`tei-ops-step` フェンスの中の表が step。
 - `action` は `<kind>:<target>`。`operation`・`query`・`rule` は Workspace の宣言と照合される。`manual`・`screen`・`ui`・`job` は TEI が宣言しない運用として扱われ、仕様発掘の候補になる。
 - `expect` は `ok`・`outcome:<name>`・`-`。`outcome:<name>` は操作契約の outcome と照合される。
-- 未知の列・解釈できない action・重複 step ID は、その行を取り込まずに `diagnostics` に残る。**行番号付きで**残るので、直す場所が分かる。
+- 未知の列・解釈できない action・重複 step ID は、その行を取り込まずに `diagnostics` に残る。**行番号付きで**残るので、直す場所が分かる。step ID は手順書内（表をまたぐ）で一意にする。`manual` ID はディレクトリ内で一意にする（重複した2冊目は `manual-id-duplicate` で読まない）。\n- 閉じないフェンス（`fence-unclosed`）より後は構造として読まない。最初の `##` より前の表は procedure に属さないので `step-table-outside-procedure` として拒否する。\n- セルに `|` を書きたいときは `\\|` と書く。
 
 ## 結果の読み方
 
@@ -56,7 +56,7 @@ verified-at: 2026-12-01
 - `manual-to-design` の `unresolved-*` は、手順書が名指した対象が Workspace に無いことを言う。手順書の誤記か、設計の漏れかを人が決める。
 - `expected-not-declared` は、手順書の期待と操作契約の食い違いを言う。どちらが正しいかは決めない。
 - `specificationCandidates` は提案である。条件（`undeclared-condition`）や未設計アクション（`undesigned-action`）を、要求へ昇格させるかは人が決める。
-- `generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案である。`parsed` は「既存のシナリオ読者が解析できた」ことだけを言い、実行はしていない。実行するなら `tei scenario verify` など既存の経路を使う。
+- `generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案である。生成対象は `expect` が `ok`・`-`・空の step だけで、`outcome:<name>` などは生成しない。`parsed` は「既存のシナリオ読者が解析できた」ことだけを言い、実行はしていない。`parsed:false` は提案として使わない。実行するなら `tei scenario verify` など既存の経路を使う。\n- 生成しなかった step は `notGenerated` に理由付きで残る。読み取りの拒否は `consistency.diagnostics` に別に残る。
 - `context` は生成 AI への入力である。`declared:false` の citation と `notDerived` に当たる事実は、**推測せず未知と答える**。この根拠は実行権限も受理も与えない。
 
 ## 生成 AI に渡すときの注意
@@ -77,3 +77,4 @@ verified-at: 2026-12-01
 - [設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
 - [操作面](../plan/design/OPERATION_SURFACE_DESIGN_2026-11.md)・[操作ダイアログ](../plan/design/OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md)・[運用タイムラインと復旧診断](../plan/design/OPERATIONS_TIMELINE_AND_RECOVERY_DIAGNOSIS_2026-12.md)
 - [CLI JSON 出力契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
+
