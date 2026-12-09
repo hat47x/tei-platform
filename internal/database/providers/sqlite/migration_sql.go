@@ -219,11 +219,18 @@ func renderRebuildUnits(diff schemadiff.Diff, desired physical.SchemaSnapshot, r
 
 // renderRebuildUnit renders the rebuild sequence for one table.
 //
-// The old table is renamed aside rather than the new table being created under
-// a temporary name, so the new table takes the real name at once and the
-// recreated indexes need no adjustment. With foreign-key enforcement off, the
-// rename does not rewrite other tables' REFERENCES clauses, and the clauses
-// keep naming the real table the new one takes.
+// The sequence is SQLite's documented 12-step procedure's core: the new table
+// is created under a temporary name, the rows are copied, the old table is
+// dropped, and the new table takes the real name. The order matters and was
+// measured against SQLite 3.46.0: ALTER TABLE RENAME rewrites the REFERENCES
+// clauses of the tables that name the renamed table (regardless of
+// foreign_keys=OFF), so renaming the old table aside first would point every
+// referencing table's foreign keys at the aside name — a declared on-delete
+// policy would keep, but the referenced table name would be wrong, and a
+// later convergence check would see every such foreign key as dropped and
+// re-added. Creating under the temporary name and renaming the new table to
+// the real one keeps the other tables' REFERENCES clauses naming the real
+// table throughout.
 func renderRebuildUnit(table string, desiredTable physical.Table, added, dropped map[string]bool) ([]string, error) {
 	reference, err := tableReference(table)
 	if err != nil {
@@ -242,14 +249,23 @@ func renderRebuildUnit(table string, desiredTable physical.Table, added, dropped
 		}
 	}
 
-	plan := createTablePlan{
-		table:             table,
+	schema, tableName := splitSchema(table)
+	tempQualified := tableName + "_tei_new"
+	if schema != "" {
+		tempQualified = schema + "." + tableName + "_tei_new"
+	}
+	tempTable, err := tableReference(tempQualified)
+	if err != nil {
+		return nil, err
+	}
+	tempPlan := createTablePlan{
+		table:             tempQualified,
 		columns:           desiredTable.Columns,
 		primaryKey:        desiredTable.PrimaryKey,
 		uniqueConstraints: desiredTable.UniqueConstraints,
 		foreignKeys:       desiredTable.ForeignKeys,
 	}
-	createStatement, err := plan.render()
+	createStatement, err := tempPlan.render()
 	if err != nil {
 		return nil, fmt.Errorf("sqlite cannot rebuild table %s: %w", table, err)
 	}
@@ -268,14 +284,12 @@ func renderRebuildUnit(table string, desiredTable physical.Table, added, dropped
 
 	sharedNames := strings.Join(columnNames(shared), ", ")
 
-	oldName := splitSchemaAside(table)
-	oldAside := quoteIdentifier(oldName + "_tei_old")
 	var out []string
-	out = append(out, fmt.Sprintf("ALTER TABLE %s RENAME TO %s;", reference, oldAside))
 	out = append(out, createStatement)
 	out = append(out, fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s;",
-		reference, sharedNames, sharedNames, oldAside))
-	out = append(out, fmt.Sprintf("DROP TABLE %s;", oldAside))
+		tempTable, sharedNames, sharedNames, reference))
+	out = append(out, fmt.Sprintf("DROP TABLE %s;", reference))
+	out = append(out, fmt.Sprintf("ALTER TABLE %s RENAME TO %s;", tempTable, quoteIdentifier(tableName)))
 	for _, index := range desiredTable.Indexes {
 		statement, err := renderCreateIndex(table, &index)
 		if err != nil {

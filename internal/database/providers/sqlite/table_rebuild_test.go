@@ -186,7 +186,7 @@ func TestSQLiteRebuildChangesTheDeclaredTypeAndKeepsTheRows(t *testing.T) {
 	if !strings.Contains(joined, "PRAGMA foreign_keys=OFF;") || !strings.Contains(joined, "PRAGMA foreign_key_check;") {
 		t.Fatalf("the rebuild statements do not carry the foreign-key cycle: %v", statements)
 	}
-	if !strings.Contains(joined, "_tei_old") {
+	if !strings.Contains(joined, "_tei_new") {
 		t.Fatalf("the rebuild statements do not rename the old table aside: %v", statements)
 	}
 

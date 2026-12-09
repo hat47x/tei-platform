@@ -50,6 +50,15 @@ type ForeignKeyMeta struct {
 	ReferencedSchema  string
 	ReferencedTable   string
 	ReferencedColumns []string
+	// OnDelete is the on-delete policy the table's foreign key clause states,
+	// normalized into the declared vocabulary: cascade, restrict, empty for the
+	// database default (NO ACTION), and the raw lowercase value for policies the
+	// declared vocabulary does not carry (SET NULL, SET DEFAULT). Carrying the
+	// raw value keeps the observation honest: a hand-made table with such a
+	// policy is observed as it is, and a declared foreign key that must reach
+	// the database surfaces as a policy difference rather than converging
+	// silently.
+	OnDelete string
 }
 
 // IndexKeyMeta describes one key column in a SQLite index.
@@ -406,6 +415,7 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 		fromCols []string
 		toCols   []string
 		toTable  string
+		onDelete string
 	}
 
 	groups := make(map[fkKey]*fkData)
@@ -440,6 +450,9 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 			data.fromCols[seq] = fromCol
 			data.toCols[seq] = toCol
 			data.toTable = toTable
+			if seq == 0 {
+				data.onDelete = normalizeOnDelete(onDelete.String)
+			}
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -458,6 +471,7 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 			ReferencedSchema:  "",
 			ReferencedTable:   data.toTable,
 			ReferencedColumns: data.toCols,
+			OnDelete:          data.onDelete,
 		})
 	}
 	return out, nil
@@ -622,4 +636,27 @@ func quotePragmaArgument(name string) string {
 // quoteIdentifier renders a SQL identifier by doubling embedded quotes.
 func quoteIdentifier(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// normalizeOnDelete maps the on-delete value PRAGMA foreign_key_list reports
+// into the declared vocabulary the physical model carries.
+//
+// CASCADE and RESTRICT map to the declared forms. NO ACTION is the database's
+// default, which the declaration states as an empty policy, so it maps to
+// empty. The remaining policies (SET NULL, SET DEFAULT) have no declared write
+// path, so they are reported as the raw lowercase value: the observation stays
+// as the database states it, and a declared foreign key whose policy must
+// reach such a table surfaces as a policy difference instead of converging
+// silently.
+func normalizeOnDelete(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "NO ACTION":
+		return ""
+	case "CASCADE":
+		return "cascade"
+	case "RESTRICT":
+		return "restrict"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
 }
