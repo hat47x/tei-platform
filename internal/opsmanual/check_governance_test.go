@@ -1,0 +1,199 @@
+package opsmanual
+
+import (
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The governance seam. The fixture is an exception-operations manual that
+// declares no TEI application: the approvals, exceptions and controls are
+// records of the regulation-governance model, and the decision tables that
+// answer "does the exception cover this case" are the declared subjects.
+
+const (
+	governmentManualRoot  = "../../testdata/operations-manual/governance-exception"
+	governanceSpace       = "../../examples/regulation-governance"
+	referenceWorkspaceGov = "../../reference/workspace"
+)
+
+func loadGovernanceFixture(t *testing.T) (Reading, Design, GovernanceFacts) {
+	t.Helper()
+	reading, err := Read(governmentManualRoot, DefaultOptions())
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	design, err := DesignFromWorkspace(referenceWorkspaceGov)
+	if err != nil {
+		t.Fatalf("DesignFromWorkspace: %v", err)
+	}
+	governance, err := GovernanceFromWorkspace(governanceSpace)
+	if err != nil {
+		t.Fatalf("GovernanceFromWorkspace: %v", err)
+	}
+	return reading, design, governance
+}
+
+func governanceCheckKeys(checks []Check) []string {
+	out := make([]string, 0, len(checks))
+	for _, check := range checks {
+		out = append(out, string(check.Direction)+"|"+check.Code+"|"+check.Subject)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestGovernanceFromWorkspaceReadsDecisionTablesAndRules(t *testing.T) {
+	_, _, governance := loadGovernanceFixture(t)
+	if governance.WorldFingerprint == "" || governance.SourceIndexFingerprint == "" || governance.ModelRevision == "" {
+		t.Fatalf("governance facts carry no fingerprints: %+v", governance)
+	}
+	decisionIDs := map[string]string{}
+	for _, decision := range governance.Decisions {
+		decisionIDs[decision.ID] = decision.File
+	}
+	for _, want := range []string{"governance.exception_coverage", "governance.regulation_applies", "governance.change_reverify"} {
+		if _, ok := decisionIDs[want]; !ok {
+			t.Fatalf("decision table %q was not read: %+v", want, governance.Decisions)
+		}
+	}
+	if decisionIDs["governance.exception_coverage"] == "" {
+		t.Fatalf("decision table states no Source: %+v", governance.Decisions)
+	}
+	validations := map[string]bool{}
+	for _, validation := range governance.Validations {
+		validations[validation] = true
+	}
+	for _, want := range []string{"governance.exception.valid_to_is_stated", "governance.exception.requester_differs_from_approver"} {
+		if !validations[want] {
+			t.Fatalf("validation %q was not read: %+v", want, governance.Validations)
+		}
+	}
+}
+
+func TestGovernanceSeamReportsDecisionsRulesAndGaps(t *testing.T) {
+	reading, design, governance := loadGovernanceFixture(t)
+	report := Compare(reading, design.WithGovernance(governance))
+
+	if report.Governance == nil || len(report.Governance.Decisions) != len(governance.Decisions) {
+		t.Fatalf("report governance = %+v", report.Governance)
+	}
+	want := []string{
+		"design-to-manual|governance-decision-gap|governance.regulation_applies",
+		"manual-to-design|manual-without-application|governance-exception-operations",
+		"manual-to-design|unresolved-decision|governance.exception_covers",
+		"manual-to-design|unresolved-rule|governance.exception.valid_until",
+	}
+	if got := governanceCheckKeys(report.Checks); len(got) != len(want) {
+		t.Fatalf("checks = %v, want %v", got, want)
+	} else {
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("checks = %v, want %v", got, want)
+			}
+		}
+	}
+	// The manual names exception_coverage and change_reverify; only the
+	// applicability decision is left without a procedure.
+	gaps := map[string]bool{}
+	for _, check := range report.Checks {
+		if check.Code == CheckGovernanceDecisionGap {
+			gaps[check.Subject] = true
+		}
+	}
+	for _, named := range []string{"governance.exception_coverage", "governance.change_reverify"} {
+		if gaps[named] {
+			t.Fatalf("a decision the manual names was reported as a gap: %s", named)
+		}
+	}
+}
+
+func TestGovernanceSeamProposesControlStepsWithoutDeclaringThem(t *testing.T) {
+	reading, design, governance := loadGovernanceFixture(t)
+	report := Compare(reading, design.WithGovernance(governance))
+
+	controlCandidates := 0
+	undesigned := 0
+	for _, candidate := range report.Candidates {
+		switch candidate.Kind {
+		case CandidateUndeclaredControlStep:
+			controlCandidates++
+			if !strings.Contains(candidate.Proposal, "governance Workspace was read") {
+				t.Fatalf("control candidate does not state that the governance Workspace was read: %+v", candidate)
+			}
+		case CandidateUndesignedAction:
+			undesigned++
+		}
+	}
+	if controlCandidates != 2 {
+		t.Fatalf("control candidates = %d, want 2 (approval and exception steps): %+v", controlCandidates, report.Candidates)
+	}
+	if undesigned != 1 {
+		t.Fatalf("undesigned candidates = %d, want 1 (the manual archive step): %+v", undesigned, report.Candidates)
+	}
+}
+
+func TestGovernanceSeamCitationStatesWhichReadDeclaredTheSubject(t *testing.T) {
+	reading, design, governance := loadGovernanceFixture(t)
+	report := Compare(reading, design.WithGovernance(governance))
+	context := BuildContext(reading, design.WithGovernance(governance))
+
+	if len(context.Manuals) != 1 {
+		t.Fatalf("manuals = %d", len(context.Manuals))
+	}
+	steps := map[string]StepContext{}
+	for _, procedure := range context.Manuals[0].Procedures {
+		for _, step := range procedure.Steps {
+			steps[step.StepID] = step
+		}
+	}
+	coverage := steps["decide-coverage"]
+	if !coverage.Citation.Declared || coverage.Citation.Kind != "decision" ||
+		coverage.Citation.DeclaredIn != "governance" || coverage.Citation.SourceFile == "" {
+		t.Fatalf("decide-coverage citation = %+v", coverage.Citation)
+	}
+	validTo := steps["confirm-valid-to"]
+	if !validTo.Citation.Declared || validTo.Citation.DeclaredIn != "governance" {
+		t.Fatalf("confirm-valid-to citation = %+v", validTo.Citation)
+	}
+	approval := steps["approve-exception"]
+	if approval.Citation.Declared || !strings.Contains(approval.Citation.Detail, "records") {
+		t.Fatalf("approve-exception citation = %+v", approval.Citation)
+	}
+	notDerived := map[string]bool{}
+	for _, fact := range context.NotDerived {
+		notDerived[fact.Code] = true
+	}
+	if !notDerived["governance-execution-not-observed"] || notDerived["governance-not-read"] {
+		t.Fatalf("notDerived codes = %+v", context.NotDerived)
+	}
+
+	// Without the governance read the same comparison must say the decision
+	// tables were not read, not that they do not exist.
+	without := Compare(reading, design)
+	for _, check := range without.Checks {
+		if check.Code == CheckGovernanceDecisionGap {
+			t.Fatalf("a decision gap was reported although the governance Workspace was not read: %+v", check)
+		}
+	}
+	unresolved := 0
+	for _, check := range without.Checks {
+		if check.Code == CheckUnresolvedDecision {
+			unresolved++
+		}
+	}
+	if unresolved != 3 {
+		t.Fatalf("unresolved decision checks without governance read = %d, want 3: %+v", unresolved, without.Checks)
+	}
+	withoutContext := BuildContext(reading, design)
+	notRead := false
+	for _, fact := range withoutContext.NotDerived {
+		if fact.Code == "governance-not-read" {
+			notRead = true
+		}
+	}
+	if !notRead {
+		t.Fatalf("context does not state governance-not-read: %+v", withoutContext.NotDerived)
+	}
+	_ = report
+}

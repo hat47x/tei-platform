@@ -56,6 +56,14 @@ const (
 	// inline code that no World source declares. The prose is not interpreted;
 	// only the spelling it names is resolved.
 	CheckUnresolvedProseReference = "unresolved-prose-reference"
+	// CheckUnresolvedDecision: a step names a decision table that no read
+	// Workspace declares. When no governance Workspace was given, the detail
+	// says the decision tables were not read rather than that they do not exist.
+	CheckUnresolvedDecision = "unresolved-decision"
+	// CheckGovernanceDecisionGap: a decision table declared by the governance
+	// Workspace is named by no manual step. It is a candidate point for adding
+	// a procedure, not a defect verdict about the manual.
+	CheckGovernanceDecisionGap = "governance-decision-gap"
 	// CheckManualGap: an operation of the application appears in no manual step.
 	// It is a navigation observation, not a defect verdict: the operation may be
 	// operated elsewhere.
@@ -71,6 +79,11 @@ const (
 	// CandidateUndesignedAction: a step performs an action kind TEI does not
 	// model (manual, screen, ui, job).
 	CandidateUndesignedAction = "undesigned-action"
+	// CandidateUndeclaredControlStep: a step performs an approval, an exception
+	// or a control — a record the regulation-governance model describes but does
+	// not publish as an executable subject. The proposal is to declare the
+	// control basis or to record the step as practice outside TEI.
+	CandidateUndeclaredControlStep = "undeclared-control-step"
 	// CandidateUndeclaredOutcome was considered and folded into the
 	// expectation-not-declared check: the contract says nothing, which is not a
 	// proposal about a missing design element.
@@ -159,12 +172,32 @@ type DesignFacts struct {
 	Applications           []string `json:"applications"`
 }
 
+// GovernanceDecision is one declared decision table: the operator its rows
+// answer for and the Workspace-relative Source that declares it.
+type GovernanceDecision struct {
+	ID   string `json:"id"`
+	File string `json:"file"`
+}
+
+// GovernanceFacts records what a second, regulation-governance Workspace
+// declared. It is read-only: it names decision tables and validations a manual
+// may reference; it does not accept approvals, exceptions or controls.
+type GovernanceFacts struct {
+	WorldFingerprint       string               `json:"worldFingerprint"`
+	SourceIndexFingerprint string               `json:"sourceIndexFingerprint"`
+	ModelRevision          string               `json:"modelRevision"`
+	Validations            []string             `json:"validations"`
+	Decisions              []GovernanceDecision `json:"decisions"`
+	Applications           []string             `json:"applications"`
+}
+
 // Report is the read-only result of one manual/design comparison.
 type Report struct {
 	SchemaVersion      string              `json:"schemaVersion"`
 	Effect             string              `json:"effect"`
 	ManualRevision     string              `json:"manualRevision"`
 	Design             DesignFacts         `json:"design"`
+	Governance         *GovernanceFacts    `json:"governance,omitempty"`
 	Checks             []Check             `json:"checks"`
 	Candidates         []Candidate         `json:"specificationCandidates"`
 	GeneratedScenarios []GeneratedScenario `json:"generatedScenarios"`
@@ -190,6 +223,15 @@ type Design struct {
 	patterns     map[string][]application.Pattern
 	outcomes     map[string][]string
 	applications map[string]bool
+
+	// Governance is the optional second Workspace read for the governance
+	// seam. When it is nil the comparison states that the governance
+	// declarations were not read; it does not report them as absent.
+	Governance *GovernanceFacts
+	// governanceRules and governanceDecisions index what the governance
+	// Workspace declared, so rule/decision steps can resolve across both reads.
+	governanceRules     map[string]bool
+	governanceDecisions map[string]string
 }
 
 // DesignFromWorkspace reads the Workspace observations the comparison uses.
@@ -215,16 +257,78 @@ func DesignFromWorkspace(root string) (Design, error) {
 	return design, nil
 }
 
+// GovernanceFromWorkspace reads the optional regulation-governance Workspace.
+// It indexes the declarations a manual may name: validations (rules) and
+// decision tables (by the operator their rows answer for). It records the same
+// two fingerprints as the main read; it accepts nothing.
+func GovernanceFromWorkspace(root string) (GovernanceFacts, error) {
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return GovernanceFacts{}, err
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		return GovernanceFacts{}, err
+	}
+	worldFingerprint, sourceFingerprint, err := operations.WorkspaceProjectionFingerprints(loaded.World, index)
+	if err != nil {
+		return GovernanceFacts{}, err
+	}
+	facts := GovernanceFacts{
+		WorldFingerprint:       worldFingerprint,
+		SourceIndexFingerprint: sourceFingerprint,
+		ModelRevision:          sourceindex.ModelRevision(index),
+	}
+	var validations []string
+	for _, namespace := range loaded.World.Semantics {
+		for _, validation := range namespace.Validations {
+			validations = append(validations, string(validation.ID))
+		}
+	}
+	sort.Strings(validations)
+	facts.Validations = validations
+	decisions := make([]GovernanceDecision, 0, len(loaded.DecisionTables))
+	for _, table := range loaded.DecisionTables {
+		decisions = append(decisions, GovernanceDecision{ID: string(table.Operator), File: table.File})
+	}
+	sort.Slice(decisions, func(i, j int) bool { return decisions[i].ID < decisions[j].ID })
+	facts.Decisions = decisions
+	applications := make([]string, 0, len(loaded.World.Applications))
+	for _, declared := range loaded.World.Applications {
+		applications = append(applications, string(declared.ID))
+	}
+	sort.Strings(applications)
+	facts.Applications = applications
+	return facts, nil
+}
+
+// WithGovernance attaches a governance read to the design. It returns a copy,
+// so a Design read once can be compared with and without the governance seam.
+func (d Design) WithGovernance(facts GovernanceFacts) Design {
+	d.Governance = &facts
+	d.governanceRules = map[string]bool{}
+	for _, validation := range facts.Validations {
+		d.governanceRules[validation] = true
+	}
+	d.governanceDecisions = map[string]string{}
+	for _, decision := range facts.Decisions {
+		d.governanceDecisions[decision.ID] = decision.File
+	}
+	return d
+}
+
 // newDesign indexes the World once. It is exported to the package for tests that
 // build a World without a Workspace directory.
 func newDesign(world ir.World) Design {
 	design := Design{
-		surfaces:     map[string]operations.OperationSurface{},
-		validations:  map[string]bool{},
-		queries:      map[string]bool{},
-		patterns:     map[string][]application.Pattern{},
-		outcomes:     map[string][]string{},
-		applications: map[string]bool{},
+		surfaces:            map[string]operations.OperationSurface{},
+		validations:         map[string]bool{},
+		queries:             map[string]bool{},
+		patterns:            map[string][]application.Pattern{},
+		outcomes:            map[string][]string{},
+		applications:        map[string]bool{},
+		governanceRules:     map[string]bool{},
+		governanceDecisions: map[string]string{},
 	}
 	for _, declared := range world.Applications {
 		appID := string(declared.ID)
@@ -319,7 +423,12 @@ func Compare(reading Reading, design Design) Report {
 		}
 
 		for _, step := range manual.Steps {
-			if applicationID != "" {
+			// Rule and decision references are resolved against the two Workspace
+			// reads, not against the manual application, so they are checked even
+			// when the manual declares no application. Operation and query
+			// references need the application surface and are checked only when
+			// it was found.
+			if applicationID != "" || step.Action.Kind == ActionRule || step.Action.Kind == ActionDecision {
 				report.Checks = append(report.Checks, checkStep(design, manual, step)...)
 			}
 			if candidate, ok := candidateForStep(design, manual, step); ok {
@@ -395,6 +504,39 @@ func Compare(reading Reading, design Design) Report {
 		report.GeneratedScenarios = append(report.GeneratedScenarios, renderScenario(applicationID, kept))
 	}
 
+	// The governance seam: a decision table the governance Workspace declares
+	// but no manual step names is a candidate point for adding a procedure. The
+	// direction is design-to-manual and is reported only when the governance
+	// Workspace was read; reading nothing is stated as "not read", not as "no
+	// declaration".
+	if design.Governance != nil {
+		referenced := map[string]bool{}
+		for _, manual := range reading.Manuals {
+			for _, step := range manual.Steps {
+				if step.Action.Kind == ActionDecision {
+					referenced[step.Action.Target] = true
+				}
+			}
+		}
+		for _, decision := range design.Governance.Decisions {
+			if referenced[decision.ID] {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionDesignToManual,
+				Code:      CheckGovernanceDecisionGap,
+				Subject:   decision.ID,
+				Detail:    "the governance Workspace declares this decision table (" + decision.File + "), but no manual step names it with decision:<id>",
+			})
+		}
+		report.Governance = design.Governance
+	} else {
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+			Code:   "governance-workspace-not-read",
+			Detail: "no -governance-workspace was given, so approval, exception, control and decision references were not resolved against the regulation governance model",
+		})
+	}
+
 	if len(reading.Manuals) == 0 {
 		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{Code: "no-manual-read", Detail: "the read observed no manual, so the design-to-manual direction has nothing to compare"})
 	}
@@ -461,11 +603,27 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 			add(CheckUnresolvedQuery, "no World source declares a query of this id")
 		}
 	case ActionRule:
-		if !design.validations[step.Action.Target] {
+		if !ruleDeclared(design, step.Action.Target) {
 			add(CheckUnresolvedRule, "no World source declares a validation of this id")
+		}
+	case ActionDecision:
+		if design.Governance == nil {
+			add(CheckUnresolvedDecision, "a decision table reference was not resolved because no governance Workspace was read; pass -governance-workspace to read the decision tables")
+			return checks
+		}
+		if _, declared := design.governanceDecisions[step.Action.Target]; !declared {
+			add(CheckUnresolvedDecision, "the governance Workspace declares no decision table for this operator ID")
 		}
 	}
 	return checks
+}
+
+// ruleDeclared resolves a validation reference across the main Workspace and
+// the optional governance Workspace. The two reads are separate: a rule that
+// only the governance Workspace declares is still declared, but it is not a
+// rule of the main Workspace and the citation says which read carried it.
+func ruleDeclared(design Design, validationID string) bool {
+	return design.validations[validationID] || design.governanceRules[validationID]
 }
 
 // checkProseMention reports a canonical reference written in prose that no
@@ -508,9 +666,12 @@ func proseReferenceDeclared(design Design, mention ProseMention) bool {
 	case "query":
 		return design.queries[reference]
 	case "rule":
-		return design.validations[reference]
+		return ruleDeclared(design, reference)
 	}
-	if design.queries[reference] || design.validations[reference] {
+	if design.queries[reference] || ruleDeclared(design, reference) {
+		return true
+	}
+	if _, declared := design.governanceDecisions[reference]; declared {
 		return true
 	}
 	for _, surface := range design.surfaces {
@@ -566,6 +727,19 @@ func candidateForStep(design Design, manual Manual, step Step) (Candidate, bool)
 			ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
 			Subject: note, Note: note, Line: step.Line,
 			Proposal: "the manual step relies on the stated condition; declare it as a validation or effect rule (or annotate the step with a declared rule) before treating it as design",
+		}, true
+	case step.Action.Kind.isGovernancePractice():
+		proposal := "the step performs an approval, an exception or a control; the regulation governance model declares these records but not an executable subject, so decide whether a control basis should be declared or the step recorded as practice outside TEI"
+		if design.Governance != nil {
+			proposal += "; the governance Workspace was read, so name the decision table or rule the step relies on with decision:<id> or rule:<id>"
+		} else {
+			proposal += "; no governance Workspace was read, so this proposal cannot say whether the record shape is declared"
+		}
+		return Candidate{
+			ID: "candidate-control-" + base, Kind: CandidateUndeclaredControlStep,
+			ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
+			Subject: step.Action.String(), Note: note, Line: step.Line,
+			Proposal: proposal,
 		}, true
 	case !step.Action.Kind.isTEISubject():
 		return Candidate{
