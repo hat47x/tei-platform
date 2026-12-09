@@ -3,7 +3,7 @@
 - **文書の役割**：設計本文。複数の課題にまたがる「既存の開発環境（Eclipse・VS Code 等）へTEIを統合する」ための段階構成、各段階の受入条件、現在地をまとめる。
 - **正本との関係**：作業の進行と完了条件はGitHubの課題、採用した設計判断はADR、現在の実装状況は[実装状況](../../docs/status.md)が正本。本文書はそれらを一つにまとめた設計本文であり、課題・ADR・実装状況の代わりにはならない。本文書の記述だけで新しい受理・権限・製品資格を発行しない。
 - **対象範囲**：TEIのSource（`*.tei`・`*.sql`・`*.tei.md`）を、既存のエディタ・IDEの中で読む・診断する・定義へ移動する・参照を辿る。加えて、Scenario実行に対してブレークポイント・変数・ステップ実行に相当する観測を返す経路。最後に、既存のJava/C#プロジェクトへTEIを段階的に導入する方式。
-- **現在の結論**：E0（読み取り専用の言語サービス）とE1（実IDEでの接続、**診断とナビゲーション**）が動く。E2は改名計画の算出と、読み取り専用での提示まで。E3のJava併存方式は実行例で確かめた。D0（実行記録の読み取り専用投影）は一部動く。E2の適用とエディタへの提示・E3の委譲と生成・C#・D0の停止再開と値の観測は未実装。
+- **現在の結論**：E0（読み取り専用の言語サービス）とE1（実IDEでの接続、**診断とナビゲーション、F2・quick fix・非ASCII・絵文字行**）が動く。E2は**改名計画の算出・読み取り専用での提示・適用**まで動き、入口はLSPとCLI（`tei rename-plan`）である。E3のJava併存方式は実行例で確かめた。C#は失敗契約の設計まで（E2の値渡しの型と同じ。実行は未検証）。D0は**観測・各操作の答えと読んだ値とその型・ブレークポイント相当の停止と再開・判定の中身**まで動き、CLI旗（`-execute -breakpoint`）もある。未実装は、E1の描画の見た目と残るクライアント、E2の実IDE経由の適用接続、E3の委譲と生成、C#の実行、D0の入力の**型**と判定の中身。
 - **何を主張しないか**：本文書は製品採用、Ownerの意味受理、実IDEでの検証完了、Java/C#統合の実証、任意クライアントとの互換性を主張しない。
 
 ## 1. なぜ「既存開発環境」を入口にするか
@@ -53,7 +53,7 @@ Adapterが持つのはプロトコルの状態（開いている文書、版、C
 
 宣言しないまま実装だけbyte基準にすると、LSP既定のUTF-16を前提にしたクライアントが非ASCII行で位置を取り違える。宣言することと、実装が実際にその単位で数えることは別の性質であり、両方を試験で固定する。
 
-UTF-16しか話さないクライアントとの整合は**未検証**である。検証しない限り、その組み合わせで正しいとは書かない。
+UTF-16しか話さないクライアントとの整合は、**実エディタで確かめた**（§6。VS Codeは `utf-8` 宣言を尊重した）。**宣言を無視するクライアント**との整合は、それぞれの実装次第であり、未検証である。検証しない限り、その組み合わせで正しいとは書かない。**BMP外の絵文字**（UTF-16で2符号、UTF-8で4バイト）についても、実エディタで確かめた（§6。絵文字が上にあっても位置がずれない）。
 
 ### 3.3 E0の受入で確かめること
 
@@ -139,6 +139,29 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 2. TEIのWorkspaceを隣に置いても、`dotnet build`の入力が変わらないこと。
 3. `TeiFailure`相当の失敗契約をC#へ写したとき、業務拒否と技術障害が別の軸で出ること（Java側の`TeiFailure.java.tmpl`と同じ四軸）。
 
+### 5.5 委譲方式の設計（設計・未検証）
+
+併存で一致した検査を、**既存コードの一つの入口をTEI経由に変える**形へ進める。既存コードの本体は変更しない。変わるのは、その入口を呼ぶ箇所だけである。
+
+1. **一致した検査をTEIのOperationとして宣言する。** 併存で書いたRuleの上に、Capability・Pattern（`application.tei`）を足す。既存の`legacy.QuantityCheck.check`が呼ぶのと同じ入力（`order`）を受け取り、同じ三値（受理・拒否・技術障害）を返す契約にする。
+2. **既存コードの入口を、TEIの呼出しへ一行だけ変える。** Javaでは、`legacy.QuantityCheck.check` の本体を「TEIの検収済み生成物の呼出しへの委譲」に変えるか、呼出し側をTEIのRuntimeへの呼出しに変える。**判定の中身は既存のまま残し、結果との比較を残す期間を設ける**（両方の答えを記録し、一致を確認する期間。併存の手順5の繰返しである）。
+3. **比較期間の記録は実行記録（`internal/runlog`）へ書く。** 観測（D0）が読める形である。観測が、TEIの答えと既存の答えが一致した試行を返す。
+4. **一致が続いたこと（試行の回数と期間）を、次の段階（生成）へ進める根拠にする。** 観測の`Complete`が真で、比較の不一致が記録されていないことが根拠である。
+
+実行する環境が用意できた時点で、最初に確かめるのは**Javaの併存例の`legacy.QuantityCheck`を、TEIのOperation呼出しへ一行変えること**である。Javaは動く（Temurin 11.0.20.1）ので、この段階はこの環境でも実行できる。`examples/legacy-java-adoption/`の検収（手順5）が通っていることが前提である。
+
+#### 5.4.2 E2の実IDE経由の適用の設計（設計・未検証）
+
+CLI入口（`tei rename-plan -apply`）は動いた。実IDE経由の適用は、**サーバは書かず、エディタが書く**形で設計する。これはLSPの自然な流れであり、TEIの原則（元のSourceと編集位置を保持する）と一致する。
+
+1. **計画はサーバが算出する**（`PlanRename`。全体か無か）。
+2. **計画をWorkspaceEditへ写す。** occurrenceのバイト区間は位置へ変換済み（`rangeToLSP`）なので、`documentChanges` の各編集は計画の `Text` から `To` への置換になる。
+3. **サーバは `workspace/applyEdit` でエディタに頼む。** エディタが自分のバッファへ適用し、保存する。**サーバは1バイトも書かない** — 読み取り専用の境界は、サーバが書かないという形で保たれる。書く権限はエディタの保存経路にあり、保存されたSourceは既存の意味受理と共有受理を通る。
+4. **計画はエディタのバッファに対して算出する。** diskのbytesではなく、didOpen/didChangeで保持している本文から計画する（Adapterは既に本文を保持する）。stale拒否（`ApplyRename` の `stale_plan`）の相当は、**計画を返す前に算出し直す**ことで満たされる。適用の瞬間にdiskが変わる道はエディタの保存であり、そこはエディタ自身の競合検出に任せる。
+5. **`Uncovered` がある計画はWorkspaceEditへ写さない。** 部分的な適用は、Subjectが二つの綴りで呼ばれるSourceを残す。`Complete: false` なら、未収載の場所を読むようエディタへ答える（計画は提示するが、applyEditは頼まない）。
+
+実行する環境が用意できた時点で、最初に確かめるのは**計画からWorkspaceEditへの写し**である（バイト区間から位置への変換は既存の `rangeToLSP` と同じ写像）。次に、実エディタでのF2が `applyEdit` を受け取り、バッファが変わることを確かめる。
+
 #### 5.4.1 失敗契約のC#への写し方（設計・未検証）
 
 Java側の`TeiFailure.java.tmpl`は四軸を一つの型に持つ。C#へ写すとき、**例外ではなくレコード**で写す。理由は二つある。
@@ -171,22 +194,31 @@ public sealed record TeiFailure(
 
 写すときにJavaと変えるのは**継承の有無**だけである。Java版が業務拒否と技術障害を別の例外クラスに分けるのは、Javaの`catch`の型で区別するためである。C#の上の形は一つの型に四軸を持つので、分岐は`switch`で書く。**分岐の位置が変わるだけで、軸の意味はJavaと同じ**である。
 
+この設計の位置づけは、**E2の改名計画のC#への写し方と同じ**である（§5.2の`PlanRename`）。計画は値であり、適用は呼出し側の判断である。失敗契約も同様に、C#の`record`は**値として渡されるもの**であり、Java側の`catch`は**制御の流れとして受け取るもの**である。どちらも軸の意味は同じであり、受け取る側の言語の慣習に従う。
+
 実行する環境が用意できたとき、最初に確かめるのは**コンパイル**である。次に、`IsValid`の三つの分岐に対応する三つの負例を書き、Java側の`TeiFailure.java.tmpl`の試験と同じ結果になることを確かめる。ここまでで併存方式の第5.3節の第5手（両方の答えの一致）へ進める。
 
 ## 6. 現在地と次の一歩
 
 - **動く**：E0の参照Adapter（診断・definition・references・documentSymbol・hover・補完、stdio、起動時Workspace固定）。E3のJava併存例（`examples/legacy-java-adoption/`）。
 - **試験だけ**：E0の各能力は上の受入1〜7をテストと実プロセスで確認済み。ただし実IDE・UTF-16クライアント・複数Workspaceは未検証。Java併存例はjavac/javaが使える環境でのみ実行され、.NET SDKの無いこの環境ではC#側を確かめていない。
-- **一部動く（D0）**：`internal/executionobservation/`が、既存の実行記録（`internal/runlog`）を読み取り専用で投影する。Runごとの最新試行・完走したStep・**効果の適用が確認できていない操作**（`unresolved`。完走したStepとは別に返す）・**各操作が答えたことと、答えるときに読んだ入力の値**（`stepResults`。runnerの三値`resolved`／`blocked`／`failed`とdetail、そして`reads`：入力ごとの値。**読んでいない入力は`unread`として返し、空として読んだこととは区別する**。レコードの状態語彙とは別の語彙で検証する）・試行が動いた宣言とSourceの版・全試行の履歴と、`running`／`completed`／`blocked`／`failed`の区別を返す。**`blocked`を失敗と混同しない。** 記録が無いことと読めていないことを`Complete`で区別する。
+- **一部動く（D0）**：`internal/executionobservation/`が、既存の実行記録（`internal/runlog`）を読み取り専用で投影する。**実行の入口がこれらを書く経路も通った**：`CapabilityStepRunner` が、capabilityが宣言する入力ごとに reads を記録する。Runごとの最新試行・完走したStep・**効果の適用が確認できていない操作**（`unresolved`。完走したStepとは別に返す）・**各操作が答えたことと、答えるときに読んだ入力の値**（`stepResults`。runnerの三値`resolved`／`blocked`／`failed`とdetail、そして`reads`：入力ごとの値。**読んでいない入力は`unread`として返し、空として読んだこととは区別する**。レコードの状態語彙とは別の語彙で検証する）・試行が動いた宣言とSourceの版・全試行の履歴と、`running`／`completed`／`blocked`／`failed`の区別を返す。**`blocked`を失敗と混同しない。** 記録が無いことと読めていないことを`Complete`で区別する。**実行の入口がこれらを書く経路も通っている**：`CapabilityStepRunner`が、capabilityが宣言する入力ごとにreadsを記録する（呼出し側が値を渡したものは値を、渡していないものは`unread`を）。
 - **動く（E1、診断とナビゲーション）**：`reference/tei-vscode-lsp-client/`について、`run-in-editor.mjs`が`@vscode/test-electron`で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、エディタのAPIで**実際に保持しているもの**を読む。五つの経路を、**利用者が触るのと同じコマンド**で確かめた。実測は`diagnostics=1 code=RULE_PHYSICAL_ENFORCEMENT_UNDECLARED range=6:11-6:47`、`definition=...order.tei:6:5-6:10`、`references=3 at=["order.tei:21","validation.tei:8","validation.tei:12"]`、`documentSymbols=22`、`completions=24 includes-sales.order`である。対象は読み取り専用の`reference/workspace`。
 - **この一連の検査が実際に見つけて直したもの**：`go run ./tools/...`のcwd誤り（Workspaceを渡すと起動しない）、エージェント環境由来の`ELECTRON_RUN_AS_NODE`でVS CodeがNodeとして起動してしまうこと、`@vscode/test-electron`が自前の user-data を使うため`settings.json`が読まれないこと、`vscode-languageclient` v12がVS Code ^1.91.0を要求すること、**構文エラーのあるWorkspaceにはSource Indexが無くdefinitionに答えられない**こと。**「コマンド文字列がそれらしい」「拡張が受け付けられた」だけでは、いずれも見えなかった。**
 - **一部動く（E2、改名計画の算出と読み取り専用での提示）**：`internal/sourceedit`が計画を作り、`tools/reference-lsp-readonly-adapter`が`textDocument/prepareRename`（名指すべき文字列と範囲）と`textDocument/rename`（**WorkspaceEditではなく計画**）で答える。対象は**名前ではなくSubject**で選び、宣言と使用を同じ計画に載せる。参照集合が確定できないときは`complete: false`と未収載の場所を出して、人が判断できるようにする。実データで確かめたところ、Source Indexは全出行を載せるのでなく、**永続化マッピングとSQL書き換えが書く場所も未収載になる**（参照Workspaceで3件）。このため、計画の完全性は断言できない。
 - **動く（E1、F2とquick fixの経路）**：`e1-editor.test.ts`が、エディタ自身の `executeDocumentRenameProvider`（F2が押す道）と `executeCodeActionProvider`（quick fixが押す道）を呼び、**読み取り専用の境界そのもの**を確かめた。実測は`rename-path=not-applicable`（改名計画は提供され、何も適用されない）と`codeActions=0`（Adapterが宣言しないので、0件が正しい答え）である。もし改名経路がWorkspaceEditを返していたら、Adapterが読み取り専用の境界を破っており、試験がFAILする。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、UTF-16クライアントとの整合）・E2の適用・E3の委譲と生成・C#の実行。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
+- **動く（E1、非ASCII行の整合）**：`e1-editor.test.ts`が、**日本語の見出しを持つ**`predicates.tei.md`の`sales.code_non_empty`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。VS CodeはAdapterが宣言した `positionEncoding: "utf-8"` を尊重した。
+- **動く（E1、絵文字行の整合）**：`e1-editor.test.ts`が、**BMP外の絵文字（😀）を日本語の見出しに含む**`emoji-probe.tei.md`の`sales.emoji_probe`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。fixtureはlauncherが作る一時copyへ置く。**tracked な `reference/workspace` に置くと、受理baselineを固定している定数が壊れる**（実測： CIの`tagged-target-binaries`が赤になった）。確かめ用のfixtureは共有の対象ではなく、各自の一時copyに置く。
+- **動く（E2、CLI入口）**：`tei rename-plan` が、計画の算出と適用の**二つの入口のうちのCLI側**を提供する。既定は読み取り専用（計画を答えて何も書かない）、`-apply` で `ApplyRename` 経由の**全体か無か**の適用（diskが計画と違えば `RENAME_APPLY_REFUSED` で拒否し、何も書かない）。旗は `{-workspace, -subject-kind, -subject-id, -new-name, -apply}`。**計画することと適用することは二つの決断**であり、既定が書かないのはそのためである。
+- **一部動く（E2、適用）**：`internal/sourceedit.ApplyRename` が、改名計画をSourceへ書く。**計画は適用されるか、何も起きないかのどちらか**である。全fileをまず検査し、どれか一つでも計画が記録したtextとdisk上のbytesが違えば、**1バイトも書かずに拒否する**（`stale_plan`）。部分的な改名は、Subjectが二つの綴りで呼ばれるSourceを残すので、設計が禁じる。部分的な計画（`Complete: false`）は、未収載の場所を読むまで適用を拒む（`incomplete_plan`）。
+- **動く（D0、ブレークポイント相当の停止）**：`internal/execution.Breakpoints` が、**どの操作の前で止めるか**を名指す（行番号ではなく操作単位）。CLI入口は `tei run-plan -execute -breakpoint <operation>`（繰返し可能）である。**boundaryは止まった操作を1度も実行しない**（`PlanRunRequest.Breakpoints` の試験が確かめた）。`RunPlanWithBreakpoints` が止まり、**recordはそこまでに動いたStepを保持する**ので、同じrun keyで再実行すれば止まった位置の続きから始まる。止まったStepのdetailは「ブレークポイントで止まった」ことを名指し、**操作が拒んだのと区別できる**。呼出し側自身の停止理由はそのまま保たれる（ブレークポイントに付け替えない）。
+- **動く（D0、読んだ入力の型）**：`reads` が**宣言済み入力の型**を運ぶ（`std.identifier`・`std.text` など。capabilityの宣言そのもの）。**値と並べて型がある**のは、デバッガの変数ペインと同じ形である。この項目が存在する前に記録されたreadsには型が無く、それは「未記録」であり「型無し」ではない。
+- **動く（D0、判定の中身）**：`decision` が、**その操作が決めたこと**をboundary自身の言葉で運ぶ。capabilityが宣言して適用した効果（`effectKind`・`effectData`）と、独立観測の確認（`persistence`）。**デバッガのスタック相当は、フレームとその変更を示すものであり、これはStepごとのそれである。** リクエストで失敗したStepは決定を持たず、それは「決定なし」であり「決定不明」ではない。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（§5.4.2に設計。CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の委譲の実装（§5.5に設計）と生成・C#の実行。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 
-D0の次の一歩は、**実行の入口がjournalを書く経路を実証すること**である。`execution.RunPlan`には製品側の呼出し元がまだ無く、この観測が読むjournalも試験が書いたものである。観測が返す項目（steps・unresolved・stepResults・reads）は、runnerが答えたことを運ぶ形になっており、実行がjournalを書けば同じ項目が実測として届く。
+D0の「実行の入口からこの答えを届けること」は届いた。`internal/execution.CapabilityStepRunner` が、capabilityが宣言する入力ごとに reads を記録する（呼出し側が値を渡したものは値を、渡していないものは`unread`を）。実行の入口がjournalを書けば、観測が返す項目（steps・unresolved・stepResults・reads）が実測として届く。
 
 ## 7. 関連
 

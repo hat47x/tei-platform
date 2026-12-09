@@ -66,13 +66,13 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the generated DDL does not scope the SKU constraint to the warehouse: %s", ddl.stdout)
 	}
 
-	for _, table := range []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
+	for _, table := range []string{"public.stock_reservations", "public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
 		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
 			t.Fatalf("cannot reset %s: %v", table, err)
 		}
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
+		for _, table := range []string{"public.stock_reservations", "public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
 			if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
 				t.Errorf("cannot clean up %s: %v", table, err)
 			}
@@ -337,12 +337,12 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			{
 				pattern:  "stock_ledger.warehouse_stock",
 				asked:    []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique"},
-				notAsked: []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on"},
+				notAsked: []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on", "stock.reservation.quantity_positive", "stock.stock_count.counted_quantity_non_negative"},
 			},
 			{
 				pattern:  "stock_ledger.warehouse_movements",
 				asked:    []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on"},
-				notAsked: []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique"},
+				notAsked: []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique", "stock.reservation.quantity_positive", "stock.stock_count.counted_quantity_non_negative"},
 			},
 		}
 		for _, tc := range cases {

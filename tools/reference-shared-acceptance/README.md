@@ -61,6 +61,9 @@ go run ./tools/reference-shared-acceptance compare-application-membership -befor
 go run ./tools/reference-shared-acceptance accept   -workspace DIR -candidate FILE -expected-review-fingerprint SHA256 [-derived-out FILE] [-out FILE]
 go run ./tools/reference-shared-acceptance reject   -workspace DIR -candidate FILE [-reason TEXT] [-out FILE] [-allow-reference-baseline]
 go run ./tools/reference-shared-acceptance decisions -workspace DIR [-out FILE]
+go run ./tools/reference-shared-acceptance proposals -workspace DIR [-out FILE]
+go run ./tools/reference-shared-acceptance record-proposal -workspace DIR -merge-proposal FILE [-proposal-claim proposed|accepted-claimed] [-proposal-actor NAME] [-proposal-note TEXT] [-out FILE]
+  go run ./tools/reference-shared-acceptance map-resolution -workspace DIR -declaration FILE -merge-proposal FILE -aggregation FILE -resolution FILE -base-model FILE [-out FILE]
 ```
 
 - `attach-qualification`: `knowledge-qualify`が返した`applicable`な結果だけをcandidateのEvidenceへ付与します。candidateのdeltaやfingerprintは変えません。`incompatible`と`unknown`は付与できません。requirementsは添付時に正規化・検証し、`expectedKind`とEvidenceの`subjectKind`が一致しない場合もPreview前に拒否します。required dependencyごとのauthoritative Evidenceも必須で、requirementsに無いdependency Evidenceは拒否します。同値なEvidenceは正規化後にdedup・sortされるため、再添付は冪等です。
@@ -87,6 +90,9 @@ go run ./tools/reference-shared-acceptance decisions -workspace DIR [-out FILE]
 - `accept`: CLIからauthoritative sourceを更新する場合は、先に`review`で得た`reviewFingerprint`を`-expected-review-fingerprint`へ必ず渡します。同じ検査とReview Projectionを最初から作り直し、fingerprintが一致して受入検査も通った場合だけsourceを更新します。更新後はtoolを介さない共有loaderで再読込し、Previewが示した差分どおりか・Validationが通るか・派生物を決定論的に再生成できるかを確認します。一つでも満たさなければ元のsourceへ戻します。`-derived-out`にaccepted sourceから再生成したCanonical World JSONを書き出せます。
 - `reject`: authoritative sourceを変更せず、退けたcandidateをcontent-addressed Decisionとして`.tei/decisions/`へ記録します。staleなcandidateも退けられ、基準revisionとcurrent revisionの食い違いをDecisionへ残します。Decision ledgerはmanaged sourceではないためmodel revisionを変えません。Gate B / Gate Cのreference baselineへ記録する場合だけ`-allow-reference-baseline`が必要です。
 - `decisions`: accepted / rejected Decisionの記録を、現在のworkspaceと照合して出力します。workspace全体のrevision、Decisionが書いたsourceの有無・現在性、判断時に使ったEvidenceの現在性を別々に確認します。
+- `proposals`: マージ提案の記録台帳（`.tei/proposals/`）を読み出します。内容ハッシュとfile名の一致を検査し、改竄された記録は終了コード1で拒否します。台帳が空でも空のindexを返します（記録が無いことは答えであって失敗ではありません）。応答の`retention`は台帳の寿命についてこのReferenceが保証する3つの**挙動の事実**を述べます: **記録は時間や件数で自動的に失効しない**（`no-auto-expiry`）、**このReferenceに削除APIは無く**fileの削除は運用者の明示的な手作業（`deletion-is-manual`）、**記録の名前は内容のハッシュ**（`content-addressed`）。保持期間の方針は**別の欄**`retentionPolicy`で返します（**Owner判断2026-12-09: 無期限**＝`retention-period-indefinite`。決定台帳にも失効がなく、寿命をそろえた）。方針値を変えることはOwner判断の変更であり、挙動の事実と方針を混ぜないための欄分離です。
+- `record-proposal`: 保存したマージ提案1件（CLI封筒と素の`MergeResult`のどちらでも読めます）を`.tei/proposals/`へ内容アドレス・create-onlyで記録します。同じ提案を二度記録しても増えません。**版を記録しない提案は拒否します**（後から`tei three-element merge-currentness`で現在資格を問えないため）。`-proposal-claim`は`proposed`／`accepted-claimed`の閉集合で、**claimは申告であって検証された事実ではありません**。台帳はauthorityではなく、消しても受理状態もSourceも変わりません。
+- `map-resolution`: 解決済み候補を受理入力（`Candidate`）へ写します。呼び手の宣言JSON（`ResolutionDeclaration`: workspace版・base指紋・namespace・追加Dataごとのplacement）が必須——写す側は版を推測しません。baseの指紋は提案の記録と照合し、対応は「base-fingerprint-only」の検証範囲を明示してartifact Evidenceに記録します。`Operation`（14種類）で表せない差分が1件でもあれば**候補を出力せず**、`inexpressible`（category・id・reason）を終了コード1で返します。产出された候補は `review`／`accept` にそのまま渡せます（受理は既存契約のまま）。
 
 ### 人が読むReview Projection
 

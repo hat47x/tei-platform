@@ -31,6 +31,16 @@ export const CONTROL_KINDS = Object.freeze([
 // FIELD_ROLES is the closed set of non-plain roles a field can carry.
 export const FIELD_ROLES = Object.freeze(["detail-set", "detail-digest"]);
 
+// FACET_STATES is the closed set of attribute-contract states the Go derivation
+// emits. "not-declared" means no declaration exists; it is never "forbidden" and
+// must not be rendered as an empty value or a false flag.
+export const FACET_STATES = Object.freeze(["declared", "explicit-empty", "not-declared"]);
+
+// CHECK_ROLES is the closed set of roles an attribute check can carry: the rule
+// constrains the attribute's own value, or reads the attribute as its second
+// subject.
+export const CHECK_ROLES = Object.freeze(["constrains", "reads"]);
+
 // OPERATION_KINDS is the closed set of derived operation kinds.
 //
 // It is exactly what `internal/operations` builds an operation ID for:
@@ -38,17 +48,33 @@ export const FIELD_ROLES = Object.freeze(["detail-set", "detail-digest"]);
 // derivation emits a `retire` GAP for a lifecycle-declaring Data, not a delete
 // operation, and listing a kind nothing produces would make this list a claim
 // rather than a contract. A test reads both sources and fails if they disagree.
+// "command" is the declared-rule vocabulary (surface rule v2, W3): a declared
+// command with an unresolved effect is carried as a kind=command declared
+// operation, never as a write the panel offers to run. Listing a kind nothing
+// produces would make this list a claim rather than a contract. A test reads
+// both sources and fails if they disagree.
 export const OPERATION_KINDS = Object.freeze([
   "list",
   "read",
   "create",
   "update",
   "save_collection",
+  "command",
 ]);
 
 // AUTONOMY_CLASSES is the closed set the surface reports. "unattended" is a
 // classification of a derived operation, never a permission to run it.
-export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended"]);
+// "human-gated" is the class of an operation whose effects this rule does not
+// read (interaction hooks or commands): a person decides, and the unread
+// effects are reported as gaps.
+export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended", "human-gated"]);
+
+// ORIGINS is the closed set of operation origins the surface reports. A screen
+// that showed an origin outside it would invent a third state beside a derived
+// operation, a declaration and a declared replacement.
+export const ORIGINS = Object.freeze(["derived", "declared", "overridden"]);
+
+const ORIGIN_SET = new Set(ORIGINS);
 
 // WRITE_KINDS are the operation kinds that declare an effect. A derived
 // operation of one of these kinds must never be classified unattended.
@@ -87,6 +113,125 @@ function isWriteKind(kind) {
   return WRITE_KINDS.includes(kind);
 }
 
+function isFacetState(value) {
+  return FACET_STATES.includes(valueOf(value));
+}
+
+// facetReasonCodes reads a facet's reason codes (one code or a list) as strings.
+// The module does not keep a second copy of the closed code set: the Go side and
+// its design table own that vocabulary, and a screen that hardcoded it here would
+// make the two vocabularies drift.
+function facetReasonCodes(value) {
+  if (Array.isArray(value)) return value.map(valueOf).filter((code) => code.length > 0);
+  const code = valueOf(value);
+  return code ? [code] : [];
+}
+
+// fieldFacet validates one field's attribute contract and returns the parts a
+// screen may show, or problems. It copies the contract's values; every state,
+// reason code, limit and rule below is read from the facet, not recomputed.
+function fieldFacet(raw, name, problems) {
+  const facet = raw.attributeContract;
+  if (facet === null || facet === undefined) return null;
+  if (typeof facet !== "object" || Array.isArray(facet)) {
+    problems.push(`INVALID_ATTRIBUTE_CONTRACT:${name}`);
+    return null;
+  }
+  const initialValue = facet.initialValue && typeof facet.initialValue === "object" ? facet.initialValue : null;
+  if (!initialValue || !isFacetState(initialValue.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:initialValue`);
+  }
+  const selectionRange = facet.selectionRange && typeof facet.selectionRange === "object" ? facet.selectionRange : null;
+  if (!selectionRange || !isFacetState(selectionRange.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:selectionRange`);
+  }
+  const checks = facet.checks && typeof facet.checks === "object" ? facet.checks : null;
+  if (!checks || !isFacetState(checks.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:checks`);
+  }
+  const relatedUpdates = facet.relatedUpdates && typeof facet.relatedUpdates === "object" ? facet.relatedUpdates : null;
+  if (!relatedUpdates || !isFacetState(relatedUpdates.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:relatedUpdates`);
+  }
+  const editable = facet.editable && typeof facet.editable === "object" ? facet.editable : null;
+  if (!editable || typeof editable.editable !== "boolean") {
+    problems.push(`FACET_EDITABLE_INVALID:${name}`);
+  }
+  const required = facet.required && typeof facet.required === "object" ? facet.required : null;
+  if (!required || typeof required.required !== "boolean") {
+    problems.push(`FACET_REQUIRED_INVALID:${name}`);
+  }
+  const maxLength = selectionRange ? selectionRange.maxLength : null;
+  if (maxLength !== null && maxLength !== undefined && (!Number.isInteger(maxLength) || maxLength < 1)) {
+    problems.push(`FACET_MAX_LENGTH_INVALID:${name}`);
+  }
+  const checkRules = [];
+  for (const rule of Array.isArray(checks?.rules) ? checks.rules : []) {
+    if (!rule || typeof rule !== "object" || !valueOf(rule.id)) {
+      problems.push(`FACET_CHECK_RULE_INVALID:${name}`);
+      continue;
+    }
+    const role = valueOf(rule.role);
+    if (!CHECK_ROLES.includes(role)) problems.push(`FACET_CHECK_ROLE_UNKNOWN:${name}:${role}`);
+    checkRules.push({id: valueOf(rule.id), kind: valueOf(rule.kind), role});
+  }
+  const relations = [];
+  for (const relation of Array.isArray(relatedUpdates?.relations) ? relatedUpdates.relations : []) {
+    if (!relation || typeof relation !== "object" || !valueOf(relation.relation)) {
+      problems.push(`FACET_RELATION_INVALID:${name}`);
+      continue;
+    }
+    if (!isFacetState(relation.onDeleteState)) {
+      problems.push(`FACET_STATE_UNKNOWN:${name}:onDeleteState`);
+    }
+    relations.push({
+      relation: valueOf(relation.relation),
+      target: valueOf(relation.target),
+      cardinality: valueOf(relation.cardinality),
+      onDelete: valueOf(relation.onDelete),
+      onDeleteState: valueOf(relation.onDeleteState),
+      onDeleteReasonCodes: facetReasonCodes(relation.onDeleteReasonCode),
+    });
+  }
+  return {
+    derivation: {
+      state: isFacetState(facet.derivation?.state) ? valueOf(facet.derivation.state) : (problems.push(`FACET_STATE_UNKNOWN:${name}:derivation`), ""),
+      reasonCodes: facetReasonCodes(facet.derivation?.reasonCode),
+    },
+    initialValue: {
+      state: isFacetState(initialValue?.state) ? valueOf(initialValue.state) : "",
+      value: valueOf(initialValue?.value),
+      reasonCodes: facetReasonCodes(initialValue?.reasonCode),
+    },
+    required: {
+      required: Boolean(required?.required),
+      sources: strings(required?.sources),
+      reasonCodes: facetReasonCodes(required?.reasonCode),
+    },
+    editable: {
+      editable: Boolean(editable?.editable),
+      reasons: strings(editable?.reasons),
+      reasonCodes: strings(editable?.reasonCodes),
+    },
+    selectionRange: {
+      state: isFacetState(selectionRange?.state) ? valueOf(selectionRange.state) : "",
+      values: strings(selectionRange?.values),
+      maxLength: Number.isInteger(maxLength) && maxLength > 0 ? maxLength : null,
+      reasonCodes: strings(selectionRange?.reasonCodes),
+    },
+    checks: {
+      state: isFacetState(checks?.state) ? valueOf(checks.state) : "",
+      reasonCodes: facetReasonCodes(checks?.reasonCode),
+      rules: checkRules,
+    },
+    relatedUpdates: {
+      state: isFacetState(relatedUpdates?.state) ? valueOf(relatedUpdates.state) : "",
+      reasonCodes: strings(relatedUpdates?.reasonCodes),
+      relations,
+    },
+  };
+}
+
 // planOperationSurface groups the derived operations by their target so a reader
 // can see what one Data offers before choosing an operation. A gap keeps the
 // reason the derivation stated; the plan never fills one in.
@@ -98,6 +243,7 @@ export function planOperationSurface(surface) {
   if (valueOf(surface.effect) !== "read-only") problems.push("SURFACE_CLAIMS_EFFECT");
   const operations = Array.isArray(surface.operations) ? surface.operations : [];
   const gaps = Array.isArray(surface.gaps) ? surface.gaps : [];
+  const conflicts = Array.isArray(surface.conflicts) ? surface.conflicts : [];
 
   const byTarget = new Map();
   const seen = new Set();
@@ -121,10 +267,23 @@ export function planOperationSurface(surface) {
     seen.add(id);
     if (!OPERATION_KINDS.includes(kind)) problems.push(`UNKNOWN_OPERATION_KIND:${id}:${kind}`);
     if (!AUTONOMY_CLASSES.includes(autonomy)) problems.push(`UNKNOWN_AUTONOMY:${id}:${autonomy}`);
+    // The origin vocabulary is closed: a screen that shows an origin outside it
+    // would be inventing a third state beside "derived", "declared" and
+    // "overridden".
+    const origin = valueOf(operation.origin);
+    if (origin && !ORIGIN_SET.has(origin)) problems.push(`UNKNOWN_ORIGIN:${id}:${origin}`);
+    if (origin === "overridden" && !valueOf(operation.overriddenBy)) {
+      problems.push(`OVERRIDDEN_WITHOUT_DECLARATION:${id}`);
+    }
     // The invariant that makes the autonomy class readable: a kind that declares
     // an effect cannot be reported as running without a person.
     if (isWriteKind(kind) && autonomy === "unattended") {
       problems.push(`UNATTENDED_WRITE:${id}`);
+    }
+    // A declared command is human-gated: the surface has not resolved its
+    // effect, so the panel must never present it as running without a person.
+    if (kind === "command" && autonomy !== "human-gated") {
+      problems.push(`COMMAND_NOT_HUMAN_GATED:${id}`);
     }
     const effects = strings(operation.effects);
     if (isWriteKind(kind) && effects.length === 0) {
@@ -135,7 +294,8 @@ export function planOperationSurface(surface) {
       id,
       kind,
       target,
-      origin: valueOf(operation.origin),
+      origin,
+      overriddenBy: valueOf(operation.overriddenBy),
       autonomy,
       effects,
       inputs: strings(operation.inputs),
@@ -163,20 +323,68 @@ export function planOperationSurface(surface) {
     if (!gap.reason) problems.push(`GAP_WITHOUT_REASON:${gap.target}:${gap.kind}`);
   }
 
+  // A conflict is two declarations competing for one operation: the derived
+  // operation stays listed and the screen must be able to say that nobody chose
+  // between them. Dropping the conflicts would make the plan read as complete.
+  const plannedConflicts = conflicts
+    .filter((conflict) => conflict && typeof conflict === "object")
+    .map((conflict) => ({
+      application: valueOf(conflict.application),
+      target: valueOf(conflict.target),
+      kind: valueOf(conflict.kind),
+      detail: valueOf(conflict.detail),
+    }));
+  const surfaceApplication = valueOf(surface.application);
+  for (const conflict of plannedConflicts) {
+    if (!conflict.kind) problems.push(`CONFLICT_WITHOUT_KIND:${conflict.target}`);
+    if (!conflict.detail) problems.push(`CONFLICT_WITHOUT_DETAIL:${conflict.target}:${conflict.kind}`);
+    if (conflict.application && surfaceApplication && conflict.application !== surfaceApplication) {
+      problems.push(`CONFLICT_OUTSIDE_APPLICATION:${conflict.application}:${conflict.target}`);
+    }
+  }
+
   // The summary is a count the surface publishes. Recomputing it here is what
   // catches a summary that disagrees with the list a screen actually shows.
   const summary = surface.summary && typeof surface.summary === "object" ? surface.summary : null;
   if (summary) {
     const derived = operations.filter((operation) => operation && operation.origin === "derived").length;
+    const declared = operations.filter((operation) => operation && operation.origin === "declared").length;
+    const overridden = operations.filter((operation) => operation && operation.origin === "overridden").length;
     const unattended = operations.filter((operation) => operation && operation.autonomy === "unattended").length;
     if (summary.operations !== operations.length) problems.push("SUMMARY_OPERATION_COUNT");
     if (summary.derived !== derived) problems.push("SUMMARY_DERIVED_COUNT");
     if (summary.unattended !== unattended) problems.push("SUMMARY_UNATTENDED_COUNT");
     if (summary.gaps !== gaps.length) problems.push("SUMMARY_GAP_COUNT");
+    // The declaration counts are optional for a reader of an older surface, but
+    // when the surface states them a disagreement is reported.
+    if (typeof summary.overridden === "number" && summary.overridden !== overridden) {
+      problems.push("SUMMARY_OVERRIDDEN_COUNT");
+    }
+    if (typeof summary.declared === "number" && summary.declared !== declared) {
+      problems.push("SUMMARY_DECLARED_COUNT");
+    }
+    if (typeof summary.conflicts === "number" && summary.conflicts !== conflicts.length) {
+      problems.push("SUMMARY_CONFLICT_COUNT");
+    }
   }
 
   const limits = strings(surface.authorityLimits);
   if (!limits.includes(SURFACE_AUTHORITY_LIMIT)) problems.push("MISSING_AUTHORITY_LIMIT");
+
+  // The plan echoes only the summary fields the surface states, so an older
+  // surface without the declaration counts does not gain invented fields.
+  let plannedSummary = null;
+  if (summary) {
+    plannedSummary = {
+      operations: summary.operations,
+      derived: summary.derived,
+      declared: summary.declared,
+      unattended: summary.unattended,
+      gaps: summary.gaps,
+    };
+    if (typeof summary.overridden === "number") plannedSummary.overridden = summary.overridden;
+    if (typeof summary.conflicts === "number") plannedSummary.conflicts = summary.conflicts;
+  }
 
   return {
     ok: problems.length === 0,
@@ -185,15 +393,8 @@ export function planOperationSurface(surface) {
     application: valueOf(surface.application),
     targets,
     gaps: plannedGaps,
-    summary: summary
-      ? {
-          operations: summary.operations,
-          derived: summary.derived,
-          declared: summary.declared,
-          unattended: summary.unattended,
-          gaps: summary.gaps,
-        }
-      : null,
+    conflicts: plannedConflicts,
+    summary: plannedSummary,
     limits,
   };
 }
@@ -246,6 +447,13 @@ export function planOperationForm(form) {
     const readOnly = raw.readOnly === true;
     const key = raw.key === true;
     if (values.length > 0 && control === "checkbox") problems.push(`CHOICE_ON_BOOLEAN:${name}`);
+    const facet = fieldFacet(raw, name, problems);
+    if (facet) {
+      if (facet.selectionRange.values.length && JSON.stringify(facet.selectionRange.values) !== JSON.stringify(values)) {
+        problems.push(`FACET_VALUES_MISMATCH:${name}`);
+      }
+      if (facet.required.required !== required) problems.push(`FACET_REQUIRED_MISMATCH:${name}`);
+    }
     // Required applies to the entire detail set, not to a scalar widget.
     fields.push({
       name,
@@ -258,6 +466,19 @@ export function planOperationForm(form) {
       readOnly,
       key,
       values,
+      // The facet is the contract's own attribute contract. The screen reads the
+      // initial value, the declared width, the checks and the editability reasons
+      // from here; it does not recompute them from the flat flags.
+      facet,
+      initialValueHint: kind === "create" && facet &&
+        (facet.initialValue.state === "declared" || facet.initialValue.state === "explicit-empty")
+        ? facet.initialValue.value
+        : "",
+      maxLength: facet ? facet.selectionRange.maxLength : null,
+      checkIds: facet ? facet.checks.rules.map((rule) => rule.id) : [],
+      editableReasons: facet ? facet.editable.reasons : [],
+      editableReasonCodes: facet ? facet.editable.reasonCodes : [],
+      relatedUpdatesState: facet ? facet.relatedUpdates.state : "",
     });
   }
 
@@ -267,6 +488,16 @@ export function planOperationForm(form) {
   if (kind === "update" && !scopeDerived) {
     for (const field of fields) {
       if (!field.readOnly) problems.push(`EDIT_SCOPE_NOT_DERIVED:${field.name}`);
+    }
+  }
+
+  if (kind === "update" && scopeDerived) {
+    const allowed = new Set(strings(updateScope.attributes));
+    for (const field of fields) {
+      if (field.readOnly) continue;
+      if (field.key || field.role || !field.attribute || !allowed.has(field.attribute)) {
+        problems.push(`EDIT_OUTSIDE_SCOPE:${field.name}`);
+      }
     }
   }
 
@@ -390,19 +621,22 @@ function expectedScreenKind(kinds) {
   return "record";
 }
 
-// RUN_OUTCOME_WORDS is the closed set of outcome words a completed derived write
-// may report. The adapter answers with the capability's DECLARED word, so this
+// The outcome-word check is on the shape, not on a closed list: The adapter answers with the capability's DECLARED word, so this
 // list is deliberately not the adapter's defaults: it names the words the
 // reference contract actually uses (created/duplicate for create,
 // cancelled/conflict for update) plus the generic updated. A word outside this
 // set means the projection and the contract disagree and must be reported.
-export const RUN_OUTCOME_WORDS = Object.freeze([
-  "created",
-  "duplicate",
-  "updated",
-  "cancelled",
-  "conflict",
-]);
+// The renderer cannot know which words a capability declares - the Host derives
+// them from the declaration (see the write composition) and capabilityinvoke
+// checks the answer against that declaration before it reaches here. So a fixed
+// list would refuse a declared word the reference fixtures use (saved,
+// cancelled) and would grow every time a model names a new one. What the panel
+// can still assert is the shape: an outcome must be a non-empty declared-ish
+// token, and the run value carries the binding it belongs to, so a reader sees
+// exactly which contract answered.
+export function isPlausibleOutcomeWord(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9_-]*$/.test(value);
+}
 
 // planDerivedRun turns the Host's answer to ExecuteDerivedOperation into what a
 // panel shows.
@@ -447,7 +681,7 @@ export function planDerivedRun(response) {
   if (!binding) problems.push("RUN_WITHOUT_BINDING");
   if (!outcome) {
     problems.push("RUN_WITHOUT_OUTCOME");
-  } else if (!RUN_OUTCOME_WORDS.includes(outcome)) {
+  } else if (!isPlausibleOutcomeWord(outcome)) {
     // The contract's word is checked by capabilityinvoke before it reaches here;
     // a value outside this list means the letter of that check was satisfied
     // while the vocabulary moved, which is worth reporting rather than rendering.

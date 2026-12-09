@@ -30,6 +30,7 @@ const (
 	ManifestSchema      = "tei.codegen.manifest/draft.1"
 	InputRecordSchema   = "tei.codegen.input-record/draft.1"
 	InputRecordSchemaV2 = "tei.codegen.input-record/draft.2"
+	InputRecordSchemaV3 = "tei.codegen.input-record/draft.3"
 )
 
 //go:embed schema/*.schema.json

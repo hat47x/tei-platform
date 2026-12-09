@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/application"
 	"tei/internal/applicationview"
@@ -23,6 +27,7 @@ import (
 	"tei/internal/operations"
 	"tei/internal/periodstate"
 	"tei/internal/reportmedia"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/workspace"
 )
@@ -144,6 +149,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	commandID := fs.String("command", "", "command capability to plan")
 	execute := fs.Bool("execute", false, "reference execution of the planned command")
 	referenceStore := fs.Bool("reference-store", false, "with -execute, apply the declared effect to an in-memory reference store and run the after-change hooks; the store is not persistence")
+	postgresStore := fs.Bool("postgres-store", false, "with -execute, apply the declared effect to a real PostgreSQL database through the generic save mechanism; the database comes from TEI_COMMAND_STORE_PG_DSN")
 	periodStateFile := fs.String("period-state", "", "period state JSON for -execute")
 	operationLogFile := fs.String("operation-log", "", "write reference operation records as JSON")
 	lifecycleState := fs.String("lifecycle-state", "", "SQLite state file for restart-safe command lifecycle")
@@ -153,12 +159,20 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown, before running it under -lifecycle-owner and -lifecycle-generation")
 	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
 	reportFont := fs.String("report-font", "", "with -format pdf, a TrueType font file (.ttf) to embed for text the built-in faces cannot carry; the caller is responsible for the font license")
-	reportIssuedAt := fs.String("report-issued-at", "", "record the issuance of the rendered medium at this moment (RFC 3339); the issued bytes carry the issuance identity")
+	reportTemplatePlace := fs.String("report-template-place", "right", "how the declared XLSX template's fixed area pairs a label with its value: right fills the cell beside the label, below fills the cell under it")
+	reportIssuedAt := fs.String("report-issued-at", "", "record the issuance of the rendered medium at this moment (RFC 3339); the issued bytes carry the issuance identity and the face that carried the text")
+	reportDeliveryID := fs.String("report-delivery-id", "", "with -report-inquiry, the delivery whose outcome the inquiry asks about")
+	reportDeliveryChain := fs.String("report-delivery-chain", "", "with -report-inquiry, the file holding the recorded delivery chain (JSON)")
+	reportIssuanceChain := fs.String("report-issuance-chain", "", "with -report-inquiry, the file holding the recorded issuance chain (JSON)")
+	reportInquiry := fs.Bool("report-inquiry", false, "print the inquiry about one unconfirmed delivery instead of rendering a medium; needs -report-delivery-id, -report-delivery-chain and -report-issuance-chain")
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
 	fs.Var(&inputPairs, "input", "command input as name=value; repeatable")
 	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
+	// The inquiry is a print-out, not a render: it reads the delivery records a
+	// caller keeps and answers what is known. It needs no -workspace and no
+	// -pattern, so it runs before those guards and is checked here.
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "view")
@@ -169,6 +183,12 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	// Each guard names the flag that is wrong. One shared message over a chain of
 	// this length told a caller who had passed exactly one selector that they
 	// had passed more than one, which is the opposite of their argv.
+	if *reportInquiry {
+		if *reportDeliveryID == "" {
+			return fail("INVALID_ARGUMENT", "view -report-inquiry requires -report-delivery-id", 2)
+		}
+		return printDeliveryInquiry(out, *reportDeliveryID, *reportDeliveryChain, *reportIssuanceChain, fail)
+	}
 	switch {
 	case fs.NArg() != 0:
 		return fail("INVALID_ARGUMENT", "view does not take positional arguments", 2)
@@ -221,6 +241,22 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// html/print/xlsx/pdf worked for a shape that refuses them (#7043).
 		return fail("INVALID_ARGUMENT",
 			"view -format must be one of "+strings.Join(viewFormatsForShape(*patternID, *packageID, *commandID, *environmentID, *execute), ", "), 2)
+	}
+	// -report-template-place is an option of the declared XLSX template's fill:
+	// only the workbook medium has a fixed area whose convention it names, so
+	// accepting it with another format would silently drop it. The explicit set
+	// is watched because the default right is a value the flag also takes.
+	placeGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "report-template-place" {
+			placeGiven = true
+		}
+	})
+	if placeGiven && *format != reportmedia.FormatXLSX {
+		return fail("INVALID_ARGUMENT", "view -report-template-place requires -format xlsx", 2)
+	}
+	if placeGiven && *reportTemplatePlace != string(reportmedia.PlaceRight) && *reportTemplatePlace != string(reportmedia.PlaceBelow) {
+		return fail("INVALID_ARGUMENT", fmt.Sprintf("view -report-template-place must be right or below, not %q", *reportTemplatePlace), 2)
 	}
 
 	loaded, err := workspace.Load(*root)
@@ -288,6 +324,14 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// option, so no mode may accept it and drop it.
 		return fail("INVALID_ARGUMENT", newArgumentError("view requires -execute with -reference-store").Error(), 2)
 	}
+	if *postgresStore && !*execute {
+		return fail("INVALID_ARGUMENT", newArgumentError("view requires -execute with -postgres-store").Error(), 2)
+	}
+	if *postgresStore && *referenceStore {
+		// Two stores would mean two answers to "where did the change go". The
+		// caller chooses one, so the CLI refuses rather than picking one.
+		return fail("INVALID_ARGUMENT", newArgumentError("view accepts one of -reference-store and -postgres-store").Error(), 2)
+	}
 	if *commandID != "" {
 		if *format != "text" && *format != "json" {
 			return fail("INVALID_ARGUMENT", "view -command supports -format text or json", 2)
@@ -340,14 +384,50 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			referenceStoreInstance := command.NewMemoryStore()
 			var storeSnapshot command.StoreSnapshot
 			var executor command.Executor = command.ReferenceExecutor{World: loaded.World}
+			var postgresStoreInstance *saveunit.PostgresStore
 			if *referenceStore {
 				executor = command.ReferenceDataExecutor{World: loaded.World, Store: referenceStoreInstance}
+			}
+			if *postgresStore {
+				// The real database is named by an environment variable, never by
+				// an argument, so the connection string does not end up in a
+				// process list or a shell history.
+				dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
+				if dsn == "" {
+					return fail("INVALID_ARGUMENT", "TEI_COMMAND_STORE_PG_DSN must be set to use -postgres-store", 2)
+				}
+				db, err := sql.Open("pgx", dsn)
+				if err != nil {
+					return fail("COMMAND_FAILED", err.Error(), 1)
+				}
+				defer db.Close()
+				mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+				if err != nil {
+					return fail("COMMAND_FAILED", err.Error(), 1)
+				}
+				store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+				if err != nil {
+					return fail("COMMAND_FAILED", err.Error(), 1)
+				}
+				postgresStoreInstance = store
+				executor = command.PostgresDataExecutor{World: loaded.World, Store: store}
 			}
 			invoker := command.Invoker{
 				Authorizer: command.ReferenceAuthorizer{},
 				World:      loaded.World,
 				Executor:   executor,
 				UnitOfWork: &command.MemoryUnitOfWork{},
+			}
+			if *postgresStore {
+				// The response must say "persisted" only when a read saw the
+				// row, so the real-database path observes the stored resource
+				// after the commit. Without this the CLI would report a durable
+				// write as "not-applicable persistence", which is false.
+				invoker.DurableStore = true
+				invoker.PersistenceObserver = command.PostgresPersistenceObserver{
+					World: loaded.World,
+					Store: postgresStoreInstance,
+				}
 			}
 			if len(allowedCapabilities) > 0 {
 				authorizer := make(command.AllowListAuthorizer, 0, len(allowedCapabilities))
@@ -543,7 +623,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				if err != nil {
 					return fail("VIEW_FAILED", err.Error(), 1)
 				}
-				return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
+				return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 			}
 			return writeBrowseReadText(out, browse)
 		}
@@ -578,7 +658,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
-			return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
+			return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 		}
 		return writeDestinationReadText(out, result)
 	}
@@ -642,6 +722,30 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
+		// The template check runs before the render: a required field the
+		// document does not carry would print as missing, and a reader could not
+		// tell a business gap from a forgotten fetch. The check names the fields
+		// instead, and the caller decides whether to render anyway.
+		//
+		// The check runs only when the asset's semantics can actually be read.
+		// A missing asset, or one whose bytes cannot be read here, is not a
+		// licence question: the semantics are an extra statement about the
+		// layout, and their absence stops nothing.
+		if document.Source.Template != nil && !document.Source.Template.Missing {
+			assetPath := filepath.Join(*root, document.Source.Template.Path)
+			content, err := os.ReadFile(assetPath)
+			if err == nil {
+				semantics, err := reportmedia.TemplateSemanticsOf(*document.Source.Template, content)
+				if err == nil {
+					check := reportmedia.CheckTemplate(document, semantics)
+					if !check.OK() {
+						return fail("VIEW_FAILED",
+							"the template requires "+strings.Join(check.Missing, ", ")+
+								" which the report does not carry", 1)
+					}
+				}
+			}
+		}
 		layout := reportmedia.LayoutOptions{Book: *reportBook}
 		if *reportFont != "" {
 			if *format != "pdf" {
@@ -655,7 +759,21 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			layout.Font = fontBytes
 		}
-		rendered, err := reportmedia.RenderWithOptions(context.Background(), document, *format, layout, reportmedia.DefaultMaxBytes)
+		var rendered reportmedia.Rendered
+		handled := false
+		if *format == reportmedia.FormatXLSX {
+			var filled []byte
+			filled, handled, err = renderXLSXIntoDeclaredTemplate(document, *root, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
+			if handled && err != nil {
+				return fail("VIEW_FAILED", err.Error(), 1)
+			}
+			if handled {
+				rendered = reportmedia.Rendered{Bytes: filled, MediaType: reportmedia.MediaTypeXLSX, Format: reportmedia.FormatXLSX}
+			}
+		}
+		if !handled {
+			rendered, err = reportmedia.RenderWithOptions(context.Background(), document, *format, layout, reportmedia.DefaultMaxBytes)
+		}
 		// The three refusals name different fixes: an unusable font file, a
 		// character the face does not carry, and anything else.
 		switch {
@@ -684,7 +802,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
-			content = append(issuanceEnvelope(issuance), content...)
+			content = append(issuanceEnvelope(issuance, rendered.Face), content...)
 		}
 		if _, err := out.Write(content); err != nil {
 			return 2, err
@@ -890,6 +1008,17 @@ func writeDestinationReadText(out io.Writer, read destinationRead) (int, error) 
 	sort.Strings(notAsked)
 	for _, rule := range notAsked {
 		if _, err := fmt.Fprintf(out, "%s not-asked (%s)\n", rule, read.NotAsked[rule]); err != nil {
+			return 2, err
+		}
+	}
+	// A decision table this read did not apply is stated, with the reason a
+	// reader can act on. The skip itself is not a failure; saying nothing would
+	// read as "this decision agreed with the rows" (§84).
+	notApplied := make([]destinationDecisionNotApplied, 0, len(read.DecisionNotApplied))
+	notApplied = append(notApplied, read.DecisionNotApplied...)
+	sort.Slice(notApplied, func(i, j int) bool { return notApplied[i].Operator < notApplied[j].Operator })
+	for _, table := range notApplied {
+		if _, err := fmt.Fprintf(out, "decision %s not-applied (%s)\n", table.Operator, table.Reason); err != nil {
 			return 2, err
 		}
 	}

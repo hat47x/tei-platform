@@ -1,0 +1,11 @@
+workspace: template_fill
+formatVersion: 1
+languages:
+  - tei.authoring/v1
+sources:
+  - semantic
+  - applications
+  - databases
+  - environments
+  - plugins
+  - templates

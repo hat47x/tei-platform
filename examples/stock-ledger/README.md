@@ -18,6 +18,7 @@
 | `stock.stock_item.on_hand_non_negative` | 手持ちは負でない（0 は許す） | 行 |
 | `stock.movement.quantity_positive` | 入出庫の数量は正（0 は許さない） | 行 |
 | `stock.warehouse.stock.sku_unique` | 一つの倉庫の中で SKU は重複しない | 関係全体 |
+| `stock.stock_count.counted_quantity_non_negative` | 棚卸の実地数量は負でない（0 は空の棚という事実で受理） | 行 |
 
 `on_hand_non_negative` は、`positive` 述語ではなく、**宣言した Operator** `stock.non_negative` と、その実装 `tei.number.non-negative` の選択で表現する。`positive` は「0 より大きい」であり、手持ち 0 を不成立にしてしまうため使わない。
 
@@ -44,6 +45,8 @@ rule stock.stock_item.on_hand_non_negative:
 **これは製品の制約から来ている。** `tei validate` は、Application が使う規則が、その Application のすべての header-detail Binding の関係から答えられることを要求する（`HEADER_DETAIL_BINDING_RULE_OTHER_RELATION`）。一つの Application に両方の関係を入れると、どちらかの規則が他方の関係では答えられないと判定される。規則の対象関係ごとに Application を分けるのが、現在の標準機構での正しい形である。
 
 ## 一覧（browse）と明細（header-detail）
+
+棚卸も同じ形で読める。\stock_ledger.stock_counts_list\ は \stock.stock_count\ の一覧で、\stock_ledger.stock_counts\（\ORDER BY counted_on, stock_count_id\）を倉庫ごとに読む。実PostgreSQLの受入は \cmd/tei\ の DSN ゲート試験（\TestStockCountListReadsRealPostgresThroughTheProductCLI\）が確かめる：Seed の棚卸 201（SKU-A、135）と 202（SKU-B、0）が同日のID順に返り、coverage は \partial\、入出庫と在庫行の規則は otAsked\ に理由付きで出る。棚卸の無い倉庫は空の一覧を返し、関係全体の主張はしない。
 
 同じ入出庫を、二つの Pattern 種別で読む。
 
@@ -99,6 +102,7 @@ effect-rule stock.movement.records_on_hand {
 
 - `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
 - `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
+- `tei data-linkage -workspace examples/stock-ledger` → 別名 `stock` が `stock.movement`・`stock.stock_item` の2つのDataに届き、**選ばれているProviderとそれを選んだenvironment**を返す。`host`・`reachable` は `not-derived` のままである（宣言は格納先とProviderを述べるが、そのinstanceを提供するhostも到達性も述べていない）。
 
 **実PostgreSQLで確かめた書込み**は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) にある。記録と現在高の更新は同じトランザクションで行われ、片方だけが残ることはない。引出が在庫を超えるときと、在庫にないSKUの入出庫のときは**記録も現在高も残らない**（拒否が全体を取り消す）。
 
@@ -168,10 +172,4 @@ DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `
 - **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
 - **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
 - **棚卸（stock_count）の記録と訂正**: 宣言だけがあって使われていなかった。棚卸を記録する能力（`stock.stock_count.record`）と、現在高を訂正する能力（`stock.stock_item.adjust_to_count`）、両者をつなぐ effect rule（`stock.stock_count.adjusts_on_hand`、`in-transaction`・`on-failure reject`）を足した。実PostgreSQLで確かめた書込みは [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「棚卸（stock count）も同じ形で書ける」にある。**訂正は同じ取引の中で行われる**: 棚卸を記録すれば現在高は実地に揃い、拒否されれば記録も現在高も残らない。実測では、数量97の棚卸で現在高が 100→97、数量0の棚卸で 97→0 に動くことを、独立した読み取りで確かめた。
-- **引当（reserved）は意図的に動かさない。** 引当は受注や出荷指示のような上位の業務が「この数量を確保する」と決めることであり、在庫台帳はその結果を記録する側である。引当を動かす能力を在庫台帳に置くと、上位の業務との契約を在庫台帳が持ち始める。また、`on_hand` は入出庫の記録から動くが、`reserved` を動かす記録はまだ宣言されていない。能力を足すなら、引当を確保・解放する業務能力（受注の側）と、その結果として在庫行を更新する能力の二つが必要になり、在庫台帳単独では完結しない。したがって `reserved` は「読めるが、動かす能力はない」という状態のまま残し、ここでその理由を記録する。
-
-## この例を作る中で直した製品側の不足（PR #6817）
-
-- **browse Query の宣言型入力が束縛できなかった。** `internal/driver` の browse 経路は入力を `std.datetime`・`std.date` の**型名の完全一致**でしか束縛せず、Workspace が宣言した型（`stock.warehouse_id` = `std.identifier` の別名）を拒否していた。整数で表される値を整数として受け取れるようにした。宣言した型の意味は変えていない。
-- **CLI の入力値の束縛が型名の対応表だった。** `cmd/tei` の browse 読み取りは、入力の型を Persistence Mapping の storage（int64・date・datetime・varchar）へ辿って値を読むようにした。header-detail の経路が既に使っている規則と同じであり、Workspace ごとの型名を CLI が知る必要がない。
-
+- **引当（reserved）を動かす能力を足した（Issue #6085 の決着）**: `stock.reservation.place`（確保）・`stock.reservation.release`（解放）を宣言し、`stock.reservation` を Data として持つ。**待ちの方針**: 在庫不足でも受注を成立させる——空きが足りない引当は `waiting`（引当待ち）として記録され、拒否されない。**排他の単位は配備の選択**（`stock_config` の1行で切り替える）: `row` なら空きはその倉庫の行そのもの（`FOR UPDATE`）、`product` なら商品全体が一つの繋ぎで（取引スコープのアドバイザリロック）、倉庫の昇順で在庫を割り当てる。単位の違いは**結果に現れる**: 空の倉庫宛の受注は、行単位では waiting、商品単位では別倉庫の在庫から placed になる。**待ちの消化は受付順**（reservation_id 昇順）で、空きが足りない引当に当たったらそこで止める（後の小さい引当を追い越さない）。消化は入荷の**同じ取引の中**で行う（effect rule `stock.movement.fulfills_waiting`、`in-transaction`・`on-failure reject`）。実PostgreSQLでの同時実行の実測は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「引当（reservation）」にある。

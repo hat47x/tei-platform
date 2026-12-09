@@ -55,6 +55,32 @@ const (
 	// FigureSequence draws nodes in an order along one axis. It cannot show
 	// branching without loss.
 	FigureSequence Figure = "sequence"
+	// FigureFlow draws directed flow forward only: branching and merging are
+	// fine, but a second edge between the same two nodes in the opposite
+	// direction cannot be drawn on one flow axis, so it is named as a loss
+	// instead of being drawn as a second line.
+	FigureFlow Figure = "flow"
+	// FigureState draws a state-transition view: nodes are states, edges are
+	// transitions labeled by their event (the relation). Self-transitions are
+	// legitimate in a statechart and are drawn; several different events
+	// between the same pair of states are drawn as separate transitions. What
+	// it cannot show is a transition without an event: a statechart arc that
+	// names no event is not a transition anyone can fire.
+	FigureState Figure = "state"
+	// FigureMap draws subjects at positions declared in a coordinate reference
+	// system. The figure itself claims where each subject is: the position
+	// comes from the caller's declaration, never from a layout algorithm or a
+	// guess. A subject the caller declared no position for cannot be shown, so
+	// it is named as a position-missing loss by the geo layout, and the map is
+	// drawn faithfully only there.
+	FigureMap Figure = "map"
+	// FigureTimeSeries draws subjects at instants declared on one time axis.
+	// The figure claims when each subject is: the instant comes from the
+	// caller's declaration under a declared clock, never from the key order or
+	// a layout's guess. A subject the caller declared no instant for cannot be
+	// shown, so it is named as a time-missing loss by the timeline layout, and
+	// the view is drawn faithfully only there.
+	FigureTimeSeries Figure = "time-series"
 )
 
 // LossCode names why a figure could not represent something. The set is closed
@@ -79,6 +105,26 @@ const (
 	LossTruncated LossCode = "truncated"
 	// LossNodeLimit: the figure can draw at most this many nodes.
 	LossNodeLimit LossCode = "node-limit"
+	// LossBackEdge: a flow draws one direction per pair of nodes; this edge
+	// runs against a direction the flow already shows.
+	LossBackEdge LossCode = "back-edge"
+	// LossTransitionWithoutEvent: a state figure draws transitions, and a
+	// transition names the event that fires it; an edge whose relation is
+	// empty has no event to draw.
+	LossTransitionWithoutEvent LossCode = "transition-without-event"
+	// LossPositionMissing: a map draws subjects at declared positions, and a
+	// subject the caller declared no position for cannot be shown. The loss is
+	// raised by the geo layout, which is the layout a map is drawn faithfully
+	// by; the affected subject keeps its place in the projection and is named
+	// here instead of being placed at an invented coordinate.
+	LossPositionMissing LossCode = "position-missing"
+	// LossTimeMissing: a time-series draws subjects at declared instants, and
+	// a subject the caller declared no instant for cannot be shown. The loss
+	// is raised by the timeline layout, which is the layout a time-series is
+	// drawn faithfully by; the affected subject keeps its place in the
+	// projection and is named here instead of being placed at an invented
+	// moment.
+	LossTimeMissing LossCode = "time-missing"
 )
 
 // Loss is one thing the chosen figure cannot show. It names the affected
@@ -481,6 +527,35 @@ func buildEdges(figure Figure, edges []modelref.Edge, nodes []Node) ([]Edge, []L
 				continue
 			}
 			seenPair[from+"|"+to] = true
+		case FigureFlow:
+			// A flow shows one direction per pair: branching and merging are
+			// fine, but a second edge between the same two nodes in the
+			// opposite direction cannot share the flow axis, so it is named
+			// rather than drawn as a second line. The lookup reads the forward
+			// mark of the reverse pair, so whichever of the two arrives first
+			// is drawn and the other is the back edge.
+			if seenPair["fwd:"+to+"|"+from] {
+				losses = append(losses, Loss{Code: LossBackEdge, At: at, Detail: "the flow already shows " + to + " -> " + from})
+				continue
+			}
+			seenPair["fwd:"+from+"|"+to] = true
+		case FigureState:
+			// A state figure draws transitions, and a transition names the
+			// event that fires it. An edge whose relation is empty has no
+			// event to draw, so it is named rather than drawn as an arc that
+			// nobody can fire. Self-transitions are legitimate in a
+			// statechart and are drawn; several different events between the
+			// same pair of states are drawn as separate transitions, so only
+			// an identical pair+event repeat is a parallel loss.
+			if edge.Relation == "" {
+				losses = append(losses, Loss{Code: LossTransitionWithoutEvent, At: at, Detail: "a transition names the event that fires it; this edge names none"})
+				continue
+			}
+			if seenPair["tr:"+from+"|"+to+"|"+edge.Relation] {
+				losses = append(losses, Loss{Code: LossParallelEdge, At: at, Detail: "the transition " + from + " -> " + to + " on " + edge.Relation + " is already drawn"})
+				continue
+			}
+			seenPair["tr:"+from+"|"+to+"|"+edge.Relation] = true
 		default:
 			if from == to {
 				losses = append(losses, Loss{Code: LossSelfEdge, At: at, Detail: "the figure does not draw an edge from a node to itself"})
@@ -541,7 +616,7 @@ func mostCommonRelation(edges []modelref.Edge, shown map[modelref.Key]string, sh
 // Figures is the closed set of figures, advertised so a caller can list them
 // instead of keeping a second copy. A new figure must be added here and to
 // validFigure together; a test keeps the two in agreement.
-var Figures = []Figure{FigureNetwork, FigureHierarchy, FigureMatrix, FigureTable, FigureSequence}
+var Figures = []Figure{FigureNetwork, FigureHierarchy, FigureMatrix, FigureTable, FigureSequence, FigureFlow, FigureState, FigureMap, FigureTimeSeries}
 
 // ValidFigure reports whether a figure is in the closed set. A CLI or a Host
 // adapter must check this before reading a Workspace, so an unknown figure is
@@ -564,7 +639,7 @@ func validFigure(figure Figure) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("graphview: unknown figure %q; supported figures are network, hierarchy, matrix, table, sequence", figure)
+	return fmt.Errorf("graphview: unknown figure %q; supported figures are network, hierarchy, matrix, table, sequence, flow, state, map, time-series", figure)
 }
 
 func sortLosses(losses []Loss) {

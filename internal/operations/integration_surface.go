@@ -36,6 +36,15 @@ const IntegrationBehaviourNotDerived = "not-derived"
 type IntegrationSurface struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Effect        string `json:"effect"`
+	// Application is the requested -application filter, echoed so the document
+	// states which narrowing produced it. It is absent when no filter was given.
+	Application string `json:"application,omitempty"`
+	// ApplicationFound states whether the requested application ID is declared
+	// in the Workspace. It is absent when no filter was given. With a filter it
+	// is always present: false means the name is not declared, so an empty
+	// document reads as "nothing was narrowed to" rather than "this
+	// application declares nothing here".
+	ApplicationFound *bool `json:"applicationFound,omitempty"`
 	// WorldFingerprint and ModelRevision identify the reading.
 	WorldFingerprint string `json:"worldFingerprint,omitempty"`
 	ModelRevision    string `json:"modelRevision,omitempty"`
@@ -84,8 +93,24 @@ type IntegrationDelivery struct {
 type IntegrationGap = ProjectionGap
 
 // IntegrationDeclarations counts the declarations this projection read.
+// IntegrationDeclarations counts the declarations this projection read.
+//
+// Every counter here pairs with a list on the surface, so a reader can check the
+// number against the entries rather than trusting it. EffectRules is the total
+// read; Connections and UnattributedRules split that total, and
+// connections + unattributedRules must equal effectRules because every rule is
+// either attributed to a declared capability or named as unattributed.
 type IntegrationDeclarations struct {
-	EffectRules       int `json:"effectRules"`
+	EffectRules int `json:"effectRules"`
+	// Connections counts the rules projected as connections. It pairs with
+	// surface.connections.
+	Connections int `json:"connections"`
+	// UnattributedRules counts the rules whose trigger capability the World does
+	// not declare. It counts RULES, not gap entries: one such rule can add two
+	// entries (an unknown trigger and an unknown effect target), so this number
+	// pairs with the count of distinct subjects in surface.unattributedRules,
+	// not with its length.
+	UnattributedRules int `json:"unattributedRules"`
 	WithViaCapability int `json:"withViaCapability"`
 	PerConnection     int `json:"perConnection"`
 }
@@ -123,10 +148,12 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 	appCapabilities := capabilities
 	if applicationFilter != "" {
 		appCapabilities = capabilitiesOfApplication(world, core.CanonicalID(applicationFilter))
+		found := ApplicationDeclaredInWorld(world, core.CanonicalID(applicationFilter))
+		out.Application = applicationFilter
+		out.ApplicationFound = &found
 	}
 
 	rules := allEffectRules(world)
-	out.Declarations.EffectRules = len(rules)
 
 	for _, rule := range rules {
 		if applicationFilter != "" {
@@ -134,7 +161,19 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				continue
 			}
 		}
+		// Count the rule only once it is actually reported on. Counting before the
+		// filter would make EffectRules include rules the answer never mentions,
+		// which breaks the identity connections + unattributedRules == effectRules
+		// as soon as a filter narrows to an application that uses fewer rules: the
+		// total would keep the unfiltered number while its parts covered only the
+		// filtered ones. A total that cannot be reconciled with its parts is the
+		// defect this projection's counters exist to prevent.
+		out.Declarations.EffectRules++
 		if _, ok := capabilities[rule.OnCapability]; !ok {
+			// This rule is unattributed. Count it once even though it may add two
+			// gap entries below (unknown trigger AND unknown effect Data): the
+			// counter pairs with rules, not with gap entries.
+			out.Declarations.UnattributedRules++
 			out.UnattributedRules = append(out.UnattributedRules, IntegrationGap{
 				Subject: string(rule.ID),
 				Reason:  "unknown-trigger",
@@ -198,6 +237,7 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				Detail:  "the rule declares an effect on " + string(rule.EffectData) + ", which the World does not declare as Data",
 			})
 		}
+		out.Declarations.Connections++
 		out.Connections = append(out.Connections, connection)
 		out.Declarations.PerConnection++
 	}

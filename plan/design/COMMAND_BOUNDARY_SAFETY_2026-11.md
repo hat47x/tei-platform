@@ -4,6 +4,26 @@
 - 関連: [#2996](https://github.com/hat47x/tei-platform/issues/2996)、[#2997](https://github.com/hat47x/tei-platform/issues/2997)、[#2999](https://github.com/hat47x/tei-platform/issues/2999)
 - 対象コード: `internal/command/invoke.go`、`internal/command/safety_test.go`、`cmd/tei/cli_view.go`、`internal/studiohost/command.go`
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. なぜ必要か](#1-なぜ必要か)
+- [2. 判断したこと](#2-判断したこと)
+- [3. 変更後の検査順](#3-変更後の検査順)
+- [4. 具体例](#4-具体例)
+- [5. 根拠](#5-根拠)
+- [6. `committed` と `persisted` の分離（#2998 追記）](#6-committed-と-persisted-の分離2998-追記)
+- [7. 効果を宣言しないCommandの `appliedUnobserved`（#3068 追補）](#7-効果を宣言しないcommandの-appliedunobserved3068-追補)
+- [8. 宣言効果を報告しないExecutorの記録（#2996 追補）](#8-宣言効果を報告しないexecutorの記録2996-追補)
+- [9. 永続化の観測（`persistence`）と `persisted`（#2998 追補）](#9-永続化の観測persistenceと-persisted2998-追補)
+- [10. どの認可判断で実行したかを応答に載せる（#2997 追補）](#10-どの認可判断で実行したかを応答に載せる2997-追補)
+- [11. この文書が主張しないこと](#11-この文書が主張しないこと)
+- [8. 実Provider経路での `committed` の候補（未採用）](#8-実provider経路での-committed-の候補未採用)
+- [11. 資源の現在値の観測（追記）](#11-資源の現在値の観測追記)
+- [12. Executorの取引参加を契約に含めない（#2996 追補）](#12-executorの取引参加を契約に含めない2996-追補)
+- [13. 確定結果と再送の実装仕様（2026-11-11）](#13-確定結果と再送の実装仕様2026-11-11)
+
 ## 1. なぜ必要か
 
 Command境界は「宣言」と「実行」の間に立つ。これまでは、呼出し側が`Authorizer`や`PeriodState`を設定し忘れると、検査を省いて実行する既定だった。また、Executorが宣言外の効果を返した場合、境界はそれを「拒否」としてLifecycleへ渡していた。

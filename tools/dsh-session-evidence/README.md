@@ -48,6 +48,26 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   --task-file <participant task>
 ```
 
+### `collect-session.mjs` を直接使う
+
+```sh
+node tools/dsh-session-evidence/collect-session.mjs <session.v4.jsonl.zstd|dir> \
+  [-o out.json] [--task-file <task>] [--fail-on <key>=<max>[,<key>=<max>...]]
+```
+
+`--fail-on` は、**測った値が宣言した上限を超えたら非ゼロで終わる**ようにします。観測しただけのパターンを、繰り返しの測定で**自動の検査**にするための道具です。
+
+| 指定 | 何を数えるか |
+| --- | --- |
+| `errors` / `errorCount` | 結果がエラーだったcallの件数 |
+| `unknownTools` | 未知のtool名の件数（合計） |
+| `missingArgs:<tool>` | そのtoolが必須引数の欠落で拒否された件数 |
+| それ以外の語 | `errorFamilies` の**接頭辞一致**の合計（数字は伏せ済み） |
+
+終了コードは `0`（すべて上限内）、`1`（1つ以上超過。超過した指定をstderrに名指し）、`2`（`<key>=<max>` として読めない指定、または負・非数値の上限）。**上限ちょうどの件数は収まります**（超えたときだけ失敗）。数える元は要約が報告する集計と同じなので、要約と`--fail-on`が別の数を数えることはありません。
+
+**存在しない語を書いても失敗しません**（どのfamilyにも一致せず0件になるため）。指定する語は要約に出るfamily名で綴ってください。
+
 ## 回帰テストが守るもの（合成fixture）
 
 - **全frame展開**: 連結zstd frameのうち先頭だけを展開する単一frame復号は
@@ -71,7 +91,7 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
 - **承認の理由**: `approval/asked` の `reason` は**依頼者自身の説明**で、「なぜその権限が要るか」を述べる。実測（2026-12-01、`session-cb952526` の seq 425、**189バイト**）: `escalate sandbox to danger-full-access: Issue #2016の作業を隔離ブランチで進めるため、リポジトリの.git参照とworktree管理領域への書き込みが必要です。`**「承認された」だけを残すと、正当な昇格と説明できない昇格をレビューで区別できない。** `approvalEvidence` は `reason` とそのバイト数を記録し、`reason` が無い要求は `null` として残す（黙って落とすと「きれいな承認」に見える）
 - **権限変更の帰属**: セッション途中の `danger-full-access` 昇格は、3つのモードイベント（`permission/preset`・`sandbox/mode`・`approval/policy`）が**何が変わったか**を言うが、**誰が頼んだか**を言わない。実測（2026-12-01、`session-cb952526`）: seq 425 `approval/asked` → 426 `allowed-once`（1回の `worktree add`）、seq 434 `command/run` が `name: permission`・`source.kind: user`・args `danger-full-access`、435/436/437 で3つが同時に反転、438 でモデルへ通知。収集は `permissionCommands`（誰が・何を）・`approvalEvidence`（asked→decided の対と outcome）・`policyNotifications` を記録する。**モードの変化だけを残すと、レビューで「誰が許可したか」を言えない**
 - **prunerの再記録**: DSHの pruner が長い結果の中央を差し替えると、**同じ `msgId` の結果が2回記録される**（1回目は原長、2回目は `[... tool result middle pruned ...]` 入り）。実測（2026-12-01、`session-cb952526`）では**43 call id** が2件の結果を持ち、2件目は**先頭4,096文字と末尾1,024文字が同じ切断版**だった。収集は**最初の記録（完全版）を保持**し、同じidを `duplicateResultCallIds` として報告する（`callResultCountMatch` は false になる）。**「最後を保持」に変えると切り詰め版だけが残る**ので、`collect-session.test.mjs` がその向きを固定する。実測では `toolResults - toolCalls` が `duplicateResultCallIds` の件数と**5セッションすべてで一致**した（43=43・44=44・34=34・33=33・25=25）
-- **エラーは率ではなく型で見る**: 5セッション **62,754 call** の実測では、エラー結果は **697件（1.1%）** で、率だけ見ると健全に見える。1セッション分（343件）を内容で分類すると **246件（71.7%）が「読まずに編集」**（`cannot modify ...: file has not been read`）、21.0% がその他、3.2% が実行ファイルの誤り（`powershell.exe` の ENOENT）、2.3% が引数の型違い、1.7% が編集対象の文字列不一致だった（2026-12-04）。**率を下げるには型を数える**。`calls` は `resultIsError`・`suspectedTruncation`・`argumentsParseError`・`resultReceived` を持つので、分類はそこから始められる（引数の中身は持たないため、型の判定には結果本文が要る） | **収集側が分類を担うようになった**（2026-12-06）: エラー結果の**最初の1行**を `errorHead` として各 call に残し、数字を N へ置き換えた keyed 集計を `errorFamilies` として出力する。これで型の判定に生セッションログが要らなくなる。ただし数字の置換は**同一の失敗**しか1つにまとめない（`a.go` と `b.go` は別family）。パス違いを1つに纏めたいときは分類側で名前を正規化する
+- **エラーは率ではなく型で見る**: 5セッション **62,754 call** の実測では、エラー結果は **697件（1.1%）** で、率だけ見ると健全に見える。1セッション分（343件）を内容で分類すると **246件（71.7%）が「読まずに編集」**（`cannot modify ...: file has not been read`）、21.0% がその他、3.2% が実行ファイルの誤り（`powershell.exe` の ENOENT）、2.3% が引数の型違い、1.7% が編集対象の文字列不一致だった（2026-12-04）。**率を下げるには型を数える**。`calls` は `resultIsError`・`suspectedTruncation`・`argumentsParseError`・`resultReceived` を持つので、分類はそこから始められる（引数の中身は持たないため、型の判定には結果本文が要る） | **収集側が分類を担うようになった**（2026-12-06）: エラー結果の**最初の1行**を `errorHead` として各 call に残し、数字を N へ置き換えた keyed 集計を `errorFamilies` として出力する。これで型の判定に生セッションログが要らなくなる。ただし数字の置換は**同一の失敗**しか1つにまとめない（`a.go` と `b.go` は別family）。パス違いを1つに纏めたいときは分類側で名前を正規化する | **必須引数の欠落は専用集計 `missingArgs` にある**（2026-12-06 追加）: `Error: invalid arguments: missing required property "command"` のように拒否された呼び出しを**ツールと欠けている引数**で数える。実測（2026-12-07、4セッション・11,774 call）では **211件**がこの型で、**196件が1セッション**に集中していた。この型は「拒否されたまま、形の同じ呼び出しを繰り返す」状態で起きるので、数えて見えるようにする。`edit`/`content`・`ask_user_question` 系も同じ map に入る。なお type 違い（`timeoutMs` must be a number）は別の問いなので、この map には入らない
 - **誤ったTool名**: 存在しないToolを呼ぶと `Error: unknown tool "X"` が返り、
   1往復を空費する。結果本文から名前を取り出し、`unknownToolNames` として
   **名前ごとに数える**（集計だけでは、どの綴りが繰り返されているか分からない）。
@@ -110,6 +130,53 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   `&&`・`||`の右側は左の成否で実行されない（実行されなかった場合も1件と数える）、
   `|`の両側で別のCLIを起動する形も2件と数える。引用符の中のTEI（引数の文字列）は
   トークン化で区切りにならないため、`echo`等の印刷命令以外の引数に現れる形は未対応
+
+## 測定サイクル（`measure-cycle.mjs`、2026-12-09）
+
+複数の Session ログを1つのサイクル要約へ集約する。2026-12-01〜08 の測定サイクル
+（索引 §4 の実測行のもとになったデータ）は使い捨てスクリプトで集計していたので、
+**どのエージェントでも同じ測定を回せる形**にした。
+
+```
+node measure-cycle.mjs <session-dir>... | --auto [--active-within <min>] [--limit <n>] [--cwd-substring <s>] [-o out.json] [--fail-on "<key>=<max>[,...]"]
+```
+
+- 入力は Session ログ（`session.v4.jsonl.zstd`）かその親ディレクトリ。**収集済みの
+  出力 JSON を入力にしない**（decode できないので総数が 0 になる。誤用に気づけるよう
+  セッション数と call 総数を出力で必ず確認する）
+- 1セッションあたりの集計は `collect-session.mjs` と**同じ `collectSession`** を使うので、
+  サイクルと単一収集が同じセッションについて食い違うことはない
+- 出力: `sessions`（1セッションごとの calls/errors/errorRate/unknownTools/
+  duplicateScanExecutions）と `totals`、そして 4つの集計
+  （`unknownToolNames`・`errorFamilies`・`missingArgs`・`duplicateScanUses`）
+- **`--auto`** は Session パスを手で渡さない代わりに、`$DSH_HOME/sessions/<cwd>/session-<id>/`
+  のレイアウトを走査し、**ログの mtime が Window 内（既定4時間）の最新 N 件（既定4）**を拾う。
+  `--cwd-substring` でリポジトリを絞れる。2026-12-09 の実測では、この1コマンドで
+  4セッション・10,509 call を集約し、**errorRate 2.88% と missingArgs バースト（216件）を
+  しきい値超過として自動で検知した**（exit 1）。自動検査が初めて実運用で発火した例。
+- **`errorRate=<max>`**（0..1）は call 数に依らないしきい値。`errors=<max>` は call 数に
+  比例して増えるので、サイクルの規模が変わると手計算が要った。測定サイクルの実測
+  （健全 0.69〜1.19%・バースト 2.58〜3.48%）から **0.02** を目安にする。
+  しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1
+
+### しきい値の決め方（2026-12-09 の実測から）
+
+しきい値は「健全なサイクルで通る・バーストで止まる」水準に置く。2026-12-01〜09 の
+8サイクルの実測では、健全なサイクルのエラー率は **0.69〜1.19%**、バーストのあった
+サイクルは **2.58〜3.48%** で、その差は特定の型（必須引数の欠落 210〜233件）が
+1セッションに集中することで生じていた。そこで:
+
+| キー | しきい値の根拠 |
+| --- | --- |
+| `unknownTools=<max>` | 健全サイクルは 0〜5。バースト時は 16〜20。**30** |
+| `missingArgs:pwsh: command=<max>` | 健全サイクルは 0〜6。バースト時は 210以上。**25** |
+| `missingArgs:pwsh: description=<max>` | 同上（バースト時 19〜29）。**25** |
+| `errors=<max>` | call 数に比例するので絶対値では置かない。**レートで判断する**（0.02 × calls を目安に、そのサイクルの call 数から計算して渡す） |
+
+実測例（2026-12-09、4セッション・5,409 call・エラー率 0.85%・unknownTools 1・
+missingArgs 1件）は `unknownTools=30,missingArgs:pwsh: command=25,missingArgs:pwsh: description=25`
+で exit 0 で通る。しきい値は固定値ではなく**バースト検知の目安**であり、
+測定サイクルを重ねて型の分布が変わったら見直す。
 
 ## Session棚卸し（`inventory-sessions.mjs`、#4450）
 

@@ -20,9 +20,36 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 		}
 		switch cmd.JSONContract {
 		case "enveloped":
+			if cmd.Name == "version" {
+				// `version` is the first command whose response moved into the
+				// envelope in #6961, so its response version is v1 while the
+				// build identity record inside result stays v0.
+				if cmd.SchemaVersion != versionResponseSchemaVersion {
+					t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
+				}
+				break
+			}
+			if cmd.Name == "decide" || cmd.Name == "decisions" {
+				// Order 6 of #6961 moved the decision responses into the same
+				// envelope: the response version is v1 while the report inside
+				// result keeps the fields it printed before.
+				want := decideResponseSchemaVersion
+				if cmd.Name == "decisions" {
+					want = decisionsResponseSchemaVersion
+				}
+				if cmd.SchemaVersion != want {
+					t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
+				}
+				break
+			}
 			// A subcommand's schema joins its words with "-" (model locate ->
 			// tei.cli.model-locate/v0); model catalog keeps its older name.
-			if cmd.SchemaVersion != "tei.cli."+strings.ReplaceAll(cmd.Name, " ", "-")+"/v0" && cmd.SchemaVersion != "tei.cli.model/v0" {
+			want := "tei.cli." + strings.ReplaceAll(cmd.Name, " ", "-") + "/v0"
+			// Graph v1 changes the selectors and subject failure exit codes (#6961).
+			if cmd.Name == "graph" {
+				want = "tei.cli.graph/v1"
+			}
+			if cmd.SchemaVersion != want && cmd.SchemaVersion != "tei.cli.model/v0" {
 				t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
 			}
 		case "plain":
@@ -72,6 +99,27 @@ func TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion(t *testing.T) {
 		if cmd.SchemaVersion == "" {
 			t.Errorf("%s advertises no schemaVersion", cmd.Name)
 		}
+		if cmd.Name == "version" {
+			// The response moved into the result envelope in #6961, so the
+			// advertised version is the envelope's v1, not the identity record's
+			// v0.
+			if cmd.SchemaVersion != versionResponseSchemaVersion {
+				t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
+			}
+			continue
+		}
+		if cmd.Name == "decide" || cmd.Name == "decisions" {
+			// Order 6 of #6961 moved the decision responses into the result
+			// envelope, so the advertised version is the envelope's v1.
+			want := decideResponseSchemaVersion
+			if cmd.Name == "decisions" {
+				want = decisionsResponseSchemaVersion
+			}
+			if cmd.SchemaVersion != want {
+				t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
+			}
+			continue
+		}
 		// A subcommand's schema joins its words with "-" (model locate ->
 		// tei.cli.model-locate/v0); model catalog keeps its older name.
 		if cmd.Name == "model locate" || cmd.Name == "model overview" ||
@@ -82,7 +130,12 @@ func TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion(t *testing.T) {
 			}
 			continue
 		}
-		if cmd.Name != "model catalog" && cmd.SchemaVersion != "tei.cli."+cmd.Name+"/v0" {
+		want := "tei.cli." + cmd.Name + "/v0"
+		// Graph has a single v1 contract after the selector and exit code change.
+		if cmd.Name == "graph" {
+			want = "tei.cli.graph/v1"
+		}
+		if cmd.Name != "model catalog" && cmd.SchemaVersion != want {
 			t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
 		}
 	}

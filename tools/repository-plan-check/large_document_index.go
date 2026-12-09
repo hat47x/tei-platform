@@ -35,6 +35,13 @@ func (d largeDocument) unlistedSections() []string {
 	return unlisted
 }
 
+// sectionIndexThreshold is the number of top-level sections above which a
+// document needs an index even when it is under the size limit. A document with
+// fifteen parts is one a reader navigates rather than reads through, whatever its
+// byte count. It was 30 for the first step and was lowered after the documents
+// between 15 and 29 were measured: 123 of them had no index.
+const sectionIndexThreshold = 15
+
 // largeDocuments measures every tracked Markdown document over the limit and
 // reads whether it carries a section index.
 func largeDocuments(root string) ([]largeDocument, error) {
@@ -63,9 +70,6 @@ func largeDocuments(root string) ([]largeDocument, error) {
 			return err
 		}
 		sizeKB := int(info.Size() / 1024)
-		if sizeKB <= largeDocumentLimitKB {
-			return nil
-		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -81,6 +85,9 @@ func largeDocuments(root string) ([]largeDocument, error) {
 			lines:  len(lines),
 		}
 		doc.sections, doc.hasSectionIndex, doc.indexedSlugs = readSectionsAndIndex(lines)
+		if sizeKB <= largeDocumentLimitKB && len(doc.sections) < sectionIndexThreshold {
+			return nil
+		}
 		documents = append(documents, doc)
 		return nil
 	})
@@ -121,6 +128,14 @@ func readSectionsAndIndex(lines []string) ([]string, bool, map[string]bool) {
 		text := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
 		if indexHeading < 0 && isIndexHeading(text) {
 			indexHeading = i
+			continue
+		}
+		// A heading like `## #387 final convergence` is an issue-reference label,
+		// not a section a reader navigates by number. Its fragment cannot be
+		// verified by the anchor check (the number is read from digits after
+		// `## `, and `#387` is not digits), so it is not a section here and the
+		// generated index does not list it.
+		if strings.HasPrefix(text, "#") {
 			continue
 		}
 		sections = append(sections, text)

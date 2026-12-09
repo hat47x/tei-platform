@@ -51,6 +51,18 @@ type workspaceManifest struct {
 	// for operators it declares, exactly as written. Selecting one does not
 	// declare the operator and does not change any meaning.
 	OperatorImplementations []OperatorImplementationSelection
+	// Limits are the generation-time memory limits a constrained target
+	// declares, exactly as written. Zero means the standard part's default
+	// stands; the loader attaches no meaning to the numbers.
+	Limits WorkspaceLimits
+}
+
+// WorkspaceLimits is the `limits:` section of a manifest. The loader reads
+// the numbers and hands them on; what a bundle does with them is the
+// generator's decision.
+type WorkspaceLimits struct {
+	UniqueMaxKeys  int
+	OverlapMaxRows int
 }
 
 // parseWorkspaceManifestYAML accepts the existing small workspace YAML subset
@@ -76,6 +88,7 @@ func parseWorkspaceManifestYAML(src string) (workspaceManifest, error) {
 	current := -1
 	languagesDeclared := false
 	implementationsDeclared := false
+	limitsDeclared := false
 	currentImplementation := -1
 	for n, raw := range strings.Split(src, "\n") {
 		line := manifestLine(raw)
@@ -128,6 +141,13 @@ func parseWorkspaceManifestYAML(src string) (workspaceManifest, error) {
 			section = "implementations"
 			currentImplementation = -1
 			continue
+		case "limits:":
+			if limitsDeclared {
+				return workspaceManifest{}, fmt.Errorf("line %d: duplicate limits section", n+1)
+			}
+			limitsDeclared = true
+			section = "limits"
+			continue
 		case "languages:":
 			if languagesDeclared {
 				return workspaceManifest{}, fmt.Errorf("line %d: duplicate languages section", n+1)
@@ -160,6 +180,31 @@ func parseWorkspaceManifestYAML(src string) (workspaceManifest, error) {
 				out.OperatorImplementations[currentImplementation].Implementation = use
 			default:
 				return workspaceManifest{}, fmt.Errorf("line %d: unsupported implementation entry %q", n+1, line)
+			}
+		case "limits":
+			switch {
+			case strings.HasPrefix(line, "uniqueMaxKeys:"):
+				if out.Limits.UniqueMaxKeys != 0 {
+					return workspaceManifest{}, fmt.Errorf("line %d: duplicate uniqueMaxKeys", n+1)
+				}
+				value := strings.TrimSpace(strings.TrimPrefix(line, "uniqueMaxKeys:"))
+				number, parseErr := strconv.Atoi(value)
+				if parseErr != nil || number < 1 {
+					return workspaceManifest{}, fmt.Errorf("line %d: uniqueMaxKeys must be a positive integer", n+1)
+				}
+				out.Limits.UniqueMaxKeys = number
+			case strings.HasPrefix(line, "overlapMaxRows:"):
+				if out.Limits.OverlapMaxRows != 0 {
+					return workspaceManifest{}, fmt.Errorf("line %d: duplicate overlapMaxRows", n+1)
+				}
+				value := strings.TrimSpace(strings.TrimPrefix(line, "overlapMaxRows:"))
+				number, parseErr := strconv.Atoi(value)
+				if parseErr != nil || number < 1 {
+					return workspaceManifest{}, fmt.Errorf("line %d: overlapMaxRows must be a positive integer", n+1)
+				}
+				out.Limits.OverlapMaxRows = number
+			default:
+				return workspaceManifest{}, fmt.Errorf("line %d: unsupported limits entry %q", n+1, line)
 			}
 		case "languages":
 			if !strings.HasPrefix(line, "-") {
@@ -348,14 +393,18 @@ func validImportSemanticDigest(value string) bool {
 // loadWorkspaceImports uses the provider's own Workspace loader, preserving its
 // managed-file boundary. It imports only explicitly named, locally declared
 // namespaces; transitive dependencies are not silently re-exported.
-func loadWorkspaceImports(root string, imports []WorkspaceImport, result *Result, visiting map[string]bool) error {
+func loadWorkspaceImports(root string, imports []WorkspaceImport, result *Result, visiting map[string]bool, hooks loadHooks) error {
 	owned := make(map[string]bool, len(result.World.Semantics))
 	for _, ns := range result.World.Semantics {
 		owned[string(ns.ID)] = true
 	}
 	for _, imp := range imports {
 		providerPath := filepath.Join(root, filepath.FromSlash(imp.Path))
-		provider, err := loadWithStackHooks(providerPath, visiting, loadHooks{collectSyntax: result.syntaxErrors != nil})
+		provider, err := loadWithStackHooks(providerPath, visiting, loadHooks{
+			collectSyntax:     result.syntaxErrors != nil,
+			afterLoad:         hooks.afterLoad,
+			checkImportInputs: hooks.checkImportInputs,
+		})
 		if err != nil {
 			var syntaxErrors *SourceErrors
 			if result.syntaxErrors != nil && errors.As(err, &syntaxErrors) {
@@ -367,6 +416,11 @@ func loadWorkspaceImports(root string, imports []WorkspaceImport, result *Result
 		// Do not resolve ownership or digest against an incomplete World.
 		if result.syntaxErrors != nil && len(result.syntaxErrors.Errors) > 0 {
 			continue
+		}
+		if hooks.checkImportInputs != nil {
+			if err := hooks.checkImportInputs(provider); err != nil {
+				return err
+			}
 		}
 		// The provider's source map holds only its own declarations. Namespaces
 		// it imported from other providers cannot be re-exported implicitly.

@@ -63,6 +63,10 @@ type Result struct {
 	// running tei carries the named implementation is decided where a rule is
 	// evaluated, not by Load.
 	OperatorImplementations []OperatorImplementationSelection
+	// Limits are the `limits:` section of the manifest, exactly as written.
+	// The loader attaches no meaning to the numbers: a generator decides
+	// whether a limit applies to its output and what an unset one means.
+	Limits WorkspaceLimits
 
 	// Exact declaration ranges recorded by the Load-time parse of sources whose
 	// language is not the native .tei grammar. Keyed like Sources.
@@ -194,13 +198,17 @@ func loadWithStackHook(root string, visiting map[string]bool, afterParse func())
 	return loadWithStackHooks(root, visiting, loadHooks{afterParse: afterParse})
 }
 
-// loadHooks are private test seams of Load, passed as a parameter so tests
-// cannot leak them. afterPin runs once the Workspace root is pinned and the
-// manifest and managed files are read, before the first domain listing.
+// loadHooks are private options and test seams of Load. afterPin runs once
+// the Workspace root is pinned and its manifest and managed files are read.
 type loadHooks struct {
 	collectSyntax bool
 	afterPin      func()
 	afterParse    func()
+	// afterLoad observes the completed snapshot of each successful Load,
+	// including nested provider Loads. It receives no open root handle.
+	afterLoad func(Result)
+	// checkImportInputs verifies a provider Load before namespace selection.
+	checkImportInputs func(Result) error
 	// authoringProviders replaces the built-in authoring language
 	// implementations. Production callers leave it nil.
 	authoringProviders []authoringLanguageProvider
@@ -232,6 +240,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 	var imports []WorkspaceImport
 	var languages []AuthoringLanguageSelection
 	var operatorImplementations []OperatorImplementationSelection
+	var manifestLimits WorkspaceLimits
 	var manifestID ManifestIdentity
 	var manifestRaw []byte
 	manifestName := ""
@@ -260,6 +269,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		manifestName = manifest.Name
 		roots, imports, languages = manifest.Sources, manifest.Imports, manifest.Languages
 		operatorImplementations = manifest.OperatorImplementations
+		manifestLimits = manifest.Limits
 		manifestID = ManifestIdentity{Path: "tei.workspace.yaml", SHA256: sourceindex.Fingerprint(src)}
 		manifestRaw = append([]byte(nil), src...)
 	} else if src, legacyErr := readPinnedWorkspaceFile(sourceRoot, "tei.workspace.tei"); legacyErr == nil {
@@ -398,7 +408,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 			return Result{}, err
 		}
 	}
-	if err := loadWorkspaceImports(root, imports, &r, visiting); err != nil {
+	if err := loadWorkspaceImports(root, imports, &r, visiting, hooks); err != nil {
 		return Result{}, err
 	}
 	if err := attachOperatorCases(&r); err != nil {
@@ -435,6 +445,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		return Result{}, fmt.Errorf("%s: %w", manifestYAML, err)
 	}
 	r.OperatorImplementations = operatorImplementations
+	r.Limits = manifestLimits
 	markManagedFilesReadByLoader(&r)
 	// Only now is ReadByLoader known, so the unread-source report has to come
 	// after the marking rather than with the other managed-file findings.
@@ -443,6 +454,9 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 	// The loader snapshot stays available, but an OS handle must not escape
 	// the Load lifetime. Imports close their own pinned roots independently.
 	r.sourceReadRoot = nil
+	if hooks.afterLoad != nil {
+		hooks.afterLoad(r)
+	}
 	return r, nil
 }
 

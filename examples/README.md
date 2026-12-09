@@ -22,6 +22,25 @@
 | 10 | [既存Javaプロジェクトの隣にTEIを置いて試す（段階移行）](legacy-java-adoption/README.md) | Go と JDK（`javac`/`java`） | 既存のJavaコードを変更せずに、隣へTEIの宣言を置き、意味の宣言とJavaの側の振る舞いが一対一で対応することを確かめる |
 | 11 | [ETLの最初の一巡（入力TSV→宣言→期待TSV）](etl-first-slice/README.md) | Goだけ | 入力TSVと期待TSVを固定し、宣言だけから同じ結果が得られることを**試験で**確かめる。未宣言通貨の拒否、入力切断時の非公開、二入口の出力digest一致も見る。**実DB・外部APIは使わない** |
 | 12 | [最初の外部接続を宣言する例](first-integration/README.md) | Goだけ | `effect-rule` が「何を・いつ・どの能力を介して」起こすかを宣言し、`integration-surface` がそれを読む。同じトリガに2つの規則が並ぶこと、**宛先・認証・再試行・冪等キー・配信確認は `not-derived`** であることを確かめる。**外部へは何も送らない** |
+| 13 | [決定表を書いて当てる](decision-table/README.md) | Goだけ | 業務の判断を決定表として書き、`decisions` で一覧し、`validate` で重複・抜けを確かめ、`decide` で一枚の記録に当てる。範囲を書き間違えたときに`DECISION_OVERLAP`が名指しされることも見る |
+| 14 | [規程ガバナンス（regulation-governance）の意味モデル](regulation-governance/README.md) | Go（モデルと決定表）と PostgreSQL（実DB受入） | 組織規程・条項・業務方針・内部統制・適用範囲・期限付き例外・承認をData・Rule・決定表で書く。`validate` が規則の例を照合し、`decide` が「期限切れの例外は義務を覆わない」ことを表の行で示す。`tei view -environment` は実PostgreSQLの例外14件を読み、行別規則と2つの決定表の行・答えを独立Expectedと照合する。**実承認権限・実署名は範囲外** |
+| 15 | [非機能要件からのインフラ構成](infrastructure-composition/README.md) | Goだけ | 固定した非機能要件シートから、対象（AWS・GCP・オンプレミス）別の構成案と構成図、CloudFormation・Terraform・CDKの骨格を作り、既存資産を読み戻す。判定は宣言表に基づき**測定ではない**。生成は配備ではなく、取り込みは権威の移転ではない |
+
+## 投影コマンドを実演する例
+
+`tei` の読取り専用投影は、それぞれを実演する例を持っています。**どの例でどのコマンドを走らせられるか**を次にまとめます。`tei <command> -h` が受け付ける引数を返します。
+
+| コマンド | 実演する例 |
+| --- | --- |
+| `tei operation-api`・`tei application-api` | `../reference/workspace`（アプリケーション `order_entry`） |
+| `tei integration-surface` | `first-integration/`（同じトリガに2つの規則）、`stock-ledger/`（`in-transaction` 段の効果規則） |
+| `tei event-envelope` | `xtea-lowcode/`（実 `hook` を宣言している唯一の例） |
+| `tei data-linkage` | `stock-ledger/`（`postgres` の別名）、`../reference/workspace` |
+| `tei external-contract`・`tei external-utilization` | 文書を読むので、`../tools/reference-tei-eki-contract/` の保持fixture を `-document` に渡す |
+
+**どれも読み取り専用です。** 投影は宣言を写すだけで、外部システムへの送信・接続・呼出しは行いません。**「読める」と「使える」は別**であることは、各コマンドの `authorityLimits` が表明します。
+
+`internal/operations` の `TestEveryProjectionRunsAgainstItsDemonstratingInput` が、この対応表の7投影すべてを実際に走らせて検査します。対応が変われば検査が落ちます。
 
 ## 例ごとの状態の読み方
 

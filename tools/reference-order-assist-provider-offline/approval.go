@@ -17,6 +17,13 @@ type Stage struct {
 	Role         string `json:"role"`
 	CreditBefore bool   `json:"creditBefore,omitempty"` // the external credit must be consumed before this stage decides
 	SendbackTo   string `json:"sendbackTo,omitempty"`
+	// Exclude declares stage IDs whose decisions this stage may not share an
+	// actor with. A policy uses it to separate duties (SoD): whoever decided
+	// an excluded stage on the same case cannot also decide this stage, no
+	// matter which role they hold or which delegation they present. The pair
+	// is symmetric: declaring S2 excludes S1 means the S1 approver cannot
+	// decide S2 and the S2 approver cannot decide S1.
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // Policy is a versioned approval policy. A case is pinned to the version
@@ -138,7 +145,11 @@ var (
 	ErrDelegationOutOfTerm = errors.New("delegation does not cover the business date")
 	// ErrSelfApproval is a decision on the actor's own case. A delegation
 	// does not cure it: the interest conflict stands whoever holds the pen.
-	ErrSelfApproval   = errors.New("the actor is the case's own applicant")
+	ErrSelfApproval = errors.New("the actor is the case's own applicant")
+	// ErrSoDConflict: the actor already decided a stage the policy declares
+	// excluded from this one, on the same case. 職務分掌の排他は、役職や委任が
+	// あっても免除されない。
+	ErrSoDConflict    = errors.New("the actor already decided a stage excluded from this one")
 	ErrCreditNotReady = errors.New("external credit is not consumed for this quote digest")
 	ErrNoSendback     = errors.New("stage declares no sendback target")
 	ErrUnmappedStage  = errors.New("case is at a stage the migration does not map")
@@ -199,6 +210,17 @@ func (s *Server) AddPrincipal(ctx context.Context, id, role string) error {
 	return err
 }
 
+// AddPrincipalInTenant registers a person with a role in one tenant. The
+// tenant id is recorded so a delegation may be scoped to it. TEI Core keeps
+// the single User/Identity/Tenant ledger; this fixture only records the id.
+func (s *Server) AddPrincipalInTenant(ctx context.Context, id, role, tenant string) error {
+	if tenant == "" {
+		return errors.New("a principal in a tenant needs a tenant id")
+	}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO oapo.principal(principal_id, role, tenant) VALUES ($1,$2,$3)`, id, role, tenant)
+	return err
+}
+
 // AddDelegation lets delegate act for delegator's role between two business
 // dates. amountCapMinor caps the amount the delegate may decide on; 0 means
 // no cap. caseScope scopes the delegation to a single case; empty means the
@@ -217,7 +239,29 @@ func (s *Server) AddPrincipal(ctx context.Context, id, role string) error {
 // Refusals are recorded as events in their own transaction, so an operator can
 // see who tried to grant what and why it did not happen. The grant itself and
 // its event commit atomically; a refusal records that nothing was granted.
+// AddDelegation lets delegate act for delegator's role between two business
+// dates. amountCapMinor caps the amount the delegate may decide on; 0 means
+// no cap. caseScope scopes the delegation to a single case; empty means the
+// delegation covers every case the role could act on. tenantScope scopes the
+// delegation to one tenant; empty means every tenant the role could act on.
+// The cap and the scopes are part of the delegation: the delegate inherits
+// the constraint, never the delegator's whole authority. A Host Grant does
+// not lift either.
 func (s *Server) AddDelegation(ctx context.Context, delegator, delegate, role, from, to string, amountCapMinor int64, caseScope string) error {
+	return s.addDelegation(ctx, delegator, delegate, role, from, to, amountCapMinor, caseScope, "")
+}
+
+// AddDelegationInTenant grants a delegation scoped to one tenant. The grant
+// is refused when the delegation would violate the same governance rules as
+// AddDelegation; the tenant scope only narrows what the delegate may decide.
+func (s *Server) AddDelegationInTenant(ctx context.Context, delegator, delegate, role, from, to string, amountCapMinor int64, caseScope, tenantScope string) error {
+	if tenantScope == "" {
+		return errors.New("a tenant-scoped delegation needs a tenant id")
+	}
+	return s.addDelegation(ctx, delegator, delegate, role, from, to, amountCapMinor, caseScope, tenantScope)
+}
+
+func (s *Server) addDelegation(ctx context.Context, delegator, delegate, role, from, to string, amountCapMinor int64, caseScope, tenantScope string) error {
 	refuse := func(reason string, err error) error {
 		recordErr := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 			_, err := recordEvent(ctx, tx, "delegation-refused", "", "", map[string]any{
@@ -268,12 +312,12 @@ func (s *Server) AddDelegation(ctx context.Context, delegator, delegate, role, f
 			}
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO oapo.delegation(delegator, delegate, role, valid_from, valid_to, amount_cap_minor, case_scope) VALUES ($1,$2,$3,$4,$5,NULLIF($6,0),NULLIF($7,''))`,
-			delegator, delegate, role, from, to, amountCapMinor, caseScope); err != nil {
+			`INSERT INTO oapo.delegation(delegator, delegate, role, valid_from, valid_to, amount_cap_minor, case_scope, tenant_scope) VALUES ($1,$2,$3,$4,$5,NULLIF($6,0),NULLIF($7,''),NULLIF($8,''))`,
+			delegator, delegate, role, from, to, amountCapMinor, caseScope, tenantScope); err != nil {
 			return err
 		}
 		_, err := recordEvent(ctx, tx, "delegation-granted", "", "", map[string]any{
-			"delegator": delegator, "delegate": delegate, "role": role, "validFrom": from, "validTo": to, "amountCapMinor": amountCapMinor, "caseScope": caseScope,
+			"delegator": delegator, "delegate": delegate, "role": role, "validFrom": from, "validTo": to, "amountCapMinor": amountCapMinor, "caseScope": caseScope, "tenantScope": tenantScope,
 		})
 		return err
 	})
@@ -335,6 +379,19 @@ func loadPolicyTx(ctx context.Context, tx pgx.Tx, version string) (Policy, strin
 // principal themselves nor anyone acting on their behalf — may decide the
 // case. 自己承認は委任があっても拒否する。
 func (s *Server) OpenCase(ctx context.Context, caseID, quoteID, applicant string) error {
+	return s.openCase(ctx, caseID, quoteID, applicant, "tenant-a")
+}
+
+// OpenCaseInTenant opens a case in one tenant. The tenant is recorded on the
+// case so a tenant-scoped delegation decides only cases of its own tenant.
+func (s *Server) OpenCaseInTenant(ctx context.Context, caseID, quoteID, applicant, tenant string) error {
+	if tenant == "" {
+		return errors.New("opening a case in a tenant needs a tenant id")
+	}
+	return s.openCase(ctx, caseID, quoteID, applicant, tenant)
+}
+
+func (s *Server) openCase(ctx context.Context, caseID, quoteID, applicant, tenant string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var status, digest string
 		if err := tx.QueryRow(ctx, `SELECT status, digest FROM oapo.quote WHERE quote_id=$1 FOR SHARE`, quoteID).Scan(&status, &digest); err != nil {
@@ -364,8 +421,8 @@ func (s *Server) OpenCase(ctx context.Context, caseID, quoteID, applicant string
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO oapo.approval_case(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq, applicant)
-			VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,NULLIF($8,''))`, caseID, quoteID, digest, version, pd, p.Stages[0].ID, seq, applicant)
+		_, err = tx.Exec(ctx, `INSERT INTO oapo.approval_case(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq, applicant, tenant)
+			VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,NULLIF($8,''),$9)`, caseID, quoteID, digest, version, pd, p.Stages[0].ID, seq, applicant, tenant)
 		return err
 	})
 }
@@ -464,6 +521,7 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 	if applicant != nil && *applicant != "" && *applicant == d.Actor {
 		return refuse(ErrSelfApproval, map[string]any{"applicant": *applicant})
 	}
+
 	var qStatus, qDigest, bizDate string
 	if err := tx.QueryRow(ctx, `SELECT status, digest FROM oapo.quote WHERE quote_id=$1 FOR SHARE`, c.QuoteID).Scan(&qStatus, &qDigest); err != nil {
 		return err
@@ -486,6 +544,21 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		return refuse(ErrWrongStage, map[string]any{"caseStage": c.Stage})
 	}
 	stage := p.Stages[idx]
+	// 職務分掌の排他。Policy がこの段に Exclude を宣言していれば、同じ案件で
+	// 排他対象の段を既に判断した actor は、役職・委任の如何を問わず、この段を
+	// 判断できない。排他は対称である。判定は、有効な判断の記録（approval_action）
+	// を読んで行う。差し戻しで無効化された判断は、排他の根拠にならない。
+	if len(stage.Exclude) > 0 {
+		var excludedStage string
+		err := tx.QueryRow(ctx, `SELECT stage FROM oapo.approval_action
+			WHERE case_id=$1 AND actor=$2 AND valid AND decision='approve' AND stage = ANY($3) LIMIT 1`,
+			d.CaseID, d.Actor, stage.Exclude).Scan(&excludedStage)
+		if err == nil {
+			return refuse(ErrSoDConflict, map[string]any{"decidedStage": excludedStage, "thisStage": d.Stage})
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
 	var role string
 	if err := tx.QueryRow(ctx, `SELECT role FROM oapo.principal WHERE principal_id=$1`, d.Actor).Scan(&role); err != nil {
 		return refuse(ErrNotAuthorized, map[string]any{})
@@ -498,9 +571,10 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		var id int64
 		var cap *int64
 		var scope *string
-		err := tx.QueryRow(ctx, `SELECT delegation_id, delegator, $3::date BETWEEN valid_from AND valid_to, amount_cap_minor, case_scope FROM oapo.delegation
+		var tenantScope *string
+		err := tx.QueryRow(ctx, `SELECT delegation_id, delegator, $3::date BETWEEN valid_from AND valid_to, amount_cap_minor, case_scope, tenant_scope FROM oapo.delegation
 			WHERE delegate=$1 AND role=$2 AND revoked_at IS NULL ORDER BY ($3::date BETWEEN valid_from AND valid_to) DESC, delegation_id LIMIT 1`,
-			d.Actor, stage.Role, bizDate).Scan(&id, &who, &inTerm, &cap, &scope)
+			d.Actor, stage.Role, bizDate).Scan(&id, &who, &inTerm, &cap, &scope, &tenantScope)
 		if err == nil {
 			anyDelegation = true
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -516,6 +590,19 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		// not travel to another case, whoever asks for it.
 		if scope != nil && *scope != d.CaseID {
 			return refuse(ErrDelegationOutOfScope, map[string]any{"caseScope": *scope, "requestedCase": d.CaseID, "delegationId": id, "delegator": who})
+		}
+		// The tenant scope is part of the delegation. A tenant-scoped
+		// delegation does not travel to another tenant: the case's tenant is
+		// read from the case, and a delegation scoped to another tenant
+		// decides nothing here, whoever asks for it.
+		if tenantScope != nil {
+			var caseTenant string
+			if err := tx.QueryRow(ctx, `SELECT tenant FROM oapo.approval_case WHERE case_id=$1`, d.CaseID).Scan(&caseTenant); err != nil {
+				return err
+			}
+			if *tenantScope != caseTenant {
+				return refuse(ErrDelegationOutOfScope, map[string]any{"tenantScope": *tenantScope, "caseTenant": caseTenant, "delegationId": id, "delegator": who})
+			}
 		}
 		// The amount cap is part of the delegation. It is checked only when the
 		// decision is an approval; a sendback or a reject decides nothing about

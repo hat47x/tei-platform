@@ -1,0 +1,28 @@
+[
+  {
+    "runId": "run-001",
+    "description": "every event in this run carries an amount",
+    "events": [
+      {"eventId": "e1", "kind": "damage_taken", "amount": 6},
+      {"eventId": "e2", "kind": "stamina_recovered", "amount": 25},
+      {"eventId": "e3", "kind": "damage_taken", "amount": 1}
+    ]
+  },
+  {
+    "runId": "run-002",
+    "description": "one event carries no amount",
+    "events": [
+      {"eventId": "e1", "kind": "damage_taken", "amount": 6},
+      {"eventId": "e2", "kind": "stamina_recovered", "amount": null},
+      {"eventId": "e3", "kind": "damage_taken", "amount": 1}
+    ]
+  },
+  {
+    "runId": "run-003",
+    "description": "the export did not state amounts for this run at all",
+    "events": [
+      {"eventId": "e1", "kind": "damage_taken", "amountNotExported": true},
+      {"eventId": "e2", "kind": "stamina_recovered", "amountNotExported": true}
+    ]
+  }
+]

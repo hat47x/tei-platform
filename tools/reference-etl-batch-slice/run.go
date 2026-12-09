@@ -29,6 +29,15 @@ type Request struct {
 	RateOptions RateOptions
 	OutDir      string
 	ReadOptions ReadOptions
+	// ResumeJournal names the append-only journal the run is recorded in and,
+	// when Resume is true, the history the resume decision reads. Empty means
+	// no journal: the run starts unconditionally, as runs always have.
+	ResumeJournal string
+	// Resume asks the resume decision before the run starts (#4411 W7,
+	// design §9.2). The journal's last record for this run's key decides
+	// start, resume, or refuse; a refusal is returned as an error naming the
+	// failed conditions instead of a run that repeats work it should not.
+	Resume bool
 }
 
 // Response is what one run produced. It is returned even when the run is partial
@@ -135,7 +144,10 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 	inputDigest := sourceindex.Fingerprint(request.Input)
 	revision := InputRevision(inputDigest, meaningRevision, ratesVersion, RulesVersion)
-	decision := StartDecision()
+	decision, err := startOrResumeDecision(request, meaningRevision, inputDigest, revision)
+	if err != nil {
+		return Response{}, err
+	}
 
 	// A declared relation-unique rule over this Data needs its attribute
 	// observed before the read excludes any row, so the read is told which
@@ -192,6 +204,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		record.Quality = quality
 		record.RelationQuality = relationQuality
 		record.RateQuality = rates.Quality
+		record.InputClosed = reading.InputClosed
+		record.InputClosureReason = reading.InputClosureReason
 		response.Record = record
 		return response, nil
 	}
@@ -207,6 +221,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			record.Quality = quality
 			record.RelationQuality = relationQuality
 			record.RateQuality = rates.Quality
+			record.InputClosed = reading.InputClosed
+			record.InputClosureReason = reading.InputClosureReason
 			response.Record = record
 			return response, nil
 		}
@@ -254,6 +270,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	record.Quality = quality
 	record.RelationQuality = relationQuality
 	record.RateQuality = rates.Quality
+	record.InputClosed = reading.InputClosed
+	record.InputClosureReason = reading.InputClosureReason
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary
@@ -267,9 +285,12 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		// final name is exactly the "partial success shown as success" case
 		// N-10 forbids. The run record is still written so the partial result
 		// can be read.
-		published, manifest, err := PublishPartial(request.OutDir, revision, record)
+		published, manifest, err := PublishPartial(request.OutDir, contract.Output.FileName, revision, record)
 		if err != nil {
 			return Response{}, err
+		}
+		if journalErr := AppendJournal(request.ResumeJournal, published); journalErr != nil {
+			return Response{}, fmt.Errorf("append the published run to the journal: %w", journalErr)
 		}
 		response.Record = published
 		response.Manifest = manifest
@@ -279,6 +300,9 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	published, manifest, err := Publish(request.OutDir, summary, contract.Output, revision, record)
 	if err != nil {
 		return Response{}, err
+	}
+	if journalErr := AppendJournal(request.ResumeJournal, published); journalErr != nil {
+		return Response{}, fmt.Errorf("append the published run to the journal: %w", journalErr)
 	}
 	response.Record = published
 	response.Manifest = manifest

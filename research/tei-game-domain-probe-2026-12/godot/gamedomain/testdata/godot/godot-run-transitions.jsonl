@@ -1,0 +1,4 @@
+{"completion_pending":false,"note":"before the step","order":0,"paused":true,"pending":false,"phase":"paused","revision":0,"stop_reason":"","tick":0}
+{"completion_pending":false,"note":"after enqueue","order":1,"paused":true,"pending":true,"phase":"pending","revision":1,"stop_reason":"","tick":0}
+{"completion_pending":false,"note":"after the step","order":2,"paused":true,"pending":false,"phase":"paused","revision":2,"stop_reason":"outcome","tick":4}
+{"completion_pending":false,"note":"after a second observe","order":3,"paused":true,"pending":false,"phase":"paused","revision":2,"stop_reason":"outcome","tick":4}

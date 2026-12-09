@@ -4,6 +4,29 @@
 - **関連**：[`*.tei.md`の規則を読む経路と中核構造の判断](TEI_MD_RULE_READER_AND_CORE_STRUCTURE_DECISION_2026-11.md)（以下「規則経路の文書」）の§7.4、§12「設計の判断が要る作業」、§17、§20、§21、§23。[#4362](https://github.com/hat47x/tei-platform/issues/4362)〜[#4366](https://github.com/hat47x/tei-platform/issues/4366)（Operatorの宣言）、[#2619](https://github.com/hat47x/tei-platform/issues/2619)・[#2620](https://github.com/hat47x/tei-platform/issues/2620)（標準データ構造とRole）、[#1129](https://github.com/hat47x/tei-platform/issues/1129)（第二の評価器を作らない停止線）、[ADR-0029](../adr/0029-application-validation-selection-from-canonical-declaration.md)、[ADR-0039](../adr/0039-query-input-presence-and-null.md)。
 - **位置付け**：規則経路の文書が「次に行う」として積み残した判断を、一つの仕組みにまとめて決める。新しい横断Issue、Host、評価器、管理体系は作らない。各判断は既存の担当へ差分として渡す。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 結論](#1-結論)
+- [2. なぜ今決めるか](#2-なぜ今決めるか)
+- [3. 判断：Operatorの署名](#3-判断operatorの署名)
+- [4. 判断：規則の正規形](#4-判断規則の正規形)
+- [5. 判断：評価の入口を一つにする](#5-判断評価の入口を一つにする)
+- [6. 判断：全件かどうかは束縛に書く](#6-判断全件かどうかは束縛に書く)
+- [7. 判断：暦日](#7-判断暦日)
+- [8. 判断：例の表で意味を述べる](#8-判断例の表で意味を述べる)
+- [9. 判断：式の入れ子は入れない](#9-判断式の入れ子は入れない)
+- [10. 判断：組織のための言語は作らない](#10-判断組織のための言語は作らない)
+- [11. 判断：移行候補の読み方](#11-判断移行候補の読み方)
+- [12. 引き渡す作業と、この判断の受入れ](#12-引き渡す作業とこの判断の受入れ)
+- [13. 2026年11月19日：名前付き入力が製品で意味する範囲と、次の接続](#13-2026年11月19日名前付き入力が製品で意味する範囲と次の接続)
+- [14. 2026年11月21日：構文と実行をつなぐ「入力束縛の一巡」](#14-2026年11月21日構文と実行をつなぐ入力束縛の一巡)
+- [15. 2026年11月24日：`of each row` と `refutes on some rows` を評価へ接続する判断](#15-2026年11月24日of-each-row-と-refutes-on-some-rows-を評価へ接続する判断)
+- [16. 2026年12月2日：三値の答えを一つの代数として扱う](#16-2026年12月2日三値の答えを一つの代数として扱う)
+- [17. 2026年12月2日：部分読みの宣言を二つの量化の双対にする](#17-2026年12月2日部分読みの宣言を二つの量化の双対にする)
+- [18. 2026年12月5日：量化の束を型ごとに完成させる](#18-2026年12月5日量化の束を型ごとに完成させる)
+
 ## 1. 結論
 
 **規則は「宣言したOperator一つを、名前の付いた入力へ当てたもの」と定める。規則の種別は今ある六つで閉じ、今後は足さない。** 新しい規則はOperatorの宣言、実装、例の三つを足して作る。解析器、種別の列挙、評価器の分岐、読み手の境界は変えない。
@@ -916,8 +939,212 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 **SQL が別の表を読む分岐は到達する（実測）。** `cmd/tei/table_mismatch_partial_real_db_test.go` が確かめる。`FROM public.order_lines` を `FROM public.order_lines_archive` に変え、mapping は `public.order_lines` のままにすると、読み取りは **partial** になり理由も `is stored in` を名指す。**ただし実行が成功していることが条件である**——アーカイブ表が無いと `VIEW_EXECUTION_FAILED` で実行段階に止まり、coverage に到達しない（実測）。同じ列を持つ表を作ってから走らせると到達する。
 
 **これは realization の不在・重複とは違う結果である。** 不在は実行で止まり、重複はロードで止まる。**この分岐だけが coverage に到達する**——realization が存在し、実行も成功し得るためである。前ラウンドで「到達する可能性がある」と書いた予想は、実測で当たりだった。
+**persistence mapping の「重複」と「不在」は、製品経路では到達不能である（実測）。** どちらも `cmd/tei/cli_view_environment.go` の `environmentRowKey` が「Data はちょうど1つの primary key 付き mapping を持つこと」を要求し、coverage の判定より前に拒否する。行を名指すには主キーが要り、**キーはどの行を報告するかより先に必要**だからである。
+
+- **重複**: mapping を複製すると `validate` は `ok` を通る（index 行を落とした場合）が、読み取りは `found 2` で拒否される。（重複側の試験は別の変更で足す）。
+- **不在**: mapping とその Relation Storage 宣言の両方を削除すると `validate` は `ok` を通るが、読み取りは `found 0` で拒否される。`cmd/tei/missing_mapping_unreachable_real_db_test.go`。
+  mapping **だけ**を削除するとロード段階で `Persistence Mapping ..., where Relation Storage is merged, is not found` となり読み取りより前に止まる（実測）。Relation Storage 宣言も削除する必要があるのはこのため。
+
+いずれも「実DBで確かめていない」ではなく「**製品構成では到達できない（理由も実測）**」である。試験は**どの規則が止めたか**を名指し、`"partial"` が現れないことも確かめる——後で coverage の理由に到達するようになったら FAIL して製品変更を申告させる。
+
+**入力の nullable 宣言は authoring 言語に無く、`may be null` は製品経路で到達不能である（実測）。** `cmd/tei/nullable_input_unreachable_real_db_test.go` が確かめる。realization の `Inputs` を作るパーサは `Input` と `Parameter` だけを書き `Nullable` を設定せず、**リポジトリ全体で `Nullable` に true を代入する非テストコードが無い**（`git grep` で0件）。合成試験は `w.ContractQuerySQLRealizations[i].Inputs[j].Nullable = true` と Go で欄を直接立てて到達させている。
+
+**これは前2つの「到達不能」と種類が違う。** mapping 不在や realization 不在は「書けるが製品が拒む」だが、これは「**書けない**」。条件そのものを真にできない。次に読む人が「nullable を宣言すれば到達する」と考えて試行しても詰まるので、そう書けないことを記録する。試験は「参照 realization は nullable を述べておらず、読み取りは `complete` になる」を表明し、**authoring 言語が将来 nullable を宣言できるようになったら FAIL して変更を申告させる**。
+
+**未宣言パラメータ（`is not an input of`）は到達しない（実測）。** `cmd/tei/undeclared_parameter_real_db_test.go` が確かめる。`validate` は `ok` を通すが、**誰も束縛していないパラメータを持つ Query は実行できない**ので、coverage の判定に到達する前に実行段階で止まる。
+
+**この測定は前ラウンドの誤読を避ける手順で行った。** 手で `go run ./cmd/tei view` を走らせると `VIEW_EXECUTION_FAILED` になるが、それは**手で走らせた環境に読み取りのリソースが無い**ためで、経路の性質ではない。`noOverlapFixture` 経由で測った結果も到達しないだったが、**根拠が違う**（実行が本当に失敗する）。
+
+**Relation Storage のコンポーネントを増やす経路は構造的に塞がっている（実測）。** コンポーネントは relation source Data の属性しか指せず、参照 mapping は1つしか持たない。2つ目を足すと**既に ColumnMapping が対応付けている物理列と重複**して `INVALID_PERSISTENCE_RELATION_STORAGE` で拒否される。
 
 SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
+
+**SQL realization の「不在」と「重複」も coverage には到達しないが、止まる段が違う（実測）。** `cmd/tei/realization_unreachable_real_db_test.go` が確かめる。
+
+### 15.5.1 partial の理由17の分類（実測で確定）
+
+`driver.Resolver.QualifyHeaderDetailCoverage` が返す `partial(...)` は17ある。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
+
+| # | 理由（実装の文言） | 到達 | 止まる段・実測した形 | 試験 |
+| --- | --- | --- | --- | --- |
+| 1 | `the binding states that the Query returns only some rows` | **到達** | binding が「一部だけ」と宣言 | `covers_some_partial_real_db_test.go` |
+| 2 | `the binding does not state that the Query returns every row of %s` | **到達** | binding から `covers` 行を落とす | `existential_partial_real_db_test.go` |
+| 3 | `the binding states that the Query returns every row of %s, but the Pattern reads %s` | 到達不能 | **validate** で `HEADER_DETAIL_BINDING_COVERS_OTHER_RELATION` | `covers_other_relation_unreachable_real_db_test.go` |
+| 4 | `Contract Query %s has more than one SQL realization for %s` | 到達不能 | **ロード**で `already defined` | `realization_unreachable_real_db_test.go` |
+| 5 | `Contract Query %s has no SQL realization for %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | 同上 |
+| 6 | `database %s has more than one persistence mapping of %s` | 到達不能 | キー規則が先に `found 2` | `duplicate_mapping_partial_real_db_test.go` |
+| 7 | `database %s has no persistence mapping of %s` | 到達不能 | キー規則が先に `found 0` | `missing_mapping_unreachable_real_db_test.go` |
+| 8 | `persistence mapping %s declares storage of %s more than once` | 到達不能 | **パース**で `declared only once`／**ロード**で `already defined` | `storage_duplicate_unreachable_real_db_test.go` |
+| 9 | `persistence mapping %s does not say how %s is stored` | **到達** | storage 宣言なし（コンポーネント0はパースで拒否） | `no_storage_declared_real_db_test.go` |
+| 10 | `the SQL reads %s, but %s is stored in %s` | **到達** | Query を別表へ（実行成功が条件） | `table_mismatch_partial_real_db_test.go` |
+| 11 | `the SQL of %s is not a plain read of one table by its parent columns: %v` | **到達** | `LIMIT`・`OFFSET`・`DISTINCT`・`UNION`・`OR`・`GROUP BY`・`HAVING` | `query_shape_partial_real_db_test.go` |
+| 12 | `the SQL compares column %s twice` | **到達** | 同じ列を同じパラメータで2度 | `query_shape_partial_real_db_test.go` |
+| 13 | `the SQL compares %d column(s), but %s is stored in %d` | **到達** | 条件2つ・storage 1つ | `compare_count_mismatch_real_db_test.go` |
+| 14 | `the SQL does not compare column %s, which stores %s of %s` | **到達** | 条件数は同じで列を変える | `compare_other_column_real_db_test.go` |
+| 15 | `parameter %s may be null; a null key reads no rows` | 到達不能 | **authoring 言語に宣言手段が無い** | `nullable_input_unreachable_real_db_test.go` |
+| 16 | `parameter %s is not an input of %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | `undeclared_parameter_real_db_test.go` |
+| 17 | `column %s stores %s, but input %s is not bound to it` | **到達** | 同じ型の別属性を binding が渡す | `unbound_column_real_db_test.go` |
+
+**到達不能の3つの型**（次に読む人が同じ試行を繰り返さないための区別）:
+
+| 型 | 止まる段 | 例 |
+| --- | --- | --- |
+| 製品が拒む（読み取り前） | ロード／パース | 4・5・8・9 |
+| 製品が拒む（読み取り時） | キー規則／実行 | 6・7・16 |
+| **条件を真にできない** | — | **15**（nullable は書けない） |
+
+**17すべてを実測で分類した。** 推測で埋めた行は無い。
+
+### 15.5.2 undecided の理由6の分類（実測で確定）
+
+`validationeval` の `UndecidedReason` は6ある。`partial` の17（§15.5.1）と同じ方法で、**製品経路（実PostgreSQL + 実CLI）で観測できるか**を1つずつ実測した。
+
+| # | 理由（実装の文言） | 実DB経路 | 実測した形 / 止まる理由 | 試験 |
+| --- | --- | --- | --- | --- |
+| 1 | `value-null` | **到達** | 最後の日を持たない行を、`or open` を述えない期間規則が読む | `TestANoOverlapRuleReportsARowThatStatesNoPeriod`（`no_overlap_null_branches_real_db_test.go`）|
+| 2 | `value-not-fetched` | **到達** | Query が期間の終わりの日を SELECT しない | `TestANoOverlapRuleReportsAnUnreadPeriodEnd`（`no_overlap_unread_branches_real_db_test.go`）|
+| 3 | `relation-key-not-fetched` | **到達** | Query が group の値を SELECT しない | `TestANoOverlapRuleReportsAnUnreadGroupKey`（`no_overlap_unread_branches_real_db_test.go`）|
+| 4 | `relation-partially-read` | **到達** | binding は全行と宣言したまま、Query の WHERE に述語を足して関係の一部だけを読む | `TestAnExistentialRuleDecidesAPartlyReadRelation`（`existential_partial_real_db_test.go`）。この理由を名指す実DB試験は13ファイルあり、うち12が CLI 経由（2026年12月8日に実測。ファイル数は増減しうる）|
+| 5 | `relation-key-null` | **到達** | 2行の group がどちらも NULL で、期間が日を共有する | `TestANoOverlapRuleReportsAnUnknownGroupKey`（`no_overlap_null_branches_real_db_test.go`）|
+| 6 | `read-attempt-unknown` | **到達しない** | 実DBのリーダは常に read attempt を述べる | `undecided_read_attempt_real_db_test.go` |
+
+**5つの行は、実DB + CLI の経路で断言されていることを実測で確かめた**（2026年12月8日、`tei_destination_order_e2e`）。`TestANoOverlapRuleReportsAnUnknownGroupKey`・`TestANoOverlapRuleReportsARowThatStatesNoPeriod`・`TestANoOverlapRuleReportsAnUnreadGroupKey`・`TestANoOverlapRuleReportsAnUnreadPeriodEnd` はすべて CLI 経由で、PASS した。
+
+**実DB + CLI 経由の観測があるのは5つである（2026年12月8日に実測）。6つ目はその経路では観測できない（次項）。** 薄い2行の試験（`TestANoOverlapRuleReportsAnUnknownGroupKey`・`TestANoOverlapRuleReportsAnUnreadGroupKey`）は、`no_overlap_null_branches_real_db_test.go` と `no_overlap_unread_branches_real_db_test.go` にあり、どちらも `.github/workflows/tei-postgres-unrun-suites-ci.yml` の `paths`・整形式・`-run`・`required=` に登録されている（実測）。**ローカルで通るだけでなく CI でも走る。**
+
+**#6 だけが実DB経路で観測できない。** 理由は「読む値が足りない」ではなく「**リーダが attempt を述べない**」であり、実DB経路の2つのリーダはどちらも常に述べる:
+
+- `validationread.Detail` は構築時に `readAttemptIdentity()` で `read:<n>` を無条件に設定する（プロセス通番）。空になる経路が無い。
+- `validationeval.legacySource`（状態を報告できない旧 Source の包み）は `legacy-single-record` を返す。
+
+**同じ理由が、scenario 経路では到達する。** `tei scenario run` が使う `scenarioValidationSource` は `AttributedSource` を実装しない。Validation Fixture は名前付きの値の集まりで、attempt の概念を持たないためである。`cmd/tei/undecided_read_attempt_scenario_test.go` が、**データ由来の入力が2つある規則**（`quantity is within low: 0 high: unit_price`）に対して `TEI_VALIDATION_UNDECIDED: … read-attempt-unknown` が返ることを実測する。
+
+**両面を測ることで「条件が実際に踏まれた」ことを示す。** 実DB側の試験は、まず規則が本物の判定（受注1001の3行で satisfied/satisfied/not-satisfied）を返すことを要求し、そのうえで報告に `read-attempt-unknown` が現れないことを確かめる。**文字列が無いことだけを見る試験は、規則が一度も評価されなくても通る。**
+
+**試験が本物であることを両方向で確かめた**（実測）:
+
+- `validationread.Detail.ReadAttempt` を一時的に「述べない」に変えると、実DB側の試験は **FAIL** した。
+- `scenarioValidationSource` に `ReadAttempt`（述べる）を一時的に足すと、scenario 側の試験は **FAIL** した。
+
+どちらも元に戻して PASS を再確認している。
+
+**棚卸しの方法を一度誤った（記録）。** 最初は「DSN 環境変数名をファイル内に含む試験」だけを実DB試験として数え、`relation-key-null` と `relation-key-not-fetched` を「実DB未検証」と誤判定した。実際には両方とも共通 fixture（`noOverlapFixture`）経由で DSN gate されており、実DBで断言されていた。**共通ヘルパ経由の gate を見落とす数え方は誤りである。**
+
+### 15.5.3 undecided の理由が二つの経路で同じ名前か（実測で確定）
+
+undecided の理由は**二つの語彙**に存在する。
+
+| 経路 | 語彙 | 在処 |
+| --- | --- | --- |
+| Go 評価器 | ワイヤ文字列6つ | `internal/semantic/validationeval/reading.go` |
+| 組み込み（生成C） | `tei_reason` enum 6つ＋`NONE` | `internal/codegen/cemit/internal/stdpart/api.h` |
+
+**6つは一致している**（`value-null`・`value-not-fetched`・`read-attempt-unknown`・`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null`）。
+
+**宣言順は意図的に違う**: Go は `read-attempt-unknown` が6番目（最後）、C は3番目（`TEI_REASON_READ_ATTEMPT_UNKNOWN`）。**したがって順序を突き合わせてはならない。** 位置の安定性は組み込みアダプタの試験が `value-null=1 … relation-key-null=6` の対応で押さえている。
+
+**測定した穴**: このリポジトリには**両方の語彙を同時に名指す試験が1つも無かった**。そのため
+
+- 評価器に理由を足しても enum が追随しない（組み込み経路はその理由を報告できない）
+- 理由を消しても enum の成員が残る（どの規則も止まれない理由を名指す）
+
+のどちらも、**何も失敗せずに起こる**。
+
+**検査を2つ足した**（`tools/repository-architecture-check/reason_vocabulary_parity_test.go`）:
+
+| 検査 | 何を見るか |
+| --- | --- |
+| `TestTheUndecidedReasonsMatchTheEmbeddedReasonEnum` | `reading.go` の6文字列と `api.h` の enum 成員が**集合として一致**するか（`NONE` は除く）|
+| `TestEveryEmbeddedReasonIsSetBySomeEmbeddedSource` | enum が宣言する理由を、**どれかの `.c` が実際に設定しているか**（宣言だけで誰も設定しない理由＝決して報告されない理由）|
+
+**両方向・独立して機能することを実測した**:
+
+| 一時的な変更 | 結果 |
+| --- | --- |
+| `reading.go` にだけ理由を足す | 検査1 **FAIL**（「enum に成員が無い」）|
+| `api.h` にだけ成員を足す | 検査1 **FAIL**（「評価器が返さない」）／検査2 **FAIL**（「どの `.c` も設定しない」）|
+| 両方に足し、`.c` は触らない | 検査1 **PASS**、検査2 **FAIL**（**独立して効く**）|
+
+すべて元に戻して PASS を再確認している。
+
+**6理由すべてが期待表に現れることを実測した**（`internal/codegen/*expectations/table.go` の `WantUndecided`）: `value-null` は date・nonnegative・overlap・within、`value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は within、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique。**組み込み経路の意味の対応は、この期待表と組み込みアダプタの試験が担っている。**
+
+**組み込み経路の6理由が実際に発火することを、エミュレータ上で実測した**（2026年12月9日、main `24cdc6ab1` で実行）。対象は `internal/codegen/constrainedadapter` の6試験 `TestCortexMRunsADateRule`・`TestCortexMRunsANonNegativeRule`・`TestCortexMRunsNoOverlap`・`TestCortexMRunsAPresenceRule`・`TestCortexMEmulatedRunAgrees`・`TestCortexMRunsARelationUniqueRule` で、**6件すべて PASS（SKIP ではない）**。理由の割り当ては期待表の対応で、`value-null` と `value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は `TestCortexMEmulatedRunAgrees`（within 期待表）、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique の試験が実行する。
+
+**これらの検査が見ていないこと**: 二つの経路が**同じ条件で**その理由を報告するかは見ていない。意味の対応は期待表（`internal/codegen/*expectations/table.go`）と組み込みアダプタの試験が測っている。検査は語彙の集合だけを扱う。
+
+### 15.5.4 期待表は二つの経路で読まれる（実測で固定）
+
+出荷する operator の受入真理表は `internal/codegen/<operator>expectations` に置かれ、
+表のコメントは「The Go evaluator and the C generator both read this table, so a
+disagreement between the two paths shows up as a table entry one of them cannot meet」
+と宣言する。**この宣言が成立していることを、`tools/repository-architecture-check/expectation_table_parity_test.go` の `TestEveryExpectationTableIsReadByBothPaths` が検査する。**
+
+**検査の内容**: `internal/codegen` 配下の `*expectations` パッケージを走査し、それぞれが
+
+- Go 評価器側（`internal/semantic/validationeval` または `validationgen`）の試験で import され、
+- 組み込み側（`internal/codegen/cemit` または `constrainedadapter`）の試験で import される
+
+ことを確かめる。**どちらか一方しか import していない期待表は FAIL する。**
+
+**実測した現状**: 6つの期待表（date 13 cases・nonnegative 9・overlap 22・presence 9・unique 15・within 11）はすべて両経路で読まれている（検査 PASS）。Go 経路の読み手は:
+
+| 期待表 | Go 経路の読み手 | 組み込み経路の読み手 |
+| --- | --- | --- |
+| `dateexpectations` | `validationeval/not_after_test.go` | `cemit/not_after_test.go`、`constrainedadapter/cortex_m_date_test.go` |
+| `nonnegativeexpectations` | `validationeval/shared_nonnegative_table_test.go` | `cemit/non_negative_compiler_test.go` ほか2 |
+| `overlapexpectations` | `validationeval/shared_overlap_table_test.go` | `cemit/no_overlap_compiler_test.go`、`constrainedadapter/cortex_m_overlap_test.go` |
+| `presenceexpectations` | `validationeval/required_if_test.go` | `cemit/required_if_test.go`、`constrainedadapter/cortex_m_presence_test.go` |
+| `uniqueexpectations` | `validationeval/shared_unique_table_test.go` | `cemit/relation_unique_compiler_test.go`、`constrainedadapter/cortex_m_unique_test.go` |
+| `withinexpectations` | `validationgen/within_acceptance_test.go` | `cemit/compiler_test.go`、`constrainedadapter/cortex_m_test.go` ほか2 |
+
+Go 経路の読み手は `Cases()` を range で回す構造で、**表の行が増減すれば試験も追従する**。
+
+**偽陽性でないことを実測した**: `overlapexpectations` の組み込み側 import を両方消すと検査は **FAIL**（`overlapexpectations` を名指し）、復元で **PASS**。片方だけ消した場合は constrainedadapter が残るため PASS になる（どれか1つでも組み込み側で読まれていれば宣言は成立する、という設計）。
+
+**棚卸しの方法を一度誤った（記録）**: 最初「withinexpectations だけが Go 評価器側で読まれていない」と判断したが、検索範囲が `validationeval` 配下のみで、`validationgen/within_acceptance_test.go` の import を見落としていた。**検索範囲を1パッケージに限定する数え方は、期待表の読み手が複数パッケージに分かれている場合誤る。**
+
+**試験が期待表のすべての行を判定しているかは、機械的に固定した（追記）**: `tools/repository-architecture-check/expectation_table_ranged_test.go` の `TestEveryGoSideReaderRangesOverTheWholeTable` が、各期待表の Go 側読み手が `Cases()` を range していること、さらに **`Cases()[:` の手選別スライスがあったら FAIL** して読み手を名指すことを確かめる。手選別は「表に足された行が判定されない」ことの兆候だからである。この検査は参照Workspace を読まないため数秒で終わる。には確認していない）。また、二つの経路が**同じ条件で**同じ答えを出すかは、期待表の各行が両経路で同じように読めることを前提に、各経路の試験が担保している。
+
+### 15.5.5 実行計画が「判定できない」で止まるとき、失敗モデルには載らない（実測で確定）
+
+**隙間**: 意味評価の undecided 理由6（§15.5.2）と、共通失敗モデル（`internal/failure`、
+設計は [`UNIFIED_FAILURE_MODEL_2026-11.md`](UNIFIED_FAILURE_MODEL_2026-11.md)）の三軸
+（Kind・RetryPolicy・HasEffectUnknown）の間には、接続が無い。
+
+**実測した経路**（2026年12月9日、`internal/execution/precondition_classification_test.go` の
+`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel`）:
+
+1. `execution.RulePreconditions` に「判定できない」規則を1つ渡す（不成立の規則と並べると
+   **不成立の文言が先に返る**ので、単独で渡す）。
+2. 実行計画（`execution.RunPlan`、`Autonomy: "unattended"`）がその規則で止まる。
+3. 止まり方は `StepResult{Status: "blocked", Detail: "the declared rule could not be
+   decided: sales.r2 (value-null (attribute sales.order_line.quantity))"}` で、
+   **error は返さない**。
+4. この Detail を `errors.New` で包んで失敗モデルに渡すと、`failure.AsFailure` は
+   Failure を返さず、`IsBusinessRejection`・`IsTechnicalFailure`・`EffectMayBeUnknown`・
+   `IsRetryable` は**すべて false**。
+
+つまり unattended run が「判定できない」で止まったとき、**呼出し側が失敗モデルから得られる
+区別は無い**。業務拒否か、技術障害か、効果不明かは、Detail 文字列を parse するしかない。
+`rule_preconditions.go` のコメントは「nobody could tell を business condition failed に
+しない」と文言の区別を述べるが、区別は文字列にしか載っていない。
+
+**測定の過程で見つかった2点**:
+
+- 不成立と「判定できない」が並ぶとき、**不成立の文言が先に返る**（`rule_preconditions.go`
+  の `case len(refusals) > 0` が先）。単独で渡さないと「判定できない」分岐は観測できない。
+- precondition 文字列は **error にならない**。RunPlan は `StepResult` に書いて
+  `runlog.Blocked` として記録するだけで、error は返さない。だから failure モデルの
+  分類対象にそもそも入らない。
+
+**これを決めない理由**: 「判定できない」をどの分類へ載せるか（業務拒否に近いか、
+技術障害に近いか、re-run で答えられるので効果不明に近いか、あるいは独立の分類か）は
+Owner と設計の判断である。この記録は「未確定であること」と「実測した事実」に限る。
+
+**残件**: 上記の到達経路を実測したのは **1つの形**（precondition 文字列 → StepResult の
+Detail）である。RunPlan 以外の呼出し側（Studio bridge、CLI の他のコマンド）が
+「判定できない」をどう扱うかは測っていない。
 
 ### 15.6 変換時の拒否を維持するか
 
@@ -1421,7 +1648,13 @@ Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読
 固定された。**
 
 **確かめていないこと**：
-- `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
+- **`some-outside` の `low > high` を実DBの行で確かめた（2026年12月7日）**：
+  `cmd/tei/inverted_range_real_db_test.go` が、§18.8 と同じ `number` 双対の行
+  （受注1090の3行・受注1091の2行）で、規則に逆転した範囲 `low: 15 high: 5` を
+  書き、製品の経路（`tei view`）で判定する。**答えではなく評価エラーになること**、
+  エラーが誤った範囲を名指すことを、行数によらず確かめる。**試験が効くことを変異で
+  確かめた**：範囲を正しい `low: 5 high: 15` へ変えると、∃ の答え（`satisfied`）が
+  返り落ちる。
 - 量化の項以外の初期ターゲット（形式検証の規則グラフ検査）は未着手である。
   （`required-if` の物理強制は既に実装済みである——
   `internal/validation` の `PlanRulePhysicalEnforcement` と

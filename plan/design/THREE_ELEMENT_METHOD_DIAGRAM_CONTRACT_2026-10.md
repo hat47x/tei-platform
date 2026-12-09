@@ -7,6 +7,47 @@
 - **関係Issue**: [#1124](https://github.com/hat47x/tei-platform/issues/1124)（Studio統合）、[#1126](https://github.com/hat47x/tei-platform/issues/1126)（Data/ER）、[#1125](https://github.com/hat47x/tei-platform/issues/1125)（Business/DFD）、[#1127](https://github.com/hat47x/tei-platform/issues/1127)（Function生成・利用）、[#1131](https://github.com/hat47x/tei-platform/issues/1131)（具体例）、[#950](https://github.com/hat47x/tei-platform/issues/950)（legacy Source Adapter）、[#951](https://github.com/hat47x/tei-platform/issues/951)（Capability Contract）、[#267](https://github.com/hat47x/tei-platform/issues/267)（Shared Acceptance）。
 - **非目標**: X-TEAの画面・Java/Swing・内部ID・XMLをTEIの正本へ移植すること、一般Canvas/Plugin Resolver/Acceptance/外部UI制御の第二実装、旧資産の無許諾再配布。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 決める境界](#1-決める境界)
+- [2. 共通Projectionの最小構造（Reference候補、確定schemaではない）](#2-共通projectionの最小構造reference候補確定schemaではない)
+- [3. 透明な図面パイプライン](#3-透明な図面パイプライン)
+- [4. TEA固有の解釈・旧X-TEA互換](#4-tea固有の解釈旧x-tea互換)
+- [5. 図上操作・定義ジャンプ](#5-図上操作定義ジャンプ)
+- [6. 最小Referenceと撤回条件](#6-最小referenceと撤回条件)
+- [7. 既存Ownerとの重複排除と残課題](#7-既存ownerとの重複排除と残課題)
+- [8. 図中にない対象を不存在と判定するための五層（追加設計候補）](#8-図中にない対象を不存在と判定するための五層追加設計候補)
+- [9. 二項Edgeで表現しきれない関係の扱い](#9-二項edgeで表現しきれない関係の扱い)
+- [10. Declared / Resolved / Observedと業務証拠の直交性](#10-declared--resolved--observedと業務証拠の直交性)
+- [11. TEA-D0を実装可能な小課題へ切る（P0優先）](#11-tea-d0を実装可能な小課題へ切るp0優先)
+- [12. 今回の静的確認と未検証](#12-今回の静的確認と未検証)
+- [13. 最初の実装結果と三つの鮮度の分離（2026-11-01）](#13-最初の実装結果と三つの鮮度の分離2026-11-01)
+- [14. 三要素×分析層と帰納・演繹の証拠境界（2026-11-02）](#14-三要素分析層と帰納演繹の証拠境界2026-11-02)
+- [15. Script-first三要素Methodの縦断契約とSelf-build Fit/Gap（2026-11-06）](#15-script-first三要素methodの縦断契約とself-build-fitgap2026-11-06)
+- [16. 三視点の開示閉包とRole解釈の局所資格（2026-11-06追補）](#16-三視点の開示閉包とrole解釈の局所資格2026-11-06追補)
+- [17. T06/T07合成Referenceの観測と次の実Consumer境界（2026-11-06）](#17-t06t07合成referenceの観測と次の実consumer境界2026-11-06)
+- [18. 意味的Traitの三視点ProjectionとIntent／Observation／Assessmentの照合（2026-11-06）](#18-意味的traitの三視点projectionとintentobservationassessmentの照合2026-11-06)
+- [19. TEI標準のモデル全容マップ・イベント／Lifecycle・Patternの可視化契約（2026-11-08）](#19-tei標準のモデル全容マップイベントlifecyclepatternの可視化契約2026-11-08)
+- [19B. Trait根拠の三視点Bind Reference（2026-11-07、限定試験）](#19b-trait根拠の三視点bind-reference2026-11-07限定試験)
+- [20. サブシステム分割候補の三視点表示（2026-11-08、未採用・未実行）](#20-サブシステム分割候補の三視点表示2026-11-08未採用未実行)
+- [21. WorkspaceとSnapshot同一性、およびRead／Validation／Coverageの独立資格（2026-11-09）](#21-workspaceとsnapshot同一性およびreadvalidationcoverageの独立資格2026-11-09)
+- [22. 型付きRead/ValidationとPublic Projectionの入力境界を分離する（2026-11-09）](#22-型付きreadvalidationとpublic-projectionの入力境界を分離する2026-11-09)
+- [23. Lifecycle Graph・AI Harness・三視点Modelerの統合資格（2026-11-12）](#23-lifecycle-graphai-harness三視点modelerの統合資格2026-11-12)
+- [24. 敵対的レビュー：Graphの可変性を「受理・生成・実行」へ誤昇格させない（2026-11-12）](#24-敵対的レビューgraphの可変性を受理生成実行へ誤昇格させない2026-11-12)
+- [25. 実装引渡し：Selection Context・Patch・Execution Evidenceの最小縦断契約（2026-11-12）](#25-実装引渡しselection-contextpatchexecution-evidenceの最小縦断契約2026-11-12)
+- [26. S0〜S2実装バックログと統合判定（2026-11-12）](#26-s0s2実装バックログと統合判定2026-11-12)
+- [27. テーブル定義とUI項目の連動：明示的な構造変更と安全な逆写像（2026-11-12）](#27-テーブル定義とui項目の連動明示的な構造変更と安全な逆写像2026-11-12)
+- [28. 方法論プラグインと通常開発の受理：Coreに固定しない協業契約（2026-11-12）](#28-方法論プラグインと通常開発の受理coreに固定しない協業契約2026-11-12)
+- [29. 問いに応じた高速参照移動と「未使用」判定の資格（2026-11-12、横断設計）](#29-問いに応じた高速参照移動と未使用判定の資格2026-11-12横断設計)
+- [30. Lifecycle Graphから生成器への引渡し資格：G1→G3→G2（2026-11-13）](#30-lifecycle-graphから生成器への引渡し資格g1g3g22026-11-13)
+- [31. 実Provider Readの製品経路への昇格とStudioセルフビルドへの接続（2026-11-13）](#31-実provider-readの製品経路への昇格とstudioセルフビルドへの接続2026-11-13)
+- [32. TEI Studio Desktopをセルフビルドする製品縦断とX-TEA移管（2026-11-13）](#32-tei-studio-desktopをセルフビルドする製品縦断とx-tea移管2026-11-13)
+- [33. TEI自身の要件全体をモデルとしてレビューする：三要素Method・標準構造・インスタンス・X-TEA移植（2026-11-17、設計統合）](#33-tei自身の要件全体をモデルとしてレビューする三要素method標準構造インスタンスx-tea移植2026-11-17設計統合)
+- [34. notCovered と §29.1 の閉包の対応（2026-11-30、実装から設計への還元）](#34-notcovered-と-291-の閉包の対応2026-11-30実装から設計への還元)
+- [35. 自己記述コーパスの最初の実物と、それが実装へ返した不足（2026-11-30）](#35-自己記述コーパスの最初の実物とそれが実装へ返した不足2026-11-30)
+
 ## 1. 決める境界
 
 三要素分析プラグインは、ER図などを個別に描くRendererの寄せ集めではなく、**意味体系、図法、操作解釈、検証を束ねて提示するAuthoring Method**として設計する。ただし一つの巨大なプラグイン実行単位を必須としない。
@@ -1535,6 +1576,63 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
+### 34.9 `notCovered` は4投影が持つが、理由（`notCoveredReasons`）は `validate` だけが持つ
+
+`notCovered` は「この投影が判定しない範囲」を値で並べる。`notCoveredReasons` は
+**その各値が「どの種類の限界か」**を添える欄で、実装のコメントが
+「4値を1つの弱い主張として読ませないために分けた」（#6228）と述べている。
+
+**ところが `notCoveredReasons` を持つのは `validate` だけである。** 実測:
+
+| 投影 | `notCovered` | `notCoveredReasons` |
+| --- | --- | --- |
+| `validate` | 4値 | **あり**（`not-representable`／`not-judged`／`partially-judged`） |
+| `crud-gaps` | 3値 | **なし** |
+| `obligations` | 4値 | **なし** |
+| `impact` | 4値 | **なし** |
+
+つまり **3投影では、値は分かるが「なぜ判定しないか」の種類は分からない**。
+`validate` の4値と `crud-gaps` の3値・`obligations` の4値・`impact` の4値は
+**それぞれ別の集合**であり、`impact` の `owner-acceptance` のように
+「文書に欄が無い」以外の理由を持つものもある。**Consumer が
+`notCovered` を「すべて同じ種類の限界」と読むと、`validate` で守られている区別が
+他の3投影では失われる。**
+
+- 契約の `notCoveredReasons` の説明は `validate` の欄リストの中にしか無く、
+  **他の3投影が持たないことを書いていなかった**。
+- 本節がその分割の正本である。`TestNotCoveredReasonsAreCarriedByValidateOnly` が
+  実行時の応答と突き合わせる（投影が黙って持ち始める／止めると落ちる）。
+
+### 34.8 どの投影が `modelFingerprint` と `structuralOk` を持つか
+
+投影の応答は `schemaVersion` のほかに、**どの版を見たか**（`modelFingerprint`）と
+**構造が ok か**（`structuralOk`）を持つことがある。**持つ投影と持たない投影が混在して
+おり、どちらも一覧が無かった**ので、Consumer は「この投影に fingerprint があるか」を
+当て推量で扱っていた。
+
+実測（11投影を実行。`modelFingerprint` は5投影、`structuralOk` は6投影が持つ）:
+
+| 投影 | `modelFingerprint` | `structuralOk` |
+| --- | --- | --- |
+| `validate` | あり | **なし** |
+| `crud` | **なし** | あり |
+| `crud-snapshot` | あり | あり |
+| `crud-gaps` | あり | あり |
+| `crud-cell` | あり | あり |
+| `cross-reference` | **なし** | **なし** |
+| `diff` | **なし** | **なし** |
+| `obligations` | あり | あり |
+| `impact` | **なし** | あり |
+| `merge` | **なし** | **なし** |
+| `history` | **なし** | **なし** |
+
+**`modelFingerprint` を持たない投影（6つ）は、その応答だけでは「どの版を読んだか」を
+名指せない。** 版を確かめたい Consumer は `-expected-fingerprint` を受ける投影
+（`crud-cell`）か、同じ版から取り直す経路を使う必要がある。**`structuralOk` を持たない投影（5つ: `validate`・`cross-reference`・`diff`・`merge`・`history`）は、構造の可否をその応答では言わない** — 必要なら `validate` を別に読む。
+
+`TestFingerprintAndStructuralOkCarriersMatchTheRuntime` がこの表を実行時の応答と
+突き合わせる（投影が黙って持ち始める／止めると落ちる）。
+
 ### 34.7 `authorityLimits` が投影ごとに言うこと（9投影・44件）
 
 各投影の `result.authorityLimits` は、**その応答を何に使ってはいけないか**を
@@ -1579,11 +1677,11 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 | 層 | 件数 | 内容 |
 | --- | --- | --- |
-| Data | 53 | モデル文書の型（`ThreeElementModel`・`DataElement`・`DataAttribute`・`DataRelation`・`FunctionElement`・`FunctionOperation`・`BusinessElement`・`BusinessActivity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`・`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`・`ImpactAnalysis`/`ModelChangeImpact`・**`CRUDGapProjection`/`CRUDGap`**・**`ObligationReport`/`Obligation`**・**`History`/`HistoryRevision`/`HistoryEvent`/`HistoryAmbiguity`**・**`ClaimReport`/`EditScope`/`Claim`/`ClaimConflict`**・**`MergeResult`/`MergeConflict`/`MergeResolution`**・**`MergeProposalRevision`**・**`MergeProposalCurrentness`**・**`ReviewResolution`/`AppliedReview`/`UnresolvedReview`**・**`ReviewAggregation`/`IdentityReview`/`MergeReview`/`ReviewDecision`/`ExtraDecision`**）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`・`DiffInputProblem`）。**53件すべてが実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
-| Function | 18 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-gaps`・`crud-cell`・`cross-reference`・`diff`・`merge`・`merge-currentness`・`review-aggregate`・`review-resolve`・`claims`・`rea-intake`・`rea-candidates`・`rea-compare`・`impact`・`obligations`・`history`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
-| Business | 3 | `modelAuthor`（モデル著者）・`independentExpectedHolder`（独立Expected保持者）・`owner`（Owner）。人の判断は `manual: true` の活動とし、Function に対応させない |
+| Data | 73 | モデル文書の型（`ThreeElementModel`・`DataElement`・`DataAttribute`・`DataRelation`・`FunctionElement`・`FunctionOperation`・`BusinessElement`・`BusinessActivity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`・`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`・`ImpactAnalysis`/`ModelChangeImpact`・**`CRUDGapProjection`/`CRUDGap`**・**`ObligationReport`/`Obligation`**・**`History`/`HistoryRevision`/`HistoryEvent`/`HistoryAmbiguity`**・**`ClaimReport`/`EditScope`/`Claim`/`ClaimConflict`**・**`MergeResult`/`MergeConflict`/`MergeResolution`**・**`MergeProposalRevision`**・**`MergeProposalCurrentness`**・**`ReviewResolution`/`AppliedReview`/`UnresolvedReview`**・**`ReviewAggregation`/`IdentityReview`/`MergeReview`/`ReviewDecision`/`ExtraDecision`**・**`ObligationChange`/`ObligationRegression`**・**`DiagnosisReport`/`DiagnosisSubject`/`DiagnosisComparison`**・**`GeneratedDataset`/`GeneratedRow`/`GeneratedValue`**・**`RowCheckReport`/`RowFinding`**・**`PersistenceMapping`・`PersistenceTable`・`PersistenceColumn`・`PersistenceProblem`・`UniqueConstraint`・`ForeignKeyConstraint`・`RelationStorageColumn`・`RelationRow`**・**`DevCheckReport`/`DevCheckStep`**?**`Diagnosis`/`DiagnosisSubject`/`DiagnosisProgress`**）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`・`DiffInputProblem`）。**53件すべてが実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
+| Function | 25 | **CLI のサブコマンド表そのもの**（`check-rows`・`test-data`・`dev-check`・`diagnose-progress`・`diagnose`・`validate`・`crud`・`crud-snapshot`・`crud-gaps`・`crud-cell`・`cross-reference`・`diff`・`obligation-regression`・`obligations`・`impact`・`merge`・`merge-currentness`・`review-resolve`・`review-aggregate`・`claims`・`rea-intake`・`rea-candidates`・`rea-compare`・`history`・`persistence`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
+| Business | 3 | `modelAuthor`（モデル著者）・`independentExpectedHolder`（独立Expected保持者）・`owner`（Owner）。人の判断は `manual: true` の活動とし、Function に対応させない 実測（`origin/main` `5b523101d9` へ統合した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **101 nodes / 27 edges（DataRelation 11 + CrossReference 16）/ 17 cruds**、モデル指紋 `sha256:ebe6040169ab88560c33f1e65b32fed8c4effedcec94216287f3cb913a0e39e5`。
 
-実測（`origin/main` `9650409db3` へ統合した木。`merge` の提案が依拠した三版を記録する `MergeProposalRevision`、その現在資格を答える `merge-currentness`、合意したレビューを候補案へ書く `review-resolve` を追加した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **74 nodes / 21 edges（DataRelation 11 + CrossReference 10）/ 11 cruds**、モデル指紋 `sha256:187ca1195040a1cabb3dcd3c4b034825d2dbed296c14a8af5aef31bc85fcc78f`。
+実測（`origin/main` `5a47e4e1f4` へ統合した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **83 nodes / 24 edges（DataRelation 11 + CrossReference 13）/ 14 cruds**、モデル指紋 `sha256:05561b403d583a51dc2eaa8b50817060073c6ed9e7be12db2dec790d71fcd350`。
 
 > **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes、diff の入力問題型（PR #6371 の欄を記述）で Data 28・40 nodes になった。三方向マージの結果型・競合型・解決型（`merge` の追加）で Data 31・44 nodes・7 cruds になった。`impact` サブコマンドと `ImpactAnalysis` の追加で Data 32・46 nodes・8 cruds になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
 

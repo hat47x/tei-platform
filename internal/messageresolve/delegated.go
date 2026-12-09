@@ -3,7 +3,7 @@ package messageresolve
 import (
 	"fmt"
 
-	"tei/internal/core"
+	"tei/core/identity"
 	"tei/internal/settingsop"
 )
 
@@ -49,14 +49,31 @@ type Store interface {
 	// LookupText returns the operator's current text for a delegated column.
 	// found is false when the operator has not changed it, which means the
 	// design's initial text still applies.
-	LookupText(sheet core.CanonicalID, message core.CanonicalID, language string) (text string, found bool, err error)
+	LookupText(sheet identity.CanonicalID, message identity.CanonicalID, language string) (text string, found bool, err error)
+}
+
+// ReviewStore is the optional review-state half of a delegated-text store.
+//
+// A delegated column can carry two versions of a text: the operator's current
+// wording and a pending change that nobody has approved. A store that tracks
+// the approval implements this interface; the resolver asks for it when it is
+// present and treats every stored text as approved when it is not.
+//
+// The rule the review state keeps: **an unapproved change never reaches the
+// display.** A translation a reviewer has not accepted is a proposal, and
+// showing it would present a sentence nobody checked as if it were the answer.
+type ReviewStore interface {
+	// Approved reports whether the operator's current text for a delegated
+	// column has been approved. found is false when the store holds no text for
+	// the column, which is the same as approved: nothing pending exists.
+	Approved(sheet identity.CanonicalID, message identity.CanonicalID, language string) (approved bool, found bool, err error)
 }
 
 // StoreFunc adapts a function to Store.
-type StoreFunc func(sheet core.CanonicalID, message core.CanonicalID, language string) (string, bool, error)
+type StoreFunc func(sheet identity.CanonicalID, message identity.CanonicalID, language string) (string, bool, error)
 
 // LookupText implements Store.
-func (f StoreFunc) LookupText(sheet core.CanonicalID, message core.CanonicalID, language string) (string, bool, error) {
+func (f StoreFunc) LookupText(sheet identity.CanonicalID, message identity.CanonicalID, language string) (string, bool, error) {
 	return f(sheet, message, language)
 }
 
@@ -79,7 +96,7 @@ type DelegatedText struct {
 // is refused, because reading the store for it would let an operator change a
 // text the design fixed. The caller resolves the language with Resolve first,
 // then asks here for the chosen language's current text.
-func CurrentText(tables []Table, sheet core.CanonicalID, message core.CanonicalID, language string, store Store) (DelegatedText, error) {
+func CurrentText(tables []Table, sheet identity.CanonicalID, message identity.CanonicalID, language string, store Store) (DelegatedText, error) {
 	var table *Table
 	for i := range tables {
 		if tables[i].Sheet != sheet {
@@ -117,6 +134,22 @@ func CurrentText(tables []Table, sheet core.CanonicalID, message core.CanonicalI
 		// The operator has not changed the text yet, so the design's initial
 		// text still applies. That is a valid answer, not an absence.
 		return DelegatedText{IsDelegated: true}, nil
+	}
+	// A store that tracks the approval decides whether the operator's wording
+	// may be shown. An unapproved change is a proposal: showing it would
+	// present a sentence nobody checked as if it were the answer, so the
+	// design's initial text is served instead.
+	if review, ok := store.(ReviewStore); ok {
+		approved, reviewed, err := review.Approved(sheet, message, language)
+		if err != nil {
+			return DelegatedText{}, &Failure{
+				Code: FailureReadFailed, Sheet: sheet, Message: message, Locale: language,
+				Detail: "the review state could not be read",
+			}
+		}
+		if reviewed && !approved {
+			return DelegatedText{IsDelegated: true}, nil
+		}
 	}
 	return DelegatedText{Text: text, IsDelegated: true}, nil
 }
@@ -181,7 +214,7 @@ func delegatedColumns(table *Table) []string {
 }
 
 // DelegatedColumnsFor names the delegated language columns of one sheet.
-func DelegatedColumnsFor(tables []Table, sheet core.CanonicalID) ([]string, error) {
+func DelegatedColumnsFor(tables []Table, sheet identity.CanonicalID) ([]string, error) {
 	for i := range tables {
 		if tables[i].Sheet != sheet {
 			continue
@@ -201,6 +234,6 @@ type settingsopSheetStore struct {
 
 // LookupText implements Store by prefixing the message text's key with the
 // language, so one store serves both kinds of operation-owned values.
-func (s settingsopSheetStore) LookupText(sheet core.CanonicalID, message core.CanonicalID, language string) (string, bool, error) {
+func (s settingsopSheetStore) LookupText(sheet identity.CanonicalID, message identity.CanonicalID, language string) (string, bool, error) {
 	return s.store.Lookup(sheet, fmt.Sprintf("%s@%s", message, language))
 }

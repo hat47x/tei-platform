@@ -489,6 +489,22 @@ export function collectSession(logText, options = {}) {
     };
     if (c.tool === "pwsh" && c.arguments && typeof c.arguments.command === "string") {
       const argv = unwrapCmd(tokenizeCommand(resolvePowerShellVars(c.arguments.command)));
+      // A `python ... tools/reference-pr-duplicate-scan/scan.py` run is not a
+      // tei command, so classifyTeiInvocations never sees it. Detect it here so
+      // the duplicate-avoidance habit (fetch → --recent → --touching) is
+      // observable: the 2026-12 cycles reported "0 executions" from a view that
+      // was structurally blind to these runs, which is a false negative, not an
+      // observation.
+      const scanIdx = argv.findIndex((t) => typeof t === "string"
+        && t.replace(/\\/g, "/").toLowerCase().endsWith("reference-pr-duplicate-scan/scan.py"));
+      if (scanIdx >= 0) {
+        const rest = argv.slice(scanIdx + 1);
+        const mode = rest.includes("--recent") ? "--recent"
+          : rest.includes("--touching") ? "--touching"
+          : "(default scan)";
+        const pathCount = rest.filter((t) => typeof t === "string" && !t.startsWith("-")).length;
+        row.duplicateScanUse = { mode, paths: pathCount };
+      }
       const invocations = classifyTeiInvocations(argv);
       if (invocations.length > 0) {
         // record each invocation from the executable (or `go run`) onward, so
@@ -509,6 +525,15 @@ export function collectSession(logText, options = {}) {
     }
     return row;
   });
+
+  // Duplicate-avoidance runs, grouped by mode. A session that checks main
+  // before starting work reports here; a session that does not reports an empty
+  // object, which is now a real zero instead of a blind spot.
+  const duplicateScanUses = {};
+  for (const row of calls) {
+    if (!row.duplicateScanUse) continue;
+    duplicateScanUses[row.duplicateScanUse.mode] = (duplicateScanUses[row.duplicateScanUse.mode] || 0) + 1;
+  }
 
   // --- truncation ---------------------------------------------------------
   // DSH's tool-result pruner (default thresholdChars 8192, head 4096, tail 1024)
@@ -603,6 +628,23 @@ export function collectSession(logText, options = {}) {
     unknownTools[tool] = (unknownTools[tool] || 0) + 1;
   }
 
+  // Calls that were refused for a missing required argument, grouped by tool.
+  // This is the shape that dominated one 2026-12-07 session: 211 errors, 196 of
+  // them `pwsh` calls sent without `command` (the other fields were filled, so
+  // the call looked complete). A run that keeps repeating the same refused
+  // shape is burning turns without noticing; naming the tool and the missing
+  // argument makes the pattern visible in the evidence instead of only in the
+  // raw log.
+  const missingArgs = {};
+  for (const row of callsOut) {
+    if (!row.resultIsError) continue;
+    const head = row.errorHead || "";
+    const match = /missing required property "([^"]+)"/.exec(head);
+    if (!match) continue;
+    const key = `${row.tool || "unknown"}: ${match[1]}`;
+    missingArgs[key] = (missingArgs[key] || 0) + 1;
+  }
+
   // --- TEI invocation summary --------------------------------------------
   // One tool call can run more than one CLI command, so the summary flattens
   // per-invocation rows and counts each command once.
@@ -661,7 +703,7 @@ export function collectSession(logText, options = {}) {
     agentPreset: session?.agentPreset ?? null,
     isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
-    permissionCommands, approvalEvidence, policyNotifications,
+    permissionCommands, approvalEvidence, policyNotifications, missingArgs,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
     counts: {
@@ -680,6 +722,7 @@ export function collectSession(logText, options = {}) {
     },
     unknownToolNames: unknownTools,
     errorFamilies,
+    duplicateScanUses,
     pairing: {
       unpairedCallIds: unpairedCalls,
       orphanResultCallIds: orphanResults,
@@ -710,15 +753,17 @@ export function collectSession(logText, options = {}) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
-    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>]");
+    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>] [--fail-on <key>=<max>[,<key>=<max>...]]");
     process.exit(2);
   }
   let input = argv[0];
   let out = null;
   let taskFile = null;
+  let failOn = null;
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === "-o") { out = argv[++i]; continue; }
     if (argv[i] === "--task-file") { taskFile = argv[++i]; continue; }
+    if (argv[i] === "--fail-on") { failOn = argv[++i]; continue; }
   }
   if (fs.existsSync(input) && fs.statSync(input).isDirectory()) {
     input = path.join(input, "session.v4.jsonl.zstd");
@@ -738,6 +783,73 @@ async function main() {
   if (out) fs.writeFileSync(out, text);
   else console.log(text);
   if (out) console.error(`wrote ${out} (${text.length} bytes)`);
+
+  // --fail-on turns repeated measurement into an automatic check. The decision
+  // is made by evaluateFailOn so it can be tested without running the collector
+  // (this package's tests import the functions rather than spawn the CLI).
+  if (failOn) {
+    const verdict = evaluateFailOn(result, failOn);
+    if (verdict.error) {
+      console.error(verdict.error);
+      process.exit(2);
+    }
+    if (verdict.exceeded.length > 0) {
+      console.error(`--fail-on exceeded: ${verdict.exceeded.join("; ")}`);
+      process.exit(1);
+    }
+  }
+}
+
+// evaluateFailOn decides whether a collected session exceeds the limits a
+// caller declares with `--fail-on <key>=<max>[,...]`.
+//
+// A session whose evidence exceeds a declared limit makes the run fail, so the
+// pattern the knowledge index describes is asserted instead of only observed.
+// Counts come from the same aggregates the summary reports (errorFamilies keys
+// are matched by prefix, digits already blanked).
+//
+// It returns `{error}` for a spec it cannot read, and `{exceeded}` naming each
+// limit the session is over; a run whose limits all hold returns `{exceeded:
+// []}`. An unknown key is not an error: it matches no error family and so
+// counts zero, which keeps "I invented a key" from passing silently as "no
+// evidence of that pattern" only when the caller checks the key spelling.
+export function evaluateFailOn(result, failOn) {
+  const exceeded = [];
+  for (const part of failOn.split(",")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) {
+      return { error: `--fail-on: expected <key>=<max>, got "${part}"` };
+    }
+    const key = part.slice(0, eq).trim();
+    const max = Number(part.slice(eq + 1).trim());
+    if (!Number.isFinite(max) || max < 0) {
+      return { error: `--fail-on: <max> must be a non-negative number, got "${part}"` };
+    }
+    let count;
+    if (key === "errors" || key === "errorCount") {
+      count = (result.calls ?? []).filter((c) => c.resultIsError === true).length;
+    } else if (key === "errorRate") {
+      // Error rate (0..1) over the calls view. Unlike `errors`, this does not
+      // grow with the session size, so one threshold works for a 1,000-call
+      // session and a 12,000-call cycle alike. Measured cycles: healthy
+      // 0.69-1.19%, burst 2.58-3.48%.
+      const calls = result.calls ?? [];
+      const errs = calls.filter((c) => c.resultIsError === true).length;
+      count = calls.length ? errs / calls.length : 0;
+    } else if (key === "unknownTools") {
+      count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
+    } else if (key.startsWith("missingArgs:")) {
+      count = result.missingArgs?.[key.slice("missingArgs:".length)] ?? 0;
+    } else {
+      count = Object.entries(result.errorFamilies ?? {})
+        .filter(([family]) => family.startsWith(key))
+        .reduce((a, [, n]) => a + n, 0);
+    }
+    if (count > max) {
+      exceeded.push(`${key}: ${count} > ${max}`);
+    }
+  }
+  return { exceeded };
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;

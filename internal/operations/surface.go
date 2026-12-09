@@ -19,17 +19,22 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v1"
+	operationSurfaceRuleVersion = "v3"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v1
+const operationSurfaceRulePolicy = `standard-crud/v3
 list: requires a readable datasource alias and a persistence mapping
 read: requires a candidate key on the semantic data, else a persistence primary key
-autonomy: list and read are unattended because they have no effect`
+autonomy: list and read are unattended because they have no effect
+conflicts carry the application whose declarations competed; with no application filter
+          two applications can report the same target, kind and detail and still be
+          told apart
+declared-pattern-priority/v1:
+` + declaredPatternPolicy
 
 // OperationSurface is a read-only, target-neutral derivation over the accepted
 // meaning. It lists what an application can do, what is missing and which
@@ -95,9 +100,14 @@ type SurfaceGap struct {
 
 // SurfaceConflict records a declaration that contradicts the derivation.
 type SurfaceConflict struct {
-	Target string `json:"target"`
-	Kind   string `json:"kind"`
-	Detail string `json:"detail"`
+	// Application is the application whose declarations competed. It is
+	// present because the surface can be derived for every application at
+	// once: two applications can report the same target, kind and detail and
+	// still be distinct conflicts.
+	Application string `json:"application,omitempty"`
+	Target      string `json:"target"`
+	Kind        string `json:"kind"`
+	Detail      string `json:"detail"`
 }
 
 // SurfaceSummary counts the surface for readers and tests.
@@ -105,8 +115,12 @@ type SurfaceSummary struct {
 	Operations int `json:"operations"`
 	Derived    int `json:"derived"`
 	Declared   int `json:"declared"`
+	// Overridden counts operations a declared Pattern replaced. The replaced
+	// operation keeps its entry but is no longer "derived".
+	Overridden int `json:"overridden"`
 	Unattended int `json:"unattended"`
 	Gaps       int `json:"gaps"`
+	Conflicts  int `json:"conflicts"`
 }
 
 // SurfaceWorkspace reads a workspace root and derives its operation surface.
@@ -153,6 +167,8 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 			"operation-surface-is-not-execution-authority",
 			"derived-operations-do-not-create-canonical-elements",
 			"autonomy-class-does-not-grant-runtime-authority",
+			"declared-pattern-links-are-readings-not-execution-authority",
+			"declared-pattern-effects-are-not-read-from-interaction-hooks",
 		},
 	}
 
@@ -161,6 +177,7 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 	sort.Slice(applications, func(i, j int) bool { return applications[i].ID < applications[j].ID })
 
 	var gaps []SurfaceGap
+	var conflicts []SurfaceConflict
 	for _, app := range applications {
 		if applicationFilter != "" && string(app.ID) != applicationFilter {
 			continue
@@ -169,13 +186,17 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 		collectionOps, collectionGaps := deriveCollectionOperations(world, app, index)
 		ops = append(ops, collectionOps...)
 		appGaps = append(appGaps, collectionGaps...)
+		ops, appGaps, appConflicts := applyDeclaredPatternLinks(world, app, index, ops, appGaps)
 		out.Operations = append(out.Operations, ops...)
 		gaps = append(gaps, appGaps...)
+		conflicts = append(conflicts, appConflicts...)
 	}
 
 	sortOperations(out.Operations)
 	out.Gaps = dedupeGaps(gaps)
 	sortGaps(out.Gaps)
+	out.Conflicts = dedupeConflicts(conflicts)
+	sortConflicts(out.Conflicts)
 	out.Summary = summarize(out)
 	return out
 }
@@ -578,13 +599,19 @@ func dedupeGaps(gaps []SurfaceGap) []SurfaceGap {
 }
 
 func summarize(surface OperationSurface) SurfaceSummary {
-	summary := SurfaceSummary{Operations: len(surface.Operations), Gaps: len(surface.Gaps)}
+	summary := SurfaceSummary{
+		Operations: len(surface.Operations),
+		Gaps:       len(surface.Gaps),
+		Conflicts:  len(surface.Conflicts),
+	}
 	for _, operation := range surface.Operations {
 		switch operation.Origin {
 		case "derived":
 			summary.Derived++
 		case "declared":
 			summary.Declared++
+		case "overridden":
+			summary.Overridden++
 		}
 		if operation.Autonomy == "unattended" {
 			summary.Unattended++

@@ -1,5 +1,29 @@
 # Gate B Evidence Runbook
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [現行Gate B scope](#現行gate-b-scope)
+- [Evidence natureを相互代替しない](#evidence-natureを相互代替しない)
+- [0. 実行環境](#0-実行環境)
+- [1. Canonical Workspace Validation](#1-canonical-workspace-validation)
+- [2. #310 deterministic Repository Evidence事前確認](#2-310-deterministic-repository-evidence事前確認)
+- [3. #255 generated artifact事前確認](#3-255-generated-artifact事前確認)
+- [4. #308 real PostgreSQL事前確認](#4-308-real-postgresql事前確認)
+- [5. source変更を出し切る](#5-source変更を出し切る)
+- [6. final runner package直前検査](#6-final-runner-package直前検査)
+- [7. final convergence](#7-final-convergence)
+- [8. same-run child Evidence retention](#8-same-run-child-evidence-retention)
+- [9. lane順序](#9-lane順序)
+- [10. final success条件](#10-final-success条件)
+- [11. Gate B Readiness Audit](#11-gate-b-readiness-audit)
+- [12. Gate B → Gate C Handover](#12-gate-b--gate-c-handover)
+- [停止条件](#停止条件)
+- [非目標](#非目標)
+- [関連](#関連)
+
 ## 目的
 
 判定段階Bで残っている作業を、設計の議論に戻さず、**再現可能な実際の検証根拠の取得**として実行するための正式な手順です。

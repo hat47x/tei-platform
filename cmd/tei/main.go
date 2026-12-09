@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
 	"strconv"
@@ -152,8 +154,30 @@ func main() {
 		}
 		return
 	}
+	if command == "target-readers" {
+		code, err := runTargetReadersCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "migration-apply" {
 		code, err := runMigrationApplyCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "test-cases" {
+		// Dispatched early: its inputs are its own flags (-workspace), not the
+		// shared -workspace/-environment set other commands parse.
+		code, err := runTestCasesCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -259,6 +283,73 @@ func main() {
 		}
 		return
 	}
+	if command == "artifact-status" {
+		// artifact-status compares a published artifact directory with the set the
+		// current declaration derives. Its three flags name files and a directory
+		// the shared FlagSet does not carry, so it parses its own FlagSet before
+		// the shared one exists.
+		code, err := runArtifactStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "plugin-lock-status" {
+		// plugin-lock-status compares a recorded Plugin Lock with the selection the
+		// current declaration resolves to. It parses its own FlagSet so the two
+		// declaration inputs and the lock file are exactly the flags it reads.
+		code, err := runPluginLockStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "settings-status" {
+		// settings-status runs the startup settings check against a deployment
+		// configuration observation the caller collected. It parses its own
+		// FlagSet because the observation is a file the shared FlagSet does not
+		// carry, and a CLI process's own environment is not the deployment's.
+		code, err := runSettingsStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "source-status" {
+		// source-status compares a recorded Source Index with the current managed
+		// Sources. It parses its own FlagSet because the recorded snapshot is a
+		// file the shared FlagSet does not carry.
+		code, err := runSourceStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "lifecycle-status" {
+		// lifecycle-status runs the lifecycle reconciliations whose inputs were
+		// supplied and rolls their statuses up for a periodic job. It parses its
+		// own FlagSet because it takes every domain's inputs in one grammar.
+		code, err := runLifecycleStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
@@ -299,12 +390,17 @@ func main() {
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
+	renameTo := fs.String("new-name", "", "rename-plan: the new spelling")
+	var runPlanBreakpoints pathList
+	fs.Var(&runPlanBreakpoints, "breakpoint", "run-plan -execute: stop before this operation; repeatable")
+	renameApply := fs.Bool("apply", false, "rename-plan: write the rename to the Source (default: answer the plan only)")
 	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
 	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
 	okfExpectedRevision := fs.String("expected-bundle-revision", "", "okf-bundle: expected bundle revision; the command fails on mismatch")
 	okfMaxFileBytes := fs.Int64("max-file-bytes", 0, "okf-bundle: per-file byte limit; 0 uses the reader default")
 	okfMaxBundleBytes := fs.Int64("max-bundle-bytes", 0, "okf-bundle: total byte limit; 0 uses the reader default")
 	okfMaxConcepts := fs.Int64("max-concepts", 0, "okf-bundle: concept count limit; 0 uses the reader default")
+	okfProject := fs.Bool("project", false, "okf-bundle: also emit read-only TEI structure candidates and a loss manifest; proposals only, never an acceptance")
 	traceScope := fs.String("scope", "", "scope for typed modelref trace projection")
 	// The CLI flag default, `tei commands` and the MCP adapter read these two
 	// values from modelref instead of each keeping a copy (#3605).
@@ -349,30 +445,21 @@ func main() {
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
 	// would this figure show" does not have to invent coordinates.
-	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence")
-	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state, map, time-series")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial, sequence, geo or timeline layout")
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
 	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
-	// graph -graph-op answers a walk instead of a projection. The flag is not
-	// named -operation because operation-contract already reads that name, and a
-	// shared FlagSet rejects a second registration. The selectors are subject IDs,
-	// not display names, and are refused before the Workspace is read when an
-	// operation that needs them does not get them.
+	graphDeclarations := fs.String("declarations", "", "graph -layout geo/timeline: JSON file with CRS, axis order, clock, positions and instants")
+	// Walks share trace's starting subject flags. Paths name a second subject.
 	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable, paths or induced")
-	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
-	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
-	graphDepth := newSetStringFlag(fs, "depth", "1", "graph -graph-op neighborhood: hop limit from -from")
+	graphToSubjectKind := fs.String("to-subject-kind", "", "graph -graph-op paths: destination subject kind")
+	graphToSubjectID := fs.String("to-subject-id", "", "graph -graph-op paths: destination subject ID")
+	graphDepth := newSetStringFlag(fs, "depth", "1", "graph -graph-op neighborhood: hop limit from the selected subject")
 	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
 	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
-	// graph -graph-op induced takes an explicit set of subjects. A subject ID
-	// may contain a dot but not a comma, so one -nodes may list several IDs
-	// separated by commas, and repeating -nodes appends more.
 	var graphNodes graphNodeList
-	fs.Var(&graphNodes, "nodes", "graph -graph-op induced: subject IDs to select, comma separated; repeatable")
-	// graph reuses the shared -subject-kind flag (already registered for the
-	// Source Index commands): a shared FlagSet rejects a second registration.
-	// The vocabulary is the projection's own kind set, which trace also uses.
+	fs.Var(&graphNodes, "nodes", "graph -graph-op induced: <kind>:<id> selectors, comma separated; repeatable")
 	// graph -scope reuses the shared -scope flag the same way: the typed graph
 	// is read in the scope the caller names, and an omitted one takes the
 	// documented default the answer echoes.
@@ -422,6 +509,10 @@ func main() {
 	// redirects it decides the encoding: on Windows, PowerShell's ">" writes
 	// UTF-16LE and migration-apply cannot read the plan back. The flag lets
 	// the producer control the bytes it hands to the consumer.
+	// plan-migration can also emit the declaration form: the `.tei` text a
+	// person places in the Workspace, so the plan becomes a Source declaration
+	// rather than a JSON file beside the tree.
+	planMigrationSourceFlag := fs.Bool("plan-source", false, "plan-migration: emit the .tei migration declaration instead of JSON")
 	planMigrationOutPath := fs.String("plan-out", "", "plan-migration: write the Definition here instead of stdout")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
@@ -442,6 +533,9 @@ func main() {
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
 	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
 	runPlanExecute := fs.Bool("execute", false, "run-plan: with -run-log and -application, run the plan through the command boundary after the preflight says it is runnable")
+	runPlanStoreDSN := fs.String("store-dsn", "", "run-plan: with -execute, PostgreSQL DSN the declared effects are applied to (reads and writes business data, so it is opt-in)")
+	runPlanStoreConfirm := fs.String("store-confirm", "", "run-plan: with -store-dsn, the name of the database the DSN points at; both must be given and must agree")
+	runPlanGrantEnv := fs.String("grant-env", "", "run-plan: with -execute, the environment whose declared permission grants authorize the run; without it the run keeps the reference authorizer")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -469,6 +563,10 @@ func main() {
 	environmentID := fs.String("environment", "", "environment canonical ID")
 	solutionID := fs.String("solution", "", "solution release canonical ID")
 	historyPath := fs.String("history", "", "normalized migration history JSON")
+	// The record TEI writes when it applies a declared migration lives in the
+	// database it describes, so a caller can reconcile against what actually
+	// ran instead of a file a person had to produce.
+	historyDSN := fs.String("history-dsn", "", "database-reconcile: read the applied-migration record from this PostgreSQL instead of -history")
 	deploymentPath := fs.String("deployment", "", "observed deployment state JSON")
 	runPath := fs.String("run", "", "durable deployment run JSON")
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
@@ -477,13 +575,17 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
-	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify")
+	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify; plugin-plan -action install: the verified package the plan would add")
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
 	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
+	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
+	var pluginTrustedKeys pathList
+	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
+	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
@@ -498,7 +600,7 @@ func main() {
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
-	actionID := fs.String("action", "", "durable deployment action ID; plugin-plan action: disable|remove|delete-data|convert-data|update")
+	actionID := fs.String("action", "", "durable deployment action ID; plugin-plan action: disable|remove|delete-data|convert-data|update|enable|install")
 	reason := fs.String("reason", "", "operator reason")
 	recoveryStrategy := fs.String("strategy", "", "recovery strategy: retry|forward-fix|rollback|manual")
 	targetSolutionID := fs.String("target-solution", "", "recovery target solution release ID")
@@ -574,7 +676,7 @@ func main() {
 
 	if command == "plugin-package-verify" {
 		code, err := pluginPackageVerifyJSON(os.Stdout, *pluginPackageVerifyPath,
-			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, fs.NArg())
+			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -913,7 +1015,17 @@ func main() {
 	}
 	if command == "okf-bundle" {
 		code, err := okfBundleJSON(os.Stdout, *okfRoot, *okfConcept, *okfExpectedRevision,
-			*workspacePath, *worldPath, *okfMaxFileBytes, *okfMaxBundleBytes, *okfMaxConcepts, fs.NArg())
+			*workspacePath, *worldPath, *okfMaxFileBytes, *okfMaxBundleBytes, *okfMaxConcepts, *okfProject, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "operations-manual" {
+		code, err := opsManualJSON(os.Stdout, *okfRoot, *workspacePath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -963,7 +1075,7 @@ func main() {
 		return
 	}
 	if command == "plugin-plan" {
-		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
+		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1007,6 +1119,22 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(w)
+		return
+	}
+	if command == "rename-plan" {
+		code, err := runRenamePlanCommand(renamePlanInputs{
+			Workspace:   *workspacePath,
+			SubjectKind: *subjectKind,
+			SubjectID:   *subjectID,
+			To:          *renameTo,
+			Apply:       *renameApply,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
 		return
 	}
 	if command == "knowledge-context" {
@@ -1103,6 +1231,10 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
+			StoreDSN:        *runPlanStoreDSN,
+			StoreConfirm:    *runPlanStoreConfirm,
+			GrantEnv:        *runPlanGrantEnv,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
@@ -1119,6 +1251,17 @@ func main() {
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
 		if *graphEditMode {
+			if *graphOperation != "" || *graphFigure != "" || *graphDiagramPath != "" ||
+				*subjectKind != "" || *subjectID != "" || *graphToSubjectKind != "" || *graphToSubjectID != "" ||
+				len(graphNodes) != 0 || traceDirection.set || graphDepth.set ||
+				*graphMaxDepth != 0 || *graphMaxPaths != 0 {
+				code, err := resultInvalidArgument(os.Stdout, graphCommandName,
+					"graph -edit cannot be combined with -figure, -diagram or walk flags")
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				os.Exit(code)
+			}
 			code, err := graphEditJSON(os.Stdout, graphEditArgs{
 				PlacementPath: *graphPlacementPath,
 				LayoutOpsPath: *graphLayoutOps,
@@ -1144,8 +1287,11 @@ func main() {
 		if graphDepth.set {
 			parsed, parseErr := strconv.Atoi(graphDepth.value)
 			if parseErr != nil {
-				fmt.Fprintf(os.Stderr, "graph: -depth must be a number: %s\n", graphDepth.value)
-				os.Exit(2)
+				code, err := resultInvalidArgument(os.Stdout, graphCommandName, "graph: -depth must be a number: "+graphDepth.value)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				os.Exit(code)
 			}
 			graphDepthArg = parsed
 			graphDepthSet = true
@@ -1153,12 +1299,15 @@ func main() {
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
-			ExtraArgs: fs.NArg(),
-			Operation: *graphOperation, Direction: graphDirectionArg,
-			From: *graphFrom, To: *graphTo, Depth: graphDepthArg,
+			DeclarationsPath: *graphDeclarations,
+			ExtraArgs:        fs.NArg(),
+			Operation:        *graphOperation, Direction: graphDirectionArg,
+			SubjectKind: *subjectKind, SubjectID: *subjectID,
+			ToSubjectKind: *graphToSubjectKind, ToSubjectID: *graphToSubjectID,
+			Depth:    graphDepthArg,
 			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
-			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
+			Nodes: []string(graphNodes),
 			Scope: *traceScope, DiagramPath: *graphDiagramPath,
 		})
 		if err != nil {
@@ -1437,6 +1586,10 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
+			StoreDSN:        *runPlanStoreDSN,
+			StoreConfirm:    *runPlanStoreConfirm,
+			GrantEnv:        *runPlanGrantEnv,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
@@ -1576,6 +1729,26 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
+		if *planMigrationSourceFlag {
+			// A declaration a person can place in the tree. It carries the
+			// plan's statements and the recovery strategy, so the judgment the
+			// plan made is written where the Workspace reads declarations
+			// instead of only beside the tree as JSON.
+			declaration, err := migration.RenderSource(m)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if *planMigrationOutPath == "" {
+				fmt.Fprint(os.Stdout, declaration)
+				return
+			}
+			if err := os.WriteFile(*planMigrationOutPath, []byte(declaration), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			return
+		}
 		if *planMigrationOutPath == "" {
 			writeJSON(m)
 			return
@@ -1612,8 +1785,13 @@ func main() {
 		fmt.Println(fp)
 	case "database-reconcile":
 		validateOrExit(w)
-		if *databaseID == "" || *providerName == "" || *actualPath == "" || *historyPath == "" {
-			fmt.Fprintln(os.Stderr, "-database, -provider, -actual and -history are required")
+		if *databaseID == "" || *providerName == "" || *actualPath == "" ||
+			(*historyPath == "" && *historyDSN == "") {
+			fmt.Fprintln(os.Stderr, "-database, -provider, -actual and one of -history or -history-dsn are required")
+			os.Exit(2)
+		}
+		if *historyPath != "" && *historyDSN != "" {
+			fmt.Fprintln(os.Stderr, "-history and -history-dsn are exclusive: they are two sources of the same record")
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
@@ -1639,7 +1817,23 @@ func main() {
 			os.Exit(2)
 		}
 		var h migration.HistorySnapshot
-		if err := decodeJSONFile(*historyPath, &h); err != nil {
+		if *historyDSN != "" {
+			conn, err := sql.Open("pgx", *historyDSN)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			defer conn.Close()
+			if err := conn.PingContext(context.Background()); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			h, err = migration.ReadHistoryFromDatabase(context.Background(), conn, dbid)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+		} else if err := decodeJSONFile(*historyPath, &h); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}

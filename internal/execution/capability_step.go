@@ -68,6 +68,18 @@ func (p PlanCommands) Request(operation core.CanonicalID, values map[string]stri
 	}, nil
 }
 
+// capability returns the declared capability the operation names.
+func (p PlanCommands) capability(operation core.CanonicalID) *semantic.Capability {
+	for i := range p.world.Semantics {
+		for j := range p.world.Semantics[i].Capabilities {
+			if p.world.Semantics[i].Capabilities[j].ID == operation {
+				return &p.world.Semantics[i].Capabilities[j]
+			}
+		}
+	}
+	return nil
+}
+
 // patternsFor returns the patterns of the application that run the capability,
 // in declaration order. Both a command pattern that names the capability
 // directly and a record pattern whose interaction commands include it count:
@@ -123,6 +135,34 @@ type CapabilityStepRunner struct {
 	Values map[string]string
 }
 
+// readsFor returns what the step read, for the inputs the capability declares.
+//
+// A declared input the caller supplied a value for is recorded with that
+// value. A declared input the caller did not supply is recorded as unread:
+// "not read" is a different statement from a value that was read as empty,
+// and the design keeps the two apart. Inputs the capability does not declare
+// are not reported here: they are the boundary's business, and the boundary
+// already validates them.
+func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
+	capability := r.Commands.capability(operation)
+	if capability == nil {
+		return nil
+	}
+	reads := make([]ReadValue, 0, len(capability.Inputs))
+	for _, parameter := range capability.Inputs {
+		// The declared type rides with the read: a debugger's variable pane
+		// shows the type beside the value, and the record carries both.
+		declaredType := string(parameter.Type)
+		value, supplied := r.Values[string(parameter.Name)]
+		if supplied {
+			reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Value: value})
+			continue
+		}
+		reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Unread: true})
+	}
+	return reads
+}
+
 // StepFunc returns the runner as a StepFunc for `RunPlanBound`.
 //
 // The result's Status is "resolved" when the boundary returned a business
@@ -134,6 +174,11 @@ type CapabilityStepRunner struct {
 func (r CapabilityStepRunner) StepFunc() StepFunc {
 	return func(ctx context.Context, operation core.CanonicalID) StepResult {
 		result := StepResult{Operation: string(operation)}
+		// The reads are recorded whether or not the step runs: what the step
+		// would have read, and what it read, are both facts about the attempt.
+		// A step that fails at the request has read nothing, so its reads are
+		// the declared inputs marked unread.
+		result.Reads = r.readsFor(operation)
 		request, err := r.Commands.Request(operation, r.Values)
 		if err != nil {
 			result.Status = "failed"
@@ -159,6 +204,19 @@ func (r CapabilityStepRunner) StepFunc() StepFunc {
 		result.Status = "resolved"
 		if invocation.Outcome != nil {
 			result.Detail = "outcome " + string(invocation.Outcome.Name)
+		}
+		// The decision contents ride with the answer: the effect the capability
+		// declared and applied, and whether an independent observer confirmed
+		// it landed. A debugger's call-stack pane shows the frame and what it
+		// changed; this is that, per step.
+		if invocation.Effect != nil {
+			result.Decision = &DecisionContents{
+				EffectKind: string(invocation.Effect.Kind),
+				EffectData: string(invocation.Effect.Data),
+			}
+			if invocation.Persistence != "" {
+				result.Decision.Persistence = string(invocation.Persistence)
+			}
 		}
 		return result
 	}
@@ -197,6 +255,11 @@ type PlanRunRequest struct {
 	Journal Journal
 	// Preconditions is the unattended stop condition.
 	Preconditions PreconditionFunc
+	// Breakpoints are the design's "pause here" specification: the operations
+	// the run must stop before. They apply to an attended run as well — that
+	// is what makes them breakpoints rather than refusals — and they ride the
+	// unattended stop hook there.
+	Breakpoints Breakpoints
 	// Resolve, when set, is asked about recorded-unresolved operations before
 	// they would run again.
 	Resolve StepResolver
@@ -215,6 +278,11 @@ type PlanRunResult struct {
 	// means the plan declares no operations, which is a declaration question
 	// rather than a run result.
 	Steps []StepResult `json:"steps,omitempty"`
+	// Durability names where the declared effects were applied: "none" for the
+	// in-memory reference the command boundary holds, "real-postgres" for a
+	// store the caller named and confirmed. An empty value means the run never
+	// reached a step, so there is nothing to name.
+	Durability string `json:"durability,omitempty"`
 }
 
 // RunPlanThroughCommands executes the plan for real: it binds to the journal,
@@ -226,5 +294,5 @@ type PlanRunResult struct {
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
 	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values}
-	return RunPlanBound(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding)
+	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding, req.Breakpoints)
 }

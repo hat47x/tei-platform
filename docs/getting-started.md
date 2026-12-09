@@ -2,6 +2,26 @@
 
 この文書では、TEIを取得して動作を確認するまでの手順を説明します。設計の考え方から知りたい場合は、[はじめてTEIを知る方へ](for-readers.md)を参照してください。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [前提](#前提)
+- [最初の小さな作業領域から始める](#最初の小さな作業領域から始める)
+- [コマンドラインを生成AIや自動化から使う](#コマンドラインを生成aiや自動化から使う)
+- [1. テスト](#1-テスト)
+- [2. 参照用ワークスペースを検証する](#2-参照用ワークスペースを検証する)
+- [3. 正規化した全体モデルを見る](#3-正規化した全体モデルを見る)
+- [4. 入力元索引で定義元を確認する](#4-入力元索引で定義元を確認する)
+- [5. 拡張機能の固定情報と実行計画](#5-拡張機能の固定情報と実行計画)
+- [6. 配備の参照経路](#6-配備の参照経路)
+- [7. 外部プロセスとして動くプラグインの参照例](#7-外部プロセスとして動くプラグインの参照例)
+- [8. PostgreSQLで期待状態と実際の状態を比較する](#8-postgresqlで期待状態と実際の状態を比較する)
+- [9. 実行中のプロセスを別の実行環境から引き継ぐ例](#9-実行中のプロセスを別の実行環境から引き継ぐ例)
+- [10. 三要素分析モデルを読み取り専用で検査する](#10-三要素分析モデルを読み取り専用で検査する)
+- [11. コードを読む順番](#11-コードを読む順番)
+- [注意](#注意)
+
 ## 前提
 
 TEIは現在、設計上の境界をGoのコードで検証している段階です。この文書では完成した画面製品の操作ではなく、参照実装を使った動作確認を説明します。
@@ -113,7 +133,7 @@ snake_caseへの変換は、大文字の前に`_`を置き、`-`・空白・連�
 go run ./cmd/tei commands
 ```
 
-結果を記録して後から再現できるようにするには、使った`tei`の識別も一緒に残します。`go build`で作った実行ファイルに対して次を実行すると、埋め込まれたコミット（`vcsRevision`）、未コミット変更の有無（`vcsModified`）、Goのバージョン、OSとCPUの種類が返ります。
+結果を記録して後から再現できるようにするには、使った`tei`の識別も一緒に残します。`go build`で作った実行ファイルに対して次を実行すると、埋め込まれたコミット（`vcsRevision`）、未コミット変更の有無（`vcsModified`）、Goのバージョン、OSとCPUの種類が返ります。`-json`の応答は`schemaVersion`・`ok`・`result`を持つJSONの封筒で、これらの識別は`result`の中にあります（応答の版は`tei.cli.version/v1`、識別の記録形式の版は`result.schemaVersion`の`tei.cli.version/v0`）。`-json`を指定しない場合は、識別をテキストで表示します。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -131,7 +151,7 @@ go build -buildvcs=false \
 ./tei version -json
 ```
 
-この場合、`source`は`ldflags`になり、値は`vcsRevision`ではなく`declaredRevision`へ入ります。`declaredRevision`は**buildした側の自己申告**で、実行物がそのcommitのsourceから作られたことを証明するものではありません。toolchainの`vcsRevision`がある場合は、より強い証拠として`source`は`build-info`のままです（両方を持つ場合も`declaredRevision`は残ります）。注入しないbuildは、従来どおり`source`が`unavailable`になります。
+この場合、`result.source`は`ldflags`になり、値は`result.vcsRevision`ではなく`result.declaredRevision`へ入ります。`declaredRevision`は**buildした側の自己申告**で、実行物がそのcommitのsourceから作られたことを証明するものではありません。toolchainの`vcsRevision`がある場合は、より強い証拠として`source`は`build-info`のままです（両方を持つ場合も`declaredRevision`は残ります）。注入しないbuildは、従来どおり`source`が`unavailable`になります。
 
 モデルや定義の整合性を調べる場合、生成AIなどの呼出し元は次のようにJSON形式の診断結果を取得できます。
 
@@ -319,7 +339,7 @@ go run ./cmd/tei world \
 
 正本となる全体モデルには、入力ファイルの場所を含めません。元ファイルの場所は、次に説明する入力元索引で確認します。
 
-## 3.5 少量の宣言がどこまで機能になっているかを見る
+### 3.5 少量の宣言がどこまで機能になっているかを見る
 
 ```bash
 go run ./cmd/tei recipes \
@@ -462,6 +482,12 @@ go run ./examples/runtime-reattach
 
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
+| `check-rows` | `-model`（任意で `-rows` / `-rows-file` / `-rows-dsn`） / `-persist` / `-db-limit` | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `persistence` | `-model`（任意で `-persist`） | モデルが宣言した永続化写像（Data の `table`・属性の `column`）を返し、宣言の無い要素を `unmappedData` として名指す。**宣言が無い要素は読めない**（識別子からテーブル名を作らない）。同じテーブル・同じ列を二つが主張する曖昧さは `problems` に両方を返す。**データベースは読まない**（`notCovered` が述べる） |
+| `test-data` | `-model`（任意で `-rows`） | 宣言された型だけから作る候補行（値域・書式・属性間規則は `notCovered`） |
+| `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） / `-rows-dsn` / `-persist` / `-db-limit` | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
+| `diagnose-progress` | `-before` `-after` | 編集で診断がどう変わったか（fixed・remaining・introduced を宣言ごとに名指す） |
+| `diagnose` | `-model` | 各診断の対象宣言の種別と、次に見る欄（修正の証明ではない） |
 | `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
 | `crud` | `-model` | 宣言と派生から導いた CRUD 表 |
 | `crud-snapshot` | `-model` | CRUD 表と、その元宣言を同じスナップショットから |
@@ -469,8 +495,9 @@ go run ./examples/runtime-reattach
 | `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
+| `obligation-regression` | `-before` `-after`（任意で `-gate`） | 二つのモデルで検証義務がどう変わったか（追加・削除・状態変化を宣言ごとに名指す） |
 | `obligations` | `-model` | そのモデルが課す検証義務の候補（由来の宣言・出所・状態つき）。値域・件数上下限・二宣言の組合せ・実行時状態は `notCovered` |
-| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する** |
+| `merge` | `-base` `-ours` `-theirs` または `-inputs` DIR（**どちらかが必須**。両方の指定は拒否。任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する**。`-inputs DIR` は `base.json`／`ours.json`／`theirs.json` を置いたdirectoryから三側を解決する（片方だけ欠ければ `INPUT_RESOLUTION_FAILED` で拒否し、勝手に補わない） |
 | `merge-currentness` | `-proposal` `-base` `-ours` `-theirs` | 保存したマージ提案が、いまの三文書の上の提案かどうか（`current`／`stale`と動いた側。**判定は読み取り専用で、書き込み資格でも受理でもない**） |
 | `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（`references`／`referenced-by` の両方向）。**宣言された参照を1段だけ返し、推移閉包ではない**。**辺はEffectの見積もりではなく、「その編集が何を壊すか」も言わない**。対象外は `notCovered`（`transitive-dependencies`・`runtime-consumers`・`source-references`・`owner-acceptance`） |
 | `review-aggregate` | `-merge`（任意で `-review` を複数） | 競合した識別子への複数レビューの集約（一致は提案。競合は解かない） |
@@ -486,6 +513,7 @@ go run ./cmd/tei three-element validate -model testdata/three-element/order-syst
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud-gaps -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element obligations -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element obligation-regression -before testdata/three-element/order-system/model.json -after testdata/three-element/obligation-fixture/model.json
 go run ./cmd/tei three-element impact -model testdata/three-element/order-system/model.json -subject-kind data -subject-id order
 ```
 

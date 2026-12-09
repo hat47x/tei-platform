@@ -36,6 +36,7 @@ type threeElementMergeArgs struct {
 	ours                    string
 	theirs                  string
 	expectedBaseFingerprint string
+	inputs                  string
 }
 
 // threeElementMergeCurrentnessArgs is the grammar of
@@ -105,7 +106,9 @@ func threeElementDiffFlagSet(command string, a *threeElementDiffArgs) *flag.Flag
 	return fs
 }
 
-// threeElementMergeFlagSet binds the three models a merge reads.
+// threeElementMergeFlagSet binds the three models a merge reads. A caller
+// names the three files, or names a directory with -inputs and lets the
+// resolver find base.json / ours.json / theirs.json.
 func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.FlagSet {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -114,6 +117,8 @@ func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.Fl
 	fs.StringVar(&a.theirs, "theirs", "", "path to their model JSON")
 	fs.StringVar(&a.expectedBaseFingerprint, "expected-base-fingerprint", "",
 		"fingerprint of the base version the caller read; a moved base is refused")
+	fs.StringVar(&a.inputs, "inputs", "",
+		"directory holding base.json / ours.json / theirs.json; resolves the three sides instead of -base/-ours/-theirs")
 	return fs
 }
 
@@ -172,11 +177,138 @@ func threeElementImpactFlagSet(command string, a *threeElementImpactArgs) *flag.
 	return fs
 }
 
+// threeElementTestDataArgs is the grammar of `tei three-element test-data`.
+type threeElementTestDataArgs struct {
+	model string
+	rows  string
+}
+
+// threeElementTestDataFlagSet binds the model and the row count.
+func threeElementTestDataFlagSet(command string, a *threeElementTestDataArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.rows, "rows", "3", "how many candidate rows per Data element")
+	return fs
+}
+
+// threeElementCheckRowsArgs is the grammar of `tei three-element check-rows`. It
+// carries one flag test-data does not: `-rows-file`, the way to check data the
+// developer wrote rather than data this package generated.
+type threeElementCheckRowsArgs struct {
+	model    string
+	rows     string
+	rowsFile string
+	rowsDSN  string
+	dbLimit  string
+	persist  string
+}
+
+// threeElementCheckRowsFlagSet binds the model, the row count and the row set path.
+func threeElementCheckRowsFlagSet(command string, a *threeElementCheckRowsArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.rows, "rows", "3", "how many candidate rows per Data element to generate and check")
+	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
+	fs.StringVar(&a.rowsDSN, "rows-dsn", "",
+		"read rows from this PostgreSQL DSN using the mapping the model declares")
+	fs.StringVar(&a.dbLimit, "db-limit", "100",
+		"most rows read per mapped element from the database (0 = no limit)")
+	fs.StringVar(&a.persist, "persist", "",
+		"path to a TEI .tei file holding a persist declaration to take the mapping from")
+	return fs
+}
+
+// threeElementDevCheckArgs is the grammar of `tei three-element dev-check`. It adds
+// one flag the plain projections do not have: -gate, which turns the command into
+// something CI can fail on.
+type threeElementDevCheckArgs struct {
+	model    string
+	rows     string
+	rowsFile string
+	rowsDSN  string
+	dbLimit  string
+	persist  string
+	gates    bool
+}
+
+// threeElementDevCheckFlagSet binds the model, the row count, the row set path and the
+// gate switch. It must accept exactly what the command parses, because the discovery
+// table's advertised flags are compared against this FlagSet.
+func threeElementDevCheckFlagSet(command string, a *threeElementDevCheckArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.rows, "rows", "3", "how many candidate rows per Data element to generate and check")
+	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
+	fs.StringVar(&a.rowsDSN, "rows-dsn", "",
+		"read rows from this PostgreSQL DSN using the mapping the model declares")
+	fs.StringVar(&a.dbLimit, "db-limit", "100",
+		"most rows read per mapped element from the database (0 = no limit)")
+	fs.StringVar(&a.persist, "persist", "",
+		"path to a TEI .tei file holding a persist declaration to take the mapping from")
+	fs.BoolVar(&a.gates, "gate", false, "exit non-zero when the model is merge-blocking")
+	return fs
+}
+
+// threeElementRegressionArgs is the grammar of
+// `tei three-element obligation-regression`.
+type threeElementRegressionArgs struct {
+	before string
+	after  string
+	gates  bool
+}
+
+// threeElementRegressionFlagSet binds the two models and the gate switch.
+func threeElementRegressionFlagSet(command string, a *threeElementRegressionArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.before, "before", "", "path to the before model JSON")
+	fs.StringVar(&a.after, "after", "", "path to the after model JSON")
+	fs.BoolVar(&a.gates, "gate", false, "exit non-zero when the change removed a verification obligation")
+	return fs
+}
+
+// threeElementPersistenceArgs is the grammar of `tei three-element persistence`.
+type threeElementPersistenceArgs struct {
+	model   string
+	persist string
+}
+
+// threeElementPersistenceFlagSet binds the model and the optional TEI declaration.
+func threeElementPersistenceFlagSet(command string, a *threeElementPersistenceArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.persist, "persist", "",
+		"path to a TEI .tei file holding a persist declaration to copy the mapping from")
+	return fs
+}
+
 // threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
 // caller that needs the grammar (help, discovery) reads the same declaration
 // the command reads. It returns nil for a name that is not a subcommand.
 func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	switch subcommand {
+	case "diagnose-progress":
+		var args threeElementDiffArgs
+		return threeElementDiffFlagSet("three-element diagnose-progress", &args)
+	case "diagnose":
+		var modelPath string
+		return threeElementModelFlagSet("three-element diagnose", &modelPath)
+	case "check-rows":
+		var args threeElementCheckRowsArgs
+		return threeElementCheckRowsFlagSet("three-element check-rows", &args)
+	case "persistence":
+		var args threeElementPersistenceArgs
+		return threeElementPersistenceFlagSet("three-element persistence", &args)
+	case "dev-check":
+		var args threeElementDevCheckArgs
+		return threeElementDevCheckFlagSet("three-element dev-check", &args)
+	case "test-data":
+		var args threeElementTestDataArgs
+		return threeElementTestDataFlagSet("three-element test-data", &args)
 	case "validate", "crud", "crud-snapshot", "crud-gaps", "cross-reference":
 		var modelPath string
 		return threeElementModelFlagSet("three-element "+subcommand, &modelPath)
@@ -186,6 +318,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diff":
 		var args threeElementDiffArgs
 		return threeElementDiffFlagSet("three-element diff", &args)
+	case "obligation-regression":
+		var args threeElementRegressionArgs
+		return threeElementRegressionFlagSet("three-element obligation-regression", &args)
 	case "obligations":
 		var modelPath string
 		return threeElementModelFlagSet("three-element obligations", &modelPath)
