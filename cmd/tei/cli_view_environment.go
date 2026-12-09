@@ -591,16 +591,47 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 	// discarded by the evaluator before it reads the predecessor's answer (ﾂｧ88),
 	// so any item the rows carry serves as a place to build the record.
 	fed := map[string]core.CanonicalID{}
+	// The predecessors are collected transitively: a predecessor may itself be
+	// applied after another decision (a chain, §85), and the evaluator resolves
+	// every predecessor by operator among the tables it is given. Collecting
+	// only the direct `after` names left a middle decision's own predecessor
+	// uncollected, and the evaluation failed with "the decisions state no table
+	// of" that operator instead of deciding the chain.
 	predecessorTables := make(decisiontable.DecisionTables, 0, len(table.After))
+	// The decision being applied is in the set the evaluator resolves against
+	// only through the tables handed in, and a cycle returns to it: marking it
+	// seen up front keeps a ring from adding it twice, which would make the
+	// evaluator refuse the chain for stating two tables of one operator.
+	seen := map[core.CanonicalID]bool{table.Operator: true}
+	var collect func(operator core.CanonicalID) error
+	collect = func(operator core.CanonicalID) error {
+		if seen[operator] {
+			return nil
+		}
+		seen[operator] = true
+		predecessor, found := findViewDecisionTable(loaded, operator)
+		if !found {
+			return fmt.Errorf("decision %s is applied after %s, but the Workspace states no table for it", table.Operator, operator)
+		}
+		converted := predecessor.AsDecisionTable()
+		for _, after := range converted.After {
+			if after.Takes != "" {
+				fed[after.Takes] = after.Operator
+			}
+			if err := collect(after.Operator); err != nil {
+				return err
+			}
+		}
+		predecessorTables = append(predecessorTables, converted)
+		return nil
+	}
 	for _, after := range table.After {
 		if after.Takes != "" {
 			fed[after.Takes] = after.Operator
 		}
-		predecessor, found := findViewDecisionTable(loaded, after.Operator)
-		if !found {
-			return false, fmt.Errorf("decision %s is applied after %s, but the Workspace states no table for it", table.Operator, after.Operator)
+		if err := collect(after.Operator); err != nil {
+			return false, err
 		}
-		predecessorTables = append(predecessorTables, predecessor.AsDecisionTable())
 	}
 	placeholders := viewPlaceholderItems(loaded.World, detail)
 	itemOf := map[string]core.CanonicalID{}
