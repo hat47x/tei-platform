@@ -31,6 +31,16 @@ export const CONTROL_KINDS = Object.freeze([
 // FIELD_ROLES is the closed set of non-plain roles a field can carry.
 export const FIELD_ROLES = Object.freeze(["detail-set", "detail-digest"]);
 
+// FACET_STATES is the closed set of attribute-contract states the Go derivation
+// emits. "not-declared" means no declaration exists; it is never "forbidden" and
+// must not be rendered as an empty value or a false flag.
+export const FACET_STATES = Object.freeze(["declared", "explicit-empty", "not-declared"]);
+
+// CHECK_ROLES is the closed set of roles an attribute check can carry: the rule
+// constrains the attribute's own value, or reads the attribute as its second
+// subject.
+export const CHECK_ROLES = Object.freeze(["constrains", "reads"]);
+
 // OPERATION_KINDS is the closed set of derived operation kinds.
 //
 // It is exactly what `internal/operations` builds an operation ID for:
@@ -85,6 +95,125 @@ function strings(values) {
 
 function isWriteKind(kind) {
   return WRITE_KINDS.includes(kind);
+}
+
+function isFacetState(value) {
+  return FACET_STATES.includes(valueOf(value));
+}
+
+// facetReasonCodes reads a facet's reason codes (one code or a list) as strings.
+// The module does not keep a second copy of the closed code set: the Go side and
+// its design table own that vocabulary, and a screen that hardcoded it here would
+// make the two vocabularies drift.
+function facetReasonCodes(value) {
+  if (Array.isArray(value)) return value.map(valueOf).filter((code) => code.length > 0);
+  const code = valueOf(value);
+  return code ? [code] : [];
+}
+
+// fieldFacet validates one field's attribute contract and returns the parts a
+// screen may show, or problems. It copies the contract's values; every state,
+// reason code, limit and rule below is read from the facet, not recomputed.
+function fieldFacet(raw, name, problems) {
+  const facet = raw.attributeContract;
+  if (facet === null || facet === undefined) return null;
+  if (typeof facet !== "object" || Array.isArray(facet)) {
+    problems.push(`INVALID_ATTRIBUTE_CONTRACT:${name}`);
+    return null;
+  }
+  const initialValue = facet.initialValue && typeof facet.initialValue === "object" ? facet.initialValue : null;
+  if (!initialValue || !isFacetState(initialValue.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:initialValue`);
+  }
+  const selectionRange = facet.selectionRange && typeof facet.selectionRange === "object" ? facet.selectionRange : null;
+  if (!selectionRange || !isFacetState(selectionRange.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:selectionRange`);
+  }
+  const checks = facet.checks && typeof facet.checks === "object" ? facet.checks : null;
+  if (!checks || !isFacetState(checks.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:checks`);
+  }
+  const relatedUpdates = facet.relatedUpdates && typeof facet.relatedUpdates === "object" ? facet.relatedUpdates : null;
+  if (!relatedUpdates || !isFacetState(relatedUpdates.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:relatedUpdates`);
+  }
+  const editable = facet.editable && typeof facet.editable === "object" ? facet.editable : null;
+  if (!editable || typeof editable.editable !== "boolean") {
+    problems.push(`FACET_EDITABLE_INVALID:${name}`);
+  }
+  const required = facet.required && typeof facet.required === "object" ? facet.required : null;
+  if (!required || typeof required.required !== "boolean") {
+    problems.push(`FACET_REQUIRED_INVALID:${name}`);
+  }
+  const maxLength = selectionRange ? selectionRange.maxLength : null;
+  if (maxLength !== null && maxLength !== undefined && (!Number.isInteger(maxLength) || maxLength < 1)) {
+    problems.push(`FACET_MAX_LENGTH_INVALID:${name}`);
+  }
+  const checkRules = [];
+  for (const rule of Array.isArray(checks?.rules) ? checks.rules : []) {
+    if (!rule || typeof rule !== "object" || !valueOf(rule.id)) {
+      problems.push(`FACET_CHECK_RULE_INVALID:${name}`);
+      continue;
+    }
+    const role = valueOf(rule.role);
+    if (!CHECK_ROLES.includes(role)) problems.push(`FACET_CHECK_ROLE_UNKNOWN:${name}:${role}`);
+    checkRules.push({id: valueOf(rule.id), kind: valueOf(rule.kind), role});
+  }
+  const relations = [];
+  for (const relation of Array.isArray(relatedUpdates?.relations) ? relatedUpdates.relations : []) {
+    if (!relation || typeof relation !== "object" || !valueOf(relation.relation)) {
+      problems.push(`FACET_RELATION_INVALID:${name}`);
+      continue;
+    }
+    if (!isFacetState(relation.onDeleteState)) {
+      problems.push(`FACET_STATE_UNKNOWN:${name}:onDeleteState`);
+    }
+    relations.push({
+      relation: valueOf(relation.relation),
+      target: valueOf(relation.target),
+      cardinality: valueOf(relation.cardinality),
+      onDelete: valueOf(relation.onDelete),
+      onDeleteState: valueOf(relation.onDeleteState),
+      onDeleteReasonCodes: facetReasonCodes(relation.onDeleteReasonCode),
+    });
+  }
+  return {
+    derivation: {
+      state: isFacetState(facet.derivation?.state) ? valueOf(facet.derivation.state) : (problems.push(`FACET_STATE_UNKNOWN:${name}:derivation`), ""),
+      reasonCodes: facetReasonCodes(facet.derivation?.reasonCode),
+    },
+    initialValue: {
+      state: isFacetState(initialValue?.state) ? valueOf(initialValue.state) : "",
+      value: valueOf(initialValue?.value),
+      reasonCodes: facetReasonCodes(initialValue?.reasonCode),
+    },
+    required: {
+      required: Boolean(required?.required),
+      sources: strings(required?.sources),
+      reasonCodes: facetReasonCodes(required?.reasonCode),
+    },
+    editable: {
+      editable: Boolean(editable?.editable),
+      reasons: strings(editable?.reasons),
+      reasonCodes: strings(editable?.reasonCodes),
+    },
+    selectionRange: {
+      state: isFacetState(selectionRange?.state) ? valueOf(selectionRange.state) : "",
+      values: strings(selectionRange?.values),
+      maxLength: Number.isInteger(maxLength) && maxLength > 0 ? maxLength : null,
+      reasonCodes: strings(selectionRange?.reasonCodes),
+    },
+    checks: {
+      state: isFacetState(checks?.state) ? valueOf(checks.state) : "",
+      reasonCodes: facetReasonCodes(checks?.reasonCode),
+      rules: checkRules,
+    },
+    relatedUpdates: {
+      state: isFacetState(relatedUpdates?.state) ? valueOf(relatedUpdates.state) : "",
+      reasonCodes: strings(relatedUpdates?.reasonCodes),
+      relations,
+    },
+  };
 }
 
 // planOperationSurface groups the derived operations by their target so a reader
@@ -246,6 +375,13 @@ export function planOperationForm(form) {
     const readOnly = raw.readOnly === true;
     const key = raw.key === true;
     if (values.length > 0 && control === "checkbox") problems.push(`CHOICE_ON_BOOLEAN:${name}`);
+    const facet = fieldFacet(raw, name, problems);
+    if (facet) {
+      if (facet.selectionRange.values.length && JSON.stringify(facet.selectionRange.values) !== JSON.stringify(values)) {
+        problems.push(`FACET_VALUES_MISMATCH:${name}`);
+      }
+      if (facet.required.required !== required) problems.push(`FACET_REQUIRED_MISMATCH:${name}`);
+    }
     // Required applies to the entire detail set, not to a scalar widget.
     fields.push({
       name,
@@ -258,6 +394,19 @@ export function planOperationForm(form) {
       readOnly,
       key,
       values,
+      // The facet is the contract's own attribute contract. The screen reads the
+      // initial value, the declared width, the checks and the editability reasons
+      // from here; it does not recompute them from the flat flags.
+      facet,
+      initialValueHint: kind === "create" && facet &&
+        (facet.initialValue.state === "declared" || facet.initialValue.state === "explicit-empty")
+        ? facet.initialValue.value
+        : "",
+      maxLength: facet ? facet.selectionRange.maxLength : null,
+      checkIds: facet ? facet.checks.rules.map((rule) => rule.id) : [],
+      editableReasons: facet ? facet.editable.reasons : [],
+      editableReasonCodes: facet ? facet.editable.reasonCodes : [],
+      relatedUpdatesState: facet ? facet.relatedUpdates.state : "",
     });
   }
 
