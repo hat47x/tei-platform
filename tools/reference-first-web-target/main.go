@@ -51,6 +51,8 @@ type webHostWiring struct {
 	// authenticated subject and the resource ("order/<id>"). It is where a
 	// Host plugs in production IAM. nil keeps the standard implementation,
 	// which re-derives authorization from the legacy authorization files.
+	// Return errHostEffectDenied (wrapped is fine) for a denial; any other
+	// error is reported as HOST_EFFECT_GRANT_UNAVAILABLE.
 	hostEffect func(ctx context.Context, subjectID, resourceID string) error
 	// submitStore makes the order_entry submit Command write real state.
 	submitStore orderSubmitStore

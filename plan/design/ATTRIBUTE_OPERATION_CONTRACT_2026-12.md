@@ -3,7 +3,7 @@
 - **文書の役割**：操作一件の契約（`tei.operations.operation-contract/v0`）に、属性ごとの意味（`tei.operations.attribute-contract/v0`）を加える設計と、その消費者（GUI・CLI・API・対話）への適用規則を定める。7項目は**初期値・導出・必須・編集可否・選択範囲・検査・関連更新**である。
 - **正本との関係**：意味の正本は既存の `data`（`Attribute`・`Type`）・`validation`・`relation`・`persist`・Database Contract のまま。この文書はそれらを**一つの導出**で読み、消費者が同じ値を読むための契約を定める。新しい正本、新しいDSLキーワード、新しい実行権限は作らない。
 - **対象範囲**：一つの操作が取る、または変更しうる属性。**対象外**：画面配置・遷移、実行・確定・権限、物理DBのDDL、EffectRule（capability周辺の副作用）の属性への割当て。
-- **現在の結論**：**動く（試験だけ）**。`internal/operations/attribute_contract.go` が7項目を導出し、操作フォーム・対話チャネル・API投影・CLIの `operation-form`／`operation-contract`／`operation-api` が同じ値を読むことを、独立Expected・消費者間一致・宣言変更の負例で固定した。**残る2項目（導出・関連更新）は、Worldに宣言が無いため `not-declared`＋理由として運ぶ**。`Attribute.Value` は**初期値の提案**と決めた（[A15e-7](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)の未決の答え）。DDLの `DEFAULT` にも、許容値の検査にもしない。
+- **現在の結論**：**main に統合済み（試験だけ）**（PR [#7969](https://github.com/hat47x/tei-platform/pull/7969)、merge `a589b62329`、CI 26/26 pass）。`internal/operations/attribute_contract.go` が7項目を導出し、操作フォーム・対話チャネル・API投影・CLIの `operation-form`／`operation-contract`／`operation-api`、およびStudioホストの `ViewOperationForm` が同じ値を読むことを、独立Expected・消費者間一致・宣言変更の負例で固定した。**残る2項目（導出・関連更新）は、Worldに宣言が無いため `not-declared`＋理由として運ぶ**（宣言への接続は [#8011](https://github.com/hat47x/tei-platform/issues/8011)）。`Attribute.Value` は**初期値の提案**と決めた（[A15e-7](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)の未決の答え）。DDLの `DEFAULT` にも、許容値の検査にもしない。残る適用・整理は §8 のIssueに分けた。
 
 ## 1. 解く問題
 
@@ -39,14 +39,38 @@
 6. **検査**：操作の前提規則のうち、属性を**制約する**ものと、属性の値を**読む**もの（`Compared`・`GroupBy`）を、規則ID・Kind・Roleつきで並べる。操作が前提にしない規則は載せない（操作契約が選択の正本）。
 7. **関連更新**：所有Dataの関係のうち、属性を source key に使うものを、関係ID・対象・多重度・`on-delete` と、その**宣言状態**つきで運ぶ。on-delete は「関連行の削除に対する振る舞い」であり、**更新に対する振る舞いではない**。だから更新の政策を on-delete から読み替えない。
 
+### 3.1 理由コード（閉じた集合）
+
+`state` は機械可読な状態、`reasonCode`（複数ありうる欄は `reasonCodes`）は「**どの宣言が無いか**」を表す閉じたコードである。自由文の `reason` は人向けであり、Consumerは散文ではなくコードで分岐する（散文の言い換え・翻訳で分岐が壊れない）。`not-declared` の意味は変えない（「禁止」「該当なし」ではない）。
+
+<!-- tei: attribute-reason-codes -->
+| コード | 意味 |
+| --- | --- |
+| `no-value-clause` | `value` 句が無い（初期値の宣言が無い） |
+| `no-derivation-declaration` | 値を計算で導出する宣言が無い |
+| `no-requirement-declaration` | 属性・操作入力・業務キーのどれも値を要求していない |
+| `immutable-attribute` | 属性が `immutable` を宣言している |
+| `read-operation-writes-nothing` | read操作は何も書かない |
+| `business-key-not-an-edit` | 業務キーは行を識別し、更新で変えない |
+| `no-update-scope` | 操作契約が更新範囲を導出していない |
+| `attribute-not-in-update-scope` | 属性が導出済み更新範囲に無い |
+| `no-value-vocabulary` | 宣言型が値の語彙を持たない |
+| `no-max-length` | 属性が `max-length` を宣言していない |
+| `no-check-rule` | 操作の前提規則がこの属性を名指さない |
+| `no-relation-key` | どの関係もこの属性をkeyに使っていない |
+| `no-on-delete-policy` | 関係はkeyを使うが `on-delete` を宣言していない |
+<!-- /tei: attribute-reason-codes -->
+
+コードを足す・改名するときは、この表・`AttributeReasonCodes()`・コード集合の独立Expectedを**同じ変更**で更新する。追加のみなら `attribute-contract/v0` のままとし、`state` と `not-declared` の意味は変えない。
+
 ## 4. 消費者の適用
 
 | 消費者 | どのように読むか | 適用規則 |
 | --- | --- | --- |
 | GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連更新を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま |
 | CLI | `tei operation-form`（フォームJSON）・`tei operation-contract`（契約JSON）・`tei operation-api`（API文書）が、いずれも同じ契約値を出力する | CLIは新しい導出を持たない。`operation-form` のフィールドは契約のfacetを重複して運ぶが、**値は契約と同一**（一致を試験で固定） |
-| API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-related-updates` 拡張 | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
-| 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`relatedUpdates` を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す |
+| API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-related-updates` 拡張。加えて `x-tei-operation.attributeContract` に**契約のfacetをそのまま**（由来と同じ `state`・`reasonCode(s)` で）載せる | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
+| 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`relatedUpdates` と、`attributeContract`（契約のfacetをそのまま）を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す。Consumerは `attributeContract` の理由コードで分岐する |
 
 **`not-declared` を空で表さない。** フォーム・契約JSON・API拡張は状態 (`state`) と理由 (`reason`) を運び、APIは表現できない項目を `unresolved` に計上する。読み手が「空配列＝選択肢なし」「false＝禁止」と読む経路を残さない。
 
@@ -58,6 +82,7 @@
 - `attribute-contract-is-not-execution-authority`
 - `initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value`
 - `not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden`
+- `reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract`
 - `related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it`
 
 すなわち：初期値は画面・APIの入力候補であり、保存値の既定でも許容値の制約でもない。関連更新の `on-delete` は宣言された意図であり、DB・Providerが強制している証拠ではない。属性契約は実行権限ではない。
@@ -78,15 +103,24 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 - **消費者間の一致**：`TestTheSameAttributeContractReachesTheFormTheAPIAndTheDialogue` が、同じWorldからフォーム・API・対話を導出し、フォームのfacetが契約と同一であること、APIの `default`／`enum`／`maxLength`／`x-tei-editable` がfacetに追随すること、対話スロットの `default`／`maxLength`／`checks` が追随することを確かめる。`cmd/tei/cli_attribute_contract_surfaces_test.go` は、**出荷する3コマンド関数**を実行して同じ一致を確かめる。
 - **宣言変更の負例**：`TestAnInitialValueDeclarationMovesTheFacetTheFormAndTheAPI` が、`value` 句を1つ消すと、契約・フォーム・APIのすべてから初期値が消えることを確かめる（どれかが自前で持てば落ちる）。
 - **APIの独立Expected**：`internal/operations/testdata/operation_api_reference_update.json` に、更新の業務キーが編集不可であることとその理由を手書きで加えた。
+- **GUI側の一致**：`internal/studiohost/operation_form_attribute_contract_test.go` が、Studioホストの `ViewOperationForm` を実行し、返る各フィールドの `attributeContract` が参照Workspaceの操作契約のfacetと**JSONバイト一致**することを固定する（画面がfacetを独自導出する経路を閉じる）。ただしStudioの**描画計画**への適用はまだで、[#8010](https://github.com/hat47x/tei-platform/issues/8010) に分けた。
+- **統合**：PR [#7969](https://github.com/hat47x/tei-platform/pull/7969) のCIは全26チェックpass（`repository-health` 18m12s、`reference-self-build` 7m51s、実PostgreSQL 4ジョブ、WebView2 smokeを含む）。`mergeStateStatus: CLEAN` を確認してmainへ統合した（merge `a589b62329`）。
 - **状態**：上記は**試験だけ**の確認である。実PostgreSQL・実画面での表示、実Providerの強制、実クライアントの受領は**未確認**（この契約は読取り専用の投影であり、実行を主張しない）。
 
 ## 8. 未決と次の担当
 
-1. **導出の宣言**：値を計算で導出する宣言がWorldに無い。必要になったら、既存の Rule／Operator との関係を決め、属性契約の `derivation` を `declared` にできるようにする。今の契約は `not-declared` を正しく運ぶ。
-2. **関連更新の宣言**：更新に対する関連行の振る舞い（cascade／preserve／制限）は `on-delete` から読み替えられない。`EffectRule` を属性変更へ結ぶか、関係の update policy を宣言するかは別の設計判断。
-3. **物理への運搬**：初期値のDDL `DEFAULT`、`required` とNOT NULL、`on-delete` と外部キー、候補キーとUNIQUEの対応は、既存の`REQUIRED_NOT_CARRIED_BY_STORAGE`・`ON_DELETE_NOT_CARRIED_BY_STORAGE`・`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE`警告が扱う。属性契約は**宣言側の読み**であり、物理側の強制を主張しない。
-4. **CLIの独立コマンド**：属性契約を単独で出す `tei attribute-contract` は作っていない。`operation-form`／`operation-contract`／`operation-api` が同じ値を運ぶため、入口を増やさない判断である。必要になったら、`tei commands` の広告・契約表との整合を伴って足す。
-5. **EffectRuleの属性割当**：`EffectRule` は capability 周辺の副作用であり、今回の7項目には含めていない。`integration-surface` の既存投影との重複を作らずに接続するかを決める。
+残る作業は、既存の親Issueへ接続する子IssueまたはSpec Issueとして起票済みである（2026-12-09）。**属性契約の意味（`not-declared` は「宣言が無い」）を変えずに進める。**
+
+| # | 残る作業 | 起票先 | 境界 |
+| --- | --- | --- | --- |
+| 1 | 導出（仮想項目）・関連更新（更新時ポリシー／EffectRule）の宣言への接続 | [#8011](https://github.com/hat47x/tei-platform/issues/8011)（[#1129](https://github.com/hat47x/tei-platform/issues/1129) 子） | 新しいRule Engine／Hook Engineを作らない。実行順序・原子性・実DB副作用は #1129 の受入のまま |
+| 2 | Studioの描画計画へ7項目のfacetを写す（初期値のヒント・maxLength・検査・編集可否の理由・関連更新の宣言状態） | [#8010](https://github.com/hat47x/tei-platform/issues/8010) | 画面側で再導出しない。初期値を保存値の既定として自動入力しない |
+| 3 | `not-declared` の理由を閉じたコード集合にし、Consumerの分岐を散文依存から外す | [#8012](https://github.com/hat47x/tei-platform/issues/8012) | `not-declared` の意味と自由文は変えない。追加のみの互換性判断を明記する |
+| 4 | 設定表・メッセージ表のセル宣言と属性契約の7項目の関係（初期値・必須・編集可否の同名の意味を混ぜない） | [#8013](https://github.com/hat47x/tei-platform/issues/8013)、[#7160](https://github.com/hat47x/tei-platform/issues/7160) へ連絡済み | 設定設計の未決（結び付け記録・訳文委譲）を先取りしない |
+| 5 | 物理への運搬（初期値のDDL `DEFAULT`、`required` とNOT NULL、`on-delete` と外部キー、候補キーとUNIQUE） | 既存の`REQUIRED_NOT_CARRIED_BY_STORAGE`・`ON_DELETE_NOT_CARRIED_BY_STORAGE`・`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE`警告と、`on-delete`のDDL運搬を進める並行作業 | 属性契約は**宣言側の読み**であり、物理側の強制を主張しない |
+| 6 | CLIの独立コマンド `tei attribute-contract` | 現時点では**作らない**（`operation-form`／`operation-contract`／`operation-api` が同じ値を運ぶ） | 必要になったら `tei commands` の広告・契約表との整合を伴って足す |
+
+このうち 1 と 5 は、属性契約の外側（宣言の意味と物理強制）の設計判断であり、属性契約のschemaVersionや `not-declared` の意味を変えない。2〜4 は属性契約の消費者・語彙の整理であり、どれも既存の契約値を読む側の変更である。
 
 ## 9. 既存設計との関係
 
@@ -98,3 +132,4 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 | [X-TEA受容設計](XTEA_LOWCODE_RECEPTION_ARCHITECTURE_2026-11.md) | 旧実装が`TypeOptions`/`FieldOptions`の文字列に混ぜていた値域・編集可否・初期値・導出を、宣言の軸ごとに分けて読む |
 | [旧LowCodeバックエンドの受容](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md) | A15e-7の未決に (c) 初期値提案として答え、意味と物理の分離を保つ |
 | [Data導出の契約](DATA_DERIVATION_REFERENCE_CONTRACT.md) | 初期値・Draft・保存前・確定の評価時点を分ける既存整理。本契約はその「項目の静的Facet」を操作一件の読みとして具体化する |
+| [設定の表と値の持ち主](SETTINGS_TABLE_AND_OPERATION_DELEGATION_2026-12.md) | 設定セル・メッセージ列の「初期値」「必須」「編集可否」は**別の契約面**。同名の語の意味を混ぜない（同文書 §4.10・[#8013](https://github.com/hat47x/tei-platform/issues/8013)） |

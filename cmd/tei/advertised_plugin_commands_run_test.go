@@ -70,6 +70,7 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 
 	cases := map[string][]string{
 		"plugin-lock":                  {"-workspace", workspace, "-environment", "development"},
+		"plugin-lock-status":           {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
 		"plugin-resolve":               {"-workspace", workspace, "-environment", "development"},
 		"plugin-runtime-plan":          {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
 		"plugin-inventory":             {"-workspace", workspace, "-environment", "development"},
