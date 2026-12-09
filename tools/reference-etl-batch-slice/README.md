@@ -73,6 +73,25 @@
 
 正例は、同じcustomerの行が別chunkに分かれていても、**chunk数を変えた複数の分割で一括Transformと同一のgroups・counts・outcomes**になることです。Runはこの経路を選ばない（実行方式の選択は取得と出力の契約の判断であり、このスライスにチャンク取得源はまだ無い）。`Run`ではなく部品としての試験だけが、この版での状態です。
 
+## Batch意味の宣言と束縛（W4、DSL統合）
+
+このスライスが実装するBatch（Filter→Convert→Aggregate）は、例のWorkspaceで**既存DSLの宣言として**書かれています（`examples/etl-first-slice/workspace/semantic/etl/batch.tei`）。新しいキーワードは足していません。
+
+- 3段は`capability`（`etl.filter_orders`・`etl.convert_to_jpy`・`etl.aggregate_by_customer`）
+- 出力は`data etl.order_summary`
+- 意味は`run-plan etl.first_slice.batch`（操作順・業務キー・`concurrency singleton`・`resume checkpoint`・`output etl.order_summary`・`autonomy attended`）
+
+参照実装は、Workspaceがこの`run-plan`を宣言しているとき、**読み取り前に**宣言と実装を突き合わせます。
+
+| 突き合わせる欄 | 一致しないときの答え |
+| --- | --- |
+| 操作と順序（3段・この順） | 何番目の操作が何であるかを名指して拒否 |
+| `resume`（`checkpoint`であること） | `resume none`は拒否（再開入口を禁じる宣言になる） |
+| `concurrency`（空か`singleton`） | 他の同時実行を宣言したら拒否 |
+| `key`（業務キー） | 宣言が無ければ拒否 |
+| `output`（`etl.order_summary`を含む） | 含まなければ拒否 |
+
+一致したときは、**宣言のID・指紋・意味revisionをrun recordへ束縛**します（`declaredPlanId`・`declaredPlanRevision`）。宣言の変更は意味revisionを変えるため、旧宣言で記録したcheckpointは再開判定で`plan-revision`不一致として拒否されます。**宣言が無いWorkspace**は従来どおり固定契約で動き、`batch-declaration:absent`を`unchecked`に残します（宣言を捏造しません）。
 ## 出力（W3）
 
 - `order-summary.tsv`: 列順`customer, quantity, amount_jpy`、LF改行、金額はscale 3の十進文字列。内容で決定的。

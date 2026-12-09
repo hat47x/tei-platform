@@ -138,7 +138,25 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 	contract := DefaultContract(rates)
 	ratesVersion := ratesVersionOf(rates.SourceRevision, rates)
-	meaningRevision, err := MeaningRevision(*data, *rateData)
+	// The Batch's meaning is declared in the Workspace when the Workspace
+	// carries a run plan for it (design W4: the six faces are read from the
+	// existing declarations, not from a second DSL). A declaration that
+	// disagrees with the fixed steps above is refused before any read: running
+	// it would execute a different plan under this plan's name.
+	declaredPlan, err := FindDeclaredBatchPlan(world, DeclaredBatchPlanID)
+	if err != nil {
+		return Response{}, err
+	}
+	if declaredPlan != nil {
+		if err := CheckDeclaredBatchPlan(*declaredPlan); err != nil {
+			return Response{}, err
+		}
+	}
+	meaningDeclarations := []any{*data, *rateData}
+	if declaredPlan != nil {
+		meaningDeclarations = append(meaningDeclarations, *declaredPlan)
+	}
+	meaningRevision, err := MeaningRevision(meaningDeclarations...)
 	if err != nil {
 		return Response{}, err
 	}
@@ -201,6 +219,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			reading.Counts, identity, reading.Unchecked)
 		// No row was evaluated, so the gate's answer is the empty one, with
 		// the same unchecked list: an unavailable read is not a passing gate.
+		record = bindDeclaredPlan(record, declaredPlan)
 		record.Quality = quality
 		record.RelationQuality = relationQuality
 		record.RateQuality = rates.Quality
@@ -218,6 +237,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 				reading.SourceRevision, rates, ratesVersion, decision, VPartial, unsupported.Error(), counts, identity,
 				append(append([]string(nil), reading.Unchecked...), "unsupported:"+unsupported.What))
+			record = bindDeclaredPlan(record, declaredPlan)
 			record.Quality = quality
 			record.RelationQuality = relationQuality
 			record.RateQuality = rates.Quality
@@ -267,6 +287,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 
 	record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 		reading.SourceRevision, rates, ratesVersion, decision, verdict, reason, transformed.Counts, identity, unchecked)
+	record = bindDeclaredPlan(record, declaredPlan)
 	record.Quality = quality
 	record.RelationQuality = relationQuality
 	record.RateQuality = rates.Quality
@@ -307,6 +328,20 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	response.Record = published
 	response.Manifest = manifest
 	return response, nil
+}
+
+// bindDeclaredPlan records the Batch declaration the attempt was bound to, or
+// names its absence. It is applied to every record the run builds — including
+// the early returns — so a partial run says the same thing about its
+// declaration that a complete one does.
+func bindDeclaredPlan(record RunRecord, plan *DeclaredBatchPlan) RunRecord {
+	if plan == nil {
+		record.Unchecked = append(record.Unchecked, "batch-declaration:absent")
+		return record
+	}
+	record.DeclaredPlanID = plan.ID
+	record.DeclaredPlanRevision = plan.Revision
+	return record
 }
 
 // RunFromWorkspace is the direct-Go entry used by the reference command: it loads
