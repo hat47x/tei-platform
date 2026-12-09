@@ -113,6 +113,7 @@ var acceptedCommands = []string{
 var helperDispatchedCommands = []string{
 	"requirements",
 	"plugin-lock",
+	"plugin-lock-status",
 	"plugin-resolve",
 	"plugin-runtime-plan",
 	"plugin-inventory",
@@ -500,6 +501,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			var args artifactStatusArgs
 			writeFlagHelp(&out, artifactStatusFlagSet(&args), command, nil)
 			fmt.Fprintf(&out, "\nthe read is derived: it derives the current artifact set from the Workspace,\nreads the manifest a previous `tei artifacts -out` wrote, and states the differences.\nA published artifact whose file is missing or whose bytes differ is named; a file\nthe current derivation does not name is named too. It writes nothing and publishes\nnothing.\n\nthe same read derives one repair candidate, republishing the current set, only when\nthe current derivation recorded no consistency findings, its manifest is complete,\nand no two artifacts want the same output file name. Every other difference names\nthe current-set fact that blocks republishing. A candidate is a proposal: it is not\nauthorization, and a successful publish is not verified here.\n\ncomparison.note and remediation.unchecked name what the read did not establish:\nwhether a consumer serves the published directory, whether files a consumer already\ncopied were updated, and whether republishing succeeds. Status `current` means the\ncompared sets agree, not that the publication or its consumers are healthy.\n")
+			return out.String()
+		}
+		if command == "plugin-lock-status" {
+			// plugin-lock-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose says what
+			// the comparison cannot establish, because a matching lock is not a
+			// host state observation.
+			var args pluginLockStatusArgs
+			writeFlagHelp(&out, pluginLockStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it compares a recorded Plugin Lock with the selection the\ncurrent declaration resolves to for one environment. The current side uses the\nsame scoped resolution that issues locks, so the comparison and lock issuance\nagree about what the declaration selects. It issues no lock, load no plugin, and\nwrites nothing.\n\nthe same read derives one repair candidate, issuing a new lock, only when the current\ndeclaration resolves. Every other difference names why a lock issued now would\nrecord no current pins. A candidate is a proposal: it is not authorization, and\nissuing a lock writes a configuration that is not verified here.\n\nstatus `current` means the lock and the current selection agree, not that a host\nloaded or enabled the pins. unchecked names what the read did not establish: host\nloading, package existence, and whether a deployment run pinned to the old lock\nwould accept a new one.\n")
 			return out.String()
 		}
 		if command == "business-procedure" {
