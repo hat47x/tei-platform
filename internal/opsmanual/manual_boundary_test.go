@@ -97,6 +97,9 @@ application: order_entry
 		t.Fatalf("Read: %v", err)
 	}
 	manual := reading.Manuals[0]
+	if len(manual.Steps) != 0 {
+		t.Fatalf("an unclosed fence contributed steps: %+v", manual.Steps)
+	}
 	found := false
 	for _, diagnostic := range manual.Diagnostics {
 		if diagnostic.Code == "fence-unclosed" {

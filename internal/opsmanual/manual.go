@@ -400,6 +400,9 @@ func parseManual(path string, content []byte) (Manual, bool) {
 			Detail: "a fence opened before the end of the file and was never closed, so the lines after it are not read as structure",
 			Path:   path, Line: len(lines),
 		})
+		// The rows inside an unclosed fence are not structure either: the
+		// document never said where the fence ended, so the table is refused.
+		tableLines, tableLineNumbers = nil, nil
 	}
 	flushTable()
 
