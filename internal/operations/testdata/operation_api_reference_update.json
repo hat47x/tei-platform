@@ -206,13 +206,19 @@
           }
         }
       ],
+      "relatedUpdateEffects": {
+        "state": "not-declared",
+        "reason": "the operation declares no bound capability, so no effect rule can be read for it",
+        "reasonCode": "no-bound-capability"
+      },
       "authorityLimits": [
         "attribute-contract-is-derived-from-the-same-world-as-the-operation-contract",
         "attribute-contract-is-not-execution-authority",
         "initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value",
         "not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden",
         "reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract",
-        "related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it"
+        "related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it",
+        "related-update-effects-are-declared-intent-not-proof-that-a-provider-ran-them"
       ]
     }
   },

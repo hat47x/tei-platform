@@ -59,6 +59,8 @@
 | `no-check-rule` | 操作の前提規則がこの属性を名指さない |
 | `no-relation-key` | どの関係もこの属性をkeyに使っていない |
 | `no-on-delete-policy` | 関係はkeyを使うが `on-delete` を宣言していない |
+| `no-bound-capability` | 操作がbindingを宣言していない（EffectRuleを読む相手が無い） |
+| `no-effect-rule-for-operation` | bindingはあるが、その能力を対象にするEffectRuleが無い |
 <!-- /tei: attribute-reason-codes -->
 
 コードを足す・改名するときは、この表・`AttributeReasonCodes()`・コード集合の独立Expectedを**同じ変更**で更新する。追加のみなら `attribute-contract/v0` のままとし、`state` と `not-declared` の意味は変えない。
@@ -84,6 +86,7 @@
 - `not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden`
 - `reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract`
 - `related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it`
+- `related-update-effects-are-declared-intent-not-proof-that-a-provider-ran-them`
 
 すなわち：初期値は画面・APIの入力候補であり、保存値の既定でも許容値の制約でもない。関連更新の `on-delete` は宣言された意図であり、DB・Providerが強制している証拠ではない。属性契約は実行権限ではない。
 
@@ -113,7 +116,7 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 
 | # | 残る作業 | 起票先 | 境界 |
 | --- | --- | --- | --- |
-| 1 | 導出（仮想項目）・関連更新（更新時ポリシー／EffectRule）の宣言への接続 | [#8011](https://github.com/hat47x/tei-platform/issues/8011)（[#1129](https://github.com/hat47x/tei-platform/issues/1129) 子） | 新しいRule Engine／Hook Engineを作らない。実行順序・原子性・実DB副作用は #1129 の受入のまま |
+| 1 | 導出（仮想項目）・関連更新（更新時ポリシー／EffectRule）の宣言への接続。**導出は未宣言のまま**（§8.1）。**EffectRuleは操作レベルの`relatedUpdateEffects`として最小実装済み**（本PR #8053） | [#8011](https://github.com/hat47x/tei-platform/issues/8011)（[#1129](https://github.com/hat47x/tei-platform/issues/1129) 子） | 新しいRule Engine／Hook Engineを作らない。実行順序・原子性・実DB副作用は #1129 の受入のまま |
 | 2 | Studioの描画計画へ7項目のfacetを写す（初期値のヒント・maxLength・検査・編集可否の理由・関連更新の宣言状態） | [#8010](https://github.com/hat47x/tei-platform/issues/8010) | 画面側で再導出しない。初期値を保存値の既定として自動入力しない |
 | 3 | `not-declared` の理由を閉じたコード集合にし、Consumerの分岐を散文依存から外す | [#8012](https://github.com/hat47x/tei-platform/issues/8012) | `not-declared` の意味と自由文は変えない。追加のみの互換性判断を明記する |
 | 4 | 設定表・メッセージ表のセル宣言と属性契約の7項目の関係（初期値・必須・編集可否の同名の意味を混ぜない） | [#8013](https://github.com/hat47x/tei-platform/issues/8013)、[#7160](https://github.com/hat47x/tei-platform/issues/7160) へ連絡済み | 設定設計の未決（結び付け記録・訳文委譲）を先取りしない |
@@ -121,6 +124,20 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 | 6 | CLIの独立コマンド `tei attribute-contract` | 現時点では**作らない**（`operation-form`／`operation-contract`／`operation-api` が同じ値を運ぶ） | 必要になったら `tei commands` の広告・契約表との整合を伴って足す |
 
 このうち 1 と 5 は、属性契約の外側（宣言の意味と物理強制）の設計判断であり、属性契約のschemaVersionや `not-declared` の意味を変えない。2〜4 は属性契約の消費者・語彙の整理であり、どれも既存の契約値を読む側の変更である。
+
+### 8.1 導出・関連更新の宣言への接続（設計判断と最小実装、2026-12-09、#8011）
+
+**導出（`derivation`）は `not-declared` を維持する。** 値を計算で導出する宣言は現行のWorldに無く、属性へ「計算で値を産む」宣言を足すかはDSLの意味追加（#4359/#1129）の設計判断である。`Validation` は値を検査する宣言であって計算の宣言ではない。`Attribute.Value` は初期値の提案である。したがって、この契約は導出の宣言が入るまで `not-declared`＋`no-derivation-declaration` を正しく返し、推測で `declared` にしない。
+
+**関連更新は、既存の `EffectRule` を操作レベルの宣言として読む（最小実装）。** `EffectRule` は「どの能力の周辺で、どの段階に、どのDataへ、どの能力を介して、失敗時にどうするか」を宣言している。操作の `binding` が能力を名指すとき、`OnCapability` がその能力と一致する規則は、その操作が起こす**関連更新の意図**として読める。属性契約に `relatedUpdateEffects`（`tei.operations.attribute-contract/v0` の追加欄）として次を運ぶ。
+
+- `state`: `declared`／`not-declared`。宣言が無い場合は理由コード `no-bound-capability`（操作にbindingが無い）または `no-effect-rule-for-operation`（bindingはあるが規則が無い）。
+- `rules`: `ID`・`OnCapability`・`Stage`・`EffectKind`・`EffectData`・`ViaCapability`・`OnFailure` を宣言から写す。
+- 権限限界: `EffectRule` は**宣言された意図**であり、実行されたこと・受領されたことの証拠ではない。`integration-surface` の既存投影と同じ宣言を読み、実行の観測を主張しない。
+
+**`on-delete` と update policy を混ぜない。** 属性ごとの `relatedUpdates` は Relation の `on-delete`（関連行の**削除**の政策）だけで、更新時の振る舞いを `on-delete` から読み替えない。更新時の関連行ポリシー（cascade／preserve／restrict）は、宣言が無い限り `not-declared` であり、文章で「こう動くはず」と補わない。
+
+**受入（設計と最小実装）:** `examples/stock-ledger` の実Worldで `relatedUpdateEffects` が `declared` と規則を返すこと、bindingや規則を外した変異で `not-declared` と理由コードになること、属性契約の他の6項目が変わらないこと。実DB・実行・受領は未確認（宣言の読みのみ）。
 
 ## 9. 既存設計との関係
 
