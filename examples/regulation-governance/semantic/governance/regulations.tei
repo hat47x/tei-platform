@@ -152,10 +152,35 @@ capability governance.approval.grant {
     effect create governance.approval
 }
 
+// 失効は、例外の記録に取消日を書き、同じ取引で承認の記録にも取消日を書く。
+// どちらか片方だけが残る経路を作らないため、`revocation_withdraws_approval`
+// が同じ取引の二つ目の effect を宣言する。
+capability governance.exception.revoke {
+    input revoke governance.exception
+    outcome revoked governance.exception
+    outcome refused governance.exception
+    effect update governance.exception
+}
+
+capability governance.approval.revoke {
+    input decision governance.approval
+    outcome revoked governance.approval
+    outcome refused governance.approval
+    effect update governance.approval
+}
+
 effect-rule governance.exception.requires_approval {
     on capability governance.exception.grant
     stage in-transaction
     effect create governance.approval
     via capability governance.approval.grant
+    on-failure reject
+}
+
+effect-rule governance.exception.revocation_withdraws_approval {
+    on capability governance.exception.revoke
+    stage in-transaction
+    effect update governance.approval
+    via capability governance.approval.revoke
     on-failure reject
 }

@@ -167,10 +167,11 @@ SKIPなし）を観測しました。
 管理主体が変わった場合の現在Grant失効の判定も、このモデルでは行いません。参照実装の
 `lifecycle` は `writes=false` の試算であり、Authorityではありません。
 
-### 6.1 Effect境界への接続方針（設計・未接続）
+### 6.1 Effect境界への接続方針（S1実装済み・監査/通知は未接続）
 
 例外・承認の付与/失効をEffectとして実行する場合の境界を、次のように定めます。
-**この節は方針であり、実装は #8018 で扱います。**
+**書込み経路（要求・認可・業務ガード・Effect・結果不明）はこのブランチで実装し、
+監査・通知（S4）と実承認role・現在Grantの解決（S6）は未接続です。**
 
 | 段階 | 決めること | 担当 |
 | --- | --- | --- |
@@ -194,6 +195,24 @@ SKIPなし）を観測しました。
 | 失効の連動と再送 | 例外と承認が同じ日に失効し、A→B→A・異なる日への再失効を拒否 |
 | 監査の投影 | 決定根拠（table・row・answer・facts）だけが入り、秘密・生recordが入らない |
 | 二重Authority | concern authorizationと既存Authorizerを同時に置かないことを検査 |
+
+**実装した受入（#8018のS1・S3・S5）**: `examples/regulation-governance` に
+`command` Pattern（付与・失効）と2つの効果規則を足し、
+`tools/reference-regulation-governance/effect_pg_test.go` が、使い捨てPostgreSQLの
+fixtureスキーマで、製品の `command.Invoker` と effect-commit 境界
+（`internal/security/effectcommit` のPostgreSQL Provider＋Ownerルーチン）を通して
+付与・失効を実行します。9サブテストが、認可拒否（例外0行・承認0行・版0）、
+期限の順序・職務分掌・範囲の不一致・失効済みの再失効・失効後の再付与の
+業務拒否、付与の成功（例外1行と承認1行）、同じOperationIDの再送（1記録1行）、
+失効（例外と承認に同じ取消日）を独立Expectedと照合し、2026-12-09のローカル
+使い捨てPostgreSQL（17.12）で **PASS**。CIは
+`tei-regulation-governance-postgres-ci.yml` が実行し、SKIPを拒否します。
+
+**正直な限界**: 製品の `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に
+包むため、認可拒否と業務拒否の区別は現状、参照実行が原因鎖をたどって読んでいます。
+製品全体の拒否分類は #8018 の残作業です。また effect-commit の `StatusDenied` は
+Authority失効とOwnerの業務拒否を区別しない既存契約のため、この受入は認可拒否を
+command境界のAuthorizerで観測しています。
 
 ## 7. 検証と根拠
 
@@ -225,12 +244,18 @@ SKIPなし）を観測しました。
   `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
   SKIPなし）を観測した。あわせて `repository-health` と `regulation-governance` も
   同じRunで **PASS** した。
+- **実PostgreSQLへの書込み受入**（#8018のS1・S3・S5。このブランチで追加）:
+  `TestRegulationGovernanceEffectAgainstRealPostgres` が、fixtureスキーマの
+  effect-commit境界とOwnerルーチンを通して例外の付与・失効を実行し、9サブテスト
+  （認可拒否・4種の業務拒否・付与の成功・再送・失効の連動・失効済みの再失効・
+  失効後の再付与）を独立Expectedと照合した。2026-12-09、ローカルの使い捨て
+  PostgreSQL（17.12）で **PASS**。CIは同じworkflowがSKIPを拒否して実行する。
 
 ### 検証していないこと
 
-- **実DBの書込み・Effectの実行。** 実DBの行は `tei view -environment` で読む
-  （PR #8054 のCIでPASSを観測）。例外・承認の付与/失効をEffectとして実行する経路、
-  `effect-rule` の実行、実Storeへの書込みは未接続（#8018）。
+- **実運用スキーマ・実Ownerルーチンでの書込み。** 実DBへの書込みはfixture
+  スキーマ（境界表とOwnerルーチンをテストが置く）で行う。実運用のスキーマ・
+  権限分離・Ownerルーチン、製品CLIからの書込み入口はまだ無い（#8018の残作業）。
 - **実承認権限・実署名・実Hostの認可。** `approverRole` は記録の文字で、
   組織図・権限ストア・署名から解決していない。`Approval` record の署名も検証しない。
 - **参照実装自身の規則実行。** preflightが読む記録の形は、モデルの規則が述べる制約を
@@ -246,7 +271,7 @@ SKIPなし）を観測しました。
 | --- | --- |
 | 実DBの記録に対する適用範囲・例外被覆 | **このブランチで実装**。Workspaceのdatabase/persistence/relation-storage/contract/query-realization/application/environmentと、`cmd/tei` の実DB試験・CI workflowを足した。PR #8054 のCIで実DB試験・`repository-health`・`regulation-governance` のPASSを観測（#8017） |
 | 承認roleの実在 | 組織・所属・時点の契約（#2386）と承認のOwnerへ、roleの解決を返す。参照実装はroleを推測しない |
-| Effect境界の認可・失効管理 | 例外と承認の付与/失効を既存Authorizer・現在Grant・effect-commitへ接続し、期限切れ・失効・職務分掌を業務拒否として区別する。横断関心のauthorizationは重ねない（#8018） |
+| Effect境界の認可・失効管理 | **このブランチでS1・S3・S5を実装**。付与・失効のcommand宣言と2つの効果規則、`command.Invoker`＋effect-commit境界を通る実DB受入（9サブテスト、ローカルPASS）。残りはS4（監査・通知、PR #8001統合後）とS6（実承認role・現在Grant、#2386統合後）。効果-commitの`StatusDenied`はAuthority失効と業務拒否を区別しない既存契約（#8018） |
 | 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |
 | 製品CLIの入口 | 適用範囲・例外被覆・変更影響・事前検証を、既存の封筒・失敗コード・help・`authorityLimits` で問える入口を決める（#8020） |
 | 参照実装自身の規則実行 | 実DBの受入は製品の `tei view -environment` が行別規則を評価する。参照実装も同じ分離で `internal/semantic/validationeval` の経路へ接続するかをOwnerと決める |

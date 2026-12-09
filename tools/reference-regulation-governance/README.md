@@ -148,6 +148,34 @@ binding を `unknown` として返します。`deny` があるときは `deny` �
 拒否し、失効をA→B→Aと戻す操作は受けません。延長は新しい承認を伴う新しい例外として
 付与する必要があります。
 
+## effect（例外の付与と失効を実DBへ書く）
+
+例外の付与と失効は、モデルの `command` Pattern を、製品の `command.Invoker` と
+effect-commit 境界（`internal/security/effectcommit` とそのPostgreSQL Provider）で
+実行する受入です。fixtureのOwnerルーチンが、7つの例外規則と2つの効果規則を
+同じ取引の中で適用します。
+
+```bash
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_regulation_governance_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test ./tools/reference-regulation-governance \
+  -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' -count=1 -v
+```
+
+受け入れる答え:
+
+| 入力 | 期待 | 観測する証拠 |
+| --- | --- | --- |
+| 認可（AllowList Authorizer）拒否 | `unauthorized` | 例外0行・承認0行・版0 |
+| 期間の順序が逆 | `business-refused` | 例外0行・版0 |
+| 申請者と承認者が同一 | `business-refused` | 例外0行・版0 |
+| 例外の期間が範囲外 | `business-refused` | 例外0行・版0 |
+| 付与の成功 | `committed` | 例外1行・承認1行・版1 |
+| 同じOperationIDの再送 | `committed`（`Lookup` は `replayed`） | 例外1行・承認1行・版1 |
+| 失効の成功 | `committed` | 例外と承認に同じ取消日・版2 |
+| 失効済みの再失効 | `business-refused` | 取消日は変わらない・版2 |
+| 失効後の再付与（別OperationID） | `business-refused` | 2つ目の例外を作らない |
+
 ## 検証したこと
 
 2026-12-09、この作業ツリーで次を実行しました。
@@ -182,12 +210,21 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
   `.github/workflows/tei-regulation-governance-postgres-ci.yml` で実行され、
   **PR #8054 のRunで `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`
   （2.93s、SKIPなし）を観測した。**
+- **実PostgreSQLへの書込み受入**（#8018。このブランチで追加）:
+  `TestRegulationGovernanceEffectAgainstRealPostgres` が、使い捨てPostgreSQLの
+  fixtureスキーマに effect-commit 境界とOwnerルーチンを置き、例の
+  `governance.exception.grant` / `governance.exception.revoke` を製品の
+  `command.Invoker` と effect-commit 境界で実行する。認可拒否・4種の業務拒否・
+  付与・再送・失効・失効済みの再失効・失効後の再付与の9サブテストが
+  **2026-12-09にローカルの使い捨てPostgreSQL（17.12）でPASS**。
+  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDBで
+  実行し、SKIPを拒否する。
 
 ### 検証していないこと
 
 - **参照実装の入力は合成パケットのまま。** 実DBの行を読む受入は Workspace 側の
-  `cmd/tei` 試験（#8017）が持つ。この参照実装は実DB・実Storeへ接続せず、実DBの
-  書込みもしない。
+  `cmd/tei` 試験（#8017）が持つ。実DBへの書込みは `effect_pg_test.go` がfixture
+  スキーマで行い、実運用のスキーマ・Ownerルーチン・権限分離には接続していない。
 - **実承認権限・実署名・実Hostの認可。** `approverRole` はパケットの文字で、
   組織図や権限ストアから解決していません。`Approval` record の署名も検証しません。
 - **製品CLIの新しいサブコマンド。** この参照実装は `tools/` の実行ファイルであり、
@@ -212,6 +249,9 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 | `impact.go` | binding・Consumer・時点の影響と、変更種別の決定表の実行 |
 | `preflight.go` | モデル検証・変更の形・記録の形・承認の権限と現在性 |
 | `lifecycle.go` | 付与・失効・延長・期限の遷移と冪等・再送の拒否 |
+| `effect.go` | 例外の付与・失効を製品の `command.Invoker` と effect-commit 境界で実行する参照経路 |
+| `effect_fixture.go` | 使い捨てPostgreSQLに置く境界表・Ownerルーチン・範囲のfixture |
+| `effect_pg_test.go` | 認可拒否・業務拒否・付与・再送・失効・A→B→Aの実DB受入 |
 | `testdata/packet.json` | evaluate・impact・preflight の合成パケット |
 | `testdata/lifecycle.json` | lifecycle の合成パケット |
 | `cmd/tei-regulation-governance/` | 実行ファイル（モード選択とJSON封筒） |
