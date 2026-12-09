@@ -79,22 +79,32 @@ def compare_handoff(operations, set_doc, app):
     except (KeyError, ValueError) as exc:
         raise AssertionError("operation surface artifact content is not valid JSON") from exc
     shared = ("schemaVersion", "application", "rule",
-              "operations", "gaps", "summary")
+              "operations", "gaps", "conflicts", "summary")
     for field in shared:
         require(projected.get(field) == operations.get(field),
                 f"real CLI operation surface / artifact field differs: {field}")
-    require(len(surface_artifact.get("unresolved") or []) == len(operations["gaps"]),
-            "gaps were not carried into artifact unresolved list")
-    expected_gaps = Counter((g["target"], g["reason"],
-                             f"{g['kind']}: {g['detail']}") for g in operations["gaps"])
-    actual_gaps = Counter((u["subject"], u["reason"], u["detail"])
-                          for u in (surface_artifact.get("unresolved") or []))
-    require(expected_gaps == actual_gaps,
-            "unresolved artifact reasons differ from actual CLI gaps")
+    require(isinstance(operations.get("conflicts"), list),
+            "operations projection does not carry its conflicts")
+    unresolved = surface_artifact.get("unresolved") or []
+    require(len(unresolved) == len(operations["gaps"]) + len(operations["conflicts"]),
+            "gaps and conflicts were not carried into artifact unresolved list")
+    expected_unresolved = Counter((g["target"], g["reason"],
+                                   f"{g['kind']}: {g['detail']}") for g in operations["gaps"])
+    for conflict in operations["conflicts"]:
+        expected_unresolved[(
+            conflict["target"], "conflict",
+            f"{conflict['kind']}: {conflict['detail']}",
+        )] += 1
+    actual_unresolved = Counter((u["subject"], u["reason"], u["detail"])
+                                for u in unresolved)
+    require(expected_unresolved == actual_unresolved,
+            "unresolved artifact reasons differ from actual CLI gaps and conflicts")
 
     # The content format is intentionally a *subset*: it does not carry
-    # worldFingerprint, modelRevision, authorityLimits, or conflicts.
-    # Never call byte correspondence of this subset full consumer equivalence.
+    # worldFingerprint, modelRevision or authorityLimits. It does carry conflicts
+    # (the surface artifact's unresolved entries include both gaps and conflicts),
+    # so the comparison above counts both. Never call byte correspondence of this
+    # subset full consumer equivalence.
     require("authorityLimits" in operations and operations["authorityLimits"],
             "actual operations did not declare their authority limitations")
     require("authorityLimits" not in projected,
@@ -137,10 +147,21 @@ def observe(binary, workspace, app, expect_negative):
         require(set_doc["manifest"]["complete"] is False,
                 "negative fixture was silently called complete")
     else:
-        # Independent observed counterexample at this reference revision:
-        # all standard operations derived does not mean every document did.
-        require(len(ops["gaps"]) == 0,
-                "order_entry operation gaps changed: re-qualify the fixture")
+        # Independent observed counterexample at this reference revision: the
+        # accepted standard update and the declared-command/read outcomes of W3
+        # are pinned here, not inferred. A change to these identities means the
+        # fixture must be re-qualified, not silently accepted.
+        require(any(x.get("id") == "order_entry.update.sales.order"
+                    for x in ops["operations"]),
+                "expected accepted-model standard update is not listed")
+        require(sorted((g["target"], g["kind"], g["reason"]) for g in ops["gaps"]) == [
+            ("customer.customer", "read", "missing-input"),
+            ("sales.order.submit", "command", "out-of-scope"),
+        ], "order_entry operation gaps changed: re-qualify the fixture")
+        require(sorted((c["target"], c["kind"]) for c in ops["conflicts"]) == [
+            ("sales.order_line", "list"),
+            ("sales.order_line", "read"),
+        ], "order_entry operation conflicts changed: re-qualify the fixture")
         require(set_doc["manifest"]["complete"] is False,
                 "order_entry manifest completeness changed: re-qualify the fixture")
         other_unresolved = sum(len(item.get("unresolved") or [])
@@ -148,8 +169,11 @@ def observe(binary, workspace, app, expect_negative):
                                if item.get("kind") != "operation-surface")
         require(other_unresolved > 0,
                 "manifest incompleteness must originate outside operation-surface")
-        require(not (artifact_surface(set_doc).get("unresolved") or []),
-                "surface must have no unresolved when operation gaps are empty")
+        surface_unresolved = artifact_surface(set_doc).get("unresolved") or []
+        require(len(surface_unresolved) == len(ops["gaps"]) + len(ops["conflicts"]),
+                "surface unresolved must be one entry per gap and conflict")
+        require(all(u.get("reason") != "" for u in surface_unresolved),
+                "surface unresolved entries must carry a reason")
         require(any(x.get("id") == "order_entry.update.sales.order"
                     for x in ops["operations"]),
                 "expected accepted-model standard update is not listed")
@@ -173,6 +197,7 @@ def observe(binary, workspace, app, expect_negative):
         "revisionPresent": bool(revision),
         "operations": len(ops["operations"]),
         "gaps": len(ops["gaps"]),
+        "conflicts": len(ops["conflicts"]),
         "artifactCount": len(set_doc["artifacts"]),
         "manifestComplete": set_doc["manifest"]["complete"],
         "crossProcessFieldCorrespondence": "observed-limited-subset",

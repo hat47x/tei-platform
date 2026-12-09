@@ -94,6 +94,8 @@
 | `ledger` ／ `reference/standard-crud/workspace` | 5 | 4 | 5 | `false` | 共有Field一致／ファイルbyte一致・改変拒否 |
 | `order_entry` ／ `reference/workspace` | 8 | **0** | 4 | **`false`** | 共有Field一致／ファイルbyte一致・改変拒否 |
 
+**2026-12-09 再資格化（W3の宣言Pattern優先規則の統合後）**：`order_entry` の実CLI観測値は Operation **10件**・gaps **2件**（`customer.customer` の `missing-input`、`sales.order.submit` の `out-of-scope`）・conflicts **2件**（`sales.order_line` の list/read）・Manifest Complete `false` に変わった。上の表は当時の観測記録として残し、`plan/fixtures/crosslane-cli/verify_operations_artifacts.py` は artifacts の `unresolved` を **gaps＋conflicts** として照合する形へ再資格化した（`conflicts` の欄も共有欄として比較する）。この注記の数値はスクリプトの固定期待値と一致する。
+
 **新しく独立に確認できた反例：Operation Surfaceの`gaps == 0`でも、同一Applicationから生成したArtifactSetの`Manifest.Complete`は`false`になり得る。** 元の設計では「操作面の導出の不足がない」と「設計書等の別種Artifactに未解決がない」は別Claimである。前者が成立しても後者を自動昇格させない。さらにManifest Completeは、既存#2633で確認されたとおり、外部Consumerの期待Member、受領byte、現在の開示資格までは証明しない。
 
 `-out`の保存Bodyをテスト内で意図的に改変したときに**検査スクリプトが不一致を拒否した**ことは観測できた。これはTEI製品の一般Readerがすべての改変を拒否するという証拠ではない。保存先が一時ディレクトリであること、`artifacts -out`がファイル書込みを行うことも、Operation Surfaceのread-only性と分離する。
