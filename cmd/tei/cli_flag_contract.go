@@ -134,7 +134,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"plugin-runtime-plan":                    {},
 	"plugin-inventory":                       {},
 	"plugin-plan":                            {},
-	"plugin-package-verify":                  {},
+	"plugin-package-verify":                  {"trusted-key": true},
 	"plugin-package-adoption":                {},
 	"plugin-package-switch":                  {},
 	"plugin-catalog-search":                  {},

@@ -93,6 +93,13 @@ type StepResult struct {
 type ReadValue struct {
 	// Name is the declared input's name.
 	Name string `json:"name"`
+	// Type is the declared input's type, as the capability declares it
+	// (std.identifier, std.text, …). It is carried so the observation answers
+	// "what the variable is", not only "what it held": a debugger's variable
+	// pane shows the type beside the value. A step recorded before this field
+	// existed has no type here, which reads as "not recorded", not as
+	// "untyped".
+	Type string `json:"type,omitempty"`
 	// Value is what the step read, when it read something.
 	Value string `json:"value,omitempty"`
 	// Unread is true when the step did not read this input.
