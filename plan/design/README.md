@@ -29,6 +29,8 @@
 
 | 文書 | 対象 |
 | --- | --- |
+| [`REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md`](REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md) | 組織規程・業務方針・内部統制・適用範囲・期限付き例外・承認のTEIモデルと実行方式。Readerが事実を読み、モデルの決定表が判断する分離、期限切れ例外を覆いにしない優先順位、宣言された`binding`だけを辿る変更影響、製品Validatorを使う事前検証、付与・失効・延長・期限の遷移と冪等。例と参照実装が動き、実DB・実承認権限・製品CLIは未接続（§7に検証範囲、§8に残作業） |
+| [`INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md`](INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md) | 非機能要件シートから構成案・構成図・対象別生成物を作り、既存資産を読み戻す参照スライスと、生成器・取り込み器を任意の単位として明示選択する境界。判定は宣言表に基づき測定ではない。生成は配備でなく、取り込みは権威の移転でない。TEIの実行時経路とCapabilityKindの追加は未実装・未決。 |
 | [`REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md`](REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md) | 帳票・Excel・PDF・印刷・書籍を、解決済み投影から作る媒体中立の文書と二つの媒体Rendererへ分ける設計。改ページ・見出し繰返しは宣言を写し、空と未取得を区別し、書体が運べない文字は拒否する。`tei view -format xlsx\|pdf`の初版が動く（#3815/#1130/#5846/#3827/#5864、実装中）。 |
 | [`BOOK_LAYOUT_CONTRACT_2026-12.md`](BOOK_LAYOUT_CONTRACT_2026-12.md) | 書籍版面の付番（章・頁・目次・索引・奥付・継続）を一走りの版面計算から答える契約。三つの答えが食い違う構造を持たない。索引の印字と前付・柱、束ねの判断は未実装（#3815/#1130）。 |
 | [`DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md`](DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md) | 設計書・図・帳票・実ロード版・DB移行に加え、Web／API／一括取込の更新Intent、開示、NULL・省略、確定・採番同期の受入を既存Scenarioへつなぐ横断計画（実装前）。 |
@@ -448,3 +450,8 @@ S1 realistic intent / candidate frontier
 | [`BROWSE_PATTERN_DATABASE_READ_GAP_2026-12.md`](BROWSE_PATTERN_DATABASE_READ_GAP_2026-12.md) | `browse` Pattern を実PostgreSQLから読む経路が製品CLIに無いことの記録（実装前設計）。`tei view -environment` が `header-detail` を前提に拒否する二箇所、Driver 層と参照Consumer には経路があること、Environment の binding に browse 用の型が無いこと、拒否文言を試験で固定していないことを扱う（[#2586](https://github.com/hat47x/tei-platform/issues/2586)・[#1119](https://github.com/hat47x/tei-platform/issues/1119)） |
 | [`ATTRIBUTE_OPERATION_CONTRACT_2026-12.md`](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md) | 操作一件の各属性について、初期値・導出・必須・編集可否・選択範囲・検査・関連更新の7項目をWorldの宣言から一度だけ導出し、GUI・CLI・API・対話が同じ値を読む契約（`tei.operations.attribute-contract/v0`）。A15e-7の`value`を初期値提案として決め、宣言の無い導出・関連更新は`not-declared`と理由で運ぶ。**動く（試験だけ）**で、実DB・実画面での受領は未確認 |
 | [`GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md`](GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md) | 生成した保守画面のフォーム送信を実行経路（`/scenario/submit-bound` と同じ Runner）へ接続する設計起草。送信先は契約でなく配備が名指し（U13 の not-derived を維持）、U9・U11 の強制は経路の側で効く。受入条件5件を名指し、**実装は別の受入**（U8 残り） |
+| [`ATTRIBUTE_OPERATION_CONTRACT_2026-12.md`](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md) | 操作一件の各属性について、初期値・導出・必須・編集可否・選択範囲・検査・関連更新の7項目をWorldの宣言から一度だけ導出し、GUI・CLI・API・対話が同じ値を読む契約（`tei.operations.attribute-contract/v0`）。A15e-7の`value`を初期値提案として決め、宣言の無い導出・関連更新は`not-declared`と理由で運ぶ。**mainに統合済み（試験だけ、merge `a589b62329`）**で、実DB・実画面での受領は未確認。残る適用は #8010〜#8013 |
+| [`ARTIFACT_PUBLICATION_RECONCILIATION_2026-12.md`](ARTIFACT_PUBLICATION_RECONCILIATION_2026-12.md) | 公開した設計成果物（manifest・ファイル）と、現在の宣言から導出した成果物を読み取り専用で比べ、差と再公開候補を返す。公開・Consumer・意味の受理は別資格（実装済み・合成と参照Workspaceで確認） |
+| [`SOURCE_INDEX_CURRENTNESS_2026-12.md`](SOURCE_INDEX_CURRENTNESS_2026-12.md) | 記録した Source Index（`tei source-index` の封筒または `result`）と現在の管理対象 Source を、Workspace同一性→pathごとのbyte指紋の順で読み取り専用に比べ、追加・削除・内容移動と更新候補を返す。Consumerの読取り・再評価・意味の受理は別資格（実装済み・合成Workspaceで確認） |
+| [`LIFECYCLE_STATUS_AGGREGATE_2026-12.md`](LIFECYCLE_STATUS_AGGREGATE_2026-12.md) | 設計情報・設定・プラグイン固定・公開artifact・配備環境の五領域の照合を、与えられた入力の範囲で一度に走らせ、領域ごとの状態・差分・候補件数・未検査領域を返す横断read（`tei lifecycle-status`）。`-fail-on-stale`は周期ジョブ用のopt-in。定期実行・保存・通知は作らない（実装済み・合成と参照Workspaceで確認） |
+
