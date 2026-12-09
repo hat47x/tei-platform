@@ -141,6 +141,27 @@ go run ./tools/reference-generator-selection/cmd/tei-generator-meta \
 
 `passed=true`は、少なくとも1つの候補が固定fixtureをすべて満たしたことだけを示します。意味の受理、生成器の採用、権限の付与、実Providerや本番環境の証明ではありません。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [対象契約](#対象契約)
+- [候補](#候補)
+- [生成AI候補のprovenance](#生成ai候補のprovenance)
+- [生成器sourceの生成](#生成器sourceの生成)
+- [別言語候補の実行](#別言語候補の実行)
+- [long-running候補](#long-running候補)
+- [Go候補のbuild evidence](#go候補のbuild-evidence)
+- [メタ生成（深さ1）](#メタ生成深さ1)
+- [生成器registryとライフサイクル](#生成器registryとライフサイクル)
+- [receipt](#receipt)
+- [守っている境界](#守っている境界)
+- [未実装](#未実装)
+- [丸め契約と固定生成器の対応範囲](#丸め契約と固定生成器の対応範囲)
+- [読込み済みWorldからの描画](#読込み済みworldからの描画)
+- [文字列投影（reference-local）](#文字列投影reference-local)
+- [Validation契約とTransform Sourceによる生成（reference-local）](#validation契約とtransform-sourceによる生成reference-local)
+
 ## 対象契約
 
 `testdata/line-amount/contract.json`は、`reference/workspace`で受理済みの次の属性・型を使います。
