@@ -154,6 +154,31 @@ func TestProductCCheckoutRequiresTheRecordedCommit(t *testing.T) {
 			t.Fatalf("unshared bundle: candidates=%v want=%v err=%v", got, want, err)
 		}
 	})
+	t.Run("a new retained generation invalidates the earlier preview", func(t *testing.T) {
+		preview := productCRetentionView{revision: "retention/1", retained: []productCGenerationRoot{independent}}
+		candidates, err := productCRetentionCandidates(store, expired, preview.retained...)
+		if err != nil || !slices.Contains(candidates, wantedBundle) {
+			t.Fatalf("expected the bundle in the original comparison: candidates=%v err=%v", candidates, err)
+		}
+		if err := checkProductCRetentionView(preview, preview); err != nil {
+			t.Fatal(err)
+		}
+		current := productCRetentionView{revision: "retention/2", retained: []productCGenerationRoot{independent, shared}}
+		if err := checkProductCRetentionView(preview, current); err == nil {
+			t.Fatal("the earlier comparison was accepted after a retaining generation was added")
+		}
+		candidates, err = productCRetentionCandidates(store, expired, current.retained...)
+		if err != nil || slices.Contains(candidates, wantedBundle) {
+			t.Fatalf("fresh comparison did not protect the newly shared bundle: candidates=%v err=%v", candidates, err)
+		}
+		if err := checkProductCRetentionView(preview, productCRetentionView{revision: current.revision, retained: preview.retained}); err == nil {
+			t.Fatal("a new revision reused the earlier calculation for the same list")
+		}
+		current.revision = preview.revision
+		if err := checkProductCRetentionView(preview, current); err == nil {
+			t.Fatal("changed roots with a reused revision were accepted")
+		}
+	})
 	t.Run("missing retained bundle stops the comparison", func(t *testing.T) {
 		missing := productCGenerationRoot{manifest: sharedGeneration,
 			checkoutBinding: bind(sharedGeneration, record.Fingerprint([]byte("unavailable")))}
