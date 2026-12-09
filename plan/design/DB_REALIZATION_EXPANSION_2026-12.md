@@ -57,7 +57,7 @@ TEIには標準Query（Database Contract Queryのsignature）、標準Data Opera
    `tei db-call` は、Workspaceの宣言からtarget・provider・formを明示選択して一つのcallable realizationを実行する直接入口である。Pattern・Environmentを推測して構成せず、宣言が一意でないときは停止する。
    product Read経路では、`contract-query-executor-binding`の`form`（省略時`native-sql`）が実行形を明示し、宣言されたformのexecutorを組成する。候補が存在するformを推測して選ばない。
 2. provider capability表（`ProviderCapabilitiesOf`）と**同じ表**で実行可能性を判定する。binaryが組み立てていない経路を計画が「実行可能」と言わない。
-3. **候補を落とすときは理由を名指しする。** 少なくとも `contract-not-found`、`contract-revision-stale`、`invalid-contract-mapping: …`、`provider-does-not-compose-contract-query-execution`、`no-callable-executor-is-composed-in-this-binary`。
+3. **候補を落とすときは理由を名指しする。** 少なくとも `contract-not-found`、`contract-revision-stale`、`invalid-contract-mapping: …`、`provider-does-not-compose-contract-query-execution`、`procedure-or-provider-form-does-not-compose-callable-execution`。
 4. 並び順はidentityの辞書順で固定し、宣言順やmap順に依存しない（同じWorldから同じbyte列）。
 5. 計画は**実行ではない**。接続・procedure呼出し・SQL実行・性能測定を行わない。
 
@@ -142,7 +142,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | Worldへの`contractQueryCallableRealizations`の読込み・Source Indexへのauthoring位置の追跡 | 実装済み |
 | `DBExecutionForm`・`ContractQueryCallable`・`ContractQueryCallableRealization`と、native SQLと共有する写像検証 | 実装済み |
 | `ContractSignature`と`current`／`stale`／`unbound`の判定 | 実装済み |
-| `tei db-realization-plan` による (target, provider) ごとの選択・理由・authority limitsの投影 | 実装済み（試験だけ） |
+| `tei db-realization-plan` による (target, provider) ごとの選択・理由・authority limitsの投影 | 実装済み（native SQLとdatabase-function formはprovider capability（postgres）と宣言formが揃えば実行可能候補。両方実行可能なら`ambiguous`、procedure formは`declared-not-executable`のまま。実行は`db-call`／製品Readの別入口。試験＋実DB受入） |
 | callable executor境界（target+providerの完全一致で唯一のcallable realizationを選び、signature検証・parameter写像・result写像を行う） | 実装済み（試験だけ：合成Runnerで確認。product Read経路への組込み済み） |
 | PostgreSQL database functionのcall-text builder（named-argument・識別子検証） | 実装済み（試験だけ：呼出しtextの期待一致と注入拒否。実DBでは未実行） |
 | `tei db-realization-plan`のinvocation投影（call textまたは描画できない理由） | 実装済み（試験だけ） |
@@ -216,7 +216,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 
 ## 9. 受入条件と独立Expected
 
-1. 同じContract Queryに対してnative SQLとprocedureを併記したWorldで、計画が**両方を候補として報告**し、実行可能なnative SQLだけを`selected`にする。procedureは`declared-not-executable`と理由つきで残る。
+1. 同じContract Queryに対してnative SQLとprocedureを併記したWorldで、計画が**両方を候補として報告**し、実行可能なnative SQLだけを`selected`にする。procedureは`declared-not-executable`と理由つきで残る。database-function formはpostgres capabilityと揃えばnative SQLと並んで実行可能候補になり、両方実行可能なら計画は`ambiguous`になる（form選択はBindingの責務）。
 2. native SQLだけのWorldで`selected`がちょうど一つ。二つにすると`ambiguous`で、どちらも選ばない。
 3. input写像が欠けたrealizationは`rejected`で、理由`invalid-contract-mapping`を持つ。これが`selected`へ昇格しない。
 4. `contract-revision`が現在digestと違うrealizationは`stale`として`rejected`。宣言が無い場合は`unbound`で、`current`とは表示しない。

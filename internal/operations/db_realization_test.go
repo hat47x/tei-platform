@@ -65,7 +65,10 @@ func dbRealizationPlanFixture() ir.World {
 }
 
 func TestDBRealizationPlanSelectsTheOnlyExecutableNativeSQL(t *testing.T) {
-	surface := DeriveDBRealizationPlans(dbRealizationPlanFixture(), "", "", "")
+	world := dbRealizationPlanFixture()
+	world.ContractQueryCallableRealizations = nil
+
+	surface := DeriveDBRealizationPlans(world, "", "", "")
 	if surface.SchemaVersion != DBRealizationPlanSchemaVersion {
 		t.Fatalf("schema version changed: %s", surface.SchemaVersion)
 	}
@@ -82,27 +85,18 @@ func TestDBRealizationPlanSelectsTheOnlyExecutableNativeSQL(t *testing.T) {
 	if plan.Selected == nil || plan.Selected.Form != realization.DBExecutionFormNativeSQL {
 		t.Fatalf("the selected realization is not the native SQL one: %#v", plan.Selected)
 	}
-	if len(plan.Candidates) != 2 {
-		t.Fatalf("both declared candidates must be reported: %#v", plan.Candidates)
+	if len(plan.Candidates) != 1 {
+		t.Fatalf("the declared candidate must be reported: %#v", plan.Candidates)
 	}
-	for _, candidate := range plan.Candidates {
-		if candidate.Status == DBRealizationCandidateExecutable {
-			if candidate.ContractDrift != realization.ContractDriftUnbound {
-				t.Fatalf("an undeclared contract revision was not unbound: %#v", candidate)
-			}
-		}
-		if candidate.Status == DBRealizationCandidateDeclared {
-			if len(candidate.Reasons) == 0 || !strings.Contains(strings.Join(candidate.Reasons, " "), "no-callable-executor") {
-				t.Fatalf("a declared callable did not carry its reason: %#v", candidate)
-			}
-		}
+	if plan.Candidates[0].Status != DBRealizationCandidateExecutable || plan.Candidates[0].ContractDrift != realization.ContractDriftUnbound {
+		t.Fatalf("the SQL candidate changed: %#v", plan.Candidates[0])
 	}
 	if len(surface.AuthorityLimits) == 0 {
 		t.Fatalf("the surface states no authority limits")
 	}
 }
 
-func TestDBRealizationPlanDeclaresCallableOnlyAsNotExecutable(t *testing.T) {
+func TestDBRealizationPlanSelectsAnExecutableDatabaseFunction(t *testing.T) {
 	world := dbRealizationPlanFixture()
 	world.ContractQuerySQLRealizations = nil
 
@@ -111,34 +105,77 @@ func TestDBRealizationPlanDeclaresCallableOnlyAsNotExecutable(t *testing.T) {
 		t.Fatalf("expected one plan, got %d", len(surface.Plans))
 	}
 	plan := surface.Plans[0]
-	if plan.Status != DBRealizationPlanDeclaredOnly {
-		t.Fatalf("a callable-only plan must not claim execution, got %s", plan.Status)
+	if plan.Status != DBRealizationPlanSelected {
+		t.Fatalf("an executable database function must be selected, got %s: %#v", plan.Status, plan)
 	}
-	if plan.Selected != nil {
-		t.Fatalf("a declared callable was selected for execution: %#v", plan.Selected)
+	if plan.Selected == nil || plan.Selected.Form != realization.DBExecutionFormDatabaseFunction || plan.Selected.Callable == nil {
+		t.Fatalf("the selected realization is not the database function: %#v", plan.Selected)
 	}
-	if len(plan.Candidates) != 1 || plan.Candidates[0].Form != realization.DBExecutionFormDatabaseFunction {
-		t.Fatalf("the declared callable is not reported: %#v", plan.Candidates)
+	if plan.Candidates[0].Status != DBRealizationCandidateExecutable {
+		t.Fatalf("the database-function candidate is not executable: %#v", plan.Candidates[0])
 	}
 	invocation := plan.Candidates[0].Invocation
-	if invocation == nil {
-		t.Fatalf("a renderable postgres function carries no invocation rendering: %#v", plan.Candidates[0])
-	}
-	wantCallText := `SELECT * FROM "customer_api"."find_customer"("customer_id" => :customer_id)`
-	if invocation.CallText != wantCallText {
-		t.Fatalf("rendered call text changed:\n got: %s\nwant: %s", invocation.CallText, wantCallText)
-	}
-	if len(invocation.ArgumentOrder) != 1 || invocation.ArgumentOrder[0] != "customer_id" {
-		t.Fatalf("rendered argument order changed: %#v", invocation.ArgumentOrder)
-	}
-	if len(invocation.Limits) == 0 {
-		t.Fatalf("the invocation rendering states no limits")
+	if invocation == nil || invocation.CallText == "" {
+		t.Fatalf("the executable database function carries no invocation rendering: %#v", plan.Candidates[0])
 	}
 }
 
-// A provider or form the renderer does not cover is still a declared
-// realization; the plan names the rendering gap instead of selecting a
-// different provider or form.
+func TestDBRealizationPlanReportsTwoExecutableFormsAsAmbiguous(t *testing.T) {
+	surface := DeriveDBRealizationPlans(dbRealizationPlanFixture(), "", "", "")
+	if len(surface.Plans) != 1 {
+		t.Fatalf("expected one plan, got %d", len(surface.Plans))
+	}
+	plan := surface.Plans[0]
+	if plan.Status != DBRealizationPlanAmbiguous {
+		t.Fatalf("two executable forms must be ambiguous, got %s: %#v", plan.Status, plan)
+	}
+	if plan.Selected != nil {
+		t.Fatalf("an ambiguous plan selected one candidate: %#v", plan.Selected)
+	}
+	for _, candidate := range plan.Candidates {
+		if candidate.Status != DBRealizationCandidateExecutable {
+			t.Fatalf("a declared executable form was not marked executable: %#v", candidate)
+		}
+	}
+	if !strings.Contains(strings.Join(plan.Reasons, " "), "more-than-one-executable") {
+		t.Fatalf("the ambiguity reason changed: %#v", plan.Reasons)
+	}
+}
+
+func TestDBRealizationPlanDeclaresProcedureFormAsNotExecutable(t *testing.T) {
+	world := dbRealizationPlanFixture()
+	world.ContractQuerySQLRealizations = nil
+	world.ContractQueryCallableRealizations[0].Form = realization.DBExecutionFormStoredProcedure
+
+	surface := DeriveDBRealizationPlans(world, "", "", "")
+	if len(surface.Plans) != 1 {
+		t.Fatalf("expected one plan, got %d", len(surface.Plans))
+	}
+	plan := surface.Plans[0]
+	if plan.Status != DBRealizationPlanDeclaredOnly {
+		t.Fatalf("a procedure-form-only plan must not claim execution, got %s", plan.Status)
+	}
+	if plan.Selected != nil {
+		t.Fatalf("a declared procedure was selected for execution: %#v", plan.Selected)
+	}
+	if len(plan.Candidates) != 1 || plan.Candidates[0].Form != realization.DBExecutionFormStoredProcedure {
+		t.Fatalf("the declared procedure is not reported: %#v", plan.Candidates)
+	}
+	if plan.Candidates[0].Status != DBRealizationCandidateDeclared {
+		t.Fatalf("the procedure candidate claimed execution: %#v", plan.Candidates[0])
+	}
+	if !strings.Contains(strings.Join(plan.Candidates[0].Reasons, " "), "does-not-compose-callable-execution") {
+		t.Fatalf("the procedure gap reason changed: %#v", plan.Candidates[0].Reasons)
+	}
+	if !strings.Contains(strings.Join(plan.Reasons, " "), "none-is-executable") {
+		t.Fatalf("the plan gap reason changed: %#v", plan.Reasons)
+	}
+	invocation := plan.Candidates[0].Invocation
+	if invocation == nil || len(invocation.Reasons) == 0 {
+		t.Fatalf("a procedure with no rowset carries no rendering reason: %#v", plan.Candidates[0])
+	}
+}
+
 func TestDBRealizationPlanNamesUnsupportedCallTextRendering(t *testing.T) {
 	world := dbRealizationPlanFixture()
 	world.ContractQuerySQLRealizations = nil
@@ -168,12 +205,11 @@ func TestDBRealizationPlanRejectsAStaleContractRevision(t *testing.T) {
 
 	surface := DeriveDBRealizationPlans(world, "", "", "")
 	plan := surface.Plans[0]
-	if plan.Status != DBRealizationPlanDeclaredOnly {
-		// The callable is still declared, so the pair is not "none"; the stale
-		// SQL candidate must not be the selected one either.
-		if plan.Status == DBRealizationPlanSelected {
-			t.Fatalf("a stale SQL realization was selected: %#v", plan.Selected)
-		}
+	// The stale SQL realization is rejected; the executable database function
+	// remains the selected candidate. A stale declaration is not a reason to
+	// switch forms silently, but it is one when the other form is executable.
+	if plan.Status != DBRealizationPlanSelected || plan.Selected == nil || plan.Selected.Form != realization.DBExecutionFormDatabaseFunction {
+		t.Fatalf("the executable function was not selected after the SQL rejection: %#v", plan)
 	}
 	var rejected *DBRealizationCandidate
 	for i := range plan.Candidates {
@@ -214,8 +250,8 @@ func TestDBRealizationPlanRejectsAnInvalidMapping(t *testing.T) {
 
 	surface := DeriveDBRealizationPlans(world, "", "", "")
 	plan := surface.Plans[0]
-	if plan.Status == DBRealizationPlanSelected {
-		t.Fatalf("a realization with no input mapping was selected")
+	if plan.Selected == nil || plan.Selected.Form != realization.DBExecutionFormDatabaseFunction {
+		t.Fatalf("the executable function was not selected after the SQL rejection: %#v", plan.Selected)
 	}
 	var rejected *DBRealizationCandidate
 	for i := range plan.Candidates {
@@ -252,15 +288,19 @@ func TestDBRealizationPlanNamesNoRealizationForAFilteredQuery(t *testing.T) {
 func TestDBRealizationPlanRejectsAProviderThatIsNotExecutable(t *testing.T) {
 	world := dbRealizationPlanFixture()
 	world.ContractQuerySQLRealizations[0].Provider = environment.DatabaseProvider("generic")
+	world.ContractQueryCallableRealizations[0].Provider = environment.DatabaseProvider("generic")
 
 	surface := DeriveDBRealizationPlans(world, "", "", "")
 	plan := surface.Plans[0]
 	if plan.Status == DBRealizationPlanSelected {
 		t.Fatalf("a provider with no composed executor was selected")
 	}
+	if plan.Status != DBRealizationPlanDeclaredOnly {
+		t.Fatalf("a declared callable with an unsupported provider must be declared-only, got %s", plan.Status)
+	}
 	var rejected *DBRealizationCandidate
 	for i := range plan.Candidates {
-		if plan.Candidates[i].Provider == environment.DatabaseProvider("generic") {
+		if plan.Candidates[i].Provider == environment.DatabaseProvider("generic") && plan.Candidates[i].Form == realization.DBExecutionFormNativeSQL {
 			rejected = &plan.Candidates[i]
 		}
 	}

@@ -75,11 +75,11 @@ func TestDBRealizationPlanCommandRendersTheCallableInvocation(t *testing.T) {
 		t.Fatalf("expected one plan with one callable candidate: %#v", surface.Plans)
 	}
 	plan := surface.Plans[0]
-	if plan.Status != "declared-only" {
-		t.Fatalf("a declared-only callable must not be selected, got %s", plan.Status)
+	if plan.Status != "selected" {
+		t.Fatalf("the executable database function must be selected, got %s", plan.Status)
 	}
 	candidate := plan.Candidates[0]
-	if candidate.Form != "database-function" || candidate.Status != "declared-not-executable" {
+	if candidate.Form != "database-function" || candidate.Status != "executable" {
 		t.Fatalf("the callable candidate changed: %#v", candidate)
 	}
 	invocation := candidate.Invocation
