@@ -383,6 +383,34 @@ func planCases(plan *rulePlan, fields []field) []planCase {
 			modified: []core.CanonicalID{plan.subject},
 			apply:    func(row *caseRow) { setValue(row, plan.subject, "x") },
 		})
+	case plan.textMaxLength != nil:
+		limit := int(*plan.textMaxLength)
+		// The boundary is the exact declared count, and the first count the
+		// contract refuses is one character more. The empty text is the other
+		// boundary: it holds zero characters.
+		if limit > 0 {
+			add(planCase{
+				class:    CaseBoundary,
+				expect:   ExpectSatisfied,
+				note:     fmt.Sprintf("the text holds exactly the declared %d characters", limit),
+				modified: []core.CanonicalID{plan.subject},
+				apply:    func(row *caseRow) { setValue(row, plan.subject, strings.Repeat("x", limit)) },
+			})
+		}
+		add(planCase{
+			class:    CaseBoundary,
+			expect:   ExpectSatisfied,
+			note:     "the empty text holds zero characters",
+			modified: []core.CanonicalID{plan.subject},
+			apply:    func(row *caseRow) { setValue(row, plan.subject, "") },
+		})
+		add(planCase{
+			class:    CaseAbnormal,
+			expect:   ExpectNotSatisfied,
+			note:     fmt.Sprintf("the text holds %d characters, one more than the declared %d", limit+1, limit),
+			modified: []core.CanonicalID{plan.subject},
+			apply:    func(row *caseRow) { setValue(row, plan.subject, strings.Repeat("x", limit+1)) },
+		})
 	case plan.truth != nil:
 		add(planCase{
 			class:    CaseAbnormal,
