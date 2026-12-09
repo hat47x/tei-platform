@@ -192,6 +192,25 @@ tei self-build \
 
 **`plugin-runtime-plan` は `plugin-lock` の出力を `-plugin-lock` に受け取ります。** **先に固定を得てから、その固定を渡すのがこの三つの順序です。**
 
+### 固定と現在の宣言の差を読む
+
+`plugin-lock-status` は、以前に発行した Plugin Lock と、現在の宣言が解く選択を読み取り専用で比べます。現在の側は Lock の発行と同じ scoped 解決（`ResolveEnvironmentScoped`）を使うので、比較と発行が同じ宣言を別々に解釈することはありません。
+
+| 差 | 意味 |
+| --- | --- |
+| `plugin-version-moved` | Lock が固定した版と、現在の宣言が解く版が違う |
+| `plugin-not-selected` | Lock が固定したプラグインを、現在の宣言が選ばない |
+| `plugin-not-locked` | 現在の宣言が選ぶプラグインを、Lock が固定していない |
+| `plugin-fingerprint-moved` | 同じ ID・版のプラグイン定義（fingerprint）が変わった |
+| `plugin-artifact-digest-moved` | 同じ ID・版の artifact digest が変わった |
+| `locked-plugin-not-in-catalog` | Lock が固定した同一性が Catalog に無い |
+| `lock-environment-missing` | Lock に比較対象の環境の項目が無い |
+| `current-selection-unresolved` | 現在の宣言が選択を解決できない（現在の側が無い） |
+
+**修正候補は `issue-new-plugin-lock` だけです。** 現在の宣言が解決できるとき、差ごとに「新しい Lock を発行して現在の固定を記録する」候補を返します。解決できないときは、Lock を発行しても現在の固定が存在しないため、差ごとに理由を返します。**`plugin-lock -plugin-lock` は再発行であり、固定が変わると拒否する**ので、候補は前の Lock を渡さずに発行する経路を指します。
+
+**候補は提案であり、実行ではありません。** この読み取りは Lock を発行せず、ホストが何を導入・有効化・読込したかも観測しません。`status: current` は Lock と現在の選択が一致したことであり、実行許可・ホスト状態・意味の受理ではありません。
+
 ### 配布されたパッケージを受け取る前に確かめる
 
 `plugin-package-verify`は、**手元にある実バイト列が正規のSB-1パッケージか**だけを観測します。受け取ったJSONをMaterializePluginPackageが同じ定義から作るのと同じ正規バイト列か、manifestが宣言する指紋が同梱の定義と一致するか、呼び手が既に持っている期待値と一致するかを、次の順で確かめます。
@@ -779,14 +798,26 @@ requires capability database-provider database.any
 
 ### 任意依存
 
-「あれば使う、無くても動く」依存は `optional` を capability の前に置きます。
+「あれば使う、無くても動く」依存は `optional` を capability の前に置きます。**この「任意」は宣言の中の旗（`optional`）のことであり、環境が bundle を選ぶ/選ばないという選択の任意性とは別の概念です**——bundle を選ばない環境では、その bundle のプラグイン群は解決の対象にすら入りません（[インフラ構成の例](../examples/infrastructure-composition/README.md)がこの選択の任意性を使います）。
 
 ```text
 requires capability optional observation-provider observation.extra
 ```
 
 - **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します
-- 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します
+- 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します  **この「参加」を、2つのプラグイン間の要求と提供で実測しました**（**2026-12-09、main**）。
+  **`requires capability editor-intelligence editor.sqlglot` を宣言するプラグイン A と、
+  `provides editor-intelligence editor.sqlglot { feature editor.sql_analysis }` を宣言する
+  プラグイン B を用意し、環境が両方を選ぶ Workspace で `plugin-resolve` を走らせました**:
+
+  ```json
+  "plugins": ["tei.cap.needy", "tei.cap.other", "tei.memo.store"]
+  ```
+
+  **要求元（`tei.cap.needy`）と提供元（`tei.cap.other`）が両方解決に参加し、
+  例の元のプラグイン（`tei.memo.store`）も保持されます**。
+  **提供元が加わるのは、環境がその提供元を選んでいたからです**
+  （**選ばれていない提供元は、この環境の依存ではありません**）。
 - 満たされているかは、環境ごとに `plugin-optional-dependency` 相当の投影（`ProjectOptionalDependencies`）で確かめられます。満たされた場合に何を得るかも同じところに現れます
 - `optional` を plugin-ID 依存に付けることはできません。plugin-ID依存の任意依存には、今日のResolverが担える意味が無いためです
   **書いた場合は構文エラーになります。** **私は `requires plugin optional <id> ^<major>` を宣言した Workspace で実測しました。** **修正前は `unexpected token "tei.runtime.absent"` という、著者が書いていない位置を名指すメッセージで拒否されていました** （**`optional` が plugin ID として読まれ、その次の `^` を期待した位置で落ちていたため**）。 **修正後は `` `optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a plugin id requirement is always required `` と、書いた語と正しい形を名指します。** **そして `requires capability optional <kind> <id>` は引き続き `ok` です** （**`internal/syntax/optional_id_requirement_test.go` の2つの試験が固定しています**）。
@@ -794,14 +825,47 @@ requires capability optional observation-provider observation.extra
 validate は、kind が未知のとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND`、IDが正規IDでないとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID` を返します。**任意の要求でも、IDの誤りは拒否されます。** Resolverの許容は環境についてのものであって、作者の綴りについてのものではありません。
 
 
+### 導入と有効化を計画する（2026-12-09）
+
+外部から来たパッケージを環境に**加える**計画（install）と、選択から外れているプラグインを選択に**戻す**計画（enable）は、`plugin-plan` の閉じた動作集合に加わっています。**計画は読み取り専用であり、自分を適用しません**——適用は別の資格ある操作です。
+
+#### install——Workspace外のパッケージを加える
+
+```bash
+tei plugin-plan -workspace <作業領域> -environment <環境> \
+  -action install -package <SB-1パッケージ>
+```
+
+- **コマンドが読んだバイト列を検証し**、その計画を返します。検証を通らないパッケージからは計画を作りません
+- 対象は**パッケージ自身から決まります**。`-plugin` は既に宣言されたプラグインを名指す欄であり、installでは書きません
+- `additional[]` に、解決に新しく加わるプラグイン（パッケージ自身＋その依存と能力要求の答え）が出ます。`optionalFeaturesGained[]` に、環境が**得る**能力が出ます
+- パッケージと同じIDがWorkspaceに既に宣言されていれば拒否します。**計画は重複宣言のどちらかを選ばない**からです
+
+#### enable——選択から外れているプラグインを戻す
+
+```bash
+tei plugin-plan -workspace <作業領域> -environment <環境> \
+  -action enable -plugin <プラグインID>
+```
+
+- 対象はカタログにいることが前提です。**既に選択されている場合、`reasons[]` に `env-not-selected` を載せ、`selectionChanged` は false になります**——変化しないことの報告であり、`ok` は true のままです
+- `optionalFeaturesGained[]` は、**失うもの（`optionalFeaturesLost[]`）とは別の欄**です。同じ欄に混ぜると、呼び手はどちら向きの変化かを読めなくなります
+
+#### どちらの計画も
+
+- **`confirmationRequired` は、変化がある計画で true です**。計画は自分を適用しない。適用は別の資格ある操作であり、実行時の起動も別です。**変化しない計画（既に選択されているプラグインへの enable）では false になります**——適用すべき変化が無いためです
+- `additional[]`・`unresolved[]`・`reasons[]` は、Resolverと同じ語彙で返ります。**同じ宣言が、どの入口から見ても同じ答えになる**規則は、計画でも保たれます
 ### 製品経路の現在地（2026-12-08）
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
 
 - **`plugin-resolve`**: 環境が選んだプラグインの能力要求だけを解決します（選ばれていないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます
 - **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります
-- **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます
+- **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
 - **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません
+- **`plugin-runtime-plan`**: **Lock を必須とするため再解決しません**（`BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ）。意味では同じ解決ですが、それは Lock に記録されたものです
+- **`plugin-dependency-coupling`**: 解決された依存の結合の大きさを測る投影です。能力要求は `unresolvedRows[]` に現れ、`capability-requirement-declaration` と `alternative-provider-availability` が `notEstablished[]` に並びます
+- **`plugin-candidate-set`**: 能力要求の候補を返し、複数の実装が提供するときは `ambiguous: true` を名指します
 
 **同じ宣言が、どの入口から見ても同じ答えになります。** 入口ごとに規則がずれていたら、作者はどれを信じて書けばよいかわからない。

@@ -66,8 +66,11 @@ func TestTheCallGraphReachesTheRunPlanEntryPoint(t *testing.T) {
 }
 
 // TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions pins the other direction:
-// these seven are reached by nothing, which was established by reading every
-// occurrence of their names.
+// these ten are reached by nothing, which was established by reading every
+// occurrence of their names. They are the mechanisms the audit document's
+// summary table lists as unwired (§1, 現在地の一覧); when one gets wired, this
+// test fails and the audit document and docs/status.md have to be updated with
+// the new wiring.
 func TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions(t *testing.T) {
 	findings := measured(t)
 	for _, want := range []string{
@@ -78,10 +81,13 @@ func TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions(t *testing.T) {
 		"internal/execution.PermissionPreconditions",
 		"internal/execution.RulePreconditions",
 		"internal/execution.RequirementsFromCatalog",
+		"internal/execution.RequirementsFromWorld",
+		"internal/execution.RunEffect",
+		"internal/hook.RunSequence",
 	} {
 		if !containsFinding(findings, want) {
 			t.Errorf("%s is no longer on the not-reached list, so something now reaches it: "+
-				"the audit document lists it as unreached and has to be updated", want)
+				"the audit document lists it as unwired and has to be updated", want)
 		}
 	}
 }

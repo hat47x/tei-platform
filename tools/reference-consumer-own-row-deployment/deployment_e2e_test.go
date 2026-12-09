@@ -16,6 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	ownerpostgres "tei/internal/security/consumerownrow/postgres"
+
 	"tei/internal/security/identitylink"
 )
 
@@ -134,12 +136,26 @@ func TestDeploymentServesTheOwnRowOverRealPostgres(t *testing.T) {
 			ResourceColumn:  "resource_id",
 			ColumnColumn:    "column_name",
 		},
+		ProviderRead: &struct {
+			Table          string `json:"table"`
+			ResourceColumn string `json:"resourceColumn"`
+			PayloadColumn  string `json:"payloadColumn"`
+		}{
+			Table:          "consumer_payloads",
+			ResourceColumn: "resource_id",
+			PayloadColumn:  "payload",
+		},
 	}
 
 	// The migration procedure: apply the store's schema SQL by hand.
 	if _, err := pool.Exec(ctx, `CREATE TABLE `+schema+`.consumer_orders (
 		resource_id text NOT NULL,
 		owner_principal text NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `CREATE TABLE `+schema+`.consumer_payloads (
+		resource_id text PRIMARY KEY,
+		payload text NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `CREATE TABLE `+schema+`.consumer_columns (
@@ -192,6 +208,12 @@ func TestDeploymentServesTheOwnRowOverRealPostgres(t *testing.T) {
 		}
 	}
 
+	// The Provider's answer for the own row: the body discloses it as-is
+	// (DEP-03).
+	if _, err := pool.Exec(ctx, `INSERT INTO `+schema+`.consumer_payloads (resource_id, payload) VALUES ($1,$2)`,
+		"order-77", `{"orderId":"order-77","total":500}`); err != nil {
+		t.Fatal(err)
+	}
 	// The Owner's column decision for the own row: three columns the body
 	// discloses (DEP-02).
 	for _, col := range []string{"orderId", "placedAt", "total"} {
@@ -207,7 +229,11 @@ func TestDeploymentServesTheOwnRowOverRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, err := buildHandler(links, owners, columns, c)
+	reads, err := ownerpostgres.NewReadTable(pool, schema, c.ProviderRead.Table, c.ProviderRead.ResourceColumn, c.ProviderRead.PayloadColumn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := buildHandler(links, owners, columns, &reads, c)
 	if err != nil {
 		t.Fatalf("the composed handler is not deployable: %v", err)
 	}
@@ -248,6 +274,10 @@ func TestDeploymentServesTheOwnRowOverRealPostgres(t *testing.T) {
 	}
 	if got := rec.Body.String(); !contains(got, "order-77") {
 		t.Fatalf("own row body=%s want the resource named", got)
+	}
+	// DEP-03: the body also discloses the Provider's answer for the own row.
+	if got := rec.Body.String(); !contains(got, `"payload":`) || !contains(got, `"total":500`) {
+		t.Fatalf("own row body=%s want the Provider payload", got)
 	}
 	// DEP-02: the body also discloses the Owner's named columns for the own
 	// row. The column table recorded three columns for this principal.
