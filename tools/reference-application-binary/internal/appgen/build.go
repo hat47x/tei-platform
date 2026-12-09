@@ -48,7 +48,7 @@ func BuildModule(sourceDir, outputPath, platform string) (*BuildResult, error) {
 	// checksum database then fails the tidy step even though this tool's own
 	// build succeeded. GOFLAGS=-mod=mod lets tidy update the generated go.mod,
 	// and GONOSUMDB/GOSUMDB keep the generated module from reaching the network.
-	buildEnv := append(minimalEnv(),
+	buildEnv := append(buildEnv(),
 		"GOCACHE="+goCache,
 		"GOTMPDIR="+goTmp,
 		"GOMODCACHE="+goModCache,
@@ -111,7 +111,20 @@ func writeGoMod(moduleDir, appID string) error {
 	return os.WriteFile(path, []byte(body), 0o644)
 }
 
-func minimalEnv() []string {
+// buildEnv returns the environment the generated module's `go mod tidy` and
+// `go build` run under.
+//
+// Despite what the former name (minimalEnv) promised, this does NOT build a
+// minimal environment: the caller's environment is carried through, minus
+// empty entries, plus GO111MODULE=on. The explicit cases below document which
+// variables the generated build would still inherit if they were filtered —
+// they are kept so a future tightening of this function starts from the list
+// a generated build actually touches (TEI runtime inputs, GOOS/GOAR(CH)-
+// GOCACHE, CC/CC_/CGO_). A truly minimal environment would drop the caller's
+// PATH, HOME and credential variables, but the go toolchain needs those and
+// the machine-specific set is not knowable here — so the pass-through is
+// deliberate and stated, not accidental.
+func buildEnv() []string {
 	env := os.Environ()
 	filtered := make([]string, 0, len(env))
 	for _, kv := range env {
