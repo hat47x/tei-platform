@@ -55,6 +55,38 @@ SKIP は成功ではないという規則（stock-ledger README）に従い、DS
 | 決定性 | 2回実行で同一バイト |
 
 **意味**: 2つの実Workspace（stock-ledger は実DB受入済み、shop-catalog は実DB契約を持つ出荷例）で、同じ規則v6が同じ形で返ることを実測。**宣言が完全なWorkspaceでは提案が空、宣言の無いDataは `undeclared` に数える**という規則の振る舞いが、Workspaceの違いで一貫している。
+## 4.7 規則v7での再測定（2026-12-10追記）
+
+規則が v6 から **v7**（`replacements`・`conflicts` を報告に加える）へ進んだ後、同じ2つの実Workspaceで同じ投影を再測定した。生データは `raw/recipes-stock-ledger-rule-v7.json` と `raw/recipes-shop-catalog-rule-v7.json`。
+
+### stock-ledger（v7）
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | **5 Data すべて `usable`**（v6の4 Dataに、別の増分が足した `stock.reservation` が加わる） |
+| 操作 | 20件 |
+| `undeclared` | 2件（`stock.reservation`・`stock.warehouse`） |
+| `replacements` | 5件 — 例: `stock.movement` の `read` は `stock_ledger.warehouse_movements` が、`create` は `stock_ledger.record_movement` が置き換える |
+| `conflicts` | 2件 — 例: `stock_ledger.warehouse_movements` と `stock_ledger.warehouse_movements_list` が同じ `list` を双方主張し、この規則は選ばない |
+| `gaps` | 1件 — `stock.reservation` に lifecycle 宣言が無い（`retire` / `missing-input`）。`nextStep` が同じ1件を名指す |
+| 決定性 | 2回実行で同一バイト |
+
+### shop-catalog（v7）
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | 3 Data すべて `usable`、操作12件 |
+| `replacements` | 3件 — `shop.order` の `create` は `shop_catalog.submit_order` が、`shop.order_line` の `list`/`read` は `shop_catalog.order_record` が置き換える |
+| `conflicts` | 2件 |
+| 決定性 | 2回実行で同一バイト |
+
+### 規則の進化が読みに足したこと
+
+- **`replacements`**: 宣言が導出操作を置き換える対応が、操作面から写されて報告に載る。置換は導出操作を消さない（`authorityLimits` の `a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation` がその境界を明示する）。
+- **`conflicts`**: 二つの宣言が同じ操作を主張したとき、この規則は選ばず、報告として運ぶ（`a-conflict-is-reported-and-never-resolved-by-this-projection`）。
+- **`retire` gap と `nextStep`**: lifecycle 宣言の無い Data は「 lifeサイクルの宣言が無い 」という未入力のgapを名指し、次の一手として同じ1件を提示する。
+
+状態（`usable`）とその境界（実行許可ではない）は v6 と変わらない。`authorityLimits` は8語に増え、境界の明示が広がっている。
 ## 5. この検収が示さないこと
 
 - **実行許可。** `usable` は「`list` と `read` が導出された」以上の意味を持たない。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。

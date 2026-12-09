@@ -66,6 +66,23 @@ type Decision struct {
 	// Warningsは、判定自体は成立したが、付随する記録・出力を残せなかったことを示す。
 	// Refusalsと違い、Sourceの受理状態を覆さない。現在はDecision ledgerの書込み失敗だけが入る。
 	Warnings []Diagnostic `json:"warnings,omitempty"`
+	// SameSubjectRecordsは、この決定が触れるSubject（kind:id）と同じSubjectへ触れた、
+	// 台帳に既にある決定への参照。情報であり、受理・拒否の判定には入らない（#4558 S2）。
+	// 台帳は内容hashでaddressingし時刻も連番も無いため、記録の前後はここからは
+	// 決められない。同じ候補fingerprintのrejected記録も載せる（E2: rejectedと
+	// acceptedが並ぶとき、読み手は両方を見る必要がある）。台帳が読めない場合は
+	// 載せず、その欠落をWarningsで示す。
+	SameSubjectRecords []DecisionRecordRef `json:"sameSubjectRecords,omitempty"`
+}
+
+// DecisionRecordRefは、同じSubjectへ触れた既存の台帳記録への参照である。
+// 記録の全文ではなく、読み手が台帳から該当記録を取り出せるのに要る欄だけを運ぶ。
+type DecisionRecordRef struct {
+	Path                 string `json:"path"`
+	Decision             string `json:"decision"`
+	CandidateFingerprint string `json:"candidateFingerprint,omitempty"`
+	BaseModelRevision    string `json:"baseModelRevision,omitempty"`
+	ModelRevisionAfter   string `json:"modelRevisionAfter,omitempty"`
 }
 
 // beforeEachWriteHookはtestが「Previewの後にsourceが変わる」状況を再現するための差し込み口である。
@@ -360,7 +377,75 @@ func acceptWithPinnedRoot(root string, files *os.Root, data []byte, opts acceptO
 	decision.Intent = ev.candidate.Intent
 	decision.Evidence = ev.candidate.Evidence
 	decision.Unresolved = ev.preview.Unresolved
+	decision.SameSubjectRecords, decision.Warnings = appendSameSubjectRecords(root, decision)
 	return decision, nil
+}
+
+// appendSameSubjectRecordsは、既存の台帳からこの決定と同じSubject（kind:id）へ
+// 触れた記録、および同じ候補fingerprintを持つ記録への参照を集め、decisionへ載せる。
+// 情報であり判定には入らないため、台帳が読めないときも拒否せず、その欠落を
+// Warningsに載せる。fingerprint一致を条件に含めるのは #4558 E2 のためである:
+// 同じ候補をrejectしてからacceptすると、台帳には同じfingerprintのrejectedと
+// acceptedが並ぶ。reject記録はdiffを持たないのでSubjectでは一致しないが、
+// 読み手は両方を見る必要がある。新しい決定自身はまだ台帳に無いので除外の必要はない。
+func appendSameSubjectRecords(root string, decision Decision) ([]DecisionRecordRef, []Diagnostic) {
+	index, err := loadDecisionRecords(root, nil)
+	if err != nil {
+		return nil, append(decision.Warnings, Diagnostic{
+			Code: "LEDGER_UNREADABLE",
+			Message: fmt.Sprintf(
+				"同じSubjectの台帳記録を読めなかったため、一覧を載せていません: %v", err),
+		})
+	}
+	return sameSubjectRecords(index.Records, subjectKeysOf(decision), decision.CandidateFingerprint), decision.Warnings
+}
+
+// sameSubjectRecordsは、台帳記録から一致するものへの参照を集める純関数である。
+// 一致は2つの条件のどちらか: この決定が触れるSubject（kind:id）と重なる、または
+// 同じ候補fingerprintを持つ（reject記録はdiffを持たないため、E2の twin は
+// fingerprintで一致させる）。結果はpath順に整列する。
+func sameSubjectRecords(records []DecisionRecord, subjects map[string]bool, selfFingerprint string) []DecisionRecordRef {
+	var refs []DecisionRecordRef
+	for _, record := range records {
+		if !subjectsOverlap(subjects, subjectKeysOf(record.Decision)) &&
+			record.Decision.CandidateFingerprint != selfFingerprint {
+			continue
+		}
+		refs = append(refs, DecisionRecordRef{
+			Path:                 record.Path,
+			Decision:             record.Decision.Decision,
+			CandidateFingerprint: record.Decision.CandidateFingerprint,
+			BaseModelRevision:    record.Decision.BaseModelRevision,
+			ModelRevisionAfter:   record.Decision.ModelRevisionAfter,
+		})
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Path < refs[j].Path })
+	return refs
+}
+
+// subjectKeysOfは、決定が触れたSubject（kind:id）の集合を返す。
+func subjectKeysOf(d Decision) map[string]bool {
+	keys := map[string]bool{}
+	for _, c := range d.SemanticDiff {
+		keys[c.Key()] = true
+	}
+	for _, c := range d.ApplicationDiff {
+		keys[c.Key()] = true
+	}
+	for _, c := range d.EnvironmentDiff {
+		keys[c.Key()] = true
+	}
+	return keys
+}
+
+// subjectsOverlapは、2つのSubject集合が1つでも共有するkeyを持つかを返す。
+func subjectsOverlap(a, b map[string]bool) bool {
+	for key := range a {
+		if b[key] {
+			return true
+		}
+	}
+	return false
 }
 
 // rejectは、candidateを退け、authoritative sourceを変更しないことを記録する。
