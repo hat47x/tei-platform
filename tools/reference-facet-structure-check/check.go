@@ -193,9 +193,11 @@ func checkDeclaredFacets(e *evaluation, c Case) {
 
 func needsUnit(family string) bool {
 	switch family {
-	// A quantity carries a unit, and a planning task's duration carries the
-	// declared time unit the schedule reads: a bare number is not a duration.
-	case "quantity", "planning":
+	// A quantity carries a unit, a planning task's duration carries the
+	// declared time unit the schedule reads, and a physics state variable
+	// carries the declared physical unit (m/s, kg, etc.): a bare number is
+	// not a safe computation.
+	case "quantity", "planning", "physics":
 		return true
 	}
 	return false
