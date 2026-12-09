@@ -98,3 +98,4 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 | [X-TEA受容設計](XTEA_LOWCODE_RECEPTION_ARCHITECTURE_2026-11.md) | 旧実装が`TypeOptions`/`FieldOptions`の文字列に混ぜていた値域・編集可否・初期値・導出を、宣言の軸ごとに分けて読む |
 | [旧LowCodeバックエンドの受容](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md) | A15e-7の未決に (c) 初期値提案として答え、意味と物理の分離を保つ |
 | [Data導出の契約](DATA_DERIVATION_REFERENCE_CONTRACT.md) | 初期値・Draft・保存前・確定の評価時点を分ける既存整理。本契約はその「項目の静的Facet」を操作一件の読みとして具体化する |
+| [設定の表と値の持ち主](SETTINGS_TABLE_AND_OPERATION_DELEGATION_2026-12.md) | 設定セル・メッセージ列の「初期値」「必須」「編集可否」は**別の契約面**。同名の語の意味を混ぜない（同文書 §4.10・[#8013](https://github.com/hat47x/tei-platform/issues/8013)） |
