@@ -183,3 +183,49 @@ func TestRunAdoptWritesTheDraft(t *testing.T) {
 		t.Fatalf("written schema = %v", decoded["schema"])
 	}
 }
+
+// The same observation repeated does not grow the candidate set, and the
+// source order does not change the output.
+func TestAdoptDedupesCandidatesAndIsOrderIndependent(t *testing.T) {
+	cloudformation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
+	terraformState := observationFixture(t, "terraform-state", "existing/terraform/state.json")
+	once, err := Adopt([]Observation{cloudformation}, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	twice, err := Adopt([]Observation{cloudformation, cloudformation}, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onceRaw, _ := canonicalJSON(once)
+	twiceRaw, _ := canonicalJSON(twice)
+	if string(onceRaw) != string(twiceRaw) {
+		t.Fatalf("a repeated observation changed the draft:\n%s\n%s", onceRaw, twiceRaw)
+	}
+	first, err := Adopt([]Observation{cloudformation, terraformState}, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Adopt([]Observation{terraformState, cloudformation}, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRaw, _ := canonicalJSON(first)
+	secondRaw, _ := canonicalJSON(second)
+	if string(firstRaw) != string(secondRaw) {
+		t.Fatalf("observation order changed the draft:\n%s\n%s", firstRaw, secondRaw)
+	}
+}
+
+// The same source pin must describe the same observations: a different asset
+// count is inconsistent input, not a first-wins ordering choice.
+func TestAdoptRefusesConflictingSourcePin(t *testing.T) {
+	observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
+	conflicting := observation
+	conflicting.Assets = append(conflicting.Assets, Asset{ID: "extra", Type: "extra"})
+	_, err := Adopt([]Observation{observation, conflicting}, "aws")
+	refusal, ok := err.(*Refusal)
+	if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
+		t.Fatalf("refusal = %#v", err)
+	}
+}

@@ -44,6 +44,7 @@ func Generators() []Generator {
 			Format: "cdk-typescript",
 			Emit:   generateCDK,
 			NotEstablished: []string{
+				"app-is-not-synthesized",
 				"constructs-are-not-wired",
 				"security-and-network-policy-are-not-derived",
 			},
@@ -88,6 +89,7 @@ func Generators() []Generator {
 			Format: "pulumi-typescript",
 			Emit:   generatePulumi,
 			NotEstablished: []string{
+				"program-is-not-previewed",
 				"resources-are-not-declared",
 				"stack-and-credentials-are-not-derived",
 				"security-and-network-policy-are-not-derived",

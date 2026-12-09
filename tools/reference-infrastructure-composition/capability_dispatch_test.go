@@ -23,12 +23,13 @@ func artifactGenerationCandidate(t *testing.T) capabilityCandidate {
 func TestCapabilityDispatchEchoVerification(t *testing.T) {
 	payload := []byte(`{"op":"describe"}`)
 	candidate := artifactGenerationCandidate(t)
-	dispatch, err := newCapabilityDispatch(candidate, payload)
+	dispatch, _, err := prepareCapabilityDispatch(candidate, "describe", payload)
 	if err != nil {
 		t.Fatalf("build dispatch: %v", err)
 	}
 	if dispatch.Schema != capabilityDispatchSchema || dispatch.ContractID != candidate.ContractID ||
-		dispatch.ContractFingerprint != candidate.ContractFingerprint || dispatch.PayloadSHA256 == "" {
+		dispatch.ContractFingerprint != candidate.ContractFingerprint || dispatch.PayloadSHA256 == "" ||
+		dispatch.Operation != "describe" {
 		t.Fatalf("dispatch identity: %#v", dispatch)
 	}
 	var hasEchoLimit, hasAuthorityLimit bool
@@ -62,29 +63,25 @@ func TestCapabilityDispatchEchoVerification(t *testing.T) {
 
 // The host inserts the dispatch into the request without changing the op or
 // other fields; the payload digest follows the request bytes.
-func TestMergeCapabilityIntoRequestKeepsTheRequest(t *testing.T) {
+func TestPrepareCapabilityDispatchKeepsTheRequest(t *testing.T) {
 	payload := []byte(`{"op":"describe","format":"mermaid"}`)
 	candidate := artifactGenerationCandidate(t)
-	dispatch, err := newCapabilityDispatch(candidate, payload)
+	dispatch, sent, err := prepareCapabilityDispatch(candidate, "describe", payload)
 	if err != nil {
-		t.Fatal(err)
-	}
-	merged, err := mergeCapabilityIntoRequest(payload, dispatch)
-	if err != nil {
-		t.Fatalf("merge: %v", err)
+		t.Fatalf("prepare dispatch: %v", err)
 	}
 	var decoded map[string]any
-	if err := json.Unmarshal(merged, &decoded); err != nil {
-		t.Fatalf("merged request is not JSON: %v", err)
+	if err := json.Unmarshal(sent, &decoded); err != nil {
+		t.Fatalf("sent request is not JSON: %v", err)
 	}
 	if decoded["op"] != "describe" || decoded["format"] != "mermaid" {
-		t.Fatalf("merge lost request fields: %#v", decoded)
+		t.Fatalf("prepare lost request fields: %#v", decoded)
 	}
 	if _, ok := decoded["capability"]; !ok {
-		t.Fatalf("merge did not attach the dispatch: %#v", decoded)
+		t.Fatalf("prepare did not attach the dispatch: %#v", decoded)
 	}
 	// A different payload gets a different digest.
-	other, err := newCapabilityDispatch(candidate, []byte(`{"op":"plan"}`))
+	other, _, err := prepareCapabilityDispatch(candidate, "plan", []byte(`{"op":"plan"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,16 +95,11 @@ func TestMergeCapabilityIntoRequestKeepsTheRequest(t *testing.T) {
 func TestServeEchoesCapabilityDispatch(t *testing.T) {
 	payload := []byte(`{"op":"describe"}`)
 	candidate := artifactGenerationCandidate(t)
-	dispatch, err := newCapabilityDispatch(candidate, payload)
+	dispatch, sent, err := prepareCapabilityDispatch(candidate, "describe", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := canonicalJSON(dispatch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := []byte(`{"op":"describe","capability":` + string(encoded) + `}`)
-	response := handleServeLine(line)
+	response := handleServeLine(sent)
 	if !response.OK || response.Capability == nil {
 		t.Fatalf("serve response: %#v", response)
 	}

@@ -43,8 +43,8 @@ func TestCDKProjectFilesAndSynthCeiling(t *testing.T) {
 		t.Fatalf("devDependencies do not pin the runtime that synth used: %#v", manifest)
 	}
 	ceiling := strings.Join(record.NotEstablished, ",")
-	if strings.Contains(ceiling, "app-is-not-synthesized") {
-		t.Fatalf("record still claims synth is missing after the 2026-12-09 run: %v", record.NotEstablished)
+	if !strings.Contains(ceiling, "app-is-not-synthesized") {
+		t.Fatalf("record lost the per-artifact synth ceiling after a fixture-level run: %v", record.NotEstablished)
 	}
 	if !strings.Contains(ceiling, "constructs-are-not-wired") {
 		t.Fatalf("record lost the remaining CDK ceiling: %v", record.NotEstablished)

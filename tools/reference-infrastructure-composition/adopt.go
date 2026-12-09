@@ -77,8 +77,8 @@ func Adopt(observations []Observation, target string) (adoptionDraft, error) {
 		AuthorityLimits: AuthorityLimits,
 	}
 	type sourceKey struct{ format, sha string }
-	seenSources := map[sourceKey]bool{}
-	candidatesByCategory := map[string][]string{}
+	seenSources := map[sourceKey]int{}
+	candidatesByCategory := map[string]map[string]bool{}
 	unresolvedCodes := map[string]bool{}
 	for _, observation := range observations {
 		if observation.Schema != ObservationSchema {
@@ -88,8 +88,16 @@ func Adopt(observations []Observation, target string) (adoptionDraft, error) {
 			return adoptionDraft{}, refuse("ADOPT_OBSERVATION_UNREADABLE", "observation has no format")
 		}
 		key := sourceKey{format: observation.Format, sha: observation.Source.SHA256}
-		if !seenSources[key] {
-			seenSources[key] = true
+		if previous, seen := seenSources[key]; seen {
+			// The same source pin must describe the same observation; a
+			// different asset count means the input is inconsistent.
+			if previous != len(observation.Assets) {
+				return adoptionDraft{}, refuse("ADOPT_OBSERVATION_CONFLICTING_PIN",
+					"observations with the same format and digest report different asset counts: %d vs %d",
+					previous, len(observation.Assets))
+			}
+		} else {
+			seenSources[key] = len(observation.Assets)
 			draft.Sources = append(draft.Sources, adoptionSource{
 				Format: observation.Format,
 				SHA256: observation.Source.SHA256,
@@ -102,15 +110,22 @@ func Adopt(observations []Observation, target string) (adoptionDraft, error) {
 				// stays in the importer's unresolved list.
 				continue
 			}
-			candidatesByCategory[asset.Category] = append(candidatesByCategory[asset.Category], asset.ID)
+			if candidatesByCategory[asset.Category] == nil {
+				candidatesByCategory[asset.Category] = map[string]bool{}
+			}
+			candidatesByCategory[asset.Category][asset.ID] = true
 		}
 		for _, unresolved := range observation.Unresolved {
 			unresolvedCodes[unresolved.Code] = true
 		}
 	}
 	for category, candidates := range candidatesByCategory {
-		sort.Strings(candidates)
-		draft.Categories = append(draft.Categories, adoptionCategory{Category: category, Candidates: candidates})
+		ids := make([]string, 0, len(candidates))
+		for id := range candidates {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		draft.Categories = append(draft.Categories, adoptionCategory{Category: category, Candidates: ids})
 	}
 	sort.SliceStable(draft.Sources, func(i, j int) bool {
 		if draft.Sources[i].Format != draft.Sources[j].Format {

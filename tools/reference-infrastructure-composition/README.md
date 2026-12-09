@@ -85,7 +85,7 @@ go run ./tools/reference-infrastructure-composition invoke \
   -workdir .
 ```
 
-`invoke`は、環境が選んだプラグインの定義から`runtime process`のコマンドと引数を読み、そのプロセスを一度だけ起動して`serve`形式の要求を一つ送ります。**環境が選んだプラグインが群の単位（対象・生成器・取込み器）である場合、`capability-candidate`の投影からdispatch metadata（contractId/version/fingerprint・provider identity・request/result schema・payload digest）を作り、要求へ添えて送ります。プラグインはそれをそのままechoし、host側で欠落（`CAPABILITY_ECHO_MISSING`）や差分（`CAPABILITY_ECHO_MISMATCH`）を拒否します。**このechoが言うのはidentity metadataが輸送中に変わらなかったことだけであり、Conformance Evidence・実行権限・意味の受理ではありません。選択は`internal/plugin`の解決結果で確認し、`runtime builtin`のプラグインや、`sandbox required`を宣言していないプロセスは拒否します。応答の`ok:false`はプラグインのコードをそのまま返し、このツールが新しい拒否コードを作りません。**この参照輸送はプロセスのsandboxを適用・検証せず、実行権限・Grantも扱いません。** 一度の起動で一往復だけを行い、再試行しません。`-workdir`を省略すると、起動元の現在ディレクトリでプロセスを開始します。
+`invoke`は、環境が選んだプラグインの定義から`runtime process`のコマンドと引数を読み、そのプロセスを一度だけ起動して`serve`形式の要求を一つ送ります。**環境が選んだプラグインが群の単位（対象・生成器・取込み器）である場合、`capability-candidate`の投影からdispatch metadata（contractId/version/fingerprint・provider identity・operation・request/result schema・payload digest）を作り、要求へ添えて送ります。hostはoperationが候補の宣言するoperation集合と一致しなければ`CAPABILITY_OPERATION_NOT_PROJECTED`で送信前に拒否します（`describe`はプロトコル発見でありContract operationに含めない）。プラグインは受け取った実bytesからpayload digestを再計算し、不一致は`CAPABILITY_PAYLOAD_DIGEST_MISMATCH`、operation不一致は`CAPABILITY_OPERATION_MISMATCH`で拒否します。echoは未知fieldを拒否し、全field（非主張リストを含む）を比較し、欠落・差分は`CAPABILITY_ECHO_MISSING`/`CAPABILITY_ECHO_MISMATCH`です。digestの正規化は「objectを`UseNumber`で読み、重複keyは最後の出現、`encoding/json`でcompact」であり、payload digestは要求objectの`capability.payloadSha256`を空にしたbytesを覆います。**このechoが言うのはidentity metadataが輸送中に変わらなかったことだけであり、Conformance Evidence・実行権限・意味の受理ではありません。選択は`internal/plugin`の解決結果で確認し、`runtime builtin`のプラグインや、`sandbox required`を宣言していないプロセスは拒否します。応答の`ok:false`はプラグインのコードをそのまま返し、このツールが新しい拒否コードを作りません。**この参照輸送はプロセスのsandboxを適用・検証せず、実行権限・Grantも扱いません。** `sandbox required`の確認はOS隔離の適用ではなく、失敗時のstderrは先頭行の短縮であってredactionではありません。 一度の起動で一往復だけを行い、再試行しません。`-workdir`を省略すると、起動元の現在ディレクトリでプロセスを開始します。
 
 ### 任意Capabilityの候補を導出する（`capability-candidate`）
 
@@ -94,7 +94,7 @@ go run ./tools/reference-infrastructure-composition capability-candidate \
   -workspace examples/infrastructure-composition -environment development
 ```
 
-環境が選んだプラグインの宣言と群の表面から、unit family（対象プロファイル・生成器・取込み器）ごとのContract/Provider候補を**一方向に投影**します。返すのは`contractId`・`contractVersion`・`contractFingerprint`、request/result schema、tool scopeの`effect`（read-only/local-write）、provider（Plugin ID/version・宣言runtime・artifact digestの有無）、selection（environment）、`notEstablished`（Conformance Evidence未発行・production dispatch plan未構築・invocation context slot未定義・Owner未採用・artifact digest未固定）です。**候補であり、production schema・`CapabilityKind`・Lock・Grant・実行権限のいずれも変更しません。** 選択されていない環境（例: `minimal`）は`CAPABILITY_PLUGIN_NOT_SELECTED`で拒否します。
+環境が選んだプラグインの宣言と群の表面から、unit family（対象プロファイル・生成器・取込み器）ごとのContract/Provider候補を**一方向に投影**します。返すのは`contractId`・`contractVersion`・`contractFingerprint`、`fingerprintScope`（`surface-description-only`。Contract meaningの完全な指紋ではない）、`operations`（そのunitが宣言するoperation集合）、request/result schema、tool scopeの`effect`（read-only/local-write）、provider（Plugin ID/version・宣言runtime・artifact digestの有無）、selection（environment）、`notEstablished`（Contract meaningの指紋未確立・projection元のstale判定未確立・Conformance Evidence未発行・production dispatch plan未構築・invocation context slot未定義・Owner未採用・artifact digest未固定）です。**候補であり、production schema・`CapabilityKind`・Lock・Grant・実行権限のいずれも変更しません。** 選択されていない環境（例: `minimal`）は`CAPABILITY_PLUGIN_NOT_SELECTED`で拒否します。
 
 ### 既存資産から構成候補のドラフトを作る（`adopt`）
 
@@ -113,7 +113,7 @@ go run ./tools/reference-infrastructure-composition adopt \
   -target aws
 ```
 
-`adopt`は、取り込み済みの観測が持つ**区分と候補ID**を対象（aws/gcp/onprem）のドラフトにまとめます。区分は取り込み器の写像をそのまま使い、このコマンドは区分を選び直しません。ドラフトは`tei.infrastructure.adoption-draft/v0`で、`sources`（資産ファイルのformat・digest・asset数）、`categories`（区分ごとの候補ID）、`unresolvedCodes`、`notDerived`を持ちます。**要件・配置サービス・台数・同一性・設定・関係・現在性を導出せず、計画でも受理でもありません。`internal/adoption`の契約を置き換えません。** 未マップの資産は区分の候補にならず、取り込み器の`unresolved`に残ります。
+`adopt`は、取り込み済みの観測が持つ**区分と候補ID**を対象（aws/gcp/onprem）のドラフトにまとめます。区分は取り込み器の写像をそのまま使い、このコマンドは区分を選び直しません。ドラフトは`tei.infrastructure.adoption-draft/v0`で、`sources`（資産ファイルのformat・digest・asset数）、`categories`（区分ごとの候補ID）、`unresolvedCodes`、`notDerived`を持ちます。**要件・配置サービス・台数・同一性・設定・関係・現在性を導出せず、計画でも受理でもありません。`internal/adoption`の契約を置き換えません。** 未マップの資産は区分の候補にならず、取り込み器の`unresolved`に残ります。同じ観測の繰り返しは候補を増やさず、同じformat・digestの観測が異なるasset数を報告した場合は`ADOPT_OBSERVATION_CONFLICTING_PIN`で拒否します（先着で選ばない）。
 
 ## 何を読むか
 
@@ -153,7 +153,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 | 対象 | 生成するもの | 主な未確立 |
 | --- | --- | --- |
 | `aws` | `cloudformation/aws.template.json` | AWS CloudFormationの`validate-template`、資源間参照・IAM・ネットワーク、配備 |
-| `aws` | `cdk/app.ts`・`bin/app.ts`・`cdk.json`等 | constructの配線（`cdk synth`は空テンプレートで成功済み） |
+| `aws` | `cdk/app.ts`・`bin/app.ts`・`cdk.json`等 | constructの配線と生成物ごとの`cdk synth`（代表fixtureのsynth成功は個別生成物のsynth受理ではない） |
 | `aws` | `pulumi/index.ts`・`package.json`・`Pulumi.yaml` | `pulumi up`、資源宣言 |
 | `aws` | `terraform/main.tf`・`terraform/variables.tf` | 状態・backend、`plan`/`apply`、providerでの実行 |
 | `gcp` | `terraform/main.tf`・`terraform/variables.tf` | 同上 |
@@ -161,7 +161,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 
 生成物は**配置の骨格**です。planが持つ事実（プロファイルが選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、足りない必須属性は`# not derived:`のコメントと`variables.tf`の変数、`record.json`の`notEstablished`に列挙します。**生成はビルドでも配備でもありません。**
 
-**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。order-entryシートに加え、**全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシート**でも同様に通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。生成したCDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通りました。生成したCDKプロジェクトはCDK CLI 2.1149.0で`cdk synth`に成功しました（合成結果は`CDKMetadata`のみで、配置資源は宣言していない）。生成したPulumiプログラムはTypeScript 7.0.2と`@pulumi/pulumi` 3.279.0・`@pulumi/aws` 7.56.0で`tsc --noEmit`を通りました。生成したPulumiプロジェクトはPulumi CLI v3.279.0の`pulumi preview`（ローカルbackend、`npm install`後）を通りました（資源を宣言していないため provider 登録のみ。`pulumi up`は未実施）。**この確認が言うのは構文・型・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`pulumi up`、`terraform plan`/`apply`、実providerでの実行は未実施です。生成CDKは空テンプレートを合成するだけで、配置資源を宣言していません。
+**外部ツールでの確認（2026-12-09、この環境で実行）。** 生成したTerraform（`aws`・`gcp`）は`terraform fmt -check`と`terraform validate`（Terraform v1.17.3、`init -backend=false`の後）を通りました。order-entryシートに加え、**全プロファイルサービス（service・worker・scheduler・relational・object・cache）を網羅するシート**でも同様に通りました。生成したCloudFormationは`cfn-lint` 1.62.0で指摘0件でした。生成したCDKアプリはTypeScript 7.0.2とaws-cdk-lib 2.278.0で`tsc --noEmit`を通りました。生成したCDKプロジェクトはCDK CLI 2.1149.0で**代表fixtureの`cdk synth`**に成功しました（合成結果は`CDKMetadata`のみで、配置資源は宣言していない）。この成功は生成物ごとのsynth受理ではなく、各生成記録は`app-is-not-synthesized`を天井として維持します。生成したPulumiプログラムはTypeScript 7.0.2と`@pulumi/pulumi` 3.279.0・`@pulumi/aws` 7.56.0で`tsc --noEmit`を通りました。生成したPulumiプロジェクトはPulumi CLI v3.279.0の**代表fixtureの`pulumi preview`**（ローカルbackend、`npm install`後）を通りました（資源を宣言していないため provider 登録のみ。`pulumi up`は未実施）。この成功は生成物ごとのpreview受理ではなく、各生成記録は`program-is-not-previewed`を天井として維持します。**この確認が言うのは構文・型・スキーマ水準の受理だけであり、配備可能性・意味の適合・IAM/ネットワークの妥当性ではありません。** `aws cloudformation validate-template`、`pulumi up`、`terraform plan`/`apply`、実providerでの実行は未実施です。生成CDKは空テンプレートを合成するだけで、配置資源を宣言していません。
 
 `record.json`は`planFingerprint`・`targetVerdict`・`generator`・各ファイルの`sha256`・`notEstablished`・`authorityLimits`を持ちます。同じplanから作った複数の生成物は同じ`planFingerprint`を名指します。
 
@@ -179,11 +179,11 @@ go run ./tools/reference-infrastructure-composition adopt \
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型、`module "NAME"`の識別子（`module.<name>`） | 属性値・参照式・入れ子block。`provider`・`data`等は`IMPORT_CONSTRUCT_NOT_MAPPED`、moduleのsourceと展開先は`IMPORT_MODULE_SOURCE_NOT_READ` |
 | `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは資産ではなく`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
 | `terraform-plan` | `terraform show -json`のplanにある`planned_values`のmoduleとresource、および`resource_changes`のaction | 計画されたactionは意図であり資産ではない（`IMPORT_PLAN_ACTION_NOT_COMPARED`）。差分・outputs・依存・providerメタデータは読まない |
-| `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ）。`kind: List`は`items`を展開する（深さ上限4） | `spec`・labels・containers・env・volumes・ingress rules・annotations。未知のkindは`IMPORT_KIND_NOT_MAPPED`、空のList・深すぎる入れ子・重複IDも名指しで残す |
-| `docker-compose` | `services`・`networks`・`secrets`・`volumes`の宣言キー（`service.<name>`等のIDへ。services=compute、networks=network、secrets=secret） | images・ports・environment・build・deploy・healthcheck・dependency graph・extension。volumesは区分を推測せず`IMPORT_COMPOSE_VOLUME_ROLE_NOT_DERIVED`に残す |
+| `kubernetes-manifests` | 複数文書YAMLの`kind`と`metadata.name`（既知のkindだけ区分へ）。`kind: List`は`items`を展開する（深さ上限4） | `spec`・labels・containers・env・volumes・ingress rules・annotations。未知のkindは`IMPORT_KIND_NOT_MAPPED`、空のList・深すぎる入れ子・重複ID・namespaceをまたぐ同名衝突（`IMPORT_MANIFEST_NAMESPACE_COLLISION`）も名指しで残す |
+| `docker-compose` | `services`・`networks`・`secrets`・`volumes`の宣言キー（`service.<name>`等のIDへ。services=compute、networks=network、secrets=secret） | images・ports・environment・build・deploy・healthcheck・dependency graph・extension。volumesは区分を推測せず`IMPORT_COMPOSE_VOLUME_ROLE_NOT_DERIVED`に残す。非scalarキーは`IMPORT_COMPOSE_KEY_NOT_SCALAR`、重複キーは`IMPORT_COMPOSE_DUPLICATE_ID` |
 | `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
 
-未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。**Helmの`values.yaml`は構成値であり資産の宣言ではないため、取込み器にしません**（レンダリング済みマニフェストは`kubernetes-manifests`で読めます）。
+未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。**Helmの`values.yaml`は構成値であり資産の宣言ではないため、取込み器にしません**（レンダリング済みマニフェストは`kubernetes-manifests`で読めます）。**取込みの識別子は局所的な観測です。** Kubernetesの`kind`と`name`、Composeの宣言キー、Terraformの行指向subset、CloudFormationのlogical IDは、資産の完全な同一性・namespace・scope・現在性を証明しません。重複・非scalarキー・namespace衝突は`unresolved`で名指しし、黙って統合しません。
 
 ### 計画と既存資産を突き合わせる
 
@@ -218,7 +218,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 
 ## 何を確かめていないか
 
-- 実AWS・実GCP・実オンプレ環境への適用、`aws cloudformation validate-template`・`cdk synth`・`terraform plan`/`apply`の成功
+- 実AWS・実GCP・実オンプレ環境への適用、`aws cloudformation validate-template`・生成物ごとの`cdk synth`・`terraform plan`/`apply`の成功
 - 生成した骨格が配備可能なこと、資源間の参照・IAM・ネットワーク・秘密情報の配線
 - 参照スライスの外での実行、既存資産の現在性・完全性、取り込みの意味受理
 - 可用性・スループットの実測。判定は宣言表の値だけに基づく

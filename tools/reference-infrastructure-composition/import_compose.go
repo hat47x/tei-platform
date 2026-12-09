@@ -62,6 +62,7 @@ func readComposeDocument(document *yaml.Node) (Observation, error) {
 	assets := make([]Asset, 0, 16)
 	unresolved := make([]Unresolved, 0, 16)
 	seenSections := 0
+	seenNames := map[string]map[string]bool{}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		section := root.Content[i].Value
 		prefix, ok := composeAssetPrefixes[section]
@@ -79,12 +80,35 @@ func readComposeDocument(document *yaml.Node) (Observation, error) {
 			continue
 		}
 		for j := 0; j+1 < len(value.Content); j += 2 {
-			name := value.Content[j].Value
+			keyNode := value.Content[j]
+			if keyNode.Kind != yaml.ScalarNode {
+				// A non-scalar declaration key has no identity this importer
+				// can read; it is named rather than guessed.
+				unresolved = append(unresolved, Unresolved{
+					Code:    "IMPORT_COMPOSE_KEY_NOT_SCALAR",
+					Subject: section,
+					Reason:  "a declaration key is not a scalar; it is not read as an asset identity",
+				})
+				continue
+			}
+			name := keyNode.Value
 			if strings.HasPrefix(name, "x-") {
 				// Compose extensions are not declarations of an asset.
 				continue
 			}
+			if seenNames[section] == nil {
+				seenNames[section] = map[string]bool{}
+			}
 			assetID := prefix + "." + name
+			if seenNames[section][assetID] {
+				unresolved = append(unresolved, Unresolved{
+					Code:    "IMPORT_COMPOSE_DUPLICATE_ID",
+					Subject: assetID,
+					Reason:  "the same declaration key appears more than once; the first is kept and the repeat is not merged",
+				})
+				continue
+			}
+			seenNames[section][assetID] = true
 			category, mapped := composeCategories[section]
 			assets = append(assets, Asset{
 				ID:       assetID,

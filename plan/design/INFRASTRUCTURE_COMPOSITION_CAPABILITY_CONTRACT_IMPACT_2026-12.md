@@ -50,9 +50,9 @@
 
 | 段階 | この群での意味 | 現在 |
 | --- | --- | --- |
-| R0 | 群の参照実装だけがあり、generic Contractは無い | **現在ここ** |
-| R1 | 既存のPlugin宣言・Environment選択・`serve` schemaから、generic Contract/Provider候補を一方向projectionする。projection元fingerprintを保持し、Source変更でstaleにする | **実装済み（`capability-candidate`）** |
-| R2 | generic dispatch planを参照輸送で運び、identityのecho・drift検出を行う（Authorityは既存のまま） | **実装済み（`invoke`の参照輸送。Authorityなし）** |
+| R0 | 群の参照実装だけがあり、generic Contractは無い | PR #8085の修正前（R1/R2実装で置き換え済み） |
+| R1 | 既存のPlugin宣言・Environment選択・`serve` schemaから、generic Contract/Provider候補を一方向projectionする。projection元fingerprintを保持し、Source変更でstaleにする | **実装済み（`capability-candidate`）。fingerprintはsurface-description限定で、Contract meaningの完全な指紋とstale判定は未確立** |
+| R2 | generic dispatch planを参照輸送で運び、identityのecho・drift検出を行う（Authorityは既存のまま） | **実装済み（`invoke`の参照輸送。payload digestは送信bytesを覆い、operation結合・非主張比較・未知field拒否を含む。Authorityなし）** |
 | P1 | production dispatch planとConformance Evidenceが成立し、Ownerがtool-scopeの接続を受理する | 未実装・Owner判断 |
 
 ## 5. AV-01〜05への対応
@@ -82,7 +82,7 @@
 
 ### 6.1 R2 Reference（実装済み: `invoke`のdispatch echo）
 
-`invoke`は、選択された群の単位について`capability-candidate`の投影から`tei.infrastructure.capability-dispatch/v0`を作り、要求へ`capability`として添える。プラグインはそれをそのまま応答へechoし、hostは`contractId`・`contractVersion`・`contractFingerprint`・provider identity・request/result schema・payload codec/digestを照合する。`CAPABILITY_ECHO_MISSING`・`CAPABILITY_ECHO_MISMATCH`で拒否し、dispatchには`dispatch-is-not-an-accepted-contract`・`echo-is-not-conformance-evidence`・`echo-is-not-runtime-authority`・`transport-success-does-not-establise-the-effect`を必ず列挙する。**echoが確立するのはidentity metadataが輸送中に変わらなかったことだけであり、Conformance Evidence・Authority・Effectの成立ではない。** 試験: `TestCapabilityDispatchEchoVerification`・`TestMergeCapabilityIntoRequestKeepsTheRequest`・`TestServeEchoesCapabilityDispatch`・`TestRunInvokeCarriesCapabilityEcho`。
+`invoke`は、選択された群の単位について`capability-candidate`の投影から`tei.infrastructure.capability-dispatch/v0`を作り、要求へ`capability`として添える。hostはrequestの`op`が候補の宣言する`operations`に含まれることを送信前に確認し（`describe`はプロトコル発見としてoperation集合に含めない）、不一致は`CAPABILITY_OPERATION_NOT_PROJECTED`で拒否する。プラグインは受け取った実bytesからpayload digestを再計算し、operation不一致は`CAPABILITY_OPERATION_MISMATCH`、digest不一致は`CAPABILITY_PAYLOAD_DIGEST_MISMATCH`で拒否する。payload digestは「objectを`UseNumber`で読み、重複keyは最後の出現、`encoding/json`でcompact」という正規化のうえで、要求objectの`capability.payloadSha256`を空にしたbytesを覆う（digestが自分自身を覆わないための明示規則）。hostはechoの全field（`notAuthority`を含む）をcanonical JSONで比較し、未知fieldを拒否する。`CAPABILITY_ECHO_MISSING`・`CAPABILITY_ECHO_MISMATCH`で拒否し、dispatchには`dispatch-is-not-an-accepted-contract`・`echo-is-not-conformance-evidence`・`echo-is-not-runtime-authority`・`transport-success-does-not-establish-the-effect`を必ず列挙する。**echoが確立するのはidentity metadataが輸送中に変わらなかったことだけであり、Conformance Evidence・Authority・Effectの成立ではない。** 試験: `TestCapabilityDispatchEchoVerification`・`TestPrepareCapabilityDispatchKeepsTheRequest`・`TestServeEchoesCapabilityDispatch`・`TestRunInvokeCarriesCapabilityEcho`・`TestH01ServeRejectsPayloadDigestNotCoveringSentBytes`・`TestH01PayloadDigestPreservesLargeNumbers`・`TestH02VerifyRejectsNotAuthorityDrift`・`TestH02RejectsUnknownCapabilityField`・`TestH03InvokeRefusesOperationOutsideProjectedUnit`・`TestH03ServeRejectsOperationMismatch`。
 
 このReferenceを既存[Capability Transport Reference](../../tools/reference-capability-transport/README.md)のdispatch plan形式・`StdioProcessLauncher`へ寄せるかを#951で評価する。
 
