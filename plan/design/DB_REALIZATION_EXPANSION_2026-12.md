@@ -142,6 +142,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | `contract-query-executor-binding`の`form`（省略時`native-sql`） | 実装済み（authoring・World・`EffectiveForm`。未知formと重複宣言を拒否）
 | product Read経路（`tei view -environment`）のexecutor組成 | 実装済み（BindingのformからSQL executor/callable executorを組成し、procedure formは明示拒否。**実PostgreSQLでのcallable実行は未検証**）
 | callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | 一部実装（上記compositionと合成試験。実DBの関数実行・product CLIの実DB試行は未実施） |
+| 実PostgreSQLでのdatabase-function実行の受入 | 試験を追加（`cmd/tei/db_callable_execution_pg_test.go`。seedから手で決めたExpected、独立SQL再読取、missing keyの0行、物理parameter名を変えた負例。実DBはCIの使い捨てPostgreSQLで実行し、DSN未設定時はSKIP。**この環境では未実行**） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
 | 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
@@ -166,6 +167,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 14. 既存Environment解決・明示Executor Binding・Executor registryの境界から、callable executorをSQL executorの代わりに注入してContract Queryを実行でき、target・parameter・result mapping・Payloadが保存される（合成Runner。実DBは呼ばない）。
 15. `contract-query-executor-binding`の`form`が実行形を決める。省略時は`native-sql`、`database-function`はcallable executorを組成し、function call text・parameter・result mappingが合成Runnerで確認できる。`stored-procedure`（PostgreSQL）はrowsetを返さないため組成時に明示拒否する。未知form・重複formはauthoring時に拒否する。
 16. `tei validate`が、各executor Bindingの環境・instance・provider・targetを解決し、Bindingのformに対してrealizationがちょうど一つあるかを検査する。不在は警告（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`）、同一選択の重複Bindingはエラー、form内の複数realizationはエラー（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_REALIZATION_AMBIGUOUS`）。
+17. 実PostgreSQLで、seedから手で書いたExpected（42→Ada／43→Grace、999→0行）と、独立SQL再読取、物理parameter名を変えた負例を照合する。DSN未設定のSKIPは成功とみなさず、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
