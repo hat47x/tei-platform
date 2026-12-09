@@ -1,0 +1,11 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "capacity_workload",
+  "components": [
+    {"id": "capacity.api", "kind": "service", "instances": 2}
+  ],
+  "requirements": [
+    {"id": "capacity", "category": "capacity", "statement": "scale to 30 instances"}
+  ],
+  "requiredTargets": ["aws", "gcp", "onprem"]
+}

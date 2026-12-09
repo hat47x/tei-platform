@@ -272,6 +272,27 @@ func TestComposeLatencyAndSecurityCategories(t *testing.T) {
 	}
 }
 
+// Capacity is a numeric comparison against the profile's declared per-service
+// instance ceiling. The on-prem profile declares a lower ceiling than the sheet
+// asks for, so its overall verdict is unsatisfied.
+func TestComposeCapacityCategory(t *testing.T) {
+	plan := composeFixture(t, "capacity.sheet.json")
+	for _, target := range []string{"aws", "gcp"} {
+		quality := qualityVerdict(t, targetVerdict(t, plan, target), "capacity")
+		if quality.Verdict != VerdictSatisfied || quality.Basis != "profile-declared-assumption" ||
+			quality.Mechanism != "per-service-instance-assumption" || quality.Measured {
+			t.Fatalf("%s capacity verdict: %#v", target, quality)
+		}
+	}
+	onprem := targetVerdict(t, plan, "onprem")
+	if quality := qualityVerdict(t, onprem, "capacity"); quality.Verdict != VerdictUnsatisfied || quality.Reason == "" {
+		t.Fatalf("onprem capacity verdict: %#v", quality)
+	}
+	if onprem.Verdict != VerdictUnsatisfied {
+		t.Fatalf("onprem overall = %s, want unsatisfied", onprem.Verdict)
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})
