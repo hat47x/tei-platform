@@ -68,6 +68,7 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 | 必須Guard拒否 | 取引は開かず（Begin 0回）、行0 |
 | Commit後の必須Observer失敗 | 行は残り、`CONCERN_OBSERVER_FAILED`/`LookupFirst`、効果不明でない |
 | 取引を宣言しない計画 | 操作自身が「取引が渡されていない」として拒否する |
+| **全7関心の同時適用（capstone）** | 既存`command.Invoker`に認証Guard→検査Guard→実PostgreSQL取引→監査(jsonl)→通知(outbox)→計測を同時適用。独立接続で確定行を見、監査ファイルとoutboxを読む。認証拒否では取引開始0回・行0・outbox 0。必須監査記録の保存失敗でもCommit済みの行は残り、`CONCERN_RECORD_FAILED`が原因鎖に残る |
 
 ## 6. 受入差分（既存Ownerへの引渡し候補）
 
