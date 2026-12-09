@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-web
+  namespace: legacy
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: legacy-db
+  namespace: legacy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: legacy-web
+  namespace: legacy
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: legacy-data
+  namespace: legacy
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: legacy-db-credential
+  namespace: legacy
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: legacy-config
+  namespace: legacy
+---
+apiVersion: example.com/v1
+kind: Widget
+metadata:
+  name: legacy-unknown
+  namespace: legacy
+---
+apiVersion: v1
+kind: List
+metadata:
+  name: legacy-bundle
+  namespace: legacy
+items: []
