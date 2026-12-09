@@ -172,15 +172,19 @@ export const WORKBENCH_VIEW_RECIPES_CLOSURE = Object.freeze({
   'cmd/tei-studio/assets/client.mjs': 'd487f9e444f509e0d79cede6bcb0c7082018a9ad',
 });
 // The settings design view: the client source that registers the
-// SettingsDesignView read projection beside SettingsProjection. Nothing else
-// moved — main.ts keeps the blob the ViewRecipes pin holds, and command,
-// responses and graph are untouched — so only the client source is re-pinned,
-// per the documented new-pin flow. Measured on feat/studio-settings-owner-mark
-// (the commit that adds the SettingsDesignView bridge method).
+// SettingsDesignView read projection beside SettingsProjection, the index.html
+// section that hosts the settings table, the package manifest that runs the
+// view's tests, and the main.ts that wires the screen to the client. command,
+// responses and graph are untouched — so the moved sources are re-pinned, per
+// the documented new-pin flow. Measured on feat/studio-settings-owner-mark
+// (the commit that adds the SettingsDesignView bridge method and screen).
 export const WORKBENCH_SETTINGS_DESIGN_VIEW_HEAD = 'fb4eff14a1fcd2a15f5ac25e3ecbaf1d86e2d78a';
+export const WORKBENCH_SETTINGS_DESIGN_VIEW_MAIN_BLOB = '3d38681ce8497384292eb158ef71dc48720a98ef';
 const WORKBENCH_SETTINGS_DESIGN_VIEW_CLOSURE = Object.freeze({
   ...WORKBENCH_VIEW_RECIPES_CLOSURE,
   'cmd/tei-studio/assets/client.mjs': '7c977affe448a24658db2c1486e43f76109ef91c',
+  'reference/tei-studio-workbench/index.html': '38135534b413d9ed9eabc5e671215ff08d334547',
+  'reference/tei-studio-workbench/package.json': 'e6b4a2bd7b94d85da32aa0f1c3d24107389525ba',
 });
 
 // #7909: the Workbench section that displays the standard-recipe status
@@ -322,7 +326,7 @@ export const WORKBENCH_PINS = Object.freeze([
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_VIEW_RECIPES_CLOSURE}),
   Object.freeze({head: WORKBENCH_SETTINGS_DESIGN_VIEW_HEAD,
-    mainBlob: WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
+    mainBlob: WORKBENCH_SETTINGS_DESIGN_VIEW_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
