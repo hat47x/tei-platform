@@ -402,10 +402,12 @@ func main() {
 	var schemaPaths pathList
 	var planPaths pathList
 	var evidencePaths pathList
+	var measurementPaths pathList
 	fs.Var(&analysisPaths, "analysis", "SQL analyzer result JSON; repeatable")
 	fs.Var(&schemaPaths, "schema", "physical schema snapshot JSON; repeatable")
 	fs.Var(&planPaths, "plan", "normalized execution plan JSON; repeatable")
 	fs.Var(&evidencePaths, "evidence", "deployment evidence JSON; repeatable")
+	fs.Var(&measurementPaths, "measurement", "db-realization-plan: a declared measurement record JSON to attach by identity; repeatable")
 	queryID := fs.String("query", "", "query canonical ID (plan normalization)")
 	databaseID := fs.String("database", "", "database canonical ID (plan normalization)")
 	explainPath := fs.String("explain", "", "raw PostgreSQL EXPLAIN FORMAT JSON")
@@ -1812,7 +1814,7 @@ func main() {
 		}
 		return
 	case "db-realization-plan":
-		if err := runDBRealizationPlanCommand(*workspacePath, *databaseID, *queryID, *providerName, *artifactOutDir); err != nil {
+		if err := runDBRealizationPlanCommand(*workspacePath, *databaseID, *queryID, *providerName, measurementPaths, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

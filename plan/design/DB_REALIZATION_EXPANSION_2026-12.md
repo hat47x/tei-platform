@@ -144,7 +144,8 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | callable realizationをproduct Read経路から実行する組込み（実DBでのprocedure/function呼出し） | 一部実装（上記compositionと合成試験。実DBの関数実行・product CLIの実DB試行は未実施） |
 | 実PostgreSQLでのdatabase-function実行の受入 | 試験を追加（`cmd/tei/db_callable_execution_pg_test.go`。seedから手で決めたExpected、独立SQL再読取、missing keyの0行、物理parameter名を変えた負例。実DBはCIの使い捨てPostgreSQLで実行し、DSN未設定時はSKIP。**この環境では未実行**） |
 | 実DBでのprocedure/functionの存在確認・引数型確認・実行結果の照合 | **未実装** |
-| 実測性能・最適化の比較 | **未実装**（計画は性能を主張しない） |
+| 測定レコードの読取りとidentity結合（`-measurement`） | 実装済み（試験だけ。dataset/workload/Expected digestを必須にし、完全identityで結び、平均しない。unmatchedを報告） |
+| 実測性能・最適化の比較（実DBでの測定の生産） | **未実装**（この機能はレコードを運ぶだけで測らない。計画は性能を主張しない） |
 | `tei validate`への組込み（参照整合・写像・result Data一致） | 実装済み（`internal/validation/contract_query_callable_realization.go`。native SQLと共通の検証経路を一箇所化） |
 | `tei validate`でのstale宣言の検出 | 実装済み（宣言した`contract-revision`が現在のContract signatureと違えば警告で両digestを名指しする。宣言なしはunboundで警告しない。**保存を拒否するかはOwner判断で未実装**） |
 | `tei validate`によるBindingのformとrealizationの一致検査 | 実装済み（環境・instance・provider・targetの解決、formごとのrealization件数。realization不在は警告、重複Bindingとform内の複数realizationはエラー。選択先のgateは読み取りの同じ規則） |
@@ -168,6 +169,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 15. `contract-query-executor-binding`の`form`が実行形を決める。省略時は`native-sql`、`database-function`はcallable executorを組成し、function call text・parameter・result mappingが合成Runnerで確認できる。`stored-procedure`（PostgreSQL）はrowsetを返さないため組成時に明示拒否する。未知form・重複formはauthoring時に拒否する。
 16. `tei validate`が、各executor Bindingの環境・instance・provider・targetを解決し、Bindingのformに対してrealizationがちょうど一つあるかを検査する。不在は警告（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`）、同一選択の重複Bindingはエラー、form内の複数realizationはエラー（`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_REALIZATION_AMBIGUOUS`）。
 17. 実PostgreSQLで、seedから手で書いたExpected（42→Ada／43→Grace、999→0行）と、独立SQL再読取、物理parameter名を変えた負例を照合する。DSN未設定のSKIPは成功とみなさず、CIの使い捨てPostgreSQLジョブで実行する（この環境では未実行）。
+18. `-measurement` のレコードは、target・provider・実行形・callable objectの完全identityが一致する候補だけに結ばれる。dataset/workload/Expected digest・sample数・p50/p95・measuredAt・hostが欠けたレコード、未知field、`p50>p95`、`sampleCount<=0`は拒否する。複数レコードは平均せず並べ、一致しないレコードは`unmatchedMeasurements`に載せる。
 
 期待は実装の出力から取らず、上記の規則から手で書く。§8の「実装済み」は、これらの試験が実際に走った範囲を指す。
 
@@ -196,6 +198,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/syntax/contract_query_realization.go`（keywordで実行形を決めるdispatch）、`contract_query_callable_realization.go`（callable構文）
 - `internal/workspace/contract_query_sql_realization_loader.go`（両形式の読込み・authoring位置の追跡）
 - `internal/operations/db_realization.go`（読み取り専用の計画投影）、`cmd/tei/cli_db_realization_plan.go`（CLI入口）
+- `internal/operations/db_realization_measurement.go`（測定レコードの検証・identity結合。平均しない）
 - `internal/validation/contract_query_realization_common.go`（native SQLとcallableで共有する参照・写像・result Dataの検証規則）、`contract_query_callable_realization.go`（callableの診断コード）
 - `internal/dbcallexpr/render.go`（provider別call textの描画規則。planとrunnerが同じ規則を使う）
 - `internal/driver/queryruntime/callable/executor.go`（callable realizationの選択・検証・写像・実行境界）

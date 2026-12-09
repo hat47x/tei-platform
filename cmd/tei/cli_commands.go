@@ -454,8 +454,9 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -database string\n    \toptional database canonical ID; narrows the answer to that database\n")
 			fmt.Fprintf(&out, "  -query string\n    \toptional query name, or a full database/contract/query identity\n")
 			fmt.Fprintf(&out, "  -provider string\n    \toptional database provider; narrows the answer to that provider\n")
+			fmt.Fprintf(&out, "  -measurement string\n    \toptional declared measurement record JSON; repeatable, attached by full identity\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
-			fmt.Fprintf(&out, "\nstates, for each declared Contract Query and provider, which realization forms exist\n(native SQL, stored procedure, database function), which one a caller must select, and\nwhy any other candidate is not selectable. A rejected candidate carries its reason;\na plan never falls back to another form or provider.\nThis is a declaration-level plan: no connection is opened, no procedure or function is\ncalled, no SQL runs, and no performance is measured. A callable form is reported as\ndeclared-not-executable while this binary composes no callable executor, and an\nunbound contract revision is not read as current.\nA callable candidate also carries the call text this binary would render for it\n(named arguments, placeholders, no values), or the reason it cannot render one yet.\nRendering the call text is not executing it.\n")
+			fmt.Fprintf(&out, "\nstates, for each declared Contract Query and provider, which realization forms exist\n(native SQL, stored procedure, database function), which one a caller must select, and\nwhy any other candidate is not selectable. A rejected candidate carries its reason;\na plan never falls back to another form or provider.\nThis is a declaration-level plan: no connection is opened, no procedure or function is\ncalled, no SQL runs, and no performance is measured. A callable form is reported as\ndeclared-not-executable while this binary composes no callable executor, and an\nunbound contract revision is not read as current.\nA callable candidate also carries the call text this binary would render for it\n(named arguments, placeholders, no values), or the reason it cannot render one yet.\nRendering the call text is not executing it.\nA supplied -measurement record is an observation declared elsewhere; it is attached to\nits exact identity (target, provider, form and callable object) and never averaged\nacross datasets or workloads. Without a matching record the candidate says\nunmeasured, and a record no candidate matches is listed as unmatched.\n")
 			return out.String()
 		}
 		if command == "external-candidates" {
@@ -664,7 +665,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"data-linkage":                      {"application", "out", "workspace"},
 	"database-compatibility":            {"application", "deployment", "state"},
 	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
-	"db-realization-plan":               {"database", "out", "provider", "query", "workspace"},
+	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
