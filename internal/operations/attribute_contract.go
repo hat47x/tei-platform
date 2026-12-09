@@ -50,6 +50,8 @@ const (
 	reasonNoCheckRule                = "no-check-rule"
 	reasonNoRelationKey              = "no-relation-key"
 	reasonNoOnDeletePolicy           = "no-on-delete-policy"
+	reasonNoBoundCapability          = "no-bound-capability"
+	reasonNoEffectRuleForOperation   = "no-effect-rule-for-operation"
 )
 
 // attributeReasonCodes is the closed set in report order. AttributeReasonCodes
@@ -59,8 +61,10 @@ var attributeReasonCodes = []string{
 	reasonAttributeNotInUpdateScope,
 	reasonBusinessKeyNotAnEdit,
 	reasonImmutableAttribute,
+	reasonNoBoundCapability,
 	reasonNoCheckRule,
 	reasonNoDerivationDeclaration,
+	reasonNoEffectRuleForOperation,
 	reasonNoMaxLength,
 	reasonNoOnDeletePolicy,
 	reasonNoRelationKey,
@@ -87,8 +91,37 @@ type AttributeContract struct {
 	Effect string `json:"effect"`
 	// Attributes is ordered by canonical attribute ID, so the document is
 	// deterministic and two readings of the same World compare byte for byte.
-	Attributes      []AttributeOperationContract `json:"attributes"`
-	AuthorityLimits []string                     `json:"authorityLimits"`
+	Attributes []AttributeOperationContract `json:"attributes"`
+	// RelatedUpdateEffects is the operation-level related-update intent the World
+	// declares through EffectRule. Per-attribute facets carry the relation's
+	// on-delete (delete) policy only; an update-time related-row policy is not
+	// read out of that deletion policy.
+	RelatedUpdateEffects RelatedUpdateEffectsFacet `json:"relatedUpdateEffects"`
+	AuthorityLimits      []string                  `json:"authorityLimits"`
+}
+
+// RelatedUpdateEffectsFacet is the operation-level half of "related updates": the
+// EffectRule declarations whose OnCapability is the capability the operation is
+// bound to. It is an operation facet, not an attribute facet, because an
+// EffectRule declares what runs around a capability and does not name which
+// attribute change triggers it.
+type RelatedUpdateEffectsFacet struct {
+	State      string               `json:"state"`
+	Reason     string               `json:"reason,omitempty"`
+	ReasonCode string               `json:"reasonCode,omitempty"`
+	Rules      []DeclaredEffectRule `json:"rules,omitempty"`
+}
+
+// DeclaredEffectRule is one EffectRule as the contract reads it. It is copied from
+// the declaration; the contract does not claim the rule ran or was received.
+type DeclaredEffectRule struct {
+	ID            core.CanonicalID `json:"id"`
+	OnCapability  core.CanonicalID `json:"onCapability"`
+	Stage         string           `json:"stage,omitempty"`
+	EffectKind    string           `json:"effectKind"`
+	EffectData    core.CanonicalID `json:"effectData"`
+	ViaCapability core.CanonicalID `json:"viaCapability,omitempty"`
+	OnFailure     string           `json:"onFailure,omitempty"`
 }
 
 // AttributeOperationContract is the contract for one attribute of one operation.
@@ -231,6 +264,7 @@ func AttributeContractAuthorityLimits() []string {
 		"not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden",
 		"reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract",
 		"related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it",
+		"related-update-effects-are-declared-intent-not-proof-that-a-provider-ran-them",
 	}
 }
 
@@ -277,9 +311,10 @@ func attributeContractFor(world ir.World, contract OperationContract, data seman
 	}
 	ids = dedupeIDs(ids)
 	out := &AttributeContract{
-		SchemaVersion:   AttributeContractSchemaVersion,
-		Effect:          "read-only",
-		AuthorityLimits: AttributeContractAuthorityLimits(),
+		SchemaVersion:        AttributeContractSchemaVersion,
+		Effect:               "read-only",
+		RelatedUpdateEffects: relatedUpdateEffectsFacet(world, contract.Binding),
+		AuthorityLimits:      AttributeContractAuthorityLimits(),
 	}
 	for _, attributeID := range ids {
 		attribute, ok := attributes[attributeID]
@@ -514,6 +549,46 @@ func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) Relat
 	}
 	sort.Slice(relations, func(i, j int) bool { return relations[i].Relation < relations[j].Relation })
 	return RelatedUpdatesFacet{State: state, Reason: reason, ReasonCodes: codes, Relations: relations}
+}
+
+// relatedUpdateEffectsFacet reads the EffectRule declarations bound to the
+// capability the operation runs through. An operation with no binding, or a
+// binding with no rule, states the gap with a reason code instead of an empty
+// list: an empty list would read like "this operation has no related effects".
+func relatedUpdateEffectsFacet(world ir.World, binding string) RelatedUpdateEffectsFacet {
+	if binding == "" {
+		return RelatedUpdateEffectsFacet{
+			State:      attributeFacetNotDeclared,
+			Reason:     "the operation declares no bound capability, so no effect rule can be read for it",
+			ReasonCode: reasonNoBoundCapability,
+		}
+	}
+	var rules []DeclaredEffectRule
+	for _, namespace := range world.Semantics {
+		for _, rule := range namespace.EffectRules {
+			if string(rule.OnCapability) != binding {
+				continue
+			}
+			rules = append(rules, DeclaredEffectRule{
+				ID:            rule.ID,
+				OnCapability:  rule.OnCapability,
+				Stage:         rule.Stage,
+				EffectKind:    string(rule.EffectKind),
+				EffectData:    rule.EffectData,
+				ViaCapability: rule.ViaCapability,
+				OnFailure:     rule.OnFailure,
+			})
+		}
+	}
+	if len(rules) == 0 {
+		return RelatedUpdateEffectsFacet{
+			State:      attributeFacetNotDeclared,
+			Reason:     "the bound capability declares no effect rule, so no related-update intent names this operation",
+			ReasonCode: reasonNoEffectRuleForOperation,
+		}
+	}
+	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
+	return RelatedUpdateEffectsFacet{State: attributeFacetDeclared, Rules: rules}
 }
 
 // attributeContractFacets indexes the contract's attributes for consumers that
