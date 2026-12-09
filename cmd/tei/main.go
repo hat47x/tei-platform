@@ -404,6 +404,10 @@ func main() {
 	var evidencePaths pathList
 	var measurementPaths pathList
 	dbCallInputPath := fs.String("input-json", "", "db-call: JSON object of Contract Query inputs")
+	dbMeasureExpectedRows := fs.String("expected-rows", "", "db-measure: JSON array of independent Expected rows")
+	dbMeasureDatasetDigest := fs.String("dataset-digest", "", "db-measure: digest naming the dataset")
+	dbMeasureWorkloadDigest := fs.String("workload-digest", "", "db-measure: digest naming the workload")
+	dbMeasureSamples := fs.Int("samples", 30, "db-measure: timed samples per form")
 	fs.Var(&analysisPaths, "analysis", "SQL analyzer result JSON; repeatable")
 	fs.Var(&schemaPaths, "schema", "physical schema snapshot JSON; repeatable")
 	fs.Var(&planPaths, "plan", "normalized execution plan JSON; repeatable")
@@ -1816,6 +1820,12 @@ func main() {
 		return
 	case "db-call":
 		if err := runDBCallCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "db-measure":
+		if err := runDBMeasureCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *dbMeasureExpectedRows, *dbMeasureDatasetDigest, *dbMeasureWorkloadDigest, *dbMeasureSamples, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
