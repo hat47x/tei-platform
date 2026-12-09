@@ -71,6 +71,10 @@ type Record struct {
 type StepResult struct {
 	// Operation is the operation the answer is about.
 	Operation string `json:"operation"`
+	// Decision carries what the operation decided, when the boundary reported
+	// it. It is additive and optional, so a record written before this field
+	// existed still reads; its absence reads as "not recorded".
+	Decision *DecisionContents `json:"decision,omitempty"`
 	// Outcome is the runner's three-valued answer: "resolved", "blocked" or
 	// "failed". A value outside these fails the whole record when it is read.
 	Outcome string `json:"outcome"`
@@ -86,6 +90,19 @@ type StepResult struct {
 	Reads []ReadValue `json:"reads,omitempty"`
 }
 
+// DecisionContents is what the operation decided, as the command boundary
+// reported it: the declared effect and the independent observer's
+// confirmation. The fields are the boundary's own words.
+type DecisionContents struct {
+	// EffectKind is the declared effect kind (create, update, delete).
+	EffectKind string `json:"effectKind,omitempty"`
+	// EffectData is the data the effect touches.
+	EffectData string `json:"effectData,omitempty"`
+	// Persistence is the independent observer's confirmation. Empty means the
+	// boundary did not report one.
+	Persistence string `json:"persistence,omitempty"`
+}
+
 // ReadValue is one declared input as the step read it.
 //
 // Unread is a different state from a value that was read as empty, and the
@@ -93,6 +110,13 @@ type StepResult struct {
 type ReadValue struct {
 	// Name is the declared input's name.
 	Name string `json:"name"`
+	// Type is the declared input's type, as the capability declares it
+	// (std.identifier, std.text, …). It is carried so the observation answers
+	// "what the variable is", not only "what it held": a debugger's variable
+	// pane shows the type beside the value. A step recorded before this field
+	// existed has no type here, which reads as "not recorded", not as
+	// "untyped".
+	Type string `json:"type,omitempty"`
 	// Value is what the step read, when it read something.
 	Value string `json:"value,omitempty"`
 	// Unread is true when the step did not read this input.
