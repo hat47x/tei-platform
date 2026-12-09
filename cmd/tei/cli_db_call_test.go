@@ -268,7 +268,7 @@ func TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction(t *testing.T) {
 	if len(surface.Rows) != 1 {
 		t.Fatalf("the declared function returned %d rows, want 1", len(surface.Rows))
 	}
-	if surface.Rows[0]["customer.customer.customer_id"] != int64(42) || surface.Rows[0]["customer.customer.name"] != "Ada" {
+	if surface.Rows[0]["customer.customer.customer_id"] != float64(42) || surface.Rows[0]["customer.customer.name"] != "Ada" {
 		t.Fatalf("the mapped row is not the seeded one: %#v", surface.Rows[0])
 	}
 

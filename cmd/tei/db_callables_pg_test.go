@@ -42,7 +42,7 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 		"DROP SCHEMA IF EXISTS " + schema + " CASCADE",
 		"CREATE SCHEMA " + schema,
 		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$",
-		"CREATE PROCEDURE " + schema + ".maintain() LANGUAGE plpgsql VOLATILE AS $$ BEGIN NULL; END $$",
+		"CREATE PROCEDURE " + schema + ".maintain() LANGUAGE plpgsql AS $$ BEGIN NULL; END $$",
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("cannot prepare the db-callables fixture: %v", err)
