@@ -24,8 +24,9 @@ import (
 // SQLite's schema qualifier (`main.`) because that is what introspection
 // observed; writing `public.` here would be a different physical table.
 //
-// order_lines is mapped without discount_pct on purpose: the existing system
-// added that column later, so the real catalog and the declaration disagree.
+// order_lines is mapped with a `note` column the real table does not have on
+// purpose: the migration that would add it has not run, so the catalog and the
+// declaration disagree in the drift direction (#6964 C2).
 func writeSQLiteAdoptionWorkspace(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -50,6 +51,7 @@ data OrderLines {
     }
     attribute orderId type std.integer
     attribute lineNo type std.integer
+    attribute note type std.text
 }
 `)
 	writeWorkspaceFile(t, root, "databases/sales-core/database.tei", `database sales_core {
@@ -76,6 +78,7 @@ data OrderLines {
 
     column sales.order_lines.order_id -> order_id storage int64 required
     column sales.order_lines.line_no -> line_no storage int64 required
+    column sales.order_lines.note -> note storage varchar required
 
     primary-key sales.order_lines.order_id
     primary-key sales.order_lines.line_no
@@ -102,9 +105,11 @@ func TestAdoptionPlanReadsARealDatabaseCatalog(t *testing.T) {
 	}
 	defer db.Close()
 
-	// The legacy system's own schema. order_lines.discount_pct was added by the
-	// existing system after TEI mapped the table, so the catalog will show drift
-	// the mapping cannot know about.
+	// The legacy system's own schema. The declaration names a `note` column the
+	// table does not have (the migration that would add it has not run), so the
+	// catalog and the declaration disagree: that is the drift direction under
+	// #6964 C2. A column the catalog has and the declaration does not name would
+	// be a fact about the table, not drift.
 	if _, err := db.Exec(`
 		CREATE TABLE customers (
 			customer_id INTEGER PRIMARY KEY,
@@ -113,7 +118,6 @@ func TestAdoptionPlanReadsARealDatabaseCatalog(t *testing.T) {
 		CREATE TABLE order_lines (
 			order_id INTEGER NOT NULL,
 			line_no INTEGER NOT NULL,
-			discount_pct NUMERIC,
 			PRIMARY KEY (order_id, line_no)
 		);
 		CREATE TABLE shipping_notes (
@@ -178,8 +182,8 @@ func TestAdoptionPlanReadsARealDatabaseCatalog(t *testing.T) {
 		t.Fatalf("main.customers nextStep=%q, want none", customers.NextStep)
 	}
 
-	// order_lines drifted: the real catalog has discount_pct, the mapping does
-	// not. The plan must say so rather than call the table modelled.
+	// order_lines drifted: the declaration names a `note` column the real catalog
+	// does not have. The plan must say so rather than call the table modelled.
 	orderLines, ok := rows["main.order_lines"]
 	if !ok {
 		t.Fatalf("main.order_lines missing; tables=%v", tableNames(plan))
@@ -190,8 +194,8 @@ func TestAdoptionPlanReadsARealDatabaseCatalog(t *testing.T) {
 	if orderLines.NextStep != adoption.StepReconcileMapping {
 		t.Fatalf("main.order_lines nextStep=%q, want reconcile-mapping", orderLines.NextStep)
 	}
-	if len(orderLines.UnmappedInMapping) != 1 || orderLines.UnmappedInMapping[0] != "discount_pct" {
-		t.Fatalf("main.order_lines unmappedInMapping=%v, want [discount_pct]", orderLines.UnmappedInMapping)
+	if len(orderLines.MissingInCatalog) != 1 || orderLines.MissingInCatalog[0] != "note" {
+		t.Fatalf("main.order_lines missingInCatalog=%v, want [note]", orderLines.MissingInCatalog)
 	}
 
 	// shipping_notes is untouched by TEI. The existing system keeps working and
@@ -313,7 +317,6 @@ func TestAdoptionOverviewReadsTwoRealDatabaseCatalogues(t *testing.T) {
 		CREATE TABLE order_lines (
 			order_id INTEGER NOT NULL,
 			line_no INTEGER NOT NULL,
-			discount_pct NUMERIC,
 			PRIMARY KEY (order_id, line_no)
 		);
 	`)
@@ -341,7 +344,7 @@ func TestAdoptionOverviewReadsTwoRealDatabaseCatalogues(t *testing.T) {
 		t.Fatalf("database=%q", sales.Database)
 	}
 	// Two real tables were observed, one mapped (customers) and one drifted
-	// (order_lines has discount_pct the mapping does not declare).
+	// (order_lines declares a note column the catalog does not have).
 	if sales.Tables != 2 {
 		t.Fatalf("tables=%d, want 2", sales.Tables)
 	}
