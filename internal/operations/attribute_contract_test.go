@@ -161,22 +161,40 @@ func facetOf(t *testing.T, contract OperationContract, name core.LocalName) Attr
 	return AttributeOperationContract{}
 }
 
+// apiFacetOf reads the attribute contract the API document carries verbatim and
+// returns one facet by local name, so a test can compare the API consumer with the
+// contract without parsing JSON Schema extensions.
+func apiFacetOf(t *testing.T, api OperationAPI, name core.LocalName) AttributeOperationContract {
+	t.Helper()
+	if api.XTeiOperation.AttributeContract == nil {
+		t.Fatalf("the API document carries no attribute contract")
+	}
+	for _, facet := range api.XTeiOperation.AttributeContract.Attributes {
+		if facet.Name == name {
+			return facet
+		}
+	}
+	t.Fatalf("the API attribute contract has no facet named %q", name)
+	return AttributeOperationContract{}
+}
+
 // expectedFacet is the hand-written expectation for one attribute. It is written
 // from the declarations above, not from the derivation under test.
 type expectedFacet struct {
-	initialState       string
-	initialValue       string
-	required           bool
-	requiredSources    []string
-	editable           bool
-	editableReasons    []string
-	selectionState     string
-	selectionValues    []string
-	selectionMaxLength *int
-	checksState        string
-	checkRules         []string
-	relatedState       string
-	relatedRelations   []string
+	initialState        string
+	initialValue        string
+	required            bool
+	requiredSources     []string
+	editable            bool
+	editableReasons     []string
+	editableReasonCodes []string
+	selectionState      string
+	selectionValues     []string
+	selectionMaxLength  *int
+	checksState         string
+	checkRules          []string
+	relatedState        string
+	relatedRelations    []string
 }
 
 func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
@@ -279,14 +297,15 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			relatedState:    attributeFacetNotDeclared,
 		},
 		"code": {
-			initialState:    attributeFacetNotDeclared,
-			required:        true,
-			requiredSources: []string{"operation-input"},
-			editable:        false,
-			editableReasons: []string{"the attribute is declared immutable"},
-			selectionState:  attributeFacetNotDeclared,
-			checksState:     attributeFacetNotDeclared,
-			relatedState:    attributeFacetNotDeclared,
+			initialState:        attributeFacetNotDeclared,
+			required:            true,
+			requiredSources:     []string{"operation-input"},
+			editable:            false,
+			editableReasons:     []string{"the attribute is declared immutable"},
+			editableReasonCodes: []string{reasonImmutableAttribute},
+			selectionState:      attributeFacetNotDeclared,
+			checksState:         attributeFacetNotDeclared,
+			relatedState:        attributeFacetNotDeclared,
 		},
 	}
 	for name, want := range wants {
@@ -332,6 +351,90 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 		if !reflect.DeepEqual(gotRelations, want.relatedRelations) {
 			t.Fatalf("facet %s relatedUpdates=%v, want %v", name, gotRelations, want.relatedRelations)
 		}
+	}
+
+	// Reason codes are a closed set the consumer branches on. The expected codes
+	// follow the state and the declarations, not the wording of the prose reason:
+	// a facet with State not-declared must name which declaration is missing, and a
+	// declared facet has no gap code.
+	for name, want := range wants {
+		facet := facetOf(t, contract, name)
+		if facet.Derivation.ReasonCode != reasonNoDerivationDeclaration {
+			t.Fatalf("facet %s derivation reasonCode=%q", name, facet.Derivation.ReasonCode)
+		}
+		wantInitialCode := ""
+		if want.initialState == attributeFacetNotDeclared {
+			wantInitialCode = reasonNoValueClause
+		}
+		if facet.InitialValue.ReasonCode != wantInitialCode {
+			t.Fatalf("facet %s initial value reasonCode=%q, want %q", name, facet.InitialValue.ReasonCode, wantInitialCode)
+		}
+		wantRequiredCode := ""
+		if !want.required {
+			wantRequiredCode = reasonNoRequirementDeclaration
+		}
+		if facet.Required.ReasonCode != wantRequiredCode {
+			t.Fatalf("facet %s required reasonCode=%q, want %q", name, facet.Required.ReasonCode, wantRequiredCode)
+		}
+		if !reflect.DeepEqual(facet.Editable.ReasonCodes, want.editableReasonCodes) {
+			t.Fatalf("facet %s editable reasonCodes=%v, want %v", name, facet.Editable.ReasonCodes, want.editableReasonCodes)
+		}
+		wantSelectionCodes := []string(nil)
+		if want.selectionState == attributeFacetNotDeclared {
+			wantSelectionCodes = []string{reasonNoValueVocabulary, reasonNoMaxLength}
+		}
+		if !reflect.DeepEqual(facet.SelectionRange.ReasonCodes, wantSelectionCodes) {
+			t.Fatalf("facet %s selection reasonCodes=%v, want %v", name, facet.SelectionRange.ReasonCodes, wantSelectionCodes)
+		}
+		wantChecksCode := ""
+		if want.checksState == attributeFacetNotDeclared {
+			wantChecksCode = reasonNoCheckRule
+		}
+		if facet.Checks.ReasonCode != wantChecksCode {
+			t.Fatalf("facet %s checks reasonCode=%q, want %q", name, facet.Checks.ReasonCode, wantChecksCode)
+		}
+		wantRelatedCodes := []string(nil)
+		if want.relatedState != attributeFacetDeclared {
+			if len(want.relatedRelations) > 0 {
+				wantRelatedCodes = []string{reasonNoOnDeletePolicy}
+			} else {
+				wantRelatedCodes = []string{reasonNoRelationKey}
+			}
+		}
+		if !reflect.DeepEqual(facet.RelatedUpdates.ReasonCodes, wantRelatedCodes) {
+			t.Fatalf("facet %s related reasonCodes=%v, want %v", name, facet.RelatedUpdates.ReasonCodes, wantRelatedCodes)
+		}
+		for _, relation := range facet.RelatedUpdates.Relations {
+			wantPolicyCode := ""
+			if relation.OnDeleteState == attributeFacetNotDeclared {
+				wantPolicyCode = reasonNoOnDeletePolicy
+			}
+			if relation.OnDeleteReasonCode != wantPolicyCode {
+				t.Fatalf("facet %s relation %s onDeleteReasonCode=%q, want %q", name, relation.Relation, relation.OnDeleteReasonCode, wantPolicyCode)
+			}
+		}
+	}
+	// The closed set has one independent expectation: every code the derivation
+	// emits is in AttributeReasonCodes, and the list itself is the expected list.
+	wantCodes := []string{
+		reasonAttributeNotInUpdateScope,
+		reasonBusinessKeyNotAnEdit,
+		reasonImmutableAttribute,
+		reasonNoBoundCapability,
+		reasonNoCheckRule,
+		reasonNoDerivationDeclaration,
+		reasonNoEffectRuleForOperation,
+		reasonNoMaxLength,
+		reasonNoOnDeletePolicy,
+		reasonNoRelationKey,
+		reasonNoRequirementDeclaration,
+		reasonNoUpdateScope,
+		reasonNoValueClause,
+		reasonNoValueVocabulary,
+		reasonReadOperationWritesNothing,
+	}
+	if !reflect.DeepEqual(AttributeReasonCodes(), wantCodes) {
+		t.Fatalf("closed reason-code set=%v, want %v", AttributeReasonCodes(), wantCodes)
 	}
 	for _, limit := range contract.AttributeContract.AuthorityLimits {
 		if limit == "initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value" {
@@ -389,6 +492,9 @@ func TestTheAttributeContractFollowsTheUpdateScope(t *testing.T) {
 	if !reflect.DeepEqual(key.Editable.Reasons, []string{"the business key identifies the row; an update does not change it"}) {
 		t.Fatalf("key editability reasons=%v", key.Editable.Reasons)
 	}
+	if !reflect.DeepEqual(key.Editable.ReasonCodes, []string{reasonBusinessKeyNotAnEdit}) {
+		t.Fatalf("key editability reasonCodes=%v", key.Editable.ReasonCodes)
+	}
 	// The Database Contract declares writes for status and memo; those are the
 	// attributes the contract derives as writable.
 	for _, name := range []core.LocalName{"status", "memo"} {
@@ -396,8 +502,11 @@ func TestTheAttributeContractFollowsTheUpdateScope(t *testing.T) {
 		if !ok {
 			t.Fatalf("the derived update scope attribute %s has no facet", name)
 		}
-		if !facet.Editable.Editable {
+		if !facet.Editable.Editable || len(facet.Editable.ReasonCodes) != 0 {
 			t.Fatalf("scope attribute %s is stated not editable: %+v", name, facet.Editable)
+		}
+		if facet.Required.Required || facet.Required.ReasonCode != reasonNoRequirementDeclaration {
+			t.Fatalf("scope attribute %s required facet=%+v", name, facet.Required)
 		}
 	}
 	// An attribute outside the scope has no facet at all: the contract states what
@@ -436,8 +545,9 @@ func TestAnInitialValueDeclarationMovesTheFacetTheFormAndTheAPI(t *testing.T) {
 	if got := formFieldOf(t, formBefore, "name").AttributeContract.InitialValue.Value; got != "NEW" {
 		t.Fatalf("form default before=%q", got)
 	}
-	if got := formFieldOf(t, formAfter, "name").AttributeContract.InitialValue.State; got != attributeFacetNotDeclared {
-		t.Fatalf("form default after=%q; the screen derived its own value", got)
+	afterFormFacet := formFieldOf(t, formAfter, "name").AttributeContract.InitialValue
+	if afterFormFacet.State != attributeFacetNotDeclared || afterFormFacet.ReasonCode != reasonNoValueClause {
+		t.Fatalf("form initial value after=%+v; the screen derived its own value", afterFormFacet)
 	}
 	apiBefore := mustAPI(t, attributeContractWorld(), "app.create.sales.customer")
 	apiAfter := mustAPI(t, withoutValue, "app.create.sales.customer")
@@ -446,6 +556,10 @@ func TestAnInitialValueDeclarationMovesTheFacetTheFormAndTheAPI(t *testing.T) {
 	}
 	if _, ok := schemaProperties(t, apiAfter, "app.create.sales.customerInput")["name"].(map[string]any)["default"]; ok {
 		t.Fatal("the API kept the default after the clause was removed")
+	}
+	apiFacet := apiFacetOf(t, apiAfter, "name")
+	if apiFacet.InitialValue.State != attributeFacetNotDeclared || apiFacet.InitialValue.ReasonCode != reasonNoValueClause {
+		t.Fatalf("API initial value after=%+v", apiFacet.InitialValue)
 	}
 }
 
@@ -521,6 +635,12 @@ func TestTheSameAttributeContractReachesTheFormTheAPIAndTheDialogue(t *testing.T
 			t.Fatalf("form field %s readOnly=%v does not follow editable=%v", field.Name, field.ReadOnly, facet.Editable.Editable)
 		}
 		slot := dialogueSlotOf(t, channel, field.Name)
+		if slot.AttributeContract == nil {
+			t.Fatalf("dialogue slot %s carries no attribute contract", field.Name)
+		}
+		if !reflect.DeepEqual(*slot.AttributeContract, facet) {
+			t.Fatalf("dialogue slot %s facet differs from the contract facet", field.Name)
+		}
 		// The channel asks with the same name, default and selection range.
 		if facet.InitialValue.State == attributeFacetDeclared || facet.InitialValue.State == attributeFacetExplicitEmpty {
 			if slot.Default != facet.InitialValue.Value || slot.InitialValueState != facet.InitialValue.State {
