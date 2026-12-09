@@ -129,6 +129,34 @@ func TestExampleLegacyTerraformKeepsConstructsUnresolved(t *testing.T) {
 	}
 }
 
+// The Terraform state fixture is read through the same entry as a real
+// `terraform show -json` document: root resources, a child module, one unmapped
+// type and one data source.
+func TestExampleTerraformStateReadsModules(t *testing.T) {
+	raw := exampleFile(t, "existing", "terraform", "state.json")
+	observation, err := importTerraformState(raw)
+	if err != nil {
+		t.Fatalf("import the example Terraform state: %v", err)
+	}
+	if len(observation.Assets) != 4 {
+		t.Fatalf("state was read as %d assets, want 4: %#v", len(observation.Assets), observation.Assets)
+	}
+	for _, asset := range observation.Assets {
+		if asset.Origin == "" {
+			t.Fatalf("asset %s has no origin type", asset.ID)
+		}
+	}
+	var hasDataUnresolved bool
+	for _, unresolved := range observation.Unresolved {
+		if unresolved.Code == "IMPORT_STATE_DATA_SOURCE_NOT_ASSET" {
+			hasDataUnresolved = true
+		}
+	}
+	if !hasDataUnresolved {
+		t.Fatalf("the data source was not named: %#v", observation.Unresolved)
+	}
+}
+
 func TestExampleOnPremInventoryMapsRoles(t *testing.T) {
 	raw := exampleFile(t, "existing", "onprem", "inventory.yaml")
 	observation, err := importOnPremInventory(raw)

@@ -141,6 +141,7 @@ func Importers() []Importer {
 	return []Importer{
 		{ID: "cloudformation", Format: "cloudformation", Read: importCloudFormation},
 		{ID: "terraform", Format: "terraform", Read: importTerraform},
+		{ID: "terraform-state", Format: "terraform-state", Read: importTerraformState},
 		{ID: "onprem-inventory", Format: "onprem-inventory", Read: importOnPremInventory},
 	}
 }

@@ -25,6 +25,11 @@ go run ./tools/reference-infrastructure-composition import \
 go run ./tools/reference-infrastructure-composition reconcile \
   -plan /tmp/plan.json -observation /tmp/legacy-observation.json -target aws
 
+# Terraformの状態（terraform show -json）も読む
+go run ./tools/reference-infrastructure-composition import \
+  -format terraform-state \
+  -file examples/infrastructure-composition/existing/terraform/state.json
+
 # TEIの環境がこの群を選んでいるかを、各コマンドで確かめる
 go run ./tools/reference-infrastructure-composition generate \
   -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf \
@@ -90,6 +95,7 @@ go run ./tools/reference-infrastructure-composition generate \
 | --- | --- | --- |
 | `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ写す） | Properties・Parameters・Mappings・Conditions・Outputs |
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型だけ | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
+| `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは資産ではなく`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
 | `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
 
 未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。
@@ -108,7 +114,7 @@ go run ./tools/reference-infrastructure-composition generate \
 - MermaidとDOTが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
 - 五つの組の生成と、組の外・未評価・`unsatisfied`の拒否
 - 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
-- 既存のCloudFormation・Terraform・オンプレ台帳が、未知の型・構文・役割を`unresolved`に残すこと
+- 既存のCloudFormation・Terraform（設定と`show -json`の状態）・オンプレ台帳が、未知の型・構文・役割・modeを`unresolved`に残すこと
 - `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
 - `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと

@@ -35,6 +35,9 @@ go run ./tools/reference-infrastructure-composition import \
   -format terraform \
   -file examples/infrastructure-composition/existing/terraform/legacy.tf
 go run ./tools/reference-infrastructure-composition import \
+  -format terraform-state \
+  -file examples/infrastructure-composition/existing/terraform/state.json
+go run ./tools/reference-infrastructure-composition import \
   -format onprem-inventory \
   -file examples/infrastructure-composition/existing/onprem/inventory.yaml
 
@@ -53,6 +56,7 @@ go run ./tools/reference-infrastructure-composition reconcile \
 - 同じ構成案から作ったCloudFormationとTerraformは、同じ`planFingerprint`を`record.json`に持つ。
 - 生成したCloudFormationを`import`で読み戻すと、写した四つの資源だけが写り、`Metadata`の`notEstablished`が未確立を列挙する。
 - `existing/`の三つの既存資産は、未知の型（`AWS::SQS::Queue`など）・未知の構文（`provider`・`module`）・未知の役割（`appliance`）を落とさず、`unresolved`に名前を残す。
+- Terraformの状態（`terraform show -json`）はmoduleとresourceのaddress・mode・typeだけを写し、`data` modeと未対応`format_version`を`unresolved`に残す。属性値・sensitive値・依存・outputsは読まない。
 - `reconcile`は、計画の四つの配置を、既存CloudFormationの**区分だけ**で`candidate`または`absent`に分類する。同じ区分の資産がその配置を担っているかは比較しない。
 
 ## 例が示さないこと

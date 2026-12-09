@@ -79,6 +79,7 @@
 | --- | --- | --- |
 | `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ） | Properties・Parameters・Mappings・Conditions・Outputs |
 | `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型 | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
+| `terraform-state` | `terraform show -json`の`values`にあるmoduleとresourceのaddress・mode・type | 属性値・sensitive値・依存・outputs・providerメタデータ。`data` modeは`IMPORT_STATE_DATA_SOURCE_NOT_ASSET` |
 | `onprem-inventory` | `hosts[]`の`name`と`role` | site・サイジング・到達性・所有 |
 
 未知の型・構文・役割は落とさず、**空の区分のまま`unresolved`に名前を残す。** 取り込みは権威の移転でも、既存資産がTEIの意味へ受理されたことでもない。
@@ -102,7 +103,7 @@
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
 - `TestWriteArtifactsRecordsAndReadsBack`：読み戻し照合の後に`record.json`を書くこと。
-- `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割を残すこと。
+- `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・modeを残すこと、`terraform show -json`のmodule/resourceの写像。
 - `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、対象・区分の拒否。
 - `TestLoadSelectionReadsTheDeclaredGroup`・`TestSelectionWithoutGroupRefusesEveryGroup`・`TestGenerateUsesTheEnvironmentSelection`・`TestGroupPluginIdentifiersMatchTheExampleDeclarations`：TEIの解決結果による群の選択確認、未選択環境の拒否、識別子の一致。
 - `TestExampleWorkspaceDeclaresAnOptionalGroup`：三つの`runtime process`プラグイン・一つの`bundle`・`development`が選択し`minimal`が何も選ばないこと。
@@ -113,7 +114,7 @@
 
 1. **TEIの実行時経路への接続。** 選択の確認は`internal/plugin`の解決結果を使うが、群の呼出し（生成・取り込み）はスライスのCLIと`serve`が担う。現在の`CapabilityKind`は閉じた七値（[`internal/plugin/model.go`](../../internal/plugin/model.go)）であり、生成・取り込み・対象プロファイルを指す種別が無い。種別の追加は[ADR-0032](../adr/0032-composition-kernel-replacement.md)の「固定CapabilityKindの将来制約」と#951/#2044の判断を要する。
 2. **生成物の妥当性。** `aws cloudformation validate-template`・`terraform validate`・`cdk synth`・`terraform plan`は未実行。生成物は骨格であり、配備可能ではない。
-3. **取り込みの広さ。** Terraformは行単位の部分集合であり、HCL全体・変数展開・参照解決・状態ファイルは読まない。CloudFormationは`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
+3. **取り込みの広さ。** Terraformは設定をHCLとして行単位の部分集合で読み、`terraform show -json`の状態はmoduleとresourceのaddress・mode・typeだけを読む。HCL全体・変数展開・参照解決・属性値・依存・sensitive値・outputsは読まない。CloudFormationは`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
 4. **実測。** 可用性・スループット・費用の実測は無い。RQ-024が求める測定条件（Target/Provider/Toolchain、負荷、cache、p50/p95）を扱わない。
 5. **計画と既存資産の突き合わせの深さ。** `reconcile`は区分の有無だけを比べる。資産の同一性・設定・関係・現在性は比較しない。また、取り込んだ観測から計画を作り直す・差分を反映する段は実装していない。二つの権威を黙って混ぜないため、意図的に分けた。
 
