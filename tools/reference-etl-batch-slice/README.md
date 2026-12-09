@@ -38,6 +38,7 @@
   - **部分読取・NULL・未読は`undecided`に区別されます。** 切り詰められた読取は`relation-partially-read`、NULLキーは`relation-key-null`、未読行のキーは`relation-key-not-fetched`。全部を保証できないrelationを`satisfied`と読みません。
 - **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
 - **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
+- **入力の閉包は別Assertion（inputClosed欄）。** 読取が入力の終端まで消費したかはverdictとは別の欄で報告する（設計§18.5 P0）。壊れた行があってもバイトは全消費ならinputClosed=true・verdictはpartial——両方が同時に真になり得る。閉じていない場合は理由（ead-cut-after-row:N等）を名指す。母集団の閉包（主張相対の完全性）は別の未決問題で、uncheckedに名前を残す。
 - **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
 
 ## 変換（W2）
