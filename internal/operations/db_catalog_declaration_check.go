@@ -14,12 +14,15 @@ import (
 // realization with the facts the database catalog reports; it never executes
 // the object and never accepts its body semantics.
 const (
-	DBCatalogCheckCurrent               = "current"
-	DBCatalogCheckObjectMissing         = "object-missing"
-	DBCatalogCheckObjectAmbiguous       = "object-ambiguous"
-	DBCatalogCheckArgumentMissing       = "argument-missing"
-	DBCatalogCheckKindMismatch          = "kind-mismatch"
-	DBCatalogCheckNotRowset             = "not-a-rowset"
+	DBCatalogCheckCurrent         = "current"
+	DBCatalogCheckObjectMissing   = "object-missing"
+	DBCatalogCheckObjectAmbiguous = "object-ambiguous"
+	DBCatalogCheckArgumentMissing = "argument-missing"
+	DBCatalogCheckKindMismatch    = "kind-mismatch"
+	DBCatalogCheckNotRowset       = "not-a-rowset"
+	// DBCatalogCheckResultColumnMissing means the catalog's TABLE result text
+	// does not name a declared raw result column.
+	DBCatalogCheckResultColumnMissing   = "result-column-missing"
 	DBCatalogCheckDeclaredNotExecutable = "declared-not-executable"
 )
 
@@ -49,7 +52,10 @@ type DBCatalogDeclarationCheck struct {
 	CatalogObject      string                       `json:"catalogObject"`
 	Status             string                       `json:"status"`
 	DeclaredParameters []string                     `json:"declaredParameters,omitempty"`
-	Reasons            []string                     `json:"reasons,omitempty"`
+	// DeclaredResultColumns are the raw result columns the realization maps.
+	// They are compared with the catalog result text when it exposes names.
+	DeclaredResultColumns []string `json:"declaredResultColumns,omitempty"`
+	Reasons               []string `json:"reasons,omitempty"`
 }
 
 // CheckCallableDeclarations compares the callable realizations of the given
@@ -72,6 +78,11 @@ func CheckCallableDeclarations(world ir.World, routines []DBCatalogRoutine, prov
 		for _, mapping := range callableRealization.Inputs {
 			if strings.TrimSpace(mapping.Parameter) != "" {
 				check.DeclaredParameters = append(check.DeclaredParameters, mapping.Parameter)
+			}
+		}
+		for _, mapping := range callableRealization.ResultColumns {
+			if strings.TrimSpace(mapping.Column) != "" {
+				check.DeclaredResultColumns = append(check.DeclaredResultColumns, mapping.Column)
 			}
 		}
 
@@ -135,8 +146,18 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 		check.Reasons = []string{"the catalog routine does not return a rowset, so it cannot answer the Query as a function"}
 		return
 	}
+	if missing, parseable := missingDeclaredResultColumns(check.DeclaredResultColumns, routine.Result); parseable && len(missing) > 0 {
+		check.Status = DBCatalogCheckResultColumnMissing
+		check.Reasons = []string{"the catalog result text does not name the declared raw columns " + strings.Join(missing, ", ")}
+		return
+	}
 	check.Status = DBCatalogCheckCurrent
 	check.Reasons = []string{"the catalog names this routine with the declared kind and parameter names; this is not a body or type match"}
+	if len(check.DeclaredResultColumns) > 0 {
+		if _, parseable := catalogResultColumnNames(routine.Result); !parseable {
+			check.Reasons = []string{"the catalog result text does not expose column names, so the declared result mapping was not checked; this is not a body or type match"}
+		}
+	}
 }
 
 // matchingCatalogRoutines finds the routines a declaration names. A declaration
@@ -225,4 +246,57 @@ func missingDeclaredParameters(declared []string, catalogArguments string) []str
 		}
 	}
 	return missing
+}
+
+// catalogResultColumnNames reads the column names out of a catalog TABLE
+// result text such as "TABLE(customer_id bigint, name text)". A scalar,
+// SETOF record, or otherwise non-TABLE result is not parseable: the caller
+// reports the check as not performed instead of inventing column names.
+func catalogResultColumnNames(result string) ([]string, bool) {
+	trimmed := strings.TrimSpace(result)
+	upper := strings.ToUpper(trimmed)
+	if !strings.HasPrefix(upper, "TABLE(") {
+		return nil, false
+	}
+	inner := strings.TrimSuffix(strings.TrimSpace(trimmed[len("TABLE("):]), ")")
+	chunks := splitTopLevelCatalogArguments(inner)
+	names := make([]string, 0, len(chunks))
+	for _, chunk := range chunks {
+		fields := strings.Fields(chunk)
+		if len(fields) == 0 {
+			continue
+		}
+		names = append(names, fields[0])
+	}
+	if len(names) == 0 {
+		return nil, false
+	}
+	return names, true
+}
+
+// missingDeclaredResultColumns reports declared raw columns the catalog TABLE
+// result text does not name. parseable is false when the result text does not
+// expose column names; a missing check is then not performed.
+func missingDeclaredResultColumns(declared []string, result string) ([]string, bool) {
+	catalogColumns, parseable := catalogResultColumnNames(result)
+	if !parseable {
+		return nil, false
+	}
+	if len(declared) == 0 {
+		return nil, true
+	}
+	var missing []string
+	for _, column := range declared {
+		found := false
+		for _, catalogColumn := range catalogColumns {
+			if catalogColumn == column {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, column)
+		}
+	}
+	return missing, true
 }

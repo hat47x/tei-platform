@@ -56,6 +56,7 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 		"DROP SCHEMA IF EXISTS " + schema + " CASCADE",
 		"CREATE SCHEMA " + schema,
 		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$",
+		"CREATE FUNCTION " + schema + ".find_customer_by_code(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$",
 		"CREATE PROCEDURE " + schema + ".maintain() LANGUAGE plpgsql AS $$ BEGIN NULL; END $$",
 	} {
 		if _, err := db.Exec(statement); err != nil {
