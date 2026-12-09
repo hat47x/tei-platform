@@ -160,7 +160,7 @@ func TestShippedModelsProjectTheirDataRelations(t *testing.T) {
 		wantEdges int
 	}{
 		{"order-system", "../../testdata/three-element/order-system/model.json", 5},
-		{"self-model", "../../testdata/three-element/tei-self-model/model.json", 21},
+		{"self-model", "../../testdata/three-element/tei-self-model/model.json", 27},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			draft, err := Build(Request{DocumentKind: DocumentKindThreeElementDiagram, ModelPath: tc.path})

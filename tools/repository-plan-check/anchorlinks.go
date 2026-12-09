@@ -15,6 +15,12 @@
 // number the target document actually has. Numbers are compared after dropping
 // the dots, so §11.1 is `111` and §13 is `13`.
 //
+// A link whose path is empty (`](#13-...)`) is judged against the document that
+// holds it: the target is the file itself. A heading that starts with a date
+// (`## 2026-11-09 ...`) produces a numeric-looking prefix (`2026-11-09-...`) that
+// is not a section number, so the prefix is only judged when it is at most three
+// digits — section numbers are 1, 11, 111, 45, 447, while a year has four.
+//
 // A fragment with no leading section number is not judged: a heading like
 // `## 結論` produces a slug this check cannot reproduce safely.
 package plancheck
@@ -80,12 +86,23 @@ func anchorProblems(root string) ([]string, error) {
 				}
 				path, fragment, _ := strings.Cut(target, "#")
 				fragmentMatch := fragmentSectionNumber.FindStringSubmatch(fragment)
-				if fragmentMatch == nil || path == "" {
+				if fragmentMatch == nil {
 					continue
 				}
-				resolved, ok := resolveDocumentPath(root, fromDir, path)
-				if !ok {
-					continue // a missing file is reported by the link check
+				if len(fragmentMatch[1]) > 3 {
+					// A four-digit prefix is a year in a slug, not a section number.
+					continue
+				}
+				var resolved string
+				if path == "" {
+					// The link names a fragment of the document that holds it.
+					resolved = rel
+				} else {
+					named, ok := resolveDocumentPath(root, fromDir, path)
+					if !ok {
+						continue // a missing file is reported by the link check
+					}
+					resolved = named
 				}
 				numbers, cached := numberCache[resolved]
 				if !cached {

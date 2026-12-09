@@ -1,0 +1,221 @@
+package migration_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tei/internal/database/migration"
+	"tei/internal/environment"
+	"tei/internal/workspace"
+)
+
+// A planned migration renders as a `.tei` declaration, and reading that
+// declaration back gives the same statements.
+//
+// The expectation is written from the plan the test builds, not from the
+// rendered text: the statements below are the ones put into the Definition.
+func TestAPlanRendersAsADeclarationThatReadsBackTheSame(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_001",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider: environment.ProviderPostgres,
+			Statements: []string{
+				`ALTER TABLE "public"."orders" ADD COLUMN "status" text`,
+				`CREATE INDEX "orders_customer_idx" ON "public"."orders" ("customer_id")`,
+			},
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("render the plan as a declaration: %v", err)
+	}
+	if !strings.HasPrefix(source, "migration sales_core_20261208_001 {") {
+		t.Fatalf("the declaration does not open with the migration ID:\n%s", source)
+	}
+	// The declaration names the database and the recovery strategy the plan
+	// states, because a declaration must say how a failed attempt recovers.
+	if !strings.Contains(source, "    database sales_core\n") {
+		t.Fatalf("the declaration does not name the database:\n%s", source)
+	}
+	if !strings.Contains(source, "    recovery forward-fix\n") {
+		t.Fatalf("the declaration does not name the recovery strategy:\n%s", source)
+	}
+
+	// Read the declaration back through the Workspace loader, which is the
+	// path a person's file takes.
+	root := writeMigrationWorkspace(t, source)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the declaration does not load as a Workspace:\n%s\n%v", source, err)
+	}
+	var found *migration.Definition
+	for i := range loaded.World.Migrations {
+		if loaded.World.Migrations[i].ID == definition.ID {
+			found = &loaded.World.Migrations[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("the loaded Workspace carries no migration %s: %+v", definition.ID, loaded.World.Migrations)
+	}
+	if found.Database != definition.Database {
+		t.Fatalf("the declaration names database %q, the plan %q", found.Database, definition.Database)
+	}
+	if found.Recovery != definition.Recovery {
+		t.Fatalf("the declaration states recovery %q, the plan %q", found.Recovery, definition.Recovery)
+	}
+	// The statements carried by the declaration are the ones the plan holds.
+	// This is the round-trip the whole point rests on: a statement lost or
+	// rewritten here would be a declaration the database does not follow.
+	var declared []string
+	for _, step := range found.Steps {
+		if step.SQL == nil {
+			continue
+		}
+		for _, line := range strings.Split(step.SQL.Source, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			declared = append(declared, trimmed)
+		}
+	}
+	if len(declared) != len(definition.Realizations[0].Statements) {
+		t.Fatalf("the declaration carries %d statement line(s), the plan %d:\n%s",
+			len(declared), len(definition.Realizations[0].Statements), source)
+	}
+	for i, want := range definition.Realizations[0].Statements {
+		if declared[i] != want {
+			t.Fatalf("statement %d reads back as %q, the plan holds %q", i+1, declared[i], want)
+		}
+	}
+}
+
+// writeMigrationWorkspace writes one declaration into a temporary Workspace
+// and returns its root.
+func writeMigrationWorkspace(t *testing.T, declaration string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "tei.workspace.yaml"), []byte("workspace: migration_declaration_probe\nformatVersion: 1\nsources:\n  - databases\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A migration hangs off a database unit, so the fixture declares one.
+	databaseDir := filepath.Join(root, "databases", "sales-core")
+	if err := os.MkdirAll(databaseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(databaseDir, "database.tei"),
+		[]byte("database sales_core {\n    kind relational\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "databases", "sales-core", "migrations", "20261208_001")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "migration.tei"), []byte(declaration), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// A plan the declaration grammar cannot carry is refused, and the refusal
+// names what it cannot express. A plan rendered anyway would be a declaration
+// a reader trusts and the database does not follow.
+func TestARefusedPlanSaysWhatItCannotDeclare(t *testing.T) {
+	for _, trial := range []struct {
+		why        string
+		definition migration.Definition
+		want       string
+	}{
+		{
+			why:        "no ID",
+			definition: migration.Definition{Database: "sales_core", Recovery: migration.RecoveryForwardFix},
+			want:       "has no ID",
+		},
+		{
+			why:        "no database",
+			definition: migration.Definition{ID: "m1", Recovery: migration.RecoveryForwardFix},
+			want:       "names no database",
+		},
+		{
+			why: "no recovery",
+			definition: migration.Definition{ID: "m1", Database: "sales_core", Realizations: []migration.Realization{{
+				Provider: environment.ProviderPostgres, Statements: []string{"SELECT 1"},
+			}}},
+			want: "declares recovery",
+		},
+		{
+			why: "two realizations",
+			definition: migration.Definition{ID: "m1", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+				Realizations: []migration.Realization{
+					{Provider: environment.ProviderPostgres, Statements: []string{"SELECT 1"}},
+					{Provider: environment.ProviderSQLite, Statements: []string{"SELECT 2"}},
+				}},
+			want: "carries 2 realizations",
+		},
+		{
+			why:        "nothing to declare",
+			definition: migration.Definition{ID: "m1", Database: "sales_core", Recovery: migration.RecoveryForwardFix},
+			want:       "nothing to declare",
+		},
+		{
+			why: "an ID the grammar cannot read",
+			definition: migration.Definition{ID: "not a name", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+				Realizations: []migration.Realization{{Provider: environment.ProviderPostgres, Statements: []string{"SELECT 1"}}}},
+			want: "not a name the declaration grammar can carry",
+		},
+	} {
+		t.Run(trial.why, func(t *testing.T) {
+			source, err := migration.RenderSource(trial.definition)
+			if err == nil {
+				t.Fatalf("%s was declared instead of refused:\n%s", trial.why, source)
+			}
+			if !strings.Contains(err.Error(), trial.want) {
+				t.Fatalf("%s: the refusal does not say %q:\n%v", trial.why, trial.want, err)
+			}
+			if source != "" {
+				t.Fatalf("%s: a refused plan still produced text:\n%s", trial.why, source)
+			}
+		})
+	}
+}
+
+// The statements are carried verbatim, including a brace inside a string
+// literal. The declaration's raw block reader is quote-aware, so a plan whose
+// SQL contains '}' must still read back unchanged.
+func TestADeclarationKeepsABraceInsideAStatement(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "m_brace",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`UPDATE "public"."orders" SET "note" = 'a } brace' WHERE "id" = 1`},
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	loaded, err := workspace.Load(writeMigrationWorkspace(t, source))
+	if err != nil {
+		t.Fatalf("a statement carrying a brace did not load:\n%s\n%v", source, err)
+	}
+	var declared string
+	for _, m := range loaded.World.Migrations {
+		if m.ID != definition.ID {
+			continue
+		}
+		for _, step := range m.Steps {
+			if step.SQL != nil {
+				declared = strings.TrimSpace(step.SQL.Source)
+			}
+		}
+	}
+	if declared != definition.Realizations[0].Statements[0] {
+		t.Fatalf("the statement with a brace read back as %q, want %q", declared, definition.Realizations[0].Statements[0])
+	}
+}

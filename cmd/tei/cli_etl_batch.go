@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"tei/internal/artifact"
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
@@ -79,6 +80,11 @@ type batchReport struct {
 	// It is reported separately from the outcome so a matching digest with a
 	// different identity is not read as the same executable (N-09).
 	Identity artifact.CLIBuildIdentity `json:"identity"`
+	// ResumeDecision is present when -resume was given. It carries the answer
+	// the journal produced — start, resume, or refuse with the failed
+	// conditions named — so a caller reads why the run was refused instead of
+	// guessing from the exit code. A run without -resume carries none.
+	ResumeDecision *etlbatchslice.ResumeDecision `json:"resumeDecision,omitempty"`
 	// Error is set on an argument or run failure, in the same shape the other
 	// result-envelope commands use.
 	Error *cliFailure `json:"error,omitempty"`
@@ -108,12 +114,22 @@ func runCandidateBatchCommand(args []string, out io.Writer) (int, error) {
 	rateMonth := fs.Int("rate-month", 0, "month sequence of the business period the rates apply to")
 	rateBase := fs.String("rate-base-currency", "", "currency the conversion table converts into")
 	asJSON := fs.Bool("json", true, "write one JSON report on stdout")
+	// -resume-journal names the append-only journal every published run is
+	// recorded in, and -resume asks the resume decision before running: the
+	// journal's last record for this run key decides start/resume/refuse
+	// (#4411 W7, design §9.2). Without -resume the run starts unconditionally,
+	// exactly as before, so existing callers keep working.
+	journalPath := fs.String("resume-journal", "", "append-only run journal (JSON lines) to record every published run in; required with -resume")
+	resume := fs.Bool("resume", false, "consult the journal's last record for this run key and refuse when the resume conditions do not hold")
 	if err := fs.Parse(args); err != nil {
 		return batchArgumentError(out, err.Error())
 	}
 	if fs.NArg() != 0 {
 		return batchArgumentError(out, fmt.Sprintf("%s does not take positional arguments: %v",
 			candidateBatchCommand, fs.Args()))
+	}
+	if *resume && strings.TrimSpace(*journalPath) == "" {
+		return batchArgumentError(out, "-resume requires -resume-journal, the journal the decision reads")
 	}
 	if *workspacePath == "" || *inputPath == "" || *outDir == "" || *ratesPath == "" {
 		return batchArgumentError(out, candidateBatchCommand+" requires -workspace, -input, -rates and -out")
@@ -137,9 +153,32 @@ func runCandidateBatchCommand(args []string, out io.Writer) (int, error) {
 			FiscalYear:    *rateFiscalYear,
 			MonthSequence: *rateMonth,
 		},
-		OutDir: *outDir,
+		OutDir:        *outDir,
+		ResumeJournal: *journalPath,
+		Resume:        *resume,
 	}, ReadBuildIdentity())
 	if err != nil {
+		// A resume refusal is a refusal, not a crash: it names the failed
+		// conditions in the report so a caller reads why the run did not
+		// happen instead of parsing an error string.
+		if strings.HasPrefix(err.Error(), "resume refused:") {
+			return emitBatchReport(out, batchReport{
+				SchemaVersion:     batchSchemaVersion,
+				OK:                false,
+				Mode:              "cli",
+				Verdict:           "refused",
+				Reason:            err.Error(),
+				InputPath:         *inputPath,
+				Identity:          ReadBuildIdentity(),
+				SubcommandAdopted: false,
+				AuthorityLimits: []string{
+					"output-digest-equality-is-not-meaning-acceptance",
+					"no-real-database-was-read-or-written",
+					"a-verified-manifest-is-not-a-consumer-read",
+					"the-subcommand-name-batch-is-not-adopted",
+				},
+			}, 3)
+		}
 		return emitBatchReport(out, batchFailure(err), 1)
 	}
 

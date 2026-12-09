@@ -31,23 +31,23 @@ func runThreeElementCRUDGaps(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element crud-gaps")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(modelPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT", "three-element crud-gaps requires -model", 2, out)
+		return failThreeElement(resultCodeInvalidArgument, "three-element crud-gaps requires -model", 2, out)
 	}
 	if err := validateRepeatableArguments("three-element crud-gaps", args); err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	model, err := loadThreeElementModel(modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 
 	gaps := threeelement.GenerateCRUDGaps(model)
 	report := threeelement.ValidateModel(model)
 	projection := threeelement.CRUDGapProjection{
-		SchemaVersion:    "tei.threeelement.crud-gaps/v0",
+		SchemaVersion:    "tei.three-element.crud-gaps/v0",
 		ModelFingerprint: threeelement.ModelFingerprint(model),
 		Gaps:             gaps,
 		EmptyMeans:       "",

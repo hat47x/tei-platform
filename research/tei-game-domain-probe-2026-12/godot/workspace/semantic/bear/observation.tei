@@ -1,0 +1,174 @@
+namespace bear
+
+// The three cases below are read from the VS Bear Simulator repository, a
+// Godot 4.7.2 game, at commit 2f6f3b4. They are the first non-synthetic game
+// data this probe reads: the scenario files, the observation stream and the
+// runner that consumes them already existed in that repository.
+//
+// Nothing here is generated from that repository by an adapter. The files were
+// copied by hand into testdata/godot/ and their SHA-256 recorded, so a reader
+// can tell what was transcribed and can re-check it.
+
+// The schema label the scenario validator compares against. Read from the
+// validator's own constant: tools/dev/experiments/bot_cli_host.gd:27
+// `const SCENARIO_SCHEMA: String = "bot-scenario-1"`.
+//
+// The source is the code that enforces the label, not a fixture that happens to
+// carry it. A fixture sample cannot tell a one-value enumeration from a
+// many-value one.
+type ScenarioSchema from std.code values { "bot-scenario-1" }
+// The host kinds the scenario validator accepts, read from its own refusal
+// list: tools/dev/experiments/bot_cli_host.gd:563 lists
+// ["scripted", "payload", "timeline", "replay", "external", "live_stdio"].
+//
+// The first copy of this declaration held three values, taken from the fixture
+// files the probe had read. That was wrong: the validator accepts six, and the
+// fixtures happen to use only two. A copy taken from samples is not the
+// enumeration the code enforces.
+type HostKind from std.code values {
+    "scripted"
+    "payload"
+    "timeline"
+    "replay"
+    "external"
+    "live_stdio"
+}
+
+// Why a step stopped. Read from the scheduler's own constant:
+// tools/dev/experiments/bot_step_scheduler.gd:15
+// `const STOP_REASONS: Array[StringName] = [&"requested", &"event", &"outcome", &"error"]`.
+//
+// The source is the code that decides which reason a step result carries, not
+// the runner's assertions about it. The runner asserts the same four values, and
+// an earlier version of this comment cited the runner; the constant is the
+// stronger source because it is what the scheduler refuses others against.
+//
+// The game has other stop_reason values elsewhere: effort summaries write
+// "budget", "approach_interrupted", "too_tired_to_climb" and others
+// (tests/effort_runner.gd:346). Those are a different field on a different
+// record, and whether they reach a step observation is not established here.
+type StopReason from std.code values {
+    "requested"
+    "event"
+    "outcome"
+    "error"
+}
+
+// One scenario the game's headless runner accepts. The declaration records the
+// identity, the schema label and the host kind. Numeric bounds, the velocity
+// shape and the tick budget stay in the runner's own checks.
+data Scenario {
+    attribute scenarioSchema type bear.scenario_schema required immutable
+    attribute seed type std.integer required
+    attribute hostKind type bear.host_kind required
+    attribute startHeight type std.decimal
+}
+
+// One observed step of one run. The runner writes these as JSON Lines; the
+// declaration records what the runner states about a step.
+data StepObservation {
+    attribute step type std.integer required immutable
+    attribute startTick type std.integer required immutable
+    attribute ticks type std.integer required
+    attribute stopReason type bear.stop_reason required
+    attribute revision type std.integer
+    attribute xMetres type std.decimal
+    attribute yMetres type std.decimal
+    attribute zMetres type std.decimal
+}
+
+capability bear.run.record_step {
+    input observation bear.step_observation
+    output bear.step_observation
+    effect create bear.step_observation
+}
+
+// The phases the scheduler passes through. The scheduler exposes flags, not a
+// state name; this enumeration is the probe's derivation from those flags, and
+// the derivation is stated in the observation tool:
+//
+//	configured=false              -> unconfigured
+//	completion_pending=true       -> completion-pending
+//	pending=true, paused=true     -> pending
+//	pending=false, paused=true    -> paused
+//	paused=false                  -> advancing
+//
+// A name taken from a derivation is not the game's own word for the state. If
+// the game ever names its phases, this declaration should follow that name, not
+// this one.
+type RunPhaseName from std.code values {
+    "unconfigured"
+    "completion-pending"
+    "pending"
+    "paused"
+    "advancing"
+}
+
+// One observed phase of a run: the derived name, the flags it was derived from,
+// and the stop reason the scheduler reported at that moment.
+//
+// The flags are recorded beside the name so a reader can disagree with the
+// derivation without needing the original run. Without them the name would be an
+// unreviewable claim about what the game was doing.
+data RunPhase {
+    attribute order type std.integer required immutable
+    attribute phaseName type bear.run_phase_name required
+    attribute tick type std.integer required
+    attribute revision type std.integer required
+    attribute pending type std.boolean required
+    attribute paused type std.boolean required
+    attribute completionPending type std.boolean required
+    attribute stoppedBy type bear.stop_reason
+}
+
+capability bear.run.close_phase {
+    input phase bear.run_phase
+    output bear.run_phase
+}
+// A stage the game can run. The identifiers are the game's own tokens, read from
+// core/scenario/stage_catalog.gd `const IDS`; the token is the identity and the
+// version suffix is part of it, not a separate field.
+//
+// The catalog calls these "scene tokens": each names a place the encounter can
+// happen in. The declaration records the token set and nothing else. Geometry,
+// spawn rules and atmosphere stay in that file and are not copied here.
+type StageId from std.code values {
+    "ring"
+    "forest.v1"
+    "rural_edge.v1"
+    "town.v1"
+    "forest.v2"
+    "town.v2"
+    "forest.v3"
+    "town.v3"
+    "rural_edge.v2"
+    "forest.v4"
+    "rural_edge.v3"
+    "town.v4"
+    "forest.v5"
+    "forest.v6"
+    "rural_edge.v4"
+    "town.v5"
+    "forest.v7"
+    "forest.v8"
+    "forest.v9"
+    "forest.v10"
+}
+
+// One stage of one run. A run happens in one stage; the tick span is the part of
+// the run recorded in that stage.
+//
+// The span's completeness is not stateable: the declaration cannot say that the
+// recorded ticks are every tick of the run, or that the stage's spans do not
+// overlap when a run revisits one. The probe reports what it can see.
+data StageRun {
+    attribute runId type std.identifier required immutable
+    attribute stage type bear.stage_id required
+    attribute firstTick type std.integer required
+    attribute lastTick type std.integer
+}
+
+capability bear.run.enter_stage {
+    input stage bear.stage_run
+    output bear.stage_run
+}

@@ -112,10 +112,28 @@ func obligationDiff(got, want []Obligation) []string {
 func TestObligationFixtureOrphanObligesNothing(t *testing.T) {
 	model, _ := loadObligationFixture(t)
 	report := DiscoverObligations(model)
+	// The loop must have something to iterate. The shipped fixture states ten
+	// obligations; if an edit took them all away, the absence of an `orphan`
+	// obligation below would prove nothing.
+	if len(report.Obligations) == 0 {
+		t.Fatalf("the fixture states no obligation, so this test cannot show anything is absent")
+	}
 	for _, obligation := range report.Obligations {
 		if obligation.SubjectID == "orphan" {
 			t.Fatalf("an element with no declared key produced %q", obligation.Kind)
 		}
+	}
+	// And the fixture still has other keyed elements, so `orphan` is genuinely the
+	// unkeyed one rather than the only element.
+	keyed := false
+	for _, obligation := range report.Obligations {
+		if obligation.SubjectID == "customer" || obligation.SubjectID == "order" {
+			keyed = true
+		}
+	}
+	if !keyed {
+		t.Fatalf("the fixture states no obligation on a keyed element, so `orphan` is not " +
+			"distinguishable from everything else being empty")
 	}
 }
 
@@ -124,6 +142,10 @@ func TestObligationFixtureOrphanObligesNothing(t *testing.T) {
 func TestObligationFixtureManualActivityObligesNothing(t *testing.T) {
 	model, _ := loadObligationFixture(t)
 	report := DiscoverObligations(model)
+	// Same guard: the loop below must have something to reject.
+	if len(report.Obligations) == 0 {
+		t.Fatalf("the fixture states no obligation, so this test cannot show anything is absent")
+	}
 	for _, obligation := range report.Obligations {
 		if obligation.Kind == ObligationActivityResolves && obligation.Detail == "" {
 			t.Fatalf("an activity obligation has no Function: %+v", obligation)

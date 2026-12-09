@@ -107,14 +107,13 @@ func TestFirstWebAcceptsARuleChangeEndToEnd(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				stopped := make(chan error, 1)
 				go func() {
-					stopped <- runCombinedWebTargetWithHost(ctx, nil, nil, webHostWiring{},
+					stopped <- runCombinedWebTargetWithHost(ctx, webHostWiring{},
 						[]string{
 							"-workspace", scratch, "-application", "order_entry",
 							"-baseline-id", "B", "-baseline-revision", testBaselineRevision,
 							"-target-revision", testTargetRevision, "-listen", address,
 							"-legacy-users", legacyFixturePath(t, "users.json"),
 							"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-							"-diagnostic-unaccepted-source",
 							"-serve-read-from-db",
 						})
 				}()
@@ -151,14 +150,13 @@ func runFirstWebAndReadOrder(t *testing.T, workspaceRoot string) string {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runCombinedWebTargetWithHost(ctx, nil, nil, webHostWiring{},
+		done <- runCombinedWebTargetWithHost(ctx, webHostWiring{},
 			[]string{
 				"-workspace", workspaceRoot, "-application", "order_entry",
 				"-baseline-id", "B", "-baseline-revision", testBaselineRevision,
 				"-target-revision", testTargetRevision, "-listen", address,
 				"-legacy-users", legacyFixturePath(t, "users.json"),
 				"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-				"-diagnostic-unaccepted-source",
 				"-serve-read-from-db",
 			})
 	}()

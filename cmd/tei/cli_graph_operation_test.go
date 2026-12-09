@@ -23,17 +23,20 @@ func runGraphOp(t *testing.T, args graphArgs) (map[string]any, string, int) {
 	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
 		t.Fatalf("graph did not write JSON: %v\n%s", err, out.String())
 	}
+	if decoded["schemaVersion"] != "tei.cli.graph/v1" {
+		t.Fatalf("walk schemaVersion = %v: %s", decoded["schemaVersion"], out.String())
+	}
 	return decoded, out.String(), code
 }
 
 // referenceOpArgs is the common prefix: the reference Workspace and one subject
 // the reference graph declares.
 func referenceOpArgs(operation string) graphArgs {
-	return graphArgs{
-		Workspace: graphTestWorkspace,
-		Operation: operation,
-		From:      "sales.order.customer",
+	args := graphArgs{Workspace: graphTestWorkspace, Operation: operation}
+	if operation != "degrees" {
+		args.SubjectKind, args.SubjectID = "semantic-relation", "sales.order.customer"
 	}
+	return args
 }
 
 // walkResult returns result.result as a map for the operations whose document is
@@ -144,7 +147,7 @@ func TestGraphInducedSelectsExactlyTheNamedSubjects(t *testing.T) {
 	args := graphArgs{
 		Workspace: graphTestWorkspace,
 		Operation: "induced",
-		Nodes:     []string{"sales.order.customer", "sales.order"},
+		Nodes:     []string{"semantic-relation:sales.order.customer", "semantic-data:sales.order"},
 	}
 	envelope, text, code := runGraphOp(t, args)
 	if code != 0 || envelope["ok"] != true {
@@ -153,7 +156,7 @@ func TestGraphInducedSelectsExactlyTheNamedSubjects(t *testing.T) {
 	result, _ := envelope["result"].(map[string]any)
 	// The echo names what the caller listed, in the listed order.
 	nodes, _ := result["nodes"].([]any)
-	if len(nodes) != 2 || nodes[0] != "sales.order.customer" || nodes[1] != "sales.order" {
+	if len(nodes) != 2 || nodes[0] != "semantic-relation:sales.order.customer" || nodes[1] != "semantic-data:sales.order" {
 		t.Fatalf("nodes = %v, want the two listed IDs in order", nodes)
 	}
 	// An induced selection is not a walk: it must not echo a direction or a
@@ -222,18 +225,28 @@ func TestGraphInducedRejectsWalkSelectors(t *testing.T) {
 			wantMsg: "takes no -direction",
 		},
 		{
-			name:    "from",
-			mutate:  func(a *graphArgs) { a.From = "sales.order" },
-			wantMsg: "no -from or -to",
+			name:    "subject ID",
+			mutate:  func(a *graphArgs) { a.SubjectID = "sales.order" },
+			wantMsg: "no -subject-* or -to-subject-* flags",
 		},
 		{
-			name:    "to",
-			mutate:  func(a *graphArgs) { a.To = "sales.order" },
-			wantMsg: "no -from or -to",
+			name:    "destination ID",
+			mutate:  func(a *graphArgs) { a.ToSubjectID = "sales.order" },
+			wantMsg: "no -subject-* or -to-subject-* flags",
+		},
+		{
+			name:    "subject kind",
+			mutate:  func(a *graphArgs) { a.SubjectKind = "semantic-data" },
+			wantMsg: "no -subject-* or -to-subject-* flags",
+		},
+		{
+			name:    "destination kind",
+			mutate:  func(a *graphArgs) { a.ToSubjectKind = "semantic-data" },
+			wantMsg: "no -subject-* or -to-subject-* flags",
 		},
 		{
 			name:    "depth",
-			mutate:  func(a *graphArgs) { a.DepthSet, a.Depth = true, 2 },
+			mutate:  func(a *graphArgs) { a.DepthSet, a.Depth = true, 0 },
 			wantMsg: "takes no -depth",
 		},
 		{
@@ -243,7 +256,10 @@ func TestGraphInducedRejectsWalkSelectors(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced"}
+			args := graphArgs{Workspace: "unreadable-workspace", Operation: "induced"}
+			if tc.name != "no nodes" {
+				args.Nodes = []string{"semantic-data:sales.order"}
+			}
 			tc.mutate(&args)
 			envelope, text, code := runGraphOp(t, args)
 			if code != 2 {
@@ -261,27 +277,26 @@ func TestGraphInducedRejectsWalkSelectors(t *testing.T) {
 	}
 }
 
-// A -nodes entry that names no declared subject is an argument error, not an
-// empty selection, and a duplicate listing is the same selection as listing it
-// once.
+// A missing subject fails the selection. Listing the same subject twice still
+// selects one node.
 func TestGraphInducedHandlesNodeListEdges(t *testing.T) {
 	t.Run("unknown subject", func(t *testing.T) {
-		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"definitely.not.a.subject"}}
+		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"semantic-data:definitely.not.a.subject"}}
 		envelope, text, code := runGraphOp(t, args)
-		if code != 2 {
-			t.Fatalf("exit = %d, want 2: %s", code, text)
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1: %s", code, text)
 		}
 		failure, _ := envelope["error"].(map[string]any)
-		if failure["code"] != "INVALID_ARGUMENT" {
-			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+		if failure["code"] != "SUBJECT_NOT_FOUND" {
+			t.Fatalf("error.code = %v, want SUBJECT_NOT_FOUND: %s", failure["code"], text)
 		}
 		message, _ := failure["message"].(string)
-		if !strings.Contains(message, "no subject with ID") {
+		if !strings.Contains(message, "definitely.not.a.subject") {
 			t.Fatalf("message %q does not name the missing subject", message)
 		}
 	})
 	t.Run("duplicate listing selects once", func(t *testing.T) {
-		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"sales.order", "sales.order"}}
+		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"semantic-data:sales.order", "semantic-data:sales.order"}}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 0 || envelope["ok"] != true {
 			t.Fatalf("exit=%d ok=%v: %s", code, envelope["ok"], text)
@@ -295,14 +310,11 @@ func TestGraphInducedHandlesNodeListEdges(t *testing.T) {
 	})
 }
 
-// -subject-kind picks one kind when an ID is declared by several. The
-// reference graph carries two such IDs, so the resolution is exercised on real
-// data: without the flag the ID is refused, with the right kind it resolves to
-// exactly that subject, and with a kind the graph does not declare it is
-// refused rather than silently addressing another subject.
+// The reference graph declares the same ID under different kinds. A selector
+// must identify one of those declarations explicitly.
 func TestGraphSubjectKindResolvesAnAmbiguousID(t *testing.T) {
-	t.Run("ambiguous without the flag", func(t *testing.T) {
-		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"order_entry.recent_orders"}}
+	t.Run("bare ID is refused before reading", func(t *testing.T) {
+		args := graphArgs{Workspace: "unreadable-workspace", Operation: "induced", Nodes: []string{"order_entry.recent_orders"}}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 2 {
 			t.Fatalf("exit = %d, want 2: %s", code, text)
@@ -312,14 +324,14 @@ func TestGraphSubjectKindResolvesAnAmbiguousID(t *testing.T) {
 			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
 		}
 		message, _ := failure["message"].(string)
-		if !strings.Contains(message, "declared by several kinds") {
-			t.Fatalf("message %q does not name the ambiguity", message)
+		if !strings.Contains(message, "<kind>:<id>") {
+			t.Fatalf("message %q does not explain the required selector", message)
 		}
 	})
 	t.Run("the named kind resolves exactly one subject", func(t *testing.T) {
 		args := graphArgs{
 			Workspace: graphTestWorkspace, Operation: "induced",
-			Nodes: []string{"order_entry.recent_orders"}, SubjectKind: "query",
+			Nodes: []string{"query:order_entry.recent_orders"},
 		}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 0 || envelope["ok"] != true {
@@ -341,25 +353,25 @@ func TestGraphSubjectKindResolvesAnAmbiguousID(t *testing.T) {
 	t.Run("a kind the ID is not declared as is refused", func(t *testing.T) {
 		args := graphArgs{
 			Workspace: graphTestWorkspace, Operation: "induced",
-			Nodes: []string{"sales.order"}, SubjectKind: "query",
+			Nodes: []string{"query:sales.order"},
 		}
 		envelope, text, code := runGraphOp(t, args)
-		if code != 2 {
-			t.Fatalf("exit = %d, want 2: %s", code, text)
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1: %s", code, text)
 		}
 		failure, _ := envelope["error"].(map[string]any)
-		if failure["code"] != "INVALID_ARGUMENT" {
-			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+		if failure["code"] != "SUBJECT_NOT_FOUND" {
+			t.Fatalf("error.code = %v, want SUBJECT_NOT_FOUND: %s", failure["code"], text)
 		}
 		message, _ := failure["message"].(string)
-		if !strings.Contains(message, "not as query") {
+		if !strings.Contains(message, "sales.order") {
 			t.Fatalf("message %q does not name the kind mismatch", message)
 		}
 	})
 	t.Run("an unknown kind is refused before the read", func(t *testing.T) {
 		args := graphArgs{
-			Workspace: graphTestWorkspace, Operation: "induced",
-			Nodes: []string{"sales.order"}, SubjectKind: "not-a-kind",
+			Workspace: "unreadable-workspace", Operation: "induced",
+			Nodes: []string{"not-a-kind:sales.order"},
 		}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 2 {
@@ -370,12 +382,12 @@ func TestGraphSubjectKindResolvesAnAmbiguousID(t *testing.T) {
 			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
 		}
 		message, _ := failure["message"].(string)
-		if !strings.Contains(message, "subject-kind") {
+		if !strings.Contains(message, "not-a-kind") {
 			t.Fatalf("message %q does not name the flag", message)
 		}
 	})
 	t.Run("a kind without any ID is refused", func(t *testing.T) {
-		args := graphArgs{Workspace: graphTestWorkspace, Operation: "degrees", SubjectKind: "query"}
+		args := graphArgs{Workspace: "unreadable-workspace", Operation: "neighborhood", SubjectKind: "query"}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 2 {
 			t.Fatalf("exit = %d, want 2: %s", code, text)
@@ -385,7 +397,7 @@ func TestGraphSubjectKindResolvesAnAmbiguousID(t *testing.T) {
 			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
 		}
 		message, _ := failure["message"].(string)
-		if !strings.Contains(message, "requires -from, -to or -nodes") {
+		if !strings.Contains(message, "requires -subject-kind and -subject-id") {
 			t.Fatalf("message %q does not name the missing ID", message)
 		}
 	})
@@ -409,7 +421,7 @@ func TestGraphEchoesTheScopeItRead(t *testing.T) {
 	t.Run("named scope is echoed and marks every key", func(t *testing.T) {
 		args := graphArgs{
 			Workspace: graphTestWorkspace, Operation: "induced",
-			Nodes: []string{"sales.order"}, Scope: "caller-context",
+			Nodes: []string{"semantic-data:sales.order"}, Scope: "caller-context",
 		}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 0 || envelope["ok"] != true {
@@ -477,17 +489,21 @@ func TestGraphReachableReportsCycles(t *testing.T) {
 
 func TestGraphPathsFindsAndTruncates(t *testing.T) {
 	args := graphArgs{
-		Workspace: graphTestWorkspace,
-		Operation: "paths",
-		Direction: "both",
-		From:      "sales.order.customer",
-		To:        "sales.order",
-		MaxDepth:  4,
-		MaxPaths:  3,
+		Workspace:   graphTestWorkspace,
+		Operation:   "paths",
+		Direction:   "both",
+		SubjectKind: "semantic-relation", SubjectID: "sales.order.customer",
+		ToSubjectKind: "semantic-data", ToSubjectID: "sales.order",
+		MaxDepth: 4,
+		MaxPaths: 3,
 	}
 	envelope, text, code := runGraphOp(t, args)
 	if code != 0 {
 		t.Fatalf("exit=%d: %s", code, text)
+	}
+	result, _ := envelope["result"].(map[string]any)
+	if result["from"] != "sales.order.customer" || result["to"] != "sales.order" {
+		t.Fatalf("paths did not echo its endpoint IDs: %s", text)
 	}
 	paths := walkResult(t, envelope)
 	found, _ := paths["paths"].([]any)
@@ -536,26 +552,26 @@ func TestGraphOperationRejectsBadArgumentsBeforeReading(t *testing.T) {
 		{
 			name:    "neighborhood without a root",
 			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "neighborhood"},
-			wantMsg: "requires -from",
+			wantMsg: "requires -subject-kind and -subject-id",
 		},
 		{
 			name:    "reachable without a root",
 			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "reachable"},
-			wantMsg: "requires -from",
+			wantMsg: "requires -subject-kind and -subject-id",
 		},
 		{
 			name:    "paths without a target",
-			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "paths", From: "sales.order", MaxDepth: 1, MaxPaths: 1},
-			wantMsg: "requires -from and -to",
+			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "paths", SubjectKind: "semantic-data", SubjectID: "sales.order", MaxDepth: 1, MaxPaths: 1},
+			wantMsg: "requires -to-subject-kind and -to-subject-id",
 		},
 		{
 			name:    "paths without limits",
-			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "paths", From: "a", To: "b"},
+			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "paths", SubjectKind: "semantic-data", SubjectID: "a", ToSubjectKind: "semantic-data", ToSubjectID: "b"},
 			wantMsg: "positive -max-depth and -max-paths",
 		},
 		{
 			name:    "negative depth",
-			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "neighborhood", From: "a", Depth: -1, DepthSet: true},
+			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "neighborhood", SubjectKind: "semantic-data", SubjectID: "a", Depth: -1, DepthSet: true},
 			wantMsg: "non-negative -depth",
 		},
 		{
@@ -572,6 +588,7 @@ func TestGraphOperationRejectsBadArgumentsBeforeReading(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.args.Workspace = "unreadable-workspace"
 			envelope, text, code := runGraphOp(t, tc.args)
 			if code != 2 {
 				t.Fatalf("exit = %d, want 2: %s", code, text)
@@ -592,17 +609,17 @@ func TestGraphOperationRejectsBadArgumentsBeforeReading(t *testing.T) {
 // come back as WORKSPACE_LOAD_FAILED, and it must not be guessed.
 func TestGraphOperationRejectsAnUnknownSubject(t *testing.T) {
 	args := referenceOpArgs("reachable")
-	args.From = "definitely.not.a.subject"
+	args.SubjectID = "definitely.not.a.subject"
 	envelope, text, code := runGraphOp(t, args)
-	if code != 2 {
-		t.Fatalf("exit = %d, want 2: %s", code, text)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1: %s", code, text)
 	}
 	failure, _ := envelope["error"].(map[string]any)
-	if failure["code"] != "INVALID_ARGUMENT" {
-		t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+	if failure["code"] != "SUBJECT_NOT_FOUND" {
+		t.Fatalf("error.code = %v, want SUBJECT_NOT_FOUND: %s", failure["code"], text)
 	}
 	message, _ := failure["message"].(string)
-	if !strings.Contains(message, "no subject with ID") {
+	if !strings.Contains(message, "definitely.not.a.subject") {
 		t.Fatalf("message %q does not name the missing subject", message)
 	}
 }
@@ -628,16 +645,16 @@ func TestGraphDeclaredOperationsAreReachable(t *testing.T) {
 		case "degrees":
 			// a degree count takes no selector
 		case "neighborhood", "reachable":
-			args.From = "sales.order.customer"
+			args.SubjectKind, args.SubjectID = "semantic-relation", "sales.order.customer"
 			args.Direction = "both"
 		case "paths":
-			args.From = "sales.order.customer"
-			args.To = "sales.order"
+			args.SubjectKind, args.SubjectID = "semantic-relation", "sales.order.customer"
+			args.ToSubjectKind, args.ToSubjectID = "semantic-data", "sales.order"
 			args.Direction = "both"
 			args.MaxDepth = 3
 			args.MaxPaths = 2
 		case "induced":
-			args.Nodes = []string{"sales.order.customer", "sales.order"}
+			args.Nodes = []string{"semantic-relation:sales.order.customer", "semantic-data:sales.order"}
 		}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 0 || envelope["ok"] != true {

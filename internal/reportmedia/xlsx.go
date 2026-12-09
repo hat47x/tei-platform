@@ -230,6 +230,9 @@ const xlsxWorkbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`
 
+// xlsxSheetFont is the face declared by xlsxStyles for workbook cells.
+const xlsxSheetFont = "Calibri"
+
 const xlsxStyles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <fonts count="4">

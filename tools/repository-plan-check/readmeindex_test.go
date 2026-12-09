@@ -167,3 +167,36 @@ func TestReadmeMentionCheckReportsMissingEntries(t *testing.T) {
 		t.Fatalf("problems = %q", got)
 	}
 }
+
+// .github/workflows/README.md states that it lists every workflow in the
+// directory. 109 workflow files had no index at all until it was added, so
+// finding the workflow that covers a path meant opening files. The statement is
+// checked here for the same reason tools/README.md's is: a claim that is not
+// checked drifts.
+func TestWorkflowReadmeMentionsEveryWorkflow(t *testing.T) {
+	problems, err := CheckReadmeMentionsEntries(filepath.Join("..", "..", ".github", "workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) > 0 {
+		t.Errorf(".github/workflows/README.md が載せていないワークフローがある:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// A workflow added without an index entry must be reported.
+func TestWorkflowReadmeCheckDetectsAMissingWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "new-check.yml"), []byte("name: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# 索引\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "new-check.yml") {
+		t.Fatalf("a workflow absent from the index was not reported: %v", problems)
+	}
+}

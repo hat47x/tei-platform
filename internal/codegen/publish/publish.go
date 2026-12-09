@@ -57,6 +57,8 @@ type Outcome struct {
 	Diff record.Diff
 	// Manifest is the manifest now on disk.
 	Manifest record.Manifest
+	// ManifestDigest identifies the exact manifest bytes selected for publication.
+	ManifestDigest string
 	// ReplacedEdited is true when Replace was set and the previous
 	// generation had been changed after it was written.
 	ReplacedEdited bool
@@ -104,11 +106,10 @@ func Publish(dir string, gen Generation) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	manifestJSON, err := json.Marshal(current)
+	manifestJSON, err := jsonMarshalManifest(current)
 	if err != nil {
 		return Outcome{}, err
 	}
-	manifestJSON = append(manifestJSON, '\n')
 
 	var outcome Outcome
 	previous, _, exists, err := readPrevious(dir)
@@ -144,6 +145,7 @@ func Publish(dir string, gen Generation) (Outcome, error) {
 		return Outcome{}, err
 	}
 	outcome.Manifest = current
+	outcome.ManifestDigest = record.Fingerprint(manifestJSON)
 	return outcome, nil
 }
 

@@ -97,7 +97,7 @@ func main() {
 		printJSON(session)
 		return
 	}
-	printSession(session)
+	printSession(loaded, app, session)
 	// After a COMPLETE conversation, print the words the contract declared for
 	// the outcome the existing route answered with. Reporting before the
 	// conversation is complete would read as if the run had happened; the
@@ -157,14 +157,19 @@ func matchUtterance(index operations.DialogueIndex, phrase string) (operations.D
 
 // parseAnswers reads name=value pairs. A pair without "=" is an argument error,
 // not a slot with an empty value.
+//
+// The value is never trimmed: the caller may mean whitespace to be part of the
+// value (a text field whose leading and trailing spaces matter), and deciding
+// that belongs to the slot's binding, not to the argument adapter. Only the
+// NAME is trimmed, because a name with spaces names no slot. The whole string
+// is only tested for emptiness; it is split as the caller wrote it.
 func parseAnswers(raw string) ([][2]string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
 	var out [][2]string
 	seen := map[string]bool{}
-	for _, pair := range strings.Split(trimmed, ",") {
+	for _, pair := range strings.Split(raw, ",") {
 		name, value, ok := strings.Cut(pair, "=")
 		if !ok || strings.TrimSpace(name) == "" {
 			return nil, fmt.Errorf("-answer must be name=value pairs")
@@ -201,7 +206,7 @@ func printIndex(index operations.DialogueIndex) {
 	}
 }
 
-func printSession(session operations.DialogueSession) {
+func printSession(loaded workspace.Result, app core.CanonicalID, session operations.DialogueSession) {
 	fmt.Printf("→ %s\n", session.Operation)
 	if len(session.Filled) > 0 {
 		names := make([]string, 0, len(session.Filled))
@@ -223,6 +228,10 @@ func printSession(session operations.DialogueSession) {
 		// which reads like a command with no arguments.
 		if len(session.Inputs) == 0 {
 			fmt.Printf("  入力は要らない（スロットが無い）\n")
+			// A slotless READ still has to be run somehow: the derivation names
+			// the declared patterns that read the target Data, so a caller
+			// pastes one instead of hunting through the application files.
+			printReadCommands(loaded, app, session)
 			return
 		}
 		fmt.Printf("  実行に渡す入力:\n")
@@ -249,6 +258,34 @@ func printSession(session operations.DialogueSession) {
 		if line := session.CommandLine(); line != "" {
 			fmt.Printf("  cli: tei view %s\n", line)
 		}
+	}
+}
+
+// printReadCommands surfaces the declared reading patterns for a completed
+// read whose conversation carries no inputs. The commands come from the
+// channel derivation (ChannelProjection.viewPatterns), which the session does
+// not carry — so the entry point derives the channel for the operation the
+// session was started for and reads the same commands the CLI projection
+// publishes. A read with no declared pattern says so instead of inventing one.
+func printReadCommands(loaded workspace.Result, app core.CanonicalID, session operations.DialogueSession) {
+	channel, err := operations.BuildDialogueChannel(loaded.World, app, core.CanonicalID(session.Operation))
+	if err != nil {
+		fail(err.Error())
+	}
+	var cli *operations.ChannelProjection
+	for i := range channel.Projections {
+		if channel.Projections[i].Channel == "cli" {
+			cli = &channel.Projections[i]
+			break
+		}
+	}
+	if cli == nil || len(cli.ViewPatterns) == 0 {
+		fmt.Printf("  読み取りの宣言patternが無いので、読み方この導出の外で選ぶ\n")
+		return
+	}
+	fmt.Printf("  読み取り:\n")
+	for _, pattern := range cli.ViewPatterns {
+		fmt.Printf("    cli: tei view -pattern %s -format json\n", pattern)
 	}
 }
 

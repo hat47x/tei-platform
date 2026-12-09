@@ -3,6 +3,7 @@ package threeelement
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Obligation discovery: given one accepted three-element model, which
@@ -45,6 +46,23 @@ const (
 	// ObligationCRUDTarget: a CRUD definition names a Function and a Data the
 	// model declares, and states at least one operation.
 	ObligationCRUDResolves = "declared-crud-resolves"
+	// ObligationCrossReferenceResolves: a declared cross reference names elements the
+	// model declares, under the kinds it states. Validate reports this as
+	// UNKNOWN_CROSS_REF_FROM/_TO; the obligation walk did not, so the list was silent
+	// about a declaration kind the rest of the package checks.
+	ObligationCrossReferenceResolves = "declared-cross-reference-resolves"
+	// ObligationUniqueConstraint: the attributes a Data element declares unique are unique
+	// across rows. Stated once per declared constraint, apart from the key, because a
+	// source can require uniqueness on a column that is not the primary key.
+	ObligationUniqueConstraint = "declared-unique-constraint-is-unique"
+	// ObligationForeignKeyResolves: every value a row stores in the declared reference
+	// attributes exists in the target element's rows. Without it a dangling reference read
+	// as ordinary data.
+	ObligationForeignKeyResolves = "declared-foreign-key-resolves"
+	// ObligationRelationStorageResolves: every value a relation's own rows store holds exists
+	// in the source element's rows for that attribute. A relation's storage records pairs;
+	// without this, a row recording a value the source never has read as ordinary data.
+	ObligationRelationStorageResolves = "declared-relation-storage-resolves"
 )
 
 var obligationKindList = []string{
@@ -54,6 +72,10 @@ var obligationKindList = []string{
 	ObligationActivityResolves,
 	ObligationOperationResolves,
 	ObligationCRUDResolves,
+	ObligationCrossReferenceResolves,
+	ObligationUniqueConstraint,
+	ObligationForeignKeyResolves,
+	ObligationRelationStorageResolves,
 }
 
 // ObligationKinds returns the closed set of obligation kinds.
@@ -203,6 +225,72 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 		}
 	}
 
+	// A relation whose storage the model declares: its rows record source attribute
+	// values, so each must exist in the source element's rows. Stated once per relation
+	// with a declared storage; a relation with no storage states nothing to read.
+	for _, element := range model.DataElements {
+		for _, relation := range element.Relations {
+			if strings.TrimSpace(relation.StorageTable) == "" || len(relation.StorageColumns) == 0 {
+				continue
+			}
+			report.add(Obligation{
+				Kind:        ObligationRelationStorageResolves,
+				Status:      ObligationNeedsData,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim: fmt.Sprintf(
+					"every value a row of relation %s stores exists in %s's rows", relation.ID, element.ID),
+				Source: "dataElements[].relations[].storageColumns",
+				Detail: relation.ID,
+			})
+		}
+	}
+
+	// A declared reference into another element. The status depends on whether the target
+	// element is declared at all: a reference to nothing cannot be settled.
+	for _, element := range model.DataElements {
+		for _, reference := range element.ForeignKeys {
+			if len(reference.Attributes) == 0 || len(reference.TargetAttributes) == 0 {
+				// A reference naming no attribute states nothing to resolve.
+				continue
+			}
+			status := ObligationStated
+			if _, ok := data[reference.TargetDataID]; !ok {
+				status = ObligationBlocked
+			}
+			report.add(Obligation{
+				Kind:        ObligationForeignKeyResolves,
+				Status:      status,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim: fmt.Sprintf("every row of %s has a value in %v that exists in %s.%v",
+					element.ID, reference.Attributes, reference.TargetDataID,
+					reference.TargetAttributes),
+				Source: "dataElements[].foreignKeys[]",
+				Detail: joinAll(reference.Attributes),
+			})
+		}
+	}
+
+	// A source can require uniqueness on a column that is not the primary key. That is a
+	// constraint the model states, so it gets its own obligation; without it the list was
+	// silent about a uniqueness the source enforces.
+	for _, element := range model.DataElements {
+		for _, constraint := range element.UniqueConstraints {
+			attributes := constraint.Attributes
+			if len(attributes) == 0 {
+				// A constraint naming no attribute states nothing to be unique about, so
+				// it yields no obligation rather than an empty claim.
+				continue
+			}
+			report.add(Obligation{
+				Kind: ObligationUniqueConstraint, Status: ObligationNeedsData,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim:  fmt.Sprintf("rows of %s are unique on %v", element.ID, attributes),
+				Source: "dataElements[].uniqueConstraints[].attributes",
+				Detail: joinAll(attributes),
+			})
+		}
+	}
+
 	// --- Data: declared relations ------------------------------------------
 	for _, element := range model.DataElements {
 		for _, relation := range element.Relations {
@@ -218,6 +306,29 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 				Detail: relation.TargetID,
 			})
 		}
+	}
+
+	// --- Cross references: declared endpoints resolve ----------------------
+	//
+	// A cross reference states a kind and two endpoints. Its obligation is that both
+	// endpoints exist under the kinds the reference states — the same fact validate
+	// reports as UNKNOWN_CROSS_REF_FROM and UNKNOWN_CROSS_REF_TO. Without this the
+	// obligation list was silent about one of the declaration kinds the package
+	// otherwise checks.
+	for _, reference := range model.CrossReferences {
+		fromExists := elementExistsAs(model, reference.FromKind, reference.FromID)
+		toExists := elementExistsAs(model, reference.ToKind, reference.ToID)
+		status := ObligationStated
+		if !fromExists || !toExists {
+			status = ObligationBlocked
+		}
+		report.add(Obligation{
+			Kind: ObligationCrossReferenceResolves, Status: status,
+			SubjectKind: "cross-reference", SubjectID: reference.ID,
+			Claim:  fmt.Sprintf("cross reference %s names declared elements at both ends", reference.ID),
+			Source: "crossReferences[].fromKind/fromId/toKind/toId",
+			Detail: reference.FromKind + ":" + reference.FromID + "->" + reference.ToKind + ":" + reference.ToID,
+		})
 	}
 
 	// --- Function: declared operations -------------------------------------
@@ -345,4 +456,35 @@ func joinAll(values []string) string {
 		out += value
 	}
 	return out
+}
+
+// elementExistsAs reports whether the model declares id under the given kind. An
+// unknown kind is treated as not resolving: the reference states a kind, and a kind
+// the model vocabulary does not publish cannot name a declaration.
+func elementExistsAs(model ThreeElementModel, kind, id string) bool {
+	switch kind {
+	case "data":
+		for _, element := range model.DataElements {
+			if element.ID == id {
+				return true
+			}
+		}
+	case "function":
+		for _, element := range model.FunctionElements {
+			if element.ID == id {
+				return true
+			}
+		}
+	case "function-to-data", "data-to-function":
+		// These kinds describe an edge between two elements, so either endpoint may be
+		// a Data or a Function element; the caller checks both against their own kind.
+		return elementExistsAs(model, "function", id) || elementExistsAs(model, "data", id)
+	case "business":
+		for _, element := range model.BusinessElements {
+			if element.ID == id {
+				return true
+			}
+		}
+	}
+	return false
 }

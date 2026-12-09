@@ -18,6 +18,7 @@ var acceptedCommands = []string{
 	"application-release-compatibility",
 	"adoption-plan",
 	"application-api",
+	"artifact-status",
 	"artifacts",
 	"business-procedure",
 	"commands",
@@ -75,6 +76,7 @@ var acceptedCommands = []string{
 	"operation-form",
 	"application-screen",
 	"operations",
+	"operations-manual",
 	"operations-timeline",
 	"rule-constraint-plan",
 	"run-plan",
@@ -95,6 +97,8 @@ var acceptedCommands = []string{
 	"trace",
 	"type-storage",
 	"target",
+	"target-readers",
+	"test-cases",
 	"validate",
 	"version",
 	"view",
@@ -102,6 +106,7 @@ var acceptedCommands = []string{
 	"workspace-files",
 	"world",
 	"relation-query",
+	"rename-plan",
 }
 
 // helperDispatchedCommands are handled by helper functions whose command
@@ -110,6 +115,10 @@ var acceptedCommands = []string{
 var helperDispatchedCommands = []string{
 	"requirements",
 	"plugin-lock",
+	"plugin-lock-status",
+	"settings-status",
+	"lifecycle-status",
+	"source-status",
 	"plugin-resolve",
 	"plugin-runtime-plan",
 	"plugin-inventory",
@@ -407,6 +416,14 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
 			return out.String()
 		}
+		if command == "target-readers" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments.
+			var args targetReadersArgs
+			writeFlagHelp(&out, targetReadersFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nlists the readers a Workspace declares: each ID, the query it reads, the\ndatabase it belongs to, the inputs it takes and the Attributes it fills.\n`tei target -reader` takes one of these IDs.\n\n`tei target` refuses a generation that finds more than one fitting reader and\nnames the candidates; this command answers what those candidates are, without\nopening the Workspace's files by hand.\n\nlisting what a Workspace declares does not choose one, does not prove the SQL\nruns against a database, and is not Owner acceptance.\n")
+			return out.String()
+		}
 		if command == "external-utilization" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -478,7 +495,56 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// health check would be a claim its inputs cannot support.
 			var args deploymentStatusArgs
 			writeFlagHelp(&out, deploymentStatusFlagSet(&args), command, nil)
-			fmt.Fprintf(&out, "\nthe read is derived: it joins the durable run, the environment declaration and\nthe routing between them, and writes nothing. A ready action that resolves to no\nexecutor, or to more than one, is reported as a configuration defect rather than\na failed deployment: nothing ran and the fix is in the declaration.\n\nwith -current the run's last observation is compared with a fresh one, and the\ndifferences are reported one by one. A database or application that disappeared is\ndrift, not 'nothing to compare': comparing only the keys both sides have would call\na removed database unchanged. A run that recorded no observation has no baseline,\nand every facet is reported as unobserved rather than as equal. The comparison\ndoes not decide whether a difference is an incident.\n\nstatus.unchecked names what this read did not verify: whether a bound executor is\nreachable, whether a provider answers, and whether the recorded observation is\nstill current. An exit code of 0 means the declaration and the run were read, not\nthat the environment is healthy; a caller that wants to fail on an unconfigured\nenvironment reads configuration.gaps.\n")
+			fmt.Fprintf(&out, "\nthe read is derived: it joins the durable run, the environment declaration and\nthe routing between them, and writes nothing. A ready action that resolves to no\nexecutor, or to more than one, is reported as a configuration defect rather than\na failed deployment: nothing ran and the fix is in the declaration.\n\nwith -current the run's last observation is compared with a fresh one, and the\ndifferences are reported one by one. A database or application that disappeared is\ndrift, not 'nothing to compare': comparing only the keys both sides have would call\na removed database unchanged. A run that recorded no observation has no baseline,\nand every facet is reported as unobserved rather than as equal. The comparison\ndoes not decide whether a difference is an incident.\n\nthe same read derives remediation candidates from the run's own declared command\nactions: a candidate exists only when the run's plan declares a command whose target\nmatches what the run recorded. No inverse action, database creation, or action the\nrun never declared is invented; every other difference is reported as notDerived\nwith the declaration fact that leaves it without a candidate. A candidate is a\nproposal, not a dispatch: nothing is executed or authorized, and whether an executor\nwould treat the run's idempotency key as a new attempt is not established.\n\nstatus.unchecked names what this read did not verify: whether a bound executor is\nreachable, whether a provider answers, and whether the recorded observation is\nstill current. An exit code of 0 means the declaration and the run were read, not\nthat the environment is healthy; a caller that wants to fail on an unconfigured\nenvironment reads configuration.gaps.\n\nwith -plugin-lock the run's pinned plugin lock and runtime policy are compared with\nthe fingerprints the current declaration resolves. A moved pin makes the run's\ncontinuation refused by the deployment commands, so a would-be dispatch, reconcile\nor resume step becomes start-new-run: a new run under the current declaration is\nthe next explicit decision. Recovery steps are not overridden because a recovery\nrun may bind another implementation set. pinRemediation states one candidate (start\na new deployment run) or the fact that leaves a difference without one; the read\nstarts and resumes nothing, and a matching pin is not permission to resume.\n")
+			return out.String()
+		}
+		if command == "artifact-status" {
+			// artifact-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose says
+			// what the comparison can and cannot establish, because a matching
+			// manifest is not a publication and not a consumer read.
+			var args artifactStatusArgs
+			writeFlagHelp(&out, artifactStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it derives the current artifact set from the Workspace,\nreads the manifest a previous `tei artifacts -out` wrote, and states the differences.\nA published artifact whose file is missing or whose bytes differ is named; a file\nthe current derivation does not name is named too. It writes nothing and publishes\nnothing.\n\nthe same read derives one repair candidate, republishing the current set, only when\nthe current derivation recorded no consistency findings, its manifest is complete,\nand no two artifacts want the same output file name. Every other difference names\nthe current-set fact that blocks republishing. A candidate is a proposal: it is not\nauthorization, and a successful publish is not verified here.\n\ncomparison.note and remediation.unchecked name what the read did not establish:\nwhether a consumer serves the published directory, whether files a consumer already\ncopied were updated, and whether republishing succeeds. Status `current` means the\ncompared sets agree, not that the publication or its consumers are healthy.\n")
+			return out.String()
+		}
+		if command == "plugin-lock-status" {
+			// plugin-lock-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose says what
+			// the comparison cannot establish, because a matching lock is not a
+			// host state observation.
+			var args pluginLockStatusArgs
+			writeFlagHelp(&out, pluginLockStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it compares a recorded Plugin Lock with the selection the\ncurrent declaration resolves to for one environment. The current side uses the\nsame scoped resolution that issues locks, so the comparison and lock issuance\nagree about what the declaration selects. It issues no lock, load no plugin, and\nwrites nothing.\n\nthe same read derives one repair candidate, issuing a new lock, only when the current\ndeclaration resolves. Every other difference names why a lock issued now would\nrecord no current pins. A candidate is a proposal: it is not authorization, and\nissuing a lock writes a configuration that is not verified here.\n\nstatus `current` means the lock and the current selection agree, not that a host\nloaded or enabled the pins. unchecked names what the read did not establish: host\nloading, package existence, and whether a deployment run pinned to the old lock\nwould accept a new one.\n")
+			return out.String()
+		}
+		if command == "lifecycle-status" {
+			// lifecycle-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose states
+			// that the read rolls the domains up and does not run them periodically.
+			var args lifecycleStatusArgs
+			writeFlagHelp(&out, lifecycleStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read runs only the lifecycle domains whose inputs are all supplied:\ndeployment (with -environment, optionally -run/-current/-plugin-lock), artifact\n(with -application and -published), plugin lock (with -environment and\n-plugin-lock), configuration settings (with -values) and design source (with\n-recorded). Domains whose inputs are missing are listed in notChecked with the\nmissing input, not called current.\n\nthe rolled-up status is current only when at least one domain ran and every\ndomain that ran is current; any stale or unresolved domain makes it stale. Each\ndomain keeps its own note and unchecked list, and its detail is carried in the\nresponse. This read does not run the domains periodically, does not persist the\nresult, and does not establish that the observations describe the same moment.\n\n-fail-on-stale makes the command exit 3 when the rolled-up status is not current,\nfor a periodic job; the response remains a successful read (ok true).\n")
+			return out.String()
+		}
+		if command == "source-status" {
+			// source-status parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose says what the
+			// comparison cannot establish: a stale snapshot is not an incident
+			// and a current one is not a consumer's read of the current bytes.
+			var args sourceStatusArgs
+			writeFlagHelp(&out, sourceStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it compares a recorded Source Index with the Workspace's\ncurrent managed Source bytes. The recorded side is the envelope `tei source-index`\nwrote, or its result object. Per-file byte fingerprints are compared by path;\nadded, removed and changed Sources are named one by one. It writes no record and\nre-indexes nothing for a consumer.\n\nwhen the recorded snapshot names another Workspace, the read reports that instead\nof comparing files across Workspaces: comparing a snapshot of one Workspace with\nanother's Sources would call every difference between them a change of one. A\nsnapshot that names no Workspace is compared by file, and the read says the\nbelonging was not established.\n\nthe same read derives one candidate action, refreshing the recorded Source Index,\nfor each file difference; a Workspace mismatch yields no action about this\nWorkspace's Sources. A candidate is a proposal: this read does not refresh the\nrecord, and a refreshed snapshot is not evidence that a consumer used it.\n")
+			return out.String()
+		}
+		if command == "settings-status" {
+			// settings-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. A CLI process's own
+			// environment is not the deployed application's configuration, so the
+			// deployment side is a file the caller observed.
+			var args settingsStatusArgs
+			writeFlagHelp(&out, settingsStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read runs the same startup settings check the generated application runs\n(internal/settingstartup), against a deployment configuration the caller observed\nand named by -values. It does not read the CLI process's environment, does not\nspeak to the deployment, and does not start the application.\n\nfor every finding the read proposes one candidate action (provide a required\nsetting, deliver a secret through an allowed channel, fix a duplicate declaration,\nor remove/declare an undeclared value), or names why no action can be derived when\nthe declaration itself could not be checked. The candidates are actions for the\ndeployment owner or the declaration's owner; this read changes neither.\n\nvalues are never echoed: the observation is read to know which names are stated,\nand the text is not carried into the check, the report or a diagnostic. status\n`resolved` means the check passed for the observed configuration, not that the\ndeployment is healthy or that the application started.\n")
 			return out.String()
 		}
 		if command == "business-procedure" {
@@ -488,6 +554,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			var args businessProcedureArgs
 			writeFlagHelp(&out, businessProcedureFlagSet(&args), command, nil)
 			fmt.Fprintf(&out, "\nthe projection is read-only. A manual step is kept with its actor and\ninstruction, a business trigger is not an automatic run, approval and\nrejection are separate branches, and a Function reference that does not\nreach exactly one declared target is reported, never guessed.\n")
+			return out.String()
+		}
+		if command == "migration-apply" {
+			// migration-apply parses its own FlagSet, and #7802 added -workspace
+			// and -version to it for applying a migration the Workspace declares.
+			// The listing is derived from the same FlagSet that parses the
+			// arguments, so a flag added to the grammar cannot be missing from
+			// -h (the shared fallback map below was written before them).
+			writeFlagHelp(&out, fs, command, nil)
+			fmt.Fprintf(&out, "\napplying a migration is a write: -confirm must name the database, and -dsn is required with -apply.\nA run with neither -plan nor -workspace with -version only reports what it would do.\n")
 			return out.String()
 		}
 		if strings.HasPrefix(command, "three-element") {
@@ -587,7 +663,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"consumer-impact":                   {"database", "deployment", "version"},
 	"data-linkage":                      {"application", "out", "workspace"},
 	"database-compatibility":            {"application", "deployment", "state"},
-	"database-reconcile":                {"actual", "database", "history", "provider"},
+	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
@@ -610,7 +686,6 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
-	"migration-apply":                   {"allow-destructive", "apply", "confirm", "dsn", "plan"},
 	"migration-fingerprint":             {"database", "version"},
 	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
 	"observed-index":                    {"analysis", "plan", "schema"},
@@ -621,15 +696,20 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
 	"operation-form":                    {"application", "operation", "out", "workspace"},
 	"operations":                        {"application", "out", "workspace"},
+	"operations-manual":                 {"root", "workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
-	"plan-migration":                    {"actual", "database", "plan-out", "provider", "version"},
+	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version"},
 	"provider-capabilities":             {"out"},
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"application", "business-date", "execute", "holidays", "lifecycle", "operation-input", "output-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
-	"validate":                          {},
-	"workbench-model":                   {"analysis", "plan", "schema"},
+	// test-cases parses its own FlagSet before the shared flags, so it reads
+	// none of them.
+	"test-cases":      {},
+	"validate":        {},
+	"workbench-model": {"analysis", "plan", "schema"},
 }

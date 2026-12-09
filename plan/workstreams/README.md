@@ -34,7 +34,9 @@
 - [判断材料: 実行の側をどこで宣言へ繋ぐか](COMPOSITION_CONNECT_POINT_BRIEF_2026-11.md)（6本の実行記録から、宣言→検証→計画→実行の間に繋ぎ目が無い形を示し、C-1 routing.Router・C-2 servicehost・C-3 能力IDの解決・C-4 繋がない、の4案と決める順序を整理する。どれも推薦せず、C-4を正当な選択肢として扱う。決定はGateと成立状況の担当）
 - [上流計画から担当作業への展開](UPSTREAM_BREAKDOWN_2026-09.md)
 - [X-TEA設計を参照する際の代替手順](UPSTREAM_XTEA_DESIGN_FALLBACK_PROTOCOL.md)
-- [TEI自身の設計をCLIで扱うドッグフーディングの実測と課題](TEI_DOGFOODING_CLI_SELF_DESIGN_2026-11.md)（#3149。read-only CLIでTEI自身の設計記述を発見・読取り・検証し、10件の課題を起票対象として整理。現行main `4fd88c2b1` の実行物で再実測し、D-1・D-2・D-4〜D-8 が閉じたことと、D-3・D-9・D-10 が残ることを確認。MCP入口は未実装のため CLI 経路のみ実測）
+- [TEI自身の設計をCLIで扱うドッグフーディングの実測と課題](TEI_DOGFOODING_CLI_SELF_DESIGN_2026-11.md)（#3149。read-only CLIでTEI自身の設計記述を発見・読取り・検証し、10件の課題を起票対象として整理。現行main `4fd88c2b1` の実行物で再実測し、D-1・D-2・D-4〜D-8 が閉じたことと、D-3・D-9・D-10 が残ることを確認。MCP入口は未実装のため CLI 経路のみ実測）。**初期ラウンド（2026-11-08〜11-10）を載せる入口**で、以降は下の2ファイルへ分かれている（パスは変えていない）
+- [TEIドッグフーディング（CLI）のラウンド記録 2026-11](TEI_DOGFOODING_CLI_SELF_DESIGN_ROUNDS_2026-11.md)（[入口](TEI_DOGFOODING_CLI_SELF_DESIGN_2026-11.md) の続き。2026-11-10〜11-29、第49〜112ラウンド）
+- [TEIドッグフーディング（CLI）のラウンド記録 2026-12](TEI_DOGFOODING_CLI_SELF_DESIGN_ROUNDS_2026-12.md)（同上の続き。2026-12-01以降、第112ラウンド〜）
 - [Script/Macroの製品化と実証計画](TEI_SCRIPT_MACRO_PRODUCT_PLAN_2026-11.md)
 - [TEI MVP dogfooding：判断の移管から次世代の自己構築まで](MVP_DOGFOOD_DECISION_TRANSFER_2026-11.md)（既存M0〜M3・AW-0〜3を一つの検査義務と実受入の作業順へ接続。計画・未実証）
 - [理想の利用像を製品の受入へつなぐ計画](PRODUCT_COMPLETION_PLAN.md) |

@@ -308,6 +308,11 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"decide":                                 true, // catalogued; dedicated branch
 		"decisions":                              true, // catalogued; dedicated branch
 		"deployment-status":                      true, // deploymentStatusFlagSet
+		"artifact-status":                        true, // artifactStatusFlagSet
+		"plugin-lock-status":                     true, // pluginLockStatusFlagSet
+		"settings-status":                        true, // settingsStatusFlagSet
+		"source-status":                          true, // sourceStatusFlagSet
+		"lifecycle-status":                       true, // lifecycleStatusFlagSet
 		"inspect":                                true, // catalogued; dedicated branch
 		"inspect-rule-dependencies":              true, // catalogued
 		"knowledge-context":                      true, // catalogued
@@ -319,6 +324,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"messages":                               true, // catalogued
 		"migration-apply":                        true, // migrationApplyFlagSet
 		"target":                                 true, // targetFlagSet
+		"target-readers":                         true, // targetReadersFlagSet
 		"model":                                  true, // model * subcommands parse their own FlagSets
 		"okf-bundle":                             true, // catalogued
 		"operations-timeline":                    true, // operationsTimelineFlagSet

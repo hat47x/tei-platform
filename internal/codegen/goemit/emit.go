@@ -64,6 +64,11 @@ type Rule struct {
 	ComparedType core.CanonicalID
 	// Within supplies the resolved operator and upper-bound type for built-in within.
 	Within *WithinBinding
+	// NonNegative states that this operator rule's selected implementation is
+	// the built-in tei.number.non-negative: the rule accepts zero. The C
+	// target lowers it as its own kind; the Go target resolves it like a
+	// positive rule.
+	NonNegative bool
 	// Presence supplies the resolved operator and built-in presence
 	// implementation of an operator rule that reads whether a value exists.
 	Presence *PresenceBinding

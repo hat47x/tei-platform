@@ -1,6 +1,6 @@
 # reference-order-assist-provider-offline
 
-技術検証用サンプル[`order-assist-provider`](../../reference/order-assist-provider/README.md)の拡張工程7「営業端末でのオフライン見積と同期」と工程8「値引きの承認と外部与信」を、模擬の営業端末、受注側のサーバ、別プロセスの模擬の外部与信、PostgreSQLで実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.5節](../../plan/design/TECH_VALIDATION_SAMPLES_2026-10.md#45-受注入力の補助機能の提供元導入交換と営業端末からの見積値引き承認order-assist-provider)で、複合シナリオC5(同3.3節)を通しの試験として行います。
+技術検証用サンプル[`order-assist-provider`](../../reference/order-assist-provider/README.md)の拡張工程7「営業端末でのオフライン見積と同期」と工程8「値引きの承認と外部与信」を、模擬の営業端末、受注側のサーバ、別プロセスの模擬の外部与信、PostgreSQLで実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.5節](../../plan/design/TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md#45-受注入力の補助機能の提供元導入交換と営業端末からの見積値引き承認order-assist-provider)で、複合シナリオC5(同3.3節)を通しの試験として行います。
 
 この実装はサンプル固有の処理で、`internal/`の基盤には入れていません。規則の実現の版の照合、操作単位の同期、承認対象の版の固定、外部の提供元への冪等キーと補償は、基盤に宣言の手段がないため、ここで最小限に作りました(後述の「基盤の不足」)。工程8は受注の確定サービスへ接続せず、確定へ渡す入力(`oapo.handoff`)までを作ります。工程1〜6の資産と`plugins/`の実装は変更せず、読み込んで呼ぶだけです。
 

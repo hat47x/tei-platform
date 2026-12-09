@@ -91,6 +91,36 @@ type DataElement struct {
 	Relations       []DataRelation  `json:"relations,omitempty"`
 	CompositeKey    []string        `json:"compositeKey,omitempty"`
 	AuthorityLimits []string        `json:"authorityLimits,omitempty"`
+	// Table is the database table that stores this element's rows. An empty field
+	// means the model declares no persistence mapping for this element, and a reader
+	// must then refuse to read rather than guess a name from the identity.
+	Table string `json:"table,omitempty"`
+	// UniqueConstraints are the attribute sets the model states are unique besides the
+	// key. A source can declare uniqueness on a column that is not the primary key, and
+	// without this the row check had no way to know it: the key was the only thing it
+	// could test for uniqueness.
+	UniqueConstraints []UniqueConstraint `json:"uniqueConstraints,omitempty"`
+	// ForeignKeys are the references this element's rows make into another element's
+	// rows. Without this the row check could not tell that a child value has no parent,
+	// so a dangling reference read as ordinary data.
+	ForeignKeys []ForeignKeyConstraint `json:"foreignKeys,omitempty"`
+}
+
+// UniqueConstraint is one declared attribute set that must not repeat.
+type UniqueConstraint struct {
+	// Attributes are the attribute identities that together must be unique.
+	Attributes []string `json:"attributes"`
+}
+
+// ForeignKeyConstraint is one declared reference from this element's rows to another
+// element's rows.
+type ForeignKeyConstraint struct {
+	// Attributes are the attribute identities whose values must exist in the target.
+	Attributes []string `json:"attributes"`
+	// TargetDataID identifies the Data element the values must exist in.
+	TargetDataID string `json:"targetDataId"`
+	// TargetAttributes are the target attributes the values are matched against.
+	TargetAttributes []string `json:"targetAttributes"`
 }
 
 // DataAttribute describes one field of a DataElement.
@@ -100,6 +130,11 @@ type DataAttribute struct {
 	Type     string `json:"type"`
 	Nullable bool   `json:"nullable,omitempty"`
 	Key      bool   `json:"key,omitempty"`
+	// Column is the database column that stores this attribute. An empty field means
+	// the attribute's identity is used as the column name; the derivation states which
+	// names came from an explicit declaration and which fell back to the identity, so a
+	// consumer is never left guessing which it got.
+	Column string `json:"column,omitempty"`
 }
 
 // DataRelation describes a directed or undirected relation between data entities.
@@ -117,6 +152,20 @@ type DataRelation struct {
 	Kind     string `json:"kind"`
 	Directed bool   `json:"directed,omitempty"`
 	Role     string `json:"role,omitempty"`
+	// StorageTable is the table that holds this relation's rows, as the declaration
+	// states it. Empty means the model declares no storage for the relation, and a reader
+	// must not read one rather than guess a name.
+	StorageTable string `json:"storageTable,omitempty"`
+	// StorageColumns are the columns that hold the relation's source attributes. They are
+	// what a read of the relation's rows would select.
+	StorageColumns []RelationStorageColumn `json:"storageColumns,omitempty"`
+}
+
+// RelationStorageColumn is one column of a relation's storage, holding one source
+// attribute of the relation.
+type RelationStorageColumn struct {
+	SourceAttribute string `json:"sourceAttribute"`
+	Column          string `json:"column"`
 }
 
 // FunctionElement is a stable Identity for a function in the Function Model.

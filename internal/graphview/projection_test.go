@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"tei/internal/graphview"
@@ -139,6 +140,98 @@ func TestProjectionReportsTheUnresolvableEdge(t *testing.T) {
 	// The drawn edges are the three declared between shown nodes.
 	if len(projection.Edges) != 3 {
 		t.Fatalf("edges = %d, want 3", len(projection.Edges))
+	}
+}
+
+// The flow figure draws one direction per pair: branching and merging stay,
+// the edge that runs against a shown direction is a back-edge loss.
+func TestFlowFigureKeepsBranchesAndNamesBackEdges(t *testing.T) {
+	graph := modelref.Graph{
+		Schema: "tei.modelref.v0",
+		Nodes: []modelref.Node{
+			{Key: viewKey("a")},
+			{Key: viewKey("b")},
+			{Key: viewKey("c")},
+		},
+		Edges: []modelref.Edge{
+			// A branch out of a and a merge into c are drawn.
+			{From: viewKey("a"), To: viewRef("b"), Relation: "sends"},
+			{From: viewKey("a"), To: viewRef("c"), Relation: "sends"},
+			{From: viewKey("b"), To: viewRef("c"), Relation: "sends"},
+			// b -> a runs against the shown a -> b; it is named, not drawn.
+			{From: viewKey("b"), To: viewRef("a"), Relation: "returns"},
+		},
+	}
+	projection, err := graphview.Project(projectviewRequest(graphview.FigureFlow, graph))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three of the four declared edges share the flow's direction.
+	if len(projection.Edges) != 3 {
+		t.Fatalf("edges = %d, want 3", len(projection.Edges))
+	}
+	counts := graphview.LossCounts(projection)
+	if counts[graphview.LossBackEdge] != 1 {
+		t.Fatalf("losses = %v, want exactly one back-edge", graphview.LossSummary(projection))
+	}
+}
+
+// The state figure draws a statechart: transitions labeled by their event,
+// self-transitions drawn, several different events between the same pair drawn
+// separately. What it refuses is an arc that names no event.
+func TestStateFigureDrawsTransitionsAndNamesEventlessArcs(t *testing.T) {
+	graph := modelref.Graph{
+		Schema: "tei.modelref.v0",
+		Nodes: []modelref.Node{
+			{Key: viewKey("a")},
+			{Key: viewKey("b")},
+		},
+		Edges: []modelref.Edge{
+			// Two different events between the same pair are two transitions.
+			{From: viewKey("a"), To: viewRef("b"), Relation: "submit"},
+			{From: viewKey("a"), To: viewRef("b"), Relation: "cancel"},
+			// A self-transition is legitimate in a statechart.
+			{From: viewKey("b"), To: viewRef("b"), Relation: "retry"},
+			// An arc with no event is not a transition anyone can fire.
+			{From: viewKey("b"), To: viewRef("a"), Relation: ""},
+		},
+	}
+	projection, err := graphview.Project(projectviewRequest(graphview.FigureState, graph))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three transitions are drawn; the eventless arc is named.
+	if len(projection.Edges) != 3 {
+		t.Fatalf("edges = %d, want 3", len(projection.Edges))
+	}
+	counts := graphview.LossCounts(projection)
+	if counts[graphview.LossTransitionWithoutEvent] != 1 {
+		t.Fatalf("losses = %v, want exactly one transition-without-event", graphview.LossSummary(projection))
+	}
+	// Self-transitions and parallel different-event transitions are drawn.
+	// Surface IDs end in the subject ID, so the last path segment names the
+	// state the edge touches.
+	seenSelf, seenSubmit, seenCancel := false, 0, 0
+	for _, edge := range projection.Edges {
+		fromState := edge.From[strings.LastIndex(edge.From, "/")+1:]
+		toState := edge.To[strings.LastIndex(edge.To, "/")+1:]
+		if fromState == toState && edge.Relation == "retry" {
+			seenSelf = true
+		}
+		if fromState == "a" && toState == "b" {
+			switch edge.Relation {
+			case "submit":
+				seenSubmit++
+			case "cancel":
+				seenCancel++
+			}
+		}
+	}
+	if !seenSelf {
+		t.Fatal("the self-transition is not drawn")
+	}
+	if seenSubmit != 1 || seenCancel != 1 {
+		t.Fatalf("parallel different-event transitions drawn = submit %d, cancel %d, want 1 each", seenSubmit, seenCancel)
 	}
 }
 
@@ -309,7 +402,33 @@ func TestEveryLayoutKeepsTheProjectionUnchanged(t *testing.T) {
 	bounds := graphview.Bounds{Width: 600, Height: 400, Padding: 40}
 	for _, layout := range graphview.Layouts {
 		t.Run(layout, func(t *testing.T) {
-			placement, err := graphview.Lay(graphview.LayoutRequest{Projection: projection, Layout: layout, Bounds: bounds})
+			request := graphview.LayoutRequest{Projection: projection, Layout: layout, Bounds: bounds}
+			if layout == "geo" {
+				// The geo layout refuses undeclared spatial meaning, so the
+				// shared property is exercised with the declaration it
+				// requires. a(0,0) b(10,0) c(10,10) into the 520x320 interior
+				// fits at scale 32, offset (140, 40) — inside the bounds.
+				request.Positions = []graphview.DeclaredPosition{
+					{Key: viewKey("a"), X: 0, Y: 0},
+					{Key: viewKey("b"), X: 10, Y: 0},
+					{Key: viewKey("c"), X: 10, Y: 10},
+				}
+				request.CRS = "EPSG:4326"
+				request.AxisOrder = "lat-lon"
+			}
+			if layout == "timeline" {
+				// The timeline layout refuses an undeclared clock, so the
+				// shared property is exercised with the declaration it
+				// requires. a(0) b(10) c(25) into the 520-wide interior fits
+				// at scale 20.8 — inside the bounds.
+				request.Instants = []graphview.DeclaredInstant{
+					{Key: viewKey("a"), At: 0},
+					{Key: viewKey("b"), At: 10},
+					{Key: viewKey("c"), At: 25},
+				}
+				request.Clock = "unix-seconds-utc"
+			}
+			placement, err := graphview.Lay(request)
 			if err != nil {
 				t.Fatal(err)
 			}

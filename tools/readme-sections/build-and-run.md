@@ -23,7 +23,6 @@
 | [`reference-builder-contract-resolution/`](../reference-builder-contract-resolution/) | Builder契約の解決と適用 |
 | [`reference-studio-composition-evidence-7/`](../reference-studio-composition-evidence-7/) | TEI Studioの静的合成を実装外から検査する限定的な黒箱検査器（#1824 / #7） |
 | [`reference-host-acceptance/`](../reference-host-acceptance/) | 暫定のHost Acceptance Storeへ、issuerが署名したDecisionを鍵生成・署名・取込み・失効する参照ツール。効果許可は与えない（#267 / #1121） |
-| [`reference-host-effect-grant/`](../reference-host-effect-grant/) | 開発・検証専用の暫定効果許可（D8）へ、issuerが署名・検証する参照ツール。本番の権限発行ではなく、Evidenceは`provisional-grant`でG2へ数えない |
 | [`reference-host-draft-recovery/`](../reference-host-draft-recovery/) | Hostの外部編集競合・Draft復旧・副作用再送しない境界を合成入力で判定する読取り専用の参照（#1529） |
 | [`reference-deployment-attempt/`](../reference-deployment-attempt/) | 配備試行の参照用起動点 |
 | [`reference-durable-run-golden/`](../reference-durable-run-golden/) | 永続実行記録の期待出力の再現 |
@@ -46,3 +45,4 @@
 | [`reference-access-survey/`](../reference-access-survey/) | `internal/access`を通さずに外部へ触る箇所を**構文木で**数える計器。ファイル・ネットワーク・環境変数の別と、呼び出しの多いディレクトリを出す。数え直せること自体が目的で、**強制の証拠ではない**（`guarded`は「その層を経由する」以上の意味を持たない） |
 | [`reference-plugin-bundle/`](../reference-plugin-bundle/) | 二つの独立プラグインを一つの成果物へ結合し、論理識別子と物理成果物を同一視しないことを確かめる参照試験（#1251） |
 | [`reference-plugin-wasi-smoke/`](../reference-plugin-wasi-smoke/) | 独立プラグインを同一ソースからLinux/amd64とWASIへ構築し、両方の実行結果を比較する試験（#1251） |
+| [`reference-infrastructure-composition/`](../reference-infrastructure-composition/) | 非機能要件シートから決定的な構成案と構成図を作り、AWS・GCP・オンプレミスの対象別にCloudFormation・Terraform・CDK・配備計画の骨格を生成し、既存のCloudFormation・Terraform・オンプレ台帳を`unresolved`と権威限界つきで読み戻す参照スライス。生成器・取り込み器は明示選択で、暗黙の代替をせず、生成物の検証・配備・実測は未実施。TEIの実行時経路とは未接続（[設計](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)） |

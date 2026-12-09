@@ -92,6 +92,17 @@ type DecisionDependency struct {
 	Operator core.CanonicalID
 	// Span is the bytes of the reference.
 	Span Anchor
+	// Takes is the input of THIS decision that the earlier answer feeds, when
+	// the mark states one. It is empty when the mark states only the order.
+	//
+	// The order and the feed are stated in one word of the mark so the table
+	// says which answer it reads, instead of the caller saying it on the
+	// command line (plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md
+	// §67.2 候補B). A dependency without Takes is an order alone: the earlier
+	// decision is decided first, and nothing it answers is offered.
+	Takes string
+	// TakesSpan is where the input is written, for a refusal at its words.
+	TakesSpan Anchor
 }
 
 const (
@@ -224,8 +235,24 @@ func parseDecisionMarkTail(words []MarkdownCell, mark Anchor) ([]DecisionDomain,
 				return nil, "", Anchor{}, nil, cellError(reference, fmt.Sprintf("decision %s is named more than once after; one decision is applied after another once", operator))
 			}
 			seenDecisions[operator] = true
-			afters = append(afters, DecisionDependency{Operator: operator, Span: reference.Anchor})
+			dependency := DecisionDependency{Operator: operator, Span: reference.Anchor}
 			i += 2
+			// The mark may state which input of this decision the earlier
+			// answer feeds: `after sales.rate takes band`. The order alone is
+			// still read when no input is stated.
+			if i < len(words) && words[i].Text == "takes" {
+				if i+1 >= len(words) {
+					return nil, "", Anchor{}, nil, cellError(words[i], "takes names the input the earlier answer feeds: takes <input>")
+				}
+				input := words[i+1]
+				if _, err := core.ParseLocalName(input.Text); err != nil {
+					return nil, "", Anchor{}, nil, cellError(input, fmt.Sprintf("input %q is not a usable input name: %v", input.Text, err))
+				}
+				dependency.Takes = input.Text
+				dependency.TakesSpan = input.Anchor
+				i += 2
+			}
+			afters = append(afters, dependency)
 		case "answers":
 			if answerKind != "" {
 				return nil, "", Anchor{}, nil, cellError(words[i], "the answer kind is stated more than once; one table has one answer kind")

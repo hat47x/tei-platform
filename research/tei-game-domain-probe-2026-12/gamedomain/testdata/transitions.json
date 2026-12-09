@@ -1,0 +1,34 @@
+[
+  {
+    "transitionId": "tr-001",
+    "actorId": "player",
+    "fromTick": 0,
+    "toTick": 40,
+    "fromMode": "walk",
+    "toMode": "run"
+  },
+  {
+    "transitionId": "tr-002",
+    "actorId": "player",
+    "fromTick": 40,
+    "toTick": 41,
+    "fromMode": "run",
+    "toMode": "walk"
+  },
+  {
+    "transitionId": "tr-003",
+    "actorId": "dog",
+    "fromTick": 0,
+    "toTick": 40,
+    "fromMode": "idle",
+    "toMode": "idle"
+  },
+  {
+    "transitionId": "tr-004",
+    "actorId": "player",
+    "fromTick": 90,
+    "toTick": 60,
+    "fromMode": "idle",
+    "toMode": "run"
+  }
+]

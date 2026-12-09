@@ -135,7 +135,7 @@ type ChannelProjection struct {
 
 `unsupported` は空の結果ではなく、理由と、引き渡すスロット名を持つ。読み手は「この操作は音声から駆動できない」と「この操作は存在しない」を区別できる。
 
-## 6.1 会話の手順も契約から導く（ターン計画）
+### 6.1 会話の手順も契約から導く（ターン計画）
 
 チャネルの対応可否だけでは、入口を実際に動かせない。**どの値を、どの順に尋ね、いつ確認し、何を報告するか**が要る。これも入口ごとに書くと、問題1・2が戻る。そこで同じチャネルから**ターン計画**（`tei.operations.dialogue-turn-plan/v0`）を導く。
 
@@ -151,7 +151,7 @@ type ChannelProjection struct {
 
 **unsupportedチャネルには計画を作らない。** 送れないもののために入力を集めさせない。`-dialogue-channel voice`で明細付き一括保存を指定すると、実CLIでは`channel "voice" cannot drive ...: a voice channel cannot supply detail_digest, enrollments; use the screen for those slots`で停止する。
 
-## 6.2 生の値をスロットへ束縛する
+### 6.2 生の値をスロットへ束縛する
 発話やフォームから来た生の値は、そのまま実行入力にはならない。**スロットの宣言に照らして受け入れるか拒否するか**を返す（`tei.operations.dialogue-binding/v0`）。
 
 | 条件 | 結果 |
@@ -168,7 +168,7 @@ type ChannelProjection struct {
 
 **尋ねていないスロットへの答えはエラー。** `nextDialogueTurn`は、計画に無いスロット名を無視せず拒否する。誰も尋ねていない答えを保持すると、別のスロットへ束縛されたことになる。
 
-## 6.3 入口が起動時に読む索引（アプリケーション単位）
+### 6.3 入口が起動時に読む索引（アプリケーション単位）
 
 操作一件のチャネルだけでは、対話入口を起動できない。人はまず発話し、そのあとに操作が決まる。ところが操作一件の導出は**操作IDを引数に要求する**ので、「何が言えるか」を先に知る手段が無かった。
 
@@ -252,7 +252,7 @@ examples/xtea-lowcode/applications/order-entry/patterns/order-record.tei
 
 Command Patternの宣言が無い能力は、そもそもCLIから実行できない。その場合は対応表を返さず、`cli`の対応可否が`unsupported`になる。
 
-## 7.1 会話の状態を持ち、実行入力まで渡す
+### 7.1 会話の状態を持ち、実行入力まで渡す
 
 チャネル・ターン計画・値の束縛が揃っても、**集めた値をどの名前で実行経路へ渡すか**を持つ状態が無ければ、入口は自前で集めるしかない。そこで会話の状態（`tei.operations.dialogue-session/v0`）を導く。
 
@@ -284,7 +284,7 @@ roster.read.school.class / natural-language
 
 **起動時索引（§6.3）の各項目も対応表を運ぶ。** 索引から起動した呼び手が、値をCLIへ渡す名前を知るためにもう一度チャネルを導出し直さずに済む。
 
-## 7.2 五つの入口が同じ契約から導かれることの実測
+### 7.2 五つの入口が同じ契約から導かれることの実測
 
 「共通化」は、五つの入口が**同じ操作集合を知り、制約の分だけ違う**ことで確かめる。参照Workspace（`reference/model-driven-pattern`、application `roster`、導出25操作）で測った。**§7.6（command pattern の要否）の修正後に再測した値である。**
 
@@ -317,7 +317,7 @@ $ tei view -pattern roster.class_roster -format json
 
 **この種の過剰拒否は、入口の実装ではなく導出の誤りである。** 導出が「実行できない」と言えば、入口は正しく従ってしまう。だから整合を測る試験を置く（§9）。
 
-## 7.3 型定義も一つの読み方にそろえる
+### 7.3 型定義も一つの読み方にそろえる
 
 **宣言された型（`type AttemptCount from std.integer` など、primitiveへの別名）は、入口ごとに解決の仕方が違った。** これは実測で見つけた共通化の欠落である。
 
@@ -337,7 +337,7 @@ $ tei view -pattern roster.class_roster -format json
 
 受入は `TestEveryChannelReadsTheSameTypeDefinition`（`internal/operations/probe_type_shape_test.go`）。宣言型が `std.integer` の別名である属性について、画面のcontrolが `number` になり、音声が `forty` を拒否して `3` を受理することを、3入口を同じWorldから導出して確かめる。`TestTheDeclaredTypeStaysTheDeclaredType` は解決が**別名を置き換えない**ことを固定する（置き換えるとWorkspaceの語彙が消える）。
 
-## 7.4 読み取りが使う画面（pattern）も宣言から名指す
+### 7.4 読み取りが使う画面（pattern）も宣言から名指す
 
 読み取りは `tei view -pattern <id>` で走り、能力を必要としない（§7.2）。しかしチャネル導出は当初、`cli`の名前に `<pattern>` というプレースホルダーを置き、理由に「どのpatternで読むかは呼び手の選択」と書いていた。**これは共通化の残りだった。** Workspaceは既に、どのpatternがどのDataを読むかを宣言している:
 
@@ -357,7 +357,7 @@ reference/model-driven-pattern/workspace/applications/roster/patterns/ranked-stu
 
 受入は `TestTheCLIProjectionNamesTheDeclaredReadingPatterns`・`TestTheCLIProjectionReadsThroughThePatternName`・`TestAReadWithoutADeclaredPatternSaysSo`（`internal/operations/dialogue_view_patterns_test.go`）。
 
-## 7.5 実行後の報告の言葉も契約から読む
+### 7.5 実行後の報告の言葉も契約から読む
 
 ターン計画は `report:<outcome>` を持つ（§6.1）が、**入口が実行後に「何と言えばよいか」を読む道が無かった。** セッションは確認済み入力で止まり、実行は既存経路が持つ。実行の答え（`created`・`duplicate` など）を入口が受け取った後、その言葉を契約から読むAPIが要る。
 
@@ -376,7 +376,7 @@ $ reference-dialogue-ui ... -say "school.student を登録" \
 
 未完了では `the conversation is not complete; score is still to answer` で停止する。**これは実音声・実NLU・実実行の観測ではなく、導出された言葉の往復である。**
 
-## 7.6 書込みの実行経路（command pattern）も宣言から確かめる
+### 7.6 書込みの実行経路（command pattern）も宣言から確かめる
 
 書込みの `cli` 投影は、**能力が束縛されていれば** `tei view -command <capability>` を名指していた。しかし実測すると、`tei view -command` は能力を**宣言された command pattern を通じて**走らせる（`view -command requires -pattern`）:
 

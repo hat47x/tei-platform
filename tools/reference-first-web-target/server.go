@@ -11,6 +11,8 @@ import (
 
 	"tei/internal/messagedecl"
 	"tei/internal/messageresolve"
+	"tei/internal/settingmaint"
+	"tei/internal/settingsop"
 )
 
 const webTargetServerHasPresentation = true
@@ -35,6 +37,13 @@ type webTargetServer struct {
 	// delegatedTextStore reads the operator's current text for a delegated
 	// column. It is nil when no store is supplied.
 	delegatedTextStore messageresolve.Store
+	// settingSheet is the one operation-owned sheet the maintenance screen
+	// serves. It is nil when the design declares none, and the screen route is
+	// then not registered.
+	settingSheet *settingsop.Sheet
+	// settingStore is the deployment's write-side store. It is nil when the
+	// deployment supplies none; the screen then renders read-only.
+	settingStore settingmaint.Store
 }
 
 // applicationBound is implemented by every scenario runner. The server refuses to start when a
@@ -67,6 +76,14 @@ func withMessageDeclarations(tables []messagedecl.Table) webTargetOption {
 // column's current wording replaces the design's initial text.
 func withDelegatedTextStore(store messageresolve.Store) webTargetOption {
 	return func(s *webTargetServer) { s.delegatedTextStore = store }
+}
+
+// withSettingMaintenance attaches the operation-owned sheet and the
+// deployment's write-side store, so the maintenance screen serves it. A nil
+// store renders the screen read-only: an operator sees the declarations and
+// the current values, and every form is disabled.
+func withSettingMaintenance(sheet *settingsop.Sheet, store settingmaint.Store) webTargetOption {
+	return func(s *webTargetServer) { s.settingSheet = sheet; s.settingStore = store }
 }
 
 func requireApplicationMatch(kind string, runner any, want string) error {
@@ -133,6 +150,17 @@ func (s *webTargetServer) Handler() http.Handler {
 	mux.HandleFunc("/manifest.json", s.handleManifest)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/messages/text", s.handleDisplayText)
+	// The maintenance screen serves only when the design declares an
+	// operation-owned sheet; without one there is nothing to maintain, and the
+	// route answering would invent a screen for nothing.
+	if s.settingSheet != nil {
+		mux.HandleFunc("/settings/maintenance", s.handleSettingMaintenance)
+	}
+	// The comparison read serves only when the deployment attached a store: a
+	// read with no store would answer nothing and call it current.
+	if s.settingSheet != nil && s.settingStore != nil {
+		mux.HandleFunc("/settings/current", s.handleSettingsCurrent)
+	}
 
 	registerCombinedScenarioRoutes(mux, s)
 	return mux

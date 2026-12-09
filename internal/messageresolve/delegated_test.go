@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // settingsopMapStore is a settingsop.Store over a fixed map, adapted to this
@@ -14,7 +14,7 @@ import (
 type settingsopMapStore map[string]string
 
 // Lookup implements settingsop.Store.
-func (m settingsopMapStore) Lookup(sheet core.CanonicalID, name string) (string, bool, error) {
+func (m settingsopMapStore) Lookup(sheet identity.CanonicalID, name string) (string, bool, error) {
 	text, ok := m[name]
 	return text, ok, nil
 }
@@ -106,7 +106,7 @@ func TestCurrentTextRefusesAnUnknownSheet(t *testing.T) {
 // A store error is refused without forwarding the store's text, which may
 // contain a value.
 func TestCurrentTextRefusesAStoreErrorWithoutLeaking(t *testing.T) {
-	store := StoreFunc(func(core.CanonicalID, core.CanonicalID, string) (string, bool, error) {
+	store := StoreFunc(func(identity.CanonicalID, identity.CanonicalID, string) (string, bool, error) {
 		return "", false, &storeError{message: "dial tcp password=hunter2 failed"}
 	})
 	_, err := CurrentText(delegatedTables(), "sales.messages", "sales.conflict", "ja", store)
@@ -223,4 +223,116 @@ func TestSettingsopSheetStorePrefixesMessageTexts(t *testing.T) {
 	if _, ok, _ := store.LookupText("sales.messages", "sales.conflict", "ko"); ok {
 		t.Fatal("a stated language was reported as present")
 	}
+}
+
+// reviewDisplayStore is a store that tracks the approval of each cell, so the
+// review-state tests can name real approved and unapproved columns.
+type reviewDisplayStore struct {
+	texts    map[string]string
+	approved map[string]bool
+}
+
+func (s *reviewDisplayStore) LookupText(sheet, message identity.CanonicalID, language string) (string, bool, error) {
+	text, ok := s.texts[language]
+	return text, ok, nil
+}
+
+func (s *reviewDisplayStore) Approved(sheet, message identity.CanonicalID, language string) (bool, bool, error) {
+	approved, ok := s.approved[language]
+	return approved, ok, nil
+}
+
+// An approved change is shown: the operator's wording replaces the design's
+// initial text.
+func TestCurrentTextShowsAnApprovedChange(t *testing.T) {
+	store := &reviewDisplayStore{
+		texts:    map[string]string{"ja": "先に更新した人がいます"},
+		approved: map[string]bool{"ja": true},
+	}
+	text, err := CurrentText(delegatedTables(), "sales.messages", "sales.conflict", "ja", store)
+	if err != nil {
+		t.Fatalf("the approved change was refused: %v", err)
+	}
+	if text.Text != "先に更新した人がいます" || !text.IsDelegated {
+		t.Fatalf("text=%+v", text)
+	}
+}
+
+// An unapproved change is a proposal: it never reaches the display, and the
+// design's initial text is served instead.
+func TestCurrentTextKeepsAnUnapprovedChangeFromTheDisplay(t *testing.T) {
+	store := &reviewDisplayStore{
+		texts:    map[string]string{"ja": "レビュー前の仮の文面"},
+		approved: map[string]bool{"ja": false},
+	}
+	text, err := CurrentText(delegatedTables(), "sales.messages", "sales.conflict", "ja", store)
+	if err != nil {
+		t.Fatalf("the unapproved change was refused: %v", err)
+	}
+	// No operator text is returned: the caller serves the design's initial text.
+	if text.Text != "" || !text.IsDelegated {
+		t.Fatalf("text=%+v, want the delegated-but-empty answer", text)
+	}
+}
+
+// A store that tracks no approval for a column treats its stored text as
+// approved: the review state is optional, not a second gate every cell must
+// pass.
+func TestCurrentTextTreatsAnUnreviewedColumnAsApproved(t *testing.T) {
+	store := &reviewDisplayStore{
+		texts:    map[string]string{"ja": "先に更新した人がいます"},
+		approved: map[string]bool{},
+	}
+	text, err := CurrentText(delegatedTables(), "sales.messages", "sales.conflict", "ja", store)
+	if err != nil {
+		t.Fatalf("the unreviewed text was refused: %v", err)
+	}
+	if text.Text != "先に更新した人がいます" {
+		t.Fatalf("text=%q, want the operator's wording", text.Text)
+	}
+}
+
+// A store that does not track the approval at all keeps showing its texts, so
+// adding the review interface is opt-in per store.
+func TestCurrentTextKeepsWorkingWithoutAReviewStore(t *testing.T) {
+	store := settingsopSheetStore{store: settingsopMapStore{
+		"sales.conflict@ja": "先に更新した人がいます",
+	}}
+	text, err := CurrentText(delegatedTables(), "sales.messages", "sales.conflict", "ja", store)
+	if err != nil {
+		t.Fatalf("the plain store was refused: %v", err)
+	}
+	if text.Text != "先に更新した人がいます" {
+		t.Fatalf("text=%q", text.Text)
+	}
+}
+
+// A review-state read failure stops the display, like a store read failure:
+// silently showing the design's text would hide the operator's correction.
+func TestCurrentTextRefusesAReviewReadFailure(t *testing.T) {
+	store := &failingReviewStore{failApproved: true}
+	_, err := CurrentText(delegatedTables(), "sales.messages", "sales.conflict", "ja", store)
+	if err == nil {
+		t.Fatal("a review-state read failure was accepted")
+	}
+	if !strings.Contains(err.Error(), string(FailureReadFailed)) {
+		t.Fatalf("error=%q", err)
+	}
+	if !strings.Contains(err.Error(), "review state") {
+		t.Fatalf("error=%q does not name the review state", err)
+	}
+}
+
+// failingReviewStore fails only the approval read.
+type failingReviewStore struct{ failApproved bool }
+
+func (s *failingReviewStore) LookupText(identity.CanonicalID, identity.CanonicalID, string) (string, bool, error) {
+	return "先に更新した人がいます", true, nil
+}
+
+func (s *failingReviewStore) Approved(identity.CanonicalID, identity.CanonicalID, string) (bool, bool, error) {
+	if s.failApproved {
+		return false, false, &storeError{message: "review table locked"}
+	}
+	return true, false, nil
 }

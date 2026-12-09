@@ -20,7 +20,9 @@ import (
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/periodstate"
+	"tei/internal/permission"
 	"tei/internal/runlog"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -126,6 +128,26 @@ type runPlanInputs struct {
 	// identifies the run, an input is what the operation is called with. One
 	// name can serve both when the caller repeats it under both spellings.
 	OperationInputs []string
+	// StoreDSN, when set with -execute, names the real PostgreSQL database the
+	// declared effects are applied to, through the general store unit
+	// (internal/saveunit). Without it the run applies the effects to the
+	// in-memory reference only, and the answer says durability: none.
+	StoreDSN string
+	// StoreConfirm is the disposable-database confirmation (-store-confirm):
+	// the name of the database StoreDSN points at. A write to a real database
+	// runs only when the caller named the exact database twice (DSN and
+	// confirmation), so a mistyped DSN cannot write somewhere unintended.
+	StoreConfirm string
+	// GrantEnv is the environment whose declared permission grants authorize
+	// the run (-grant-env). The environment is the declaration a host
+	// approved; the run carries no credential of its own. Without it the run
+	// keeps the reference authorizer, which is the read-only path.
+	GrantEnv string
+	// Breakpoints are the operations the run must stop before (-breakpoint,
+	// repeatable). The caller who named them is attending the run, so they
+	// apply as breakpoints rather than refusals, and resuming the same run key
+	// continues after the stop.
+	Breakpoints []string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -248,6 +270,22 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		if strings.TrimSpace(inputs.Application) == "" {
 			return resultInvalidArgument(out, "run-plan", "-execute requires -application; a plan names capabilities, and the command boundary needs the application that serves them")
 		}
+		// A real database is opt-in and confirmed twice: the DSN names it and
+		// -store-confirm repeats the name. Either missing or disagreeing means
+		// the run stays on the in-memory reference, because a mistyped DSN must
+		// not turn "reference run" into "wrote somewhere unintended".
+		storeExecutor, err := runPlanStoreExecutor(loaded.World, inputs.StoreDSN, inputs.StoreConfirm)
+		if err != nil {
+			return resultInvalidArgument(out, "run-plan", err.Error())
+		}
+		// Authorization is an explicit choice: -grant-env names the environment
+		// whose declared grants this run runs under. Without it the run keeps
+		// the reference authorizer, which allows everything and says so — the
+		// shape a reference execution has always used.
+		authorizer, authErr := runPlanAuthorizer(loaded.World, inputs.GrantEnv)
+		if authErr != nil {
+			return resultInvalidArgument(out, "run-plan", authErr.Error())
+		}
 		run, runErr := runPlanExecute(runPlanExecuteInputs{
 			World:         loaded.World,
 			Plan:          plan,
@@ -256,16 +294,24 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			Application:   core.CanonicalID(strings.TrimSpace(inputs.Application)),
 			Journal:       journal,
 			Preconditions: preconditions,
+			Executor:      storeExecutor,
+			Authorizer:    authorizer,
 			Binding: runlog.Binding{
 				PlanRevision:   planRevision,
 				SourceRevision: sourceFingerprint,
 			},
-			Resolve: runPlanResolver(inputs.LifecyclePath),
+			Resolve:     runPlanResolver(inputs.LifecyclePath),
+			Breakpoints: inputs.Breakpoints,
 		})
 		if runErr != nil {
 			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
 		}
 		body.Run = &run
+		if storeExecutor != nil {
+			body.Run.Durability = "real-postgres"
+		} else {
+			body.Run.Durability = "none"
+		}
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
 }
@@ -280,8 +326,21 @@ type runPlanExecuteInputs struct {
 	Application   core.CanonicalID
 	Journal       execution.Journal
 	Preconditions execution.PreconditionFunc
-	Binding       runlog.Binding
-	Resolve       execution.StepResolver
+	// Breakpoints are the operations the run must stop before. The caller
+	// who named them is attending the run, so they apply as breakpoints
+	// rather than refusals, and resuming the same run key continues after
+	// the stop.
+	Breakpoints []string
+	// Executor, when set, replaces the reference executor. A run that names a
+	// real database brings the store executor here; a reference run leaves it
+	// nil and the reference executor is used.
+	Executor command.Executor
+	// Authorizer, when set, replaces the reference authorizer. A run that
+	// names a grant environment brings the grant authorizer here; a reference
+	// run leaves it nil and the reference authorizer is used.
+	Authorizer command.Authorizer
+	Binding    runlog.Binding
+	Resolve    execution.StepResolver
 }
 
 // runPlanExecute runs the plan through the command boundary with the reference
@@ -292,10 +351,18 @@ type runPlanExecuteInputs struct {
 // record behind, so a later caller can tell the attempt happened.
 func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error) {
 	commands := execution.NewPlanCommands(inputs.World, inputs.Application)
+	executor := inputs.Executor
+	if executor == nil {
+		executor = command.ReferenceExecutor{World: inputs.World}
+	}
+	authorizer := inputs.Authorizer
+	if authorizer == nil {
+		authorizer = command.ReferenceAuthorizer{}
+	}
 	invoker := command.Invoker{
 		World:      inputs.World,
-		Executor:   command.ReferenceExecutor{World: inputs.World},
-		Authorizer: command.ReferenceAuthorizer{},
+		Executor:   executor,
+		Authorizer: authorizer,
 		UnitOfWork: &command.MemoryUnitOfWork{},
 	}
 	decision, steps, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{
@@ -306,6 +373,7 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 		Invoker:       invoker,
 		Journal:       inputs.Journal,
 		Preconditions: inputs.Preconditions,
+		Breakpoints:   breakpointList(inputs.Breakpoints),
 		Binding:       inputs.Binding,
 		Resolve:       inputs.Resolve,
 	})
@@ -314,6 +382,120 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 	}
 	return execution.PlanRunResult{Decision: decision, Steps: steps}, nil
 }
+
+// breakpointList parses the -breakpoint flags into the runner's Breakpoints.
+// Each flag names one operation; the list is the set of stops in declaration
+// order. An empty list is no breakpoints, which is the behaviour every run
+// already had.
+func breakpointList(named []string) execution.Breakpoints {
+	if len(named) == 0 {
+		return nil
+	}
+	out := make(execution.Breakpoints, 0, len(named))
+	for _, name := range named {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			out = append(out, core.CanonicalID(trimmed))
+		}
+	}
+	return out
+}
+
+// runPlanStoreExecutor builds the store executor for a real database, or nil
+// for the in-memory reference run. The confirmation is the database's own name:
+// the DSN is parsed, its database is compared with the confirmation, and a
+// mismatch is refused before any connection is made — a mistyped DSN must not
+// decide where a write lands.
+func runPlanStoreExecutor(world ir.World, dsn, confirm string) (command.Executor, error) {
+	dsn = strings.TrimSpace(dsn)
+	confirm = strings.TrimSpace(confirm)
+	if dsn == "" && confirm == "" {
+		return nil, nil
+	}
+	if dsn == "" || confirm == "" {
+		return nil, fmt.Errorf("-store-dsn and -store-confirm must be given together: a real database write needs both the address and the name it is confirmed by")
+	}
+	parsed, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	parsed.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var actual string
+	if err := parsed.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	if actual != confirm {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-confirm %q does not name the database the DSN points at (%q); refusing to write", confirm, actual)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(world)
+	if err != nil {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	store, err := saveunit.NewPostgresStore(parsed, worldSemanticsAdapter{world: world}, mappings)
+	if err != nil {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	// The connection stays open: the executor holds it for every step of the
+	// run. It is closed when the process exits, which is the CLI's lifetime;
+	// a long-lived host builds its own executor through the same packages.
+	return command.PostgresDataExecutor{World: world, Store: store}, nil
+}
+
+// runPlanAuthorizer builds the run's authorizer from a named environment's
+// declared grants. The requirement side comes from the World's plugins: a
+// capability whose declared permissions the environment does not cover is
+// refused before it runs, not discovered by a failed write. A capability that
+// declares no permissions is refused too — silence is not a grant.
+//
+// An empty environment name keeps the reference authorizer, which allows every
+// call and says so. That is the reference run's shape; naming an environment
+// is what turns the run into one that answers to a declaration.
+func runPlanAuthorizer(world ir.World, environment string) (command.Authorizer, error) {
+	if strings.TrimSpace(environment) == "" {
+		return nil, nil
+	}
+	envID := core.CanonicalID(strings.TrimSpace(environment))
+	found := false
+	for _, env := range world.Environments {
+		if env.ID == envID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("-grant-env %s names no declared environment", environment)
+	}
+	return command.GrantAuthorizer{
+		Declared: declaredPermissions(world),
+		Grants:   execution.GrantsFromEnvironment(world, envID),
+	}, nil
+}
+
+// declaredPermissions keys every plugin-provided capability's declared
+// permissions by capability identity, for the grant authorizer's requirement
+// side.
+func declaredPermissions(world ir.World) map[core.CanonicalID][]permission.Spec {
+	declared := map[core.CanonicalID][]permission.Spec{}
+	for _, definition := range world.Plugins {
+		for _, capability := range definition.Provides {
+			declared[capability.ID] = append([]permission.Spec(nil), capability.Permissions...)
+		}
+	}
+	return declared
+}
+
+// worldSemanticsAdapter exposes the loaded World's semantics to the store, the
+// same adapter the command package's own tests use.
+type worldSemanticsAdapter struct {
+	world ir.World
+}
+
+func (w worldSemanticsAdapter) Semantics() []semantic.Namespace { return w.world.Semantics }
 
 // runPlanObservation reads what the journal recorded for one run key.
 //

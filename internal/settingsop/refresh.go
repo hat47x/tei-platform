@@ -32,12 +32,12 @@ import (
 	"sort"
 	"time"
 
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // Due is one sheet's next-read schedule.
 type Due struct {
-	Sheet core.CanonicalID
+	Sheet identity.CanonicalID
 	Mode  ReadMode
 	// At is when the next read is due. It is the zero time for a mode that
 	// never re-reads on its own.
@@ -89,17 +89,17 @@ type DueSchedule struct {
 	// scheduled.
 	Earliest time.Time
 	// Sheets are the sheets due at Earliest, in a stable order.
-	Sheets []core.CanonicalID
+	Sheets []identity.CanonicalID
 	// Unschedulable names sheets whose mode has no wall-clock cadence. They are
 	// reported rather than dropped, so a driver can say why it does not poll
 	// them.
-	Unschedulable []core.CanonicalID
+	Unschedulable []identity.CanonicalID
 }
 
 // DueAll reports the next read schedule across every read in result.
 func DueAll(result Result) DueSchedule {
 	var schedule DueSchedule
-	byTime := map[time.Time][]core.CanonicalID{}
+	byTime := map[time.Time][]identity.CanonicalID{}
 	for _, read := range result.Reads {
 		due := DueFor(read, read.ReadAt)
 		if !due.ReReads {
@@ -173,8 +173,8 @@ func FreshnessFor(read Read, now time.Time) (Disposition, StalenessReport) {
 // One Refuse anywhere makes the whole disposition Refuse: a caller that
 // computed a result from a mix of fresh and exhausted values would be
 // publishing a number no single read supports.
-func FreshnessAll(result Result, now time.Time) (Disposition, map[core.CanonicalID]StalenessReport) {
-	reports := map[core.CanonicalID]StalenessReport{}
+func FreshnessAll(result Result, now time.Time) (Disposition, map[identity.CanonicalID]StalenessReport) {
+	reports := map[identity.CanonicalID]StalenessReport{}
 	worst := Use
 	rank := map[Disposition]int{Use: 0, ReadOnce: 0, ReRead: 1, Refuse: 2}
 	for _, read := range result.Reads {

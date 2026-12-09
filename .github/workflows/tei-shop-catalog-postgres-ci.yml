@@ -88,6 +88,18 @@ jobs:
             cmd/tei/shop_order_view_pg_test.go \
             cmd/tei/shop_order_history_pg_test.go \
             cmd/tei/shop_order_history_dom_test.go \
+            cmd/tei/shop_order_history_xlsx_test.go \
+            cmd/tei/shop_product_detail_pg_test.go \
+            cmd/tei/shop_product_detail_dom_test.go \
+            cmd/tei/shop_catalog_pager_pg_test.go \
+            cmd/tei/shop_catalog_orderable_pg_test.go \
+            cmd/tei/shop_catalog_search_pg_test.go \
+            cmd/tei/shop_catalog_search_dom_test.go \
+            cmd/tei/shop_catalog_xlsx_test.go \
+            cmd/tei/shop_category_list_pg_test.go \
+            cmd/tei/shop_category_list_dom_test.go \
+            cmd/tei/shop_product_rules_dom_test.go \
+            cmd/tei/shop_catalog_list_dom_test.go \
             cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_html.go \
             cmd/tei/cli_view_browse_text.go \
@@ -126,7 +138,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/shop-catalog-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$' \
+            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$|^TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres$|^TestShopProductDetailReadsRealPostgresThroughTheProductCLI$|^TestShopCatalogPagesThroughTheListedProducts$|^TestShopCatalogTellsTheVisitorWhatCanBeOrdered$|^TestShopCatalogSearchesByNameThroughTheProductCLI$|^TestShopCatalogWorkbookCarriesTheListedProductsFromRealPostgres$|^TestShopCategoryListReadsRealPostgresThroughTheProductCLI$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -144,7 +156,14 @@ jobs:
             TestShopCatalogReadsRealPostgresThroughTheProductCLI \
             TestShopOrderRecordReadsRealPostgresThroughTheProductCLI \
             TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres \
-            TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI; do
+            TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI \
+            TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres \
+            TestShopProductDetailReadsRealPostgresThroughTheProductCLI \
+            TestShopCatalogPagesThroughTheListedProducts \
+            TestShopCatalogTellsTheVisitorWhatCanBeOrdered \
+            TestShopCatalogSearchesByNameThroughTheProductCLI \
+            TestShopCatalogWorkbookCarriesTheListedProductsFromRealPostgres \
+            TestShopCategoryListReadsRealPostgresThroughTheProductCLI; do
             grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
           done
           echo "public shop catalog read real-PostgreSQL: PASS"
@@ -162,6 +181,76 @@ jobs:
           fi
           grep -q -- '--- PASS: TestShopOrderHistoryPageShowsTheReceiptInARealBrowser' "$domlog"
           echo "shop order history page observed in a real browser: PASS"
+          # The product page the CLI renders from that same database, opened in
+          # a real browser at both widths. A skip here would mean the browser
+          # never ran; the step rejects it instead of counting it as a pass.
+          pdlog="$RUNNER_TEMP/shop-product-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopProductDetailPageShowsTheProductInARealBrowser$' \
+            ./cmd/tei | tee "$pdlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$pdlog"; then
+            echo "the product page observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$pdlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopProductDetailPageShowsTheProductInARealBrowser' "$pdlog"
+          echo "shop product detail page observed in a real browser: PASS"
+          # The search page the CLI renders from that same database, opened in
+          # a real browser at both widths. A skip here would mean the browser
+          # never ran; the step rejects it instead of counting it as a pass.
+          splog="$RUNNER_TEMP/shop-search-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopCatalogSearchPageShowsTheFoundProductsInARealBrowser$' \
+            ./cmd/tei | tee "$splog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$splog"; then
+            echo "the search page observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$splog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopCatalogSearchPageShowsTheFoundProductsInARealBrowser' "$splog"
+          echo "shop catalog search page observed in a real browser: PASS"
+          # The category page the CLI renders from that same database, opened in
+          # a real browser at both widths. A skip here would mean the browser
+          # never ran; the step rejects it instead of counting it as a pass.
+          catlog="$RUNNER_TEMP/shop-category-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopCategoryListPageShowsTheChoicesInARealBrowser$' \
+            ./cmd/tei | tee "$catlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$catlog"; then
+            echo "the category page observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$catlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopCategoryListPageShowsTheChoicesInARealBrowser' "$catlog"
+          echo "shop category list page observed in a real browser: PASS"
+          # The product rule answers the CLI renders from that same database,
+          # opened in a real browser. A skip here would mean the browser never
+          # ran; the step rejects it instead of counting it as a pass.
+          prlog="$RUNNER_TEMP/shop-product-rules-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopProductPageCarriesTheRuleAnswersInARealBrowser$' \
+            ./cmd/tei | tee "$prlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$prlog"; then
+            echo "the product rule answer observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$prlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopProductPageCarriesTheRuleAnswersInARealBrowser' "$prlog"
+          echo "shop product rule answers observed in a real browser: PASS"
+          # The catalog list the CLI renders from that same database, opened in
+          # a real browser at both widths. A skip here would mean the browser
+          # never ran; the step rejects it instead of counting it as a pass.
+          clllog="$RUNNER_TEMP/shop-catalog-list-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopCatalogListPageShowsEveryListedProductInARealBrowser$' \
+            ./cmd/tei | tee "$clllog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$clllog"; then
+            echo "the catalog list observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$clllog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopCatalogListPageShowsEveryListedProductInARealBrowser' "$clllog"
+          echo "shop catalog list page observed in a real browser: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash

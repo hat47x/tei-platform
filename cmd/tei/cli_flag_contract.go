@@ -39,8 +39,8 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
-	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest"},
+	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package"},
+	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys"},
 	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint"},
 	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment"},
 	"plugin-catalog-search":        {"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
@@ -53,17 +53,18 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"external-candidates":          {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                      {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies":    {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-issued-at"},
+	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-template-place", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
 	"trace": {
 		"workspace", "scope", "subject-kind", "subject-id",
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
-	"workspace-files": {"workspace"},
-	"recipes":         {"workspace", "application"},
-	"settings-sheets": {"workspace"},
-	"messages":        {"workspace"},
-	"source-index":    {"workspace", "subject-kind", "subject-id"},
-	"okf-bundle":      {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts"},
+	"workspace-files":   {"workspace"},
+	"recipes":           {"workspace", "application"},
+	"settings-sheets":   {"workspace"},
+	"messages":          {"workspace"},
+	"source-index":      {"workspace", "subject-kind", "subject-id"},
+	"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
+	"operations-manual": {"root", "workspace"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
 		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",
@@ -81,7 +82,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
 	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
-	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "from", "to", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
+	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
 	"decide":        {"workspace", "operator", "values", "records", "format"},
@@ -90,7 +91,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"requirements":  {"workspace", "world"},
 	"run-plan": {
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
-		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input",
+		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env",
 	},
 	"plugin-lock":         {"workspace", "world", "environment"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
@@ -124,6 +125,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"trace":                                  {},
 	"source-index":                           {},
 	"okf-bundle":                             {},
+	"operations-manual":                      {},
 	"workspace-files":                        {},
 	"recipes":                                {},
 	"settings-sheets":                        {},
@@ -134,7 +136,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"plugin-runtime-plan":                    {},
 	"plugin-inventory":                       {},
 	"plugin-plan":                            {},
-	"plugin-package-verify":                  {},
+	"plugin-package-verify":                  {"trusted-key": true},
 	"plugin-package-adoption":                {},
 	"plugin-package-switch":                  {},
 	"plugin-catalog-search":                  {},
@@ -157,7 +159,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"business-procedure":                     {},
 	"adoption-plan":                          {"observed": true},
 	"graph":                                  {"nodes": true},
-	"run-plan":                               {"input": true},
+	"run-plan":                               {"input": true, "operation-input": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -283,6 +285,9 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"root": true, "concept": true, "workspace": true,
 		"expected-bundle-revision": true,
 	},
+	"operations-manual": {
+		"root": true, "workspace": true,
+	},
 	"source-index": {
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
@@ -331,15 +336,16 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"graph": {
 		"workspace": true, "figure": true, "layout": true,
 		"width": true, "height": true, "padding": true,
-		"graph-op": true, "from": true, "to": true, "direction": true,
+		"declarations": true,
+		"graph-op":     true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
 		"depth": true, "max-depth": true, "max-paths": true, "nodes": true,
-		"subject-kind": true, "scope": true, "diagram": true,
+		"subject-kind": true, "subject-id": true, "scope": true, "diagram": true,
 		"edit": true, "placement": true, "layout-ops": true, "intent": true,
 	},
 	"run-plan": {
 		"workspace": true, "run-plan": true, "input": true,
 		"period-states": true, "period-state-file": true, "run-log": true,
-		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true,
+		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true, "grant-env": true,
 	},
 	"plugin-lock": {"workspace": true, "environment": true},
 	"plugin-resolve": {

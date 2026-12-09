@@ -41,7 +41,13 @@ type EventEnvelopeSurface struct {
 	Effect        string `json:"effect"`
 	// Application is the application whose patterns are read. It is empty when
 	// every application in the World was read.
-	Application      string `json:"application,omitempty"`
+	Application string `json:"application,omitempty"`
+	// ApplicationFound states whether the requested application ID is declared
+	// in the Workspace. It is absent when no filter was given. With a filter it
+	// is always present: false means the name is not declared, so an empty
+	// document reads as "nothing was narrowed to" rather than "this
+	// application declares no events here".
+	ApplicationFound *bool  `json:"applicationFound,omitempty"`
 	WorldFingerprint string `json:"worldFingerprint,omitempty"`
 	ModelRevision    string `json:"modelRevision,omitempty"`
 	// Events lists one entry per declared hook that produces something. A hook
@@ -51,6 +57,11 @@ type EventEnvelopeSurface struct {
 	// HooksWithoutOutput names hooks that declare no `produces`. They run, but
 	// what they carry is not stated by the declaration.
 	HooksWithoutOutput []EventHookWithoutOutput `json:"hooksWithoutOutput,omitempty"`
+	// PatternsWithoutHook names the patterns that declare no hook at all. It
+	// exists for the same reason HooksWithoutOutput does: "this pattern
+	// declares no hook" and "this pattern was never examined" are different
+	// facts, and only declarations.patterns plus this list tells them apart.
+	PatternsWithoutHook []EventPatternWithoutHook `json:"patternsWithoutHook,omitempty"`
 	// Declarations counts what was read, so "no events" is distinguishable from
 	// "nothing was examined".
 	Declarations EventEnvelopeDeclarations `json:"declarations"`
@@ -103,14 +114,24 @@ type EventHookWithoutOutput struct {
 	Phase   string           `json:"phase"`
 }
 
+// EventPatternWithoutHook names one pattern that declared no hook.
+//
+// The application is part of it because a World may declare the same pattern
+// ID under more than one application, and the reader needs to know which.
+type EventPatternWithoutHook struct {
+	Application string `json:"application"`
+	Pattern     string `json:"pattern"`
+}
+
 type EventEnvelopeGap = ProjectionGap
 
 // EventEnvelopeDeclarations counts the declarations this projection read.
 type EventEnvelopeDeclarations struct {
-	Patterns           int `json:"patterns"`
-	Hooks              int `json:"hooks"`
-	HooksWithOutput    int `json:"hooksWithOutput"`
-	HooksWithoutOutput int `json:"hooksWithoutOutput"`
+	Patterns            int `json:"patterns"`
+	Hooks               int `json:"hooks"`
+	HooksWithOutput     int `json:"hooksWithOutput"`
+	HooksWithoutOutput  int `json:"hooksWithoutOutput"`
+	PatternsWithoutHook int `json:"patternsWithoutHook"`
 }
 
 // EventEnvelopeAuthorityLimits is the fixed set of statements this projection
@@ -145,6 +166,11 @@ func DeriveEventEnvelopeSurface(world ir.World, applicationFilter string) EventE
 	attributes := semanticAttributeIndex(world)
 	data := semanticDataIndex(world)
 
+	if applicationFilter != "" {
+		found := ApplicationDeclaredInWorld(world, core.CanonicalID(applicationFilter))
+		out.ApplicationFound = &found
+	}
+
 	applications := append([]application.Application(nil), world.Applications...)
 	sort.Slice(applications, func(i, j int) bool { return applications[i].ID < applications[j].ID })
 
@@ -158,7 +184,17 @@ func DeriveEventEnvelopeSurface(world ir.World, applicationFilter string) EventE
 			out.Declarations.Patterns++
 			// A pattern declares its hooks inside its interaction block, so a
 			// pattern with no interaction declares no hook.
-			if pattern.Interaction == nil {
+			//
+			// A pattern that declares no hook is NAMED rather than skipped
+			// silently. Counting the patterns without naming the ones that
+			// declared nothing leaves a reader unable to tell "declares no hook"
+			// from "was never examined".
+			if pattern.Interaction == nil || len(pattern.Interaction.Hooks) == 0 {
+				out.Declarations.PatternsWithoutHook++
+				out.PatternsWithoutHook = append(out.PatternsWithoutHook, EventPatternWithoutHook{
+					Application: string(app.ID),
+					Pattern:     string(pattern.ID),
+				})
 				continue
 			}
 			hooks := append([]application.Hook(nil), pattern.Interaction.Hooks...)

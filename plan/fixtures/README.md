@@ -34,6 +34,7 @@
 | [`macro-m0/`](macro-m0/) | Macro M0：実CLIの標準操作・成果物を照合する限定 Reference |
 | [`metric-aggregation/`](metric-aggregation/) | 指標集約の SQLite 検証器 |
 | [`operation-surface-multi-mapping/`](operation-surface-multi-mapping/) | PM-M1：複数 Persistence 経路の標準 Operation 導出・実装世代の特性把握 |
+| [`planning-cpm/`](planning-cpm/) | 計画構造（TA-02）の固定入力と手計算の独立 Expected（#4660）。CPM・資源直列化・循環拒否・WBS親子分離を `tools/reference-planning-cpm` が照合する |
 | [`provider-read-witness/`](provider-read-witness/) | Provider 読み取りの witness |
 | [`query-workbench-f0/`](query-workbench-f0/) | QX-16 合成 Query の Explain Reference（read-only） |
 | [`rea-external-evidence/`](rea-external-evidence/) | REA 外部 Evidence 受領の実CLI検証（real-CLI verifier） |

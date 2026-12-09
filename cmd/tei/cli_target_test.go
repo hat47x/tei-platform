@@ -55,9 +55,11 @@ type targetEnvelope struct {
 			} `json:"sources"`
 			StandardLibrary string `json:"standardLibraryNotFixed"`
 		} `json:"closure"`
-		BinaryDigest string `json:"binaryDigest"`
-		BinaryPath   string `json:"binaryPath"`
-		Boundary     string `json:"boundary"`
+		BinaryDigest string   `json:"binaryDigest"`
+		BinaryPath   string   `json:"binaryPath"`
+		Reader       string   `json:"reader"`
+		Warnings     []string `json:"warnings"`
+		Boundary     string   `json:"boundary"`
 	} `json:"result"`
 }
 
@@ -194,6 +196,59 @@ func TestTargetBuildsAndRecordsTheClosure(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "build-closure.json")); err != nil {
 		t.Fatalf("the closure was not written beside the generation: %v", err)
+	}
+}
+
+func TestTargetInputRecordBindsTheSelectedReader(t *testing.T) {
+	const reader = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
+	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
+	root := t.TempDir()
+	generate := func(dir, selected string) (targetEnvelope, []byte) {
+		t.Helper()
+		args := []string{"-target", "go", "-workspace", workspaceRoot, "-rule", "sales.order_line.quantity_positive",
+			"-no-checkout", "-out", dir}
+		if selected != "" {
+			args = append(args, "-reader", selected)
+		}
+		code, envelope := runTarget(t, args...)
+		if code != 0 || !envelope.OK {
+			t.Fatalf("generation with reader %q: exit=%d error=%+v", selected, code, envelope.Error)
+		}
+		return envelope, readGenerationFile(t, dir, "input-record.json")
+	}
+	withoutDir := filepath.Join(root, "without-reader")
+	without, withoutRecord := generate(withoutDir, "")
+	if _, err := os.Lstat(filepath.Join(withoutDir, "reader.go")); !os.IsNotExist(err) {
+		t.Fatalf("ambiguous reader selection should leave reader.go absent: %v", err)
+	}
+	withDir := filepath.Join(root, "with-reader")
+	with, withRecord := generate(withDir, reader)
+	readGenerationFile(t, withDir, "reader.go")
+
+	var input struct {
+		Schema string `json:"schema"`
+		Target struct {
+			Reader string `json:"reader"`
+		} `json:"target"`
+	}
+	if err := json.Unmarshal(withRecord, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.Target.Reader != reader || with.Result.Reader != reader {
+		t.Fatalf("selected reader = %q in input record and %q in result, want %q", input.Target.Reader, with.Result.Reader, reader)
+	}
+	if input.Schema != "tei.codegen.input-record/draft.3" {
+		t.Fatalf("reader input record schema = %q, want draft.3", input.Schema)
+	}
+	if bytes.Contains(withoutRecord, []byte(`"reader":`)) || without.Result.Reader != "" {
+		t.Fatal("the record for generation without a reader should omit that field")
+	}
+	if with.Result.InputRecordDigest == without.Result.InputRecordDigest {
+		t.Fatal("selecting a reader did not change the recorded input digest")
+	}
+	repeated, repeatedRecord := generate(withDir, reader)
+	if repeated.Result.InputRecordDigest != with.Result.InputRecordDigest || !bytes.Equal(repeatedRecord, withRecord) {
+		t.Fatal("reading and republishing the same reader generation changed its input record")
 	}
 }
 

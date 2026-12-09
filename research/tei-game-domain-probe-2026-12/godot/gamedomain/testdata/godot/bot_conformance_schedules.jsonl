@@ -1,0 +1,2 @@
+{"ticks":30,"timeline":{"schema":"timeline-command-1","commands":[{"start_tick":0,"end_tick":30,"move":[-1.0,0.0]}]}}
+{"ticks":30,"timeline":{"schema":"timeline-command-1","commands":[{"start_tick":0,"end_tick":30,"move":[0.0,-1.0]}]}}

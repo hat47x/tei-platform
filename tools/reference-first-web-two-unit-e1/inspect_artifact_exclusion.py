@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 
@@ -149,9 +150,9 @@ RUNTIME_EXPECTED = (
     # so it links the row reader and the SQL generator those answers need.
     # Both are runtime coverage the json-api profile already claims, not
     # presentation; they are listed here rather than in KNOWN_INTRUSION
-    # because they are part of the same read the API must serve.
+    # because they are part of the same read the API must serve. (The SQL
+    # generator, tei/internal/database/sqlgen, is listed once, above.)
     "tei/internal/driver/validationread",
-    "tei/internal/database/sqlgen",
     "tei/internal/driver/queryresult",
     "tei/internal/permission",
     "tei/internal/plugin",
@@ -176,6 +177,8 @@ RUNTIME_EXPECTED = (
     # dependencies are runtime too. They are listed here rather than in
     # KNOWN_INTRUSION because they are not build-time or presentation code:
     # the API uses them to verify an identity link.
+    # INTERIM (#6963 class b): the artifact should not need tei/internal for
+    # this; migration and removal from this list: #7760.
     "tei/internal/security/identitylink",
     "tei/internal/security/identitylink/oidcclaim",
     "tei/internal/security/identitylink/oidcjws",
@@ -190,6 +193,8 @@ RUNTIME_EXPECTED = (
     #   tei/tools/reference-first-web-target -> tei/internal/settingstartup
     #   tei/internal/settingstartup -> tei/internal/settingsenv
     # so settingsenv is a direct runtime import of the API unit, not a stray.
+    # INTERIM (#6963 class b): the artifact should not need tei/internal for
+    # startup settings; migration and removal from this list: #7761.
     "tei/internal/settingsenv",
     "tei/internal/settingstartup",
     "tei/internal/settingsop",
@@ -287,6 +292,80 @@ def analyze_symbols(names, profile="json-api"):
         "failures": failures,
         "passed": not failures,
     }
+
+
+# --------------------------------------------------------------------------
+# Effective allowance (#6963 C3). The three tables above only matter through
+# analyze_symbols, and moving a package between them can widen what is accepted
+# while their union stays the same (KNOWN_INTRUSION -> RUNTIME_EXPECTED drops the
+# frozen-world rejection; TYPE_ONLY_LINKAGE accepts type descriptors without
+# showing up anywhere else). So the allowance is MEASURED by running the judge on
+# one synthetic symbol per profile x package x symbol kind, not re-derived from
+# the tables. The PR gate compares the candidate with the inspector at the
+# exact base revision. effective_allowance.json records the measured allowance
+# for review and for tests run without a base revision.
+# --------------------------------------------------------------------------
+SYMBOL_KINDS = {
+    "type-descriptor": "type:.eq.{pkg}.T",
+    "code": "{pkg}.Run",
+}
+ALLOWANCE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "effective_allowance.json")
+
+
+def table_problems():
+    """Duplicates inside a table and packages listed in two tables."""
+    tables = {"KNOWN_INTRUSION": KNOWN_INTRUSION, "RUNTIME_EXPECTED": RUNTIME_EXPECTED,
+              "TYPE_ONLY_LINKAGE": TYPE_ONLY_LINKAGE}
+    problems = []
+    for name, table in sorted(tables.items()):
+        for pkg in sorted({p for p in table if table.count(p) > 1}):
+            problems.append("%s lists %s more than once" % (name, pkg))
+    names = sorted(tables)
+    for i, first in enumerate(names):
+        for second in names[i + 1:]:
+            for pkg in sorted(set(tables[first]) & set(tables[second])):
+                problems.append("%s is in both %s and %s" % (pkg, first, second))
+    return problems
+
+
+def allowance_packages(policy):
+    return set(policy["KNOWN_INTRUSION"]) | set(policy["RUNTIME_EXPECTED"]) | set(policy["TYPE_ONLY_LINKAGE"])
+
+
+def effective_allowance(policy=None, packages=None):
+    """profile -> {package: [symbol kinds that revision's inspector accepts]}."""
+    if policy is None:
+        policy = globals()
+    if packages is None:
+        packages = allowance_packages(policy)
+    base = ["main.main"] + [p + ".Run" for p in policy["REQUIRED_PRESENT"]]
+    analyze = policy["analyze_symbols"]
+    allowance = {}
+    for profile in policy["PROFILES"]:
+        table = {}
+        for pkg in sorted(packages):
+            kinds = [kind for kind, probe in sorted(SYMBOL_KINDS.items())
+                     if analyze(base + [probe.format(pkg=pkg)], profile)["passed"]]
+            if kinds:
+                table[pkg] = kinds
+        allowance[profile] = table
+    return allowance
+
+
+def compare_allowance(before, after):
+    """Lists "profile package kind" entries that after adds or drops."""
+    def flat(allowance):
+        return {"%s %s %s" % (profile, pkg, kind)
+                for profile, table in allowance.items()
+                for pkg, kinds in table.items() for kind in kinds}
+    old, new = flat(before), flat(after)
+    return {"widened": sorted(new - old), "narrowed": sorted(old - new)}
+
+
+def load_allowance(path=ALLOWANCE_PATH):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 def sha256_file(path):
@@ -404,12 +483,37 @@ def scan_browser(root):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--api", required=True, help="Linux API executable")
-    parser.add_argument("--browser", required=True, help="Browser asset directory")
+    parser.add_argument("--api", help="Linux API executable")
+    parser.add_argument("--browser", help="Browser asset directory")
+    allowance = parser.add_mutually_exclusive_group()
+    allowance.add_argument("--write-allowance", metavar="PATH",
+                           help="write the measured effective allowance and exit")
+    allowance.add_argument("--compare-to-policy", metavar="PATH",
+                           help="fail on widening relative to an inspector from a trusted base checkout")
     parser.add_argument("--profile", choices=PROFILES, default="json-api")
     parser.add_argument("--go", default=os.environ.get("TEI_GO", "go"))
     parser.add_argument("--out", help="write the JSON receipt here too")
     args = parser.parse_args(argv)
+    if args.write_allowance or args.compare_to_policy:
+        problems = table_problems()
+        if problems:
+            sys.stderr.write("\n".join(problems) + "\n")
+            return 1
+    if args.compare_to_policy:
+        baseline = runpy.run_path(args.compare_to_policy)
+        candidate = globals()
+        packages = allowance_packages(baseline) | allowance_packages(candidate)
+        diff = compare_allowance(effective_allowance(baseline, packages),
+                                 effective_allowance(candidate, packages))
+        print(json.dumps(diff, indent=2))
+        return int(bool(diff["widened"]))
+    if args.write_allowance:
+        text = json.dumps(effective_allowance(), indent=2, sort_keys=True) + "\n"
+        with open(args.write_allowance, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        return 0
+    if not args.api or not args.browser:
+        parser.error("--api and --browser are required")
     api = inspect_api(args.api, args.profile, args.go)
     browser = scan_browser(args.browser)
     result = {

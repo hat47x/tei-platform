@@ -78,7 +78,7 @@ func TestThreeElementCRUDGapsReportsADeclaredGap(t *testing.T) {
 	// The inner document carries its own version beside the CLI envelope's, the
 	// same way diff and the other projections do. A reader that parses only
 	// `result` needs it to know which shape it got.
-	if response.Result.SchemaVersion != "tei.threeelement.crud-gaps/v0" {
+	if response.Result.SchemaVersion != "tei.three-element.crud-gaps/v0" {
 		t.Fatalf("result.schemaVersion=%q", response.Result.SchemaVersion)
 	}
 }

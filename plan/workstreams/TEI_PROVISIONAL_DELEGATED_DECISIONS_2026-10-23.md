@@ -3,6 +3,7 @@
 - 状態: **暫定（代行）**。リポジトリ所有者の指示（2026-10-23、「人間の判断については暫定で代行して進める」）に基づき、開発エージェントが代行した判断の記録です。所有者の確認で覆せます。
 - 親Issue: [#1119](https://github.com/hat47x/tei-platform/issues/1119)。関係: [#267](https://github.com/hat47x/tei-platform/issues/267)、[#1121](https://github.com/hat47x/tei-platform/issues/1121)、[#1127](https://github.com/hat47x/tei-platform/issues/1127)、[#1163](https://github.com/hat47x/tei-platform/issues/1163)。
 - この記録は、正式な人的Acceptance、本番配備、G1〜G4の合格を意味しません。
+- 2026-12-05 オーナー判断（#7153 判断2）: D4 の CLI 配線（`-host-acceptance-store`・`-host-acceptance-trust`）と D8（暫定効果許可）は撤去により失効しました。D9 の印は hoststore の記録にだけ残ります。D10・D11 は維持します。
 
 ## 代行した判断
 

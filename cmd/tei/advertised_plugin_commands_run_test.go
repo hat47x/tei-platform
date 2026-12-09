@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The plugin surface is advertised by `tei commands`; a reader who trusts that
+// list expects every entry to run. This walks the advertised plugin commands
+// against the shipped reference workspace and requires each to answer with a
+// successful envelope.
+//
+// It is a whole-surface check, not a per-command expectation: the individual
+// tests already pin what each command means. What this adds is that no command
+// is advertised while being unrunnable, and that the shipped workspace is a
+// fixture every plugin command accepts.
+//
+// Measured on 2026-12-08 by hand against reference/workspace: all fifteen plugin
+// commands answered ok. Four of them need more than a workspace (-package,
+// -environment, -current/-target, -plugin-lock), so this builds the two inputs
+// they share.
+func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
+	binary := sharedCLIBinary(t)
+
+	workspace := filepath.Join("..", "..", "reference", "workspace")
+	example := filepath.Join("..", "..", "examples", "first-plugin")
+	tmp := t.TempDir()
+
+	run := func(argv ...string) (int, []byte) {
+		t.Helper()
+		cmd := exec.Command(binary, argv...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("run %v: %v", argv, err)
+			}
+			code = exit.ExitCode()
+		}
+		return code, stdout.Bytes()
+	}
+
+	// A real SB-1 package, built from the shipped example.
+	pkg := filepath.Join(tmp, "package.json")
+	code, out := run("plugin-package-materialize",
+		"-build-intent", filepath.Join(example, "build-intent.json"),
+		"-build-catalog", filepath.Join(example, "build-catalog.json"),
+		"-out", pkg)
+	if code != 0 {
+		t.Fatalf("materialize the package: exit=%d\n%s", code, out)
+	}
+
+	// A real lock, because plugin-runtime-plan requires one.
+	lock := filepath.Join(tmp, "lock.json")
+	code, out = run("plugin-lock", "-workspace", workspace, "-environment", "development")
+	if code != 0 {
+		t.Fatalf("build the lock: exit=%d\n%s", code, out)
+	}
+	if err := os.WriteFile(lock, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := map[string][]string{
+		"plugin-lock":                  {"-workspace", workspace, "-environment", "development"},
+		"plugin-lock-status":           {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
+		"plugin-resolve":               {"-workspace", workspace, "-environment", "development"},
+		"plugin-runtime-plan":          {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
+		"plugin-inventory":             {"-workspace", workspace, "-environment", "development"},
+		"plugin-plan":                  {"-workspace", workspace, "-environment", "development", "-action", "disable", "-plugin", "tei.database.postgres"},
+		"plugin-package-verify":        {"-package", pkg},
+		"plugin-catalog-search":        {"-workspace", workspace},
+		"plugin-dependency-closure":    {"-package", pkg, "-workspace", workspace},
+		"plugin-package-adoption":      {"-package", pkg, "-workspace", workspace, "-environment", "development"},
+		"plugin-package-conformance":   {"-package", pkg, "-workspace", workspace, "-environment", "development"},
+		"plugin-package-switch":        {"-current", pkg, "-target", pkg, "-workspace", workspace, "-environment", "development"},
+		"plugin-version-compatibility": {"-package", pkg},
+		"plugin-dependency-coupling":   {"-package", pkg, "-workspace", workspace},
+		"plugin-candidate-set":         {"-package", pkg, "-workspace", workspace},
+		"plugin-package-materialize": {"-build-intent", filepath.Join(example, "build-intent.json"),
+			"-build-catalog", filepath.Join(example, "build-catalog.json"),
+			"-out", filepath.Join(tmp, "dry.json"), "-write=false"},
+	}
+
+	// Every advertised plugin command must be in this table, so adding a command
+	// without giving it a runnable case fails here rather than passing silently.
+	code, out = run("commands")
+	if code != 0 {
+		t.Fatalf("commands: exit=%d", code)
+	}
+	var catalogue struct {
+		Commands []struct {
+			Name string `json:"name"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal(out, &catalogue); err != nil {
+		t.Fatalf("decode commands: %v", err)
+	}
+	var advertised []string
+	for _, c := range catalogue.Commands {
+		if strings.HasPrefix(c.Name, "plugin-") {
+			advertised = append(advertised, c.Name)
+		}
+	}
+	if len(advertised) == 0 {
+		t.Fatal("no plugin commands were advertised; the check would be vacuous")
+	}
+	for _, name := range advertised {
+		if _, ok := cases[name]; !ok {
+			t.Errorf("the advertised plugin command %q has no case in this test, so its runnability is unchecked", name)
+		}
+	}
+
+	for name, args := range cases {
+		code, out := run(append([]string{name}, args...)...)
+		if code != 0 {
+			t.Errorf("%s exited %d; a reader who trusts `tei commands` would find it unrunnable:\n%s",
+				name, code, out)
+			continue
+		}
+		var envelope struct {
+			OK bool `json:"ok"`
+		}
+		if err := json.Unmarshal(out, &envelope); err != nil {
+			t.Errorf("%s did not return an envelope: %v\n%s", name, err, out)
+			continue
+		}
+		if !envelope.OK {
+			t.Errorf("%s answered with ok=false:\n%s", name, out)
+		}
+	}
+}

@@ -76,7 +76,14 @@ def cli_json(cli: Path, *args: str, expected_exit: int | None = 0) -> tuple[dict
 
 
 def observe_cli(cli: Path, root: Path, expected_head: str) -> tuple[dict, dict, dict]:
-    version, version_sha256 = cli_json(cli, "version", "-json")
+    # The response moved into the result envelope in #6961; the build identity
+    # record it carries keeps its own v0 schemaVersion.
+    version_envelope, version_sha256 = cli_json(cli, "version", "-json")
+    assert version_envelope.get("schemaVersion") == "tei.cli.version/v1", version_envelope
+    assert version_envelope.get("ok") is True, version_envelope
+    version = version_envelope.get("result")
+    assert isinstance(version, dict), version_envelope
+    assert version.get("schemaVersion") == "tei.cli.version/v0", version
     assert version.get("vcsRevision") == expected_head, version
     assert version.get("vcsModified", False) is False, version
     catalog_envelope, catalog_sha256 = cli_json(

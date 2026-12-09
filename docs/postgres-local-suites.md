@@ -30,6 +30,7 @@ for name in \
   tei_expected_state_e2e \
   tei_web_scoped_e2e \
   tei_org_axis_e2e \
+  tei_regulation_governance_e2e \
   tei_destination_order_e2e \
   tei_fixture
 do
@@ -50,6 +51,8 @@ export TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e
 export TEI_STANDARD_CRUD_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_standard_crud_e2e?sslmode=disable"
 export TEI_STANDARD_CRUD_PG_CONFIRM_ISOLATED=tei_standard_crud_e2e
 export TEI_SAVEUNIT_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_saveunit_e2e?sslmode=disable"
+export TEI_THREE_ELEMENT_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_three_element_e2e?sslmode=disable"
+export TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED="tei_three_element_e2e"   # 使い捨てDBであることの明示（このDBにだけ書き込む）
 export TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e
 export TEI_EXPECTED_STATE_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_expected_state_e2e?sslmode=disable"
 export TEI_EXPECTED_STATE_PG_CONFIRM_ISOLATED=tei_expected_state_e2e
@@ -73,12 +76,13 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | コマンドのライフサイクル | `TEI_COMMAND_PG_DSN` | `internal/command/lifecyclepg` |
 | 標準CRUD | `TEI_STANDARD_CRUD_PG_DSN` | `internal/driver/standard_crud_pg_roundtrip_test.go` |
 | 汎用保存機構（親子を一取引で保存） | `TEI_SAVEUNIT_PG_DSN` | `internal/saveunit/postgres_pg_test.go` |
-| 宣言効果の実PostgreSQL適用（Command経路） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go` |
+| 宣言効果の実PostgreSQL適用（Command経路・CLI入口） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go`・`cmd/tei/cli_postgres_store_pg_test.go` |
 | 期待状態の更新 | `TEI_EXPECTED_STATE_PG_DSN` | `tools/reference-expected-state-update` |
 | Webのスコープ | `TEI_WEB_SCOPED_PG_DSN` | `reference/web-api-contract` |
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |
 | 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_NUMBERING_POSTGRES_DSN` があればそちらを優先） |
 | 到達点のCLI・Operator | `TEI_VIEW_PG_DSN` | `cmd/tei/*_pg_test.go`・`*_real_db_test.go` |
+| 規程ガバナンスの実DB受入 | `TEI_VIEW_PG_DSN`（DB名を `tei_regulation_governance_e2e` に切り替える） | `cmd/tei/regulation_governance_pg_test.go` |
 | Web Read | `TEI_WEB_READ_PG_DSN` | `tools/reference-first-web-target/read_scenario_*` |
 
 ## 4. 試験を実行する
@@ -153,6 +157,48 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
 
+### 4.6 規程ガバナンスを実DBの行から読む（オプトイン）
+
+空の使い捨てDB `tei_regulation_governance_e2e` を作り、`TEI_VIEW_PG_DSN` と
+`TEI_VIEW_PG_CONFIRM_ISOLATED` をこのDBへ切り替えます。DDLは Workspace の
+`tei desired-schema` から生成し、Seedは `testdata/regulation-governance/seed.sql`
+を使います。
+
+```bash
+createdb tei_regulation_governance_e2e
+export TEI_VIEW_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_regulation_governance_e2e?sslmode=disable"
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test -count=1 -v -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$' ./cmd/tei
+```
+
+この試験は、header-detail の Contract Query のSQLが導いた6つの真偽値を用いて、
+行別規則と `governance.regulation_applies`・`governance.exception_coverage` の
+行・答えを独立Expectedと照合します。CIは
+`tei-regulation-governance-postgres-ci.yml` が同じDB名で実行し、SKIPを拒否します。
+
+同じDBで、例外の付与・失効を製品の `command.Invoker` と effect-commit 境界で
+実行する受入（fixtureスキーマを使う）も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' ./tools/reference-regulation-governance
+```
+
+この試験は、認可拒否・業務拒否（期限の順序・職務分掌・範囲不一致・失効済み）・
+付与の成功（例外1行と承認1行）・同じOperationIDの再送・失効の連動・失効後の
+再付与を独立Expectedと照合します。CIは同じworkflowがSKIPを拒否して実行します。
+
+同じDBで、after-effectの監査・通知（`internal/concern`、PR #8001）を既存command境界の
+外側に適用する受入も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceConcernAuditAfterEffect$' ./tools/reference-regulation-governance
+```
+
+監査recordは操作の同一性と件数だけを持ち、例外recordの値を持ちません。通知は
+outboxの意図（`not-attempted`）までで、業務拒否ではobserverが`not-reached`・通知0件です。
+
+
+
 別途、空の使い捨てDB `tei_validation_read_e2e` を用意します。この試験は読取り専用トランザクションで、実際のContract Queryから得た値・SQL NULL・未取得とRead Attemptを、独立した生成Goの実行ファイルへ渡します。
 
 ```bash
@@ -193,7 +239,7 @@ fi
 ```bash
 for name in \
   tei_command_e2e tei_standard_crud_e2e tei_expected_state_e2e \
-  tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture
+  tei_web_scoped_e2e tei_org_axis_e2e tei_regulation_governance_e2e tei_destination_order_e2e tei_fixture
 do
   dropdb "$name"
 done

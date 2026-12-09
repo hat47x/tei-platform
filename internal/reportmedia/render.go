@@ -18,6 +18,9 @@ type Rendered struct {
 	// Format is the name the caller selected, so a response can say what it
 	// produced without sniffing the bytes.
 	Format string
+	// Face names the text face: Helvetica for built-in PDF faces, the embedded
+	// PostScript name for supplied PDF fonts, or Calibri for XLSX cells.
+	Face string
 }
 
 // ErrRenderBudget reports a document whose rendered size exceeds the caller's
@@ -53,18 +56,18 @@ func Select(format string) (Renderer, error) {
 			if err != nil {
 				return Rendered{}, err
 			}
-			return Rendered{Bytes: bytes, MediaType: MediaTypeXLSX, Format: FormatXLSX}, nil
+			return Rendered{Bytes: bytes, MediaType: MediaTypeXLSX, Format: FormatXLSX, Face: xlsxSheetFont}, nil
 		}, nil
 	case FormatPDF:
 		return func(ctx context.Context, document Document) (Rendered, error) {
 			if err := ctx.Err(); err != nil {
 				return Rendered{}, err
 			}
-			bytes, err := PDF(document)
+			bytes, face, err := pdfWithOptionsFace(document, PDFOptions{})
 			if err != nil {
 				return Rendered{}, err
 			}
-			return Rendered{Bytes: bytes, MediaType: MediaTypePDF, Format: FormatPDF}, nil
+			return Rendered{Bytes: bytes, MediaType: MediaTypePDF, Format: FormatPDF, Face: face}, nil
 		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported report medium %q", format)
@@ -104,14 +107,14 @@ func RenderWithOptions(ctx context.Context, document Document, format string, op
 		return Rendered{}, fmt.Errorf("a positive byte budget is required")
 	}
 	if format == FormatPDF {
-		bytes, err := PDFWithOptions(document, PDFOptions{Book: options.Book, Landscape: options.Landscape, Font: options.Font})
+		bytes, face, err := pdfWithOptionsFace(document, PDFOptions{Book: options.Book, Landscape: options.Landscape, Font: options.Font})
 		if err != nil {
 			return Rendered{}, err
 		}
 		if len(bytes) > maxBytes {
 			return Rendered{}, ErrRenderBudget
 		}
-		return Rendered{Bytes: bytes, MediaType: MediaTypePDF, Format: FormatPDF}, nil
+		return Rendered{Bytes: bytes, MediaType: MediaTypePDF, Format: FormatPDF, Face: face}, nil
 	}
 	renderer, err := Select(format)
 	if err != nil {

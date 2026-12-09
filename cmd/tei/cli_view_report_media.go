@@ -61,18 +61,34 @@ func browseDocumentOf(world ir.World, applicationID, patternID core.CanonicalID,
 // second reading of the model.
 //
 // When issuedAt is set, the rendered bytes carry the issuance identity: the
-// report, the medium, the content digest and the moment of issue. A file that
+// report, the medium, the content digest and the moment of issue. When the
+// medium named the face that carried the text, the header also carries it, so
+// a reader of the issued file can tell which face printed it. A file that
 // was issued can then be recognised as the same act when it is handed over
 // again, rather than as a file whose name happens to match.
 func writeReadMedium(
 	out io.Writer,
 	document reportmedia.Document,
+	root string,
 	format string,
 	book bool,
 	issuedAt string,
+	place reportmedia.XLSXTemplatePlace,
 ) (int, error) {
-	rendered, err := reportmedia.RenderWithOptions(context.Background(), document, format,
-		reportmedia.LayoutOptions{Book: book}, reportmedia.DefaultMaxBytes)
+	var rendered reportmedia.Rendered
+	var err error
+	handled := false
+	if format == reportmedia.FormatXLSX {
+		var filled []byte
+		filled, handled, err = renderXLSXIntoDeclaredTemplate(document, root, place)
+		if handled && err == nil {
+			rendered = reportmedia.Rendered{Bytes: filled, MediaType: reportmedia.MediaTypeXLSX, Format: reportmedia.FormatXLSX}
+		}
+	}
+	if !handled {
+		rendered, err = reportmedia.RenderWithOptions(context.Background(), document, format,
+			reportmedia.LayoutOptions{Book: book}, reportmedia.DefaultMaxBytes)
+	}
 	if errors.Is(err, reportmedia.ErrUnsupportedCharacter) {
 		return failViewMedium(out, format, err)
 	}
@@ -92,7 +108,7 @@ func writeReadMedium(
 		if err != nil {
 			return failViewMedium(out, format, err)
 		}
-		content = append(issuanceEnvelope(issuance), content...)
+		content = append(issuanceEnvelope(issuance, rendered.Face), content...)
 	}
 	if _, err := out.Write(content); err != nil {
 		return 2, err
@@ -100,13 +116,13 @@ func writeReadMedium(
 	return 0, nil
 }
 
-// issuanceEnvelope is the header the issued bytes carry.
+// issuanceEnvelope is the header the issued bytes carry, including the face when named.
 //
 // It is a comment, not a wrapper: the bytes after it are the file a reader
 // opens. Wrapping the file in an envelope would make every issued report
 // something other than the report itself, and a reader would have to unwrap it
 // before they could see anything.
-func issuanceEnvelope(issuance reportmedia.Issuance) []byte {
+func issuanceEnvelope(issuance reportmedia.Issuance, face string) []byte {
 	var b strings.Builder
 	b.WriteString("%TEI-REPORT-ISSUANCE/1\n")
 	b.WriteString("kind=" + string(issuance.Kind) + "\n")
@@ -117,6 +133,9 @@ func issuanceEnvelope(issuance reportmedia.Issuance) []byte {
 	b.WriteString("issuedAt=" + issuance.IssuedAt + "\n")
 	if issuance.Replaces != "" {
 		b.WriteString("replaces=" + issuance.Replaces + "\n")
+	}
+	if face != "" {
+		b.WriteString("face=" + face + "\n")
 	}
 	b.WriteString("%\n")
 	return []byte(b.String())

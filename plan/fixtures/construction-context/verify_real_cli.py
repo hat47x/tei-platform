@@ -53,8 +53,10 @@ def same_projection(expected, observed, label):
 
 
 def execute(binary, workspace, expected_head, output_dir=None):
-    version = run_cli(binary, "version", "-json")
-    require(version.get("schemaVersion") == "tei.cli.version/v0", "unexpected CLI version schema")
+    # The response moved into the result envelope in #6961; `version` is the
+    # build identity record it carries, whose own schemaVersion stays v0.
+    version = positive(run_cli(binary, "version", "-json"), "tei.cli.version/v1")
+    require(version.get("schemaVersion") == "tei.cli.version/v0", "unexpected CLI identity schema")
     require(version.get("source") == "build-info", "missing actual executable build identity")
     require(version.get("vcsRevision") == expected_head, "executed binary differs from checked HEAD")
     # cli_version.go uses omitempty: clean binaries omit vcsModified.

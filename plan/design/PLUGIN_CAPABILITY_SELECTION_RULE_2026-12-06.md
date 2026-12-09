@@ -66,6 +66,20 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 能力依存の解決結果は**どのプラグインIDに落ちたか**で記録する。`Lock` は解決済みプラグインの集合と指紋を持つので、**能力要求の解決結果も Lock の通常の解決済みプラグインとして入る**。Lockの形式は変わらない。
 
 これは重要である。**Lockが変わらないなら、`plugin-lock`・`plugin-resolve`・`plugin-runtime-plan`・`plugin-plan` の既存の意味も変わらない。**
+**この規則が製品経路で実装されている場所（2026-12-07 に私が実測）:**
+
+| 入口 | 規則を実装する呼び出し |
+| --- | --- |
+| `plugin-resolve` | `cmd/tei/cli_result.go:390`・`:471` の `ResolveEnvironmentScoped` |
+| `plugin-lock` | `cmd/tei/cli_result.go:446` の `BuildLockScoped` |
+| `plugin-plan` | `internal/operations/plugin_plan.go:718` の `activePluginIDs` が `ResolveEnvironmentScoped` を呼ぶ |
+| Lock の再発行 | `catalog.ReissueLockScoped`（`internal/plugin/capability_scoped.go`） |
+| `plugin-runtime-plan` | **`internal/plugin/runtime/model.go:114` の `BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ**（Lock が固定した実装が正であり、再解決しない） |
+
+**既存の `ResolveEnvironment`・`BuildLock`・`ReissueLock` は変更していません。** **従って能力要求を書いていない既存の Workspace の意味は変わらない**（**#7565 の commit message がそう述べています**）。**そして `Lock` の形式も変わらない** — **§3.2 の前提は保たれています。**
+
+**`Scoped` が変えるのは「どのプラグインを解決の対象にするか」だけです。** **解決の結果の形（解決済みプラグインの集合と指紋）は同じです。**
+
 
 ### 3.3 能力要求は「どれを選ぶか」を固定しない
 
@@ -73,13 +87,13 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 
 このため、`plugin-resolve` は**能力要求の候補集合**を返せるようになる。ただし、**返した候補集合から一つを選ぶのはResolverの仕事**であり、`plugin-resolve` が選んではならない。現在の `plugin-resolve` は単一の解決結果を返す。だから能力要求 resolvability は、**別の読取専用入口**（例如 `plugin-dependency-coupling` が持つ候補情報）で見せるのが素直である。
 
-## 4. 実装しない理由と顺序
+## 4. 実装しない理由と順序
 
 **この増分では実装しない。** 理由は、上の3.3が未決だからである。
 
 能力要求を実装すると、Resolver が「候補が複数ある状態」を返すようになる。現在の `ResolvedSet` は**解決済み**の集合で、候補集合を表す型を持たない。`ResolvedSet` に候補集合の欄を足すのは、**すべての呼び出し元**（`plugin-resolve`・`plugin-runtime-plan`・`plugin-plan`・`plugin-lock`）が「候補が複数なら何をするか」を決める必要があることを意味する。
 
-顺序は次の三つ。
+順序は次の三つ。
 
 1. **候補集合を表す型**を決める（`ResolvedSet` を壊さない形か、新しい型か）
 2. **各呼び出し元が候補集合をどう読むか**を決める（複数なら停止か、選択するか）
@@ -110,3 +124,29 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 結論: **Lockの形式版を上げる判断は不要である。** Lockは既に「この環境が解決したものの記録」であり、任意依存の満たされ方が環境ごとに違うことは、Lockの意味を変えない。設計当初の仮定（「同じLockを使うべきか」という問い）は、**Lockが環境ごとの記録である以上、問いとして成立しなかった**。
 
 **四つの未決はすべて解消した。** この文書の規則は、実装済みである（#7252・#7282・#7366・#7393・#7445）。
+## 6. 製品経路への統合で見つかった境界（2026-12-07、実装を試みた実測）
+
+`BuildLock` に能力解決を統合しようとしたところ、**能力要求を満たす実装が、環境が選んでいないのにLockに入る**という問題が現れた。
+
+原因: `resolveCapabilityRequirement` は、catalog に provider が存在すれば（環境が選んでいなくても）**常に**実装を選んで返す。`Optional` フラグは「誰も提供しない場合に停止するか」を制御するだけで、**「環境がその実装を必要としない場合にまで解決するか」は制御していない**。
+
+### この問題が示すこと
+
+能力依存の解決には、**「誰が要求しているか」が境界になる**という条件が隠れていた。
+
+- 環境が選んだプラグインの要求は、**この環境の依存**である。解決してよい
+- 環境が選んでいないプラグインの要求は、**この環境の依存ではない**。解決してはならない
+
+この境界は、`BuildLock` の統合でだけ現れるのではない。`ResolveEnvironment` そのものにも同じ境界がある（環境が選んでいないプラグインの `Requires` は解決しない）。**能力要求も同じ規則に従うべきである。**
+
+### 統合を取りやめた理由
+
+この増分では統合を取りやめた。理由は、**境界の意味を決めずに実装すると、環境が選んでいない実装がLockに入り、 Lockが「この環境の解決の記録」という意味を失う**からである（§5 の実測で確かめた意味）。
+
+### 次の増分が決めること
+
+- 能力要求の解決対象を「環境が選んだプラグイン」に限定する実装（`definitionsSelectedBy` のような絞り込みを `ResolveEnvironmentWithCapabilities` の呼び出し側で行う）
+- `BuildLock`・`plugin-resolve`・`plugin-runtime-plan`・`plugin-plan` すべてで、この絞り込みが同じ規則になること
+- 環境が選んだ実装と、catalog の最新版の**どちらを選ぶかの境界**が、絞り込みの結果として一意に決まること
+
+**この三つが決まるまで、`BuildLock` に能力解決を統合しない。** 中途半端な統合は、Lockの意味を壊す。

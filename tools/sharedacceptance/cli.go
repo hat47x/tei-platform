@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"tei/tools/internal/opensshwitness"
+	"tei/tools/internal/outputpath"
 )
 
 // RunCLI is the reference-shared-acceptance command line. The command in
@@ -38,6 +39,7 @@ const usage = `usage:
   reference-shared-acceptance decisions -workspace DIR [-out FILE] [-witness-allowed-signers FILE -witness-verify-time TIME] [-witness-revocation FILE]
   reference-shared-acceptance proposals -workspace DIR [-out FILE]
   reference-shared-acceptance record-proposal -workspace DIR -merge-proposal FILE [-proposal-claim proposed|accepted-claimed] [-proposal-actor NAME] [-proposal-note TEXT] [-out FILE]
+  reference-shared-acceptance map-resolution -workspace DIR -declaration FILE -merge-proposal FILE -aggregation FILE -resolution FILE -base-model FILE [-out FILE]
   reference-shared-acceptance witness-decision -workspace DIR -decision RECORD -workspace-identity TOKEN -key KEYFILE [-witness-issued-at TIME] [-witness-nonce TEXT] [-witness-ssh-keygen PATH] [-witness-allowed-signers FILE -witness-verify-time TIME] [-witness-revocation FILE] [-out FILE]
   reference-shared-acceptance confirm-record -workspace DIR -input FILE [-out FILE] [-allow-reference-baseline]
   reference-shared-acceptance confirm-check -workspace DIR -input FILE [-out FILE]
@@ -54,7 +56,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return runApplicationMembershipComparison(args[1:], stdout, stderr)
 	}
 	switch command {
-	case "preview", "review", "accept", "reject", "attach-qualification", "propose-qualified-reference-pattern", "attach-semantic-evaluation", "attach-rmt-transcription", "revision", "decisions", "proposals", "record-proposal", "witness-decision", "confirm-record", "confirm-check", "confirmations":
+	case "preview", "review", "accept", "reject", "attach-qualification", "propose-qualified-reference-pattern", "attach-semantic-evaluation", "attach-rmt-transcription", "revision", "decisions", "proposals", "record-proposal", "map-resolution", "witness-decision", "confirm-record", "confirm-check", "confirmations":
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -86,18 +88,23 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	witnessVerifyTime := flags.String("witness-verify-time", "", "witness検証時刻（YYYYMMDDHHMMSSZ）")
 	witnessRevocation := flags.String("witness-revocation", "", "witness検証のKRL / revoked-keys file（任意）")
 	mergeProposalPath := flags.String("merge-proposal", "", "record-proposalの入力: 保存したマージ提案JSON（CLI封筒または素のMergeResult）")
+	declarationPath := flags.String("declaration", "", "map-resolutionの入力: 呼び手の宣言JSON（ResolutionDeclaration）")
+	aggregationPath := flags.String("aggregation", "", "map-resolutionの入力: review-aggregateの応答JSON")
+	resolutionPath := flags.String("resolution", "", "map-resolutionの入力: review-resolveの応答JSON")
+	baseModelPath := flags.String("base-model", "", "map-resolutionの入力: 共通祖先の三要素分析モデルJSON")
 	proposalClaim := flags.String("proposal-claim", "proposed", "record-proposalのclaim: proposed / accepted-claimed")
 	proposalActor := flags.String("proposal-actor", "", "record-proposalのclaimをしたactor名（任意）")
 	proposalNote := flags.String("proposal-note", "", "record-proposalの記録に残す任意の注記")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
-	needsWorkspace := command != "attach-qualification" && command != "attach-semantic-evaluation" && command != "attach-rmt-transcription"
-	needsCandidate := command != "revision" && command != "decisions" && command != "proposals" && command != "record-proposal" && command != "witness-decision" && !strings.HasPrefix(command, "confirm")
+	needsWorkspace := command != "attach-qualification" && command != "attach-semantic-evaluation" && command != "attach-rmt-transcription" && command != "map-resolution"
+	needsCandidate := command != "revision" && command != "decisions" && command != "proposals" && command != "record-proposal" && command != "map-resolution" && command != "witness-decision" && !strings.HasPrefix(command, "confirm")
 	if (needsWorkspace && *workspacePath == "") ||
 		((command == "confirm-record" || command == "confirm-check") && *inputPath == "") ||
 		(needsCandidate && *candidatePath == "") ||
 		(command == "record-proposal" && *mergeProposalPath == "") ||
+		(command == "map-resolution" && (*declarationPath == "" || *mergeProposalPath == "" || *aggregationPath == "" || *resolutionPath == "" || *baseModelPath == "")) ||
 		(command == "witness-decision" && (*decisionRecordPath == "" || *workspaceIdentity == "" || *witnessKeyPath == "" || *witnessIdentity == "")) ||
 		(command == "attach-qualification" && *qualificationPath == "") ||
 		(command == "propose-qualified-reference-pattern" && (*qualificationPath == "" || *referenceReusePath == "")) ||
@@ -126,7 +133,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	// later Decision JSON would silently overwrite the generated World.
 	// This collision is invalid even with explicit baseline write permission.
 	if command == "accept" && *outPath != "" && *derivedOut != "" {
-		collision, err := outputDestinationsReferToSameFile(*outPath, *derivedOut)
+		collision, err := outputpath.SameFile(*outPath, *derivedOut)
 		if err != nil || collision {
 			fmt.Fprintln(stderr, "acceptの-outと-derived-outは、同じ出力ファイルを指定できません（別名・シンボリックリンクも含みます）")
 			return 2
@@ -146,7 +153,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			if output.path == "" {
 				continue
 			}
-			collision, err := outputDestinationsReferToSameFile(*candidatePath, output.path)
+			collision, err := outputpath.SameFile(*candidatePath, output.path)
 			if err != nil || collision {
 				fmt.Fprintln(stderr, "acceptの"+output.name+"は入力candidateと同一ファイルを指定できません（別名・シンボリックリンクも含みます）")
 				return 2
@@ -169,7 +176,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			preservedInput = *decisionRecordPath
 		}
 		if preservedInput != "" {
-			collision, err := outputDestinationsReferToSameFile(preservedInput, *outPath)
+			collision, err := outputpath.SameFile(preservedInput, *outPath)
 			if err != nil || collision {
 				fmt.Fprintln(stderr, command+"の-outは入力ファイルと同一の出力先を指定できません（別名・シンボリックリンクも含みます）")
 				return 2
@@ -194,7 +201,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			if input.path == "" {
 				continue
 			}
-			collision, err := outputDestinationsReferToSameFile(input.path, *outPath)
+			collision, err := outputpath.SameFile(input.path, *outPath)
 			if err != nil || collision {
 				fmt.Fprintln(stderr, command+"の-outは"+input.flag+"の入力ファイルを上書きできません（別名・シンボリックリンクも含みます）")
 				return 2
@@ -413,6 +420,49 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return emit(map[string]string{"proposalRecord": path})
+	}
+
+	if command == "map-resolution" {
+		declarationData, err := os.ReadFile(*declarationPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		proposalData, err := os.ReadFile(*mergeProposalPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		aggregationData, err := os.ReadFile(*aggregationPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		resolutionData, err := os.ReadFile(*resolutionPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		baseData, err := os.ReadFile(*baseModelPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		candidate, inexpressible, err := MapResolutionFromFiles(
+			declarationData, proposalData, aggregationData, resolutionData, baseData)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		if len(inexpressible) > 0 {
+			// The mapping refused: the JSON answers with the reasons, but the
+			// exit code tells the caller not to feed anything to review/accept.
+			if code := emit(map[string]any{"inexpressible": inexpressible}); code != 0 {
+				return code
+			}
+			return 1
+		}
+		return emit(candidate)
 	}
 
 	if command == "witness-decision" {
@@ -655,7 +705,7 @@ func isReferenceBaseline(workspacePath string) bool {
 	// Keep the lexical guard, then resolve aliases to the protected baseline.
 	// Otherwise -workspace may name a symlink whose last components do not
 	// contain reference/workspace, bypassing the explicit write opt-in.
-	if strings.HasSuffix(referencePathText(abs), "/reference/workspace") {
+	if strings.HasSuffix(outputpath.ComparisonKey(abs), "/reference/workspace") {
 		return true
 	}
 	// Resolve the original spelling before Abs cleans ".." segments: a symlink
@@ -669,7 +719,7 @@ func isReferenceBaseline(workspacePath string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.HasSuffix(referencePathText(resolvedAbs), "/reference/workspace")
+	return strings.HasSuffix(outputpath.ComparisonKey(resolvedAbs), "/reference/workspace")
 }
 
 // isReferenceBaselineOutput protects against clobbering managed Reference
@@ -681,7 +731,7 @@ func isReferenceBaselineOutput(path string) bool {
 		return false
 	}
 	protected := func(p string) bool {
-		p = referencePathText(p)
+		p = outputpath.ComparisonKey(p)
 		return strings.Contains(p, "/reference/workspace/") ||
 			strings.HasSuffix(p, "/reference/workspace") ||
 			strings.HasSuffix(p, "/reference/world.json")
@@ -693,88 +743,8 @@ func isReferenceBaselineOutput(path string) bool {
 	if protected(abs) {
 		return true
 	}
-	resolved, err := resolveOutputDestination(path)
+	resolved, err := outputpath.Resolve(path)
 	return err != nil || protected(resolved)
-}
-
-// resolveOutputDestination identifies the file an output path would write,
-// including existing file links and newly created files under linked dirs.
-// Calling EvalSymlinks on the original path spelling (before filepath.Abs)
-// preserves symlink/.. traversal. An unresolved output-file symlink is an
-// error rather than silently identifying the link's own pathname.
-func resolveOutputDestination(path string) (string, error) {
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if _, err := filepath.EvalSymlinks(path); err != nil {
-			return "", err
-		}
-	}
-	missing := []string{}
-	current := path
-	for {
-		resolved, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			for i := len(missing) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, missing[i])
-			}
-			return filepath.Abs(resolved)
-		}
-		// Split preserves unclean parent segments, unlike filepath.Dir.
-		trimmed := strings.TrimRight(current, string(os.PathSeparator))
-		if trimmed == "" {
-			return "", fmt.Errorf("出力先 %q を解決できません: %w", path, err)
-		}
-		parent, leaf := filepath.Split(trimmed)
-		if leaf == "" {
-			return "", fmt.Errorf("出力先 %q を解決できません: %w", path, err)
-		}
-		missing = append(missing, leaf)
-		if parent == "" {
-			current = "."
-		} else {
-			current = parent
-		}
-	}
-}
-
-// outputDestinationsReferToSameFile compares both resolved path spellings
-// and, for existing files, filesystem identities. Path comparison alone is
-// insufficient: two different hard-link names can overwrite the same input
-// file or cause accept's derived World to be replaced by its Decision JSON.
-// Unresolvable destinations other than newly created files fail closed.
-func outputDestinationsReferToSameFile(left, right string) (bool, error) {
-	leftPath, err := resolveOutputDestination(left)
-	if err != nil {
-		return false, err
-	}
-	rightPath, err := resolveOutputDestination(right)
-	if err != nil {
-		return false, err
-	}
-	if referencePathText(leftPath) == referencePathText(rightPath) {
-		return true, nil
-	}
-	leftInfo, err := os.Stat(leftPath)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	rightInfo, err := os.Stat(rightPath)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return os.SameFile(leftInfo, rightInfo), nil
-}
-
-// referencePathText matches protected paths conservatively even on hosts
-// whose filesystem ignores case. False positives on case-sensitive hosts are
-// preferable to allowing a baseline write on a case-insensitive mount.
-func referencePathText(path string) string {
-	return strings.ToLower(filepath.ToSlash(path))
 }
 
 // outputTouchesWorkspaceManagedSource prevents output flags from damaging
@@ -799,12 +769,12 @@ func outputTouchesWorkspaceManagedSource(root, output string) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	outputAbs, err := resolveOutputDestination(output)
+	outputAbs, err := outputpath.Resolve(output)
 	if err != nil {
 		return true, err
 	}
-	rootText := strings.TrimSuffix(referencePathText(rootAbs), "/")
-	outputText := referencePathText(outputAbs)
+	rootText := strings.TrimSuffix(outputpath.ComparisonKey(rootAbs), "/")
+	outputText := outputpath.ComparisonKey(outputAbs)
 	if outputText != rootText && !strings.HasPrefix(outputText, rootText+"/") {
 		return false, nil
 	}
@@ -829,7 +799,7 @@ func outputTouchesWorkspaceManagedSource(root, output string) (bool, error) {
 		// declared source root may still become authoritative on next reload.
 		// Reserve the root directories of managed artifacts for source only.
 		// Do not synthesize roots from single-file workspace metadata.
-		artifactRelative := referencePathText(artifact.Path)
+		artifactRelative := outputpath.ComparisonKey(artifact.Path)
 		if cut := strings.IndexByte(artifactRelative, '/'); cut > 0 {
 			rootName := artifactRelative[:cut]
 			if rootName != ".tei" && (relative == rootName ||
@@ -838,11 +808,11 @@ func outputTouchesWorkspaceManagedSource(root, output string) (bool, error) {
 			}
 		}
 		filePath := filepath.Join(rootAbs, filepath.FromSlash(artifact.Path))
-		fileResolved, err := resolveOutputDestination(filePath)
+		fileResolved, err := outputpath.Resolve(filePath)
 		if err != nil {
 			return true, err
 		}
-		if referencePathText(fileResolved) == outputText {
+		if outputpath.ComparisonKey(fileResolved) == outputText {
 			return true, nil
 		}
 	}

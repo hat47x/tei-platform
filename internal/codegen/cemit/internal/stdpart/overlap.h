@@ -66,7 +66,9 @@ typedef tei_overlap_read_state (*tei_overlap_read_fn)(
 #define TEI_OVERLAP_MAX_ROWS 32
 #endif
 
-/* tei_check_no_overlap decides the rule. */
+/* The standard part uses one shared row buffer. Serialize checks using this
+   bundle and do not invoke another no-overlap check from its reader. Any
+   present group text must stay valid and unchanged until the check returns. */
 tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
                                 uint32_t relation, uint32_t start, uint32_t end,
                                 uint32_t group, bool open_ended, bool grouped,

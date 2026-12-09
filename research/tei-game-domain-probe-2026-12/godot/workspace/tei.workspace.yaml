@@ -1,0 +1,11 @@
+workspace: tei_godot_bear_probe
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+implementations:
+  - operator: bear.rule.steps_positive
+    use: tei.number.non-negative
+  - operator: bear.rule.stop_reason_recorded
+    use: tei.text.same-as

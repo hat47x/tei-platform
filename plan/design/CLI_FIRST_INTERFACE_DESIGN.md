@@ -205,7 +205,7 @@ Issue #1165に対し、既存 `index.Build` → `modelref/derivedbridge.FromInde
 | `trace` | あり（`tei.cli.trace/v0`） | JSONの`error.code`、終了コード1または2 | CLI用の応答型 |
 | `validate -workspace -json` | あり（`tei.cli.validate/v0`） | JSONの`error.code`、終了コード1または2 | CLI用の応答型 |
 | `commands` | あり（`tei.cli.discovery/v0`） | 引数があれば標準エラーの自由文、終了コード2 | CLI用の応答型 |
-| `version -json` | あり（`tei.cli.version/v0`、#2318で追加） | 未知の引数は標準エラーの自由文、終了コード2。標準出力は空（2026-11-07に実装を修正、#2993） | CLI用の応答型 |
+| `version -json` | あり（`tei.cli.version/v0`、#2318で追加。2026-10-31時点の記録であり、現在は`v1`の結果封筒。§10.4.1） | 未知の引数は標準エラーの自由文、終了コード2。標準出力は空（2026-11-07に実装を修正、#2993） | CLI用の応答型 |
 | `validate`（テキスト） | なし（tab区切り行または`ok`） | 標準エラーの自由文、終了コード1または2 | 該当なし |
 | `workspace-files` | なし | 標準エラーの自由文、終了コード2 | `workspace.ManagedFile`の配列を直接出力 |
 | `source-index` | なし | 標準エラーの自由文、終了コード2 | 主体指定なしは`sourceindex.Index`（`artifacts`・`references`）、主体指定ありは`operations.SubjectSources`を直接出力 |
@@ -244,9 +244,9 @@ Issue #1165に対し、既存 `index.Build` → `modelref/derivedbridge.FromInde
 
 ### 10.4.1 実行ファイルの識別（#2318）
 
-`tei version`（テキスト）と`tei version -json`（`tei.cli.version/v0`）は、Goツールチェーンが実行ファイルへ埋め込んだbuild情報を返す。項目は`goVersion`、`goos`、`goarch`、`vcsRevision`、`vcsModified`、build結果を変える設定の`buildSettings`、情報源の`source`である。`git`や作業ツリーは読まない。そのため、別のcheckoutに置かれた実行ファイルでも、そのファイル自身の識別を返す。
+`tei version`（テキスト）と`tei version -json`は、Goツールチェーンが実行ファイルへ埋め込んだbuild情報を返す。2026-12-08から`-json`の応答は`schemaVersion`（`tei.cli.version/v1`）・`ok`・`result`を持つ封筒で、項目（`goVersion`、`goos`、`goarch`、`vcsRevision`、`vcsModified`、`effect`、build結果を変える設定の`buildSettings`、`declaredRevision`、情報源の`source`）は`result`にある（#6961）。`result.schemaVersion`は識別の記録形式の版（`tei.cli.version/v0`）であり、応答の版v1とは別である（`adoption-plan`の外側と内側の関係と同じ）。テキスト形式は従来どおり識別の記録を表示する。`git`や作業ツリーは読まない。そのため、別のcheckoutに置かれた実行ファイルでも、そのファイル自身の識別を返す。
 
-build情報にコミットが無い場合（`-buildvcs=false`、checkout外でのbuild、`go run`など）は`source=unavailable`とし、`vcsRevision`を推測で埋めない。`vcsModified=true`は未コミットの変更を含むbuildであり、`vcsRevision`だけでは再現できない。外部の利用者が結果を版固定するときは、`schemaVersion`の照合に加え、この識別を結果と一緒に記録する。識別は再現の手掛かりであり、配布の承認・署名・特定コミットとの一致の証明ではない。
+build情報にコミットが無い場合（`-buildvcs=false`、checkout外でのbuild、`go run`など）は`source=unavailable`とし、`vcsRevision`を推測で埋めない。`vcsModified=true`は未コミットの変更を含むbuildであり、`vcsRevision`だけでは再現できない。外部の利用者が結果を版固定するときは、応答の`schemaVersion`（v1）の照合に加え、`result`の識別を結果と一緒に記録する。識別は再現の手掛かりであり、配布の承認・署名・特定コミットとの一致の証明ではない。
 
 ### 10.5 この節が確認していないこと
 
@@ -314,26 +314,4 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 生成アプリは HTTP の本文で1レコードずつ受け取る。両者を繋ぐのは別の変更で
 ある。また、実Chromeでの表示はこの実測に含まない。
 
-**実Chromeの確認が塞がっている理由（2026-12-07、実測）。** 第一Web Target は
-`TEI_WEB_READ_PG_DSN` を設定して起動すると、閲覧を公開する前に
-`SOURCE_ACCEPTANCE_READER_REQUIRED` で止まる。これは**設計された境界**で
-あり、欠陥ではない: Web が現在の Source を読者（署名済みの受理）で確かめ
-なければ、画面は公開されない。`tei` のコマンド一覧にも Source を受理する
-ものは無く、受理は Owner と Host の行為である。
-
-したがって「CLIだけで実Chromeまで」は、**CLI の側に足りないのではなく、
-受理の行為が CLI の権限でないこと**で止まる。CLI だけで回せる範囲は、
-計画・移行・読取り（`view` の JSON／HTML 投影）までである。実Chromeで
-規則の答えを見る経路は、Host が受理 Reader を差し込む既存の手順
-（`tools/reference-first-web-target` の `-host-acceptance-store`）で通す。
-**診断フラグでは代用できない（2026-12-07、実測）。** 第一Web Target には
-`-diagnostic-unaccepted-source` があり、これを使えば Host の受理 Reader
-無しでも起動できる。しかし**その経路は製品の証拠に数えない**と README が
-明記している（`SOURCE_ACCEPTANCE_NOT_VERIFIED` をログに残す、test-only の
-診断）。したがって「実Chrome で規則の答えを見た」をこのフラグで満たすこと
-はできない。満たすには Host が受理 Reader を差し込み、署名済みの受理を
-現在の Source に照合する経路が要る。CLI 単独ではそこへ到達しない。
-
-この節が確定させる範囲: `tei` のコマンドだけで回せる一巡は、**生成・計画・
-移行・読取り**である。実Chrome の表示は、CLI の外にある受理の行為を
-必要とするため、この一巡に含めない。
+2026-12-05 の #7153 判断2 で、第一Web Target の起動時の受理照合（`SOURCE_ACCEPTANCE_READER_REQUIRED`）と `-host-acceptance-store`・`-diagnostic-unaccepted-source` は撤去した。実Chromeの経路はこの境界で止まらない。実DBへの書込みフラグ（判断2の4点目。環境変数名は #7160 判断3 待ち）と、Evidenceの既存欄で開発サーバーの実行と見分ける仕組みは未実装で、出荷CLIの受注確定は合成状態にだけ書く。この経路を実Chromeで確かめることは、まだしていない。

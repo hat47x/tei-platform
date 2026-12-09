@@ -100,10 +100,15 @@ func main() {
 	rateFiscalYear := flag.Int("rate-fiscal-year", 0, "fiscal year of the business period the rates apply to")
 	rateMonth := flag.Int("rate-month", 0, "month sequence of the business period the rates apply to")
 	rateBase := flag.String("rate-base-currency", "", "currency the conversion table converts into")
+	resume := flag.Bool("resume", false, "consult the journal named by -resume-journal before starting; a refused run names the failed condition")
+	resumeJournal := flag.String("resume-journal", "", "append-only journal (run-journal.jsonl) this run appends to and, with -resume, consults before starting")
 	asJSON := flag.Bool("json", true, "write one JSON report on stdout")
 	flag.Parse()
 	if *workspacePath == "" || *inputPath == "" || *outDir == "" || *ratesPath == "" {
 		fail(fmt.Errorf("-workspace, -input, -rates and -out are required"), 2)
+	}
+	if *resume && *resumeJournal == "" {
+		fail(fmt.Errorf("-resume requires -resume-journal: there is no history to consult without it"), 2)
 	}
 	if flag.NArg() != 0 {
 		fail(fmt.Errorf("positional arguments are not accepted: %s", strings.Join(flag.Args(), " ")), 2)
@@ -127,9 +132,33 @@ func main() {
 			FiscalYear:    *rateFiscalYear,
 			MonthSequence: *rateMonth,
 		},
-		OutDir: *outDir,
+		OutDir:        *outDir,
+		Resume:        *resume,
+		ResumeJournal: *resumeJournal,
 	}, identity())
 	if err != nil {
+		// A refused resume is not a program failure: the run was decided, and
+		// the decision names the failed condition. The CLI entry reports it the
+		// same way (verdict refused, exit 3); mirror that here so both entries
+		// answer identically.
+		if strings.HasPrefix(err.Error(), "resume refused: ") {
+			refused := Report{
+				SchemaVersion:   SchemaVersion,
+				OK:              false,
+				Mode:            "direct-go",
+				Verdict:         "refused",
+				Reason:          err.Error(),
+				InputPath:       *inputPath,
+				AuthorityLimits: []string{"the-cli-subcommand-name-batch-is-not-adopted"},
+			}
+			encoder := json.NewEncoder(os.Stdout)
+			encoder.SetIndent("", "  ")
+			encoder.SetEscapeHTML(false)
+			if err := encoder.Encode(refused); err != nil {
+				fail(err, 1)
+			}
+			os.Exit(3)
+		}
 		fail(err, 1)
 	}
 

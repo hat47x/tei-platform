@@ -1,0 +1,8 @@
+workspace: c_unique
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+limits:
+  uniqueMaxKeys: 8

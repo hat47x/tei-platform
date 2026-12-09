@@ -1,4 +1,33 @@
-# Data-first から標準CRUD・検索・保守画面までの導出（設計候補）
+# Data-first から標準CRUD・検索・保守画面までの導
+**実ブラウザー計測での追加実測（2026-12-07）。** 業務キーの入力欄をrendererの実行UIへ足した後、update を実Chromiumから実行すると、Host合成が語彙を設定していないため次の拒否で止まることを実測した。
+
+```
+capability school.student.save does not declare outcome "updated";
+its declared outcomes are conflict, saved (set Outcomes on this adapter or fix the declaration)
+```
+
+これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+**複数mappingの作業領域は、語彙の前に契約導出が拒む（2026-12-09 実測）。** `reference/standard-crud/workspace` の update（`ledger.update.sales.order` → `sales.order.cancel`、宣言語は `cancelled`/`conflict`）を実行経路に載せようとして、語彙に届く前に次の拒否を実測した。
+
+```
+data sales.order has more than one persistence mapping, so no contract can choose one
+```
+
+この作業領域は負例を固定するために `sales-core`（読書き）と `sales-archive`（書込み専用）の2つの保存先を持ち、`sales.order` に2つの persistence mapping がある。契約導出はあいまいさを選ばない（`operation_contract.go` の複数mapping拒否）ので、**操作面は出ても契約が出ず、実行UIは動かない**。実Chromiumで formパネルを開くと `OPERATION_NOT_DERIVED` が返ることを実測した。
+
+したがって、語彙導出の一般性を実測できるのは**単一mappingの作業領域だけ**である（`reference/model-driven-pattern/workspace` の `roster` がそれ）。複数mappingの作業領域で導出書込みを実行可能にするには、**別名を指定して契約を選ぶ**仕組みが要る。これは「どの保存先に書くか」を意味として決める判断であり、#1127 の Owner のものである。**私は採用を決めていない。**
+**実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
+
+| 手順 | 実測 |
+| --- | --- |
+| `roster.update.school.student` を `student_id=1`・`status=active` で実行 | 結果DOMに **`結果: saved（binding: school.student.save）`** |
+| 独立読取 | `full_name=Ada Lovelace status=active` — **status列だけが pending→active**、full_name は無傷 |
+
+**選択肢1は実在Fixtureに対して動いた。** ただし採用は未決のままである。位置規則（宣言順の最初の非拒否語を成功語とする）が業務として正しいかは Owner の判断であり、この実験は「動くこと」を示しただけで、意味の正しさを述べていない。過程で renderer の閉じた語彙リストが宣言語（`saved`）を拒否する逆説も見つけ、語の形だけを検査する形へ直した（宣言語の照合は capabilityinvoke が既に担う）。
+
+1. **Host合成が、bindingが指すCapabilityの宣言から成功語を読んで設定する。** 汎用で、Workspaceを変えても動く。ただし「成功語が1つ」を仮定する規則（例: `conflict` 以外の最初の語）を導入することになる。宣言だけではどれが成功語かは読めない（`saved` も `cancelled` も宣言に書かれた語で、意味はOwnerのもの）。
+2. **Host合成が、起動時に語彙を引数で受ける。** 意味の判断をHostの運用者に残す。Workspaceごとに設定が要る。
+3. **Adapterを、能力IDごとの語彙で設定できる形に広げる。** 1と2の中間。合成は既定を持ち、運用が上書きする。出（設計候補）
 
 - 状態: **提案中（未採用）**
 - 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Critical Product Gap: Data-first から標準CRUD/検索/保守画面までの即時実行）
@@ -153,7 +182,7 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 - `retire` は、そのデータへの更新の意図（`effect update`）があるのにライフサイクルの宣言が無い場合に、`missing-input` の未解決として返します。意図が無ければ何も返しません。
 - 同じ保存先へ複数の別名から届く場合、操作と未解決を重複させません。
 
-`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は未検証です。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
+`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は、その後の実測で埋まった。internal/standardadapter/concurrent_cas_pg_test.go が、実PostgreSQL 17.12で同じ期待状態を持つ2つの書込みを**真に同時**に発行し、PostgreSQLの行ロックで1件だけ updated・他方は conflict になり、行が勝者の値で終わることを独立読取で確かめた（2026-12-09。どちらのwriterが勝つかは実行順序に依存するため、断言は結果の組と最終行に対して行う）。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
 
 ### W5とW7の間に残る隙間（2026-12-05 実測）
 
@@ -163,7 +192,7 @@ W7 の「束縛ありの create・update が能力呼出しを通る」は `inte
 | --- | --- |
 | `driver.Resolver.InvokeCapability(ctx, applicationID, capabilityID, adapters, input)` は `patternID` を要求しない | `internal/driver/invocation.go` の署名 |
 | 結線を持つ作業領域が実在する（create 3・update 3・save_collection 3 の9件） | `tei operations -workspace reference/model-driven-pattern/workspace` |
-| CLI の全44コマンドに、導出書込みを実行するものが無い | `tei commands`。`run-plan` は「no operation runs」と明記 |
+| CLI に、導出書込みを単発で実行する入口が無い | `tei commands`。`run-plan` は「no operation runs」と明記。`-execute`／`-store-dsn` の旗は #1130 の無人実行（計画ベース・Pattern経由）のためのもので、導出操作の単発実行とは別の経路。この表を最初に測った時点（2026-12-05）の件数は44、その後の変更で増えている |
 | Studio の `studiohost.ReadOnly` は実行 Adapter を保持しない | `readonly.go` の構造。Inspector は読取り専用 |
 | **本番の `capabilityinvoke.Adapter` 実装が無い** | `ResolveAdapter` の定義9件を列挙。すべてテスト用か、特定の binding に固定した参照ツール内（`tools/reference-order-entry-persistence` の `submitAdapter` 等） |
 
@@ -189,8 +218,8 @@ Owner 判断を待たずに確かめられる部分から着手し、**汎用 Ad
 | 実 PostgreSQL での create/duplicate/期待状態CAS | **動く** | `postgres_test.go`（17.12、日本語ロケール） |
 | Studio 入口 → 実 PostgreSQL の縦 | **動く** | `internal/studiohost/end_to_end_postgres_test.go` |
 | Studio の `-write-dsn` 合成 | **動く**（起動まで実測） | `cmd/tei-studio/write_composition.go` |
-| Studio の Wails Bridge メソッド | **提案中**（#7122） | `ExecuteDerivedOperation` |
-| **画面（renderer）からの実行** | **未実装** | `main.js` に実行操作が無い |
+| Studio の Wails Bridge メソッド | **動く** | `ExecuteDerivedOperation`。#7122 で統合済み。露出分類と件数（20→21メソッド）の4検査を追随させた |
+| 画面（renderer）からの実行 | **動く** | `main.js` が実行UI（業務キー＋範囲内の入力欄と実行ボタン）を出し、`planDerivedRun` で業務拒否と失敗を区別して表示する（#7270・#7563）。実Chromiumでの実行→実PostgreSQLへのINSERT→独立読取を実測（#7357・#7801） |
 | **`save_collection` の実行** | **拒否する**（実装しない） | `declared_requirements_test.go`。`detailGuard`/`receipt` を宣言した能力を拒否 |
 
 **語彙の問題（実測）。** Adapter は結末の語を既定値（`created`/`updated`/`conflict`/`duplicate`）で持ち、Host が上書きできる。しかし実在の契約は語が揃っていない。
@@ -203,7 +232,7 @@ Owner 判断を待たずに確かめられる部分から着手し、**汎用 Ad
 | `reference/model-driven-pattern` | `school.student.save` | **`saved`** / `conflict` | **足りない**（既定は `updated`） |
 | `reference/model-driven-pattern` | `school.enrollment.save_all` | `saved` / `conflict` | 実装対象外（`detailGuard`/`receipt`） |
 
-Adapter は**宣言外の語を拒否する**（黙って別の語を返さない）ので、既定のままでは2つの作業領域の update が実行できない。実行には Host が語彙を設定する必要がある。**語彙を宣言から自動で選ぶ実装は未着手**であり、これは「単一の正解語」が無いため設計判断を含む（`saved` と `cancelled` のどちらも業務的には正しい）。
+Adapter は**宣言外の語を拒否する**（黙って別の語を返さない）ので、既定のままでは2つの作業領域の update が実行できない。実行には Host が語彙を設定する必要がある。**語彙を宣言から選ぶ実装は、実験として実装済みで実在Fixtureに対して動いた**（#7801。規則: 拒否語は create なら duplicate・update なら conflict、成功語は宣言順で最初の非拒否語）。ただし**採用は未決**である——位置規則が業務として正しいかは Owner の判断であり、saved と cancelled のどちらも業務的には正しいため「単一の正解語」は無い。
 
 **束縛の実測値。** `reference/model-driven-pattern/workspace` の導出は75操作で、うち結線ありは**9件**（create 3・update 3・save_collection 3、対象は `school.student` と `school.course`）。残る**30件の create/update は未結線**である。したがって「全書込みが未結線」ではなく、**結線済み9件・未結線30件**が現状の正確な記述である。
 ### 結線済み9件のうち、契約が実行を許すのは4件（2026-12-05 実測）

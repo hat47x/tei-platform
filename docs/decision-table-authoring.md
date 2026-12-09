@@ -1,0 +1,421 @@
+# 決定表を書く・読む・確かめる
+
+業務の判断を Markdown の表として書き、機械が読める形にするための手引きです。対象は**業務専門家**（業務の決め方を知っている人）で、プログラミングの知識は要りません。
+
+設計の経緯と実装の詳細は [BRMS 決定表の設計記録](../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) にあります。この文書は「どう書くか」「どう読むか」「どう確かめるか」だけを扱います。
+
+**この文書の例と出力は、実物の `tei` で走らせて確かめたものです。** 確かめていない主張は書いていません。
+
+## 1. 決定表とは
+
+「この記録は、どの条件に当たるか。そのとき何を答えるか」を、行の集まりとして書いたものです。
+
+```markdown
+<!-- tei: decision of sales.discount_rate unique -->
+| member_class | purchase_amount | answer |
+| --- | --- | --- |
+| "standard" | 0 ..< 10000 | 0 |
+| "standard" | 10000 .. | 5 |
+| "premium" | 0 .. | 10 |
+```
+
+- 1 行が 1 つの決め方です。
+- 左の列が**条件**、最後の列が**答え**です。
+- 表の上の `<!-- tei: ... -->` が、この表を何と呼ぶか・どう当てるかを書きます。
+
+## 2. 表の上の印の書き方
+
+```
+<!-- tei: decision of <演算子> <一致方針> [within <入力> <範囲>]... [answers <型>] [after <演算子> [takes <入力>]]... -->
+```
+
+角括弧は省略できます。`within`・`answers`・`after` は**順番を問いません**。
+
+| 部分 | 書くこと | 例 |
+| --- | --- | --- |
+| `decision of` | この決定の名前（演算子） | `sales.discount_rate` |
+| 一致方針 | `unique` か `first`（次節） | `unique` |
+| `within` | この決定が答える範囲（入力ごとに 1 回） | `within purchase_amount 0 .. 10000` |
+| `answers` | 答えの型（表ごとに 1 回） | `answers text` |
+| `after` | 先に決める別の決定 | `after sales.rate` |
+| `takes` | その答えを入れるこの表の入力 | `after sales.rate takes band` |
+
+## 3. 一致方針（`unique` と `first`）
+
+行が複数当たったときの扱いを決めます。
+
+| 方針 | 複数の行が当たったとき | 表の順序の意味 |
+| --- | --- | --- |
+| `unique` | **競合**として報告する（答えは決まらない） | 優先順位ではない |
+| `first` | **上から順に見て最初に当たった行**が答え | **優先順位** |
+
+**`first` は重なりを「正しい」とは言いません。** 二つの行が同時に当たるということは、答えが並び順で決まるということです。並び順を見ない読者には、その答えを検証できません。だから `first` の表でも、重なりは**指摘として報告されます**。
+
+`first` を使うのは「上の行ほど優先したい」と業務で決めているときです。なんとなく重なったときではありません。
+
+## 4. 条件の書き方
+
+| 書き方 | 意味 | 例 |
+| --- | --- | --- |
+| `0 ..< 10000` | 0 以上、10000 **未満** | 下の帯 |
+| `0 .. 10000` | 0 以上、10000 **以下** | 両端を含む |
+| `10000 ..` | 10000 **以上**（上限なし） | 上の帯 |
+| `10000` | ちょうど 10000 | 一点 |
+| `"standard"` | 文字。**二重引用符で囲む** | 会員区分 |
+| `true` / `false` | 真偽 | フラグ |
+
+- 数値は**誤差のない小数**として比べます。`0.1` のような書き方でも丸めは起きません。
+- 文字を引用符なしで書くと、**解析が拒否します**。実際のエラーは
+  `condition "standard" is not a range ..., a number, a text in quotes, or the word true or false` です。
+  **文字は必ず引用符で囲んでください。**
+
+## 5. 答えの書き方
+
+答えの列は、`answers` で宣言した型に合わせます。宣言しない場合は書いたとおりに扱われます。
+
+```markdown
+<!-- tei: decision of sales.band unique answers text -->
+| purchase_amount | answer |
+| --- | --- |
+| 0 ..< 10000 | "small" |
+| 10000 .. | "large" |
+```
+
+この表は `tei validate` を**警告なしで通ります**（数だけを読み、上限なしの行で上まで覆っているため）。
+
+## 6. 決定どうしの順序（`after`）
+
+「この決定は、あの決定を先に決めてから当てる」と書きたいときに使います。
+
+```markdown
+<!-- tei: decision of sales.rate unique -->
+| purchase_amount | answer |
+| --- | --- |
+| 0 ..< 10000 | 1 |
+| 10000 .. | 2 |
+
+<!-- tei: decision of sales.final_rate unique after sales.rate takes band -->
+| purchase_amount | band | answer |
+| --- | --- | --- |
+| 0 ..< 10000 | 0 ..< 2 | 10 |
+| 0 ..< 10000 | 2 .. | 20 |
+| 10000 .. | 0 ..< 2 | 30 |
+| 10000 .. | 2 .. | 40 |
+```
+
+- `after sales.rate` — `sales.rate` を先に決めます。
+- `takes band` — その答えを、**この表の `band` 列**に入れます。
+
+この表は `tei validate` を**警告なしで通ります**。
+
+### `band` を `1` と `2` で書かない理由
+
+`band` の行を `1` と `2 ..` と書くと、解析は**「1 と 2 の間を覆っていない」**と指摘します。実際の指摘はこうです。
+
+```
+DECISION_GAP  no row of this group applies to a record between 1 and 2;
+              the record is purchase_amount = [0, 10000), band = 3/2
+```
+
+**数は連続として扱われる**ので、`1` と `2` の間（1.5 など）が残ります。だから `0 ..< 2` と `2 ..` のように、**数直線を隙間なく覆う**ように書きます。
+
+これは `band` が「1 か 2 のどちらか」という**符号**のつもりでも同じです。機械には「数」としか見えないので、覆っていない間を指摘します。符号として使いたいときは、`answers` を `text` にして文字で答えるか、`0 ..< 2` / `2 ..` のように帯で書いてください。
+
+### `takes` を書かないと、答えは渡りません
+
+順序だけ書いた表では、先の決定は決まりますが答えは入りません。実際に走らせると次のように出ます。
+
+```
+before: sales.rate answered 1 (row 1)
+sales.final_rate	undecided (not read: band)
+```
+
+「値が無い（`no value`）」ではなく「**読まれていない（`not read`）**」と出るのが要点です。順序だけでは値は来ない、ということがここに現れます。
+
+### 循環は答えを出せない
+
+A が B の後、B が A の後、と書くと環になります。環の中の決定は答えを出せません。解析はこれを**指摘**として報告します。
+
+## 7. 答える範囲（`within`）
+
+表が答えられる範囲を業務の言葉で宣言します。
+
+```
+<!-- tei: decision of sales.shipping unique within weight 0 .. -->
+```
+
+**`within` を書くと、解析は「行が始まる前の穴」も証明します。** 書かないと、表に書いた最初の行より下については「当たる行が無い」と言えません。実際に走らせた結果は次のとおりです。
+
+| 表 | 報告される指摘 |
+| --- | --- |
+| `within` なし（行は `10 ..< 20`、`20 .. 50`） | 50 より上を覆っていない、だけ |
+| `within weight 0 .. 50` あり（同じ行） | 上と同じ**＋「0 から答えると言っているが行は 10 から始まる」** |
+
+`within` は**下側の境界**に効きます。行が閉じた上限で終わっているときの「上を覆っていない」は、`within` の有無にかかわらず報告されます。上の例でも `20 .. 50` は 50 で終わるので、50 より上が指摘されます。**上まで覆うには、最後の行を `20 ..`（上限なし）にします。**
+
+## 8. 確かめ方
+
+### 8.1 全体を検証する
+
+```
+tei validate -workspace <workspace>
+```
+
+決定表の重複・重なり・抜けが警告として報告されます。問題が無ければ `ok` とだけ出ます。
+
+### 8.2 一枚の記録で試す
+
+```
+tei decide -workspace <workspace> -operator sales.band \
+  -values purchase_amount=5000
+```
+
+出力:
+
+```
+sales.band	row 1	answer "small"
+```
+
+`-format json` で機械可読にもできます（応答は封筒で、判定の報告は `result` の中にあります。詳しくは §13.3）。
+
+### 8.3 順序のある決定を試す
+
+```
+tei decide -workspace <workspace> -operator sales.final_rate \
+  -values purchase_amount=5000 -feed sales.rate=band
+```
+
+出力:
+
+```
+before: sales.rate answered 1 (row 1), fed band
+sales.final_rate	row 1	answer 10
+```
+
+`-feed 先の演算子=この表の入力` で、先の答えをどの入力へ入れるかを渡します。表に `takes` を書いてあれば、`-feed` は不要です。
+
+### 8.4 記録の集まりで試す
+
+```
+tei decide -workspace <workspace> -operator sales.band \
+  -records records.json
+```
+
+`records.json` は記録の配列です。集まりの中の各記録は**それぞれ独立に**決まります。
+
+### 8.5 決定の一覧を見る
+
+```
+tei decisions -workspace <workspace>
+```
+
+すべての決定を、行・入力・指摘・順序とともに一覧します。
+
+```
+tei decisions -workspace <workspace> -operator sales.final_rate -format mermaid
+```
+
+で関係の図に、`-format markdown` で共有できる一枚のページになります。
+
+### 8.6 その読みが当てなかった決定を見る
+
+`tei view` は、読んだ行に当てる決定表だけを当てます。**順序を述べる決定は、前段と一緒に当てます**（`after ... takes band` と書いてあれば、前段を先に決め、その答えを `band` に入れてから当てます）。
+
+それでも当てられなかった決定は、**黙って消えません。** 次のように告げます。
+
+```
+decision sales.final_rate not-applied (the rows of sales.order_line do not carry the input band,
+so this decision was not applied to them)
+```
+
+理由は二種類あり、**次にすることが違います**。
+
+| 理由 | 意味 | 次にすること |
+| --- | --- | --- |
+| `do not carry the input` | その入力は**その行に無い**。別の Data を読めば来るかもしれない | その入力を読む Data を読む |
+| `is fed by the earlier decision ... reading the rows cannot supply it` | その入力は**先の決定の答え**なのに、前段と一緒に当てられなかった（行に同じ型の項目が無い等） | 表の `takes` と、行が持つ項目の型を見る |
+
+`-format json` では `decisionNotApplied` に、`-format html` では「当てなかった決定」の節に出ます。**三つの形は同じことを告げます。**
+
+**「当てなかった」は「一致した」ではありません。** 答えが出ていないだけです。
+
+## 9. 結果の読み方
+
+決定を当てると、四つのうち一つが返ります。**実際の出力**は次のとおりです。
+
+| 結果 | 出力 | 意味 | 次にすること |
+| --- | --- | --- | --- |
+| `matched` | `row 1	answer "small"` | 当たった行が一つ。答えが出た | — |
+| `no-match` | `no row applies to this record` | すべての値を読み、どの行も当たらなかった | 表にその記録を足す |
+| `conflict` | `more than one row applies: rows 1, 2` | 二つ以上の行が当たった（`unique`） | 行を分けるか、`first` にするかを業務で決める |
+| `undecided` | `undecided (no value: purchase_amount)` | 値が無いので決められない | 値を渡す |
+| `undecided` | `undecided (not read: band)` | 値が読まれていないので決められない | 順序なら `takes` を書く／`-feed` を渡す |
+
+**`undecided` は「決められない」であって「当たらない」ではありません。** そして `no value`（その値が無い）と `not read`（誰も読んでいない）は**別**です。次にすることが変わるので、どちらかを見てください。
+
+## 10. 指摘（警告）の読み方
+
+`tei validate` が出す指摘には、性格の違うものがあります。
+
+| 種類 | 意味 | 例 |
+| --- | --- | --- |
+| `DECISION_GAP` | **証明できた**穴。この記録に当たる行が無い | 行が 1000 で終わり、次が 2000 から始まる |
+| `DECISION_OVERLAP` | **証明できた**重なり。二つの行が同じ記録に当たる | `0 ..< 1000` と `500 ..` |
+| `DECISION_DUPLICATE` | 同じ条件の行が二度書かれている | 同じ行の写し |
+| `DECISION_CYCLE` | 順序が環になっている。環の中の決定は答えを出せない | A が B の後、B が A の後 |
+| `DECISION_UNPROVED` | **証明できなかった**。穴や重なりが無いとは言えない | 文字の入力を読む表（値の全体が表に書かれていない） |
+
+`GAP`・`OVERLAP`・`DUPLICATE`・`CYCLE` は「**そうなっている**」という証明です。`UNPROVED` は「**分からない**」であって「問題ない」ではありません。文字の入力を読む表は、値の全体を表が書いていないので、必ず `UNPROVED` になります。これは表の欠陥ではなく、**解析が証明できないことの正直な申告**です。
+
+`CYCLE` は表ではなく**表どうしの関係**の指摘です。環になっている決定は、どれも答えを出せません（§6 の「循環は答えを出せない」）。
+
+## 11. 読者が確かめられること・確かめられないこと
+
+この仕組みが保証すること:
+
+- 表に書いた条件の**重なり・抜け**を、範囲と数値の比較で証明します（標本抽出ではありません）。
+- 答えが**どの行から来たか**を、行番号で示します。
+- 各行が**なぜ当たった／当たらなかった**かを、条件ごとに示します。
+- 決定どうしの**順序と環**を示します。
+
+保証しないこと:
+
+- その表が**業務として正しい**こと。表を書いたのは人で、受理するのも人です。
+- `matched` が**操作の許可**であること。決定は判断であって、実行の許可・保存・外部効果の成功ではありません。
+- 実データベースの**すべての行**について。読んだ行についての答えです。
+- `UNPROVED` が出ていないこと。それは「証明できた」ではなく「証明を試みた範囲では何も出なかった」です。
+
+## 12. うまくいかないときの見どころ
+
+| 症状 | 見るところ |
+| --- | --- |
+| `is not a usable input name` と言われる | 入力名は小文字で始め、英数字と `_` だけ（`[a-z][a-z0-9_]*`）。`memberClass` は不可、`member_class` にする |
+| 文字が条件として読まれない（`a text in quotes` と言われる） | 文字を二重引用符で囲んでいない |
+| 「下げられない」と言われる | その表を Go の関数にするときの制限。ページの `- 生成Go:` の行に理由が書いてある |
+| 順序は書いたのに答えが来ない | `takes` を書いていない。順序だけでは値は渡らない |
+| 下の帯の抜けが指摘されない | `within` で答える範囲を宣言していない |
+| 「1 と 2 の間を覆っていない」と指摘される | 数は連続。`0 ..< 2` と `2 ..` のように数直線を隙間なく覆う |
+| 「50 より上を覆っていない」と指摘される | 最後の行を `50 ..`（上限なし）にしていない |
+
+## 13. ひととおり試す
+
+小さな作業領域を作り、書く→確かめる→読む、を一度通します。**下の出力は実物の `tei` で走らせた結果です。**
+
+### 13.1 用意するもの
+
+`tei.workspace.yaml`、Data、演算子、決定表の4つです。
+
+```yaml
+# tei.workspace.yaml
+workspace: walk
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+```
+
+```tei
+namespace sales
+
+data Order {
+    attribute purchase_amount type std.decimal
+}
+```
+
+```tei
+namespace sales
+
+operator sales.band:
+  takes purchase_amount: number
+```
+
+```markdown
+# 数量の区分
+
+<!-- tei: decision of sales.band unique answers text -->
+| purchase_amount | answer |
+| --- | --- |
+| 0 ..< 10000 | "small" |
+| 10000 .. | "large" |
+```
+
+### 13.2 検証する
+
+```
+$ tei validate -workspace <workspace>
+ok
+```
+
+**`ok` は「指摘が無い」**という意味です。この表は数だけを読み、`10000 ..` で上まで覆っているので、穴も重なりも証明されません。
+
+### 13.3 一枚の記録を当てる
+
+```
+$ tei decide -workspace <workspace> -operator sales.band -values purchase_amount=5000
+sales.band	row 1	answer "small"
+```
+
+`-format json` を付けると、**なぜその行か**まで出ます。応答は封筒で、判定の報告は `result` の中にあります（`schemaVersion` は `tei.cli.decide/v1`）。
+
+```json
+{
+  "schemaVersion": "tei.cli.decide/v1",
+  "ok": true,
+  "result": {
+    "operator": "sales.band",
+    "outcome": "matched",
+    "row": 1,
+    "answer": "\"small\"",
+    "reasons": [
+      { "row": 1, "applies": true,
+        "conditions": [ { "input": "purchase_amount", "stated": "[0, 10000)",
+                          "held": "5000", "matched": true } ] },
+      { "row": 2, "applies": false,
+        "conditions": [ { "input": "purchase_amount", "stated": "[10000, +inf)",
+                          "held": "5000", "matched": false } ] }
+    ]
+  }
+}
+```
+
+失敗のときは同じ封筒が `ok:false` と `error`（`code`・`message`）を持ち、標準エラーは空です。`-format` を付けない text の出力は従来のままです。`matched`・`no-match`・`conflict`・`undecided` は判定の答えであり、失敗ではありません。
+
+`stated` が**表に書いた範囲**、`held` が**記録の値**、`matched` が**その条件が成り立ったか**です。業務専門家はこの3つを見て、答えが正しいかを自分で確かめられます。
+
+### 13.4 共有できるページにする
+
+```
+$ tei decisions -workspace <workspace> -operator sales.band -format markdown
+```
+
+表・入力・行・指摘・順序・生成Goの可否が、一枚の Markdown ページになります。そのまま業務の関係者へ渡せます。
+
+`-format mermaid` にすると、決定と入力の関係が図になります。
+
+### 13.5 この通しで分かること
+
+| 確かめたこと | どこで分かるか |
+| --- | --- |
+| 表が読める | `tei validate` が `ok` |
+| どの行が当たるか | `tei decide` の `row` |
+| **なぜその行か** | `-format json` の `result` の `reasons` |
+| 関係者へ渡せる形 | `tei decisions -format markdown` |
+
+### 13.6 答えが「許可」ではないことの表示
+
+`tei decide`（単一recordと `-records` の両方）のJSON応答は、既存の
+`tei.cli.decide/v1` 封筒の `result.authorityLimits` に非主張を出します。
+
+- 答えは判断であり、実行の許可ではない（`isApproval=false`）
+- 承認権限・署名・Host認可はそれぞれのOwnerが持つ
+- 読めなかった入力は `undecided` のままで、「義務なし」ではない
+
+`undecided`・`no-match` は失敗ではなく判断の答えであり、`ok:true` の `result` に
+入ります。値を既定値で埋めないこと、答えを実行許可へ昇格させないことは、
+この表示とREADMEの両方で述べます。記録の日付・承認・範囲から事実を導く宣言は
+まだ無く、その入口の設計判断は
+[#8020](https://github.com/hat47x/tei-platform/issues/8020) と
+[PR #8114](https://github.com/hat47x/tei-platform/pull/8114) が持ちます。
+実DBの行から事実を導く経路は `tei view -environment` です。
+

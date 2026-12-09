@@ -187,18 +187,8 @@ func TestBothEvaluatorsAcceptEveryPolicyTheSyntaxReads(t *testing.T) {
 
 // sharedRecord states the same record in the shared package's type, so the two
 // evaluators are asked about one record and not two that happen to look alike.
-func sharedRecord(record DecisionRecord) decisiontable.DecisionRecord {
-	out := make(decisiontable.DecisionRecord, len(record))
-	for name, value := range record {
-		out[name] = decisiontable.DecisionInputValue{
-			State:  decisiontable.DecisionInputValueState(value.State),
-			Number: value.Number,
-			Text:   value.Text,
-			Truth:  value.Truth,
-		}
-	}
-	return out
-}
+// The conversion itself lives in decision_order.go, where the ordered
+// evaluation hands the tables and records to the shared evaluator.
 
 // conformanceNumber states a present number value.
 func conformanceNumber(t *testing.T, text string) DecisionInputValue {

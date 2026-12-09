@@ -57,37 +57,50 @@ func writeLegacySQLiteDatabase(t *testing.T) string {
 func TestDBIntrospectFromASavedSnapshotMatchesTheLiveProjection(t *testing.T) {
 	dsn := writeLegacySQLiteDatabase(t)
 
-	// The live projection.
-	var live bytes.Buffer
-	if err := runDBIntrospect(context.Background(), "sqlite", dsn, &live, true, false); err != nil {
-		t.Fatalf("live db-introspect: %v", err)
-	}
-	var liveResult schematosemantic.ProjectionResult
-	if err := json.Unmarshal(live.Bytes(), &liveResult); err != nil {
-		t.Fatalf("the live projection is not JSON: %v", err)
-	}
-	if liveResult.Provenance.Source != "live-introspection" {
-		t.Fatalf("the live projection says source=%q", liveResult.Provenance.Source)
-	}
+	// The live projection, the snapshot that read produced saved as a file, and
+	// the projection of that file. The content fingerprint covers capturedAt,
+	// which has one-second resolution, so reads that straddle a second boundary
+	// differ only by the clock. Read again until the live read and the snapshot
+	// agree on capturedAt; a fingerprint mismatch with the same capturedAt is a
+	// real failure.
+	var liveResult, savedResult schematosemantic.ProjectionResult
+	for attempt := 0; ; attempt++ {
+		var live bytes.Buffer
+		if err := runDBIntrospect(context.Background(), "sqlite", dsn, &live, true, false); err != nil {
+			t.Fatalf("live db-introspect: %v", err)
+		}
+		liveResult = schematosemantic.ProjectionResult{}
+		if err := json.Unmarshal(live.Bytes(), &liveResult); err != nil {
+			t.Fatalf("the live projection is not JSON: %v", err)
+		}
+		if liveResult.Provenance.Source != "live-introspection" {
+			t.Fatalf("the live projection says source=%q", liveResult.Provenance.Source)
+		}
 
-	// The snapshot that read produced, saved as a file.
-	var snapshot bytes.Buffer
-	if err := runDBIntrospect(context.Background(), "sqlite", dsn, &snapshot, false, false); err != nil {
-		t.Fatalf("db-introspect: %v", err)
-	}
-	snapshotPath := filepath.Join(t.TempDir(), "observed.json")
-	if err := os.WriteFile(snapshotPath, snapshot.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
+		var snapshot bytes.Buffer
+		if err := runDBIntrospect(context.Background(), "sqlite", dsn, &snapshot, false, false); err != nil {
+			t.Fatalf("db-introspect: %v", err)
+		}
+		snapshotPath := filepath.Join(t.TempDir(), "observed.json")
+		if err := os.WriteFile(snapshotPath, snapshot.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
 
-	// The projection of that saved snapshot.
-	var saved bytes.Buffer
-	if err := runDBIntrospectSnapshot(snapshotPath, &saved, true, false); err != nil {
-		t.Fatalf("db-introspect -observed: %v", err)
-	}
-	var savedResult schematosemantic.ProjectionResult
-	if err := json.Unmarshal(saved.Bytes(), &savedResult); err != nil {
-		t.Fatalf("the saved-snapshot projection is not JSON: %v", err)
+		var saved bytes.Buffer
+		if err := runDBIntrospectSnapshot(snapshotPath, &saved, true, false); err != nil {
+			t.Fatalf("db-introspect -observed: %v", err)
+		}
+		savedResult = schematosemantic.ProjectionResult{}
+		if err := json.Unmarshal(saved.Bytes(), &savedResult); err != nil {
+			t.Fatalf("the saved-snapshot projection is not JSON: %v", err)
+		}
+		if liveResult.Provenance.CapturedAt == savedResult.Provenance.CapturedAt {
+			break
+		}
+		if attempt == 9 {
+			t.Fatalf("capturedAt never matched across reads: live=%q saved=%q",
+				liveResult.Provenance.CapturedAt, savedResult.Provenance.CapturedAt)
+		}
 	}
 
 	// The same model.

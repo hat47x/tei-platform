@@ -247,7 +247,6 @@ func TestFirstChangeGuideRunsEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	web := exec.CommandContext(ctx, webBinary,
 		"-serve-read-from-db",
-		"-diagnostic-unaccepted-source",
 		"-workspace", root, "-application", "order_entry",
 		"-baseline-id", "B", "-baseline-revision", head,
 		"-target-revision", head, "-listen", address,
@@ -434,9 +433,8 @@ func verifyDocumentedGuideGoRunWeb(t *testing.T, handbook, root, dsn, browser, f
 	const publishedListen = "-listen 127.0.0.1:8080"
 	if strings.Count(script, "go run ./tools/reference-first-web-target") != 1 ||
 		strings.Count(script, publishedListen) != 1 ||
-		!strings.Contains(script, `export TEI_WEB_READ_PG_DSN="$TEI_VIEW_PG_DSN"`) ||
-		!strings.Contains(script, "-diagnostic-unaccepted-source") {
-		t.Fatal("step 5 no longer contains the documented go run, DSN export and diagnostic source flag")
+		!strings.Contains(script, `export TEI_WEB_READ_PG_DSN="$TEI_VIEW_PG_DSN"`) {
+		t.Fatal("step 5 no longer contains the documented go run and DSN export")
 	}
 	address := freeLoopbackAddress(t)
 	script = strings.Replace(script, publishedListen, "-listen "+address, 1)

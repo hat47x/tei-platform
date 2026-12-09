@@ -10,7 +10,6 @@
 - 印（`acceptanceKind`）は署名対象に含まれます。印のあるDecisionは署名スキーマ`tei.host-acceptance-decision/v1`、印のない従来のDecisionは`v0`のバイト列のままです。印を消す・足す・`formal`へ書き換えると署名検証に失敗します。
 - 従来のDecision（印なし）は読めますが、読み取り結果は`unspecified`で、正式扱いにしません。`formal`を名乗るDecisionは、取込み・読み取りのどちらでも拒否します。
 - `ingest`と`show`は`ACCEPTANCE_KIND=provisional`（従来のDecisionは`unspecified`）を出力します。
-- `reference-first-web-target`は、provisionalまたはunspecifiedの受理で起動すると標準エラーへ警告を出し、全応答に`X-TEI-Source-Acceptance-Kind`ヘッダを付けます。
 - `reference-critical-path-evidence-audit`は、パケットの`acceptance.acceptanceKind`が`provisional`または`unspecified`のとき`PROVISIONAL_ACCEPTANCE_NOT_FORMAL_EVIDENCE`を出し、`productGate`は`UNQUALIFIED`のままです。
 - `provisional`は、G合格・本番配備の根拠にしません。G1/G2は`UNQUALIFIED`のままです。
 

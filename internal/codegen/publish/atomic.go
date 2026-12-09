@@ -108,6 +108,7 @@ func PublishAtomically(dir string, gen Generation) (Outcome, error) {
 		return Outcome{}, err
 	}
 	outcome.Manifest = current
+	outcome.ManifestDigest = record.Fingerprint(manifestJSON)
 	return outcome, nil
 }
 

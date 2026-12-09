@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "tei.reference.planning-cpm-expected/v0",
+  "verdict": "rejected",
+  "completionAbsent": true,
+  "taskCount": 0,
+  "diagnostics": [
+    { "code": "CYCLE_IN_DEPENDENCIES", "cycleMembers": ["A", "B", "D"] }
+  ]
+}

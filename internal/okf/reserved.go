@@ -158,28 +158,47 @@ func buildLog(doc rawDoc) Log {
 var logDateLine = okfLogDateHeading()
 
 // logEntries groups `## YYYY-MM-DD` headings with the list lines beneath them.
+// Headings inside fenced code blocks are examples, not log structure, and are
+// skipped. A heading written as a date in another form, or naming a date that
+// does not exist, breaks the section 9 MUST and is an F0 error; a heading that
+// is not a date at all is outside section 9 and only observed (F1). Either way
+// the list lines under it are not read as entries until the next valid date.
 func logEntries(pathName, body string, firstLine int, diags *[]Diagnostic) []LogEntry {
 	entries := []LogEntry{}
 	lines := splitLines(body)
 	current := -1
+	var fence markdownFence
 	for i, raw := range lines {
 		lineNumber := firstLine + i
 		trimmed := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if skip, _, _ := fence.consume(raw); skip {
+			continue
+		}
 		if strings.HasPrefix(trimmed, "## ") {
 			heading := strings.TrimSpace(trimmed[3:])
-			if !logDateLine.MatchString(heading) {
+			switch classifyLogHeading(heading) {
+			case logHeadingValidDate:
+				entries = append(entries, LogEntry{Date: heading, Entries: []string{}, Line: lineNumber})
+				current = len(entries) - 1
+			case logHeadingBadDate:
 				*diags = append(*diags, Diagnostic{
 					Code:     CodeLogDateNotISO,
+					Severity: SeverityError,
+					Path:     pathName,
+					Line:     lineNumber,
+					Message:  "OKF v0.2 section 9 requires date headings to be valid ISO 8601 YYYY-MM-DD calendar dates; " + quoteKey(heading) + " is not one",
+				})
+				current = -1
+			default:
+				*diags = append(*diags, Diagnostic{
+					Code:     CodeLogHeadingNotDate,
 					Severity: SeverityWarning,
 					Path:     pathName,
 					Line:     lineNumber,
-					Message:  "OKF v0.2 section 9 requires ISO 8601 YYYY-MM-DD date headings; " + quoteKey(heading) + " is not one",
+					Message:  "OKF v0.2 section 9 groups log entries under date headings; " + quoteKey(heading) + " is not a date, so the lines under it were not read as entries",
 				})
 				current = -1
-				continue
 			}
-			entries = append(entries, LogEntry{Date: heading, Entries: []string{}, Line: lineNumber})
-			current = len(entries) - 1
 			continue
 		}
 		if current < 0 {

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"golang.org/x/text/language"
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // This file adds language-tag matching: which declared column answers a
@@ -268,7 +268,7 @@ func bestColumnFor(table *Table, requested string) (MatchedColumn, bool, error) 
 // sheetTable returns the one table that declares a sheet, refusing an ambiguous
 // or missing sheet. It is resolve.go's lookup, kept here so this file does not
 // reach into resolve's internals.
-func sheetTable(tables []Table, sheet core.CanonicalID) (*Table, error) {
+func sheetTable(tables []Table, sheet identity.CanonicalID) (*Table, error) {
 	var table *Table
 	for i := range tables {
 		if tables[i].Sheet != sheet {
@@ -293,7 +293,7 @@ func sheetTable(tables []Table, sheet core.CanonicalID) (*Table, error) {
 
 // messageIn returns the one message of a table that has an ID, refusing an
 // unknown one.
-func messageIn(table *Table, message core.CanonicalID) (*Message, error) {
+func messageIn(table *Table, message identity.CanonicalID) (*Message, error) {
 	for i := range table.Messages {
 		if table.Messages[i].ID == message {
 			return &table.Messages[i], nil

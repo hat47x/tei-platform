@@ -153,6 +153,133 @@ func TestReadValuesReachTheMediaFromRealPostgres(t *testing.T) {
 	}
 }
 
+// realRowsFillSheet is the fixture asset's form for the real read: the table's
+// header row names the columns the browse read document carries, in its order —
+// the read's key column (order_no, displayed as 受注番号) is prepended to the
+// columns the Query declares, so the header row carries it twice, exactly as
+// the read document does. The fixed area keeps the record's field labels.
+const realRowsFillSheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+	`<row r="1"><c r="A1" t="inlineStr"><is><t>Order lines</t></is></c></row>` +
+	`<row r="2"><c r="B2" t="inlineStr"><is><t>受注番号</t></is></c></row>` +
+	`<row r="3"><c r="B3" t="inlineStr"><is><t>顧客名</t></is></c></row>` +
+	`<row r="4"><c r="A4" t="inlineStr"><is><t>受注番号</t></is></c><c r="B4" t="inlineStr"><is><t>受注番号</t></is></c><c r="C4" t="inlineStr"><is><t>item</t></is></c><c r="D4" t="inlineStr"><is><t>quantity</t></is></c></row>` +
+	`</sheetData></worksheet>`
+
+// TestTheDeclaredTemplateReceivesTheRealRows joins the two merged contracts in
+// one run: one real PostgreSQL read fills the Pattern's declared template asset
+// with the real rows. The browse Pattern order_entry.lines declares
+// `print-template order-lines`, and the fixture's development environment binds
+// its datasource to a PostgreSQL instance, so the issued workbook must keep the
+// asset's own form and carry the seeded values in the rows appended under the
+// asset's header.
+//
+// Like its sibling, it is DSN-gated: a missing DSN skips the test, and a skip
+// is not a pass.
+func TestTheDeclaredTemplateReceivesTheRealRows(t *testing.T) {
+	const databaseName = "tei_browse_read_e2e"
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; the declared template real PostgreSQL fill was not run")
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+
+	// The Pattern's declared asset is committed in the fixture with exactly
+	// the shape the real read produces (the row key's display name doubled,
+	// then the mapped columns). The fill runs against a temporary copy of the
+	// fixture workspace, not the tracked one: the fill's bytes are not
+	// byte-identical to the committed ones, and writing them in place left the
+	// checkout dirty, which tripped the CI step that refuses a verification
+	// that changed the tree (every PR lane hit that exit 1).
+	workspace := fillWorkspaceWithTemplate(t, realRowsFillSheet)
+
+	// This read seeds its own table, which the sibling tests never touch. The
+	// table is new, so dropping it in the cleanup restores the siblings' world.
+	// order_no is the row key the persistence mapping declares.
+	if _, err := db.Exec("create table if not exists orders (order_no text, item text, quantity numeric)"); err != nil {
+		t.Fatalf("cannot create the orders table: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Exec("drop table if exists public.orders"); err != nil {
+			t.Errorf("cannot clean up the orders table: %v", err)
+		}
+	})
+	for _, seed := range []struct{ orderNo, item, quantity string }{
+		{orderNo: "ORD-1", item: "bolt", quantity: "3.5"},
+		{orderNo: "ORD-2", item: "nut", quantity: "12"},
+	} {
+		if _, err := db.Exec("insert into orders (order_no, item, quantity) values ($1, $2, $3)", seed.orderNo, seed.item, seed.quantity); err != nil {
+			t.Fatalf("cannot seed the orders table: %v", err)
+		}
+	}
+
+	binary := buildCLIForLifecycle(t)
+	workbook := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", workspace,
+		"-application", "order_entry",
+		"-pattern", "order_entry.lines",
+		"-environment", "development",
+		"-format", "xlsx",
+		"-report-issued-at", "2026-12-09T00:00:00Z",
+	)
+	// The failure envelope travels on standard output, so it is kept in the
+	// message: a refusal of the workspace must be readable from the log.
+	if workbook.code != 0 {
+		t.Fatalf("the declared template fill failed: code=%d stdout=%s stderr=%s", workbook.code, workbook.stdout, workbook.stderr)
+	}
+	if strings.Contains(workbook.stdout, dsn) {
+		t.Fatal("the database connection string appeared in the workbook")
+	}
+
+	// The issued bytes carry the issuance envelope first: it names the report
+	// and the media, and the workbook follows as the bytes a reader opens.
+	parts := bytes.SplitN([]byte(workbook.stdout), []byte("%\n"), 2)
+	if len(parts) != 2 || !bytes.HasPrefix(parts[0], []byte("%TEI-REPORT-ISSUANCE/1\n")) || !bytes.HasPrefix(parts[1], []byte("PK")) {
+		t.Fatalf("invalid issuance envelope: %q", workbook.stdout[:minIntForMedia(len(workbook.stdout), 300)])
+	}
+	envelope := string(parts[0])
+	for _, want := range []string{"report=order_entry.lines", "media=xlsx"} {
+		if !strings.Contains(envelope, want) {
+			t.Fatalf("the issuance envelope does not name %q: %q", want, envelope)
+		}
+	}
+
+	// The workbook keeps the asset's own title and header rows, and the rows
+	// appended under the header carry the values this test seeded, not
+	// placeholders: the read's rows are the only source of ORD-1 bolt 3.5 and
+	// ORD-2 nut 12. The key column stands first, as the read document orders
+	// its columns.
+	sheet := workbookSheetText(t, parts[1])
+	for _, want := range []string{
+		`<row r="1"><c r="A1" t="inlineStr"><is><t>Order lines</t></is></c></row>`,
+		`<c r="A4" t="inlineStr"><is><t>受注番号</t></is></c>`,
+		`<c r="B4" t="inlineStr"><is><t>受注番号</t></is></c>`,
+		`<c r="C4" t="inlineStr"><is><t>item</t></is></c>`,
+		`<c r="D4" t="inlineStr"><is><t>quantity</t></is></c>`,
+		`<row r="5"><c r="A5" t="inlineStr"><is><t xml:space="preserve">ORD-1</t></is></c><c r="B5" t="inlineStr"><is><t xml:space="preserve">ORD-1</t></is></c><c r="C5" t="inlineStr"><is><t xml:space="preserve">bolt</t></is></c><c r="D5" t="inlineStr"><is><t xml:space="preserve">3.5</t></is></c></row>`,
+		`<row r="6"><c r="A6" t="inlineStr"><is><t xml:space="preserve">ORD-2</t></is></c><c r="B6" t="inlineStr"><is><t xml:space="preserve">ORD-2</t></is></c><c r="C6" t="inlineStr"><is><t xml:space="preserve">nut</t></is></c><c r="D6" t="inlineStr"><is><t xml:space="preserve">12</t></is></c></row>`,
+	} {
+		if !strings.Contains(sheet, want) {
+			t.Fatalf("the issued workbook does not carry %q:\n%s", want, sheet)
+		}
+	}
+	// A real read carries rows, so the not-fetched note the projection adds
+	// must be absent.
+	if strings.Contains(sheet, "The row set of this table was not fetched") {
+		t.Fatalf("the workbook carries a not-fetched note although the read returned rows:\n%s", sheet)
+	}
+}
+
 // workbookSheetText reads the sheet part out of a workbook the CLI wrote to
 // stdout. It reads the produced bytes, not the renderer's internals.
 func workbookSheetText(t *testing.T, archive []byte) string {
