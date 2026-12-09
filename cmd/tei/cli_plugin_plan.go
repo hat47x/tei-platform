@@ -17,7 +17,7 @@ import (
 // returns the plan the existing resolver and declarations support. It applies
 // nothing: no Source edit, no setting change, no data deletion, no Artifact
 // change. Applying a plan is a separate, qualified operation (#2550/#2553).
-func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, action, pluginID, pluginLockPath, targetLockPath, sourceIndexPath string, extraArgs int) (int, error) {
+func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, action, pluginID, pluginLockPath, targetLockPath, sourceIndexPath, incomingPackagePath string, extraArgs int) (int, error) {
 	if (workspacePath == "") == (worldPath == "") {
 		return resultInvalidArgument(out, "plugin-plan", "plugin-plan requires exactly one of -workspace or -world")
 	}
@@ -30,7 +30,13 @@ func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, acti
 	if action == "" {
 		return resultInvalidArgument(out, "plugin-plan", "plugin-plan requires -action")
 	}
-	if pluginID == "" {
+	if action == "install" && incomingPackagePath == "" {
+		return resultInvalidArgument(out, "plugin-plan", "plugin-plan -action install requires -package: the plan is never built from bytes the command has not read")
+	}
+	if action != "install" && incomingPackagePath != "" {
+		return resultInvalidArgument(out, "plugin-plan", "-package belongs to -action install")
+	}
+	if action != "install" && pluginID == "" {
 		return resultInvalidArgument(out, "plugin-plan", "plugin-plan requires -plugin")
 	}
 
@@ -38,14 +44,39 @@ func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, acti
 	if envErr != nil {
 		return resultInvalidArgument(out, "plugin-plan", "invalid -environment: "+envErr.Error())
 	}
-	targetID, pluginErr := core.ParseCanonicalID(pluginID)
-	if pluginErr != nil {
-		return resultInvalidArgument(out, "plugin-plan", "invalid -plugin: "+pluginErr.Error())
+	// install derives the target from the package it verified; the other
+	// actions name an already-declared plugin.
+	var targetID core.CanonicalID
+	if pluginID != "" {
+		parsed, pluginErr := core.ParseCanonicalID(pluginID)
+		if pluginErr != nil {
+			return resultInvalidArgument(out, "plugin-plan", "invalid -plugin: "+pluginErr.Error())
+		}
+		targetID = parsed
 	}
 
 	w, identity, err := loadWorldWithIdentity(worldPath, workspacePath)
 	if err != nil {
 		return resultLoadFailure(out, "plugin-plan", err)
+	}
+
+	// The incoming package is read and verified before the plan sees it, the
+	// same way every package-reading command does. An unverified package
+	// produces no plan (operations refuses), so the refusal path stays in one
+	// place.
+	var incoming *plugin.PackageVerification
+	if incomingPackagePath != "" {
+		raw, readErr := os.ReadFile(incomingPackagePath)
+		if readErr != nil {
+			return resultInputLoadFailure(out, "plugin-plan", readErr)
+		}
+		verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: raw})
+		incoming = &verification
+		if verification.Verified {
+			// The planner names the target from the package itself; the -plugin
+			// flag names an already-declared plugin and does not apply here.
+			targetID = verification.Plugin.ID
+		}
 	}
 
 	var lock *plugin.Lock
@@ -92,6 +123,7 @@ func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, acti
 		Lock:              lock,
 		TargetLock:        targetLock,
 		SourceFingerprint: sourceFingerprint,
+		Incoming:          incoming,
 	})
 	if planErr != nil {
 		var badAction *operations.InvalidPlanActionError
