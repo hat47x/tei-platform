@@ -2,6 +2,12 @@
 
 2026-12-09 作成。ゲーム領域probe（PR #7822 統合済み）の実測を、Owner判断をClaudeに移譲するためのIssueコメントと、Claudeへのプロンプトに反映する。
 
+**このファイルの使い方（権限の境界）：**
+
+- **対象リポジトリ**: `hat47x/tei-platform`（branch `main`、probe文書は統合済み）と `hat47x/vs-bear-simulator`（PR #604）。
+- **レビュアーモデルの権限は読み取り専用です。** コード変更・`git push`・PRのマージ実行・Issueコメントの投稿は、すべてOwner（またはOwnerの明示承認を受けた実行者）が行います。レビュアーモデルの出力は**判断と文面の下書き**です。
+- 出力された判断はOwnerがレビューし、採否はADR・Issueコメント・PRのマージで確定します。
+
 ## 1. Issue コメント（4件）
 
 ### 1.1 [#2510](https://github.com/hat47x/tei-platform/issues/2510) — 検証パターンの台帳
@@ -34,12 +40,12 @@
 
 **§2の概念部品表との対応で書けた部分：**
 
-| #3475 §2の概念部品 | TEI既存構造で書けた例 |
-| --- | --- |
-| Observation/State | `Measurement`・`ActorState`（宣言+規則で判定） |
-| Decision Rule | `operator`＋`rule`＋例の表（7パターン） |
-| Relation / Link | `relation`＋`key`（参照整合） |
-| Action Type | `capability`＋`effect`（宣言のみ） |
+| #3475 §2の概念部品 | TEI既存構造で書けた例 | 実測の根拠 |
+| --- | --- | --- |
+| Observation/State | `Measurement`・`ActorState`（宣言+規則で判定） | 本probeが実測 |
+| Decision Rule | `operator`＋`rule`＋例の表（7パターン） | 本probeが実測 |
+| Relation / Link | `relation`＋`key`（参照整合） | 先行probeまでに確認済み（本probeの新規実測ではない） |
+| Action Type | `capability`＋`effect`（宣言のみ） | 先行probeまでに確認済み（同上） |
 
 **書けなかった部分（State Transition関連3点）：**
 
@@ -47,7 +53,7 @@
 2. 整数tickの順序を`not-after`で書けない（暦日を要求）
 3. 集合外→別値の変換を規則で書けない
 
-**O0への寄与：** 既存Operatorの組合せで書けた範囲は、**O1（Ontology DSL原型）でDSLを増やさずに済む部分の証拠**です。書けない8点は、O1でDSL拡張が必要な箇所の実測根拠です。
+**O0への寄与：** 既存Operatorの組合せで書けた範囲は、**O1（Ontology DSL原型）でDSLを増やさずに済む部分の証拠**です。書けない8点のうち**State Transition関連の3点**がO1のDSL拡張が必要な箇所の実測根拠で、残り5点は時間窓（#2501）・固定長配列（#2495）・列挙の否定・種別ごとの条件付き必須（#2530・#2510）など別の判断先へ振り分けています（設計案 §3）。
 
 **判断を要する事項：** このFit/Gapを、O1のOntology DSL原型設計の入力として採用するかどうか。
 ```
@@ -63,14 +69,14 @@
 
 1. **記録の自己整合性**（今のDSLでも部分的に書ける）: 遷移の前後のモードが等しくないこと（`any`入力の`different-from`）
 2. **順序**（暦日の一般化か型の流用かの判断が要る）: 整数tickの順序は`not-after`で書けない（`SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES`で拒否される。実測）
-3. **遷移関数**（新しい表現が要る）: 遷移の合法性、シーンの重なり、整数tickの順序
+3. **遷移関数**（新しい表現が要る）: どの遷移が合法かの表現、シーンの重なりの禁止
 
-**追加の具体的不足**（既存4点から7点へ整理）:
+**追加の具体的不足**（既存4点に、設計案 §3 の追加3点と §4 の変換1点を足した計8点）:
 
-4. 遷移の合法性と自己整合性を分ける必要がある
-5. 暦日でない順序を書く手段がない
-6. 運用前提を宣言と分ける必要がある
-7. 「集合外→別値の変換」を規則で書けない
+5. 遷移の合法性と自己整合性を分ける必要がある
+6. 暦日でない順序を書く手段がない
+7. 運用前提を宣言と分ける必要がある
+8. 「集合外→別値の変換」を規則で書けない
 
 **判断を要する事項：** `state`・`transition`を意味DSLへ入れるか。入れるなら3層を一括でなく段階的に入れることを推奨。
 ```
@@ -112,14 +118,17 @@ fixtureに現れた3値から列挙を作ったら、上流のvalidatorが受理
 - plan/research/TEI_GAME_DOMAIN_PROBE_2026-12.md（研究ノート）
 
 判断の基準:
-1. 7パターンが、他分野のCorpusにも適用できる一般性を持つか
-2. 表せない8点の限界が、Corpusの記録に欠かせない情報か
-3. 語彙の追加を提案していないこと（既存語彙の組合せであること）が、
-   製品の受入Gateに接続しない研究物として適切か
+1. 7パターンが、**ゲーム領域で実測された記録様式として**、他分野のCorpusに
+   そのまま使える形に書かれているか。**他分野での実証は未実施**なので、
+   一般性の実測を求めず、様式としての記入可能性を判断する
+2. 表せない8点の限界が、Corpusの記録に欠かせない情報か（forbidden inference
+   の列が、実測された拒否を引用しているか）
+3. 語彙の追加を提案していないこと（既存語彙の組合せであること）を、
+   設計案の Status 節が明示しているか
 
 出力形式:
 - 採用 / 不採用 / 条件付き採用 のいずれか
-- 採用する場合: #2510 へのコメントとして投稿する文面
+- 採用する場合: #2510 へのコメントの**文面の下書き**（投稿はOwnerが行う）
 - 不採用の場合: 不採用の理由と、代わりに使うべき記録様式
 ```
 
@@ -135,18 +144,24 @@ fixtureに現れた3値から列挙を作ったら、上流のvalidatorが受理
 - plan/research/GAME_TRANSITION_MODELING_2026-12.md（設計案本体）
 - plan/design/VALIDATION_PATTERN_CATALOG_FROM_GAME_PROBE_2026-12.md（パターン台帳）
 - plan/research/TEI_CROSS_DOMAIN_PROBE_CSW_VS_BEAR_2026-11.md §5.6（既存4点）
+- plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md
+  （Operator署名の正本。基準2の照合先）
 
 判断の基準:
 1. 3層（自己整合性・順序・遷移関数）の分け方が、#4193の受入条件1の
-   「二つの異質なDomain」要件に対して、Domain数を偽って増やしていないか
+   「二つの異質なDomain」要件に対して、Domain数を偽って増やしていないか。
+   設計案 §5 の表が「Domainは増えていない」と自己限定している点を確認する
 2. 「集合外→別値の変換」を規則とは別の機能として扱う提案が、
-   既存のOperator署名設計（RULE_NORMAL_FORM §3）と矛盾しないか
-3. 運用前提を宣言できる場所を先に設計する提案が、
-   現行のWorkspace manifest構造で実現可能か
+   RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md の
+   Operator署名の正本と矛盾しないか（§3 の署名の形と照合）
+3. 運用前提を宣言できる場所を先に設計する提案が、設計案 §3.3 の
+   「前提を書けないまま規則だけ入れると検出不能な不一致が生まれる」
+   という記述と整合するか。実装可能性の判断はこのプロンプトでは求めず、
+   採用後の設計に回す
 
 出力形式:
 - 採用 / 不採用 / 条件付き採用 のいずれか
-- 採用する場合: #4193 へのコメントとして投稿する文面と、
+- 採用する場合: #4193 へのコメントの**文面の下書き**（投稿はOwnerが行う）と、
   次に着手すべき具体的な実装範囲
 - 不採用の場合: 不採用の理由と、代替の設計方針
 ```
@@ -163,20 +178,26 @@ PR:
 - hat47x/vs-bear-simulator#604（観測ツール：tests/tei_step_observation_runner.gd）
 
 読むファイル:
-- PR #8059 の差分（plan/design/ の設計案1件、research/ の3ファイル更新）
-- PR #604 の差分（tests/tei_step_observation_runner.gd 1ファイル）
 - research/tei-game-domain-probe-2026-12/godot/README.md（観測の記録）
+- research/tei-game-domain-probe-2026-12/godot/gamedomain/testdata/godot/RERUN.md
+  （観測ツールの再現条件）
+
+取得方法（読み取り専用の照会）:
+- PR差分は `gh pr diff 8059 --repo hat47x/tei-platform` と
+  `gh pr diff 604 --repo hat47x/vs-bear-simulator` で取得する
+- CI状態は `gh pr checks <番号> --repo <リポジトリ>` で取得する
 
 判断の基準:
 1. PR #8059: 設計案が採用判断を行っていないこと（判断材料のみであること）。
    既存のpositive・relation-uniqueの意味を変えていないこと。
 2. PR #604: 観測ツールが製品の挙動・物理・time scale・tick rateを変えていないこと。
-   指定されたパスにだけ書き出すこと。
-3. 両方ともCI pass済みであること。
+   指定されたパスにだけ書き出すこと。diff が1ファイル
+   （tests/tei_step_observation_runner.gd）だけであること。
+3. 両方ともCI pass済みであること（checks の出力で確認）。
 
-出力形式:
-- 各PRについて: マージ / マージ待ち / マージしない のいずれかと理由
-- マージする場合: 統合後に確認すべき事項
+出力形式（**判断と理由のみ。マージ実行はOwnerが行う**）:
+- 各PRについて: マージ可 / マージ待ち / マージしない のいずれかと理由
+- マージ可の場合: 統合後に確認すべき事項
 - マージしない場合: 統合に必要な前提条件
 ```
 
@@ -192,8 +213,10 @@ PR:
 読むファイル:
 - plan/research/GAME_DESIGN_RESEARCH_CORRESPONDENCE_2026-12.md（対応整理ノート）
 - plan/design/VALIDATION_PATTERN_CATALOG_FROM_GAME_PROBE_2026-12.md（パターン台帳）
-- research/tei-game-domain-probe-2026-12/writing/README.md（異ジャンル実証）
-- research/tei-game-domain-probe-2026-12/perf/README.md（性能計測実証）
+- research/tei-game-domain-probe-2026-12/writing/README.md（執筆ジャンル実証）
+- research/tei-game-domain-probe-2026-12/perf/workspace/semantic/perf/perf-rules.tei.md
+  （性能計測ジャンルの規則。perf にはREADMEが無い。fixtureの性格は
+  perfprobe/perf_test.go の冒頭コメントが述べる）
 
 判断の基準:
 1. 3ジャンルで共通する5構造（識別子・列挙・関係・規則・独立期待値）が、
