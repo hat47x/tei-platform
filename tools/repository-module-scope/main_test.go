@@ -320,7 +320,9 @@ func readModulePath(path string) (string, error) {
 // The health script is the only place CI reaches this check on a pull request.
 // Deleting the step would leave every test here passing while the check silently
 // stopped running, so the wiring itself is pinned -- including that --fast keeps
-// the declaration comparison instead of skipping the step entirely.
+// the declaration comparison instead of skipping the step entirely, and that
+// --docs-only is the one mode that drops it (issue #7070: a plan/docs-only change
+// cannot add a Go module, so the declaration comparison has nothing to compare).
 func TestHealthScriptRunsTheModuleScopeCheck(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", ".."))
 	raw, err := os.ReadFile(filepath.Join(root, "tools", "repository-health-check.sh"))
@@ -330,12 +332,27 @@ func TestHealthScriptRunsTheModuleScopeCheck(t *testing.T) {
 	script := string(raw)
 	for _, want := range []string{
 		`[[ "$fast" == true ]]`,
-		"nested Go modules are declared\" \\\n    go run ./tools/repository-module-scope -check-only",
-		"nested Go modules are declared and verified\" \\\n    go run ./tools/repository-module-scope",
+		`run_step "nested Go modules are declared" \
+      go run ./tools/repository-module-scope -check-only`,
+		`run_step "nested Go modules are declared and verified" \
+      go run ./tools/repository-module-scope`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("repository-health-check.sh no longer runs the module scope check as expected; missing %q", want)
 		}
+	}
+
+	// The two steps must sit inside the branch that runs when the mode is not
+	// docs-only, so the docs-only path cannot run them by accident and the full
+	// path cannot lose them.
+	idx := strings.Index(script, `run_step "nested Go modules are declared"`)
+	branch := strings.Index(script, `if [[ "$docs_only" == false ]]; then`)
+	if idx < 0 || branch < 0 || branch >= idx {
+		t.Fatal("the module scope steps are not inside the non-docs-only branch")
+	}
+	docs_branch := strings.Index(script, "\nelse\n")
+	if docs_branch < 0 || idx >= docs_branch {
+		t.Fatal("the module scope steps do not sit before the docs-only branch")
 	}
 }
 

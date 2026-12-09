@@ -39,6 +39,7 @@
 | [`tei-critical-path-offline-ci.yml`](tei-critical-path-offline-ci.yml) | TEI 横断検証のオフライン固定版契約 | `pull_request`, `push` | はい |
 | [`tei-critical-path-offline-real-ci.yml`](tei-critical-path-offline-real-ci.yml) | TEI 固定コミットの実Go・Nodeオフライン横断Smoke | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-dependency-vuln-scan-ci.yml`](tei-dependency-vuln-scan-ci.yml) | TEI 依存の既知脆弱性確認 | `pull_request`, `push`, `schedule`, `workflow_dispatch` | いいえ |
+| [`tei-docs-plan-ci.yml`](tei-docs-plan-ci.yml) | TEI 文書・計画の検査（`plan/`・`docs/` のみの変更） | `pull_request`, `push` | はい |
 | [`tei-e1-archive-ci.yml`](tei-e1-archive-ci.yml) | TEI E1合成証拠の原本保全検証 | `pull_request`, `push` | はい |
 | [`tei-e2a1-archive-ci.yml`](tei-e2a1-archive-ci.yml) | TEI E2a-1実PostgreSQL先行証拠の原本保全 | `pull_request`, `push` | はい |
 | [`tei-e2a1-temporary-postgres-ci.yml`](tei-e2a1-temporary-postgres-ci.yml) | TEI E2a-1実PostgreSQL先行契約（検証専用） | `pull_request` | はい |
