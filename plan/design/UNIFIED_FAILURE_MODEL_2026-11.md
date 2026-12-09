@@ -161,7 +161,7 @@ Go実行基盤の主要な境界——Command・Hook・EffectCommit・Studio bri
 
 | 範囲 | 状態 |
 | --- | --- |
-| Data Provider / Operator 層 | 未着手。`internal/database/sqlgen`が`main`に無いため、このPRの範囲外。SQLSTATE/result codeでの分類は別ブランチ（`feat/sql-to-standard-query-conversion-20261111`）に実装済みで、sql-dialect作業が`main`へ入ってから持っていく |
+| Data Provider / Operator 層（`internal/database/sqlgen`） | **部分適用**。`sqlgen.DatabaseFailure`（`failure.go`）が三軸（`failure.Kind`・`retryable`・`effect`）を運ぶ実装が main にある（実測: 2026年12月10日）。SQLSTATE/result code での分類はその実装が担う。**未適用の残り**: `sqlgen` が main に無かった時代の記載は消した。残る範囲は、SQLSTATE 以外の Provider（SQLite の result code は実装済み）と、Provider 本体の error path からの接線 |
 | `LineAmounts.java.tmpl`（java-library-template） | `main`にテンプレートが無いため範囲外。業務/技術の区別はあるが再試行・効果不明の軸が無い |
 | Web Host（Wails）の実ブラウザー確認 | ブリッジが三軸を落とさないことはGo試験で確認済み。実WebView2での表示は未確認 |
 | 他の部分成功 | RunPlan の「後の Step が失敗しても前の Step の効果は残る」ケース（[Script設計のF09](SCRIPT_INVOCATION_FAILURE_AND_RECOVERY_DESIGN_2026-11.md)）は未実装。RunPlan には製品の呼出し元がなく、API の形は設計判断 |
