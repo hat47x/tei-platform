@@ -76,10 +76,26 @@ type testCasesAnswer struct {
 			Agrees    int `json:"agrees"`
 			Disagrees int `json:"disagrees"`
 		} `json:"verification"`
+		Examples *struct {
+			Files        int `json:"files"`
+			Expectations int `json:"expectations"`
+			Agrees       int `json:"agrees"`
+			Mismatches   int `json:"mismatches"`
+			NotChecked   int `json:"notChecked"`
+			Results      []struct {
+				Code    string `json:"code"`
+				Rule    string `json:"rule"`
+				File    string `json:"file"`
+				Message string `json:"message"`
+			} `json:"results"`
+		} `json:"examples"`
 		Coverage struct {
-			Cases        int `json:"cases"`
-			Rules        int `json:"rules"`
-			RulesDerived int `json:"rulesDerived"`
+			Cases               int `json:"cases"`
+			Rules               int `json:"rules"`
+			RulesDerived        int `json:"rulesDerived"`
+			ExampleExpectations int `json:"exampleExpectations"`
+			ExampleAgrees       int `json:"exampleAgrees"`
+			ExampleMismatches   int `json:"exampleMismatches"`
 		} `json:"coverage"`
 		Findings []struct {
 			Code    string `json:"code"`
@@ -313,5 +329,33 @@ func TestTestCasesCommandNamesAForeignProcedureSchema(t *testing.T) {
 	answer := decodeTestCasesAnswer(t, stdout)
 	if answer.Error == nil || answer.Error.Code != "PROCEDURE_SCHEMA_UNSUPPORTED" {
 		t.Fatalf("error = %+v", answer.Error)
+	}
+}
+
+func TestTestCasesCommandReportsTheAuthoredExampleBaseline(t *testing.T) {
+	fixture := filepath.Join("..", "..", "testdata", "model-test-cases", "example-mismatch")
+	code, stdout := runTestCases(t, "test-cases", "-workspace", fixture)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (an authored mismatch is a warning, not a generation failure)\n%s", code, stdout)
+	}
+	answer := decodeTestCasesAnswer(t, stdout)
+	if answer.Result == nil || answer.Result.Examples == nil {
+		t.Fatalf("examples section missing: %+v", answer.Result)
+	}
+	// One correct row and one deliberately wrong row: the wrong row is the
+	// author's expectation against the evaluator, reported separately from the
+	// generated cases.
+	if answer.Result.Examples.Mismatches != 1 || answer.Result.Examples.Agrees != 1 {
+		t.Fatalf("examples = %+v", answer.Result.Examples)
+	}
+	if answer.Result.Coverage.ExampleMismatches != 1 {
+		t.Fatalf("coverage exampleMismatches = %d", answer.Result.Coverage.ExampleMismatches)
+	}
+	codes := map[string]bool{}
+	for _, finding := range answer.Result.Findings {
+		codes[finding.Code] = true
+	}
+	if !codes["RULE_EXAMPLE_MISMATCH"] {
+		t.Fatalf("no RULE_EXAMPLE_MISMATCH finding: %+v", answer.Result.Findings)
 	}
 }

@@ -118,6 +118,11 @@ func TestFixtureWorkspaceDerivesTheExpectedCases(t *testing.T) {
 	if report.Verification.Agrees == 0 {
 		t.Fatal("verification established nothing")
 	}
+	// This fixture authors no example tables, so there is no hand-written
+	// baseline to report; the generated cases' verification stands alone.
+	if report.Examples != nil {
+		t.Fatalf("examples = %+v, want none for a fixture without example tables", report.Examples)
+	}
 }
 
 func TestWithinRangeBoundsAndOneUnitOutside(t *testing.T) {
@@ -505,7 +510,6 @@ func TestDeclaredVocabulariesAreStable(t *testing.T) {
 		modelcases.NotCoveredRowSetRules,
 		modelcases.NotCoveredAttributeRanges,
 		modelcases.NotCoveredBusinessProcedure,
-		modelcases.NotCoveredAuthoredExamples,
 		modelcases.NotCoveredDataRealism,
 		modelcases.NotCoveredFormatRules,
 		modelcases.NotCoveredVerificationNotAsked,
@@ -616,8 +620,8 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 		modelcases.FindingRuleRowScoped:            false,
 		modelcases.FindingOperatorUnselected:       false,
 		modelcases.FindingDomainConflict:           false,
-		modelcases.FindingExampleNotChecked:        false,
-		modelcases.FindingVerificationNotAsked:     false,
+
+		modelcases.FindingVerificationNotAsked: false,
 	}
 	for _, finding := range report.Findings {
 		if _, known := want[finding.Code]; known {
@@ -689,5 +693,77 @@ func TestVerifyExistingWillNotAnswerARowScopedRuleFromOneRecord(t *testing.T) {
 	}
 	if !seen {
 		t.Fatalf("no %s finding: %+v", modelcases.FindingVerificationNotAsked, findings)
+	}
+}
+
+// TestAuthoredExampleMismatchIsReportedSeparately pins the authored-example
+// baseline: the example table in the fixture states one expectation the rule
+// does not agree with. The mismatch is between the author and the evaluator, so
+// it is reported in result.examples and as RULE_EXAMPLE_MISMATCH, separately
+// from the generated cases' own verification (which must stay clean).
+func TestAuthoredExampleMismatchIsReportedSeparately(t *testing.T) {
+	loaded, err := workspace.Load("../../testdata/model-test-cases/example-mismatch")
+	if err != nil {
+		t.Fatalf("load example-mismatch fixture: %v", err)
+	}
+	report, err := modelcases.Generate(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Examples == nil {
+		t.Fatal("the authored example baseline was not evaluated")
+	}
+	// Two rows: one agrees with the evaluator, one does not. No row was
+	// unchecked, so all two expectations were asked.
+	if report.Examples.Files != 1 || report.Examples.Expectations != 2 {
+		t.Fatalf("examples = %+v", report.Examples)
+	}
+	if report.Examples.Agrees != 1 || report.Examples.Mismatches != 1 || report.Examples.NotChecked != 0 {
+		t.Fatalf("examples counts = agrees %d mismatches %d notChecked %d, want 1/1/0",
+			report.Examples.Agrees, report.Examples.Mismatches, report.Examples.NotChecked)
+	}
+	if len(report.Examples.Results) != 1 || report.Examples.Results[0].Code != "RULE_EXAMPLE_MISMATCH" {
+		t.Fatalf("results = %+v", report.Examples.Results)
+	}
+	if report.Examples.Results[0].Rule != "cases.order_line.quantity_positive" {
+		t.Fatalf("result rule = %q", report.Examples.Results[0].Rule)
+	}
+	seen := false
+	for _, finding := range report.Findings {
+		if finding.Code == modelcases.FindingRuleExampleMismatch {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("no %s finding: %+v", modelcases.FindingRuleExampleMismatch, report.Findings)
+	}
+	// The authored example is not a generated case: the generated cases' own
+	// verification is unaffected by the author's wrong expectation.
+	if report.Verification.Disagrees != 0 {
+		t.Fatalf("generated verification disagrees = %d, want 0", report.Verification.Disagrees)
+	}
+}
+
+// TestAuthoredExamplesAgreeInTheShopCatalogExample uses a shipped example
+// Workspace whose example tables `tei validate` accepts. The baseline must show
+// that every authored expectation was asked and agreed, with nothing unchecked.
+func TestAuthoredExamplesAgreeInTheShopCatalogExample(t *testing.T) {
+	loaded, err := workspace.Load("../../examples/shop-catalog")
+	if err != nil {
+		t.Fatalf("load shop-catalog example: %v", err)
+	}
+	report, err := modelcases.Generate(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Examples == nil || report.Examples.Expectations == 0 {
+		t.Fatalf("examples = %+v", report.Examples)
+	}
+	if report.Examples.Mismatches != 0 || report.Examples.NotChecked != 0 {
+		t.Fatalf("examples mismatches = %d notChecked = %d, want 0/0: %+v",
+			report.Examples.Mismatches, report.Examples.NotChecked, report.Examples.Results)
+	}
+	if report.Examples.Agrees != report.Examples.Expectations {
+		t.Fatalf("agrees = %d of %d expectations", report.Examples.Agrees, report.Examples.Expectations)
 	}
 }
