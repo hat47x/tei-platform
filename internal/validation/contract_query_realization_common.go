@@ -21,39 +21,39 @@ type contractQueryRealizationView struct {
 	ValidateContract func(database.QueryContract) error
 }
 
-// contractQueryRealizationCodePrefixes carries the diagnostic codes and the
-// display name of one form. They are separate because the result codes use the
-// form's shorter prefix (CONTRACT_QUERY_SQL_RESULT_...) while the reference
-// codes use the full one (UNKNOWN_CONTRACT_QUERY_SQL_REALIZATION_...).
-type contractQueryRealizationCodePrefixes struct {
-	SubjectKind         string
-	DisplayName         string
-	ReferenceCodePrefix string
-	ResultCodePrefix    string
+// contractQueryRealizationCodes names the diagnostics of one execution form.
+//
+// Every code is a whole literal here rather than a prefix plus a suffix
+// assembled at the call site: the coverage ratchet reads codes statically, and a
+// partial literal such as "UNKNOWN_" would be counted as an untested contract.
+type contractQueryRealizationCodes struct {
+	SubjectKind string
+	DisplayName string
+
+	DuplicateCode         string
+	AmbiguousDatabaseCode string
+	UnknownDatabaseCode   string
+	AmbiguousContractCode string
+	UnknownContractCode   string
+	AmbiguousQueryCode    string
+	UnknownQueryCode      string
+	InvalidCode           string
+
+	AttributeOutsideResultDataCode string
+	ColumnNotPersistedCode         string
 }
 
 // validateContractQueryRealizations checks the shared target reference,
 // signature mapping and result Data agreement of every declared realization.
-// The execution form decides the code prefix and the display name; the rules
+// The execution form decides the codes and the display name; the rules
 // themselves are one copy so native SQL and callable forms cannot drift into
 // different meanings.
-func validateContractQueryRealizations(w ir.World, codes contractQueryRealizationCodePrefixes, views []contractQueryRealizationView) []Diagnostic {
+func validateContractQueryRealizations(w ir.World, codes contractQueryRealizationCodes, views []contractQueryRealizationView) []Diagnostic {
 	dataByID := map[core.CanonicalID]semantic.Data{}
 	for _, namespace := range w.Semantics {
 		for _, data := range namespace.Data {
 			dataByID[data.ID] = data
 		}
-	}
-	// persistedColumns is what the Desired Schema creates, keyed by database and
-	// semantic data: the attributes a persistence mapping stores, and the raw
-	// column each of them is stored in.
-	persistedColumns := map[core.CanonicalID]map[core.CanonicalID]string{}
-	for _, mapping := range w.Persistence {
-		byAttribute := make(map[core.CanonicalID]string, len(mapping.Columns))
-		for _, column := range mapping.Columns {
-			byAttribute[column.Attribute] = column.Column
-		}
-		persistedColumns[mapping.ID] = byAttribute
 	}
 
 	seen := map[string]struct{}{}
@@ -64,7 +64,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if _, duplicate := seen[identity]; duplicate {
 			out = append(out, errFor(
 				realizationSubject,
-				"DUPLICATE_"+codes.ReferenceCodePrefix,
+				codes.DuplicateCode,
 				"%s %s is defined more than once",
 				codes.DisplayName,
 				identity,
@@ -77,7 +77,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if ambiguous {
 			out = append(out, errFor(
 				realizationSubject,
-				"AMBIGUOUS_"+codes.ReferenceCodePrefix+"_DATABASE",
+				codes.AmbiguousDatabaseCode,
 				"%s %s refers to Database %s, which is defined more than once",
 				codes.DisplayName,
 				identity,
@@ -88,7 +88,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if !ok {
 			out = append(out, errFor(
 				realizationSubject,
-				"UNKNOWN_"+codes.ReferenceCodePrefix+"_DATABASE",
+				codes.UnknownDatabaseCode,
 				"%s %s refers to Database %s, which does not exist",
 				codes.DisplayName,
 				identity,
@@ -101,7 +101,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if ambiguous {
 			out = append(out, errFor(
 				realizationSubject,
-				"AMBIGUOUS_"+codes.ReferenceCodePrefix+"_CONTRACT",
+				codes.AmbiguousContractCode,
 				"%s %s refers to Contract %s, which is defined more than once in Database %s",
 				codes.DisplayName,
 				identity,
@@ -113,7 +113,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if !ok {
 			out = append(out, errFor(
 				realizationSubject,
-				"UNKNOWN_"+codes.ReferenceCodePrefix+"_CONTRACT",
+				codes.UnknownContractCode,
 				"%s %s refers to Contract %s, which does not exist in Database %s",
 				codes.DisplayName,
 				identity,
@@ -127,7 +127,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if ambiguous {
 			out = append(out, errFor(
 				realizationSubject,
-				"AMBIGUOUS_"+codes.ReferenceCodePrefix+"_QUERY",
+				codes.AmbiguousQueryCode,
 				"%s %s refers to Query %s, which is defined more than once in Contract %s",
 				codes.DisplayName,
 				identity,
@@ -139,7 +139,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if !ok {
 			out = append(out, errFor(
 				realizationSubject,
-				"UNKNOWN_"+codes.ReferenceCodePrefix+"_QUERY",
+				codes.UnknownQueryCode,
 				"%s %s refers to Query %s, which does not exist in Contract %s",
 				codes.DisplayName,
 				identity,
@@ -152,7 +152,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 		if err := view.ValidateContract(queryContract); err != nil {
 			out = append(out, errFor(
 				realizationSubject,
-				"INVALID_"+codes.ReferenceCodePrefix,
+				codes.InvalidCode,
 				"%s %s does not agree with the Query signature: %v",
 				codes.DisplayName,
 				identity,
@@ -177,7 +177,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 			}
 			out = append(out, errFor(
 				realizationSubject,
-				codes.ResultCodePrefix+"_RESULT_ATTRIBUTE_OUTSIDE_RESULT_DATA",
+				codes.AttributeOutsideResultDataCode,
 				"%s %s maps raw column %q to Semantic attribute %s, which is not part of Query result Data %s",
 				codes.DisplayName,
 				identity,
@@ -210,7 +210,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 				// below is for the case the schema contradicts the read: a
 				// column the persistence mapping stores under another name.
 				out = append(out, warnd(
-					codes.ResultCodePrefix+"_RESULT_COLUMN_NOT_PERSISTED",
+					codes.ColumnNotPersistedCode,
 					"%s %s returns raw column %q as Semantic attribute %s, which the persistence mapping of %s does not store; the attribute arrives as not read",
 					codes.DisplayName,
 					identity,
@@ -223,7 +223,7 @@ func validateContractQueryRealizations(w ir.World, codes contractQueryRealizatio
 			if column != mapping.Column {
 				out = append(out, errFor(
 					realizationSubject,
-					codes.ResultCodePrefix+"_RESULT_COLUMN_NOT_PERSISTED",
+					codes.ColumnNotPersistedCode,
 					"%s %s returns raw column %q as Semantic attribute %s, which the persistence mapping of %s stores in column %q; the read names a column the Desired Schema does not create",
 					codes.DisplayName,
 					identity,

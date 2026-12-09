@@ -6,12 +6,23 @@ import (
 	"tei/internal/ir"
 )
 
-// sqlRealizationCodes names the diagnostics of the native SQL form.
-var sqlRealizationCodes = contractQueryRealizationCodePrefixes{
-	SubjectKind:         "contract-query-sql-realization",
-	DisplayName:         "Contract Query SQL realization",
-	ReferenceCodePrefix: "CONTRACT_QUERY_SQL_REALIZATION",
-	ResultCodePrefix:    "CONTRACT_QUERY_SQL",
+// sqlRealizationCodes names the diagnostics of the native SQL form. The codes
+// are written whole so the coverage ratchet can see them.
+var sqlRealizationCodes = contractQueryRealizationCodes{
+	SubjectKind: "contract-query-sql-realization",
+	DisplayName: "Contract Query SQL realization",
+
+	DuplicateCode:         "DUPLICATE_CONTRACT_QUERY_SQL_REALIZATION",
+	AmbiguousDatabaseCode: "AMBIGUOUS_CONTRACT_QUERY_SQL_REALIZATION_DATABASE",
+	UnknownDatabaseCode:   "UNKNOWN_CONTRACT_QUERY_SQL_REALIZATION_DATABASE",
+	AmbiguousContractCode: "AMBIGUOUS_CONTRACT_QUERY_SQL_REALIZATION_CONTRACT",
+	UnknownContractCode:   "UNKNOWN_CONTRACT_QUERY_SQL_REALIZATION_CONTRACT",
+	AmbiguousQueryCode:    "AMBIGUOUS_CONTRACT_QUERY_SQL_REALIZATION_QUERY",
+	UnknownQueryCode:      "UNKNOWN_CONTRACT_QUERY_SQL_REALIZATION_QUERY",
+	InvalidCode:           "INVALID_CONTRACT_QUERY_SQL_REALIZATION",
+
+	AttributeOutsideResultDataCode: "CONTRACT_QUERY_SQL_RESULT_ATTRIBUTE_OUTSIDE_RESULT_DATA",
+	ColumnNotPersistedCode:         "CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED",
 }
 
 // ValidateContractQuerySQLRealizationsは、Database-owned Contract QueryのSQL realizationについて、
