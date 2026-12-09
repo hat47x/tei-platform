@@ -344,6 +344,16 @@ tei plugin-package-switch \
 ### 採用する前に、何が宣言されているかを探す
 
 外部作者のプラグインを含め、どのプラグインが何を宣言しているかを探す入口が`plugin-catalog-search`です。**探すのは宣言であり、その環境で選ばれるかではありません。** 選択は`plugin-resolve`、変更計画は`plugin-plan`の責務のままです。
+  **この対比を、#7988 のインフラ構成の例で実測しました**（**2026-12-10、main**）:
+
+  | 環境 | `plugin-resolve` | `plugin-catalog-search` |
+  | --- | --- | --- |
+  | `minimal`（**bundle を選ばない**） | **`ok: true`・`plugins: []`**（何も解決しない） | **`totalMatched=3`**（宣言は3件見つかる） |
+  | `development`（bundle を選ぶ） | 3件を解決 | **`totalMatched=3`**（同じ） |
+
+  **search の `notEstablished[]` には `environment-selection` と `dependency-resolution` が載り、
+  「選択と解決を答えない」ことを機械的に明示します。**
+  **つまり選ばれていないプラグインでも、宣言は探せます。**
 
 ```bash
 tei plugin-catalog-search -workspace <作業領域>
