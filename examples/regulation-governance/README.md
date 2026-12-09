@@ -122,6 +122,34 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
   `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
   SKIPなし）を観測した。**
 
+## 例外の付与と失効を実DBへ書く
+
+`governance_administration` の `command` Pattern は、例外の付与
+（`governance.exception.grant`）と失効（`governance.exception.revoke`）を宣言します。
+付与は同じ取引で承認を書き（`governance.exception.requires_approval`）、失効は同じ
+取引で例外と承認の両方に取消日を書きます（`governance.exception.revocation_withdraws_approval`）。
+どちらも既存の `command.Invoker` と effect-commit 境界を通り、新しいWriter・Store・
+Authorityを作りません。
+
+```bash
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_regulation_governance_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test ./tools/reference-regulation-governance \
+  -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' -count=1 -v
+```
+
+- 期待は、モデルの7つの例外規則と2つの効果規則、そしてfixtureのOwner契約から
+  独立に書いている。認可拒否（行0・版0）、期限の順序・職務分掌・範囲の
+  不一致の業務拒否、付与の成功（例外1行と承認1行）、再送（同じOperationIDは
+  1記録1行）、失効（両方に同じ取消日）、失効済みの再失効の拒否、失効後の
+  再付与が2つ目の例外を作らないことを照合する。
+- 2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で **PASS**（9サブテスト）。
+  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDBで
+  実行し、SKIPを拒否する。
+- **認可拒否・業務拒否・不明の区別は参照実行の読み取りです。** 製品の
+  `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に包むため、参照実行は
+  原因鎖をたどって区別しています。製品全体の分類は #8018 が所有します。
+
 ## この例のファイル
 
 | ファイル | 役割 |
@@ -145,14 +173,15 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
   判断であり、実行の許可・保存・外部効果の成功ではありません。
 - **`DECISION_UNPROVED` が出ていることは「表が正しい」の証明ではありません。**
   数値入力が無いため、表が答える範囲を証明できないという意味です。
-- **効果規則は宣言です。** `governance.exception.requires_approval` は、例外の成立が
-  承認の成立と同じ取引で行われることを宣言しますが、この例はその実行経路を
-  接続していません（実DBの書込みもありません）。
+- **効果規則の実行は参照実行の中だけ。** `governance.exception.requires_approval` と
+  `governance.exception.revocation_withdraws_approval` は、同じ取引で承認を書く/
+  取り消すことを宣言します。`tools/reference-regulation-governance` の受入は
+  fixtureのOwnerルーチンでそれを実行しますが、製品CLIからの書込み入口はまだありません。
 - **承認roleは文字です。** 組織図・権限ストア・実署名から解決していません。
 - **`governance.binding` のConsumerは宣言です。** 実在・到達性・現在の開示を
   保証しません。
-- **実DBの受入は読み取りだけです。** 例外・承認の付与/失効をEffectとして実行する
-  経路、実承認権限、Studio、Web、MCPの画面・入口は、この例の範囲外です。
+- **実DBの受入の書込みはfixtureスキーマです。** 実運用のスキーマ・Ownerルーチン・
+  権限分離・実承認権限、Studio、Web、MCPの画面・入口は、この例の範囲外です。
 
 ## 関連
 
