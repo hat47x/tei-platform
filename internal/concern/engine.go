@@ -117,6 +117,10 @@ type Record struct {
 	DurationMS int64 `json:"durationMs"`
 	// EffectApplied copies the operation's report at the time the observer ran.
 	EffectApplied bool `json:"effectApplied"`
+	// EffectUnknown is true when the contribution's failure may already have
+	// applied an effect. A record that says a contribution failed without this
+	// marker is a clean failure: the failure says nothing was applied.
+	EffectUnknown bool `json:"effectUnknown,omitempty"`
 }
 
 // Result is what one Run produced.
@@ -187,6 +191,19 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 	contributions := e.Plan.contributions
 	records := prepareRecords(contributions)
 
+	// A declared transaction that the caller cannot open is refused before any
+	// contribution runs. The refusal is not hidden behind guards that would
+	// otherwise run first: a declaration the engine cannot honour is a
+	// configuration gap, not a business refusal.
+	if e.Plan.RequiresUnitOfWork() && e.UnitOfWork == nil {
+		result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
+		return e.finish(ctx, result, newError(
+			"CONCERN_TRANSACTION_UNAVAILABLE",
+			"the plan declares a transaction boundary but no unit of work is configured; refusing before the operation",
+			nil, failure.BusinessRejection, failure.NotRetryable, false,
+		))
+	}
+
 	// Before the effect: guards and prepared audit records.
 	for index, contribution := range contributions {
 		if contribution.Join != JoinBeforeEffect {
@@ -203,6 +220,15 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 		}
 		record.Code = codeOf(err)
 		record.Message = messageOf(err)
+		record.EffectUnknown = failure.EffectMayBeUnknown(err)
+		if failure.EffectMayBeUnknown(err) {
+			// A contribution whose failure may already have applied an effect is
+			// not a warning, however its declaration was written: continuing
+			// would invite the same effect to be applied a second time.
+			record.Status = StatusFailed
+			result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
+			return e.finish(ctx, result, guardFailure(err))
+		}
 		if contribution.Required {
 			record.Status = StatusRefused
 			result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
@@ -211,18 +237,31 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 		record.Status = StatusWarned
 	}
 
-	// The declared transaction boundary. A transaction contribution that the
-	// caller cannot open is refused: the declaration is never left inert.
+	// The declared transaction boundary. Its contribution runs here as the
+	// boundary precondition: a declaration whose check never runs would be
+	// present and inert (D-9). The provider transaction itself is opened by the
+	// engine's UnitOfWork, not by a handler.
 	var transaction Transaction
 	transactionState := TransactionNone
 	if e.Plan.RequiresUnitOfWork() {
-		if e.UnitOfWork == nil {
-			result := Result{Operation: operation, Records: records, Transaction: TransactionNone}
-			return e.finish(ctx, result, newError(
-				"CONCERN_TRANSACTION_UNAVAILABLE",
-				"the plan declares a transaction boundary but no unit of work is configured; refusing before the operation",
-				nil, failure.BusinessRejection, failure.NotRetryable, false,
-			))
+		for index, contribution := range contributions {
+			if contribution.Join != JoinTransaction {
+				continue
+			}
+			start := clock()
+			observation, err := e.handle(ctx, contribution, operation)
+			record := &records[index]
+			record.DurationMS = clock().Sub(start).Milliseconds()
+			copyObservation(record, observation)
+			if err != nil {
+				record.Code = codeOf(err)
+				record.Message = messageOf(err)
+				record.EffectUnknown = failure.EffectMayBeUnknown(err)
+				record.Status = StatusFailed
+				result := Result{Operation: operation, Records: records, Transaction: TransactionBeginFailed}
+				return e.finish(ctx, result, guardFailure(err))
+			}
+			record.Status = StatusApplied
 		}
 		opened, err := e.UnitOfWork.Begin(ctx)
 		if err != nil {
@@ -303,6 +342,7 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 		}
 		record.Code = codeOf(err)
 		record.Message = messageOf(err)
+		record.EffectUnknown = failure.EffectMayBeUnknown(err)
 		if contribution.Required {
 			record.Status = StatusFailed
 			observerErr = observerFailure(err)

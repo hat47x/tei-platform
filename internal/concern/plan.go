@@ -181,6 +181,16 @@ func validateContribution(contribution Contribution, ids map[string]bool, orders
 			nil, failure.BusinessRejection, failure.NotRetryable, false,
 		)
 	}
+	if contribution.Join == JoinTransaction && !contribution.Required {
+		// A transaction that may be skipped silently is a declaration that
+		// could run without covering the operation. Refuse it rather than admit
+		// a boundary nobody has to honour.
+		return Contribution{}, newError(
+			"CONCERN_TRANSACTION_OPTIONAL",
+			fmt.Sprintf("contribution %s declares the transaction boundary as optional; a transaction cannot be skipped silently", contribution.ID),
+			nil, failure.BusinessRejection, failure.NotRetryable, false,
+		)
+	}
 	if contribution.Handler == nil {
 		return Contribution{}, newError(
 			"CONCERN_HANDLER_REQUIRED",
