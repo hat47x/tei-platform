@@ -402,7 +402,33 @@ func TestEveryLayoutKeepsTheProjectionUnchanged(t *testing.T) {
 	bounds := graphview.Bounds{Width: 600, Height: 400, Padding: 40}
 	for _, layout := range graphview.Layouts {
 		t.Run(layout, func(t *testing.T) {
-			placement, err := graphview.Lay(graphview.LayoutRequest{Projection: projection, Layout: layout, Bounds: bounds})
+			request := graphview.LayoutRequest{Projection: projection, Layout: layout, Bounds: bounds}
+			if layout == "geo" {
+				// The geo layout refuses undeclared spatial meaning, so the
+				// shared property is exercised with the declaration it
+				// requires. a(0,0) b(10,0) c(10,10) into the 520x320 interior
+				// fits at scale 32, offset (140, 40) — inside the bounds.
+				request.Positions = []graphview.DeclaredPosition{
+					{Key: viewKey("a"), X: 0, Y: 0},
+					{Key: viewKey("b"), X: 10, Y: 0},
+					{Key: viewKey("c"), X: 10, Y: 10},
+				}
+				request.CRS = "EPSG:4326"
+				request.AxisOrder = "lat-lon"
+			}
+			if layout == "timeline" {
+				// The timeline layout refuses an undeclared clock, so the
+				// shared property is exercised with the declaration it
+				// requires. a(0) b(10) c(25) into the 520-wide interior fits
+				// at scale 20.8 — inside the bounds.
+				request.Instants = []graphview.DeclaredInstant{
+					{Key: viewKey("a"), At: 0},
+					{Key: viewKey("b"), At: 10},
+					{Key: viewKey("c"), At: 25},
+				}
+				request.Clock = "unix-seconds-utc"
+			}
+			placement, err := graphview.Lay(request)
 			if err != nil {
 				t.Fatal(err)
 			}

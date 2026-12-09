@@ -70,6 +70,18 @@ const (
 	GapStateMachineFacet = "state-machine-facet-absent"
 	GapArityFacet        = "arity-facet-absent"
 	GapUnnamedPosition   = "positional-composition-absent"
+	// GapPresenceFacet: a statistics family distinguishes null, missing and
+	// not-fetched, and the descriptor must say so. Folding a missing value
+	// into null silently changes what an observation means.
+	GapPresenceFacet = "presence-facet-absent"
+	// GapSolverStatusFacet: a solver family distinguishes feasible, optimal,
+	// infeasible and unknown, and the descriptor must say so. A run that
+	// returned a value is not the same as a proof of optimality.
+	GapSolverStatusFacet = "solver-status-facet-absent"
+	// GapDesignStructureFacet: a DOE family distinguishes the experiment
+	// design from the enumeration of combinations, and the descriptor must
+	// say so. A full cross-product is not a designed experiment.
+	GapDesignStructureFacet = "design-structure-facet-absent"
 )
 
 // Diagnostic codes explain a judgment. They never grant a destination.
@@ -90,25 +102,27 @@ const (
 // Facets is the same orthogonal description #4351 compares on the data side.
 // Declaring a facet and inferring one from a base type are different acts.
 type Facets struct {
-	Identity     string   `json:"identity,omitempty"`
-	Composition  string   `json:"composition,omitempty"`
-	Order        string   `json:"order,omitempty"`
-	OrderOrigin  string   `json:"orderOrigin,omitempty"`
-	Multiplicity string   `json:"multiplicity,omitempty"`
-	Key          string   `json:"key,omitempty"`
-	Grain        string   `json:"grain,omitempty"`
-	Presence     []string `json:"presence,omitempty"`
-	Precision    string   `json:"precision,omitempty"`
-	Unit         string   `json:"unit,omitempty"`
-	Scale        string   `json:"scale,omitempty"`
-	Dimension    string   `json:"dimension,omitempty"`
-	CRS          string   `json:"crs,omitempty"`
-	TimeAxes     []string `json:"timeAxes,omitempty"`
-	Timebase     string   `json:"timebase,omitempty"`
-	Clock        string   `json:"clock,omitempty"`
-	Arity        string   `json:"arity,omitempty"`
-	StateSpace   string   `json:"stateSpace,omitempty"`
-	Purity       string   `json:"purity,omitempty"`
+	Identity        string   `json:"identity,omitempty"`
+	Composition     string   `json:"composition,omitempty"`
+	Order           string   `json:"order,omitempty"`
+	OrderOrigin     string   `json:"orderOrigin,omitempty"`
+	Multiplicity    string   `json:"multiplicity,omitempty"`
+	Key             string   `json:"key,omitempty"`
+	Grain           string   `json:"grain,omitempty"`
+	Presence        []string `json:"presence,omitempty"`
+	Precision       string   `json:"precision,omitempty"`
+	Unit            string   `json:"unit,omitempty"`
+	Scale           string   `json:"scale,omitempty"`
+	Dimension       string   `json:"dimension,omitempty"`
+	CRS             string   `json:"crs,omitempty"`
+	TimeAxes        []string `json:"timeAxes,omitempty"`
+	Timebase        string   `json:"timebase,omitempty"`
+	Clock           string   `json:"clock,omitempty"`
+	Arity           string   `json:"arity,omitempty"`
+	StateSpace      string   `json:"stateSpace,omitempty"`
+	Purity          string   `json:"purity,omitempty"`
+	SolverStatus    string   `json:"solverStatus,omitempty"`
+	DesignStructure string   `json:"designStructure,omitempty"`
 }
 
 // Structure is one family under judgment.
@@ -319,7 +333,7 @@ func ContractDescription() Contract {
 		Gaps: []string{GapUnitFacet, GapScaleFacet, GapNamespaceFacet, GapCRSFacet, GapDimensionFacet,
 			GapTimeAxisFacet, GapKeyEqualityFacet, GapOccurrenceFacet, GapCompletenessFacet,
 			GapEdgeIdentityFacet, GapRecursionFacet, GapEffectFacet, GapStateMachineFacet,
-			GapArityFacet, GapUnnamedPosition},
+			GapArityFacet, GapUnnamedPosition, GapPresenceFacet, GapSolverStatusFacet, GapDesignStructureFacet},
 		Rules: []string{
 			"fits: the Facet description carries the family and no Core type is required",
 			"gap: the family needs a meaning the current Source cannot express; the gap is listed",

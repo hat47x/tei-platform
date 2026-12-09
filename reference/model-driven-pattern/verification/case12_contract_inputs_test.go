@@ -54,7 +54,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 
 	// 1b. The adapter itself refuses the digest-less call: the declared guard is
 	// enforced in the execution route, not only in the request builder.
-	if _, err := adapter.save(ctx, "school.enrollment.save_all", saveEnrollmentsRequest{
+	if _, err := adapter.save(ctx, "school.enrollment.save_all_direct", saveEnrollmentsRequest{
 		CourseID: 1, ExpectedName: "Algebra", NewName: "Algebra I",
 	}); err == nil {
 		t.Fatalf("the adapter accepted a digest-less save although the capability declares detailGuard digest")
@@ -71,7 +71,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the request from the contract inputs: %v", err)
 	}
-	saved, err := adapter.save(ctx, "school.enrollment.save_all", request)
+	saved, err := adapter.save(ctx, "school.enrollment.save_all_direct", request)
 	if err != nil {
 		t.Fatalf("the current-digest save is an execution error: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the stale request: %v", err)
 	}
-	stale, err := adapter.save(ctx, "school.enrollment.save_all", staleRequest)
+	stale, err := adapter.save(ctx, "school.enrollment.save_all_direct", staleRequest)
 	if err != nil {
 		t.Fatalf("the stale-digest save is an execution error: %v", err)
 	}

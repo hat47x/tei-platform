@@ -13,6 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/driver"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
 	sqlquery "tei/internal/driver/queryruntime/sql"
@@ -27,8 +28,8 @@ import (
 )
 
 // D1 of the cross-DB conformance plan (plan/design/DATA_PROVIDER_CROSS_DB_CONFORMANCE_2026-11.md):
-// one business requirement 驕ｯ・ｶ郢晢ｽｻthe reference Workspace's `find_by_order` read of
-// an order's lines 驕ｯ・ｶ郢晢ｽｻrealized on two providers, with the answers compared.
+// one business requirement 鬩包ｽｯ繝ｻ・ｶ驛｢譎｢・ｽ・ｻthe reference Workspace's `find_by_order` read of
+// an order's lines 鬩包ｽｯ繝ｻ・ｶ驛｢譎｢・ｽ・ｻrealized on two providers, with the answers compared.
 //
 // What makes this D1 and not "we wrote the same SQL twice": the two
 // realizations differ where the providers differ, and the test says where. The
@@ -48,6 +49,31 @@ create table main.order_lines (
   unit_price    text not null,
   shipped_on    text
 );
+`
+
+// d1SQLiteJoinSchema adds the header tables a JOIN fanout read needs: one
+// customer with two orders, each order carrying its own lines. The fanout is
+// the business shape the read answers: joining the header to the lines repeats
+// the header once per line, and the read must answer per line without losing
+// the header's meaning.
+const d1SQLiteJoinSchema = `
+create table main.customers (
+  customer_id   integer primary key,
+  customer_name text not null
+);
+create table main.orders (
+  order_id    integer primary key,
+  customer_id integer not null references customers(customer_id),
+  status      text not null
+);
+`
+
+// d1SQLiteJoinSeed fills those headers and adds one line to order 1002, so the
+// fanout read can distinguish the two orders by their counted lines.
+const d1SQLiteJoinSeed = `
+insert into main.customers values (1, 'Ana');
+insert into main.orders values (1001, 1, 'submitted'), (1002, 1, 'draft');
+insert into main.order_lines values (21, 1002, 1, 'ITEM-A', '1', '100', null);
 `
 
 // d1SQLiteSeed holds the same business rows as the PostgreSQL seed of
@@ -90,6 +116,81 @@ ORDER BY line_number, order_line_id;`,
 	}
 }
 
+// d1SQLiteJoinRealization is the D1 JOIN fanout read: one customer's orders,
+// each with its counted lines, joined from the header tables. The fanout is
+// the business shape 窶・joining the header to the lines repeats the header once
+// per line 窶・so the read groups by order and counts, instead of returning the
+// repeated header rows raw. The dialect difference shows in the columns SQLite
+// hands back (text for the date-like columns), not in the join itself.
+func d1SQLiteJoinRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order",
+			Query:    "find_by_customer",
+		},
+		Provider: environment.ProviderSQLite,
+		Source: `SELECT
+    o.order_id,
+    o.status,
+    count(*) AS line_total
+FROM main.customers AS c
+JOIN main.orders AS o ON o.customer_id = c.customer_id
+JOIN main.order_lines AS l ON l.order_id = o.order_id
+WHERE c.customer_id = :customer_id
+GROUP BY o.order_id, o.status
+ORDER BY o.order_id;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "customer_id", Parameter: "customer_id"},
+		},
+		ResultColumns: []query.ResultColumnMapping{
+			{Column: "order_id", Attribute: "sales.order.order_id"},
+			{Column: "status", Attribute: "sales.order.status"},
+			{Column: "line_total", Attribute: "sales.order.line_total"},
+		},
+	}
+}
+
+// carried through a CTE and a COUNT. It answers, for the lines of one order
+// shipped on or after one day, how many lines each item code contributes 窶・// a business question neither the reference file nor the direct read above
+// answers.
+// d1SQLiteCountRealization is the D1 extension read: the same requirement
+// carried through a CTE and a COUNT. It answers, for the lines of one order
+// shipped on or after one day, how many lines each item code contributes 窶・// a business question neither the reference file nor the direct read above
+// answers.
+//
+// The dialect is SQLite's own: the CTE carries the day-filtered rows, the
+// parameter reaches inside it by name, and the count is returned as an integer
+// column. What the comparison is of 窶・the counted answer, not the SQL 窶・is the
+// same rule as the direct read.
+func d1SQLiteCountRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order_line",
+			Query:    "find_by_order_from_day",
+		},
+		Provider: environment.ProviderSQLite,
+		Source: `WITH shipped AS (
+    SELECT item_code, quantity
+    FROM main.order_lines
+    WHERE order_id = :order_id AND shipped_on >= :ordered_on
+)
+SELECT item_code, count(*) AS line_count
+FROM shipped
+GROUP BY item_code
+ORDER BY item_code;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "order_id", Parameter: "order_id"},
+			{Input: "ordered_on", Parameter: "ordered_on"},
+		},
+		ResultColumns: []query.ResultColumnMapping{
+			{Column: "item_code", Attribute: "sales.order_line.item_code"},
+			{Column: "line_count", Attribute: "sales.order_line.line_count"},
+		},
+	}
+}
+
 func d1ResultColumns() []query.ResultColumnMapping {
 	return []query.ResultColumnMapping{
 		{Column: "order_line_id", Attribute: "sales.order_line.order_line_id"},
@@ -111,7 +212,7 @@ func d1SQLiteOpen(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(d1SQLiteSchema + d1SQLiteSeed); err != nil {
+	if _, err := db.Exec(d1SQLiteSchema + d1SQLiteJoinSchema + d1SQLiteJoinSeed + d1SQLiteSeed); err != nil {
 		t.Fatalf("seeding SQLite failed: %v", err)
 	}
 	return db
@@ -158,13 +259,190 @@ func TestD1TheSameRequirementAnswersTheSameOnSQLite(t *testing.T) {
 	})
 }
 
-// TestD1TheSameRequirementAnswersTheSameOnPostgreSQL runs the other half of D1.
+// d1CountTarget and d1CountContract are the declaration the extension read
+// answers: the reference Workspace's second query, whose contract carries two
+// inputs and a many result.
+func d1CountTarget() realization.ContractQueryTarget {
+	return realization.ContractQueryTarget{
+		Database: "sales_core",
+		Contract: "sales_core.order_line",
+		Query:    "find_by_order_from_day",
+	}
+}
+
+func d1CountContract() database.QueryContract {
+	return database.QueryContract{
+		Name: "find_by_order_from_day",
+		Inputs: []database.QueryInput{
+			{Name: "order_id", Type: "sales.order_id"},
+			{Name: "ordered_on", Type: "std.date"},
+		},
+		Result:            "sales.order_line",
+		ResultCardinality: database.QueryResultMany,
+	}
+}
+
+// TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders is the D1 extension:
+// the same business question 窶・how many lines did each item code contribute to
+// one order, among the lines shipped on or after one day 窶・carried through a
+// CTE and a COUNT on both providers, with the answers compared.
 //
-// It needs a real, disposable PostgreSQL. Point TEI_VALIDATION_READ_PG_DSN at
-// one named tei_validation_read_e2e and set
-// TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED=tei_validation_read_e2e. The
-// expected answers are the same list the SQLite half pins, because D1's claim
-// is that one business requirement gives one set of answers on both providers.
+// The counted answers are written by hand from the seed: order 1001 has three
+// lines, of which two shipped on or after 2026-04-01 (ITEM-A once, ITEM-C
+// once), and ITEM-B shipped without a date so it is not in the answer. SQLite
+// reads its own file; PostgreSQL reads the reference Workspace's database.
+func TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders(t *testing.T) {
+	// The expected answer is the same table for both providers. This is the D1
+	// claim: one requirement, one answer, two providers.
+	want := map[string]int64{"ITEM-A": 1, "ITEM-C": 1}
+
+	t.Run("sqlite", func(t *testing.T) {
+		world := d1SQLiteWorld(t)
+		db := d1SQLiteOpen(t)
+		executor := sqlquery.Executor{
+			Provider: environment.ProviderSQLite,
+			Runner:   sqlitequery.Runner{DB: db},
+			Realizations: []realization.ContractQuerySQLRealization{
+				d1SQLiteCountRealization(),
+			},
+		}
+		result, err := executor.ExecuteContractQuery(
+			context.Background(), d1CountTarget(), d1CountContract(),
+			map[string]any{"order_id": int64(1001), "ordered_on": "2026-04-01"},
+		)
+		if err != nil {
+			t.Fatalf("the CTE+COUNT read failed on SQLite: %v", err)
+		}
+		d1CompareCountRows(t, world, result, want)
+	})
+
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("TEI_VALIDATION_READ_PG_DSN")
+		if dsn == "" {
+			t.Skip("D1 extension cross-DB comparison NOT RUN: TEI_VALIDATION_READ_PG_DSN unset")
+		}
+		if os.Getenv("TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED") != "tei_validation_read_e2e" {
+			t.Fatal("refusing to create public.order_lines without the explicit disposable database confirmation")
+		}
+		world := d1World(t)
+		db := d1PostgresOpen(t)
+		executor := sqlquery.Executor{
+			Provider: environment.ProviderPostgres,
+			Runner:   postgresquery.Runner{DB: db},
+			Realizations: []realization.ContractQuerySQLRealization{
+				d1PostgresCountRealization(),
+			},
+		}
+		result, err := executor.ExecuteContractQuery(
+			context.Background(), d1CountTarget(), d1CountContract(),
+			map[string]any{"order_id": int64(1001), "ordered_on": "2026-04-01"},
+		)
+		if err != nil {
+			t.Fatalf("the CTE+COUNT read failed on PostgreSQL: %v", err)
+		}
+		d1CompareCountRows(t, world, result, want)
+	})
+}
+
+// d1CompareCountRows reads the mapped rows and requires the counted answer.
+func d1CompareCountRows(t *testing.T, world ir.World, result driver.ContractQueryResult, want map[string]int64) {
+	t.Helper()
+	if len(result.Rows) == 0 {
+		t.Fatal("the counted read answered no rows")
+	}
+	got := map[string]int64{}
+	for _, row := range result.Rows {
+		code, ok := row.Attributes["sales.order_line.item_code"]
+		if !ok {
+			t.Fatalf("a row does not carry the item code: %#v", row.Attributes)
+		}
+		count, ok := row.Attributes["sales.order_line.line_count"]
+		if !ok {
+			t.Fatalf("a row does not carry the count: %#v", row.Attributes)
+		}
+		codeText, isText := code.(string)
+		if !isText {
+			t.Fatalf("item code is %T, want string", code)
+		}
+		countNumber, isNumber := count.(int64)
+		if !isNumber {
+			t.Fatalf("count is %T, want int64", count)
+		}
+		got[codeText] = countNumber
+	}
+	if len(got) != len(want) {
+		t.Fatalf("item codes=%#v, want %#v", got, want)
+	}
+	for code, wantCount := range want {
+		if got[code] != wantCount {
+			t.Fatalf("item %s counted %d, want %d", code, got[code], wantCount)
+		}
+	}
+}
+
+// d1PostgresOpen opens the disposable PostgreSQL named by the environment,
+// checks it is the isolated one, and seeds the same business rows the direct
+// read seeds. The extension reads share that table, so the counted answers
+// compare against the same rows.
+func d1PostgresOpen(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("TEI_VALIDATION_READ_PG_DSN")
+	if dsn == "" {
+		t.Skip("D1 extension cross-DB comparison NOT RUN: TEI_VALIDATION_READ_PG_DSN unset")
+	}
+	if os.Getenv("TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED") != "tei_validation_read_e2e" {
+		t.Fatal("refusing to create public.order_lines without the explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the PostgreSQL driver")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var name string
+	if err := db.QueryRow(`select current_database()`).Scan(&name); err != nil || name != "tei_validation_read_e2e" {
+		t.Fatalf("isolated database check failed: actual=%q err=%v", name, err)
+	}
+	if _, err := db.Exec(`drop table if exists public.order_lines, public.orders, public.customers cascade`); err != nil {
+		t.Fatalf("reset order_lines: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `drop table if exists public.order_lines, public.orders, public.customers cascade`)
+	})
+	seed := `
+create table public.customers (
+  customer_id   bigint primary key,
+  customer_name varchar not null
+);
+create table public.orders (
+  order_id    bigint primary key,
+  customer_id bigint not null references public.customers(customer_id),
+  status      varchar not null
+);
+create table public.order_lines (
+  order_line_id bigint primary key,
+  order_id      bigint not null references public.orders(order_id),
+  line_number   bigint not null,
+  item_code     varchar not null,
+  quantity      numeric(12,3) not null,
+  unit_price    numeric(12,2) not null,
+  shipped_on    date
+);
+insert into public.customers values (1, 'Ana');
+insert into public.orders values
+  (1001, 1, 'submitted'),
+  (1002, 1, 'draft');
+insert into public.order_lines values
+  (11, 1001, 1, 'ITEM-A', 2.5,   1000,   '2026-04-01'),
+  (12, 1001, 2, 'ITEM-B', 1,     500.5,  null),
+  (13, 1001, 3, 'ITEM-C', 0,     10,     '2026-04-03'),
+  (21, 1002, 1, 'ITEM-A', 1,     100,    null);
+`
+	if _, err := db.Exec(seed); err != nil {
+		t.Fatalf("seeding PostgreSQL failed: %v", err)
+	}
+	return db
+}
+
 func TestD1TheSameRequirementAnswersTheSameOnPostgreSQL(t *testing.T) {
 	dsn := os.Getenv("TEI_VALIDATION_READ_PG_DSN")
 	if dsn == "" {
@@ -182,26 +460,40 @@ func TestD1TheSameRequirementAnswersTheSameOnPostgreSQL(t *testing.T) {
 	if err := db.QueryRow(`select current_database()`).Scan(&name); err != nil || name != "tei_validation_read_e2e" {
 		t.Fatalf("isolated database check failed: actual=%q err=%v", name, err)
 	}
-	if _, err := db.Exec(`drop table if exists public.order_lines cascade`); err != nil {
+	if _, err := db.Exec(`drop table if exists public.order_lines, public.orders, public.customers cascade`); err != nil {
 		t.Fatalf("reset order_lines: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `drop table if exists public.order_lines cascade`)
+		_, _ = db.ExecContext(context.Background(), `drop table if exists public.order_lines, public.orders, public.customers cascade`)
 	})
 	seed := `
+create table public.customers (
+  customer_id   bigint primary key,
+  customer_name varchar not null
+);
+create table public.orders (
+  order_id    bigint primary key,
+  customer_id bigint not null references public.customers(customer_id),
+  status      varchar not null
+);
 create table public.order_lines (
   order_line_id bigint primary key,
-  order_id      bigint not null,
+  order_id      bigint not null references public.orders(order_id),
   line_number   bigint not null,
   item_code     varchar not null,
   quantity      numeric(12,3) not null,
   unit_price    numeric(12,2) not null,
   shipped_on    date
 );
+insert into public.customers values (1, 'Ana');
+insert into public.orders values
+  (1001, 1, 'submitted'),
+  (1002, 1, 'draft');
 insert into public.order_lines values
   (11, 1001, 1, 'ITEM-A', 2.5,   1000,   '2026-04-01'),
   (12, 1001, 2, 'ITEM-B', 1,     500.5,  null),
-  (13, 1001, 3, 'ITEM-C', 0,     10,     '2026-04-03');
+  (13, 1001, 3, 'ITEM-C', 0,     10,     '2026-04-03'),
+  (21, 1002, 1, 'ITEM-A', 1,     100,    null);
 `
 	if _, err := db.Exec(seed); err != nil {
 		t.Fatalf("seeding PostgreSQL failed: %v", err)
@@ -261,6 +553,71 @@ ORDER BY line_number, order_line_id;`,
 	}
 }
 
+// d1PostgresCountRealization is the PostgreSQL reading of the same CTE+COUNT
+// requirement. The CTE and the aggregation are written the way PostgreSQL
+// carries them; the day comparison reads a real `date` column. The counted
+// answer is what D1 compares against SQLite's.
+func d1PostgresCountRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order_line",
+			Query:    "find_by_order_from_day",
+		},
+		Provider: environment.ProviderPostgres,
+		Source: `WITH shipped AS (
+    SELECT item_code, quantity
+    FROM public.order_lines
+    WHERE order_id = :order_id AND shipped_on >= :ordered_on::date
+)
+SELECT item_code, count(*) AS line_count
+FROM shipped
+GROUP BY item_code
+ORDER BY item_code;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "order_id", Parameter: "order_id"},
+			{Input: "ordered_on", Parameter: "ordered_on"},
+		},
+		ResultColumns: []query.ResultColumnMapping{
+			{Column: "item_code", Attribute: "sales.order_line.item_code"},
+			{Column: "line_count", Attribute: "sales.order_line.line_count"},
+		},
+	}
+}
+
+// d1PostgresJoinRealization is the PostgreSQL reading of the same JOIN fanout.
+// The join itself is standard SQL; what differs from SQLite is the namespace
+// (public) and the column types the driver hands back (bigint for the counted
+// total is the same, but the date-like columns arrive as moments).
+func d1PostgresJoinRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order",
+			Query:    "find_by_customer",
+		},
+		Provider: environment.ProviderPostgres,
+		Source: `SELECT
+    o.order_id,
+    o.status,
+    count(*) AS line_total
+FROM public.customers AS c
+JOIN public.orders AS o ON o.customer_id = c.customer_id
+JOIN public.order_lines AS l ON l.order_id = o.order_id
+WHERE c.customer_id = :customer_id
+GROUP BY o.order_id, o.status
+ORDER BY o.order_id;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "customer_id", Parameter: "customer_id"},
+		},
+		ResultColumns: []query.ResultColumnMapping{
+			{Column: "order_id", Attribute: "sales.order.order_id"},
+			{Column: "status", Attribute: "sales.order.status"},
+			{Column: "line_total", Attribute: "sales.order.line_total"},
+		},
+	}
+}
+
 // d1World loads the shipped reference Workspace, the one whose requirement both
 // halves realize. PostgreSQL needs no variant: the declarations already name
 // public.* and provider postgres.
@@ -276,8 +633,8 @@ func d1World(t *testing.T) ir.World {
 // d1SQLiteWorld loads the reference Workspace with its database instance
 // declared as provider sqlite: the same declarations as the shipped Workspace,
 // with the one line a person changes when they run the same database on SQLite.
-// Everything else — the mappings that name public.*, the rules, the SQL
-// realization — is untouched, which is the point: the same standard
+// Everything else 窶・the mappings that name public.*, the rules, the SQL
+// realization 窶・is untouched, which is the point: the same standard
 // description must resolve on both providers.
 func d1SQLiteWorld(t *testing.T) ir.World {
 	t.Helper()
@@ -409,4 +766,117 @@ func d1Answers(t *testing.T, world ir.World, execution driver.HeaderDetailContra
 		out = append(out, string(rule.ID)+": rows "+strings.Join(rows, ", "))
 	}
 	return out
+}
+
+// TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders is the third D1
+// extension: one customer's orders, each with its counted lines, joined from
+// the header tables on both providers. The fanout is the business shape the
+// read must handle: joining the header to the lines repeats the header once per
+// line, so the read groups by order and counts instead of returning the
+// repeated rows raw. The counted answers are written by hand from the seed:
+// customer 1 holds order 1001 (three lines) and order 1002 (one line, seeded
+// by the JOIN fixture), so the answer is submitted/3 and draft/1.
+func TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders(t *testing.T) {
+	want := map[string]int64{"submitted": 3, "draft": 1}
+
+	t.Run("sqlite", func(t *testing.T) {
+		world := d1SQLiteWorld(t)
+		_ = world
+		db := d1SQLiteOpen(t)
+		executor := sqlquery.Executor{
+			Provider: environment.ProviderSQLite,
+			Runner:   sqlitequery.Runner{DB: db},
+			Realizations: []realization.ContractQuerySQLRealization{
+				d1SQLiteJoinRealization(),
+			},
+		}
+		result, err := executor.ExecuteContractQuery(
+			context.Background(), d1JoinTarget(), d1JoinContract(),
+			map[string]any{"customer_id": int64(1)},
+		)
+		if err != nil {
+			t.Fatalf("the JOIN fanout read failed on SQLite: %v", err)
+		}
+		d1CompareJoinRows(t, result, want)
+	})
+
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("TEI_VALIDATION_READ_PG_DSN")
+		if dsn == "" {
+			t.Skip("D1 extension cross-DB comparison NOT RUN: TEI_VALIDATION_READ_PG_DSN unset")
+		}
+		if os.Getenv("TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED") != "tei_validation_read_e2e" {
+			t.Fatal("refusing to create tables without the explicit disposable database confirmation")
+		}
+		db := d1PostgresOpen(t)
+		executor := sqlquery.Executor{
+			Provider: environment.ProviderPostgres,
+			Runner:   postgresquery.Runner{DB: db},
+			Realizations: []realization.ContractQuerySQLRealization{
+				d1PostgresJoinRealization(),
+			},
+		}
+		result, err := executor.ExecuteContractQuery(
+			context.Background(), d1JoinTarget(), d1JoinContract(),
+			map[string]any{"customer_id": int64(1)},
+		)
+		if err != nil {
+			t.Fatalf("the JOIN fanout read failed on PostgreSQL: %v", err)
+		}
+		d1CompareJoinRows(t, result, want)
+	})
+}
+
+// d1JoinTarget and d1JoinContract are the declaration the JOIN fanout read
+// answers. The reference Workspace's own contract file declares
+// `query find_by_id` on sales_core.order without a customer input, so this
+// extension names the query it realizes rather than reusing a declaration that
+// does not match.
+func d1JoinTarget() realization.ContractQueryTarget {
+	return realization.ContractQueryTarget{
+		Database: "sales_core",
+		Contract: "sales_core.order",
+		Query:    "find_by_customer",
+	}
+}
+
+func d1JoinContract() database.QueryContract {
+	return database.QueryContract{
+		Name: "find_by_customer",
+		Inputs: []database.QueryInput{
+			{Name: "customer_id", Type: "sales.customer_id"},
+		},
+		Result:            "sales.order",
+		ResultCardinality: database.QueryResultMany,
+	}
+}
+
+// d1CompareJoinRows reads the joined rows and requires the counted answer per
+// order status. A join that dropped a line or counted one twice fails here.
+func d1CompareJoinRows(t *testing.T, result driver.ContractQueryResult, want map[string]int64) {
+	t.Helper()
+	if len(result.Rows) != len(want) {
+		t.Fatalf("rows=%d, want %d: %#v", len(result.Rows), len(want), result.Rows)
+	}
+	for _, row := range result.Rows {
+		status, ok := row.Attributes["sales.order.status"]
+		if !ok {
+			t.Fatalf("a row does not carry the order status: %#v", row.Attributes)
+		}
+		statusText, isText := status.(string)
+		if !isText {
+			t.Fatalf("order status is %T, want string", status)
+		}
+		total, ok := row.Attributes["sales.order.line_total"]
+		if !ok {
+			t.Fatalf("a row does not carry the line total: %#v", row.Attributes)
+		}
+		totalNumber, isNumber := total.(int64)
+		if !isNumber {
+			t.Fatalf("line total is %T, want int64", total)
+		}
+		if want[statusText] != totalNumber {
+			t.Fatalf("order %s counted %d lines, want %d", statusText, totalNumber, want[statusText])
+		}
+	}
 }

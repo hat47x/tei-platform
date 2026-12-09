@@ -38,14 +38,20 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "dev-check",
 		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file", "gate"},
+		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist", "gate"},
 		Output:        "tei.cli.three-element.dev-check/v0",
 	},
 	{
 		Name:          "check-rows",
 		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file"},
+		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist"},
 		Output:        "tei.cli.three-element.check-rows/v0",
+	},
+	{
+		Name:          "persistence",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"persist"},
+		Output:        "tei.cli.three-element.persistence/v0",
 	},
 	{
 		Name:          "test-data",
@@ -116,9 +122,12 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	},
 	{
 		Name:          "merge",
-		RequiredFlags: []string{"base", "ours", "theirs"},
-		OptionalFlags: []string{"expected-base-fingerprint"},
-		Output:        "tei.cli.three-element.merge/v0",
+		RequiredFlags: []string{},
+		OptionalFlags: []string{"base", "ours", "theirs", "expected-base-fingerprint", "inputs"},
+		ConditionalRequirements: []string{
+			"-base/-ours/-theirs の三側または -inputs のどちらかが必要（両方の指定は拒否）",
+		},
+		Output: "tei.cli.three-element.merge/v0",
 	},
 	{
 		Name:          "merge-currentness",

@@ -312,6 +312,8 @@ func main() {
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
 	renameTo := fs.String("new-name", "", "rename-plan: the new spelling")
+	var runPlanBreakpoints pathList
+	fs.Var(&runPlanBreakpoints, "breakpoint", "run-plan -execute: stop before this operation; repeatable")
 	renameApply := fs.Bool("apply", false, "rename-plan: write the rename to the Source (default: answer the plan only)")
 	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
 	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
@@ -364,30 +366,20 @@ func main() {
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
 	// would this figure show" does not have to invent coordinates.
-	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state")
-	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state, map, time-series")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout; geo and timeline are Go-API layouts (the CLI has no position or instant input yet)")
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
 	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
-	// graph -graph-op answers a walk instead of a projection. The flag is not
-	// named -operation because operation-contract already reads that name, and a
-	// shared FlagSet rejects a second registration. The selectors are subject IDs,
-	// not display names, and are refused before the Workspace is read when an
-	// operation that needs them does not get them.
+	// Walks share trace's starting subject flags. Paths name a second subject.
 	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable, paths or induced")
-	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
-	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
-	graphDepth := newSetStringFlag(fs, "depth", "1", "graph -graph-op neighborhood: hop limit from -from")
+	graphToSubjectKind := fs.String("to-subject-kind", "", "graph -graph-op paths: destination subject kind")
+	graphToSubjectID := fs.String("to-subject-id", "", "graph -graph-op paths: destination subject ID")
+	graphDepth := newSetStringFlag(fs, "depth", "1", "graph -graph-op neighborhood: hop limit from the selected subject")
 	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
 	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
-	// graph -graph-op induced takes an explicit set of subjects. A subject ID
-	// may contain a dot but not a comma, so one -nodes may list several IDs
-	// separated by commas, and repeating -nodes appends more.
 	var graphNodes graphNodeList
-	fs.Var(&graphNodes, "nodes", "graph -graph-op induced: subject IDs to select, comma separated; repeatable")
-	// graph reuses the shared -subject-kind flag (already registered for the
-	// Source Index commands): a shared FlagSet rejects a second registration.
-	// The vocabulary is the projection's own kind set, which trace also uses.
+	fs.Var(&graphNodes, "nodes", "graph -graph-op induced: <kind>:<id> selectors, comma separated; repeatable")
 	// graph -scope reuses the shared -scope flag the same way: the typed graph
 	// is read in the scope the caller names, and an omitted one takes the
 	// documented default the answer echoes.
@@ -510,6 +502,9 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
+	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
+	var pluginTrustedKeys pathList
+	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
@@ -600,7 +595,7 @@ func main() {
 
 	if command == "plugin-package-verify" {
 		code, err := pluginPackageVerifyJSON(os.Stdout, *pluginPackageVerifyPath,
-			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, fs.NArg())
+			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, *pluginPackageSignaturePath, pluginTrustedKeys, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1145,6 +1140,7 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
 			GrantEnv:        *runPlanGrantEnv,
@@ -1164,6 +1160,17 @@ func main() {
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
 		if *graphEditMode {
+			if *graphOperation != "" || *graphFigure != "" || *graphDiagramPath != "" ||
+				*subjectKind != "" || *subjectID != "" || *graphToSubjectKind != "" || *graphToSubjectID != "" ||
+				len(graphNodes) != 0 || traceDirection.set || graphDepth.set ||
+				*graphMaxDepth != 0 || *graphMaxPaths != 0 {
+				code, err := resultInvalidArgument(os.Stdout, graphCommandName,
+					"graph -edit cannot be combined with -figure, -diagram or walk flags")
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				os.Exit(code)
+			}
 			code, err := graphEditJSON(os.Stdout, graphEditArgs{
 				PlacementPath: *graphPlacementPath,
 				LayoutOpsPath: *graphLayoutOps,
@@ -1189,8 +1196,11 @@ func main() {
 		if graphDepth.set {
 			parsed, parseErr := strconv.Atoi(graphDepth.value)
 			if parseErr != nil {
-				fmt.Fprintf(os.Stderr, "graph: -depth must be a number: %s\n", graphDepth.value)
-				os.Exit(2)
+				code, err := resultInvalidArgument(os.Stdout, graphCommandName, "graph: -depth must be a number: "+graphDepth.value)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				os.Exit(code)
 			}
 			graphDepthArg = parsed
 			graphDepthSet = true
@@ -1200,10 +1210,12 @@ func main() {
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
 			ExtraArgs: fs.NArg(),
 			Operation: *graphOperation, Direction: graphDirectionArg,
-			From: *graphFrom, To: *graphTo, Depth: graphDepthArg,
+			SubjectKind: *subjectKind, SubjectID: *subjectID,
+			ToSubjectKind: *graphToSubjectKind, ToSubjectID: *graphToSubjectID,
+			Depth:    graphDepthArg,
 			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
-			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
+			Nodes: []string(graphNodes),
 			Scope: *traceScope, DiagramPath: *graphDiagramPath,
 		})
 		if err != nil {
@@ -1482,6 +1494,7 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
 			GrantEnv:        *runPlanGrantEnv,
