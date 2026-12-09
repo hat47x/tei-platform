@@ -163,7 +163,8 @@ func TestTargetCommandCSourceInventoryPublication(t *testing.T) {
 	}
 }
 
-func TestTargetCommandCRefusesUnrecordedWorkspaceImport(t *testing.T) {
+func TestTargetCommandRefusesUnrecordedWorkspaceImport(t *testing.T) {
+	binary := sharedCLIBinary(t)
 	root := t.TempDir()
 	providerDir := filepath.Join(root, "provider")
 	providerSource := filepath.Join(providerDir, "semantic")
@@ -179,32 +180,37 @@ func TestTargetCommandCRefusesUnrecordedWorkspaceImport(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	cFixture := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "date")
+	goFixture := filepath.Join("..", "..", "reference", "workspace")
 	for _, mode := range []struct {
-		name  string
-		flags []string
+		name     string
+		language string
+		fixture  string
+		flags    []string
 	}{
-		{name: "default"},
-		{name: "atomic_with_inventory", flags: []string{"-atomic", "-source-inventory"}},
+		{name: "go_default", language: "go", fixture: goFixture},
+		{name: "go_atomic", language: "go", fixture: goFixture, flags: []string{"-atomic"}},
+		{name: "c_default", language: "c", fixture: cFixture},
+		{name: "c_atomic_with_inventory", language: "c", fixture: cFixture, flags: []string{"-atomic", "-source-inventory"}},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			workspaceDir := filepath.Join(root, mode.name)
-			fixture := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "date")
-			if err := os.CopyFS(workspaceDir, os.DirFS(fixture)); err != nil {
+			if err := os.CopyFS(workspaceDir, os.DirFS(mode.fixture)); err != nil {
 				t.Fatal(err)
 			}
-			run := func(dir string) (int, string) {
+			run := func(dir string) (int, targetEnvelope) {
 				t.Helper()
-				args := append([]string{"-target", "c", "-workspace", workspaceDir, "-no-checkout", "-out", dir}, mode.flags...)
-				var stdout strings.Builder
-				code, err := runTargetCommand(args, &stdout)
-				if err != nil {
-					t.Fatal(err)
+				args := append([]string{"target", "-target", mode.language, "-workspace", workspaceDir, "-no-checkout", "-out", dir}, mode.flags...)
+				stdout, code := runCLIProcess(t, binary, args...)
+				var result targetEnvelope
+				if err := json.Unmarshal(stdout, &result); err != nil {
+					t.Fatalf("target did not report a JSON envelope: %v; output=%s", err, stdout)
 				}
-				return code, stdout.String()
+				return code, result
 			}
 			existing := filepath.Join(root, mode.name+"-existing")
-			if code, result := run(existing); code != 0 {
-				t.Fatalf("original publication: exit=%d result=%s", code, result)
+			if code, result := run(existing); code != 0 || !result.OK || len(result.Result.Files) == 0 {
+				t.Fatalf("original publication: exit=%d result=%+v", code, result)
 			}
 			snapshot := func() map[string]string {
 				t.Helper()
@@ -243,8 +249,9 @@ func TestTargetCommandCRefusesUnrecordedWorkspaceImport(t *testing.T) {
 			absent := filepath.Join(root, mode.name+"-absent")
 			for _, dir := range []string{absent, existing} {
 				code, result := run(dir)
-				if code != 2 || !strings.Contains(result, "WORKSPACE_IMPORTS_NOT_BOUND") {
-					t.Fatalf("publication to %s: exit=%d result=%s", dir, code, result)
+				if code != 2 || result.OK || result.Error == nil || result.Error.Code != "WORKSPACE_LOAD_FAILED" ||
+					!strings.Contains(result.Error.Message, "WORKSPACE_IMPORTS_NOT_BOUND") {
+					t.Fatalf("publication to %s: exit=%d result=%+v error=%+v", dir, code, result, result.Error)
 				}
 			}
 			if _, err := os.Lstat(absent); !os.IsNotExist(err) {
