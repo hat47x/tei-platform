@@ -169,7 +169,7 @@ func Build(opts BuildOptions) (Built, error) {
 	}
 	closure, err := buildclosure.Observe(buildclosure.Options{
 		Dir:       dir,
-		Target:    record.TargetPin{Language: "go", Package: opts.Generation.Input.Target.Package},
+		Target:    opts.Generation.Input.Target,
 		Sources:   opts.Generation.Files,
 		Toolchain: toolchain,
 		Binary:    binaryPath,
