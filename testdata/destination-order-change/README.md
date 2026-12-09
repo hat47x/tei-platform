@@ -7,9 +7,11 @@
 | `seed-orders.sql` | 第一Webの一覧Queryが実DBから読む親受注1001〜1003。初回手順0で明細より先に投入する |
 | `seed.sql` | 受注明細5行。親受注と同じDBに投入し、業務主キーで照合する |
 | `edit/unit-price.tei.md` | 手順3で足す設計文書。規則一つと、近くの例 |
+| `edit/rewrite-unit-price.tei.md` | [二回目の手順](../../docs/second-change.md)で既存の設計文書と差し替える内容。規則を正から負でないへ書き換え、例の0の答えも書き換える |
 | `edit/README.md` | 手順3で作業領域へ加える三つの変更 |
 | `expected-before.json` | 変更の前に、受注ごと・行ごとに出る規則の答え |
-| `expected-after.json` | 変更の後の答え |
+| `expected-after.json` | 変更の後の答え。二回目の手順の出発点でもある |
+| `expected-rewrite-after.json` | 二回目の手順（既存規則の書換え）の後の答え。正の規則の鍵が`unit_price_non_negative`に変わり、単価0の明細が`satisfied`になる |
 
 ## 状態
 
@@ -17,6 +19,7 @@
 - **試験だけ**：[#5271](https://github.com/hat47x/tei-platform/pull/5271)の内部PostgreSQL試験は、別の3／3／1行のデータで状態付きReaderを検査している。製品CLIの6ケースと別の試験であり、実DBを使わない実行ではPostgreSQLのテストはスキップされる。
 - **動く（実PostgreSQLで確認）**：参照WorkspaceのQuery束縛には`covers sales.order.lines`を宣言し、実行したQueryと関係の保存を照合する。それに加えて、同じ読取トランザクションで物理表の種類・継承・RLSを確認できたときだけ、CLIと第一WebはRelationの全件性を認める（[#5571](https://github.com/hat47x/tei-platform/pull/5571)）。宣言やSQLの一致だけでは`coverage: complete`にならない。行を落とすQueryや全件性を確認できない表では`partial`に留め、受注1002の一意性を安易に`satisfied`へ昇格させない。非所有者ロールが重複行を一つ見られなくなる実DB負例でも、Webの判定は`undecided`を維持する（[#5583](https://github.com/hat47x/tei-platform/pull/5583)）。`alternate-model/`も、変更後のQuery・保存定義・実読取の資格をそれぞれ検証する。
 - **動く（診断用の実経路）**：第一WebのHTTP画面と実Chrome DOMで規則追加の前後を主キーと独立Expectedで照合した（[#5492](https://github.com/hat47x/tei-platform/pull/5492)）。さらに[#5633](https://github.com/hat47x/tei-platform/pull/5633)では公開手順5の実`go run`（待受ポートだけCI用に変更）を実DBと接続し、[#5642](https://github.com/hat47x/tei-platform/pull/5642)では出荷Webの可視フォーム4項目を実Chromeで自動入力・送信して受注1001／1002を確認した。初回利用者自身の手順0〜5の完走、正式なSource受理、本番認可・配備は未検収。
+- **動く（実PostgreSQLで確認、既存規則の書換え）**：[二回目の手順](../../docs/second-change.md)は、初回で追加した規則と例を書き換える別の受入である。手順書のshellブロックをそのまま実行して、`semantic/sales/unit-price.tei.md`の差し替え・Applicationの登録行の書換え・manifestの実装選択の追記の3ファイルを通し、`tei validate`と実PostgreSQLのCLI再読取が`expected-after.json`（出発点）と`expected-rewrite-after.json`（書換え後）と一致することを、[2026-12-09に使い捨ての実PostgreSQLで確認した](../../docs/second-change.md)（書き換え済みの作業領域の再実行は手順書が拒否することも含む）。書き換え後の単価0の明細は`unit_price_non_negative`として`satisfied`になり、古い鍵の答えは残らない。Chromeを使う出荷Webの節と、手順書全体を一試行で通す`TestSecondChangeGuideRewritesTheRuleEndToEnd`は、CIのpostgres-suitesが必須PASSとして名指しする。初回利用者自身による完走は未検収。
 
 ## 期待の読み方
 
@@ -27,6 +30,8 @@
 このディレクトリは、[現在の優先順位](../../plan/NOW.md)で定めた**初回の規則追加**に使う。以前の「全件取得宣言の実装」「CLIから生成Webへの受渡し」は、現在のmainでは実PostgreSQLと第一Webを使った限定的な製品試験が進んでいるため、ここで新規実装の前提として要求しない。実行済みの範囲と残る受入条件は`plan/NOW.md`を正本として確認する。
 
 次は、初回利用者が公開手順0〜5を一続きで実行できるかを確かめる。新しい`unit_price_positive`の規則と例を追加し、言語宣言・Applicationの利用登録を含む**3ファイルの初回変更**として検収する。既存規則の値だけを書き換える試験を初回追加の代わりにしない。`tei validate`、実PostgreSQLの同じ明細に対するCLI再読取、出荷Webの実フォーム表示を、追加前後の独立した`expected-before.json`／`expected-after.json`と照合する。初回利用者自身の完走は、自動試験の成功とは別に確認する。失敗した操作があれば[#1119](https://github.com/hat47x/tei-platform/issues/1119)へ引き渡し、実際の製品コマンドの結果を直す最小差分を優先する。
+
+初回変更が済んだ後の**既存規則と例の書換え**は、[二回目の手順](../../docs/second-change.md)が別の受入として確かめる。初回の3ファイルと書換えの3ファイルを混ぜて数えず、比較は[#2018](https://github.com/hat47x/tei-platform/issues/2018)が初回と二回目以降を分けて受け取る。
 
 受注1001・1002・1003の明細件数は、この`seed.sql`でそれぞれ**3・2・0行**である。受注1001の明細ID 2と3は、同じ`line_number=2`を持つ異なる実体なので、`perLine`のキーには明細の`order_line_id`を使う。行番号や表示順で二つを合併してはならない。PR #5271の内部PostgreSQL試験が使った3・3・1行の別データを、この到達点の期待へ流用しない。
 

@@ -189,3 +189,24 @@ func TestApplicationAPIDocumentIsDeterministic(t *testing.T) {
 		t.Fatal("two reads of the same Workspace produced different documents")
 	}
 }
+
+// TestApplicationAPICarriesTheDeclarationConflicts fixes that the application
+// document does not drop the surface's declaration conflicts: a conflicted
+// operation is not a decision, so a document that omitted it would read as a
+// complete interface while two declarations still compete.
+func TestApplicationAPICarriesTheDeclarationConflicts(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	doc, err := ApplicationAPIWorkspace(root, "order_entry")
+	if err != nil {
+		t.Fatalf("derive the application document: %v", err)
+	}
+	if len(doc.Conflicts) != 2 {
+		t.Fatalf("conflicts = %+v, want the two header-detail conflicts", doc.Conflicts)
+	}
+	for _, conflict := range doc.Conflicts {
+		if conflict.Application != "order_entry" || conflict.Target != "sales.order_line" ||
+			(conflict.Kind != "list" && conflict.Kind != "read") {
+			t.Fatalf("conflict lost its application, target or kind: %+v", conflict)
+		}
+	}
+}
