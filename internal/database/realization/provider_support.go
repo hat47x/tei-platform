@@ -32,6 +32,12 @@ const (
 	// CapabilityIntrospection reads the physical catalog. `tei db-introspect`
 	// uses it.
 	CapabilityIntrospection ProviderCapability = "introspection"
+	// CapabilityCallableQueryExecution calls an existing database function for a
+	// Database Contract Query through the callable executor composition
+	// (`tei db-call`, and `tei view -environment` when the binding selects
+	// `form database-function`). The stored-procedure form is declared but not
+	// executed, so it is not covered by this capability.
+	CapabilityCallableQueryExecution ProviderCapability = "callable-query-execution"
 )
 
 // ProviderCapabilities lists every capability once, in report order.
@@ -41,6 +47,7 @@ var ProviderCapabilities = []ProviderCapability{
 	CapabilityContractQueryExecution,
 	CapabilityRelationQueryExecution,
 	CapabilityIntrospection,
+	CapabilityCallableQueryExecution,
 }
 
 // ProviderCapabilitySupport is one provider's answer for one capability.
@@ -91,6 +98,7 @@ func ProviderCapabilitiesOf() ProviderCapabilityTable {
 		{Provider: environment.ProviderPostgres, Capability: CapabilityContractQueryExecution, Supported: true},
 		{Provider: environment.ProviderPostgres, Capability: CapabilityRelationQueryExecution, Supported: true},
 		{Provider: environment.ProviderPostgres, Capability: CapabilityIntrospection, Supported: true},
+		{Provider: environment.ProviderPostgres, Capability: CapabilityCallableQueryExecution, Supported: true},
 
 		{Provider: environment.ProviderOracle, Capability: CapabilityDesiredSchema, Supported: true},
 		{Provider: environment.ProviderOracle, Capability: CapabilityMigrationRendering, Supported: false,
@@ -100,12 +108,16 @@ func ProviderCapabilitiesOf() ProviderCapabilityTable {
 			Reason: "no oracle relation-query executor is composed"},
 		{Provider: environment.ProviderOracle, Capability: CapabilityIntrospection, Supported: false,
 			Reason: "tei db-introspect implements postgres and sqlite only"},
+		{Provider: environment.ProviderOracle, Capability: CapabilityCallableQueryExecution, Supported: false,
+			Reason: "the callable executor composes the postgres database-function form only"},
 
 		{Provider: environment.ProviderSQLite, Capability: CapabilityDesiredSchema, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityMigrationRendering, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityContractQueryExecution, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityRelationQueryExecution, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityIntrospection, Supported: true},
+		{Provider: environment.ProviderSQLite, Capability: CapabilityCallableQueryExecution, Supported: false,
+			Reason: "the callable executor composes the postgres database-function form only"},
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].Provider != rows[j].Provider {

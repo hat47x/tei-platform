@@ -204,7 +204,7 @@ func DeriveDBRealizationPlansWithMeasurements(w ir.World, databaseFilter, queryF
 		Provider:      providerFilter,
 		AuthorityLimits: []string{
 			"a-plan-is-a-read-only-projection-not-an-execution",
-			"no-callable-executor-is-composed-in-this-binary-so-a-declared-procedure-or-function-is-not-runnable-here",
+			"the-database-function-form-is-executed-by-the-callable-composition-only-where-the-declaration-form-and-provider-capability-allow-it; a-procedure-form-is-declared-but-not-executed-here",
 			"structural-mapping-validation-does-not-prove-the-database-object-body-matches-the-contract-semantics",
 			"asset-revision-is-a-declaration-not-an-observation-of-the-database-object",
 			"contract-drift-unbound-is-not-current",
@@ -435,9 +435,13 @@ func dbRealizationCandidateForCallable(callableRealization realization.ContractQ
 		candidate.Reasons = []string{"invalid-contract-mapping: " + err.Error()}
 		return candidate
 	}
-	candidate.Status = DBRealizationCandidateDeclared
-	candidate.Reasons = []string{"no-callable-executor-is-composed-in-this-binary"}
 	candidate.Invocation = renderDBRealizationInvocation(callableRealization)
+	if callableRealization.Form == realization.DBExecutionFormDatabaseFunction && dbCallableQueryExecutionSupported(callableRealization.Provider) {
+		candidate.Status = DBRealizationCandidateExecutable
+		return candidate
+	}
+	candidate.Status = DBRealizationCandidateDeclared
+	candidate.Reasons = []string{"procedure-or-provider-form-does-not-compose-callable-execution"}
 	return candidate
 }
 
@@ -508,6 +512,20 @@ func dbContractQueryExecutionSupported(provider environment.DatabaseProvider) bo
 	return false
 }
 
+// dbCallableQueryExecutionSupported asks the provider capability table whether
+// the callable executor composition covers this provider. The database-function
+// form still has to be the declared form; the table does not claim procedure
+// execution.
+func dbCallableQueryExecutionSupported(provider environment.DatabaseProvider) bool {
+	table := dbrealization.ProviderCapabilitiesOf()
+	for _, row := range table.Rows {
+		if row.Provider == provider && row.Capability == dbrealization.CapabilityCallableQueryExecution {
+			return row.Supported
+		}
+	}
+	return false
+}
+
 // decideDBRealizationPlan selects exactly one executable candidate or states
 // why it cannot. It never falls back to a different form or provider.
 func decideDBRealizationPlan(target realization.ContractQueryTarget, provider environment.DatabaseProvider, candidates []DBRealizationCandidate) DBRealizationPlan {
@@ -548,7 +566,7 @@ func decideDBRealizationPlan(target realization.ContractQueryTarget, provider en
 		plan.Reasons = []string{"more-than-one-executable-realization-for-the-same-target-and-provider"}
 	case len(declared) > 0:
 		plan.Status = DBRealizationPlanDeclaredOnly
-		plan.Reasons = []string{"only-callable-forms-are-declared-and-this-binary-has-no-callable-executor"}
+		plan.Reasons = []string{"only-callable-forms-are-declared-but-none-is-executable-for-this-provider-or-form"}
 	case allCandidatesMissContract:
 		// The declarations name a Contract Query this World does not define.
 		// Reporting the plan as "none" would hide which declaration is
