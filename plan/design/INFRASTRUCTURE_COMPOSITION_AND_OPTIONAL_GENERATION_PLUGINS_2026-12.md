@@ -103,7 +103,7 @@
 - `TestASCIIDiagramOfOrderEntrySheet`・`TestAllDiagramFormatsShowTheSamePlacements`：三つの描画形式が同じ計画の同じ配置を持つこと。
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
-- `TestWriteArtifactsRecordsAndReadsBack`：読み戻し照合の後に`record.json`を書くこと。
+- `TestWriteArtifactsRecordsAndReadsBack`・`TestVerifyReadsBackAWrittenGeneration`・`TestVerifyDetectsAChangedFile`・`TestVerifyReportsAMissingFileWithoutRefusing`：読み戻し照合の後に`record.json`を書くこと、`verify`がdigest照合とimporterの写像を分けて返し、変更・欠落を偽の成功にしないこと。
 - `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・modeを残すこと、`terraform show -json`のmodule/resourceの写像。
 - `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileCandidateRowsAgainstTerraformState`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、対象・区分の拒否。
 - `TestLoadSelectionReadsTheDeclaredGroup`・`TestSelectionWithoutGroupRefusesEveryGroup`・`TestGenerateUsesTheEnvironmentSelection`・`TestGroupPluginIdentifiersMatchTheExampleDeclarations`：TEIの解決結果による群の選択確認、未選択環境の拒否、識別子の一致。

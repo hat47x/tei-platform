@@ -29,6 +29,9 @@ go run ./tools/reference-infrastructure-composition generate \
 go run ./tools/reference-infrastructure-composition generate \
   -plan /tmp/infra-plan.json -target gcp -generator terraform -out /tmp/infra-gcp-tf
 
+# 書き出した生成物を record と importer で読み戻す
+go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-gcp-tf
+
 # 4. 既存資産を読み戻す（元ファイルは書き換えない）
 go run ./tools/reference-infrastructure-composition import \
   -format cloudformation \

@@ -34,6 +34,9 @@ go run ./tools/reference-infrastructure-composition import \
 go run ./tools/reference-infrastructure-composition generate \
   -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf \
   -workspace examples/infrastructure-composition -environment development
+
+# 書き出した生成物を、record と importer で読み戻す
+go run ./tools/reference-infrastructure-composition verify -out /tmp/infra-tf
 ```
 
 出力はどの副コマンドも`tei.cli.infrastructure-composition/v0`の封筒で返します。成功は`ok:true`、拒否は`ok:false`と閉じた`error.code`です。生成は出力先へファイルと`record.json`を書き、**record が名指すファイルを読み戻して digest を照合した後**にだけ record を書きます。
@@ -87,6 +90,10 @@ go run ./tools/reference-infrastructure-composition generate \
 
 `record.json`は`planFingerprint`・`targetVerdict`・`generator`・各ファイルの`sha256`・`notEstablished`・`authorityLimits`を持ちます。同じplanから作った複数の生成物は同じ`planFingerprint`を名指します。
 
+### 書き出した生成物を読み戻す
+
+`verify -out <生成先>`は、`record.json`が名指す各ファイルを読み、digestを照合します。読めたが一致しない場合は`verified:false`と`mismatches[]`を返し、拒否（`ok:false`）とは区別します。CloudFormationとTerraformでは、生成物を対応するimporterでもう一度読み、**写せる区分だけ**の資産数と`unresolved`のコードを返します。**この読み戻しは生成物の意味の証明ではなく、記録とバイト列・importerの写像の一致だけを言います。** 記録の`notEstablished`は変わりません。
+
 ## 取り込む
 
 既存資産は**保存されたローカルファイル**だけを読み、観測を返します。元ファイルは書き換えません。観測は`assets[]`と`unresolved[]`を持ち、`authorityLimits`を必ず伴います。
@@ -117,6 +124,7 @@ go run ./tools/reference-infrastructure-composition generate \
 - 既存のCloudFormation・Terraform（設定と`show -json`の状態）・オンプレ台帳が、未知の型・構文・役割・modeを`unresolved`に残すこと
 - `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
 - `-workspace`/`-environment`を渡したとき、TEIの解決結果で群の選択を確かめ、`minimal`のような未選択の環境を拒否すること
+- `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
 - 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
 
 ## 何を確かめていないか

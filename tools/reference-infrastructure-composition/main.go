@@ -11,7 +11,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: tei-infrastructure-composition <plan|diagram|generate|import|reconcile|list|serve> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: tei-infrastructure-composition <plan|diagram|generate|import|reconcile|verify|list|serve> [flags]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -30,6 +30,8 @@ func main() {
 		env = runImport(os.Args[2:])
 	case "reconcile":
 		env = runReconcile(os.Args[2:])
+	case "verify":
+		env = runVerify(os.Args[2:])
 	case "list":
 		env = envelope{SchemaVersion: cliSchemaVersion, OK: true, Command: cmd, Result: DescribeGroup()}
 	default:
