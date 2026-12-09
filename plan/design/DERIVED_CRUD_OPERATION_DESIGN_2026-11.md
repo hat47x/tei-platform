@@ -220,7 +220,7 @@ Owner 判断を待たずに確かめられる部分から着手し、**汎用 Ad
 | Studio の `-write-dsn` 合成 | **動く**（起動まで実測） | `cmd/tei-studio/write_composition.go` |
 | Studio の Wails Bridge メソッド | **動く** | `ExecuteDerivedOperation`。#7122 で統合済み。露出分類と件数（20→21メソッド）の4検査を追随させた |
 | 画面（renderer）からの実行 | **動く** | `main.js` が実行UI（業務キー＋範囲内の入力欄と実行ボタン）を出し、`planDerivedRun` で業務拒否と失敗を区別して表示する（#7270・#7563）。実Chromiumでの実行→実PostgreSQLへのINSERT→独立読取を実測（#7357・#7801） |
-| **`save_collection` の実行** | **拒否する**（実装しない） | `declared_requirements_test.go`。`detailGuard`/`receipt` を宣言した能力を拒否 |
+| `save_collection` の実行（digestガード） | **動く**（Host側。`CollectionAdapter` が digest を照合し、明細集合を1トランザクションに置き換える。`receipt` は記録先のstorage判断待ちで理由つき拒否。rendererはdigest入力と明細textareaを出す） | `collection.go`＋`collection_test.go`（3件）。「digestの定義」はOwner判断として記録 |
 
 **語彙の問題（実測）。** Adapter は結末の語を既定値（`created`/`updated`/`conflict`/`duplicate`）で持ち、Host が上書きできる。しかし実在の契約は語が揃っていない。
 

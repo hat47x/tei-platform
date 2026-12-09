@@ -40,14 +40,16 @@
       exit 1
     fi
   done
+  # 書き換え済みの作業領域は、ここで止まる。同じ書き換えを繰り返さない。
+  # 「規則が無い」より先に見るのは、書き換え済みの作業領域にこそ
+  # 「初回の規則が無い」からである。診断を先に、正しい方へ向ける。
+  if grep -q 'operator sales.non_negative:' "$rule" || grep -q 'operator: sales.non_negative' "$settings"; then
+    printf 'この作業領域はすでに書き換えられています。書き換えを繰り返しません。\n' >&2
+    exit 1
+  fi
   # 書き換えの対象は、初回が追加した規則である。無ければ初回からやり直す。
   if ! grep -q 'rule sales.order_line.unit_price_positive:' "$rule"; then
     printf '初回手順で追加した規則がありません。先に初回の手順を終えてください。\n' >&2
-    exit 1
-  fi
-  # 書き換え済みの作業領域は、ここで止まる。同じ書き換えを繰り返さない。
-  if grep -q 'operator sales.non_negative:' "$rule" || grep -q 'operator: sales.non_negative' "$settings"; then
-    printf 'この作業領域はすでに書き換えられています。書き換えを繰り返しません。\n' >&2
     exit 1
   fi
   for staged in "$application.second-next" "$settings.second-next" "$rule.second-next"; do
@@ -109,7 +111,7 @@ rule sales.order_line.unit_price_non_negative:
 
 正→負でないは、種別の言葉の書き換えでは表せない。`positive`という種別は「0より大きい」であり、「0以上」の種別は出荷していない。0を許す規則は、**Operatorの宣言と実装の選択**で表す。例の表は0の答えを`satisfied`へ書き換え、負の行を`not-satisfied`として加える。例が古いままだと、`tei validate`が規則と例の食い違いを診断する。
 
-書き換えの途中で失敗した場合、作業領域は書き換え途中のまま止まることがある（Applicationとmanifestだけが変わり、規則のファイルが古いままである）。その場合は、初回の手順からやり直す。この手順は書き換え済みの作業領域を上書きしない。
+書き換えは3つの変更をすべて`.second-next`に写してから入れ替える。途中で失敗した場合、**作業領域の3ファイルは書き換え前に戻ったまま**で、`.second-next`は後片付けで消える（`trap`）。Applicationの登録行が0件・2件だった場合も同じで、その場合はApplicationを変更しない。書き換え済みの作業領域は、この手順が上書きしない。
 
 ## 2. 検査する
 

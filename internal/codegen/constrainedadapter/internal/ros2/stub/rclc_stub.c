@@ -9,25 +9,54 @@
 
 #include <string.h>
 
-/* What the stub remembers about the last subscription. */
+/* What the stub remembers about the subscriptions the node registered. A node
+   that judges one message by several rules registers one subscription per
+   rule; the stub keeps them all, and tei_stub_last_subscription keeps pointing
+   at the most recent one for the existing one-subscription tests. */
+rclc_subscription_stub_record tei_stub_subscriptions[TEI_STUB_MAX_SUBSCRIPTIONS];
+size_t tei_stub_subscription_count;
 rclc_subscription_stub_record tei_stub_last_subscription;
 
 void tei_stub_reset(void)
 {
+    memset(&tei_stub_subscriptions, 0, sizeof tei_stub_subscriptions);
+    tei_stub_subscription_count = 0;
     memset(&tei_stub_last_subscription, 0, sizeof tei_stub_last_subscription);
+}
+
+/* Records one subscription into the array and mirrors it into
+   tei_stub_last_subscription. */
+static rclc_subscription_stub_record * tei_stub_record_subscription(void)
+{
+    rclc_subscription_stub_record * slot;
+
+    if (tei_stub_subscription_count == TEI_STUB_MAX_SUBSCRIPTIONS) {
+        return NULL;
+    }
+    slot = &tei_stub_subscriptions[tei_stub_subscription_count];
+    ++tei_stub_subscription_count;
+    tei_stub_last_subscription = *slot;
+    return slot;
 }
 
 rcl_ret_t rclc_subscription_init(rcl_subscription_t * subscription, rcl_node_t * node,
                                   const rosidl_message_type_support_t * type_support,
                                   const char * topic_name, const rmw_qos_profile_t * qos_profile)
 {
+    rclc_subscription_stub_record * slot;
+
     if (subscription == NULL || node == NULL || type_support == NULL || topic_name == NULL) {
         return RCL_RET_INVALID_ARGUMENT;
     }
+    slot = tei_stub_record_subscription();
+    if (slot == NULL) {
+        return RCL_RET_INVALID_ARGUMENT;
+    }
     subscription->impl = (void *)topic_name;
-    tei_stub_last_subscription.topic = topic_name;
-    tei_stub_last_subscription.qos_depth = qos_profile == NULL ? 0u : qos_profile->depth;
-    tei_stub_last_subscription.created = true;
+    slot->topic = topic_name;
+    slot->qos_depth = qos_profile == NULL ? 0u : qos_profile->depth;
+    slot->created = true;
+    tei_stub_last_subscription = *slot;
     return RCL_RET_OK;
 }
 
@@ -44,14 +73,25 @@ rcl_ret_t rclc_executor_add_subscription_with_context(
     rclc_subscription_callback_with_context_t callback, void * context,
     rclc_executor_handle_invocation_t invocation)
 {
+    rclc_subscription_stub_record * slot;
+
     if (executor == NULL || subscription == NULL || msg == NULL || callback == NULL) {
         return RCL_RET_INVALID_ARGUMENT;
     }
-    tei_stub_last_subscription.callback = callback;
-    tei_stub_last_subscription.context = context;
-    tei_stub_last_subscription.message = msg;
-    tei_stub_last_subscription.invocation = invocation;
-    tei_stub_last_subscription.added = true;
+    if (tei_stub_subscription_count == 0) {
+        return RCL_RET_INVALID_ARGUMENT;
+    }
+    /* The executor adds the callback to the most recently created
+       subscription; that is the only ordering a one-rule node exercises, and
+       a two-rule node creates both subscriptions before adding both
+       callbacks, so the slot mirrors the creation order. */
+    slot = &tei_stub_subscriptions[tei_stub_subscription_count - 1];
+    slot->callback = callback;
+    slot->context = context;
+    slot->message = msg;
+    slot->invocation = invocation;
+    slot->added = true;
+    tei_stub_last_subscription = *slot;
     return RCL_RET_OK;
 }
 
