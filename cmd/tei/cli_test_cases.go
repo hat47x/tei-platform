@@ -244,7 +244,9 @@ func printTestCasesHelp(out io.Writer) {
 	fmt.Fprintf(out, "does not mean the model is right. The Workspace's authored example tables are\n")
 	fmt.Fprintf(out, "compared with the evaluator separately in result.examples; their disagreement is\n")
 	fmt.Fprintf(out, "a warning and does not change the exit code, which reports the generated cases'\n")
-	fmt.Fprintf(out, "verification only.\n")
+	fmt.Fprintf(out, "verification only. Rules that read every row of a relation are answered as\n")
+	fmt.Fprintf(out, "row-set cases in result.relationDatasets; relation-unique is covered, while\n")
+	fmt.Fprintf(out, "no-overlap and the every-*/some-* operators are not yet.\n")
 }
 
 // testCasesExampleSummary renders the authored-example baseline for the
