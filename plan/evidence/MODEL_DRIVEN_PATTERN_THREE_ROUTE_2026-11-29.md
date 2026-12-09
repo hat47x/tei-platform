@@ -775,6 +775,36 @@ $ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
 
 **実装は別の受入**として実施する（設計文書 §実装の置き場所）。この起草時点では実装・実測は行っていない。
 
+### 7.32 生成画面の投稿を実行経路へ接続し、受入条件5件を測る（2026-12-09 追加）
+
+設計 [GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md](../design/GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md) の受入条件5件を、実PostgreSQL 17.12 で実測した。
+
+```text
+$ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestGeneratedScreenFormReachesTheReceiptRoute -count=1 -v
+--- PASS: TestGeneratedScreenFormReachesTheReceiptRoute (0.82s)
+```
+
+**何を接続したか**
+
+| 要素 | 実装 |
+| --- | --- |
+| 送信先 | `tei application-screen -format html -command-base <url>`。フォームの action は `#<operationID>` から `<base>/<operationID>` へ。供給が無ければ識別子のまま（`TestCommandBaseRewritesFormTargetsAndKeepsTheAuthorityLimit`・`TestCommandBaseAbsentKeepsTheOperationAnchors`・`TestApplicationScreenCLICommandBaseReachesTheGeneratedDocument`） |
+| 描画 | `operations.RenderScreenMarkupHTML` に一本化し、CLIと検収が同じ関数で描く（答えの作り方を二通りにしない） |
+| 経路 | 参照ホストが `/command/<operationID>` の POST を受け、CLI検収と同じ `effectcommit.Runner` へ渡す（`submit.RequestFromGrant` → `runner.Execute`） |
+
+**5条件の実測**
+
+| 条件 | 観測 |
+| --- | --- |
+| 1 同じ業務答え | 生成フォームの action が配備の経路を指し、投稿が `committed`（200）で receipt 1件 |
+| 2 再送 | 同じフォームの再投稿が `replayed`、receipt は1件のまま |
+| 3 素の経路の拒否 | receipt required を素のトランザクション経路が仕える構成は **取引前に拒否**（409 `refused`、理由が要件を名指す）。ヘッダ・明細・receipt は不変 |
+| 4 古いダイジェスト | 明細を並行変更した後に古いダイジェストで投稿すると `resource-conflict`。ヘッダ・明細・receipt は不変 |
+| 5 Browser と CLI の答え一致 | 配信されたHTMLをページとして読み、フォームのそばに出る**確定結果**と**規則**が、CLIの `operation-form` が返す `actions`・`messages` と一致することを比較 |
+
+**限界（未測）**: 実ブラウザでのDOM観測は別の受入。本受入は配信されたHTMLをページとして読む比較であり、CSS・コンポーネント・複数操作・画面外遷移の接続は持たない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
