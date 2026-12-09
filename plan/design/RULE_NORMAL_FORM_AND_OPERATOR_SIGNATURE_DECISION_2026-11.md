@@ -1179,6 +1179,8 @@ undecided を satisfied／not-satisfied に書き換えない**——運び先�
 （運び先と表の対応だけを見る）。忠実さは各呼出し側の試験が担保している
 （`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel` など）。
 
+
+**`research/` 配下の呼出し側は走査から除外している。** `research/tei-game-domain-probe-2026-12/gamedomain/workspace.go` が `validationeval.Decide` を呼ぶが、この probe は「ゲーム業界・シミュレーションへのTEI適用」の研究の記録であり、製品の呼出し側ではない（probe の README が Unity・Unreal・Godot に起動しないことを明記している）。研究の成果が製品の呼出し側として取り込まれるときは、この表に足して検査に守らせる。
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
