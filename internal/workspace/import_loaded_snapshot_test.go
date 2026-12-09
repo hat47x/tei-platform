@@ -204,6 +204,69 @@ func importedEvidenceFixturePair(t *testing.T) (consumer, provider string) {
 	return consumer, provider
 }
 
+func TestSelectedImportSnapshotDoesNotCoverTheProviderLoad(t *testing.T) {
+	consumer, provider := importedEvidenceFixturePair(t)
+	root := filepath.Dir(provider)
+	leaf := filepath.Join(root, "leaf")
+	writeImportedEvidenceFixture(t, filepath.Join(leaf, "tei.workspace.yaml"),
+		"workspace: leaf\nformatVersion: 1\nsources:\n  - semantic\n")
+	writeImportedEvidenceFixture(t, filepath.Join(leaf, "semantic/shared.tei"),
+		"namespace shared\n\ntype SharedId from std.identifier\n")
+	writeImportedEvidenceFixture(t, filepath.Join(provider, "tei.workspace.yaml"),
+		"workspace: provider\nformatVersion: 1\nsources:\n  - semantic\nimports:\n  - alias: shared\n    path: ../leaf\n    namespace: shared\n")
+	unrelated := filepath.Join(provider, "semantic/unrelated.tei")
+	writeImportedEvidenceFixture(t, unrelated, "namespace unrelated\n\ntype ExtraId from std.identifier\n")
+
+	loaded, err := Load(consumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, read, err := importedParsedLoadSnapshot(loaded, "os")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.FullInputClosure || len(evidence.ParsedSources) != 1 ||
+		evidence.ParsedSources[0].Path != "semantic/os/process.tei" {
+		t.Fatalf("unexpected selected import scope: %+v", evidence)
+	}
+
+	replay := t.TempDir()
+	replayConsumer := filepath.Join(replay, "consumer")
+	if err := os.CopyFS(replayConsumer, os.DirFS(consumer)); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{evidence.Manifest.Path, evidence.ParsedSources[0].Path} {
+		raw, err := read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeImportedEvidenceFixture(t, filepath.Join(replay, "provider", filepath.FromSlash(path)), string(raw))
+	}
+	if _, err := Load(replayConsumer); err == nil || !strings.Contains(err.Error(), `import "shared"`) {
+		t.Fatalf("the selected import bytes cannot restore a missing transitive provider: %v", err)
+	}
+	if err := os.CopyFS(filepath.Join(replay, "leaf"), os.DirFS(leaf)); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := Load(replayConsumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(replayed.Imports) != 1 || replayed.Imports[0].SemanticDigest != evidence.SemanticDigest {
+		t.Fatalf("the replay selected a different Namespace: %+v", replayed.Imports)
+	}
+
+	// The omitted, unselected file also participates in the full provider
+	// load. Selected-source fingerprints would miss a failure caused by it.
+	writeImportedEvidenceFixture(t, unrelated, "namespace unrelated\n\ntype\n")
+	if _, err := Load(consumer); err == nil || !strings.Contains(err.Error(), "unrelated.tei") {
+		t.Fatalf("the original provider load did not detect its malformed unselected source: %v", err)
+	}
+	if _, err := Load(replayConsumer); err != nil {
+		t.Fatalf("the selected-only replay should still lack that failing input: %v", err)
+	}
+}
+
 func TestCaptureImportedParsedLoadRedactsPrivatePaths(t *testing.T) {
 	const canary = "secret-private-provider-source-canary"
 	rawManifest := []byte("workspace: provider\nformatVersion: 1\nsources:\n  - semantic\n")
