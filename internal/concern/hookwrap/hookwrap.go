@@ -61,6 +61,12 @@ func New(next hook.Implementation, engine concern.Engine) (Implementation, error
 			"no hook implementation is wrapped by the concern adapter",
 		)
 	}
+	if engine.Plan.Declares(concern.KindAuthorization) {
+		return Implementation{}, newConfigurationError(
+			"CONCERN_AUTHORIZATION_CONFLICT",
+			"the plan declares an authorization contribution; a hook phase does not own the authorization decision, so a second authorization guard there would be a second authority",
+		)
+	}
 	if engine.Plan.HasRequiredRecords() && engine.Sink == nil {
 		return Implementation{}, newConfigurationError(
 			"CONCERN_RECORD_SINK_UNAVAILABLE",

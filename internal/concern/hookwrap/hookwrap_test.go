@@ -265,3 +265,24 @@ func TestTheAdapterRefusesAMissingHookBody(t *testing.T) {
 		t.Fatalf("failure code = %q, want CONCERN_HOOK_IMPLEMENTATION_UNAVAILABLE", classified.FailureCode())
 	}
 }
+
+func TestTheAdapterRefusesAnAuthorizationContribution(t *testing.T) {
+	body := &fakeBody{}
+	plan, err := concern.Resolve([]concern.Contribution{
+		contribution(concern.KindAuthorization, concern.JoinBeforeEffect, concern.RoleGuard, 0, true, testHandler{}),
+	})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	_, err = New(body, concern.Engine{Plan: plan})
+	if err == nil {
+		t.Fatal("New() error = nil, want an authorization conflict: a hook phase does not own the authorization decision")
+	}
+	classified, ok := failure.AsFailure(err)
+	if !ok {
+		t.Fatalf("error %v implements no failure contract", err)
+	}
+	if classified.FailureCode() != "CONCERN_AUTHORIZATION_CONFLICT" {
+		t.Fatalf("failure code = %q, want CONCERN_AUTHORIZATION_CONFLICT", classified.FailureCode())
+	}
+}

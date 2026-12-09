@@ -48,7 +48,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 `command`以外の境界（読取り経路など）にも`concern.Engine.Run`の`Base`として包める。接続点の所有と現在のGrantは、その境界のOwnerが決める。
 
-`internal/concern/hookwrap`は、既存の`hook.Implementation`（宣言済みフック本体）を変更せず包む。フック契約は記録を返さないため、必須記録のある計画でSinkが無ければ`New`が拒否する（必須記録を黙って落とさない）。`CallingImplementation`のCallerは転送し、実装が持たない場合は`Run`へ落とす。
+`internal/concern/hookwrap`は、既存の`hook.Implementation`（宣言済みフック本体）を変更せず包む。フック契約は記録を返さないため、必須記録のある計画でSinkが無ければ`New`が拒否する（必須記録を黙って落とさない）。認可を宣言する計画も拒否する（`CONCERN_AUTHORIZATION_CONFLICT`）。フック位相は認可判断を持たないため、そこへ第二の認可Guardを置かない。`CallingImplementation`のCallerは転送し、実装が持たない場合は`Run`へ落とす。フック位相のGuard拒否は既存`hook.Runner`が`HOOK_REJECTED`で包むため、Commandの結末名（`hook.NotSatisfiedOutcomes`の語彙）へは写らない。これは既存Runnerの契約であり、この基盤は変更しない。
 
 `tools/reference-concern-chain`は、既存`command.Invoker`を変更せず計画を適用したときの記録・失敗・取引をJSONで出す参照ツールである（実DB・実通知・外部計測は未接続）。`-read`は取引を持たない読取境界に同じ基盤を適用する例で、既存境界が包まない場合はGuard拒否のコードと分類がそのまま残ることを示す。
 
@@ -60,15 +60,15 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 - 記録は「貢献が報告したこと」であり、世界が変わった証明ではない
 - Guardが走ったことは、その背後の権限が現在有効である証明ではない
-- 記録に秘密・資格情報・接続文字列を載せない。載っていれば検出する仕組みは無い
+- 記録に秘密・資格情報・接続文字列を載せない。載っていれば検出する仕組みは無い。`Result.Operation`は操作の同一性だけを持ち、宣言入力の値は載せない（貢献は値を見るが、ResultとRecordには残さない）
 - 計画が宣言していない操作は、その計画の対象ではない。貢献の不在は関心の充足の証拠ではない
 - 通知の実配送、計測の外部送出、実PostgreSQLでの取引参加は**未接続**。試験は合成の入出力で契約を固定する
 
 ## 試験
 
-- `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗、Delivery語彙とその不確実性の継承、時計注入による計測
+- `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗（記録失敗は独自の技術的失敗としてLookupFirst）、Delivery語彙とその不確実性の継承、Resultが入力値を運ばないこと、時計注入による計測
 - `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言の合成拒否
-- `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
+- `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、認可宣言の拒否、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
 - `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成

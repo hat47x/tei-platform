@@ -2,6 +2,7 @@ package concern
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -130,7 +131,7 @@ func TestAnInvalidDeliveryWordIsRecordedEvenWhenTheHandlerAlsoFails(t *testing.T
 	}
 }
 
-func TestARefusedGuardWhoseRecordsCannotBeStoredKeepsTheRefusalCause(t *testing.T) {
+func TestARecordFailureAfterARefusalIsReportedAsItsOwnTechnicalFailure(t *testing.T) {
 	base := &baseCounter{}
 	guard := &testHandler{err: classifiedFailure{code: "POLICY_REFUSED", kind: failure.BusinessRejection, retry: failure.NotRetryable}}
 	plan := mustResolve(t, contribution("authorization", KindAuthorization, JoinBeforeEffect, RoleGuard, 0, true, guard))
@@ -144,11 +145,60 @@ func TestARefusedGuardWhoseRecordsCannotBeStoredKeepsTheRefusalCause(t *testing.
 	if got := failureCode(t, err); got != "CONCERN_RECORD_FAILED" {
 		t.Fatalf("failure code = %q, want CONCERN_RECORD_FAILED", got)
 	}
-	if got := mustKind(t, err); got != failure.BusinessRejection {
-		t.Fatalf("failure kind = %q, want the refusal's own kind preserved", got)
+	// The record failure is its own fact: reporting the guard's BusinessRejection
+	// kind here would tell a Kind-only caller that the request was refused when
+	// the evidence for that refusal was not stored.
+	if got := mustKind(t, err); got != failure.TechnicalFailure {
+		t.Fatalf("failure kind = %q, want technical failure for the record failure", got)
+	}
+	if retry := mustRetry(t, err); retry != failure.LookupFirst {
+		t.Fatalf("retry policy = %q, want %q: a blind resend is not safe after the run", retry, failure.LookupFirst)
+	}
+	if failure.EffectMayBeUnknown(err) {
+		t.Fatal("EffectMayBeUnknown = true, want false: a refused guard never reached the operation")
+	}
+	// The outer failure is the record failure; the guard refusal is its cause.
+	cause := errors.Unwrap(err)
+	causeFailure, isClassified := failure.AsFailure(cause)
+	if !isClassified {
+		t.Fatalf("the guard refusal is not in the cause chain: %v", err)
+	}
+	if causeFailure.FailureCode() != "CONCERN_GUARD_REFUSED" {
+		t.Fatalf("cause code = %q, want CONCERN_GUARD_REFUSED", causeFailure.FailureCode())
 	}
 	if record := recordByID(t, result, "authorization"); record.Status != StatusRefused {
 		t.Fatalf("guard record status = %q, want %q", record.Status, StatusRefused)
+	}
+}
+
+func TestTheRunResultNeverCarriesTheDeclaredInputs(t *testing.T) {
+	base := &baseCounter{outcome: Outcome{EffectApplied: false}}
+	seen := map[string]string{}
+	plan := mustResolve(t, contribution("inspection", KindInspection, JoinBeforeEffect, RoleGuard, 0, true, concernReader{record: seen, inner: &testHandler{}}))
+	engine := Engine{Plan: plan}
+	result, err := engine.Run(context.Background(), Operation{
+		Name:      "read/order_entry.recent_orders",
+		RequestID: "req-1",
+		Reads:     map[string]string{"login": "legacy-order-editor", "credential": "secret-value"},
+	}, base.run)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Operation.Reads != nil {
+		t.Fatalf("Result carries declared inputs: %v", result.Operation.Reads)
+	}
+	encoded, marshalErr := json.Marshal(result)
+	if marshalErr != nil {
+		t.Fatalf("json.Marshal(result) error = %v", marshalErr)
+	}
+	if strings.Contains(string(encoded), "secret-value") {
+		t.Fatalf("the serialized result contains an input value: %s", encoded)
+	}
+	if result.Operation.Name != "read/order_entry.recent_orders" || result.Operation.RequestID != "req-1" {
+		t.Fatalf("Result lost the operation identity: %+v", result.Operation)
+	}
+	if seen["credential"] != "secret-value" {
+		t.Fatal("the contribution did not see the declared read")
 	}
 }
 
