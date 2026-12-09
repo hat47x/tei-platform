@@ -271,16 +271,17 @@ var LayoutOpKinds = []string{LayoutMove, LayoutAlignLeft, LayoutDistributeEvenly
 // that is not shown, a point outside the bounds, or a non-finite coordinate. A
 // refused op changes nothing at all, so a caller never has a half-applied edit.
 //
-// A placement the geo layout produced records a transform back to declared
-// coordinates. Moving its points would make that record lie about where the
-// drawn subjects are, so every layout op is refused on such a placement and
-// neither the points nor the history change.
+// A placement the geo or timeline layout produced records a transform back to
+// declared coordinates or instants. Moving its points would make that record
+// lie about where the drawn subjects are or when they are, so every layout op
+// is refused on such a placement and neither the points nor the history
+// change.
 func (s *Session) ApplyLayout(ops []LayoutOp) error {
 	if len(ops) == 0 {
 		return nil
 	}
-	if s.Placement.Layout == "geo" || s.Placement.Geo != nil {
-		return fmt.Errorf("graphedit: this placement was placed by the geo layout from declared positions; moving a point would break the recorded transform back to declared units")
+	if err := s.declaredPlacementRefusal(); err != nil {
+		return err
 	}
 	points := make([]graphview.Point, len(s.Placement.Points))
 	copy(points, s.Placement.Points)
@@ -364,19 +365,36 @@ func (s *Session) checkPoint(x, y float64) error {
 	return nil
 }
 
-// geoPlaced reports whether this placement was placed by the geo layout from
-// declared positions. Its points are the recorded transform of the declared
-// coordinates, so no history entry may move them.
-func (s *Session) geoPlaced() bool {
-	return s.Placement.Layout == "geo" || s.Placement.Geo != nil
+// declaredPlacementRefusal refuses layout edits on a placement that a
+// declaration-driven layout (geo, timeline) produced. Its points are the
+// recorded transform of the caller's declared coordinates or instants, so
+// moving them would make that record lie. The refusal names which layout the
+// placement came from, so a caller knows which declaration it must edit
+// instead.
+func (s *Session) declaredPlacementRefusal() error {
+	switch {
+	case s.Placement.Layout == "geo" || s.Placement.Geo != nil:
+		return fmt.Errorf("graphedit: this placement was placed by the geo layout from declared positions; moving a point would break the recorded transform back to declared units")
+	case s.Placement.Layout == "timeline" || s.Placement.Time != nil:
+		return fmt.Errorf("graphedit: this placement was placed by the timeline layout from declared instants; moving a point would break the recorded transform back to declared instants")
+	}
+	return nil
+}
+
+// declaredPlaced reports whether this placement was placed by a
+// declaration-driven layout (geo, timeline). Its points are the recorded
+// transform of the caller's declarations, so no history entry may move them.
+func (s *Session) declaredPlaced() bool {
+	return s.declaredPlacementRefusal() != nil
 }
 
 // UndoLayout restores the last layout state and reports whether there was one.
-// It never touches the projection, so it can never change meaning. A geo
-// placement refuses it even when a restored session carries history: a moved
-// point would make the recorded transform lie.
+// It never touches the projection, so it can never change meaning. A
+// declaration-driven placement (geo, timeline) refuses it even when a restored
+// session carries history: a moved point would make the recorded transform
+// lie.
 func (s *Session) UndoLayout() bool {
-	if s.geoPlaced() || len(s.LayoutUndo) == 0 {
+	if s.declaredPlaced() || len(s.LayoutUndo) == 0 {
 		return false
 	}
 	last := s.LayoutUndo[len(s.LayoutUndo)-1]
@@ -386,10 +404,10 @@ func (s *Session) UndoLayout() bool {
 	return true
 }
 
-// RedoLayout restores the last undone layout state and reports whether there was
-// one. A geo placement refuses it, like ApplyLayout does.
+// RedoLayout restores the last undone layout state and reports whether there
+// was one. A declaration-driven placement refuses it, like ApplyLayout does.
 func (s *Session) RedoLayout() bool {
-	if s.geoPlaced() || len(s.LayoutRedo) == 0 {
+	if s.declaredPlaced() || len(s.LayoutRedo) == 0 {
 		return false
 	}
 	last := s.LayoutRedo[len(s.LayoutRedo)-1]
@@ -399,11 +417,11 @@ func (s *Session) RedoLayout() bool {
 	return true
 }
 
-// CanUndoLayout and CanRedoLayout report stack depth without mutating. A geo
-// placement reports false even with history, because its layout ops are
-// refused and its history is inert.
-func (s *Session) CanUndoLayout() bool { return !s.geoPlaced() && len(s.LayoutUndo) > 0 }
-func (s *Session) CanRedoLayout() bool { return !s.geoPlaced() && len(s.LayoutRedo) > 0 }
+// CanUndoLayout and CanRedoLayout report stack depth without mutating. A
+// declaration-driven placement reports false even with history, because its
+// layout ops are refused and its history is inert.
+func (s *Session) CanUndoLayout() bool { return !s.declaredPlaced() && len(s.LayoutUndo) > 0 }
+func (s *Session) CanRedoLayout() bool { return !s.declaredPlaced() && len(s.LayoutRedo) > 0 }
 
 // SemanticOperation names a proposed change to the model.
 type SemanticOperation string

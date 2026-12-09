@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,9 +55,7 @@ func runDecideBatch(t *testing.T, root, recordsPath string) (int, batchJSONRepor
 	}
 	var report batchJSONReport
 	if code == 0 {
-		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-			t.Fatalf("%v: %s", err, &out)
-		}
+		report = decodeDecideBatchResult(t, out.Bytes())
 	}
 	return code, report, out.String()
 }

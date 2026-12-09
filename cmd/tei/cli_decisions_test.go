@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,9 +121,7 @@ func runDecisions(t *testing.T, root string, args ...string) (int, decisionsJSON
 	}
 	var report decisionsJSON
 	if code == 0 {
-		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-			t.Fatalf("%v: %s", err, &out)
-		}
+		report = decodeDecisionsResult(t, out.Bytes())
 	}
 	return code, report, out.String()
 }

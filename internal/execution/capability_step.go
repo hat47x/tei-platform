@@ -150,12 +150,15 @@ func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
 	}
 	reads := make([]ReadValue, 0, len(capability.Inputs))
 	for _, parameter := range capability.Inputs {
+		// The declared type rides with the read: a debugger's variable pane
+		// shows the type beside the value, and the record carries both.
+		declaredType := string(parameter.Type)
 		value, supplied := r.Values[string(parameter.Name)]
 		if supplied {
-			reads = append(reads, ReadValue{Name: string(parameter.Name), Value: value})
+			reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Value: value})
 			continue
 		}
-		reads = append(reads, ReadValue{Name: string(parameter.Name), Unread: true})
+		reads = append(reads, ReadValue{Name: string(parameter.Name), Type: declaredType, Unread: true})
 	}
 	return reads
 }
