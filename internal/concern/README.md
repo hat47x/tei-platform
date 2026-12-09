@@ -1,4 +1,4 @@
-# `internal/concern` — 横断関心の型付き貢献
+﻿# `internal/concern` — 横断関心の型付き貢献
 
 このパッケージは、認証・認可・検査・監査・通知・計測・トランザクションを、既存の境界へ**透過的に**適用するための共通契約を持つ。万能な割込み基盤ではない。
 
@@ -31,9 +31,9 @@
 3. 保護対象の操作を**ちょうど1回**実行する。貢献には操作を実行する手段を渡さない。
 4. 取引をCommitする。Commit失敗は効果不明として記録し、Observerを`skipped-unresolved`にする。
 5. `after-effect`の貢献（Observer）を宣言順で実行する。Observerは確定済みの効果を書き換えられない。
-6. 記録をSinkへ渡す。必須の監査記録を保存できなければ、成功扱いにせず`CONCERN_RECORD_FAILED`を返す。
+6. 記録をSinkへ渡す。必須（`Required`）の記録を保存できなければ、成功扱いにせず`CONCERN_RECORD_FAILED`を返す。操作が走った後の失敗は常に`LookupFirst`で返し、Commitを観測していなければ効果不明として扱う。
 
-失敗は既存の[`failure`](../failure)契約で分類する。分類済みの失敗はその`Kind`・再試行方針・効果不明マーカーを保つ。分類の無いエラーは技術的失敗であって、業務拒否ではない。必須Observerの失敗はCommit後に`LookupFirst`で返す（再送は効果を二重にする）。
+失敗は既存の[`failure`](../failure)契約で分類する。Guardの失敗は分類済みならその`Kind`・再試行方針・効果不明マーカーを保つ。分類の無いエラーは技術的失敗であって、業務拒否ではない。必須Observerの失敗はCommit後に`LookupFirst`で返す（再送は効果を二重にする）。**Observerの失敗は、報告された`Kind`が業務拒否でも`TechnicalFailure`として返す**。効果が確定した後に下された拒否は、実行済みの仕事を拒否したことにはならないため。
 
 ## 既存機能への適用
 
@@ -44,7 +44,7 @@ plan, err := concern.Resolve([]concern.Contribution{ /* 宣言 */ })
 invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: plan})
 ```
 
-`WrapInvoker`は既存の`command.Invoker`の認可・期間・記録・永続観測をそのまま残し、取引の所有者だけを計画へ移す（取引を二重に開かないため）。既存の実装・呼出し側は変更しない。
+`WrapInvoker`は既存の`command.Invoker`の認可・期間・記録・永続観測をそのまま残す。取引を宣言する計画は`WrapInvoker`では受け付けない（`CONCERN_TRANSACTION_CONFLICT`）。境界が取引を持つ場合は二重になり、持たない場合は認可より前に`Begin`してしまうため。取引を含む計画は`Executor`合成を使い、認可・期間検査の後に取引を開く。既存の実装・呼出し側は変更しない。
 
 `command`以外の境界（読取り経路など）にも`concern.Engine.Run`の`Base`として包める。接続点の所有と現在のGrantは、その境界のOwnerが決める。
 
@@ -58,9 +58,10 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 ## 試験
 
-- `internal/concern`: 宣言の拒否（語彙・順序・取引重複）、必須/任意のGuardとObserver、効果不明の伝播、Commit/Rollback失敗、記録Sinkの必須性、時計注入による計測
+- `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定）、取引前提検査、必須/任意のGuardとObserver、任意Guardの効果不明での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗、Delivery語彙、時計注入による計測
 - `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること
 
 ```bash
 go test ./internal/concern/...
 ```
+

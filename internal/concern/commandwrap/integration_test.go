@@ -225,12 +225,11 @@ func TestExecutorCompositionOpensTheTransactionAfterTheExistingInvokerChecks(t *
 	}
 }
 
-func TestWrapInvokerLetsTheConcernOwnTheTransactionWhenTheBoundaryHasNone(t *testing.T) {
+func TestWrapInvokerRefusesATransactionPlanEvenWhenTheBoundaryHasNoTransaction(t *testing.T) {
 	unit := &fakeUnitOfWork{}
 	next := &fakeExecutor{result: submittedResult()}
 	plan, err := concern.Resolve([]concern.Contribution{
 		contribution(concern.KindTransaction, concern.JoinTransaction, concern.RoleBoundary, 0, true, testHandler{}),
-		contribution(concern.KindAudit, concern.JoinAfterEffect, concern.RoleObserver, 0, true, testHandler{}),
 	})
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
@@ -242,16 +241,20 @@ func TestWrapInvokerLetsTheConcernOwnTheTransactionWhenTheBoundaryHasNone(t *tes
 		Authorizer: command.ReferenceAuthorizer{},
 	}
 	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan, UnitOfWork: UnitOfWork{Next: unit}})
-	if err != nil {
-		t.Fatalf("WrapInvoker() error = %v", err)
+	if err == nil {
+		t.Fatal("WrapInvoker() error = nil, want a transactional composition refusal: Begin must not run before the boundary's authorization")
 	}
-	if _, err := invoke(context.Background(), commandRequest()); err != nil {
-		t.Fatalf("Invoke() error = %v, want nil", err)
+	classified, ok := failure.AsFailure(err)
+	if !ok {
+		t.Fatalf("error %v implements no failure contract", err)
 	}
-	if next.calls != 1 {
-		t.Fatalf("the existing executor ran %d times, want 1", next.calls)
+	if classified.FailureCode() != "CONCERN_TRANSACTION_CONFLICT" {
+		t.Fatalf("failure code = %q, want CONCERN_TRANSACTION_CONFLICT", classified.FailureCode())
 	}
-	if unit.begins != 1 || unit.commits != 1 {
-		t.Fatalf("transaction begins=%d commits=%d, want 1/1", unit.begins, unit.commits)
+	if invoke != nil {
+		t.Fatal("WrapInvoker returned a callable boundary for a refused composition")
+	}
+	if unit.begins != 0 {
+		t.Fatalf("transaction began %d times, want 0", unit.begins)
 	}
 }

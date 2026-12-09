@@ -298,12 +298,15 @@ func (p Plan) RequiresUnitOfWork() bool {
 	return false
 }
 
-// requiredAudit reports whether the plan declares an audit contribution that
-// must be recorded. When it does, a records sink failure is reported as a
-// failure rather than a note: an unaudited operation is not a clean success.
-func (p Plan) requiredAudit() bool {
+// requiredRecord reports whether the plan declares any contribution whose record
+// must be stored. When it does, a records sink failure is reported as a failure
+// rather than a note: an operation whose required evidence could not be recorded
+// is not a clean success. The check covers every required contribution, not only
+// audit: a required notification that was sent but not recorded is the same kind
+// of gap.
+func (p Plan) requiredRecord() bool {
 	for _, contribution := range p.contributions {
-		if contribution.Kind == KindAudit && contribution.Required {
+		if contribution.Required {
 			return true
 		}
 	}

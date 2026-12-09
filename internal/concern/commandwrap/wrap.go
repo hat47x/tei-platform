@@ -147,20 +147,21 @@ type CommandInvoke func(ctx context.Context, request command.Request) (command.R
 // persistence observer and durable-store claim. Guards run before its
 // authorization decision; observers run after it returned.
 //
-// When the plan declares a transaction, two cases are kept apart:
-//   - the inner invoker already has a transaction provider: refused as a
-//     conflict, because two transaction boundaries around one operation would
-//     commit twice. Use the Executor composition instead, which opens the
-//     concern transaction after the invoker's checks.
-//   - the inner invoker has none: the engine's transaction wraps the whole
-//     boundary. That begins before the invoker's authorization and period
-//     checks, so it is not the command boundary's documented order; callers who
-//     need the documented order use the Executor composition.
+// A plan that declares a transaction is refused here, in both cases:
+//   - the inner invoker already has a transaction provider: two transaction
+//     boundaries around one operation would commit twice;
+//   - the inner invoker has none: the engine's transaction would wrap the whole
+//     boundary, so Begin would run before the invoker's authorization decision.
+//     An unauthorized caller could then take a database connection and locks
+//     before being refused.
+//
+// Callers that need a concern transaction use the Executor composition, which
+// opens the transaction inside the invoker's checks.
 func WrapInvoker(inner command.Invoker, engine concern.Engine) (CommandInvoke, error) {
-	if engine.Plan.RequiresUnitOfWork() && inner.UnitOfWork != nil {
+	if engine.Plan.RequiresUnitOfWork() {
 		return nil, newAdapterError(
 			"CONCERN_TRANSACTION_CONFLICT",
-			"the plan declares a transaction boundary and the wrapped command boundary already owns one; use the Executor composition so one operation has one transaction",
+			"the plan declares a transaction boundary and WrapInvoker cannot place it after the wrapped command boundary's authorization and period checks; use the Executor composition so the transaction opens inside those checks",
 		)
 	}
 	return func(ctx context.Context, request command.Request) (command.Result, error) {
