@@ -60,6 +60,18 @@ const (
 	// Workspace declares. When no governance Workspace was given, the detail
 	// says the decision tables were not read rather than that they do not exist.
 	CheckUnresolvedDecision = "unresolved-decision"
+	// CheckUnresolvedReport: a step names a report pattern no compared
+	// Workspace declares.
+	CheckUnresolvedReport = "unresolved-report"
+	// CheckReportWithoutTemplate: the step names a declared pattern, but that
+	// pattern declares no print template, so the media the step issues is not
+	// declared (the manual has a procedure, the design has no media).
+	CheckReportWithoutTemplate = "report-without-template"
+	// CheckReportIssueProcedureGap: a pattern with a declared print template is
+	// issued by no manual step. Reissue and correction procedures are optional;
+	// issuance is the gap unit because a report with no issuance procedure has
+	// no documented way to be produced at all.
+	CheckReportIssueProcedureGap = "report-issue-procedure-gap"
 	// CheckGovernanceDecisionGap: a decision table declared by the governance
 	// Workspace is named by no manual step. It is a candidate point for adding
 	// a procedure, not a defect verdict about the manual.
@@ -191,6 +203,18 @@ type GovernanceFacts struct {
 	Applications           []string             `json:"applications"`
 }
 
+// ReportDeclaration is one declared report media: the pattern, the print template
+// it names, and which procedures the manuals in this read cover. The three
+// booleans are observations about the manuals, not claims that a procedure ran.
+type ReportDeclaration struct {
+	Pattern        string `json:"pattern"`
+	Application    string `json:"application"`
+	Template       string `json:"template"`
+	IssueCovered   bool   `json:"issueCovered"`
+	ReissueCovered bool   `json:"reissueCovered"`
+	CorrectCovered bool   `json:"correctCovered"`
+}
+
 // Report is the read-only result of one manual/design comparison.
 type Report struct {
 	SchemaVersion      string              `json:"schemaVersion"`
@@ -198,6 +222,7 @@ type Report struct {
 	ManualRevision     string              `json:"manualRevision"`
 	Design             DesignFacts         `json:"design"`
 	Governance         *GovernanceFacts    `json:"governance,omitempty"`
+	Reports            []ReportDeclaration `json:"reports,omitempty"`
 	Checks             []Check             `json:"checks"`
 	Candidates         []Candidate         `json:"specificationCandidates"`
 	GeneratedScenarios []GeneratedScenario `json:"generatedScenarios"`
@@ -537,6 +562,66 @@ func Compare(reading Reading, design Design) Report {
 		})
 	}
 
+	// Report media seam. A pattern that declares a print template is a media
+	// the compared Workspace publishes; the manuals' report steps cover
+	// issuance, reissue and correction. Issuance is the gap unit: a report with
+	// no issuance procedure has no documented way to be produced at all, while
+	// reissue and correction are optional operational coverage.
+	reportCoverage := map[string]*ReportDeclaration{}
+	for applicationID, patterns := range design.patterns {
+		for _, pattern := range patterns {
+			if pattern.PrintTemplate == "" {
+				continue
+			}
+			reportCoverage[string(pattern.ID)] = &ReportDeclaration{
+				Pattern:     string(pattern.ID),
+				Application: applicationID,
+				Template:    pattern.PrintTemplate,
+			}
+		}
+	}
+	for _, manual := range reading.Manuals {
+		for _, step := range manual.Steps {
+			declaration, declared := reportCoverage[step.Action.Target]
+			if !declared {
+				continue
+			}
+			switch step.Action.Kind {
+			case ActionReportIssue:
+				declaration.IssueCovered = true
+			case ActionReportReissue:
+				declaration.ReissueCovered = true
+			case ActionReportCorrect:
+				declaration.CorrectCovered = true
+			}
+		}
+	}
+	if len(reportCoverage) > 0 {
+		patterns := make([]string, 0, len(reportCoverage))
+		for patternID := range reportCoverage {
+			patterns = append(patterns, patternID)
+		}
+		sort.Strings(patterns)
+		for _, patternID := range patterns {
+			declaration := reportCoverage[patternID]
+			report.Reports = append(report.Reports, *declaration)
+			if declaration.IssueCovered {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionDesignToManual,
+				Code:      CheckReportIssueProcedureGap,
+				Subject:   patternID,
+				Detail:    "the Compared Workspace declares a print-template for this pattern, but no manual step issues it with report-issue:<pattern-id>",
+			})
+		}
+	} else {
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+			Code:   "report-media-not-declared",
+			Detail: "the compared Workspace declares no print-template, so report media gaps were not evaluated",
+		})
+	}
+
 	if len(reading.Manuals) == 0 {
 		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{Code: "no-manual-read", Detail: "the read observed no manual, so the design-to-manual direction has nothing to compare"})
 	}
@@ -606,6 +691,15 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 		if !ruleDeclared(design, step.Action.Target) {
 			add(CheckUnresolvedRule, "no World source declares a validation of this id")
 		}
+	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
+		pattern, found := patternByID(design, step.Action.Target)
+		if !found {
+			add(CheckUnresolvedReport, "no application declares a pattern of this id")
+			return checks
+		}
+		if pattern.PrintTemplate == "" {
+			add(CheckReportWithoutTemplate, "the pattern "+string(pattern.ID)+" declares no print-template, so the report media this step issues is not declared")
+		}
 	case ActionDecision:
 		if design.Governance == nil {
 			add(CheckUnresolvedDecision, "a decision table reference was not resolved because no governance Workspace was read; pass -governance-workspace to read the decision tables")
@@ -616,6 +710,20 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 		}
 	}
 	return checks
+}
+
+// patternByID resolves a pattern ID across every application of the compared
+// Workspace. A pattern ID is application-prefixed in the reference data, so one
+// scan answers "is this report declared" without inventing a second namespace.
+func patternByID(design Design, patternID string) (application.Pattern, bool) {
+	for _, patterns := range design.patterns {
+		for _, pattern := range patterns {
+			if string(pattern.ID) == patternID {
+				return pattern, true
+			}
+		}
+	}
+	return application.Pattern{}, false
 }
 
 // ruleDeclared resolves a validation reference across the main Workspace and
