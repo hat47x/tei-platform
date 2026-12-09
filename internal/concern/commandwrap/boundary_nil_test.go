@@ -42,39 +42,43 @@ func expectRecordChannelRefusal(t *testing.T, err error) {
 // as no sink. The command compositions do not return concern records, so the
 // required record is silently dropped. Every composition must refuse it before
 // running.
-func TestB1ATypedNilSinkIsRefusedByEveryCommandComposition(t *testing.T) {
+func TestB1ComposeRefusesATypedNilSink(t *testing.T) {
 	plan := requiredRecordPlan(t)
-
-	// The typed nil is stored in a non-nil concern.Sink interface.
 	var typedNil *captureSink
 	var sink concern.Sink = typedNil
 	if sink == nil {
 		t.Fatal("the test fixture did not produce a typed nil interface")
 	}
-
 	inner := command.Invoker{Authorizer: command.ReferenceAuthorizer{}}
-
-	// Compose.
-	if invoke, err := Compose(inner, concern.Engine{Plan: plan, Sink: sink}); err == nil {
+	invoke, err := Compose(inner, concern.Engine{Plan: plan, Sink: sink})
+	if err == nil {
 		t.Fatal("Compose() accepted a typed nil sink with a required record")
-	} else {
-		expectRecordChannelRefusal(t, err)
-		if invoke != nil {
-			t.Fatal("Compose returned a callable boundary for a refused composition")
-		}
 	}
+	expectRecordChannelRefusal(t, err)
+	if invoke != nil {
+		t.Fatal("Compose returned a callable boundary for a refused composition")
+	}
+}
 
-	// WrapInvoker.
-	if invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: sink}); err == nil {
+func TestB1WrapInvokerRefusesATypedNilSink(t *testing.T) {
+	plan := requiredRecordPlan(t)
+	var typedNil *captureSink
+	var sink concern.Sink = typedNil
+	inner := command.Invoker{Authorizer: command.ReferenceAuthorizer{}}
+	invoke, err := WrapInvoker(inner, concern.Engine{Plan: plan, Sink: sink})
+	if err == nil {
 		t.Fatal("WrapInvoker() accepted a typed nil sink with a required record")
-	} else {
-		expectRecordChannelRefusal(t, err)
-		if invoke != nil {
-			t.Fatal("WrapInvoker returned a callable boundary for a refused composition")
-		}
 	}
+	expectRecordChannelRefusal(t, err)
+	if invoke != nil {
+		t.Fatal("WrapInvoker returned a callable boundary for a refused composition")
+	}
+}
 
-	// Direct Executor.
+func TestB1ExecutorRefusesATypedNilSink(t *testing.T) {
+	plan := requiredRecordPlan(t)
+	var typedNil *captureSink
+	var sink concern.Sink = typedNil
 	next := &fakeExecutor{result: declaredEffect()}
 	executor := Executor{Next: next, Engine: concern.Engine{Plan: plan, Sink: sink}}
 	if _, err := executor.Execute(context.Background(), request()); err == nil {
