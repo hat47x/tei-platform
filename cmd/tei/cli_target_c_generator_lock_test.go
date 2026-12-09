@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,6 +57,37 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 	wantReplay := []byte("{\"schema\":\"tei.codegen.c-replay-settings/draft.1\",\"target\":\"c\",\"observeCheckout\":false,\"sourceInventory\":true,\"atomic\":true}\n")
 	if raw := readGenerationFile(t, existing, replayName); !bytes.Equal(raw, wantReplay) {
 		t.Fatalf("wrong effective settings: %s", raw)
+	}
+	snapshot := func(dir string) map[string]string {
+		t.Helper()
+		files := make(map[string]string)
+		err := fs.WalkDir(os.DirFS(dir), ".", func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				files[path+"/"] = ""
+			} else {
+				files[path] = string(readGenerationFile(t, dir, path))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	original := snapshot(existing)
+	relocatedWorkspace := filepath.Join(root, "restored-workspace")
+	if err := os.CopyFS(relocatedWorkspace, os.DirFS(workspace)); err != nil {
+		t.Fatal(err)
+	}
+	relocatedOutput := filepath.Join(root, "restored-publication")
+	if result, code := run(relocatedOutput, relocatedWorkspace, "-source-inventory", "-atomic"); code != 0 {
+		t.Fatalf("replay at new paths: exit=%d result=%s", code, result)
+	}
+	if !maps.Equal(original, snapshot(relocatedOutput)) {
+		t.Fatal("replay at new paths changed the publication")
 	}
 	plain := filepath.Join(root, "ordinary")
 	result, code := run(plain, workspace)
@@ -118,8 +151,8 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 			if _, err := os.Lstat(fresh); !os.IsNotExist(err) {
 				t.Fatalf("refused generation created its destination: %v", err)
 			}
-			if !bytes.Equal(readGenerationFile(t, existing, "input-record.json"), published) {
-				t.Fatal("refused generation modified the previous input record")
+			if !maps.Equal(original, snapshot(existing)) {
+				t.Fatal("refused generation modified the previous publication")
 			}
 		})
 	}
