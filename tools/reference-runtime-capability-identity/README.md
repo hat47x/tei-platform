@@ -6,6 +6,29 @@ GitHub Issue #976「Generic Runtime Capability Identityをproduction Authority�
 
 主にRQ-032「Plugin / DSLで意味論を宣言・合成できること」のうち、Runtime CapabilityをCore固定enumへ戻さずに既存Authority境界へ接続できるかという不確実性を減らします。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [防ぎたい失敗](#防ぎたい失敗)
+- [Runtime Capability Ref](#runtime-capability-ref)
+- [Environment Authority](#environment-authority)
+- [legacy Capabilityからの一方向migration](#legacy-capabilityからの一方向migration)
+- [既存Resource BrokerとHost Sandboxの再利用](#既存resource-brokerとhost-sandboxの再利用)
+- [Negative control](#negative-control)
+- [現在のEvidenceと非主張範囲](#現在のevidenceと非主張範囲)
+- [案件専用Go助言処理のConsumer pressure（#1567 → #976）](#案件専用go助言処理のconsumer-pressure1567--976)
+- [案件Goロジックの実子プロセスpressure（#976、後続）](#案件goロジックの実子プロセスpressure976後続)
+- [独立Go実行体のBuild・Linux固定実行（#976、追加pressure）](#独立go実行体のbuildlinux固定実行976追加pressure)
+- [既存TEI BuildPlan・BuildArtifactLockとの参照接続（#976）](#既存tei-buildplanbuildartifactlockとの参照接続976)
+- [呼出し時のHost Environment Authority再照合（#976、限定参照）](#呼出し時のhost-environment-authority再照合976限定参照)
+- [署名済み独立案件Go実行体と現在のHost Authorityの交差検証（#976）](#署名済み独立案件go実行体と現在のhost-authorityの交差検証976)
+- [Grantを読む時点とOS起動時点の競合の再現（#976、E39）](#grantを読む時点とos起動時点の競合の再現976e39)
+- [E40: Grant失効と実プロセス入場の順序づけを試験Hostで実証（#976）](#e40-grant失効と実プロセス入場の順序づけを試験hostで実証976)
+- [E41: Environment Grant入場の保護をOS Startまでに限定する（#976）](#e41-environment-grant入場の保護をos-startまでに限定する976)
+- [E42: 署名済み案件GoにおけるEnvironment／Signer二重Startゲート（#976）](#e42-署名済み案件goにおけるenvironmentsigner二重startゲート976)
+- [E43: Production Registryの入場アダプター同一性検証（#976）](#e43-production-registryの入場アダプター同一性検証976)
+
 ## 防ぎたい失敗
 
 現在のproduction Runtimeでは、Permission Grant、Resource Binding、Lease Policy、Resource Brokerへの要求、Invocation provenanceが`CapabilityKind + CapabilityID`を前提にしています。新しいCapabilityを追加するたびにCore enumを増やすと、標準機能もPluginで提供する方針と衝突します。

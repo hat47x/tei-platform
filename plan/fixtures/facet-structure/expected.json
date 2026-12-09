@@ -100,6 +100,48 @@
       "note": "A sequence that declares no presence is read as null-valued observations. Missing and null mean different things to a reader and to a test, so the descriptor must say which it carries."
     },
     {
+      "id": "DSF-13",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["objective-function-facet-absent", "proof-bound-facet-absent"],
+      "note": "The solver status vocabulary is declared (feasible, optimal, infeasible, unknown), so a returned value is not confused with a proof of optimality. What has no place in the Source form is the objective function and the proof bound; those belong to the solver contract, not to a facet."
+    },
+    {
+      "id": "DSF-14",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["randomization-method-facet-absent", "blocking-structure-facet-absent"],
+      "note": "The design structure is declared (full factorial with replication), so the 8 runs are not confused with an arbitrary enumeration. What has no place in the Source form is the randomization method and the blocking structure; those belong to the experiment contract, not to a facet."
+    },
+    {
+      "id": "MCT-07",
+      "verdict": "gap",
+      "destination": "semantic-facet",
+      "gaps": ["solver-status-facet-absent"],
+      "note": "A solver run that returned a value is not the same as a proof of optimality. The descriptor must say which status vocabulary it carries."
+    },
+    {
+      "id": "MCT-08",
+      "verdict": "gap",
+      "destination": "semantic-facet",
+      "gaps": ["design-structure-facet-absent"],
+      "note": "A full cross-product is not a designed experiment. The descriptor must say whether the runs were randomized, blocked or replicated."
+    },
+    {
+      "id": "DSF-15",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["evolution-law-facet-absent", "solver-integrator-facet-absent"],
+      "note": "Model time and wall time are declared as separate axes, and the velocity carries a declared unit, so the state variables are carried by the facets. What has no place in the Source form is the evolution law and the solver integrator; those belong to the solver contract, not to a facet."
+    },
+    {
+      "id": "MCT-09",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["unit-facet-absent"],
+      "note": "Both are std.decimal, but a velocity without a declared unit is not a safe computation. The base type never establishes a unit."
+    },
+    {
       "id": "MCT-01",
       "verdict": "rejected",
       "destination": "core-type",

@@ -6,6 +6,7 @@ hard-coded here on purpose: removing an entry from the inspector's table must
 turn these tests red.
 """
 import importlib.util
+import io
 import os
 from pathlib import Path
 import shutil
@@ -482,6 +483,27 @@ class EffectiveAllowanceTests(unittest.TestCase):
                                             "json-api %s code" % pkg, "json-api %s type-descriptor" % pkg])
         moved = self.edited(RUNTIME_EXPECTED=runtime, TYPE_ONLY_LINKAGE=module.TYPE_ONLY_LINKAGE + (pkg,))
         self.assertEqual(moved["widened"], [])
+
+    def test_refreshed_snapshot_cannot_replace_the_base_policy(self):
+        pkg = "tei/internal/workspace"
+        known = tuple(p for p in module.KNOWN_INTRUSION if p != pkg)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.multiple(
+                module, KNOWN_INTRUSION=known, RUNTIME_EXPECTED=module.RUNTIME_EXPECTED + (pkg,)):
+            snapshot = Path(directory) / "effective_allowance.json"
+            self.assertEqual(module.main(["--write-allowance", str(snapshot)]), 0)
+            self.assertEqual(module.compare_allowance(module.load_allowance(snapshot),
+                                                      module.effective_allowance())["widened"], [])
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), 1)
+            self.assertIn("frozen-world %s code" % pkg, output.getvalue())
+
+    def test_fixed_base_policy_allows_narrowing(self):
+        pkg = "tei/internal/settingsop"
+        runtime = tuple(p for p in module.RUNTIME_EXPECTED if p != pkg)
+        with mock.patch.object(module, "RUNTIME_EXPECTED", runtime), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), 0)
+        self.assertIn("json-api %s code" % pkg, output.getvalue())
 
     def test_duplicates_and_overlaps_are_reported(self):
         with mock.patch.multiple(module, RUNTIME_EXPECTED=module.RUNTIME_EXPECTED + ("tei/internal/driver",),

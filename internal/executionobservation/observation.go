@@ -89,6 +89,10 @@ type StepResult struct {
 	Outcome string `json:"outcome"`
 	// Detail is what the runner said about the answer, when it said anything.
 	Detail string `json:"detail,omitempty"`
+	// Decision carries what the operation decided, when the boundary reported
+	// it. A step recorded before this field existed has none here, which reads
+	// as "not recorded".
+	Decision *DecisionContents `json:"decision,omitempty"`
 	// Reads are the declared inputs the step read, and the value each had when
 	// it was read. A step with no reads here was recorded before this field
 	// existed, or read nothing: "not recorded" and "read nothing" are
@@ -101,6 +105,19 @@ type StepResult struct {
 //
 // Unread is a different state from a value that was read as empty, and the
 // design keeps the two apart.
+// DecisionContents is what the operation decided, as the command boundary
+// reported it: the declared effect and the independent observer's
+// confirmation. The fields are the boundary's own words.
+type DecisionContents struct {
+	// EffectKind is the declared effect kind (create, update, delete).
+	EffectKind string `json:"effectKind,omitempty"`
+	// EffectData is the data the effect touches.
+	EffectData string `json:"effectData,omitempty"`
+	// Persistence is the independent observer's confirmation. Empty means the
+	// boundary did not report one.
+	Persistence string `json:"persistence,omitempty"`
+}
+
 type ReadValue struct {
 	// Name is the declared input's name.
 	Name string `json:"name"`
@@ -157,6 +174,13 @@ func stepResultsFrom(records []runlog.StepResult) []StepResult {
 			Operation: record.Operation,
 			Outcome:   record.Outcome,
 			Detail:    record.Detail,
+		}
+		if record.Decision != nil {
+			step.Decision = &DecisionContents{
+				EffectKind:  record.Decision.EffectKind,
+				EffectData:  record.Decision.EffectData,
+				Persistence: record.Decision.Persistence,
+			}
 		}
 		// The reads are carried through with the answer: a reader of the
 		// observation sees the value each declared input had when the step

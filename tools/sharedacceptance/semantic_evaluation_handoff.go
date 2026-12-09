@@ -96,6 +96,31 @@ func normalizeEvidenceArtifact(value EvidenceArtifact) (EvidenceArtifact, error)
 			)
 		}
 		value.Payload = payload
+	case evidenceArtifactKindReviewResolution:
+		if value.Schema != reviewResolutionArtifactSchema {
+			return value, fmt.Errorf(
+				"artifact Evidence kind %q のschema %q は未対応です",
+				value.Kind,
+				value.Schema,
+			)
+		}
+		normalized, err := decodeReviewResolutionArtifact(value.Payload)
+		if err != nil {
+			return value, err
+		}
+		payload, err := reviewResolutionArtifactCanonicalBytes(normalized)
+		if err != nil {
+			return value, err
+		}
+		calculated := sourceindex.Fingerprint(payload)
+		if calculated != value.ArtifactFingerprint {
+			return value, fmt.Errorf(
+				"artifact Evidence fingerprintがcanonical payloadと一致しません: recorded=%s calculated=%s",
+				value.ArtifactFingerprint,
+				calculated,
+			)
+		}
+		value.Payload = payload
 	default:
 		return value, fmt.Errorf("artifact Evidence kind %q は未対応です", value.Kind)
 	}
