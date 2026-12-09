@@ -52,7 +52,36 @@ func TestToolsReadmeMentionsEveryEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(problems) > 0 {
-		t.Errorf("tools/README.md（と索引の節）が載せていないエントリがある:\n%s", strings.Join(problems, "\n"))
+		t.Errorf("tools/README.md（と索引の節）に問題がある:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+func TestToolsReadmeIndexDetectsRepeatedRowsInOneSection(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"sections", "reference-tool"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const row = "| [reference-tool/](../reference-tool/) | 参照 |\n"
+	for name, content := range map[string]string{
+		"README.md": "- [分類A](sections/a.md)\n- [分類B](sections/b.md)\n",
+		"sections/a.md": row +
+			"| [同じ参照](.././reference-tool) | 別の説明 |\n" +
+			"[本文からの参照](../reference-tool/)\n" +
+			"```md\n" + row + "```\n",
+		"sections/b.md": row,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	problems, err := CheckReadmeIndexMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(problems, "\n"); got != "sections/a.md: reference-tool が同じ表の節に複数ある" {
+		t.Fatalf("duplicate rows: %q", got)
 	}
 }
 
