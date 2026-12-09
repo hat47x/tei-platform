@@ -3,13 +3,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"tei/internal/codegen/publish"
 	"tei/internal/codegen/record"
 	"tei/internal/targetgen"
 )
@@ -81,7 +84,7 @@ func TestProductCCheckoutRequiresTheRecordedCommit(t *testing.T) {
 		}
 		return put(raw)
 	}
-	generate := func(expectedCommit string) string {
+	generate := func(expectedCommit string) (string, string) {
 		t.Helper()
 		app, err := targetgen.GenerateC(targetgen.Options{Root: origin, ObserveCheckout: true})
 		if err != nil {
@@ -90,14 +93,43 @@ func TestProductCCheckoutRequiresTheRecordedCommit(t *testing.T) {
 		if app.Input.Commit != expectedCommit {
 			t.Fatalf("unexpected observed commit: %s", app.Input.Commit)
 		}
-		inputDigest := putJSON(app.Input)
-		return putJSON(record.NewManifest(strings.TrimPrefix(inputDigest, "sha256:"), app.Files, targetgen.CGeneration, ""))
+		output := filepath.Join(t.TempDir(), "publication")
+		outcome, err := app.PublishOptions(output, targetgen.CPublishOptions{SourceInventory: true, Atomic: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		anchor, inputDigest := outcome.ManifestDigest, "sha256:"+outcome.Manifest.Input
+		keepCGenerationBlob(t, store, filepath.Join(output, publish.ManifestName), anchor)
+		keepCGenerationBlob(t, store, filepath.Join(output, publish.InputRecordName), inputDigest)
+		keepCGenerationBlob(t, store, filepath.Join(origin, app.Input.Workspace.Path), app.Input.Workspace.SHA256)
+		for _, member := range outcome.Manifest.Files {
+			raw := keepCGenerationBlob(t, store, filepath.Join(output, member.Path), "sha256:"+member.SHA256)
+			if member.Path == productCInventoryName {
+				var inventory productCInventory
+				if err := json.Unmarshal(raw, &inventory); err != nil {
+					t.Fatal(err)
+				}
+				for _, source := range inventory.SourceArtifacts {
+					keepCGenerationBlob(t, store, filepath.Join(origin, source.Path), source.Fingerprint)
+				}
+			}
+		}
+		return anchor, inputDigest
 	}
 
 	wanted := commit("recorded base")
-	wantedBundle, generation := bundle(), generate(wanted)
+	wantedBundle := bundle()
+	generation, generatedInput := generate(wanted)
+	if err := os.WriteFile(filepath.Join(origin, source), append(bytes.Clone(expectedSource), '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sharedGeneration, _ := generate(wanted)
+	if err := os.WriteFile(filepath.Join(origin, source), expectedSource, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	other := commit("different commit with exactly the same tree")
-	otherBundle, otherGeneration := bundle(), generate(other)
+	otherBundle := bundle()
+	otherGeneration, _ := generate(other)
 	if wanted == other || git(origin, "rev-parse", wanted+"^{tree}") != git(origin, "rev-parse", other+"^{tree}") {
 		t.Fatal("fixture needs distinct Git commits with identical trees")
 	}
@@ -105,6 +137,31 @@ func TestProductCCheckoutRequiresTheRecordedCommit(t *testing.T) {
 	bind := func(manifest, base string) string {
 		return putJSON(productCCheckoutBinding{"tei.reference.c-checkout-binding/v0", manifest, base})
 	}
+	expired := productCGenerationRoot{manifest: generation, checkoutBinding: bind(generation, wantedBundle)}
+	shared := productCGenerationRoot{manifest: sharedGeneration, checkoutBinding: bind(sharedGeneration, wantedBundle)}
+	independent := productCGenerationRoot{manifest: otherGeneration, checkoutBinding: bind(otherGeneration, otherBundle)}
+	t.Run("only the final reference releases the bundle", func(t *testing.T) {
+		want := []string{generation, generatedInput, expired.checkoutBinding}
+		slices.Sort(want)
+		got, err := productCRetentionCandidates(store, expired, independent, shared)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("shared bundle: candidates=%v want=%v err=%v", got, want, err)
+		}
+		want = append(want, wantedBundle)
+		slices.Sort(want)
+		got, err = productCRetentionCandidates(store, expired, independent)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("unshared bundle: candidates=%v want=%v err=%v", got, want, err)
+		}
+	})
+	t.Run("missing retained bundle stops the comparison", func(t *testing.T) {
+		missing := productCGenerationRoot{manifest: sharedGeneration,
+			checkoutBinding: bind(sharedGeneration, record.Fingerprint([]byte("unavailable")))}
+		got, err := productCRetentionCandidates(store, expired, independent, missing)
+		if got != nil || !errors.Is(err, errArtifactNotFound) {
+			t.Fatalf("missing bundle: candidates=%v err=%v", got, err)
+		}
+	})
 	for _, tc := range []struct {
 		name, anchor, wantError string
 	}{
@@ -145,12 +202,9 @@ func materializeProductCCheckout(store localArtifactStore, bindingDigest, genera
 	if err != nil {
 		return err
 	}
-	var binding productCCheckoutBinding
-	if err := json.Unmarshal(raw, &binding); err != nil {
+	binding, err := decodeProductCCheckoutBinding(raw, generation)
+	if err != nil {
 		return err
-	}
-	if binding.Schema != "tei.reference.c-checkout-binding/v0" || binding.Generation != generation {
-		return fmt.Errorf("checkout binding names another generation or has an unsupported schema")
 	}
 	raw, _, err = store.GetBytes(generation)
 	if err != nil {
@@ -210,4 +264,15 @@ func materializeProductCCheckout(store localArtifactStore, bindingDigest, genera
 	}
 	_, err = run("checkout", "-q", "--detach", commit)
 	return err
+}
+
+func decodeProductCCheckoutBinding(raw []byte, generation string) (productCCheckoutBinding, error) {
+	var binding productCCheckoutBinding
+	if err := json.Unmarshal(raw, &binding); err != nil {
+		return binding, err
+	}
+	if binding.Schema != "tei.reference.c-checkout-binding/v0" || binding.Generation != generation {
+		return binding, fmt.Errorf("checkout binding names another generation or has an unsupported schema")
+	}
+	return binding, nil
 }
