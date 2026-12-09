@@ -510,7 +510,7 @@ func TestDeclaredVocabulariesAreStable(t *testing.T) {
 	for _, want := range []string{
 		modelcases.NotCoveredRealDatabase,
 		modelcases.NotCoveredOwnerMeaning,
-		modelcases.NotCoveredRowOperatorRules,
+		modelcases.NotCoveredRowOperatorResidual,
 		modelcases.NotCoveredAttributeRanges,
 		modelcases.NotCoveredBusinessProcedure,
 		modelcases.NotCoveredDataRealism,
@@ -619,7 +619,7 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 			{Operator: "probe.band_low", Implementation: "tei.number.within"},
 			{Operator: "probe.band_high", Implementation: "tei.number.within"},
 			{Operator: "probe.mismatch", Implementation: "tei.number.within"},
-			{Operator: "probe.some_above", Implementation: "tei.any.some-same-as"},
+			{Operator: "probe.some_above", Implementation: "tei.number.within"},
 		},
 		// Two authored expectations: one for a declared rule (whose answer the
 		// evaluator gives and the example states differently) and one for a
@@ -967,7 +967,7 @@ func TestRowOperatorRulesAreStillReportedWhileTheirCasesAreNotBuilt(t *testing.T
 			}},
 		}}},
 		OperatorImplementations: []workspace.OperatorImplementationSelection{
-			{Operator: "probe.some_above", Implementation: "tei.any.some-same-as"},
+			{Operator: "probe.some_above", Implementation: "tei.number.within"},
 		},
 	}
 	report, err := modelcases.Generate(loaded)
@@ -1847,6 +1847,166 @@ func TestPresenceSomeRowOperatorCasesFollowTheContract(t *testing.T) {
 				t.Fatalf("cases = %d, want %d", len(dataset.Cases), len(testCase.want))
 			}
 			for index, expected := range testCase.want {
+				if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
+					t.Fatalf("case %d expects %s, want %s", index, got, expected)
+				}
+			}
+			if report.Verification.Disagrees != 0 {
+				t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+			}
+		})
+	}
+}
+
+// anyRowFixture builds one hand model for an any-typed row operator with a
+// constant `other` value.
+func anyRowFixture(implementation string, policy string, subjectType string, otherLiteral string) workspace.Result {
+	operatorID := core.CanonicalID("probe." + shortTypeName(implementation))
+	operator := semantic.Operator{
+		ID: operatorID, Symbol: strings.TrimPrefix(implementation, "tei."),
+		Input: semantic.OperatorInputAny,
+		Inputs: []semantic.OperatorInputDeclaration{
+			{Name: "value", Type: semantic.OperatorInputAny, OfEachRow: true},
+			{Name: "other", Type: semantic.OperatorInputAny},
+		},
+		ConfirmsOnSomeRows: policy == "confirms",
+		RefutesOnSomeRows:  policy == "refutes",
+	}
+	return workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.owner",
+					Relations: []semantic.Relation{{
+						ID: "probe.owner.rows", Symbol: "rows",
+						Target: "probe.row", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.row",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.row.at", TypeRef: core.CanonicalID(subjectType)},
+					},
+				},
+			},
+			Validations: []semantic.Validation{{
+				ID: "probe.owner.rows.rule", Symbol: "rule",
+				Kind: semantic.ValidationOperator, Attribute: "probe.row.at",
+				Operator: operatorID, Relation: "probe.owner.rows",
+				Inputs: []semantic.ValidationInputAssignment{{Name: "other", Value: otherLiteral}},
+			}},
+			Operators: []semantic.Operator{operator},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: string(operatorID), Implementation: implementation},
+		},
+	}
+}
+
+// TestAnyEveryRowOperatorCasesFollowTheContract covers the any-typed every-*
+// operators: same-as and different-from over a constant other value.
+func TestAnyEveryRowOperatorCasesFollowTheContract(t *testing.T) {
+	cases := []struct {
+		implementation string
+		policy         string
+		subjectType    string
+		other          string
+	}{
+		{"tei.any.every-same-as", "refutes", "std.text", `"same"`},
+		{"tei.any.every-different-from", "confirms", "std.text", `"same"`},
+		{"tei.any.every-same-as", "refutes", "std.money", `5`},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.implementation+"/"+testCase.subjectType, func(t *testing.T) {
+			report, err := modelcases.Generate(anyRowFixture(testCase.implementation, testCase.policy, testCase.subjectType, testCase.other))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.RelationDatasets) == 0 {
+				t.Fatalf("no relation datasets: %+v", report.Findings)
+			}
+			dataset := report.RelationDatasets[0]
+			want := []string{
+				modelcases.ExpectSatisfied,    // every row satisfies
+				modelcases.ExpectNotSatisfied, // every row is a counterexample
+				modelcases.ExpectSatisfied,    // empty relation
+				modelcases.ExpectUndecided,    // a row was not read
+				partialExpectationForTest(testCase.policy, false),
+				partialExpectationForTest(testCase.policy, true),
+			}
+			if len(dataset.Cases) != len(want) {
+				t.Fatalf("cases = %d, want %d", len(dataset.Cases), len(want))
+			}
+			for index, expected := range want {
+				if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
+					t.Fatalf("case %d expects %s, want %s", index, got, expected)
+				}
+			}
+			if report.Verification.Disagrees != 0 {
+				t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+			}
+		})
+	}
+}
+
+// partialExpectationForTest mirrors the contract composition for partial reads.
+func partialExpectationForTest(policy string, counterexample bool) string {
+	if counterexample && policy == "refutes" {
+		return modelcases.ExpectNotSatisfied
+	}
+	if !counterexample && policy == "confirms" {
+		return modelcases.ExpectSatisfied
+	}
+	return modelcases.ExpectUndecided
+}
+
+// someExpectationForTest mirrors the contract composition for some-* reads.
+func someExpectationForTest(policy string, witnessSeen bool) string {
+	if witnessSeen && policy == "confirms" {
+		return modelcases.ExpectSatisfied
+	}
+	if !witnessSeen && policy == "refutes" {
+		return modelcases.ExpectNotSatisfied
+	}
+	return modelcases.ExpectUndecided
+}
+
+// TestAnySomeRowOperatorCasesFollowTheContract covers the any-typed some-*
+// operators.
+func TestAnySomeRowOperatorCasesFollowTheContract(t *testing.T) {
+	cases := []struct {
+		implementation string
+		policy         string
+		subjectType    string
+		other          string
+	}{
+		{"tei.any.some-same-as", "confirms", "std.text", `"same"`},
+		{"tei.any.some-different-from", "confirms", "std.boolean", `true`},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.implementation+"/"+testCase.subjectType, func(t *testing.T) {
+			report, err := modelcases.Generate(anyRowFixture(testCase.implementation, testCase.policy, testCase.subjectType, testCase.other))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.RelationDatasets) == 0 {
+				t.Fatalf("no relation datasets: %+v", report.Findings)
+			}
+			dataset := report.RelationDatasets[0]
+			want := []string{
+				modelcases.ExpectSatisfied,    // a witness holds
+				modelcases.ExpectNotSatisfied, // no witness
+				modelcases.ExpectNotSatisfied, // empty relation
+				modelcases.ExpectUndecided,    // unread row without a witness
+				modelcases.ExpectSatisfied,    // witness plus an unread row (confirms)
+				modelcases.ExpectSatisfied,    // partial read with a witness
+				modelcases.ExpectUndecided,    // partial read without a witness
+			}
+			if len(dataset.Cases) != len(want) {
+				t.Fatalf("cases = %d, want %d", len(dataset.Cases), len(want))
+			}
+			for index, expected := range want {
 				if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
 					t.Fatalf("case %d expects %s, want %s", index, got, expected)
 				}

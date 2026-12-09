@@ -101,15 +101,15 @@ const (
 const (
 	NotCoveredRealDatabase = "real-database-rows"
 	NotCoveredOwnerMeaning = "owner-meaning-acceptance"
-	// NotCoveredRowOperatorRules names the operator rules over a relation that
-	// are not derived yet: any-typed inputs (some-same-as, some-different-from
-	// and their every-* forms). All other row operators are derived as row-set
-	// cases.
-	NotCoveredRowOperatorRules  = "operator-rules-over-a-relation"
-	NotCoveredAttributeRanges   = "ranges-stated-by-other-attributes"
-	NotCoveredBusinessProcedure = "business-procedure-execution"
-	NotCoveredDataRealism       = "business-realism-of-the-values"
-	NotCoveredFormatRules       = "format-and-max-length-rules"
+	// NotCoveredRowOperatorResidual names the operator rules over a relation
+	// this generator still cannot state: an input whose bound or comparison
+	// value is read from another attribute, and a subject type no generator
+	// fills. The shipped row operators are derived for constant inputs.
+	NotCoveredRowOperatorResidual = "operator-rules-over-a-relation-with-uncaptured-inputs"
+	NotCoveredAttributeRanges     = "ranges-stated-by-other-attributes"
+	NotCoveredBusinessProcedure   = "business-procedure-execution"
+	NotCoveredDataRealism         = "business-realism-of-the-values"
+	NotCoveredFormatRules         = "format-and-max-length-rules"
 	// NotCoveredVerificationNotAsked: a derived answer the evaluator was not
 	// asked (or could not answer). Its check proved nothing.
 	NotCoveredVerificationNotAsked = "derived-answers-the-evaluator-was-not-asked"
@@ -118,7 +118,7 @@ const (
 // NotCoveredValues returns the closed list of what this answer does not judge.
 func NotCoveredValues() []string {
 	return []string{
-		NotCoveredRealDatabase, NotCoveredOwnerMeaning, NotCoveredRowOperatorRules,
+		NotCoveredRealDatabase, NotCoveredOwnerMeaning, NotCoveredRowOperatorResidual,
 		NotCoveredAttributeRanges, NotCoveredBusinessProcedure,
 		NotCoveredDataRealism, NotCoveredFormatRules, NotCoveredVerificationNotAsked,
 	}
