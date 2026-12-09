@@ -859,7 +859,26 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
 
-- **`plugin-resolve`**: 環境が選んだプラグインの能力要求だけを解決します（選ばれていないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます
+- **`plugin-resolve`**: 環境が選んだプラグインの能力要求だけを解決します（選ばれていないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます  **旗を付けると応答は `mode: unvalidated-candidates` になり、`ok` は false で
+  `error.code` は `UNVALIDATED_CANDIDATES` を返します**（**diagnostic であり、
+  検証も実行の承認もされていないことを、封筒自体が名指すためです**）。
+  **私は `optional` の任意依存を宣言するプラグインを環境が選ぶ Workspace で実測しました**（**2026-12-10、main**）:
+
+  ```json
+  "mode": "unvalidated-candidates",
+  "ok": false,
+  "result": {
+    "optionalDependencies": [{
+      "plugin": "tei.diag.opt", "version": "1.0.0",
+      "optional": [{"capability": "editor-intelligence editor.absent",
+                     "satisfied": false, "gain": []}],
+      "satisfiedCount": 0, "unsatisfiedCount": 1
+    }]
+  }
+  ```
+
+  **選択されたプラグインの任意依存が `satisfied` と `gain` 付きで現れる、という主張どおりです。**
+  **旗なしの通常の resolve は `ok: true` で解決だけを返し、`optionalDependencies` は付きません。**
 - **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります
 - **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
