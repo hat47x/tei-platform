@@ -336,6 +336,91 @@ func TestSelectedImportSnapshotDoesNotCoverTheProviderLoad(t *testing.T) {
 	}
 }
 
+func TestOneWorkspaceLoadCanObserveTwoVersionsOfTheSameProvider(t *testing.T) {
+	consumer, provider := importedEvidenceFixturePair(t)
+	writeImportedEvidenceFixture(t, filepath.Join(consumer, "tei.workspace.yaml"),
+		"workspace: consumer\nformatVersion: 1\nsources:\n  - semantic\nimports:\n  - alias: os\n    path: ../provider\n    namespace: os\n  - alias: tools\n    path: ../provider\n    namespace: tools\n")
+	writeImportedEvidenceFixture(t, filepath.Join(provider, "semantic/tools.tei"),
+		"namespace tools\n\ntype ToolId from std.identifier\n")
+	notes := filepath.Join(provider, "semantic", "notes.txt")
+	const original = "provider note version A\n"
+	const changed = "provider note version B\n"
+
+	type providerInputs struct {
+		Manifest ManifestIdentity
+		Parsed   map[string]string
+		Managed  map[string]string
+	}
+	observe := func(editBetweenLoads bool) (Result, []providerInputs) {
+		t.Helper()
+		writeImportedEvidenceFixture(t, notes, original)
+		var observations []providerInputs
+		loaded, err := loadWithStackHooks(consumer, map[string]bool{}, loadHooks{
+			afterLoad: func(result Result) {
+				if filepath.Base(result.sourceSnapshotRoot) != "provider" {
+					return
+				}
+				inputs := providerInputs{Manifest: result.ManifestIdentity(),
+					Parsed: make(map[string]string), Managed: make(map[string]string)}
+				for path, raw := range result.sourceSnapshot {
+					inputs.Parsed[path] = sourceindex.Fingerprint(raw)
+				}
+				for path, raw := range result.sourceManagedExtra {
+					inputs.Managed[path] = sourceindex.Fingerprint(raw)
+				}
+				observations = append(observations, inputs)
+				if editBetweenLoads && len(observations) == 1 {
+					writeImportedEvidenceFixture(t, notes, changed)
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(observations) != 2 || len(loaded.Imports) != 2 {
+			t.Fatalf("expected two actual provider loads: reads=%d imports=%+v", len(observations), loaded.Imports)
+		}
+		if loaded.Imports[0].Alias != "os" || loaded.Imports[1].Alias != "tools" ||
+			loaded.Imports[0].Path != "../provider" || loaded.Imports[1].Path != "../provider" {
+			t.Fatalf("both aliases must select the same provider: %+v", loaded.Imports)
+		}
+		return loaded, observations
+	}
+	versionOf := func(inputs providerInputs) string {
+		t.Helper()
+		raw, err := json.Marshal(inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sourceindex.Fingerprint(raw)
+	}
+	baseline, stable := observe(false)
+	mixed, changedBetweenReads := observe(true)
+	if !reflect.DeepEqual(baseline.World, mixed.World) || !reflect.DeepEqual(baseline.Imports, mixed.Imports) {
+		t.Fatal("the change to a managed note must leave both imported meanings unchanged")
+	}
+	for _, alias := range []string{"os", "tools"} {
+		before, _, err := importedParsedLoadSnapshot(baseline, alias)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, _, err := importedParsedLoadSnapshot(mixed, alias)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatalf("selected parsed witness for %q changed: %v", alias, err)
+		}
+	}
+	const notePath = "semantic/notes.txt"
+	if changedBetweenReads[0].Managed[notePath] != sourceindex.Fingerprint([]byte(original)) ||
+		changedBetweenReads[1].Managed[notePath] != sourceindex.Fingerprint([]byte(changed)) {
+		t.Fatal("per-Load observations must retain the two actual byte versions")
+	}
+	stableVersion := versionOf(stable[0])
+	if stableVersion != versionOf(stable[1]) || stableVersion != versionOf(changedBetweenReads[0]) ||
+		stableVersion == versionOf(changedBetweenReads[1]) {
+		t.Fatal("provider input identity must allow reuse for equal snapshots and detect mixed versions")
+	}
+}
+
 func TestCaptureImportedParsedLoadRedactsPrivatePaths(t *testing.T) {
 	const canary = "secret-private-provider-source-canary"
 	rawManifest := []byte("workspace: provider\nformatVersion: 1\nsources:\n  - semantic\n")
