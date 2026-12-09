@@ -286,6 +286,20 @@ test("surface plan accepts the rule v2 surface of the reference application", ()
       {target: "customer.customer", kind: "read", reason: "missing-input", detail: "declared pattern order_entry.customer_reference has no derived read operation on customer.customer to replace"},
       {target: "sales.order.submit", kind: "command", reason: "out-of-scope", detail: "pattern order_entry.submit_order: capability sales.order.submit declares no effect, so no derived write operation exists to replace"},
     ],
+    conflicts: [
+      {
+        application: "order_entry",
+        target: "sales.order_line",
+        kind: "list",
+        detail: "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one",
+      },
+      {
+        application: "order_entry",
+        target: "sales.order_line",
+        kind: "read",
+        detail: "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one",
+      },
+    ],
     summary: {operations: 10, derived: 6, declared: 2, overridden: 2, unattended: 5, gaps: 2, conflicts: 2},
   }));
   assert.equal(plan.ok, true, plan.problems);
@@ -843,4 +857,78 @@ test("the flat field flags must agree with the facet the screen shows", () => {
   assert.equal(plan.ok, false);
   assert.ok(plan.problems.includes("FACET_VALUES_MISMATCH:status"));
   assert.ok(plan.problems.includes("FACET_REQUIRED_MISMATCH:status"));
+});
+
+test("surface plan carries declared replacements and conflicts", () => {
+  // Written from the operation-surface rule v3 vocabulary: a browse/record
+  // declaration replaces the derived list/read, a command without an effect is
+  // listed as a declared "command" with human-gated autonomy, and two
+  // declarations competing for one operation are reported as conflicts.
+  const plan = planOperationSurface(surface({
+    operations: [
+      {
+        id: "order_entry.list.sales.order",
+        kind: "list",
+        target: "sales.order",
+        origin: "overridden",
+        overriddenBy: "order_entry.recent_orders",
+        autonomy: "unattended",
+        basis: "sha256:list",
+      },
+      {
+        id: "order_entry.submit_order",
+        kind: "command",
+        target: "sales.order.submit",
+        origin: "declared",
+        autonomy: "human-gated",
+        basis: "declared:order_entry.submit_order",
+      },
+    ],
+    conflicts: [
+      {
+        application: "order_entry",
+        target: "sales.order_line",
+        kind: "list",
+        detail: "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation",
+      },
+    ],
+    summary: {
+      operations: 2,
+      derived: 0,
+      declared: 1,
+      overridden: 1,
+      unattended: 1,
+      gaps: 0,
+      conflicts: 1,
+    },
+  }));
+  assert.equal(plan.ok, true, plan.problems);
+  assert.deepEqual(plan.conflicts.map((conflict) => conflict.kind), ["list"]);
+  assert.equal(plan.targets[0].operations[0].overriddenBy, "order_entry.recent_orders");
+  assert.equal(plan.summary.overridden, 1);
+  assert.equal(plan.summary.declared, 1);
+  assert.equal(plan.summary.conflicts, 1);
+});
+
+test("surface plan reports a summary conflict count that disagrees with the list", () => {
+  const plan = planOperationSurface(surface({
+    conflicts: [{application: "order_entry", target: "sales.order", kind: "list", detail: "two declarations"}],
+    summary: {operations: 3, derived: 3, declared: 0, unattended: 2, gaps: 0, conflicts: 0},
+  }));
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("SUMMARY_CONFLICT_COUNT"), plan.problems);
+});
+
+test("surface plan refuses an origin outside the closed vocabulary and an overridden operation without its declaration", () => {
+  const unknown = planOperationSurface(surface({
+    operations: [{id: "order_entry.list.sales.order", kind: "list", target: "sales.order", origin: "guessed", autonomy: "unattended"}],
+    summary: {operations: 1, derived: 0, declared: 0, unattended: 1, gaps: 0},
+  }));
+  assert.ok(unknown.problems.includes("UNKNOWN_ORIGIN:order_entry.list.sales.order:guessed"), unknown.problems);
+
+  const unnamed = planOperationSurface(surface({
+    operations: [{id: "order_entry.list.sales.order", kind: "list", target: "sales.order", origin: "overridden", autonomy: "unattended"}],
+    summary: {operations: 1, derived: 0, declared: 0, unattended: 1, gaps: 0},
+  }));
+  assert.ok(unnamed.problems.includes("OVERRIDDEN_WITHOUT_DECLARATION:order_entry.list.sales.order"), unnamed.problems);
 });

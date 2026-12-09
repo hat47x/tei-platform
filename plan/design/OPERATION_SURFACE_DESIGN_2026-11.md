@@ -380,21 +380,55 @@ W3（宣言と導出の優先順位）は**未着手**のままです。ここ�
 
 ## 追記（2026-12-09）: W3（宣言と導出の優先順位）の実装
 
-W3を `internal/operations/surface_declared.go` に実装した。規則の版は `tei.operation-surface/standard-crud` の **v2**（v1の `list`・`read`・`autonomy` の規則は変えない。v2が宣言の優先規則を加える）。
+### 導出入力と、決まる標準機能の対応（現行v3の範囲）
+
+この規則がどの入力を読み、どの標準機能（操作の要素）を決め、どれを決めないかを一枚にしておく。**ここで「意味Role」と呼ぶのは既存宣言が持つ意図・役割の語彙（capabilityのeffect kind・outcome・detailGuard・receipt、interactionのhook phase/scope、applicationのsemanticUses）に限る。** #2620の意味Role体系全体は未採用であり、この導出はそれを先取りしない。
+
+| 入力 | 既存の宣言 | 導出が決めること | 導出が決めないこと |
+| --- | --- | --- | --- |
+| 意味型 | `type ... from std.*`、`storage` | 画面の入力種別、APIスキーマの型（十進数・金額は文字列）、`date`/`boolean` の綴り | 単位・丸め・通貨・保存幅が値を保つか（`type-storage`の測定と`validate`の警告が別に答える） |
+| データ構造 | `data`/`attribute`/`candidate-key`/`relation`、persistence mapping | `list`/`read`/`create`/`update`の対象とキー、`save_collection`の明細集合、Relation targetの読み替え（`reference`/`header-detail`） | Relationの全件性（被覆`partial`）、検索・集計・並びの規則（D2/#1640）、物理表の選好 |
+| 意味Role（既存語彙） | capabilityの`effect`/`outcome`/`detailGuard`/`receipt`、`validation`、`period`、`interaction.hooks`/`commands`、applicationの`semanticUses` | 書込みの`binding`、`effects`、前提（validation・period open）、結末語彙、自律区分（宣言のeffectとhookの有無から） | 認可・Grant・Effectの確定、hookの実効果（読まないので`human-gated`＋gap）、意味受理 |
+| 操作契約 | applicationの`pattern`（browse/record/reference/command/header-detail）、`database` aliasと`requires`、Query | 同一種別・対象の宣言による置換（`origin=overridden`・`overriddenBy`）、宣言だけの操作（`origin=declared`）、衝突（`conflicts`）、合成ビューの`replacements`/`conflicts` | `datasource`/`query`を操作の同一性に使わない、`suppress`（未実装）、宣言commandの型付き契約、Applicationをまたぐ合成 |
+
+**この表が言わないこと**: 入力の宣言が変われば下流のConsumerすべてが追従する、という保証ではない。Consumerごとに読む欄は異なり、本追記の各節がどこまで写したかを名指す。表の「意味Role」列は語彙の対応であって、Roleの受理・権限・実行資格ではない。
+
+**一つの合成シナリオでの照合**: `internal/operations/standard_function_derivation_test.go` の `TestTheSameDerivationFeedsEveryConsumer` が、一つの合成World（意味型つき属性・Data/候補キー/persistence・create/updateのCapability・5つのPattern）から、操作面・契約・フォーム・Application API・対話索引・合成ビューが**同じ導出結果**を読むことを一つの試験で固定する。置換（record→read、command→update）・衝突（2つのbrowse→list）・宣言command（効果なし→`human-gated`）・決定性を同じシナリオで扱い、Consumerごとに別の導出規則を作らないことを主張する。
+
+### 記述量と個別拡張性の局所観測（2026-12-09、参照Workspace）
+
+同じ規則の版（v3）で、宣言集合の違う二つのWorkspaceを読んだ実測である。**「宣言が少ないほど良い」という裁定ではなく、同じ導出規則から何が決まり、何を宣言で足す必要があるかの観測**である。
+
+| Workspace / Application | 宣言済みPattern | 操作面 | 内訳 |
+| --- | --- | --- | --- |
+| `reference/standard-crud` / `ledger` | 0 | 5操作（すべてderived） | list/read/create/update と1 Dataのlist。gap 4（欠けた宣言を理由つきで名指す） |
+| `reference/workspace` / `order_entry` | 6ファイル | 10操作 | derived 6・overridden 2（`recent_orders`→list、`order_record`→read）・declared 2（`customer_reference`のread、効果なし`submit_order`のcommand）・conflicts 2（同じRelationを指す2つのheader-detail）・gaps 2 |
+
+- **記述量**: `ledger` はPattern宣言0で5つの標準操作を導出する（Data・persistence・capabilityの宣言だけから）。`order_entry` の6宣言のうち2つ（`recent_orders`/`order_record`）は置換であり、置換しなければderivedのままだった操作を担う。残る4つは、導出されない操作を明示する（`customer_reference`のread・効果なし`submit_order`のcommand）か、同じRelationを指す2つのheader-detailとして衝突を可視化するために使われる。つまり**標準の形は導出が担い、宣言は個別の意味付け（置換・明示的な読み・衝突の可視化）に使われる**。
+- **個別拡張性**: 6つの宣言は導出規則の版を変えない（両Workspaceともv3）。プロジェクト固有の違いは宣言に閉じ、規則は共有される。ただし**衝突は解決されず、gapは導出されない**ので、「宣言を足せば必ず機能が増える」とは言えない（`recipes`の`unreached`と`next`が次の一手を名指す）。
+- 再現: `tei operations -workspace reference/standard-crud/workspace -application ledger` と `tei operations -workspace reference/workspace -application order_entry`（実CLI、2026-12-09の出力）。
+
+**限界**: この観測は参照Workspace二つに対する局所観測であり、実案件での記述量比較・保守コスト・Ownerの意味受理は測っていない。
+
+W3を `internal/operations/surface_declared.go` に実装した。規則の版は `tei.operation-surface/standard-crud` の **v3**（v1の `list`・`read`・`autonomy` の規則は変えない。v2が宣言の優先規則を加え、v3が `conflicts` にApplication欄を足した）。
 
 - Pattern Kindとの対応: `browse`→`list`、`record`→`read`、`command`→`create`/`update`（capabilityの効果が対象Dataに一致し、その導出操作の `binding` がそのcapabilityである場合だけ）、`reference`→`read`、`header-detail`→`list`と`read`（いずれもRelationのtarget Data）。名前の類似・prefix・ロード順は使わない。
 - 置換: 同じ種別・同じ対象の宣言は導出操作を置き換える。操作の行は残り、`origin` が `overridden`、`overriddenBy` が宣言の識別子になる。置換は同じ種別・対象だけ（`reference` が `list` を消さない等）。
 - 宣言だけの操作: 導出の対応が無い宣言は `origin=declared` で並び、`gaps` が不足（`missing-input`）を名指す。既定で埋めない。宣言だけの操作の `basis` は `declared:<pattern>` で、Relationからの読み替えは `via relation <relation>` を付けて残す。置き換えられた操作の `basis` は導出の値を保つ（読み替えは `overriddenBy` の宣言から辿れる）。
 - 効果の無い `command`: 対応する導出操作が無いので `out-of-scope` のgapとして報告し、書込み操作を作らない。効果を補わない。**宣言自体は、業務手順（capability）を対象とする `kind=command`・`origin=declared` の操作として載る。** `command` はこの規則の版が足した種別語彙であり、中核の固定列挙値ではない（3章）。
-- 衝突: 二つの宣言が同じ操作を名指したら `conflicts` に出し、どちらも適用しない。`binding` の異なる `command` も同じ扱い。
+- 衝突: 二つの宣言が同じ操作を名指したら `conflicts` に出し、どちらも適用しない。`binding` の異なる `command` も同じ扱い。**各conflictはApplicationを持つ**（アプリケーションを絞らずに導出したとき、同じtarget・種別・detailでも別のApplicationの衝突を区別できる。規則v3）。
 - 自律区分: 宣言が `interaction.hooks` / `commands` を持つとき、この規則は効果を読めないので**種別を問わず** `human-gated` へ倒し、`out-of-scope` のgapで名指す。hookの無い宣言が置き換えた操作は導出と同じ区分（readは `unattended`、writeは `attended`）を保つ。
 - `summary` に `overridden` と `conflicts` を足した。`authorityLimits` に「宣言の対応は読み取りであって実行権限ではない」「interaction hooksの効果は読まない」を足した。
 - Studioの導出書込み入口（`studiohost.ExecuteDerivedOperation`）は `origin=derived` の操作だけを実行する。宣言・置換された操作は、その binding を持っていても、宣言した経路（Interaction Command・Acceptance・所有Writer）を通さずに実行しない。
-- 設計成果物（`tei artifacts`）の操作面は `conflicts` も unresolved として運ぶ（artifact規則を v2 へ上げた。conflictの不在は「衝突が無い」であり「調べていない」ではない）。
+- Consumerへの注入: `tei operation-contract`・`operation-form`・`operation-api` は `origin` と `overriddenBy` をそのまま運び、置換の事実と宣言の識別子を読めるようにする。宣言だけの command は標準操作の契約を持たないため、契約導出は「宣言commandであること・capability・basis」を名指して拒否し、`application-api` はその理由を `contract-unavailable` のDetailに載せる（黙って欠落させない）。**Application画面**（`BuildApplicationScreen`）も、契約を導出できない操作を `unplaced` に理由つきで並べる（黙って消さない）。
+- 合成（standard-recipe composition）: `tei recipes` の `DataComposition` は、そのDataの導出操作の隣に `replacements`（宣言が置換した操作種別と宣言ID）と `conflicts`（同じ操作を争う二宣言の報告）を操作面から写し、`summary.replacements` / `summary.conflicts` で数える。**置換は導出操作を消さず、衝突はこの投影で解決しない。** 規則を v7 へ上げた。
+- 対話索引（`tei operation-dialogue-index`）: `entries` は操作面の `origin` / `overriddenBy` を写し、契約を導出できない操作（宣言command、アプリのaliasから到達できないmappingを持つ宣言read）を `unsupported` と理由つきで並べる。**「drivableだがslotが空」という黙った見落としを作らない。** 宣言readの契約は、到達可能なpersistence mappingを要求する（無ければ拒否）。1操作の会話チャネル（`tei operation-dialogue`）も `origin` / `overriddenBy` を契約から写す。
+- Studio画面計画（`cmd/tei-studio/assets/operation-form.mjs`）: 操作面の計画は `origin`（derived/declared/overridden）と `overriddenBy` を保持し、`conflicts` を `conflicts` として画面計画へ写す。`human-gated` と宣言だけの種別 `command` を閉じた語彙へ追加し、置換なのに宣言元が無い操作・Application外の衝突・`summary` の宣言/置換/衝突件数の不一致を**問題として報告**する（画面は語彙外の値を推測しない）。
+- 設計成果物（`tei artifacts`）の操作面は `conflicts` も unresolved として運ぶ（artifact規則を v2 へ上げた。conflictの不在は「衝突が無い」であり「調べていない」ではない）。`tei application-api` も操作面の `conflicts` を `x-tei-conflicts` としてそのまま載せ、Application帰属つきで読める。
 
 独立Expected: `internal/operations/surface_declared_test.go`（規則ごと・決定性・衝突・gap）と、参照Workspaceの実宣言 `TestSurfaceWorkspaceReferenceCarriesTheDeclaredPatternLinks`（`recent_orders`/`order_record` が `list`/`read` を置換し、`submit_order` が効果なしで `out-of-scope`、同じRelationを指す二つのheader-detailが `list`/`read` のconflict、`customer_reference` が宣言だけの `read` として現れることを固定）。
 
-この追記が決めないこと: 15章の2（対応表を規則の版に置くかPlugin契約へ移すか）は未決のまま。v2はその案を規則側へ置いた暫定であり、Plugin契約へ移す場合は v3 として移す。`datasource`/`query` を操作の同一性に使わない（同一性は kind・target・binding だけ）。`suppress` は未実装。
+この追記が決めないこと: 15章の2（対応表を規則の版に置くかPlugin契約へ移すか）は未決のまま。v2/v3はその案を規則側へ置いた暫定であり、Plugin契約へ移す場合は次の版（v4）として移す。`datasource`/`query` を操作の同一性に使わない（同一性は kind・target・binding だけ）。`suppress` は未実装。
 
 > **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
 >
