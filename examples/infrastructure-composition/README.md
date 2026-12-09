@@ -15,11 +15,13 @@ go run ./tools/reference-infrastructure-composition plan \
   -sheet examples/infrastructure-composition/sheets/order-entry.sheet.json \
   -out /tmp/infra-plan.json
 
-# 2. 同じ構成案を、MermaidとDOTで描く
+# 2. 同じ構成案を、Mermaid・DOT・ASCIIで描く
 go run ./tools/reference-infrastructure-composition diagram \
   -plan /tmp/infra-plan.json -format mermaid -out /tmp/infra-plan.mmd
 go run ./tools/reference-infrastructure-composition diagram \
   -plan /tmp/infra-plan.json -format dot -out /tmp/infra-plan.dot
+go run ./tools/reference-infrastructure-composition diagram \
+  -plan /tmp/infra-plan.json -format ascii -out /tmp/infra-plan.txt
 
 # 3. 同じ構成案から、対象と生成器を明示して生成する
 go run ./tools/reference-infrastructure-composition generate \

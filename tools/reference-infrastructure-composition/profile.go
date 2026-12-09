@@ -30,9 +30,16 @@ type TargetProfile struct {
 	// ThroughputPerService is the profile's declared per-service request budget.
 	// Zero means the profile declares no such assumption.
 	ThroughputPerService int
-	ServiceByComponent   map[string]string
-	ServiceByStore       map[string]string
-	Notes                []string
+	// ObservabilityMechanism is the profile's declared metrics/trace sink. Empty
+	// means not declared; "external-...-required" means the target needs an
+	// external component this profile does not declare.
+	ObservabilityMechanism string
+	// AuditRetentionMechanism is the profile's declared audit record store and
+	// retention. The meaning is the same as ObservabilityMechanism.
+	AuditRetentionMechanism string
+	ServiceByComponent      map[string]string
+	ServiceByStore          map[string]string
+	Notes                   []string
 }
 
 // Profiles returns the built-in target profiles in a fixed order. The order is
@@ -41,13 +48,15 @@ type TargetProfile struct {
 func Profiles() []TargetProfile {
 	return []TargetProfile{
 		{
-			ID:                    "aws",
-			Display:               "AWS",
-			Residency:             []string{"JP"},
-			AvailabilityMechanism: "multi-availability-zone",
-			AvailabilityTier:      "99.99",
-			SecretMechanism:       "managed",
-			ThroughputPerService:  500,
+			ID:                      "aws",
+			Display:                 "AWS",
+			Residency:               []string{"JP"},
+			AvailabilityMechanism:   "multi-availability-zone",
+			AvailabilityTier:        "99.99",
+			SecretMechanism:         "managed",
+			ThroughputPerService:    500,
+			ObservabilityMechanism:  "cloudwatch-otel-managed",
+			AuditRetentionMechanism: "managed-log-retention",
 			ServiceByComponent: map[string]string{
 				"service":   "ecs-fargate-service",
 				"worker":    "ecs-fargate-worker",
@@ -61,13 +70,15 @@ func Profiles() []TargetProfile {
 			Notes: []string{"region selection is left to the caller", "managed secret store declared by the profile"},
 		},
 		{
-			ID:                    "gcp",
-			Display:               "GCP",
-			Residency:             []string{"JP"},
-			AvailabilityMechanism: "multi-zone-regional",
-			AvailabilityTier:      "99.95",
-			SecretMechanism:       "managed",
-			ThroughputPerService:  400,
+			ID:                      "gcp",
+			Display:                 "GCP",
+			Residency:               []string{"JP"},
+			AvailabilityMechanism:   "multi-zone-regional",
+			AvailabilityTier:        "99.95",
+			SecretMechanism:         "managed",
+			ThroughputPerService:    400,
+			ObservabilityMechanism:  "cloud-observability-managed",
+			AuditRetentionMechanism: "managed-log-retention",
 			ServiceByComponent: map[string]string{
 				"service":   "cloud-run-service",
 				"worker":    "cloud-run-job",
@@ -81,13 +92,15 @@ func Profiles() []TargetProfile {
 			Notes: []string{"region selection is left to the caller", "managed secret store declared by the profile"},
 		},
 		{
-			ID:                    "onprem",
-			Display:               "On-premise",
-			Residency:             []string{"JP", "SITE"},
-			AvailabilityMechanism: "",
-			AvailabilityTier:      "",
-			SecretMechanism:       "external-vault-required",
-			ThroughputPerService:  100,
+			ID:                      "onprem",
+			Display:                 "On-premise",
+			Residency:               []string{"JP", "SITE"},
+			AvailabilityMechanism:   "",
+			AvailabilityTier:        "",
+			SecretMechanism:         "external-vault-required",
+			ThroughputPerService:    100,
+			ObservabilityMechanism:  "external-observability-required",
+			AuditRetentionMechanism: "external-archive-required",
 			ServiceByComponent: map[string]string{
 				"service":   "systemd-service",
 				"worker":    "systemd-worker",
@@ -233,9 +246,39 @@ func EvaluateRequirement(p TargetProfile, r Requirement) QualityVerdict {
 		}
 		qv.Verdict = VerdictSatisfied
 		return qv
+	case "observability":
+		return declaredExternalMechanismVerdict(qv, p.ObservabilityMechanism,
+			"profile-declared-observability-mechanism",
+			"target profile requires an external observability component the sheet does not name")
+	case "audit-retention":
+		return declaredExternalMechanismVerdict(qv, p.AuditRetentionMechanism,
+			"profile-declared-audit-retention-mechanism",
+			"target profile requires an external audit archive the sheet does not name")
 	}
 	qv.Verdict = VerdictUnresolved
 	qv.Reason = "requirement category is not one this tool evaluates"
+	return qv
+}
+
+// declaredExternalMechanismVerdict answers a requirement whose profile value is
+// either empty (not declared), an external-*-required marker (the target needs a
+// component the profile does not declare), or a managed mechanism. The three
+// outcomes are unresolved, unresolved with a named reason, and satisfied; a
+// managed mechanism is a declaration, never a measurement.
+func declaredExternalMechanismVerdict(qv QualityVerdict, mechanism, basis, externalReason string) QualityVerdict {
+	switch {
+	case mechanism == "":
+		qv.Verdict = VerdictUnresolved
+		qv.Reason = "target profile declares no mechanism for this requirement"
+	case strings.HasPrefix(mechanism, "external-"):
+		qv.Mechanism = mechanism
+		qv.Verdict = VerdictUnresolved
+		qv.Reason = externalReason
+	default:
+		qv.Mechanism = mechanism
+		qv.Basis = basis
+		qv.Verdict = VerdictSatisfied
+	}
 	return qv
 }
 

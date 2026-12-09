@@ -51,13 +51,13 @@
 
 `aws`・`gcp`・`onprem`はコード内の宣言表である。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではない。
 
-| 対象 | 可用性 | 秘密情報 | スループットの仮定 |
-| --- | --- | --- | --- |
-| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service |
-| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service |
-| `onprem` | **未宣言** | **外部vaultが必要（未宣言）** | 100 rps/service |
+| 対象 | 可用性 | 秘密情報 | スループットの仮定 | 可観測性 | 監査保持 |
+| --- | --- | --- | --- | --- | --- |
+| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | cloudwatch-otel-managed | managed-log-retention |
+| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | cloud-observability-managed | managed-log-retention |
+| `onprem` | **未宣言** | **外部vaultが必要（未宣言）** | 100 rps/service | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** |
 
-`onprem`が可用性の仕組みも秘密の置き場所も宣言しないのは、**宣言が無いことを「満たせない」と読み替えない**ためである。この二つの要件は`unresolved`に留まる。オンプレミスの可用性・秘密管理は案件ごとの運用宣言であり、このスライスが仮定してはならない。
+`onprem`が可用性の仕組みも秘密の置き場所も宣言しないのは、**宣言が無いことを「満たせない」と読み替えない**ためである。この二つの要件は`unresolved`に留まる。オンプレミスの可用性・秘密管理は案件ごとの運用宣言であり、このスライスが仮定してはならない。可観測性と監査保持も同じ扱いで、オンプレミスは外部の可観測基盤とアーカイブを必要とするが、この表はその所在を宣言しないため`unresolved`になる。**可観測性の仕組み名は宣言であり、記録先・相関ID・Run IDのような記録契約はこのスライスが決めない。**
 
 ## 5. 任意の生成器・取り込み器
 
@@ -91,7 +91,7 @@
 ## 6. 決定性と来歴
 
 - 構成案の`planFingerprint`は、読み元のパスを含めない。同じバイト列を別パスから読んだ二つの計画は同じ指紋になる（`TestPlanFingerprintIsStableAcrossPaths`）。
-- MermaidとDOTは同じ計画から同じバイト列を出す（`TestDiagramIsDeterministic`）。対象の順序・配置の順序・ノードIDは計画の値から決まる。
+- Mermaid・DOT・ASCIIは同じ計画から同じバイト列を出す（`TestDiagramIsDeterministic`）。対象の順序・配置の順序・ノードIDは計画の値から決まる。
 - 生成は複数の組でも同じ`planFingerprint`を名指す（`TestGeneratedArtifactsShareOnePlanFingerprint`）。
 - すべての公開出力は`authorityLimits`を持つ。
 
@@ -99,12 +99,13 @@
 
 **実装（試験だけ）。** 次のテストが通る。実クラウド・実Terraform・実CDK・実配備は未実施。
 
-- `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別。
+- `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`・`TestComposeObservabilityAndAuditCategories`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別、可観測性・監査保持の宣言の有無。
+- `TestASCIIDiagramOfOrderEntrySheet`・`TestAllDiagramFormatsShowTheSamePlacements`：三つの描画形式が同じ計画の同じ配置を持つこと。
 - `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
 - `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
 - `TestWriteArtifactsRecordsAndReadsBack`：読み戻し照合の後に`record.json`を書くこと。
 - `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestImportTerraformStateMapsModulesAndModes`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割・modeを残すこと、`terraform show -json`のmodule/resourceの写像。
-- `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、対象・区分の拒否。
+- `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileCandidateRowsAgainstTerraformState`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、対象・区分の拒否。
 - `TestLoadSelectionReadsTheDeclaredGroup`・`TestSelectionWithoutGroupRefusesEveryGroup`・`TestGenerateUsesTheEnvironmentSelection`・`TestGroupPluginIdentifiersMatchTheExampleDeclarations`：TEIの解決結果による群の選択確認、未選択環境の拒否、識別子の一致。
 - `TestExampleWorkspaceDeclaresAnOptionalGroup`：三つの`runtime process`プラグイン・一つの`bundle`・`development`が選択し`minimal`が何も選ばないこと。
 

@@ -83,6 +83,33 @@ func TestReconcileCandidateRowsAgainstLegacyCloudFormation(t *testing.T) {
 	}
 }
 
+// A Terraform state observation is compared with the same plan the
+// CloudFormation observation was compared with: matching stays by category, and
+// the data source is not a candidate.
+func TestReconcileCandidateRowsAgainstTerraformState(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	report := reconcileFixture(t, plan, "terraform-state", "existing/terraform/state.json", "aws")
+	if len(report.Rows) != 4 {
+		t.Fatalf("report has %d rows, want 4", len(report.Rows))
+	}
+	byPlacement := map[string]ReconcileRow{}
+	for _, row := range report.Rows {
+		byPlacement[row.Placement] = row
+	}
+	if got := byPlacement["order_entry.attachments"].Candidates; len(got) != 1 || got[0] != "aws_s3_bucket.legacy_assets" {
+		t.Fatalf("attachments candidates = %v", got)
+	}
+	if got := byPlacement["order_entry.sales"].Candidates; len(got) != 1 || got[0] != "aws_db_instance.legacy_db" {
+		t.Fatalf("sales candidates = %v", got)
+	}
+	if got := byPlacement["order_entry.web"].Candidates; len(got) != 1 || got[0] != "module.legacy_app.aws_ecs_service.legacy_web" {
+		t.Fatalf("web candidates = %v", got)
+	}
+	if len(report.UnmappedAssets) != 1 || report.UnmappedAssets[0] != "aws_lambda_function.legacy_batch" {
+		t.Fatalf("unmapped assets = %v, want the unmapped lambda only", report.UnmappedAssets)
+	}
+}
+
 func TestReconcileReportsAbsentWhenTheObservationHasNoCategory(t *testing.T) {
 	plan := composeFixture(t, "order-entry.sheet.json")
 	var observation Observation

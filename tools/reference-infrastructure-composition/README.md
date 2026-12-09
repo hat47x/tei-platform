@@ -50,20 +50,20 @@ go run ./tools/reference-infrastructure-composition generate \
 | --- | --- |
 | `components[]` | アプリケーションの処理単位。`kind`は`service`・`worker`・`scheduler`だけ |
 | `stores[]` | 保存先。`kind`は`relational`・`object`・`cache`だけ |
-| `requirements[]` | 非機能要件。`category`は`availability`・`data-residency`・`secret-storage`・`throughput`だけ |
+| `requirements[]` | 非機能要件。`category`は`availability`・`data-residency`・`secret-storage`・`throughput`・`observability`・`audit-retention`だけ |
 | `requiredTargets[]` | 必ず成立させたい対象。空なら拒否する。**このスライスは対象を選ばない** |
 
-要件の`statement`は散文です。数値が要る区分では、書かれた最初の数値を読みます。数値が無ければ推測せず`unresolved`にします。
+要件の`statement`は散文です。数値が要る区分では、書かれた最初の数値を読みます。数値が無ければ推測せず`unresolved`にします。`observability`と`audit-retention`は仕組みの宣言だけを見ます。**監査記録の保存先・保持期間の実値はこのスライスでは扱いません。**
 
 ### 対象の宣言表
 
 `aws`・`gcp`・`onprem`の三つは**コード内の宣言表**です。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではありません。
 
-| 対象 | 可用性の仕組み / 宣言値 | 秘密情報 | スループットの仮定 |
-| --- | --- | --- | --- |
-| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service |
-| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service |
-| `onprem` | **未宣言** | **外部 vault が必要（未宣言）** | 100 rps/service |
+| 対象 | 可用性の仕組み / 宣言値 | 秘密情報 | スループットの仮定 | 可観測性 | 監査保持 |
+| --- | --- | --- | --- | --- | --- |
+| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service | cloudwatch-otel-managed | managed-log-retention |
+| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service | cloud-observability-managed | managed-log-retention |
+| `onprem` | **未宣言** | **外部 vault が必要（未宣言）** | 100 rps/service | **外部可観測基盤が必要（未宣言）** | **外部アーカイブが必要（未宣言）** |
 
 `onprem`は可用性の仕組みも秘密情報の置き場所も宣言しません。そのため、それらを求める要件は`unsatisfied`ではなく`unresolved`になります。**宣言が無いことを「満たせない」と読み替えない**ための区別です。
 
@@ -111,7 +111,7 @@ go run ./tools/reference-infrastructure-composition generate \
 `go test -count=1 ./tools/reference-infrastructure-composition`で確かめたのは次です（試験だけであり、実クラウド・実Terraform・実配備は未実施）。
 
 - 三つの対象の判定値と、`unsatisfied`と`unresolved`を混ぜないこと
-- MermaidとDOTが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
+- Mermaid・DOT・ASCIIが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
 - 五つの組の生成と、組の外・未評価・`unsatisfied`の拒否
 - 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
 - 既存のCloudFormation・Terraform（設定と`show -json`の状態）・オンプレ台帳が、未知の型・構文・役割・modeを`unresolved`に残すこと

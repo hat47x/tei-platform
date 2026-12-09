@@ -135,6 +135,38 @@ func TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved(t *testing.T) {
 	}
 }
 
+// The expected values below are hand-written from the sheet and the profile
+// table: the managed targets declare both mechanisms, the on-prem profile
+// declares neither and needs an external component named by the sheet.
+func TestComposeObservabilityAndAuditCategories(t *testing.T) {
+	plan := composeFixture(t, "observability.sheet.json")
+	if len(plan.Targets) != 3 {
+		t.Fatalf("plan evaluates %d targets, want 3", len(plan.Targets))
+	}
+	for _, target := range []string{"aws", "gcp"} {
+		tv := targetVerdict(t, plan, target)
+		if tv.Verdict != VerdictSatisfied {
+			t.Fatalf("%s = %s, want satisfied", target, tv.Verdict)
+		}
+		for _, id := range []string{"observability", "audit-retention"} {
+			q := qualityVerdict(t, tv, id)
+			if q.Verdict != VerdictSatisfied || q.Mechanism == "" || q.Measured {
+				t.Fatalf("%s %s verdict: %#v", target, id, q)
+			}
+		}
+	}
+	onprem := targetVerdict(t, plan, "onprem")
+	if onprem.Verdict != VerdictUnresolved {
+		t.Fatalf("onprem = %s, want unresolved", onprem.Verdict)
+	}
+	for _, id := range []string{"observability", "audit-retention"} {
+		q := qualityVerdict(t, onprem, id)
+		if q.Verdict != VerdictUnresolved || q.Mechanism == "" || q.Reason == "" {
+			t.Fatalf("onprem %s verdict: %#v", id, q)
+		}
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})
