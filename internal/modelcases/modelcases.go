@@ -101,9 +101,9 @@ const (
 const (
 	NotCoveredRealDatabase = "real-database-rows"
 	NotCoveredOwnerMeaning = "owner-meaning-acceptance"
-	// NotCoveredRowOperatorRules: operator rules over a relation that are not
-	// derived yet (no-overlap and the every-*/some-* operators). The
-	// relation-unique rule kind is derived as row-set cases.
+	// NotCoveredRowOperatorRules names the operator rules over a relation that
+	// are not derived yet (the every-*/some-* operators). The relation-unique
+	// and no-overlap rule kinds are derived as row-set cases.
 	NotCoveredRowOperatorRules  = "operator-rules-over-a-relation"
 	NotCoveredAttributeRanges   = "ranges-stated-by-other-attributes"
 	NotCoveredBusinessProcedure = "business-procedure-execution"

@@ -163,13 +163,9 @@ func deriveRelationRules(facts workspaceFacts, data semantic.Data, fields []fiel
 			plans = append(plans, plan)
 			findings = append(findings, planFindings...)
 		case semantic.ValidationNoOverlap:
-			// Generated in a later slice; reported rather than dropped silently.
-			findings = append(findings, Finding{
-				Code:     FindingRuleRowScoped,
-				Severity: SeverityInfo,
-				Subject:  string(rule.ID),
-				Message:  fmt.Sprintf("rule %s reads the periods of a relation; this generator states no relation case for it yet", rule.ID),
-			})
+			plan, planFindings := deriveNoOverlap(facts, rule, data)
+			plans = append(plans, plan)
+			findings = append(findings, planFindings...)
 		}
 	}
 	return plans, findings
@@ -476,4 +472,278 @@ func sortRelationDatasets(datasets []RelationDataset) {
 		}
 		return datasets[i].Subject < datasets[j].Subject
 	})
+}
+
+// deriveNoOverlap derives the cases of one no-overlap rule.
+//
+// The cases follow the rule's declarations: a shared day is an overlap, a row
+// without a last day is unknown unless the rule calls it open, a group only
+// compares rows that hold the same value, and a partial read is undecided unless
+// an overlap was actually seen.
+func deriveNoOverlap(facts workspaceFacts, rule semantic.Validation, ownerData semantic.Data) (*relationRulePlan, []Finding) {
+	plan := &relationRulePlan{rule: rule}
+	relation, known := facts.relationByID[rule.Relation]
+	if !known {
+		plan.reason = fmt.Sprintf("the rule names relation %s, which the loaded model does not declare", rule.Relation)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.relation = relation
+	target, known := facts.dataByID[relation.Target]
+	if !known {
+		plan.reason = fmt.Sprintf("relation %s names target Data %s, which the loaded model does not declare", relation.ID, relation.Target)
+		return plan, rowRuleFinding(plan)
+	}
+	plan.targetData = target
+	plan.fields = fieldsOf(facts, target)
+	start := fieldOfID(plan.fields, rule.Attribute)
+	end := fieldOfID(plan.fields, rule.Compared)
+	if start.attribute.ID == "" || end.attribute.ID == "" {
+		plan.reason = fmt.Sprintf("the rule's dates %s / %s are not declared by the relation's target Data %s",
+			rule.Attribute, rule.Compared, target.ID)
+		return plan, rowRuleFinding(plan)
+	}
+	if start.kind != kindDate || end.kind != kindDate {
+		plan.reason = fmt.Sprintf("the rule compares periods but %s is a %s and %s is a %s", rule.Attribute, start.kind, rule.Compared, end.kind)
+		return plan, rowRuleFinding(plan)
+	}
+	var group field
+	if rule.GroupBy != "" {
+		group = fieldOfID(plan.fields, rule.GroupBy)
+		if group.attribute.ID == "" {
+			plan.reason = fmt.Sprintf("the rule groups by %s, which the relation's target Data %s does not declare", rule.GroupBy, target.ID)
+			return plan, rowRuleFinding(plan)
+		}
+	}
+	plan.derived = true
+	_ = ownerData
+
+	base := func(count int) []relRow {
+		rows := make([]relRow, 0, count)
+		for index := 0; index < count; index++ {
+			row := relRow{values: map[core.CanonicalID]string{}, nulls: map[core.CanonicalID]bool{}}
+			for fieldIndex, f := range plan.fields {
+				row.values[f.attribute.ID] = defaultValue(f, fieldIndex+index)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	setDate := func(rows []relRow, index int, attribute core.CanonicalID, day string) {
+		if index >= len(rows) {
+			return
+		}
+		rows[index].values[attribute] = day
+		delete(rows[index].nulls, attribute)
+	}
+	setGroup := func(rows []relRow, index int, value string) {
+		if index >= len(rows) || rule.GroupBy == "" {
+			return
+		}
+		rows[index].values[rule.GroupBy] = value
+		delete(rows[index].nulls, rule.GroupBy)
+	}
+	// period writes one row's first and last day.
+	period := func(rows []relRow, index int, startDay string, endDay string) {
+		setDate(rows, index, rule.Attribute, startDay)
+		if endDay == "" {
+			delete(rows[index].values, rule.Compared)
+			rows[index].nulls[rule.Compared] = true
+			return
+		}
+		setDate(rows, index, rule.Compared, endDay)
+	}
+	// sameGroup puts the first two rows in one group, so a pair case is
+	// actually compared when the rule groups rows.
+	sameGroup := func(rows []relRow) {
+		if rule.GroupBy == "" {
+			return
+		}
+		setGroup(rows, 0, "g-1")
+		setGroup(rows, 1, "g-1")
+	}
+
+	// normal: two adjacent periods do not overlap, and the day both periods
+	// share is not shared at all.
+	normal := base(2)
+	period(normal, 0, "2026-01-01", "2026-01-05")
+	period(normal, 1, "2026-01-06", "2026-01-10")
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseNormal, expect: ExpectSatisfied,
+		note:     "two adjacent periods share no day",
+		coverage: validationeval.CoverageComplete, rows: normal,
+	})
+	// boundary: the last day of one period is the first day of the other, and
+	// both ends are included, so the periods share a day.
+	boundaryShared := base(2)
+	period(boundaryShared, 0, "2026-01-01", "2026-01-05")
+	period(boundaryShared, 1, "2026-01-05", "2026-01-10")
+	sameGroup(boundaryShared)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectNotSatisfied,
+		note:     "the last day of one period is the first day of the other; both days are included, so they share one",
+		coverage: validationeval.CoverageComplete, rows: boundaryShared,
+	})
+	// abnormal: the periods overlap over several days.
+	overlap := base(2)
+	period(overlap, 0, "2026-01-01", "2026-01-10")
+	period(overlap, 1, "2026-01-05", "2026-01-15")
+	sameGroup(overlap)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "two periods share days",
+		coverage: validationeval.CoverageComplete, rows: overlap,
+	})
+	// boundary: an empty relation has no pair to compare.
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseBoundary, expect: ExpectSatisfied,
+		note:     "an empty relation holds no pair of periods",
+		coverage: validationeval.CoverageComplete, rows: []relRow{},
+	})
+	// undecided: a row without a first day states no period, and the rule does
+	// not decide it.
+	silentStart := base(2)
+	period(silentStart, 0, "", "2026-01-05")
+	period(silentStart, 1, "2026-01-10", "2026-01-15")
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "a row holds no first day, so the rule cannot decide it",
+		coverage: validationeval.CoverageComplete, rows: silentStart,
+	})
+	if !rule.OpenEnded {
+		// undecided: the rule does not call a period without a last day open,
+		// so the row is not decided.
+		openUnknown := base(2)
+		period(openUnknown, 0, "2026-01-01", "")
+		period(openUnknown, 1, "2026-01-10", "2026-01-15")
+		plan.cases = append(plan.cases, relationCasePlan{
+			class: CaseUndecided, expect: ExpectUndecided,
+			note:     "a row holds no last day and the rule does not call that open, so the row is not decided",
+			coverage: validationeval.CoverageComplete, rows: openUnknown,
+		})
+	} else {
+		// abnormal: the rule calls a period without a last day open, so a later
+		// period starts inside it.
+		openOverlap := base(2)
+		period(openOverlap, 0, "2026-01-01", "")
+		period(openOverlap, 1, "2026-01-03", "2026-01-05")
+		sameGroup(openOverlap)
+		plan.cases = append(plan.cases, relationCasePlan{
+			class: CaseAbnormal, expect: ExpectNotSatisfied,
+			note:     "the rule calls the period open, so a later period starts inside it",
+			coverage: validationeval.CoverageComplete, rows: openOverlap,
+		})
+	}
+	// undecided: every pair that was read does not overlap, but the relation was
+	// read only in part.
+	partial := base(2)
+	period(partial, 0, "2026-01-01", "2026-01-05")
+	period(partial, 1, "2026-01-06", "2026-01-10")
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseUndecided, expect: ExpectUndecided,
+		note:     "the pairs that were read do not overlap, but the relation was read only in part",
+		coverage: validationeval.CoveragePartial, rows: partial,
+	})
+	// abnormal: an overlap was seen among the rows that were read, so the
+	// partial read does not leave it unknown.
+	partialOverlap := base(2)
+	period(partialOverlap, 0, "2026-01-01", "2026-01-10")
+	period(partialOverlap, 1, "2026-01-05", "2026-01-15")
+	sameGroup(partialOverlap)
+	plan.cases = append(plan.cases, relationCasePlan{
+		class: CaseAbnormal, expect: ExpectNotSatisfied,
+		note:     "an overlap was seen among the rows that were read, so the partial read does not leave it unknown",
+		coverage: validationeval.CoveragePartial, rows: partialOverlap,
+	})
+	if rule.GroupBy != "" {
+		// normal: rows in different groups are not compared, so an overlap
+		// across groups does not refute the rule.
+		differentGroups := base(2)
+		period(differentGroups, 0, "2026-01-01", "2026-01-10")
+		period(differentGroups, 1, "2026-01-05", "2026-01-15")
+		setGroup(differentGroups, 0, "g-1")
+		setGroup(differentGroups, 1, "g-2")
+		plan.cases = append(plan.cases, relationCasePlan{
+			class: CaseNormal, expect: ExpectSatisfied,
+			note:     "the overlapping periods belong to different groups, so they are not compared",
+			coverage: validationeval.CoverageComplete, rows: differentGroups,
+		})
+		// abnormal: an overlap inside one group is a counterexample.
+		sameGroup := base(2)
+		period(sameGroup, 0, "2026-01-01", "2026-01-10")
+		period(sameGroup, 1, "2026-01-05", "2026-01-15")
+		setGroup(sameGroup, 0, "g-1")
+		setGroup(sameGroup, 1, "g-1")
+		plan.cases = append(plan.cases, relationCasePlan{
+			class: CaseAbnormal, expect: ExpectNotSatisfied,
+			note:     "the overlapping periods belong to the same group",
+			coverage: validationeval.CoverageComplete, rows: sameGroup,
+		})
+		// undecided: two rows without a group value are not stated to be one
+		// group, so the rule cannot decide the pair.
+		nullGroup := base(2)
+		period(nullGroup, 0, "2026-01-01", "2026-01-10")
+		period(nullGroup, 1, "2026-01-05", "2026-01-15")
+		for _, index := range []int{0, 1} {
+			delete(nullGroup[index].values, rule.GroupBy)
+			nullGroup[index].nulls[rule.GroupBy] = true
+		}
+		plan.cases = append(plan.cases, relationCasePlan{
+			class: CaseUndecided, expect: ExpectUndecided,
+			note:     "two rows hold no value for the group attribute; whether they are one group is not stated, so the pair is not decided",
+			coverage: validationeval.CoverageComplete, rows: nullGroup,
+		})
+	}
+	return plan, nil
+}
+
+// ReadRelationPeriods answers the periods of the generated rows.
+func (s relationSource) ReadRelationPeriods(relation, start, end, group core.CanonicalID) (validationeval.PeriodRowsReading, error) {
+	reading := validationeval.PeriodRowsReading{Coverage: s.coverage}
+	for _, row := range s.rows {
+		period := validationeval.PeriodRow{
+			Start: relationDateReading(s.fields[start], row, start),
+			End:   relationDateReading(s.fields[end], row, end),
+		}
+		if group != "" {
+			period.Group = relationKeyReading(s.fields[group], row, group)
+		}
+		reading.Rows = append(reading.Rows, period)
+	}
+	return reading, nil
+}
+
+// relationDateReading reads one row's date for an attribute.
+func relationDateReading(f field, row relRow, attribute core.CanonicalID) validationeval.DateReading {
+	switch {
+	case row.nulls[attribute]:
+		return validationeval.DateReading{State: validationeval.ValueNull}
+	default:
+		value, present := row.values[attribute]
+		if !present {
+			return validationeval.DateReading{State: validationeval.ValueNotFetched}
+		}
+		day, err := semantic.ParseCalendarDate(value)
+		if err != nil {
+			return validationeval.DateReading{State: validationeval.ValueNotFetched}
+		}
+		return validationeval.DateReading{State: validationeval.ValuePresent, Value: day}
+	}
+}
+
+// relationKeyReading reads one row's group value.
+func relationKeyReading(f field, row relRow, attribute core.CanonicalID) validationeval.KeyReading {
+	switch {
+	case row.nulls[attribute]:
+		return validationeval.KeyReading{State: validationeval.ValueNull}
+	default:
+		value, present := row.values[attribute]
+		if !present {
+			return validationeval.KeyReading{State: validationeval.ValueNotFetched}
+		}
+		key, err := relationKey(f, value)
+		if err != nil {
+			return validationeval.KeyReading{State: validationeval.ValueNotFetched}
+		}
+		return validationeval.KeyReading{State: validationeval.ValuePresent, Key: key}
+	}
 }
