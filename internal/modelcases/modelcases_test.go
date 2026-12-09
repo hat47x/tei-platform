@@ -558,17 +558,15 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 			{Name: "high", Type: semantic.OperatorInputNumber},
 		},
 	}
-	// A row-scoped operator contract, so the row-operator gap has a rule to
-	// name and RULE_ROW_SCOPED is produced by a declaration.
-	everyWithin := semantic.Operator{
-		ID: "probe.every_within", Symbol: "every_within",
+	// A row-scoped operator the generator does not derive yet, so the gap has a
+	// rule to name and RULE_ROW_SCOPED is produced by a declaration.
+	rowOperator := semantic.Operator{
+		ID: "probe.some_above", Symbol: "some_above",
 		Input: semantic.OperatorInputNumber, InputName: "value",
 		Inputs: []semantic.OperatorInputDeclaration{
 			{Name: "value", Type: semantic.OperatorInputNumber, OfEachRow: true},
-			{Name: "low", Type: semantic.OperatorInputNumber},
-			{Name: "high", Type: semantic.OperatorInputNumber},
+			{Name: "limit", Type: semantic.OperatorInputNumber},
 		},
-		RefutesOnSomeRows: true,
 	}
 	loaded := workspace.Result{
 		World: ir.World{Semantics: []semantic.Namespace{{
@@ -605,8 +603,8 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 				{ID: "probe.thing.b_unique", Symbol: "b_unique", Kind: semantic.ValidationRelationUnique, Attribute: "probe.thing.b", Relation: "probe.thing.items"},
 				// A row-scoped operator rule whose cases are not built yet: the
 				// gap is named rather than dropped.
-				{ID: "probe.thing.a_rows", Symbol: "a_rows", Kind: semantic.ValidationOperator, Attribute: "probe.thing.a", Operator: "probe.every_within", Relation: "probe.thing.items",
-					Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "0"}, {Name: "high", Value: "10"}}},
+				{ID: "probe.thing.a_rows", Symbol: "a_rows", Kind: semantic.ValidationOperator, Attribute: "probe.thing.a", Operator: "probe.some_above", Relation: "probe.thing.items",
+					Inputs: []semantic.ValidationInputAssignment{{Name: "limit", Value: "5"}}},
 				// A conditional requirement.
 				{ID: "probe.thing.note_required_if_flag", Symbol: "note_required_if_flag", Kind: semantic.ValidationRequiredIf, Attribute: "probe.thing.note", Compared: "probe.thing.flag"},
 				// A rule whose contract mismatches the selected implementation:
@@ -614,13 +612,13 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 				{ID: "probe.thing.m_mismatch", Symbol: "m_mismatch", Kind: semantic.ValidationOperator, Attribute: "probe.thing.m", Operator: "probe.mismatch",
 					Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "10"}, {Name: "high", Value: "20"}}},
 			},
-			Operators: []semantic.Operator{within, withinHigh, mismatch, everyWithin},
+			Operators: []semantic.Operator{within, withinHigh, mismatch, rowOperator},
 		}}},
 		OperatorImplementations: []workspace.OperatorImplementationSelection{
 			{Operator: "probe.band_low", Implementation: "tei.number.within"},
 			{Operator: "probe.band_high", Implementation: "tei.number.within"},
 			{Operator: "probe.mismatch", Implementation: "tei.number.within"},
-			{Operator: "probe.every_within", Implementation: "tei.number.every-within"},
+			{Operator: "probe.some_above", Implementation: "tei.number.some-above"},
 		},
 		// Two authored expectations: one for a declared rule (whose answer the
 		// evaluator gives and the example states differently) and one for a
@@ -968,7 +966,7 @@ func TestRowOperatorRulesAreStillReportedWhileTheirCasesAreNotBuilt(t *testing.T
 			}},
 		}}},
 		OperatorImplementations: []workspace.OperatorImplementationSelection{
-			{Operator: "probe.every_within", Implementation: "tei.number.every-within"},
+			{Operator: "probe.some_above", Implementation: "tei.number.some-above"},
 		},
 	}
 	report, err := modelcases.Generate(loaded)
@@ -1116,4 +1114,154 @@ func TestNoOverlapCasesWithGroupAndOpenPeriod(t *testing.T) {
 		}
 	}
 	assertRelationChecks(t, report)
+}
+
+// TestNumericEveryRowOperatorCasesFollowTheContract pins the numeric every-*
+// row cases: all rows inside hold, one outside refutes, an empty relation holds,
+// a row without a value cannot be decided, and the partial-read policy decides
+// whether a partial read with (or without) a counterexample settles the rule.
+func TestNumericEveryRowOperatorCasesFollowTheContract(t *testing.T) {
+	refutes := semantic.Operator{
+		ID: "probe.every_price_within", Symbol: "every_price_within",
+		Input: semantic.OperatorInputNumber, InputName: "value",
+		Inputs: []semantic.OperatorInputDeclaration{
+			{Name: "value", Type: semantic.OperatorInputNumber, OfEachRow: true},
+			{Name: "low", Type: semantic.OperatorInputNumber},
+			{Name: "high", Type: semantic.OperatorInputNumber},
+		},
+		RefutesOnSomeRows: true,
+	}
+	loaded := workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.order",
+					Relations: []semantic.Relation{{
+						ID: "probe.order.lines", Symbol: "lines",
+						Target: "probe.order_line", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.order_line",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.order_line.amount", TypeRef: "std.money"},
+					},
+				},
+			},
+			Validations: []semantic.Validation{{
+				ID: "probe.order.lines.prices_within", Symbol: "prices_within",
+				Kind: semantic.ValidationOperator, Attribute: "probe.order_line.amount",
+				Operator: "probe.every_price_within", Relation: "probe.order.lines",
+				Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "0"}, {Name: "high", Value: "10"}},
+			}},
+			Operators: []semantic.Operator{refutes},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: "probe.every_price_within", Implementation: "tei.number.every-within"},
+		},
+	}
+	report, err := modelcases.Generate(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.RelationDatasets) != 1 {
+		t.Fatalf("relationDatasets = %+v", report.RelationDatasets)
+	}
+	dataset := report.RelationDatasets[0]
+	if dataset.Subject != "probe.order.lines.prices_within" {
+		t.Fatalf("subject = %q", dataset.Subject)
+	}
+	// normal, boundary, abnormal, empty, null row, partial satisfying and
+	// partial counterexample.
+	if len(dataset.Cases) != 7 {
+		t.Fatalf("cases = %d, want 7: %+v", len(dataset.Cases), dataset.Cases)
+	}
+	want := []string{
+		modelcases.ExpectSatisfied,    // normal: every row inside
+		modelcases.ExpectSatisfied,    // boundary: rows on 0 and 10
+		modelcases.ExpectNotSatisfied, // one row above 10
+		modelcases.ExpectSatisfied,    // empty relation
+		modelcases.ExpectUndecided,    // a row holds no value
+		modelcases.ExpectUndecided,    // partial: refutes does not settle the holding case
+		modelcases.ExpectNotSatisfied, // partial: the counterexample settles it
+	}
+	for index, expected := range want {
+		if got := dataset.Cases[index].Expectations[0].Expected; got != expected {
+			t.Fatalf("case %s expects %s, want %s", dataset.Cases[index].CaseID, got, expected)
+		}
+	}
+	if report.Verification.Disagrees != 0 {
+		t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+	}
+	for _, check := range report.Verification.Checks {
+		if !check.Agrees {
+			t.Fatalf("case %s: expected %s got %s detail=%s", check.CaseID, check.Expected, check.Got, check.Detail)
+		}
+	}
+}
+
+// TestNumericEveryRowOperatorConfirmsOnSomeRows covers the dual partial-read
+// statement: with `confirms on some rows`, a witnessed satisfying row settles a
+// partly read relation, while a counterexample does not.
+func TestNumericEveryRowOperatorConfirmsOnSomeRows(t *testing.T) {
+	confirms := semantic.Operator{
+		ID: "probe.every_price_within", Symbol: "every_price_within",
+		Input: semantic.OperatorInputNumber, InputName: "value",
+		Inputs: []semantic.OperatorInputDeclaration{
+			{Name: "value", Type: semantic.OperatorInputNumber, OfEachRow: true},
+			{Name: "low", Type: semantic.OperatorInputNumber},
+			{Name: "high", Type: semantic.OperatorInputNumber},
+		},
+		ConfirmsOnSomeRows: true,
+	}
+	loaded := workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{{
+			ID: "probe",
+			Data: []semantic.Data{
+				{
+					ID: "probe.order",
+					Relations: []semantic.Relation{{
+						ID: "probe.order.lines", Symbol: "lines",
+						Target: "probe.order_line", Cardinality: semantic.CardinalityMany,
+					}},
+				},
+				{
+					ID: "probe.order_line",
+					Attributes: []semantic.Attribute{
+						{ID: "probe.order_line.amount", TypeRef: "std.money"},
+					},
+				},
+			},
+			Validations: []semantic.Validation{{
+				ID: "probe.order.lines.prices_within", Symbol: "prices_within",
+				Kind: semantic.ValidationOperator, Attribute: "probe.order_line.amount",
+				Operator: "probe.every_price_within", Relation: "probe.order.lines",
+				Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "0"}, {Name: "high", Value: "10"}},
+			}},
+			Operators: []semantic.Operator{confirms},
+		}}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: "probe.every_price_within", Implementation: "tei.number.every-within"},
+		},
+	}
+	report, err := modelcases.Generate(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{
+		5: modelcases.ExpectSatisfied, // partial read, witness seen
+		6: modelcases.ExpectUndecided, // partial read, counterexample does not settle a confirms contract
+	}
+	if len(report.RelationDatasets) != 1 || len(report.RelationDatasets[0].Cases) < 7 {
+		t.Fatalf("datasets = %+v", report.RelationDatasets)
+	}
+	for index, expected := range want {
+		if got := report.RelationDatasets[0].Cases[index].Expectations[0].Expected; got != expected {
+			t.Fatalf("case %d expects %s, want %s", index, got, expected)
+		}
+	}
+	if report.Verification.Disagrees != 0 {
+		t.Fatalf("verification disproved a row expectation: %+v", report.Findings)
+	}
 }

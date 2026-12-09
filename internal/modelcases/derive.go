@@ -263,6 +263,11 @@ func derivePlans(facts workspaceFacts, data semantic.Data, fields []field, opera
 			// record cannot state their answer.
 			continue
 		case semantic.ValidationOperator:
+			if rule.Relation != "" {
+				// A row-scoped operator rule is generated as a relation case;
+				// the single-record phase must not also count it.
+				continue
+			}
 			deriveOperator(plan, byAttribute, facts, &findings)
 		default:
 			plan.reason = fmt.Sprintf("the rule kind %q has no derivation in this generator", rule.Kind)
