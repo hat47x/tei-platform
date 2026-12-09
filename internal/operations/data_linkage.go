@@ -44,7 +44,13 @@ type DataLinkageSurface struct {
 	Effect        string `json:"effect"`
 	// Application is the application whose linkage is read. It is empty when
 	// every application in the World was read.
-	Application      string `json:"application,omitempty"`
+	Application string `json:"application,omitempty"`
+	// ApplicationFound states whether the requested application ID is declared
+	// in the Workspace. It is absent when no filter was given. With a filter it
+	// is always present: false means the name is not declared, so an empty
+	// document reads as "nothing was narrowed to" rather than "this
+	// application declares no linkage here".
+	ApplicationFound *bool  `json:"applicationFound,omitempty"`
 	WorldFingerprint string `json:"worldFingerprint,omitempty"`
 	ModelRevision    string `json:"modelRevision,omitempty"`
 	// Links lists one entry per (alias, Data) pair the application declares.
@@ -191,6 +197,11 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 	mappings := persistenceIndex(world)
 	declaredData := semanticDataIndex(world)
 	owners := attributeOwners(world)
+
+	if applicationFilter != "" {
+		found := ApplicationDeclaredInWorld(world, core.CanonicalID(applicationFilter))
+		out.ApplicationFound = &found
+	}
 
 	applications := append([]application.Application(nil), world.Applications...)
 	sort.Slice(applications, func(i, j int) bool { return applications[i].ID < applications[j].ID })
