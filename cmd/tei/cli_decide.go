@@ -312,17 +312,17 @@ type decisionPredecessorReport struct {
 
 func decisionPredecessorEvidence(predecessor workspace.DecisionPredecessorAnswer) decisionPredecessorReport {
 	report := decisionPredecessorReport{
-		Operator:  string(predecessor.Operator),
-		Outcome:   string(predecessor.Inference.Outcome),
-		Row:       predecessor.Inference.Row,
-		Answer:    predecessor.Inference.Answer,
-		Input:     predecessor.Input,
-		Offered:   predecessor.Offered,
-		Rows:      predecessor.Inference.Rows,
-		Missing:   predecessor.Inference.Missing,
-		Unread:    predecessor.Inference.Unread,
-		Reasons:   decideReasonReports(predecessor.Inference.Reasons),
-		CycleCut:  predecessor.CycleCut,
+		Operator: string(predecessor.Operator),
+		Outcome:  string(predecessor.Inference.Outcome),
+		Row:      predecessor.Inference.Row,
+		Answer:   predecessor.Inference.Answer,
+		Input:    predecessor.Input,
+		Offered:  predecessor.Offered,
+		Rows:     predecessor.Inference.Rows,
+		Missing:  predecessor.Inference.Missing,
+		Unread:   predecessor.Inference.Unread,
+		Reasons:  decideReasonReports(predecessor.Inference.Reasons),
+		CycleCut: predecessor.CycleCut,
 	}
 	for _, earlier := range predecessor.Predecessors {
 		report.Predecessors = append(report.Predecessors, decisionPredecessorEvidence(earlier))

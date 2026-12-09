@@ -57,7 +57,7 @@ func TestDecideScopedRejectsUnqualifiedAndUnknownAddresses(t *testing.T) {
 	root := multihopCLIWorkspace(t)
 	for _, key := range []string{"purchase_amount", "sales.discount:purchase_amount", "sales.unknown:purchase_amount"} {
 		var out bytes.Buffer
-		code, err := runDecideCommandLine([]string{"-workspace", root, "-operator", "sales.discount", "-scoped", "-values", key+"=5000"}, &out)
+		code, err := runDecideCommandLine([]string{"-workspace", root, "-operator", "sales.discount", "-scoped", "-values", key + "=5000"}, &out)
 		if code == 0 || err == nil || !strings.Contains(err.Error(), key) || out.Len() != 0 {
 			t.Fatalf("%s: code=%d err=%v out=%s", key, code, err, out.String())
 		}
