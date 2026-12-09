@@ -99,8 +99,12 @@ func pdfWithOptionsFace(document Document, options PDFOptions) ([]byte, string, 
 	}
 	sectionPages := layout.body(document, startPage)
 	if options.Book {
+		// The index is laid before the contents is written, so the contents
+		// can name the page the index starts on. The file's page order is
+		// unchanged: the pages the contents reserves are held apart from the
+		// page list, and the assembly inserts them after the cover.
+		layout.writeIndexPage(document, tocPages)
 		layout.writeTableOfContents(document, sectionPages, tocPages)
-		layout.writeIndexPage(document)
 		layout.writeColophon(document)
 	}
 	bytes, err := layout.bytes(document)
@@ -130,8 +134,16 @@ type pdfLayout struct {
 	page          *pdfPage
 	pages         []*pdfPage
 	y             float64
-	toc           *pdfPage
-	tocEntries    []tocEntry
+	// tocs holds the pages the contents reserves, in the order the reader
+	// sees them. The layout lays them after the body and the index, so the
+	// contents can name the pages those carry; the assembly holds them apart
+	// from the page list and inserts them after the cover.
+	tocs       []*pdfPage
+	tocEntries []tocEntry
+	// indexStart is the reader position the first index page takes, when
+	// writeIndexPage laid one; 0 when it laid none. The contents' Index line
+	// names the page the index starts on with it.
+	indexStart int
 	// font is the caller-supplied face, when one was supplied. It is nil for the
 	// built-in Latin faces, which is the default and needs no font program.
 	font *embeddedFont
@@ -203,15 +215,27 @@ func (l *pdfLayout) cover(document Document) {
 	l.newPage()
 }
 
-func (l *pdfLayout) writeIndexPage(document Document) {
+// writeIndexPage lays the book's index: the terms the body carries and the
+// pages a reader finds them on.
+//
+// tocPages is the number of pages the contents reserves. The pages the index
+// names are reader positions, counted from the cover: the pages the contents
+// reserves sit between the cover and the body, so every body page shifts by
+// them. A body that produces no terms lays no index page, and the contents
+// then has no Index line to name.
+func (l *pdfLayout) writeIndexPage(document Document, tocPages int) {
 	entries := BookIndexOf(document, l.bodyTexts())
 	if len(entries) == 0 {
 		return
 	}
-	offset := 1
-	if l.toc != nil {
-		offset++
-	}
+	// A body page's reader position is the cover, the pages the contents
+	// reserves, and the page's place in the body.
+	offset := 1 + tocPages
+	// The contents' Index line, when the book carries one, names the page the
+	// index starts on: the reader position the first index page takes, which
+	// is one past the pages the file will hold before it — the cover, the
+	// pages the contents reserves, and the body.
+	l.indexStart = offset + len(l.pages)
 	l.newPage()
 	l.text(pdfMargin, l.y, 16, true, false, "Index")
 	l.y -= 24
@@ -291,26 +315,73 @@ func (l *pdfLayout) tableOfContentsPageCount(document Document) int {
 
 // writeTableOfContents fills the pages reserved for the contents. They were
 // counted before the body was laid out, so the page numbers the body recorded
-// stay correct.
+// stay correct. When the body laid an index, the contents closes with the
+// Index line: the word in place of a numbered heading, and the page the index
+// starts on.
+//
+// The reserved pages are filled in order, at most perPage entry lines each:
+// the "Contents" title occupies the first page's head, and a continuation page
+// of the same contents carries no repeated title. The Index line, when the
+// book carries one, is the last entry and flows onto the last page. A contents
+// that fits one page fills one page, as the single-page layout always did.
 func (l *pdfLayout) writeTableOfContents(document Document, sectionPages map[string]int, pages int) {
 	if pages == 0 {
 		return
+	}
+	perPage := int((l.height - 2*pdfMargin) / pdfLeading)
+	if perPage <= 0 {
+		perPage = 1
 	}
 	// The numbering is computed once, from the document, and the contents and
 	// the body both use it: a reader who quotes "2. Header" and a reader who
 	// reads the contents page see the same text.
 	numbering := BookNumberingOf(document, sectionPages, pages)
-	l.toc = &pdfPage{}
-	previous := l.page
-	l.page = l.toc
-	l.y = l.height - pdfMargin
-	l.text(pdfMargin, l.y, 16, true, false, "Contents")
-	l.y -= 24
+	// The entry lines the contents carries, in reading order: every chapter,
+	// then the Index line when the body laid one.
+	type tocLine struct {
+		heading string
+		number  string
+	}
+	lines := make([]tocLine, 0, len(numbering.Chapters)+1)
 	for _, chapter := range numbering.Chapters {
-		l.text(pdfMargin, l.y, pdfFontSize, false, false, ChapterHeading(chapter.Number, chapter.Heading))
-		number := strconv.Itoa(chapter.Page)
-		l.text(l.width-pdfMargin-l.measure(number, pdfFontSize), l.y, pdfFontSize, false, false, number)
-		l.y -= pdfLeading
+		lines = append(lines, tocLine{heading: ChapterHeading(chapter.Number, chapter.Heading), number: strconv.Itoa(chapter.Page)})
+	}
+	if l.indexStart > 0 {
+		// The index closes the contents when the body laid one: the word takes
+		// the place of a numbered heading, and the number is the page the
+		// reader finds the index on.
+		lines = append(lines, tocLine{heading: "Index", number: strconv.Itoa(l.indexStart)})
+	}
+	l.tocs = make([]*pdfPage, 0, pages)
+	previous := l.page
+	entry := 0
+	for filled := 0; filled < pages; filled++ {
+		toc := &pdfPage{}
+		l.tocs = append(l.tocs, toc)
+		l.page = toc
+		l.y = l.height - pdfMargin
+		if filled == 0 {
+			// The contents title occupies the first page's head; a
+			// continuation page carries no repeated title.
+			l.text(pdfMargin, l.y, 16, true, false, "Contents")
+			l.y -= 24
+		}
+		// Every page but the last holds at most perPage entry lines, the
+		// count the reservation spent, and the next page carries what
+		// spilled. The last page takes whatever remains, so a line the
+		// reservation counted — the Index line included — is never left
+		// undrawn, and a contents that fits one page fills that one page
+		// exactly as the single-page layout always did.
+		limit := perPage
+		if filled == pages-1 {
+			limit = len(lines) - entry
+		}
+		for count := 0; count < limit && entry < len(lines); count++ {
+			l.text(pdfMargin, l.y, pdfFontSize, false, false, lines[entry].heading)
+			l.text(l.width-pdfMargin-l.measure(lines[entry].number, pdfFontSize), l.y, pdfFontSize, false, false, lines[entry].number)
+			l.y -= pdfLeading
+			entry++
+		}
 	}
 	l.page = previous
 }
@@ -666,10 +737,11 @@ func (l *pdfLayout) bytes(document Document) ([]byte, error) {
 	}
 
 	// The contents pages were reserved before the body, so the page order in
-	// the file is cover, contents, body.
-	ordered := make([]*pdfPage, 0, len(l.pages))
-	if l.toc != nil {
-		ordered = append(ordered, l.pages[0], l.toc)
+	// the file is cover, the contents' pages in order, body.
+	ordered := make([]*pdfPage, 0, len(l.pages)+len(l.tocs))
+	if len(l.tocs) > 0 {
+		ordered = append(ordered, l.pages[0])
+		ordered = append(ordered, l.tocs...)
 		ordered = append(ordered, l.pages[1:]...)
 	} else {
 		ordered = append(ordered, l.pages...)

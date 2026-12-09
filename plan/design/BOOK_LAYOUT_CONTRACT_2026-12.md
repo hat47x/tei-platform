@@ -1,4 +1,4 @@
-# 書籍版面の契約（2026-12-09）
+﻿# 書籍版面の契約（2026-12-09）
 
 - **状態**：実装済みの契約を一つの設計としてまとめる文書。章番号・頁番号・目次・索引・奥付・継続の各契約と、それらを一走りの版面計算から答える契約が動く。索引の**印字**、前付・柱、複数文書を束ねる判断は未実装。
 - **対象**：#3815（確定データからの多媒体発行）の書籍版面、#1130（帳票・バッチの標準Capability）
@@ -58,12 +58,13 @@
 | 前巻の最終章から次巻の章番号が続き、空の巻は進めない | `TestContinuationCarriesTheChapterSequence`、`TestAnEmptyVolumeDoesNotAdvanceTheSequence`、`TestLastChapterIsWhatTheNextVolumeContinuesFrom` |
 | 予測が実ファイルと同じ頁数と章の開始頁を返す | `TestPlanLayoutPredictsTheRenderedPageCount`、`TestPlanLayoutNamesTheChaptersInOrder`、`TestPlanLayoutCarriesAContinuation`、`TestPlanLayoutAgreesWithTheContract` |
 | `-report-book`が表紙・目次・本文を作り、頁の並びを持たない媒体は拒否する | `TestViewPDFBookAddsACoverAndContents`、`TestReportBookIsRefusedForXLSX` |
+| 目次がIndex行で索引の開始頁を約束し、章の頁番号をずらさない | `TestRenderedBookContentsListTheIndex`、`TestTheIndexLineDoesNotShiftTheChapters` |
 
 **未確認**：生成したPDFを実プリンタと実閲覧器で出したときの版面一致、実業務データでの頁の割付け。これらは実Consumerの受領であり、この文書の主張に含めない。
 
 ## 4. 次の段階
 
-1. **索引の印字は未実装。** `BookIndexOf`が答えを用意しても、PDFは索引の頁をまだ組まない。索引を頁として組み込むとき、目次の頁数の計算（`tableOfContentsPageCount`）に索引の頁数も含め、本文の頁番号をずらさない必要がある。
+1. ~~索引の印字は未実装~~ **動く。** 書籍版面は、本文の後・奥付の前に索引の頁を組む（#7857）。索引が列挙するのは**本文**の語であり、索引自身を索引しない。索引の頁は本文の後に続くので、本文の頁番号はずれない（`tableOfContentsPageCount`が予約するのは目次自身の頁だけ）。**目次は索引の開始頁を載せる**：章の行に続けて`Index`と開始頁を章と同じ様式で印字する（索引の頁を組んだ後に目次を書くので、開始頁が分かってから目次が書かれる）。索引の項目を持たない本は索引の頁も`Index`行も載せない。
 2. **索引の語彙は全語である。** 出現が多すぎる語の抑制、見出し語の取捨、業務語彙との対応は未実装で、今は文書の全語が載る。取り捨ての規則は業務の判断を含むので、宣言されてから入れる。
 3. **前付・柱・ノンブルの形式は未実装。** 表紙・目次・奥付のほかに、版（edition）の記録や半表紙などの要素は、利用場面が現れてから契約に加える。
 4. **複数文書を一冊へ束ねる判断は未決。** 継続は巻から巻への連番を受け渡すが、複数の文書を一巻に束ねるときの章の付き方（文書ごとに1から振り直すか、通しで振るか）は、束ねる側の判断が現れてから決める。束ね方を契約が勝手に決めない。
