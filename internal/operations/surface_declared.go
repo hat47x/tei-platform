@@ -145,23 +145,27 @@ func resolveDeclaredPattern(
 			// The command names a procedure that is not declared. The named
 			// subject is the capability, which §3 of the design admits as a
 			// business procedure target; no data is invented for it.
-			return []patternCandidate{{
-					kind: "command", target: pattern.Capability,
-				}}, []patternProblem{{
-					target: string(pattern.Capability), kind: "command", reason: "missing-input",
-					detail: "capability " + string(pattern.Capability) + " is not declared",
-				}}
+			// The candidate and the problem are built as variables first, so
+			// the composite literals have one spelling every gofmt agrees on:
+			// a return of two nested literals is indented differently by
+			// go1.26 and go1.27, and the file must not depend on which ran.
+			candidate := []patternCandidate{{kind: "command", target: pattern.Capability}}
+			problem := []patternProblem{{
+				target: string(pattern.Capability), kind: "command", reason: "missing-input",
+				detail: "capability " + string(pattern.Capability) + " is not declared",
+			}}
+			return candidate, problem
 		}
 		if capability.Effect == nil {
 			// A read-only command has no derived write operation to replace. The
 			// rule never adds an effect to make the link appear.
-			return []patternCandidate{{
-					kind: "command", target: pattern.Capability,
-				}}, []patternProblem{{
-					target: string(pattern.Capability), kind: "command", reason: "out-of-scope",
-					detail: "pattern " + string(pattern.ID) + ": capability " +
-						string(pattern.Capability) + " declares no effect, so no derived write operation exists to replace",
-				}}
+			candidate := []patternCandidate{{kind: "command", target: pattern.Capability}}
+			problem := []patternProblem{{
+				target: string(pattern.Capability), kind: "command", reason: "out-of-scope",
+				detail: "pattern " + string(pattern.ID) + ": capability " +
+					string(pattern.Capability) + " declares no effect, so no derived write operation exists to replace",
+			}}
+			return candidate, problem
 		}
 		var kind string
 		switch capability.Effect.Kind {
@@ -170,13 +174,13 @@ func resolveDeclaredPattern(
 		case semantic.DataEffectUpdate:
 			kind = "update"
 		default:
-			return []patternCandidate{{
-					kind: "command", target: pattern.Capability,
-				}}, []patternProblem{{
-					target: string(capability.Effect.Data), kind: "command", reason: "out-of-scope",
-					detail: "pattern " + string(pattern.ID) + ": effect " + string(capability.Effect.Kind) +
-						" has no standard operation in this rule",
-				}}
+			candidate := []patternCandidate{{kind: "command", target: pattern.Capability}}
+			problem := []patternProblem{{
+				target: string(capability.Effect.Data), kind: "command", reason: "out-of-scope",
+				detail: "pattern " + string(pattern.ID) + ": effect " + string(capability.Effect.Kind) +
+					" has no standard operation in this rule",
+			}}
+			return candidate, problem
 		}
 		return []patternCandidate{{
 			kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
