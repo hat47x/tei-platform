@@ -28,15 +28,17 @@ var relationSet = map[string]bool{
 // when it does not. It is used by the contract self-description so a consumer
 // reads the same mapping the checks use.
 var gapForFacet = map[string]string{
-	"unit":      GapUnitFacet,
-	"scale":     GapScaleFacet,
-	"namespace": GapNamespaceFacet,
-	"crs":       GapCRSFacet,
-	"dimension": GapDimensionFacet,
-	"timeAxes":  GapTimeAxisFacet,
-	"key":       GapKeyEqualityFacet,
-	"arity":     GapArityFacet,
-	"presence":  GapPresenceFacet,
+	"unit":            GapUnitFacet,
+	"scale":           GapScaleFacet,
+	"namespace":       GapNamespaceFacet,
+	"crs":             GapCRSFacet,
+	"dimension":       GapDimensionFacet,
+	"timeAxes":        GapTimeAxisFacet,
+	"key":             GapKeyEqualityFacet,
+	"arity":           GapArityFacet,
+	"presence":        GapPresenceFacet,
+	"solverStatus":    GapSolverStatusFacet,
+	"designStructure": GapDesignStructureFacet,
 }
 
 // Check judges every case.
@@ -175,6 +177,12 @@ func checkDeclaredFacets(e *evaluation, c Case) {
 	if needsPresence(c.Structure.Family) && len(f.Presence) == 0 {
 		e.gapWith(GapPresenceFacet, "the family distinguishes missing from null and no presence is declared")
 	}
+	if needsSolverStatus(c.Structure.Family) && f.SolverStatus == "" {
+		e.gapWith(GapSolverStatusFacet, "the family distinguishes feasible, optimal, infeasible and unknown and no solver status vocabulary is declared")
+	}
+	if needsDesignStructure(c.Structure.Family) && f.DesignStructure == "" {
+		e.gapWith(GapDesignStructureFacet, "the family distinguishes a designed experiment from a combination enumeration and no design structure is declared")
+	}
 	if needsStateSpace(c.Structure.Family) && f.StateSpace == "" {
 		e.gapWith(GapStateMachineFacet, "the family carries state and no state space is declared")
 	}
@@ -233,6 +241,22 @@ func needsStateSpace(family string) bool {
 // no presence cannot say what an absent reading meant.
 func needsPresence(family string) bool {
 	return family == "statistics"
+}
+
+// needsSolverStatus reports whether the family carries solver runs whose
+// result must be classified as feasible, optimal, infeasible or unknown. A
+// solver descriptor that declares no status vocabulary cannot say whether a
+// returned value is a proven optimum or merely a feasible point.
+func needsSolverStatus(family string) bool {
+	return family == "solver"
+}
+
+// needsDesignStructure reports whether the family carries designed
+// experiments whose structure must be told apart from a bare combination
+// enumeration. A DOE descriptor that declares no design structure cannot say
+// whether the runs were randomized, blocked or replicated.
+func needsDesignStructure(family string) bool {
+	return family == "doe"
 }
 
 func needsPurity(family string) bool {
