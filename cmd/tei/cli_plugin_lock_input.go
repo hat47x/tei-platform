@@ -25,7 +25,10 @@ func decodePluginLockFile(path string) (plugin.Lock, error) {
 	if err != nil {
 		return plugin.Lock{}, err
 	}
+	return decodePluginLockBytes(path, raw)
+}
 
+func decodePluginLockBytes(path string, raw []byte) (plugin.Lock, error) {
 	// Decode the top level once, both to choose the documented shape and to
 	// refuse a second JSON document. json.Unmarshal rejects trailing values,
 	// unlike a single Decoder.Decode call.

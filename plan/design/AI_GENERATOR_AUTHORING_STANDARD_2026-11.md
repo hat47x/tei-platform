@@ -296,6 +296,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **利用者向けの発行入口（[#7260](https://github.com/hat47x/tei-platform/pull/7260)）。** `tei target` は、生成した規則と入力記録の指紋、発行物、前回との差分を報告する。[#7336](https://github.com/hat47x/tei-platform/pull/7336) で通常発行と `-atomic` の両経路に共通の発行前検証を適用した。`-build` を使うと、発行するGoのパスと指紋をビルド依存記録とも照合する。`-atomic` は一式を準備してからディレクトリを切り替える。切替の途中では同じ出力先が一時的に存在しない場合がある。過去の発行を引き続き参照する利用者には、世代ごとに固定した発行先を使う。読み手が途切れずに同じ世代を参照し続けられる切替の条件は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検収する。
 
+**組込み C99 生成器の実行物を照合する試作（#5774）。** Linux の `tei target -target c -generator-lock <file>` で、Plugin Lock v4 の `generationInputs` にある `generator-executable` ピンを使用する。ピンの `id` は `tei/target-generator-c`、`version` は生成器の版、`digest` は対象となる CLI バイナリの SHA-256（`sha256:` 付き）を指定する。起動済みプロセスに対応する実行物を `/proc/self/exe` から読み、ピンの欠落や不一致、実行物を確認できない場合は Workspace の読み込み前に停止する。成功時は、照合に使用したロックファイルの生バイトの指紋を `lock`、実行物の指紋を `externalInputs` に記録する。照合の対象は実行物一件であり、方式セット、外部 Workspace、コンパイラを含む入力全体の固定や、CLI 自体の起動前の認可は別途検収する。
+
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
 
 **関係一意規則の検収（#4553、設計案）。** 公開mainは、`relation-unique` のC99生成とWorkspaceから規則を渡す参照CLIを持つ。評価器と生成Cは、手書きの [共有期待表](../../internal/codegen/uniqueexpectations/table.go) に照らして検証している。[#7449の統合後の確認](https://github.com/hat47x/tei-platform/issues/4553#issuecomment-7475518581)

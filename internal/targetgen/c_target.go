@@ -21,6 +21,9 @@ import (
 // of the Go target.
 const CGeneration = "tei/target-generator-c"
 
+// CGenerationVersion identifies the built-in C generator in input records.
+const CGenerationVersion = "1.0.0"
+
 // CApplication is one generated C bundle, before anything writes it. It
 // carries the same record discipline as the Go application: what the
 // generation read (Input) and what it wrote (Files).
@@ -68,7 +71,7 @@ func GenerateC(opts Options) (CApplication, error) {
 
 	recordOptions := inputrecord.Options{
 		Root:      opts.Root,
-		Generator: record.GeneratorPin{ID: CGeneration, Version: "1.0.0"},
+		Generator: record.GeneratorPin{ID: CGeneration, Version: CGenerationVersion},
 		Target:    record.TargetPin{Language: "c", Package: input.Prefix},
 		Commit:    opts.Checkout.Commit,
 		Changes:   opts.Checkout.Changes,
