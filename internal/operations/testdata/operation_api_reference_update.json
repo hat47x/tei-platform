@@ -35,7 +35,9 @@
             "x-tei-attribute": "sales.order.order_id",
             "x-tei-type": "sales.order_id",
             "x-tei-storage": "int64",
-            "x-tei-column": "order_id"
+            "x-tei-column": "order_id",
+            "x-tei-editable": false,
+            "x-tei-editability-reason": "the business key identifies the row; an update does not change it"
           },
           "status": {
             "type": "string",
