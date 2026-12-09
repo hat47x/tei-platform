@@ -576,7 +576,7 @@ jobs:
           # suite is selected.
           go test -count=1 -timeout 10m ./internal/concern/... ./tools/reference-concern-chain/
 
-      - name: 横断関心チェーンの回帰試験（R1〜R6）
+      - name: 横断関心チェーンの回帰試験（R1〜R6・B1〜B3）
         shell: bash
         run: |
           set -euo pipefail
@@ -584,7 +584,7 @@ jobs:
           # The Owner Proxy Review regression tests. They are synthetic (no
           # database), but this step runs them by name so the job log states
           # that the new tests executed, not only that the package compiled.
-          go test -count=1 -v -timeout 10m -run '^TestR[1-6]' \
+          go test -count=1 -v -timeout 10m -run '^Test(R[1-6]|B[1-3])' \
             ./internal/concern/... | tee -a "$log"
 
       - name: 横断関心チェーンの実PostgreSQL取引を検証
@@ -716,6 +716,9 @@ jobs:
             'TestR4BeginThatReturnsNoTransactionIsRefusedBeforeTheOperation'
             'TestR5ANonEmptyPlanWithNoOperationReturnsEveryNotReachedRecord'
             'TestR6AnUncertainBusinessRejectionFromARequiredObserverIsStillTechnical'
+            'TestB1ATypedNilSinkIsRefusedByEveryCommandComposition'
+            'TestB2TheEngineRefusesATransactionHidByTheWrapper'
+            'TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard'
             'TestTheCapstoneCommitsAllConcernsOnARealTransaction'
             'TestTheCapstoneWritesNoRowWhenAuthenticationRefuses'
             'TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored'

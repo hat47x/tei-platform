@@ -100,8 +100,11 @@ func (g Guard) Handle(ctx context.Context, operation concern.Operation) (concern
 		// invite a resend the caller must not make, so the retry policy and the
 		// effect-unknown marker are carried through. The Kind stays technical:
 		// an incomplete judgement is not a business decision.
-		retry := failure.NotRetryable
-		effectUnknown := false
+		// An unclassified adapter failure leaves the judgement in an unknown
+		// state. Fail closed: carry effect-unknown and lookup-first so an
+		// optional guard stops instead of warning through an undecided check.
+		retry := failure.LookupFirst
+		effectUnknown := true
 		if classified, ok := failure.AsFailure(err); ok {
 			retry = classified.Retryable()
 			effectUnknown = classified.HasEffectUnknown() || classified.Retryable() == failure.LookupFirst

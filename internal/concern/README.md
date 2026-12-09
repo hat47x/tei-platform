@@ -82,24 +82,24 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - 通知はoutboxへの記録まで。実配送（SMTP・webhook・ブローカ）、受領ACK、再送、宛先・本文の資格は未接続
 - 取引分離レベル・並行書込み・行ロック・複数接続の競合は未観測
 - 取引に参加しない操作（自分のpoolで書く操作）を検出できない。
-- 実PostgreSQLの試験は行の可視性を観測する。Commitの耐久性（電源断・fsync）、制約の執行、RLS、分散取引、複数接続の競合は観測していない
+- 実PostgreSQLの**限定試験**は行の可視性を観測する。Commitの耐久性（電源断・fsync）、制約の執行、RLS、分散取引、複数接続の競合は観測していない
 - **責任境界**: `Result.Operation`は操作の同一性だけを持ち、宣言入力の値は**基盤が**載せない（Readsの直接非保持は基盤の責務）。一方、Handlerが`Observation.Message`／`Code`／返したエラーの文言へ書いた内容はRecordへ記録される。基盤はSecretを検出・除去しないため、**Handler（その内容のOwner）が秘密を載せない責任**を持つ。
 - 計画が宣言していない操作は、その計画の対象ではない。貢献の不在は関心の充足の証拠ではない
-- 通知の実配送、計測の外部送出、実PostgreSQLでの取引参加は**未接続**。試験は合成の入出力で契約を固定する
-- 統合：PR [#8001](https://github.com/hat47x/tei-platform/pull/8001)（merge `0061963f9`、main健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は success）。統合後のOwner Proxy Review（[#1119](https://github.com/hat47x/tei-platform/issues/1119)）の指摘に対する補強を本READMEの記述に反映した
+- 通知の実配送、計測の外部送出、**製品経路での**実PostgreSQL取引参加は**未接続**。限定された実DB試験（行の可視性）は動くが、製品結線・分離レベル・並行制御・取引外書き込み検出は未確認。試験は合成の入出力で契約を固定する
+- 統合：PR [#8001](https://github.com/hat47x/tei-platform/pull/8001)（merge `0061963f9`、main健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は success）。統合後のOwner Proxy Review（[#1119](https://github.com/hat47x/tei-platform/issues/1119)）の指摘（R1〜R7）と再レビューのB1〜B3に対する補強を、PR [#8149](https://github.com/hat47x/tei-platform/pull/8149) のブランチで本READMEに反映した
 
 ## 試験
 
 - `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定、型付きnil Handler）、取引前提検査、取引を返さないBegin（nil・型付きnil）の拒否、保護対象なしでも全not-reached記録を返すこと、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗（記録失敗は独自の技術的失敗としてLookupFirst）、Delivery語彙とその不確実性の継承、Resultが入力値を運ばないこと、時計注入による計測
-- `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言・**必須記録+Sink欠落**の合成拒否（WrapInvoker／Compose／直接Executor）、型付きnil Executorの拒否
-- `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須、認可宣言の拒否、**取引文脈のフック本体への転送**、型付きnil本体の拒否、宣言済み結末名への拒否写像（語彙外は既存Runnerが拒否、効果不明は写像しない）、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
+- `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言・**必須記録+Sink欠落（通常nil・型付きnil）**の合成拒否（WrapInvoker／Compose／直接Executor）、型付きnil Executorの拒否、**取引adapterがnil/型付きnilの取引をwrapperに隠さないこと**（Base/Commit/Rollback=0で拒否、Commit/Rollbackの防御）
+- `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須（通常nil・型付きnil）、認可宣言の拒否、**取引文脈のフック本体への転送**、型付きnil本体の拒否、**Newを経ない直接構築でも実行前に同じ検査**、宣言済み結末名への拒否写像（語彙外は既存Runnerが拒否、効果不明は写像しない）、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
 - `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
 - `internal/concern/commandwrap` の capstone: **同一の既存`command.Invoker`に7関心を同時適用**する試験（合成と実PostgreSQL）。認証（既存legacyauth adapter）→検査→取引→監査（jsonl sink）→通知（outbox）→計測。独立接続で確定行を確認し、監査ファイルとoutboxを読み、認証拒否では取引開始0回・行0・outbox 0、必須監査記録の保存失敗でもCommit済みの行は残る（`CONCERN_RECORD_FAILED`を原因鎖に残す）
 - `internal/concern/notifyoutbox`:  queue・Deliveryの区別・append失敗・破損行・Engine経由の記録
 - `internal/concern/commandwrap`: `Compose`組成検査（二重取引・取引不在）
 - `internal/concern/pgunit`: 実PostgreSQL取引のCommit/Rollback/Guard拒否/観測失敗/取引不在の拒否（独立接続で行を照合）
-- `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成
+- `internal/concern/securityguard`: 既存`security.authenticate`／`security.authorize` Adapterの委譲（許可・拒否・判断不能・入力投影不能・結果契約不一致）、未分類のadapter失敗を効果不明・LookupFirstとしてfail-closedに扱い任意Guardを警告で通さないこと、Adapter失敗の不確実性引継ぎ、`reference/legacy-auth`fixtureでの実Adapter統合（通常・誤Credential・ロック済みaccount・認可拒否）とEngine合成
 
 ```bash
 go test ./internal/concern/... ./tools/reference-concern-chain/
