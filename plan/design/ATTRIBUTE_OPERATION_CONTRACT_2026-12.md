@@ -39,14 +39,38 @@
 6. **検査**：操作の前提規則のうち、属性を**制約する**ものと、属性の値を**読む**もの（`Compared`・`GroupBy`）を、規則ID・Kind・Roleつきで並べる。操作が前提にしない規則は載せない（操作契約が選択の正本）。
 7. **関連更新**：所有Dataの関係のうち、属性を source key に使うものを、関係ID・対象・多重度・`on-delete` と、その**宣言状態**つきで運ぶ。on-delete は「関連行の削除に対する振る舞い」であり、**更新に対する振る舞いではない**。だから更新の政策を on-delete から読み替えない。
 
+### 3.1 理由コード（閉じた集合）
+
+`state` は機械可読な状態、`reasonCode`（複数ありうる欄は `reasonCodes`）は「**どの宣言が無いか**」を表す閉じたコードである。自由文の `reason` は人向けであり、Consumerは散文ではなくコードで分岐する（散文の言い換え・翻訳で分岐が壊れない）。`not-declared` の意味は変えない（「禁止」「該当なし」ではない）。
+
+<!-- tei: attribute-reason-codes -->
+| コード | 意味 |
+| --- | --- |
+| `no-value-clause` | `value` 句が無い（初期値の宣言が無い） |
+| `no-derivation-declaration` | 値を計算で導出する宣言が無い |
+| `no-requirement-declaration` | 属性・操作入力・業務キーのどれも値を要求していない |
+| `immutable-attribute` | 属性が `immutable` を宣言している |
+| `read-operation-writes-nothing` | read操作は何も書かない |
+| `business-key-not-an-edit` | 業務キーは行を識別し、更新で変えない |
+| `no-update-scope` | 操作契約が更新範囲を導出していない |
+| `attribute-not-in-update-scope` | 属性が導出済み更新範囲に無い |
+| `no-value-vocabulary` | 宣言型が値の語彙を持たない |
+| `no-max-length` | 属性が `max-length` を宣言していない |
+| `no-check-rule` | 操作の前提規則がこの属性を名指さない |
+| `no-relation-key` | どの関係もこの属性をkeyに使っていない |
+| `no-on-delete-policy` | 関係はkeyを使うが `on-delete` を宣言していない |
+<!-- /tei: attribute-reason-codes -->
+
+コードを足す・改名するときは、この表・`AttributeReasonCodes()`・コード集合の独立Expectedを**同じ変更**で更新する。追加のみなら `attribute-contract/v0` のままとし、`state` と `not-declared` の意味は変えない。
+
 ## 4. 消費者の適用
 
 | 消費者 | どのように読むか | 適用規則 |
 | --- | --- | --- |
 | GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連更新を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま |
 | CLI | `tei operation-form`（フォームJSON）・`tei operation-contract`（契約JSON）・`tei operation-api`（API文書）が、いずれも同じ契約値を出力する | CLIは新しい導出を持たない。`operation-form` のフィールドは契約のfacetを重複して運ぶが、**値は契約と同一**（一致を試験で固定） |
-| API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-related-updates` 拡張 | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
-| 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`relatedUpdates` を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す |
+| API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-related-updates` 拡張。加えて `x-tei-operation.attributeContract` に**契約のfacetをそのまま**（由来と同じ `state`・`reasonCode(s)` で）載せる | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
+| 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`relatedUpdates` と、`attributeContract`（契約のfacetをそのまま）を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す。Consumerは `attributeContract` の理由コードで分岐する |
 
 **`not-declared` を空で表さない。** フォーム・契約JSON・API拡張は状態 (`state`) と理由 (`reason`) を運び、APIは表現できない項目を `unresolved` に計上する。読み手が「空配列＝選択肢なし」「false＝禁止」と読む経路を残さない。
 
@@ -58,6 +82,7 @@
 - `attribute-contract-is-not-execution-authority`
 - `initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value`
 - `not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden`
+- `reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract`
 - `related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it`
 
 すなわち：初期値は画面・APIの入力候補であり、保存値の既定でも許容値の制約でもない。関連更新の `on-delete` は宣言された意図であり、DB・Providerが強制している証拠ではない。属性契約は実行権限ではない。
