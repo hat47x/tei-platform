@@ -57,9 +57,10 @@ func TestCombinedWebTargetRefusesAnInvalidWorkspaceBeforeBinding(t *testing.T) {
 	}
 }
 
-// The standard hostEffect re-reads the legacy authorization file right before
-// each state change, so a revocation written between two submits is honoured
-// without a restart.
+// Every authorization decision re-reads the legacy authorization file, so a
+// grant or a revocation written after start applies on the next submit without
+// a restart. At the effect, a denial stays a business outcome and only an
+// unreadable file is HOST_EFFECT_GRANT_UNAVAILABLE.
 func TestStandardHostEffectHonoursARevocationWithoutRestart(t *testing.T) {
 	loaded, err := workspace.Load(referenceWorkspacePath(t))
 	if err != nil {
@@ -70,51 +71,96 @@ func TestStandardHostEffectHonoursARevocationWithoutRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	authorizationPath := filepath.Join(t.TempDir(), "authorization.json")
-	if err := os.WriteFile(authorizationPath, original, 0o644); err != nil {
-		t.Fatal(err)
+	write := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(authorizationPath, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// withRules writes the original file with its rules passed through edit.
+	withRules := func(edit func([]any) []any) []byte {
+		t.Helper()
+		var rule map[string]any
+		if err := json.Unmarshal(original, &rule); err != nil {
+			t.Fatal(err)
+		}
+		rule["rules"] = edit(rule["rules"].([]any))
+		data, err := json.Marshal(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	withoutSubmit := withRules(func(rules []any) []any {
+		var kept []any
+		for _, entry := range rules {
+			if entry.(map[string]any)["action"] != "execute" {
+				kept = append(kept, entry)
+			}
+		}
+		return kept
+	})
+	write(original)
 	runner, err := newReferenceCommandScenarioRunner(loaded.World, legacyFixturePath(t, "users.json"), authorizationPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	submit := func() commandScenarioResult {
+	standard := runner.hostEffect
+	submit := func(login, credential string) (commandScenarioResult, error) {
 		t.Helper()
-		result, _ := runner.RunCommand(context.Background(), commandScenarioInput{
-			LoginID: "legacy-order-editor", Credential: "editor-secret",
-			From: "2026-09-18T08:30:00Z", RowIndex: 0,
+		return runner.RunCommand(context.Background(), commandScenarioInput{
+			LoginID: login, Credential: credential, From: "2026-09-18T08:30:00Z", RowIndex: 0,
 		})
-		return result
 	}
-	if result := submit(); result.Stage != "completed" {
-		t.Fatalf("an authorized submit did not complete: stage=%s", result.Stage)
-	}
-
-	// Revoke the submit permission in the file the server was started with.
-	var rule map[string]any
-	if err := json.Unmarshal(original, &rule); err != nil {
-		t.Fatal(err)
-	}
-	var kept []any
-	for _, entry := range rule["rules"].([]any) {
-		if entry.(map[string]any)["action"] != "execute" {
-			kept = append(kept, entry)
+	denied := func(name string, result commandScenarioResult, err error) {
+		t.Helper()
+		if err != nil || result.Stage != "authorization-denied" || result.Command != nil || result.Observation != nil {
+			t.Fatalf("%s: not a business denial without effect: stage=%s err=%v", name, result.Stage, err)
 		}
 	}
-	rule["rules"] = kept
-	revoked, err := json.Marshal(rule)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(authorizationPath, revoked, 0o644); err != nil {
-		t.Fatal(err)
+	if result, err := submit("legacy-order-editor", "editor-secret"); err != nil || result.Stage != "completed" {
+		t.Fatalf("an authorized submit did not complete: stage=%s err=%v", result.Stage, err)
 	}
 
-	result, err := runner.RunCommand(context.Background(), commandScenarioInput{
-		LoginID: "legacy-order-editor", Credential: "editor-secret",
-		From: "2026-09-18T08:30:00Z", RowIndex: 0,
-	})
-	if err == nil || !strings.Contains(err.Error(), "HOST_EFFECT_GRANT_UNAVAILABLE") || result.Stage != "host-effect-grant-denied" {
-		t.Fatalf("a revoked submit was not refused at the effect: stage=%s err=%v", result.Stage, err)
+	// Revoked in the file the server was started with, between two submits.
+	write(withoutSubmit)
+	result, err := submit("legacy-order-editor", "editor-secret")
+	denied("revoked between submits", result, err)
+
+	// Revoked between the first check and the effect: the standard hostEffect denies.
+	runner.hostEffect = func(ctx context.Context, subjectID, resourceID string) error {
+		write(withoutSubmit)
+		return standard(ctx, subjectID, resourceID)
+	}
+	write(original)
+	result, err = submit("legacy-order-editor", "editor-secret")
+	denied("revoked before the effect", result, err)
+
+	// Unreadable right before the effect: the grant is unavailable, not denied.
+	runner.hostEffect = func(ctx context.Context, subjectID, resourceID string) error {
+		write([]byte("{not json"))
+		return standard(ctx, subjectID, resourceID)
+	}
+	write(original)
+	result, err = submit("legacy-order-editor", "editor-secret")
+	if err == nil || !strings.Contains(err.Error(), "HOST_EFFECT_GRANT_UNAVAILABLE") ||
+		result.Stage != "host-effect-grant-denied" || result.Command != nil {
+		t.Fatalf("an unreadable file was not HOST_EFFECT_GRANT_UNAVAILABLE: stage=%s err=%v", result.Stage, err)
+	}
+
+	// A grant added after start applies on the next submit.
+	runner.hostEffect = standard
+	write(original)
+	result, err = submit("legacy-order-viewer", "viewer-secret")
+	denied("viewer without the grant", result, err)
+	write(withRules(func(rules []any) []any {
+		return append(rules, map[string]any{
+			"organization_code": "SALES", "role_code": "ORDER_VIEWER",
+			"action": "execute", "resource": "order_entry.submit_order", "effect": "allow",
+		})
+	}))
+	if result, err := submit("legacy-order-viewer", "viewer-secret"); err != nil || result.Stage != "completed" {
+		t.Fatalf("a grant added after start did not apply: stage=%s err=%v", result.Stage, err)
 	}
 }
 
