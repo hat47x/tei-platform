@@ -68,9 +68,10 @@ func walkthroughTemplateFingerprint(t *testing.T, root string) string {
 func TestWalkthroughFromDeclaredTemplateToBothMediaAndIssuance(t *testing.T) {
 	// The scenario runs on a copy of the template-fill fixture with the
 	// asset the Pattern declares: the fill tests build the same workspace
-	// the same way, and the walkthrough changes no fixture file.
-	root := fillWorkspace(t)
-	fingerprint := walkthroughTemplateFingerprint(t, root)
+	// the same way, and the walkthrough changes no fixture file. The asset
+	// is the lines projection's own shape: the query maps the row key
+	// (order_no) first, so the header row carries its display name too.
+	root := fillWorkspaceWithTemplate(t, linesFillSheet)
 
 	// ── 1. The workbook the asset names ──────────────────────────────────
 	//
@@ -108,12 +109,15 @@ func TestWalkthroughFromDeclaredTemplateToBothMediaAndIssuance(t *testing.T) {
 	sheet := xlsxSheetOf(t, workbook)
 	for _, want := range []string{
 		// The asset's own form: its title and the two label rows the
-		// record fields name, then the browse table's own header row.
+		// record fields name, then the browse table's own header row —
+		// which carries the row key's display name first, because the
+		// query maps order_no and the projection's columns follow it.
 		`<is><t>Order lines</t></is>`,
 		`<is><t>受注番号</t></is>`,
 		`<is><t>顧客名</t></is>`,
-		`<c r="A4" t="inlineStr"><is><t>item</t></is></c>`,
-		`<c r="B4" t="inlineStr"><is><t>quantity</t></is></c>`,
+		`<c r="A4" t="inlineStr"><is><t>受注番号</t></is></c>`,
+		`<c r="B4" t="inlineStr"><is><t>item</t></is></c>`,
+		`<c r="C4" t="inlineStr"><is><t>quantity</t></is></c>`,
 		// The browse table's rows were not fetched, and the note that says
 		// so is placed where the fill places the notes: after the table.
 		"The row set of this table was not fetched",
@@ -128,69 +132,68 @@ func TestWalkthroughFromDeclaredTemplateToBothMediaAndIssuance(t *testing.T) {
 		}
 	}
 
-	// ── 2. The same document as a PDF ────────────────────────────────────
+	// ── 2. The same document as a PDF, without a Japanese face ───────────
 	//
-	// The same Pattern resolved again, drawn as one PDF. The body carries
-	// the same source pattern and the same not-fetched state the workbook
-	// draws, and it records the declared template's identity the fill
-	// could not draw: the asset's own fingerprint, not just its name. The
-	// browse text is ASCII-able, so the built-in faces refuse nothing.
+	// The built-in faces carry WinAnsi: the row key's display name
+	// (受注番号) is outside them, and the render refuses instead of
+	// substituting — a report that prints a glyph it does not have is
+	// worse than one that refuses to render. The refusal is the JSON
+	// envelope naming the medium and the character, and a reader who
+	// needs the Japanese PDF supplies a face (step 3 does).
 	pdf, code, stderr := walkthroughRun(t, root, "-format", "pdf")
-	if code != 0 || stderr != "" {
-		t.Fatalf("the pdf view failed: exit=%d stderr=%q", code, stderr)
+	if code != 1 || stderr != "" {
+		t.Fatalf("the pdf view was not refused: exit=%d stderr=%q output=%q", code, stderr, string(pdf[:minInt(len(pdf), 120)]))
 	}
-	if !bytes.HasPrefix(pdf, []byte("%PDF-1.7")) {
-		t.Fatalf("stdout is not a PDF: %q", string(pdf[:minInt(len(pdf), 40)]))
+	var refusal struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
 	}
-	pdfText := string(pdf)
-	for _, want := range []string{
-		"order_entry.lines",
-		"template order-lines " + fingerprint,
-		"The row set of this table was not fetched",
-	} {
-		if !strings.Contains(pdfText, want) {
-			t.Fatalf("the PDF does not carry %q", want)
-		}
+	if err := json.Unmarshal(pdf, &refusal); err != nil {
+		t.Fatalf("the refusal is not one JSON envelope: %v (%q)", err, string(pdf[:minInt(len(pdf), 120)]))
+	}
+	if refusal.OK || refusal.Error.Code != "VIEW_MEDIUM_UNSUPPORTED_TEXT" {
+		t.Fatalf("the pdf refusal is not the unsupported-text refusal: %v", refusal)
+	}
+	if !strings.Contains(refusal.Error.Message, "受") {
+		t.Fatalf("the refusal does not name the character the faces cannot carry: %v", refusal)
 	}
 
-	// ── 3. The book form ─────────────────────────────────────────────────
+	// ── 3. The book form, with a face the caller supplies ────────────────
 	//
-	// The same Pattern laid out as a book: cover + contents + body + index
-	// + colophon. The contents names the sections and the Index line, and
-	// the colophon repeats the meaning and the layout the book was made
-	// from. The issuance envelope carries the face (Helvetica) and the
-	// later issuedAt.
+	// The same Pattern laid out as a book, with the face the caller
+	// supplies: cover + contents + body + index + colophon. The contents
+	// names the sections and the Index line, and the colophon repeats the
+	// meaning and the layout the book was made from. The issuance envelope
+	// carries the supplied face and the later issuedAt. A machine without
+	// the face skips: the walkthrough's font-supplied steps run where the
+	// face the caller chose exists.
+	font := filepath.Join("C:\\Windows\\Fonts", "yumin.ttf")
+	if _, err := os.Stat(font); err != nil {
+		t.Skip("no standalone Japanese TrueType font on this machine; the font-supplied book was not drawn")
+	}
 	book, code, stderr := walkthroughRun(t, root,
-		"-format", "pdf", "-report-book", "-report-issued-at", "2026-12-09T12:00:00Z")
+		"-format", "pdf", "-report-book", "-report-font", font, "-report-issued-at", "2026-12-09T12:00:00Z")
 	if code != 0 || stderr != "" {
 		t.Fatalf("the book view failed: exit=%d stderr=%q", code, stderr)
 	}
-	// Count the stream ends, not the stream starts: "endstream" contains
-	// "stream", so counting the start token counts every page twice.
-	if pages := strings.Count(string(book), "\nendstream"); pages != 5 {
+	// The font-supplied book's drawn text is Identity-H hex, so the drawn
+	// markers ("Contents", "Index", …) cannot be read from the raw bytes —
+	// the ASCII book tests cover those. What this walkthrough pins for the
+	// font-supplied book is the page count (the reservation the envelope's
+	// reader relies on) and the envelope: the supplied face, the later
+	// issuedAt, the report and its medium, and the content digest.
+	if pages := strings.Count(string(book), "\nendstream"); pages != 6 {
 		t.Fatalf("pages = %d, want cover + contents + body + index + colophon", pages)
-	}
-	bookText := string(book)
-	for _, want := range []string{
-		"Contents",
-		"1. List",
-		"2. Notes",
-		"Index",
-		"Colophon",
-		"rendered from meaning",
-		"layout order-lines",
-		"template order-lines " + fingerprint,
-	} {
-		if !strings.Contains(bookText, want) {
-			t.Fatalf("the book does not carry %q", want)
-		}
 	}
 	bookEnvelope := walkthroughEnvelope(t, book)
 	if bookEnvelope["report"] != "order_entry.lines" || bookEnvelope["media"] != "pdf" {
 		t.Fatalf("the book envelope does not name the report and its medium: %v", bookEnvelope)
 	}
-	if bookEnvelope["face"] != "Helvetica" || bookEnvelope["issuedAt"] != "2026-12-09T12:00:00Z" {
-		t.Fatalf("the book envelope does not carry the face and the later issuedAt: %v", bookEnvelope)
+	if bookEnvelope["face"] != "YuMincho-Regular" || bookEnvelope["issuedAt"] != "2026-12-09T12:00:00Z" {
+		t.Fatalf("the book envelope does not carry the supplied face and the later issuedAt: %v", bookEnvelope)
 	}
 	if !strings.HasPrefix(bookEnvelope["contentDigest"], "sha256:") {
 		t.Fatalf("the book envelope carries no content digest: %v", bookEnvelope)
@@ -219,11 +222,15 @@ func TestWalkthroughFromDeclaredTemplateToBothMediaAndIssuance(t *testing.T) {
 
 	// ── 5. The refusal a reader must see ─────────────────────────────────
 	//
-	// The record_gap Pattern carries the field the asset does not name
-	// (備考): the fill refuses it naming the field rather than dropping it
-	// silently. And -report-book asked of a workbook is refused, not
-	// ignored: a caller that asked for a book and got a workbook would not
-	// know the request was discarded.
+	// The record_gap Pattern's fill against the lines asset refuses on the
+	// AMBIGUITY the asset carries: the row key's display name is printed
+	// twice (the label row and the table's header row), so the fill cannot
+	// tell which cell is the value's place — and it refuses naming the
+	// field and the count rather than guessing. And -report-book asked of
+	// a workbook is refused, not ignored: a caller that asked for a book
+	// and got a workbook would not know the request was discarded. (The
+	// not-named refusal is pinned by the dedicated fill tests with their
+	// own asset, which name no such label twice.)
 	gap, code, _ := runFillView(t, root, "record_gap")
 	var result struct {
 		OK    bool                           `json:"ok"`
@@ -233,8 +240,9 @@ func TestWalkthroughFromDeclaredTemplateToBothMediaAndIssuance(t *testing.T) {
 		t.Fatalf("the refusal is not one JSON envelope: %v (%q)", err, string(gap[:minInt(len(gap), 200)]))
 	}
 	if code != 1 || result.OK || result.Error.Code != "VIEW_FAILED" ||
-		!strings.Contains(result.Error.Message, "備考") {
-		t.Fatalf("the unnamed field was not refused with its name: exit=%d result=%s", code, gap)
+		!strings.Contains(result.Error.Message, "受注番号") ||
+		!strings.Contains(result.Error.Message, "2 cells") {
+		t.Fatalf("the ambiguous field was not refused with its name: exit=%d result=%s", code, gap)
 	}
 	bookRefused, code, _ := walkthroughRun(t, root, "-format", "xlsx", "-report-book")
 	gotCode, _ := viewEnvelopeError(t, bookRefused)

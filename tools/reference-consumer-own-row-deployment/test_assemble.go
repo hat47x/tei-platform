@@ -25,9 +25,10 @@ func buildHandler(
 	links identitylinkpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
 	columns *ownerpostgres.ColumnTable,
+	reads *ownerpostgres.ReadTable,
 	c config,
 ) (webcomposition.ConsumerOwnRowHandler, error) {
-	return composeHandler(links, owners, columns, c, func(webcomposition.ConsumerAuditRecord) {})
+	return composeHandler(links, owners, columns, reads, c, func(webcomposition.ConsumerAuditRecord) {})
 }
 
 // newColumnsForTest builds the column table the same way assemble does.

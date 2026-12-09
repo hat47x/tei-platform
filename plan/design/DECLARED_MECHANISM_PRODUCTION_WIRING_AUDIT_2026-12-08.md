@@ -9,6 +9,27 @@ TEI は「宣言を書けば機構が動く」形を採る。**だが機構が�
 
 既に個別には記録されている（`HOOK_OUTCOME_AND_STEP_SKIP_DECLARATION_BOUNDARY_2026-12.md` が `execution.RulePreconditions` の本番呼出し元0件を、`RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md` が `RunSequence` の未接続を書いている）。**本稿はそれを体系にし、未記録のものを名指す。**
 
+### 現在地の一覧（要約・2026-12-09、main `3d6bb44a8` 時点）
+
+本稿の全体を通して測った結果を、読む順序なしで一つの表に収める。**「到達」は `cmd/` から始まる呼出しの連鎖で確かめたもの、「未接続」は名前測定と呼出しグラフの両方が「呼ばれない」と言ったもの**（§13 の併用規則）。**「到達」は「動かした」ではない**——`-execute` を実行して効果を観測したわけではない。
+
+| 機構 | 状態 | 根拠節 |
+| --- | --- | --- |
+| `execution.RunPlanBound`（実行そのもの） | **到達**（`-execute` → `RunPlanThroughCommands` から非修飾で） | §12 |
+| `execution.RunPlanThroughCommands` | 到達（`cmd/tei/cli_run_plan.go`） | §12 |
+| `execution.PreflightRun`・`MappedRowReader` | 到達 | §8.2 |
+| 前提条件 `CombinePreconditions`・`PeriodPreconditions`・`EffectPreconditions` | 到達（CLI が渡すのはこの三つ） | §14.3 |
+| **前提条件 `RulePreconditions`・`PermissionPreconditions`** | **未接続**（無人実行の停止条件に効かない） | §14.3 |
+| `execution.GrantsFromEnvironment`（付与の取得） | 到達 | §14.3 |
+| **`execution.RequirementsFromCatalog`・`RequirementsFromWorld`** | **未接続**（使用例に並ぶ三関数のうち二つ） | §8.2・§14.2 |
+| **効果の実行機構 `RunEffect`・`Compensate`・`EffectsOutsideTransaction`** | **未接続**（`-store-dsn` が適用するのは saveunit 経由の保存であって、この機構の実行経路ではない） | §14.3 |
+| **`execution.RunStep`** | **未接続**（先行する `CapabilityStepRunner` と同じ問題を解く第二実装。設計文書に言及なし） | §12.1 |
+| **`hook.RunSequence`** | **未接続**（生きている入口は `RunBeforeChange`・`RunAfterChange`・`RunReachable`・`RunRows`） | §11.2、`HOOK_OUTCOME...:122` |
+| 欄 `EffectRule.EffectKind` | **実行層が読まない**（実行層は7欄のうち6欄を読む） | §6.3 |
+| `docs/status.md` の実行計画・効果の規則の行 | **本稿の測定で更新済み**（古い「未着手」を -execute の現在地に、機構未接続を (a) の形に） | §15 |
+
+**未接続の9件は、すべて名前測定とこの呼出しグラフの二重確認済みである**（§14 の道具と、呼出し箇所を実読した名前カウント）。**interface 経由の偽陽性はこの表には入れていない**——表の各行は個別に実読で確かめた。
+
 ## 2. 数え方（誤りやすい点）
 
 **名前だけで検索すると、散文と文字列リテラルを拾う。** 実測: `execution.Compensate` の名前は生産コードに2件当たるが、どちらも呼出しではない——`internal/failure/failure.go` の doc コメント中の語と、`internal/validation/effectrule.go` の文字列リテラル `"compensate"`（効果規則の種類名）。
@@ -542,4 +563,4 @@ CLI が `run-plan` のために組み立てる前提条件は `cmd/tei/cli_run_p
 - **§13.3 の10事例は、`internal/execution` の関数に限った。** 他のパッケージの関数で同じ検証はしていない。
 - **§13.4 の「0件を出した」は、私がこの道具を作る途中で踏んだ誤りである。** **同じ種類の誤りが他の検査にも在るとは書かない。**
 - **この文書が引用する行番号は、測定した時点の main のものである。** main が進むと行番号はずれる——**実際に `capability_step.go` の連鎖は 279-281 から 295-297 へ動いた**（他の統合が同ファイルにコードを足したため）。**行番号は場所の目安であり、引用して内容を検証するときは現行 main で読み直す。**
-- **§12.2 が「古い」と書いた `RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md` の節は、**本稿と同じ変更で**状態更新（2026-12-09）を足した**——古い本文は書いた時点の事実として残し、その後に配線の現在地を足す形である。**「古い」を「間違い」と読まない。
+- **§12.2 が「古い」と書いた `RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md` の節は、**本稿と同じ変更で**状態更新（2026-12-09）を足した**——古い本文は書いた時点の事実として残し、その後に配線の現在地を足す形である。**「古い」を「間違い」と読まない。** 同じ変更で `docs/status.md` の実行計画の行も更新した——同の行は「`execution.RunPlan` を呼ぶ本番の呼び出し元は0件のまま（未着手）」と書いたまま `-execute` の配線を載せておらず、**製品の現在地を語る文書こそ、配線のずれが最初に現れる場所**だった。効果の規則の行にも、実行機構（`RunEffect`・`Compensate`）が本番呼出し元0件であることを (a) の形で足した。
