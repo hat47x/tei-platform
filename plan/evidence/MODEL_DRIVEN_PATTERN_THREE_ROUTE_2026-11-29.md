@@ -744,6 +744,22 @@ $ TEI_TEST_POSTGRES_DSN='postgres://…/postgres?sslmode=disable' \
 | U12 OperationID 昇格 | (b) 標準昇格は見送り、receipt 経路の観測として契約面に置く | 導出操作は receipt 経路に未接続（契約が理由付きで名指し済み）。要求を満たす経路が無い今、operationIdentity: required は「空の防具」になる。U9 の採択済み方針と同じ構造 |
 | U13〜U18 宣言の置き場所 | (b) 新しいProvider契約として別に持つ（既存語彙を参照、新言語は作らない） | 宛先・host は environment ごとに値が変わる（意味と接続は粒度が違う）。実アドレスの正本は既にホスト側 catalog にある（宣言は論理IDのみ）。最初の一歩は U18 の `source: environment-grant` 解決 |
 
+### 7.30 親キーを属性列で運ぶ関係は、completeを名指せない（2026-12-09 追加）
+
+```text
+$ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification \
+      -run 'TestAttributeCarriedParentKey|TestReParentingThroughTheAttributePath' -count=1 -v
+--- PASS: TestAttributeCarriedParentKeyStaysPartialAndWhy (0.44s)
+--- PASS: TestReParentingThroughTheAttributePathBreaksACompleteClaim (0.41s)
+```
+
+**現状の測定**: `school.course.enrollments` の読み（`enrollments_of`）は受理されるSQL形（単表・等値・ORDER BY）で、`covers school.course.enrollments` を宣言している。しかし親キーは子の属性列（`school.enrollment.course_id`、persistence mapping の書込み対象）で運ばれ、Relation Storage の宣言は無い。**導出は partial を返し、理由を名指す**: 「persistence mapping school_core.enrollment does not say how school.course.enrollments is stored」。
+
+**反例（仮にcompleteを宣言したら何が破綻するか）**: 属性経路の更新が同じ列を書き替え、行を別の親へ移せる。実測では `UPDATE school_enrollments SET course_id=2` の一文で行が動き、completeを宣言していた答えは行を取りこぼしていた。**relation-owned の親キー（roster_line）には属性の書込み経路が無く、completeの答えは揺らがない**（同じ試験内で relation-owned の読みは complete と根拠を保つ）。
+
+**結論（材料）**: 属性列で親キーを運ぶ関係が complete を名指すには、「この属性には書込み経路が無い」ことを宣言が述べる必要がある。それは現状の語彙に無い別の宣言であり、足すか、completeをrelation-storage専用に保つかは所有者判断（#8027 の関連項目）。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
