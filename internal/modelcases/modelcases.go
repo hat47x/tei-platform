@@ -77,6 +77,11 @@ const (
 	FindingProcedureStepRuleWithoutCase = "PROCEDURE_STEP_RULE_WITHOUT_CASE"
 	FindingProcedureBranchNotLinked     = "PROCEDURE_BRANCH_NOT_LINKED_TO_RULE"
 	FindingProcedureMeaningNotAccepted  = "PROCEDURE_MEANING_NOT_ACCEPTED"
+	// FindingVerificationNotAsked: a derived answer was stated, but the
+	// evaluator could not be asked it (an unresolved implementation, a
+	// contract mismatch, or a reading error). The check proved nothing and is
+	// counted as not evaluated, never as an agreement.
+	FindingVerificationNotAsked = "VERIFICATION_NOT_ASKED"
 )
 
 // Severity words.
@@ -96,6 +101,9 @@ const (
 	NotCoveredAuthoredExamples  = "agreement-of-authored-example-tables"
 	NotCoveredDataRealism       = "business-realism-of-the-values"
 	NotCoveredFormatRules       = "format-and-max-length-rules"
+	// NotCoveredVerificationNotAsked: a derived answer the evaluator was not
+	// asked (or could not answer). Its check proved nothing.
+	NotCoveredVerificationNotAsked = "derived-answers-the-evaluator-was-not-asked"
 )
 
 // NotCoveredValues returns the closed list of what this answer does not judge.
@@ -103,7 +111,7 @@ func NotCoveredValues() []string {
 	return []string{
 		NotCoveredRealDatabase, NotCoveredOwnerMeaning, NotCoveredRowSetRules,
 		NotCoveredAttributeRanges, NotCoveredBusinessProcedure, NotCoveredAuthoredExamples,
-		NotCoveredDataRealism, NotCoveredFormatRules,
+		NotCoveredDataRealism, NotCoveredFormatRules, NotCoveredVerificationNotAsked,
 	}
 }
 
@@ -329,7 +337,17 @@ func verifyReport(facts workspaceFacts, datasets []Dataset, operators validation
 				case expectation.Expected == ExpectNotDerived:
 					verification.NotDerived++
 				case check.Got == "":
+					// The evaluator did not answer a derived expectation. That is
+					// not an agreement and not a disagreement: nothing was
+					// established, and the answer says so.
 					verification.NotEvaluated++
+					findings = append(findings, Finding{
+						Code:     FindingVerificationNotAsked,
+						Severity: SeverityWarning,
+						Subject:  expectation.RuleID,
+						Message: fmt.Sprintf("case %s stated %s for rule %s, but the evaluator did not answer: %s",
+							c.CaseID, expectation.Expected, expectation.RuleID, check.Detail),
+					})
 				case check.Agrees:
 					verification.Agrees++
 				default:

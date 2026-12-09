@@ -281,12 +281,24 @@ func derivePositive(plan *rulePlan, byAttribute map[core.CanonicalID]field, fact
 	}
 	plan.num = &bound{lo: new(big.Rat), loInc: false, hasLo: true}
 	plan.derived = true
+	// Name what the model does and does not state. A model may state other
+	// rules for this attribute, so the message counts them rather than
+	// claiming the rule is the only constraint.
+	otherRules := 0
+	for _, rule := range facts.rules {
+		if rule.ID != plan.rule.ID && rule.Attribute == plan.subject {
+			otherRules++
+		}
+	}
+	basis := "no other rule is stated for this attribute"
+	if otherRules > 0 {
+		basis = fmt.Sprintf("%d other rule(s) are stated for this attribute, but none of them supplies a declared range", otherRules)
+	}
 	*findings = append(*findings, Finding{
 		Code: FindingValueRangeNotDeclared, Severity: SeverityInfo, Subject: string(plan.subject),
-		Message: fmt.Sprintf("attribute %s is constrained only by rule %s (greater than zero); no other range is declared, so the generated boundary is zero and not a business-selected limit",
-			plan.subject, plan.rule.ID),
+		Message: fmt.Sprintf("attribute %s: rule %s refuses zero, so the generated boundary is zero; %s, so zero is not a business-selected limit",
+			plan.subject, plan.rule.ID, basis),
 	})
-	_ = facts
 }
 
 // deriveNotAfter derives the built-in `not-after` rule: the subject day is not
@@ -387,7 +399,10 @@ func deriveOperator(plan *rulePlan, byAttribute map[core.CanonicalID]field, fact
 		}
 		plan.num = &bound{hi: limit, hiInc: true, hasHi: true}
 	case "tei.number.at-least":
-		limit, ok := constantNumber(plan, "limit")
+		// The shipped at-least implementation names its limit input "floor";
+		// at-most names its limit "limit". The name is read from the
+		// implementation's contract, not invented here.
+		limit, ok := constantNumber(plan, "floor")
 		if !ok {
 			plan.reason = "the operator's limit is not a constant in this rule"
 			return
@@ -414,7 +429,7 @@ func deriveOperator(plan *rulePlan, byAttribute map[core.CanonicalID]field, fact
 			plan.reason = fmt.Sprintf("the subject type %s is not a calendar day", plan.subjectKind)
 			return
 		}
-		constraint, ok := dateCutoff(plan, byAttribute)
+		constraint, ok := dateCutoff(plan, byAttribute, implementation)
 		if !ok {
 			plan.reason = "the operator's cut-off is not a constant or an attribute of the same Data element, so this generator cannot state a case"
 			*findings = append(*findings, Finding{
@@ -516,8 +531,16 @@ func isAttributeReference(value string) bool {
 
 // dateCutoff reads the cut-off day of a day operator: a constant or an
 // attribute of the same Data element.
-func dateCutoff(plan *rulePlan, byAttribute map[core.CanonicalID]field) (*dateConstraint, bool) {
-	assignment := findAssignment(plan.rule, "cutoff")
+//
+// The shipped implementations name the cut-off input differently: not-after
+// reads "cutoff", not-before reads "deadline". The name is taken from the
+// implementation, not guessed.
+func dateCutoff(plan *rulePlan, byAttribute map[core.CanonicalID]field, implementation string) (*dateConstraint, bool) {
+	inputName := "cutoff"
+	if implementation == "tei.day.not-before" {
+		inputName = "deadline"
+	}
+	assignment := findAssignment(plan.rule, inputName)
 	if assignment == nil {
 		return nil, false
 	}
@@ -526,7 +549,11 @@ func dateCutoff(plan *rulePlan, byAttribute map[core.CanonicalID]field) (*dateCo
 		if err != nil {
 			return nil, false
 		}
-		if _, known := byAttribute[id]; !known {
+		// A cut-off must be a calendar day; a moment in time is not one and
+		// the generator would write no value for it, so the pair cannot be
+		// stated.
+		cutoff, known := byAttribute[id]
+		if !known || cutoff.kind != kindDate {
 			return nil, false
 		}
 		return &dateConstraint{cutoffAttr: id}, true

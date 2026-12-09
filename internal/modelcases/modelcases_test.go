@@ -508,6 +508,7 @@ func TestDeclaredVocabulariesAreStable(t *testing.T) {
 		modelcases.NotCoveredAuthoredExamples,
 		modelcases.NotCoveredDataRealism,
 		modelcases.NotCoveredFormatRules,
+		modelcases.NotCoveredVerificationNotAsked,
 	} {
 		found := false
 		for _, value := range covered {
@@ -539,6 +540,18 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 	withinHigh := within
 	withinHigh.ID = "probe.band_high"
 	withinHigh.Symbol = "band_high"
+	// A contract that declares its inputs but not the legacy Input field
+	// validationeval.CheckImplementationMatchesContract compares. The
+	// generator derives an expectation for it and the evaluator refuses to ask
+	// it, which must surface as VERIFICATION_NOT_ASKED rather than as silence.
+	mismatch := semantic.Operator{
+		ID: "probe.mismatch", Symbol: "mismatch", InputName: "value",
+		Inputs: []semantic.OperatorInputDeclaration{
+			{Name: "value", Type: semantic.OperatorInputNumber},
+			{Name: "low", Type: semantic.OperatorInputNumber},
+			{Name: "high", Type: semantic.OperatorInputNumber},
+		},
+	}
 	loaded := workspace.Result{
 		World: ir.World{Semantics: []semantic.Namespace{{
 			ID: "probe",
@@ -548,6 +561,7 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 					{ID: "probe.thing.a", TypeRef: "std.money"},
 					{ID: "probe.thing.b", TypeRef: "std.money"},
 					{ID: "probe.thing.c", TypeRef: "std.money"},
+					{ID: "probe.thing.m", TypeRef: "std.money"},
 					{ID: "probe.thing.flag", TypeRef: "std.text"},
 					{ID: "probe.thing.note", TypeRef: "std.text"},
 					{ID: "probe.thing.bookedAt", TypeRef: "std.datetime"},
@@ -573,12 +587,17 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 				{ID: "probe.thing.b_unique", Symbol: "b_unique", Kind: semantic.ValidationRelationUnique, Attribute: "probe.thing.b", Relation: "probe.thing.items"},
 				// A conditional requirement.
 				{ID: "probe.thing.note_required_if_flag", Symbol: "note_required_if_flag", Kind: semantic.ValidationRequiredIf, Attribute: "probe.thing.note", Compared: "probe.thing.flag"},
+				// A rule whose contract mismatches the selected implementation:
+				// the generator derives an answer, the evaluator refuses to ask.
+				{ID: "probe.thing.m_mismatch", Symbol: "m_mismatch", Kind: semantic.ValidationOperator, Attribute: "probe.thing.m", Operator: "probe.mismatch",
+					Inputs: []semantic.ValidationInputAssignment{{Name: "low", Value: "10"}, {Name: "high", Value: "20"}}},
 			},
-			Operators: []semantic.Operator{within, withinHigh},
+			Operators: []semantic.Operator{within, withinHigh, mismatch},
 		}}},
 		OperatorImplementations: []workspace.OperatorImplementationSelection{
 			{Operator: "probe.band_low", Implementation: "tei.number.within"},
 			{Operator: "probe.band_high", Implementation: "tei.number.within"},
+			{Operator: "probe.mismatch", Implementation: "tei.number.within"},
 		},
 		// An authored example table is read and deliberately not compared.
 		RuleExamples: []workspace.RuleExample{{File: "probe/example.md", Data: "probe.thing"}},
@@ -598,6 +617,7 @@ func TestEachDeclaredFindingCodeIsProducedByADeclaration(t *testing.T) {
 		modelcases.FindingOperatorUnselected:       false,
 		modelcases.FindingDomainConflict:           false,
 		modelcases.FindingExampleNotChecked:        false,
+		modelcases.FindingVerificationNotAsked:     false,
 	}
 	for _, finding := range report.Findings {
 		if _, known := want[finding.Code]; known {
