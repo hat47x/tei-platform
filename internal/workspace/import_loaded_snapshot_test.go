@@ -351,11 +351,11 @@ func TestOneWorkspaceLoadCanObserveTwoVersionsOfTheSameProvider(t *testing.T) {
 		Parsed   map[string]string
 		Managed  map[string]string
 	}
-	observe := func(editBetweenLoads bool) (Result, []providerInputs) {
+	observe := func(editBetweenLoads bool, load func(string, loadHooks) (Result, error)) (Result, []providerInputs, error) {
 		t.Helper()
 		writeImportedEvidenceFixture(t, notes, original)
 		var observations []providerInputs
-		loaded, err := loadWithStackHooks(consumer, map[string]bool{}, loadHooks{
+		loaded, err := load(consumer, loadHooks{
 			afterLoad: func(result Result) {
 				if filepath.Base(result.sourceSnapshotRoot) != "provider" {
 					return
@@ -375,7 +375,7 @@ func TestOneWorkspaceLoadCanObserveTwoVersionsOfTheSameProvider(t *testing.T) {
 			},
 		})
 		if err != nil {
-			t.Fatal(err)
+			return loaded, observations, err
 		}
 		if len(observations) != 2 || len(loaded.Imports) != 2 {
 			t.Fatalf("expected two actual provider loads: reads=%d imports=%+v", len(observations), loaded.Imports)
@@ -384,7 +384,7 @@ func TestOneWorkspaceLoadCanObserveTwoVersionsOfTheSameProvider(t *testing.T) {
 			loaded.Imports[0].Path != "../provider" || loaded.Imports[1].Path != "../provider" {
 			t.Fatalf("both aliases must select the same provider: %+v", loaded.Imports)
 		}
-		return loaded, observations
+		return loaded, observations, nil
 	}
 	versionOf := func(inputs providerInputs) string {
 		t.Helper()
@@ -394,8 +394,17 @@ func TestOneWorkspaceLoadCanObserveTwoVersionsOfTheSameProvider(t *testing.T) {
 		}
 		return sourceindex.Fingerprint(raw)
 	}
-	baseline, stable := observe(false)
-	mixed, changedBetweenReads := observe(true)
+	ordinaryLoad := func(root string, hooks loadHooks) (Result, error) {
+		return loadWithStackHooks(root, make(map[string]bool), hooks)
+	}
+	baseline, stable, err := observe(false, ordinaryLoad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed, changedBetweenReads, err := observe(true, ordinaryLoad)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(baseline.World, mixed.World) || !reflect.DeepEqual(baseline.Imports, mixed.Imports) {
 		t.Fatal("the change to a managed note must leave both imported meanings unchanged")
 	}
@@ -418,6 +427,18 @@ func TestOneWorkspaceLoadCanObserveTwoVersionsOfTheSameProvider(t *testing.T) {
 	if stableVersion != versionOf(stable[1]) || stableVersion != versionOf(changedBetweenReads[0]) ||
 		stableVersion == versionOf(changedBetweenReads[1]) {
 		t.Fatal("provider input identity must allow reuse for equal snapshots and detect mixed versions")
+	}
+
+	stableGeneration, _, err := observe(false, loadForGeneration)
+	if err != nil || !reflect.DeepEqual(stableGeneration.World, baseline.World) {
+		t.Fatalf("generation should load the stable provider inputs: %v", err)
+	}
+	if _, err := BuildSourceIndexFromLoad(consumer, stableGeneration); !errors.Is(err, ErrImportsNotBound) {
+		t.Fatalf("stable provider reads must still require external input binding: %v", err)
+	}
+	rejected, reads, err := observe(true, loadForGeneration)
+	if !errors.Is(err, ErrGenerationInputVersionChanged) || len(reads) != 2 || len(rejected.Imports) != 0 {
+		t.Fatalf("generation accepted mixed provider inputs: reads=%d imports=%v err=%v", len(reads), rejected.Imports, err)
 	}
 }
 
