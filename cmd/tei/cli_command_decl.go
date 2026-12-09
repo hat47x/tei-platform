@@ -23,6 +23,7 @@ type cliCommandDecl struct {
 	SchemaVersion    string
 	JSONContract     string
 	SuccessShape     string
+	ResultShape      string
 	Modes            []string
 	ArgumentValues   map[string][]string
 	ArgumentType     map[string]string
@@ -43,6 +44,7 @@ func (d cliCommandDecl) record() cliCommandRecord {
 		SchemaVersion:    d.SchemaVersion,
 		JSONContract:     d.JSONContract,
 		SuccessShape:     d.SuccessShape,
+		ResultShape:      d.ResultShape,
 		Modes:            append([]string(nil), d.Modes...),
 		ArgumentValues:   cloneStringSetMap(d.ArgumentValues),
 		ArgumentType:     cloneStringMap(d.ArgumentType),
@@ -271,6 +273,331 @@ var (
 		Output:        "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; makes no choice and changes no existing resolution",
 		SchemaVersion: "tei.cli.plugin-candidate-set/v0",
 		JSONContract:  "enveloped",
+	}
+)
+
+var (
+	modelCatalogCommandDecl = cliCommandDecl{
+		Name:          "model catalog",
+		Effect:        "read-only",
+		Required:      []string{"-workspace"},
+		Optional:      []string{"-namespace"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.model/v0",
+		JSONContract:  "enveloped",
+	}
+
+	modelOverviewCommandDecl = cliCommandDecl{
+		Name:          "model overview",
+		Effect:        "read-only",
+		Required:      []string{"-workspace"},
+		Optional:      []string{"-limit", "-expected-fingerprint"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.model-overview/v0",
+		JSONContract:  "enveloped",
+	}
+
+	modelLocateCommandDecl = cliCommandDecl{
+		Name:          "model locate",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-subject-kind", "-subject-id"},
+		Optional:      []string{"-limit", "-expected-fingerprint"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.model-locate/v0",
+		JSONContract:  "enveloped",
+	}
+
+	modelSearchCommandDecl = cliCommandDecl{
+		Name:           "model search",
+		Effect:         "read-only",
+		Required:       []string{"-workspace"},
+		Optional:       []string{"-term (required unless -kind is given)", "-kind", "-limit", "-offset"},
+		Output:         "json",
+		SchemaVersion:  "tei.cli.model-search/v0",
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("model search"),
+		ArgumentType:   valueTypes("model search"),
+	}
+
+	modelDocumentDraftCommandDecl = cliCommandDecl{
+		Name:          "model document-draft",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-subject-kind", "-subject-id"},
+		Optional:      []string{"-relation-id", "-title"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.model-document-draft/v0",
+		JSONContract:  "enveloped",
+	}
+
+	modelDocumentReconcileCommandDecl = cliCommandDecl{
+		Name:          "model document-reconcile",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-draft"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.model-document-reconcile/v0",
+		JSONContract:  "enveloped",
+	}
+
+	inspectCommandDecl = cliCommandDecl{
+		Name:           "inspect",
+		Effect:         "read-only",
+		Required:       []string{"-workspace", "-subject-kind", "-subject-id"},
+		Optional:       []string{"-expected-fingerprint"},
+		Output:         "json",
+		SchemaVersion:  "tei.cli.inspect/v0",
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("inspect"),
+		ArgumentType:   valueTypes("inspect"),
+	}
+
+	inspectRuleDependenciesCommandDecl = cliCommandDecl{
+		Name:           "inspect-rule-dependencies",
+		Effect:         "read-only",
+		Required:       []string{"-workspace", "-subject-kind", "-subject-id"},
+		Optional:       []string{"-expected-fingerprint"},
+		Output:         "json; declared direct reads only, transitive dependencies unknown; not actual reads or disclosure authority",
+		SchemaVersion:  cliRuleDependencySchema,
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("inspect-rule-dependencies"),
+		ArgumentType:   valueTypes("inspect-rule-dependencies"),
+	}
+
+	traceCommandDecl = cliCommandDecl{
+		Name:             "trace",
+		Effect:           "read-only",
+		Required:         []string{"-workspace", "-scope", "-subject-kind", "-subject-id"},
+		Optional:         []string{"-direction", "-mode", "-offset and -limit (full only)", "-expected-fingerprint"},
+		Output:           "json",
+		SchemaVersion:    "tei.cli.trace/v0",
+		JSONContract:     "enveloped",
+		ArgumentValues:   valueSets("trace"),
+		ArgumentType:     valueTypes("trace"),
+		ArgumentDefaults: valueDefaults("trace"),
+	}
+
+	okfBundleCommandDecl = cliCommandDecl{
+		Name:          "okf-bundle",
+		Effect:        "read-only",
+		Required:      []string{"-root"},
+		Optional:      []string{"-concept", "-workspace", "-expected-bundle-revision", "-max-file-bytes", "-max-bundle-bytes", "-max-concepts", "-project"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.okf-bundle/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"bundle", "concept"},
+	}
+
+	sourceIndexCommandDecl = cliCommandDecl{
+		Name:          "source-index",
+		Effect:        "read-only",
+		Required:      []string{"-workspace"},
+		Optional:      []string{"-subject-kind and -subject-id together"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.source-index/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"index", "subject"},
+	}
+
+	knowledgeContextCommandDecl = cliCommandDecl{
+		Name:           "knowledge-context",
+		Effect:         "read-only",
+		Required:       []string{"-workspace"},
+		Optional:       []string{"-subject-kind", "-subject-id", "-disclose", "-expected-data-design-fingerprint", "-expected-disclosure-fingerprint"},
+		Output:         "json",
+		SchemaVersion:  "tei.cli.knowledge-context/v0",
+		JSONContract:   "enveloped",
+		Modes:          []string{"context", "disclosure"},
+		ArgumentValues: valueSets("knowledge-context"),
+		ArgumentType:   valueTypes("knowledge-context"),
+	}
+
+	knowledgeQualifyCommandDecl = cliCommandDecl{
+		Name:          "knowledge-qualify",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-subject-kind", "-subject-id", "-qualification-requirements"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.knowledge-qualify/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"qualification"},
+	}
+
+	knowledgeReviewPlanCommandDecl = cliCommandDecl{
+		Name:          "knowledge-review-plan",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-subject-kind", "-subject-id"},
+		Optional:      []string{"-expected-review-plan-fingerprint"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.knowledge-review-plan/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"plan"},
+	}
+
+	knowledgeReviewHandoffCommandDecl = cliCommandDecl{
+		Name:          "knowledge-review-handoff",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-subject-kind", "-subject-id", "-qualification-requirements"},
+		Optional:      []string{"-expected-review-handoff-fingerprint"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.knowledge-review-handoff/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"handoff"},
+	}
+
+	knowledgeReviewDiscloseCommandDecl = cliCommandDecl{
+		Name:          "knowledge-review-disclose",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-subject-kind", "-subject-id", "-review-handoff"},
+		Optional:      []string{"-expected-review-handoff-fingerprint", "-expected-disclosure-fingerprint"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.knowledge-review-disclose/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"disclosure"},
+	}
+
+	knowledgeDataDesignCandidateReviewCommandDecl = cliCommandDecl{
+		Name:           "knowledge-data-design-candidate-review",
+		Effect:         "read-only",
+		Required:       []string{"-workspace", "-subject-kind", "-subject-id", "-data-design-candidate-kind", "-data-design-candidate-fingerprint"},
+		Optional:       []string{"-expected-data-design-fingerprint", "-expected-data-design-candidate-evidence-requirement-fingerprint", "-expected-data-design-candidate-review-fingerprint"},
+		Output:         "json",
+		SchemaVersion:  "tei.cli.knowledge-data-design-candidate-review/v0",
+		JSONContract:   "enveloped",
+		Modes:          []string{"review"},
+		ArgumentValues: valueSets("knowledge-data-design-candidate-review"),
+		ArgumentType:   valueTypes("knowledge-data-design-candidate-review"),
+	}
+
+	operationsTimelineCommandDecl = cliCommandDecl{
+		Name:           "operations-timeline",
+		Effect:         "read-only",
+		Required:       []string{"at least one of -run-log, -effect-journal, -access-journal, -issue-log or -operation-log"},
+		Optional:       []string{"-find with -find-kind", "no record path is required twice", "no -workspace: the records are named by path"},
+		Output:         "json",
+		SchemaVersion:  "tei.cli.operations-timeline/v0",
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("operations-timeline"),
+		ArgumentType:   valueTypes("operations-timeline"),
+	}
+
+	decideCommandDecl = cliCommandDecl{
+		Name:          "decide",
+		Effect:        "read-only",
+		Required:      []string{"-workspace", "-operator"},
+		Optional:      []string{"-values", "-records", "-format"},
+		Output:        "text; json when -format json",
+		SchemaVersion: decideResponseSchemaVersion,
+		JSONContract:  "enveloped",
+	}
+
+	decisionsCommandDecl = cliCommandDecl{
+		Name:          "decisions",
+		Effect:        "read-only",
+		Required:      []string{"-workspace"},
+		Optional:      []string{"-operator", "-format"},
+		Output:        "text; json when -format json; a Markdown page when -format markdown; a Mermaid diagram when -format mermaid",
+		SchemaVersion: decisionsResponseSchemaVersion,
+		JSONContract:  "enveloped",
+	}
+
+	requirementsCommandDecl = cliCommandDecl{
+		Name:          "requirements",
+		Effect:        "read-only",
+		Required:      []string{"exactly one of -workspace or -world"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.requirements/v0",
+		JSONContract:  "enveloped",
+		ResultShape:   "array",
+	}
+
+	pluginLockCommandDecl = cliCommandDecl{
+		Name:          "plugin-lock",
+		Effect:        "read-only",
+		Required:      []string{"exactly one of -workspace or -world"},
+		Optional:      []string{"-environment"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.plugin-lock/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"", "environment"},
+	}
+
+	pluginResolveCommandDecl = cliCommandDecl{
+		Name:          "plugin-resolve",
+		Effect:        "read-only",
+		Required:      []string{"exactly one of -workspace or -world", "-environment"},
+		Optional:      []string{"-plugin-lock", "-diagnostic-candidates"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.plugin-resolve/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"", "unvalidated-candidates"},
+	}
+
+	pluginInventoryCommandDecl = cliCommandDecl{
+		Name:          "plugin-inventory",
+		Effect:        "read-only",
+		Required:      []string{"exactly one of -workspace or -world", "-environment"},
+		Optional:      []string{"-plugin-lock", "-plugin", "-diagnose"},
+		Output:        "json; current environment inventory is a read-only projection, not runtime authorization",
+		SchemaVersion: "tei.cli.plugin-inventory/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"", "detail", "diagnose"},
+	}
+
+	pluginPlanCommandDecl = cliCommandDecl{
+		Name:           "plugin-plan",
+		Effect:         "read-only",
+		Required:       []string{"exactly one of -workspace or -world", "-environment", "-action", "-plugin"},
+		Optional:       []string{"-plugin-lock", "-target-lock (update only)", "-source-index"},
+		Output:         "json; a read-only change plan, not an application",
+		SchemaVersion:  "tei.cli.plugin-plan/v0",
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("plugin-plan"),
+		ArgumentType:   valueTypes("plugin-plan"),
+	}
+
+	pluginPackageVerifyCommandDecl = cliCommandDecl{
+		Name:            "plugin-package-verify",
+		Effect:          "read-only",
+		Required:        []string{"-package"},
+		Optional:        []string{"-expected-build-plan-fingerprint", "-expected-definition-fingerprint", "-expected-artifact-digest", "-signature", "-trusted-key (repeatable; requires -signature)"},
+		Output:          "json; a byte-level package observation, not a build, publication, conformance or runtime grant; -signature checks a publisher sidecar and reports it in the signature field with the key binding when trusted keys were supplied, and no -signature keeps publisher-signature in notEstablished",
+		SchemaVersion:   "tei.cli.plugin-package-verify/v0",
+		JSONContract:    "enveloped",
+		RepeatableFlags: []string{"-trusted-key"},
+	}
+
+	pluginPackageMaterializeCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-materialize",
+		Effect:        "read-only",
+		Required:      []string{"-build-intent", "-build-catalog", "-out"},
+		Optional:      []string{"-write (default true; false is a dry run that still verifies)"},
+		Output:        "json; the canonical SB-1 bytes written, the plan they were derived from, and an independent re-read of the file; not a build execution, publication or runtime grant",
+		SchemaVersion: "tei.cli.plugin-package-materialize/v0",
+		JSONContract:  "enveloped",
+		WriteFlags:    []string{"-out"},
+	}
+
+	reaEvidenceCommandDecl = cliCommandDecl{
+		Name:          "rea-evidence",
+		Effect:        "read-only",
+		Required:      []string{"-analysis-output"},
+		Optional:      []string{"-provider-version", "-view", "-request", "-expected-evidence-id", "-expected-evidence-fingerprint", "-expected-source-revision", "-request-out", "-tool-path"},
+		Output:        "json",
+		SchemaVersion: "tei.cli.rea-evidence/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{"evidence", "request", "view", "request-view"},
+		WriteFlags:    []string{"-request-out"},
+	}
+
+	adoptionPlanCommandDecl = cliCommandDecl{
+		Name:           "adoption-plan",
+		Effect:         "read-only",
+		Required:       []string{"-workspace", "-observed"},
+		Optional:       []string{"-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table", "-previous: the earlier snapshot -aspect progress compares against", "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches"},
+		Output:         "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change",
+		SchemaVersion:  "tei.cli.adoption-plan/v0",
+		JSONContract:   "enveloped",
+		Modes:          []string{resultModeAdoptionTables, resultModeAdoptionRelations, resultModeAdoptionStages, resultModeAdoptionProgress, resultModeAdoptionActions, resultModeAdoptionOverview, resultModeAdoptionEvidence, resultModeAdoptionModel},
+		ArgumentValues: valueSets("adoption-plan"),
+		ArgumentType:   valueTypes("adoption-plan"),
 	}
 )
 
