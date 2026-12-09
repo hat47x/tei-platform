@@ -45,6 +45,7 @@
 | [`tei-effect-fence-postgres-ci.yml`](tei-effect-fence-postgres-ci.yml) | TEI 認可副作用・実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-effect-fence-sqlite-ci.yml`](tei-effect-fence-sqlite-ci.yml) | TEI 副作用確定・実SQLite検証 | `pull_request`, `push` | はい |
 | [`tei-eki-wire-compat-node.yml`](tei-eki-wire-compat-node.yml) | TEI-EKI external OpenAPI pinned compatibility pressure (Node) | `pull_request`, `push`, `workflow_dispatch` | はい |
+| [`tei-etl-quality-postgres-ci.yml`](tei-etl-quality-postgres-ci.yml) | TEI ETLスライスの実PostgreSQL品質ゲート読取 | `pull_request` | はい |
 | [`tei-first-web-e1-ci.yml`](tei-first-web-e1-ci.yml) | TEI 第一Web配備入口の実バイナリ検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-first-web-two-unit-e1-ci.yml`](tei-first-web-two-unit-e1-ci.yml) | TEI Browser・API二成果物の局所E1検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-frozen-world-api-e1-ci.yml`](tei-frozen-world-api-e1-ci.yml) | TEI 固定Worldを使うBrowser/APIの設計時依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
