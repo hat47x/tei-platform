@@ -103,7 +103,7 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // declaration added and the reference golden regenerated.
 //
 // Recompute for NOW.md road 5 again: the reference Workspace now declares the
-// shipped max-length operator (`sales.code_at_most_length` → 
+// shipped max-length operator (`sales.code_at_most_length` →
 // `tei.text.at-most-length`) with the example table that states its meaning,
 // so `tei validate` checks it against the reference data. The new digest was
 // measured by this test with only that declaration and example added and the
