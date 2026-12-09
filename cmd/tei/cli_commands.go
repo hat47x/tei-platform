@@ -26,6 +26,7 @@ var acceptedCommands = []string{
 	"data-linkage",
 	"database-compatibility",
 	"database-reconcile",
+	"db-call",
 	"db-introspect",
 	"db-realization-plan",
 	"dbcheck",
@@ -447,6 +448,18 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
 			return out.String()
 		}
+		if command == "db-call" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \tdatabase ID the Contract Query belongs to\n")
+			fmt.Fprintf(&out, "  -query string\n    \tQuery name to call\n")
+			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider; this binary composes PostgreSQL only (default postgres)\n")
+			fmt.Fprintf(&out, "  -input-json string\n    \tJSON object of Contract Query inputs; type and nullability come from the declaration\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
+			fmt.Fprintf(&out, "\ncalls one declared PostgreSQL database-function realization through the same\nSQL runner and result mapping the product read path uses, inside a server-enforced\nread-only transaction. The DSN comes from TEI_DB_CALL_PG_DSN, not from the Workspace.\nThe answer lists the rows the function returned; it does not prove the function body,\nits grant coverage or its semantics.\n")
+			return out.String()
+		}
 		if command == "db-realization-plan" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -666,6 +679,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"database-compatibility":            {"application", "deployment", "state"},
 	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
 	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
+	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},

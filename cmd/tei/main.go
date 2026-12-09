@@ -403,6 +403,7 @@ func main() {
 	var planPaths pathList
 	var evidencePaths pathList
 	var measurementPaths pathList
+	dbCallInputPath := fs.String("input-json", "", "db-call: JSON object of Contract Query inputs")
 	fs.Var(&analysisPaths, "analysis", "SQL analyzer result JSON; repeatable")
 	fs.Var(&schemaPaths, "schema", "physical schema snapshot JSON; repeatable")
 	fs.Var(&planPaths, "plan", "normalized execution plan JSON; repeatable")
@@ -1809,6 +1810,12 @@ func main() {
 		writeJSON(reconcile.Build(dbid, hc, diff))
 	case "data-linkage":
 		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "db-call":
+		if err := runDBCallCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
