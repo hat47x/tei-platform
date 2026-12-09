@@ -56,8 +56,8 @@ func TestPluginPlanCommandsAdvertisement(t *testing.T) {
 	}
 	// The closed action set is advertised, and there is no apply.
 	sets := record.ArgumentValues["action"]
-	if len(sets) != 5 {
-		t.Fatalf("plugin-plan must advertise the five actions, got %v", sets)
+	if len(sets) != 7 {
+		t.Fatalf("plugin-plan must advertise the seven actions, got %v", sets)
 	}
 	for _, a := range sets {
 		if a == "apply" {
