@@ -53,6 +53,14 @@ $ TEI_VIEW_PG_DSN=<隔離DB> TEI_VIEW_PG_CONFIRM_ISOLATED=<DB名> \
 
 **実DB試験が確かめているのは (1) の1種類だけである**（`browse_read_pg_test.go` の `rules about other Data are reported not asked`）。(2) と「関係の全行」は**実装を読んで判定条件を確認しただけ**で、実DBでは確かめていない。
 
+**(2) は 2026年12月9日に実DBで確かめた。** `cmd/tei/browse_not_asked_relation_real_db_test.go` の `TestABrowseReadDeclinesARuleAboutAnotherRelation` が、Data `sales.order_line` を読む browse Pattern を参照Workspace に**追加**し（既存宣言は触らない）、Application が使う規則 `sales.order.lines.line_number_unique`（Relation は `sales.order.lines`、属性は `sales.order_line.line_number`）を観測する。属性は読んだ行の Data の項目なので (1) は当たらず、規則の関係 `sales.order.lines` は browse 読みが返す関係（Data の id から作った合成関係 `sales.order_line`）と違うので (2) が当たる。実測した出力:
+
+- `notAsked` にその規則が載り、理由は**関係 `sales.order.lines` と、読みが返す関係 `sales.order_line` を名指す**。
+- 規則は `perRow` のどの行にも答えていない（関係についての答えと読まれない）。
+- 対照的に、属性がこれらの行に属し関係を名指さない2規則（`quantity_positive`・`line_number_positive`）は**全行で回答**される——読みがこの Data に到達していて、すべてを拒否したのではない。
+
+「関係の全行について」の規則は、まだ実DBでは確かめていない。
+
 ### 入出力の拒否
 
 - **Query が宣言していない入力・型に合わない入力・入力なし**は `INVALID_ARGUMENT` で拒否する（上の試験の `undeclared_and_missing_inputs_are_refused`）。**空の成功として返さない。**
@@ -83,6 +91,7 @@ $ TEI_VIEW_PG_DSN=<隔離DB> TEI_VIEW_PG_CONFIRM_ISOLATED=<DB名> \
 - `cmd/tei/cli_view_browse.go`（`browseRead` の型・常に partial・`notAsked` の理由）。
 - `cmd/tei/cli_view.go`（`PatternKind` で分岐し、`browse` を `readBrowseRows` へ渡す）。
 - `cmd/tei/browse_read_pg_test.go`（実DB試験。私がローカルで PASS を確認）。
+- `cmd/tei/browse_not_asked_relation_real_db_test.go`（条件(2) の実DB試験。私がローカルで PASS を確認）。
 - `.github/workflows/tei-browse-read-postgres-ci.yml`（PR ごとの使い捨てDB、SKIP を失敗にする）。
 - `internal/driver/query_execution.go` の `ExecuteBrowseQuery`。
 - `tools/reference-browse-read/main.go`（参照Consumer の scope 文）。

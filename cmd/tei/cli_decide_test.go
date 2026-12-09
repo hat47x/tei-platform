@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,9 +130,7 @@ func runDecide(t *testing.T, root, operator, values string) (int, decideReport) 
 	}
 	var report decideReport
 	if code == 0 {
-		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-			t.Fatalf("%v: %s", err, &out)
-		}
+		report = decodeDecideResult(t, out.Bytes())
 	}
 	return code, report
 }
@@ -237,8 +234,8 @@ func TestDecideSaysUndecidedForAnInputTheCallerLeftOut(t *testing.T) {
 	}
 }
 
-// A name the decision does not read is refused, and the message lists the names
-// it does read, so a typo lands somewhere the caller can fix.
+// A name the decision does not read is refused, and the envelope's message
+// lists the names it does read, so a typo lands somewhere the caller can fix.
 func TestDecideRefusesANameTheDecisionDoesNotRead(t *testing.T) {
 	root := decideWorkspace(t, decideTable)
 	var out bytes.Buffer
@@ -246,11 +243,15 @@ func TestDecideRefusesANameTheDecisionDoesNotRead(t *testing.T) {
 		"-workspace", root, "-operator", "sales.rate",
 		"-values", "member_class=standard,amount=5000", "-format", "json",
 	}, &out)
-	if err == nil || code == 0 {
-		t.Fatalf("code = %d err = %v, want a refusal for the name amount", code, err)
+	if err != nil {
+		t.Fatalf("a JSON argument failure must not leave an error for main to print: %v", err)
 	}
-	if !strings.Contains(err.Error(), "amount") || !strings.Contains(err.Error(), "member_class") {
-		t.Fatalf("message = %q, want it to name the unknown input and the ones it reads", err.Error())
+	if code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	failure := assertV1Failure(t, out.Bytes(), decideSchemaVersionLiteral, resultCodeInvalidArgument)
+	if !strings.Contains(failure.Error.Message, "amount") || !strings.Contains(failure.Error.Message, "member_class") {
+		t.Fatalf("message = %q, want it to name the unknown input and the ones it reads", failure.Error.Message)
 	}
 }
 
@@ -265,8 +266,12 @@ func TestDecideRefusesDuplicateInput(t *testing.T) {
 		code, err := runDecideCommandLine([]string{
 			"-workspace", root, "-operator", "sales.rate", "-values", values, "-format", "json",
 		}, &out)
-		if err == nil || code == 0 || !strings.Contains(err.Error(), "purchase_amount") {
-			t.Fatalf("values %q: code = %d, err = %v, want duplicate input refusal", values, code, err)
+		if err != nil || code != 2 {
+			t.Fatalf("values %q: code = %d, err = %v, want exit 2 and the envelope", values, code, err)
+		}
+		failure := assertV1Failure(t, out.Bytes(), decideSchemaVersionLiteral, resultCodeInvalidArgument)
+		if !strings.Contains(failure.Error.Message, "purchase_amount") {
+			t.Fatalf("values %q: message = %q, want the duplicate input named", values, failure.Error.Message)
 		}
 	}
 }
@@ -278,11 +283,13 @@ func TestDecideRefusesQuotedCommaBeforeBindingAnotherInput(t *testing.T) {
 		"-workspace", root, "-operator", "sales.rate",
 		"-values", `member_class="standard,purchase_amount=10000"`, "-format", "json",
 	}, &out)
-	if err == nil || code == 0 || !strings.Contains(err.Error(), "quoted values containing commas") {
-		t.Fatalf("code = %d, err = %v, want quoted comma refusal", code, err)
+	if err != nil || code != 2 {
+		t.Fatalf("code = %d, err = %v, want exit 2 and the envelope", code, err)
 	}
-	if out.Len() != 0 {
-		t.Fatalf("unexpected decision output %q", out.String())
+	failure := assertV1Failure(t, out.Bytes(), decideSchemaVersionLiteral, resultCodeInvalidArgument,
+		"quoted values containing commas")
+	if failure.Error.Code != resultCodeInvalidArgument {
+		t.Fatalf("error = %+v", failure.Error)
 	}
 }
 
@@ -295,11 +302,12 @@ func TestDecideRefusesADecisionWithNoTable(t *testing.T) {
 		"-workspace", root, "-operator", "sales.unknown",
 		"-values", "member_class=standard", "-format", "json",
 	}, &out)
-	if err == nil || code == 0 {
-		t.Fatalf("code = %d err = %v, want a refusal", code, err)
+	if err != nil || code != 1 {
+		t.Fatalf("code = %d, err = %v, want exit 1 and the envelope", code, err)
 	}
-	if !strings.Contains(err.Error(), "sales.rate") {
-		t.Fatalf("message = %q, want it to name the decision the Workspace states", err.Error())
+	failure := assertV1Failure(t, out.Bytes(), decideSchemaVersionLiteral, resultCodeDecisionNotFound)
+	if !strings.Contains(failure.Error.Message, "sales.rate") {
+		t.Fatalf("message = %q, want it to name the decision the Workspace states", failure.Error.Message)
 	}
 }
 
