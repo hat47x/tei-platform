@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"tei/internal/database/physical"
 )
 
 // SQLCatalogReader is the standard-library adapter for a PostgreSQL connection.
@@ -148,7 +150,7 @@ ORDER BY ns.nspname, cls.relname, con.conname, pos.i`)
 func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, error) {
 	rows, err := r.DB.QueryContext(ctx, `
 SELECT src_ns.nspname, src.relname, con.conname, src_att.attname,
-       dst_ns.nspname, dst.relname, dst_att.attname
+       dst_ns.nspname, dst.relname, dst_att.attname, con.confdeltype::text
 FROM pg_catalog.pg_constraint con
 JOIN pg_catalog.pg_class src ON src.oid = con.conrelid
 JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src.relnamespace
@@ -168,14 +170,14 @@ ORDER BY src_ns.nspname, src.relname, con.conname, pos.i`)
 	var out []ForeignKeyMeta
 	byKey := map[string]int{}
 	for rows.Next() {
-		var schema, table, name, column, refSchema, refTable, refColumn string
-		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn); err != nil {
+		var schema, table, name, column, refSchema, refTable, refColumn, deleteAction string
+		if err := rows.Scan(&schema, &table, &name, &column, &refSchema, &refTable, &refColumn, &deleteAction); err != nil {
 			return nil, err
 		}
 		k := schema + "." + table + "." + name
 		i, ok := byKey[k]
 		if !ok {
-			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable})
+			out = append(out, ForeignKeyMeta{Schema: schema, Table: table, Name: name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: deleteActionFromConfdeltype(deleteAction)})
 			i = len(out) - 1
 			byKey[k] = i
 		}
@@ -350,4 +352,24 @@ func normalizeIndexOrder(method string, option int) (string, string) {
 		nullsOrder = "last"
 	}
 	return order, nullsOrder
+}
+
+// deleteActionFromConfdeltype maps pg_constraint.confdeltype to the physical
+// vocabulary. The five codes are PostgreSQL's own; an unknown code is returned
+// as-is so a reader sees it rather than mistaking it for no action.
+func deleteActionFromConfdeltype(code string) string {
+	switch strings.TrimSpace(code) {
+	case "a":
+		return physical.OnDeleteNoAction
+	case "r":
+		return physical.OnDeleteRestrict
+	case "c":
+		return physical.OnDeleteCascade
+	case "n":
+		return physical.OnDeleteSetNull
+	case "d":
+		return physical.OnDeleteSetDefault
+	default:
+		return strings.TrimSpace(code)
+	}
 }

@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/database/physical"
 	"tei/internal/database/schemadiff"
+	"tei/internal/environment"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -210,5 +212,187 @@ func TestOnDeletePolicyIsEnforcedByRealPostgres(t *testing.T) {
 	}
 	if restricted != 1 {
 		t.Fatalf("the parent row is gone after a refused delete")
+	}
+}
+
+// The whole loop, on a real database: what the database ENFORCES is read back
+// and compared with what the declaration states, and a difference is planned and
+// applied. Before this, the observation carried no delete action and the diff
+// compared foreign keys by name only, so a declaration of `cascade` against a
+// database enforcing NO ACTION produced an empty plan.
+func TestTheObservedDeleteActionIsComparedAndChangedByARealPlan(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_ON_DELETE_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_ON_DELETE_PG_DSN unset")
+	}
+	if os.Getenv("TEI_ON_DELETE_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create the on-delete tables without the explicit disposable "+
+			"database confirmation (want TEI_ON_DELETE_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	var actual string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil {
+		t.Fatalf("current_database: %v", err)
+	}
+	if actual != databaseName {
+		t.Fatalf("connected to %q, want %q", actual, databaseName)
+	}
+
+	drops := []string{
+		"drop table if exists public.policy_child",
+		"drop table if exists public.policy_parent",
+	}
+	for _, statement := range drops {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("drop: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range drops {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+
+	// The existing database: a key the database enforces as NO ACTION (the
+	// default when no clause is written).
+	for _, statement := range []string{
+		`create table public.policy_parent ("id" bigint primary key)`,
+		`create table public.policy_child (
+			"id" bigint primary key,
+			"parent_id" bigint not null,
+			constraint policy_child_parent_fk foreign key ("parent_id") references public.policy_parent ("id")
+		)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+
+	reader := SQLCatalogReader{DB: db}
+	instance := environment.DatabaseInstance{
+		ID:         core.MustCanonicalID(databaseName),
+		Definition: core.MustCanonicalID(databaseName),
+		Provider:   environment.ProviderPostgres,
+	}
+	introspect := func(t *testing.T) physical.SchemaSnapshot {
+		t.Helper()
+		snapshot, err := Provider{Catalog: reader}.Introspect(ctx, instance)
+		if err != nil {
+			t.Fatalf("introspect: %v", err)
+		}
+		return snapshot
+	}
+	deleteActionOf := func(t *testing.T, snapshot physical.SchemaSnapshot, table, name string) string {
+		t.Helper()
+		for _, observed := range snapshot.Tables {
+			if observed.Name != table {
+				continue
+			}
+			for _, fk := range observed.ForeignKeys {
+				if fk.Name == name {
+					return fk.OnDelete
+				}
+			}
+		}
+		t.Fatalf("the observation has no key %s on %s", name, table)
+		return ""
+	}
+
+	// 1. The observation states what the database enforces.
+	observed := introspect(t)
+	if got := deleteActionOf(t, observed, "policy_child", "policy_child_parent_fk"); got != physical.OnDeleteNoAction {
+		t.Fatalf("observed on-delete = %q, want %q (the key was created without a clause)", got, physical.OnDeleteNoAction)
+	}
+
+	// 2. A declaration that matches produces no change. The desired snapshot is
+	// the observation with the key's action written as the declaration states it.
+	desire := func(action string) physical.SchemaSnapshot {
+		out := observed
+		out.Tables = append([]physical.Table(nil), observed.Tables...)
+		for i := range out.Tables {
+			if out.Tables[i].Name != "policy_child" {
+				continue
+			}
+			out.Tables[i].ForeignKeys = append([]physical.ForeignKey(nil), out.Tables[i].ForeignKeys...)
+			for j := range out.Tables[i].ForeignKeys {
+				out.Tables[i].ForeignKeys[j].OnDelete = action
+			}
+		}
+		return out
+	}
+	plan := func(t *testing.T, desired physical.SchemaSnapshot) schemadiff.Diff {
+		t.Helper()
+		diff, err := schemadiff.Compare(desired.Normalize(), observed.Normalize())
+		if err != nil {
+			t.Fatalf("compare: %v", err)
+		}
+		return diff
+	}
+
+	if diff := plan(t, desire(physical.OnDeleteNoAction)); len(diff.Changes) != 0 {
+		t.Fatalf("a declaration that matches the database produced %#v", diff.Changes)
+	}
+	if diff := plan(t, desire("")); len(diff.Changes) != 0 {
+		t.Fatalf("an unstated policy against NO ACTION produced %#v: they are the same enforcement", diff.Changes)
+	}
+
+	// 3. A declaration of cascade against NO ACTION is drift, and the plan is the
+	// drop of the observed key plus the add that carries the declared action.
+	diff := plan(t, desire(physical.OnDeleteCascade))
+	if len(diff.Changes) != 2 ||
+		diff.Changes[0].Kind != schemadiff.DropForeignKey ||
+		diff.Changes[1].Kind != schemadiff.AddForeignKey {
+		t.Fatalf("changes=%#v, want the drop and the add", diff.Changes)
+	}
+
+	provider := Provider{Catalog: reader}
+	observation, err := provider.ObserveConstraintData(ctx,
+		SchemaObservation{Snapshot: observed, PartitionObservationComplete: true}, diff)
+	if err != nil {
+		t.Fatalf("observe constraint data: %v", err)
+	}
+	statements, err := RenderMigrationSQLWithObservation(diff, observation)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	for _, statement := range statements {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+
+	// 4. The database now enforces the declared action, and does so visibly.
+	after := introspect(t)
+	if got := deleteActionOf(t, after, "policy_child", "policy_child_parent_fk"); got != physical.OnDeleteCascade {
+		t.Fatalf("after applying the plan, on-delete = %q, want %q", got, physical.OnDeleteCascade)
+	}
+	if _, err := db.ExecContext(ctx, `insert into public.policy_parent values (1)`); err != nil {
+		t.Fatalf("insert parent: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `insert into public.policy_child values (11, 1)`); err != nil {
+		t.Fatalf("insert child: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `delete from public.policy_parent where id = 1`); err != nil {
+		t.Fatalf("the cascade delete was refused: %v", err)
+	}
+	var lines int
+	if err := db.QueryRowContext(ctx,
+		`select count(*) from public.policy_child where parent_id = 1`).Scan(&lines); err != nil {
+		t.Fatalf("count children: %v", err)
+	}
+	if lines != 0 {
+		t.Fatalf("the applied cascade left %d child row(s)", lines)
+	}
+	// An empty plan afterwards: the database now matches the declaration.
+	observed = introspect(t)
+	if diff := plan(t, desire(physical.OnDeleteCascade)); len(diff.Changes) != 0 {
+		t.Fatalf("after the change the plan is not empty: %#v", diff.Changes)
 	}
 }

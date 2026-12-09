@@ -89,3 +89,76 @@ func schemaWithForeignKeys(fks ...physical.ForeignKey) physical.SchemaSnapshot {
 		}},
 	}
 }
+
+// The delete action is part of what the key enforces. A declaration that states
+// cascade against a database key with NO ACTION is drift, and PostgreSQL cannot
+// change it in place, so the difference is a drop and an add.
+func TestForeignKeyDeleteActionDifferenceIsDropAndAdd(t *testing.T) {
+	desired := schemaWithForeignKeys(physical.ForeignKey{
+		Name: "orders_customer_fk", Columns: []string{"customer_id"},
+		ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+		OnDelete: physical.OnDeleteCascade,
+	})
+	actual := schemaWithForeignKeys(physical.ForeignKey{
+		Name: "orders_customer_fk", Columns: []string{"customer_id"},
+		ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+		OnDelete: physical.OnDeleteNoAction,
+	})
+	diff, err := schemadiff.Compare(desired, actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diff.Changes) != 2 ||
+		diff.Changes[0].Kind != schemadiff.DropForeignKey ||
+		diff.Changes[1].Kind != schemadiff.AddForeignKey {
+		t.Fatalf("changes=%#v, want the drop and the add", diff.Changes)
+	}
+	// The drop names the observed constraint, and the add carries the declared
+	// action, so applying the plan changes what is enforced.
+	if got := diff.Changes[0].ForeignKey.OnDelete; physical.EffectiveOnDelete(got) != physical.OnDeleteNoAction {
+		t.Fatalf("the drop names on-delete %q", got)
+	}
+	if got := diff.Changes[1].ForeignKey.OnDelete; got != physical.OnDeleteCascade {
+		t.Fatalf("the add states on-delete %q", got)
+	}
+}
+
+// The same action on both sides is not drift, and an empty stated policy means
+// the same enforcement as the database's NO ACTION.
+func TestForeignKeyDeleteActionComparisonNormalizesTheUnstatedPolicy(t *testing.T) {
+	cases := []struct {
+		name            string
+		desired, actual string
+		wantChanges     int
+	}{
+		{name: "stated cascade matches observed cascade", desired: physical.OnDeleteCascade, actual: physical.OnDeleteCascade, wantChanges: 0},
+		{name: "stated restrict matches observed restrict", desired: physical.OnDeleteRestrict, actual: physical.OnDeleteRestrict, wantChanges: 0},
+		{name: "unstated matches observed no-action", desired: "", actual: physical.OnDeleteNoAction, wantChanges: 0},
+		{name: "stated cascade against restrict differs", desired: physical.OnDeleteCascade, actual: physical.OnDeleteRestrict, wantChanges: 2},
+		{name: "unstated against observed cascade differs", desired: "", actual: physical.OnDeleteCascade, wantChanges: 2},
+		// A database action TEI cannot declare is reported, not read as no action.
+		{name: "unstated against observed set-null differs", desired: "", actual: physical.OnDeleteSetNull, wantChanges: 2},
+		{name: "unstated against observed set-default differs", desired: "", actual: physical.OnDeleteSetDefault, wantChanges: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			desired := schemaWithForeignKeys(physical.ForeignKey{
+				Name: "orders_customer_fk", Columns: []string{"customer_id"},
+				ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+				OnDelete: tc.desired,
+			})
+			actual := schemaWithForeignKeys(physical.ForeignKey{
+				Name: "orders_customer_fk", Columns: []string{"customer_id"},
+				ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"id"},
+				OnDelete: tc.actual,
+			})
+			diff, err := schemadiff.Compare(desired, actual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(diff.Changes) != tc.wantChanges {
+				t.Fatalf("changes=%#v, want %d", diff.Changes, tc.wantChanges)
+			}
+		})
+	}
+}

@@ -293,6 +293,20 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) []Chan
 			drops = append(drops, Change{Kind: DropForeignKey, Table: table, ForeignKey: &fk})
 		}
 		for _, p := range pairs {
+			// The delete action is part of what the key enforces. A key with the
+			// same name and columns but a different action is not the declared
+			// schema, and PostgreSQL cannot change an action in place: the
+			// constraint is dropped and added again. Comparing only the name read
+			// a cascade declared against NO ACTION in the database as "no change",
+			// which hid the difference the declaration exists to state.
+			if desiredAction, actualAction := physical.EffectiveOnDelete(p.desired.OnDelete),
+				physical.EffectiveOnDelete(p.actual.OnDelete); desiredAction != actualAction {
+				observed := p.actual
+				drops = append(drops, Change{Kind: DropForeignKey, Table: table, ForeignKey: &observed})
+				declared := p.desired
+				adds = append(adds, Change{Kind: AddForeignKey, Table: table, ForeignKey: &declared})
+				continue
+			}
 			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated, p.actual.Name) {
 				fk := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, ForeignKey: &fk, BeforeName: strings.TrimSpace(p.actual.Name)})

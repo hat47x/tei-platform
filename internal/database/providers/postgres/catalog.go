@@ -39,6 +39,11 @@ type ForeignKeyMeta struct {
 	ReferencedSchema  string
 	ReferencedTable   string
 	ReferencedColumns []string
+	// OnDelete is the delete action the database reports for this key, in the
+	// physical vocabulary (no-action, restrict, cascade, set-null, set-default).
+	// Reading it is what lets a plan compare the declared policy with the
+	// enforced one instead of assuming they agree.
+	OnDelete string
 }
 
 type IndexKeyMeta struct {

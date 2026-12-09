@@ -67,9 +67,54 @@ type ForeignKey struct {
 	ReferencedSchema  string   `json:"referencedSchema,omitempty"`
 	ReferencedTable   string   `json:"referencedTable"`
 	ReferencedColumns []string `json:"referencedColumns"`
-	// OnDelete is the on-delete policy the declared foreign key stated, carried
-	// through so the DDL can create the on delete clause. Empty states no policy.
+	// OnDelete is this key's delete action. On a desired key it is the policy the
+	// declaration stated (empty states none, which the DDL renders as no clause);
+	// on an observed key it is the action the database reports. The two vocabularies
+	// differ on the empty case only, and EffectiveOnDelete normalizes both, so a
+	// comparison never reads "no policy stated" as disagreeing with NO ACTION.
 	OnDelete string `json:"onDelete,omitempty"`
+}
+
+// The delete actions a foreign key can have. A stated policy and an observed
+// action are compared through EffectiveOnDelete, never by raw string equality.
+const (
+	// OnDeleteNoAction: deleting the referenced row is refused as if no action was
+	// specified. This is what an empty stated policy means.
+	OnDeleteNoAction = "no-action"
+	// OnDeleteRestrict: deleting the referenced row is refused immediately.
+	OnDeleteRestrict = "restrict"
+	// OnDeleteCascade: deleting the referenced row deletes the referencing rows.
+	OnDeleteCascade = "cascade"
+	// OnDeleteSetNull: deleting the referenced row nulls the referencing columns.
+	// TEI's declaration language does not offer it; it is observed so a database
+	// action TEI cannot declare is reported rather than read as no action.
+	OnDeleteSetNull = "set-null"
+	// OnDeleteSetDefault: deleting the referenced row writes the columns' defaults.
+	OnDeleteSetDefault = "set-default"
+)
+
+// EffectiveOnDelete normalizes a stated policy or an observed action to the
+// action the database will enforce.
+//
+// An empty stated policy and the observed NO ACTION are the same enforcement, so
+// both normalize to OnDeleteNoAction. An unrecognized word is returned unchanged:
+// the comparison then reports a difference, which is the honest answer for an
+// action this code does not know.
+func EffectiveOnDelete(stated string) string {
+	switch strings.TrimSpace(stated) {
+	case "", OnDeleteNoAction:
+		return OnDeleteNoAction
+	case OnDeleteRestrict:
+		return OnDeleteRestrict
+	case OnDeleteCascade:
+		return OnDeleteCascade
+	case OnDeleteSetNull:
+		return OnDeleteSetNull
+	case OnDeleteSetDefault:
+		return OnDeleteSetDefault
+	default:
+		return strings.TrimSpace(stated)
+	}
 }
 
 type IndexOrder string
