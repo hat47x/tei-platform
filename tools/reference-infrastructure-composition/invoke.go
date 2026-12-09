@@ -94,10 +94,11 @@ func LoadPluginRuntime(root, environmentID, pluginID string) (pluginRuntime, err
 // pluginResponse is the response line shape the group's serve mode emits. The
 // transport carries the plugin's own ok/error unchanged.
 type pluginResponse struct {
-	OK     bool            `json:"ok"`
-	Op     string          `json:"op"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  *Refusal        `json:"error,omitempty"`
+	OK         bool                `json:"ok"`
+	Op         string              `json:"op"`
+	Result     json.RawMessage     `json:"result,omitempty"`
+	Error      *Refusal            `json:"error,omitempty"`
+	Capability *capabilityDispatch `json:"capability,omitempty"`
 }
 
 // invokePlugin starts the declared process once, sends one compact JSON request
@@ -166,10 +167,12 @@ func firstLine(s string) string {
 
 // invokeResult is the CLI result of one transport call.
 type invokeResult struct {
-	Plugin   string          `json:"plugin"`
-	Version  string          `json:"version"`
-	Runtime  pluginRuntime   `json:"runtime"`
-	Response json.RawMessage `json:"response"`
+	Plugin           string              `json:"plugin"`
+	Version          string              `json:"version"`
+	Runtime          pluginRuntime       `json:"runtime"`
+	Response         json.RawMessage     `json:"response"`
+	Capability       *capabilityDispatch `json:"capability,omitempty"`
+	CapabilityEchoed bool                `json:"capabilityEchoed,omitempty"`
 }
 
 // runInvoke starts the selected plugin's declared runtime and proxies one
@@ -194,9 +197,49 @@ func runInvoke(args []string) envelope {
 	if err := json.Unmarshal(raw, &probe); err != nil || probe == nil {
 		return failEnvelope("invoke", refuse("INVOKE_REQUEST_UNREADABLE", "the request is not a JSON object"))
 	}
+	// A selected group unit carries the projected identity as reference
+	// dispatch metadata. The host derives it; the plugin echoes it; the host
+	// compares the echo. This is identity transport, not runtime authority.
+	dispatch := capabilityDispatch{}
+	capabilityProjected := false
+	isGroupUnit := false
+	for _, unit := range groupUnits() {
+		if id, ok := groupPlugin(unit.Group); ok && id == pluginID {
+			isGroupUnit = true
+			break
+		}
+	}
+	set, projectErr := ProjectCapabilityCandidates(workspaceRoot, environmentID)
+	if projectErr != nil {
+		if isGroupUnit {
+			return failEnvelope("invoke", projectErr)
+		}
+	} else {
+		for _, candidate := range set.Candidates {
+			if candidate.Provider.PluginID != pluginID {
+				continue
+			}
+			dispatch, err = newCapabilityDispatch(candidate, raw)
+			if err != nil {
+				return failEnvelope("invoke", err)
+			}
+			merged, mergeErr := mergeCapabilityIntoRequest(raw, dispatch)
+			if mergeErr != nil {
+				return failEnvelope("invoke", mergeErr)
+			}
+			raw = merged
+			capabilityProjected = true
+			break
+		}
+	}
 	response, err := invokePlugin(runtime, raw, workdir)
 	if err != nil {
 		return failEnvelope("invoke", err)
+	}
+	if capabilityProjected {
+		if err := verifyCapabilityDispatchEcho(dispatch, response.Capability); err != nil {
+			return failEnvelope("invoke", err)
+		}
 	}
 	responseRaw, err := canonicalJSON(response)
 	if err != nil {
@@ -213,9 +256,14 @@ func runInvoke(args []string) envelope {
 		}
 		return failEnvelope("invoke", refuse("INVOKE_PLUGIN_REFUSED", "plugin %s refused the request without a code", pluginID))
 	}
-	return envelope{SchemaVersion: cliSchemaVersion, OK: true, Command: "invoke", Result: invokeResult{
+	result := invokeResult{
 		Plugin: pluginID, Version: runtime.Version, Runtime: runtime, Response: responseRaw,
-	}}
+	}
+	if capabilityProjected {
+		result.Capability = &dispatch
+		result.CapabilityEchoed = true
+	}
+	return envelope{SchemaVersion: cliSchemaVersion, OK: true, Command: "invoke", Result: result}
 }
 
 // parseInvokeFlags reads the four required flags without a shared flag set so a
