@@ -1,0 +1,66 @@
+# `internal/concern` — 横断関心の型付き貢献
+
+このパッケージは、認証・認可・検査・監査・通知・計測・トランザクションを、既存の境界へ**透過的に**適用するための共通契約を持つ。万能な割込み基盤ではない。
+
+## 位置づけ
+
+[横断Plugin設計 §25](../../../plan/design/PLUGIN_ROLE_COMPOSITION_AND_STUDIO_REENTRY_2026-11.md)の原則に従う。
+
+- 新しいRunner・第二のAuthority・Global Interceptorを作らない
+- 既存Ownerが公開した接続点（join point）への型付き貢献として扱う
+- Plugin Packageは配布単位、貢献は設計・検収単位
+
+このパッケージは**何も認証・認可・検査・記録・送出・計測・取引しない**。宣言の形を検証し、決めた順序で1回だけ適用し、何を決めたか・何を観測したか・何を確認できなかったかを記録として返す。意味の正本は各Ownerに残る。
+
+## 語彙
+
+| 語 | 値 | 意味 |
+| --- | --- | --- |
+| Kind | `authentication` `authorization` `inspection` `audit` `notification` `metrics` `transaction` | 関心の種類。閉じた語彙 |
+| JoinPoint | `before-effect` `transaction` `after-effect` | 適用位置。既存境界が公開する接続点 |
+| Role | `guard` `observer` `boundary` | 何を決めてよいか |
+| Delivery | `not-attempted` `sent` `acknowledged` `unknown` | 通知の受領状態。`sent` と `acknowledged` は別 |
+| Status | `applied` `warned` `refused` `failed` `skipped-unresolved` `not-reached` | 記録ごとの結果 |
+
+`Kind`・`JoinPoint`・`Role` の組合せは`Resolve`が閉じて検証する。通知を`before-effect`に置く、認可を`after-effect`に置く、取引以外を境界に置く、といった組合せは拒否する。宣言できて走らない定義（D-9）を作らないため。
+
+## 順序・失敗・取引
+
+1. `before-effect`の貢献（Guard）を宣言順で実行する。必須Guardの失敗は**効果の前**に止める。
+2. 計画が`transaction`を宣言していれば取引を開く。`UnitOfWork`未設定なら**操作の前に**拒否する（宣言を不活性にしない）。取引は1操作に1つだけ。
+3. 保護対象の操作を**ちょうど1回**実行する。貢献には操作を実行する手段を渡さない。
+4. 取引をCommitする。Commit失敗は効果不明として記録し、Observerを`skipped-unresolved`にする。
+5. `after-effect`の貢献（Observer）を宣言順で実行する。Observerは確定済みの効果を書き換えられない。
+6. 記録をSinkへ渡す。必須の監査記録を保存できなければ、成功扱いにせず`CONCERN_RECORD_FAILED`を返す。
+
+失敗は既存の[`failure`](../failure)契約で分類する。分類済みの失敗はその`Kind`・再試行方針・効果不明マーカーを保つ。分類の無いエラーは技術的失敗であって、業務拒否ではない。必須Observerの失敗はCommit後に`LookupFirst`で返す（再送は効果を二重にする）。
+
+## 既存機能への適用
+
+`internal/concern/commandwrap`が、既存の`command.Executor`／`command.UnitOfWork`を変更せずに包む。
+
+```go
+plan, err := concern.Resolve([]concern.Contribution{ /* 宣言 */ })
+invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: plan})
+```
+
+`WrapInvoker`は既存の`command.Invoker`の認可・期間・記録・永続観測をそのまま残し、取引の所有者だけを計画へ移す（取引を二重に開かないため）。既存の実装・呼出し側は変更しない。
+
+`command`以外の境界（読取り経路など）にも`concern.Engine.Run`の`Base`として包める。接続点の所有と現在のGrantは、その境界のOwnerが決める。
+
+## 限界（自己申告）
+
+- 記録は「貢献が報告したこと」であり、世界が変わった証明ではない
+- Guardが走ったことは、その背後の権限が現在有効である証明ではない
+- 記録に秘密・資格情報・接続文字列を載せない。載っていれば検出する仕組みは無い
+- 計画が宣言していない操作は、その計画の対象ではない。貢献の不在は関心の充足の証拠ではない
+- 通知の実配送、計測の外部送出、実PostgreSQLでの取引参加は**未接続**。試験は合成の入出力で契約を固定する
+
+## 試験
+
+- `internal/concern`: 宣言の拒否（語彙・順序・取引重複）、必須/任意のGuardとObserver、効果不明の伝播、Commit/Rollback失敗、記録Sinkの必須性、時計注入による計測
+- `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること
+
+```bash
+go test ./internal/concern/...
+```

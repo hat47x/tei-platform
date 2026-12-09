@@ -1,0 +1,219 @@
+// Package commandwrap applies a concern.Engine to existing command boundaries
+// without changing them.
+//
+// The wrapped executors and unit-of-work providers are not modified: this
+// package supplies an adapter object, and the existing caller keeps its
+// composition (authorizer, period state, recorder, persistence observer). That
+// is what "transparent" means here — a concern plan is added around an existing
+// boundary, not a new command path with its own authority.
+//
+// Two compositions are supported, and they differ in where the transaction
+// boundary sits:
+//
+//   - Executor wraps an existing command.Executor, inside the existing
+//     command.Invoker. The transaction concern opens after the invoker's own
+//     input, authorization and period checks, which is the order the command
+//     boundary already documents. Use this composition when the transaction
+//     belongs to the concern plan.
+//   - WrapInvoker wraps the whole command boundary. Guards run before the
+//     invoker's authorizer. The invoker keeps its own transaction provider; a
+//     plan that also declares one is refused as a conflict, because two
+//     transaction boundaries around one operation would commit twice.
+//
+// This package owns no authority. It maps the command boundary's reports into
+// concern records; it does not decide whether a command may run.
+package commandwrap
+
+import (
+	"context"
+	"fmt"
+
+	"tei/internal/command"
+	"tei/internal/concern"
+	"tei/internal/failure"
+)
+
+// Executor applies a resolved concern plan around an existing command.Executor.
+//
+// Next runs at most once per Execute: the engine calls the protected operation
+// once, and a contribution never receives the executor.
+type Executor struct {
+	// Next is the existing executor implementation.
+	Next command.Executor
+	// Engine is the resolved concern plan and its sinks.
+	Engine concern.Engine
+	// Operation overrides the operation name recorded for this boundary.
+	Operation string
+	// Attempt is the caller's attempt number, copied into the records.
+	Attempt int
+}
+
+// Execute runs the concern plan around Next.
+//
+// The result is Next's own result. A guard failure returns no result (the
+// operation never ran). A required observer failure returns Next's result with
+// the failure, because the effect may already be committed and hiding it would
+// invite a caller to resend.
+func (e Executor) Execute(ctx context.Context, request command.Request) (command.Result, error) {
+	if e.Next == nil {
+		return command.Result{}, &command.ExecutionError{
+			Code:    "COMMAND_EXECUTOR_UNAVAILABLE",
+			Message: "no executor is wrapped by the concern adapter",
+		}
+	}
+	operation := concern.Operation{
+		Name:    operationName(request, e.Operation),
+		Attempt: e.Attempt,
+		Reads:   snapshotInputs(request.Inputs),
+	}
+	var executed command.Result
+	_, err := e.Engine.Run(ctx, operation, func(ctx context.Context) (concern.Outcome, error) {
+		result, executeErr := e.Next.Execute(ctx, request)
+		if executeErr != nil {
+			return concern.Outcome{}, executeErr
+		}
+		executed = result
+		return concern.Outcome{EffectApplied: effectReported(result)}, nil
+	})
+	if err != nil {
+		return executed, err
+	}
+	return executed, nil
+}
+
+// operationName is the identity a record carries when the caller did not
+// override it.
+func operationName(request command.Request, override string) string {
+	if override != "" {
+		return override
+	}
+	return fmt.Sprintf("%s/%s#%s", request.Application, request.Pattern, request.Capability)
+}
+
+// effectReported projects the executor's own report. It is a report, not proof:
+// the concern record copies it and never upgrades it to an observation.
+func effectReported(result command.Result) bool {
+	return result.Effect != nil || len(result.Applied) > 0
+}
+
+// snapshotInputs copies the declared inputs so a contribution cannot change what
+// the next contribution, or the executor, sees.
+func snapshotInputs(inputs map[string]string) map[string]string {
+	if len(inputs) == 0 {
+		return nil
+	}
+	copied := make(map[string]string, len(inputs))
+	for name, value := range inputs {
+		copied[name] = value
+	}
+	return copied
+}
+
+// UnitOfWork adapts an existing command.UnitOfWork for the concern engine.
+//
+// The engine's transaction contribution exists only when the plan declares one;
+// this adapter does not begin anything by itself.
+type UnitOfWork struct {
+	// Next is the existing transaction provider.
+	Next command.UnitOfWork
+}
+
+// Begin opens the wrapped provider transaction.
+func (u UnitOfWork) Begin(ctx context.Context) (concern.Transaction, error) {
+	if u.Next == nil {
+		return nil, fmt.Errorf("no unit of work is wrapped by the concern adapter")
+	}
+	transaction, err := u.Next.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return wrappedTransaction{next: transaction}, nil
+}
+
+type wrappedTransaction struct {
+	next command.Transaction
+}
+
+func (t wrappedTransaction) Commit(ctx context.Context) error { return t.next.Commit(ctx) }
+
+func (t wrappedTransaction) Rollback(ctx context.Context) error { return t.next.Rollback(ctx) }
+
+// CommandInvoke is a composed command boundary a caller can keep calling.
+type CommandInvoke func(ctx context.Context, request command.Request) (command.Result, error)
+
+// WrapInvoker adds a concern plan around an already-composed command boundary.
+//
+// The inner invoker keeps its own authorizer, period state, recorder,
+// persistence observer and durable-store claim. Guards run before its
+// authorization decision; observers run after it returned.
+//
+// When the plan declares a transaction, two cases are kept apart:
+//   - the inner invoker already has a transaction provider: refused as a
+//     conflict, because two transaction boundaries around one operation would
+//     commit twice. Use the Executor composition instead, which opens the
+//     concern transaction after the invoker's checks.
+//   - the inner invoker has none: the engine's transaction wraps the whole
+//     boundary. That begins before the invoker's authorization and period
+//     checks, so it is not the command boundary's documented order; callers who
+//     need the documented order use the Executor composition.
+func WrapInvoker(inner command.Invoker, engine concern.Engine) (CommandInvoke, error) {
+	if engine.Plan.RequiresUnitOfWork() && inner.UnitOfWork != nil {
+		return nil, newAdapterError(
+			"CONCERN_TRANSACTION_CONFLICT",
+			"the plan declares a transaction boundary and the wrapped command boundary already owns one; use the Executor composition so one operation has one transaction",
+		)
+	}
+	return func(ctx context.Context, request command.Request) (command.Result, error) {
+		operation := concern.Operation{
+			Name:  operationName(request, ""),
+			Reads: snapshotInputs(request.Inputs),
+		}
+		var executed command.Result
+		_, err := engine.Run(ctx, operation, func(ctx context.Context) (concern.Outcome, error) {
+			result, invokeErr := inner.Invoke(ctx, request)
+			if invokeErr != nil {
+				return concern.Outcome{}, invokeErr
+			}
+			executed = result
+			return concern.Outcome{EffectApplied: effectReported(result)}, nil
+		})
+		return executed, err
+	}, nil
+}
+
+// adapterError is a refusal this adapter makes before running anything. It
+// implements the shared failure contract so a caller branches on it the same way
+// it branches on a concern chain failure.
+type adapterError struct {
+	code    string
+	message string
+}
+
+func newAdapterError(code, message string) *adapterError {
+	return &adapterError{code: code, message: message}
+}
+
+func (e *adapterError) Error() string { return e.code + ": " + e.message }
+
+// FailureCode returns the machine-readable failure code.
+func (e *adapterError) FailureCode() string { return e.code }
+
+// FailureMessage returns the human-readable failure message.
+func (e *adapterError) FailureMessage() string { return e.message }
+
+// FailureCause returns the underlying error, which is always nil here.
+func (e *adapterError) FailureCause() error { return nil }
+
+// Kind classifies the failure. A composition conflict is a caller-side design
+// error, so it is a clean business rejection rather than a technical failure.
+func (e *adapterError) Kind() failure.Kind { return failure.BusinessRejection }
+
+// Retryable reports whether the caller may resend. A composition conflict is
+// permanent until the composition changes.
+func (e *adapterError) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+
+// HasEffectUnknown reports whether the failure may have left an effect applied.
+// This adapter refuses before running anything, so it is false.
+func (e *adapterError) HasEffectUnknown() bool { return false }
+
+var _ failure.Failure = (*adapterError)(nil)
