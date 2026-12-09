@@ -29,7 +29,7 @@
 
 ## ホスト別の接続例
 
-ROS 2・Arduinoそのものとはまだ結合していない。接続の形だけを示す。
+ROS 2・Arduinoそのものとの結合は、出荷Workspaceの規則を通す実証まで済んでいる（この節の例は接続の形を示す参考であり、実行する試験は `ros2_test.go`・`ros2_shop_test.go`・`ros2_stock_test.go`・`cortex_m_*_test.go`・`arduino_test.go` が担う）。
 
 ```c
 /* ROS 2: サブスクリプションのコールバックの中（rclc は未結合）。 */
