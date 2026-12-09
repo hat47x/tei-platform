@@ -1,0 +1,121 @@
+# 非機能要件からのアプリケーション・インフラ構成 参照スライス
+
+一つの固定した非機能要件シートから、決定的な構成案・構成図・対象別の生成物を作り、既存のインフラ資産を読み戻す参照実装です。**製品の実行基盤ではなく、参照スライスです。** 配置の判定・生成の成功・取り込みの結果を、受理済みの意味、測定済みの非機能性能、配備の成立、実行権限のいずれにも昇格させません。
+
+対象と到達点の整理は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)を正とし、この README はこのスライスが実際に何を読み・何を書くかだけを述べます。
+
+## 実行する
+
+```bash
+go run ./tools/reference-infrastructure-composition plan \
+  -sheet examples/infrastructure-composition/sheets/order-entry.sheet.json \
+  -out /tmp/plan.json
+
+go run ./tools/reference-infrastructure-composition diagram \
+  -plan /tmp/plan.json -format mermaid -out /tmp/infra.mmd
+
+go run ./tools/reference-infrastructure-composition generate \
+  -plan /tmp/plan.json -target aws -generator terraform -out /tmp/infra-tf
+
+go run ./tools/reference-infrastructure-composition import \
+  -format cloudformation \
+  -file examples/infrastructure-composition/existing/cloudformation/legacy.template.json \
+  -out /tmp/legacy-observation.json
+
+go run ./tools/reference-infrastructure-composition reconcile \
+  -plan /tmp/plan.json -observation /tmp/legacy-observation.json -target aws
+```
+
+出力はどの副コマンドも`tei.cli.infrastructure-composition/v0`の封筒で返します。成功は`ok:true`、拒否は`ok:false`と閉じた`error.code`です。生成は出力先へファイルと`record.json`を書き、**record が名指すファイルを読み戻して digest を照合した後**にだけ record を書きます。
+
+`serve`は改行区切りJSONのプロセス入出力です。`describe`・`plan`・`diagram`・`generate`・`import`・`reconcile`を受け、同じ封筒を1行ずつ返します。このプロトコルはこのスライスのものであり、製品の通信規約を確定しません。
+
+## 何を読むか
+
+### 非機能要件シート
+
+入力は1枚のJSONで、`tei.infrastructure.nfr-sheet/v0`を名乗ります。未知の項目は拒否し、既定値で補いません。現在読むのは次の四つです。
+
+| 区分 | 内容 |
+| --- | --- |
+| `components[]` | アプリケーションの処理単位。`kind`は`service`・`worker`・`scheduler`だけ |
+| `stores[]` | 保存先。`kind`は`relational`・`object`・`cache`だけ |
+| `requirements[]` | 非機能要件。`category`は`availability`・`data-residency`・`secret-storage`・`throughput`だけ |
+| `requiredTargets[]` | 必ず成立させたい対象。空なら拒否する。**このスライスは対象を選ばない** |
+
+要件の`statement`は散文です。数値が要る区分では、書かれた最初の数値を読みます。数値が無ければ推測せず`unresolved`にします。
+
+### 対象の宣言表
+
+`aws`・`gcp`・`onprem`の三つは**コード内の宣言表**です。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではありません。
+
+| 対象 | 可用性の仕組み / 宣言値 | 秘密情報 | スループットの仮定 |
+| --- | --- | --- | --- |
+| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service |
+| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service |
+| `onprem` | **未宣言** | **外部 vault が必要（未宣言）** | 100 rps/service |
+
+`onprem`は可用性の仕組みも秘密情報の置き場所も宣言しません。そのため、それらを求める要件は`unsatisfied`ではなく`unresolved`になります。**宣言が無いことを「満たせない」と読み替えない**ための区別です。
+
+## 判定の語
+
+一つの対象に対する一つの要件の答えは、`satisfied`・`unsatisfied`・`unsupported`・`unresolved`の四値だけです。判定は`measured:false`と`basis`（`profile-declared-availability-tier`など）を伴い、**測定値ではありません**。対象全体の判定は要件の最悪値です。
+
+## 生成する
+
+生成は`-target`と`-generator`を**呼び手が明示**します。既定値も自動選択もありません。組の外は`GENERATOR_TARGET_NOT_APPLICABLE`、未評価の対象は`TARGET_NOT_IN_PLAN`、`unsatisfied`の対象は`GENERATION_TARGET_UNSATISFIED`で拒否します。
+
+| 対象 | 生成するもの | 主な未確立 |
+| --- | --- | --- |
+| `aws` | `cloudformation/aws.template.json` | CloudFormationによる検証、資源間参照、IAM・ネットワーク、配備 |
+| `aws` | `cdk/app.ts` | TypeScript型検査、constructの配線 |
+| `aws` | `terraform/main.tf`・`terraform/variables.tf` | `terraform validate`、状態・backend |
+| `gcp` | `terraform/main.tf`・`terraform/variables.tf` | 同上 |
+| `onprem` | `onprem/deploy-plan.yaml` | ホスト割当、unit内容、vault、backup |
+
+生成物は**配置の骨格**です。planが持つ事実（プロファイルが選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、それ以外は`# not derived:`のコメントと`record.json`の`notEstablished`に列挙します。**生成はビルドでも配備でもありません。**
+
+`record.json`は`planFingerprint`・`targetVerdict`・`generator`・各ファイルの`sha256`・`notEstablished`・`authorityLimits`を持ちます。同じplanから作った複数の生成物は同じ`planFingerprint`を名指します。
+
+## 取り込む
+
+既存資産は**保存されたローカルファイル**だけを読み、観測を返します。元ファイルは書き換えません。観測は`assets[]`と`unresolved[]`を持ち、`authorityLimits`を必ず伴います。
+
+| 形式 | 写すもの | 写さないもの |
+| --- | --- | --- |
+| `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ写す） | Properties・Parameters・Mappings・Conditions・Outputs |
+| `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型だけ | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
+| `onprem-inventory` | `hosts[]`の`name`と`role`だけ | site・サイジング・到達性・所有 |
+
+未知の型・役割は落とさず、**空の区分のまま`unresolved`に名前を残します**。`import`の成功は権威の移転でも、既存資産がTEIの意味へ受理されたことでもありません。
+
+### 計画と既存資産を突き合わせる
+
+`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
+
+`absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではありません。`reconcile`は計画も観測も変更しません。
+
+## 何を確かめたか
+
+`go test -count=1 ./tools/reference-infrastructure-composition`で確かめたのは次です（試験だけであり、実クラウド・実Terraform・実配備は未実施）。
+
+- 三つの対象の判定値と、`unsatisfied`と`unresolved`を混ぜないこと
+- MermaidとDOTが同じplanから同じbytesを出し、planのfingerprintが読み元のパスに依存しないこと
+- 五つの組の生成と、組の外・未評価・`unsatisfied`の拒否
+- 生成したCloudFormationを読み戻すと、写した4資源だけが写り、未写の型が現れないこと
+- 既存のCloudFormation・Terraform・オンプレ台帳が、未知の型・構文・役割を`unresolved`に残すこと
+- `reconcile`が区分だけで`candidate`・`absent`を返し、同一性・設定・関係を`notCompared`に残すこと
+- 出力ファイルを読み戻してdigestを照合してから`record.json`を書くこと
+
+## 何を確かめていないか
+
+- 実AWS・実GCP・実オンプレ環境への適用、`aws cloudformation validate-template`・`terraform validate`・`cdk synth`の成功
+- 生成した骨格が配備可能なこと、資源間の参照・IAM・ネットワーク・秘密情報の配線
+- 参照スライスの外での実行、既存資産の現在性・完全性、取り込みの意味受理
+- 可用性・スループットの実測。判定は宣言表の値だけに基づく
+
+## 任意プラグイン群としての位置づけ
+
+このスライスは`describe`で、対象・生成器・取り込み器・図形式の一覧を返します。呼び手はその中から**明示的に**組を選び、無い組は拒否されます。**暗黙の代替はしません。**
+
+TEIの側では、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)が三つの`runtime process`プラグインと一つの`bundle`を宣言し、`development`環境がbundleを選び、`minimal`環境は何も選びません。`tei validate`は両方で`ok`、`plugin-resolve`も両方で成功します。**このことは、TEIの実行時がこの群を呼ぶことを意味しません。** 現在の`CapabilityKind`は閉じた七値であり、生成・取り込みを指す種別が無いため、呼出しはこのスライスのCLIと`serve`が担います。種別の追加は[設計文書](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)の「未実装」に分けてあります。

@@ -1,0 +1,186 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", name, err)
+	}
+	return raw
+}
+
+func composeFixture(t *testing.T, name string) Plan {
+	t.Helper()
+	raw := readFixture(t, name)
+	plan, err := Compose(raw, SourcePin{Path: name, SHA256: digestBytes(raw)})
+	if err != nil {
+		t.Fatalf("compose %s: %v", name, err)
+	}
+	return plan
+}
+
+func targetVerdict(t *testing.T, plan Plan, target string) TargetVerdict {
+	t.Helper()
+	for _, tv := range plan.Targets {
+		if tv.Target == target {
+			return tv
+		}
+	}
+	t.Fatalf("plan has no verdict for target %q", target)
+	return TargetVerdict{}
+}
+
+func qualityVerdict(t *testing.T, tv TargetVerdict, id string) QualityVerdict {
+	t.Helper()
+	for _, q := range tv.Qualities {
+		if q.ID == id {
+			return q
+		}
+	}
+	t.Fatalf("target %s has no requirement verdict %q", tv.Target, id)
+	return QualityVerdict{}
+}
+
+func placementVerdict(t *testing.T, tv TargetVerdict, id string) Placement {
+	t.Helper()
+	for _, p := range tv.Placements {
+		if p.ID == id {
+			return p
+		}
+	}
+	t.Fatalf("target %s has no placement %q", tv.Target, id)
+	return Placement{}
+}
+
+// The expected values below are written by hand from the sheets, not read out
+// of the implementation: the service names are the profile table's entries and
+// the verdicts are derived from the statements in the sheet.
+func TestComposeOrderEntrySheet(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	if plan.Schema != PlanSchema || plan.ID != "order_entry" {
+		t.Fatalf("plan identity: %#v", plan)
+	}
+	if len(plan.Targets) != 3 {
+		t.Fatalf("plan evaluates %d targets, want the 3 required ones", len(plan.Targets))
+	}
+	if plan.Source.SHA256 == "" || len(plan.Source.SHA256) != len("sha256:")+64 {
+		t.Fatalf("source pin is not a sha256: %#v", plan.Source)
+	}
+
+	aws := targetVerdict(t, plan, "aws")
+	if aws.Verdict != VerdictSatisfied {
+		t.Fatalf("aws verdict = %s, want satisfied: %#v", aws.Verdict, aws.Qualities)
+	}
+	if q := qualityVerdict(t, aws, "availability"); q.Verdict != VerdictSatisfied || q.Mechanism != "multi-availability-zone" || q.Measured {
+		t.Fatalf("aws availability verdict: %#v", q)
+	}
+	if q := qualityVerdict(t, aws, "throughput"); q.Verdict != VerdictSatisfied || q.Basis != "profile-declared-assumption" {
+		t.Fatalf("aws throughput verdict: %#v", q)
+	}
+	if p := placementVerdict(t, aws, "order_entry.web"); p.Service != "ecs-fargate-service" || p.Instances != 2 {
+		t.Fatalf("aws service placement: %#v", p)
+	}
+	if p := placementVerdict(t, aws, "order_entry.sales"); p.Service != "rds-postgres" {
+		t.Fatalf("aws relational placement: %#v", p)
+	}
+	if p := placementVerdict(t, aws, "order_entry.attachments"); p.Service != "s3-bucket" {
+		t.Fatalf("aws object placement: %#v", p)
+	}
+
+	gcp := targetVerdict(t, plan, "gcp")
+	if gcp.Verdict != VerdictSatisfied {
+		t.Fatalf("gcp verdict = %s, want satisfied", gcp.Verdict)
+	}
+	if p := placementVerdict(t, gcp, "order_entry.web"); p.Service != "cloud-run-service" {
+		t.Fatalf("gcp service placement: %#v", p)
+	}
+
+	onprem := targetVerdict(t, plan, "onprem")
+	if onprem.Verdict != VerdictUnresolved {
+		t.Fatalf("onprem verdict = %s, want unresolved (availability and secret mechanisms are not declared)", onprem.Verdict)
+	}
+	if q := qualityVerdict(t, onprem, "availability"); q.Verdict != VerdictUnresolved || q.Reason == "" {
+		t.Fatalf("onprem availability verdict: %#v", q)
+	}
+	if q := qualityVerdict(t, onprem, "secret-storage"); q.Verdict != VerdictUnresolved {
+		t.Fatalf("onprem secret verdict: %#v", q)
+	}
+	if q := qualityVerdict(t, onprem, "residency"); q.Verdict != VerdictSatisfied {
+		t.Fatalf("onprem residency verdict: %#v", q)
+	}
+	if p := placementVerdict(t, onprem, "order_entry.sales"); p.Service != "self-managed-postgres" {
+		t.Fatalf("onprem relational placement: %#v", p)
+	}
+}
+
+func TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved(t *testing.T) {
+	plan := composeFixture(t, "strict.sheet.json")
+	aws := targetVerdict(t, plan, "aws")
+	if aws.Verdict != VerdictSatisfied {
+		t.Fatalf("aws = %s, want satisfied at the declared 99.99%% tier", aws.Verdict)
+	}
+	gcp := targetVerdict(t, plan, "gcp")
+	if gcp.Verdict != VerdictUnsatisfied {
+		t.Fatalf("gcp = %s, want unsatisfied at the declared 99.95%% tier", gcp.Verdict)
+	}
+	if q := qualityVerdict(t, gcp, "availability"); q.Verdict != VerdictUnsatisfied || q.Reason == "" {
+		t.Fatalf("gcp availability verdict: %#v", q)
+	}
+}
+
+func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
+	raw := readFixture(t, "unknown-category.sheet.json")
+	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})
+	if err == nil {
+		t.Fatal("an unknown requirement category was accepted")
+	}
+	refusal, ok := err.(*Refusal)
+	if !ok || refusal.Code != "SHEET_REQUIREMENT_CATEGORY_UNKNOWN" {
+		t.Fatalf("refusal = %#v", err)
+	}
+}
+
+func TestComposeRefusesWhenNoTargetIsRequired(t *testing.T) {
+	raw := readFixture(t, "order-entry.sheet.json")
+	sheet, err := ParseSheet(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet.RequiredTargets = nil
+	if err := ValidateSheet(sheet); err == nil {
+		t.Fatal("a sheet without a required target was accepted; the tool would have to choose a target")
+	}
+}
+
+func TestPlanFingerprintIsStableAcrossPaths(t *testing.T) {
+	raw := readFixture(t, "order-entry.sheet.json")
+	first, err := Compose(raw, SourcePin{Path: "a/order-entry.sheet.json", SHA256: digestBytes(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Compose(raw, SourcePin{Path: "b/order-entry.sheet.json", SHA256: digestBytes(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp1, err := PlanFingerprint(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp2, err := PlanFingerprint(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fp1 != fp2 {
+		t.Fatalf("the same sheet in another path produced a different plan fingerprint: %s vs %s", fp1, fp2)
+	}
+	if first.Source.Path == second.Source.Path {
+		t.Fatal("the plan did not keep the path it was read from")
+	}
+}

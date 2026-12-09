@@ -1,0 +1,131 @@
+# 非機能要件からのアプリケーション・インフラ構成と任意生成プラグイン群（2026-12）
+
+- **状態:** 設計と参照実装。実装したのは[`tools/reference-infrastructure-composition/`](../../tools/reference-infrastructure-composition/README.md)の参照スライスと、[`examples/infrastructure-composition/`](../../examples/infrastructure-composition/README.md)の作業領域宣言だけである。**製品の実行時経路・配備・実クラウドには接続していない。**
+- **対象:** 固定した非機能要件シートから構成案を作り、構成図と対象別の生成物を出し、既存のインフラ資産を読み戻す一連の境界。
+- **関連:** RQ-005・RQ-006・RQ-019・RQ-021・RQ-024・RQ-029・RQ-037、[製品品質の層](../../docs/product-quality-architecture.md)、[ADR-0032](../adr/0032-composition-kernel-replacement.md)、[ADR-0033](../adr/0033-core-and-plugin-subprojects.md)、[任意Capability合成の設計候補](PLUGIN_NAMESPACE_AND_OPTIONAL_COMPOSITION_2026-10.md)、[Plugin Management契約](PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)、[既存資産からの段階取込み](STAGED_ADOPTION_FROM_EXISTING_ASSETS_2026-12.md)。
+
+## 1. 何を決め、何を決めないか
+
+非機能要件（性能・可用性・データ所在・秘密情報など）は、業務の意味とは別の水準にある。TEIの現在の正本は、それを**環境のBinding・Provider・Realizationとして表せること**を求めるが（RQ-005）、表された配置が実際に要件を満たすかは別の問いである。
+
+本稿が決めるのは次の三つだけである。
+
+1. 非機能要件シートという**一つの入力**から、決定的な構成案を作る手順。
+2. 対象（AWS・GCP・オンプレミス）ごとに、**宣言した配置の仕組みと、要件への答え（四値）**を返す境界。
+3. 生成器と取り込み器を、**呼び手が明示的に選ぶ任意の単位**として扱い、選ばれなかった・成立しなかったときに暗黙の代替をしない規則。
+
+決めないのは、実クラウドへの配備、生成物の妥当性（CloudFormation・Terraform・CDK の検証）、既存資産の現在性、要件の実測、そして**TEIの実行時がこの群を呼ぶこと**である。後者は §7 の未実装に分けた。
+
+## 2. 既存の正本と重複させないこと
+
+このスライスは、次の既存の担当を置き換えない。**第二の正本を作らない**ために、読む対象と作る対象を分けた。
+
+| 既存の担当 | 本稿の扱い |
+| --- | --- |
+| `internal/environment`の`database-instance`・Binding・機能 | 読まない。配置案はシートと宣言表だけから作る。DBの実接続は別の担当 |
+| `internal/deployment`の配備意図（`application-start`など） | 生成物は配備意図を実行しない。`record.json`が「生成はビルドでも配備でもない」と明示する |
+| `internal/resource`のsecret・network・filesystem Binding | 秘密の置き場所は宣言表の仕組み名まで。値・注入・更新は扱わない |
+| `internal/externalanalysis`・`internal/adoption`の取込み | 同じ形（固定バイト・型付き中間・`unresolved`・権威限界）を踏襲する。第二の取込み契約は作らない |
+| `docs/product-quality-architecture.md`のQuality Envelope | 判定語を借りるが、新しい要件ID・固定の品質スキーマは作らない |
+| [ADR-0032](../adr/0032-composition-kernel-replacement.md)のContract中心合成 | 本稿はCapabilityKindを増やさない。増やす判断は#951/#2044の担当 |
+
+**取り込みの成功・生成の成功・配置の判定を、一つの真偽値へまとめない。** これは既存の取込み（[`docs/architecture.md`](../../docs/architecture.md)の「読み取りの成功は権威の移転ではない」）と同じ境界である。
+
+## 3. 構成案の入力と答え
+
+入力は1枚のJSON（`tei.infrastructure.nfr-sheet/v0`）で、`components[]`・`stores[]`・`requirements[]`・`requiredTargets[]`だけを読む。未知の項目・未知の種別・空の必須対象は拒否し、既定値で補わない。要件の`statement`は散文であり、数値が要る区分では最初の数値を読む。**数値が無ければ推測しない。**
+
+一つの対象に対する一つの要件の答えは四値である。
+
+| 答え | 意味 |
+| --- | --- |
+| `satisfied` | 対象の宣言表が、その要件に使う仕組みを宣言している |
+| `unsatisfied` | 仕組みは宣言しているが、宣言した上限を要件が超える |
+| `unsupported` | 宣言表にその要件の置き場所が無い |
+| `unresolved` | シートの記述が足りない、または宣言表が仕組みを宣言していない。**推測で埋めない** |
+
+判定は`measured:false`と`basis`（`profile-declared-availability-tier`など）を伴う。**これは測定値ではない。** 対象全体の答えは要件の最悪値であり、`unsatisfied`と`unresolved`を同じ扱いにしない。
+
+## 4. 対象の宣言表
+
+`aws`・`gcp`・`onprem`はコード内の宣言表である。表が持つのは、配置に使う仕組みと、その仕組みが宣言する上限だけであり、観測ではない。
+
+| 対象 | 可用性 | 秘密情報 | スループットの仮定 |
+| --- | --- | --- | --- |
+| `aws` | multi-availability-zone / 99.99% | managed | 500 rps/service |
+| `gcp` | multi-zone-regional / 99.95% | managed | 400 rps/service |
+| `onprem` | **未宣言** | **外部vaultが必要（未宣言）** | 100 rps/service |
+
+`onprem`が可用性の仕組みも秘密の置き場所も宣言しないのは、**宣言が無いことを「満たせない」と読み替えない**ためである。この二つの要件は`unresolved`に留まる。オンプレミスの可用性・秘密管理は案件ごとの運用宣言であり、このスライスが仮定してはならない。
+
+## 5. 任意の生成器・取り込み器
+
+生成は`target`と`generator`を呼び手が明示する。既定値・自動選択・代替への切替は無い。組の外は`GENERATOR_TARGET_NOT_APPLICABLE`、計画が評価していない対象は`TARGET_NOT_IN_PLAN`、`unsatisfied`の対象は`GENERATION_TARGET_UNSATISFIED`で拒否する。
+
+| 対象 | 生成器 | 出力 | 宣言する未確立 |
+| --- | --- | --- | --- |
+| `aws` | `cloudformation` | `cloudformation/aws.template.json` | 検証・資源間参照・IAM/ネットワーク・配備 |
+| `aws` | `cdk` | `cdk/app.ts` | 型検査・constructの配線 |
+| `aws` | `terraform` | `terraform/main.tf`・`variables.tf` | `terraform validate`・状態/backend |
+| `gcp` | `terraform` | 同上 | 同上 |
+| `onprem` | `onprem-manifest` | `onprem/deploy-plan.yaml` | ホスト割当・unit内容・vault・backup |
+
+生成物は**配置の骨格**である。計画が持つ事実（宣言表が選んだサービス種別、宣言した台数、relationalのengine名、宣言されたmulti-AZ）だけを書き、それ以外はコメントと`record.json`の`notEstablished`に列挙する。**生成はビルドでも配備でもない。** `record.json`は`planFingerprint`・`targetVerdict`・各ファイルの`sha256`を持ち、出力前に読み戻して照合する。
+
+取り込みは保存されたローカルファイルだけを読む。
+
+| 形式 | 写す | 写さない |
+| --- | --- | --- |
+| `cloudformation` | `Resources`の論理IDと型（既知の型だけ区分へ） | Properties・Parameters・Mappings・Conditions・Outputs |
+| `terraform` | 行単位の部分集合。`resource "TYPE" "NAME"`と既知の型 | 属性値・参照式・入れ子block。`provider`・`module`・`data`などは`IMPORT_CONSTRUCT_NOT_MAPPED` |
+| `onprem-inventory` | `hosts[]`の`name`と`role` | site・サイジング・到達性・所有 |
+
+未知の型・構文・役割は落とさず、**空の区分のまま`unresolved`に名前を残す。** 取り込みは権威の移転でも、既存資産がTEIの意味へ受理されたことでもない。
+
+計画と観測の突き合わせ（`reconcile`）は**区分だけ**で行う。各配置は`candidate`（同じ区分の資産が観測にある）または`absent`（観測のバイト列に無い）であり、`present`とは言わない。同一性・設定・関係・現在性は`notCompared`に列挙する。`absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではない。
+
+## 6. 決定性と来歴
+
+- 構成案の`planFingerprint`は、読み元のパスを含めない。同じバイト列を別パスから読んだ二つの計画は同じ指紋になる（`TestPlanFingerprintIsStableAcrossPaths`）。
+- MermaidとDOTは同じ計画から同じバイト列を出す（`TestDiagramIsDeterministic`）。対象の順序・配置の順序・ノードIDは計画の値から決まる。
+- 生成は複数の組でも同じ`planFingerprint`を名指す（`TestGeneratedArtifactsShareOnePlanFingerprint`）。
+- すべての公開出力は`authorityLimits`を持つ。
+
+## 7. 現在地（実装・試験・未実装）
+
+**実装（試験だけ）。** 次のテストが通る。実クラウド・実Terraform・実CDK・実配備は未実施。
+
+- `TestComposeOrderEntrySheet`・`TestComposeStrictSheetSeparatesUnsatisfiedFromUnresolved`：三つの対象の四値と、`unsatisfied`と`unresolved`の区別。
+- `TestGenerateCloudFormationSkeleton`・`TestGenerateTerraformForAwsAndGcp`・`TestGenerateCDKSkeleton`・`TestGenerateOnPremManifest`：骨格の内容と未確立の宣言。
+- `TestGeneratorSelectionRefusals`・`TestGenerateRefusesUnsatisfiedTarget`・`TestGenerateRefusesTargetThePlanDidNotEvaluate`：明示選択と拒否。
+- `TestWriteArtifactsRecordsAndReadsBack`：読み戻し照合の後に`record.json`を書くこと。
+- `TestExampleLegacyCloudFormationKeepsUnmappedTypes`・`TestExampleLegacyTerraformKeepsConstructsUnresolved`・`TestExampleOnPremInventoryMapsRoles`：未知の型・構文・役割を残すこと。
+- `TestReconcileCandidateRowsAgainstLegacyCloudFormation`・`TestReconcileReportsAbsentWhenTheObservationHasNoCategory`・`TestReconcileRefusesUnknownTargetAndService`：区分だけの突き合わせ、`absent`と`unmappedAssets`、対象・区分の拒否。
+- `TestExampleWorkspaceDeclaresAnOptionalGroup`：三つの`runtime process`プラグイン・一つの`bundle`・`development`が選択し`minimal`が何も選ばないこと。
+
+**実環境で確かめたこと（この変更の時点）。** `tei validate -workspace examples/infrastructure-composition`は`ok`。`tei plugin-resolve`は`development`で三つを解決し、`minimal`で`plugins: null`を返す。**これは作業領域の宣言が任意であることの確認であり、TEIの実行時がこの群を呼ぶことの確認ではない。**
+
+**未実装。**
+
+1. **TEIの実行時経路への接続。** 現在の`CapabilityKind`は閉じた七値（[`internal/plugin/model.go`](../../internal/plugin/model.go)）であり、生成・取り込み・対象プロファイルを指す種別が無い。呼出しはスライスのCLIと`serve`が担う。種別の追加は[ADR-0032](../adr/0032-composition-kernel-replacement.md)の「固定CapabilityKindの将来制約」と#951/#2044の判断を要する。
+2. **生成物の妥当性。** `aws cloudformation validate-template`・`terraform validate`・`cdk synth`・`terraform plan`は未実行。生成物は骨格であり、配備可能ではない。
+3. **取り込みの広さ。** Terraformは行単位の部分集合であり、HCL全体・変数展開・参照解決・状態ファイルは読まない。CloudFormationは`Resources`の型だけを読む。既存資産の現在性・完全性・所有は判定しない。
+4. **実測。** 可用性・スループット・費用の実測は無い。RQ-024が求める測定条件（Target/Provider/Toolchain、負荷、cache、p50/p95）を扱わない。
+5. **計画と既存資産の突き合わせの深さ。** `reconcile`は区分の有無だけを比べる。資産の同一性・設定・関係・現在性は比較しない。また、取り込んだ観測から計画を作り直す・差分を反映する段は実装していない。二つの権威を黙って混ぜないため、意図的に分けた。
+
+## 8. 要求との対応
+
+| 要求 | この設計・実装が扱うこと | 扱わないこと |
+| --- | --- | --- |
+| RQ-005 配置差 | 対象ごとの宣言表と配置案を分けて返す | 法令・組織責任の判定、既存資産による配置差の自動決定 |
+| RQ-006 As-IsとDesired | 取り込み観測と計画を別の欄・別の入口に分ける | As-IsからDesiredへの自動昇格 |
+| RQ-019 権威・資源 | 秘密の仕組み名までを返し、値を扱わない | secretの注入・更新・grants |
+| RQ-021 検証範囲 | 各出力が`authorityLimits`と`notEstablished`を持つ | 完了・成立の主張 |
+| RQ-024 性能 | 宣言したスループット仮定との比較だけを行い、`measured:false`とする | 実測・SLO・p50/p95 |
+| RQ-029 インフラ対応知見 | 宣言表・生成器・取り込み器を、選択と未確立を伴う単位として扱う | 知見の自動昇格、案件横断の再利用判定 |
+| RQ-037 検証済み合成BOM | 計画指紋・生成記録・読み戻し照合 | BOMの署名・公開・採用 |
+
+## 9. この設計を採る条件と、改める条件
+
+- 採る条件: 生成器・取り込み器を増やしても、呼び手の明示選択・拒否コード・`notEstablished`の形が変わらない。計画と観測を混ぜない。実装から独立した期待値で試験が通る。
+- 改める条件: 実クラウドでしか分からない差（対象ごとの必須属性、検証器の拒否）が骨格の形を変える。または、TEIの実行時経路へ接続する判断（CapabilityKindの追加）が#951/#2044で決まる。前者は生成器の`notEstablished`を実測で置き換え、後者は§7の1を実装に変える。
