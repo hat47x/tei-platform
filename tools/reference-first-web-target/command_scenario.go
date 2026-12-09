@@ -22,13 +22,18 @@ import (
 )
 
 type referenceCommandScenarioRunner struct {
-	resolver      driver.Resolver
-	read          readScenarioRunner
-	store         *legacyauth.FixtureStore
-	authorization *legacyauthorization.FixtureRule
+	resolver driver.Resolver
+	read     readScenarioRunner
+	store    *legacyauth.FixtureStore
+	// Reads the legacy users and authorization files for one decision. Every
+	// authorization (first check, session effect check, standard hostEffect)
+	// uses it, so a grant or a revocation applies on the next submit.
+	loadAuthorization func() (*legacyauth.FixtureStore, *legacyauthorization.FixtureRule, error)
 	// Checked right before the state change; the constructor installs the
-	// standard reauthorizeFromFiles and a Host may replace it (production IAM).
+	// standard reauthorize and a Host may replace it (production IAM).
 	// The arguments are the authenticated subject and the resource ("order/<id>").
+	// Returning errHostEffectDenied is a business denial; any other error
+	// means the grant could not be determined.
 	hostEffect func(context.Context, string, string) error
 	// Opt-in real state. nil keeps the synthetic in-memory Command and its
 	// synthetic Observation.
@@ -36,56 +41,58 @@ type referenceCommandScenarioRunner struct {
 	now         time.Time
 }
 
+// errHostEffectDenied is what a hostEffect returns (possibly wrapped) when the
+// subject is not authorized; the Command then ends as authorization-denied.
+var errHostEffectDenied = errors.New("host effect not authorized")
+
 func newReferenceCommandScenarioRunner(
 	world ir.World,
 	usersFixturePath string,
 	authorizationFixturePath string,
 ) (*referenceCommandScenarioRunner, error) {
-	store, err := legacyauth.LoadFixtureStore(usersFixturePath)
-	if err != nil {
-		return nil, err
+	loadAuthorization := func() (*legacyauth.FixtureStore, *legacyauthorization.FixtureRule, error) {
+		store, err := legacyauth.LoadFixtureStore(usersFixturePath)
+		if err != nil {
+			return nil, nil, err
+		}
+		rule, err := legacyauthorization.LoadFixtureRule(authorizationFixturePath)
+		if err != nil {
+			return nil, nil, err
+		}
+		return store, rule, nil
 	}
-	authorization, err := legacyauthorization.LoadFixtureRule(authorizationFixturePath)
+	// Loading once here only validates the files at startup (fail fast).
+	store, _, err := loadAuthorization()
 	if err != nil {
 		return nil, err
 	}
 
 	runner := &referenceCommandScenarioRunner{
-		resolver:      driver.NewResolver(world),
-		read:          newReferenceReadScenarioRunner(world),
-		store:         store,
-		authorization: authorization,
-		now:           time.Date(2026, 9, 19, 0, 0, 0, 0, time.UTC),
+		resolver:          driver.NewResolver(world),
+		read:              newReferenceReadScenarioRunner(world),
+		store:             store,
+		loadAuthorization: loadAuthorization,
+		now:               time.Date(2026, 9, 19, 0, 0, 0, 0, time.UTC),
 	}
 	runner.hostEffect = func(ctx context.Context, subjectID, _ string) error {
-		return runner.reauthorizeFromFiles(ctx, subjectID, usersFixturePath, authorizationFixturePath)
+		return runner.reauthorize(ctx, subjectID)
 	}
 	return runner, nil
 }
 
-// reauthorizeFromFiles is the standard hostEffect. Right before the state
-// change it re-reads the legacy users and authorization files and re-derives
-// the AuthorizationGrant, so a revocation written between two submits is
-// honoured without a restart.
-func (r *referenceCommandScenarioRunner) reauthorizeFromFiles(
-	ctx context.Context, subjectID, usersFixturePath, authorizationFixturePath string,
-) error {
+// reauthorize is the standard hostEffect. Right before the state change it
+// re-derives the AuthorizationGrant from the current files: a denial returns
+// errHostEffectDenied, an unreadable file or a done ctx returns that error.
+func (r *referenceCommandScenarioRunner) reauthorize(ctx context.Context, subjectID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	store, err := legacyauth.LoadFixtureStore(usersFixturePath)
+	final, err := r.invokeBusinessAuthorization(ctx, subjectID)
 	if err != nil {
 		return err
 	}
-	authorization, err := legacyauthorization.LoadFixtureRule(authorizationFixturePath)
-	if err != nil {
-		return err
-	}
-	current := *r
-	current.store, current.authorization = store, authorization
-	final, err := current.invokeBusinessAuthorization(ctx, subjectID)
-	if err != nil {
-		return err
+	if final.Mode == capabilityinvoke.ResultOutcome && final.Outcome == "denied" {
+		return errHostEffectDenied
 	}
 	return requireMatchingBusinessGrant(final, subjectID)
 }
@@ -324,9 +331,18 @@ func (r *referenceCommandScenarioRunner) runAuthenticatedSubjectCommandWithEffec
 		}
 		// Source acceptance is not permission to update business state.
 		// Revalidate the Host's independent current effect Grant at the
-		// concrete Adapter boundary, after business authorization.
+		// concrete Adapter boundary, after business authorization. A denial
+		// is a business outcome (authorization-denied, like the first check);
+		// only an undeterminable grant is HOST_EFFECT_GRANT_UNAVAILABLE.
+		// shortcut: the resource is "order/<id>", not a Source ID; follow-up.
 		if r.hostEffect != nil {
 			if err := r.hostEffect(invokeCtx, subjectID, fmt.Sprintf("order/%d", actualOrderID)); err != nil {
+				if errors.Is(err, errHostEffectDenied) {
+					// The hook returns no decision, so result.Authorization keeps the
+					// first check's "allowed"; readers decide by Stage.
+					result.Stage = "authorization-denied"
+					return capabilityinvoke.BusinessResult{}, errEffectBusinessDenied
+				}
 				result.Stage = "host-effect-grant-denied"
 				return capabilityinvoke.BusinessResult{}, errors.New("HOST_EFFECT_GRANT_UNAVAILABLE")
 			}
@@ -458,15 +474,25 @@ func requireMatchingBusinessGrant(
 	return nil
 }
 
+// currentAuthorizationAdapter reads the users and authorization files now.
+func (r *referenceCommandScenarioRunner) currentAuthorizationAdapter() (legacyauthorization.Adapter, error) {
+	store, rule, err := r.loadAuthorization()
+	if err != nil {
+		return legacyauthorization.Adapter{}, err
+	}
+	return legacyauthorization.Adapter{Store: store, Rule: rule}, nil
+}
+
 // invokeBusinessAuthorization resolves the accepted canonical authorization
-// Capability at every requested boundary. Both the first decision and the
-// session-only final decision use the same adapter, input and Binding.
+// Capability at every requested boundary. The first decision, the
+// session-only final decision and the standard hostEffect use the same
+// adapter (read from the files each time), input and Binding.
 func (r *referenceCommandScenarioRunner) invokeBusinessAuthorization(
 	ctx context.Context, subjectID string,
 ) (capabilityinvoke.BusinessResult, error) {
-	authorizationAdapter := legacyauthorization.Adapter{
-		Store: r.store,
-		Rule:  r.authorization,
+	authorizationAdapter, err := r.currentAuthorizationAdapter()
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
 	}
 	invocation, err := r.resolver.InvokeCapability(
 		ctx,

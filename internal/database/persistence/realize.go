@@ -310,7 +310,7 @@ func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.C
 	if err != nil {
 		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s references %s: %w", source.ID, fk.Name, target.Table, err)
 	}
-	out := physical.ForeignKey{Name: fk.Name, ReferencedSchema: refSchema, ReferencedTable: refTable}
+	out := physical.ForeignKey{Name: fk.Name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: fk.OnDelete}
 	for i, attr := range fk.Attributes {
 		name, ok := sourceColumns[attr]
 		if !ok {

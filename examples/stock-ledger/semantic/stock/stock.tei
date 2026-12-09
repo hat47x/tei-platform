@@ -52,6 +52,23 @@ data StockCount {
     attribute countedOn type std.date
 }
 
+// 引当（reservation）。受注側の依頼を一件ずつ記録する。現在高に空きがあれば
+// state は placed（確保できた）、なければ waiting（引当待ち）——在庫不足でも
+// 受注を成立させる方針である（Issue #6085）。解放された引当は cancelled に
+// なり、確保を取り消す。受付順は reservation_id の昇順で表す（発行器が受付順
+// に採番する想定）。order_ref は引当を依頼した受注の参照である。
+data Reservation {
+    candidate-key ReservationKey {
+        field stock.reservation.reservation_id
+    }
+    attribute reservationId type std.identifier
+    attribute warehouseId type stock.warehouse_id
+    attribute sku type std.code
+    attribute quantity type std.decimal
+    attribute state type std.code
+    attribute orderRef type std.text
+}
+
 validation stock.movement.quantity_positive positive {
     attribute stock.movement.quantity
 }
@@ -130,4 +147,55 @@ effect-rule stock.stock_count.adjusts_on_hand {
     via capability stock.stock_item.adjust_to_count
     on-failure reject
 }
+
+validation stock.reservation.quantity_positive positive {
+    attribute stock.reservation.quantity
+}
+
+// 引当を確保する能力。空き（現在高 − 引当）が要求数以上なら reserved を増やし
+// state を placed にする。空きが足りなければ受注を成立させ、state を waiting
+// （引当待ち）にする——在庫不足でも受注を成立させる方針（Issue #6085）。
+// どちらになったかは、書込み後に引当を読む側が state で知る。能力の実装
+// （所有者の処理）が同じ取引の中で在庫行の排他を取り、確認と確保を一つの
+// 操作として扱う。
+capability stock.reservation.place {
+    input reservation stock.reservation
+    outcome placed stock.reservation
+    outcome refused stock.reservation
+    effect create stock.reservation
+}
+
+// 引当を解放する能力。確保できていた引当（placed）は reserved を減らし、
+// 引当待ち（waiting）だった引当は待ちの列から外す。どちらも state を
+// cancelled にする。既存の引当を書き換えるだけて、過去の記録を作らない。
+capability stock.reservation.release {
+    input reservation stock.reservation
+    outcome released stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
+// 入荷（入出庫の in）が成立したとき、同じ取引の中で引当待ちを消化する能力。
+// 待ちは受付順（reservation_id の昇順）で、空きが要求数以上の引当だけを
+// placed に変え、reserved を増やす。空きが尽きたら残りは waiting のまま残る。
+capability stock.reservation.fulfill {
+    input movement stock.movement
+    outcome fulfilled stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
+// 入出庫の記録が成立したとき、同じ取引の中で引当待ちを消化する。
+//
+// 別の取引にすると、入荷だけ残って待ちが動かない（またはその逆の）状態が起き
+// 得る。どの能力を介するかを `via capability` で名指し、失敗したら入荷ごと
+// 取り消す（`on-failure reject`）。
+effect-rule stock.movement.fulfills_waiting {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.reservation
+    via capability stock.reservation.fulfill
+    on-failure reject
+}
+
 

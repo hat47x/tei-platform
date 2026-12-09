@@ -1891,6 +1891,21 @@ func (p *Parser) ParsePersistence() (persistence.Mapping, error) {
 						return m, p.errAt(v, err.Error())
 					}
 					fk.ReferencedAttributes = append(fk.ReferencedAttributes, id)
+				case "on-delete":
+					_, _ = p.next()
+					v, err := p.expect(TokenIdent)
+					if err != nil {
+						return m, err
+					}
+					if fk.OnDelete != "" {
+						return m, p.errAt(v, "foreign-key on-delete may be declared only once")
+					}
+					switch v.Text {
+					case "cascade", "restrict", "preserve":
+					default:
+						return m, p.errAt(v, "on-delete must be cascade, restrict, or preserve")
+					}
+					fk.OnDelete = v.Text
 				default:
 					return m, p.errAt(z, "expected source, references, or target")
 				}
