@@ -90,6 +90,9 @@ func verifyCGeneratorExecutable(path string) (string, record.ExternalInput, erro
 	if err != nil {
 		return "", record.ExternalInput{}, err
 	}
+	if len(lock.Environments) != 0 || len(lock.Generators) != 0 || len(lock.GenerationInputs) > 1 {
+		return "", record.ExternalInput{}, fmt.Errorf("C generator lock must be a dedicated file containing only its executable pin")
+	}
 	// Open procfs directly: following the executable's original pathname
 	// could read a replacement that did not start this process.
 	image, err := os.ReadFile("/proc/self/exe")

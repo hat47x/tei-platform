@@ -27,9 +27,10 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "date")
 	lockPath := filepath.Join(root, "lock.json")
-	writeLock := func(inputs ...plugin.LockedGenerationInput) []byte {
+	writeLock := func(lock plugin.Lock) []byte {
 		t.Helper()
-		raw, err := json.MarshalIndent(plugin.Lock{FormatVersion: 4, GenerationInputs: inputs}, "", "  ")
+		lock.FormatVersion = plugin.CodegenLockFormatVersion
+		raw, err := json.MarshalIndent(lock, "", "  ")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +49,7 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 			"-workspace", workspace, "-out", dir, "-no-checkout"}
 		return runCLIProcess(t, binary, append(args, flags...)...)
 	}
-	rawLock := writeLock(pin)
+	rawLock := writeLock(plugin.Lock{GenerationInputs: []plugin.LockedGenerationInput{pin}})
 	existing := filepath.Join(root, "published")
 	if result, code := run(existing, workspace, "-source-inventory", "-atomic"); code != 0 {
 		t.Fatalf("matched pin: exit=%d result=%s", code, result)
@@ -130,21 +131,43 @@ func TestTargetCommandCGeneratorExecutableLock(t *testing.T) {
 
 	wrong := pin
 	wrong.Digest = record.Fingerprint([]byte("different generator executable"))
+	authoring := plugin.LockedGenerationInput{
+		Kind: plugin.GenerationInputAuthoring, ID: "tei/authoring", Version: "1.0.0", Digest: wrong.Digest,
+	}
+	const dedicated = "dedicated file containing only its executable pin"
 	for _, tc := range []struct {
-		name   string
-		inputs []plugin.LockedGenerationInput
-		want   string
+		name string
+		lock plugin.Lock
+		want string
 	}{
 		{name: "missing", want: "is not in the lock"},
-		{name: "mismatched", inputs: []plugin.LockedGenerationInput{wrong}, want: "digest differs from the lock"},
+		{name: "mismatched", lock: plugin.Lock{GenerationInputs: []plugin.LockedGenerationInput{wrong}}, want: "digest differs from the lock"},
+		{name: "shared_runtime", lock: plugin.Lock{
+			Environments:     []plugin.EnvironmentLock{{Environment: "development"}},
+			GenerationInputs: []plugin.LockedGenerationInput{pin},
+		}, want: dedicated},
+		{name: "additional_input", lock: plugin.Lock{
+			GenerationInputs: []plugin.LockedGenerationInput{pin, authoring},
+		}, want: dedicated},
+		{name: "generator_source", lock: plugin.Lock{
+			Generators: []plugin.LockedGenerator{{
+				Identity: plugin.Identity{ID: "tei/another-generator", Version: "1.0.0"}, SourceDigest: wrong.Digest,
+			}},
+			GenerationInputs: []plugin.LockedGenerationInput{pin},
+		}, want: dedicated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			writeLock(tc.inputs...)
+			writeLock(tc.lock)
 			fresh := filepath.Join(root, tc.name)
 			for _, dest := range []string{existing, fresh} {
 				// The lock must be checked even before trying to load this absent Workspace.
 				result, code := run(dest, filepath.Join(root, "missing-workspace"), "-source-inventory", "-atomic")
-				if code != 2 || !strings.Contains(string(result), tc.want) {
+				var envelope targetEnvelope
+				if err := json.Unmarshal(result, &envelope); err != nil {
+					t.Fatalf("target did not report a JSON envelope: %v; output=%s", err, result)
+				}
+				if code != 2 || envelope.OK || envelope.Error == nil ||
+					envelope.Error.Code != "INVALID_PLUGIN_LOCK" || !strings.Contains(envelope.Error.Message, tc.want) {
 					t.Fatalf("exit=%d result=%s", code, result)
 				}
 			}
