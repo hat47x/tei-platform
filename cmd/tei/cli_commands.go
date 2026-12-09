@@ -113,6 +113,10 @@ var acceptedCommands = []string{
 var helperDispatchedCommands = []string{
 	"requirements",
 	"plugin-lock",
+	"plugin-lock-status",
+	"settings-status",
+	"lifecycle-status",
+	"source-status",
 	"plugin-resolve",
 	"plugin-runtime-plan",
 	"plugin-inventory",
@@ -500,6 +504,45 @@ func helpText(fs *flag.FlagSet, command string) string {
 			var args artifactStatusArgs
 			writeFlagHelp(&out, artifactStatusFlagSet(&args), command, nil)
 			fmt.Fprintf(&out, "\nthe read is derived: it derives the current artifact set from the Workspace,\nreads the manifest a previous `tei artifacts -out` wrote, and states the differences.\nA published artifact whose file is missing or whose bytes differ is named; a file\nthe current derivation does not name is named too. It writes nothing and publishes\nnothing.\n\nthe same read derives one repair candidate, republishing the current set, only when\nthe current derivation recorded no consistency findings, its manifest is complete,\nand no two artifacts want the same output file name. Every other difference names\nthe current-set fact that blocks republishing. A candidate is a proposal: it is not\nauthorization, and a successful publish is not verified here.\n\ncomparison.note and remediation.unchecked name what the read did not establish:\nwhether a consumer serves the published directory, whether files a consumer already\ncopied were updated, and whether republishing succeeds. Status `current` means the\ncompared sets agree, not that the publication or its consumers are healthy.\n")
+			return out.String()
+		}
+		if command == "plugin-lock-status" {
+			// plugin-lock-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose says what
+			// the comparison cannot establish, because a matching lock is not a
+			// host state observation.
+			var args pluginLockStatusArgs
+			writeFlagHelp(&out, pluginLockStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it compares a recorded Plugin Lock with the selection the\ncurrent declaration resolves to for one environment. The current side uses the\nsame scoped resolution that issues locks, so the comparison and lock issuance\nagree about what the declaration selects. It issues no lock, load no plugin, and\nwrites nothing.\n\nthe same read derives one repair candidate, issuing a new lock, only when the current\ndeclaration resolves. Every other difference names why a lock issued now would\nrecord no current pins. A candidate is a proposal: it is not authorization, and\nissuing a lock writes a configuration that is not verified here.\n\nstatus `current` means the lock and the current selection agree, not that a host\nloaded or enabled the pins. unchecked names what the read did not establish: host\nloading, package existence, and whether a deployment run pinned to the old lock\nwould accept a new one.\n")
+			return out.String()
+		}
+		if command == "lifecycle-status" {
+			// lifecycle-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose states
+			// that the read rolls the domains up and does not run them periodically.
+			var args lifecycleStatusArgs
+			writeFlagHelp(&out, lifecycleStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read runs only the lifecycle domains whose inputs are all supplied:\ndeployment (with -environment, optionally -run/-current/-plugin-lock), artifact\n(with -application and -published), plugin lock (with -environment and\n-plugin-lock), configuration settings (with -values) and design source (with\n-recorded). Domains whose inputs are missing are listed in notChecked with the\nmissing input, not called current.\n\nthe rolled-up status is current only when at least one domain ran and every\ndomain that ran is current; any stale or unresolved domain makes it stale. Each\ndomain keeps its own note and unchecked list, and its detail is carried in the\nresponse. This read does not run the domains periodically, does not persist the\nresult, and does not establish that the observations describe the same moment.\n\n-fail-on-stale makes the command exit 3 when the rolled-up status is not current,\nfor a periodic job; the response remains a successful read (ok true).\n")
+			return out.String()
+		}
+		if command == "source-status" {
+			// source-status parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose says what the
+			// comparison cannot establish: a stale snapshot is not an incident
+			// and a current one is not a consumer's read of the current bytes.
+			var args sourceStatusArgs
+			writeFlagHelp(&out, sourceStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it compares a recorded Source Index with the Workspace's\ncurrent managed Source bytes. The recorded side is the envelope `tei source-index`\nwrote, or its result object. Per-file byte fingerprints are compared by path;\nadded, removed and changed Sources are named one by one. It writes no record and\nre-indexes nothing for a consumer.\n\nwhen the recorded snapshot names another Workspace, the read reports that instead\nof comparing files across Workspaces: comparing a snapshot of one Workspace with\nanother's Sources would call every difference between them a change of one. A\nsnapshot that names no Workspace is compared by file, and the read says the\nbelonging was not established.\n\nthe same read derives one candidate action, refreshing the recorded Source Index,\nfor each file difference; a Workspace mismatch yields no action about this\nWorkspace's Sources. A candidate is a proposal: this read does not refresh the\nrecord, and a refreshed snapshot is not evidence that a consumer used it.\n")
+			return out.String()
+		}
+		if command == "settings-status" {
+			// settings-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. A CLI process's own
+			// environment is not the deployed application's configuration, so the
+			// deployment side is a file the caller observed.
+			var args settingsStatusArgs
+			writeFlagHelp(&out, settingsStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read runs the same startup settings check the generated application runs\n(internal/settingstartup), against a deployment configuration the caller observed\nand named by -values. It does not read the CLI process's environment, does not\nspeak to the deployment, and does not start the application.\n\nfor every finding the read proposes one candidate action (provide a required\nsetting, deliver a secret through an allowed channel, fix a duplicate declaration,\nor remove/declare an undeclared value), or names why no action can be derived when\nthe declaration itself could not be checked. The candidates are actions for the\ndeployment owner or the declaration's owner; this read changes neither.\n\nvalues are never echoed: the observation is read to know which names are stated,\nand the text is not carried into the check, the report or a diagnostic. status\n`resolved` means the check passed for the observed configuration, not that the\ndeployment is healthy or that the application started.\n")
 			return out.String()
 		}
 		if command == "business-procedure" {

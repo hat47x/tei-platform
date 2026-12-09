@@ -1,0 +1,389 @@
+{
+  "schemaVersion": "tei.reference.regulation-governance/v0",
+  "asOf": "2026-12-09",
+  "regulations": [
+    {
+      "id": "REG-SALES-01",
+      "title": "受注業務規程",
+      "version": "2",
+      "effectiveFrom": "2026-04-01",
+      "effectiveTo": "2027-03-31"
+    },
+    {
+      "id": "REG-OPS-02",
+      "title": "倉庫運用規程",
+      "version": "1",
+      "effectiveFrom": "2026-01-01"
+    },
+    {
+      "id": "REG-OLD-01",
+      "title": "旧受注規程",
+      "version": "1",
+      "effectiveFrom": "2025-01-01",
+      "effectiveTo": "2025-12-31"
+    }
+  ],
+  "clauses": [
+    {
+      "id": "CLAUSE-SALES-3.2",
+      "regulationId": "REG-SALES-01",
+      "clauseNo": "3.2",
+      "obligationClass": "approval-before-effect",
+      "targetKind": "operation",
+      "orgUnit": "sales",
+      "scopeRefs": [
+        "sales.order.submit"
+      ]
+    },
+    {
+      "id": "CLAUSE-SALES-4.1",
+      "regulationId": "REG-SALES-01",
+      "clauseNo": "4.1",
+      "obligationClass": "retain-evidence",
+      "targetKind": "data",
+      "orgUnit": "*",
+      "scopeRefs": [
+        "governance.exception"
+      ]
+    },
+    {
+      "id": "CLAUSE-OPS-1.1",
+      "regulationId": "REG-OPS-02",
+      "clauseNo": "1.1",
+      "obligationClass": "pick-scan",
+      "targetKind": "operation",
+      "orgUnit": "warehouse",
+      "scopeRefs": [
+        "warehouse.pick"
+      ]
+    },
+    {
+      "id": "CLAUSE-OLD-1.1",
+      "regulationId": "REG-OLD-01",
+      "clauseNo": "1.1",
+      "obligationClass": "approval-before-effect",
+      "targetKind": "operation",
+      "orgUnit": "sales",
+      "scopeRefs": [
+        "sales.order.submit"
+      ]
+    }
+  ],
+  "policies": [
+    {
+      "id": "POL-SALES-APPROVAL",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "statement": "受注確定の前に承認を受ける",
+      "enforcement": "blocking"
+    },
+    {
+      "id": "POL-SALES-RETAIN",
+      "clauseId": "CLAUSE-SALES-4.1",
+      "statement": "証跡を七年間保存する",
+      "enforcement": "detective"
+    },
+    {
+      "id": "POL-OPS-PICK",
+      "clauseId": "CLAUSE-OPS-1.1",
+      "statement": "棚出しは読み取り後に確定する",
+      "enforcement": "blocking"
+    },
+    {
+      "id": "POL-OLD-APPROVAL",
+      "clauseId": "CLAUSE-OLD-1.1",
+      "statement": "旧規程の承認",
+      "enforcement": "blocking"
+    }
+  ],
+  "controls": [
+    {
+      "id": "CTRL-APPROVAL-10K",
+      "policyId": "POL-SALES-APPROVAL",
+      "controlKind": "preventive",
+      "evidenceClass": "blocking-approval",
+      "approvalRole": "sales-manager"
+    },
+    {
+      "id": "CTRL-RETAIN",
+      "policyId": "POL-SALES-RETAIN",
+      "controlKind": "detective",
+      "evidenceClass": "retention-record",
+      "approvalRole": "compliance-officer"
+    },
+    {
+      "id": "CTRL-OPS-SCAN",
+      "policyId": "POL-OPS-PICK",
+      "controlKind": "preventive",
+      "evidenceClass": "scan-event",
+      "approvalRole": "ops-manager"
+    },
+    {
+      "id": "CTRL-OLD",
+      "policyId": "POL-OLD-APPROVAL",
+      "controlKind": "preventive",
+      "evidenceClass": "blocking-approval",
+      "approvalRole": "sales-manager"
+    }
+  ],
+  "bindings": [
+    {
+      "id": "BIND-01",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "targetKind": "decision",
+      "targetRef": "governance.exception_coverage",
+      "consumer": "governance.exception"
+    },
+    {
+      "id": "BIND-02",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "targetKind": "rule",
+      "targetRef": "governance.exception.requester_differs_from_approver",
+      "consumer": ""
+    },
+    {
+      "id": "BIND-03",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "targetKind": "application",
+      "targetRef": "sales.order_entry",
+      "consumer": "governance.exception_coverage"
+    },
+    {
+      "id": "BIND-04",
+      "clauseId": "CLAUSE-SALES-4.1",
+      "targetKind": "data",
+      "targetRef": "governance.exception",
+      "consumer": "governance.exception_coverage"
+    },
+    {
+      "id": "BIND-05",
+      "clauseId": "CLAUSE-OPS-1.1",
+      "targetKind": "data",
+      "targetRef": "governance.approval",
+      "consumer": "application:ops_console"
+    },
+    {
+      "id": "BIND-06",
+      "clauseId": "CLAUSE-OLD-1.1",
+      "targetKind": "data",
+      "targetRef": "governance.regulation",
+      "consumer": "governance.change_reverify"
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "EXC-2026-014",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "scopeRef": "sales.order.submit",
+      "validFrom": "2026-04-01",
+      "validTo": "2026-06-30",
+      "approvedOn": "2026-03-15",
+      "requestedBy": "sato",
+      "approvedBy": "suzuki",
+      "approverRole": "sales-manager"
+    },
+    {
+      "id": "EXC-2026-030",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "scopeRef": "sales.order.submit",
+      "validFrom": "2026-10-01",
+      "validTo": "2026-12-31",
+      "approvedOn": "2026-09-20",
+      "requestedBy": "sato",
+      "approvedBy": "tanaka",
+      "approverRole": "sales-manager"
+    },
+    {
+      "id": "EXC-2026-031",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "scopeRef": "sales.order.submit",
+      "validFrom": "2026-10-01",
+      "validTo": "2026-12-31",
+      "approvedOn": "2026-09-20",
+      "requestedBy": "sato",
+      "approvedBy": "sato",
+      "approverRole": "sales-manager"
+    },
+    {
+      "id": "EXC-2026-032",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "scopeRef": "warehouse.pick",
+      "validFrom": "2026-10-01",
+      "validTo": "2026-12-31",
+      "approvedOn": "2026-09-20",
+      "requestedBy": "sato",
+      "approvedBy": "tanaka",
+      "approverRole": "sales-manager"
+    },
+    {
+      "id": "EXC-2026-033",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "scopeRef": "sales.order.submit",
+      "validFrom": "2026-10-01",
+      "approvedOn": "2026-09-20",
+      "requestedBy": "sato",
+      "approvedBy": "tanaka",
+      "approverRole": "sales-manager"
+    },
+    {
+      "id": "EXC-2026-034",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "scopeRef": "sales.order.submit",
+      "validFrom": "2026-10-01",
+      "validTo": "2026-12-31",
+      "approvedOn": "2026-09-20",
+      "requestedBy": "sato",
+      "approvedBy": "tanaka",
+      "approverRole": "sales-clerk"
+    },
+    {
+      "id": "EXC-2026-035",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "scopeRef": "sales.order.submit",
+      "validFrom": "2026-10-01",
+      "validTo": "2026-12-31",
+      "approvedOn": "2026-09-20",
+      "revokedOn": "2026-11-01",
+      "requestedBy": "sato",
+      "approvedBy": "tanaka",
+      "approverRole": "sales-manager"
+    }
+  ],
+  "approvals": [
+    {
+      "id": "APR-EXC-2026-030",
+      "subjectRef": "EXC-2026-030",
+      "approver": "tanaka",
+      "approverRole": "sales-manager",
+      "approvedOn": "2026-09-20"
+    }
+  ],
+  "cases": [
+    {
+      "caseId": "CASE-001",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit",
+      "exceptionId": "EXC-2026-014"
+    },
+    {
+      "caseId": "CASE-002",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit",
+      "exceptionId": "EXC-2026-030"
+    },
+    {
+      "caseId": "CASE-003",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit",
+      "exceptionId": "EXC-2026-031"
+    },
+    {
+      "caseId": "CASE-004",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit"
+    },
+    {
+      "caseId": "CASE-005",
+      "clauseId": "CLAUSE-SALES-4.1",
+      "subjectKind": "data",
+      "subjectRef": "governance.exception",
+      "orgUnit": "legal",
+      "scopeRef": "governance.exception"
+    },
+    {
+      "caseId": "CASE-006",
+      "clauseId": "CLAUSE-OPS-1.1",
+      "subjectKind": "operation",
+      "subjectRef": "warehouse.pick",
+      "orgUnit": "logistics",
+      "scopeRef": "warehouse.pick"
+    },
+    {
+      "caseId": "CASE-007",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.cancel",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.cancel"
+    },
+    {
+      "caseId": "CASE-008",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit",
+      "exceptionId": "EXC-2026-032"
+    },
+    {
+      "caseId": "CASE-009",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit",
+      "exceptionId": "EXC-2026-033"
+    },
+    {
+      "caseId": "CASE-010",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit",
+      "exceptionId": "EXC-2026-034"
+    },
+    {
+      "caseId": "CASE-011",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit",
+      "exceptionId": "EXC-2026-035"
+    },
+    {
+      "caseId": "CASE-012",
+      "clauseId": "CLAUSE-OLD-1.1",
+      "subjectKind": "operation",
+      "subjectRef": "sales.order.submit",
+      "orgUnit": "sales",
+      "scopeRef": "sales.order.submit"
+    }
+  ],
+  "change": {
+    "changeId": "CHG-2026-1209",
+    "regulationId": "REG-SALES-01",
+    "fromVersion": "2",
+    "toVersion": "3",
+    "requestedBy": "sato",
+    "effectiveFrom": "2027-01-01",
+    "effectiveTo": "2028-03-31",
+    "changes": [
+      {
+        "changeId": "CHG-ITEM-1",
+        "changeKind": "clause-text",
+        "clauseId": "CLAUSE-SALES-3.2"
+      },
+      {
+        "changeId": "CHG-ITEM-2",
+        "changeKind": "effective-period",
+        "clauseId": "CLAUSE-SALES-3.2",
+        "fromPeriod": "2026-04-01..2027-03-31",
+        "toPeriod": "2027-01-01..2028-03-31"
+      }
+    ]
+  },
+  "transitions": []
+}
