@@ -60,6 +60,7 @@
 | [`reference-transform-runtime-engine-build/`](../reference-transform-runtime-engine-build/) | 変換実行基盤の構築確認 |
 | [`reference-transform-seed-builder/`](../reference-transform-seed-builder/) | 変換用の初期データを組み立てる処理 |
 | [`reference-xtea-control/`](../reference-xtea-control/) | X-TEAのSwingアプリとXeadServerを、AIが再現可能に操作する参照用テストインターフェース |
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 単位の換算を、宣言された換算係数でのみ行う読取り専用の参照実装（換算係数が宣言されていない換算と、単位種の異なる換算を拒否する） |
 | [`reference-xead-cross-view/`](../reference-xead-cross-view/) | Xeadの複数表示間の意味照合 |
 | [`reference-xead-source-adapter/`](../reference-xead-source-adapter/) | Xead資産を読むSource接続例 |
 | [`reference-xead-source-inspect/`](../reference-xead-source-inspect/) | Xead資産の読取り・調査補助 |
