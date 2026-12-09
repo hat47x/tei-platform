@@ -53,6 +53,18 @@ verified-at: 2026-12-01
 - step ID は手順書内（表をまたぐ）で一意にする。`manual` ID はディレクトリ内で一意にする（重複した2冊目は `manual-id-duplicate` で読まない）。
 - 閉じないフェンス（`fence-unclosed`）より後は構造として読まない。最初の `##` より前の表は procedure に属さないので `step-table-outside-procedure` として拒否する。
 - セルに `|` を書きたいときは `\|` と書く。
+## 生成AIに渡す例
+
+生成AIには `result.context` **だけ**を渡し、回答には `manual`・`step`・`citation.subject` を引用させる。
+
+質問例: 「締め後の取消はどうすればよいか」
+
+- 参照できる事実: 手順書 `order-entry-operations` の procedure「取消と帳票」の step `cancel-after-close` は `operation:order_entry.update.sales.order` を名指し、その citation は `declared:true`（kind `update`、target `sales.order`）。
+- 未確認として答える事実: 同じ step の `expect: outcome:completed` は操作契約が outcome を宣言していないため、`expectation-not-declared` として「契約と食い違っている」と答える（手順書が正しいとも契約が正しいとも決めない）。
+- 不明として答える事実: 実行時状態・デプロイ状態・連絡先・当番は `notDerived` にあるので「この根拠には無い」と答える。操作の実行を指示しない。
+- 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
+
+回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
 ## SHO の手順書も同じ形で読める
 
 SHO の `docs/sho-authoring-walkthrough-2026-12.md` は、SHO リポジトリの `test/runbook.test.cjs` が手順を順に実行して主張を検証している実行可能な手順書である。同じ手順を `tei-ops-step` に写した例が `testdata/operations-manual/sho-walkthrough/sho-walkthrough.ops.md` で、`internal/opsmanual/check_sho_test.go` が次を固定している。
@@ -91,6 +103,7 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 - [設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
 - [操作面](../plan/design/OPERATION_SURFACE_DESIGN_2026-11.md)・[操作ダイアログ](../plan/design/OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md)・[運用タイムラインと復旧診断](../plan/design/OPERATIONS_TIMELINE_AND_RECOVERY_DIAGNOSIS_2026-12.md)
 - [CLI JSON 出力契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
+
 
 
 
