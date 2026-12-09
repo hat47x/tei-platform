@@ -105,6 +105,9 @@ type Requirement struct {
 	ID        string `json:"id"`
 	Category  string `json:"category"`
 	Statement string `json:"statement"`
+	// PreferredTier is the structured cost-tier target. It is read only for
+	// the cost-tier category; a prose statement is not parsed into a tier.
+	PreferredTier string `json:"preferredTier,omitempty"`
 }
 
 // Plan is one deterministic composition derived from one sheet. It holds the

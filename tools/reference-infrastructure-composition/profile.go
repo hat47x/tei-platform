@@ -36,6 +36,9 @@ type TargetProfile struct {
 	// MaxServiceInstances is the profile's declared per-service instance
 	// ceiling. Zero means the profile declares no such assumption.
 	MaxServiceInstances int
+	// BillingModel is the profile's declared cost model. Empty means the
+	// profile declares no billing model.
+	BillingModel string
 	// SecurityMechanism is the profile's declared security mechanism (for
 	// example at-rest encryption). "external-...-required" means the target
 	// needs a component this profile does not declare.
@@ -71,6 +74,7 @@ func Profiles() []TargetProfile {
 			ThroughputPerService:    500,
 			LatencyBudgetMS:         50,
 			MaxServiceInstances:     100,
+			BillingModel:            "usage-based",
 			SecurityMechanism:       "managed-encryption-at-rest",
 			ObservabilityMechanism:  "cloudwatch-otel-managed",
 			AuditRetentionMechanism: "managed-log-retention",
@@ -97,6 +101,7 @@ func Profiles() []TargetProfile {
 			ThroughputPerService:    400,
 			LatencyBudgetMS:         60,
 			MaxServiceInstances:     100,
+			BillingModel:            "usage-based",
 			SecurityMechanism:       "managed-encryption-at-rest",
 			ObservabilityMechanism:  "cloud-observability-managed",
 			AuditRetentionMechanism: "managed-log-retention",
@@ -123,6 +128,7 @@ func Profiles() []TargetProfile {
 			ThroughputPerService:    100,
 			LatencyBudgetMS:         20,
 			MaxServiceInstances:     20,
+			BillingModel:            "capital",
 			SecurityMechanism:       "external-key-management-required",
 			ObservabilityMechanism:  "external-observability-required",
 			AuditRetentionMechanism: "external-archive-required",
@@ -344,6 +350,28 @@ func EvaluateRequirement(p TargetProfile, r Requirement) QualityVerdict {
 		if required > float64(p.MaxServiceInstances) {
 			qv.Verdict = VerdictUnsatisfied
 			qv.Reason = fmt.Sprintf("requirement %v instances exceeds the declared assumption %d instances", required, p.MaxServiceInstances)
+			return qv
+		}
+		qv.Verdict = VerdictSatisfied
+		return qv
+	case "cost-tier":
+		// The prose statement is not parsed into a tier: the structured
+		// preferredTier is the only input this comparison reads.
+		if p.BillingModel == "" {
+			qv.Verdict = VerdictUnresolved
+			qv.Reason = "target profile declares no billing model"
+			return qv
+		}
+		if r.PreferredTier == "" {
+			qv.Verdict = VerdictUnresolved
+			qv.Reason = "cost-tier requirement has no structured preferredTier; statement prose is not parsed"
+			return qv
+		}
+		qv.Mechanism = "declared-billing-model"
+		qv.Basis = "profile-declared-billing-model"
+		if r.PreferredTier != p.BillingModel {
+			qv.Verdict = VerdictUnsatisfied
+			qv.Reason = fmt.Sprintf("required cost tier %q is not the declared billing model %q", r.PreferredTier, p.BillingModel)
 			return qv
 		}
 		qv.Verdict = VerdictSatisfied
