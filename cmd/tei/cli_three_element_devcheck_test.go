@@ -416,3 +416,75 @@ func TestDevCheckAdvertisesTheGateFlag(t *testing.T) {
 		t.Fatalf("the advertisement does not list -gate: %v", record.OptionalFlags)
 	}
 }
+
+// dev-check must refuse a model that declares no table BEFORE opening a connection, by
+// the same rule check-rows follows: there is nothing to read, and deriving a table name
+// from an identity would invent a declaration the model never made.
+//
+// The proof that no connection was attempted is that the DSN cannot be reached. If the
+// refusal happened after connecting, the error would be the dial failure.
+func TestDevCheckRefusesAnUnmappedModelWithoutConnecting(t *testing.T) {
+	unreachable := "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"
+	// order-system declares no table on any Data element.
+	envelope, code := runDevCheck(t,
+		"-model", "../../testdata/three-element/order-system/model.json",
+		"-rows-dsn", unreachable)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.OK {
+		t.Fatalf("an unmapped model was accepted")
+	}
+	if envelope.Error == nil || envelope.Error.Code != "PERSISTENCE_UNMAPPED" {
+		t.Fatalf("error = %+v, want PERSISTENCE_UNMAPPED", envelope.Error)
+	}
+	if strings.Contains(envelope.Error.Message, "connect") {
+		t.Fatalf("the refusal mentions a connection, so the read was attempted: %q",
+			envelope.Error.Message)
+	}
+}
+
+// A model that declares a table is not refused up front: the read is attempted and fails
+// as a read failure, not as an unmapped model.
+func TestDevCheckAttemptsTheReadForAMappedModel(t *testing.T) {
+	dir := t.TempDir()
+	modelPath := dir + "/model.json"
+	mapped := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "order", "name": "Order", "table": "shop_order", "compositeKey": ["orderId"],
+     "attributes": [{"id": "orderId", "name": "Order ID", "type": "text", "key": true}]}
+  ]
+}`
+	if err := os.WriteFile(modelPath, []byte(mapped), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	unreachable := "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"
+	envelope, code := runDevCheck(t, "-model", modelPath, "-rows-dsn", unreachable)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "ROWS_LOAD_FAILED" {
+		t.Fatalf("error = %+v, want ROWS_LOAD_FAILED (the read was attempted)", envelope.Error)
+	}
+}
+
+// The three row sources are mutually exclusive.
+func TestDevCheckRefusesTwoRowSources(t *testing.T) {
+	model := "../../testdata/three-element/order-system/model.json"
+	envelope, code := runDevCheck(t, "-model", model,
+		"-rows-file", "../../testdata/three-element/obligation-fixture/model.json",
+		"-rows-dsn", "postgres://nobody@127.0.0.1:1/none")
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("error = %+v, want INVALID_ARGUMENT", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "not more") {
+		t.Fatalf("the message does not say only one source is accepted: %q", envelope.Error.Message)
+	}
+}

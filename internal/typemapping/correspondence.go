@@ -202,7 +202,15 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageDate:
 			return refused(MomentStoredAsDate, "a day column keeps no time of day and no zone, so which day a moment falls on depends on the zone the write ran in"), true
 		case persistence.StorageVarchar, persistence.StorageText:
-			return convention("a moment is kept only as text that states its zone (ISO-8601 with an offset); no reader in this program takes it back yet"), true
+			// Measured on PostgreSQL 17.12 with a varchar column: an ISO-8601
+			// moment with an offset is kept as written, and so is one WITHOUT a
+			// zone — the column refuses neither. So the zone is a requirement of
+			// the meaning, not something the column enforces; saying "kept only
+			// as text that states its zone" implied the column rejects the
+			// zoneless form, which it does not. No reader takes a moment back
+			// either way: the reader set has no moment reader, ReadDate refuses
+			// a std.datetime attribute, and ReadText/ReadAny hand back the text.
+			return convention("a moment is kept as the text written, with or without a zone (measured on PostgreSQL 17.12: a zoneless \"2026-03-31T12:34:56\" is kept too), so the meaning requires an offset but the column does not enforce one; no reader in this program takes a moment back — ReadText and ReadAny hand the text back and ReadDate refuses the attribute"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageJSON:
 			return lossy("a number keeps neither the zone nor the instant's own scale"), true
 		case persistence.StorageBoolean:
@@ -248,7 +256,12 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a decimal is kept only as its exact spelling; the reader refuses a binary float and an exponent"), true
 		case persistence.StorageInt64:
-			return lossy("an integer column drops the fraction"), true
+			// Measured on PostgreSQL 17.12: a NUMERIC value cast to int8 is
+			// rounded with no error (1234.5678 -> 1235, 0.5 -> 1), while a TEXT
+			// spelling holding a fraction is refused ("1234.5" -> 22P02). The
+			// scale and the fraction are lost in one path and rejected in the
+			// other; neither keeps the decimal.
+			return lossy("a numeric value's fraction is rounded away with no error (measured on PostgreSQL 17.12: 1234.5678 -> 1235) while a text spelling holding a fraction is refused, and the scale is not kept either way"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON number does not state its scale"), true
 		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
@@ -259,7 +272,13 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageDecimal:
 			return convention("the amount is kept exactly, but the currency unit is not in the column; a second column or a declared unit is required to read the value back"), true
 		case persistence.StorageInt64:
-			return lossy("an integer column drops the fraction and still carries no unit"), true
+			// Measured on PostgreSQL 17.12: the two ways in behave differently.
+			// A NUMERIC value cast to int8 is rounded with no error
+			// (1234.5678 -> 1235, 0.5 -> 1, 10.49 -> 10, -10.49 -> -10), while a
+			// TEXT spelling holding a fraction is refused ("1.5" -> 22P02). So
+			// the fraction is not "dropped" in one single way, and neither path
+			// keeps the unit.
+			return lossy("an integer column rounds a numeric value's fraction with no error (measured on PostgreSQL 17.12: 1234.5678 -> 1235, 0.5 -> 1, -10.49 -> -10) and refuses a text spelling that holds one; it carries no unit either way"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return lossy("a text column carries no declared unit and is not read as a number"), true
 		case persistence.StorageJSON:

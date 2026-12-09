@@ -74,7 +74,7 @@ func TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange(t *testing.T) {
 	run := func(adapter *collectionAdapter, request saveEnrollmentsRequest) {
 		start.Done()
 		start.Wait()
-		result, err := adapter.save(context.Background(), "school.enrollment.save_all", request)
+		result, err := adapter.save(context.Background(), "school.enrollment.save_all_direct", request)
 		if err != nil {
 			results <- outcome{err: err}
 			return
@@ -155,7 +155,7 @@ func TestRuleIsNotEnforcedWithoutPhysicalConstraint(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. With the physical unique index, the duplicate is a business conflict.
-	withIndex, err := adapter.save(ctx, "school.enrollment.save_all", duplicate)
+	withIndex, err := adapter.save(ctx, "school.enrollment.save_all_direct", duplicate)
 	if err != nil {
 		t.Fatalf("save with the index is an execution error: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestRuleIsNotEnforcedWithoutPhysicalConstraint(t *testing.T) {
 	if _, err := writer.ExecContext(ctx, `DROP INDEX IF EXISTS public.enrollment_student_unique`); err != nil {
 		t.Fatalf("drop the unique index: %v", err)
 	}
-	withoutIndex, err := adapter.save(ctx, "school.enrollment.save_all", duplicate)
+	withoutIndex, err := adapter.save(ctx, "school.enrollment.save_all_direct", duplicate)
 	if err != nil {
 		t.Fatalf("save without the index is an execution error: %v", err)
 	}

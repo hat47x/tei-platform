@@ -26,7 +26,11 @@ import (
 // shell script, such as plan/fixtures/macro-m0/verify_cli.py. A bare
 // plan/fixtures/<dir>/ path filter (trailing /**) is not a file reference and
 // is not matched.
-var fixturePathReference = regexp.MustCompile(`plan/fixtures/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.(py|js|mjs|json|md|sh)`)
+//
+// The alternation lists the longer suffixes first: Go's regexp prefers the
+// leftmost alternative, so `js` before `json` would cut every `.json` path at
+// `.js` and report a file nobody named.
+var fixturePathReference = regexp.MustCompile(`plan/fixtures/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.(py|json|mjs|js|md|sh)`)
 
 // fixtureReferenceScopes are the files whose fixture references the check
 // reads. Workflows name fixtures in path filters, blob checks and run steps;
