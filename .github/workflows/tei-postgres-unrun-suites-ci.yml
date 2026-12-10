@@ -40,6 +40,14 @@ on:
       - 'cmd/tei/cli_migration_on_delete_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
+      - 'cmd/tei/cli_db_call_test.go'
+      - 'cmd/tei/db_callable_execution_pg_test.go'
+      - 'cmd/tei/db_measure_pg_test.go'
+      - 'cmd/tei/db_callables_pg_test.go'
+      - 'cmd/tei/db_callables_declaration_pg_test.go'
+      - 'cmd/tei/db_call_typed_date_pg_test.go'
+      - 'cmd/tei/db_call_typed_decimal_pg_test.go'
+      - 'cmd/tei/db_callable_product_path_pg_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
       - 'cmd/tei/destination_order_runtime_pg_test.go'
       - 'cmd/tei/operator_multi_input_pg_test.go'
@@ -442,6 +450,7 @@ jobs:
         run: |
           set -euo pipefail
           gofmt -d cmd/tei/cli_view.go cmd/tei/cli_view_environment.go \
+            cmd/tei/db_callable_execution_pg_test.go \
             cmd/tei/cli_view_environment_test.go cmd/tei/destination_order_runtime_pg_test.go \
             cmd/tei/undecided_read_attempt_real_db_test.go \
             cmd/tei/no_storage_declared_real_db_test.go \
@@ -566,7 +575,7 @@ jobs:
           # declaration to compare with, so it is reported as undeclared.
           go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan|TestTheObservedUpdateActionIsReportedAsUndeclared|TestTheObservedUpdateCascadeIsEnforced|TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres' \
             ./internal/database/providers/postgres | tee -a "$log"
-          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint' \
+          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction|TestDBMeasureCommandMeasuresBothFormsOnRealPostgres|TestDBCallablesListsExistingRoutinesOnRealPostgres|TestDBCallablesChecksDeclarationsAgainstRealPostgres|TestDBCallBindsTypedDateInputOnRealPostgres|TestDBCallBindsTypedDecimalInputOnRealPostgres|TestCallableRealizationReadsThroughTheProductViewPath' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
