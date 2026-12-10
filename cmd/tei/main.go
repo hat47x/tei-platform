@@ -1255,10 +1255,10 @@ func main() {
 	if command == "graph" {
 		var graphMaxDepthSet, graphMaxPathsSet bool
 		fs.Visit(func(f *flag.Flag) {
-			switch f.Name {
-			case "max-depth":
+			if f.Name == "max-depth" {
 				graphMaxDepthSet = true
-			case "max-paths":
+			}
+			if f.Name == "max-paths" {
 				graphMaxPathsSet = true
 			}
 		})
