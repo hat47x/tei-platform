@@ -146,7 +146,7 @@ func TestFirstChangeWorkspaceCopyStopsOnSetupFailure(t *testing.T) {
 			copied := filepath.Join(root, "copy-arguments")
 			// The appended check preserves the block's exit status and also
 			// rejects an exported stale or partially created workspace.
-			script := block + "\nstatus=$?\n[ -z \"\${TEI_FIRST_WORKSPACE+x}\" ] || exit 99\nexit \"$status\"\n"
+			script := block + "\nstatus=$?\n[ -z \"${TEI_FIRST_WORKSPACE+x}\" ] || exit 99\nexit \"$status\"\n"
 			cmd := exec.Command("sh", "-c", script)
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "TEST_ROOT="+root, "TEST_COPY="+copied, "TEI_FIRST_WORKSPACE="+filepath.Join(root, "stale"))
 			output, err := cmd.CombinedOutput()
