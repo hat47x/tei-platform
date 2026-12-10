@@ -88,7 +88,6 @@ func indexEntries(body string, firstLine int, links []bodyLink) []IndexEntry {
 		if !strings.HasPrefix(trimmed, "* ") && !strings.HasPrefix(trimmed, "- ") {
 			continue
 		}
-		item := strings.TrimSpace(trimmed[2:])
 		link, exists := firstLinkByLine[lineNumber]
 		if !exists {
 			continue
@@ -98,8 +97,10 @@ func indexEntries(body string, firstLine int, links []bodyLink) []IndexEntry {
 			Target: link.Target,
 			Line:   lineNumber,
 		}
-		if index := strings.Index(item, ") - "); index >= 0 {
-			entry.Description = strings.TrimSpace(item[index+len(") - "):])
+		// The description belongs to the selected link, not another link or
+		// a code example on the same line.
+		if description, ok := strings.CutPrefix(raw[link.endByte:], " - "); ok {
+			entry.Description = strings.TrimSpace(description)
 		}
 		entries = append(entries, entry)
 	}
