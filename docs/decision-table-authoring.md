@@ -391,6 +391,18 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 
 表・入力・行・指摘・順序・生成Goの可否が、一枚の Markdown ページになります。そのまま業務の関係者へ渡せます。
 
+**指摘は同じページに、節として出ます。** 環になっている二つの決定（A が B の後、B が A の後）があるとき、決定 A のページに次の節が加わります。
+
+```
+## 検査結果
+
+### 表どうしが互いを待っている（循環）
+
+the decisions wait for each other: sales.a -> sales.b; a decision in a cycle cannot be decided from the tables alone
+```
+
+（実物の `tei` で `decisions -format markdown` を走らせた出力の形。§10 の `DECISION_CYCLE` が、ここではページの節として読める形になります。環の中の決定は答えを出せないので、ページを見た関係者は「この表はまだ動かない」とその場で分かります。）
+
 `-format mermaid` にすると、決定と入力の関係が図になります。
 
 ### 13.5 この通しで分かること
