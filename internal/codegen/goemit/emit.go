@@ -66,8 +66,8 @@ type Rule struct {
 	Within *WithinBinding
 	// NonNegative states that this operator rule's selected implementation is
 	// the built-in tei.number.non-negative: the rule accepts zero. The C
-	// target lowers it as its own kind; the Go target resolves it like a
-	// positive rule.
+	// target lowers it as its own kind; the Go target shares the unary numeric
+	// decision and check shape with positive.
 	NonNegative bool
 	// Presence supplies the resolved operator and built-in presence
 	// implementation of an operator rule that reads whether a value exists.
@@ -214,6 +214,9 @@ func Emit(input Input) Output {
 		var presence *presenceRule
 		var ok bool
 		switch {
+		case rule.NonNegative && (v.Kind != semantic.ValidationOperator || v.Operator == "" || rule.Within != nil || rule.Presence != nil || len(v.Inputs) != 0 || v.Compared != "" || v.GroupBy != "" || v.IfPresent || v.OpenEnded):
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: non-negative requires a single-attribute operator rule without other bindings", v.ID)
+			continue
 		case rule.Within != nil && rule.Presence != nil:
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a rule binds either within or presence, not both", v.ID)
 			continue
@@ -239,7 +242,7 @@ func Emit(input Input) Output {
 		case rule.Within != nil:
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a within binding requires an operator rule", v.ID)
 			continue
-		case v.Kind != semantic.ValidationPositive:
+		case v.Kind != semantic.ValidationPositive && !rule.NonNegative:
 			report(CodeUnsupportedKind, v.ID, "semantic validation %s: unsupported generated kind %q", v.ID, v.Kind)
 			continue
 		case !positiveShapeHolds(v):
@@ -256,6 +259,8 @@ func Emit(input Input) Output {
 		case !isNumericType(rule.AttributeType):
 			report(CodeUnsupportedType, v.ID, "semantic validation %s: unsupported Attribute type %q (requires a resolved numeric type: std.integer, std.decimal or std.money)", v.ID, rule.AttributeType)
 			continue
+		case rule.NonNegative:
+			names, ok = nameRule(string(v.Attribute), "IsNonNegative", "_is_non_negative.go")
 		default:
 			names, ok = namePositive(string(v.Attribute))
 		}
