@@ -1010,14 +1010,14 @@ T1-Aでは既知の明細行番号0のValidation負例を追加した。これ�
 8. **P0-Bへ候補を接続した（本切片）。** `-fixed-candidates` は `tei.modelcases.fixed-candidate-fixture/v0` の手書きfixtureと生成候補を両方向に比較する。`testdata/model-test-cases/fixed-candidates/order-entry-order-line.json`（blob `bc6111363f8ae50f0c50d6457cbb03900526d9cb` で不変）は order_entry の1 Line（7候補）と関係（6候補）を13ケース・20期待・26セル・4一因子違反として固定し、`testdata/three-element/obligation-fixture` と同じ「行＋独立Expected＋単一違反」の形をとる。空fixtureは合格に数えない。
    - **MDT対応**: `testdata/model-test-cases/fixed-candidates/MDT_MAPPING.md` に13ケースの MDT-01/03/05/06/07/09 対応（対応／部分対応）と未対応（MDT-02/04/07/08/09、MDT-10〜16）を記録した。
    - **Mutant**: `internal/modelcases/mutant_test.go` が実装側Mutant（MUT-POS-001 positive境界誤り＋NULL三値誤り、MUT-UNIQ-001 重複見逃し、MUT-UNIQ-002 過剰拒否）を `decideForVerification` 経由で注入し、fixture Expectedを変更せずに検出を証明する。各Mutantは4期待で検出（survived 16/20）、検出case/rule・期待/実測をCIログへ記録。fixture側の期待反転試験は比較器の負例でありkillに数えない。not-run: fixtureが期待を述べない規則（at-most-length等）のMutant、実DB実行Mutant、生成器側誤り（比較器反転試験が担う）。
-   - **Driver Scenario接続は未実行**（20.5 の順序(3)）。
+   - **Driver Scenario接続（(3)の第一切片、2026-12-11）**: `cmd/tei/scenario_fixed_candidates_test.go` が、fixture（blob `bc611136` 不変）の13ケースを**既存の `tei scenario run` ＋ `evaluate-validations` ステップ**へ投影する（シナリオJSONと検証fixtureは実行時にfixtureから生成——独立Expectedの単一源はfixtureのまま、第二Expected Storeなし）。9つの決定ケースは `validationResults` が fixture Expected と一致、4つの判定不能ケースはシナリオ文法に undecided の語が無いことを**fail-closed拒否**（`TEI_VALIDATION_UNDECIDED` が規則を名指し）として接続、期待反転の負例は `expected=` 付きで拒否、fixtureファイルのハッシュは実行前後で不変。アプリケーション登録は各ケースが述べる規則の部分集合へtrimする（規則・演算子・実装選択は参照宣言のまま）。**実DB行の実行は未実行**（次の一手）。
 
 ### 20.5 次の一手（この入口の外）
 
 - **#4134 の P0-B（2026-12-10 Owner代行判断の順序）**: (1) fixture/MDT対応と出典固定 → (2) Mutant → (3) Driver Scenario 実DB。DB準備・写像調査は(2)と並行可、受入判定は順序を守る。
   - (1) は `testdata/model-test-cases/fixed-candidates/MDT_MAPPING.md`（fixture blob `bc611136` で不変）に記録した。
   - (2) は `internal/modelcases/mutant_test.go` の実装側Mutant注入ハーネス（MUT-POS-001／MUT-UNIQ-001／MUT-UNIQ-002。正常実装PASSを先に記録し、検出case/rule・期待/実測・survived・not-runを区別。fixture側の期待反転試験は比較器の負例でありkillに数えない）。
-  - (3) は**未実行**。同じfixtureとExpectedを既存Driver Scenario経路（#1180 SSOT、#2514 独立基準、#1163 Evidence、#1131 既存型）へ接続する。新Runner・新DSL・第二Expected Storeは作らない。専用DB確認・危険接続拒否・Synthetic ID・cleanupを守り、実行ログでSKIPなし。物理制約で拒否される負例はDB拒否と規則評価を分け、安全な手段がなければ未実行のままとする。
+  - (3) は**第一切片を実装（2026-12-11）**: 既存の `tei scenario run` ＋ `evaluate-validations` ステップへ fixture（blob `bc611136` 不変）の13ケースを投影（`cmd/tei/scenario_fixed_candidates_test.go`）。決定9ケースは `validationResults` が Expected と一致、判定不能4ケースは `TEI_VALIDATION_UNDECIDED` の fail-closed拒否として接続、期待反転の負例と fixture不変のハッシュ確認つき。**実DB行への接続は未実行**——次の一手は、同じケースIDとExpectedを実DBの使い捨てDBへseedして製品CLI経路（`tei view`）で観測し、DB拒否と規則評価を分けること。新Runner・新DSL・第二Expected Storeは作らない。専用DB確認・危険接続拒否・Synthetic ID・cleanupを守り、実行ログでSKIPなし。
 - 残る生成ギャップは「境界・比較値を他の属性から読む入力」と「生成器が埋めない型」（`std.datetime` は §20.6 の生成契約採用で次に足す）。出荷済みの `every-*`／`some-*` 行演算子は対応済みである（20.4-4）。
 - 作者例と生成ケースのクラス対応（20.4-6）は**診断として追加する**（2026-12-10 Owner代行判断: 採用）。作者例ID/位置・RuleID・期待・観測条件・生成case ID/クラス・対応理由を持ち、完全対応/部分対応/対応なし/曖昧を区別する。固定Expectedを自動更新しない。
 - 実DBの行へ同じ期待を当てる実行は #4134 の Driver Scenario 経路へ渡す。本入口は DB を読まない。
