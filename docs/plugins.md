@@ -865,6 +865,14 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
 - **`confirmationRequired` は、変化がある計画で true です**。計画は自分を適用しない。適用は別の資格ある操作であり、実行時の起動も別です。**変化しない計画（既に選択されているプラグインへの enable）では false になります**——適用すべき変化が無いためです
 - `additional[]`・`unresolved[]`・`reasons[]` は、Resolverと同じ語彙で返ります。**同じ宣言が、どの入口から見ても同じ答えになる**規則は、計画でも保たれます
+  **私が install の応答で実測した値**（**2026-12-10、main**）：
+  ```json
+  "additional": ["tei.memo.store"],
+  "candidates": ["tei.memo.store"]
+  ```
+  **`additional[]` は、install で解決に新しく加わるプラグイン（パッケージ自身と、
+  その依存・能力要求の答え）を名指します。** **`candidates[]` は、計画が比較した
+  候補の集合です。** **いずれも `id` の並びであり、Resolver が返す語彙と同じです。**
 ### 製品経路の現在地（2026-12-08）
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
@@ -889,6 +897,10 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
   **選択されたプラグインの任意依存が `satisfied` と `gain` 付きで現れる、という主張どおりです。**
   **旗なしの通常の resolve は `ok: true` で解決だけを返し、`optionalDependencies` は付きません。**
+  **`-diagnostic-candidates` と `-plugin-lock` の併用もできます**
+  （**私は Lock を作った Workspace で実測しました**——**`mode: unvalidated-candidates` で
+  `UNVALIDATED_CANDIDATES` を返し、Lock 経由の解決も同じ封筒で返ります**）。
+  **Lock を渡した場合は Lock に記録された解決が候補に入ります**。
   **`result.workspaceValidated` は、diagnostic モードでは常に false になります**
   （**私は `validate` を先に通した Workspace でも false を受け取りました**——
   **diagnostic モードは validate を再実行しないため、この欄は「この応答の中で検証されたか」の

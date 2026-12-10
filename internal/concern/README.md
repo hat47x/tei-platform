@@ -86,7 +86,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 - **責任境界**: `Result.Operation`は操作の同一性だけを持ち、宣言入力の値は**基盤が**載せない（Readsの直接非保持は基盤の責務）。一方、Handlerが`Observation.Message`／`Code`／返したエラーの文言へ書いた内容はRecordへ記録される。基盤はSecretを検出・除去しないため、**Handler（その内容のOwner）が秘密を載せない責任**を持つ。
 - 計画が宣言していない操作は、その計画の対象ではない。貢献の不在は関心の充足の証拠ではない
 - 通知の実配送、計測の外部送出、**製品経路での**実PostgreSQL取引参加は**未接続**。限定された実DB試験（行の可視性）は動くが、製品結線・分離レベル・並行制御・取引外書き込み検出は未確認。試験は合成の入出力で契約を固定する
-- 統合：PR [#8001](https://github.com/hat47x/tei-platform/pull/8001)（merge `0061963f9`、main健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は success）。統合後のOwner Proxy Review（[#1119](https://github.com/hat47x/tei-platform/issues/1119)）の指摘（R1〜R7）と再レビューのB1〜B3に対する補強を、PR [#8149](https://github.com/hat47x/tei-platform/pull/8149) のブランチで本READMEに反映した
+- 統合：PR [#8001](https://github.com/hat47x/tei-platform/pull/8001)（merge `0061963f9`、main健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は success）。統合後のOwner Proxy Review（[#1119](https://github.com/hat47x/tei-platform/issues/1119)）の指摘（R1〜R7）と再レビューのB1〜B3に対する補強は、PR [#8149](https://github.com/hat47x/tei-platform/pull/8149) としてmainへ統合済み（merge `c004a3f4a`、統合後のmain健全性 run [48364184111](https://github.com/hat47x/tei-platform/actions/runs/48364184111) と実PostgreSQL run [48364184802](https://github.com/hat47x/tei-platform/actions/runs/48364184802) は success）。残余のフォローアップ（F1〜F8）は [#8328](https://github.com/hat47x/tei-platform/issues/8328) で管理する
 
 ## 試験
 

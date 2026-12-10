@@ -31,5 +31,7 @@ func validateApplicationDataAccessContracts(w ir.World) []Diagnostic {
 	out = append(out, ValidateHeaderDetailContractQueryBindings(w)...)
 	out = append(out, ValidateHeaderDetailPatternBindings(w)...)
 	out = append(out, ValidateContractQuerySQLRealizations(w)...)
+	out = append(out, ValidateContractQueryCallableRealizations(w)...)
+	out = append(out, ValidateContractQueryExecutorBindings(w)...)
 	return out
 }

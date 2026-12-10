@@ -2,6 +2,7 @@ package etlbatchslice
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"tei/internal/failure"
@@ -401,4 +402,130 @@ func DecideResumeFromJournal(journal runlog.File, runKey string, req ResumeReque
 	req.RecordedUnresolved = last.Unresolved
 	req.RecordedVersion = JournalVersion(last)
 	return DecideResume(req), nil
+}
+
+// StepLookupStatus is the outcome of one receipt lookup for one unresolved step.
+type StepLookupStatus string
+
+const (
+	// LookupApplied means a receipt answers for the step under the same
+	// request: the earlier attempt's effect was applied and is accounted for.
+	LookupApplied StepLookupStatus = "applied"
+	// LookupNotApplied means the receipt store has no record of the step: the
+	// earlier attempt did not reach it, so the step still needs reprocessing.
+	LookupNotApplied StepLookupStatus = "not-applied"
+	// LookupConflict means a receipt answers for the same OperationID under a
+	// different request: the caller is asking about a different effect than
+	// the one recorded, which the lookup refuses to interpret.
+	LookupConflict StepLookupStatus = "conflict"
+	// LookupUnavailable means no lookup could answer for the step (no
+	// receipt store was reachable, or the caller supplied none). The refusal
+	// stands, as it does today.
+	LookupUnavailable StepLookupStatus = "unavailable"
+)
+
+// StepLookup is one lookup's answer for one unresolved step.
+type StepLookup struct {
+	// Step is the unresolved step's name, exactly as the journal recorded it.
+	Step string
+	// Status is the lookup's outcome.
+	Status StepLookupStatus
+	// ReceiptOperationID is the OperationID of the receipt that answered, when
+	// one did. Naming it keeps the answer auditable: the resume decision can
+	// say which receipt accounted for which step.
+	ReceiptOperationID string
+}
+
+// LookupUnresolvedSteps refines a resume decision whose refusal rests on the
+// unresolved-steps condition. It takes one answer per unresolved step, and
+// returns the decision those answers support:
+//
+//   - every step answered applied: the earlier attempt's effects are all
+//     accounted for, so the refusal lifts to a resume and the receipts are
+//     named in the reason;
+//   - steps answered not-applied: those steps still need reprocessing, which
+//     is what a resume does, so the refusal lifts and the reason names them;
+//   - a conflict or a missing answer keeps the refusal, naming the steps the
+//     lookup could not account for.
+//
+// The function does not touch a decision whose refusal rests on anything else
+// (a completed run, an attempt fence, versions): those refusals are answers in
+// themselves, and a receipt cannot unsay them. A caller that supplies no
+// lookups at all gets the decision it brought, unchanged.
+func LookupUnresolvedSteps(decision ResumeDecision, req ResumeRequest, lookups []StepLookup) ResumeDecision {
+	if decision.Action != runlog.Refuse {
+		return decision
+	}
+	if len(req.RecordedUnresolved) == 0 {
+		return decision
+	}
+	unresolvedOnly := len(decision.FailedConditions) == 1 && decision.FailedConditions[0] == ConditionUnresolvedSteps
+	if !unresolvedOnly {
+		return decision
+	}
+	// No lookups supplied: the decision's own reason ("look each one up
+	// before reprocessing") already states the gap, and rewriting it would
+	// change what existing callers read without new information.
+	if len(lookups) == 0 {
+		return decision
+	}
+
+	byStep := map[string]StepLookup{}
+	for _, l := range lookups {
+		byStep[l.Step] = l
+	}
+
+	var applied, notApplied, unanswered []string
+	var receipts []string
+	for _, step := range req.RecordedUnresolved {
+		answer, answered := byStep[step]
+		if !answered {
+			unanswered = append(unanswered, step)
+			continue
+		}
+		switch answer.Status {
+		case LookupApplied:
+			applied = append(applied, step)
+			if answer.ReceiptOperationID != "" {
+				receipts = append(receipts, step+" <- "+answer.ReceiptOperationID)
+			} else {
+				receipts = append(receipts, step)
+			}
+		case LookupNotApplied:
+			notApplied = append(notApplied, step)
+		case LookupConflict:
+			unanswered = append(unanswered, step+" (receipt conflict)")
+		default:
+			unanswered = append(unanswered, step)
+		}
+	}
+
+	if len(unanswered) > 0 {
+		sort.Strings(unanswered)
+		decision.Reason = fmt.Sprintf(
+			"the lookup answered for %d of %d unresolved step(s); still unanswered: %s",
+			len(req.RecordedUnresolved)-len(unanswered), len(req.RecordedUnresolved),
+			strings.Join(unanswered, ", "))
+		return decision
+	}
+
+	decision.Action = runlog.Resume
+	decision.LookupRequired = false
+	if len(applied) > 0 && len(notApplied) == 0 {
+		decision.Reason = fmt.Sprintf(
+			"the lookup answered for every unresolved step: %s were applied and are accounted for by their receipts",
+			strings.Join(applied, ", "))
+		if len(receipts) > 0 {
+			decision.Reason += " (" + strings.Join(receipts, ", ") + ")"
+		}
+		return decision
+	}
+	sort.Strings(notApplied)
+	decision.Reason = fmt.Sprintf(
+		"the lookup answered for every unresolved step: %s were applied and accounted for; %s were not applied and are the work this resume reprocesses",
+		strings.Join(applied, ", "), strings.Join(notApplied, ", "))
+	if len(receipts) > 0 {
+		decision.Reason += " (" + strings.Join(receipts, ", ") + ")"
+	}
+	return decision
 }

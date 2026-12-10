@@ -383,6 +383,20 @@ sales.band	row 1	answer "small"
 
 `stated` が**表に書いた範囲**、`held` が**記録の値**、`matched` が**その条件が成り立ったか**です。業務専門家はこの3つを見て、答えが正しいかを自分で確かめられます。
 
+スクリプトからこの応答を読むときは、**判定状態を数値に落とさない**でください。`matched`・`no-match`・`conflict`・`undecided` はすべて処理成功（`ok:true`・終了コード0）であり、`result.answer` をそのまま金額として読む単純な式は、no-match や conflict を「0円」と誤って解釈します。次の例は、処理の成功と業務の結果を分けて確認する最小の形です（Bash の例。`jq` が無い環境では任意の JSON パーサで同じ順で確認します）。
+
+```bash
+tei decide -workspace <workspace> -operator sales.band \
+  -values purchase_amount=5000 -format json \
+  | jq -e 'select(.ok == true)                      # 処理の成功（終了コード0と二重に確認）
+           | select(.schemaVersion == "tei.cli.decide/v1")
+           | .result' \
+  | jq -e 'select(.outcome == "matched")            # 業務の結果を名前で確認する
+           | .answer'                               # answer は表が定めた型の文字列
+```
+
+終了コードの非0と `ok:false` は処理の失敗（引数不正、Workspace の読込み失敗など）です。`outcome` 以外の判定状態で金額を補完したり、`answer` の型を推測して数値へ変換するのは、表が定めた意味を上書きするので避けます。#1168 の送料決定表をスクリプトから使う場合も、この順で確認してください。
+
 ### 13.4 共有できるページにする
 
 ```
@@ -390,6 +404,18 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 ```
 
 表・入力・行・指摘・順序・生成Goの可否が、一枚の Markdown ページになります。そのまま業務の関係者へ渡せます。
+
+**指摘は同じページに、節として出ます。** 環になっている二つの決定（A が B の後、B が A の後）があるとき、決定 A のページに次の節が加わります。
+
+```
+## 検査結果
+
+### 表どうしが互いを待っている（循環）
+
+the decisions wait for each other: sales.a -> sales.b; a decision in a cycle cannot be decided from the tables alone
+```
+
+（実物の `tei` で `decisions -format markdown` を走らせた出力の形。§10 の `DECISION_CYCLE` が、ここではページの節として読める形になります。環の中の決定は答えを出せないので、ページを見た関係者は「この表はまだ動かない」とその場で分かります。）
 
 `-format mermaid` にすると、決定と入力の関係が図になります。
 
@@ -496,6 +522,18 @@ sales.final_rate	row 4	answer 40
 呼び出し側が `-feed sales.rate=band` と書いても結果は同じです。**表の `takes` が正本**であり、呼び出し側の繰り返しは答えを変えません。
 
 **先の決定が答えられないとき**、後の決定は答えを出さず、`undecided (not read: band)` と、読まれていない入力の名前を出します（§9・§6）。値を別のところから埋めて答えることはありません。
+
+この形も実物で試せます。rate の行は 0 以上だけを覆うので、**負の金額は先の決定が答えられません。**
+
+```
+$ tei decide -workspace <workspace> -operator sales.final_rate -values purchase_amount=-100
+before: sales.rate did not answer (no-match)
+sales.final_rate	undecided (not read: band)
+```
+
+`before:` の行は、先の決定が**答えられなかった**ことと、その理由（`no-match`：値は読んだが当たる行が無い）を示します。後の決定は band を別のところから埋めず、読まれていない入力の名前とともに `undecided` になります。先の決定単独で当てると、同じ記録に対して `no row applies to this record` と答えます。
+
+**下の出力は実物の `tei` で走らせた結果です。**
 
 ### 13.8 順序つきの通しで分かること
 
