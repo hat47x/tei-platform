@@ -169,12 +169,18 @@ func TestDataChangeSummaryIgnoresEmptyCompositeKeyRepresentation(t *testing.T) {
 		}
 	}
 
+	base.Attributes = []DataAttribute{
+		{ID: "a", Name: "A", Type: "text"},
+		{ID: "b", Name: "B", Type: "text"},
+		{ID: "c", Name: "C", Type: "text"},
+	}
 	before, after := base, base
-	before.CompositeKey = []string{"a"}
-	after.CompositeKey = []string{"b"}
+	before.CompositeKey = []string{"a", "b"}
+	after.CompositeKey = []string{"a", "c"}
 	diff := DiffModels(mergeFixture(withData(before)), mergeFixture(withData(after)))
-	if len(diff.Changed) != 1 || diff.Changed[0].Before != `compositeKey=["a"]` ||
-		diff.Changed[0].After != `compositeKey=["b"]` {
+	if len(diff.InputProblems) != 0 || len(diff.Changed) != 1 ||
+		diff.Changed[0].Before != `compositeKey=["a","b"]` ||
+		diff.Changed[0].After != `compositeKey=["a","c"]` {
 		t.Fatalf("actual key change was not reported: %+v", diff)
 	}
 }
