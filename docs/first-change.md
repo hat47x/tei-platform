@@ -261,7 +261,7 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 
 `-plan-out`は必須ではないが、**付けることを勧める**。付けないと計画は
 標準出力にしか出ず、シェルのリダイレクトが選んだ符号化で書かれる。Windows
-のPowerShellの`>`はUTF-16LEで書くため、次の`migration-apply`が
+PowerShell 5.1の`>`は既定でUTF-16LEで書くため、次の`migration-apply`が
 `INPUT_LOAD_FAILED`で計画を読めない。`-plan-out`は生成側が渡すバイトを
 決める。
 
