@@ -16,7 +16,7 @@ func TestApplicationScreenCLIRejectsInvalidApplicationBeforeWorkspaceRead(t *tes
 	out := filepath.Join(t.TempDir(), "screen.json")
 	err := runApplicationScreenCommand(
 		filepath.Join(t.TempDir(), "workspace-does-not-exist"),
-		"Roster.Invalid-Id", "json", out,
+		"Roster.Invalid-Id", "json", out, "",
 	)
 	if err == nil || !strings.Contains(err.Error(), "invalid canonical id") {
 		t.Fatalf("invalid application must be rejected before Workspace read: %v", err)
@@ -29,7 +29,7 @@ func TestApplicationScreenCLIRejectsInvalidApplicationBeforeWorkspaceRead(t *tes
 func TestApplicationScreenCLIDerivesOnlyReadOnlyFormsAndPlacedNavigation(t *testing.T) {
 	path := filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace")
 	out := filepath.Join(t.TempDir(), "screen.json")
-	if err := runApplicationScreenCommand(path, "roster", "json", out); err != nil {
+	if err := runApplicationScreenCommand(path, "roster", "json", out, ""); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err := os.ReadFile(out)
@@ -77,7 +77,7 @@ func TestApplicationScreenCLIDerivesOnlyReadOnlyFormsAndPlacedNavigation(t *test
 func TestApplicationScreenCLIRejectsUnknownApplicationWithoutWritingAnArtifact(t *testing.T) {
 	workspace := filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace")
 	out := filepath.Join(t.TempDir(), "screen.json")
-	err := runApplicationScreenCommand(workspace, "unknown_app", "json", out)
+	err := runApplicationScreenCommand(workspace, "unknown_app", "json", out, "")
 	if err == nil || !strings.Contains(err.Error(), "not declared") {
 		t.Fatalf("unknown application should fail explicitly: %v", err)
 	}
