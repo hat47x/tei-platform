@@ -150,7 +150,7 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 
 **この段階は実行例がある**：[`examples/legacy-java-adoption/`](../../examples/legacy-java-adoption/README.md) の `delegation_test.go` が、上の4段階を確かめる（宣言・入口の変更・比較期間の記録・一致の確認）。Javaは動く（Temurin 11.0.20.1）。併存の検収（手順5）が通っていることが前提である。
 
-### 5.6 生成方式の設計（設計・未検証）
+### 5.6 生成方式
 
 委譲の比較期間が一致を続けたこと（§5.5 の第4手順。観測の`Complete`が真で、比較の不一致が記録されていない）が、生成へ進める根拠である。生成は**置き換えた範囲の所有者が変わる**方式であり、設計は既存の誤りを意味として受理しないための守りを中心に置く。
 
@@ -160,7 +160,7 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 4. **置き換えは、委譲の入口を差し替える形で行う。** 委譲 adapter（§5.5）が呼んでいた既存の判定を、生成ターゲットの呼出しへ変える。既存コードの本体は変わらない。**比較期間は続ける**：生成ターゲットの答えと、委譲期間に記録された既存の答えとの一致を、同じ試行で確認する。
 5. **不一致の扱い：生成ターゲットが既存の答えと一致しなければ、生成は取り消し、委譲へ戻す。** どちらが正しいかを人が決め、意味（TEIのSource）を直してから再生成する。決めるまで置き換えない。
 
-実行する環境が用意できた時点で、最初に確かめるのは**契約からJavaターゲットを生成し、既存の検査と同じfixtureで一致を確かめること**である（Javaは動く。Temurin 11.0.20.1）。
+**この段階は実行例がある**：[`examples/legacy-java-adoption/`](../../examples/legacy-java-adoption/README.md) の `generation_test.go` が、宣言からJavaターゲットを生成し、既存の検査と同じfixtureで一致を確かめる（Javaは動く。Temurin 11.0.20.1）。生成器が解釈する範囲は、この例では種別 `positive` と型 `std.integer` の一つであり、範囲外の意味は黙って生成しない。
 
 #### 5.4.2 E2の実IDE経由の適用の設計（設計・未検証）
 
@@ -228,7 +228,8 @@ public sealed record TeiFailure(
 - **動く（D0、読んだ入力の型）**：`reads` が**宣言済み入力の型**を運ぶ（`std.identifier`・`std.text` など。capabilityの宣言そのもの）。**値と並べて型がある**のは、デバッガの変数ペインと同じ形である。この項目が存在する前に記録されたreadsには型が無く、それは「未記録」であり「型無し」ではない。
 - **動く（D0、判定の中身）**：`decision` が、**その操作が決めたこと**をboundary自身の言葉で運ぶ。capabilityが宣言して適用した効果（`effectKind`・`effectData`）と、独立観測の確認（`persistence`）。**デバッガのスタック相当は、フレームとその変更を示すものであり、これはStepごとのそれである。** リクエストで失敗したStepは決定を持たず、それは「決定なし」であり「決定不明」ではない。
 - **動く（E3、委譲）**：`examples/legacy-java-adoption/delegation_test.go` が、§5.5の委譲方式を確かめる。検査をCapability・Pattern・RunPlanとして宣言し、呼出しをTEIのコマンド境界（`RunPlanThroughCommands`）へ変え、**判定の中身は既存のlegacy Javaへの委譲として残す**（`delegatingJavaExecutor`）。比較期間の記録は実行記録へ書き（読んだ入力は型付き）、観測が読んで一致を返す。語彙の写し（`not-satisfied`→`not_satisfied`）はadapterが運ぶ。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E3の生成の実装（§5.6に設計。委譲は実行例で確かめた）・C#の実行。
+- **動く（E3、生成）**：`examples/legacy-java-adoption/generation_test.go` が、§5.6の生成方式を確かめる。宣言からJavaターゲットを生成し（生成器が解釈するのは種別 `positive` と型 `std.integer` のみ）、既存の検査と同じfixtureで一致を確かめる：生成ターゲットの答えが、明記された業務規則と、直接既存コードを呼んだ答えの、両方と一致する。生成物は DO NOT EDIT であり、一時ディレクトリへ出される（リポジトリは書かない）。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・C#の実行。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 
