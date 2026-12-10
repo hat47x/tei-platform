@@ -104,3 +104,38 @@ func TestMalformedRulesAreStillReported(t *testing.T) {
 		t.Fatalf("a rule with no attribute was not reported: %#v", validateSemanticBusinessValidations(world))
 	}
 }
+
+func TestDateRuleOptionsArePartOfRedundancy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind semantic.ValidationKind
+		change func(*semantic.Validation)
+	}{
+		{"not-after if present", semantic.ValidationNotAfter, func(r *semantic.Validation) { r.IfPresent = true }},
+		{"no-overlap open end", semantic.ValidationNoOverlap, func(r *semantic.Validation) { r.OpenEnded = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := validSemanticBusinessValidationWorld()
+			addNoOverlapAttributes(&world)
+			first := semantic.Validation{
+				ID: "sales.order_line.period_first", Symbol: "period_first",
+				Kind: tc.kind, Attribute: "sales.order_line.valid_from",
+				Compared: "sales.order_line.valid_to",
+			}
+			if tc.kind == semantic.ValidationNoOverlap {
+				first.Relation = "sales.order.lines"
+			}
+			second := first
+			second.ID = "sales.order_line.period_second"
+			second.Symbol = "period_second"
+			world.Semantics[1].Validations = []semantic.Validation{first, second}
+			if d := semanticValidationDiagnosticByCode(validateSemanticBusinessValidations(world), "REDUNDANT_SEMANTIC_VALIDATION"); d == nil {
+				t.Fatal("identical date rules must be diagnosed")
+			}
+			tc.change(&world.Semantics[1].Validations[1])
+			if d := semanticValidationDiagnosticByCode(validateSemanticBusinessValidations(world), "REDUNDANT_SEMANTIC_VALIDATION"); d != nil {
+				t.Fatalf("rules with different date options were called redundant: %+v", d)
+			}
+		})
+	}
+}
