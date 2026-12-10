@@ -1,6 +1,7 @@
 package plugin_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -36,6 +37,42 @@ func reissueFixture(t *testing.T) (plugin.Catalog, environment.Environment) {
 		{ID: needy.ID, CompatibleMajor: 1},
 	}
 	return plugin.Catalog{Plugins: []plugin.Definition{vendor, needy}}, env
+}
+
+func TestScopedRuntimeUpdateKeepsOnlyMatchingBuildEvidence(t *testing.T) {
+	catalog, env := reissueFixture(t)
+	artifact := "sha256:" + strings.Repeat("1", 64)
+	buildPlan := strings.Repeat("2", 64)
+	for i := range catalog.Plugins {
+		catalog.Plugins[i].Artifact = plugin.Artifact{Digest: artifact}
+	}
+	previous, err := catalog.BuildLockScoped([]environment.Environment{env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous.FormatVersion = plugin.BuildTraceLockFormatVersion
+	for i := range previous.Environments[0].Plugins {
+		previous.Environments[0].Plugins[i].BuildPlanFingerprint = buildPlan
+	}
+	changedPlugin := catalog.Plugins[0].ID
+	catalog.Plugins[0].Artifact.Digest = "sha256:" + strings.Repeat("3", 64)
+	got, err := catalog.UpdateRuntimeLockScoped([]environment.Environment{env}, previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Environments) != 1 || len(got.Environments[0].Plugins) != 2 ||
+		got.FormatVersion != previous.FormatVersion {
+		t.Fatalf("unexpected Runtime lock: %+v", got)
+	}
+	for _, pin := range got.Environments[0].Plugins {
+		want := buildPlan
+		if pin.ID == changedPlugin {
+			want = ""
+		}
+		if pin.BuildPlanFingerprint != want {
+			t.Fatalf("%s: build plan %q, want %q", pin.ID, pin.BuildPlanFingerprint, want)
+		}
+	}
 }
 
 // A lock created through the scoped path survives reissue through the scoped
