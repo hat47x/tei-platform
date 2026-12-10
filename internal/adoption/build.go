@@ -252,19 +252,19 @@ func adoptTable(
 			row.Reasons = append(row.Reasons, "mapping-target-data-is-not-accepted")
 			return row
 		}
-		if len(row.MissingInCatalog) > 0 || len(row.UnmappedInMapping) > 0 {
+		// Drift is the two sides disagreeing: the Mapping declares a column the
+		// catalog does not have. An observed column the Mapping does not declare
+		// is not a disagreement — the declaration says what this meaning uses,
+		// and a column it leaves out is a fact about the table (listed in
+		// UnmappedInMapping), not a claim the declaration failed to honour.
+		if len(row.MissingInCatalog) > 0 {
 			row.State = CoverageMappedWithDrift
 			row.NextStep = StepReconcileMapping
-			if len(row.MissingInCatalog) > 0 {
-				row.Reasons = append(row.Reasons, "mapped-column-missing-from-catalog")
-			}
-			if len(row.UnmappedInMapping) > 0 {
-				row.Reasons = append(row.Reasons, "observed-column-has-no-mapping")
-			}
+			row.Reasons = append(row.Reasons, "mapped-column-missing-from-catalog")
 			return row
 		}
 		row.State = CoverageModelled
-		row.Reasons = append(row.Reasons, "mapping-covers-every-observed-column")
+		row.Reasons = append(row.Reasons, "every-mapped-column-exists-in-the-catalog")
 		if len(claim.AcceptedKeys) == 0 {
 			row.NextStep = StepAuthorCandidateKey
 			row.Reasons = append(row.Reasons, "accepted-data-declares-no-candidate-key")
@@ -278,16 +278,106 @@ func adoptTable(
 		return row
 
 	default:
-		// Several accepted Mappings claim one table. Picking one by order would
-		// be last-wins on a declaration, so report the ambiguity and stop.
-		row.State = CoverageUnexplained
-		row.NextStep = StepNone
-		row.Reasons = append(row.Reasons, "several-accepted-mappings-claim-one-table")
-		if projected.Present {
-			row.Reasons = append(row.Reasons, "a-projection-also-exists-but-does-not-resolve-the-ambiguity")
+		// Several accepted Mappings claim one table. A person who splits one
+		// physical table across several Data is describing a partition, not
+		// making a mistake: each Mapping covers the columns its own meaning
+		// uses, and the table's coverage is the union of what they claim.
+		// Overlapping columns are refused by validation before a plan is built
+		// (the same column claimed by two Mappings of one table is a duplicate
+		// declaration), so this branch does not pick a winner.
+		mapped := []string{}
+		mappingIDs := make([]core.CanonicalID, 0, len(claims))
+		seenColumn := map[string]bool{}
+		overlap := []string{}
+		allAccepted := true
+		dataIDs := map[core.CanonicalID]bool{}
+		acceptedKeys := []core.CanonicalID{}
+		for _, claim := range claims {
+			mappingIDs = append(mappingIDs, claim.MappingID)
+			dataIDs[claim.Data] = true
+			if !claim.DataAccepted {
+				allAccepted = false
+			}
+			acceptedKeys = append(acceptedKeys, claim.AcceptedKeys...)
+			for _, name := range claim.Columns {
+				key := normalizeColumn(name)
+				if seenColumn[key] {
+					overlap = append(overlap, name)
+					continue
+				}
+				seenColumn[key] = true
+				mapped = append(mapped, name)
+			}
 		}
+		sort.Slice(mappingIDs, func(i, j int) bool { return mappingIDs[i] < mappingIDs[j] })
+		sort.Strings(mapped)
+		sort.Strings(overlap)
+		row.Mappings = mappingIDs
+		row.MappedColumns = mapped
+		row.MissingInCatalog, row.UnmappedInMapping = columnDelta(mapped, row.ObservedColumns)
+		row.AcceptedCandidateKeys = uniqueSortedIDs(acceptedKeys)
+		if !allAccepted {
+			row.State = CoverageUnexplained
+			row.NextStep = StepNone
+			row.Reasons = append(row.Reasons, "mapping-target-data-is-not-accepted")
+			return row
+		}
+		if len(overlap) > 0 {
+			// Validation refuses this before the plan is built. A plan made
+			// from an unvalidated World still names the overlap rather than
+			// choosing one claim, because choosing would be last-wins on a
+			// declaration.
+			row.State = CoverageUnexplained
+			row.NextStep = StepNone
+			row.Reasons = append(row.Reasons, "several-mappings-claim-the-same-column")
+			return row
+		}
+		if len(row.MissingInCatalog) > 0 {
+			row.State = CoverageMappedWithDrift
+			row.NextStep = StepReconcileMapping
+			row.Reasons = append(row.Reasons, "mapped-column-missing-from-catalog")
+			return row
+		}
+		if len(dataIDs) == 1 {
+			// Every claim describes the same accepted Data, so the row can name
+			// it. Different Data over one table is still a partition, but the
+			// row does not pretend the table has one meaning.
+			for id := range dataIDs {
+				row.SemanticData = id
+			}
+		}
+		row.State = CoverageModelled
+		row.Reasons = append(row.Reasons, "every-mapped-column-exists-in-the-catalog")
+		if len(row.AcceptedCandidateKeys) == 0 {
+			row.NextStep = StepAuthorCandidateKey
+			row.Reasons = append(row.Reasons, "accepted-data-declares-no-candidate-key")
+			if projected.CandidateKeys > 0 {
+				row.Reasons = append(row.Reasons, "physical-constraints-could-supply-a-candidate-key")
+			}
+			return row
+		}
+		row.NextStep = StepNone
+		row.Reasons = append(row.Reasons, "accepted-data-declares-a-candidate-key")
 		return row
 	}
+}
+
+// uniqueSortedIDs returns the IDs once each, sorted, so two runs over the same
+// declarations answer the same way.
+func uniqueSortedIDs(ids []core.CanonicalID) []core.CanonicalID {
+	if len(ids) == 0 {
+		return nil
+	}
+	sorted := append([]core.CanonicalID(nil), ids...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	out := sorted[:0]
+	for _, id := range sorted {
+		if len(out) > 0 && out[len(out)-1] == id {
+			continue
+		}
+		out = append(out, id)
+	}
+	return append([]core.CanonicalID(nil), out...)
 }
 
 // columnDelta compares a Mapping's declared columns with the observed columns.

@@ -25,6 +25,13 @@ on:
       - "plan/design/PLUGIN_RULE_PRODUCT_VERTICAL_SLICE_2026-11.md"
       - "plan/workstreams/DIAGRAM_REALIZATION_REFERENCE_EXECUTION_2026-11.md"
       - "reference/workspace"
+      - "docs/operations-manual.md"
+      - "internal/opsmanual/**"
+      - "plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md"
+      - "testdata/operations-manual/**"
+      - "examples/regulation-governance/**"
+      - "testdata/template-fill/**"
+      - "internal/opstimeline/**"
   push:
     branches:
       - "docs/tei-portable-modeling-skill-*"
@@ -114,3 +121,4 @@ jobs:
           print("Validation diagnostics retained:", len(reports["validate"].get("diagnostics", [])))
           print("Bounded scope: no Skill install, external Harness, Host grant, source mutation or business acceptance")
           PY
+

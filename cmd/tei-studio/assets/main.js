@@ -311,7 +311,7 @@ function renderOperationForm(plan, output = operationsOutput) {
 
   const table = document.createElement("table");
   const head = document.createElement("tr");
-  for (const label of ["項目", "定義ID", "表示名", "契約の記述", "必須", "参照のみ", "値域"]) text(head, "th", label);
+  for (const label of ["項目", "定義ID", "表示名", "契約の記述", "必須", "参照のみ", "値域", "初期値", "最大長", "検査", "編集不可の理由", "関連更新"]) text(head, "th", label);
   table.appendChild(head);
   for (const field of plan.fields) {
     const row = document.createElement("tr");
@@ -322,6 +322,15 @@ function renderOperationForm(plan, output = operationsOutput) {
     text(row, "td", field.required ? "必須" : "");
     text(row, "td", field.readOnly ? "参照のみ" : "");
     text(row, "td", field.values.join(", "));
+    // The values below come from the field's attribute contract. The screen does
+    // not derive them: an initial value is shown as what the contract declares
+    // (a suggestion for a new record), a missing declaration as "宣言なし", and
+    // editability reason codes as the contract states them.
+    text(row, "td", field.initialValueHint || (field.facet ? "宣言なし" : "—"));
+    text(row, "td", field.maxLength ? String(field.maxLength) : "");
+    text(row, "td", field.checkIds.join(", "));
+    text(row, "td", field.readOnly ? field.editableReasons.join(" / ") : "");
+    text(row, "td", field.facet ? field.relatedUpdatesState : "");
     if (field.key) row.setAttribute("data-business-key", "true");
     table.appendChild(row);
   }
@@ -379,6 +388,15 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     if (field.required) input.required = true;
+    // The declared width is a contract of the value, not a widget preference:
+    // render it as the input's maxlength so a longer value cannot be typed.
+    if (field.maxLength) input.maxLength = field.maxLength;
+    // An initial value is a SUGGESTION for a new record. It goes into the
+    // placeholder, never into input.value: pre-filling the control would submit a
+    // value the caller never entered as if it were their input.
+    if (plan.kind === "create" && field.initialValueHint) {
+      input.placeholder = "初期値の提案: " + field.initialValueHint;
+    }
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
@@ -401,6 +419,39 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     input.required = true;
+    if (field.maxLength) input.maxLength = field.maxLength;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+  // A save_collection carries two more inputs the contract derives, and the
+  // run control cannot work without either: the digest the caller states for
+  // the detail set it read (the guard compares it), and the replacement detail
+  // set itself. The digest is declared read-only (it names what the caller
+  // must state, not a value the model owns), and the detail set is a set of
+  // rows, so neither appears among the editable fields.
+  for (const field of plan.detailFields) {
+    if (!field.attribute || offered.has(field.attribute)) continue;
+    offered.add(field.attribute);
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（明細集合・JSON配列）");
+    const input = document.createElement("textarea");
+    input.name = field.attribute;
+    input.setAttribute("data-attribute", field.attribute);
+    input.setAttribute("data-detail-set", "true");
+    if (field.required) input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+  for (const field of plan.detailDigestFields) {
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（ガード用ダイジェスト）");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = field.name;
+    input.setAttribute("data-digest-input", field.name);
+    if (field.required) input.required = true;
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
@@ -430,6 +481,30 @@ async function runDerivedOperation(output, plan, form) {
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;
+  }
+  // A detail set arrives as JSON the caller typed into its textarea. It is
+  // parsed here rather than sent as a string, because the Host reads a set of
+  // rows: sending the literal text would turn a syntax error in the JSON into
+  // a database error instead of the input problem it is. A set the caller did
+  // not type is left absent, so the Host answers with its reason rather than
+  // with an empty replacement.
+  for (const area of form.querySelectorAll("textarea[data-attribute]")) {
+    const attribute = area.getAttribute("data-attribute");
+    const text = area.value.trim();
+    if (!text) continue;
+    try {
+      inputs[attribute] = JSON.parse(text);
+    } catch {
+      const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+      if (result) result.textContent = "実行できず: " + attribute + " はJSON配列として解釈できません";
+      return;
+    }
+  }
+  // The guard's digest is keyed by the input NAME the contract declares
+  // (detail_digest), not by an attribute identity: it names what the caller
+  // must state, and the Host passes it through to the binding under that name.
+  for (const input of form.querySelectorAll("input[data-digest-input]")) {
+    inputs[input.getAttribute("data-digest-input")] = input.value;
   }
   const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
   const button = form.querySelector('[data-execute-operation="' + plan.operation + '"]');

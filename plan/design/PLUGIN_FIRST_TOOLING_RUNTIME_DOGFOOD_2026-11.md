@@ -6,6 +6,35 @@
 - **責務の既存Owner**：[#951](https://github.com/hat47x/tei-platform/issues/951) Contract/Resolver、[#1016](https://github.com/hat47x/tei-platform/issues/1016) Composition、[#1251](https://github.com/hat47x/tei-platform/issues/1251) 移管、[#1158](https://github.com/hat47x/tei-platform/issues/1158) UI Adapter、[#1824](https://github.com/hat47x/tei-platform/issues/1824) Studio、[#3262](https://github.com/hat47x/tei-platform/issues/3262) Design Context、[#1180](https://github.com/hat47x/tei-platform/issues/1180)/[#2514](https://github.com/hat47x/tei-platform/issues/2514) Scenario/Expected、[#943](https://github.com/hat47x/tei-platform/issues/943)/[#1097](https://github.com/hat47x/tei-platform/issues/1097)/[#2600](https://github.com/hat47x/tei-platform/issues/2600) Build、[#3267](https://github.com/hat47x/tei-platform/issues/3267) BOM、[#2831](https://github.com/hat47x/tei-platform/issues/2831) 全体Self-build。
 - **本書の限定責務**：現行実装のFit/Gap、開発環境Pluginを実アプリPluginの試金石とする構成方法、先行縦切りの検査条件を接続する。**第二のResolver、Lock、Runner、Runtime Authority、Source/Meaning正本、Plugin Registryを作らない**。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 現行実装の静的監査：目標とはまだ異なる](#1-現行実装の静的監査目標とはまだ異なる)
+- [2. 物理構成より先に固定する論理境界](#2-物理構成より先に固定する論理境界)
+- [3. 同一Pluginが開発環境とアプリケーションの両方で使われる形](#3-同一pluginが開発環境とアプリケーションの両方で使われる形)
+- [4. 具体的な移行縦切り：手書きCLIとStudioから始める](#4-具体的な移行縦切り手書きcliとstudioから始める)
+- [5. 方式選定：Static/Process/Target-nativeは同じ契約を満たす代替実現](#5-方式選定staticprocesstarget-nativeは同じ契約を満たす代替実現)
+- [6. 受入負例：開発ツール経路を実Runtimeの検査器にする](#6-受入負例開発ツール経路を実runtimeの検査器にする)
+- [7. 移行時の契約と停止条件](#7-移行時の契約と停止条件)
+- [7A. Desktopで最初に通す縦断：PluginのRead-only OperationをCLI／Studioへ同一契約で接続する（旧§8）](#7a-desktopで最初に通す縦断pluginのread-only-operationをclistudioへ同一契約で接続する旧8)
+- [参考実装からの限定的な示唆](#参考実装からの限定的な示唆)
+- [8. 他チャット横断で確定する「同一プラグイン基盤」の正確な意味（2026-11-07深化）](#8-他チャット横断で確定する同一プラグイン基盤の正確な意味2026-11-07深化)
+- [9. Trait/RoleとPluginの合成は似ていて異なる：強制力の設計](#9-traitroleとpluginの合成は似ていて異なる強制力の設計)
+- [10. CLI・Studioで「同じProviderを実利用」の判定を厳密化](#10-clistudioで同じproviderを実利用の判定を厳密化)
+- [11. 追加の横断Pressure：単一仕組みを異種用途で壊してみる](#11-追加の横断pressure単一仕組みを異種用途で壊してみる)
+- [12. D0〜D2の完成判定を小さく、しかし検証可能にする](#12-d0d2の完成判定を小さくしかし検証可能にする)
+- [13. Owner配分と実行記録の扱い（第二正本を作らない）](#13-owner配分と実行記録の扱い第二正本を作らない)
+- [14. 横断収束：実行可能Offer・表示逆写像・受信側SinkをD1の契約監査へ接続（2026-11-08案）](#14-横断収束実行可能offer表示逆写像受信側sinkをd1の契約監査へ接続2026-11-08案)
+- [15. Function配置・Topology Binding・変更影響をPlugin-first適合に接続（2026-11-08横断案）](#15-function配置topology-binding変更影響をplugin-first適合に接続2026-11-08横断案)
+- [Desktop固有のD1受入：共通Inspectorを実際に呼んだProviderへ束縛する（2026-11-07）](#desktop固有のd1受入共通inspectorを実際に呼んだproviderへ束縛する2026-11-07)
+- [16. 2026-11-08 現物証拠から組み直すPlugin-firstとBOMの最短受入](#16-2026-11-08-現物証拠から組み直すplugin-firstとbomの最短受入)
+- [17. Traitの原子性と実装義務：Extension TypeからPlugin/BOM/CLI/Studioへ（2026-11-07追補）](#17-traitの原子性と実装義務extension-typeからpluginbomclistudioへ2026-11-07追補)
+- [18. Verified BOMの証拠鮮度：Source変更と選択規則変更を独立に追跡する（2026-11-08横断・受入案）](#18-verified-bomの証拠鮮度source変更と選択規則変更を独立に追跡する2026-11-08横断受入案)
+- [19. 実呼出しの証拠をLifecycle・HTTP・性能観測へ接続する（2026-11-08横断受入案）](#19-実呼出しの証拠をlifecyclehttp性能観測へ接続する2026-11-08横断受入案)
+- [18. Source時点と外部Providerの実入力を、D1選択・実呼出し・BOM資格へ束縛する（2026-11-08実証接続）](#18-source時点と外部providerの実入力をd1選択実呼出しbom資格へ束縛する2026-11-08実証接続)
+- [20. 現行Hookから可変Lifecycle Graphへ移るための互換性検収（2026-11-13、設計・受入計画）](#20-現行hookから可変lifecycle-graphへ移るための互換性検収2026-11-13設計受入計画)
+
 ## 1. 現行実装の静的監査：目標とはまだ異なる
 
 | 観点 | 現行Mainで確認できる事実 | 目標へのGap／変更の入口 |

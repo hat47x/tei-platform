@@ -17,10 +17,17 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 | 状態 | 意味 | 判定材料 |
 | --- | --- | --- |
-| `modelled` | 受容済みMappingが1本だけこの表を主張し、そのDataがWorldに受容され、宣言列が観測列と一致する | `World.Persistence`＋`World.Semantics[].Data`＋観測snapshot |
-| `mapped-with-drift` | Mappingはあるが、宣言列と観測列が違う | 同上（集合比較） |
+| `modelled` | 受容済みMappingがこの表を主張し、そのDataがWorldに受容され、**宣言した列がすべて観測にある**（1本でも、列の重ならない複数本でもよい） | `World.Persistence`＋`World.Semantics[].Data`＋観測snapshot |
+| `mapped-with-drift` | Mappingはあるが、**宣言列が観測に無い**（逆方向はdriftではない） | 同上（集合比較） |
 | `candidate-only` | 受容済みの主張は無いが、`schematosemantic.Project`が候補Dataを作れる | 投影結果のみ |
-| `unexplained` | 決められない（同一表を複数Mappingが主張／Mappingの対象Dataが未受容／投影が作られない） | 同上＋理由 |
+| `unexplained` | 決められない（Mappingの対象Dataが未受容／投影が作られない） | 同上＋理由 |
+
+**判定の単位はMappingである**（[#6964](https://github.com/tei-platform/issues/6964)、2026-12-10の判定規則）:
+
+- **複数Mappingが1表を指すことは異常ではない。** 人が1つの物理表を複数のDataへ分けるのは、表の分割の宣言である。列が重ならなければ、被覆は**それらの列の和集合**で判定し、`modelled`とする。行は`mappings`に両方のIDを（並べ替えて）持ち、`mapping`は1本のときだけ埋める。
+- **同じ列を2本のMappingが主張したら、それは重複宣言である。** `validation`が`DUPLICATE_PERSISTENCE_COLUMN`を返し、`adoption-plan`はその診断で失敗する（後勝ちで片方を選ばない）。判定は計画ではなく検証の側に置く。
+- **観測にあってMappingが宣言しない列は、事実であってdriftではない。** `unmappedInMapping`に載せるだけにする。宣言は「この意味が使う列」を言うものであり、使わない列は宣言の不履行ではない。driftは**宣言列が観測に無い**ときだけであり、そのとき`reconcile-mapping`を返す。
+- **未宣言Dataを指すMappingは、計画の状態ではなく宣言の誤りである。** `adoption-plan`は`workspace.Load`のあとに既存の`validation`を走らせ、`UNKNOWN_PERSISTENCE_SEMANTIC_DATA`で失敗する。計画が「決められない」と言う前に、製品が背負わない宣言を弾く。
 
 次の一手は閉じた語彙：`author-candidate-key`／`map-data`／`model-table`／`reconcile-mapping`／`none`。
 
@@ -55,7 +62,9 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `stored-not-accepted`／`accepted-not-stored` | `populate` | 宣言と保存の両方が揃うこと |
 | `mapped-with-drift` | `transition` | 宣言列と観測列を突き合わせ、Mappingを再読取すること |
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
-| `unexplained` | `verify` | この観測だけでは段階を決められない |
+| `unexplained` | **段階なし**（`stage`を出さない） | この観測だけでは段階を決められない |
+
+**`unexplained`の行は段階を持たない**（[#6964](https://github.com/tei-platform/issues/6964) C5）。段階は移行の中の位置を言う語であり、位置が決まらない行に`verify`を当てると「検証した」という意味を借りてしまう。代わりに`coverage`が条件を名指し、`next-actions`は`stage`が空の行を`observe`（再読取）として返す。`stageMeaning`は`verify`の行を持たない。集計は`unplaced`として数え、**段階の合計＋`unplaced`＝全行**にする（段階の桶に入れない）。
 
 **段階の行は、投影自身の診断も運ぶ**（`candidateDiagnostics`）。計画が観測ごとに走らせる投影が表ごとに報告した診断コード（`no-candidate-key`、`dangling-foreign-key`など）を、表の行にそのまま載せる。**診断は候補についての事実であって、段階や関門についての発見ではない**。段階と関門は診断なしに決まり、診断は読み手に「投影自身が名指せなかったこと」を知らせるだけである。Relationの行は運ばない（Relationの候補は投影されたDataではなく物理的な外部キーだから）。
 
@@ -173,7 +182,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 - `modelled`の表は**そのまま**動かす。この計画は変更を提案しない（`nextStep: none`）。
 - `candidate-only`の表は既存システムが今までどおり動く。TEI側は候補を持つだけで、まだ何も主張しない。
 - `mapped-with-drift`は**両側を止める**。宣言を直す前に再読取を要求する（`reconcile-mapping`）。勝手にどちらかを正としない。
-- 複数Mappingが1表を主張する場合は**後勝ちしない**。`unexplained`として止める。これは既存の[#2897](https://github.com/hat47x/tei-platform/issues/2897)（重複のlast-wins拒否）と同じ規則である。
+- **複数Mappingが1表を主張することは、後勝ちの問題ではない**（[#6964](https://github.com/tei-platform/issues/6964) C1、2026-12-10の改訂）。列が重ならなければ和集合で被覆を判定し、`modelled`とする。同じ列を2本が主張する場合だけが重複宣言であり、それは`validation`の`DUPLICATE_PERSISTENCE_COLUMN`が弾く（[#2897](https://github.com/hat47x/tei-platform/issues/2897)のlast-wins拒否は、この検証の側に置く）。
+- **Mappingにない観測列はdriftではない**（#6964 C2）。`unmappedInMapping`に事実として載せ、宣言が使わない列を宣言の不履行と読ませない。
 - Mappingの`table`がsnapshotで一意に解決できる非修飾名なら、**解決する**。解決できない宣言は`mappingsWithoutTable`として**落とさず報告**する。
 
 ## 5. 独立した期待で確かめたこと
@@ -182,16 +192,18 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 | 試験 | 固定する事実 |
 | --- | --- |
-| `TestPlanSeparatesEveryAdoptionState` | 4状態が別の語として出る。曖昧な表はMappingを選ばない |
+| `TestPlanSeparatesEveryAdoptionState` | 4状態が別の語として出る。2本のMappingが列を分け合う表は`modelled`（和集合） |
 | `TestTotalsAlwaysSumToTables` | 状態別件数の合計が表数と一致する（数え漏れ・二重計上を許さない） |
 | `TestDeclarationsWithoutPhysicalHomeAreReported` | 観測に無い表を指すMappingが消えない |
 | `TestEmptyObservationYieldsAnEmptyPlan` | 空DBで`tables`が`nil`でなく空配列、件数は0 |
 | `TestCandidateOnlyNeverClaimsAcceptedMeaning` | 空Worldで`modelled`が0、`semanticData`が空 |
-| `TestMappingToUnacceptedDataIsItsOwnGap` | 未受容DataへのMappingはdriftでもmodelledでもない |
+| `TestMappingToUnacceptedDataIsItsOwnGap` | 未受容DataへのMappingはdriftでもmodelledでもない（CLIは検証で拒否する） |
 | `TestColumnOrderDoesNotCreateFalseDrift` | 列の宣言順の違いをdriftと誤報しない |
 | `TestUnqualifiedMappingTableResolvesUniquely` | 一意な非修飾名を「表が無い」と誤報しない |
 | `TestAcceptedDataWithoutMappingIsNotMapped` | 受容済みDataだけではmappedにならない |
 | `TestMappedDataWithoutBusinessKeyAsksForOne` | mappedでも業務キー未受容なら`author-candidate-key` |
+
+**#6964の判定規則（2026-12-10）**は、上の試験の期待を書き換えたうえで、CLI側の`cmd/tei/cli_adoption_plan_mapping_unit_test.go`が受入1〜4を実測で固定する：列の重ならない2本のMappingが1表を覆えば`modelled`（`mappings`に両方、`mapping`は空）／同じ列を2本が主張すれば`DUPLICATE_PERSISTENCE_COLUMN`で`WORKSPACE_VALIDATION_FAILED`／観測列がMappingに無いのはdriftではなく`unmappedInMapping`／未宣言Dataを指すMappingは`UNKNOWN_PERSISTENCE_SEMANTIC_DATA`で失敗。**負の対照**：C2のdrift条件を「未宣言列もdrift」に戻す変異と、C3の検証呼出しを無効化する変異の両方で、対応する試験がFAILすることを確認した。
 
 Relation側は`internal/adoption/relations_test.go`が、4状態が別の語として出ること、件数の合計が行数と一致すること、**別の結合列を一致としない**こと、参照先が未観測なら`unexplained`、キー列数不一致も`unexplained`、空スキーマで空配列、複合キーの部分保存を`modelled`にしないことを固定する。
 

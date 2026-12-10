@@ -1,0 +1,11 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "cost_unspecified_workload",
+  "components": [
+    {"id": "cost.api", "kind": "service", "instances": 2}
+  ],
+  "requirements": [
+    {"id": "cost", "category": "cost-tier", "statement": "cheapest billing wins"}
+  ],
+  "requiredTargets": ["aws", "gcp", "onprem"]
+}

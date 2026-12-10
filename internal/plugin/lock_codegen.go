@@ -62,13 +62,14 @@ func validateCodegenPins(lock Lock) error {
 type GenerationInputKind string
 
 const (
-	GenerationInputAuthoring      GenerationInputKind = "authoring"
-	GenerationInputTargetContract GenerationInputKind = "target-contract"
-	GenerationInputGoTarget       GenerationInputKind = "go-target"
+	GenerationInputAuthoring           GenerationInputKind = "authoring"
+	GenerationInputTargetContract      GenerationInputKind = "target-contract"
+	GenerationInputGoTarget            GenerationInputKind = "go-target"
+	GenerationInputGeneratorExecutable GenerationInputKind = "generator-executable"
 )
 
 // LockedGenerationInput identifies one input alongside the generator. Digest
-// covers the selected binding or contract, according to Kind.
+// covers the selected binding, contract, or executable, according to Kind.
 type LockedGenerationInput struct {
 	Kind    GenerationInputKind `json:"kind"`
 	ID      string              `json:"id"`
@@ -83,7 +84,7 @@ func validateGenerationInputs(inputs []LockedGenerationInput) error {
 	}]bool, len(inputs))
 	for _, input := range inputs {
 		switch input.Kind {
-		case GenerationInputAuthoring, GenerationInputTargetContract, GenerationInputGoTarget:
+		case GenerationInputAuthoring, GenerationInputTargetContract, GenerationInputGoTarget, GenerationInputGeneratorExecutable:
 		default:
 			return fmt.Errorf("unsupported generation input kind %q", input.Kind)
 		}

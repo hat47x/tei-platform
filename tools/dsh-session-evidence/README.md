@@ -138,7 +138,7 @@ node tools/dsh-session-evidence/collect-session.mjs <session.v4.jsonl.zstd|dir> 
 **どのエージェントでも同じ測定を回せる形**にした。
 
 ```
-node measure-cycle.mjs <session-dir>... [-o out.json] [--fail-on "<key>=<max>[,...]"]
+node measure-cycle.mjs <session-dir>... | --auto [--active-within <min>] [--limit <n>] [--cwd-substring <s>] [-o out.json] [--fail-on "<key>=<max>[,...]"]
 ```
 
 - 入力は Session ログ（`session.v4.jsonl.zstd`）かその親ディレクトリ。**収集済みの
@@ -149,8 +149,55 @@ node measure-cycle.mjs <session-dir>... [-o out.json] [--fail-on "<key>=<max>[,.
 - 出力: `sessions`（1セッションごとの calls/errors/errorRate/unknownTools/
   duplicateScanExecutions）と `totals`、そして 4つの集計
   （`unknownToolNames`・`errorFamilies`・`missingArgs`・`duplicateScanUses`）
-- `--fail-on` は単一収集と**同じ意味**でサイクル集計に適用する（#7799）。
+- **`--auto`** は Session パスを手で渡さない代わりに、`$DSH_HOME/sessions/<cwd>/session-<id>/`
+  のレイアウトを走査し、**ログの mtime が Window 内（既定4時間）の最新 N 件（既定4）**を拾う。
+  `--cwd-substring` でリポジトリを絞れる。2026-12-09 の実測では、この1コマンドで
+  4セッション・10,509 call を集約し、**errorRate 2.88% と missingArgs 216件を
+  しきい値超過として自動で検知した**（exit 1）。ただし 2026-12-09 のレビュー（Issue #8145
+  の B-1）で、この 216件は**選択された長命セッションの過去の失敗の累計**であって
+  「新しいバースト」ではないと判明した。`measureCycle` は**選択セッションの全履歴**を
+  集計し、`--auto` の Window は**セッション選択にしか効かない**（下記「集計範囲」参照）。
+- **`errorRate=<max>`**（0..1）は call 数に依らないしきい値。`errors=<max>` は call 数に
+  比例して増えるので、サイクルの規模が変わると手計算が要った。測定サイクルの実測
+  （健全 0.69〜1.19%・バースト 2.58〜3.48%）から **0.02** を目安にする。
   しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1
+
+### しきい値の決め方（2026-12-09 の実測から）
+
+しきい値は「健全なサイクルで通る・バーストで止まる」水準に置く。2026-12-01〜09 の
+8サイクルの実測では、健全なサイクルのエラー率は **0.69〜1.19%**、バーストのあった
+サイクルは **2.58〜3.48%** で、その差は特定の型（必須引数の欠落 210〜233件）が
+1セッションに集中することで生じていた。そこで:
+
+| キー | しきい値の根拠 |
+| --- | --- |
+| `unknownTools=<max>` | 健全サイクルは 0〜5。バースト時は 16〜20 だが、**30 では 16〜20 を検知できない**（レビュー N-3 の指摘）。実測の直近2セッションは 44 だった。**要再検討** |
+| `missingArgs:pwsh: command=<max>` | 健全サイクルは 0〜6。バースト時は 210以上。**25** |
+| `missingArgs:pwsh: description=<max>` | 同上（バースト時 19〜29）。**25 では 19〜25 を通過する**（レビュー N-3 の指摘）。**要再検討** |
+| `errors=<max>` | call 数に比例するので絶対値では置かない。**レートで判断する**（0.02 × calls を目安に、そのサイクルの call 数から計算して渡す） |
+
+実測例（2026-12-09、4セッション・5,409 call・エラー率 0.85%・unknownTools 1・
+missingArgs 1件）は `unknownTools=30,missingArgs:pwsh: command=25,missingArgs:pwsh: description=25`
+で exit 0 で通る。### 集計範囲（重要・2026-12-09 追記）
+
+**`measureCycle` の totals は、選択されたセッションの「全履歴」の累計である。**
+`--auto` の `--active-within` は**どのセッションを選ぶか**のフィルタで、**どの call を
+数えるか**のフィルタではない。したがって:
+
+- 長命セッションを選ぶと、**そのセッションの過去の失敗が毎回再計上される**
+- サイクル間の率比較（例 0.84% → 2.88%）は、**選択集合が変われば意味を持たない**
+- 「新しいバーストが出た」と読むには、**期間で切る**必要がある → `--since <iso>` を使う
+
+```
+node measure-cycle.mjs --auto --since 2026-12-09T00:00:00Z --fail-on "errorRate=0.02"
+```
+
+`--since` は**その時刻以降に発生した call だけ**を集計する（イベントの `time` で判定）。
+これがない測定は「そのセッションがこれまでに何をしたか」であって「この期間に何が
+起きたか」ではない。
+
+しきい値は固定値ではなく**バースト検知の目安**であり、
+測定サイクルを重ねて型の分布が変わったら見直す。
 
 ## Session棚卸し（`inventory-sessions.mjs`、#4450）
 

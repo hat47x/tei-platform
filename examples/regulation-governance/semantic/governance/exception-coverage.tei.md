@@ -1,0 +1,33 @@
+# 期限付き例外が義務を覆うか
+
+ある条項が適用されるとき、その義務は「承認された例外が、期間内にあり、
+対象範囲も一致する」場合にだけ免除される。三つのうち一つでも欠ければ、
+義務はそのまま残る。
+
+| 承認 | 期間 | 範囲 | 答え |
+| --- | --- | --- | --- |
+| ある | 期間内 | 一致する | 例外が覆う |
+| ある | 期間内 | 一致しない | 義務が残る |
+| ある | 期間外 | 一致する | 義務が残る |
+| ある | 期間外 | 一致しない | 義務が残る |
+| ない | 期間内 | 一致する | 義務が残る |
+| ない | 期間内 | 一致しない | 義務が残る |
+| ない | 期間外 | 一致する | 義務が残る |
+| ない | 期間外 | 一致しない | 義務が残る |
+
+**期限を過ぎた例外は免除しない。** 期間外の行（三行目）が「義務が残る」で
+あることが、この表の要点である。承認が取り消された場合も同じく「承認なし」
+として扱い、免除しない。「わからない」はこの表に書かない。三つの事実のどれかが
+読めないときは、表を当てずに判定不能として返す。
+
+<!-- tei: decision of governance.exception_coverage unique answers text derives exception_granted from governance.exception.approved_on_is_stated governance.exception.approved_by_is_stated governance.exception.requester_differs_from_approver -->
+| exception_granted | exception_in_period | exception_scope_matches | answer |
+| --- | --- | --- | --- |
+| true | true | true | "exception-covers" |
+| true | true | false | "control-required" |
+| true | false | true | "control-required" |
+| true | false | false | "control-required" |
+| false | true | true | "control-required" |
+| false | true | false | "control-required" |
+| false | false | true | "control-required" |
+| false | false | false | "control-required" |

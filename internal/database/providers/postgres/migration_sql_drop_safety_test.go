@@ -353,9 +353,11 @@ func TestRenderMigrationSQLRejectsAlterColumnWithoutBeforeColumn(t *testing.T) {
 func TestRenderMigrationSQLRejectsUnsupportedSchemaChangeKinds(t *testing.T) {
 	// Additions to existing tables need an existing-data observation; see
 	// TestRenderMigrationSQLDoesNotAddUniqueOrForeignKeyToExistingTables.
+	// DropForeignKey is no longer unsupported: a change of delete action is
+	// rendered as a drop plus the add that follows it (see
+	// TestRenderMigrationSQLRendersADeletedForeignKey).
 	kinds := []schemadiff.ChangeKind{
 		schemadiff.DropUniqueConstraint,
-		schemadiff.DropForeignKey,
 	}
 	for _, kind := range kinds {
 		t.Run(string(kind), func(t *testing.T) {
@@ -427,5 +429,52 @@ func TestRenderMigrationSQLRejectsUnnamedUniqueAndForeignKey(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "no constraint name") || statements != nil {
 			t.Fatalf("kind=%s statements=%#v err=%v", change.Kind, statements, err)
 		}
+	}
+}
+
+// A foreign key is dropped by the name the database has, so changing a delete
+// action can be rendered as drop-then-add.
+func TestRenderMigrationSQLRendersADeletedForeignKey(t *testing.T) {
+	diff := schemadiff.Diff{
+		Database: "sales_core",
+		Changes: []schemadiff.Change{{
+			Kind:  schemadiff.DropForeignKey,
+			Table: "public.child",
+			ForeignKey: &physical.ForeignKey{
+				Name:              "child_parent_fk",
+				Columns:           []string{"parent_id"},
+				ReferencedSchema:  "public",
+				ReferencedTable:   "parent",
+				ReferencedColumns: []string{"id"},
+			},
+		}},
+	}
+	statements, err := postgres.RenderMigrationSQL(diff)
+	if err != nil {
+		t.Fatalf("drop-foreign-key: %v", err)
+	}
+	want := `ALTER TABLE "public"."child" DROP CONSTRAINT "child_parent_fk";`
+	if len(statements) != 1 || statements[0] != want {
+		t.Fatalf("statements=%#v, want %q", statements, want)
+	}
+}
+
+// A drop without the observed name cannot be rendered: dropping by a guessed
+// name would act on a constraint that may not be the one observed.
+func TestRenderMigrationSQLRefusesADeletedForeignKeyWithoutAName(t *testing.T) {
+	diff := schemadiff.Diff{
+		Database: "sales_core",
+		Changes: []schemadiff.Change{{
+			Kind:  schemadiff.DropForeignKey,
+			Table: "public.child",
+			ForeignKey: &physical.ForeignKey{
+				Columns:          []string{"parent_id"},
+				ReferencedSchema: "public",
+				ReferencedTable:  "parent",
+			},
+		}},
+	}
+	if _, err := postgres.RenderMigrationSQL(diff); err == nil {
+		t.Fatal("a drop without a name was rendered")
 	}
 }

@@ -1,0 +1,21 @@
+workspace: model_test_cases
+formatVersion: 1
+sources:
+  - semantic
+
+languages:
+  - tei.authoring/v1
+
+implementations:
+  - operator: cases.unit_price_within
+    use: tei.number.within
+  - operator: cases.discount_within
+    use: tei.number.within
+  - operator: cases.deliver_not_after
+    use: tei.day.not-after
+  - operator: cases.note_non_empty
+    use: tei.text.non-empty
+  - operator: cases.note_holds_value
+    use: tei.presence.is-present
+  - operator: cases.active_is_true
+    use: tei.truth.is-true

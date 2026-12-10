@@ -360,7 +360,7 @@ func Generate(opts Options) (Application, error) {
 		}
 		opts.Checkout = Checkout{Commit: observation.Commit, Changes: observation.Changes}
 	}
-	loaded, err := workspace.Load(opts.Root)
+	loaded, err := workspace.LoadForGeneration(opts.Root)
 	if err != nil {
 		return Application{}, fmt.Errorf("load the Workspace: %w", err)
 	}
@@ -421,6 +421,9 @@ func Generate(opts Options) (Application, error) {
 		Target:  record.TargetPin{Language: "go", Package: opts.PackageName},
 		Commit:  opts.Checkout.Commit,
 		Changes: opts.Checkout.Changes,
+	}
+	if reader != nil {
+		recordOptions.Target.Reader = reader.ID
 	}
 	// The built-in path knows its identity, but has not observed its own
 	// Source bytes. Use the record format that represents that distinction.

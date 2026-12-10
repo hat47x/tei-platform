@@ -101,7 +101,14 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // Previous digest 860df295a83d2f5d5d565312f3d9562f5a633198d0dbe4e339c022308f5a70e8
 // is historical; the new one was measured by this test with only that
 // declaration added and the reference golden regenerated.
-const referenceLoadFingerprintOnOriginMain = "ca2fb495f2108c607420b5de15703578510f19b15fe88bc476d129aaa8637fd1"
+//
+// Recompute for NOW.md road 5 again: the reference Workspace now declares the
+// shipped max-length operator (`sales.code_at_most_length` →
+// `tei.text.at-most-length`) with the example table that states its meaning,
+// so `tei validate` checks it against the reference data. The new digest was
+// measured by this test with only that declaration and example added and the
+// reference golden regenerated; the previous one is historical.
+const referenceLoadFingerprintOnOriginMain = "3c74f2d553649e82c7ca3ba01a81e7cc747e85bd93f1f8040c6df5b014ff2142"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

@@ -6,6 +6,7 @@
 
 | 場所 | 役割 |
 | --- | --- |
+| [`reference-concern-chain/`](../reference-concern-chain/) | 認証・認可・検査・監査・通知・計測・取引を、既存のCommand境界（`command.Invoker`）を変更せず適用したときの記録と失敗の扱いを一回の実行で示す参照ツール。実DB・実通知・外部計測は未接続 |
 | [`first-value-ux-audit/`](../first-value-ux-audit/) | 初回利用時の操作上のつまずきの確認 |
 | [`reference-authoring-auxiliary/`](../reference-authoring-auxiliary/) | 設計の補助情報（用語・改訂履歴・注記・区分）の置き場所と意味の版の境界の確認 |
 | [`reference-authoring-witness-openssh/`](../reference-authoring-witness-openssh/) | OpenSSHを使った記述作業の参照確認 |
@@ -48,6 +49,7 @@
 | [`reference-quantity-arith/`](../reference-quantity-arith/) | 数量・単価・金額の単位・通貨・丸めの意味注釈を合成入力で検査する読取り専用の参照（#1705） |
 | [`reference-read-consistency/`](../reference-read-consistency/) | 一回の導出評価の入力読取り整合・Snapshot保証・競合時の失敗境界を合成入力で判定する読取り専用の参照（#1708） |
 | [`reference-realization-compliance/`](../reference-realization-compliance/) | 規則が宣言する業務意味と実現の型・NULL方針・丸め・等価性の適合を合成fixtureで検査する読取り専用の参照（#1694） |
+| [`reference-regulation-governance/`](../reference-regulation-governance/) | 組織規程・業務方針・内部統制・適用範囲・期限付き例外・承認をTEIのData・Rule・決定表で書き、適用範囲と例外被覆の判断をモデルの決定表へ渡すread-onlyの参照。規程変更の影響分析、製品Validatorを使う事前検証、承認と失効の状態管理を同じパケットで実行する。合成パケットのみで、実DB・実承認権限・実署名は未接続 |
 | [`reference-relation-aggregate/`](../reference-relation-aggregate/) | Relation集合の重複計上・空集合・NULL要素・不完全取得の意味境界を合成入力で判定する読取り専用の参照（#1706） |
 | [`reference-rule-binding/`](../reference-rule-binding/) | 導出規則の適用先解決・競合・案件上書きを合成入力で判定する読取り専用の参照（#1692） |
 | [`reference-rule-candidate-discovery/`](../reference-rule-candidate-discovery/) | 入出力例から複数の規則仮説を提示し、境界例で割れる点を示す読取り専用の参照 |
@@ -56,3 +58,4 @@
 | [`reference-scoped-query-preflight/`](../reference-scoped-query-preflight/) | 認可済み行スコープを物理SQLへ適用できるかを実行前に判定する参照 |
 | [`reference-tool-neutral-development/`](../reference-tool-neutral-development/) | 特定の開発道具に依存しない作業経路の確認 |
 | [`reference-tei-eki-contract/`](../reference-tei-eki-contract/) | TEIのJob/Flow設計がEKI（外部）へ渡す契約を、実OpenAPIの形に照らして検査する参照。射影で落ちる情報（`notBefore`のように独立した時刻）を失わないことを確かめる。test-onlyの圧力試験で、EKIクライアントや実行アダプタではなく、実Provider連携の証拠でもない |
+| [`reference-performance-forecast/`](../reference-performance-forecast/) | 作業量の宣言と実測レシートから処理時間・CPU・ピークメモリ・論理I/Oを予測する参照。prior＋ridge校正、conformal区間、構成別残差・負荷補正、予測/実測分離、実concern出力のJoinを独立Expectedで固定し、製品受入・SLO・実Provider性能の証拠ではない（#8009） |

@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses, evaluateFailOn } from "./collect-session.mjs";
-import { measureCycle, evaluateCycleFailOn } from "./measure-cycle.mjs";
+import { measureCycle, evaluateCycleFailOn, pickRecentSessions } from "./measure-cycle.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -939,4 +939,124 @@ test("measureCycle aggregates several sessions into one cycle summary", async ()
   assert.ok(evaluateCycleFailOn(cycle, "errors=1").exceeded[0].startsWith("errors:"));
   assert.ok(evaluateCycleFailOn(cycle, "missingArgs:edit: content=1").exceeded[0]
     .includes("missingArgs:edit: content: 2 > 1"));
+});
+
+// A measurement cycle is one command when the tool can find the recent Session
+// logs itself: scan $DSH_HOME/sessions/<cwd>/session-<id>/, keep logs written
+// within the window, newest first. The freshness signal is the log file's own
+// mtime, which grows while the session runs.
+test("pickRecentSessions finds recent logs in the on-disk layout, newest first", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autopick-"));
+  const now = Date.now();
+  // Two cwd dirs; one filtered out by --cwd-substring. Old log outside the
+  // window is skipped, newest sorts first.
+  const mk = (cwd, id, ageMs) => {
+    const p = path.join(dir, cwd, `session-${id}`, "session.v4.jsonl.zstd");
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, "x");
+    fs.utimesSync(p, new Date(now - ageMs), new Date(now - ageMs));
+    return p;
+  };
+  const newest = mk("--D-GIT-hat47x--", "aaaa", 10 * 60 * 1000);
+  const second = mk("--D-GIT-hat47x--", "bbbb", 60 * 60 * 1000);
+  mk("--D-GIT-hat47x--", "old", 8 * 60 * 60 * 1000);      // outside the 4h window
+  mk("--OTHER-repo--", "cccc", 5 * 60 * 1000);            // filtered by cwd substring
+
+  const picked = pickRecentSessions({
+    root: dir,
+    activeWithinMs: 4 * 60 * 60 * 1000,
+    limit: 4,
+    cwdSubstring: "hat47x",
+    nowMs: now,
+  });
+  assert.deepEqual(picked, [newest, second]);
+
+  // The limit caps the selection.
+  const capped = pickRecentSessions({
+    root: dir, activeWithinMs: 4 * 60 * 60 * 1000, limit: 1, cwdSubstring: "hat47x", nowMs: now,
+  });
+  assert.deepEqual(capped, [newest]);
+});
+
+// errorRate is the size-independent threshold: one value works for a small and
+// a large cycle. The healthy band measured 0.69-1.19%, the burst band 2.58-3.48%.
+test("errorRate thresholds judge by rate, not count", async () => {
+  const mk = (errs, total) => {
+    let seq = 1;
+    let log = SESSION_HEADER;
+    for (let k = 0; k < total; k++) {
+      const isError = k < errs;
+      log += toolCallEvent(seq, 1, k + 1, `c${seq}`, "pwsh", JSON.stringify({ command: "x" }))
+           + toolResultEvent(seq + 1, 1, k + 1, `c${seq}`, isError ? "Error: boom" : "ok", isError);
+      seq += 2;
+    }
+    log += ev({ type: "turn/end", seq, data: { turn: 1, reason: { kind: "completed" } } });
+    return Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8")));
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rate-"));
+  const big = path.join(dir, "s1");
+  fs.mkdirSync(big);
+  fs.writeFileSync(path.join(big, "session.v4.jsonl.zstd"), mk(9, 1000)); // 0.9%
+  const cycle = await measureCycle([big]);
+
+  // 9 errors would fail an absolute errors=5 check, but the rate is healthy.
+  assert.ok(evaluateCycleFailOn(cycle, "errors=5").exceeded.length > 0);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=0.02").exceeded, []);
+  // The burst band (2.58%) exceeds a 2% rate threshold.
+  assert.ok(evaluateCycleFailOn(cycle, "errorRate=0.02").exceeded.length === 0);
+  const bursty = { ...cycle, totals: { ...cycle.totals, errors: 30 } };
+  assert.ok(evaluateCycleFailOn(bursty, "errorRate=0.02").exceeded[0].startsWith("errorRate:"));
+});
+
+// A measurement that selects a long-lived session used to count its whole
+// history, so an 8-day-old failure was re-reported as if it had just happened
+// (Issue #8145, blocking finding B-1: 228 of 243 refusals were on two days the
+// week before the cycle that "detected" them). sinceMs drops calls before the
+// period BEFORE any aggregate reads them, so the totals describe the period.
+test("sinceMs scopes the totals and every aggregate to the period", () => {
+  const base = 1794000000000;
+  const mk = (seq, at, callId, text, isError) =>
+    ev({
+      type: "tool/result", seq, time: at,
+      data: {
+        turn: 1, step: 1,
+        message: {
+          role: "tool", source: { kind: "tool", callId }, toolCallId: callId,
+          content: [{ type: "text", text }], isError, id: `r-${callId}`,
+        },
+        meta: { cwd: "D:\\exp\\slot" },
+      },
+    });
+  const call = (seq, at, callId, name, args) =>
+    ev({ type: "tool/call", seq, time: at, data: { turn: 1, step: 1, callId, name, arguments: args } });
+
+  // Day 1: an old burst of refusals. Day 2: one healthy call.
+  const day1 = base;
+  const day2 = base + 24 * 60 * 60 * 1000;
+  let log = SESSION_HEADER;
+  for (let k = 0; k < 5; k++) {
+    log += call(10 + k * 2, day1 + k, `old${k}`, "pwsh", JSON.stringify({ description: "x" }))
+         + mk(11 + k * 2, day1 + k,
+              `old${k}`, 'Error: invalid arguments: missing required property "command"', true);
+  }
+  log += call(100, day2, "new1", "pwsh", JSON.stringify({ command: "go build ./..." }))
+       + mk(101, day2, "new1", "ok", false);
+  log += ev({ type: "turn/end", seq: 200, time: day2 + 1, data: { turn: 1, reason: { kind: "completed" } } });
+
+  // Whole history: 6 calls, 5 errors, 5 missing-arg refusals.
+  const whole = collectSession(log);
+  assert.equal(whole.calls.length, 6);
+  assert.equal(whole.calls.filter((c) => c.resultIsError).length, 5);
+  assert.equal(whole.missingArgs["pwsh: command"], 5);
+
+  // Scoped to day 2: only the healthy call, and NO inherited refusal counts.
+  const scoped = collectSession(log, { sinceMs: day2 });
+  assert.equal(scoped.calls.length, 1);
+  assert.equal(scoped.calls.filter((c) => c.resultIsError).length, 0);
+  assert.equal(scoped.missingArgs["pwsh: command"], undefined);
+  assert.deepEqual(scoped.errorFamilies, {});
+
+  // The call rows now carry the event time so the filter can use it.
+  assert.equal(whole.calls[0].time, day1);
+  assert.equal(whole.calls[5].time, day2);
 });

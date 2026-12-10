@@ -22,7 +22,12 @@ DOCUMENTS = (
 REQUIRED_CLI = ("version", "model catalog", "inspect", "trace", "validate")
 LINK = re.compile(r"\]\(([^)]+)\)")
 SHELL_BLOCK = re.compile(r"(?ms)^```(?:sh|bash)\s*\n(.*?)^```\s*$")
-CLI_DECLARATION = re.compile(r'\{Name:\s*"([^"]+)",\s*Effect:\s*"([^"]+)"')
+CLI_DECLARATION = re.compile(
+    r'\{Name:\s*"([^"]+)",\s*Effect:\s*"([^"]+)"'
+    # The first migrated rows are declared once and published through
+    # <name>CommandDecl.record(); the effect still lives in the declaration.
+    r'|\b(\w+)CommandDecl = cliCommandDecl\{\s*\n\s*Name:\s*"[^"]+",\s*\n\s*Effect:\s*"([^"]+)"'
+)
 # Narrow allowlist for documentation examples, not a CLI capability registry.
 # The actual CLI parser and Host are authoritative; this checks examples only.
 EXAMPLE_FLAGS = {
@@ -70,11 +75,16 @@ def check_repository(root: Path) -> list[str]:
                 errors.append(f"{relative}: broken link {target}")
 
     source = root / "cmd/tei/cli_contract.go"
+    decl_source = root / "cmd/tei/cli_command_decl.go"
     main = root / "cmd/tei/main.go"
     if not source.is_file() or not main.is_file():
         errors.append("missing checked-in CLI source (cmd/tei/{cli_contract,main}.go)")
         return errors
     catalog = source.read_text(encoding="utf-8")
+    if decl_source.is_file():
+        # The migrated rows are declared once beside the catalogue and
+        # published through <name>CommandDecl.record(); scan that file too.
+        catalog += "\n" + decl_source.read_text(encoding="utf-8")
     main_source = main.read_text(encoding="utf-8")
     if 'SchemaVersion: "tei.cli.discovery/v0"' not in catalog:
         errors.append("CLI discovery schema version changed; review Skill")
@@ -82,7 +92,23 @@ def check_repository(root: Path) -> list[str]:
         r'Scope:\s*"selected-read-only-commands"', catalog
     ):
         errors.append("CLI discovery scope changed; review Skill")
-    declarations = dict(CLI_DECLARATION.findall(catalog))
+    declarations = {}
+    for found in CLI_DECLARATION.findall(catalog):
+        # The literal form captures (name, effect); the migrated
+        # <camel>NameCommandDecl form captures (camelName, effect) with two
+        # empty groups. camelName is the command in camel case, so
+        # "versionCommandDecl" is "version" and "modelCatalogCommandDecl"
+        # would be "model catalog" (a camel word split back to spaces).
+        name = found[0]
+        effect = found[1]
+        if not name and found[2]:
+            # The capture is the bare command in camel case already
+            # ("version"), with "CommandDecl" as a separate part of the
+            # pattern, not of the capture.
+            name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", found[2]).lower()
+            effect = found[3]
+        if name and effect:
+            declarations[name] = effect
     for command in REQUIRED_CLI:
         if declarations.get(command) != "read-only":
             errors.append(f"CLI command missing or not read-only: {command}")

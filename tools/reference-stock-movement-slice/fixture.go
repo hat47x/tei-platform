@@ -43,13 +43,14 @@ func fixtureStatements(schema string) []string {
 		// public so a disposable database can hold both.
 		"CREATE TABLE " + schema + ".stock_movements (" +
 			"movement_id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, " +
-			"quantity NUMERIC NOT NULL, direction VARCHAR NOT NULL, moved_on DATE NOT NULL, counted_on DATE)",
+			"quantity NUMERIC NOT NULL, direction VARCHAR NOT NULL, moved_on DATE NOT NULL, counted_on DATE, " +
+			"reservation_id BIGINT)",
 		// The stock items the movements move. Its shape is the stock ledger's
 		// persistence mapping for stock.stock_item: the on hand and the
 		// reserved amount, keyed by the warehouse and the SKU.
 		"CREATE TABLE " + schema + ".stock_items (" +
 			"warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, on_hand NUMERIC NOT NULL, reserved NUMERIC NOT NULL, " +
-			"PRIMARY KEY (warehouse_id, sku))",
+			"last_movement_on DATE, PRIMARY KEY (warehouse_id, sku))",
 		// The stock counts. Its shape is the stock ledger's persistence
 		// mapping for stock.stock_count. A count is a fact about a moment:
 		// it is never rewritten, and a second count for the same id is a
@@ -57,6 +58,24 @@ func fixtureStatements(schema string) []string {
 		"CREATE TABLE " + schema + ".stock_counts (" +
 			"stock_count_id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, " +
 			"counted_quantity NUMERIC NOT NULL, counted_on DATE NOT NULL)",
+		// The reservations. Its shape is the stock ledger's persistence
+		// mapping for stock.reservation. The state is placed (the stock is
+		// held), waiting (the order stands but no stock was free), or
+		// cancelled (released). The warehouse_id names the stock row that
+		// holds the reservation once placed; a waiting reservation names the
+		// warehouse the order asked for.
+		"CREATE TABLE " + schema + ".stock_reservations (" +
+			"reservation_id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, " +
+			"quantity NUMERIC NOT NULL, state VARCHAR NOT NULL, order_ref VARCHAR)",
+		// The deployment's exclusion-unit policy for placing reservations.
+		// One row; the owner routine reads it inside the placing transaction.
+		// 'row' locks the stock row (availability is that row's own);
+		// 'product' locks the product across warehouses (availability is the
+		// product's total, served from rows in warehouse order). This is a
+		// deployment choice, not per-request business data, so the payload
+		// does not carry it.
+		"CREATE TABLE " + schema + ".stock_config (" +
+			"exclusion_unit TEXT NOT NULL)",
 		// The Provider locks the authority row through a definer function, so a
 		// least-privilege effect writer never needs the authority table's own
 		// grant. This is the shape the boundary's integration fixture installs;
@@ -66,6 +85,8 @@ func fixtureStatements(schema string) []string {
 			".lock_authority(TEXT,TEXT,TEXT,TEXT,TEXT,TEXT,BIGINT,BIGINT,BIGINT) FROM PUBLIC",
 		ownerRoutine(schema),
 		stockCountRoutine(schema),
+		reservationRoutine(schema),
+		projectionRoutine(schema),
 	}
 }
 
@@ -112,15 +133,25 @@ func ownerRoutine(schema string) string {
 			v_moved_on DATE;
 			v_counted_on DATE;
 			v_on_hand NUMERIC;
+			v_reservation_id BIGINT;
+			v_res_state TEXT;
+			v_res_qty NUMERIC;
+			v_res_wh BIGINT;
+			v_res_sku TEXT;
+			v_reserved NUMERIC;
+			v_stop BOOLEAN;
+			v_res_id BIGINT;
+			v_unit TEXT;
 		BEGIN
 			v_body := convert_from(p_payload, 'UTF8')::JSONB;
 			v_movement_id := (v_body->>'movementId')::BIGINT;
 			v_warehouse_id := (v_body->>'warehouseId')::BIGINT;
 			v_sku := v_body->>'sku';
-			v_quantity := (v_body->>'quantity')::NUMERIC;
+			v_quantity := NULLIF(v_body->>'quantity','')::NUMERIC;
 			v_direction := v_body->>'direction';
 			v_moved_on := (v_body->>'movedOn')::DATE;
 			v_counted_on := NULLIF(v_body->>'countedOn','')::DATE;
+			v_reservation_id := NULLIF(v_body->>'reservationId','')::BIGINT;
 
 			-- The routine's return value is an encoded signal the Provider
 			-- reads: positive = the new resource version, 0 = resource
@@ -139,8 +170,17 @@ func ownerRoutine(schema string) string {
 			IF p_resource = 'stock.stock_count' THEN
 				RETURN ` + schema + `.apply_stock_count(p_application, p_resource, p_expected, p_payload, p_operation);
 			END IF;
+			IF p_resource = 'stock.reservation' THEN
+				RETURN ` + schema + `.apply_reservation(p_application, p_resource, p_expected, p_payload, p_operation);
+			END IF;
+			IF p_resource = 'stock.stock_item' THEN
+				RETURN ` + schema + `.apply_projection(p_application, p_resource, p_expected, p_payload, p_operation);
+			END IF;
 
 			-- stock.movement.quantity_positive: 0 and negative are refused.
+			-- An absent quantity is invalid input, not a pass-through of the
+			-- NULL comparison.
+			IF v_quantity IS NULL THEN RETURN -2; END IF;
 			IF v_quantity <= 0 THEN RETURN -1; END IF;
 			-- The direction is one of the two the business names.
 			IF v_direction NOT IN ('in','out') THEN RETURN -2; END IF;
@@ -152,8 +192,8 @@ func ownerRoutine(schema string) string {
 			-- The movement id is the business identity. A second write for the
 			-- same id is a conflict, not a new row.
 			INSERT INTO ` + schema + `.stock_movements
-				(movement_id, warehouse_id, sku, quantity, direction, moved_on, counted_on)
-				VALUES (v_movement_id, v_warehouse_id, v_sku, v_quantity, v_direction, v_moved_on, v_counted_on)
+				(movement_id, warehouse_id, sku, quantity, direction, moved_on, counted_on, reservation_id)
+				VALUES (v_movement_id, v_warehouse_id, v_sku, v_quantity, v_direction, v_moved_on, v_counted_on, v_reservation_id)
 				ON CONFLICT (movement_id) DO NOTHING;
 			IF NOT FOUND THEN RETURN 0; END IF;
 
@@ -184,6 +224,82 @@ func ownerRoutine(schema string) string {
 			-- it.
 			IF v_on_hand < 0 THEN RETURN -1; END IF;
 
+			-- A SHIPMENT that names a reservation consumes that hold in THIS
+			-- transaction. This is what the effect rule
+			--   effect-rule stock.movement.consumes_reservation
+			--     on capability stock.movement.record
+			--     stage in-transaction
+			--     effect update stock.reservation
+			--     via capability stock.reservation.consume
+			-- declares: the outbound stock and the hold it releases from the
+			-- reservation belong to one transaction, so the goods never leave
+			-- while the hold stays behind. This is the seam between the order
+			-- side (which placed the hold) and this ledger.
+			--
+			-- The hold must be placed, and the shipment must ship the whole
+			-- hold (partial shipments are not declared here). A mismatch is a
+			-- business refusal: the movement rolls back with it.
+			IF v_direction = 'out' AND v_reservation_id IS NOT NULL THEN
+				SELECT state, quantity, warehouse_id, sku
+					INTO v_res_state, v_res_qty, v_res_wh, v_res_sku
+					FROM ` + schema + `.stock_reservations
+					WHERE reservation_id = v_reservation_id
+					FOR UPDATE;
+				IF NOT FOUND THEN RETURN -1; END IF;
+				IF v_res_state <> 'placed' THEN RETURN -1; END IF;
+				IF v_res_wh <> v_warehouse_id OR v_res_sku <> v_sku THEN RETURN -1; END IF;
+				IF v_res_qty <> v_quantity THEN RETURN -1; END IF;
+				UPDATE ` + schema + `.stock_items
+					SET reserved = reserved - v_res_qty
+					WHERE warehouse_id = v_warehouse_id AND sku = v_sku;
+				UPDATE ` + schema + `.stock_reservations
+					SET state = 'fulfilled'
+					WHERE reservation_id = v_reservation_id;
+			END IF;
+
+			-- An ARRIVAL (direction 'in') fulfils the waiting reservations for
+			-- this SKU at this warehouse, in the SAME transaction. This is
+			-- what the effect rule
+			--   effect-rule stock.movement.fulfills_waiting
+			--     on capability stock.movement.record
+			--     stage in-transaction
+			--     effect update stock.reservation
+			--     via capability stock.reservation.fulfill
+			-- declares: the arrival and the filling of the waiting queue
+			-- belong to one transaction, so the stock never arrives without
+			-- the waiting orders seeing it.
+			--
+			-- The queue is served in receiving order (reservation_id
+			-- ascending) and the walk STOPS at the first waiting reservation
+			-- the free stock cannot cover: a later, smaller order does not
+			-- overtake an earlier, larger one (Issue #6085, receiving-order
+			-- fairness).
+			IF v_direction = 'in' THEN
+				v_stop := FALSE;
+				FOR v_res_id, v_res_qty IN
+					SELECT reservation_id, quantity FROM ` + schema + `.stock_reservations
+					WHERE warehouse_id = v_warehouse_id AND sku = v_sku AND state = 'waiting'
+					ORDER BY reservation_id
+					FOR UPDATE
+				LOOP
+					EXIT WHEN v_stop;
+					SELECT on_hand, reserved INTO v_on_hand, v_reserved
+						FROM ` + schema + `.stock_items
+						WHERE warehouse_id = v_warehouse_id AND sku = v_sku
+						FOR UPDATE;
+					IF (v_on_hand - v_reserved) >= v_res_qty THEN
+						UPDATE ` + schema + `.stock_items
+							SET reserved = reserved + v_res_qty
+							WHERE warehouse_id = v_warehouse_id AND sku = v_sku;
+						UPDATE ` + schema + `.stock_reservations
+							SET state = 'placed'
+							WHERE reservation_id = v_res_id;
+					ELSE
+						v_stop := TRUE;
+					END IF;
+				END LOOP;
+			END IF;
+
 			UPDATE ` + schema + `.objects SET value=p_payload, version=version+1
 				WHERE application=p_application AND resource=p_resource AND version=p_expected
 				RETURNING version INTO v_version;
@@ -212,17 +328,16 @@ type authorityRow struct {
 
 // seedStatements install the subject, its grant, and the resource version row
 // the movement write starts from.
-func seedStatements(schema string, subject string, grant authorityRow, resourceVersion int64) []string {
-	// The subject is inserted once per schema. A second call with the same
-	// subject would violate the primary key, so the caller must pass the
-	// subject rows it needs without repeating this one.
+// grantStatements install one authority row. The resource-version rows are
+// the installer's job, deduplicated by resource: placing and releasing share
+// the reservation's resource, so a per-grant insert would collide on the
+// primary key.
+func grantStatements(schema string, grant authorityRow) []string {
 	return []string{
 		"INSERT INTO " + schema + ".authority(application, capability, subject, action, resource, source, subject_link, membership, policy, enabled) VALUES (" +
 			quote(grant.Application) + "," + quote(grant.Capability) + "," + quote(grant.Subject) + "," + quote(grant.Action) + "," +
 			quote(grant.Resource) + "," + quote(grant.Source) + "," + itoa(grant.SubjectLink) + "," + itoa(grant.Membership) + "," +
 			itoa(grant.Policy) + ", TRUE)",
-		"INSERT INTO " + schema + ".objects(application, resource, version, value) VALUES (" +
-			quote(grant.Application) + "," + quote(grant.Resource) + "," + itoa(resourceVersion) + ",'{}')",
 	}
 }
 
@@ -232,8 +347,29 @@ func seedStatements(schema string, subject string, grant authorityRow, resourceV
 // 100 so an incoming movement of 30 leaves 130 and an outgoing one of 12
 // leaves 88; a withdrawal of more than the on hand is refused.
 func stockItemStatements(schema string) []string {
+	// SKU-W sits at zero on hand: the FIFO scenario places two waiting
+	// reservations on it and then arrives one unit. SKU-S exists in both
+	// warehouses (2 in warehouse 1, none in warehouse 2): the exclusion-unit
+	// scenario places against both.
 	return []string{
-		"INSERT INTO " + schema + ".stock_items(warehouse_id, sku, on_hand, reserved) VALUES (1,'SKU-A',100,0),(1,'SKU-B',50,0),(2,'SKU-D',80,0)",
+		"INSERT INTO " + schema + ".stock_items(warehouse_id, sku, on_hand, reserved) VALUES " +
+			"(1,'SKU-A',100,0),(1,'SKU-B',50,0),(2,'SKU-D',80,0)," +
+			"(1,'SKU-W',0,0),(1,'SKU-S',2,0),(2,'SKU-S',0,0)",
+		// The deployment's exclusion-unit policy. The row unit is the
+		// default; the exclusion-unit test switches it to 'product' between
+		// scenarios.
+		"INSERT INTO " + schema + ".stock_config(exclusion_unit) VALUES ('row')",
+	}
+}
+
+// reservationStatements seed the waiting queue the FIFO scenario fills. Both
+// reservations ask for one unit of SKU-W at warehouse 1, whose on hand is
+// zero, so both stand waiting; their ids fix the receiving order.
+func reservationStatements(schema string) []string {
+	return []string{
+		"INSERT INTO " + schema + ".stock_reservations(reservation_id, warehouse_id, sku, quantity, state, order_ref) VALUES " +
+			"(401, 1, 'SKU-W', 1, 'waiting', 'SO-1')," +
+			"(402, 1, 'SKU-W', 1, 'waiting', 'SO-2')",
 	}
 }
 
@@ -325,6 +461,264 @@ func stockCountRoutine(schema string) string {
 			END IF;
 			RETURN v_version;
 		END $count$`
+}
+
+// projectionRoutine is the deployment-owned apply function for the stock
+// items' projection column. The after-commit effect rule
+// stock.movement.projects_last_movement routes here through the boundary AFTER
+// the movement's transaction has committed: it writes the movement's date into
+// the stock row's last_movement_on. It is a projection — a failure here does
+// not roll the committed movement back; the journal carries the failure and
+// the value stays stale until the next run.
+func projectionRoutine(schema string) string {
+	return `CREATE FUNCTION ` + schema + `.apply_projection(
+		p_application TEXT, p_resource TEXT, p_expected BIGINT, p_payload BYTEA, p_operation TEXT)
+		RETURNS BIGINT LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $proj$
+		DECLARE
+			v_version BIGINT;
+			v_body JSONB;
+			v_warehouse_id BIGINT;
+			v_sku TEXT;
+			v_moved_on DATE;
+		BEGIN
+			v_body := convert_from(p_payload, 'UTF8')::JSONB;
+			v_warehouse_id := (v_body->>'warehouseId')::BIGINT;
+			v_sku := v_body->>'sku';
+			v_moved_on := (v_body->>'movedOn')::DATE;
+
+			UPDATE ` + schema + `.stock_items
+				SET last_movement_on = v_moved_on
+				WHERE warehouse_id = v_warehouse_id AND sku = v_sku;
+			IF NOT FOUND THEN RETURN -1; END IF;
+
+			UPDATE ` + schema + `.objects SET value=p_payload, version=version+1
+				WHERE application=p_application AND resource=p_resource AND version=p_expected
+				RETURNING version INTO v_version;
+			IF NOT FOUND THEN
+				RETURN 0;
+			END IF;
+			RETURN v_version;
+		END $proj$`
+}
+
+// reservationRoutine is the deployment-owned apply function for the
+// reservations. The payload's `kind` names the operation ("place" or
+// "release") because the boundary passes the resource, not the capability, and
+// placing and releasing share the stock.reservation resource.
+//
+// The placement decides availability and takes the exclusion lock in ONE
+// transaction (Issue #6085): the confirmation and the holding cannot come
+// apart. The exclusion unit is the deployment's policy, read from
+// stock_config inside the transaction:
+//
+//   - 'row' (the default): availability is the asked warehouse's own row
+//     (on_hand - reserved), and the lock is that row's FOR UPDATE. Two
+//     warehouses holding the same SKU are independent.
+//   - 'product': availability is the product's total across ALL warehouses,
+//     and the lock is a transaction advisory lock on the product, so only one
+//     placement for the product runs at a time. The stock is served from rows
+//     in warehouse order (splitting across rows when one row cannot cover the
+//     whole quantity), which is where the unit's difference appears in the
+//     outcome: an order aimed at an empty warehouse can still be placed from
+//     another warehouse's stock.
+//
+// A placement that finds no free stock still RECORDS the reservation (state
+// waiting): the policy allows orders to stand under shortage. A placement
+// whose stock item is unknown is refused (the movements do not create rows
+// either). The signal contract is the same as the other paths.
+func reservationRoutine(schema string) string {
+	return `CREATE FUNCTION ` + schema + `.apply_reservation(
+		p_application TEXT, p_resource TEXT, p_expected BIGINT, p_payload BYTEA, p_operation TEXT)
+		RETURNS BIGINT LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $resv$
+		DECLARE
+			v_version BIGINT;
+			v_body JSONB;
+			v_kind TEXT;
+			v_res_id BIGINT;
+			v_warehouse_id BIGINT;
+			v_sku TEXT;
+			v_quantity NUMERIC;
+			v_order_ref TEXT;
+			v_state TEXT;
+			v_unit TEXT;
+			v_available NUMERIC;
+			v_remaining NUMERIC;
+			v_serving_warehouse BIGINT;
+			v_row_on_hand NUMERIC;
+			v_row_reserved NUMERIC;
+			v_release_state TEXT;
+			v_release_qty NUMERIC;
+			v_release_wh BIGINT;
+			v_release_sku TEXT;
+			v_stop BOOLEAN;
+			v_on_hand NUMERIC;
+			v_reserved NUMERIC;
+			v_res_qty NUMERIC;
+		BEGIN
+			v_body := convert_from(p_payload, 'UTF8')::JSONB;
+			v_kind := v_body->>'kind';
+			v_res_id := (v_body->>'reservationId')::BIGINT;
+			v_warehouse_id := (v_body->>'warehouseId')::BIGINT;
+			v_sku := v_body->>'sku';
+			v_quantity := NULLIF(v_body->>'quantity','')::NUMERIC;
+			v_order_ref := v_body->>'orderRef';
+
+			IF v_kind = 'release' THEN
+				-- Release an existing reservation. A placed reservation held
+				-- stock, so its row's reserved goes back down; a waiting one
+				-- held nothing and just leaves the queue. Either way the
+				-- state becomes cancelled. Releasing an unknown reservation
+				-- is refused: there is nothing to release.
+				SELECT state, quantity, warehouse_id, sku
+					INTO v_release_state, v_release_qty, v_release_wh, v_release_sku
+					FROM ` + schema + `.stock_reservations
+					WHERE reservation_id = v_res_id
+					FOR UPDATE;
+				IF NOT FOUND THEN RETURN -1; END IF;
+				IF v_release_state = 'cancelled' THEN RETURN -1; END IF;
+				IF v_release_state = 'placed' THEN
+					UPDATE ` + schema + `.stock_items
+						SET reserved = reserved - v_release_qty
+						WHERE warehouse_id = v_release_wh AND sku = v_release_sku;
+				END IF;
+				UPDATE ` + schema + `.stock_reservations
+					SET state = 'cancelled'
+					WHERE reservation_id = v_res_id;
+
+				-- The capacity the release freed is offered to the waiting
+				-- queue in THIS transaction, the same way an arrival is: the
+				-- effect rule stock.reservation.release.fulfills_waiting
+				-- declares it. Receiving order (reservation_id ascending), and
+				-- the walk stops at the first waiting reservation the free
+				-- stock cannot cover.
+				v_stop := FALSE;
+				FOR v_res_id, v_res_qty IN
+					SELECT reservation_id, quantity FROM ` + schema + `.stock_reservations
+					WHERE warehouse_id = v_release_wh AND sku = v_release_sku AND state = 'waiting'
+					ORDER BY reservation_id
+					FOR UPDATE
+				LOOP
+					EXIT WHEN v_stop;
+					SELECT on_hand, reserved INTO v_on_hand, v_reserved
+						FROM ` + schema + `.stock_items
+						WHERE warehouse_id = v_release_wh AND sku = v_release_sku
+						FOR UPDATE;
+					IF (v_on_hand - v_reserved) >= v_res_qty THEN
+						UPDATE ` + schema + `.stock_items
+							SET reserved = reserved + v_res_qty
+							WHERE warehouse_id = v_release_wh AND sku = v_release_sku;
+						UPDATE ` + schema + `.stock_reservations
+							SET state = 'placed'
+							WHERE reservation_id = v_res_id;
+					ELSE
+						v_stop := TRUE;
+					END IF;
+				END LOOP;
+			ELSIF v_kind = 'place' THEN
+				-- The quantity must be a positive measurement of demand.
+				IF v_quantity IS NULL OR v_quantity <= 0 THEN RETURN -1; END IF;
+
+				-- The deployment's exclusion unit. An unknown unit is refused:
+				-- placing under an undecided policy would decide nothing.
+				SELECT exclusion_unit INTO v_unit FROM ` + schema + `.stock_config LIMIT 1;
+				IF v_unit IS NULL THEN v_unit := 'row'; END IF;
+				IF v_unit NOT IN ('row','product') THEN RETURN -1; END IF;
+
+				IF v_unit = 'product' THEN
+					-- One placement for the product at a time, across
+					-- warehouses. The transaction-scoped advisory lock is
+					-- released at commit or rollback with everything else.
+					PERFORM pg_advisory_xact_lock(hashtext(v_sku));
+				END IF;
+
+				-- The reservation identity. A second write for the same id is
+				-- a conflict, not a new reservation.
+				IF EXISTS (
+					SELECT 1 FROM ` + schema + `.stock_reservations
+					WHERE reservation_id = v_res_id
+				) THEN RETURN 0; END IF;
+
+				IF v_unit = 'row' THEN
+					-- Availability is the asked warehouse's own row, locked
+					-- so the confirmation and the holding are one step. A
+					-- warehouse that does not hold the SKU has no row: the
+					-- order still stands (waiting) rather than being
+					-- refused, because refusing the placement would refuse
+					-- the order, and the policy lets orders stand under
+					-- shortage. The queue fills when the row exists and
+					-- stock arrives.
+					SELECT on_hand, reserved INTO v_row_on_hand, v_row_reserved
+						FROM ` + schema + `.stock_items
+						WHERE warehouse_id = v_warehouse_id AND sku = v_sku
+						FOR UPDATE;
+					IF FOUND AND (v_row_on_hand - v_row_reserved) >= v_quantity THEN
+						UPDATE ` + schema + `.stock_items
+							SET reserved = reserved + v_quantity
+							WHERE warehouse_id = v_warehouse_id AND sku = v_sku;
+						v_state := 'placed';
+					ELSE
+						v_state := 'waiting';
+					END IF;
+					v_serving_warehouse := v_warehouse_id;
+				ELSE
+					-- The product is one pool. Serve from the rows in
+					-- warehouse order, splitting across rows when one row
+					-- cannot cover the whole quantity. The reservation's
+					-- warehouse_id names the FIRST row that served it; the
+					-- rest of the split is visible in the rows' reserved.
+					v_remaining := v_quantity;
+					v_state := 'waiting';
+					v_serving_warehouse := NULL;
+					FOR v_serving_warehouse, v_row_on_hand, v_row_reserved IN
+						SELECT warehouse_id, on_hand, reserved
+							FROM ` + schema + `.stock_items
+							WHERE sku = v_sku
+							ORDER BY warehouse_id
+							FOR UPDATE
+					LOOP
+						EXIT WHEN v_remaining <= 0;
+						v_available := v_row_on_hand - v_row_reserved;
+						IF v_available > 0 THEN
+							IF v_available >= v_remaining THEN
+								UPDATE ` + schema + `.stock_items
+									SET reserved = reserved + v_remaining
+									WHERE warehouse_id = v_serving_warehouse AND sku = v_sku;
+								v_remaining := 0;
+							ELSE
+								UPDATE ` + schema + `.stock_items
+									SET reserved = reserved + v_available
+									WHERE warehouse_id = v_serving_warehouse AND sku = v_sku;
+								v_remaining := v_remaining - v_available;
+							END IF;
+							v_state := 'placed';
+						END IF;
+					END LOOP;
+					IF v_state = 'placed' THEN
+						v_serving_warehouse := (
+							SELECT MIN(warehouse_id) FROM ` + schema + `.stock_items WHERE sku = v_sku
+						);
+					ELSE
+						-- Nothing was free anywhere: the order waits at the
+						-- warehouse it asked for.
+						v_serving_warehouse := v_warehouse_id;
+					END IF;
+				END IF;
+
+				INSERT INTO ` + schema + `.stock_reservations
+					(reservation_id, warehouse_id, sku, quantity, state, order_ref)
+					VALUES (v_res_id, v_serving_warehouse, v_sku, v_quantity, v_state, v_order_ref);
+			ELSE
+				RETURN -2;
+			END IF;
+
+			UPDATE ` + schema + `.objects SET value=p_payload, version=version+1
+				WHERE application=p_application AND resource=p_resource AND version=p_expected
+				RETURNING version INTO v_version;
+			IF NOT FOUND THEN
+				RETURN 0;
+			END IF;
+			RETURN v_version;
+		END $resv$`
 }
 
 // subjectStatements insert the clerk. They are separate from the grant rows

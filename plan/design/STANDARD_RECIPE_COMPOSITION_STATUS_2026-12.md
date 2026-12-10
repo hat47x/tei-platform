@@ -1,6 +1,6 @@
 # 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
-- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v6、`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
+- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v7、`replacements`・`conflicts`・`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
 - 前提: [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](OPERATION_SURFACE_DESIGN_2026-11.md)（特に §14 W3 と「追記（2026-11-07）」）、[Application Pattern v1](APPLICATION_PATTERN_V1_DESIGN.md)、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
 - 参照実装: [操作とPatternの突き合わせ](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)（W3の対応表を試した記録）
@@ -26,6 +26,8 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 | --- | --- |
 | `operations` / `operationIds` | そのDataに既に導出されている操作種別とID（操作面の部分集合） |
 | `declarations` | そのDataを名指している宣言済みPattern（`pattern`・`kind`・`via`・`subject`） |
+| `replacements` | そのDataで宣言が置換した導出操作（`kind`・`pattern`）。操作面の`origin=overridden`を写す。**置換は導出操作を消さない** |
+| `conflicts` | そのDataの一つの操作を二つの宣言が争っている報告（`kind`・`detail`）。**この投影は解決しない** |
 | `gaps` | 操作面が返した未解決をそのまま。語彙を増やさない |
 | `state` | `usable`（`list`と`read`が揃う）・`partial`（一部のみ）・`blocked`（導出ゼロ） |
 | `nextStep` | 未解決のうち操作種別の順序で最初の一つ。無ければ**付かない** |
@@ -51,9 +53,9 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 
 `operations` は既存の `DeriveOperationSurface` の出力をDataで束ね直したものだけである。二つ目の導出規則を作らない。したがって、操作面の規則が変われば `tei recipes` も同じだけ変わる。
 
-### 3.2 宣言は「並べる」だけで、置き換えない
+### 3.2 宣言の置換は操作面から写すだけで、この投影は決めない
 
-W3（宣言と導出の優先順位）は[操作面の設計](OPERATION_SURFACE_DESIGN_2026-11.md)で**未決**のままである。本投影は、宣言されたPatternを導出の**隣に**並べるだけで、`origin` を `declared` に変えたり、導出操作を抑制（`overriddenBy`）したりしない。`authorityLimits` に `declared-pattern-is-reported-beside-the-derivation-not-instead-of-it` を必ず含め、この境界を応答自身に書く。
+W3（宣言と導出の優先順位）は[操作面の設計](OPERATION_SURFACE_DESIGN_2026-11.md)（§7・追記2026-11-07・追記2026-12-09）で**実装済み**である（操作面の規則v3）。本投影は**二つ目の優先規則を作らない**: Dataの操作面から `origin=overridden` と `overriddenBy` を読み、`replacements` に `kind` と宣言IDを写す。二つの宣言が同じ操作を争っている場合は操作面の `conflicts` を `conflicts` に写し、**この投影はどちらも選ばない**。`authorityLimits` に `a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation` と `a-conflict-is-reported-and-never-resolved-by-this-projection` を必ず含め、この境界を応答自身に書く。導出操作は `operations` / `operationIds` から消えない（置換は「誰がその操作を担うか」の読みであって、操作の不在ではない）。
 
 ### 3.3 効果を持たない `command` はDataを名指さない
 
@@ -180,6 +182,7 @@ v5までは `basis` が被覆の数だけを述べていたため、絞った報
 | `state` | `list`+`read` の有無だけで決まること（`sales.note` は `partial`） |
 | `nextStep` | 報告順ではなく操作種別順で選ばれること、`gaps` の要素と同一であること |
 | `declarations` | `data`/`relation`/`capability` の三経路と `subject`、効果なし `command` が付かないこと |
+| `replacements` / `conflicts` | 操作面の置換・衝突を写すこと、置換が導出操作を消さないこと、衝突時にどちらも適用しないこと |
 | `unreached` | 五つの理由語彙、`subject` が名指した値であること、空のとき `[]` であること、並べられなかった宣言が応答から消えないこと |
 | 決定性 | 同じWorldから二回導出して同一になること |
 | フィルタ | 絞るだけで広げないこと、未知のApplicationで空になること |
@@ -188,7 +191,7 @@ v5までは `basis` が被覆の数だけを述べていたため、絞った報
 
 | Application | 期待 |
 | --- | --- |
-| `order_entry` | 2 composition（`sales.order`・`sales.order_line`、いずれも`usable`）。`submit_order` が `capability-without-effect`、`customer_reference` が `no-persistence` で `unreached` に各1件 |
+| `order_entry` | 2 composition（`sales.order`・`sales.order_line`、いずれも`usable`）。`sales.order` は list=recent_orders・read=order_record の置換、`sales.order_line` は同じRelationを名指す2つのheader-detail宣言の衝突（list・read）。`replacements` 2・`conflicts` 2。`submit_order` が `capability-without-effect`、`customer_reference` が `no-persistence` で `unreached` に各1件 |
 | `repair_intake` | composition 0件。`customer_reference` が `no-persistence` で `unreached` に1件 |
 
 ## 5. 実行方法
@@ -217,6 +220,17 @@ go test ./cmd/tei -run TestRecipesCommand -count=1
 
 **この観測が示すのは「宣言の組が変われば投影が変わる」ことだけである。** `usable` は実行可否ではなく、足した表名・列名は合成であり、実DB・実Provider・画面・Ownerの意味受理は未検証のままである。記録と再現手順は[宣言一つで機能が一つ増えることの実測](../evidence/RECIPE_ONE_DECLARATION_DELTA_2026-12-03/README.md)、機械で固定した同じ観測は `TestStandardRecipesOneDeclarationBuysOneFunction` にある。
 
+## 追記（2026-12-10）: Studio側の読み取り専用表示の鎖が揃った
+
+本投影を CLI の外から読む Studio 側の鎖が、実ブラウザーでの表示確認まで揃った。どれも本投影の読み取りであって、実行許可・生成・業務優先の決定を加えない。
+
+- **ホスト経路**: `internal/studiohost` の `ViewRecipes`（read-onlyの6つ目、exposure分類 `read projection`）。CLI と同じ規則の投影を、allowlist解決・一つの導出の読み取りという同じホスト境界で返す（#7800）。実CLIとの同一読みを実DB Workspace（stock-ledger・shop-catalog）でも固定した（#7955・#8005）。
+- **読み解く共通形**: `cmd/tei-studio/assets/recipes-display.mjs`。`operation-form.mjs` と同じ形（ホストメソッド名と、封筒を読み解く純関数 `planRecipes`）。`usable` を実行許可と読ませない `authorityLimits` の確認、`state` の不変条件、`rank` の被覆順、`basis` の範囲語を検査し、問題を名指すだけで埋めない（#7887）。
+- **Workbench セクション**: 「標準構成の状態」セクション。Application ID で読み込み、Dataごとの `state`・導出済み操作・未解決の理由・次に書く一つの宣言・被覆順の提案（`rank` と `basis` の全文）を表示する。`usable` は実行許可ではない、`rank` は被覆順であって業務優先ではない、順位の数はこの報告の範囲内の数、をセクションの冒頭に載せる。static composition の閉包に new-pin flow で載せ（#7909）、CI の browser smoke が表示を検収する。
+- **依存解消**: W3 が操作面に宣言 `command` と `human-gated` を載せたとき、Studio 画面側の語彙が追随せず browser smoke が落ちた。実応答の実測で根因を確定し、語彙を追随させ、交差検査の静的盲点（宣言操作IDは変数で組み立てられリテラル読み取りに見えない）を塞いだ（#8098）。
+- **実DB受入**: 実PostgreSQL 17.12 の使い捨てDB（`tei_stock_ledger_e2e`）で、実Workspace（stock-ledger・shop-catalog）に対して実DB受入試験が PASS（SKIP なし）、同じ実Workspaceで `tei recipes` の読みと決定性を実測した（`plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/`、#7929/#7938）。
+
+残る範囲は、実Windowでの受入（Windows Stage2、#1824）と Owner の意味受理（#3796/#5862）である。本投影の読みは、その測定の入力を一つ増やす。
 ## 6. 今回の確定範囲と、次に決めること
 
 **確定したこと**は、少量の宣言から**どこまで機能になっているか**と**次に何を宣言すれば一つ増えるか**を、既存の導出と宣言から一つの読み取り専用投影として返せること、そして**機能に届かなかった宣言も理由付きで応答から読めること**、その読みが独立Expectedで固定されていることである。新しいDSL構文、Recipeの保存形式、第二の導出規則は追加していない。

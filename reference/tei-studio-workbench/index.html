@@ -71,6 +71,20 @@
           モデルを選ぶと、一覧に含まれる直接の関係を表示します。
         </p>
         <div id="graph" class="graph"></div>
+        <section class="recipes-view" aria-labelledby="recipes-heading">
+          <div class="graph-head">
+            <h2 id="recipes-heading">標準構成の状態</h2>
+            <span class="tag">表示のみ</span>
+          </div>
+          <p class="hint">Applicationごと・Dataごとに、標準の導出がどこまで機能を担えているかを読み取り専用で返します。state は導出の読みであって実行許可ではありません。rank は被覆順であって業務優先ではありません。順位の数はこの報告の範囲内の数です。</p>
+          <div class="xead-controls">
+            <label class="sr-only" for="recipes-application">Application ID</label>
+            <input id="recipes-application" type="text" placeholder="例: order_entry" autocomplete="off" spellcheck="false" />
+            <button id="load-recipes" type="button" aria-controls="recipes-status recipes-result">読み込む</button>
+          </div>
+          <p id="recipes-status" class="hint" role="status">未取得</p>
+          <div id="recipes-result" class="xead-result"></div>
+        </section>
         <section class="xead-view" aria-labelledby="xead-heading">
           <div class="graph-head">
             <h2 id="xead-heading">X-TEAモデルの観察</h2>
