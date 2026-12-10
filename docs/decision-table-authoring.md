@@ -383,6 +383,20 @@ sales.band	row 1	answer "small"
 
 `stated` が**表に書いた範囲**、`held` が**記録の値**、`matched` が**その条件が成り立ったか**です。業務専門家はこの3つを見て、答えが正しいかを自分で確かめられます。
 
+スクリプトからこの応答を読むときは、**判定状態を数値に落とさない**でください。`matched`・`no-match`・`conflict`・`undecided` はすべて処理成功（`ok:true`・終了コード0）であり、`result.answer` をそのまま金額として読む単純な式は、no-match や conflict を「0円」と誤って解釈します。次の例は、処理の成功と業務の結果を分けて確認する最小の形です（Bash の例。`jq` が無い環境では任意の JSON パーサで同じ順で確認します）。
+
+```bash
+tei decide -workspace <workspace> -operator sales.band \
+  -values purchase_amount=5000 -format json \
+  | jq -e 'select(.ok == true)                      # 処理の成功（終了コード0と二重に確認）
+           | select(.schemaVersion == "tei.cli.decide/v1")
+           | .result' \
+  | jq -e 'select(.outcome == "matched")            # 業務の結果を名前で確認する
+           | .answer'                               # answer は表が定めた型の文字列
+```
+
+終了コードの非0と `ok:false` は処理の失敗（引数不正、Workspace の読込み失敗など）です。`outcome` 以外の判定状態で金額を補完したり、`answer` の型を推測して数値へ変換するのは、表が定めた意味を上書きするので避けます。#1168 の送料決定表をスクリプトから使う場合も、この順で確認してください。
+
 ### 13.4 共有できるページにする
 
 ```
