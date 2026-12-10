@@ -126,7 +126,7 @@ func TestTheTwoEvaluatorsAnswerTheSameWay(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the Workspace evaluator refused the case: %v", err)
 			}
-			sharedAnswer, err := decisiontable.ApplyDecisionTable(tc.table.AsDecisionTable(), sharedRecord(tc.record))
+			sharedAnswer, err := decisiontable.ApplyDecisionTable(tc.table.AsDecisionTable(), tc.record)
 			if err != nil {
 				t.Fatalf("the shared evaluator refused the case: %v", err)
 			}
@@ -179,16 +179,11 @@ func TestBothEvaluatorsAcceptEveryPolicyTheSyntaxReads(t *testing.T) {
 		if _, err := ApplyDecisionTable(table, record); err != nil {
 			t.Fatalf("the Workspace evaluator refused %q, which the syntax reads: %v", policy, err)
 		}
-		if _, err := decisiontable.ApplyDecisionTable(table.AsDecisionTable(), sharedRecord(record)); err != nil {
+		if _, err := decisiontable.ApplyDecisionTable(table.AsDecisionTable(), record); err != nil {
 			t.Fatalf("the shared evaluator refused %q, which the syntax reads: %v", policy, err)
 		}
 	}
 }
-
-// sharedRecord states the same record in the shared package's type, so the two
-// evaluators are asked about one record and not two that happen to look alike.
-// The conversion itself lives in decision_order.go, where the ordered
-// evaluation hands the tables and records to the shared evaluator.
 
 // conformanceNumber states a present number value.
 func conformanceNumber(t *testing.T, text string) DecisionInputValue {

@@ -116,3 +116,76 @@ func TestInitRefusesAnUnknownTemplate(t *testing.T) {
 		t.Fatalf("init wrote files for an unknown template: %v", statErr)
 	}
 }
+
+func TestInitRefusesExtraArgumentsBeforeWriting(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "new")
+	err := runInitCommand([]string{"-out", out, "unexpected"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "unexpected positional argument") {
+		t.Fatalf("init did not refuse the extra argument: %v", err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("init created the output directory: %v", err)
+	}
+}
+
+func TestConcurrentInitOnlyCreatesOneTemplate(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "new parent", "workspace with spaces")
+	type result struct {
+		name string
+		err  error
+	}
+	names := workspaceTemplateNames()
+	start := make(chan struct{})
+	results := make(chan result, len(names))
+	for _, name := range names {
+		go func(name string) {
+			<-start
+			err := runInitCommand([]string{"-template", name, "-out", out}, &bytes.Buffer{})
+			results <- result{name, err}
+		}(name)
+	}
+	close(start)
+	var winner string
+	for range names {
+		got := <-results
+		if got.err == nil {
+			if winner != "" {
+				t.Fatalf("both %s and %s reported success", winner, got.name)
+			}
+			winner = got.name
+		} else if !strings.Contains(got.err.Error(), "already exists") {
+			t.Fatalf("unexpected failure of %s: %v", got.name, got.err)
+		}
+	}
+	if winner == "" {
+		t.Fatal("no init succeeded")
+	}
+	want := readTemplateTree(t, filepath.Join("..", "..", "templates", winner), "README.md")
+	got := readTemplateTree(t, out, "")
+	if len(want) != len(got) {
+		t.Fatalf("mixed template: wrote %d files, want %d", len(got), len(want))
+	}
+	for path, content := range want {
+		actual, ok := got[path]
+		if !ok || !bytes.Equal(content, actual) {
+			t.Errorf("winning template file %s was missing or overwritten", path)
+		}
+	}
+}
+
+func TestInitDoesNotOverwriteAnExistingFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tei.workspace.yaml")
+	sentinel := []byte("existing user content\n")
+	if err := os.WriteFile(path, sentinel, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := runInitCommand([]string{"-out", root}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("init accepted an existing directory")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(after, sentinel) {
+		t.Fatalf("existing file changed: %q, %v", after, err)
+	}
+}
