@@ -577,7 +577,6 @@ jobs:
             ./internal/database/providers/postgres | tee -a "$log"
           go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction|TestDBMeasureCommandMeasuresBothFormsOnRealPostgres|TestDBCallablesListsExistingRoutinesOnRealPostgres|TestDBCallablesChecksDeclarationsAgainstRealPostgres|TestDBCallBindsTypedDateInputOnRealPostgres|TestDBCallBindsTypedDecimalInputOnRealPostgres|TestCallableRealizationReadsThroughTheProductViewPath' \
             ./cmd/tei | tee -a "$log"
-            ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
           # The ETL quality gate over a real PostgreSQL read answers like the
