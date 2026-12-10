@@ -18,8 +18,9 @@ func TestModelCandidateSchemaVersionIsTheWireValue(t *testing.T) {
 		t.Fatalf("ModelCandidateSchemaVersion=%q, want the published wire value", adoption.ModelCandidateSchemaVersion)
 	}
 	snapshot := physical.SchemaSnapshot{
-		Database:   "sales_core",
-		CapturedAt: "2026-11-11T00:00:00Z",
+		Database:    "sales_core",
+		CapturedAt:  "2026-11-11T00:00:00Z",
+		Fingerprint: "observed-fp",
 		Tables: []physical.Table{{
 			Schema: "public", Name: "customers", Kind: physical.TableKindTable,
 			Columns: []physical.Column{
@@ -39,7 +40,7 @@ func TestModelCandidateSchemaVersionIsTheWireValue(t *testing.T) {
 	if report.CapturedAt != snapshot.CapturedAt || report.Provenance.CapturedAt != snapshot.CapturedAt {
 		t.Fatalf("capture time changed: report=%q provenance=%q", report.CapturedAt, report.Provenance.CapturedAt)
 	}
-	if report.Provenance.ContentFingerprint == "" || report.ObservedFingerprint == "" {
+	if report.Provenance.ContentFingerprint == "" || report.ObservedFingerprint != snapshot.Fingerprint {
 		t.Fatalf("missing fingerprints: %+v", report)
 	}
 	// Only the observation route differs. No clock, candidate or identity
