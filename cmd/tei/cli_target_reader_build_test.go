@@ -1,11 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
 	"debug/buildinfo"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -58,7 +61,39 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dest, "build-closure.json")); !os.IsNotExist(err) {
 				t.Fatalf("reader build published an unverified closure: %v", err)
 			}
-			info, err := buildinfo.ReadFile(filepath.Join(dest, "target-app"))
+			if !slices.Contains(envelope.Result.Warnings, "build closure not recorded for the generated reader; external module closure is not verified") {
+				t.Fatal("reader build did not report its unverified closure")
+			}
+			binaryPath := filepath.Join(dest, "target-app")
+			raw, err := os.ReadFile(binaryPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(raw)
+			wantDigest := hex.EncodeToString(sum[:])
+			var manifest struct {
+				Files []struct {
+					Path   string `json:"path"`
+					SHA256 string `json:"sha256"`
+				} `json:"files"`
+			}
+			manifestRaw, err := os.ReadFile(filepath.Join(dest, "codegen-manifest.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, file := range manifest.Files {
+				if file.Path == "target-app" && file.SHA256 == wantDigest {
+					found = true
+				}
+			}
+			if !found || envelope.Result.BinaryDigest != "sha256:"+wantDigest {
+				t.Fatal("manifest or CLI result does not identify the published executable")
+			}
+			info, err := buildinfo.ReadFile(binaryPath)
 			if err != nil {
 				t.Fatal(err)
 			}
