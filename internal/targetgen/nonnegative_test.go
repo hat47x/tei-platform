@@ -159,6 +159,7 @@ func TestSecondChangeNonNegativeBecomesRunnableGo(t *testing.T) {
 		want string
 	}{
 		{"bounds present", map[string]any{attribute: "0", quantity: "5", maximum: "10"}, within + ":satisfied\n" + strict + ":satisfied\n" + unitAnswers},
+		{"only unit price negative", map[string]any{attribute: "-15", quantity: "5", maximum: "10"}, within + ":satisfied\n" + strict + ":satisfied\n" + nonnegative + ":not-satisfied\n" + positive + ":not-satisfied\n"},
 		{"null bound", map[string]any{attribute: "0", quantity: "5", maximum: nil}, within + ":not-satisfied\n" + strict + ":undecided\n" + unitAnswers},
 		{"unread bound", map[string]any{attribute: "0", quantity: "5"}, within + ":undecided\n" + strict + ":undecided\n" + unitAnswers},
 	} {
