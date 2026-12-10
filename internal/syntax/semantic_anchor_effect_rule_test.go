@@ -119,7 +119,11 @@ func TestSemanticAnchorEffectRuleIsDeclaredNotItsReferences(t *testing.T) {
 }
 
 // A run plan names its operations, keys and outputs. The anchor pass used to
-// walk the body with skipSemanticPeriodBody, which discarded every token.
+// walk the body with skipSemanticPeriodBody, which discarded every token. The
+// member keyword decides the declared subject kind, the same way
+// internal/validation/runplan.go resolves it: an operation names a capability,
+// a key names an attribute, an output names data. Each is indexed as a usage
+// of that subject.
 func TestSemanticAnchorsIncludeRunPlanReferences(t *testing.T) {
 	src := `namespace warehouse
 
@@ -136,28 +140,34 @@ run-plan warehouse.pick.run {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	refs := map[string]int{}
+	type usage struct {
+		kind string
+		id   string
+	}
+	refs := map[usage]int{}
 	for _, anchor := range anchored.Anchors {
-		if anchor.Kind != "semantic-run-plan-reference" {
+		if !anchor.Usage {
 			continue
 		}
-		refs[anchor.ID]++
+		key := usage{kind: anchor.Kind, id: anchor.ID}
+		refs[key]++
 		start, end := anchor.Anchor.Start.Offset, anchor.Anchor.End.Offset
 		if start >= end || end > len(src) || src[start:end] != anchor.ID {
-			t.Errorf("%s: range [%d,%d) holds %q", anchor.ID, start, end, src[start:end])
+			t.Errorf("%s %s: range [%d,%d) holds %q", anchor.Kind, anchor.ID, start, end, src[start:end])
 		}
 	}
-	want := map[string]int{
-		"warehouse.pick.confirm": 1,
-		"warehouse.pick.pick_id": 1,
-		"warehouse.stock":        1,
+	want := map[usage]int{
+		{"semantic-capability", "warehouse.pick.confirm"}: 1,
+		{"semantic-attribute", "warehouse.pick.pick_id"}:  1,
+		{"semantic-data", "warehouse.stock"}:              1,
 	}
-	for id, count := range want {
-		if refs[id] != count {
-			t.Errorf("run-plan reference %s anchored %d times, want %d; got %+v", id, refs[id], count, refs)
+	for key, count := range want {
+		if refs[key] != count {
+			t.Errorf("run-plan usage %s|%s anchored %d times, want %d; got %+v",
+				key.kind, key.id, refs[key], count, refs)
 		}
 	}
 	if len(refs) != len(want) {
-		t.Errorf("run-plan references = %+v, want %+v", refs, want)
+		t.Errorf("run-plan usages = %+v, want %+v", refs, want)
 	}
 }
