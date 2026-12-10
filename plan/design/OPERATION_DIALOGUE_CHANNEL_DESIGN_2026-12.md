@@ -121,7 +121,7 @@ type ChannelProjection struct {
 | --- | --- | --- | --- |
 | `gui-form` | `tei operation-form -operation <id>` | derived | 既存の画面材料 |
 | `cli` | `tei view -command <id> -input <name>=<value>` | derived。書込みで束縛された能力が無ければ unsupported | 既存の実行入口。能力が無い書込みは受信者が居ない |
-| `http-api` | 操作ID | derived。CLI と同じ条件で unsupported | **要求・応答のスキーマは`tei operation-api`が同じ契約から導出済み**。route/methodは未決（ADR-0048 §7）で、両投影がそれを明記する |
+| `http-api` | 操作ID | derived。CLI と同じ条件で unsupported | **要求・応答のスキーマは`tei operation-api`が同じ契約から導出済み**。interaction `command` の `bind http-api` が経路と動詞を宣言すれば、投影は `route` と `method` を運び、`tei operation-api` が `paths` に載せるのと同じ値になる（2026-12-10、#8209）。宣言が無ければ欄は absent で、両投影が不在を明記する（U13） |
 | `natural-language` | 発話テンプレート | derived | 集合・ダイジェストは画面へ委ねる（`deferredSlots`） |
 | `voice` | 発話テンプレート | 条件付き | 集合・ダイジェストを1件でも持つなら`unsupported`。書込みで確定結果が宣言されていなければ`unsupported` |
 
