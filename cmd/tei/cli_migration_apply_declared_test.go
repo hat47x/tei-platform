@@ -45,7 +45,6 @@ func TestTheDeclaredMigrationIsAppliedFromTheWorkspace(t *testing.T) {
 	code, envelope := runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_001",
-		"-confirm", "sales_core",
 	)
 	if code != 0 {
 		t.Fatalf("the declared report failed: code=%d envelope=%+v", code, envelope)
@@ -59,7 +58,7 @@ func TestTheDeclaredMigrationIsAppliedFromTheWorkspace(t *testing.T) {
 	code, envelope = runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_001",
-		"-confirm", "sales_core",
+
 		"-apply",
 		"-dsn", dsn,
 	)
@@ -112,9 +111,8 @@ func TestADeclaredMigrationThatFailsChangesNothing(t *testing.T) {
 	code, envelope := runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_002",
-		"-confirm", "sales_core",
+
 		"-apply",
-		"-dsn", os.Getenv("TEI_TEST_POSTGRES_DSN"),
 	)
 	if code == 0 {
 		t.Fatalf("a declaration whose second statement fails was applied: %+v", envelope)
@@ -142,22 +140,15 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
     }
 }
 `)
-	// Another database than the declaration names.
+	// The version's database decides the target now: the resolver picks the
+	// connection from the environment that instances the definition the
+	// declaration names. The probe declares sales_core only, so the
+	// wrong-database case is covered by the two-instance refusal in the
+	// resolver tests.
+	// A version the Workspace does not declare.
 	code, envelope := runMigrationApply(t,
 		"-workspace", workspaceRoot,
-		"-version", "20261209_003",
-		"-confirm", "another_database",
-		"-apply",
-		"-dsn", "postgres://ignored",
-	)
-	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
-		t.Fatalf("a declaration for another database was not refused: %+v", envelope)
-	}
-	// A version the Workspace does not declare.
-	code, envelope = runMigrationApply(t,
-		"-workspace", workspaceRoot,
 		"-version", "no_such_migration",
-		"-confirm", "sales_core",
 	)
 	if code == 0 || migrationErrorCode(envelope) != resultCodeInputLoadFailed {
 		t.Fatalf("an undeclared version was not reported: %+v", envelope)
@@ -185,9 +176,8 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
 	code, envelope = runMigrationApply(t,
 		"-workspace", destructiveRoot,
 		"-version", "20261209_004",
-		"-confirm", "sales_core",
+
 		"-apply",
-		"-dsn", os.Getenv("TEI_TEST_POSTGRES_DSN"),
 	)
 	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
 		t.Fatalf("a destructive declaration was not refused: %+v", envelope)
@@ -201,7 +191,6 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
 		"-workspace", workspaceRoot,
 		"-version", "20261209_003",
 		"-plan", "some.json",
-		"-confirm", "sales_core",
 	)
 	if code != 2 || migrationErrorCode(envelope) != resultCodeInvalidArgument {
 		t.Fatalf("both inputs were accepted: code=%d %+v", code, envelope)
@@ -209,7 +198,6 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
 	// -workspace without -version is an argument problem.
 	code, envelope = runMigrationApply(t,
 		"-workspace", workspaceRoot,
-		"-confirm", "sales_core",
 	)
 	if code != 2 || migrationErrorCode(envelope) != resultCodeInvalidArgument {
 		t.Fatalf("-workspace without -version was accepted: code=%d %+v", code, envelope)
@@ -231,9 +219,17 @@ func writeDeclarationProbeWorkspace(t *testing.T, declaration string) string {
 		}
 	}
 	write(filepath.Join(root, "tei.workspace.yaml"),
-		"workspace: declared_apply_probe\nformatVersion: 1\nsources:\n  - databases\n")
+		"workspace: declared_apply_probe\nformatVersion: 1\nsources:\n  - plugins\n  - bundles\n  - databases\n  - environments\n")
 	write(filepath.Join(root, "databases", "sales-core", "database.tei"),
 		"database sales_core {\n    kind relational\n    ownership managed-here\n}\n")
+	write(filepath.Join(root, "environments", "development", "environment.tei"),
+		"environment development {\n    bundle tei.reference.providers ^1\n    database-instance sales_core.dev {\n        definition sales_core\n        provider postgres\n    }\n\n    resource secret database-credential -> development.sales_core.migration_credential inject environment \"TEI_PROBE_CREDENTIAL\" refresh live\n}\n")
+	shipped := filepath.Join("..", "..", "reference", "workspace")
+	for _, dir := range []string{"plugins", "bundles"} {
+		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(shipped, dir))); err != nil {
+			t.Fatalf("copy the shipped %s: %v", dir, err)
+		}
+	}
 	// The migration directory name is what the loader lists; the declaration's
 	// own ID is what -version names.
 	id := declarationMigrationID(t, declaration)
