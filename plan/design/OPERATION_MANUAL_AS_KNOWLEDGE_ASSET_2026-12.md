@@ -161,7 +161,7 @@
 - `cmd/tei/operations_manual_real_db_test.go` は `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` でゲートする（未設定は skip。CI は DSN 名指しの skip を失敗させる）。
 - 宣言由来の DDL（`desired-schema`）と Seed（`testdata/destination-order-change/`）を投入し、`tei view -application order_entry -pattern order_entry.recent_orders` を**実DB**で実行する。
 - 期待は Seed と Query の `ORDER BY ordered_at DESC` から**手で決めた独立Expected**（3行・順序・status・total）。CLI 出力からコピーしない。
-- 手順書を `opsmanual.Read` で読み、`list-orders` step の `expect: ok` を実DBの一覧挙動と対応づける。**それ以外の step は「not observed in this read-only browse path」として差を記録**し、沈黙を満たされた期待と読まない。受注運用手順書は 11 step であり、CI実行では list-orders の1 step が観測され、他の 10 step が未観測として記録された。
+- 手順書を `opsmanual.Read` で読み、step ごとの期待を実DBの観測と対応づける。**観測された step は観測範囲を明示し、観測されなかった step は「not observed in this read-only browse path」として差を記録**し、沈黙を満たされた期待と読まない。受注運用手順書は 11 step であり、CI実行では 4 step が観測される（`list-orders`：一覧読取り、`browse-orders`：名指したqueryのpattern読取り、`read-order`：受注1件のheader-detail読取り（`order_entry.order_lines`。record pattern は query を宣言しないため行読取経路はなく、受注自身の record 項目は未観測と記録）、`check-quantity`：名指した規則 `sales.order_line.quantity_positive` が実行で答えた（line 2 が not-satisfied、Seed が意図的に quantity 0 と line_number 重複を置いているため per-relation の一意性も not-satisfied。観測であって欠陥判定ではない））、他の 7 step が未観測。
 - 観測するのは**一覧（browse）の読取り経路だけ**。作成・更新・Effect・通知・外部作用は実行しない。
 
 独立Expectedは `cmd/tei/operations_manual_real_db_test.go` が固定する（行の値・順序・perRow、入力の `list-orders` step の期待成立、他の step すべての未観測記録）。CIは `.github/workflows/tei-operations-manual-postgres-ci.yml` が使い捨てPostgreSQLで実行し、DSN未達のskipを失敗させる。対象Issueは [#8227](https://github.com/hat47x/tei-platform/issues/8227)。
