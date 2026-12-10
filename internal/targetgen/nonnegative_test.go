@@ -153,6 +153,8 @@ func TestSecondChangeNonNegativeBecomesRunnableGo(t *testing.T) {
 	const within = "sales.order_line.quantity_within_limit"
 	const strict = "sales.order_line.quantity_within_limit_strict"
 	const unitAnswers = nonnegative + ":satisfied\n" + positive + ":not-satisfied\n"
+	const unknownUnitAnswers = nonnegative + ":undecided\n" + positive + ":undecided\n"
+	const validBounds = within + ":satisfied\n" + strict + ":satisfied\n"
 	for _, tc := range []struct {
 		name string
 		row  map[string]any
@@ -160,6 +162,9 @@ func TestSecondChangeNonNegativeBecomesRunnableGo(t *testing.T) {
 	}{
 		{"bounds present", map[string]any{attribute: "0", quantity: "5", maximum: "10"}, within + ":satisfied\n" + strict + ":satisfied\n" + unitAnswers},
 		{"only unit price negative", map[string]any{attribute: "-15", quantity: "5", maximum: "10"}, within + ":satisfied\n" + strict + ":satisfied\n" + nonnegative + ":not-satisfied\n" + positive + ":not-satisfied\n"},
+		{"only unit price null", map[string]any{attribute: nil, quantity: "5", maximum: "10"}, validBounds + unknownUnitAnswers},
+		{"only unit price unread", map[string]any{quantity: "5", maximum: "10"}, validBounds + unknownUnitAnswers},
+		{"only unit price invalid", map[string]any{attribute: "invalid", quantity: "5", maximum: "10"}, validBounds + unknownUnitAnswers},
 		{"null bound", map[string]any{attribute: "0", quantity: "5", maximum: nil}, within + ":not-satisfied\n" + strict + ":undecided\n" + unitAnswers},
 		{"unread bound", map[string]any{attribute: "0", quantity: "5"}, within + ":undecided\n" + strict + ":undecided\n" + unitAnswers},
 	} {
