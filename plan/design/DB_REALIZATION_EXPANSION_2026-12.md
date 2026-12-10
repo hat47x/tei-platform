@@ -97,7 +97,7 @@ realizationがContractに接続されるとき、次の項目を**明示宣言**
 
 TEIが既存DB資産を再利用するときの境界:
 
-1. **bodyはDBの正本。** procedure/functionのbody、既存SQLファイルのbyteは、TEIが生成・改名・書き換えしない。TEIはobject identityと写像だけを持つ。
+1. **bodyの正本は`Database.Ownership`で分ける。** `external-observed`ではprocedure/functionのbody・既存SQLファイルのbyteは外部が持ち、TEIはobject identityと写像だけを持つ。`managed-here`では、TEIが生成する本体はSourceのversioned migrationの版として出し、既存の単一の適用器で適用する。realization宣言経由や`db-call`では本体を出さない。いずれのOwnershipでもTEIが既存bodyを無断で書き換えることはないけを持つ。
 2. **既存資産をTEI標準Queryへ「変換」しない。** 逆解析で得た候補は候補であり、業務意味の受理やContractの書き換えではない（ADR-0004）。
 3. **再利用は明示選択。** 既存資産はrealization宣言があって初めて候補になる。名前が似ているだけのDB objectを自動で候補にしない。
 4. **asset revisionは宣言であって観測ではない。** `asset-revision`はWorkspaceが主張する版であり、DBに実在するbodyのdigestをTEIが読んだ結果ではない。計画はこの区別をauthority limitsに載せる。
@@ -168,52 +168,9 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 宣言callable realizationと実DB catalogのread-only照合（`tei db-callables -check-declarations -workspace`） | 実装済み（object存在・kind・宣言parameter名・function formのrowset有無をcatalog factsと照合し、`current`／`object-missing`／`object-ambiguous`／`argument-missing`／`kind-mismatch`／`not-a-rowset`／`result-column-missing`／`declared-not-executable`を返す。`TABLE(...)`の結果textから宣言されたraw result column名を照合し、名前を公開しない結果textでは「照合しなかった」と理由に残す。**body・型・意味の一致は主張しない**。実PostgreSQL 16.14でPASS（ローカルfixture） |
 | `tei business-procedure -db-realizations`（business-procedure step→Pattern binding→Contract Query→宣言formの接続） | 実装済み（解決済みstepのapplication-pattern参照をheader-detail binding経由でtargetへ接続し、form/status/callableを返す。manual/validation/unresolved/binding不在は推測せずstatusで名指し。**実行・Effect/Tx/冪等の判断はしない**。reference fixture＋reference workspaceでPASS） |
 
-### 8.1 実PostgreSQL観測（2026-12-09、ローカル使い捨てfixture）
+### 8.1 実DB観測の記録場所（履歴はPR本文とIssue #8183へ）
 
-上の表には、試験を登録した時点の状態を書いた行が残っている。現在は、この開発環境の**実PostgreSQL 16.14**（WSL2 Ubuntu-22.04上のDockerコンテナ `tei-pg-fixture`、イメージ `postgres:16-alpine`、Windowsホストから `127.0.0.1:55432`、受入用に作った専用DB `tei_dbreal_e2e`）と、CI（§8.2、run 48260073335）の**双方で同じ7試験がPASS**している。
-
-| 試験 | 観測 |
-| --- | --- |
-| `TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor` | PASS（宣言したfunction realizationを組成実行し、seed由来の行を照合） |
-| `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement` | PASS（native SQL／database function 各30サンプルが同一Expected。観測ログ例: native-sql p50=3368us/p95=6022us、database-function p50=1644us/p95=4914us。**1ホストの観測であり優劣の主張ではない**） |
-| `TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction` | PASS（read-only transaction内で関数を実行し、書き込みを行う関数は拒否され、独立SQLの行数が2のまま） |
-| `TestDBCallBindsTypedDateInputOnRealPostgres` | PASS（`std.date`入力がdateとして実関数へ届き、非date綴りは接続前に拒否） |
-| `TestDBCallablesListsExistingRoutinesOnRealPostgres` | PASS（functionとprocedureのidentity・引数/結果text・volatility・rowset・formを照合） |
-| `TestDBMeasureCommandMeasuresBothFormsOnRealPostgres` | PASS（両formの測定レコードが受口に受理され、dataset/workload/Expected一致・p50<=p95、誤Expectedは記録しない） |
-| `TestCallableRealizationReadsThroughTheProductViewPath` | PASS（reference Workspaceを複製し、native SQL realizationを既存のDB functionへ置換、Bindingを`form database-function`に変更して、`tei view -environment`でseed由来の明細3行と独立fixtureのRule回答を照合。native SQL realizationを外したためcoverageは`partial`。**製品CLIがcallable realization経由で実DBを読む実測**） |
-
-この実行で見つけて直したもの:
-
-- `tei db-callables` がprocedureの`pg_get_function_result`（NULL）をstringへScanしようとして失敗していた → catalog queryで`COALESCE(..., '')`を掛ける（**実DBで発見した製品側の欠陥**）。
-- procedure作成fixtureがPostgreSQLでは許されない`VOLATILE`属性を付けていた → fixtureを修正（**試験側の欠陥**）。
-- db-call CLI応答を`encoding/json`の既定decodeで読む試験が数値を`float64`で受けていた → 期待値をdecode後の表現へ修正。
-
-再現手順:
-
-### 8.2 CI実PostgreSQLスイート観測（2026-12-09）
-
-GitHub Actionsの`TEI 実PostgreSQL未実行スイートの検証`が、PR head `cbc39aac3`（run [48260073335](https://github.com/hat47x/tei-platform/actions/runs/48260073335)）で**success**した。ログで次の7試験の`PASS`行を確認している:
-
-- `TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction`
-- `TestDBCallBindsTypedDateInputOnRealPostgres`
-- `TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor`
-- `TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement`
-- `TestCallableRealizationReadsThroughTheProductViewPath`
-- `TestDBCallablesListsExistingRoutinesOnRealPostgres`
-- `TestDBMeasureCommandMeasuresBothFormsOnRealPostgres`
-
-**境界**: CIの1ホスト（PostgreSQL 16 service container）での受入であり、ローカルfixtureの観測（§8.1）を置き換えない。両方を記録として残す。
-
-
-```
-docker exec tei-pg-fixture psql -U tei_fixture -d tei_fixture -c "CREATE DATABASE tei_dbreal_e2e"
-TEI_VIEW_PG_DSN='postgres://tei_fixture:local_fixture_only@127.0.0.1:55432/tei_dbreal_e2e?sslmode=disable'
-TEI_VIEW_PG_CONFIRM_ISOLATED=tei_dbreal_e2e
-go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothForms...|TestDBCall...|TestDBCallables...|TestDBMeasure...' ./cmd/tei
-```
-
-**境界**: これはこの開発環境の使い捨てDBでの観測であり、CIの`TEI 実PostgreSQL未実行スイートの検証`（登録済み・キュー待ち）を置き換えない。別ホスト・別版・別Roleでの再現は別の受入である。
-
+実PostgreSQL 16.14（ローカル使い捨てDocker fixture）での受入観測、CI実PostgreSQLスイート（run 48260073335・48269561199・48315395695）とbrowse CI（run 48315395456）のsuccess実績、および当時見つけて直した欠陥の記録は、**[PR #7962本文](https://github.com/hat47x/tei-platform/pull/7962)の履歴節**を正とする。この設計文書は観測値・CI run番号を履歴として保持しない（文書冒頭の自己規定）。
 
 ## 9. 受入条件と独立Expected
 
@@ -292,7 +249,7 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 - `internal/operations/db_realization_comparison.go`（測定レコードの比較group。条件一致の分離・順位付けなし）
 - `internal/driver/queryruntime/sql/executor.go`（既存のnative SQL Executor。本設計は変更しない）
 
-## 13. Data Script・業務処理への拡張境界（2026-12-09・未採用設計候補）
+## 13. Data Script・業務処理への拡張境界（判断は[Issue #8183](https://github.com/hat47x/tei-platform/issues/8183)で確定）
 
 この機能は**標準QueryのDB実現展開**までを実装した。Data Script・業務処理のDB実現は同じ「既存DB資産を明示宣言で再利用する」形を採れるが、業務意味・Effect・Tx・冪等の正本は別Ownerにあり、ここでは境界だけを固定する。
 
@@ -320,57 +277,25 @@ go test -count=1 -v -run 'TestCallableFunctionReadsRealPostgresThroughTheCompose
 
 ### 13.4 この境界での未実装（明示）
 
-- 業務処理のDB realizations（宣言構文・計画・実行）: **未実装**
-- Effect/Tx/冪等キーの宣言欄と、その検証: **未実装**（Owner判断）
-- bodyの引数型・rowset形状と宣言の照合: **未実装**（`db-callables`はcatalog textの発見まで）
-- 性能比較からの自動選択・最適化の判断: **未実装**
+- 業務処理のDB realizations（Capability操作欄からの実行・RunPlan接続・書込み）: **未実装**（D1で宣言欄の所在は確定。実装は#2622/#1129/#2502の後続）
+- Effect/Tx/冪等キーの宣言欄と、その検証: **宣言欄の所在は確定（D1=A）**、具体欄の実装は**未実装**
+- bodyの引数型・rowset形状と宣言の照合: catalog textの名前照合まで実装（`db-callables -check-declarations`。構造化引数情報による呼出し可能性の保証は後続）
+- 性能比較からの自動選択・最適化の判断: **未実装**（D4=順位付けなし。将来は#2387/#4120と接続）
 
 ### 13.5 引継ぎ
 
-業務処理のDB実現を始めるときは、まず#2622・#2502・#1129・#1130のOwnerに「Effect・Tx・冪等キーの宣言欄をどこへ置くか」を決めてもらい、その宣言をこの機能の計画・検証・測定の語彙へ接続する。新しい正本をこの文書に作らない。
+宣言欄の所在は[Issue #8183](https://github.com/hat47x/tei-platform/issues/8183)のD1で確定済み（§13.6）。後続実装は既存担当Issue（#2622・#2502・#1129・#1130・#2387・#4120）へ接続し、新しい正本をこの文書に作らない。
 
-## 13.6 Owner判断依頼（2026-12-09）
+### 13.6 Owner判断の結果（[Issue #8183](https://github.com/hat47x/tei-platform/issues/8183)で確定）
 
-本節は未採用の意味を確定するものではない。Data Script・業務処理へDB実現を広げる前に、**別Ownerが決めるべき事項**を、質問・選択肢・影響・受入条件の形で並べる。回答があるまで、ここに書いた案は実装しない。
+判断依頼への回答は[Issue #8183](https://github.com/hat47x/tei-platform/issues/8183)を正とする。確定した結果だけをここに残す:
 
-### (1) Effect・Tx境界・冪等キーの宣言欄（宛先: #1129・#1130・#1174・#4502・#2622）
+- **D1（Effect・Tx境界・冪等キーの宣言欄）= A**: 意味契約としてのEffect分類は既存`semantic.Capability`の操作欄を正本とする。実行順序・具体的Tx境界・冪等キー値の束縛はRunPlan、確定・再試行保証はProvider/Host、確定結果は既存Receipt/Evidenceの責務。Data Ruleの意味正本は#1129に残す。未宣言・未受理・保証不足は理由付き`not-executable`。結果不明を未作用とみなして再試行しない。「受理」は状態ではなく、CapabilityがEffectとReceiptを宣言しProviderが対応していることの読み替え。
+- **D2（Data Script構文）= A**: 新しいDSL・Parser・意味正本を作らない。Data Scriptの構文・Parserは担当Owner側に委ねる。DB実現の宣言と設計境界までを本PRの範囲とする。
+- **D3（procedure formの実行）= A**: 宣言・catalog発見/照合のみ。実行は明示拒否、暗黙fallbackなし。これは恒久的なSP実行禁止ではない。既存Native SQL/Procedure/Function/Trigger/Constraintの再利用と、TEI標準記述からのDB内実現生成を第一級の発展対象とし、#2622等でProvider capability・型付き入出力・Outcome写像・Tx/Effect/冪等・認可と独立実DB受入を設計する。bodyの正本は`Database.Ownership`で分ける（`external-observed`は外部が持ちTEIは同定と写像のみ、`managed-here`はTEIが生成する本体をSourceのversioned migrationの版として出す）。
+- **D4（比較groupからの選択）= A**: 同一dataset/workload/Expectedの比較材料を返し、順位付け・暗黙選択をしない。選択はBindingの明示変更だけで行い、その変更はGitのPRとCIを通す。
+- **D6（CI受入）= A**: ランナー回復を待ち、新headで必須CIを実行してから統合判断する（DSN追加提供不要）。
+- **D7（business-procedure接続）= A**: 解決済み業務step→既存pattern binding→Contract Query→realizationの読み取り専用投影を含める。未解決/manual/non-patternは推測接続せず、RunPlan/Effect実行や意味受理には拡張しない。
+- **D8（記録場所）= 本Issueを正とする。** 後続実装は既存担当Issueへ接続し、重複起票・新規共通型・第二Runnerを避ける。
 
-- **質問**: 業務処理の一操作をDB realizationへ展開するとき、Effect種別（read-only／可逆／非可逆）、Commit境界、冪等キー、再送時の扱いを、既存の`semantic.Capability`／`semantic.RunPlan`のどこへ宣言するか。
-- **選択肢A**: 既存Capabilityの操作欄へ追記する（新しい型を作らない）。
-- **選択肢B**: RunPlan（実行計画）側の欄へ追加する（意味と実行計画を分ける）。
-- **選択肢C**: 新しい宣言を作る（**非推奨**: 意味の正本が増える）。
-- **影響**: DB function/procedureの実行可否、測定の意味（同じExpectedで再実行してよいか）、`tei db-call`／`db-measure`の資格表示が変わる。
-- **受入条件（案）**: 同じEffect・Tx・冪等キーの宣言から、read-only計画が`not-executable`と理由を返し、Ownerが受理したEffectだけ実行へ進む。未宣言は拒否（推測しない）。
-
-### (2) procedure formの実行（宛先: Provider Owner・#2622）
-
-- **質問**: PostgreSQLの`CALL`はrowsetを返さないため、このbinaryはprocedure formを「宣言可能・実行は明示拒否」としている。このまま固定してよいか、rowsetを返せるProvider（例: OUTパラメータや結果セットを持つProvider）だけ別formとして実行を許可するか。
-- **選択肢A**: 現状維持（procedureは宣言のみ。bodyのEffectは実行しない）。
-- **選択肢B**: Provider別に「実行可能なprocedure form」を定義し、rowset有無をcapabilityとして宣言する。
-- **影響**: 既存DB procedure資産の再利用範囲、`db-call`の対象、測定の対象form。
-- **受入条件（案）**: 選択肢Aでは、宣言→計画がdeclared-only/実行拒否を返すことを実DBで固定済みにする（C2試験）。選択肢BではProvider capabilityの宣言と、rowsetが無い呼出しのOutcome写像を別設計にする。
-
-### (3) 比較groupからの優劣判断（宛先: 性能Owner・#2387・#4120）
-
-- **質問**: 同一dataset/workload/Expectedの比較groupから、どのformを採るかを誰が・どの証拠で決めるか。
-- **選択肢A**: 判断はOwnerが行い、TEIはgroupとレコードだけを返す（現状）。
-- **選択肢B**: 閾値（例: p95の差がN%以内なら同等）を宣言し、TEIが機械的に候補を絞る。閾値のOwnerと根拠が必要。
-- **影響**: 自動選択の導入可否。誤った性能主張のリスク。
-- **受入条件（案）**: 選択肢Aでは「比較groupは順位付けしない」を試験で固定。選択肢Bでは閾値の宣言と、条件不一致・サンプル不足時の拒否を別受入にする。
-
-### (4) Data Scriptの構文（宛先: #2622・#2502・DSL Owner）
-
-- **質問**: 既存のData Script相当の意味を、この機能の宣言語彙へ接続するのか、既存Ownerの計画語彙のままDB realizationだけを足すのか。
-- **選択肢A**: DB realizationの宣言だけを追加し、Data Scriptの構文は既存Ownerに委ねる。
-- **選択肢B**: Data Scriptの操作列を宣言し、各操作のDB realizationを書けるようにする（新しい構文・Parserが必要）。
-- **影響**: 未採用DSL・Parserの追加可否、意味の正本。
-- **受入条件（案）**: 選択肢Aでは、本機能の計画がData Scriptを読まないことを明記し、混同しない。選択肢BではDSL Ownerの採用決定が前提。
-
-### 13.7 既存business-procedure投影へのDB realization接続（実装済み・read-only）
-
-`tei business-procedure -db-realizations` は、既存の`business-procedure`投影（`tei.business-procedure.projection/v0`）を変えずに、解決済みstepの**application-pattern参照**を、Workspaceの`header-detail-contract-query-binding`を経由してContract Queryへ接続し、宣言された実行形（form/status/callable）を読み取り専用で返す。
-
-- status: `manual-step`／`no-declared-function`／`unresolved-reference`／`reference-not-db-query`（validation等）／`binding-not-declared`（patternにbindingが無い）／`no-declared-realization`／`db-query-bound`。
-- 実行形は計画と同じcandidate分類を再利用し、`executable`／`declared-not-executable`／rejected理由をそのまま載せる。
-- **実行しない・Effect/Tx/冪等を決めない・business procedureの意味受理をしない**。manual stepとnon-pattern参照はDB queryへ推測接続しない。
-- 既存Ownerの語彙（business-procedure・application pattern・header-detail binding・DB realization plan）をそのまま使う。新しいDSL・Effect欄は追加しない。
+後続の分担（PR-1〜PR-5）は[Issue #8183](https://github.com/hat47x/tei-platform/issues/8183)の回答本文を正とする。

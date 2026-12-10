@@ -88,6 +88,16 @@ func (e Executor) ExecuteContractQuery(
 	if err := realizationDef.ValidateContract(contract); err != nil {
 		return driver.ContractQueryResult{}, fmt.Errorf("Contract Query callable realization %sを実行できません: %w", realizationDef.Identity(), err)
 	}
+	// A realization authored against an older Contract signature is a known
+	// mismatch: the plan already refuses it as a candidate, so execution must
+	// not carry it to the Runner either. Unbound (no declared revision) stays
+	// runnable and keeps its explicit "not checked" meaning.
+	if realization.ContractDrift(realizationDef.ContractRevision, contract) == realization.ContractDriftStale {
+		return driver.ContractQueryResult{}, fmt.Errorf(
+			"Contract Query callable realization %sはContract revision %sで作成され、現在のsignatureと一致しません（stale）。既知の不一致を実行へ運ばないため拒否します",
+			realizationDef.Identity(), realizationDef.ContractRevision,
+		)
+	}
 	physicalParameters, err := realizationDef.MapRuntimeParameters(parameters)
 	if err != nil {
 		return driver.ContractQueryResult{}, err

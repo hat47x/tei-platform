@@ -2,6 +2,7 @@ package validation
 
 import (
 	"tei/internal/core"
+	dbrealization "tei/internal/database/realization"
 	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/realization"
@@ -129,6 +130,23 @@ func ValidateContractQueryExecutorBindings(w ir.World) []Diagnostic {
 			))
 			continue
 		}
+		// The plan refuses these forms as candidates for the same reason, so
+		// naming the gap only at execution time would leave a binding that the
+		// binary can never run passing validate silently. A stored procedure is
+		// declared but never executed here; the callable executor composes the
+		// database-function form for the providers its capability table lists.
+		if refusal := formExecutorRefusal(form, instance.Provider); refusal != "" {
+			out = append(out, errFor(
+				realizationSubject,
+				"CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_EXECUTOR",
+				"Contract Query executor binding %s selects the %s form for provider %s: %s",
+				identity,
+				form,
+				instance.Provider,
+				refusal,
+			))
+			continue
+		}
 		matches := realizationsForExecutorBinding(w, binding, instance.Provider)
 		switch {
 		case len(matches) == 0:
@@ -155,6 +173,29 @@ func ValidateContractQueryExecutorBindings(w ir.World) []Diagnostic {
 		}
 	}
 	return out
+}
+
+// formExecutorRefusal names why this binary composes no executor for the given
+// form and provider, using the same capability table the plan reads. An empty
+// string means the binary can compose an executor for the pair.
+func formExecutorRefusal(form realization.DBExecutionForm, provider environment.DatabaseProvider) string {
+	switch form {
+	case realization.DBExecutionFormStoredProcedure:
+		return "this binary declares stored procedures but never executes them"
+	case realization.DBExecutionFormDatabaseFunction:
+		table := dbrealization.ProviderCapabilitiesOf()
+		for _, row := range table.Rows {
+			if row.Provider == provider && row.Capability == dbrealization.CapabilityCallableQueryExecution {
+				if row.Supported {
+					return ""
+				}
+				return "the callable executor composes the database-function form only where its capability table lists it: " + row.Reason
+			}
+		}
+		return "the callable executor composes the database-function form only for providers its capability table lists"
+	default:
+		return ""
+	}
 }
 
 // realizationsForExecutorBinding counts the declarations that the binding's
