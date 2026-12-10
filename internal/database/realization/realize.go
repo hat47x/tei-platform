@@ -6,6 +6,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/database/physical"
+	mysql "tei/internal/database/providers/mysql"
 	"tei/internal/database/providers/oracle"
 	"tei/internal/database/providers/postgres"
 	"tei/internal/database/providers/sqlite"
@@ -24,6 +25,8 @@ func PolicyFor(provider environment.DatabaseProvider) (persistence.PhysicalReali
 		return oracle.RealizationPolicy{}, nil
 	case environment.ProviderSQLite:
 		return sqlite.RealizationPolicy{}, nil
+	case environment.ProviderMySQL:
+		return mysql.RealizationPolicy{}, nil
 	default:
 		return nil, fmt.Errorf("physical realization policy is not implemented for provider %q", provider)
 	}
