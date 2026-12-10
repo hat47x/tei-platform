@@ -101,6 +101,14 @@ func ProviderCapabilitiesOf() ProviderCapabilityTable {
 		{Provider: environment.ProviderOracle, Capability: CapabilityIntrospection, Supported: false,
 			Reason: "tei db-introspect implements postgres and sqlite only"},
 
+		{Provider: environment.ProviderMySQL, Capability: CapabilityDesiredSchema, Supported: true},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityMigrationRendering, Supported: true},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityContractQueryExecution, Supported: false,
+			Reason: "no mysql contract-query runner is composed"},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityRelationQueryExecution, Supported: false,
+			Reason: "no mysql relation-query executor is composed"},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityIntrospection, Supported: true},
+
 		{Provider: environment.ProviderSQLite, Capability: CapabilityDesiredSchema, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityMigrationRendering, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityContractQueryExecution, Supported: true},

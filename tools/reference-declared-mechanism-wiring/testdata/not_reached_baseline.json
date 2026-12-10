@@ -46,6 +46,7 @@
   "internal/database/physical": 5,
   "internal/database/plan": 2,
   "internal/database/provider": 1,
+  "internal/database/providers/mysql": 15,
   "internal/database/providers/oracle": 6,
   "internal/database/providers/postgres": 29,
   "internal/database/providers/sqlite": 17,

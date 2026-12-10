@@ -18,13 +18,13 @@ import (
 //	postgres    yes       yes               production      production
 //	sqlite      yes       yes               tests only      tests only
 //	oracle      REFUSED   yes               reference tool  tests only
-//	mysql       REFUSED   REFUSED           none            none
+//	mysql       yes       yes               none            none
 //
 // Two of those cells are checkable here and are the ones a reader is most
-// likely to assume work: Oracle and MySQL cannot render DDL. The expectation is
-// written from the measured product behaviour (`tei desired-schema -provider
-// oracle -format sql` prints "migration SQL rendering is not implemented for
-// provider \"oracle\""), not from reading the switch.
+// likely to assume work: Oracle cannot render DDL. MySQL's row changed on
+// 2026-12-10 — its realization policy and renderer were implemented with a
+// measured round trip on MySQL 8.4.11 — and the expectation below is written
+// from that measured behaviour, not from reading the switch.
 func TestOnlyPostgresAndSQLiteRenderMigrationSQL(t *testing.T) {
 	// An empty diff is enough: the provider switch is consulted before any
 	// statement form matters, so this asks "does this provider have a renderer"
@@ -34,6 +34,7 @@ func TestOnlyPostgresAndSQLiteRenderMigrationSQL(t *testing.T) {
 	for _, provider := range []environment.DatabaseProvider{
 		environment.ProviderPostgres,
 		environment.ProviderSQLite,
+		environment.ProviderMySQL,
 	} {
 		if _, err := migration.Render(provider, empty); err != nil {
 			t.Errorf("%s has a renderer in the measured scope but refused: %v", provider, err)
@@ -42,11 +43,10 @@ func TestOnlyPostgresAndSQLiteRenderMigrationSQL(t *testing.T) {
 
 	for _, provider := range []environment.DatabaseProvider{
 		environment.ProviderOracle,
-		environment.ProviderMySQL,
 	} {
 		_, err := migration.Render(provider, empty)
 		if err == nil {
-			t.Fatalf("%s rendered migration SQL; the measured scope says only postgres and sqlite do", provider)
+			t.Fatalf("%s rendered migration SQL; the measured scope says it cannot", provider)
 		}
 		if want := "migration SQL rendering is not implemented for provider"; !contains(err.Error(), want) {
 			t.Errorf("%s was refused for a different reason than having no renderer: %v", provider, err)
@@ -67,12 +67,18 @@ func TestOracleHasARealizationPolicyButNoRenderer(t *testing.T) {
 	}
 }
 
-// TestMySQLHasNoRealizationPolicy pins that MySQL has a SQL dialect but not a
-// physical realization: `internal/database/sqlgen/mysql` exists, and
-// `realization.PolicyFor` refuses it.
-func TestMySQLHasNoRealizationPolicy(t *testing.T) {
-	if _, err := realization.PolicyFor(environment.ProviderMySQL); err == nil {
-		t.Fatal("MySQL now has a realization policy; the evidence record says it has none")
+// TestMySQLHasARealizationPolicyAndRenderer pins the state MySQL reached on
+// 2026-12-10: `internal/database/sqlgen/mysql` (the dialect) gained a physical
+// realization policy, a migration renderer, and an information_schema
+// introspection, with the round trip on real MySQL 8.4.11 recorded in
+// internal/database/providers/mysql. What MySQL still does not have is a row
+// runner — the capability table names that cell unsupported with a reason.
+func TestMySQLHasARealizationPolicyAndRenderer(t *testing.T) {
+	if _, err := realization.PolicyFor(environment.ProviderMySQL); err != nil {
+		t.Fatalf("MySQL has no realization policy: %v", err)
+	}
+	if _, err := migration.Render(environment.ProviderMySQL, schemadiff.Diff{}); err != nil {
+		t.Fatalf("MySQL does not render migration SQL: %v", err)
 	}
 }
 

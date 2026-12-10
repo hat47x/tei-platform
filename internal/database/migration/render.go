@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"tei/internal/database/physical"
+	"tei/internal/database/providers/mysql"
 	"tei/internal/database/providers/postgres"
 	"tei/internal/database/providers/sqlite"
 	"tei/internal/database/schemadiff"
@@ -34,6 +35,12 @@ func Render(provider environment.DatabaseProvider, diff schemadiff.Diff) ([]stri
 		// A change SQLite cannot perform incrementally is refused with the
 		// pointer to RenderWithDesired, which can rebuild the table.
 		return sqlite.RenderMigrationSQL(diff)
+	case environment.ProviderMySQL:
+		// MySQL's renderer owns its own refusals the same way: the foreign-key
+		// statements are added after every table exists (MySQL fails a CREATE
+		// TABLE whose FOREIGN KEY names a missing table), and the change forms
+		// it does not carry incrementally are refused by name.
+		return mysql.RenderMigrationSQL(diff)
 	default:
 		return nil, fmt.Errorf("migration SQL rendering is not implemented for provider %q", provider)
 	}
@@ -64,6 +71,12 @@ func RenderWithDesired(provider environment.DatabaseProvider, diff schemadiff.Di
 			return sqlite.RenderMigrationSQLWithDesired(diff, *desired)
 		}
 		return sqlite.RenderMigrationSQL(diff)
+	case environment.ProviderMySQL:
+		// MySQL's renderer owns its own refusals the same way: the foreign-key
+		// statements are added after every table exists (MySQL fails a CREATE
+		// TABLE whose FOREIGN KEY names a missing table), and the change forms
+		// it does not carry incrementally are refused by name.
+		return mysql.RenderMigrationSQL(diff)
 	default:
 		return nil, fmt.Errorf("migration SQL rendering is not implemented for provider %q", provider)
 	}

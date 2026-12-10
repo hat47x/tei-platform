@@ -13,6 +13,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/physical"
 	"tei/internal/database/provider"
+	"tei/internal/database/providers/mysql"
 	"tei/internal/database/providers/postgres"
 	"tei/internal/database/providers/sqlite"
 	"tei/internal/database/schematosemantic"
@@ -46,6 +47,8 @@ func runDBIntrospectAs(ctx context.Context, providerName, dsn string, out io.Wri
 		snap, err = introspectPostgresAs(ctx, dsn, databaseDefinition)
 	case environment.ProviderSQLite:
 		snap, err = introspectSQLite(ctx, dsn)
+	case environment.ProviderMySQL:
+		snap, err = introspectMySQL(ctx, dsn, databaseDefinition)
 	default:
 		return fmt.Errorf("introspection is not implemented for provider %q", pid)
 	}
@@ -170,6 +173,37 @@ func introspectPostgresAs(ctx context.Context, dsn, databaseDefinition string) (
 	}
 	// The snapshot names the Database definition, not the instance: the
 	// definition is what the plan is made for, and a plan compares them.
+	snapshot.Database = core.MustCanonicalID(definition)
+	return snapshot, nil
+}
+
+// introspectMySQL observes a MySQL database through information_schema. The
+// database the connection names is the schema the snapshot reports, because
+// MySQL has no namespace inside a database: TABLE_SCHEMA is DATABASE().
+func introspectMySQL(ctx context.Context, dsn, databaseDefinition string) (physical.SchemaSnapshot, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return physical.SchemaSnapshot{}, errors.New("mysql DSN is required")
+	}
+	conn, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return physical.SchemaSnapshot{}, fmt.Errorf("connect: %w", err)
+	}
+	defer conn.Close()
+
+	definition := databaseDefinition
+	if definition == "" {
+		definition = string(environment.ProviderMySQL)
+	}
+	instance := environment.DatabaseInstance{
+		ID:         core.MustCanonicalID(definition),
+		Definition: core.MustCanonicalID(definition),
+		Provider:   environment.ProviderMySQL,
+	}
+	p := mysql.Provider{Catalog: mysql.SQLCatalogReader{DB: conn}}
+	snapshot, err := provider.Introspect(ctx, p, instance)
+	if err != nil {
+		return snapshot, err
+	}
 	snapshot.Database = core.MustCanonicalID(definition)
 	return snapshot, nil
 }

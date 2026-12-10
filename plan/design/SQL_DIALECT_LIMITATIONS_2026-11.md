@@ -152,6 +152,32 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 **主張しないこと**: 実業務DBでの適用、使い捨て DB 以外（本番・共有環境）での適用。
 
+## 4f. MySQL の物理実現・introspection・DDL 描画（2026-12-10 実測）
+
+`providers/mysql` の第一断片。実測は `tei-mysql-fixture`（Docker、mysql:8.4.11、ポート55433、STRICT_TRANS_TABLES を含むサーバ既定の sql_mode）で行った。
+
+**物理実現（`mysql.RealizationPolicy`）**: 8つの保存の型の対応を実列で確定した。
+
+| 保存の型 | MySQL 宣言型 | 実測の振る舞い |
+| --- | --- | --- |
+| `int64` | `BIGINT` | information_schema.COLUMNS が bigint と報告 |
+| `varchar`（幅つき） | `VARCHAR(n)` | **長さは強制される**: `VARCHAR(5)` への10文字は strict 既定で error 1406 で拒否され、行は保存されない |
+| `varchar`（幅なし）/ `text` | `TEXT` | VARCHAR に長さは必須なので、幅のない宣言は TEXT（64KiB）へ落ちる |
+| `date` | `DATE` | |
+| `datetime-tz` | `DATETIME(6)` | **タイムゾーンは運ばれない**: `2026-03-31T12:34:56.789+09:00` はセッションタイムゾーン経由で変換され `2026-03-31 03:34:56.789000` で戻る（オフセットは消え、マイクロ秒は保たれる） |
+| `decimal`（幅つき） | `DECIMAL(p,s)` | 桁の丸めは declared-convention: `DECIMAL(6,2)` への `1.234` は `1.23` に丸まって保存（strict 既定でも error 1264/1265 は桁の丸めでは出ない）。幅そのものは運ばれる |
+| `decimal`（幅なし） | `DECIMAL(65,30)` | MySQL の bare `DECIMAL` は `DECIMAL(10,0)` で小数を一切保持しないため、最も広い形で宣言する |
+| `json` | `JSON` | **キー順は正規化され重複キーは落ちる**: `{"b":1,"a":2}` は `{"a": 2, "b": 1}` で戻る |
+| `boolean` | `TINYINT(1)` | **真偽は強制されない**: 2 を入れると 2 のまま戻る（SQLite ポリシーの INTEGER と同じ扱い） |
+
+**DDL 描画（`mysql.RenderMigrationSQL`）**: CREATE TABLE（列・主キー・UNIQUE KEY を1文に含める）、ADD/DROP COLUMN、DROP TABLE、CREATE INDEX、DROP INDEX（`ALTER TABLE … DROP INDEX`。MySQL に独立した DROP INDEX 文は無い）、FK の追加。**FK は全表の作成後に出す**——MySQL は参照先の無い CREATE TABLE の FOREIGN KEY で error 1824（Failed to open the referenced table）で落ちる（8.4.11 実測）。無名 FK は MySQL が自分で名前を付けるため名指して拒否。型変更（MODIFY COLUMN）・主キーの追加置換・UNIQUE 制約の追加削除・既存表への FK 追加削除・制約名変更は、この断片では名指して拒否する。
+
+**introspection（`information_schema`）**: 表・列（COLUMN_TYPE の宣言形）・主キー・UNIQUE 制約・FK（REFERENTIAL_CONSTRAINTS.DELETE_RULE を正本語彙 no-action/cascade/restrict/set-null/set-default へ正規化）・索引（SHOW INDEX と同じ BTREE 表記）。**MySQL は FK をその裏の索引で実装し、索引名を制約名と同じに付ける**（実測: ALTER ADD CONSTRAINT と同じ名前の索引が STATISTICS に現れる）ため、FK 名と同じ名前の索引は観測から除外する（PRIMARY 索引の除外と対称）。UNIQUE 索引は UNIQUE 制約として観測する（MySQL では両者は同一体）。**接頭辞索引（SUB_PART）と FULLTEXT/SPATIAL は物理モデルに載らないため名指して拒否する**。
+
+**収束の実測**: 生成 DDL を実 MySQL へ適用 → introspect → Desired と差分ゼロで収束（8つの型・主キー・FK CASCADE を含む。`TestMySQLGeneratedDDLAppliesAndConverges`）。FK ポリシーの往復も cascade/restrict/no-action の3値で固定（`TestMySQLForeignKeyOnDeletePolicyRoundTrips`）。
+
+**主張しないこと**: 行の読み書き（Contract Query runner・関係クエリ runner・`tei view` の store）は未実装で、capability 表は理由つきで unsupported と返す。`FOR UPDATE`/`RETURNING` は非対応（§4 の表のとおり）。実業務DBでの適用、使い捨て DB 以外での適用。
+
 ## 5. 既知の制限（呼出し側の契約）
 
 - **識別子は呼出し側が検証済みのものを渡す。** 表名・列名・別名はそのまま文字列へ埋め込む。この契約はSQL本文の検証境界ではなく、`Condition.Expression` が生のSQL fragmentを受け取る設計とも一致する。未知の入力から組み立てる経路では、native SQL realization を使う。
