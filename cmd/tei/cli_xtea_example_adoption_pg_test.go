@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,9 +23,8 @@ import (
 
 // Adoption, demonstrated on the shipped example: the tables TEI's DDL created
 // are observed back from the catalog, and the accepted World classifies them as
-// `modelled` — the shipped mapping and the database agree. Adding a column the
-// declaration does not know turns the classification to `mapped-with-drift`,
-// which is the state that tells an author their declaration is stale. This is
+// `modelled` — the shipped mapping and the database agree. An extra catalog
+// column is reported as unmapped, while a missing mapped column is drift. This is
 // the starting point of an existing-database migration: the same plan is what
 // an adopter sees for tables TEI did not create.
 func TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase(t *testing.T) {
@@ -131,33 +131,38 @@ func TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase(t *testing.T) {
 		return adoption.Build(loaded.World, snapshot)
 	}
 
-	stateOf := func(t *testing.T, plan adoption.Plan, table string) adoption.CoverageState {
+	coverageOf := func(t *testing.T, plan adoption.Plan, table string) adoption.TableAdoption {
 		t.Helper()
 		for _, row := range plan.Tables {
 			if row.Table == table {
-				return row.State
+				return row
 			}
 		}
 		t.Fatalf("the plan has no row for %s: %+v", table, plan.Tables)
-		return ""
+		return adoption.TableAdoption{}
 	}
 
 	plan := introspect(t)
-	if got := stateOf(t, plan, "public.xtea_orders"); got != adoption.CoverageModelled {
+	if got := coverageOf(t, plan, "public.xtea_orders").State; got != adoption.CoverageModelled {
 		t.Fatalf("xtea_orders is %q, want modelled: the shipped mapping and the created table must agree", got)
 	}
-	if got := stateOf(t, plan, "public.xtea_order_lines"); got != adoption.CoverageModelled {
+	if got := coverageOf(t, plan, "public.xtea_order_lines").State; got != adoption.CoverageModelled {
 		t.Fatalf("xtea_order_lines is %q, want modelled", got)
 	}
 
-	// The schema moved: a column TEI's declaration does not know exists. TEI's
-	// own declaration is now stale, and the plan must say so per table.
-	exec(`alter table public.xtea_orders add column drift_probe text`)
+	exec(`alter table public.xtea_orders add column extra_note text`)
 	plan = introspect(t)
-	if got := stateOf(t, plan, "public.xtea_orders"); got != adoption.CoverageMappedWithDrift {
-		t.Fatalf("after the schema moved, xtea_orders is %q, want mapped-with-drift", got)
+	orders := coverageOf(t, plan, "public.xtea_orders")
+	if orders.State != adoption.CoverageModelled || !slices.Equal(orders.UnmappedInMapping, []string{"extra_note"}) || len(orders.MissingInCatalog) != 0 {
+		t.Fatalf("extra catalog column: state=%q unmapped=%v missing=%v", orders.State, orders.UnmappedInMapping, orders.MissingInCatalog)
 	}
-	if got := stateOf(t, plan, "public.xtea_order_lines"); got != adoption.CoverageModelled {
+	exec(`alter table public.xtea_orders rename column order_date to imported_order_date`)
+	plan = introspect(t)
+	orders = coverageOf(t, plan, "public.xtea_orders")
+	if orders.State != adoption.CoverageMappedWithDrift || !slices.Equal(orders.MissingInCatalog, []string{"order_date"}) {
+		t.Fatalf("missing mapped column: state=%q missing=%v", orders.State, orders.MissingInCatalog)
+	}
+	if got := coverageOf(t, plan, "public.xtea_order_lines").State; got != adoption.CoverageModelled {
 		t.Fatalf("the untouched table must stay modelled, got %q", got)
 	}
 }
