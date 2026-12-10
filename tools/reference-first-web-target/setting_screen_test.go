@@ -256,6 +256,56 @@ func TestSettingScreenReportsUnconfirmedSaveOutcome(t *testing.T) {
 	}
 }
 
+// A failure to refresh the page after a known save outcome must not turn
+// that outcome into an HTTP failure that might trigger another save.
+func TestSettingScreenKeepsKnownSaveOutcomeOnReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, field, value, message string
+		writes                      int
+	}{
+		{name: "accepted", field: "short", value: "new", message: "保存しました", writes: 1},
+		{name: "refused", field: "threshold", value: "", message: "保存できませんでした", writes: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := "old"
+			writes := 0
+			store := settingmaint.StoreFunc{
+				SaveFunc: func(_ core.CanonicalID, _ string, value string) error {
+					writes++
+					current = value
+					return nil
+				},
+				CurrentFunc: func(_ core.CanonicalID, _ string) (string, bool, error) {
+					return "", false, errors.New("synthetic-refresh-failure")
+				},
+			}
+			server := screenServer(t, store)
+			form := url.Values{"name": {tc.field}, "value": {tc.value}}
+			request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, request)
+			body := recorder.Body.String()
+			if recorder.Code != http.StatusOK || !strings.Contains(body, tc.message) || strings.Count(body, "（読取り失敗）") != 3 {
+				t.Fatalf("known save outcome lost: status=%d", recorder.Code)
+			}
+			want := "old"
+			if tc.writes != 0 {
+				want = tc.value
+			}
+			if writes != tc.writes || current != want || strings.Contains(body, "<form") || !strings.Contains(body, "現在値を再取得") {
+				t.Fatal("write count, independent value, or refresh affordance differs from expectation")
+			}
+			// Following the existing GET link must not issue another save.
+			recorder = httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+			if recorder.Code != http.StatusServiceUnavailable || writes != tc.writes {
+				t.Fatal("refresh concealed the read failure or issued another save")
+			}
+		})
+	}
+}
+
 // A store-less deployment renders the screen read-only: the rows are visible,
 // the forms are gone, and a POST states that nothing was saved.
 func TestSettingScreenWithoutAStoreIsReadOnly(t *testing.T) {
