@@ -40,10 +40,8 @@ type CommandIDFor func(operation core.CanonicalID) string
 //   - `observed` with any other outcome: the business refused it or the write
 //     did not happen. There is no applied effect to avoid duplicating, so the
 //     step may run again in this attempt.
-//   - `dispatched`: the effect was sent but not watched. That is neither
-//     "applied" nor "not applied", so the answer is `unknown` and the run
-//     stops.
-//   - `unknown`: the outcome cannot be told. The answer is `unknown`.
+//   - `dispatched` or `unknown`: the outcome cannot be told. The answer is
+//     an error, and the run blocks with the resolver's own words (#6962 C4).
 //
 // A command the lifecycle has never seen is `not-applied`: nothing was sent,
 // so there is no effect to duplicate. That is the one case where the resolver
@@ -55,11 +53,11 @@ type CommandIDFor func(operation core.CanonicalID) string
 func ResolveFromLifecycle(lookup LifecycleLookup, commandIDFor CommandIDFor) StepResolver {
 	return func(_ context.Context, operation core.CanonicalID) (Resolution, error) {
 		if lookup == nil || commandIDFor == nil {
-			return ResolutionUnknown, fmt.Errorf("no command lifecycle is configured")
+			return "", fmt.Errorf("no command lifecycle is configured")
 		}
 		commandID := commandIDFor(operation)
 		if commandID == "" {
-			return ResolutionUnknown, fmt.Errorf("operation %s has no command identity to look up", operation)
+			return "", fmt.Errorf("operation %s has no command identity to look up", operation)
 		}
 		attempt, found := lookup.Attempt(commandID)
 		if !found {
@@ -77,9 +75,13 @@ func ResolveFromLifecycle(lookup LifecycleLookup, commandIDFor CommandIDFor) Ste
 			// is no applied effect to avoid duplicating.
 			return ResolutionNotApplied, nil
 		case command.StageDispatched, command.StageUnknown:
-			return ResolutionUnknown, nil
+			// C4: "dispatched but not watched" and "unknown" are both cases the
+			// lookup cannot decide. The answer is an error, and the run blocks
+			// with the resolver's own words instead of a second word that means
+			// the same thing.
+			return "", fmt.Errorf("the lifecycle cannot say whether the effect of %s landed", operation)
 		default:
-			return ResolutionUnknown, fmt.Errorf("command %s has an unreadable lifecycle stage %q", commandID, attempt.Stage)
+			return "", fmt.Errorf("command %s has an unreadable lifecycle stage %q", commandID, attempt.Stage)
 		}
 	}
 }
