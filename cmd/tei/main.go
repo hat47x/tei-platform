@@ -811,6 +811,18 @@ func main() {
 				fmt.Fprintln(os.Stderr, "db-introspect -observed reads one saved schema snapshot")
 				os.Exit(2)
 			}
+			// The saved path answers on stdout only: -snapshot-out and
+			// -database belong to the live-read path, so naming them here
+			// would make a caller believe a file was written or the
+			// provenance re-attributed when neither happened (#6961).
+			if *dbIntrospectOutPath != "" {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed writes to stdout only; -snapshot-out belongs to the live database read")
+				os.Exit(2)
+			}
+			if *databaseID != "" {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed keeps the saved snapshot's provenance; -database belongs to the live database read")
+				os.Exit(2)
+			}
 			if err := runDBIntrospectSnapshot(observedSnapshot, os.Stdout,
 				*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
 				fmt.Fprintln(os.Stderr, err)

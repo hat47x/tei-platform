@@ -343,13 +343,21 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// reads, and without them the handoff needs a shell redirection
 			// (whose encoding the producer does not control) and an
 			// observation that names no Database definition.
+			//
+			// -observed reads one saved snapshot file instead of a database,
+			// so an external developer can re-read an observation they saved
+			// earlier without connecting to the database again (#6961). It
+			// requires -semantic or -semantic-source, refuses -snapshot-out
+			// and -database (the saved path writes to stdout only and keeps
+			// the saved provenance), and is exclusive with -provider/-dsn.
 			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
 			fmt.Fprintf(&out, "  -dsn string\n    \tdatabase connection string\n")
 			fmt.Fprintf(&out, "  -database string\n    \tthe Database definition this observation belongs to; plan-migration compares it with the plan's database\n")
 			fmt.Fprintf(&out, "  -snapshot-out string\n    \twrite the observed snapshot here instead of stdout\n")
+			fmt.Fprintf(&out, "  -observed string\n    \tread one saved physical schema snapshot JSON (from an earlier -snapshot-out) instead of connecting to a database; requires -semantic or -semantic-source, and refuses -snapshot-out, -database, -provider and -dsn\n")
 			fmt.Fprintf(&out, "  -semantic\n    \tconvert the physical schema to a TEI semantic namespace\n")
 			fmt.Fprintf(&out, "  -semantic-source\n    \trender the semantic projection as Workspace source text; implies -semantic\n")
-			fmt.Fprintf(&out, "\nreads the tables, columns, keys and foreign keys of one database and answers them as a\nphysical schema snapshot. The snapshot is not accepted meaning, and reading a database\nis not adopting it as a model: this command changes nothing.\n")
+			fmt.Fprintf(&out, "\nreads the tables, columns, keys and foreign keys of one database and answers them as a\nphysical schema snapshot. The snapshot is not accepted meaning, and reading a database\nis not adopting it as a model: this command changes nothing. With -observed, the saved\nsnapshot is re-read without contacting any database, and the provenance names the file\nrather than a live read.\n")
 			return out.String()
 		}
 		if command == "type-storage" {
