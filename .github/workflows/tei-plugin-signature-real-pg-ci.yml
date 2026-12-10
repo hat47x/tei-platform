@@ -1,0 +1,113 @@
+name: TEI プラグイン署名・導入経路の実PostgreSQL往復
+
+# Publisher署名・鍵台帳・失効一覧・導入計画の経路を、実使い捨てPostgreSQLの
+# 読みと同じWorkspace・同じCLIバイナリで往復させる。プラグイン経路自体はDBを
+# 触らない。**実DB読みの前後で同じ行が読めること**を含めて観測する。
+# SKIPは成功とみなさない（DSN未設定なら失敗させる）。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-plugin-signature-real-pg-ci.yml'
+      - 'cmd/tei/**'
+      - 'internal/plugin/**'
+      - 'internal/environment/**'
+      - 'internal/workspace/**'
+      - 'reference/workspace/**'
+      - 'testdata/destination-order-change/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-plugin-signature-real-pg-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugin-signature-real-pg:
+    name: Exact PR merge HEAD - plugin signature path holds alongside a disposable PostgreSQL read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_plugin
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_plugin -d postgres"
+          --health-interval 3s
+          --health-timeout 4s
+          --health-retries 20
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: 観測対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 実行前のheadとcleanを確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+          read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+          test -z "${extra:-}"
+          test "$merge" = "$GITHUB_SHA"
+          test "$head" = "$PR_HEAD_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+      - name: Go実行環境を準備
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: 変更したGoソースの整形
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -d cmd/tei/plugin_signature_real_pg_test.go | tee "$RUNNER_TEMP/plugin-sig-pg-gofmt.diff"
+          test ! -s "$RUNNER_TEMP/plugin-sig-pg-gofmt.diff"
+      - name: 使い捨てデータベースを作成
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=local_fixture_only psql -h 127.0.0.1 -U tei_plugin -d postgres \
+            -v ON_ERROR_STOP=1 -c "CREATE DATABASE tei_plugin_signature_e2e"
+      - name: 署名・導入経路を実PostgreSQL読みと並べて往復させる
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_PLUGIN_SIGN_PG_DSN='postgres://tei_plugin:local_fixture_only@127.0.0.1:5432/tei_plugin_signature_e2e?sslmode=disable'
+          export TEI_PLUGIN_SIGN_PG_CONFIRM_ISOLATED='tei_plugin_signature_e2e'
+          test -n "$TEI_PLUGIN_SIGN_PG_DSN" || { echo "TEI_PLUGIN_SIGN_PG_DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/plugin-signature-pg-go-test.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestPluginSignaturePathHoldsAlongsideARealPostgresRead$' \
+            ./cmd/tei | tee "$log"
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_PLUGIN_SIGN_PG_DSN' "$log"; then
+            echo "the plugin signature round trip skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "the plugin signature round trip failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          grep -Eq -- '^[[:space:]]*--- PASS: TestPluginSignaturePathHoldsAlongsideARealPostgresRead' "$log" || {
+            echo "the plugin signature round trip was not observed" >&2
+            exit 1
+          }
