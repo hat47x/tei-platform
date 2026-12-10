@@ -150,14 +150,60 @@ func TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase(t *testing.T) {
 		t.Fatalf("xtea_order_lines is %q, want modelled", got)
 	}
 
-	// The schema moved: a column TEI's declaration does not know exists. TEI's
-	// own declaration is now stale, and the plan must say so per table.
+	// An observed column the declaration does not map is NOT drift: the
+	// declaration says what this meaning uses, and a column it leaves out is
+	// a fact about the table (UnmappedInMapping), not a claim the declaration
+	// failed to honour. The plan stays "modelled" and name the extra column.
 	exec(`alter table public.xtea_orders add column drift_probe text`)
 	plan = introspect(t)
-	if got := stateOf(t, plan, "public.xtea_orders"); got != adoption.CoverageMappedWithDrift {
-		t.Fatalf("after the schema moved, xtea_orders is %q, want mapped-with-drift", got)
+	orderRow := adoptionRowOf(t, plan, "public.xtea_orders")
+	if orderRow.State != adoption.CoverageModelled {
+		t.Fatalf("after an extra column appeared, xtea_orders is %q, want modelled: an unmapped observed column is not drift (reasons=%v)",
+			orderRow.State, orderRow.Reasons)
+	}
+	if !adoptionContains(orderRow.UnmappedInMapping, "drift_probe") {
+		t.Fatalf("xtea_orders unmappedInMapping=%v does not name the extra column", orderRow.UnmappedInMapping)
+	}
+	if len(orderRow.MissingInCatalog) != 0 {
+		t.Fatalf("xtea_orders missingInCatalog=%v, want none: the declaration still names columns the catalog has", orderRow.MissingInCatalog)
+	}
+
+	// True drift is the other direction: a column the declaration names that
+	// the catalog no longer has. The plan must say so, and the untouched table
+	// must stay modelled.
+	exec(`alter table public.xtea_orders rename column status to status_moved`)
+	plan = introspect(t)
+	driftedRow := adoptionRowOf(t, plan, "public.xtea_orders")
+	if driftedRow.State != adoption.CoverageMappedWithDrift {
+		t.Fatalf("after a declared column disappeared, xtea_orders is %q, want mapped-with-drift (reasons=%v)",
+			driftedRow.State, driftedRow.Reasons)
+	}
+	if !adoptionContains(driftedRow.MissingInCatalog, "status") {
+		t.Fatalf("xtea_orders missingInCatalog=%v does not name the renamed column", driftedRow.MissingInCatalog)
 	}
 	if got := stateOf(t, plan, "public.xtea_order_lines"); got != adoption.CoverageModelled {
 		t.Fatalf("the untouched table must stay modelled, got %q", got)
 	}
+}
+
+// rowOf returns the plan row for one table, failing when the plan has none.
+func adoptionRowOf(t *testing.T, plan adoption.Plan, table string) adoption.TableAdoption {
+	t.Helper()
+	for _, row := range plan.Tables {
+		if row.Table == table {
+			return row
+		}
+	}
+	t.Fatalf("the plan has no row for %s: %+v", table, plan.Tables)
+	return adoption.TableAdoption{}
+}
+
+// containsString reports whether values holds want.
+func adoptionContains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
