@@ -98,6 +98,48 @@ func TestSettingScreenStoresAnAcceptedSave(t *testing.T) {
 	}
 }
 
+// An absent or ambiguous POST field must not be treated as an explicit
+// request to store empty text. Query parameters cannot supply write inputs.
+func TestSettingScreenRequiresExplicitPostFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, body string
+	}{
+		{name: "missing-value", body: "name=short"},
+		{name: "missing-name", body: "value=new"},
+		{name: "empty-name", body: "name=&value=new"},
+		{name: "duplicate-name", body: "name=short&name=short&value=new"},
+		{name: "duplicate-value", body: "name=short&value=&value=new"},
+		{name: "query-only", query: "?name=short&value=new"},
+		{name: "query-supplies-value", query: "?value=new", body: "name=short"},
+		{name: "query-supplies-name", query: "?name=short", body: "value=new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &screenMemoryStore{values: map[string]string{"short": "old"}}
+			server := screenServer(t, store)
+			request := httptest.NewRequest(http.MethodPost, "/settings/maintenance"+tc.query, strings.NewReader(tc.body))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, request)
+			if recorder.Code != http.StatusBadRequest || store.saves != 0 || store.values["short"] != "old" {
+				t.Fatalf("invalid form changed store or returned wrong status: status=%d saves=%d", recorder.Code, store.saves)
+			}
+		})
+	}
+	// The actual form may explicitly submit an empty optional value. A
+	// conflicting query parameter must not override that submitted value.
+	store := &screenMemoryStore{values: map[string]string{"short": "old"}}
+	server := screenServer(t, store)
+	request := httptest.NewRequest(http.MethodPost, "/settings/maintenance?value=ignored", strings.NewReader("name=short&value="))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, request)
+	value, found := store.values["short"]
+	if recorder.Code != http.StatusOK || store.saves != 1 || !found || value != "" ||
+		!strings.Contains(recorder.Body.String(), "保存しました") {
+		t.Fatalf("explicit empty value was not saved: status=%d saves=%d found=%v", recorder.Code, store.saves, found)
+	}
+}
+
 // A save that breaks a rule never reaches the store, and the page states the
 // rule without echoing the value.
 func TestSettingScreenRefusesWithoutEchoingTheValue(t *testing.T) {
