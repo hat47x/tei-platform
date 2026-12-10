@@ -71,6 +71,9 @@ func writeWorkspacePluginLock(root *os.Root, previous []byte, catalog plugin.Cat
 	// The reservation serializes CLI writers through the comparison and
 	// replacement. Callers that resolved from a stale snapshot must retry.
 	if err := root.Mkdir(pluginLockUpdateReservation, 0o700); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return plugin.Lock{}, fmt.Errorf("Workspace plugin lock update is reserved at %s; retry after active updates finish. After an interrupted update, confirm no writer is active before removing the reservation and its staged file", pluginLockUpdateReservation)
+		}
 		return plugin.Lock{}, fmt.Errorf("reserve Workspace plugin lock update: %w", err)
 	}
 	defer root.Remove(pluginLockUpdateReservation)

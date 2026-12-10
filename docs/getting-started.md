@@ -416,6 +416,10 @@ go run ./cmd/tei plugin-runtime-plan \
 
 リポジトリに保存した参照用プラグインの実装固定情報についても、作業領域から再生成して一致することを自動検査で確認しています。
 
+Workspaceに全環境のLockを保存するには、`plugin-lock` に `-out <workspace>/.tei/plugin-lock.json` を指定します。更新中は同じWorkspaceへの別の更新が拒否されます。まず先行する更新が終わってから再試行してください。
+
+更新処理が異常終了して `.tei/.plugin-lock-update` が残った場合は、そのWorkspaceに対する更新処理がすべて終了していることを確認します。予約内に作業途中の `.tei/.plugin-lock-update/plugin-lock.json` があれば削除し、空になった `.tei/.plugin-lock-update` を削除してから同じコマンドを再試行してください。直前に保存された `.tei/plugin-lock.json` はそのまま使います。
+
 ## 6. 配備の参照経路
 
 参照用作業領域と観測試験用データを使い、保存済みの配備実行記録を再生成できます。
