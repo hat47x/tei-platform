@@ -3,18 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"html/template"
 	"log"
 	"net/http"
 
 	"tei/internal/settingmaint"
 )
-
-// logSettingReadFailure records a screen read or render failure. The server
-// log carries the store's detail; the page never does.
-func logSettingReadFailure(err error) {
-	log.Printf("TEI settings screen: %v", err)
-}
 
 // The settings maintenance screen is where an operator changes a value the
 // design delegated, under the design's rules.
@@ -36,10 +31,10 @@ type settingScreenData struct {
 	// Empty on first load.
 	Message string
 	// Saved is true when the last save was accepted, false when it was
-	// refused, and meaningless when Message is empty.
+	// refused or unconfirmed, and meaningless when Message is empty.
 	Saved bool
 	// Writable is false when no store is attached. The screen still renders —
-	// an operator can see the declarations and the current values — but every
+	// an operator can see the declarations, not unobserved current values — but every
 	// form is disabled, because saving would be a lie.
 	Writable bool
 }
@@ -81,9 +76,9 @@ button { font: inherit; padding: 8px 14px; margin-top: 16px; }
 {{if .Required}}<span class="pill">必須</span>{{end}}
 {{if .Secret}}<span class="pill">秘密</span>{{end}}
 </td>
-<td>{{if .Secret}}{{if .Found}}<span class="muted">（設定済み・非開示）</span>{{else}}<span class="muted">（存在未確認）</span>{{end}}{{else if .Found}}{{.Current}}{{else}}<span class="muted">（設計の初期値のまま）</span>{{end}}</td>
+<td>{{if not $.Writable}}<span class="muted">（未取得）</span>{{else if .ReadFailed}}<span class="muted">（読取り失敗）</span>{{else if .Secret}}{{if .Found}}<span class="muted">（設定済み・非開示）</span>{{else}}<span class="muted">（未設定）</span>{{end}}{{else if .Found}}{{.Current}}{{else}}<span class="muted">（未設定）</span>{{end}}</td>
 <td class="muted">{{if .HasInitial}}{{.Initial}}{{else}}—{{end}}</td>
-<td>{{if and $.Writable (not .Secret)}}<form method="post" action="/settings/maintenance">
+<td>{{if and $.Writable (not .Secret) (not .ReadFailed)}}<form method="post" action="/settings/maintenance">
 <input type="hidden" name="sheet" value="{{$.Sheet}}">
 <input type="hidden" name="name" value="{{.Name}}">
 <input type="text" name="value" value="{{.Current}}"{{if not .Found}} placeholder="{{.Initial}}"{{end}}>
@@ -149,9 +144,10 @@ func (s *webTargetServer) applySettingSave(w http.ResponseWriter, r *http.Reques
 		// never reaches the store.
 		result, err := settingmaint.SaveOne(*s.settingSheet, s.settingStore, r.FormValue("name"), r.FormValue("value"))
 		if err != nil {
-			// A technical failure: nothing was stored. The report names the
-			// situation; the store's error text stays in the server log.
-			data.Message = "ストアの書き込みに失敗しました。保存されていません"
+			// The write may have been applied before the error was returned.
+			// Neither the error nor a subsequent read proves this save's outcome.
+			log.Print("TEI settings screen: save outcome unconfirmed")
+			data.Message = "保存結果を確認できませんでした。現在の値を確認してください"
 			data.Saved = false
 			s.renderSettingScreen(w, http.StatusInternalServerError, data)
 			return
@@ -167,21 +163,24 @@ func (s *webTargetServer) applySettingSave(w http.ResponseWriter, r *http.Reques
 	s.renderSettingScreen(w, http.StatusOK, data)
 }
 
-// renderSettingScreen renders the rows through the write-side store. A row
-// whose read fails is rendered as not-found; the read errors are logged, not
-// shown, because a screen row is not the place for a connection string.
+// renderSettingScreen preserves the declared rows and marks failed reads.
+// Never copy store or template error details into a response or ordinary log.
 func (s *webTargetServer) renderSettingScreen(w http.ResponseWriter, status int, data settingScreenData) {
-	if s.settingStore != nil {
-		rows, errs := settingmaint.ScreenRows(*s.settingSheet, s.settingStore)
-		data.Rows = rows
-		for _, err := range errs {
-			// The server log may carry the store's detail; the page must not.
-			logSettingReadFailure(err)
+	rows, errs := settingmaint.ScreenRows(*s.settingSheet, s.settingStore)
+	data.Rows = rows
+	if len(errs) > 0 {
+		log.Printf("TEI settings screen: %d current value read(s) failed", len(errs))
+		if status == http.StatusOK {
+			status = http.StatusServiceUnavailable
 		}
 	}
-	if err := settingScreenTemplate.Execute(w, data); err != nil {
-		// The template may have written part of the page already; the status
-		// header was sent with a success code, so the error is logged only.
-		logSettingReadFailure(err)
+	// Render before writing headers, as for the existing projection page.
+	var page bytes.Buffer
+	if err := settingScreenTemplate.Execute(&page, data); err != nil {
+		log.Print("TEI settings screen: render failed")
+		http.Error(w, "render settings screen", http.StatusInternalServerError)
+		return
 	}
+	w.WriteHeader(status)
+	_, _ = w.Write(page.Bytes())
 }
