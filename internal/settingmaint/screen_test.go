@@ -127,6 +127,24 @@ func TestScreenRowsCarriesTheSecretMarker(t *testing.T) {
 	}
 }
 
+// A secret supplied outside the maintenance form is not part of the view.
+func TestScreenRowsNeverCarriesStoredSecret(t *testing.T) {
+	sheet := maintSheet()
+	sheet.Settings[2].Initial = "synthetic-initial-secret"
+	sheet.Settings[2].HasInitial = true
+	store := &memoryStore{values: map[string]string{"api_key": "synthetic-stored-secret", "short": ""}}
+	rows, errs := ScreenRows(sheet, store)
+	if len(errs) != 0 || len(rows) != 3 {
+		t.Fatalf("rows=%d errors=%d", len(rows), len(errs))
+	}
+	if !rows[2].Secret || !rows[2].Found || rows[2].Current != "" || rows[2].Initial != "" || rows[2].HasInitial {
+		t.Fatal("secret presence or non-disclosure contract failed")
+	}
+	if !rows[0].Found || rows[0].Current != "" {
+		t.Fatal("a stored non-secret empty string lost its presence")
+	}
+}
+
 // A read error for one row does not hide the others.
 func TestScreenRowsReportsAReadErrorPerRow(t *testing.T) {
 	store := StoreFunc{
