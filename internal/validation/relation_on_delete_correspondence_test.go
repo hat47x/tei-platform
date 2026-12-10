@@ -219,9 +219,9 @@ func TestOnDeleteRequiresCompleteCompositeKeyPairs(t *testing.T) {
 		{SourceAttribute: "src.b", TargetAttribute: "dst.y"},
 	}}
 	for _, tc := range []struct {
-		name string
+		name     string
 		from, to []core.CanonicalID
-		want bool
+		want     bool
 	}{
 		{"matching", []core.CanonicalID{"src.a", "src.b"}, []core.CanonicalID{"dst.x", "dst.y"}, true},
 		{"reordered pairs", []core.CanonicalID{"src.b", "src.a"}, []core.CanonicalID{"dst.y", "dst.x"}, true},
