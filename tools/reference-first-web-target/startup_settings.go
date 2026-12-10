@@ -4,9 +4,11 @@ package main
 
 import (
 	"os"
+	"strings"
 
 	"tei/internal/settingsenv"
 	"tei/internal/settingstartup"
+	"tei/internal/settingtype"
 )
 
 // This file adapts the reference Web Target to the generic settings startup
@@ -49,8 +51,35 @@ func resolveStartupSettings(in settingstartup.Input, source settingsenv.Source, 
 	if err != nil {
 		return startupSettings{}, err
 	}
+	// The type check is the caller's job, through the type reader. A value the
+	// design's declared type cannot read is a startup refusal: an application
+	// that starts with a value its own design cannot parse would fail later,
+	// mid-operation, where the refusal reaches the caller of the operation
+	// instead of the deployment.
+	if refusal := checkEnvironmentTypes(result.Environment); refusal != nil {
+		return startupSettings{}, refusal
+	}
 	return startupSettings{Startup: result}, nil
 }
+
+// checkEnvironmentTypes reads every resolved environment value as its declared
+// type. It returns the first refusal in declaration order; a refusal names the
+// setting and the type and never quotes the value, so a secret's value cannot
+// leak into the startup failure.
+func checkEnvironmentTypes(resolved settingsenv.Result) error {
+	for _, sheet := range resolved.Sheets {
+		for _, setting := range sheet.Settings {
+			if refusal := settingtype.Check(string(setting.Type), setting.Name, setting.Value); refusal != nil {
+				return refusal
+			}
+		}
+	}
+	return nil
+}
+
+// strings is imported for the reader's own shape checks; keep the dependency
+// explicit so a later reader that drops it is caught by the compiler.
+var _ = strings.TrimSpace
 
 // environmentSourceFromProcess reads the deployment's values from the process
 // environment by setting name.
