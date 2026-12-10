@@ -89,9 +89,6 @@ func writeReadMedium(
 		rendered, err = reportmedia.RenderWithOptions(context.Background(), document, format,
 			layout, reportmedia.DefaultMaxBytes)
 	}
-	if errors.Is(err, reportmedia.ErrUnsupportedCharacter) {
-		return failViewMedium(out, format, err)
-	}
 	if err != nil {
 		return failViewMedium(out, format, err)
 	}
@@ -144,10 +141,17 @@ func issuanceEnvelope(issuance reportmedia.Issuance, face string) []byte {
 // failViewMedium reports a medium that could not be produced in the same
 // envelope shape the other failures use.
 func failViewMedium(out io.Writer, format string, err error) (int, error) {
+	code := "VIEW_MEDIUM_FAILED"
+	switch {
+	case errors.Is(err, reportmedia.ErrUnsupportedFont):
+		code = "VIEW_MEDIUM_UNSUPPORTED_FONT"
+	case errors.Is(err, reportmedia.ErrUnsupportedCharacter):
+		code = "VIEW_MEDIUM_UNSUPPORTED_TEXT"
+	}
 	report := cliViewReport{
 		SchemaVersion: "tei.cli.view/v0",
 		Error: &cliInspectionFailure{
-			Code:    "VIEW_MEDIUM_FAILED",
+			Code:    code,
 			Message: "view -format " + format + " " + err.Error(),
 		},
 	}
