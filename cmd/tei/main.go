@@ -2675,5 +2675,9 @@ func desiredSchemaSQL(snap physical.SchemaSnapshot, provider environment.Databas
 	if err != nil {
 		return nil, err
 	}
-	return migration.Render(provider, diff)
+	// The Desired snapshot goes with the diff: a provider whose database cannot
+	// perform a change incrementally carries it another faithful way — SQLite
+	// carries a declared-type change as a table rebuild — and that form reads
+	// the Desired definition, not just the diff (#2586 keeps one renderer).
+	return migration.RenderWithDesired(provider, diff, &snap)
 }
