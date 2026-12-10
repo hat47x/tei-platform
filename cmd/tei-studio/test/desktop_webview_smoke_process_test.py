@@ -92,10 +92,14 @@ class AssetResponseTests(unittest.TestCase):
     def test_asset_response_matches_only_expected_path_and_digest(self):
         for path in ("/workbench/main.js", "/workbench/style.css"):
             digest = "a" * 64
-            good = {"pathname": path, "sha256": digest, "bytes": 12}
+            good = {"pathname": path, "sha256": digest, "bytes": 12, "sameOrigin": True}
             cases = [
                 ("normal", good, True),
                 ("stale", dict(good, sha256="b" * 64), False),
+                ("foreign origin", dict(good, sameOrigin=False), False),
+                ("unknown origin", dict(good, sameOrigin=None), False),
+                ("missing origin", {k: v for k, v in good.items() if k != "sameOrigin"}, False),
+                ("nonboolean origin", dict(good, sameOrigin=1), False),
                 ("wrong path", dict(good, pathname="/other"), False),
                 ("fetch failure", dict(good, error="HTTP 404"), False),
                 ("missing digest", {"pathname": path}, False),
