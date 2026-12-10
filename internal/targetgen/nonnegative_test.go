@@ -76,22 +76,27 @@ func TestSecondChangeNonNegativeBecomesRunnableGo(t *testing.T) {
 		t.Fatal("default generation omitted the non-negative rule")
 	}
 
-	built, err := targetgen.Build(targetgen.BuildOptions{
-		Generation: app,
-		Dir:        filepath.Join(t.TempDir(), "build"),
-		ModulePath: "example.com/second-change",
-	})
-	if err != nil {
-		t.Fatal(err)
+	build := func(t *testing.T, generation targetgen.Application) string {
+		t.Helper()
+		built, err := targetgen.Build(targetgen.BuildOptions{
+			Generation: generation,
+			Dir:        filepath.Join(t.TempDir(), "build"),
+			ModulePath: "example.com/second-change",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary := filepath.Join(t.TempDir(), "app")
+		if runtime.GOOS == "windows" {
+			binary += ".exe"
+		}
+		if err := os.WriteFile(binary, built.Binary, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return binary
 	}
-	binary := filepath.Join(t.TempDir(), "app")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if err := os.WriteFile(binary, built.Binary, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	run := func(t *testing.T, row map[string]any) string {
+	binary := build(t, app)
+	run := func(t *testing.T, binary string, row map[string]any) string {
 		t.Helper()
 		raw, err := json.Marshal(row)
 		if err != nil {
@@ -122,7 +127,7 @@ func TestSecondChangeNonNegativeBecomesRunnableGo(t *testing.T) {
 				// The Go caller exposes the result, not the reason.
 				want = "undecided"
 			}
-			got := run(t, row)
+			got := run(t, binary, row)
 			if !strings.HasPrefix(got, nonnegative+":"+want+"\n") {
 				t.Fatalf("shared table: got %q, want %s", got, want)
 			}
@@ -136,9 +141,32 @@ func TestSecondChangeNonNegativeBecomesRunnableGo(t *testing.T) {
 		{"-15", "not-satisfied", "not-satisfied"},
 	} {
 		want := nonnegative + ":" + tc.nonnegative + "\n" + positive + ":" + tc.positive + "\n"
-		if got := run(t, map[string]any{attribute: tc.value}); got != want {
+		if got := run(t, binary, map[string]any{attribute: tc.value}); got != want {
 			t.Fatalf("%s: got %q, want %q", tc.value, got, want)
 		}
+	}
+	// The default application must also build and run with both call shapes
+	// in one binary, not just produce a list of selected Rules.
+	mixed := build(t, all)
+	const quantity = "sales.order_line.quantity"
+	const maximum = "sales.order_line.max_quantity"
+	const within = "sales.order_line.quantity_within_limit"
+	const strict = "sales.order_line.quantity_within_limit_strict"
+	const unitAnswers = nonnegative + ":satisfied\n" + positive + ":not-satisfied\n"
+	for _, tc := range []struct {
+		name string
+		row  map[string]any
+		want string
+	}{
+		{"bounds present", map[string]any{attribute: "0", quantity: "5", maximum: "10"}, within + ":satisfied\n" + strict + ":satisfied\n" + unitAnswers},
+		{"null bound", map[string]any{attribute: "0", quantity: "5", maximum: nil}, within + ":not-satisfied\n" + strict + ":undecided\n" + unitAnswers},
+		{"unread bound", map[string]any{attribute: "0", quantity: "5"}, within + ":undecided\n" + strict + ":undecided\n" + unitAnswers},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := run(t, mixed, tc.row); got != tc.want {
+				t.Fatalf("mixed rules: got %q, want %q", got, tc.want)
+			}
+		})
 	}
 	// The name is not the implementation selection.
 	current := read(manifestPath)
