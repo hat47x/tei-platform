@@ -100,18 +100,29 @@ def fill_execute(page, values):
     return page.locator(f'[data-execute-result="{OPERATION}"]').inner_text()
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
 def read_snapshot(reader_exe, dsn):
     """Read the complete fixture through a fresh independent process."""
     out = subprocess.run([reader_exe, "-dsn", dsn, "-all"],
                          capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
-    rows = json.loads(out.stdout)
+    rows = json.loads(out.stdout, object_pairs_hook=unique_object)
     assert isinstance(rows, list), rows
     snapshot = {}
     for row in rows:
+        assert isinstance(row, dict), row
         assert set(row) == {"student_id", "class_id", "full_name", "score", "status"}, row
         key = row["student_id"]
-        assert isinstance(key, str) and key not in snapshot, row
+        assert isinstance(key, str) and key and key not in snapshot, row
+        assert all(value is None or isinstance(value, str) for value in row.values()), row
         if row["score"] is not None:
             row["score"] = Decimal(row["score"])
             assert row["score"].is_finite(), row
