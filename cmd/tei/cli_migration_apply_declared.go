@@ -40,10 +40,15 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailure("migration-apply", resultCodeInputLoadFailed,
 			fmt.Errorf("the Workspace declares no migration %s", cli.version)), 2)
 	}
-	if strings.TrimSpace(cli.confirm) != string(definition.Database) {
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
-			fmt.Errorf("the declared migration names database %s but -confirm names %s; a migration is applied only to the database it was declared for",
-				definition.Database, cli.confirm)), 1)
+	// The connection resolves through the environment's credential (ADR-0049,
+	// decision 5): the version names a database definition, the environment
+	// declares an instance of it, and the credential resource injects the
+	// connection string the caller set. The -confirm check is replaced by the
+	// current_database comparison at the connection, because a database name
+	// typed twice proves nothing — what the connection reached does.
+	target, err := resolveConnectionTarget(loaded.World.Environments, definition.Database, cli.instance)
+	if err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
 	}
 	// The classification needs no connection, so it runs before the report and
 	// the apply branches: a report of a destructive version names the
@@ -69,10 +74,10 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		}
 		return emitResult(out, resultEnvelope("migration-apply", "declared-plan", result), 0)
 	}
-	if strings.TrimSpace(cli.dsn) == "" {
-		return resultInvalidArgument(out, "migration-apply", "-dsn is required with -apply")
+	if strings.TrimSpace(target.DSN) == "" {
+		return resultInvalidArgument(out, "migration-apply", "the resolved connection is empty; set the credential the environment injects")
 	}
-	conn, err := sql.Open("pgx", cli.dsn)
+	conn, err := sql.Open("pgx", target.DSN)
 	if err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed,
 			fmt.Errorf("connect: %w", err)), 1)
@@ -138,7 +143,7 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		Provider:   environment.ProviderPostgres,
 	}
 	failed := false
-	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, conn, cli.dsn,
+	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, conn, target.DSN,
 		func(ctx context.Context, tx *sql.Tx) (bool, error) {
 			// Inside the lock: the authoritative history. A version already
 			// recorded is not applied a second time — another migrate that

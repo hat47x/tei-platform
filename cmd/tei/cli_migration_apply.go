@@ -45,6 +45,10 @@ type migrationApplyArgs struct {
 	// author wrote, so it is applied without the plan's re-render precondition.
 	workspace string
 	version   string
+	// instance names one database-instance when several environments instance
+	// the same definition; the connection the caller did not choose cannot be
+	// told apart from another one by name alone (ADR-0049, decision 5).
+	instance string
 }
 
 // migrationApplyResult is what the command reports.
@@ -117,15 +121,19 @@ func runMigrationApplyCommand(args []string, out io.Writer) (int, error) {
 	if strings.TrimSpace(cli.workspace) != "" && strings.TrimSpace(cli.version) == "" {
 		return resultInvalidArgument(out, "migration-apply", "-version is required with -workspace")
 	}
+	// The declared path resolves its database through the version itself and
+	// its connection through the environment, so -confirm has nothing to
+	// confirm there — the plan path keeps it, because a JSON plan carries no
+	// Workspace the database could be read from.
+	if strings.TrimSpace(cli.workspace) != "" {
+		return runDeclaredMigrationApply(cli, out)
+	}
 	// -confirm is checked before the migration is read: a caller that did not
 	// say which database it means to change has an argument problem, not an
 	// unreadable input.
 	if strings.TrimSpace(cli.confirm) == "" {
 		return resultInvalidArgument(out, "migration-apply",
 			"-confirm is required: it names the database this migration is allowed to change")
-	}
-	if strings.TrimSpace(cli.workspace) != "" {
-		return runDeclaredMigrationApply(cli, out)
 	}
 	definition, err := readMigrationDefinition(cli.planPath)
 	if err != nil {
@@ -300,6 +308,7 @@ func migrationApplyFlagSet(args *migrationApplyArgs) *flag.FlagSet {
 	fs.Var(&args.allowDestructive, "allow-destructive", "allow this execution to run the named version's destructive statements; repeat the flag per version")
 	fs.StringVar(&args.confirm, "confirm", "", "the database this migration is allowed to change; must equal the migration's database")
 	fs.StringVar(&args.workspace, "workspace", "", "apply the migration this Workspace declares instead of a plan file; requires -version")
+	fs.StringVar(&args.instance, "instance", "", "name one database-instance when several environments instance the same definition")
 	fs.StringVar(&args.version, "version", "", "with -workspace, the declared migration ID to apply")
 	return fs
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -42,9 +41,8 @@ func TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming(t *testing.T) {
 	code, envelope := runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_050",
-		"-confirm", "sales_core",
+
 		"-apply",
-		"-dsn", os.Getenv("TEI_TEST_POSTGRES_DSN"),
 	)
 	if code != 0 {
 		t.Fatalf("a destructive version on an empty database was refused: %+v", envelope)
@@ -73,9 +71,8 @@ func TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming(t *testing.T) {
 	code, envelope = runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_050",
-		"-confirm", "sales_core",
+
 		"-apply",
-		"-dsn", os.Getenv("TEI_TEST_POSTGRES_DSN"),
 	)
 	if code == 0 {
 		t.Fatal("the same version was applied twice")
