@@ -81,7 +81,7 @@ button { font: inherit; padding: 8px 14px; margin-top: 16px; }
 {{if .Required}}<span class="pill">必須</span>{{end}}
 {{if .Secret}}<span class="pill">秘密</span>{{end}}
 </td>
-<td>{{if .Found}}{{.Current}}{{else}}<span class="muted">（設計の初期値のまま）</span>{{end}}</td>
+<td>{{if .Secret}}{{if .Found}}<span class="muted">（設定済み・非開示）</span>{{else}}<span class="muted">（存在未確認）</span>{{end}}{{else if .Found}}{{.Current}}{{else}}<span class="muted">（設計の初期値のまま）</span>{{end}}</td>
 <td class="muted">{{if .HasInitial}}{{.Initial}}{{else}}—{{end}}</td>
 <td>{{if and $.Writable (not .Secret)}}<form method="post" action="/settings/maintenance">
 <input type="hidden" name="sheet" value="{{$.Sheet}}">
