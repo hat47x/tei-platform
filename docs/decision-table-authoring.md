@@ -508,16 +508,33 @@ sales.final_rate	row 4	answer 40
 
 **下の出力は実物の `tei` で走らせた結果です。** 順序の意味（表の `after ... takes`）・実DBの行への適用・環になったときの指摘は、§6・§8.6・§10 に載っています。
 
-### 13.8 記録から導いて答える（	ei decide -record）
+### 13.9 記録から導いて答える（`tei decide -record`）
 
-`ash
+決定表のmarkに `derives`（§13.7）で導出を宣言した真偽値入力は、`-values` の代わりに
+**一つの記録**から導けます。
+
+```bash
 tei decide -workspace examples/regulation-governance \
   -operator governance.exception_coverage \
   -record record.json \
   -values exception_in_period=true,exception_scope_matches=true
-`
+```
 
-- -record <file> は一つの記録（canonical属性ID→値のJSONオブジェクト）。表が宣言した導出だけを評価し、導出の無い入力は -values で与えるか未決のまま残す。
-- 同じ入力を -record の導出と -values の両方で与えると拒否される。入力の出所は一つ。
-- 記録が値を持たない属性（キー欠落）は未読であり alse に丸めない。空文字は「記録は読めたが値が無い（null）」で、存在規則は不成立になる。
-- 答えは判断であり実行許可ではない（uthorityLimits）。
+- `-record <file>` は **canonical属性ID→値** のJSONオブジェクト一つ（例
+  `{"governance.exception.approved_on":"2026-03-15", ...}`）。表が宣言した導出だけを
+  評価し、導出の無い入力は `-values` で与えるか未決のまま残す。
+- 同じ入力を `-record` の導出と `-values` の両方で与えると拒否される。**入力の出所は
+  一つ**（#8018のOwner判断C）。
+- 記録の値と規則の評価の対応は、実装と試験（`internal/workspace/derive_test.go`・
+  `cmd/tei/cli_decide_record_test.go`）が固定する次のとおり:
+
+  | 記録の状態 | 読み取り | presence規則 | 導出される入力 |
+  | --- | --- | --- | --- |
+  | 値がある | present | satisfied | `true` |
+  | **空文字** | **null** | **not-satisfied** | **`false`** |
+  | **キー欠落** | **not-fetched（未取得）** | 判定できない | **undecided（理由付き）** |
+
+  「記録は読めたが値が無い（null）」と「読んでいない（未取得）」は別であり、
+  未取得を `false` に丸めない。
+- 答えは判断であり実行許可ではない（`authorityLimits`、§13.6）。
+
