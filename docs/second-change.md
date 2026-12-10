@@ -20,6 +20,8 @@
 
 ## 1. 規則と例を書き換える
 
+次のシェルブロックは、初回手順で作った使い捨ての作業領域に対する再現用です。規則文書を例のファイル全体で置き換えるため、独自の規則やメモを書き足した文書には使わないでください。通常の案件では、エディターで上の3箇所（規則と例、Applicationの利用登録、manifestの既存`implementations:`節）だけを変更し、Gitの差分を確認してから手順2・3へ進みます。manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。
+
 ```bash
 (
   ws="${TEI_FIRST_WORKSPACE:?初回手順で作った作業領域の位置をTEI_FIRST_WORKSPACEに入れておくこと}"
@@ -27,6 +29,10 @@
   settings="$ws/tei.workspace.yaml"
   rule="$ws/semantic/sales/unit-price.tei.md"
 
+  if [ -L "$ws" ]; then
+    printf '作業領域の入口がシンボリックリンクです。新しい作業領域を使ってください。\n' >&2
+    exit 1
+  fi
   for dir in "$ws/applications" "$ws/applications/order-entry" \
              "$ws/semantic" "$ws/semantic/sales"; do
     if [ ! -d "$dir" ] || [ -L "$dir" ]; then
