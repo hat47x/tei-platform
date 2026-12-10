@@ -400,6 +400,29 @@ function renderRecipes(raw: unknown) {
   for (const composition of view.compositions) {
     const item = document.createElement("li");
     item.textContent = `${composition.data} · ${composition.state} · 操作 ${composition.operations.join(",")}`;
+    // The declaration's reach beside the derivation, copied from the rule's
+    // readings: replacements keep the derived row, conflicts are carried and
+    // never chosen, gaps name what the rule reads, and the nextStep is the one
+    // derivation gap the report points at.
+    const details: string[] = [];
+    for (const replacement of composition.replacements) {
+      details.push(`置換: ${replacement.kind} ← ${replacement.pattern}（導出行は残る）`);
+    }
+    for (const conflict of composition.conflicts) {
+      details.push(`衝突（この規則は選ばない）: ${conflict.kind} · ${conflict.detail}`);
+    }
+    for (const gap of composition.gaps) {
+      details.push(`gap: ${gap.kind} · ${gap.reason}`);
+    }
+    if (composition.nextStep) {
+      details.push(`次の一手: ${composition.nextStep.kind} · ${composition.nextStep.reason}`);
+    }
+    if (details.length) {
+      const reach = document.createElement("p");
+      reach.className = "hint";
+      reach.textContent = details.join("\n");
+      item.append(reach);
+    }
     compositionList.append(item);
   }
   const unreachedList = document.createElement("ul");
