@@ -29,14 +29,24 @@ import (
 const failureModelDocPath = "../../plan/design/UNIFIED_FAILURE_MODEL_2026-11.md"
 
 // staleRows pairs each 未適用 row's marker text with the implementation path
-// whose existence on main makes the row stale.
+// whose existence on main makes the row stale, plus the stale-claim phrase the
+// row must not keep while the path exists. The claim is part of the row's own
+// wording ("main に無いため"), so the check only fires when the row still says
+// the artifact is missing.
 var staleRows = []struct {
 	marker         string
 	implementation string
+	staleClaim     string
 }{
 	{
 		marker:         "Data Provider / Operator 層",
 		implementation: "internal/database/sqlgen",
+		staleClaim:     "未着手",
+	},
+	{
+		marker:         "LineAmounts.java.tmpl",
+		implementation: "tools/reference-generator-selection/templates/LineAmounts.java.tmpl",
+		staleClaim:     "main`にテンプレートが無い",
 	},
 }
 
@@ -59,14 +69,14 @@ func TestFailureModelUnappliedRowsMatchTheImplementation(t *testing.T) {
 	section := doc[i:end]
 
 	for _, row := range staleRows {
-		// The row must either be updated/removed from the record, or its marker
-		// must no longer claim "not started" while the implementation exists.
-		implDir := filepath.FromSlash("../../" + row.implementation)
-		_, implErr := os.Stat(implDir)
+		// The row must either be updated/removed from the record, or it must no
+		// longer claim the artifact is missing while the artifact exists.
+		implPath := filepath.FromSlash("../../" + row.implementation)
+		_, implErr := os.Stat(implPath)
 		rowLine := rowLineContaining(section, row.marker)
-		notStarted := rowLine != "" && strings.Contains(rowLine, "未着手")
-		if implErr == nil && notStarted {
-			t.Errorf("the failure model record's 未適用 row %q says the implementation is 未着手, but %s exists on main; update the row to state what remains unapplied", row.marker, row.implementation)
+		stale := rowLine != "" && strings.Contains(rowLine, row.staleClaim)
+		if implErr == nil && stale {
+			t.Errorf("the failure model record's 未適用 row %q still says %q, but %s exists on main; update the row to state the artifact's real status", row.marker, row.staleClaim, row.implementation)
 		}
 	}
 }
