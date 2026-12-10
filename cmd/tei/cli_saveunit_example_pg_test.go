@@ -144,11 +144,11 @@ func TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings(t *testing.T
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_payments"} {
+	for _, table := range []string{"public.xtea_notes", "public.xtea_payments", "public.xtea_customers", "public.xtea_order_lines", "public.xtea_orders"} {
 		exec("drop table if exists " + table)
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_payments"} {
+		for _, table := range []string{"public.xtea_notes", "public.xtea_payments", "public.xtea_customers", "public.xtea_order_lines", "public.xtea_orders"} {
 			_, _ = db.ExecContext(context.Background(), "drop table if exists "+table)
 		}
 	})
