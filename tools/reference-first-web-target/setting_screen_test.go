@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -169,6 +172,90 @@ func TestSettingScreenNeverDisclosesAStoredSecret(t *testing.T) {
 	}
 }
 
+// A failed read is neither a missing row nor a successful read of empty text.
+func TestSettingScreenReportsReadFailuresWithoutStoreDetails(t *testing.T) {
+	const marker = "synthetic-private-store-detail"
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(oldWriter) })
+	store := settingmaint.StoreFunc{
+		CurrentFunc: func(_ core.CanonicalID, name string) (string, bool, error) {
+			if name == "threshold" || name == "api_key" {
+				return marker, true, errors.New(marker)
+			}
+			return "", true, nil
+		},
+	}
+	server := screenServer(t, store)
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+	body := recorder.Body.String()
+	if recorder.Code != http.StatusServiceUnavailable || strings.Count(body, "（読取り失敗）") != 2 || strings.Contains(body, "（未設定）") {
+		t.Fatalf("failed read response: status=%d", recorder.Code)
+	}
+	if strings.Contains(body, marker) || strings.Contains(logs.String(), marker) || !strings.Contains(logs.String(), "2 current value read(s) failed") {
+		t.Fatal("read failure details were disclosed or the failure was not logged")
+	}
+	if !strings.Contains(body, `name="name" value="short"`) || strings.Contains(body, `name="name" value="threshold"`) {
+		t.Fatal("the unreadable row was not distinguished from the editable row")
+	}
+}
+
+// An error from Save does not establish whether the store applied the write.
+func TestSettingScreenReportsUnconfirmedSaveOutcome(t *testing.T) {
+	const marker = "synthetic-private-save-detail"
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(oldWriter) })
+	for _, applied := range []bool{false, true} {
+		name := "before-write"
+		if applied {
+			name = "after-write"
+		}
+		t.Run(name, func(t *testing.T) {
+			current := "old"
+			writes := 0
+			store := settingmaint.StoreFunc{
+				SaveFunc: func(_ core.CanonicalID, _ string, value string) error {
+					writes++
+					if applied {
+						current = value
+					}
+					return errors.New(marker)
+				},
+				CurrentFunc: func(_ core.CanonicalID, name string) (string, bool, error) {
+					if name == "short" {
+						return current, true, nil
+					}
+					return "", false, nil
+				},
+			}
+			server := screenServer(t, store)
+			form := url.Values{"name": {"short"}, "value": {"new"}}
+			request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, request)
+			body := recorder.Body.String()
+			if recorder.Code != http.StatusInternalServerError || !strings.Contains(body, "保存結果を確認できませんでした") || strings.Contains(body, "保存されていません") || strings.Contains(body, "保存しました") {
+				t.Fatalf("unconfirmed save response: status=%d", recorder.Code)
+			}
+			want := "old"
+			if applied {
+				want = "new"
+			}
+			if writes != 1 || current != want || !strings.Contains(body, `value="`+want+`"`) {
+				t.Fatal("current value or write count differs from independent expectation")
+			}
+			if strings.Contains(body, marker) || strings.Contains(logs.String(), marker) {
+				t.Fatal("save failure details were disclosed")
+			}
+		})
+	}
+}
+
 // A store-less deployment renders the screen read-only: the rows are visible,
 // the forms are gone, and a POST states that nothing was saved.
 func TestSettingScreenWithoutAStoreIsReadOnly(t *testing.T) {
@@ -181,6 +268,14 @@ func TestSettingScreenWithoutAStoreIsReadOnly(t *testing.T) {
 	body := recorder.Body.String()
 	if !strings.Contains(body, "閲覧のみ") {
 		t.Fatalf("body=%q does not state the read-only mode", body)
+	}
+	for _, fragment := range []string{"short", "threshold", "api_key", "在庫が足りません", "（未取得）"} {
+		if !strings.Contains(body, fragment) {
+			t.Fatalf("read-only screen lacks %q", fragment)
+		}
+	}
+	if strings.Contains(body, "（未設定）") {
+		t.Fatal("the screen treated an unobserved store as a missing row")
 	}
 	// No form is rendered, because saving would be a lie.
 	if strings.Contains(body, "<form") {
