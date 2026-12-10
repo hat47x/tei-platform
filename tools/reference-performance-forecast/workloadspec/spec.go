@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -342,6 +343,23 @@ func (r *Receipt) Validate() error {
 		if err := r.Join.Validate(); err != nil {
 			return fmt.Errorf("receipt join: %w", err)
 		}
+		// The receipt's own run identity must agree with any declared join:
+		// a join naming a different run would attach provenance from another
+		// execution.
+		if r.Join.RunID != "" && r.Join.RunID != r.RunID {
+			return fmt.Errorf("receipt run_id %q does not match join run_id %q", r.RunID, r.Join.RunID)
+		}
+	}
+	if r.Concern != nil {
+		if err := r.Concern.Validate(); err != nil {
+			return fmt.Errorf("receipt concern: %w", err)
+		}
+		if r.Concern.Join.RunID != "" && r.Concern.Join.RunID != r.RunID {
+			return fmt.Errorf("receipt run_id %q does not match concern run_id %q", r.RunID, r.Concern.Join.RunID)
+		}
+		if r.Concern.Join.Attempt == 0 && len(r.Concern.Records) > 0 {
+			return fmt.Errorf("receipt %s carries concern records without an attempt identity", r.RunID)
+		}
 	}
 	if r.Concern != nil {
 		if err := r.Concern.Validate(); err != nil {
@@ -386,7 +404,10 @@ func (r *Receipt) Validate() error {
 		if !AllowedMeasurementMethods[tm.Method] {
 			return fmt.Errorf("receipt %s target %q has unaccepted method %q", r.RunID, target, tm.Method)
 		}
-		value, _ := r.Outcome.TargetValue(target)
+		value, ok := r.Outcome.TargetValue(target)
+		if !ok {
+			return fmt.Errorf("receipt %s target %q is declared in measured_targets but its numeric field is absent or null; absence is unknown, not a measured zero", r.RunID, target)
+		}
 		if value < 0 {
 			return fmt.Errorf("receipt %s target %q is negative", r.RunID, target)
 		}
@@ -426,6 +447,9 @@ func AttachConcern(r *Receipt, b *ConcernBinding) error {
 	if b.Join.RunID == "" {
 		return fmt.Errorf("concern binding has no run_id; it cannot be attached as this receipt's identity (use related-only handling)")
 	}
+	if b.Join.Attempt == 0 {
+		return fmt.Errorf("concern binding has no attempt; an operation attempt cannot be inferred from an operation name")
+	}
 	if r.Join == nil {
 		return fmt.Errorf("receipt has no measured run identity; refusing to copy concern identity onto it")
 	}
@@ -440,7 +464,10 @@ func AttachConcern(r *Receipt, b *ConcernBinding) error {
 	return nil
 }
 
-// LoadJSON decodes a JSON file into out.
+// LoadJSON decodes a JSON file into out. For Receipts it additionally checks
+// that every target declared in measured_targets has a numeric field actually
+// present in the JSON document: Go's zero values turn an omitted or null field
+// into 0, which would silently turn "unmeasured" into "measured zero".
 func LoadJSON(path string, out any) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -448,6 +475,57 @@ func LoadJSON(path string, out any) error {
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("decode %s: %w", path, err)
+	}
+	if receipt, isReceipt := out.(*Receipt); isReceipt {
+		if err := checkMeasuredFieldsPresent(raw, *receipt); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// jsonFieldPresent reports whether the JSON document carries the numeric field
+// for target with an actual value (not absent, not null).
+func jsonFieldPresent(raw []byte, field string) bool {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	outcomeRaw, ok := doc["outcome"]
+	if !ok {
+		return false
+	}
+	var outcome map[string]json.RawMessage
+	if err := json.Unmarshal(outcomeRaw, &outcome); err != nil {
+		return false
+	}
+	valueRaw, ok := outcome[field]
+	if !ok {
+		return false
+	}
+	var value float64
+	return json.Unmarshal(valueRaw, &value) == nil
+}
+
+// outcomeJSONField maps a target to its Outcome JSON field.
+var outcomeJSONField = map[string]string{
+	TargetWallMS:  "wall_ms",
+	TargetCPUMS:   "cpu_ms",
+	TargetPeakRSS: "peak_rss_mb",
+	TargetReadMB:  "logical_read_mb",
+	TargetWriteMB: "logical_write_mb",
+	TargetTempMB:  "logical_temp_mb",
+}
+
+func checkMeasuredFieldsPresent(raw []byte, r Receipt) error {
+	for _, target := range r.Outcome.MeasuredTargets {
+		field, ok := outcomeJSONField[target]
+		if !ok {
+			continue
+		}
+		if !jsonFieldPresent(raw, field) {
+			return fmt.Errorf("receipt %s declares %q as measured but the JSON field %q is absent or null; declare it in measured_targets only when it was measured", r.RunID, target, field)
+		}
 	}
 	return nil
 }
@@ -633,14 +711,33 @@ func EnvironmentFingerprint(r *Receipt) string {
 	if r == nil {
 		return ""
 	}
+	// Per-target unit/method/boundary is part of the measurement identity:
+	// "process wall clock, minimum over rounds" and "startup-inclusive wall"
+	// are different measurements of the same run.
+	targets := make([]string, 0, len(r.Outcome.Measurement.Targets))
+	for name := range r.Outcome.Measurement.Targets {
+		targets = append(targets, name)
+	}
+	sort.Strings(targets)
+	type envBound struct {
+		Unit     string `json:"unit"`
+		Method   string `json:"method"`
+		Boundary string `json:"boundary"`
+	}
+	perTarget := map[string]envBound{}
+	for _, name := range targets {
+		tm := r.Outcome.Measurement.Targets[name]
+		perTarget[name] = envBound{tm.Unit, tm.Method, tm.Boundary}
+	}
 	canonical := struct {
-		MachineID string `json:"machine_id"`
-		Method    string `json:"method"`
-		OS        string `json:"os"`
-		Arch      string `json:"arch"`
-		CPUCount  int    `json:"cpu_count"`
+		MachineID string              `json:"machine_id"`
+		Method    string              `json:"method"`
+		OS        string              `json:"os"`
+		Arch      string              `json:"arch"`
+		CPUCount  int                 `json:"cpu_count"`
+		Targets   map[string]envBound `json:"targets"`
 	}{r.MachineID, r.Outcome.Measurement.Method, r.Outcome.Measurement.OS,
-		r.Outcome.Measurement.Arch, r.Outcome.Measurement.CPUCount}
+		r.Outcome.Measurement.Arch, r.Outcome.Measurement.CPUCount, perTarget}
 	raw, err := json.Marshal(canonical)
 	if err != nil {
 		return ""
