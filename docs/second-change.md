@@ -81,10 +81,13 @@
   # 実装の選択は作業領域に書く（examples/stock-ledgerと同じ分担）。
   cp "$settings" "$settings.second-next" || exit 1
   printf '  - operator: sales.non_negative\n    use: tei.number.non-negative\n' >> "$settings.second-next" || exit 1
-  # 全部そろってから、3つを入れ替える。
-  mv "$application.second-next" "$application"
-  mv "$settings.second-next" "$settings"
-  mv "$rule.second-next" "$rule"
+  # 全部そろってから、3つを入れ替える。失敗後の置換は行わない。
+  if ! mv "$application.second-next" "$application" ||
+     ! mv "$settings.second-next" "$settings" ||
+     ! mv "$rule.second-next" "$rule"; then
+    printf 'ファイルの入れ替えに失敗しました。一部が書き換わっている可能性があります。手順2へ進まず、新しい作業領域で初回手順1〜4からやり直してください。\n' >&2
+    exit 1
+  fi
 )
 ```
 
@@ -111,7 +114,7 @@ rule sales.order_line.unit_price_non_negative:
 
 正→負でないは、種別の言葉の書き換えでは表せない。`positive`という種別は「0より大きい」であり、「0以上」の種別は出荷していない。0を許す規則は、**Operatorの宣言と実装の選択**で表す。例の表は0の答えを`satisfied`へ書き換え、負の行を`not-satisfied`として加える。例が古いままだと、`tei validate`が規則と例の食い違いを診断する。
 
-書き換えは3つの変更をすべて`.second-next`に写してから入れ替える。途中で失敗した場合、**作業領域の3ファイルは書き換え前に戻ったまま**で、`.second-next`は後片付けで消える（`trap`）。Applicationの登録行が0件・2件だった場合も同じで、その場合はApplicationを変更しない。書き換え済みの作業領域は、この手順が上書きしない。
+書き換えは3つの変更をすべて`.second-next`に写してから入れ替える。入れ替えの準備中に失敗した場合（Applicationの登録行が0件・2件など）は、元の3ファイルを変更しない。入れ替えが始まってから失敗した場合は、**一部だけ書き換わっている可能性がある**。その場で停止してエラーを返すが、既に入れ替えたファイルは元に戻さない。手順2へ進まず、初回手順1〜4で新しい作業領域を用意してからやり直す（同じ検証用DBを使い、手順0を繰り返さない）。`.second-next`は通常の終了時に後片付けする（`trap`）。書き換え済みの作業領域は、この手順が上書きしない。
 
 ## 2. 検査する
 
