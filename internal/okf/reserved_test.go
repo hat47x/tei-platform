@@ -90,6 +90,84 @@ func TestIndexEntryOutsideTheBundleIsObserved(t *testing.T) {
 	}
 }
 
+// Index entries use the same code-aware link recognition and file resolution
+// as ordinary concept bodies. The index still lists only its list items.
+func TestIndexLinksIgnoreCodeAndResolveFragments(t *testing.T) {
+	body := "# Concepts\n\n" +
+		"* [Order](data/order.md) - an ordinary entry\n" +
+		"* [Section](data/order.md#not-verified)\n" +
+		"* [Local](#local:heading)\n" +
+		"* [Remote](https://example.invalid/doc#part)\n" +
+		"* [Missing](data/missing.md#part)\n" +
+		"* [Outside](../outside.md#part)\n" +
+		"\n```md\n* [Example](fenced.md)\n```\n" +
+		"\n* `[Literal](inline.md)`\n" +
+		"\n* ``example\n* [Continuation](multiline.md)``\n" +
+		"\n[Prose](prose.md)\n"
+	bundle := readFixture(t, mutateFixture(t, map[string]string{
+		"index.md": "---\nokf_version: \"0.2\"\n---\n\n" + body,
+	}))
+	if !bundle.Format.Conformant {
+		t.Fatalf("link observations changed format conformance: %+v", bundle.Format.FormatErrors)
+	}
+	if len(bundle.Indexes) != 1 {
+		t.Fatalf("index count = %d", len(bundle.Indexes))
+	}
+	index := bundle.Indexes[0]
+	want := []struct {
+		title, target string
+		resolution    Resolution
+		resolved      string
+	}{
+		{"Order", "data/order.md", ResolutionDocumentRelative, "data/order.md"},
+		{"Section", "data/order.md#not-verified", ResolutionDocumentRelative, "data/order.md"},
+		{"Local", "#local:heading", ResolutionSameDocument, ""},
+		{"Remote", "https://example.invalid/doc#part", ResolutionAbsoluteURL, ""},
+		{"Missing", "data/missing.md#part", ResolutionUnresolved, ""},
+		{"Outside", "../outside.md#part", ResolutionUnresolved, ""},
+	}
+	if len(index.Entries) != len(want) {
+		t.Fatalf("entries = %+v, want %d actual list links", index.Entries, len(want))
+	}
+	for i, w := range want {
+		e := index.Entries[i]
+		if e.Title != w.title || e.Target != w.target || e.Resolution != w.resolution {
+			t.Fatalf("entry %d = %+v, want %+v", i, e, w)
+		}
+		if w.resolved == "" && len(e.Resolved) != 0 ||
+			w.resolved != "" && (len(e.Resolved) != 1 || e.Resolved[0] != w.resolved) {
+			t.Fatalf("entry %d resolved = %v, want %q", i, e.Resolved, w.resolved)
+		}
+		if e.Line != 7+i {
+			t.Fatalf("entry %d line = %d, want %d", i, e.Line, 7+i)
+		}
+	}
+	if index.Entries[0].Description != "an ordinary entry" {
+		t.Fatalf("description = %q", index.Entries[0].Description)
+	}
+	missing, escaping := 0, 0
+	for _, d := range index.Diagnostics {
+		switch d.Code {
+		case CodeIndexEntryTargetMissing:
+			missing++
+		case CodeIndexEntryTargetEscapes:
+			escaping++
+		}
+	}
+	if missing != 1 || escaping != 1 {
+		t.Fatalf("diagnostics = %+v, want one missing and one escaping target", index.Diagnostics)
+	}
+	unresolved := map[string]bool{}
+	for _, ref := range bundle.UnresolvedReferences {
+		if ref.Kind == "index-entry" {
+			unresolved[ref.Raw] = true
+		}
+	}
+	if len(unresolved) != 2 || !unresolved["data/missing.md#part"] || !unresolved["../outside.md#part"] {
+		t.Fatalf("unresolved index references = %v", unresolved)
+	}
+}
+
 // TestLogEntriesAreRead covers section 9's date-grouped shape. The upstream sample
 // bundle carries frontmatter in log.md, so that shape is read and reported rather
 // than rejected.
