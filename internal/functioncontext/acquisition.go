@@ -1,9 +1,9 @@
 package functioncontext
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 
 	"tei/internal/driver"
 	"tei/internal/semantic"
@@ -180,14 +180,23 @@ func declaredKey(declared driver.DeclaredBrowseRelations, columns []Column, rows
 	}
 	seen := map[string]bool{}
 	for _, row := range rows {
-		var parts []string
+		var parts []any
 		for _, i := range index {
 			if row[i].State != StateValue || row[i].Value == nil {
 				return KeyNotCheckable
 			}
-			parts = append(parts, fmt.Sprintf("%s:%v", row[i].State, row[i].Value))
+			switch v := row[i].Value.(type) {
+			case string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+				parts = append(parts, []any{fmt.Sprintf("%T", v), v})
+			default:
+				return KeyNotCheckable
+			}
 		}
-		key := strings.Join(parts, "\x1f")
+		encoded, err := json.Marshal(parts)
+		if err != nil {
+			return KeyNotCheckable
+		}
+		key := string(encoded)
 		if seen[key] {
 			return KeyDuplicate
 		}
