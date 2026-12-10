@@ -1253,6 +1253,15 @@ func main() {
 	// below: that branch serves the shared -workspace/-environment/-plugin-lock
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
+		var graphMaxDepthSet, graphMaxPathsSet bool
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "max-depth":
+				graphMaxDepthSet = true
+			case "max-paths":
+				graphMaxPathsSet = true
+			}
+		})
 		if *graphEditMode {
 			if *graphOperation != "" || *graphFigure != "" || *graphDiagramPath != "" ||
 				*subjectKind != "" || *subjectID != "" || *graphToSubjectKind != "" || *graphToSubjectID != "" ||
@@ -1310,6 +1319,7 @@ func main() {
 			Depth:    graphDepthArg,
 			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+			MaxDepthSet: graphMaxDepthSet, MaxPathsSet: graphMaxPathsSet,
 			Nodes: []string(graphNodes),
 			Scope: *traceScope, DiagramPath: *graphDiagramPath,
 		})
