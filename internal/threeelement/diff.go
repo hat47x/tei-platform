@@ -377,7 +377,10 @@ func equalData(a, b DataElement) bool {
 	// Encoding both sides and comparing the bytes keeps this honest for every
 	// field of the structs without listing each one here, which is what the
 	// removed comment promised.
-	return equalJSON(a.Attributes, b.Attributes) && equalJSON(a.Relations, b.Relations)
+	return equalJSON(a.Attributes, b.Attributes) && equalJSON(a.Relations, b.Relations) &&
+		a.Table == b.Table &&
+		(len(a.UniqueConstraints) == 0 && len(b.UniqueConstraints) == 0 || equalJSON(a.UniqueConstraints, b.UniqueConstraints)) &&
+		(len(a.ForeignKeys) == 0 && len(b.ForeignKeys) == 0 || equalJSON(a.ForeignKeys, b.ForeignKeys))
 }
 
 // dataChangeSummary names the parts of two data elements that differ, rather
@@ -395,8 +398,14 @@ func dataChangeSummary(before, after DataElement) (string, string) {
 		return "compositeKey=" + summarize(before.CompositeKey), "compositeKey=" + summarize(after.CompositeKey)
 	case !equalJSON(before.Attributes, after.Attributes):
 		return "attributes=" + summarize(before.Attributes), "attributes=" + summarize(after.Attributes)
-	default:
+	case !equalJSON(before.Relations, after.Relations):
 		return "relations=" + summarize(before.Relations), "relations=" + summarize(after.Relations)
+	case before.Table != after.Table:
+		return "table=" + before.Table, "table=" + after.Table
+	case !(len(before.UniqueConstraints) == 0 && len(after.UniqueConstraints) == 0) && !equalJSON(before.UniqueConstraints, after.UniqueConstraints):
+		return "uniqueConstraints=" + summarize(before.UniqueConstraints), "uniqueConstraints=" + summarize(after.UniqueConstraints)
+	default:
+		return "foreignKeys=" + summarize(before.ForeignKeys), "foreignKeys=" + summarize(after.ForeignKeys)
 	}
 }
 
