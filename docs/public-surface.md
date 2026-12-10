@@ -12,7 +12,7 @@
 
 | 入口 | 何ができるか | 状態 |
 | --- | --- | --- |
-| `tei` コマンド | 読み取り専用の操作（`validate`・`model catalog`・`inspect`・`trace` など）と、一部の構築・配備操作 | 動く。`tei commands` が読み取り専用の30件を返す |
+| `tei` コマンド | 読み取り専用の操作（`validate`・`model catalog`・`inspect`・`trace` など）と、一部の構築・配備操作 | 動く。`tei commands` で公開している読み取り操作と引数を確認できる |
 | MCP の参照アダプタ | MCP のクライアントから、同じ読み取り操作を呼ぶ | 参照実装（[`tools/reference-mcp-readonly-adapter`](../tools/reference-mcp-readonly-adapter/README.md)）。製品採用は未決定 |
 | 生成される成果物 | TEIの宣言から作る実行ファイル・Web・プラグインのパッケージ | 一部が動く。TEI共通Hostを必要としない構成を目指す。外部でのビルド・保守の確認範囲は成果物によって異なる |
 
@@ -27,9 +27,9 @@ go build -o tei ./cmd/tei
 ./tei validate -workspace reference/workspace -json
 ```
 
-`tei commands` は**すべてのコマンドの一覧ではありません**。`"scope": "selected-read-only-commands"` と表示され、読み取り専用として選んだ30件を返します。この30件は `model catalog` のようにサブコマンドを数えるため、最上位のコマンド名としては25種類です。`usage:` の行が並べる66件のうち、44件はこの一覧に現れません（`deployment-*`・`self-build`・`three-element`・`scenario` など）。
+`tei commands` は**すべてのコマンドの一覧ではありません**。`scope` が `selected-read-only-commands` の場合は、読み取り専用として公開している操作の一覧です。全体のコマンド名は `tei -h` で、各コマンドの引数は `tei <command> -h` で確認してください。
 
-`-h` を付けたサブコマンドは usage を標準出力へ出して終了コード0を返します（例：`tei validate -h`）。ただし `tei -h` と `tei help` は**全体のヘルプを出さず**、`unknown command` で終了コード2になります（[#6612](https://github.com/hat47x/tei-platform/issues/6612)）。
+`tei -h` と `tei help` は全体のヘルプを標準出力へ出して終了コード0を返します（[#6612](https://github.com/hat47x/tei-platform/issues/6612)）。新しい作業領域を作る場合は `tei init -h` を参照してください。
 
 ## 自分のプログラムから使う
 
@@ -50,7 +50,7 @@ TEIの共通Hostなしで実行できること、生成したソースを別の�
 ## よくある誤解
 
 - **「`core/` が公開パッケージだ」**: `core/` は `internal/` の外にありますが、外部向けの安定した API として設計されたものではありません。互換性の約束もありません。
-- **「`tei commands` が全機能の一覧だ」**: 読み取り専用の30件です。書き込みを伴う操作や、製品到達点に無い操作は載りません。
+- **「`tei commands` が全機能の一覧だ」**: 読み取り専用として公開している操作の一覧です。`effect: "read-only"` は正本の意味を変更しないことを示しますが、ファイルを一切書かないという意味ではありません。ファイルへの書き込みを避けるには `writeFlags` も確認してください。読み取り専用であることは、外部への情報開示が許可されていることを意味しません。
 - **「MCP アダプタが製品の入口だ」**: 参照実装です。`internal/operations` を CLI と同じ形で呼ぶ薄い層で、第二の解釈や権限モデルを作りません。
 - **「生成物を使うにはTEIが必要だ」**: TEIの共通Hostを前提としないことが設計方針です。外部でのビルド・保守の確認範囲は上記のとおりです。
 
