@@ -158,6 +158,7 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 
 **この段階は実行例がある**：[`examples/legacy-java-adoption/`](../../examples/legacy-java-adoption/README.md) の `generation_test.go` が、宣言からJavaターゲットを生成し、既存の検査と同じfixtureで一致を確かめる（Javaは動く。Temurin 11.0.20.1）。生成器が解釈する範囲は、この例では種別 `positive` と型 `std.integer` の一つであり、範囲外の意味は黙って生成しない。
 
+**残る隙間（他の担当との境界）**：種別 `relation-unique`（Relation とそのtarget側Attribute を参照する）は、例の単一Attributeの生成器の形に収まらない。その生成は、規則機械（決定表・typed predicates）の担当が機械の形を確定させてからの課題であり、本設計は受け入れ側（生成ターゲットへの写し方と、比較期間の継続）を先に確かめた段階である。生成器の範囲を広げる仕事は、範囲外の意味を黙って生成しないという第1手順の守りを壊さない形で、規則機械の確定後に行う。
 #### 5.4.2 E2の実IDE経由の適用の設計（設計・未検証）
 
 CLI入口（`tei rename-plan -apply`）は動いた。実IDE経由の適用は、**サーバは書かず、エディタが書く**形で設計する。これはLSPの自然な流れであり、TEIの原則（元のSourceと編集位置を保持する）と一致する。
@@ -225,6 +226,7 @@ public sealed record TeiFailure(
 - **動く（D0、判定の中身）**：`decision` が、**その操作が決めたこと**をboundary自身の言葉で運ぶ。capabilityが宣言して適用した効果（`effectKind`・`effectData`）と、独立観測の確認（`persistence`）。**デバッガのスタック相当は、フレームとその変更を示すものであり、これはStepごとのそれである。** リクエストで失敗したStepは決定を持たず、それは「決定なし」であり「決定不明」ではない。
 - **動く（E3、委譲）**：`examples/legacy-java-adoption/delegation_test.go` が、§5.5の委譲方式を確かめる。検査をCapability・Pattern・RunPlanとして宣言し、呼出しをTEIのコマンド境界（`RunPlanThroughCommands`）へ変え、**判定の中身は既存のlegacy Javaへの委譲として残す**（`delegatingJavaExecutor`）。比較期間の記録は実行記録へ書き（読んだ入力は型付き）、観測が読んで一致を返す。語彙の写し（`not-satisfied`→`not_satisfied`）はadapterが運ぶ。
 - **動く（E3、生成）**：`examples/legacy-java-adoption/generation_test.go` が、§5.6の生成方式を確かめる。宣言からJavaターゲットを生成し（生成器が解釈するのは種別 `positive` と型 `std.integer` のみ）、既存の検査と同じfixtureで一致を確かめる：生成ターゲットの答えが、明記された業務規則と、直接既存コードを呼んだ答えの、両方と一致する。生成物は DO NOT EDIT であり、一時ディレクトリへ出される（リポジトリは書かない）。
+- **隙間（生成器の範囲）**：種別 `relation-unique` はRelationとtarget側Attributeを参照するため、例の単一Attributeの生成器の形に収まらない。その生成は規則機械（決定表・typed predicates）の確定後の課題であり、受け入れ側（写し方と比較期間）はこの例で確かめた。
 - **動く（E3、C#の検収）**：`csharpverify_test.go` が、§5.4の三つを確かめる。`TeiFailure.cs` が、Java側と同じ四軸・同じwire名・同じ二つの不変条件を持つC#のレコードである（§5.4.1 の設計どおり）。5つのcase（正当な形2つ、不正な形2つ、効果確定の技術障害1つ）とwire名の一致を実行で確かめ、`ALL-CASES-OK` を出す。.NET SDKが無い環境ではスキップする。
 - **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）。
 
