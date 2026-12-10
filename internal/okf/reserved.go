@@ -64,15 +64,23 @@ func buildIndex(doc rawDoc) Index {
 		}
 	}
 
-	index.Entries = indexEntries(doc.path, parsed.Body, parsed.BodyStartLine)
+	index.Entries = indexEntries(parsed.Body, parsed.BodyStartLine, doc.body.Links)
 	return index
 }
 
 // indexEntries reads the `* [Title](target) - description` items of an index body.
 // Entries outside that shape are ignored rather than reported: section 8 says entries
 // SHOULD, not MUST, carry a description, and producers format their own prose.
-func indexEntries(pathName, body string, firstLine int) []IndexEntry {
+// Use the already scanned links so fenced examples and code spans are not
+// mistaken for index entries, with the same link recognition as concept bodies.
+func indexEntries(body string, firstLine int, links []bodyLink) []IndexEntry {
 	entries := []IndexEntry{}
+	firstLinkByLine := make(map[int]bodyLink, len(links))
+	for _, link := range links {
+		if _, exists := firstLinkByLine[link.Line]; !exists {
+			firstLinkByLine[link.Line] = link
+		}
+	}
 	lines := splitLines(body)
 	for i, raw := range lines {
 		lineNumber := firstLine + i
@@ -81,11 +89,10 @@ func indexEntries(pathName, body string, firstLine int) []IndexEntry {
 			continue
 		}
 		item := strings.TrimSpace(trimmed[2:])
-		links := linksInLine(item, lineNumber)
-		if len(links) == 0 {
+		link, exists := firstLinkByLine[lineNumber]
+		if !exists {
 			continue
 		}
-		link := links[0]
 		entry := IndexEntry{
 			Title:  link.Text,
 			Target: link.Target,
@@ -105,11 +112,14 @@ func indexEntries(pathName, body string, firstLine int) []IndexEntry {
 func resolveIndexEntries(index *Index, existed func(string) bool) {
 	for i := range index.Entries {
 		entry := &index.Entries[i]
-		ref := resolveTarget(index.Path, entry.Target, "index-entry", entry.Line, existed)
+		// An index entry is also a Markdown link. Resolve its file destination
+		// exactly as a body link, without asserting that a fragment exists.
+		ref := resolveBodyLink(index.Path, bodyLink{Target: entry.Target, Line: entry.Line}, existed)
+		targetPath, _, _ := strings.Cut(entry.Target, "#")
 		entry.Resolution = ref.Resolution
 		entry.Resolved = ref.Resolved
 		switch {
-		case escapesBundle(index.Path, entry.Target):
+		case escapesBundle(index.Path, targetPath):
 			index.Diagnostics = append(index.Diagnostics, Diagnostic{
 				Code:     CodeIndexEntryTargetEscapes,
 				Severity: SeverityWarning,
