@@ -1,4 +1,4 @@
-# TEIのビジネスルール分析・決定表統合（設計候補）
+﻿# TEIのビジネスルール分析・決定表統合（設計候補）
 
 - 状態：**一般Decision Analysisは未採用の横断設計**。限定的な製品実装として、内蔵Markdown Rule Reader→型付きValidation→Go判断処理生成→通常`tei self-build`による実Binary生成・実行まで進展した。ただし正式な生成元束縛、一般Unique決定表、公開Function→実Provider、Studio Stage1→Stage2は別資格。現在の実装・優先順位は§47〜49を参照。
 - 役割：BRMSの有用な機能を、TEI既存のData Script／Validation／Derivation／Operator／Function／Graph／コード生成へ重ねる横断案。新しい製品要件、Gate、Runtime、権限、Canonical schemaを採用する文書ではない。
@@ -2253,7 +2253,7 @@ if <条件> {
 
 - 二つの評価器を一つに統合していない。**同じ意味の正本は今も二つある。**
 - この試験が通ることは、両方の評価器が業務として正しいことでも、Ownerが受理したことでもない。両方がこのファイルの読みと一致することを言うだけである。
-- 実PostgreSQL の行に対して `first` を流す試験は、まだ無い（第75.6節と同じ）。
+- 実PostgreSQL の行に対して `first` を流す試験は、~~まだ無い~~ **2026-12-10 実走で確かめた**（PR #8354、`TestFirstPolicyAnswersItsEarliestRowOnRealPostgres`、PASS 34.26s。重なりのある二つの行 `0 ..` と `0 ..< 5` を持つ `first` の表を実DBの行で当て、最も早い行が答え両方の当たり行が `rows` に報告されることを確かめた）。
 - 適合試験は表と記録を**合成した**ものである。実DBから来た行の値・NULL・未読の扱いをそのまま通したわけではない。
 ## 77. `first` の表を、実DBから読んだ行へ当てる（2026-12-07、試験だけ）
 
@@ -2287,9 +2287,9 @@ seedのD2は、allocation が `1` と `1` の二行を持つ。二行とも当�
 
 ### 77.4 主張しないこと
 
-- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから `first` の表を流すことは、まだ確かめていない。
+- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから `first` の表を流すことは、~~まだ確かめていない~~ **2026-12-10 実走で確かめた**。browse-read-postgres CI が `TestFirstPolicyAnswersItsEarliestRowOnRealPostgres` を名指しで走らせ、PR #8354 のCIで緑になった。
 
-> **2026-12-09 実走追記**：順序つき決定の**実PostgreSQLでの実走**を手元で確認した。契約のDB名（`tei_browse_read_e2e`）の使い捨てPostgreSQLへ `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定し、`TestOrderedDecisionIsAppliedToSerializedRows`（第89節、#7774 が main に入れた実PostgreSQLの試験）が **PASS（7.78s）**。前段の band が後段の答えへ渡ることを、手元の実PostgreSQL 17.12 で確かめた。CI の postgres-suites でも同じ試験が名指しで走る。**ただしこの試験の表は `unique` であり、`first` の表の実PostgreSQL走行は、まだ確かめていない。**
+> **2026-12-09 実走追記**：順序つき決定の**実PostgreSQLでの実走**を手元で確認した。契約のDB名（`tei_browse_read_e2e`）の使い捨てPostgreSQLへ `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定し、`TestOrderedDecisionIsAppliedToSerializedRows`（第89節、#7774 が main に入れた実PostgreSQLの試験）が **PASS（7.78s）**。前段の band が後段の答えへ渡ることを、手元の実PostgreSQL 17.12 で確かめた。CI の postgres-suites でも同じ試験が名指しで走る。**この試験の表は `unique` であったが、`first` の表の実PostgreSQL走行も 2026-12-10 に実走で確かめた**（PR #8354、`TestFirstPolicyAnswersItsEarliestRowOnRealPostgres`、PASS 34.26s。重なりのある行で最も早い行が答え、`rows` に全当たり行が報告される）。
 - `tei view` の行別表示（第65節）に `first` の答えが出ることは、この実走では確かめていない。
 - `first` の表の重なりが解析で指摘され続けることは変わらない（第71.3節）。実DBで答えが出ることは、表に問題が無いことを意味しない。
 - `first` が重なりを許すことは、その表が業務として正しいことでも、Ownerが受理したことでもない。
@@ -2678,7 +2678,7 @@ verdict says lowerable=true but the generator lowered=false
 - 順序つきの決定を**実DBの行で決められるようにしたわけではない。** 決められないことを告げるようにしただけである。
 - この報告は**決定が当たらなかった**ことを言う。当たったかどうかは分かっていない。
 - ~~HTML 形式には載せていない。~~ **第85節で接続した。** この節を書いた時点では JSON とテキストだけだった。
-- 実PostgreSQL の行で新しい欄が出ることは、まだ確かめていない（合成した `Detail` を作れないため、理由の組み立てを純粋関数として固定した）。
+- 実PostgreSQL の行で新しい欄が出ることは、~~まだ確かめていない~~ **2026-12-10 実走で確かめた**（PR #8354、`TestNotAppliedDecisionIsReportedOnRealPostgresRows`、PASS 18.12s。行が持たない入力 `region` を読む表を実DB読みに足し、`decisionNotApplied[]` に operator・input と `do not carry the input` の理由が出ること、`fed by the earlier decision` の理由と混ざらないこと、他の決定（順序つき・`first`）が同じ行で当たり続けることを確かめた）。
 
 ## 85. 順序の先の答えを、実DBから読んだ行へ渡す（2026-12-08、試験だけ）
 
