@@ -145,6 +145,30 @@ func TestSettingScreenNeverStoresASecret(t *testing.T) {
 	}
 }
 
+// A previously supplied secret must not be rendered in a GET or a POST response.
+func TestSettingScreenNeverDisclosesAStoredSecret(t *testing.T) {
+	const secret = "synthetic-stored-secret"
+	store := &screenMemoryStore{values: map[string]string{"api_key": secret}}
+	server := screenServer(t, store)
+	form := url.Values{"name": {"short"}, "value": {"updated"}}
+	post := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil),
+		post,
+	} {
+		recorder := httptest.NewRecorder()
+		server.handleSettingMaintenance(recorder, request)
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusOK || strings.Contains(body, secret) || !strings.Contains(body, "設定済み・非開示") {
+			t.Fatalf("%s: secret presence or non-disclosure contract failed (status=%d)", request.Method, recorder.Code)
+		}
+	}
+	if store.values["api_key"] != secret {
+		t.Fatal("the unrelated save changed the stored secret")
+	}
+}
+
 // A store-less deployment renders the screen read-only: the rows are visible,
 // the forms are gone, and a POST states that nothing was saved.
 func TestSettingScreenWithoutAStoreIsReadOnly(t *testing.T) {
