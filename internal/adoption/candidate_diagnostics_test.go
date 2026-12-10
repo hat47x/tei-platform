@@ -138,25 +138,78 @@ func TestAModelledTableCarriesNoCandidateDiagnostics(t *testing.T) {
 }
 
 func TestAdoptionPlanRetainsObservedTablesWhenCandidateIdentitiesCollide(t *testing.T) {
+	world := worldWithAdoptedCustomer()
 	snapshot := physical.SchemaSnapshot{
-		Database: "sales_core",
-		Tables: []physical.Table{
-			{Schema: "a", Name: "b_c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
-			{Schema: "a_b", Name: "c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
-			{Schema: "public", Name: "invoice", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
-		},
+		Database:    "sales_core",
+		CapturedAt:  "2026-11-11T00:00:00Z",
+		Fingerprint: "observed-fp",
+		Tables: []physical.Table{{
+			Schema: "public", Name: "customers",
+			Columns: []physical.Column{
+				{Name: "customer_id", PhysicalType: "INTEGER", Nullable: false, Ordinal: 1},
+				{Name: "customer_name", PhysicalType: "TEXT", Nullable: false, Ordinal: 2},
+			},
+			PrimaryKey: []string{"customer_id"},
+		}},
 	}
-	plan := adoption.Build(ir.World{}, snapshot)
-	if len(plan.Tables) != 3 {
-		t.Fatalf("tables=%d, want all three observed tables", len(plan.Tables))
+	baseline := adoption.Build(world, snapshot)
+	if len(baseline.Tables) != 1 || baseline.Tables[0].State != adoption.CoverageModelled {
+		t.Fatalf("baseline=%+v, want modelled customers", baseline.Tables)
 	}
+	snapshot.Tables = append(snapshot.Tables,
+		physical.Table{Schema: "a", Name: "b_c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+		physical.Table{Schema: "a_b", Name: "c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+		physical.Table{Schema: "public", Name: "invoice", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+	)
+	plan := adoption.Build(world, snapshot)
+	if len(plan.Tables) != 4 {
+		t.Fatalf("tables=%d, want all four observed tables", len(plan.Tables))
+	}
+	states := map[string]adoption.CoverageState{}
 	for _, row := range plan.Tables {
-		if row.CandidateData != "" || row.State != adoption.CoverageUnexplained {
-			t.Fatalf("row=%+v, want no candidate", row)
+		wantState := adoption.CoverageUnexplained
+		if row.Table == "public.customers" {
+			wantState = adoption.CoverageModelled
+			if row.Mapping != "public_customers_mapping" || row.SemanticData != "public_customers" ||
+				len(row.AcceptedCandidateKeys) != 1 || row.AcceptedCandidateKeys[0] != "public_customers_key" ||
+				len(row.MissingInCatalog) != 0 || row.NextStep != adoption.StepNone {
+				t.Fatalf("adopted customer mapping changed: %+v", row)
+			}
+		}
+		if row.CandidateData != "" || row.State != wantState {
+			t.Fatalf("row=%+v, want state %s and no candidate", row, wantState)
+		}
+		states[row.Table] = row.State
+		reasons := strings.Join(row.Reasons, " ")
+		if !strings.Contains(reasons, "candidate projection refused:") ||
+			!strings.Contains(reasons, "a.b_c") || !strings.Contains(reasons, "a_b.c") {
+			t.Fatalf("reasons=%v, want candidate failure and both conflicting physical names", row.Reasons)
+		}
+	}
+	if states["public.customers"] != adoption.CoverageModelled {
+		t.Fatal("adopted customers table disappeared")
+	}
+	report := adoption.BuildModelCandidate(world, snapshot)
+	if len(report.Tables) != 4 || report.Totals.Projected != 0 || report.Totals.NotProjected != 4 {
+		t.Fatalf("report=%+v, want all observed tables and no projected candidates", report)
+	}
+	if report.CapturedAt != snapshot.CapturedAt || report.ObservedFingerprint != snapshot.Fingerprint ||
+		report.Provenance.CapturedAt != snapshot.CapturedAt || report.Provenance.ContentFingerprint == "" {
+		t.Fatalf("observation provenance lost: %+v", report)
+	}
+	for _, row := range report.Tables {
+		wantState, ok := states[row.Table]
+		if !ok || row.State != wantState || row.Data != nil || row.CandidateData != "" {
+			t.Fatalf("candidate row=%+v, want matching plan state and no projected Data", row)
 		}
 		reasons := strings.Join(row.Reasons, " ")
-		if !strings.Contains(reasons, "a.b_c") || !strings.Contains(reasons, "a_b.c") {
-			t.Fatalf("reasons=%v, want both conflicting physical names", row.Reasons)
+		if !strings.Contains(reasons, "candidate projection refused:") ||
+			!strings.Contains(reasons, "a.b_c") || !strings.Contains(reasons, "a_b.c") {
+			t.Fatalf("candidate reasons=%v, want the same projection refusal", row.Reasons)
 		}
+		delete(states, row.Table)
+	}
+	if len(states) != 0 {
+		t.Fatalf("missing observed tables: %v", states)
 	}
 }
