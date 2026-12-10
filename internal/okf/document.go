@@ -12,6 +12,9 @@ type bodyLink struct {
 	Target string `json:"target"`
 	// Line is the 1-based line inside the document.
 	Line int `json:"line"`
+	// endByte is the byte immediately after the link on its original line.
+	// It is only used internally to associate an index description with this link.
+	endByte int
 	// ref is the Reader's resolution against the whole bundle file set, set once
 	// every file is known; the projection reuses it instead of resolving again.
 	ref ResolvedRef
@@ -188,9 +191,10 @@ func linksIn(line, masked string, lineNumber int) []bodyLink {
 		}
 		labelStart += offset
 		out = append(out, bodyLink{
-			Text:   unescapeMarkdownText(line[labelStart+1 : openAt]),
-			Target: normalizeLinkTarget(line[openAt+2 : openAt+2+closeAt]),
-			Line:   lineNumber,
+			Text:    unescapeMarkdownText(line[labelStart+1 : openAt]),
+			Target:  normalizeLinkTarget(line[openAt+2 : openAt+2+closeAt]),
+			Line:    lineNumber,
+			endByte: next,
 		})
 		offset = next
 	}

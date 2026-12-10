@@ -2,7 +2,6 @@ package studiohost
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"tei/internal/core"
@@ -134,7 +133,6 @@ func (h *ReadOnly) StoredDerivedDigest(workspaceID, applicationID, operationID, 
 			"the derived operation declares no execution binding; no capability is wired to it",
 		)}
 	}
-	fmt.Printf("DEBUG digest read: binding=%q app=%q key=%q\n", named.Binding, trimmedApplication, trimmedKey)
 	digest, err := resolver.StoredDigest(context.Background(), core.CanonicalID(named.Binding), trimmedKey)
 	if err != nil {
 		return DigestResponse{Failure: businessRejection(

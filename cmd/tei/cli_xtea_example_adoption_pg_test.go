@@ -131,15 +131,19 @@ func TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase(t *testing.T) {
 		return adoption.Build(loaded.World, snapshot)
 	}
 
-	stateOf := func(t *testing.T, plan adoption.Plan, table string) adoption.CoverageState {
+	rowOf := func(t *testing.T, plan adoption.Plan, table string) adoption.TableAdoption {
 		t.Helper()
 		for _, row := range plan.Tables {
 			if row.Table == table {
-				return row.State
+				return row
 			}
 		}
 		t.Fatalf("the plan has no row for %s: %+v", table, plan.Tables)
-		return ""
+		return adoption.TableAdoption{}
+	}
+	stateOf := func(t *testing.T, plan adoption.Plan, table string) adoption.CoverageState {
+		t.Helper()
+		return rowOf(t, plan, table).State
 	}
 
 	plan := introspect(t)
@@ -150,12 +154,35 @@ func TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase(t *testing.T) {
 		t.Fatalf("xtea_order_lines is %q, want modelled", got)
 	}
 
-	// The schema moved: a column TEI's declaration does not know exists. TEI's
-	// own declaration is now stale, and the plan must say so per table.
+	// A column the declaration does not know is a fact about the table, not
+	// drift: #6964 C2 defines drift as a declared column the catalog lacks, and
+	// lists an observed column the Mapping does not claim in unmappedInMapping.
+	// The plan must record the fact per table without calling the declaration
+	// stale.
 	exec(`alter table public.xtea_orders add column drift_probe text`)
 	plan = introspect(t)
-	if got := stateOf(t, plan, "public.xtea_orders"); got != adoption.CoverageMappedWithDrift {
-		t.Fatalf("after the schema moved, xtea_orders is %q, want mapped-with-drift", got)
+	withExtra := rowOf(t, plan, "public.xtea_orders")
+	if withExtra.State != adoption.CoverageModelled {
+		t.Fatalf("after an observed column was added, xtea_orders is %q, want modelled (drift is a declared column missing from the catalog)", withExtra.State)
+	}
+	if len(withExtra.UnmappedInMapping) != 1 || withExtra.UnmappedInMapping[0] != "drift_probe" {
+		t.Fatalf("unmappedInMapping=%v, want [drift_probe]", withExtra.UnmappedInMapping)
+	}
+	if got := stateOf(t, plan, "public.xtea_order_lines"); got != adoption.CoverageModelled {
+		t.Fatalf("the untouched table must stay modelled, got %q", got)
+	}
+
+	// True drift: a declared column the catalog no longer has. That is the
+	// direction the declaration failed to honour, and the plan must say so for
+	// the table while leaving the other one alone.
+	exec(`alter table public.xtea_orders drop column status`)
+	plan = introspect(t)
+	missing := rowOf(t, plan, "public.xtea_orders")
+	if missing.State != adoption.CoverageMappedWithDrift {
+		t.Fatalf("after a declared column was dropped, xtea_orders is %q, want mapped-with-drift", missing.State)
+	}
+	if len(missing.MissingInCatalog) != 1 || missing.MissingInCatalog[0] != "status" {
+		t.Fatalf("missingInCatalog=%v, want [status]", missing.MissingInCatalog)
 	}
 	if got := stateOf(t, plan, "public.xtea_order_lines"); got != adoption.CoverageModelled {
 		t.Fatalf("the untouched table must stay modelled, got %q", got)

@@ -564,7 +564,7 @@ jobs:
           # catalog, compared with the declaration, and a delete-action change
           # must be planned and applied. The update-time action has no
           # declaration to compare with, so it is reported as undeclared.
-          go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan|TestTheObservedUpdateActionIsReportedAsUndeclared|TestTheObservedUpdateCascadeIsEnforced' \
+          go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan|TestTheObservedUpdateActionIsReportedAsUndeclared|TestTheObservedUpdateCascadeIsEnforced|TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres' \
             ./internal/database/providers/postgres | tee -a "$log"
           go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint' \
             ./cmd/tei | tee -a "$log"
@@ -759,6 +759,7 @@ jobs:
             'TestPostgresDataExecutorAgainstIsolatedPostgres'
             'TestOnDeletePolicyIsEnforcedByRealPostgres'
             'TestTheObservedDeleteActionIsComparedAndChangedByARealPlan'
+            'TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres'
             'TestTheObservedUpdateActionIsReportedAsUndeclared'
             'TestTheObservedUpdateCascadeIsEnforced'
             'TestCLIAppliesADeclaredEffectToRealPostgres'

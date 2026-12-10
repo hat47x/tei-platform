@@ -85,6 +85,12 @@ type RunRecord struct {
 	// never stands in for the other.
 	RateQuality *QualityResult `json:"rateQuality,omitempty"`
 
+	// DeclaredPlanID and DeclaredPlanRevision bind the attempt to the Batch
+	// declaration the Workspace carries, when it carries one. Empty means the
+	// Workspace declared no Batch: the run used its fixed contract and says so
+	// in Unchecked rather than inventing a declaration.
+	DeclaredPlanID       string `json:"declaredPlanId,omitempty"`
+	DeclaredPlanRevision string `json:"declaredPlanRevision,omitempty"`
 	// Identity is the build identity of the process that ran the slice. It
 	// describes the executable, not the checkout.
 	Identity artifact.CLIBuildIdentity `json:"identity"`

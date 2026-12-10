@@ -56,6 +56,7 @@
 | [`reference-sui-reference-consumer/`](../reference-sui-reference-consumer/) | SUIが返す`tai.reference.sui-document-reference/v0`のenvelopeを検査するread-only consumer。acceptedMeaningの一留、未レビュー本文の保留、同名Card・並行Edge・containment/affiliationのoccurrenceを保つことを確認する（P7、Product APIではない） |
 | [`reference-sui-record-projection/`](../reference-sui-record-projection/) | SUIの reference envelope から、開示判断つきの record 投影を作る read-only 参照（M3・M4・M5）。本文を運ばず、項目×開示先を present/withheld/unknown/not-applicable で返し、Source状態を宣言のまま使う |
 | [`reference-scope-isolation-matrix/`](../reference-scope-isolation-matrix/) | SUI の scope isolation 14経路（ADR-0059 gate 5）を言語非依存の機械可読行列として検査する。経路の網羅・coverage状態・根拠の有無を確かめ、SUI checkout を渡したときは試験名の実在まで照合する（認可の正本ではない） |
+| [`reference-state-machine/`](../reference-state-machine/) | 状態・イベント分野の最初の構造実証。宣言した状態機械に対してイベント列を検証し、宣言されていない遷移・未宣言のイベントを位置付きで拒否する——拒否されたイベントは状態を動かさない。手計算の独立Expectedと照合する。実Provider・実DB・実画面は未実装（#4660 の状態・イベント分野） |
 | [`reference-sui-interaction/`](../reference-sui-interaction/) | 画面操作とApplication Actionの接続例 |
 | [`reference-transform-runtime-engine/`](../reference-transform-runtime-engine/) | 決定的な変換処理の実行例 |
 | [`reference-transform-runtime-engine-build/`](../reference-transform-runtime-engine-build/) | 変換実行基盤の構築確認 |

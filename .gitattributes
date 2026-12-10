@@ -386,3 +386,5 @@
 # Captured REA evidence is a UTF-16LE raw delivery, not a text fixture.
 # The CLI test pins its exact SHA-256 across checkout platforms.
 /cmd/tei/testdata/rea-6.8.0/analysis.json -text
+
+/research/tei-game-domain-probe-2026-12/perf/perfprobe/testdata/*.json -text
