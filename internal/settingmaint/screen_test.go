@@ -95,8 +95,7 @@ func TestScreenRowsShowsCurrentAlongsideTheInitial(t *testing.T) {
 	if rows[0].Initial != "在庫が足りません" {
 		t.Fatalf("initial=%q", rows[0].Initial)
 	}
-	// A setting with no row yet shows found=false: the design's initial value
-	// is still the effective one.
+	// A successful read with no row is not an observation of an initial value.
 	if rows[1].Name != "threshold" || rows[1].Found {
 		t.Fatalf("row[1]=%+v, want not-found", rows[1])
 	}
@@ -160,11 +159,29 @@ func TestScreenRowsReportsAReadErrorPerRow(t *testing.T) {
 		t.Fatalf("errors=%d, want 1", len(errs))
 	}
 	// The other rows still answered.
-	if rows[0].Found {
-		t.Fatalf("row[0]=%+v, want not-found", rows[0])
+	if rows[0].Found || rows[0].ReadFailed {
+		t.Fatalf("row[0]=%+v, want a successful not-found read", rows[0])
+	}
+	if rows[1].Found || !rows[1].ReadFailed || rows[1].Current != "" {
+		t.Fatal("failed read was not distinguished from a missing row")
 	}
 	if !strings.Contains(errs[0].Error(), "locked") {
 		t.Fatalf("error=%q", errs[0])
+	}
+}
+
+func TestScreenRowsWithoutStoreProjectsDeclarations(t *testing.T) {
+	rows, errs := ScreenRows(maintSheet(), nil)
+	if len(errs) != 0 || len(rows) != 3 {
+		t.Fatalf("rows=%d errors=%d", len(rows), len(errs))
+	}
+	if rows[0].Name != "short" || rows[0].Initial != "在庫が足りません" || !rows[1].Required || !rows[2].Secret {
+		t.Fatal("declarations were lost without a store")
+	}
+	for _, row := range rows {
+		if row.Found || row.ReadFailed || row.Current != "" {
+			t.Fatal("a store-less projection claimed a current read")
+		}
 	}
 }
 
