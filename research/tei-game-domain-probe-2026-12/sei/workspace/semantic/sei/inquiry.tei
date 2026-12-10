@@ -1,0 +1,54 @@
+namespace sei
+
+// A fourth genre: SEI inquiry records. Unlike the game domain (actors and
+// ticks), the writing domain (fragments and decisions) and the performance
+// domain (aggregates and budgets), the inquiry domain records an evidence
+// chain: an inquiry question, the sources captured for it, and records that
+// cite those sources. The trio (declaration, rules, independent expectations)
+// has to hold here the way it holds in the other three domains, or the trio is
+// a pattern of those domains rather than a domain-independent pattern.
+//
+// The enumeration sources are the producer's own constants in
+// evaluation/personal-inquiry-decision/dogfood_core.py (RECORD_KINDS and the
+// unresolved status set). The validator rejects anything outside them, so the
+// sets are closed (OPEN_SET_POLICY's option A judgment applies).
+
+type InquiryRecordId from std.identifier
+type SourceId from std.identifier
+
+type RecordKind from std.code values {
+    "observation"
+    "unknown"
+    "conflict"
+    "hypothesis"
+    "recommendation"
+}
+
+type UnresolvedStatus from std.code values {
+    "open"
+    "resolved"
+}
+
+data Source {
+    attribute sourceId type sei.source_id required immutable
+    attribute locator type std.text required
+    attribute capturedAt type std.datetime required
+}
+
+data InquiryRecord {
+    attribute recordId type sei.inquiry_record_id required immutable
+    attribute kind type sei.record_kind required
+    attribute summary type std.text required
+    attribute capturedAt type std.datetime required
+    attribute status type sei.unresolved_status
+}
+
+capability sei.inquiry.declare_source {
+    input source sei.source
+    output sei.source
+}
+
+capability sei.inquiry.record {
+    input record sei.inquiry_record
+    output sei.inquiry_record
+}

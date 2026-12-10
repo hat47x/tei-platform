@@ -1,4 +1,4 @@
-# TEIのビジネスルール分析・決定表統合（設計候補）
+﻿# TEIのビジネスルール分析・決定表統合（設計候補）
 
 - 状態：**一般Decision Analysisは未採用の横断設計**。限定的な製品実装として、内蔵Markdown Rule Reader→型付きValidation→Go判断処理生成→通常`tei self-build`による実Binary生成・実行まで進展した。ただし正式な生成元束縛、一般Unique決定表、公開Function→実Provider、Studio Stage1→Stage2は別資格。現在の実装・優先順位は§47〜49を参照。
 - 役割：BRMSの有用な機能を、TEI既存のData Script／Validation／Derivation／Operator／Function／Graph／コード生成へ重ねる横断案。新しい製品要件、Gate、Runtime、権限、Canonical schemaを採用する文書ではない。
@@ -109,6 +109,7 @@
 - [95. 四段の鎖と NULL の行が、鎖の残りの主張を実DBで確かめる（2026-12-09、実DBで実測）](#95-四段の鎖と-null-の行が鎖の残りの主張を実dbで確かめる2026-12-09実dbで実測)
 - [96. 鎖の途中に環が埋め込まれた形が、閉包と循環検出の協調を実DBで確かめる（2026-12-09、実DBで実測）](#96-鎖の途中に環が埋め込まれた形が閉包と循環検出の協調を実dbで確かめる2026-12-09実dbで実測)
 - [97. 二つの評価器を一つの意味へ束ねる — workspace は委譲する（2026-12-10、実装・全試験）](#97-二つの評価器を一つの意味へ束ねる--workspace-は委譲する2026-12-10実装全試験)
+- [98. 記録と答えの型を共有型の alias にし、変換の層を消す（2026-12-10、実装・全試験）](#98-記録と答えの型を共有型の-alias-にし変換の層を消す2026-12-10実装全試験)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -2252,7 +2253,7 @@ if <条件> {
 
 - 二つの評価器を一つに統合していない。**同じ意味の正本は今も二つある。**
 - この試験が通ることは、両方の評価器が業務として正しいことでも、Ownerが受理したことでもない。両方がこのファイルの読みと一致することを言うだけである。
-- 実PostgreSQL の行に対して `first` を流す試験は、まだ無い（第75.6節と同じ）。
+- 実PostgreSQL の行に対して `first` を流す試験は、~~まだ無い~~ **2026-12-10 実走で確かめた**（PR #8354、`TestFirstPolicyAnswersItsEarliestRowOnRealPostgres`、PASS 34.26s。重なりのある二つの行 `0 ..` と `0 ..< 5` を持つ `first` の表を実DBの行で当て、最も早い行が答え両方の当たり行が `rows` に報告されることを確かめた）。
 - 適合試験は表と記録を**合成した**ものである。実DBから来た行の値・NULL・未読の扱いをそのまま通したわけではない。
 ## 77. `first` の表を、実DBから読んだ行へ当てる（2026-12-07、試験だけ）
 
@@ -2286,9 +2287,9 @@ seedのD2は、allocation が `1` と `1` の二行を持つ。二行とも当�
 
 ### 77.4 主張しないこと
 
-- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから `first` の表を流すことは、まだ確かめていない。
+- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから `first` の表を流すことは、~~まだ確かめていない~~ **2026-12-10 実走で確かめた**。browse-read-postgres CI が `TestFirstPolicyAnswersItsEarliestRowOnRealPostgres` を名指しで走らせ、PR #8354 のCIで緑になった。
 
-> **2026-12-09 実走追記**：順序つき決定の**実PostgreSQLでの実走**を手元で確認した。契約のDB名（`tei_browse_read_e2e`）の使い捨てPostgreSQLへ `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定し、`TestOrderedDecisionIsAppliedToSerializedRows`（第89節、#7774 が main に入れた実PostgreSQLの試験）が **PASS（7.78s）**。前段の band が後段の答えへ渡ることを、手元の実PostgreSQL 17.12 で確かめた。CI の postgres-suites でも同じ試験が名指しで走る。**ただしこの試験の表は `unique` であり、`first` の表の実PostgreSQL走行は、まだ確かめていない。**
+> **2026-12-09 実走追記**：順序つき決定の**実PostgreSQLでの実走**を手元で確認した。契約のDB名（`tei_browse_read_e2e`）の使い捨てPostgreSQLへ `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定し、`TestOrderedDecisionIsAppliedToSerializedRows`（第89節、#7774 が main に入れた実PostgreSQLの試験）が **PASS（7.78s）**。前段の band が後段の答えへ渡ることを、手元の実PostgreSQL 17.12 で確かめた。CI の postgres-suites でも同じ試験が名指しで走る。**この試験の表は `unique` であったが、`first` の表の実PostgreSQL走行も 2026-12-10 に実走で確かめた**（PR #8354、`TestFirstPolicyAnswersItsEarliestRowOnRealPostgres`、PASS 34.26s。重なりのある行で最も早い行が答え、`rows` に全当たり行が報告される）。
 - `tei view` の行別表示（第65節）に `first` の答えが出ることは、この実走では確かめていない。
 - `first` の表の重なりが解析で指摘され続けることは変わらない（第71.3節）。実DBで答えが出ることは、表に問題が無いことを意味しない。
 - `first` が重なりを許すことは、その表が業務として正しいことでも、Ownerが受理したことでもない。
@@ -2677,7 +2678,7 @@ verdict says lowerable=true but the generator lowered=false
 - 順序つきの決定を**実DBの行で決められるようにしたわけではない。** 決められないことを告げるようにしただけである。
 - この報告は**決定が当たらなかった**ことを言う。当たったかどうかは分かっていない。
 - ~~HTML 形式には載せていない。~~ **第85節で接続した。** この節を書いた時点では JSON とテキストだけだった。
-- 実PostgreSQL の行で新しい欄が出ることは、まだ確かめていない（合成した `Detail` を作れないため、理由の組み立てを純粋関数として固定した）。
+- 実PostgreSQL の行で新しい欄が出ることは、~~まだ確かめていない~~ **2026-12-10 実走で確かめた**（PR #8354、`TestNotAppliedDecisionIsReportedOnRealPostgresRows`、PASS 18.12s。行が持たない入力 `region` を読む表を実DB読みに足し、`decisionNotApplied[]` に operator・input と `do not carry the input` の理由が出ること、`fed by the earlier decision` の理由と混ざらないこと、他の決定（順序つき・`first`）が同じ行で当たり続けることを確かめた）。
 
 ## 85. 順序の先の答えを、実DBから読んだ行へ渡す（2026-12-08、試験だけ）
 
@@ -2719,7 +2720,7 @@ verdict says lowerable=true but the generator lowered=false
 
 ### 85.4 主張しないこと
 
-- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、まだ確かめていない。
+- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、~~まだ確かめていない~~ **2026-12-09〜10 実走で確かめた**。browse-read-postgres CI が `TestOrderedDecisionIsAppliedToSerializedRows` を名指しで走らせ、緑になった（PR #8158・#8232・#8234・#8236 のCI）。手元の実走（次の追記）に続き、CI スイートでも同じ試験が走る。
 
 > **2026-12-09 実走追記**：この経路の**実PostgreSQLでの実走**を手元で確認した（第77.4節の追記と同じ試験、`TestOrderedDecisionIsAppliedToSerializedRows`、PASS 7.78s）。第89節の `tei view` の行別表示に順序の先の答えが載ることも、この試験が実PostgreSQLで確かめている。
 - `takes` は生成Go（第72節）には下げていない。
@@ -3240,3 +3241,36 @@ line 3 rate: outcome="no-match" answer="", want matched "1"
 - **型の統合はしていない。** `workspace.DecisionInference` などの結果型は CLI と規程ガバナンスが読む API の形として残り、バック変換（`workspaceInference`）が形を運ぶ。型を共有型の alias にする次の一手は、別の判断である。
 - 一括形の `first` 受理は**振る舞いの拡大**である。呼び出しは今のところ `unique` の表だけなので、表に出る変化は無い。
 - 解析（重複・重なり・穴）と図と報告は、workspace 側に残る（それらは Workspace の Source 位置とDomains を読むためである）。
+
+## 98. 記録と答えの型を共有型の alias にし、変換の層を消す（2026-12-10、実装・全試験）
+
+第97.4節は「型の統合は次の判断」として残していた。実施した。状態は「実装・全試験」。
+
+### 98.1 何を変えたか
+
+記録と答えの型は、第97節の調査で**共有型とフィールドが同一**であることを確かめてあった。その13の型（記録3・答え3・一括3・順序の答え4）を**共有型の alias** にした。**意味が一つなら型も一つでよい。**
+
+### 98.2 変換の層が消えた
+
+| 消えたもの | 役割 |
+| --- | --- |
+| `sharedRecord`・`sharedRecords` | 記録を共有型へ写す |
+| `workspaceInference` | 答えのフィールドを一つずつ運ぶ |
+| `workspaceOrdered` | 順序の答えのフィールドを運ぶ |
+
+`ApplyDecisionTable` は**表の変換だけ**（Source位置を持つ workspace 型から、意味だけの共有型へ — 第65節以来の原則）を残して共有を呼び、順序つきの二つは `orderedTables` の変換だけを残して直接返す。
+
+**282行が消えた。** 決定の意味とその型は `internal/decisiontable` に一つだけである。
+
+### 98.3 Counts メソッドの移住
+
+alias 型にはメソッドを定義できないため、`DecisionOrderedBatch.Counts` は**共有側へ移住した**。CLI の呼び出し（`batch.Counts()`）は変わらない。
+
+### 98.4 適合試験は表の変換を問い続ける
+
+記録の変換呼び出し（`sharedRecord`）は型が alias になったので外したが、**表の変換（`AsDecisionTable`）は残っている実作業**であり、適合試験は wrapper と共有実装に同じ問いを投げる形でそれを問い続ける。
+
+### 98.5 主張しないこと
+
+- **表の型の統合はしない。** workspace の `DecisionTable`・`DecisionInput`・`DecisionCellValue` は Source 位置と Domains を運ぶ解析側の型であり、意味だけを運ぶ共有型とは意図的に別である（第65節以来の原則）。
+- 実DB試験・適合試験・CLI の全試験は PASS したが、振る舞いは変わっていない（alias は名前の別名であり、値の解釈は変わらない）。
