@@ -35,7 +35,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		if !ok {
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
-		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Kind: string(rule.Kind)})
+		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != ""})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Rule.ID < entries[j].Rule.ID })
 	var b bytes.Buffer
@@ -192,11 +192,10 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	fmt.Fprintf(&b, "%d)\n", len(entries))
 	for _, e := range entries {
 		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
-		switch e.Kind {
-		case "positive":
-			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
-		default:
+		if e.Within {
 			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
+		} else {
+			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
 		}
 	}
 	b.WriteString("\treturn results\n")
@@ -384,11 +383,10 @@ func readWithin(valueType, highType, highAttribute string, row record, check fun
 	return format.Source([]byte(b.String()))
 }
 
-// hasWithin reports whether the application lowered an operator rule, whose
-// generated check takes the WithinReading reader.
+// hasWithin reports whether an emitted check takes a WithinReading reader.
 func hasWithin(entries []callerEntry) bool {
 	for _, entry := range entries {
-		if entry.Kind != "positive" {
+		if entry.Within {
 			return true
 		}
 	}
@@ -409,7 +407,7 @@ func hasInteger(entries []callerEntry) bool {
 
 // callerEntry is one Rule the generated caller asks about.
 type callerEntry struct {
-	Rule  Rule
-	Check string
-	Kind  string
+	Rule   Rule
+	Check  string
+	Within bool
 }
