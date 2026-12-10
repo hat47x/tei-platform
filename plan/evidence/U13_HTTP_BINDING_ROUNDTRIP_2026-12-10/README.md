@@ -56,3 +56,12 @@ io.open(P, "w", encoding="utf-8", newline="\n").write(
 | `TestValidateCommandPatternStillRefusesScreenInteraction` | command Patternのscreen要素 |
 """)
 print("evidence recorded")
+
+## CLI_JSON_OUTPUT_CONTRACT の追従は不要（2026-12-10実測）
+
+設計文書の受入条件に「`CLI_JSON_OUTPUT_CONTRACT` の追従」がある。[`plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md`](../../design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md) を確認した結果:
+
+- **`operation-api`・`application-api` は契約の表の対象外**（同文書の末尾に明記。`tei.commands` に載る投影ではない）
+- 結合で欄が増える **`interaction command` のJSON** は、World水準の生成物（`reference/world.json`）にしか出ない。参照Workspaceは結合を宣言しないため基準記録は変わらない（`reference-golden` は #8209・#8236・#8267 の統合CIで通過）
+
+**結論: 契約表の追従は不要。** 結合を宣言するWorkspaceが `world.json` を出す運用に入る段階で、`tei.commands` の対象になるかを改めて判断する。
