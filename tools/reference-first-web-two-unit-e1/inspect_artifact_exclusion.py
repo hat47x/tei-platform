@@ -198,6 +198,19 @@ RUNTIME_EXPECTED = (
     "tei/internal/settingsenv",
     "tei/internal/settingstartup",
     "tei/internal/settingsop",
+    # The startup type check reads each resolved environment value as its
+    # declared type before the port opens. The Target's own startup calls the
+    # reader directly (tools/reference-first-web-target imports
+    # tei/internal/settingtype for the check), and the reader is a leaf that
+    # imports neither settingsenv nor settingstartup: the dependency direction
+    # is the caller passing the reader in. Measured on feat/settings-type-reader
+    # c92432382: `go list -deps -json -tags tei_order_only,tei_api_only
+    # ./tools/reference-first-web-target` shows
+    #   tei/tools/reference-first-web-target -> tei/internal/settingtype
+    # so it is a direct runtime import of the API unit, not a stray.
+    # INTERIM (#6963 class b): the artifact should not need tei/internal for
+    # this; migration and removal from this list: #7761.
+    "tei/internal/settingtype",
     # The decision-table evaluator moved out of internal/workspace into this
     # leaf package so the frozen-World build stops linking the Workspace loader
     # (#6871, merged as #7085). internal/driver/validationread imports it, and
