@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,145 @@ func TestOperationReaderNeedsNoWorkspaceLoader(t *testing.T) {
 	value, ok := result.Lookup("sales.return_reason", "damaged")
 	if !ok || value.Text != "破損" {
 		t.Fatalf("value=%+v ok=%v", value, ok)
+	}
+}
+
+// Each sheet has its own cadence. Later operations must not change the
+// values an earlier operation already adopted.
+func TestOperationSettingsUsesEachSheetsCadence(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	item := settingsop.Setting{Name: "value", Type: "std.text", Required: true}
+	sheets := []settingsop.Sheet{
+		operationSheet("sales.restart", settingsop.ReadModeRestart, 0, item),
+		operationSheet("sales.immediate", settingsop.ReadModeImmediate, 0, item),
+		operationSheet("sales.fast", settingsop.ReadModeInterval, time.Minute, item),
+		operationSheet("sales.slow", settingsop.ReadModeInterval, time.Hour, item),
+	}
+	values := map[core.CanonicalID]string{"sales.restart": "old", "sales.immediate": "old", "sales.fast": "old", "sales.slow": "old"}
+	calls := map[core.CanonicalID]int{}
+	store := settingsop.StoreFunc(func(sheet core.CanonicalID, _ string) (string, bool, error) {
+		calls[sheet]++
+		return values[sheet], true, nil
+	})
+	o, err := newOperationSettings(sheets, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := o.valueForOperation(clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := range values {
+		values[id] = "new"
+	}
+	now = now.Add(time.Minute)
+	second, err := o.valueForOperation(clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id    core.CanonicalID
+		want  string
+		calls int
+	}{
+		{"sales.restart", "old", 1},
+		{"sales.immediate", "new", 2},
+		{"sales.fast", "new", 2},
+		{"sales.slow", "old", 1},
+	} {
+		old, okOld := first.Lookup(tc.id, "value")
+		got, ok := second.Lookup(tc.id, "value")
+		if !okOld || old.Text != "old" || !ok || got.Text != tc.want || calls[tc.id] != tc.calls {
+			t.Fatalf("sheet %s: first=%+v second=%+v reads=%d", tc.id, old, got, calls[tc.id])
+		}
+	}
+	// A caller's returned slice must not modify the cached restart read.
+	second.Reads[0].Values[0].Text = "caller mutation"
+	third, err := o.valueForOperation(clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := third.Lookup("sales.restart", "value"); !ok || got.Text != "old" {
+		t.Fatal("caller changed the cached restart value")
+	}
+}
+
+// A read error may retain the preceding interval value through twice the
+// interval, but must not reset its age or hide missing required settings.
+func TestOperationSettingsIntervalFailureKeepsOriginalAge(t *testing.T) {
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	now := start
+	clock := func() time.Time { return now }
+	sheet := operationSheet("sales.interval", settingsop.ReadModeInterval, time.Minute,
+		settingsop.Setting{Name: "value", Type: "std.text", Required: true})
+	fail, found := false, true
+	text := "old"
+	store := settingsop.StoreFunc(func(_ core.CanonicalID, _ string) (string, bool, error) {
+		if fail {
+			return "", false, errors.New("synthetic unavailable store")
+		}
+		return text, found, nil
+	})
+	o, err := newOperationSettings([]settingsop.Sheet{sheet}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.valueForOperation(clock); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	for _, age := range []time.Duration{90 * time.Second, 2 * time.Minute} {
+		now = start.Add(age)
+		got, err := o.valueForOperation(clock)
+		if err != nil || len(got.Reads) != 1 || !got.Reads[0].ReadAt.Equal(start) {
+			t.Fatalf("age %s: original read not retained: %v", age, err)
+		}
+		if value, ok := got.Lookup(sheet.Sheet, "value"); !ok || value.Text != "old" {
+			t.Fatal("fallback did not retain the original value")
+		}
+	}
+	now = start.Add(2*time.Minute + time.Nanosecond)
+	if got, err := o.valueForOperation(clock); err == nil || len(got.Reads) != 0 {
+		t.Fatal("exhausted interval was served")
+	}
+	fail, text = false, "new"
+	got, err := o.valueForOperation(clock)
+	if err != nil || len(got.Reads) != 1 || !got.Reads[0].ReadAt.Equal(now) {
+		t.Fatalf("recovery did not adopt the fresh read: %v", err)
+	}
+	if value, ok := got.Lookup(sheet.Sheet, "value"); !ok || value.Text != "new" {
+		t.Fatal("recovery did not adopt the new value")
+	}
+	found = false
+	now = now.Add(time.Minute)
+	if got, err := o.valueForOperation(clock); err == nil || len(got.Reads) != 0 {
+		t.Fatal("a known missing required value was hidden by fallback")
+	}
+}
+
+func TestOperationSettingsImmediateNeverFallsBack(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	sheet := operationSheet("sales.immediate", settingsop.ReadModeImmediate, 0,
+		settingsop.Setting{Name: "value", Type: "std.text", Required: true})
+	fail := false
+	store := settingsop.StoreFunc(func(_ core.CanonicalID, _ string) (string, bool, error) {
+		if fail {
+			return "", false, errors.New("synthetic unavailable store")
+		}
+		return "old", true, nil
+	})
+	o, err := newOperationSettings([]settingsop.Sheet{sheet}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.valueForOperation(clock); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if got, err := o.valueForOperation(clock); err == nil || len(got.Reads) != 0 {
+		t.Fatal("immediate read fell back to an old value")
 	}
 }
 
