@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"tei"
 	"tei/internal/codegen/buildclosure"
 	"tei/internal/codegen/record"
 )
@@ -251,7 +250,7 @@ const pgxModule = "github.com/jackc/pgx/v5 v5.9.2"
 // drift from the module the repository actually resolves, and a wrong hash
 // stops the build instead of being noticed later.
 func driverSumEntries() (string, error) {
-	_, raw := tei.ModuleMetadata()
+	raw := moduleChecksums
 	// The whole file is copied rather than a subset. `go mod tidy` resolves
 	// the driver's complete module graph, including modules the driver only
 	// needs for its own tests (a dependency's go.mod can require them), and a
@@ -330,7 +329,7 @@ func flattenRequirements(path string) error {
 // generated module copies it instead of resolving one. It is stated as
 // single-line requirements because the build closure reads only that form.
 func driverRequirements() (string, error) {
-	raw, _ := tei.ModuleMetadata()
+	raw := moduleDefinition
 	var lines []string
 	inBlock := false
 	for _, line := range strings.Split(raw, "\n") {
