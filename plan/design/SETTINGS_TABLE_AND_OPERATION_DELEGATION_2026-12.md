@@ -234,7 +234,7 @@
 
 **まだ動かない。**
 
-- 委譲した値・本文の DB 表・保守画面・初期行の移行は生成していない。**ただし判定層は動く**：初期行の移行文の生成（`internal/settingseed`、`ON CONFLICT DO NOTHING` で既存行を更新しない）、移行定義への組み込み（`settingseed.AppendToDefinition`）、保守の書き込み規則（`internal/settingmaint`、宣言された項目だけ・必須は空にできない・秘密は画面から書けない）。生成した画面・CLI の取込みがこの判定を通る形は次の作業である。
+- 委譲した値・本文の DB 表・保守画面・初期行の移行の**判定層と生成層は動く**：ストア表の CREATE TABLE の生成（`internal/settingseed` の `GenerateTable`。表名は設定表の canonical ID、列は setting/value、主キーは setting、**IF NOT EXISTS で再適用が運用担当が満たした表を壊さない**）、初期行の移行文の生成（`Generate`、`ON CONFLICT DO NOTHING` で既存行を更新しない）、両方の移行定義への組み込み（`AppendToDefinition`。**CREATE TABLE が先に着地し、行がその後に挿入される**。初期値の無い表は表だけ作る——保守画面は運用担当が何も記入する前にストアの存在を要する）、保守の書き込み規則（`internal/settingmaint`、宣言された項目だけ・必須は空にできない・秘密は画面から書けない）。生成した画面・CLI の取込みがこの判定を通る形は次の作業である。
 - **環境持ち主の起動時検査は `internal/settingstartup` にあり、参照Web Targetの起動関数が使っている**。ポートを開く前に展開先の環境値を解決し、必須不足・経路を保証しない秘密で起動しない。**任意の生成器が同じ検査を呼べる形になった**が、参照 Target 以外の生成器はまだ呼んでいない。frozen-World build は Workspace を持たないため `FrozenWorld` として「検査しなかった」を返す（黙って飛ばすと「合格した」と見分けがつかない）。
 - 稼働中の値の読取りは `internal/settingsop` で動く。参照 Target 側には**操作単位のリーダー**（`tools/reference-first-web-target/operation_settings.go`）があり、**一つの操作の間は同じ時点の値を返す**。期限内に再読取りせず、期限が来たときだけ読み直す。**health 経路は、この値を読めなければ `503` を返す**（値を配給できないまま「健康」と答えるのは、呼出し側に嘘をつくことになるため）。リーダーは **leaf 型**（`internal/settingsop.Sheet`）を受け取るので、Workspace ローダーを除外した固定World build にも載る（#6871 と同じ形）。再読取りの**判定**（`DueFor`・`DueAll`・`FreshnessFor`・`FreshnessAll`）も動くが、**タイマー・goroutine・停止経路は未実装**である（Host の持ち物であり、このパッケージは何も実行しない）。
 - 稼働中の**本文**（委譲した言語列の現在の本文）を読む経路は `internal/messageresolve` で動く。`CurrentText` は**設計が委譲した列だけ**をストアから読み、委譲していない列をストアに読ませない（運用担当が設計の固定値を変えられては困る）。`DisplayText` は言語解決と委譲本文の置換えを結ぶ。**設計が初期本文を表示し続けることは、運用担当の訂正を見えなくすることになるため、ストアの失敗は表示を止める**。ただし参照 Target の HTTP 経路への接続はまだない。
