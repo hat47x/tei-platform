@@ -2,6 +2,7 @@ package main
 
 import (
 	"debug/buildinfo"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,14 +44,21 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 				"-rule", "sales.order_line.quantity_positive", "-reader", declarationReaderID,
 				"-module", "example.com/generated-reader", "-build", "-no-checkout")
 			cmd.Dir = cwd
-			if output, err := cmd.CombinedOutput(); err != nil {
+			output, err := cmd.CombinedOutput()
+			if err != nil {
 				t.Fatalf("build from %s: %v\n%s", tc.name, err, output)
 			}
-			info, err := buildinfo.ReadFile(filepath.Join(dest, "app"))
-			if err != nil {
-				// The published binary has a platform-dependent name.
-				info, err = buildinfo.ReadFile(filepath.Join(dest, "app.exe"))
+			var envelope targetEnvelope
+			if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK || envelope.Result.Reader != declarationReaderID || envelope.Result.BinaryPath != "target-app" {
+				t.Fatalf("unexpected target result: %s (%v)", output, err)
 			}
+			if envelope.Result.Closure != nil {
+				t.Fatal("reader build claimed an external module closure")
+			}
+			if _, err := os.Stat(filepath.Join(dest, "build-closure.json")); !os.IsNotExist(err) {
+				t.Fatalf("reader build published an unverified closure: %v", err)
+			}
+			info, err := buildinfo.ReadFile(filepath.Join(dest, "target-app"))
 			if err != nil {
 				t.Fatal(err)
 			}
