@@ -255,15 +255,65 @@ func Unreachable(root string) ([]Finding, error) {
 	return out, nil
 }
 
+// CountByPackage groups findings by package and counts them. The counts feed
+// the dead-declaration ratchet: a package whose count grows has gained
+// declarations that nothing calls.
+func CountByPackage(findings []Finding) map[string]int {
+	counts := map[string]int{}
+	for _, f := range findings {
+		counts[f.Package]++
+	}
+	return counts
+}
+
+// LoadBaseline reads a per-package count baseline written by WriteBaseline.
+func LoadBaseline(path string) (map[string]int, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(raw, &counts); err != nil {
+		return nil, fmt.Errorf("baseline %s: %w", path, err)
+	}
+	if len(counts) == 0 {
+		return nil, fmt.Errorf("baseline %s holds no packages; regenerate it", path)
+	}
+	return counts, nil
+}
+
+// WriteBaseline writes the per-package counts as JSON for the ratchet test.
+func WriteBaseline(path string, counts map[string]int) error {
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	raw, err := json.MarshalIndent(counts, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(raw, '\n'), 0o644)
+}
+
 func main() {
 	limit := flag.Int("n", 40, "how many findings to print")
 	root := flag.String("root", ".", "module root to measure")
+	writeBaseline := flag.String("write-baseline", "", "write the per-package not-reached counts to this JSON path and exit")
 	flag.Parse()
 
 	findings, err := Unreachable(*root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	}
+	if *writeBaseline != "" {
+		if err := WriteBaseline(*writeBaseline, CountByPackage(findings)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Printf("wrote per-package counts for %d findings to %s\n", len(findings), *writeBaseline)
+		return
 	}
 	fmt.Printf("internal exported funcs the call graph did not reach from cmd/: %d\n", len(findings))
 	fmt.Println("Not reached is a candidate list: interface dispatch, callbacks and reflection are not followed.")
