@@ -213,6 +213,19 @@ export const WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE = Object.freeze({
   'reference/tei-studio-workbench/package.json': 'e6b4a2bd7b94d85da32aa0f1c3d24107389525ba',
 });
 
+// The recipes section carrying the surface rule v2/v7 fields on top of the
+// settings table section: the section's main.ts renders the replacements,
+// conflicts, gaps and nextStep the rule reports, and presentation.ts reads
+// them (copying the rule's readings, never resolving a conflict). index.html
+// and the client keep the bytes the settings-table pin holds. The newest pin:
+// the current checkout qualifies it as-is.
+export const WORKBENCH_RECIPES_V7_FIELDS_MAIN_BLOB = 'dec9a8c746ff4ceaae599eb1002550ef89bcd371';
+export const WORKBENCH_RECIPES_V7_FIELDS_HEAD = '72b6e6efe0a8c6681f558d5e2ecd63a5895a5ae6';
+export const WORKBENCH_RECIPES_V7_FIELDS_CLOSURE = Object.freeze({
+  ...WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE,
+  'reference/tei-studio-workbench/presentation.ts': '1d801e300f56d3d7da3881bb23a1f6dc27abaf62',
+});
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -367,6 +380,18 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE}),
+  // The recipes v7-fields pin is the newest candidate: the recipes section's
+  // main.ts with the replacements/conflicts/gaps/nextStep rendering added, and
+  // presentation.ts reading those fields (copying the rule's readings, never
+  // resolving a conflict). index.html, the client and package keep the bytes
+  // the settings-table pin holds. The checkout qualifies it as-is.
+  Object.freeze({head: WORKBENCH_RECIPES_V7_FIELDS_HEAD,
+    mainBlob: WORKBENCH_RECIPES_V7_FIELDS_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_RECIPES_V7_FIELDS_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';
