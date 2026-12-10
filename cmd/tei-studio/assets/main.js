@@ -455,6 +455,14 @@ function renderExecutionControls(output, plan) {
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
+    // The digest is READ, not typed: the screen asks the Host for the digest of
+    // the detail set as it is stored right now, and offers that as the value.
+    // The caller states it back when saving, and the guard refuses if another
+    // writer moved the set in between. Fetching it here is what makes the
+    // run control usable without the caller computing a digest by hand.
+    // The digest is keyed by the parent row, so it is fetched once the caller
+    // has entered the business key (see fetchDigest's listener).
+    fetchDigest(input, field.name, form, plan);
   }
 
   const button = document.createElement("button");
@@ -725,3 +733,43 @@ if (!listed.ok) {
 
 
 
+
+// fetchDigest asks the Host for the digest of the detail set the parent row
+// currently stores, once the caller has entered the business key.
+//
+// The digest is keyed by the parent row, so it cannot be fetched before the
+// caller names the row: the listener reads the business-key input on each
+// change and fills the digest input with what the Host answers. A Host without
+// a write service answers DIGEST_UNSERVICEABLE, which is shown in the digest
+// input's own line rather than silently left blank, so a reader sees why the
+// save cannot run.
+async function fetchDigest(input, digestName, form, plan) {
+  const parentKeyInput = form.querySelector("input[data-attribute]");
+  if (!parentKeyInput) return;
+  const fill = async () => {
+    const key = parentKeyInput.value.trim();
+    if (!key) {
+      input.value = "";
+      input.placeholder = "";
+      return;
+    }
+    const response = await callOperation(
+      OPERATION_CALLS.digest,
+      selectedID(),
+      applicationInput.value.trim(),
+      plan.operation,
+      key,
+    );
+    if (response.ok && response.value && typeof response.value.digest === "string") {
+      input.value = response.value.digest;
+      input.placeholder = "";
+    } else {
+      input.value = "";
+      input.placeholder = typeof response.failure?.code === "string"
+        ? "取得できず: " + response.failure.code
+        : "取得できず: HOST_TRANSPORT_FAILURE";
+    }
+  };
+  parentKeyInput.addEventListener("change", fill);
+  parentKeyInput.addEventListener("blur", fill);
+}
