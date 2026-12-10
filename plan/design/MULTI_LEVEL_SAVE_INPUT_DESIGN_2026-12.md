@@ -130,6 +130,8 @@
 
 **接続の候補（実装はしていない）**: 本稿の受領表は、effectcommit の `Transaction.SaveReceipt`／`FindReceipt` の PostgreSQL 実装として再利用できる形に近い（表名の DDL・操作ID主キー・照会は揃っている）。寄せる場合、記録位置を同一トランザクションへ変える変更が伴う。寄せない場合、二つの受領は層の異なる別物として、どちらがどの場面で要るかを呼び出し側が選ぶことになる。
 
+**照会の答えの語彙（[失敗回復の照会の級分け](https://github.com/hat47x/tei-platform/pull/8347) と一致させる）**: ETL batch の resume 照会は、効果の観測を `applied`／`not-applied`／`unknown` の三つに分け、**unknown を他の二つへ丸めない**（N-07）。本稿の `LookupReceipt` が返す「記録が無い（`found` 偽）」は、この語彙では `unknown` であって `not-applied` ではない——記録が欠けた窓（§10 の効果不明）では、行は保存済みかもしれないからである。呼び出し側が `found` 偽を「未適用」と読んで再送すると、二重適用になる。`applied` と読めるのは記録が実在するときだけである。
+
 ## 11. ダイジェストの限界と、どの守りが必要かの判断材料
 
 `detailGuard digest` は実装済みだが、**ダイジェストは行バージョンではない**。この限界は実測で固定されている（`reference/model-driven-pattern/verification/case16_digest_history_limit_test.go`）:
