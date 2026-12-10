@@ -2719,7 +2719,7 @@ verdict says lowerable=true but the generator lowered=false
 
 ### 85.4 主張しないこと
 
-- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、まだ確かめていない。
+- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、~~まだ確かめていない~~ **2026-12-09〜10 実走で確かめた**。browse-read-postgres CI が `TestOrderedDecisionIsAppliedToSerializedRows` を名指しで走らせ、緑になった（PR #8158・#8232・#8234・#8236 のCI）。手元の実走（次の追記）に続き、CI スイートでも同じ試験が走る。
 
 > **2026-12-09 実走追記**：この経路の**実PostgreSQLでの実走**を手元で確認した（第77.4節の追記と同じ試験、`TestOrderedDecisionIsAppliedToSerializedRows`、PASS 7.78s）。第89節の `tei view` の行別表示に順序の先の答えが載ることも、この試験が実PostgreSQLで確かめている。
 - `takes` は生成Go（第72節）には下げていない。
