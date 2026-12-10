@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/adoption"
 	"tei/internal/database/physical"
+	"tei/internal/database/schematosemantic"
 	"tei/internal/validation"
 	"tei/internal/workspace"
 )
@@ -176,7 +177,7 @@ func adoptionPlanJSON(
 		}
 		result = adoption.AttachExternalEvidence(observed, set)
 	case adoptionAspectModel:
-		result = adoption.BuildModelCandidate(loaded.World, observed)
+		result = adoption.BuildModelCandidate(loaded.World, observed, schematosemantic.SavedSnapshotSource)
 	case adoptionAspectProgress:
 		// progress compares two observations, so it reads the earlier snapshot as
 		// well. Without it there is nothing to compare and the caller gets an
