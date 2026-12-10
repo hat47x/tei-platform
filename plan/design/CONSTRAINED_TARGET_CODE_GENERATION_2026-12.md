@@ -231,6 +231,10 @@ ROS 2のノードは、購読したメッセージから規則を呼ぶ。参照
 
 **混在束縛（readerの形が違う二規則）の両購読も済んだ**（#8180）: stock-ledger の on_hand_non_negative（十進のreader・汎用 `tei_check_fn`）と moved_on_not_after_counted_on（日付のreader・date wrapper）を、**両方とも `tei_ros2_subscribe` で購読したノード**で判定した。readerの形が違う規則は、購読のコールバックがそれぞれの翻訳を担う——十進側はスタブ経由で `tei_adapter_evaluate` が走り、日付側はdate wrapperを経由して検査を直接呼ぶ。これには **rclcスタブの拡張**（最後の購読だけでなく購読の配列を覚える）が要った。実装中にdate wrapperが厳密なYYYY-MM-DD以外を拒否することも確認した: 日数字のような短いテキストは `TEI_DATE_INVALID` になり、規則は答えない。
 
+**required-if の配信も済んだ**（#8327）: required-if の検査は `tei_presence_read_fn`（**三つ目のreader形**）を取るため、**presence wrapper**（`ros2_presence_adapter`）がメッセージの二つのフィールドを在り方の読み取りに適応させる。在り方の読み取りは値を運ばないため、**変換が失敗することはない**——すべての答えは `TEI_OK` に状態を伴うだけ（date wrapperの変換失敗 `TEI_INVALID_READING` との本質的な違い）。共有のpresence表9ケースをノード経由で照合し、未決定の理由が**about で引き金か required かを正しく名指す**ことも確かめた。束縛は合成であり、required-if を運ぶ出荷Workspaceはまだ無い。
+
+**関係規則（relation-unique・no-overlap）の配信形は設計問いとして残す。** 関係規則の検査は `tei_unique_relation_read_fn` / `tei_overlap_relation_read_fn`（行を一つずつ渡し、最後に coverage を返すreader）を取る。値規則の配信は「一つのメッセージが一つの完全な読み取り」に立っていたが、**関係は複数のメッセージに跨る**: ROS 2では行は別々のメッセージとして届き、ノードが自分の状態で鍵（行）を蓄積し、readerがその蓄積を一つずつ検査に渡して `DONE_KEYS` + coverage で終える形になる。これはアダプタの「一つのメッセージが一つの読み取り」の契約を壊さない別の部品（relation wrapper）であり、**規則をいつ走らせるか**（終端メッセージか、タイムアウトか、executorの遊休か）と**coverage をノードがどう知るか**（期待行数を運ぶ終端メッセージが必要か）という設計決定を、関係規則をROS 2で運ぶ出荷Workspaceが要するときに答える。未実施であり、実装は主張しない。
+
 ## 10. 次に確かめること
 
 1. **実機での特性**: Cortex-M0+向けのクロスコンパイル・静的計測・エミュレータ実行は、**六つの経路すべて**（十進・日付・required-if・relation-unique・no-overlap・non-negative）で済んだ。残るのは実機でのスタック実測、判定1回の実行時間・消費電力、割込みとの相互作用である。エミュレータの実行は「対象命令列が正しい答えを出す」ことまでを示し、「実時間で間に合う」ことの根拠にはならない。

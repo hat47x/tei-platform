@@ -99,7 +99,11 @@ func (c Catalog) exactDefinitionByID(ident Identity) (Definition, bool) {
 // recorded a capability requirement's answer survives reissue. Rebuilding with
 // the unscoped BuildLock would resolve only the directly named dependencies,
 // find different pins, and refuse a lock that is still correct.
-func (c Catalog) ReissueLockScoped(envs []environment.Environment, previous Lock) (Lock, error) {
+//
+// Generation pins are kept only when sources can verify their digests; a
+// caller that cannot read the actual Generator Sources and generation inputs
+// passes nil and a lock that carries pins is refused instead of re-emitted.
+func (c Catalog) ReissueLockScoped(envs []environment.Environment, previous Lock, sources GenerationPinSource) (Lock, error) {
 	if err := validatePluginLock(previous); err != nil {
 		return Lock{}, err
 	}
@@ -120,6 +124,9 @@ func (c Catalog) ReissueLockScoped(envs []environment.Environment, previous Lock
 		}) {
 			return Lock{}, lockMismatch("regeneration would change Runtime pins for %s", current.Environment)
 		}
+	}
+	if err := verifyGenerationPins(previous, sources); err != nil {
+		return Lock{}, err
 	}
 	return previous, nil
 }
