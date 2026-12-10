@@ -178,6 +178,21 @@
 
 未解決の操作を名指す step には条件候補を出さない。設計に対応する要素が無いため、条件を付ける先が無い（`unresolved-operation` が既に報告している）。候補 ID は種別ごとに `candidate-condition-<manual>-<step>`（`undeclared-condition`）と `candidate-action-<manual>-<step>`（`undesigned-action`）で安定し、根拠（manual・procedure・step・行）を必ず持つ。
 
+### 5.1 手動点検の記録様式（独立レビューD13、2026-12-11 追加）
+
+`specificationCandidates` と gap（`governance-decision-gap`・`report-issue-procedure-gap`・`failure-procedure-gap`・`recovery-without-failure`・`undeclared-control-step`）は、**候補**であり、自動的に欠陥や要求へ昇格しない。運用に取り込む初手は、人（またはOwner判断代行のレビュー）が候補を一つずつ点検し、次の様式で記録する。
+
+| 項目 | 内容 |
+| --- | --- |
+| 候補ID / コード | `candidate-*` または check コードと subject（決定表・pattern・操作のID） |
+| 根拠 | manual・procedure・step・行（`tei operations-manual` の出力が manual・procedure・step・行を明示する）と、Workspace 側の宣言（ファイル） |
+| scope | どの適用範囲の話か（実運用の適用範囲なら手順書追補、廃止/誤宣言なら設計修正、内部/自動媒体は理由付き適用外） |
+| 担当 | 手順書のOwner・設計のOwner・規程担当・SHO担当（D12 の分担に従う） |
+| 分類 | **手順書修正** / **設計修正** / **理由付き非採用** / **保留**（理由を必ず書く） |
+| 版 | 点検日・対象の `manualRevision` と Workspace fingerprint（点検対象を固定する） |
+
+記録は Issue または点検文書に残し、`tei operations-manual` の再実行で再現できる。**自動修正・自動起票はしない**（§9）。
+
 ## 6. 試験生成（提案）
 
 `generatedScenarios` は、手順の step を既存の**シナリオ試験の語彙**（`tei-scenario-md` の `resolve-pattern`）に写す。次の写像だけを行う（推測で補わない）。`expect` が `ok`・`-`・空の step だけを生成対象にし、`outcome:<name>` など他の期待は生成しない（契約の outcome を Pattern の観測に読み替えないため）。
