@@ -97,6 +97,21 @@ tei scenario run -scenario <Scenario JSON> -workspace <Workspace> -step <stepId>
 `consistency.failureProcedures` に operation・effects・被覆・読む記録種別を出す。**gap の単位は effect を持つ操作**で、effect の無い操作の失敗手順を要求しない。生成AIの根拠では `citation` が effects・`recordKinds` を示し、`notDerived` の `timeline-not-read` で「観測された事実は無く、手順の期待だけ」と明示する。
 
 journal の読み取り・復旧・再送・照会はこのコマンドでは行わない。`fail:` が無いことを「失敗しない」と読まない。
+## 比較の対象範囲
+
+比較は二つの読み（手順書・Workspace、任意の規程 Workspace）に対して行う。参照の解決範囲は種別ごとに異なる。
+
+| 参照 | 解決範囲 |
+| --- | --- |
+| `operation` | 手順書の `application` の導出操作面 |
+| `query`・`rule` | Workspace 全体（全 World Source） |
+| `report-issue:` などの pattern | Workspace 全体（全 application の pattern） |
+| `decision:` | 規程 Workspace 全体（operator ID） |
+
+- application を宣言しない・Workspace が宣言しない手順書の step は、解決も帳票の被覆も行わない（`manual-without-application`・`unknown-application` を報告）。**検査と被覆は同じ契約**に従う。
+- 手順書がゼロ件のときは、棚卸し（どの手順がどの決定表・媒体を名指すか）を実行せず、`notEvaluated` に `governance-inventory-not-run`・`report-inventory-not-run` を出す（`no-manual-read` も併せて出す）。
+- 手順書 1 冊は 1 application を名指す。複数 application にまたがる運用は冊子を分ける。
+
 ## 帳票・媒体と突き合わせる（`report-issue` など）
 
 帳票の発行・再発行・訂正の手順は、Workspace が宣言する pattern と print-template に対して行う。
@@ -129,7 +144,7 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 | `unresolved-decision` | 名指した決定表をどの読みも宣言しない。`-governance-workspace` 未指定なら「読んでいない」と明示する |
 | `governance-decision-gap` | 規程 Workspace が宣言した決定表を、どの手順も名指さない（手順を足す候補点。欠陥判定ではない） |
 
-`-governance-workspace` を渡さない場合、出力の `notEvaluated` に `governance-not-read` が入り、決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
+`-governance-workspace` を渡さない場合、**同じ「読んでいない」が2つのフィールドに別のコードで入る**（契約試験 `TestGovernanceNotReadCodesDistinguishTheirFields`）：`consistency.notEvaluated` には `governance-workspace-not-read`（比較が規程参照を解決できなかった）、`context.notDerived` と封筒の要約 `notEvaluated` には `governance-not-read`（根拠が規程の事実を持たない）。決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
 
 **この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない。`approval` などの step を「承認済み」と読まない。決定表の評価もこのコマンドでは実行しない。
 ## SHO の手順書も同じ形で読める
