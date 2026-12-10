@@ -29,6 +29,17 @@ func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath 
 	if expectedErr != nil || actualErr != nil || (filepath.Clean(outputPath) != lockPath && actual != expected) {
 		return resultInvalidArgument(out, command, "-out must name the Workspace lock "+defaultWorkspaceLockPath)
 	}
+	root, err := os.OpenRoot(workspacePath)
+	if err != nil {
+		return resultLoadFailure(out, command, err)
+	}
+	defer root.Close()
+	// Snapshot the lock before resolving Source. A newer writer may complete
+	// while this caller is still reading and validating its Workspace.
+	previous, err := readWorkspacePluginLock(root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
+	}
 	world, identity, err := loadWorldWithIdentity("", workspacePath)
 	if err != nil {
 		return resultLoadFailure(out, command, err)
@@ -37,7 +48,7 @@ func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath 
 		return resultValidationFailure(out, command, diagnostics)
 	}
 	catalog := plugin.Catalog{Plugins: world.Plugins, Bundles: world.Bundles}
-	lock, err := writeWorkspacePluginLock(workspacePath, catalog, world.Environments)
+	lock, err := writeWorkspacePluginLock(root, previous, catalog, world.Environments)
 	if err != nil {
 		code := resultCodePluginLockFailed
 		if plugin.IsInvalidLock(err) {
@@ -48,32 +59,28 @@ func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath 
 	return emitResult(out, resultEnvelopeWithWorkspace(command, "", lock, identity), 0)
 }
 
-func writeWorkspacePluginLock(workspacePath string, catalog plugin.Catalog, environments []environment.Environment) (plugin.Lock, error) {
-	root, err := os.OpenRoot(workspacePath)
-	if err != nil {
-		return plugin.Lock{}, err
-	}
-	defer root.Close()
+const pluginLockUpdateReservation = ".tei/.plugin-lock-update"
+
+func writeWorkspacePluginLock(root *os.Root, previous []byte, catalog plugin.Catalog, environments []environment.Environment) (plugin.Lock, error) {
 	if err := root.Mkdir(".tei", 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return plugin.Lock{}, err
 	}
 	if info, err := root.Lstat(".tei"); err != nil || !info.IsDir() {
 		return plugin.Lock{}, fmt.Errorf("Workspace .tei must be a directory")
 	}
-	// All CLI writers reserve the same directory before reading the previous
-	// file and keep the reservation until the replacement has been published.
-	const reservation = ".tei/.plugin-lock-update"
-	if err := root.Mkdir(reservation, 0o700); err != nil {
+	// The reservation serializes CLI writers through the comparison and
+	// replacement. Callers that resolved from a stale snapshot must retry.
+	if err := root.Mkdir(pluginLockUpdateReservation, 0o700); err != nil {
 		return plugin.Lock{}, fmt.Errorf("reserve Workspace plugin lock update: %w", err)
 	}
-	defer root.Remove(reservation)
+	defer root.Remove(pluginLockUpdateReservation)
 
-	previous, err := readWorkspacePluginLock(root)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := verifyWorkspacePluginLock(root, previous); err != nil {
 		return plugin.Lock{}, err
 	}
 	var updated plugin.Lock
-	if errors.Is(err, fs.ErrNotExist) {
+	var err error
+	if previous == nil {
 		updated, err = catalog.BuildLockScoped(environments)
 	} else {
 		var existing plugin.Lock
@@ -91,27 +98,34 @@ func writeWorkspacePluginLock(workspacePath string, catalog plugin.Catalog, envi
 		return plugin.Lock{}, err
 	}
 	raw = append(raw, '\n')
-	const staged = reservation + "/plugin-lock.json"
+	const staged = pluginLockUpdateReservation + "/plugin-lock.json"
 	defer root.Remove(staged)
 	if !bytes.Equal(raw, previous) {
 		if err := root.WriteFile(staged, raw, 0o644); err != nil {
 			return plugin.Lock{}, err
 		}
 	}
-	current, err := readWorkspacePluginLock(root)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := verifyWorkspacePluginLock(root, previous); err != nil {
 		return plugin.Lock{}, err
 	}
-	if !bytes.Equal(previous, current) || (previous == nil) != (current == nil) {
-		return plugin.Lock{}, fmt.Errorf("Workspace plugin lock changed during the update")
-	}
-	if bytes.Equal(raw, current) {
+	if bytes.Equal(raw, previous) {
 		return updated, nil
 	}
 	if err := root.Rename(staged, defaultWorkspaceLockPath); err != nil {
 		return plugin.Lock{}, err
 	}
 	return updated, nil
+}
+
+func verifyWorkspacePluginLock(root *os.Root, expected []byte) error {
+	current, err := readWorkspacePluginLock(root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if !bytes.Equal(expected, current) || (expected == nil) != (current == nil) {
+		return fmt.Errorf("Workspace plugin lock changed during the update")
+	}
+	return nil
 }
 
 func readWorkspacePluginLock(root *os.Root) ([]byte, error) {

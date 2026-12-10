@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"tei/internal/plugin"
 )
 
 func TestPluginLockOutUpdatesRuntimeAndPreservesGenerationPins(t *testing.T) {
@@ -80,7 +83,7 @@ func TestPluginLockOutUpdatesRuntimeAndPreservesGenerationPins(t *testing.T) {
 	}
 	run(0)
 	run(2, "-environment", "development")
-	reservation := filepath.Join(workspace, ".tei", ".plugin-lock-update")
+	reservation := filepath.Join(workspace, filepath.FromSlash(pluginLockUpdateReservation))
 	if err := os.Mkdir(reservation, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -96,5 +99,47 @@ func TestPluginLockOutUpdatesRuntimeAndPreservesGenerationPins(t *testing.T) {
 	run(2)
 	if !bytes.Equal(read(), broken) {
 		t.Fatal("invalid lock was overwritten")
+	}
+}
+
+func TestPluginLockOutRejectsAStaleUpdateSnapshot(t *testing.T) {
+	for _, name := range []string{"existing lock changed", "missing lock created"} {
+		t.Run(name, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := root.Mkdir(".tei", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var observed []byte
+			if name == "existing lock changed" {
+				const old = `{"formatVersion":2,"environments":[]}`
+				if err := root.WriteFile(defaultWorkspaceLockPath, []byte(old), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				observed, err = readWorkspacePluginLock(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Another writer has already committed before this attempt
+			// finishes resolving the Workspace and reserves its write.
+			newer := []byte(`{"formatVersion":4,"environments":[],"extension":{"edition":2}}`)
+			if err := root.WriteFile(defaultWorkspaceLockPath, newer, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writeWorkspacePluginLock(root, observed, plugin.Catalog{}, nil); err == nil ||
+				!strings.Contains(err.Error(), "changed during the update") {
+				t.Fatalf("stale update: %v", err)
+			}
+			if got, err := root.ReadFile(defaultWorkspaceLockPath); err != nil || !bytes.Equal(got, newer) {
+				t.Fatalf("newer lock changed: %s, %v", got, err)
+			}
+			if _, err := root.Stat(pluginLockUpdateReservation); !os.IsNotExist(err) {
+				t.Fatalf("update reservation was left behind: %v", err)
+			}
+		})
 	}
 }
