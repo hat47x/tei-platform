@@ -959,6 +959,7 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 			},
 		},
 		Components:      APIComponents{Schemas: map[string]any{}},
+		Paths:           apiPaths{},
 		Gaps:            append([]SurfaceGap(nil), surface.Gaps...),
 		Conflicts:       append([]SurfaceConflict(nil), surface.Conflicts...),
 		AuthorityLimits: ApplicationAPIAuthorityLimits(),
@@ -998,6 +999,20 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 			ResponseSchema: "#/components/schemas/" + doc.Operation + apiResponseSchemaSuffix,
 			Transport:      doc.XTeiTransport,
 		})
+		// The entry above says how its caller reaches the operation; this
+		// document's paths must say the same thing, or one document would state
+		// the route twice and disagree with itself. Two operations claiming one
+		// route+method cannot share the address, so the document is refused
+		// rather than letting one overwrite the other.
+		for route, item := range doc.Paths {
+			if _, exists := out.Paths[route]; exists {
+				return ApplicationAPI{}, fmt.Errorf(
+					"two operations of %s bind the route %q; a document cannot hold both",
+					applicationID, route,
+				)
+			}
+			out.Paths[route] = item
+		}
 		out.Unresolved = append(out.Unresolved, doc.Unresolved...)
 	}
 	if len(out.Unresolved) == 0 {

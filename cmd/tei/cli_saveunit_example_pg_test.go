@@ -60,12 +60,15 @@ func TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings(t *testing.T
 	persistDir := filepath.Join(workspaceRoot, "databases", "sales-core", "persistence")
 
 	// The mappings are the shipped declarations, read the way the CLI reads them.
+	// #8247 added the customer mapping; this test saves a parent and its lines
+	// through the order and order_line mappings, which remain the ones the
+	// save-unit flow exercises.
 	mappings, err := readDeclarations(persistDir)
 	if err != nil {
 		t.Fatalf("read the shipped declarations: %v", err)
 	}
-	if len(mappings) != 2 {
-		t.Fatalf("the example declares %d mapping(s), want order and order_line", len(mappings))
+	if len(mappings) != 3 {
+		t.Fatalf("the example declares %d mapping(s), want order, order_line and customer", len(mappings))
 	}
 	byID := map[string]int{}
 	for i, m := range mappings {
