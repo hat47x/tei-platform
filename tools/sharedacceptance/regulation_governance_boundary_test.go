@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -25,7 +26,7 @@ import (
 //     resolution→acceptance mapping can ever express.
 //
 // The gap the tests pin: the Workspace declares declaration kinds
-// (capability / effect-rule / validation / persistence) that the three-element
+// (capability / effect-rule / rule / persist) that the three-element
 // model has no field for, and the mapping's Delta vocabulary has no operation
 // for them. A regulation change that edits those declarations therefore cannot
 // reach the acceptance boundary through this chain at all -- not "is refused at
@@ -90,33 +91,57 @@ func TestRegulationWorkspaceDeclaresGovernanceSemanticData(t *testing.T) {
 	}
 
 	// The declaration kinds this chain has no representation for. They are the
-	// reason a regulation change cannot enter the Delta vocabulary. They are
-	// declared across the Workspace, not only in this file.
-	for _, kind := range []string{"capability ", "effect-rule ", "validation ", "persist "} {
-		if !workspaceDeclares(t, filepath.Join(root, "examples", "regulation-governance"), kind) {
-			t.Errorf("the Workspace declares no %q; the recorded gap assumes it does", strings.TrimSpace(kind))
+	// reason a regulation change cannot enter the Delta vocabulary. Each is
+	// matched by a line-initial pattern over BOTH *.tei and *.tei.md: the
+	// Workspace's validation rules are `rule` blocks in a .tei.md, and a
+	// substring scan would wrongly satisfy `rule` from `uses validation` in an
+	// application file (the 2026-12-10 review of this test found exactly that).
+	for _, kind := range []struct {
+		keyword string
+		pattern string
+	}{
+		{"capability", `^\s*capability\s`},
+		{"effect-rule", `^\s*effect-rule\s`},
+		{"rule", `^\s*rule\s`},
+		{"persist", `^\s*persist\s`},
+	} {
+		if !workspaceDeclaresKind(t, filepath.Join(root, "examples", "regulation-governance"), kind.pattern) {
+			t.Errorf("the Workspace declares no %q; the recorded gap assumes it does", kind.keyword)
 		}
 	}
 }
 
-// workspaceDeclares reports whether any .tei file under dir contains needle.
-func workspaceDeclares(t *testing.T, dir, needle string) bool {
+// workspaceDeclaresKind reports whether any tracked declaration file (*.tei or
+// *.tei.md) under dir carries a line matching pattern. Line-initial matching is
+// what keeps a usage (`uses validation ...`) from standing in for a
+// declaration (`rule ...:`).
+func workspaceDeclaresKind(t *testing.T, dir, pattern string) bool {
 	t.Helper()
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		t.Fatalf("pattern %q: %v", pattern, err)
+	}
 	found := false
-	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".tei") {
+		if entry.IsDir() {
+			return nil
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".tei") && !strings.HasSuffix(name, ".tei.md") {
 			return nil
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		if strings.Contains(string(raw), needle) {
-			found = true
-			return filepath.SkipAll
+		for _, line := range strings.Split(string(raw), "\n") {
+			if re.MatchString(line) {
+				found = true
+				return filepath.SkipAll
+			}
 		}
 		return nil
 	})
@@ -124,6 +149,79 @@ func workspaceDeclares(t *testing.T, dir, needle string) bool {
 		t.Fatalf("walk %s: %v", dir, err)
 	}
 	return found
+}
+
+// The `rule` expectation is what the 2026-12-10 review found the earlier
+// substring scan missed: a full copy of the Workspace with every `rule` line
+// removed must FAIL the `rule` check, and `uses validation ...` in an
+// application file must not stand in for the declarations. The copy carries the
+// whole Workspace, so a substring scan would still find `uses validation` and
+// wrongly pass -- this test observes the failure instead of assuming it.
+func TestRuleExpectationFailsWhenEveryRuleLineIsRemoved(t *testing.T) {
+	root := repositoryRootFromTest(t)
+	workspace := filepath.Join(root, "examples", "regulation-governance")
+	rulesRel := filepath.Join("semantic", "governance", "governance-rules.tei.md")
+	raw, err := os.ReadFile(filepath.Join(workspace, rulesRel))
+	if err != nil {
+		t.Skipf("the regulation-governance example is not available: %v", err)
+	}
+
+	// Full scratch copy of the Workspace.
+	scratch := t.TempDir()
+	err = filepath.WalkDir(workspace, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(workspace, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(scratch, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Strip every `rule` line from the copy.
+	stripped := regexp.MustCompile(`(?m)^\s*rule\s[^\n]*\n?`).ReplaceAllString(string(raw), "")
+	if stripped == string(raw) {
+		t.Fatal("the rules file carried no rule lines to strip; the fixture drifted")
+	}
+	if err := os.WriteFile(filepath.Join(scratch, rulesRel), []byte(stripped), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The whole-Workspace copy, rules gone, must fail the `rule` check. A
+	// substring scan would pass here: `uses validation` survives in the
+	// application files.
+	if workspaceDeclaresKind(t, scratch, `^\s*rule\s`) {
+		t.Fatal("the rule check still passes after every rule line was removed from the Workspace copy")
+	}
+	// The other kinds are untouched by the strip and still found in the copy.
+	for _, kind := range []struct {
+		keyword string
+		pattern string
+	}{
+		{"capability", `^\s*capability\s`},
+		{"effect-rule", `^\s*effect-rule\s`},
+		{"persist", `^\s*persist\s`},
+	} {
+		if !workspaceDeclaresKind(t, scratch, kind.pattern) {
+			t.Errorf("the strip removed %q declarations, which it must not", kind.keyword)
+		}
+	}
+	// The real Workspace still declares rule: the strip is local to the scratch.
+	if !workspaceDeclaresKind(t, workspace, `^\s*rule\s`) {
+		t.Fatal("the real Workspace lost its rule declarations")
+	}
 }
 
 // The three-element model carries Data, Function, Business, CrossReference and
@@ -157,31 +255,36 @@ func TestThreeElementModelCarriesNoRegulationDeclarationKinds(t *testing.T) {
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("the model's top-level fields changed:\n got: %v\nwant: %v\n"+
-			"If a field carrying capabilities/effect-rules/validations/persistence was "+
+			"If a field carrying capabilities/effect-rules/rules/persistence was "+
 			"added, the parallel-editing Delta vocabulary must be extended deliberately "+
 			"and this expectation updated with the decision.", got, want)
 	}
 }
 
-// A regulation-shaped change to an EXISTING governance Data element (here: one
-// added attribute on governance.exception) has no operation, so the mapping
-// refuses the whole candidate with the attribute reason. This is the shape most
-// regulation edits take -- amend what a clause must carry -- and it cannot be
-// carried.
+// A regulation-shaped change to an EXISTING governance Data element has no
+// operation, so the mapping refuses the whole candidate with the attribute
+// reason. This is the shape most regulation edits take -- amend what a clause
+// must carry -- and it cannot be carried.
+//
+// The base is parsed from the Workspace's own declaration of `data Exception`
+// (not hand-built), and the added attribute (`revokeReason`) is one the
+// Workspace does NOT declare, so the scenario is a regulation change that could
+// actually be proposed. The 2026-12-10 review found the earlier version added
+// `approver_role`, which the Workspace already declares -- that example could
+// not occur.
 func TestChangedGovernanceDataIsInexpressible(t *testing.T) {
-	base := mappingModel(
-		mappingData("governance.exception", "Exception",
-			mappingAttribute("governance.exception.exception_id", "ExceptionID", "std.identifier"),
-			mappingAttribute("governance.exception.valid_to", "ValidTo", "std.date"),
-		),
-	)
-	resolved := mappingModel(
-		mappingData("governance.exception", "Exception",
-			mappingAttribute("governance.exception.exception_id", "ExceptionID", "std.identifier"),
-			mappingAttribute("governance.exception.valid_to", "ValidTo", "std.date"),
-			mappingAttribute("governance.exception.approver_role", "ApproverRole", "std.identifier"),
-		),
-	)
+	base := mappingModel(workspaceExceptionData(t))
+	if len(base.DataElements) != 1 {
+		t.Fatalf("the parsed Workspace gave %d data elements, want the Exception block", len(base.DataElements))
+	}
+	for _, attr := range base.DataElements[0].Attributes {
+		if attr.Name == "RevokeReason" {
+			t.Fatalf("revokeReason already exists in the Workspace's Exception declaration; pick an attribute that does not")
+		}
+	}
+	resolved := mappingModel(mappingData("governance.exception", "Exception",
+		append(append([]threeelement.DataAttribute(nil), base.DataElements[0].Attributes...),
+			mappingAttribute("governance.exception.revoke_reason", "RevokeReason", "std.text"))...))
 	decl := ResolutionDeclaration{
 		ID:                "cand-governance-change",
 		Intent:            "規程の条項項目を足す",
@@ -204,6 +307,56 @@ func TestChangedGovernanceDataIsInexpressible(t *testing.T) {
 		inexpressible[0].Reason != InexpressibleReasonAttributeDiff {
 		t.Fatalf("inexpressible = %+v, want the attribute reason on governance.exception", inexpressible)
 	}
+}
+
+// workspaceExceptionData parses the `data Exception { ... }` block of the
+// regulation-governance Workspace into a DataElement: one attribute per
+// `attribute <name> type <type>` line inside the block. This is a test-local
+// reader, not a projection: the model this produces never leaves the test, and
+// the chain's lack of a Workspace→model projection is the gap being pinned.
+func workspaceExceptionData(t *testing.T) threeelement.DataElement {
+	t.Helper()
+	root := repositoryRootFromTest(t)
+	path := filepath.Join(root, "examples", "regulation-governance", "semantic", "governance", "regulations.tei")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Skipf("the regulation-governance example is not available: %v", err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	// Brace depth, because the block nests (candidate-key { ... } inside).
+	depth := 0
+	inException := false
+	element := threeelement.DataElement{ID: "governance.exception", Name: "Exception"}
+	attrRe := regexp.MustCompile(`^\s*attribute (\w+) type (\S+)\s*$`)
+	for _, line := range lines {
+		if !inException {
+			if regexp.MustCompile(`^\s*data Exception\s*\{`).MatchString(line) {
+				inException = true
+				depth = 1
+			}
+			continue
+		}
+		depth += strings.Count(line, "{") - strings.Count(line, "}")
+		if depth <= 0 {
+			if len(element.Attributes) == 0 {
+				t.Fatalf("%s declares data Exception with no attributes; the test needs the real block", path)
+			}
+			return element
+		}
+		if m := attrRe.FindStringSubmatch(line); m != nil {
+			attrSegment, err := segmentOf(m[1])
+			if err != nil {
+				t.Fatalf("attribute %s: %v", m[1], err)
+			}
+			element.Attributes = append(element.Attributes, threeelement.DataAttribute{
+				ID:   element.ID + "." + attrSegment,
+				Name: m[1],
+				Type: m[2],
+			})
+		}
+	}
+	t.Fatalf("%s has no closing data Exception block", path)
+	return threeelement.DataElement{}
 }
 
 // The mapping is namespace-agnostic: it builds add-data for a Data in an
