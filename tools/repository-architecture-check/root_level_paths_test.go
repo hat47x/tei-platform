@@ -39,9 +39,6 @@ var rootEntriesAreDeclared = []string{
 	"go.mod",
 	"go.sum",
 	"internal",
-	// Go embed cannot name files above its package directory. Keep the
-	// canonical go.mod/go.sum at the root and embed them without copies.
-	"module_metadata.go",
 	"plan",
 	"plugins",
 	"product",
