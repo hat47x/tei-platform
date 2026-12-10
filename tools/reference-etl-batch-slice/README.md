@@ -53,7 +53,7 @@
   - **部分読取・NULL・未読は`undecided`に区別されます。** 切り詰められた読取は`relation-partially-read`、NULLキーは`relation-key-null`、未読行のキーは`relation-key-not-fetched`。全部を保証できないrelationを`satisfied`と読みません。
 - **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
 - **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
-- **入力の閉包は別Assertion（inputClosed欄）。** 読取が入力の終端まで消費したかはverdictとは別の欄で報告する（設計§18.5 P0）。壊れた行があってもバイトは全消費ならinputClosed=true・verdictはpartial——両方が同時に真になり得る。閉じていない場合は理由（ead-cut-after-row:N等）を名指す。母集団の閉包（主張相対の完全性）は別の未決問題で、uncheckedに名前を残す。
+- **入力の閉包は別Assertion（inputClosed欄）。** 読取が入力の終端まで消費したかはverdictとは別の欄で報告する（設計§18.5 P0）。壊れた行があってもバイトは全消費ならinputClosed=true・verdictはpartial——両方が同時に真になり得る。閉じていない場合は理由（read-cut-after-row:N等）を名指す。母集団の閉包（主張相対の完全性）は別の未決問題で、uncheckedに名前を残す。
 - **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
 
 ## 変換（W2）
@@ -73,6 +73,25 @@
 
 正例は、同じcustomerの行が別chunkに分かれていても、**chunk数を変えた複数の分割で一括Transformと同一のgroups・counts・outcomes**になることです。Runはこの経路を選ばない（実行方式の選択は取得と出力の契約の判断であり、このスライスにチャンク取得源はまだ無い）。`Run`ではなく部品としての試験だけが、この版での状態です。
 
+## Batch意味の宣言と束縛（W4、DSL統合）
+
+このスライスが実装するBatch（Filter→Convert→Aggregate）は、例のWorkspaceで**既存DSLの宣言として**書かれています（`examples/etl-first-slice/workspace/semantic/etl/batch.tei`）。新しいキーワードは足していません。
+
+- 3段は`capability`（`etl.filter_orders`・`etl.convert_to_jpy`・`etl.aggregate_by_customer`）
+- 出力は`data etl.order_summary`
+- 意味は`run-plan etl.first_slice.batch`（操作順・業務キー・`concurrency singleton`・`resume checkpoint`・`output etl.order_summary`・`autonomy attended`）
+
+参照実装は、Workspaceがこの`run-plan`を宣言しているとき、**読み取り前に**宣言と実装を突き合わせます。
+
+| 突き合わせる欄 | 一致しないときの答え |
+| --- | --- |
+| 操作と順序（3段・この順） | 何番目の操作が何であるかを名指して拒否 |
+| `resume`（`checkpoint`であること） | `-resume`での実行は拒否（新しい実行は許す。`resume`の宣言が無い/`none`なら`batch-declaration:resume-not-declared`を記録） |
+| `concurrency`（空か`singleton`） | 他の同時実行を宣言したら拒否 |
+| `key`（業務キー） | `etl.order_row.order_id`と一致しなければ拒否（粒度の違う鍵を同じ計画名で運べない） |
+| `output`（出力集合の完全一致） | `etl.order_summary`だけを宣言しなければ拒否（余分な出力は名指して拒否） |
+
+突き合わせは**どのデータを読むより前**に行い、宣言不一致は実行の最初の診断になります（操作順が違いうえに変換表も壊れている入力は、宣言の拒否を返します）。一致したときは、**宣言のID・指紋・意味revisionをrun recordへ束縛**します（`declaredPlanId`・`declaredPlanRevision`）。宣言の変更は意味revisionを変えるため、旧宣言で記録したcheckpointは再開判定で`plan-revision`不一致として拒否されます。**宣言が無いWorkspace**は従来どおり固定契約で動き、`batch-declaration:absent`を`unchecked`に残します（宣言を捏造しません）。
 ## 出力（W3）
 
 - `order-summary.tsv`: 列順`customer, quantity, amount_jpy`、LF改行、金額はscale 3の十進文字列。内容で決定的。
@@ -95,7 +114,7 @@
 
 **出力digestの一致は、意味の受理でも業務確定でもありません。**
 
-**journalは入口ごとではなくrunKeyごとの履歴である（W7、#4411）。** どちらの入口が実行を完了しても、もう一方の入口の-resumeは同じ記録を照合して同じ拒否（un-completed）を返す。両方向（直接Go完了→CLI拒否、CLI完了→直接Go拒否）を試験で固定し、journalを入口ごとに分けた変異で試験が落ちることを確かめた。
+**journalは入口ごとではなくrunKeyごとの履歴である（W7、#4411）。** どちらの入口が実行を完了しても、もう一方の入口の-resumeは同じ記録を照合して同じ拒否（run-completed）を返す。両方向（直接Go完了→CLI拒否、CLI完了→直接Go拒否）を試験で固定し、journalを入口ごとに分けた変異で試験が落ちることを確かめた。
 
 ## 実行
 
