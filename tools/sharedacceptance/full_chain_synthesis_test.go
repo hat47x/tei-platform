@@ -11,10 +11,15 @@ import (
 )
 
 // This file runs the FULL parallel-editing chain in one scenario. The
-// three-element side (merge → aggregate → resolve) uses the Go APIs, which are
-// the same functions the `tei three-element` CLI calls. The acceptance side
-// (map-resolution → review → accept → decisions) uses the CLI entry (runCLI),
-// which is the same path a human or AI caller takes.
+// three-element side (merge → aggregate → resolve) uses the Go functions the
+// `tei three-element` CLI dispatches to -- that CLI is a separate main package,
+// so a test in this package cannot drive it. Every acceptance-side step
+// (map-resolution → review → accept → decisions) goes through this package's CLI
+// entry (runCLI), which is the path a human or AI caller takes.
+//
+// The point of the test is that the chain closes with the commands the
+// documentation names, and that the fingerprint handed from `review` to `accept`
+// is the one `accept` actually checks.
 //
 // The added Data uses a NEW namespace (sales_lines) because the acceptance
 // boundary's add-data refuses NAMESPACE_ALREADY_EXISTS on an existing
@@ -121,10 +126,22 @@ func TestFullChainMergeToAcceptance(t *testing.T) {
 	// review: the boundary evaluates the mapped candidate.
 	reviewFingerprint := reviewFingerprintViaCLI(t, root, candidatePath)
 
-	// accept: the boundary takes the mapped candidate and updates the Source.
-	decision, err := Accept(root, mapOut.Bytes(), reviewFingerprint)
-	if err != nil {
-		t.Fatalf("accept: %v", err)
+	// accept: the documented CLI command, not the Go API. This is the step that
+	// proves the chain is drivable from the CLI a caller is told to use: the
+	// fingerprint comes from `review`, and the candidate comes from
+	// `map-resolution` through a file.
+	var acceptOut, acceptErr bytes.Buffer
+	acceptCode := runCLI([]string{"accept",
+		"-workspace", root,
+		"-candidate", candidatePath,
+		"-expected-review-fingerprint", reviewFingerprint,
+	}, &acceptOut, &acceptErr)
+	if acceptCode != 0 {
+		t.Fatalf("accept code=%d err=%s out=%s", acceptCode, acceptErr.String(), acceptOut.String())
+	}
+	var decision Decision
+	if err := json.Unmarshal(acceptOut.Bytes(), &decision); err != nil {
+		t.Fatalf("accept decode: %v: %s", err, acceptOut.String())
 	}
 	if decision.Decision != "accepted" {
 		t.Fatalf("decision = %q, want accepted: refusals=%+v", decision.Decision, decision.Refusals)
@@ -133,8 +150,16 @@ func TestFullChainMergeToAcceptance(t *testing.T) {
 		t.Fatal("the accepted candidate changed no Source")
 	}
 
-	// decisions: the ledger records the acceptance.
-	decisionIndex := decisionsOf(t, root)
+	// decisions: the documented CLI command, not the Go API.
+	var decisionsOut, decisionsErr bytes.Buffer
+	decisionsCode := runCLI([]string{"decisions", "-workspace", root}, &decisionsOut, &decisionsErr)
+	if decisionsCode != 0 {
+		t.Fatalf("decisions code=%d err=%s", decisionsCode, decisionsErr.String())
+	}
+	var decisionIndex DecisionIndex
+	if err := json.Unmarshal(decisionsOut.Bytes(), &decisionIndex); err != nil {
+		t.Fatalf("decisions decode: %v: %s", err, decisionsOut.String())
+	}
 	found := false
 	for _, record := range decisionIndex.Records {
 		if record.Decision.Decision == "accepted" && record.Decision.CandidateID == "cand-full-chain" {
