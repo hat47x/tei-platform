@@ -237,11 +237,38 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 		}
 	})
 
-	// Only view, rea-evidence and plugin-package-materialize are qualified here:
-	// another command that writes a named file must not be silently treated as
-	// writing nothing. rea-evidence is skipped while it is not registered, for
-	// the reason the -request-out case above records.
-	qualified := map[string]bool{"view": true, "plugin-package-materialize": true}
+	// plugin-lock writes the lock it resolves. Prove the file effect before
+	// announcing it, as for the other write flags above.
+	t.Run("plugin-lock -out", func(t *testing.T) {
+		workspace := filepath.Join(t.TempDir(), "workspace")
+		if err := os.CopyFS(workspace, os.DirFS(referenceWorkspacePath())); err != nil {
+			t.Fatal(err)
+		}
+		outPath := filepath.Join(workspace, filepath.FromSlash(defaultWorkspaceLockPath))
+		if err := os.Remove(outPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		out, code := runCLIProcess(t, binary, "plugin-lock", "-workspace", workspace, "-out", outPath)
+		if code != 0 {
+			t.Fatalf("plugin-lock exit %d: %s", code, out)
+		}
+		info, err := os.Stat(outPath)
+		if err != nil {
+			t.Fatalf("-out was announced as a write but the run created nothing: %v", err)
+		}
+		if info.Size() == 0 {
+			t.Fatal("-out created an empty file")
+		}
+		if !containsString(writeFlags["plugin-lock"], "-out") {
+			t.Fatalf("plugin-lock writes %s but discovery does not announce it", outPath)
+		}
+	})
+
+	// Only view, rea-evidence, plugin-package-materialize and plugin-lock are
+	// qualified here: another command that writes a named file must not be
+	// silently treated as writing nothing. rea-evidence is skipped while it is
+	// not registered, for the reason the -request-out case above records.
+	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-lock": true}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}
