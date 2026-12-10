@@ -2417,7 +2417,7 @@ sales.final_rate	unique	semantic/sales/decisions.tei.md
 - ページと一覧は**表の記述を写す**だけである。順序が実際に守られたことを確かめたわけではない。
 - 一覧の JSON に `after` を足したことは、`tei decisions` の仕様を広げたことである。既存の欄は変えていない（足すだけ）。
 - Studio の射影（第68節）は `RenderDecisionReport` を呼ぶのでページの変更は届くが、**一覧の `after` は Studio には届かない**（別の経路である）。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- 実PostgreSQL の行にこの経路を通すことは、~~まだ確かめていない~~ **2026-12-11 実走で確かめた**（`TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows`、PASS 58.11s。同じWorkspaceで `tei decisions` のページが順序と束縛（`- 順序:`、`の後に当て、その答えを`、`に入れる`）を載せること、同じ表が実PostgreSQLの行で順序どおりに当たること（§89のExpectedどおり、10/10/undecided）を一つの試験で確かめた。PR #8354系と同じ Seed・DDL）。
 
 ## 80. 順序を述べる表を、生成器が黙って下げない（2026-12-07、試験だけ）
 
@@ -2657,7 +2657,7 @@ verdict says lowerable=true but the generator lowered=false
 | --- | --- |
 | JSON | `decisionNotApplied[]`（`operator`・`file`・`input`・`reason`） |
 | テキスト | `decision <演算子> not-applied (<理由>)` |
-| HTML | 未接続 |
+| HTML | 「当てなかった決定」の節（第85節で接続、§86.5で実PostgreSQLの行で実走） |
 
 テキストでは演算子の順に並べる（一覧の他の節と同じ規律）。
 

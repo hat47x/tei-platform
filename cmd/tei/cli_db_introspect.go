@@ -114,7 +114,11 @@ func writeDBIntrospectResult(
 		// text a Workspace can load; I measured that the JSON form, written into
 		// a source as it stands, fails with UNKNOWN_SEMANTIC_RELATION_KEY_*.
 		if renderAsSource {
-			fmt.Fprint(out, schematosemantic.RenderSource(result))
+			// An output write failure must not vanish: the caller would read a
+			// truncated file as if it were the whole source (#6961).
+			if _, err := fmt.Fprint(out, schematosemantic.RenderSource(result)); err != nil {
+				return fmt.Errorf("write semantic source: %w", err)
+			}
 			return nil
 		}
 		enc := json.NewEncoder(out)
