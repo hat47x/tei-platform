@@ -123,7 +123,7 @@ func TestAfterCommitProjectionAgainstRealPostgres(t *testing.T) {
 
 	journalPath := filepath.Join(t.TempDir(), "effect-journal.jsonl")
 	journal := effectlog.File{Path: journalPath}
-	invoker := projectionInvoker{runner: runner}
+	invoker := effectInvoker{runner: runner, pool: pool, schema: schema}
 	rec, err := execution.RunEffect(ctx, invoker,
 		lastMovementObserver{pool: pool, schema: schema, warehouseID: 1, sku: "SKU-A"},
 		journal, sliceApplication, rule, nil, mov)

@@ -257,4 +257,52 @@ effect-rule stock.movement.projects_last_movement {
     via capability stock.stock_item.project_last_movement
 }
 
+// 出荷（out）が確定した後に、補充の取り置きを置く能力。置くかどうかと
+// 置く量は、所有者の処理が在庫の空きから決める（placed か waiting かも）。
+// 確定の後に別の取引で動く so、失敗は受領に記録され、補償で取り消せる。
+capability stock.reservation.place_reorder {
+    input movement stock.movement
+    outcome placed stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
+// 補充の取り置きと並んで動く2つ目の確定後の効果を運ぶ能力。片方が失敗した
+// とき、もう片方で置いた hold を補償で取り消す。
+capability stock.reservation.place_safety {
+    input movement stock.movement
+    outcome placed stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
+// 出荷（out）が確定した後に、補充の取り置きを置く。
+effect-rule stock.movement.reserves_reorder {
+    on capability stock.movement.record
+    stage after-commit
+    effect update stock.reservation
+    via capability stock.reservation.place_reorder
+    on-failure compensate
+}
+
+// 補充の取り置きと並んで動く2つ目の確定後の効果。片方が失敗したとき、
+// もう片方で置いた hold を補償で取り消す。
+effect-rule stock.movement.reserves_safety {
+    on capability stock.movement.record
+    stage after-commit
+    effect update stock.reservation
+    via capability stock.reservation.place_safety
+    on-failure compensate
+}
+
+// 片方の確定後の効果が失敗したとき、もう片方で置いた hold を取り消す。
+// CompensationsFor は、失敗した効果と同じ能力・同じデータを名指す補償だけを
+// 選ぶ。投影（stock.stock_item）の失敗はこの補償の対象にならない。
+effect-rule stock.movement.releases_reorder {
+    on capability stock.movement.record
+    stage compensation
+    effect update stock.reservation
+    via capability stock.reservation.release
+}
+
 
