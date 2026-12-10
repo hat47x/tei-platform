@@ -492,6 +492,10 @@ func main() {
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
 	operationFormFormat := desiredSchemaFormat
+	// -command-base names the address a deployment serves generated forms at.
+	// Without it the document keeps the operation anchors, so a screen opened
+	// without a server is still a complete document.
+	applicationScreenCommandBase := fs.String("command-base", "", "application-screen -format html: base URL that serves the generated forms; form actions become <base>/<operationID>")
 	// The dialogue channel has its own format flag for the same reason: -format
 	// already means desired-schema's SQL rendering.
 	operationDialogueFormat := fs.String("dialogue-format", "", "operation-dialogue: json (default) or text")
@@ -1253,6 +1257,15 @@ func main() {
 	// below: that branch serves the shared -workspace/-environment/-plugin-lock
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
+		var graphMaxDepthSet, graphMaxPathsSet bool
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "max-depth" {
+				graphMaxDepthSet = true
+			}
+			if f.Name == "max-paths" {
+				graphMaxPathsSet = true
+			}
+		})
 		if *graphEditMode {
 			if *graphOperation != "" || *graphFigure != "" || *graphDiagramPath != "" ||
 				*subjectKind != "" || *subjectID != "" || *graphToSubjectKind != "" || *graphToSubjectID != "" ||
@@ -1310,6 +1323,7 @@ func main() {
 			Depth:    graphDepthArg,
 			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+			MaxDepthSet: graphMaxDepthSet, MaxPathsSet: graphMaxPathsSet,
 			Nodes: []string(graphNodes),
 			Scope: *traceScope, DiagramPath: *graphDiagramPath,
 		})
@@ -1475,7 +1489,7 @@ func main() {
 
 	switch command {
 	case "application-screen":
-		if err := runApplicationScreenCommand(*workspacePath, *applicationID, *operationFormFormat, *artifactOutDir); err != nil {
+		if err := runApplicationScreenCommand(*workspacePath, *applicationID, *operationFormFormat, *artifactOutDir, *applicationScreenCommandBase); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
