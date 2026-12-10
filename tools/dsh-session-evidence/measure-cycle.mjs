@@ -132,6 +132,7 @@ export function evaluateCycleFailOn(cycle, failOn) {
       unknownToolNames: cycle.unknownToolNames,
       missingArgs: cycle.missingArgs,
       errorFamilies: cycle.errorFamilies,
+      duplicateScanUses: cycle.duplicateScanUses,
     },
     failOn);
 }
@@ -157,10 +158,28 @@ async function main() {
     if (argv[i] === "--fail-on") { failOn = argv[++i]; continue; }
     if (argv[i] === "--auto") { auto = true; continue; }
     if (argv[i] === "--since") { since = argv[++i]; continue; }
-    if (argv[i] === "--active-within") { activeWithinMin = Number(argv[++i]); continue; }
-    if (argv[i] === "--limit") { limit = Number(argv[++i]); continue; }
+    if (argv[i] === "--active-within") {
+      activeWithinMin = Number(argv[++i]);
+      if (!Number.isFinite(activeWithinMin) || activeWithinMin < 0) {
+        console.error(`--active-within: expected a non-negative number of minutes, got "${argv[i]}"`);
+        process.exit(2);
+      }
+      continue;
+    }
+    if (argv[i] === "--limit") {
+      limit = Number(argv[++i]);
+      if (!Number.isInteger(limit) || limit < 1) {
+        console.error(`--limit: expected a positive integer, got "${argv[i]}"`);
+        process.exit(2);
+      }
+      continue;
+    }
     if (argv[i] === "--cwd-substring") { cwdSubstring = argv[++i]; continue; }
     inputs.push(argv[i]);
+  }
+  if (auto && inputs.length > 0) {
+    console.error("--auto cannot be combined with explicit session paths: drop --auto, or drop the paths");
+    process.exit(2);
   }
   if (auto && inputs.length === 0) {
     inputs.push(...pickRecentSessions({ activeWithinMs: activeWithinMin * 60 * 1000, limit, cwdSubstring }));
