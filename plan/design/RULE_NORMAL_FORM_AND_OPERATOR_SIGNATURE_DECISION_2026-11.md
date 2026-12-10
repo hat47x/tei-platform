@@ -1208,7 +1208,7 @@ undecided を satisfied／not-satisfied に書き換えない**——運び先�
 | ① | 二つの経路が**同じ条件で**同じ理由を報告するか（意味の対応）| 期待表の各行と、Go 経路（`validationeval`・`validationgen` の試験）と組み込み経路（`cemit` の compiler test、`constrainedadapter` の cortex_m 試験）の試験 |
 | ② | 呼出し側が undecided を**忠実に運んでいるか** | 各呼出し側の試験（`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel`、`TestScenarioUndecidedErrorIsNotClassifiedByTheFailureModel` ほか）|
 | ③ | coverage と undecided の**優先順位の妥当性**（不成立と判定できないが並ぶとき不成立が先）| 実DB試験（`existential_partial_real_db_test.go` 等）と `rule_preconditions.go` の試験 |
-| ④ | 期待表の行が**実DBで**確かめられているか | 各期待表の行に対応する実DB試験（本試験群の外。実DBで確かめられていない行の特定は未着手）|
+| ④ | 期待表の行が**実DBで**確かめられているか | **対応する検査は無い**（実測: 2026年12月10日）。実DB試験は期待表の `Cases()` を range せず、独立した期待（seed から手で書いた値）で実DBの行を判定する。期待表は合成の真理表であり、実DBの行と1対1に対応しない。この対応を機械的に固定するには、実DB試験の期待と期待表の行の**意味の対応**を設計で決める必要がある（Owner 判断）|
 
 **①〜④のうち、④だけは対応する検査が無い**（実DB試験が期待表の各行を名指していない）。
 ①〜③は既存の試験が担保している。
