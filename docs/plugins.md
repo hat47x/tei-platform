@@ -894,7 +894,7 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
   **diagnostic モードは validate を再実行しないため、この欄は「この応答の中で検証されたか」の
   報告であり、true になる条件は現行実装ではありません**）。
   **validate は別途 `tei validate` で実行してください。**
-- **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります
+- **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります。生成 pin（`generators`・`generationInputs`）を持つLockは、再発行に実のSourceを渡して指紋を照合できたときだけ保持され、CLIは実のSourceを読めないため、生成pinを持つLockの再発行は拒否します
 - **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
 - **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません
