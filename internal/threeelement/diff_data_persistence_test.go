@@ -1,0 +1,141 @@
+package threeelement
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// #8277: persistence declarations are part of the structural model. Diff and
+// merge must observe changes to them even when all identities stay the same.
+func TestDataPersistenceDeclarationsAreComparedAndMerged(t *testing.T) {
+	order := DataElement{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "id", Name: "ID", Type: "text", Key: true},
+			{ID: "a", Name: "A", Type: "text"},
+			{ID: "b", Name: "B", Type: "text"},
+			{ID: "c", Name: "C", Type: "text"},
+		},
+	}
+	customer := DataElement{
+		ID: "customer", Name: "Customer",
+		Attributes: []DataAttribute{{ID: "customer_id", Name: "ID", Type: "text", Key: true}},
+	}
+	withTable := func(table string) DataElement {
+		d := order
+		d.Table = table
+		return d
+	}
+	withUnique := func(attribute string) DataElement {
+		d := order
+		if attribute != "" {
+			d.UniqueConstraints = []UniqueConstraint{{Attributes: []string{attribute}}}
+		}
+		return d
+	}
+	withForeign := func(attribute string) DataElement {
+		d := order
+		if attribute != "" {
+			d.ForeignKeys = []ForeignKeyConstraint{{
+				Attributes: []string{attribute}, TargetDataID: "customer", TargetAttributes: []string{"customer_id"},
+			}}
+		}
+		return d
+	}
+	model := func(d DataElement) ThreeElementModel {
+		return mergeFixture(withData(d, customer))
+	}
+
+	for _, tc := range []struct {
+		name               string
+		field              string
+		base, ours, theirs DataElement
+	}{
+		{"table", "table", withTable("orders"), withTable("orders_v2"), withTable("orders_v3")},
+		{"unique-add", "uniqueConstraints", withUnique(""), withUnique("a"), withUnique("b")},
+		{"unique-change", "uniqueConstraints", withUnique("a"), withUnique("b"), withUnique("c")},
+		{"unique-remove", "uniqueConstraints", withUnique("a"), withUnique(""), withUnique("b")},
+		{"foreign-add", "foreignKeys", withForeign(""), withForeign("a"), withForeign("b")},
+		{"foreign-change", "foreignKeys", withForeign("a"), withForeign("b"), withForeign("c")},
+		{"foreign-remove", "foreignKeys", withForeign("a"), withForeign(""), withForeign("b")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, ours, theirs := model(tc.base), model(tc.ours), model(tc.theirs)
+			if ModelFingerprint(base) == ModelFingerprint(ours) {
+				t.Fatal("fixture does not change the structural fingerprint")
+			}
+			diff := DiffModels(base, ours)
+			if len(diff.Added) != 0 || len(diff.Removed) != 0 || len(diff.Changed) != 1 {
+				t.Fatalf("expected exactly one changed Data, got %+v", diff)
+			}
+			entry := diff.Changed[0]
+			if entry.Category != DiffCategoryData || entry.ID != "order" ||
+				!strings.HasPrefix(entry.Before, tc.field+"=") ||
+				!strings.HasPrefix(entry.After, tc.field+"=") || entry.Before == entry.After {
+				t.Fatalf("change does not identify the declaration: %+v", entry)
+			}
+			self := DiffModels(ours, ours)
+			if len(self.Added)+len(self.Removed)+len(self.Changed) != 0 {
+				t.Fatalf("self comparison changed: %+v", self)
+			}
+
+			for _, pair := range []struct {
+				name, status string
+				left, right  ThreeElementModel
+			}{
+				{"ours", MergeResolutionOursOnly, ours, base},
+				{"theirs", MergeResolutionTheirsOnly, base, ours},
+				{"both", MergeResolutionBothIdentical, ours, ours},
+			} {
+				t.Run(pair.name, func(t *testing.T) {
+					result := MergeModels(base, pair.left, pair.right)
+					if result.Status != MergeStatusClean {
+						t.Fatalf("unexpected conflict: %+v", result.Conflicts)
+					}
+					if got := mergeResolutionFor(t, result, DiffCategoryData, "order").Status; got != pair.status {
+						t.Fatalf("resolution = %q, want %q", got, pair.status)
+					}
+					for _, d := range result.Merged.DataElements {
+						if d.ID == "order" {
+							if !reflect.DeepEqual(d, tc.ours) {
+								t.Fatalf("merged Data = %+v, want %+v", d, tc.ours)
+							}
+							return
+						}
+					}
+					t.Fatal("merged Data missing")
+				})
+			}
+
+			conflicted := MergeModels(base, ours, theirs)
+			if conflicted.Status != MergeStatusConflicted {
+				t.Fatalf("different concurrent declarations were not reported as a conflict: %+v", conflicted)
+			}
+			if got := mergeConflictFor(t, conflicted, DiffCategoryData, "order").Kind; got != MergeConflictModifyModify {
+				t.Fatalf("conflict kind = %q, want modify-modify", got)
+			}
+			for _, d := range conflicted.Merged.DataElements {
+				if d.ID == "order" {
+					t.Fatal("conflicted Data was silently selected")
+				}
+			}
+		})
+	}
+}
+
+func TestDataPersistenceComparisonPreservesObservationBoundary(t *testing.T) {
+	base := DataElement{ID: "order", Name: "Order"}
+	observed := base
+	observed.AuthorityLimits = []string{"observation-only"}
+	observed.UniqueConstraints = []UniqueConstraint{}
+	observed.ForeignKeys = []ForeignKeyConstraint{}
+	before := mergeFixture(withData(base))
+	after := mergeFixture(withData(observed))
+	if ModelFingerprint(before) != ModelFingerprint(after) {
+		t.Fatal("fixture changed structural fingerprint")
+	}
+	if diff := DiffModels(before, after); len(diff.Changed)+len(diff.Added)+len(diff.Removed) != 0 {
+		t.Fatalf("observation metadata or empty declarations became a structural change: %+v", diff)
+	}
+}
