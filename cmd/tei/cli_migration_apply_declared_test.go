@@ -13,6 +13,7 @@ import (
 // file. The expected end state comes from the declaration's SQL and is checked
 // against the database afterwards.
 func TestTheDeclaredMigrationIsAppliedFromTheWorkspace(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)
@@ -131,6 +132,7 @@ func TestADeclaredMigrationThatFailsChangesNothing(t *testing.T) {
 // A declared migration is guarded like a plan: the database has to be the one
 // -confirm names, and a destructive declaration needs -allow-destructive.
 func TestDeclaredMigrationRefusals(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", "postgres://postgres:postgres@127.0.0.1:5432/tei_fixture?sslmode=disable")
 	workspaceRoot := writeDeclarationProbeWorkspace(t, `migration 20261209_003 {
     database sales_core
     recovery forward-fix

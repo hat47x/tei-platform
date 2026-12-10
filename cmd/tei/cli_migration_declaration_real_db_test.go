@@ -138,16 +138,8 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 	// database. This is the step that makes the declaration one place a
 	// migration's judgment lives: the thing a person maintains is the thing
 	// that runs.
-	runCLI(t, cli,
-		"migration-apply",
-		"-workspace", wsRoot,
-		"-version", "20261208_001",
-		"-confirm", "sales_core",
-		"-apply",
-		"-dsn", dsn)
-
-	// Stage 6: read the database back, and check it against the tables the
-	// declaration's statements say they create.
+	t.Setenv("TEI_LOOP_CREDENTIAL", dsn)
+	runCLI(t, cli, "migration-apply", "-workspace", wsRoot, "-version", "20261208_001", "-apply")
 	want := tablesCreatedByStatements(planned)
 	if len(want) == 0 {
 		t.Fatalf("no CREATE TABLE among the plan's statements:\n%s", strings.Join(planned, "\n"))
@@ -255,9 +247,20 @@ func writeDeclarationWorkspace(t *testing.T, declaration string) string {
 		}
 	}
 	write(filepath.Join(root, "tei.workspace.yaml"),
-		"workspace: migration_declaration_probe\nformatVersion: 1\nsources:\n  - databases\n")
+		"workspace: migration_declaration_probe\nformatVersion: 1\nsources:\n  - plugins\n  - bundles\n  - databases\n  - environments\n")
 	write(filepath.Join(root, "databases", "sales-core", "database.tei"),
 		"database sales_core {\n    kind relational\n    ownership managed-here\n}\n")
+	// The apply resolves its connection through the environment's credential
+	// (ADR-0049, decision 5): the probe declares the instance and the
+	// credential variable the test sets.
+	write(filepath.Join(root, "environments", "development", "environment.tei"),
+		"environment development {\n    bundle tei.reference.providers ^1\n    database-instance sales_core.dev {\n        definition sales_core\n        provider postgres\n    }\n\n    resource secret database-credential -> development.sales_core.migration_credential inject environment \"TEI_LOOP_CREDENTIAL\" refresh live\n}\n")
+	shipped := filepath.Join("..", "..", "reference", "workspace")
+	for _, dir := range []string{"plugins", "bundles"} {
+		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(shipped, dir))); err != nil {
+			t.Fatalf("copy the shipped %s: %v", dir, err)
+		}
+	}
 	write(filepath.Join(root, "databases", "sales-core", "migrations", "20261208_001", "migration.tei"),
 		declaration)
 	return root

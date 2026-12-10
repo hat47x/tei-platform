@@ -10,6 +10,7 @@ import (
 // runs, the database says so, and a second attempt is refused instead of
 // re-running the SQL.
 func TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)
@@ -97,6 +98,7 @@ func TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice(t *testing.T) {
 // the same name. The refusal names both checksums so a reader can see what
 // changed.
 func TestADeclarationEditedAfterItRanIsRefusedAsDivergence(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)
@@ -172,6 +174,7 @@ func TestADeclarationEditedAfterItRanIsRefusedAsDivergence(t *testing.T) {
 // A declaration that fails does not record itself: the next attempt must be
 // able to try again, and a record would make it skip a run that never happened.
 func TestAFailedDeclarationRecordsNothing(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)
