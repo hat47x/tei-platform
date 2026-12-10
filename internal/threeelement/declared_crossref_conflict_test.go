@@ -157,6 +157,49 @@ func TestDeclaredCrossReferenceParallelRoles(t *testing.T) {
 	}
 }
 
+// Equal role values do not make two relation identities equal.
+func TestDeclaredCrossReferenceParallelEdgesWithSameRole(t *testing.T) {
+	for _, role := range []string{"buyer", "other"} {
+		model := NewThreeElementModel("probe", "Probe")
+		model.DataElements = []DataElement{
+			{ID: "from", Name: "From", Relations: []DataRelation{
+				{ID: "rel-a", TargetID: "to", Kind: "many-to-one", Role: "buyer"},
+				{ID: "rel-b", TargetID: "to", Kind: "many-to-one", Role: "buyer"},
+			}},
+			{ID: "to", Name: "To"},
+		}
+		model.CrossReferences = []CrossReference{{
+			ID: "declared", Kind: "data-to-data",
+			FromKind: "data", FromID: "from", ToKind: "data", ToID: "to", Role: role,
+		}}
+		count := 0
+		for _, d := range model.Validate() {
+			switch d.Code {
+			case "DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED":
+				count++
+				if d.Severity != SeverityWarning || !strings.Contains(d.Message, `role="other"`) ||
+					strings.Count(d.Message, `role="buyer"`) != 1 {
+					t.Fatalf("unexpected contradiction: %+v", d)
+				}
+			case "DECLARED_CROSS_REF_NOT_PROJECTED":
+				t.Fatalf("the endpoint group is projected: %+v", d)
+			}
+		}
+		want := 0
+		if role == "other" {
+			want = 1
+		}
+		if count != want {
+			t.Fatalf("role=%q: got %d contradictions, want %d", role, count, want)
+		}
+		projected := GenerateDataDataCrossReference(model)
+		if len(projected) != 2 || projected[0].RelationID != "rel-a" ||
+			projected[1].RelationID != "rel-b" || projected[0].Role != "buyer" || projected[1].Role != "buyer" {
+			t.Fatalf("equal roles collapsed distinct relations: %+v", projected)
+		}
+	}
+}
+
 func findDiagnostic(diags []Diagnostic, code string) *Diagnostic {
 	for i := range diags {
 		if diags[i].Code == code {
