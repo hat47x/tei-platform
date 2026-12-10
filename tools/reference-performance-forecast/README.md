@@ -85,7 +85,7 @@ go test ./tools/reference-performance-forecast/...
 予測だけのレシート拒否、実際のconcern出力が観測へ昇格できないこと、CLIの
 calibrate→predict→evaluate→join-concern の一連。
 
-## 指標と同一性（レビュー反映）
+## 指標と同一性（レビュー反映・PM-B対応済み）
 
 - 主指標 `MedAPE` は **median |pred - actual| / max(pred, actual, ε)** で、通常のAPE
   （実測分母）ではない。通常APEは `med_ape_actual_denom` / `mean_ape_actual_denom` として
@@ -102,6 +102,16 @@ calibrate→predict→evaluate→join-concern の一連。
   保存する。`durationMs` はハンドラ時間、`AsMeasuredOutcome` は常に拒否する。
 - 単発実行用wall区間の被覆は反復間相関を持つため、Wilson区間だけでなくプロファイル単位の
   cluster評価を併記する（このツールのCLI評価はprofile単位のholdoutを対象にする）。
+- per-target選択（M3）も他の校正方式と同じ学習来歴束縛を持つ。来歴の無いartifactは
+  独立評価として扱えない（PM-B1）。
+- `measured_targets` に宣言したtargetの数値欄はJSON上に実在しなければならない。
+  欠落・nullは拒否され、明示された0だけが実測0として受理される（PM-B2）。
+- Receipt自体の `run_id` と `join.run_id`／埋込concernの `run_id` は一致しなければならず、
+  `AttachConcern` 以外の経路でも同一性を検査する（PM-B3）。
+- 測定環境fingerprintは指標別のunit/method/boundaryを含む。同一workload fingerprintを
+  別名profileにしても別groupにはならない（PM-B4）。
+- 主指標（wall + peak RSS）が共通母集団で測定されていない評価は、方式選択の判定を
+  行わない（部分評価は診断としてのみ有効、PM-B5）。
 
 ## 既存実装との関係
 
