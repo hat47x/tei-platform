@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"tei/internal/core"
 	"tei/internal/driver"
 	"tei/internal/security/effectcommit"
@@ -458,6 +460,12 @@ func releaseReservation(ctx context.Context, runner effectcommit.Runner, r reser
 const (
 	projectCapability = "stock.stock_item.project_last_movement"
 	projectResource   = "stock.stock_item"
+
+	// The two after-commit holds are separate capabilities: each effect rule
+	// names its own carrier, which is how the invoker (and every projection)
+	// tells them apart. Both write the reservation resource.
+	placeReorderCapability = "stock.reservation.place_reorder"
+	placeSafetyCapability  = "stock.reservation.place_safety"
 )
 
 // projectionGrant is the authority the caller holds for the projection
@@ -476,45 +484,123 @@ func projectionGrant() legacyauthorization.AuthorizationGrant {
 	}
 }
 
-// projectionInvoker implements execution.Invoker for the after-commit effect:
-// the capability it names is executed through the SAME effect-commit boundary,
-// on the projection's own resource, as one committed write outside the
-// movement's transaction. An unknown capability is refused; a business denial
-// or a version conflict surfaces as the error RunEffect records in the
+// effectInvoker implements execution.Invoker for the after-commit and
+// compensation effects: each capability it names is executed through the SAME
+// effect-commit boundary, on its own resource, as one committed write outside
+// the movement's transaction. An unknown capability is refused; a business
+// denial or a version conflict surfaces as the error RunEffect records in the
 // journal.
-type projectionInvoker struct {
+//
+// The resource version is read from the boundary's objects table before each
+// write: the caller that owns the authorization decision (here, the test-side
+// adapter) supplies the version the write must see.
+type effectInvoker struct {
 	runner effectcommit.Runner
+	pool   *pgxpool.Pool
+	schema string
 }
 
-func (i projectionInvoker) InvokeCapability(ctx context.Context, applicationID, capabilityID core.CanonicalID, _ driver.BindingAdapterResolver, input any) (driver.CapabilityInvocation, error) {
-	if capabilityID != projectCapability {
-		return driver.CapabilityInvocation{}, fmt.Errorf("no Command is bound to %s", capabilityID)
+// versionFor reads one resource's current version through the pool.
+func (i effectInvoker) versionFor(ctx context.Context, resource string) uint64 {
+	var v int64
+	if err := i.pool.QueryRow(ctx,
+		"SELECT version FROM "+i.schema+".objects WHERE application=$1 AND resource=$2",
+		sliceApplication, resource,
+	).Scan(&v); err != nil {
+		return 0
 	}
+	return uint64(v)
+}
+
+func (i effectInvoker) InvokeCapability(ctx context.Context, applicationID, capabilityID core.CanonicalID, _ driver.BindingAdapterResolver, input any) (driver.CapabilityInvocation, error) {
 	m, ok := input.(movement)
 	if !ok {
-		return driver.CapabilityInvocation{}, fmt.Errorf("the projection capability takes a movement payload, got %T", input)
+		return driver.CapabilityInvocation{}, fmt.Errorf("the effects take a movement payload, got %T", input)
 	}
-	payload, err := json.Marshal(m)
-	if err != nil {
-		return driver.CapabilityInvocation{}, err
+
+	switch capabilityID {
+	case projectCapability:
+		payload, err := json.Marshal(m)
+		if err != nil {
+			return driver.CapabilityInvocation{}, err
+		}
+		req := effectcommit.Request{
+			Scope: effectcommit.Scope{
+				Application: sliceApplication,
+				Capability:  projectCapability,
+				Subject:     sliceSubject,
+				Action:      "update",
+				Resource:    projectResource,
+			},
+			OperationID:     fmt.Sprintf("stock-projection/%d/%d", m.MovementID, m.WarehouseID),
+			ExpectedVersion: i.versionFor(ctx, projectResource),
+			Payload:         payload,
+		}
+		result, err := i.runner.Execute(ctx, req, projectionGrant())
+		if err != nil {
+			return driver.CapabilityInvocation{}, err
+		}
+		if result.Status != effectcommit.StatusCommitted && result.Status != effectcommit.StatusReplayed {
+			return driver.CapabilityInvocation{}, fmt.Errorf("the projection write ended as %s", result.Status)
+		}
+		return driver.CapabilityInvocation{}, nil
+
+	case placeReorderCapability, placeSafetyCapability, reserveReleaseCapability:
+		// The reorder hold and the safety hold are TWO capabilities (each
+		// after-commit rule names its own carrier), both writing the
+		// reservation resource. The compensation releases the hold through
+		// the release capability. The reservation ids are derived from the
+		// movement's id so the paths are deterministic and the release can
+		// name the hold the place created.
+		kind := "place"
+		action := "create"
+		reservationID := 10000 + m.MovementID
+		quantity := "25"
+		if capabilityID == reserveReleaseCapability {
+			kind = "release"
+			action = "update"
+			quantity = ""
+		}
+		if capabilityID == placeSafetyCapability {
+			// The safety hold refuses itself: its quantity is zero, which
+			// the owner routine refuses as invalid input, so the second
+			// after-commit effect FAILS and the compensation runs.
+			quantity = "0"
+		}
+		res := reservation{
+			Kind:          kind,
+			ReservationID: reservationID,
+			WarehouseID:   m.WarehouseID,
+			SKU:           m.SKU,
+			Quantity:      quantity,
+			OrderRef:      fmt.Sprintf("SO-M%d", m.MovementID),
+		}
+		payload, err := json.Marshal(res)
+		if err != nil {
+			return driver.CapabilityInvocation{}, err
+		}
+		req := effectcommit.Request{
+			Scope: effectcommit.Scope{
+				Application: sliceApplication,
+				Capability:  string(capabilityID),
+				Subject:     sliceSubject,
+				Action:      action,
+				Resource:    reserveResource,
+			},
+			OperationID:     fmt.Sprintf("stock-reservation/%s/%d", kind, reservationID),
+			ExpectedVersion: i.versionFor(ctx, reserveResource),
+			Payload:         payload,
+		}
+		result, err := i.runner.Execute(ctx, req, reservationGrant(string(capabilityID), action))
+		if err != nil {
+			return driver.CapabilityInvocation{}, err
+		}
+		if result.Status != effectcommit.StatusCommitted && result.Status != effectcommit.StatusReplayed {
+			return driver.CapabilityInvocation{}, fmt.Errorf("the reservation write ended as %s", result.Status)
+		}
+		return driver.CapabilityInvocation{}, nil
+
+	default:
+		return driver.CapabilityInvocation{}, fmt.Errorf("no Command is bound to %s", capabilityID)
 	}
-	req := effectcommit.Request{
-		Scope: effectcommit.Scope{
-			Application: sliceApplication,
-			Capability:  projectCapability,
-			Subject:     sliceSubject,
-			Action:      "update",
-			Resource:    projectResource,
-		},
-		OperationID: fmt.Sprintf("stock-projection/%d/%d", m.MovementID, m.WarehouseID),
-		Payload:     payload,
-	}
-	result, err := i.runner.Execute(ctx, req, projectionGrant())
-	if err != nil {
-		return driver.CapabilityInvocation{}, err
-	}
-	if result.Status != effectcommit.StatusCommitted && result.Status != effectcommit.StatusReplayed {
-		return driver.CapabilityInvocation{}, fmt.Errorf("the projection write ended as %s", result.Status)
-	}
-	return driver.CapabilityInvocation{}, nil
 }

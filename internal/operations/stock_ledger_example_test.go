@@ -31,12 +31,12 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	// and the stock count's adjustment rule. A projection that collapsed them
 	// into one, or keyed them by trigger, would hide one of the two
 	// connections.
-	if surface.Declarations.EffectRules != 6 {
-		t.Fatalf("read %d effect rules, want the stock ledger's 6: %+v",
+	if surface.Declarations.EffectRules != 9 {
+		t.Fatalf("read %d effect rules, want the stock ledger's 9: %+v",
 			surface.Declarations.EffectRules, surface.Declarations)
 	}
-	if len(surface.Connections) != 6 {
-		t.Fatalf("projected %d connections, want 6: %+v", len(surface.Connections), surface.Connections)
+	if len(surface.Connections) != 9 {
+		t.Fatalf("projected %d connections, want 9: %+v", len(surface.Connections), surface.Connections)
 	}
 	if len(surface.UnattributedRules) != 0 {
 		t.Fatalf("the stock ledger's rules are unattributed: %+v", surface.UnattributedRules)
@@ -98,6 +98,28 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	}
 	if relFills.Trigger != "stock.reservation.release" || relFills.ViaCapability != "stock.reservation.fulfill" {
 		t.Fatalf("relFills=%+v", relFills)
+	}
+	// The two after-commit holds are separate carriers: the projection (and a
+	// reader) tells them apart by the capability, not by the payload.
+	for id, via := range map[string]string{
+		"stock.movement.reserves_reorder": "stock.reservation.place_reorder",
+		"stock.movement.reserves_safety":  "stock.reservation.place_safety",
+	} {
+		rule, ok := byRule[id]
+		if !ok {
+			t.Fatalf("the rule %s was not projected: %+v", id, surface.Connections)
+		}
+		if rule.Stage != "after-commit" || string(rule.ViaCapability) != via || rule.OnFailure != "compensate" {
+			t.Fatalf("%s=%+v", id, rule)
+		}
+	}
+	// The compensation answers the failed hold by releasing it.
+	releases, ok := byRule["stock.movement.releases_reorder"]
+	if !ok {
+		t.Fatalf("the release compensation rule was not projected: %+v", surface.Connections)
+	}
+	if releases.Stage != "compensation" || releases.ViaCapability != "stock.reservation.release" {
+		t.Fatalf("releases=%+v", releases)
 	}
 	// The projection runs AFTER the recording transaction commits, through
 	// its own capability. The stage is the load-bearing field here: an

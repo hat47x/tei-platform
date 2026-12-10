@@ -300,6 +300,30 @@ func installFixture(ctx context.Context, pool *pgxpool.Pool, schema string) erro
 			Membership:  1,
 			Policy:      1,
 		},
+		// The two after-commit holds are separate capabilities (each rule
+		// names its own carrier). Both write the reservation resource.
+		{
+			Application: sliceApplication,
+			Capability:  placeReorderCapability,
+			Subject:     sliceSubject,
+			Action:      "create",
+			Resource:    reserveResource,
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+		{
+			Application: sliceApplication,
+			Capability:  placeSafetyCapability,
+			Subject:     sliceSubject,
+			Action:      "create",
+			Resource:    reserveResource,
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
 	}
 	for _, stmt := range subjectStatements(schema, sliceSubject) {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
