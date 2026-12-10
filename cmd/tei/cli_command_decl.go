@@ -511,15 +511,16 @@ var (
 	}
 
 	pluginLockCommandDecl = cliCommandDecl{
-		Name:          "plugin-lock",
-		Effect:        "read-only",
-		Required:      []string{"exactly one of -workspace or -world"},
-		Optional:      []string{"-environment", "-out"},
-		Output:        "json",
-		SchemaVersion: "tei.cli.plugin-lock/v0",
-		JSONContract:  "enveloped",
-		Modes:         []string{"", "environment"},
-		WriteFlags:    []string{"-out"},
+		Name:           "plugin-lock",
+		Effect:         "read-only",
+		Required:       []string{"exactly one of -workspace or -world"},
+		Optional:       []string{"-environment", "-out", "-pin-generator (requires -out)"},
+		Output:         "json",
+		SchemaVersion:  "tei.cli.plugin-lock/v0",
+		JSONContract:   "enveloped",
+		Modes:          []string{"", "environment"},
+		WriteFlags:     []string{"-out"},
+		ArgumentValues: valueSets("plugin-lock"),
 	}
 
 	pluginResolveCommandDecl = cliCommandDecl{
