@@ -19378,6 +19378,78 @@ function previewRequiredEditDraft(inspection, selected2, catalog, workspaceHint,
   };
 }
 
+// settings-design-view.ts
+var EXPECTED_LIMIT_PHRASES = [
+  "no current operational value",
+  "read-only",
+  "the initial value is design data"
+];
+var OWNER_MARKS = ["design", "operation", "environment"];
+function readSettingsDesignView(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw;
+  if (!Array.isArray(candidate.tables)) return null;
+  if (!Array.isArray(candidate.authorityLimits)) return null;
+  const limits = candidate.authorityLimits.filter(
+    (line) => typeof line === "string"
+  );
+  const joined = limits.join("\n");
+  for (const phrase of EXPECTED_LIMIT_PHRASES) {
+    if (!joined.includes(phrase)) {
+      throw new Error("SETTINGS_DESIGN_VIEW_LIMITS_DROPPED");
+    }
+  }
+  const tables = [];
+  for (const table of candidate.tables) {
+    if (!table || typeof table !== "object") return null;
+    const t2 = table;
+    if (typeof t2.sheet !== "string" || typeof t2.owner !== "string") return null;
+    if (!OWNER_MARKS.includes(t2.owner)) return null;
+    if (typeof t2.delegated !== "boolean") return null;
+    if (!Array.isArray(t2.rows)) return null;
+    const rows = [];
+    for (const row of t2.rows) {
+      if (!row || typeof row !== "object") return null;
+      const r = row;
+      if (typeof r.name !== "string" || typeof r.type !== "string") return null;
+      if (typeof r.required !== "boolean" || typeof r.hasInitial !== "boolean")
+        return null;
+      rows.push({
+        name: r.name,
+        type: r.type,
+        required: r.required,
+        secret: r.secret === true,
+        note: typeof r.note === "string" ? r.note : void 0,
+        initial: typeof r.initial === "string" ? r.initial : void 0,
+        hasInitial: r.hasInitial
+      });
+    }
+    tables.push({
+      sheet: t2.sheet,
+      owner: t2.owner,
+      refresh: typeof t2.refresh === "string" ? t2.refresh : void 0,
+      delegated: t2.delegated,
+      initialCount: typeof t2.initialCount === "number" ? t2.initialCount : 0,
+      requiredCount: typeof t2.requiredCount === "number" ? t2.requiredCount : 0,
+      secretCount: typeof t2.secretCount === "number" ? t2.secretCount : 0,
+      rows
+    });
+  }
+  return { tables, authorityLimits: limits };
+}
+function ownerBadgeLabel(owner) {
+  switch (owner) {
+    case "design":
+      return "\u8A2D\u8A08\u306E\u5B9A\u6570";
+    case "operation":
+      return "\u904B\u7528\u304C\u4FDD\u5B88";
+    case "environment":
+      return "\u914D\u7F6E\u5148\u304C\u4F9B\u7D66";
+    default:
+      return owner;
+  }
+}
+
 // source-save.ts
 var SOURCE_SAVE_CALLS = Object.freeze({
   plan: "main.StudioBridge.PlanRequiredCellChange",
@@ -19795,6 +19867,67 @@ async function observeXead() {
     element("xead-status").textContent = xeadFailureMessage(error);
   });
 }
+function renderSettingsDesignView(raw) {
+  const view = readSettingsDesignView(raw);
+  if (!view) throw Error("INVALID_SETTINGS_DESIGN_VIEW");
+  const result = element("settings-result");
+  const sections = [];
+  for (const table of view.tables) {
+    const section = document.createElement("section");
+    section.className = "xead-table";
+    const heading2 = document.createElement("h3");
+    heading2.textContent = `${table.sheet} \xB7 ${ownerBadgeLabel(table.owner)}${table.refresh ? ` \xB7 \u8AAD\u76F4\u3057 ${table.refresh}` : ""}`;
+    const summary = document.createElement("p");
+    summary.className = "hint";
+    summary.textContent = `\u9805\u76EE ${table.rows.length}\u4EF6 \xB7 \u521D\u671F\u5024 ${table.initialCount}\u4EF6 \xB7 \u5FC5\u9808 ${table.requiredCount}\u4EF6${table.secretCount ? ` \xB7 \u79D8\u5BC6 ${table.secretCount}\u4EF6` : ""}`;
+    const rows = document.createElement("table");
+    for (const row of table.rows) {
+      const tr = document.createElement("tr");
+      const name2 = document.createElement("td");
+      name2.textContent = `${row.name}${row.required ? "\uFF08\u5FC5\u9808\uFF09" : ""}${row.secret ? "\uFF08\u79D8\u5BC6\uFF09" : ""}`;
+      const initial = document.createElement("td");
+      initial.textContent = row.hasInitial ? row.initial ?? "" : "\uFF08\u8A2D\u8A08\u306E\u521D\u671F\u5024\u306A\u3057\uFF09";
+      const note = document.createElement("td");
+      note.className = "hint";
+      note.textContent = row.note ?? "";
+      tr.append(name2, initial, note);
+      rows.append(tr);
+    }
+    section.append(heading2, summary, rows);
+    sections.push(section);
+  }
+  if (!sections.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "\u3053\u306E\u4F5C\u696D\u9818\u57DF\u306F\u8A2D\u5B9A\u306E\u8868\u3092\u5BA3\u8A00\u3057\u3066\u3044\u307E\u305B\u3093\u3002";
+    sections.push(empty);
+  }
+  result.replaceChildren(...sections);
+  element("settings-status").textContent = `\u8AAD\u53D6\u5B8C\u4E86\uFF1A\u8A2D\u5B9A\u306E\u8868 ${view.tables.length}\u4EF6`;
+}
+async function loadSettingsDesignView() {
+  if (disposed) return;
+  if (!client) {
+    element("settings-status").textContent = "Host\u306B\u63A5\u7D9A\u3057\u3066\u304B\u3089\u8AAD\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  if (!workspace.value) {
+    element("settings-status").textContent = "\u4F5C\u696D\u9818\u57DF\u3092\u9078\u629E\u3057\u3066\u304B\u3089\u8AAD\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  const id = workspace.value;
+  const result = element("settings-result");
+  responses.invalidate("settings");
+  result.replaceChildren();
+  element("settings-status").textContent = "\u8AAD\u53D6\u4E2D\u2026";
+  await responses.run("settings", () => client.settingsDesignView(id), (reply) => {
+    renderSettingsDesignView(unwrap(reply));
+  }, (error) => {
+    result.replaceChildren();
+    const message = error instanceof Error && error.message === "SETTINGS_DESIGN_VIEW_LIMITS_DROPPED" ? "\u8AAD\u3081\u307E\u305B\u3093\u3067\u3057\u305F\uFF1A\u6A29\u9650\u306E\u9650\u754C\u306E\u8A18\u8FF0\u304C\u6B20\u3051\u3066\u3044\u308B\u5FDC\u7B54\u3067\u3057\u305F\u3002" : "\u8AAD\u3081\u307E\u305B\u3093\u3067\u3057\u305F\uFF1AOPERATION_FAILED";
+    element("settings-status").textContent = message;
+  });
+}
 function setFindings(findings) {
   if (!panel.setDiagnosticsForContext(commandContext, findings ?? []))
     throw Error("SELECTION_CHANGED");
@@ -20136,6 +20269,7 @@ element("xead-path").addEventListener("input", () => {
 });
 element("observe-xead").addEventListener("click", () => void observeXead());
 element("load-recipes").addEventListener("click", () => void viewRecipes());
+element("load-settings").addEventListener("click", () => void loadSettingsDesignView());
 element("xead-path").addEventListener("keydown", (event) => {
   handleXeadPathKeydown(event, () => void observeXead());
 });
