@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -157,4 +159,43 @@ func duplicateIndexRows(dir, section, text string) []string {
 		}
 	}
 	return problems
+}
+
+// CheckReadmeSectionCounts verifies the "（N件）" claim on each index line
+// against the number of entry rows in the section file it links to. Nothing
+// checked it, and it had drifted in five sections by 2026-12-10: a reader
+// picking a category by size was reading a number nobody had verified.
+func CheckReadmeSectionCounts(dir string) ([]string, error) {
+	readme, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	if err != nil {
+		return nil, err
+	}
+	var problems []string
+	// - [label](readme-sections/<name>): description（N件）
+	claim := regexp.MustCompile(`\(readme-sections/([^)]+\.md)\)[^\n]*?（(\d+)件）`)
+	for _, m := range claim.FindAllStringSubmatch(string(readme), -1) {
+		target := m[1]
+		want, err := strconv.Atoi(m[2])
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: 件数の記載が読めない: %s", target, m[2]))
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash("readme-sections/"+target)))
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: 件数を照合できない: %v", target, err))
+			continue
+		}
+		got := 0
+		for _, line := range strings.Split(string(content), "\n") {
+			if strings.HasPrefix(line, "| ") && strings.Contains(line, "](") {
+				got++
+			}
+		}
+		if got != want {
+			problems = append(problems,
+				fmt.Sprintf("readme-sections/%s: 索引の記載は %d件だが、実際は %d件", target, want, got))
+		}
+	}
+	sort.Strings(problems)
+	return problems, nil
 }

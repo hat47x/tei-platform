@@ -189,11 +189,12 @@ func TestAdoptionPlanRetainsObservedTablesWhenCandidateIdentitiesCollide(t *test
 	if states["public.customers"] != adoption.CoverageModelled {
 		t.Fatal("adopted customers table disappeared")
 	}
-	report := adoption.BuildModelCandidate(world, snapshot)
+	report := adoption.BuildModelCandidate(world, snapshot, "saved-schema-snapshot")
 	if len(report.Tables) != 4 || report.Totals.Projected != 0 || report.Totals.NotProjected != 4 {
 		t.Fatalf("report=%+v, want all observed tables and no projected candidates", report)
 	}
 	if report.CapturedAt != snapshot.CapturedAt || report.ObservedFingerprint != snapshot.Fingerprint ||
+		report.Provenance.Source != "saved-schema-snapshot" ||
 		report.Provenance.CapturedAt != snapshot.CapturedAt || report.Provenance.ContentFingerprint == "" {
 		t.Fatalf("observation provenance lost: %+v", report)
 	}
