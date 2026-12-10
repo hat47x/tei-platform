@@ -113,6 +113,23 @@
 
 **順序と効果不明。** 記録の失敗は保存の Commit 後に起こり得る。そのとき `SAVE_RECEIPT_FAILED` かつ `EffectUnknown` を返し、**行は保存済みで記録だけが欠けた状態**を「効果なし」と読み違えさせない。呼び出し側は再送ではなく照会（`LookupReceipt`）で確認する。記録能力の不在は**書込み前に**拒否される（`SAVE_RECEIPT_UNSUPPORTED`・効果なし）ので、能力の無い構成では副作用が残らない。
 
+### 10.1 既存の確定記録契約（effectcommit）との関係 — 実測した差
+
+確定結果の記録は本稿が最初ではない。実行境界 `internal/security/effectcommit` は既に `Receipt{Scope, OperationID, RequestHash, ResourceVersion}` と、それを書く `Transaction` 契約（`FindReceipt`／`SaveReceipt`）を持つ。[stock-ledger の after-commit 例](https://github.com/hat47x/tei-platform/pull/8246) はこの契約を消費している。二つの契約の違いを実測で対照する:
+
+| 観測点 | effectcommit の受領 | 本稿の受領表（`ReceiptableStore`） |
+| --- | --- | --- |
+| 記録の位置 | 資源の書込みと**同一物理トランザクション**（契約の前提に明記） | 保存の Commit **後**の別書込み |
+| 記録に失敗したら | トランザクション全体が落ちる。効果が残って記録が無い状態は作れない | 行は保存済みで記録が欠ける。`SAVE_RECEIPT_FAILED` かつ `EffectUnknown` |
+| 再送の検出 | 同一トランザクション内の `FindReceipt`（OperationID の一意制約）で `StatusReplayed` | 照会 `LookupReceipt` の `found` で区別。再送自体は操作ID主キーが拒む |
+| 運ぶ語彙 | Scope・RequestHash・ResourceVersion | owner・generation・application・pattern・applied |
+
+**同じ性質が両方にある**: 操作IDの一意性（1操作に1確定結果）と、再送が記録を作らず照会へ回ること。
+
+**違いが意味するもの**: effectcommit の契約は「効果と記録の同時成立」を物理トランザクションで買う。本稿の受領表は「保存の生産物と照会の記録」を分け、記録が欠けたときに `EffectUnknown` で**呼び出し側の判断 material を落とさない**代わりに、効果だけが確定する窓を認める。どちらが業務に要るかは「記録の欠落を許せるか」で決まり、これは #8096 の保持方針と同じ_owner 論点に属する。
+
+**接続の候補（実装はしていない）**: 本稿の受領表は、effectcommit の `Transaction.SaveReceipt`／`FindReceipt` の PostgreSQL 実装として再利用できる形に近い（表名の DDL・操作ID主キー・照会は揃っている）。寄せる場合、記録位置を同一トランザクションへ変える変更が伴う。寄せない場合、二つの受領は層の異なる別物として、どちらがどの場面で要るかを呼び出し側が選ぶことになる。
+
 ## 11. ダイジェストの限界と、どの守りが必要かの判断材料
 
 `detailGuard digest` は実装済みだが、**ダイジェストは行バージョンではない**。この限界は実測で固定されている（`reference/model-driven-pattern/verification/case16_digest_history_limit_test.go`）:
