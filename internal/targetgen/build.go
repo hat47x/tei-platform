@@ -333,7 +333,7 @@ func driverRequirements() (string, error) {
 	raw, _ := tei.ModuleMetadata()
 	var lines []string
 	inBlock := false
-	for _, line := range strings.Split(string(raw), "\n") {
+	for _, line := range strings.Split(raw, "\n") {
 		text := strings.TrimSpace(line)
 		if inBlock {
 			if text == ")" {
