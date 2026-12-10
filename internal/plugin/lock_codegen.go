@@ -59,6 +59,44 @@ func validateCodegenPins(lock Lock) error {
 	return validateGenerationInputs(lock.GenerationInputs)
 }
 
+// GenerationPinSource supplies the actual bytes behind the generation pins of
+// a lock: the Generator Source for a generator, and for a generation input the
+// content its Kind defines (see LockedGenerationInput).
+type GenerationPinSource interface {
+	GeneratorSource(Identity) ([]byte, error)
+	GenerationInput(kind GenerationInputKind, id, version string) ([]byte, error)
+}
+
+// verifyGenerationPins checks every generation pin of lock against sources.
+func verifyGenerationPins(lock Lock, sources GenerationPinSource) error {
+	if len(lock.Generators) == 0 && len(lock.GenerationInputs) == 0 {
+		return nil
+	}
+	if sources == nil {
+		return lockMismatch("plugin lock has %d generator and %d generation input pins that cannot be verified without their Sources",
+			len(lock.Generators), len(lock.GenerationInputs))
+	}
+	for _, pin := range lock.Generators {
+		source, err := sources.GeneratorSource(pin.Identity)
+		if err != nil {
+			return lockMismatch("read Generator Source for %s@%s: %s", pin.ID, pin.Version, err)
+		}
+		if _, err := ResolveLockedGenerator(lock, pin.Identity, source); err != nil {
+			return err
+		}
+	}
+	for _, pin := range lock.GenerationInputs {
+		content, err := sources.GenerationInput(pin.Kind, pin.ID, pin.Version)
+		if err != nil {
+			return lockMismatch("read %s input %s@%s: %s", pin.Kind, pin.ID, pin.Version, err)
+		}
+		if _, err := ResolveLockedGenerationInput(lock, pin.Kind, pin.ID, pin.Version, content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type GenerationInputKind string
 
 const (

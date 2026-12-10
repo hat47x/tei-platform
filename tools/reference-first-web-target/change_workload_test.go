@@ -5,8 +5,10 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -233,13 +235,16 @@ func TestTheChangeWorkloadRecordMatchesTheHandbooksAndFixtures(t *testing.T) {
 			if got := markdownHeadings(text); !sameStrings(got, part.headings) {
 				t.Fatalf("%s headings=%v, the record says %v", part.guide, got, part.headings)
 			}
-			if len(part.edited) != 3 {
-				t.Fatalf("%s edits %d files, want the three the handbooks state", part.guide, len(part.edited))
+			want := []string{"applications/order-entry/application.tei", "semantic/sales/unit-price.tei.md"}
+			if part.name == "secondChange" {
+				want = append(want, "tei.workspace.yaml")
+			}
+			if !sameStrings(part.edited, want) {
+				t.Fatalf("%s edited paths=%v, want %v for the reference Workspace", part.guide, part.edited, want)
 			}
 			for _, path := range part.edited {
-				base := filepath.Base(path)
-				if !strings.Contains(text, base) {
-					t.Fatalf("%s no longer names the edited file %s", part.guide, base)
+				if !strings.Contains(text, path) {
+					t.Fatalf("%s no longer names the edited file %s", part.guide, path)
 				}
 			}
 		})
@@ -266,9 +271,9 @@ func TestTheChangeWorkloadRecordMatchesTheHandbooksAndFixtures(t *testing.T) {
 		}
 	}
 
-	// The two changes edit three files each but not the same three. The first
-	// change selects the authoring language; the second selects an operator
-	// implementation. Comparing them by file count alone would hide that.
+	// Both handbooks address the same three Source paths. The first writes
+	// language selection only if absent; the reference already declares it.
+	// The second appends operator implementation selection.
 	firstText := mustRead(t, filepath.Join(root, filepath.FromSlash(record.FirstChange.Guide)))
 	secondText := mustRead(t, filepath.Join(root, filepath.FromSlash(record.SecondChange.Guide)))
 	firstBlocks := strings.Join(markdownBashBlocks(string(firstText)), "\n")
@@ -279,15 +284,15 @@ func TestTheChangeWorkloadRecordMatchesTheHandbooksAndFixtures(t *testing.T) {
 	if !strings.Contains(secondBlocks, "sales.non_negative") || strings.Contains(secondBlocks, "tei.authoring/v1") {
 		t.Fatal("the second change no longer edits the implementation selection the record describes")
 	}
-	if !record.Comparison.FilesEditedDiffer {
-		t.Fatal("the record does not state that the edited file sets differ")
+	firstPaths := editedPaths(record.FirstChange.EditedFiles)
+	secondPaths := editedPaths(record.SecondChange.EditedFiles)
+	if record.Comparison.FilesEditedDiffer != !sameStrings(firstPaths, secondPaths) {
+		t.Fatal("comparison.filesEditedDiffer disagrees with the edited path sets")
 	}
-	if len(record.Comparison.FilesEdited) != 2 || record.Comparison.FilesEdited[0] != 3 || record.Comparison.FilesEdited[1] != 3 {
-		t.Fatalf("comparison.filesEdited=%v, want [3 3]", record.Comparison.FilesEdited)
-	}
-	if len(record.Comparison.ShellBlocks) != 2 || len(record.Comparison.TeiInvocations) != 2 {
-		t.Fatalf("comparison counts=%v/%v, want two entries each",
-			record.Comparison.ShellBlocks, record.Comparison.TeiInvocations)
+	if !sameInts(record.Comparison.FilesEdited, []int{len(firstPaths), len(secondPaths)}) ||
+		!sameInts(record.Comparison.ShellBlocks, []int{record.FirstChange.ShellBlocks, record.SecondChange.ShellBlocks}) ||
+		!sameInts(record.Comparison.TeiInvocations, []int{record.FirstChange.TeiInvocations, record.SecondChange.TeiInvocations}) {
+		t.Fatalf("comparison counts disagree with the individual records: %+v", record.Comparison)
 	}
 }
 
@@ -299,5 +304,64 @@ func editedPaths(files []struct {
 	for _, file := range files {
 		out = append(out, file.Path)
 	}
+	sort.Strings(out)
 	return out
+}
+
+// TestChangeWorkloadRecordMatchesGuideEdits compares the three Source paths
+// addressed by the handbooks before and after their actual edit blocks.
+// It does not measure the whole Workspace, elapsed time or effort.
+func TestChangeWorkloadRecordMatchesGuideEdits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the published edit blocks require a POSIX shell")
+	}
+	var record changeWorkload
+	if err := json.Unmarshal(mustRead(t, filepath.Join(destinationFixtureRoot(t), "workload.json")), &record); err != nil {
+		t.Fatal(err)
+	}
+	repo := repoRootForGuide(t)
+	root := t.TempDir()
+	copyWorkspaceForRuleChange(t, filepath.Join(repo, "reference", "workspace"), root)
+	paths := []string{"applications/order-entry/application.tei", "semantic/sales/unit-price.tei.md", "tei.workspace.yaml"}
+	type fileState struct {
+		Present bool
+		Content string
+	}
+	snapshot := func() map[string]fileState {
+		out := make(map[string]fileState)
+		for _, path := range paths {
+			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			out[path] = fileState{Present: err == nil, Content: string(raw)}
+		}
+		return out
+	}
+	for _, step := range []struct {
+		guide, from, to string
+		want            []string
+	}{
+		{record.FirstChange.Guide, "## 3. 規則を一つ足す", "## 4. 確かめて、読み直す", editedPaths(record.FirstChange.EditedFiles)},
+		{record.SecondChange.Guide, "## 1. 規則と例を書き換える", "## 2. 検査する", editedPaths(record.SecondChange.EditedFiles)},
+	} {
+		before := snapshot()
+		block := documentedGuideShellStep(t, string(mustRead(t, filepath.Join(repo, step.guide))), step.from, step.to)
+		cmd := exec.Command("sh", "-eu", "-c", block)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "TEI_FIRST_WORKSPACE="+root)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", step.guide, err, output)
+		}
+		after := snapshot()
+		var changed []string
+		for _, path := range paths {
+			if before[path] != after[path] {
+				changed = append(changed, path)
+			}
+		}
+		if !sameStrings(changed, step.want) {
+			t.Fatalf("%s changed %v, record says %v", step.guide, changed, step.want)
+		}
+	}
 }

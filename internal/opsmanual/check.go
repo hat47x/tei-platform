@@ -629,25 +629,36 @@ func Compare(reading Reading, design Design) Report {
 	// but no manual step names is a candidate point for adding a procedure. The
 	// direction is design-to-manual and is reported only when the governance
 	// Workspace was read; reading nothing is stated as "not read", not as "no
-	// declaration".
+	// declaration". Decision-table references resolve across every application
+	// of the compared Workspace — the same workspace-wide contract as rule
+	// references — because a regulation applies beyond one application's
+	// surface. With no manual read there is no manual side to compare, so the
+	// inventory is not run and that is stated.
 	if design.Governance != nil {
-		referenced := map[string]bool{}
-		for _, manual := range reading.Manuals {
-			for _, step := range manual.Steps {
-				if step.Action.Kind == ActionDecision {
-					referenced[step.Action.Target] = true
+		if len(reading.Manuals) > 0 {
+			referenced := map[string]bool{}
+			for _, manual := range reading.Manuals {
+				for _, step := range manual.Steps {
+					if step.Action.Kind == ActionDecision {
+						referenced[step.Action.Target] = true
+					}
 				}
 			}
-		}
-		for _, decision := range design.Governance.Decisions {
-			if referenced[decision.ID] {
-				continue
+			for _, decision := range design.Governance.Decisions {
+				if referenced[decision.ID] {
+					continue
+				}
+				report.Checks = append(report.Checks, Check{
+					Direction: DirectionDesignToManual,
+					Code:      CheckGovernanceDecisionGap,
+					Subject:   decision.ID,
+					Detail:    "the governance Workspace declares this decision table (" + decision.File + "), but no manual step names it with decision:<id>",
+				})
 			}
-			report.Checks = append(report.Checks, Check{
-				Direction: DirectionDesignToManual,
-				Code:      CheckGovernanceDecisionGap,
-				Subject:   decision.ID,
-				Detail:    "the governance Workspace declares this decision table (" + decision.File + "), but no manual step names it with decision:<id>",
+		} else {
+			report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+				Code:   "governance-inventory-not-run",
+				Detail: "no manual was read, so the decision-table inventory (which manual names which decision) was not run",
 			})
 		}
 		report.Governance = design.Governance
@@ -662,7 +673,14 @@ func Compare(reading Reading, design Design) Report {
 	// the compared Workspace publishes; the manuals' report steps cover
 	// issuance, reissue and correction. Issuance is the gap unit: a report with
 	// no issuance procedure has no documented way to be produced at all, while
-	// reissue and correction are optional operational coverage.
+	// reissue and correction are optional operational coverage. Pattern
+	// references resolve across every application of the compared Workspace —
+	// the same workspace-wide contract as rule and decision references — while
+	// operation references resolve within the manual's own application. The
+	// coverage flags follow the same contract as the checks: only a manual
+	// whose declared application exists in the Workspace can resolve its report
+	// steps, so only those steps set a coverage flag. With no manual read the
+	// issue-gap inventory is not run and that is stated.
 	reportCoverage := map[string]*ReportDeclaration{}
 	for applicationID, patterns := range design.patterns {
 		for _, pattern := range patterns {
@@ -677,6 +695,13 @@ func Compare(reading Reading, design Design) Report {
 		}
 	}
 	for _, manual := range reading.Manuals {
+		if manual.Application == "" || !design.applications[manual.Application] {
+			// A manual whose application is missing or unknown cannot resolve
+			// its report steps (checkStep does not run for them), so it must
+			// not mark a medium as covered either. The same contract as the
+			// manual-to-design checks, on both sides.
+			continue
+		}
 		for _, step := range manual.Steps {
 			declaration, declared := reportCoverage[step.Action.Target]
 			if !declared {
@@ -701,14 +726,20 @@ func Compare(reading Reading, design Design) Report {
 		for _, patternID := range patterns {
 			declaration := reportCoverage[patternID]
 			report.Reports = append(report.Reports, *declaration)
-			if declaration.IssueCovered {
+			if declaration.IssueCovered || len(reading.Manuals) == 0 {
 				continue
 			}
 			report.Checks = append(report.Checks, Check{
 				Direction: DirectionDesignToManual,
 				Code:      CheckReportIssueProcedureGap,
 				Subject:   patternID,
-				Detail:    "the Compared Workspace declares a print-template for this pattern, but no manual step issues it with report-issue:<pattern-id>",
+				Detail:    "the Compared Workspace declares a print-template for this pattern, but no comparable manual step issues it with report-issue:<pattern-id>",
+			})
+		}
+		if len(reading.Manuals) == 0 {
+			report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+				Code:   "report-inventory-not-run",
+				Detail: "no manual was read, so the print-template inventory (which manual issues which medium) was not run",
 			})
 		}
 	} else {

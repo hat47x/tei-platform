@@ -148,6 +148,35 @@ xtea-lowcode の rank 2 の提案（`customer.customer` の persistence）に従
 | `TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase`（実DB） | PASS — テーブルのdrop リストに `xtea_customers` を追随させた後 |
 
 「提案が指す宣言を一つ足すと、読みが提案どおりに変わり、4つの操作が導出される」——**提案→宣言→読みの変化のループ**が、最も複雑な実Workspaceで閉じた。
+## 4.10 rank 1 の提案を消化: payment の persistence（2026-12-10追記）
+
+xtea-lowcode に残っていた rank 1 の提案（`sales.payment` の persistence）に従って、persistence mapping を一つ足した。読みが提案どおりに変わり、**Workspace の未解決がゼロになった**。生データは `raw/recipes-xtea-lowcode-before-payment-persistence.json`（origin/main の状態）と `raw/recipes-xtea-lowcode-after-payment-persistence.json`。
+
+### 足した宣言
+
+`databases/sales-core/persistence/payment.tei` — `data Payment`（意味宣言は既存、`semantic/sales/order.tei` 内）を `xtea_payments` 表へ写す7行のmapping。`sales.order` への FK は意味宣言の `on-delete restrict` を写す。**意味の再導出・SQLの手書き・既存宣言の書換えはしていない。**
+
+### 読みの変化（提案どおり）
+
+| 欄 | before | after |
+| --- | --- | --- |
+| `compositions` | 3 | **4**（`sales.payment` = `usable`、操作 list/read/create/update が導出） |
+| `unreached` | 2件（payment_create・payment_delete の `no-persistence`） | **0件** — 提案の `clears` が名指した2宣言が両方解消 |
+| `proposals` | 1件（rank 1: payment） | **0件** — 最後の提案を消化 |
+
+### 検収した試験
+
+| 試験 | 結果 |
+| --- | --- |
+| `TestXTEAExampleWorkspace` / `TestXTEAExampleLifecycle` | PASS |
+| `TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck`（実DB） | PASS |
+| `TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase`（実DB） | PASS |
+| `TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings`（実DB） | PASS |
+| 決定性 | 2回実行で同一バイト |
+
+### 初期に起きた依存の失敗と修正
+
+テーブルの drop リスト（`xtea_payments` が最後尾）では、`xtea_orders` の drop が payment の FK（`on-delete restrict`）に阻まれ（SQLSTATE 2BP01）、3つの実DB試験が落ちた。drop の順序を依存順（payments → customers → order_lines → orders）へ並べ替えて解消した。試験のリストは、宣言が DDL に足す表とその依存を追従して保持する必要があることの実測でもある。
 ## 5. この検収が示さないこと
 
 - **実行許可。** `usable` は「`list` と `read` が導出された」以上の意味を持たない。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。

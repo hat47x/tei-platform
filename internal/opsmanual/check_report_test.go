@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"tei/internal/application"
 )
 
 // The report media seam. The manual issues, reissues and corrects reports; the
@@ -145,5 +147,125 @@ func TestReportSeamStatesNoMediaWhenTheWorkspaceDeclaresNone(t *testing.T) {
 	}
 	if len(report.Reports) != 0 {
 		t.Fatalf("reports = %+v", report.Reports)
+	}
+}
+
+// The comparison scope contract (independent review 2026-12-10, P0-1): the
+// coverage flags and the manual-to-design checks follow one contract — only a
+// manual whose declared application exists in the Workspace can resolve its
+// report steps, so only those steps set a coverage flag — and with no manual
+// read the design-to-manual inventories are not run and stated instead.
+
+func TestReportSeamApplicationlessManualDoesNotCoverMedia(t *testing.T) {
+	reading, design := loadReportFixture(t)
+	reading.Manuals[0].Application = ""
+	report := Compare(reading, design)
+	for _, declaration := range report.Reports {
+		if declaration.IssueCovered || declaration.ReissueCovered || declaration.CorrectCovered {
+			t.Fatalf("a manual without an application set a coverage flag: %+v", declaration)
+		}
+	}
+	for _, check := range report.Checks {
+		if check.Code == CheckReportWithoutTemplate || check.Code == CheckUnresolvedReport {
+			t.Fatalf("a manual without an application produced a report reference check: %+v", check)
+		}
+	}
+	if len(report.Reports) != 3 {
+		t.Fatalf("reports = %+v", report.Reports)
+	}
+}
+
+func TestReportSeamUnknownApplicationManualDoesNotCoverMedia(t *testing.T) {
+	reading, design := loadReportFixture(t)
+	reading.Manuals[0].Application = "no_such_application"
+	report := Compare(reading, design)
+	for _, declaration := range report.Reports {
+		if declaration.IssueCovered || declaration.ReissueCovered || declaration.CorrectCovered {
+			t.Fatalf("a manual with an unknown application set a coverage flag: %+v", declaration)
+		}
+	}
+	unknownApplication := false
+	for _, check := range report.Checks {
+		if check.Code == CheckUnknownApplication {
+			unknownApplication = true
+		}
+		if check.Code == CheckReportWithoutTemplate || check.Code == CheckUnresolvedReport {
+			t.Fatalf("a manual with an unknown application produced a report reference check: %+v", check)
+		}
+	}
+	if !unknownApplication {
+		t.Fatalf("the unknown application was not reported: %+v", report.Checks)
+	}
+}
+
+func TestReportSeamWithoutManualsRunsNoInventory(t *testing.T) {
+	reading := Reading{}
+	design, err := DesignFromWorkspace(reportWorkspace)
+	if err != nil {
+		t.Fatalf("DesignFromWorkspace: %v", err)
+	}
+	report := Compare(reading, design)
+	for _, check := range report.Checks {
+		if check.Code == CheckReportIssueProcedureGap || check.Code == CheckGovernanceDecisionGap {
+			t.Fatalf("an inventory gap was reported although no manual was read: %+v", check)
+		}
+	}
+	notEvaluated := map[string]bool{}
+	for _, fact := range report.NotEvaluated {
+		notEvaluated[fact.Code] = true
+	}
+	for _, want := range []string{"no-manual-read", "report-inventory-not-run", "governance-workspace-not-read"} {
+		if !notEvaluated[want] {
+			t.Fatalf("notEvaluated is missing %q: %+v", want, report.NotEvaluated)
+		}
+	}
+}
+
+func TestReportSeamWithoutManualsStatesGovernanceInventoryNotRun(t *testing.T) {
+	reading := Reading{}
+	design, err := DesignFromWorkspace(reportWorkspace)
+	if err != nil {
+		t.Fatalf("DesignFromWorkspace: %v", err)
+	}
+	governance, err := GovernanceFromWorkspace("../../examples/regulation-governance")
+	if err != nil {
+		t.Fatalf("GovernanceFromWorkspace: %v", err)
+	}
+	report := Compare(reading, design.WithGovernance(governance))
+	for _, check := range report.Checks {
+		if check.Code == CheckGovernanceDecisionGap || check.Code == CheckReportIssueProcedureGap {
+			t.Fatalf("an inventory gap was reported although no manual was read: %+v", check)
+		}
+	}
+	notEvaluated := map[string]bool{}
+	for _, fact := range report.NotEvaluated {
+		notEvaluated[fact.Code] = true
+	}
+	if !notEvaluated["governance-inventory-not-run"] {
+		t.Fatalf("notEvaluated is missing governance-inventory-not-run: %+v", report.NotEvaluated)
+	}
+	if notEvaluated["governance-workspace-not-read"] {
+		t.Fatalf("the governance Workspace was read, so it must not be stated as not read: %+v", report.NotEvaluated)
+	}
+}
+
+// TestPatternByIDResolvesAcrossApplications fixes the resolution contract:
+// report patterns resolve across every application of the compared Workspace,
+// not within the manual's own application (the same workspace-wide contract as
+// rule and decision references).
+func TestPatternByIDResolvesAcrossApplications(t *testing.T) {
+	design := Design{patterns: map[string][]application.Pattern{
+		"app_a": {{ID: "app_a.thing", Kind: application.PatternRecord}},
+		"app_b": {{ID: "app_b.media", Kind: application.PatternRecord, PrintTemplate: "tpl"}},
+	}}
+	found, ok := patternByID(design, "app_b.media")
+	if !ok || found.PrintTemplate != "tpl" {
+		t.Fatalf("a pattern of another application was not resolved: %+v ok=%v", found, ok)
+	}
+	if _, ok := patternByID(design, "app_a.thing"); !ok {
+		t.Fatalf("a pattern without a template was not found")
+	}
+	if _, ok := patternByID(design, "app_b.missing"); ok {
+		t.Fatalf("an undeclared pattern was found")
 	}
 }

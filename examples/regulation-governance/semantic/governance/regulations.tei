@@ -109,6 +109,11 @@ data Exception {
     attribute subject_kind_matches type std.boolean
     attribute org_unit_matches type std.boolean
     attribute regulation_in_period type std.boolean
+
+    // 評価時点（Owner判断D、#8221）。期間の内外を規則で導くための運び手であり、
+    // 保存しない（persistence の列を持たない）。`tei decide -record` の記録が
+    // この属性の値を運ぶ。渡さなければ未取得のまま、規則は undecided を返す。
+    attribute evaluatedOn type std.date
 }
 
 data Approval {
