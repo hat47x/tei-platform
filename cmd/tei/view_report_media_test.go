@@ -346,6 +346,10 @@ func TestViewReportFontIsRefusedForXLSX(t *testing.T) {
 // requiring a running database). A missing font is not silently ignored.
 func TestViewPreviewLayoutOptionsBeforeRead(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.ttf")
+	empty := filepath.Join(t.TempDir(), "empty.ttf")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, environment := range []bool{false, true} {
 		name := "static"
 		if environment {
@@ -362,6 +366,7 @@ func TestViewPreviewLayoutOptionsBeforeRead(t *testing.T) {
 				{"font on xlsx", []string{"-format", "xlsx", "-report-font", missing}, "-report-font"},
 				{"font on html", []string{"-format", "html", "-report-font", missing}, "-report-font"},
 				{"missing font on pdf", []string{"-format", "pdf", "-report-font", missing}, "-report-font"},
+				{"empty font on pdf", []string{"-format", "pdf", "-report-font", empty}, "-report-font"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					args := []string{"-application", "order_entry", "-pattern", "order_entry.order_lines"}
