@@ -24,8 +24,8 @@ type SaveResult struct {
 // write. An operator typing a value into a form reaches the store only through
 // this function, so a save that breaks a rule never lands.
 //
-// A store read error is not a refusal: it is a technical failure the caller
-// reports as such, and nothing was stored.
+// A store write error is not a business refusal. The store may have applied
+// the write before returning an error; its outcome is not established.
 func SaveOne(sheet settingsop.Sheet, store Store, name string, value string) (SaveResult, error) {
 	decision, refusal := Judge(sheet, name, value)
 	if decision == DecisionRefuse {
@@ -33,9 +33,8 @@ func SaveOne(sheet settingsop.Sheet, store Store, name string, value string) (Sa
 	}
 	if err := store.Save(core.CanonicalID(sheet.Sheet), name, value); err != nil {
 		// The store's own error text may carry a connection string or a value.
-		// Wrap it for the caller's log, but the screen's report must not quote
-		// it; the caller decides what to show.
-		return SaveResult{}, fmt.Errorf("the store refused the save: %w", err)
+		// Preserve the cause for trusted handling, not display or ordinary logs.
+		return SaveResult{}, fmt.Errorf("the store save outcome is unconfirmed: %w", err)
 	}
 	return SaveResult{Decision: DecisionAccept}, nil
 }
@@ -43,12 +42,12 @@ func SaveOne(sheet settingsop.Sheet, store Store, name string, value string) (Sa
 // ScreenRow is one row the maintenance screen shows.
 type ScreenRow struct {
 	Name string
-	// Current is the value the store holds now. Found is false when no row
-	// exists, which means the design's initial value is still the effective
-	// one; Initial then names what the screen shows as the current value, and
-	// the operator edits from there.
-	Current string
-	Found   bool
+	// Current is the non-secret stored value. Found is meaningful only
+	// when a store was supplied and the read succeeded. An absent row does
+	// not establish an effective initial value.
+	Current    string
+	Found      bool
+	ReadFailed bool
 	// Initial is the design's initial value, shown so the operator can tell
 	// "I changed this" from "this is still what the design stated".
 	Initial    string
@@ -65,7 +64,8 @@ type ScreenRow struct {
 // It reads through the write-side Store's Current, not through settingsop: the
 // screen's read is the same table the save writes, and reading through the
 // write-side store keeps one connection per screen. A read error for one row
-// is reported for that row and does not hide the others.
+// is reported for that row and does not hide the others. With a nil store,
+// only the declared rows are projected; no current value has been observed.
 func ScreenRows(sheet settingsop.Sheet, store Store) ([]ScreenRow, []error) {
 	rows := make([]ScreenRow, 0, len(sheet.Settings))
 	var errors []error
@@ -82,10 +82,14 @@ func ScreenRows(sheet settingsop.Sheet, store Store) ([]ScreenRow, []error) {
 		if setting.Secret {
 			row.Initial, row.HasInitial = "", false
 		}
+		if store == nil {
+			rows = append(rows, row)
+			continue
+		}
 		value, found, err := store.Current(core.CanonicalID(sheet.Sheet), setting.Name)
 		if err != nil {
 			errors = append(errors, err)
-			row.Current, row.Found = "", false
+			row.ReadFailed = true
 		} else {
 			row.Found = found
 			if found && !setting.Secret {
