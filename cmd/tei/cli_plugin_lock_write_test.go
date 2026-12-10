@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -148,7 +150,7 @@ func TestPluginLockOutRejectsAStaleUpdateSnapshot(t *testing.T) {
 			if err := root.WriteFile(defaultWorkspaceLockPath, newer, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := writeWorkspacePluginLock(root, observed, plugin.Catalog{}, nil); err == nil ||
+			if _, err := writeWorkspacePluginLock(root, observed, plugin.Catalog{}, nil, nil); err == nil ||
 				!strings.Contains(err.Error(), "changed during the update") {
 				t.Fatalf("stale update: %v", err)
 			}
@@ -159,5 +161,52 @@ func TestPluginLockOutRejectsAStaleUpdateSnapshot(t *testing.T) {
 				t.Fatalf("update reservation was left behind: %v", err)
 			}
 		})
+	}
+}
+
+func TestPluginLockOutPinsTheRunningGenerator(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("running executable observation requires Linux procfs")
+	}
+	binary := sharedCLIBinary(t)
+	digest, err := digestOfFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.CopyFS(workspace, os.DirFS(referenceWorkspacePath())); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(workspace, filepath.FromSlash(defaultWorkspaceLockPath))
+	run := func(want int, args ...string) {
+		t.Helper()
+		out, code := runCLIProcess(t, binary, append([]string{"plugin-lock", "-workspace", workspace}, args...)...)
+		if code != want {
+			t.Fatalf("plugin-lock exit %d, want %d: %s", code, want, out)
+		}
+	}
+	run(0, "-out", lockPath, "-pin-generator", "c")
+	run(0, "-out", lockPath, "-pin-generator", "go")
+	raw, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock plugin.Lock
+	if err := json.Unmarshal(raw, &lock); err != nil {
+		t.Fatal(err)
+	}
+	platform := "/linux/" + runtime.GOARCH
+	want := []plugin.LockedGenerationInput{
+		{Kind: plugin.GenerationInputGeneratorExecutable, ID: "tei/target-generator-c" + platform, Version: "1.0.0", Digest: digest},
+		{Kind: plugin.GenerationInputGeneratorExecutable, ID: "tei.targetgen/go-application/v0" + platform, Version: "1.0.0", Digest: digest},
+	}
+	if lock.FormatVersion != 4 || !slices.Equal(lock.GenerationInputs, want) || len(lock.Environments) == 0 {
+		t.Fatalf("wrong platform-specific lock: %+v", lock)
+	}
+	run(0, "-out", lockPath, "-pin-generator", "c")
+	run(2, "-pin-generator", "go")
+	run(2, "-out", lockPath, "-pin-generator", "other")
+	if after, err := os.ReadFile(lockPath); err != nil || !bytes.Equal(after, raw) {
+		t.Fatalf("identical or rejected pin changed the lock: %v", err)
 	}
 }

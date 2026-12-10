@@ -9,16 +9,24 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"tei/internal/codegen/record"
 	"tei/internal/environment"
 	"tei/internal/plugin"
+	"tei/internal/targetgen"
 	"tei/internal/validation"
 )
 
 const defaultWorkspaceLockPath = ".tei/plugin-lock.json"
 
-func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath string, environmentSpecified bool, extraArgs int) (int, error) {
+var generatorPinTargets = map[string]record.GeneratorPin{
+	"c":  {ID: targetgen.CGeneration, Version: targetgen.CGenerationVersion},
+	"go": {ID: targetgen.Generation, Version: targetgen.GenerationVersion},
+}
+
+func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath, pinTarget string, environmentSpecified bool, extraArgs int) (int, error) {
 	const command = "plugin-lock"
 	if workspacePath == "" || worldPath != "" || environmentSpecified || extraArgs != 0 || strings.TrimSpace(outputPath) == "" {
 		return resultInvalidArgument(out, command, "-out requires -workspace and does not accept -world, -environment or positional arguments")
@@ -28,6 +36,26 @@ func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath 
 	actual, actualErr := filepath.Abs(outputPath)
 	if expectedErr != nil || actualErr != nil || (filepath.Clean(outputPath) != lockPath && actual != expected) {
 		return resultInvalidArgument(out, command, "-out must name the Workspace lock "+defaultWorkspaceLockPath)
+	}
+	var pin *plugin.LockedGenerationInput
+	if pinTarget != "" {
+		generator, ok := generatorPinTargets[pinTarget]
+		if !ok {
+			return resultInvalidArgument(out, command, "-pin-generator requires go or c")
+		}
+		if runtime.GOOS != "linux" {
+			return resultInvalidArgument(out, command, "-pin-generator requires Linux procfs")
+		}
+		image, err := readRunningGeneratorImage()
+		if err != nil {
+			return emitResult(out, resultFailure(command, resultCodePluginLockFailed, err), 2)
+		}
+		pin = &plugin.LockedGenerationInput{
+			Kind:    plugin.GenerationInputGeneratorExecutable,
+			ID:      generator.ID + "/" + runtime.GOOS + "/" + runtime.GOARCH,
+			Version: generator.Version,
+			Digest:  record.Fingerprint(image),
+		}
 	}
 	root, err := os.OpenRoot(workspacePath)
 	if err != nil {
@@ -48,7 +76,7 @@ func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath 
 		return resultValidationFailure(out, command, diagnostics)
 	}
 	catalog := plugin.Catalog{Plugins: world.Plugins, Bundles: world.Bundles}
-	lock, err := writeWorkspacePluginLock(root, previous, catalog, world.Environments)
+	lock, err := writeWorkspacePluginLock(root, previous, catalog, world.Environments, pin)
 	if err != nil {
 		code := resultCodePluginLockFailed
 		if plugin.IsInvalidLock(err) {
@@ -61,7 +89,7 @@ func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath 
 
 const pluginLockUpdateReservation = ".tei/.plugin-lock-update"
 
-func writeWorkspacePluginLock(root *os.Root, previous []byte, catalog plugin.Catalog, environments []environment.Environment) (plugin.Lock, error) {
+func writeWorkspacePluginLock(root *os.Root, previous []byte, catalog plugin.Catalog, environments []environment.Environment, pin *plugin.LockedGenerationInput) (plugin.Lock, error) {
 	if err := root.Mkdir(".tei", 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return plugin.Lock{}, err
 	}
@@ -95,6 +123,25 @@ func writeWorkspacePluginLock(root *os.Root, previous []byte, catalog plugin.Cat
 	}
 	if err != nil {
 		return plugin.Lock{}, err
+	}
+	if pin != nil {
+		updated.FormatVersion = plugin.CodegenLockFormatVersion
+		// An explicit update selects one executable version for this target and
+		// platform. Other platforms and other generation inputs keep their pins.
+		pins := make([]plugin.LockedGenerationInput, 0, len(updated.GenerationInputs)+1)
+		replaced := false
+		for _, old := range updated.GenerationInputs {
+			if old.Kind != pin.Kind || old.ID != pin.ID {
+				pins = append(pins, old)
+			} else if !replaced {
+				pins = append(pins, *pin)
+				replaced = true
+			}
+		}
+		if !replaced {
+			pins = append(pins, *pin)
+		}
+		updated.GenerationInputs = pins
 	}
 	raw, err := json.MarshalIndent(updated, "", "  ")
 	if err != nil {

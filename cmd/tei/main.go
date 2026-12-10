@@ -573,6 +573,7 @@ func main() {
 	runPath := fs.String("run", "", "durable deployment run JSON")
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
 	pluginLockPath := fs.String("plugin-lock", "", "resolved TEI plugin lock JSON")
+	pluginLockPinTarget := fs.String("pin-generator", "", "plugin-lock: pin this running executable for the go or c generator (requires -out)")
 	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin")
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
@@ -1337,8 +1338,8 @@ func main() {
 				outputSpecified = true
 			}
 		})
-		if command == "plugin-lock" && outputSpecified {
-			code, err := writePluginLockCommand(os.Stdout, *workspacePath, *worldPath, *artifactOutDir, environmentSpecified, fs.NArg())
+		if command == "plugin-lock" && (outputSpecified || *pluginLockPinTarget != "") {
+			code, err := writePluginLockCommand(os.Stdout, *workspacePath, *worldPath, *artifactOutDir, *pluginLockPinTarget, environmentSpecified, fs.NArg())
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
