@@ -364,9 +364,9 @@ MySQL は `-format json` も同じ拒否で、**物理型の解決そのもの�
 | PostgreSQL | **動く** | **動く** | **製品経路**（`tei view -environment`） | **製品経路**（Studio の合成） |
 | SQLite | **動く** | **動く** | 試験のみ（第 9 節） | 試験のみ（第 9 節） |
 | Oracle | **拒否** | **動く** | 参照ツールのみ（`tools/reference-oracle-local-fixture`） | 試験のみ |
-| MySQL | **拒否** | **拒否** | 無い | 無い |
+| MySQL | **動く**（2026-12-10 更新） | **動く**（2026-12-10 更新） | 無い | 無い |
 
-**対応表は Provider ごとに列を持つが、4つの能力すべてが揃うのは PostgreSQL だけである。** SQLite は DDL とスナップショットまで、Oracle はスナップショットまで、MySQL は方言だけ。
+**対応表は Provider ごとに列を持つが、4つの能力すべてが揃うのは PostgreSQL だけである。** SQLite は DDL とスナップショットまで、Oracle はスナップショットまで。**MySQL の行は 2026-12-10 に更新された**: `mysql.RealizationPolicy` と `mysql.RenderMigrationSQL` と information_schema 経由の introspection が実装され、生成 DDL を実 MySQL 8.4.11 へ適用して introspect する往復が差分ゼロで収束することを実測した（`internal/database/providers/mysql`、方言の制限文書 §4f）。**行の読み取りと書き込みは依然として無い**（capability 表が理由つきで unsupported と返す）。測定時点（2026-12-07）の MySQL の拒否の記録はこの節の上にある表のとおり。
 
 **Oracle の行の読み取り**：`internal/driver/queryruntime/oracle` は製品コードからは使われていない（非テストの利用は `tools/reference-oracle-local-fixture/observe.go` の1件だけであり、`tools/` は参照ツールである）。
 
