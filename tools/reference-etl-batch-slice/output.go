@@ -44,6 +44,12 @@ type RunRecord struct {
 	InputRevision   string `json:"inputRevision"`
 	MeaningRevision string `json:"meaningRevision"`
 	RatesVersion    string `json:"ratesVersion"`
+	// Unresolved lists the steps whose earlier attempt ended without saying
+	// whether their effect was applied (runlog.Record.Unresolved). It rides in
+	// the published record so the journal — and with it the next attempt's
+	// resume decision — sees the same durable state the runlog rule acts on
+	// (#4411 W7).
+	Unresolved []string `json:"unresolved,omitempty"`
 	// InputClosed is the read's own closure assertion, separate from the
 	// verdict: did the read reach the end of its input bytes? A malformed last
 	// row leaves the bytes fully consumed (closed=true) while the verdict is
