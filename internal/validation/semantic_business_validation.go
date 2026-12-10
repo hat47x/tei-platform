@@ -2,6 +2,7 @@ package validation
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -114,6 +115,8 @@ func semanticValidationSignature(rule semantic.Validation) string {
 		string(rule.Relation),
 		string(rule.GroupBy),
 		string(rule.Operator),
+		strconv.FormatBool(rule.IfPresent),
+		strconv.FormatBool(rule.OpenEnded),
 		semanticValidationAssignmentsSignature(rule),
 	}, "\x1f")
 }
@@ -721,7 +724,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						ruleSubject,
 						"REDUNDANT_SEMANTIC_VALIDATION",
 						"semantic validation %s states the same thing as %s: kind %q over attribute %s%s; "+
-							"one of the two can be removed without changing what is checked",
+							"review their uses before consolidating the declarations",
 						rule.ID,
 						prior,
 						rule.Kind,
