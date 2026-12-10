@@ -97,11 +97,11 @@ func TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck(t *testing
 	// xtea_notes is not part of the example but may exist from earlier probing
 	// against the same disposable database; a restrict key from it would block
 	// dropping xtea_orders, so it goes first.
-	for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_customers"} {
+	for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_customers", "public.xtea_payments"} {
 		exec("drop table if exists " + table)
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_customers"} {
+		for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders", "public.xtea_customers", "public.xtea_payments"} {
 			_, _ = db.ExecContext(context.Background(), "drop table if exists "+table)
 		}
 	})
