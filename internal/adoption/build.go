@@ -146,6 +146,7 @@ type projectedDataIndex struct {
 	Data          core.CanonicalID
 	CandidateKeys int
 	Diagnostics   []string
+	Failure       string
 }
 
 // projectedData runs the existing physical-to-semantic projection once and
@@ -156,6 +157,9 @@ func projectedData(snapshot physical.SchemaSnapshot) map[string]projectedDataInd
 	out := map[string]projectedDataIndex{}
 	projection, err := schematosemantic.Project(snapshot, schematosemantic.DefaultOptions())
 	if err != nil {
+		for _, table := range snapshot.Tables {
+			out[table.QualifiedName()] = projectedDataIndex{Failure: err.Error()}
+		}
 		return out
 	}
 	byDataID := make(map[core.CanonicalID]projectedDataIndex, len(projection.Namespace.Data))
@@ -197,6 +201,9 @@ func adoptTable(
 		Kind:            string(table.Kind),
 		ObservedColumns: observedColumnNames(table),
 		Reasons:         []string{},
+	}
+	if projected.Failure != "" {
+		row.Reasons = append(row.Reasons, "candidate projection refused: "+projected.Failure)
 	}
 	if projected.Present {
 		row.CandidateData = projected.Data

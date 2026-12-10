@@ -1,6 +1,7 @@
 package schematosemantic_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -335,5 +336,56 @@ func TestProjectSchemaDiffIntegration(t *testing.T) {
 	impact := schematosemantic.ComputeDiffImpact(oldSnap, newSnap)
 	if len(impact.AddedColumns) != 1 || impact.AddedColumns[0] != "public.products.price" {
 		t.Fatalf("diff impact=%#v", impact)
+	}
+}
+
+func TestProjectRefusesCollidingIdentitiesBeforeDerivingRelations(t *testing.T) {
+	snapshot := physical.SchemaSnapshot{
+		Database: "sales",
+		Tables: []physical.Table{
+			{Schema: "a", Name: "b_c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+			{Schema: "a_b", Name: "c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+			{
+				Schema: "public", Name: "invoice",
+				Columns: []physical.Column{
+					{Name: "billing_id", PhysicalType: "int"},
+					{Name: "customer_id", PhysicalType: "int"},
+				},
+				ForeignKeys: []physical.ForeignKey{
+					{Name: "billing", Columns: []string{"billing_id"}, ReferencedSchema: "a", ReferencedTable: "b_c", ReferencedColumns: []string{"id"}},
+					{Name: "customer", Columns: []string{"customer_id"}, ReferencedSchema: "a_b", ReferencedTable: "c", ReferencedColumns: []string{"id"}},
+				},
+			},
+		},
+	}
+	result, err := schematosemantic.Project(snapshot, schematosemantic.DefaultOptions())
+	if err == nil || !strings.Contains(err.Error(), "a.b_c") || !strings.Contains(err.Error(), "a_b.c") {
+		t.Fatalf("error=%v, want both physical table names", err)
+	}
+	if len(result.Namespace.Data) != 0 {
+		t.Fatalf("projection=%v, want no ambiguous Data or invoice Relation", result.Namespace.Data)
+	}
+	if result.Provenance.ContentFingerprint == "" {
+		t.Fatal("projection refusal lost the observed fingerprint")
+	}
+}
+
+func TestProjectRefusesCollidingColumnIdentities(t *testing.T) {
+	snapshot := physical.SchemaSnapshot{
+		Database: "sales",
+		Tables: []physical.Table{{
+			Schema: "public", Name: "customers",
+			Columns: []physical.Column{
+				{Name: "Code", PhysicalType: "text"},
+				{Name: "code", PhysicalType: "text"},
+			},
+		}},
+	}
+	result, err := schematosemantic.Project(snapshot, schematosemantic.DefaultOptions())
+	if err == nil || !strings.Contains(err.Error(), "\"Code\"") || !strings.Contains(err.Error(), "\"code\"") {
+		t.Fatalf("error=%v, want both physical column names", err)
+	}
+	if len(result.Namespace.Data) != 0 {
+		t.Fatalf("projection=%v, want no ambiguous attributes", result.Namespace.Data)
 	}
 }

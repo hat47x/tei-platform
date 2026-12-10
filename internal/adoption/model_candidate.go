@@ -109,10 +109,13 @@ func BuildModelCandidate(w ir.World, observed physical.SchemaSnapshot) ModelCand
 		// The projection refused the snapshot. The report still exists, one row
 		// per observed table, each saying it could not be projected; a caller
 		// gets an honest empty answer instead of an error that hides the rows.
+		out.Provenance = projection.Provenance
 		for _, table := range normalized.Tables {
+			planRow := byTable[table.QualifiedName()]
 			out.Tables = append(out.Tables, TableCandidate{
 				Table:   table.QualifiedName(),
-				Reasons: []string{"the-projection-could-not-be-derived-for-this-observation"},
+				State:   planRow.State,
+				Reasons: append(append([]string(nil), planRow.Reasons...), "the-projection-could-not-be-derived-for-this-observation"),
 			})
 		}
 		out.Totals.Tables = len(out.Tables)

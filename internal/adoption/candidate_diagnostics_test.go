@@ -1,6 +1,7 @@
 package adoption_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/adoption"
@@ -132,6 +133,30 @@ func TestAModelledTableCarriesNoCandidateDiagnostics(t *testing.T) {
 	for _, code := range row.CandidateDiagnostics {
 		if code == "dangling-foreign-key" {
 			t.Fatalf("a modelled table was reported with a dangling foreign key it does not have: %v", row.CandidateDiagnostics)
+		}
+	}
+}
+
+func TestAdoptionPlanRetainsObservedTablesWhenCandidateIdentitiesCollide(t *testing.T) {
+	snapshot := physical.SchemaSnapshot{
+		Database: "sales_core",
+		Tables: []physical.Table{
+			{Schema: "a", Name: "b_c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+			{Schema: "a_b", Name: "c", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+			{Schema: "public", Name: "invoice", Columns: []physical.Column{{Name: "id", PhysicalType: "int"}}},
+		},
+	}
+	plan := adoption.Build(ir.World{}, snapshot)
+	if len(plan.Tables) != 3 {
+		t.Fatalf("tables=%d, want all three observed tables", len(plan.Tables))
+	}
+	for _, row := range plan.Tables {
+		if row.CandidateData != "" || row.State != adoption.CoverageUnexplained {
+			t.Fatalf("row=%+v, want no candidate", row)
+		}
+		reasons := strings.Join(row.Reasons, " ")
+		if !strings.Contains(reasons, "a.b_c") || !strings.Contains(reasons, "a_b.c") {
+			t.Fatalf("reasons=%v, want both conflicting physical names", row.Reasons)
 		}
 	}
 }

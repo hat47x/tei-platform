@@ -115,6 +115,12 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 		ID: sanitizeNamespaceID(normalized.Database),
 	}
 
+	// Refuse the candidate before deriving any Relation: a colliding target
+	// would otherwise redirect foreign keys from even an unrelated table.
+	if err := validateProjectedIdentities(normalized); err != nil {
+		return ProjectionResult{Provenance: provenance}, err
+	}
+
 	var diagnostics []Diagnostic
 
 	for _, table := range normalized.Tables {
@@ -128,6 +134,30 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 		Provenance:  provenance,
 		Diagnostics: diagnostics,
 	}, nil
+}
+
+// validateProjectedIdentities checks the existing naming rules without changing
+// identifiers in snapshots that can be projected unambiguously.
+func validateProjectedIdentities(snapshot physical.SchemaSnapshot) error {
+	dataNames := map[core.CanonicalID]string{}
+	attributeNames := map[core.CanonicalID]string{}
+	for _, table := range snapshot.Tables {
+		name := table.QualifiedName()
+		id := TableDataID(table)
+		if previous, exists := dataNames[id]; exists {
+			return fmt.Errorf("candidate Data ID %q collides for physical tables %q and %q", id, previous, name)
+		}
+		dataNames[id] = name
+		for _, column := range table.Columns {
+			attribute := sanitizeAttributeID(name, column.Name)
+			physicalName := fmt.Sprintf("%q column %q", name, column.Name)
+			if previous, exists := attributeNames[attribute]; exists {
+				return fmt.Errorf("candidate attribute ID %q collides for %s and %s", attribute, previous, physicalName)
+			}
+			attributeNames[attribute] = physicalName
+		}
+	}
+	return nil
 }
 
 func projectTable(table physical.Table, snapshot physical.SchemaSnapshot, opts Options) (semantic.Data, []Diagnostic) {
