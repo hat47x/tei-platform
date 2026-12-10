@@ -94,11 +94,18 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 - 承認権限・署名・Host認可はそれぞれのOwnerのもの
 - 読めなかった記録は `undecided` のままで、「義務なし」ではない
 
-`-records` の入力は**事実**（true/false）です。記録の日付・承認・範囲から事実を
-導く宣言はまだ製品に無く、その入口の設計判断は
-[#8020](https://github.com/hat47x/tei-platform/issues/8020)・
-[PR #8114](https://github.com/hat47x/tei-platform/pull/8114)（設計判断）が持ちます。
+`-records` の入力は**事実**（true/false）です。記録の日付・承認・範囲から事実を導く
+宣言は、決定表のmarkの `derives`（§13.7）で済みました。**評価時点（`-as-of`）による
+期間の内外は未実装**で、[#8221](https://github.com/hat47x/tei-platform/issues/8221) が
+持ちます。
 実DBの行から事実を導く経路は次の節の `tei view -environment` です。
+
+一つの記録（canonical属性ID→値のJSON）から、決定表のmarkに導出を宣言した
+真偽値入力を導くこともできます: `tei decide -record <file>`。記録が値を持たない属性は
+**未取得**として `undecided` のまま残り（falseに丸めない）、空文字は**null**として
+presence規則を不成立にします。同じ入力を `-record` と `-values` の両方で与えると
+拒否されます。詳しくは [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
+の §13.7〜13.8。
 
 `validate` を通して記録の形を確かめ、`decide` で一枚の記録への答えを見たあと、
 複数の記録・規程変更・承認の状態遷移を扱うには参照実装を使います。
@@ -129,11 +136,12 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
 - **評価に使う6つの真偽値は、Contract Query のSQLが現在の日付・対象・組織の入力から
   導く。** 保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして
   返り、決定表は `undecided` を返す（falseに丸めない）。
-- 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（17.12）でこの試験は **PASS**。
-  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDB名・
-  DSNで実行し、SKIPを拒否する。**PR #8054 のCI Runで
-  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
-  SKIPなし）を観測した。**
+- 実測は2系統あり、**使用したPostgreSQLの版が違う**ことを区別して記録します:
+  - ローカル受入: 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（**17.12**）で **PASS**。
+  - CI受入: `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDB名・DSNで
+    **`postgres:16` サービス**に対して実行し、SKIPを拒否する。**PR #8054 のCI Runで
+    `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+    SKIPなし）を観測した。**
 
 ## 例外の付与と失効を実DBへ書く
 
@@ -141,8 +149,9 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
 （`governance.exception.grant`）と失効（`governance.exception.revoke`）を宣言します。
 付与は同じ取引で承認を書き（`governance.exception.requires_approval`）、失効は同じ
 取引で例外と承認の両方に取消日を書きます（`governance.exception.revocation_withdraws_approval`）。
-どちらも既存の `command.Invoker` と effect-commit 境界を通り、新しいWriter・Store・
-Authorityを作りません。
+どちらも**製品の機構**（`command.Invoker` と effect-commit 境界）を**参照実行から**通り、
+新しいWriter・Store・Authorityを作りません。**製品CLI（`tei` コマンド）からの書込み入口は
+未実装**です——書込み経路を持つのは参照実行の受入だけです。
 
 ```bash
 export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_regulation_governance_e2e?sslmode=disable'
@@ -156,8 +165,8 @@ go test ./tools/reference-regulation-governance \
   不一致の業務拒否、付与の成功（例外1行と承認1行）、再送（同じOperationIDは
   1記録1行）、失効（両方に同じ取消日）、失効済みの再失効の拒否、失効後の
   再付与が2つ目の例外を作らないことを照合する。
-- 2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で **PASS**（9サブテスト）。
-  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDBで
+- 実測の版の区別: ローカル受入は 2026-12-09、使い捨てPostgreSQL（**17.12**）で
+  **PASS**（9サブテスト）。CI受入は同じworkflowが **`postgres:16` サービス**の同じDBで
   実行し、SKIPを拒否する。
 - **認可拒否・業務拒否・不明の区別は参照実行の読み取りです。** 製品の
   `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に包むため、参照実行は
@@ -204,5 +213,3 @@ go test ./tools/reference-regulation-governance \
 - 決定表の書き方: [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
 - 決定表の設計記録: [`plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md`](../../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md)
 - 意味と非主張の設計: [`plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md`](../../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)
-
--record（canonical属性ID→値のJSON）は、決定表のmarkに導出を宣言した入力を記録から導きます。記録が値を持たない属性は未読として undecided のまま残り、alse に丸めません。同じ入力を -record と -values の両方で与えると拒否されます。
