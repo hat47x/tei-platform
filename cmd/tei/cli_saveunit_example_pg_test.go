@@ -67,8 +67,8 @@ func TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings(t *testing.T
 	if err != nil {
 		t.Fatalf("read the shipped declarations: %v", err)
 	}
-	if len(mappings) != 3 {
-		t.Fatalf("the example declares %d mapping(s), want order, order_line and customer", len(mappings))
+	if len(mappings) != 4 {
+		t.Fatalf("the example declares %d mapping(s), want order, order_line, customer and payment", len(mappings))
 	}
 	byID := map[string]int{}
 	for i, m := range mappings {
@@ -144,11 +144,11 @@ func TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings(t *testing.T
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders"} {
+	for _, table := range []string{"public.xtea_notes", "public.xtea_payments", "public.xtea_customers", "public.xtea_order_lines", "public.xtea_orders"} {
 		exec("drop table if exists " + table)
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"public.xtea_notes", "public.xtea_order_lines", "public.xtea_orders"} {
+		for _, table := range []string{"public.xtea_notes", "public.xtea_payments", "public.xtea_customers", "public.xtea_order_lines", "public.xtea_orders"} {
 			_, _ = db.ExecContext(context.Background(), "drop table if exists "+table)
 		}
 	})
