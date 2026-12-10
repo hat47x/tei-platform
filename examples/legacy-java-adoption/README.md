@@ -63,6 +63,16 @@ go test -count=1 -v ./examples/legacy-java-adoption/
 
 **確認できないこと**: 生成ターゲットが他の規則種別（relation-unique、operator、…）に対応することは、この例の生成器の範囲外である（生成器は宣言した範囲外の意味を黙って生成しない）。
 
+## 5. C#側の検収（§5.4）: 失敗契約をC#へ写して実行する
+
+`csharp/` と `csharpverify_test.go` は、設計書 §5.4 の検収を確かめる。`TeiFailure.cs` が、Java側の `TeiFailure.java.tmpl` と同じ四軸・同じwire名・同じ二つの不変条件を持つC#のレコードである（§5.4.1 の設計どおり。例外ではなくレコードで写す）。
+
+必要なのは .NET SDK（`dotnet`）だけです。無い環境では、対応するテストは理由を示してスキップします。
+
+- `TestCSharpTeiFailureAxesMatchTheJavaContract`: `dotnet build` の後、5つのcaseを実行して一致を確かめる。業務拒否と技術障害が**別の軸**で出ること、二つの不変条件が効くこと（業務拒否に効果不明を持たせる形は不正、効果不明の技術障害に盲目的再試行を許す形は不正）、wire名がJava側と同じこと。実行は `dotnet run --project csharp` で、出力の最後が `ALL-CASES-OK` であれば全caseが期待どおりです。
+- プロジェクトは自身のソースだけをコンパイルするので、TEIを隣に置いても `dotnet build` の入力は変わらない（§5.4 の第2手順）。
+
+
 
 ## 5. この例で確認できることと、確認できないこと
 
