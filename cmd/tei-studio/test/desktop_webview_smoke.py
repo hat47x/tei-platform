@@ -59,6 +59,7 @@ def asset_response_matches(response, pathname, expected_digest):
     return (
         isinstance(response, dict)
         and not response.get("error")
+        and response.get("sameOrigin") is True
         and response.get("pathname") == pathname
         and response.get("sha256") == expected_digest
     )
@@ -653,7 +654,10 @@ return {
   xeadResult: document.querySelector('#xead-result')?.innerText ?? '',
   xeadSections: Array.from(document.querySelectorAll('#xead-result .xead-table')).map((section) => ({heading:section.querySelector('h3')?.textContent ?? '',items:Array.from(section.querySelectorAll('li')).map((item) => item.textContent)})),
   workspaceOptions: Array.from(document.querySelectorAll('#workspace option')).map((item) => ({value:item.value,label:item.textContent})),
-  assets: performance.getEntriesByType('resource').map((item) => new URL(item.name).pathname),
+  assets: performance.getEntriesByType('resource')
+    .map((item) => new URL(item.name))
+    .filter((url) => url.origin === window.location.origin)
+    .map((url) => url.pathname),
   readyState: document.readyState
 };
 """
@@ -714,7 +718,9 @@ const done = arguments[arguments.length - 1];
   const digest = await crypto.subtle.digest('SHA-256', raw);
   const sha256 = Array.from(new Uint8Array(digest))
     .map(v => v.toString(16).padStart(2, '0')).join('');
-  done({ sha256, bytes: raw.byteLength, pathname: new URL(response.url).pathname });
+  const url = new URL(response.url);
+  done({ sha256, bytes: raw.byteLength, pathname: url.pathname,
+    sameOrigin: url.origin === window.location.origin });
 })().catch(error => done({ error: String(error) }));
 """
             bundle_response = webdriver_request(
