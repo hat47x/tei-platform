@@ -632,7 +632,7 @@ jobs:
           # suite is selected.
           go test -count=1 -timeout 10m ./internal/concern/... ./tools/reference-concern-chain/
 
-      - name: 横断関心チェーンの回帰試験（R1〜R6・B1〜B3）
+      - name: 横断関心チェーンの回帰試験（R1〜R6・B1〜B3・F3〜F4）
         shell: bash
         run: |
           set -euo pipefail
@@ -640,7 +640,7 @@ jobs:
           # The Owner Proxy Review regression tests. They are synthetic (no
           # database), but this step runs them by name so the job log states
           # that the new tests executed, not only that the package compiled.
-          go test -count=1 -v -timeout 10m -run '^Test(R[1-6]|B[1-3])' \
+          go test -count=1 -v -timeout 10m -run '^Test(R[1-6]|B[1-3]|F[3-4])' \
             ./internal/concern/... | tee -a "$log"
 
       - name: 横断関心チェーンの実PostgreSQL取引を検証
@@ -749,6 +749,42 @@ jobs:
             'TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead'
             'TestADuplicateSQLRealizationIsRefusedAtLoad'
             'TestAMissingSQLRealizationStopsTheReadAtExecution'
+            'TestR1ComposeRefusesAPlanWithAnAuthorizationContribution'
+            'TestR2ARequiredRecordWithASinkStillRuns'
+            'TestR2ARequiredRecordWithoutASinkIsRefusedByEveryCommandComposition'
+            'TestR3AnAdapterFailureKeepsItsEffectUncertainty'
+            'TestR3AnAdapterFailureThatIsClassifiedStillKeepsLookupFirst'
+            'TestR3AnOptionalObserverWithUnclassifiedFailureAndUnknownDeliveryStops'
+            'TestR4ATypedNilWrappedExecutorIsRefused'
+            'TestR4BeginThatReturnsATypedNilTransactionIsRefused'
+            'TestR4BeginThatReturnsNoTransactionIsRefusedBeforeTheOperation'
+            'TestR4GuardRefusesATypedNilAdapter'
+            'TestR4NewRefusesATypedNilHookBody'
+            'TestR4ResolveRefusesATypedNilHandler'
+            'TestR4TheCallingHookBodyAlsoReceivesTheTransactionContext'
+            'TestR4TheHookBodyReceivesTheDeclaredTransactionContext'
+            'TestR5ANonEmptyPlanWithNoOperationReturnsEveryNotReachedRecord'
+            'TestR6AnUncertainBusinessRejectionFromAnOptionalObserverIsStillTechnical'
+            'TestR6AnUncertainBusinessRejectionFromARequiredObserverIsStillTechnical'
+            'TestR6TheEngineRecordsHandlerSuppliedMessagesWithoutRedaction'
+            'TestB1ADirectEngineCallReturnsTheRecordsWithATypedNilSink'
+            'TestB1AnOrdinaryNilSinkIsStillRefusedAndAValidSinkStillStores'
+            'TestB1ComposeRefusesATypedNilSink'
+            'TestB1ExecutorRefusesATypedNilSink'
+            'TestB1HookwrapRefusesATypedNilSink'
+            'TestB1WrapInvokerRefusesATypedNilSink'
+            'TestB2ADirectlyConstructedHookWrapCannotBypassTheChecks'
+            'TestB2ATransactionThatReturnsANilContextIsNotReportedAsBound'
+            'TestB2AValidDirectlyConstructedHookWrapStillRuns'
+            'TestB2AValidWrappedTransactionStillRuns'
+            'TestB2TheEngineRefusesATransactionHidByTheWrapper'
+            'TestB2UnitOfWorkBeginRefusesMissingAndNilTransactions'
+            'TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard'
+            'TestF3AGuardRefusalBeforeBeginObservesZeroBeginCommitAndRollback'
+            'TestF3TheWrapperDefenseReturnsAnErrorInsteadOfPanickingOnANilTransaction'
+            'TestF4RunWithCallerRefusesADirectlyConstructedAdapterWithATypedNilBody'
+            'TestF4RunWithCallerRefusesAPlanWithAnAuthorizationContribution'
+            'TestF4RunWithCallerRefusesARequiredRecordWithATypedNilSink'
             'TestRowLockBlocksASecondWriter'
             'TestTwoProcessesCannotBothDispatch'
             'TestTwoProcessesCannotBothTakeOver'
@@ -784,17 +820,6 @@ jobs:
             'TestAGuardRefusalNeverOpensTheTransaction'
             'TestARequiredObserverFailureKeepsTheCommittedRow'
             'TestWithoutADeclaredBoundaryTheOperationIsRefused'
-            'TestR1ComposeRefusesAPlanWithAnAuthorizationContribution'
-            'TestR2ARequiredRecordWithoutASinkIsRefusedByEveryCommandComposition'
-            'TestR3AnOptionalObserverWithUnclassifiedFailureAndUnknownDeliveryStops'
-            'TestR4BeginThatReturnsNoTransactionIsRefusedBeforeTheOperation'
-            'TestR5ANonEmptyPlanWithNoOperationReturnsEveryNotReachedRecord'
-            'TestR6AnUncertainBusinessRejectionFromARequiredObserverIsStillTechnical'
-            'TestB1ComposeRefusesATypedNilSink'
-            'TestB1WrapInvokerRefusesATypedNilSink'
-            'TestB1ExecutorRefusesATypedNilSink'
-            'TestB2TheEngineRefusesATransactionHidByTheWrapper'
-            'TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard'
             'TestTheCapstoneCommitsAllConcernsOnARealTransaction'
             'TestTheCapstoneWritesNoRowWhenAuthenticationRefuses'
             'TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored'
