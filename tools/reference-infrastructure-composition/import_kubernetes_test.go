@@ -168,3 +168,25 @@ func TestReconcileAgainstKubernetesManifests(t *testing.T) {
 		}
 	}
 }
+
+// The same kind and name in different namespaces are not one identity; the
+// collision is named instead of silently merged.
+func TestImportKubernetesManifestsKeepsNamespaceCollision(t *testing.T) {
+	raw := []byte("kind: Service\nmetadata:\n  name: api\n  namespace: a\n---\nkind: Service\nmetadata:\n  name: api\n  namespace: b\n")
+	observation, err := importKubernetesManifests(raw)
+	if err != nil {
+		t.Fatalf("import Kubernetes manifests: %v", err)
+	}
+	if len(observation.Assets) != 1 {
+		t.Fatalf("assets = %#v, want one Service.api", observation.Assets)
+	}
+	var found bool
+	for _, unresolved := range observation.Unresolved {
+		if unresolved.Code == "IMPORT_MANIFEST_NAMESPACE_COLLISION" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("namespace collision was not named: %#v", observation.Unresolved)
+	}
+}

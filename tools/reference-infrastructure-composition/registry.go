@@ -89,6 +89,7 @@ func Generators() []Generator {
 			Format: "pulumi-typescript",
 			Emit:   generatePulumi,
 			NotEstablished: []string{
+				"program-is-not-previewed",
 				"resources-are-not-declared",
 				"stack-and-credentials-are-not-derived",
 				"security-and-network-policy-are-not-derived",
@@ -154,6 +155,7 @@ func Importers() []Importer {
 		{ID: "terraform-plan", Format: "terraform-plan", Read: importTerraformPlan},
 		{ID: "onprem-inventory", Format: "onprem-inventory", Read: importOnPremInventory},
 		{ID: "kubernetes-manifests", Format: "kubernetes-manifests", Read: importKubernetesManifests},
+		{ID: "docker-compose", Format: "docker-compose", Read: importDockerCompose},
 	}
 }
 

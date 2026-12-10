@@ -240,11 +240,13 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 行う。
 
 計画は、そのとき観測したスキーマとの差分から作る。`-actual`には
-`db-introspect`が書いた観測を渡す。
+`db-introspect`が書いた観測を渡す。観測には`-database`でデータベース名を
+渡す。渡さないと観測はDSNの物理名（`postgres`など）を名指し、計画が
+`schema database mismatch: desired sales_core actual postgres`で止まる。
 
 ```bash
 ./tei db-introspect -provider postgres -dsn "$TEI_VIEW_PG_DSN" \
-  -out observed.json
+  -database sales_core -snapshot-out observed.json
 ./tei plan-migration -workspace "$TEI_FIRST_WORKSPACE" \
   -database sales_core -provider postgres \
   -actual observed.json -version 1 -plan-out plan.json

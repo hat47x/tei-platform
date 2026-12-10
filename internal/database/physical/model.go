@@ -67,9 +67,62 @@ type ForeignKey struct {
 	ReferencedSchema  string   `json:"referencedSchema,omitempty"`
 	ReferencedTable   string   `json:"referencedTable"`
 	ReferencedColumns []string `json:"referencedColumns"`
-	// OnDelete is the on-delete policy the declared foreign key stated, carried
-	// through so the DDL can create the on delete clause. Empty states no policy.
+	// OnDelete is this key's delete action. On a desired key it is the policy the
+	// declaration stated (empty states none, which the DDL renders as no clause);
+	// on an observed key it is the action the database reports. The two vocabularies
+	// differ on the empty case only, and EffectiveForeignKeyAction normalizes both,
+	// so a comparison never reads "no policy stated" as disagreeing with NO ACTION.
 	OnDelete string `json:"onDelete,omitempty"`
+	// OnUpdate is the action the database enforces when the REFERENCED key changes,
+	// as observed. TEI's declaration language states no update-time policy (see
+	// internal/semantic's closure), so on a desired key this field is empty and its
+	// absence is not a policy: a database that enforces something other than NO
+	// ACTION is reported as undeclared rather than matched or rewritten.
+	OnUpdate string `json:"onUpdate,omitempty"`
+}
+
+// The actions a foreign key can have on delete or on update. PostgreSQL uses one
+// set of actions for both events, so one vocabulary serves both fields. A stated
+// policy and an observed action are compared through EffectiveForeignKeyAction,
+// never by raw string equality.
+const (
+	// OnDeleteNoAction: deleting the referenced row is refused as if no action was
+	// specified. This is what an empty stated policy means.
+	OnDeleteNoAction = "no-action"
+	// OnDeleteRestrict: deleting the referenced row is refused immediately.
+	OnDeleteRestrict = "restrict"
+	// OnDeleteCascade: deleting the referenced row deletes the referencing rows.
+	OnDeleteCascade = "cascade"
+	// OnDeleteSetNull: deleting the referenced row nulls the referencing columns.
+	// TEI's declaration language does not offer it; it is observed so a database
+	// action TEI cannot declare is reported rather than read as no action.
+	OnDeleteSetNull = "set-null"
+	// OnDeleteSetDefault: deleting the referenced row writes the columns' defaults.
+	OnDeleteSetDefault = "set-default"
+)
+
+// EffectiveForeignKeyAction normalizes a stated delete policy or an observed
+// delete/update action to the action the database will enforce.
+//
+// An empty stated policy and the observed NO ACTION are the same enforcement, so
+// both normalize to OnDeleteNoAction. An unrecognized word is returned unchanged:
+// the comparison then reports a difference, which is the honest answer for an
+// action this code does not know.
+func EffectiveForeignKeyAction(stated string) string {
+	switch strings.TrimSpace(stated) {
+	case "", OnDeleteNoAction:
+		return OnDeleteNoAction
+	case OnDeleteRestrict:
+		return OnDeleteRestrict
+	case OnDeleteCascade:
+		return OnDeleteCascade
+	case OnDeleteSetNull:
+		return OnDeleteSetNull
+	case OnDeleteSetDefault:
+		return OnDeleteSetDefault
+	default:
+		return strings.TrimSpace(stated)
+	}
 }
 
 type IndexOrder string

@@ -21,6 +21,7 @@ var acceptedCommands = []string{
 	"artifact-status",
 	"artifacts",
 	"business-procedure",
+	"change-classification",
 	"commands",
 	"consumer-impact",
 	"data-linkage",
@@ -365,6 +366,30 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory; with it, the answer proposes a storage for every declared attribute\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
 			fmt.Fprintf(&out, "\nthe answer is read-only: it states which storage types carry which standard\nmeaning, which pairs `tei validate` refuses, and what storage this program would\npropose. A proposal is an answer to a database owner, not a changed column, and\na pair validation is silent about is not evidence that the meaning survives.\n")
+			return out.String()
+		}
+		if command == "database-reconcile" {
+			// database-reconcile is dispatched but absent from the read-only
+			// discovery catalog, so its flags are stated here. The optional
+			// -observation is what lets the compatibility verdict answer
+			// whether existing rows need writing; without it the verdict stays
+			// unknown rather than claiming compatibility.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \tdatabase canonical ID\n")
+			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
+			fmt.Fprintf(&out, "  -actual string\n    \tactual physical schema snapshot JSON\n")
+			fmt.Fprintf(&out, "  -history string\n    \tnormalized migration history JSON\n")
+			fmt.Fprintf(&out, "  -observation string\n    \tPostgreSQL schema observation JSON whose existing-row counts answer the data question\n")
+			return out.String()
+		}
+		if command == "change-classification" {
+			// change-classification reads the same two snapshot files
+			// schema-diff reads plus one optional observation file, and it is
+			// dispatched but deliberately absent from the read-only discovery
+			// catalog alongside schema-diff, so its flags are stated here.
+			fmt.Fprintf(&out, "  -desired string\n    \tdesired physical schema JSON\n")
+			fmt.Fprintf(&out, "  -actual string\n    \tactual physical schema snapshot JSON\n")
+			fmt.Fprintf(&out, "  -observation string\n    \tPostgreSQL schema observation JSON whose existing-row counts answer the data question; without it those answers stay undetermined\n")
 			return out.String()
 		}
 		if command == "desired-schema" {
@@ -713,10 +738,11 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"application-screen":                {"application", "out", "workspace"},
 	"artifacts":                         {"application", "check", "out", "verification-output", "workspace"},
+	"change-classification":             {"actual", "desired", "observation"},
 	"consumer-impact":                   {"database", "deployment", "version"},
 	"data-linkage":                      {"application", "out", "workspace"},
 	"database-compatibility":            {"application", "deployment", "state"},
-	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
+	"database-reconcile":                {"actual", "database", "history", "history-dsn", "observation", "provider"},
 	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
 	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
 	"db-callables":                      {"catalog-schema", "check-declarations", "out", "workspace"},
@@ -753,7 +779,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
 	"operation-form":                    {"application", "operation", "out", "workspace"},
 	"operations":                        {"application", "out", "workspace"},
-	"operations-manual":                 {"root", "workspace"},
+	"operations-manual":                 {"root", "workspace", "governance-workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
 	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version"},
 	"provider-capabilities":             {"out"},

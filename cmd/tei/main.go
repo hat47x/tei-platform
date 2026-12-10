@@ -377,6 +377,7 @@ func main() {
 	}
 	worldPath := fs.String("world", "", "normalized M0 IR JSON")
 	workspacePath := fs.String("workspace", "", "TEI workspace directory")
+	opsManualGovernanceWorkspace := fs.String("governance-workspace", "", "operations-manual: optional regulation-governance Workspace read to resolve approval, exception, control and decision references (read-only; no authority is granted)")
 	reaEvidencePath := fs.String("analysis-output", "", "rea-evidence: saved external analysis output (raw bytes as received)")
 	reaViewPath := fs.String("view", "", "rea-evidence: saved view delivery to inspect")
 	reaRequestPath := fs.String("request", "", "rea-evidence: derived view request to validate")
@@ -451,6 +452,7 @@ func main() {
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
 	adoptionCandidateSetPath := fs.String("candidate-set", "", "adoption-plan -aspect external-evidence: the typed REA CandidateSet/v0 JSON to attach to the observed tables")
+	schemaObservationPath := fs.String("observation", "", "change-classification/database-reconcile: PostgreSQL schema observation JSON whose existing-row counts answer the data question")
 	// graph is the read-only surface of the four view layers. The figure is
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
@@ -595,6 +597,7 @@ func main() {
 	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
 	var pluginTrustedKeys pathList
 	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
+	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
 	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
@@ -686,7 +689,7 @@ func main() {
 
 	if command == "plugin-package-verify" {
 		code, err := pluginPackageVerifyJSON(os.Stdout, *pluginPackageVerifyPath,
-			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, fs.NArg())
+			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1035,7 +1038,7 @@ func main() {
 		return
 	}
 	if command == "operations-manual" {
-		code, err := opsManualJSON(os.Stdout, *okfRoot, *workspacePath, fs.NArg())
+		code, err := opsManualJSON(os.Stdout, *okfRoot, *workspacePath, *opsManualGovernanceWorkspace, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1398,6 +1401,17 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(d)
+		return
+	}
+	if command == "change-classification" {
+		if *desiredPath == "" || *actualPath == "" {
+			fmt.Fprintln(os.Stderr, "-desired and -actual are required")
+			os.Exit(2)
+		}
+		if err := runChangeClassification(os.Stdout, *desiredPath, *actualPath, *schemaObservationPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		return
 	}
 	if command == "provider-capabilities" {
@@ -1852,7 +1866,18 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		writeJSON(reconcile.Build(dbid, hc, diff))
+		// The compatibility verdict needs the existing-row observations a
+		// database read supplies. Without -observation the verdict is
+		// "unknown", not "compatible": a reconciliation that never looked at
+		// the rows cannot say an old consumer survives.
+		facts, _, err := loadChangeClassFacts(*schemaObservationPath, diff)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		result := reconcile.Build(dbid, hc, diff).
+			WithCompatibility(reconcile.BuildCompatibility(diff, facts))
+		writeJSON(result)
 	case "data-linkage":
 		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)

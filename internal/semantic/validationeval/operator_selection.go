@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"tei/internal/core"
 	"tei/internal/semantic"
@@ -1125,6 +1126,42 @@ func BuiltinImplementations() []NamedImplementation {
 					return false, fmt.Errorf("non-empty requires a text input named value")
 				}
 				return *value.Text != "", nil
+			},
+		},
+		{
+			// tei.text.at-most-length decides "the text holds at most limit
+			// characters". One character is one Unicode code point (a Go rune),
+			// so the text "25" holds two characters and an emoji holds one; an
+			// empty text holds zero. The limit is a count, so a limit that is
+			// not an integer is a declaration error rather than a character
+			// count rounded to whichever side this implementation chose.
+			ID:    "tei.text.at-most-length",
+			Input: semantic.OperatorInputText,
+			// A text that holds nothing is read as `empty`, the text of length
+			// zero, only when the declaration (or the rule) states
+			// `absent as empty` (decision section 8.7). Any other name is
+			// refused, so an absence keeps its own reason.
+			AbsentValue: absentEmptyText,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value, ok := values["value"]
+				if !ok {
+					return false, fmt.Errorf("at-most-length reads an input named \"value\"; the rule supplied no value input")
+				}
+				limit, ok := values["limit"]
+				if !ok {
+					return false, fmt.Errorf("at-most-length reads an input named \"limit\"; the rule supplied no limit input")
+				}
+				if value.Text == nil {
+					return false, fmt.Errorf("at-most-length reads a text; its value input was not read as a text")
+				}
+				if limit.Number == nil {
+					return false, fmt.Errorf("at-most-length reads a number for its limit; its limit input was not read as a number")
+				}
+				if !limit.Number.IsInt() {
+					return false, fmt.Errorf("at-most-length reads the limit as a count of characters, but the rule supplied %s", limit.Number.RatString())
+				}
+				count := new(big.Rat).SetInt64(int64(utf8.RuneCountInString(*value.Text)))
+				return count.Cmp(limit.Number) <= 0, nil
 			},
 		},
 		{

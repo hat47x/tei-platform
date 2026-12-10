@@ -508,6 +508,22 @@ go run ./examples/runtime-reattach
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
 
+### 合意したレビューを受理入力へ渡す
+
+`review-resolve` が返すのは**候補モデル（提案）**であり、受理入力ではありません。受理境界（`tools/reference-shared-acceptance`）へ渡すには、次の写しを使います。
+
+```bash
+go run ./tools/reference-shared-acceptance map-resolution \
+  -workspace DIR \
+  -declaration FILE \
+  -merge-proposal FILE -aggregation FILE -resolution FILE -base-model FILE
+```
+
+- **`-declaration` は呼び手の宣言**です（workspace版・base モデルの指紋・namespace・追加Dataごとのplacement）。写す側は版を推測しません。base の指紋は提案の記録と照合し、一致しなければ拒否します。対応そのものは「base-fingerprint-only を検証した」と artifact Evidence に記録します。
+- `Operation`（14種）で表せない差分が1件でもあれば**候補を出さず**、`inexpressible`（category・id・reason）を終了コード1で返します。部分的な候補は作りません。
+- 出た候補は `review` → `accept` にそのまま渡せます。**受理は既存の契約のままで、この写しは受理しません。**
+- 入出力の全欄は `tools/reference-shared-acceptance/README.md` が正本です。
+
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json

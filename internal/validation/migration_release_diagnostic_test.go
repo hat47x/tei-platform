@@ -41,8 +41,9 @@ func TestMigrationAndReleaseVocabularyDiagnosticsNameTheirValues(t *testing.T) {
 				}},
 			},
 			code:   "INVALID_MIGRATION_STEP_KIND",
-			values: []string{"schema", "data", "verify"},
+			values: []string{"schema", "data", "verify", "instruction"},
 		},
+
 		{
 			name: "data readiness",
 			world: ir.World{
@@ -115,5 +116,84 @@ func TestRolloutStrategyDiagnosticSaysTheStrategyMayBeOmitted(t *testing.T) {
 	}}}, "INVALID_ROLLOUT_STRATEGY")
 	if !strings.Contains(message, "omit") {
 		t.Errorf("message does not say the strategy may be omitted, although the empty strategy is accepted: %s", message)
+	}
+}
+
+// A verify step is a check: it compares the number its query measures with an
+// expectation the author declares. A verify step without one has nothing to
+// compare against, so `tei validate` names the step. It is a warning, not an
+// error: a Source that validated before must keep validating, and the hard
+// refusal stays at the apply boundary.
+func TestMigrationVerifyStepWithoutExpectationIsReported(t *testing.T) {
+	world := ir.World{
+		Databases: []database.Database{{ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere}},
+		Migrations: []migration.Definition{{
+			ID: "probe", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+			Steps: []migration.Step{
+				{Kind: migration.StepData, SQL: &migration.SQLStep{Provider: "postgres", Source: "UPDATE t SET note = ''"}},
+				{Kind: migration.StepVerify, SQL: &migration.SQLStep{Provider: "postgres", Source: "SELECT count(*) FROM t WHERE note IS NULL"}},
+			},
+		}},
+	}
+	message := diagnosticMessage(t, world, "MIGRATION_VERIFY_EXPECTATION_UNDECLARED")
+	// The message names the step by its 1-based position, so a migration with
+	// several steps points at the one that is missing the declaration.
+	if !strings.Contains(message, "step 2") {
+		t.Errorf("the message does not name the offending step: %s", message)
+	}
+	if !strings.Contains(message, "expect") {
+		t.Errorf("the message does not say how to declare the expectation: %s", message)
+	}
+
+	// A verify step that declares one is accepted, so the check narrows the
+	// diagnostic instead of refusing every verify step.
+	declared := ir.World{
+		Databases: []database.Database{{ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere}},
+		Migrations: []migration.Definition{{
+			ID: "probe", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+			Steps: []migration.Step{{
+				Kind:        migration.StepVerify,
+				SQL:         &migration.SQLStep{Provider: "postgres", Source: "SELECT count(*) FROM t WHERE note IS NULL"},
+				Description: migration.DeclarationFromExpectedRows(0),
+			}},
+		}},
+	}
+	for _, d := range Validate(declared) {
+		if string(d.Code) == "MIGRATION_VERIFY_EXPECTATION_UNDECLARED" {
+			t.Fatalf("a declared expectation was still refused: %s", d.Message)
+		}
+	}
+}
+
+// A data step that declares reversible while the Definition's recovery
+// strategy says not-reversible contradicts itself: the step claims an undo the
+// migration refuses to have. No execution order can make both true, so this is
+// an error rather than a warning.
+func TestMigrationDataStepReversibilityContradictionIsReported(t *testing.T) {
+	world := ir.World{
+		Databases: []database.Database{{ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere}},
+		Migrations: []migration.Definition{{
+			ID: "probe", Database: "sales_core", Recovery: migration.RecoveryNotReversible,
+			Steps: []migration.Step{{
+				Kind:         migration.StepData,
+				SQL:          &migration.SQLStep{Provider: "postgres", Source: "DELETE FROM t"},
+				Declarations: &migration.DataStepDeclarations{Reversible: true},
+			}},
+		}},
+	}
+	message := diagnosticMessage(t, world, "MIGRATION_DATA_STEP_REVERSIBILITY_CONTRADICTION")
+	for _, must := range []string{"step 1", "not-reversible"} {
+		if !strings.Contains(message, must) {
+			t.Errorf("the message does not name %q: %s", must, message)
+		}
+	}
+
+	// A reversible declaration under a recovery strategy that can undo is
+	// accepted, so the check narrows instead of refusing every declaration.
+	world.Migrations[0].Recovery = migration.RecoveryForwardFix
+	for _, d := range Validate(world) {
+		if string(d.Code) == "MIGRATION_DATA_STEP_REVERSIBILITY_CONTRADICTION" {
+			t.Fatalf("a reversible step under forward-fix was refused: %s", d.Message)
+		}
 	}
 }
