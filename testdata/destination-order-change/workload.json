@@ -1,14 +1,13 @@
 {
   "schemaVersion": "tei.guide.change-workload/v0",
   "date": "2026-12-10",
-  "scope": "初回の規則追加と二回目の規則書換えについて、手順書と手書き期待から数えられる作業量だけを記録する。所要時間・人的工数・生成AIの費用は含まない。この記録は #2018 の比較の入力であり、効果の測定ではない。",
+  "scope": "reference/workspaceの写しを出発点とする初回の規則追加と二回目の規則書換えの成功経路について、変更するSource、手順書の記載数、手書き期待の件数を記録する。所要時間・人的工数・生成AIの費用は含まない。この記録は #2018 の比較の入力であり、効果の測定ではない。",
   "firstChange": {
     "guide": "docs/first-change.md",
     "headings": ["0", "1", "2", "3", "4", "5", "6"],
     "shellBlocks": 9,
     "teiInvocations": 7,
     "editedFiles": [
-      { "path": "tei.workspace.yaml", "kind": "add-languages" },
       { "path": "semantic/sales/unit-price.tei.md", "kind": "add-document" },
       { "path": "applications/order-entry/application.tei", "kind": "add-registration" }
     ],
@@ -43,10 +42,10 @@
     }
   },
   "comparison": {
-    "filesEdited": [3, 3],
+    "filesEdited": [2, 3],
     "filesEditedDiffer": true,
     "shellBlocks": [9, 4],
     "teiInvocations": [7, 2],
-    "note": "ファイル数は同じ3だが、編集する集合が違う（初回は言語宣言を含み、二回目は実装選択を含む）。作業量をファイル数だけで比べない。"
+    "note": "両手順が確認するSourceは同じ3パス。reference/workspaceには言語宣言があるため初回の変更対象は2パス、二回目は実装選択を含む3パス。言語宣言がない別の作業領域では初回も3パスになる。作業量をファイル数だけで比べない。"
   }
 }

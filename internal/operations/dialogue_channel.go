@@ -116,6 +116,14 @@ type ChannelProjection struct {
 	Support       string   `json:"support"`
 	Reason        string   `json:"reason,omitempty"`
 	DeferredSlots []string `json:"deferredSlots,omitempty"`
+	// Route and Method carry the http-api transport an interaction command
+	// declares (U13 candidate A). They sit on the http-api projection only and
+	// are absent when no binding declares them: an empty string would read as
+	// a route, and an absent field reads as "not declared". The values are the
+	// ones `tei operation-api` publishes in paths, so the two projections
+	// cannot disagree about where a caller goes.
+	Route  string `json:"route,omitempty"`
+	Method string `json:"method,omitempty"`
 	// ViewPatterns names the patterns the Workspace declares as reading the
 	// target Data, in pattern-ID order. A read runs through `tei view
 	// -pattern`, so these are the concrete commands the CLI projection's name
@@ -210,7 +218,8 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 
 	out.Projections = dialogueProjections(out,
 		dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)),
-		capabilityHasCommandPattern(world, applicationID, out.Binding))
+		capabilityHasCommandPattern(world, applicationID, out.Binding),
+		httpBindingForCapability(world, out.Binding))
 	return out, nil
 }
 
@@ -347,7 +356,7 @@ func dialogueUtterance(channel, template string, slots []string) DialogueUtteran
 // binding, which is the route `tei view -command` actually runs. A bound
 // write without one has no receiver on the CLI: the projection reports the
 // gap instead of publishing a command that fails.
-func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool) []ChannelProjection {
+func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool, httpBinding *application.InteractionBinding) []ChannelProjection {
 	deferred := deferredSlots(channel.Slots)
 
 	gui := ChannelProjection{
@@ -404,6 +413,15 @@ func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasComm
 		Name:    channel.Operation,
 		Support: dialogueChannelDerived,
 		Reason:  "the request and response schemas are derived by `tei operation-api`; the route and method are not, and both projections say so rather than inventing an endpoint",
+	}
+	// A declared http-api binding makes the route and method derivable: the
+	// projection carries the declared values, the same ones `tei operation-api`
+	// publishes in paths, so a channel that drives the operation over HTTP and
+	// a client that reads the OpenAPI document go to the same address.
+	if httpBinding != nil && httpBinding.Entry == "http-api" {
+		httpAPI.Route = httpBinding.Route
+		httpAPI.Method = httpBinding.Method
+		httpAPI.Reason = "the route and method come from the http-api binding the interaction command declares; `tei operation-api` publishes the same route in paths"
 	}
 	natural := ChannelProjection{
 		Channel:       dialogueChannelNatural,
