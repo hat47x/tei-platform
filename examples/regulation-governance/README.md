@@ -105,7 +105,14 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 **未取得**として `undecided` のまま残り（falseに丸めない）、空文字は**null**として
 presence規則を不成立にします。同じ入力を `-record` と `-values` の両方で与えると
 拒否されます。詳しくは [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
-の §13.7〜13.8。
+の §13.7〜13.9。
+
+**評価時点**（`governance.exception.evaluated_on`、保存しない運び手・Owner判断D #8221）
+も記録の属性として渡します。期間の内外は2本の規則
+（`valid_from` は `evaluated_on` より後に始まらない／`evaluated_on` は `valid_to` を
+超えない。当日は両端に含める）から `exception_in_period` として導かれます。
+評価時点を渡さなければ両規則は未取得のまま `undecided` を返し、**既定日・暗黙の時計は
+使いません**。
 
 `validate` を通して記録の形を確かめ、`decide` で一枚の記録への答えを見たあと、
 複数の記録・規程変更・承認の状態遷移を扱うには参照実装を使います。

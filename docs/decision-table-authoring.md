@@ -538,3 +538,22 @@ tei decide -workspace examples/regulation-governance \
   未取得を `false` に丸めない。
 - 答えは判断であり実行許可ではない（`authorityLimits`、§13.6）。
 
+### 13.10 評価時点を運ぶ属性（#8221・Owner判断D）
+
+期間の内外のように「いま」を要する事実は、**評価時点を運ぶ非永続の属性**を Data に
+宣言し（persistence の列を持たない）、記録の属性として渡します。新しいフラグ・
+新しい状態・暗黙の時計は作りません。
+
+- `examples/regulation-governance` では `governance.exception.evaluated_on`
+  （`std.date`）が運び手です。`tei decide -record` の記録がこの属性の値を運び、
+  2本の規則（`valid_from` は `evaluated_on` より後に始まらない／`evaluated_on` は
+  `valid_to` を超えない。当日含む）が `derives exception_in_period` として宣言されています。
+- **単一供給源**: 評価時点は記録の属性として一度だけ渡す。別の供給源（既定日・時計・
+  環境）から補わない。
+- **渡さなければ undecided**: 記録が `evaluated_on` を持たなければ両規則は未取得で
+  `undecided` を返す（falseに丸めない）。**null（空文字）も undecided** であり、
+  `not after` の存在確認（`if present`）とは逆の選択であることに注意:
+  この規則は「評価時点が無い」ことを「期間の外」とは読まない。
+- **CLI表記の差分**（#8221で調整済み）: 新しい `-as-of` フラグは作らず、
+  記録の属性として渡す。`view` 経路の `-input as_of=...`（Contract Query の入力名）とは
+  供給境界が違い、`decide` は realization を読まないため、属性IDで直接運ぶ。
