@@ -71,7 +71,7 @@ func writeReadMedium(
 	document reportmedia.Document,
 	root string,
 	format string,
-	book bool,
+	layout reportmedia.LayoutOptions,
 	issuedAt string,
 	place reportmedia.XLSXTemplatePlace,
 ) (int, error) {
@@ -87,7 +87,7 @@ func writeReadMedium(
 	}
 	if !handled {
 		rendered, err = reportmedia.RenderWithOptions(context.Background(), document, format,
-			reportmedia.LayoutOptions{Book: book}, reportmedia.DefaultMaxBytes)
+			layout, reportmedia.DefaultMaxBytes)
 	}
 	if errors.Is(err, reportmedia.ErrUnsupportedCharacter) {
 		return failViewMedium(out, format, err)
