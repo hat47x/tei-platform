@@ -130,6 +130,13 @@ func (s *webTargetServer) applySettingSave(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "read the form", http.StatusBadRequest)
 		return
 	}
+	// A missing value is not a request to store the empty string. Use only
+	// the POST body, not FormValue's combination of body and query values.
+	names, values := r.PostForm["name"], r.PostForm["value"]
+	if len(names) != 1 || names[0] == "" || len(values) != 1 {
+		http.Error(w, "invalid settings form", http.StatusBadRequest)
+		return
+	}
 	data := settingScreenData{
 		Sheet:    string(s.settingSheet.Sheet),
 		Writable: s.settingStore != nil,
@@ -137,12 +144,10 @@ func (s *webTargetServer) applySettingSave(w http.ResponseWriter, r *http.Reques
 	switch {
 	case s.settingStore == nil:
 		data.Message = "この配置は保存用のストアを持たないため、保存しませんでした"
-	case r.FormValue("name") == "":
-		data.Message = "設定の名前が空です。保存しませんでした"
 	default:
 		// The judgment and the write are one call: a save that breaks a rule
 		// never reaches the store.
-		result, err := settingmaint.SaveOne(*s.settingSheet, s.settingStore, r.FormValue("name"), r.FormValue("value"))
+		result, err := settingmaint.SaveOne(*s.settingSheet, s.settingStore, names[0], values[0])
 		if err != nil {
 			// The write may have been applied before the error was returned.
 			// Neither the error nor a subsequent read proves this save's outcome.
