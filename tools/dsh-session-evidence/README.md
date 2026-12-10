@@ -149,7 +149,7 @@ node measure-cycle.mjs <session-dir>... | --auto [--active-within <min>] [--limi
 - 出力: `sessions`（1セッションごとの calls/errors/errorRate/unknownTools/
   duplicateScanExecutions）と `totals`、そして 4つの集計
   （`unknownToolNames`・`errorFamilies`・`missingArgs`・`duplicateScanUses`）
-- **`--auto`** は Session パスを手で渡さない代わりに、`$DSH_HOME/sessions/<cwd>/session-<id>/`
+- **`--auto`** は Session パスを手で渡さない代わりに、`$DSH_HOME/sessions/<cwd>/session-<id>/` **最上位 Session のみ**を選ぶ（`session-` 前置のディレクトリ。subagent は bare UUID のディレクトリ名なので自然に除外される。親子の二重計上を避ける意図）。
   のレイアウトを走査し、**ログの mtime が Window 内（既定4時間）の最新 N 件（既定4）**を拾う。
   `--cwd-substring` でリポジトリを絞れる。2026-12-09 の実測では、この1コマンドで
   4セッション・10,509 call を集約し、**errorRate 2.88% と missingArgs 216件を
@@ -157,7 +157,7 @@ node measure-cycle.mjs <session-dir>... | --auto [--active-within <min>] [--limi
   の B-1）で、この 216件は**選択された長命セッションの過去の失敗の累計**であって
   「新しいバースト」ではないと判明した。`measureCycle` は**選択セッションの全履歴**を
   集計し、`--auto` の Window は**セッション選択にしか効かない**（下記「集計範囲」参照）。
-- **`errorRate=<max>`**（0..1）は call 数に依らないしきい値。`errors=<max>` は call 数に
+- **`errorRate=<max>`**（0..1）は call 数に依らないしきい値。`errors=<max>` は call 数に `duplicateScan=<max>` は duplicate-scan の実行回数の上限（観測した習慣が使われたかを検査できる。count <= max は通過）。**`--auto` と明示パスの併用はエラー（exit 2）**:どちらを選んだのか黙って決めない。`--active-within` と `--limit` は数値検査され、不正値は exit 2（従来は NaN で Window が黙って無効化されていた）。
   比例して増えるので、サイクルの規模が変わると手計算が要った。測定サイクルの実測
   （健全 0.69〜1.19%・バースト 2.58〜3.48%）から **0.02** を目安にする。
   しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1

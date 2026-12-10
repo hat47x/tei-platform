@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"tei/internal/core"
 	"tei/internal/driver"
@@ -113,6 +114,28 @@ type perBindingWords struct {
 	collection *standardadapter.CollectionAdapter
 }
 
+// StoredDigest answers the READ half of the detailGuard digest for one
+// capability, when that capability declares the digest guard this compositor
+// serves. It is what makes the write half usable: a caller cannot state a
+// digest it has no way to compute. The parent key arrives as text from a
+// screen, and the stored key column is a declared numeric type in the fixtures
+// this serves, so the text is read as an integer first.
+func (p perBindingWords) StoredDigest(_ context.Context, capability core.CanonicalID, parentKey string) (string, error) {
+	declaration, _ := capabilityDeclaration(p.world, capability)
+	if declaration == nil || declaration.DetailGuard != "digest" {
+		return "", fmt.Errorf("capability %s declares no digest guard this compositor serves", capability)
+	}
+	words, err := deriveOutcomeWords(p.world, capability)
+	if err != nil {
+		return "", err
+	}
+	collection := *p.collection
+	collection.OutcomeWords = words
+	if numeric, convErr := strconv.ParseInt(parentKey, 10, 64); convErr == nil {
+		return collection.StoredDigest(context.Background(), capability, numeric)
+	}
+	return collection.StoredDigest(context.Background(), capability, parentKey)
+}
 func (p perBindingWords) ResolveAdapter(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
 	declaration, detail := capabilityDeclaration(p.world, binding.Capability)
 	if detail != "" {

@@ -889,6 +889,11 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
   **選択されたプラグインの任意依存が `satisfied` と `gain` 付きで現れる、という主張どおりです。**
   **旗なしの通常の resolve は `ok: true` で解決だけを返し、`optionalDependencies` は付きません。**
+  **`result.workspaceValidated` は、diagnostic モードでは常に false になります**
+  （**私は `validate` を先に通した Workspace でも false を受け取りました**——
+  **diagnostic モードは validate を再実行しないため、この欄は「この応答の中で検証されたか」の
+  報告であり、true になる条件は現行実装ではありません**）。
+  **validate は別途 `tei validate` で実行してください。**
 - **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります
 - **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
