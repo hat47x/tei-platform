@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "tei.cli.migration-apply/v0",
+  "ok": false,
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "flag provided but not defined: -database"
+  }
+}
+

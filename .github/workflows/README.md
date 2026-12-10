@@ -69,6 +69,7 @@
 | [`tei-org-headless-native-ci.yml`](tei-org-headless-native-ci.yml) | TEI organization native authoring / operations reference | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-org-semantic-reference-node.yml`](tei-org-semantic-reference-node.yml) | TEI organization semantic synthetic Reference (Node) | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-person-link-postgres-ci.yml`](tei-person-link-postgres-ci.yml) | TEI Person Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
+| [\	ei-plugin-signature-real-pg-ci.yml\](tei-plugin-signature-real-pg-ci.yml) | TEI プラグイン署名・導入経路の実PostgreSQL往復 | \pull_request\ |
 | [`tei-planning-cpm-ci.yml`](tei-planning-cpm-ci.yml) | TEI Planning CPM Reference CI | `pull_request`, `push` | はい |
 | [`tei-postgres-unrun-suites-ci.yml`](tei-postgres-unrun-suites-ci.yml) | TEI 実PostgreSQL未実行スイートの検証 | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-product-skill-qualification.yml`](tei-product-skill-qualification.yml) | TEI Product Skill bounded qualification | `pull_request`, `push`, `workflow_dispatch` | はい |
