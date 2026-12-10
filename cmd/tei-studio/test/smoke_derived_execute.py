@@ -27,7 +27,6 @@ import subprocess
 import sys
 from urllib.parse import urlparse
 
-from playwright.sync_api import sync_playwright
 
 OPERATION = "roster.create.school.student"
 
@@ -149,6 +148,8 @@ def main() -> None:
     expected = dict(initial)
     expected["1"] = dict(student_id="1", class_id="3", full_name="Ada Lovelace",
                          score=Decimal("91.5"), status="enrolled")
+
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
