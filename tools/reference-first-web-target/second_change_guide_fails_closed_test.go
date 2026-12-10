@@ -14,8 +14,7 @@ import (
 // TestSecondChangeGuideFailsClosed runs the second handbook's rewrite block in
 // the states it must refuse, without a database. The database-backed end-to-end
 // test proves the rewrite reaches PostgreSQL and Chrome; this one proves the
-// guards around it, and that a refusal leaves the three tracked files exactly as
-// they were.
+// guards around it, including unchanged tracked files on a staging refusal.
 //
 // The block stages every change to `.second-next` before replacing files.
 // A staging failure leaves the Workspace unchanged. A replacement failure
@@ -89,6 +88,25 @@ func TestSecondChangeGuideFailsClosed(t *testing.T) {
 		}
 		if !strings.Contains(output, "初回手順") {
 			t.Fatalf("the refusal does not say which step is missing: %s", output)
+		}
+	})
+
+	t.Run("workspace root symlink leaves its target unchanged", func(t *testing.T) {
+		root := firstChangeState(t)
+		before := readThree(t, root)
+		link := filepath.Join(t.TempDir(), "workspace")
+		if err := os.Symlink(root, link); err != nil {
+			t.Fatal(err)
+		}
+		output, err := run(t, root, "TEI_FIRST_WORKSPACE="+link)
+		if err == nil || !strings.Contains(output, "作業領域の入口がシンボリックリンク") {
+			t.Fatalf("the workspace root link was not refused: %v\n%s", err, output)
+		}
+		after := readThree(t, root)
+		for relative, content := range before {
+			if after[relative] != content {
+				t.Fatalf("the refusal changed the link target: %s", relative)
+			}
 		}
 	})
 
