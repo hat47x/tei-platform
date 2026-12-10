@@ -1142,9 +1142,82 @@ Go 経路の読み手は `Cases()` を range で回す構造で、**表の行が
 技術障害に近いか、re-run で答えられるので効果不明に近いか、あるいは独立の分類か）は
 Owner と設計の判断である。この記録は「未確定であること」と「実測した事実」に限る。
 
+**scenario 経路の `TEI_VALIDATION_UNDECIDED` エラーも同じ隙間に載る（実測で確定）**: `cmd/tei/scenario_undecided_classification_test.go` の `TestScenarioUndecidedErrorIsNotClassifiedByTheFailureModel` が、実 `executeScenarioValidations` が返す undecided エラーを失敗モデルに渡し、`failure.AsFailure` は Failure を返さず、`IsBusinessRejection`・`IsTechnicalFailure`・`EffectMayBeUnknown`・`IsRetryable` が**すべて false**であることを確かめる。scenario の戻り値を `failure.PartialError` に変えると **FAIL** して分類の変化を申告する（実測）。この試験は実 `executeScenarioValidations` を呼ぶため、precondition の試験と独立して動く。
+
 **残件**: 上記の到達経路を実測したのは **1つの形**（precondition 文字列 → StepResult の
 Detail）である。RunPlan 以外の呼出し側（Studio bridge、CLI の他のコマンド）が
 「判定できない」をどう扱うかは測っていない。
+
+### 15.5.6 undecided を運ぶ呼出し側6（実測で確定）
+
+`validationeval.Decide` の製品コード（非テスト）の呼出し側は6ある。**どの呼出し側も
+undecided を satisfied／not-satisfied に書き換えない**——運び先が違うだけである。
+運び先の違いが見えないと、7つ目の呼出し側が undecided を決定に書き換えても気づけない。
+
+| 呼出し側 | undecided の運び先 | 理由文言 |
+| --- | --- | --- |
+| `cmd/tei/scenario_validation.go` | `TEI_VALIDATION_UNDECIDED` エラーで step 停止 | 運ぶ |
+| `internal/driver/validationread/decide.go` | 読みの中核。行別／関係別の判定を呼出し側へ返す（view の undecided はここから運ばれる）| 運ぶ |
+| `cmd/tei/cli_view_browse.go` ほか（view） | `perRowUndecided`／`perRelationUndecided` に理由付きで載せる | 運ぶ |
+| `internal/execution/rule_preconditions.go` | `StepResult{Status: "blocked"}` の Detail で停止 | 運ぶ |
+| `internal/operations/rule_example_check.go` | `RuleExampleUndecided` として理由付きで報告 | 運ぶ |
+| `internal/workspace/derive.go` | 導出入力の `DerivedInput.Undecided` に理由付きで載せ、入力を未決のまま残す（false にしない）| 運ぶ |
+| `tools/reference-etl-batch-slice/quality.go` | Undecided を行数として数え、行を公開しない | 運ぶ |
+| `internal/modelcases/verify.go` | `ExpectUndecided` として報告 | 運ぶ |
+| `internal/modelcases/relations.go` | 関係読みのケースで `ExpectUndecided` として報告 | 運ぶ |
+
+`tools/reference-etl-batch-slice` は参照ツール（`tei` CLI ではない）だが、品質ゲートの
+実装として undecided を運ぶので表に含める。
+
+**RunPlan の precondition は失敗モデルに分類されない**（§15.5.5）。それ以外の呼出し側の
+運び先と失敗モデルの三軸（Kind・RetryPolicy・HasEffectUnknown）の間には接続が無い。
+
+**この表を機械的に固定する検査**: `tools/repository-architecture-check/undecided_caller_record_test.go`
+の `TestEveryUndecidedCallerIsRecorded` が、製品ソース（非テスト）を走査して
+`validationeval.Decide(` の呼出し側を集め、**この表に名前の無い呼出し側が現れたら FAIL**
+する。7つ目の呼出し側が現れたら、その運び先を表に足すか、undecided を書き換えているなら
+設計に戻る。
+
+**検査が見ていないこと**: 呼出し側が undecided を**忠実に運んでいるか**は見ていない
+（運び先と表の対応だけを見る）。忠実さは各呼出し側の試験が担保している
+（`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel` など）。
+
+
+**`research/` 配下の呼出し側は走査から除外している。** `research/tei-game-domain-probe-2026-12/gamedomain/workspace.go` が `validationeval.Decide` を呼ぶが、この probe は「ゲーム業界・シミュレーションへのTEI適用」の研究の記録であり、製品の呼出し側ではない（probe の README が Unity・Unreal・Godot に起動しないことを明記している）。研究の成果が製品の呼出し側として取り込まれるときは、この表に足して検査に守らせる。
+### 15.5.7 理由対応検査7が担保するものと担保しないもの（2026年12月10日実測）
+
+理由対応の検査は7つあり、個別に「見ていないこと」を記載している。**全体として何を担保し
+何を担保しないかの一覧**をこの節に置き、将来の読者が検査群の限界を一目で理解できるようにする。
+
+**検査コードの走査対象を実測で確認した**（`ReadFile`／`ReadDir`／`WalkDir` の呼出しを抽出）:
+
+| # | 検査 | 走査対象 | 担保するもの |
+| --- | --- | --- | --- |
+| 1 | `TestThePartialReasonTableNamesEveryReason` | `header_detail_coverage.go`（実装）＋この記録の §15.5.1 | partial 理由17と記録表の**語彙対応** |
+| 2 | `TestTheUndecidedReasonTableNamesEveryReason` | `validationeval/reading.go`（実装）＋この記録の §15.5.2 | undecided 理由6と記録表の**語彙対応** |
+| 3 | `TestTheUndecidedReasonsMatchTheEmbeddedReasonEnum` | `reading.go`＋`cemit/internal/stdpart/api.h` | undecided 理由6が **Go 経路と組み込み enum の両方**に存在（語彙）|
+| 4 | `TestEveryExpectationTableIsReadByBothPaths` | `codegen/*expectations`＋`semantic/validationeval`・`validationgen`・`cemit`・`constrainedadapter` の import | 期待表が **Go 側と組み込み側の両方**で import される（接続）|
+| 5 | `TestEveryGoSideReaderRangesOverTheWholeTable` | 4 の Go 側読み手のソース | 読み手が `Cases()` を range し、**手選別スライスが無い**（全行判定の構造）|
+| 6 | `TestEveryUndecidedCallerIsRecorded` | 製品ソース全体（非テスト）の `validationeval.Decide(` 呼出し＋この記録の §15.5.6 | `Decide` の呼出し側が**記録に名前がある**（呼出し側の集合）|
+| 7 | `TestNoTestIsStartedByTwoInvocations` | `.github/workflows/*` の `-run` 正規表現 | 同じテストを**2つの `-run` が選ばない**（CI 二重実行の防止）|
+
+**担保しないもの（4つ）**:
+
+| # | 担保しないこと | 担保するもの |
+| --- | --- | --- |
+| ① | 二つの経路が**同じ条件で**同じ理由を報告するか（意味の対応）| 期待表の各行と、Go 経路（`validationeval`・`validationgen` の試験）と組み込み経路（`cemit` の compiler test、`constrainedadapter` の cortex_m 試験）の試験 |
+| ② | 呼出し側が undecided を**忠実に運んでいるか** | 各呼出し側の試験（`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel`、`TestScenarioUndecidedErrorIsNotClassifiedByTheFailureModel` ほか）|
+| ③ | coverage と undecided の**優先順位の妥当性**（不成立と判定できないが並ぶとき不成立が先）| 実DB試験（`existential_partial_real_db_test.go` 等）と `rule_preconditions.go` の試験 |
+| ④ | 期待表の行が**実DBで**確かめられているか | 各期待表の行に対応する実DB試験（本試験群の外。実DBで確かめられていない行の特定は未着手）|
+
+**①〜④のうち、④だけは対応する検査が無い**（実DB試験が期待表の各行を名指していない）。
+①〜③は既存の試験が担保している。
+
+**Owner 判断待ち**: 「判定できない」を失敗モデルのどの分類へ載せるか（UNIFIED_FAILURE_MODEL
+の未適用リストに記録済み、§15.5.5 と #8231）。
+
+**検査が走らせるソースは決定的であり、参照Workspace を読まない。** 実DBを必要とする検査は
+この7つには含まれない（実DBでの確かめは各領域の試験が担う）。
 
 ### 15.6 変換時の拒否を維持するか
 

@@ -18972,6 +18972,68 @@ function sourceRef(value) {
     throw Error("INVALID_XEAD_RESPONSE");
   return { kind: v.sourceKind, id: v.sourceID };
 }
+function readRecipesReport(raw) {
+  const value = record3(raw);
+  const requiredLimits = ["composition-status-is-not-execution-authority"];
+  const limits = value.authorityLimits;
+  if (value.effect !== "read-only" || value.schemaVersion !== "tei.operations.standard-recipes/v0" || !Array.isArray(limits) || !requiredLimits.every((limit) => limits.includes(limit)))
+    throw Error("INVALID_RECIPES_RESPONSE");
+  const rule = typeof value.rule === "object" && value.rule !== null && typeof value.rule.version === "string" ? value.rule.version : "";
+  const compositions = (Array.isArray(value.compositions) ? value.compositions : []).map((raw2) => {
+    const composition = record3(raw2);
+    const state = typeof composition.state === "string" ? composition.state : "";
+    if (state !== "usable" && state !== "partial" && state !== "blocked")
+      throw Error("INVALID_RECIPES_RESPONSE");
+    const operations = Array.isArray(composition.operations) ? composition.operations.filter((entry) => typeof entry === "string") : [];
+    if (state === "usable" && !(operations.includes("list") && operations.includes("read")))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    if (state === "blocked" && operations.length !== 0)
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return { data: typeof composition.data === "string" ? composition.data : "", state, operations };
+  });
+  const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw2) => {
+    const entry = record3(raw2);
+    const reason = typeof entry.reason === "string" ? entry.reason : "";
+    const next = entry.next === void 0 || entry.next === null ? null : record3(entry.next);
+    if (next !== null && (typeof next.kind !== "string" || typeof next.subject !== "string"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      pattern: typeof entry.pattern === "string" ? entry.pattern : "",
+      reason,
+      next: next === null ? null : {
+        kind: next.kind,
+        subject: next.subject,
+        where: typeof next.where === "string" ? next.where : ""
+      }
+    };
+  });
+  const proposals = (Array.isArray(value.proposals) ? value.proposals : []).map((raw2) => {
+    const proposal = record3(raw2);
+    const rank = proposal.rank;
+    if (typeof rank !== "number" || !Number.isInteger(rank) || rank < 1)
+      throw Error("INVALID_RECIPES_RESPONSE");
+    const basis = typeof proposal.basis === "string" ? proposal.basis : "";
+    if (!basis.includes("not which work matters first"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      rank,
+      kind: typeof proposal.kind === "string" ? proposal.kind : "",
+      subject: typeof proposal.subject === "string" ? proposal.subject : "",
+      where: typeof proposal.where === "string" ? proposal.where : "",
+      clears: Array.isArray(proposal.clears) ? proposal.clears.filter((entry) => typeof entry === "string") : [],
+      basis
+    };
+  });
+  const summary = record3(value.summary);
+  return {
+    rule,
+    application: typeof value.application === "string" ? value.application : "",
+    compositions,
+    unreached,
+    proposals,
+    summary: { usable: typeof summary.usable === "number" ? summary.usable : 0 }
+  };
+}
 function readXeadObservation(raw) {
   const value = record3(raw), observation = record3(value.observation);
   const limits = value.authorityLimits;
@@ -19648,6 +19710,65 @@ function xeadFailureMessage(error) {
   const code = error instanceof Error && xeadFailureCodes.has(error.message) ? error.message : "OPERATION_FAILED";
   return `\u89B3\u5BDF\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\uFF1A${code}`;
 }
+async function viewRecipes() {
+  if (disposed) return;
+  if (!client) {
+    element("recipes-status").textContent = "Host\u306B\u63A5\u7D9A\u3057\u3066\u304B\u3089\u8AAD\u307F\u8FBC\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  const id = workspace.value;
+  const application = element("recipes-application").value.trim();
+  const result = element("recipes-result");
+  responses.invalidate("recipes");
+  result.replaceChildren();
+  if (!id) {
+    element("recipes-status").textContent = "\u4F5C\u696D\u9818\u57DF\u3092\u9078\u629E\u3057\u3066\u304B\u3089\u8AAD\u307F\u8FBC\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  if (!application) {
+    element("recipes-status").textContent = "Application ID \u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  element("recipes-status").textContent = "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026";
+  await responses.run("recipes", () => client.viewRecipes(id, application), (reply) => {
+    renderRecipes(unwrap(reply));
+  }, (error) => {
+    result.replaceChildren();
+    element("recipes-status").textContent = error instanceof Error ? `\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F\uFF1A${error.message}` : "\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F\u3002";
+  });
+}
+function renderRecipes(raw) {
+  const view = readRecipesReport(raw), result = element("recipes-result");
+  result.replaceChildren();
+  const summaryLine = document.createElement("p");
+  summaryLine.className = "hint";
+  summaryLine.textContent = `\u898F\u5247 ${view.rule} \xB7 \u69CB\u6210 ${view.compositions.length} \u4EF6\uFF08usable ${view.summary.usable} \u4EF6\uFF09 \xB7 \u672A\u89E3\u6C7A ${view.unreached.length} \u4EF6 \xB7 \u66F8\u304F\u3079\u304D\u5BA3\u8A00 ${view.proposals.length} \u4EF6`;
+  const boundary = document.createElement("p");
+  boundary.className = "hint";
+  boundary.textContent = "state \u306F\u5C0E\u51FA\u306E\u8AAD\u307F\u3067\u3042\u3063\u3066\u5B9F\u884C\u8A31\u53EF\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002rank \u306F\u88AB\u8986\u9806\u3067\u3042\u3063\u3066\u696D\u52D9\u512A\u5148\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002\u9806\u4F4D\u306E\u6570\u306F\u3053\u306E\u5831\u544A\u306E\u7BC4\u56F2\u5185\u306E\u6570\u3067\u3059\u3002";
+  const compositionList = document.createElement("ul");
+  compositionList.className = "recipes-compositions";
+  for (const composition of view.compositions) {
+    const item = document.createElement("li");
+    item.textContent = `${composition.data} \xB7 ${composition.state} \xB7 \u64CD\u4F5C ${composition.operations.join(",")}`;
+    compositionList.append(item);
+  }
+  const unreachedList = document.createElement("ul");
+  unreachedList.className = "recipes-unreached";
+  for (const entry of view.unreached) {
+    const item = document.createElement("li");
+    item.textContent = `${entry.pattern} \xB7 ${entry.reason}` + (entry.next ? ` \xB7 \u6B21\u306B\u66F8\u304F\u5BA3\u8A00: ${entry.next.kind} ${entry.next.subject}` : " \xB7 \u5BFE\u8C61\u3092\u540D\u6307\u305B\u306A\u3044\u305F\u3081\u63D0\u6848\u306A\u3057");
+    unreachedList.append(item);
+  }
+  const proposalList = document.createElement("ul");
+  proposalList.className = "recipes-proposals";
+  for (const proposal of view.proposals) {
+    const item = document.createElement("li");
+    item.textContent = `rank ${proposal.rank} \xB7 ${proposal.kind} ${proposal.subject}` + (proposal.where ? `\uFF08${proposal.where}\uFF09` : "") + ` \xB7 \u89E3\u6D88 ${proposal.clears.length} \u4EF6 \xB7 ${proposal.basis}`;
+    proposalList.append(item);
+  }
+  result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+}
 async function observeXead() {
   if (disposed) return;
   if (!client) {
@@ -20014,6 +20135,7 @@ element("xead-path").addEventListener("input", () => {
   element("xead-status").textContent = "\u30D1\u30B9\u304C\u5909\u66F4\u3055\u308C\u307E\u3057\u305F\u3002\u672A\u53D6\u5F97";
 });
 element("observe-xead").addEventListener("click", () => void observeXead());
+element("load-recipes").addEventListener("click", () => void viewRecipes());
 element("xead-path").addEventListener("keydown", (event) => {
   handleXeadPathKeydown(event, () => void observeXead());
 });

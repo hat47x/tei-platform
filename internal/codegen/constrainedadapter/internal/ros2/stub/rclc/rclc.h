@@ -175,9 +175,12 @@ rcl_ret_t rclc_subscription_init_default(rcl_subscription_t * subscription, rcl_
 rcl_ret_t rclc_node_init_default(rcl_node_t * node, const char * name,
                                   const char * namespace_, rclc_support_t * support);
 
-/* What the stub remembers about the last subscription, so the test can deliver
-   a message to the callback rclc would have called. It is part of the stub,
-   not of rclc's API. */
+/* What the stub remembers about the subscriptions the node registered, so the
+   test can deliver a message to the callback rclc would have called. A node
+   that judges one message by several rules registers one subscription per
+   rule; the stub keeps both. It is part of the stub, not of rclc's API. */
+#define TEI_STUB_MAX_SUBSCRIPTIONS 4
+
 typedef struct rclc_subscription_stub_record_t {
     bool created;
     bool added;
@@ -189,6 +192,11 @@ typedef struct rclc_subscription_stub_record_t {
     rclc_executor_handle_invocation_t invocation;
 } rclc_subscription_stub_record;
 
+extern rclc_subscription_stub_record tei_stub_subscriptions[TEI_STUB_MAX_SUBSCRIPTIONS];
+extern size_t tei_stub_subscription_count;
+
+/* The most recently registered subscription. Existing tests that drive one
+   subscription read this; a test that drives several reads the array. */
 extern rclc_subscription_stub_record tei_stub_last_subscription;
 
 /* Forgets what the stub remembered. */

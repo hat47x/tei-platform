@@ -10,6 +10,7 @@
 | [`reference-data-import-check/`](../reference-data-import-check/) | 業務データ取込みの段階D0。タブ区切りの行の形をData定義に照らして検査する参照（#1807） |
 | [`reference-etl-batch-slice/`](../reference-etl-batch-slice/) | 固定TSVを型付きで読み、Filter・Convert・Aggregateを経て決定的な`order-summary.tsv`と`run.json`・`manifest.json`を書く、副作用のない決定論的Batchの参照（#4410 W1/W2/W3/W5）。直接Go実行とCLI候補入口を同じ関数へ通し、独立Expectedとの一致を検査する。実DB・外部API・メッセージは使わず、CLI名`batch`は未採用 |
 | [`reference-run-quality-consumer/`](../reference-run-quality-consumer/) | 公開済みETL/Batch artifacts（`manifest.json`＋`run.json`）を消費者として読む参照（#2604）。manifestのdigestを検算し、`run.json`のmember照合を経て、`quality`・`relationQuality`・`inputClosed`欄を自分の答えとして報告する。入力の再読や再計算はせず、公開ディレクトリに書き込まない |
+| [`reference-adoption-plan-consumer/`](../reference-adoption-plan-consumer/) | 公開された`tei adoption-plan`のJSONを消費者として読み、状態別の件数・表・`owner[]` handoff（followable と prerequisite 付きを分ける）・`authorityLimits`を報告する参照（#6964 増分B）。計画を再計算せず、受理・適用を主張せず、データベースもSourceも読まない |
 | [`reference-function-definition-document/`](../reference-function-definition-document/) | 受理済みの意味から機能定義書を導出する参照（#1803） |
 | [`reference-ddl-entry/`](../reference-ddl-entry/) | 物理対応から提供元が出力できるDDLを表ごとに取り出す入口（#1803） |
 | [`reference-expected-state-concurrency/`](../reference-expected-state-concurrency/) | 期待状態の比較による更新が後勝ちを防ぐことを、実PostgreSQLの使い捨てDBで確かめる参照試験（#2483、仮説H1） |
@@ -59,9 +60,10 @@
 | [`reference-transform-runtime-engine/`](../reference-transform-runtime-engine/) | 決定的な変換処理の実行例 |
 | [`reference-transform-runtime-engine-build/`](../reference-transform-runtime-engine-build/) | 変換実行基盤の構築確認 |
 | [`reference-transform-seed-builder/`](../reference-transform-seed-builder/) | 変換用の初期データを組み立てる処理 |
-| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量族の単位変換の参照実装（宣言された変換係数だけを使い、未宣言なら計算を拒否する） |
 | [`reference-xtea-control/`](../reference-xtea-control/) | X-TEAのSwingアプリとXeadServerを、AIが再現可能に操作する参照用テストインターフェース |
 | [`reference-xead-cross-view/`](../reference-xead-cross-view/) | Xeadの複数表示間の意味照合 |
 | [`reference-xead-source-adapter/`](../reference-xead-source-adapter/) | Xead資産を読むSource接続例 |
 | [`reference-xead-source-inspect/`](../reference-xead-source-inspect/) | Xead資産の読取り・調査補助 |
 | [`sei-resume-reference/`](../sei-resume-reference/) | SEI参照の再開条件と根拠の確認 |
+| [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量分野の最初の構造実証。宣言した変換係数だけで値を単位間で変換する——係数は基底型や単位名から推定しない。宣言されていない組合せ（mm→kg など）・非有限な値・ゼロ係数は拒否し、逆方向は宣言された順方向の係数から導出する。複合単位・実Providerは未実装（#4660 TA-05） |
+

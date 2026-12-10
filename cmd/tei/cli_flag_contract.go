@@ -40,7 +40,7 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package"},
-	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys"},
+	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys", "revocations"},
 	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint"},
 	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment"},
 	"plugin-catalog-search":        {"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
@@ -64,7 +64,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"messages":          {"workspace"},
 	"source-index":      {"workspace", "subject-kind", "subject-id"},
 	"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
-	"operations-manual": {"root", "workspace"},
+	"operations-manual": {"root", "workspace", "governance-workspace"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
 		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",
@@ -286,7 +286,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"expected-bundle-revision": true,
 	},
 	"operations-manual": {
-		"root": true, "workspace": true,
+		"root": true, "workspace": true, "governance-workspace": true,
 	},
 	"source-index": {
 		"workspace": true, "subject-kind": true, "subject-id": true,

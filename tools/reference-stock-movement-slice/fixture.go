@@ -43,13 +43,14 @@ func fixtureStatements(schema string) []string {
 		// public so a disposable database can hold both.
 		"CREATE TABLE " + schema + ".stock_movements (" +
 			"movement_id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, " +
-			"quantity NUMERIC NOT NULL, direction VARCHAR NOT NULL, moved_on DATE NOT NULL, counted_on DATE)",
+			"quantity NUMERIC NOT NULL, direction VARCHAR NOT NULL, moved_on DATE NOT NULL, counted_on DATE, " +
+			"reservation_id BIGINT)",
 		// The stock items the movements move. Its shape is the stock ledger's
 		// persistence mapping for stock.stock_item: the on hand and the
 		// reserved amount, keyed by the warehouse and the SKU.
 		"CREATE TABLE " + schema + ".stock_items (" +
 			"warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, on_hand NUMERIC NOT NULL, reserved NUMERIC NOT NULL, " +
-			"PRIMARY KEY (warehouse_id, sku))",
+			"last_movement_on DATE, PRIMARY KEY (warehouse_id, sku))",
 		// The stock counts. Its shape is the stock ledger's persistence
 		// mapping for stock.stock_count. A count is a fact about a moment:
 		// it is never rewritten, and a second count for the same id is a
@@ -85,6 +86,7 @@ func fixtureStatements(schema string) []string {
 		ownerRoutine(schema),
 		stockCountRoutine(schema),
 		reservationRoutine(schema),
+		projectionRoutine(schema),
 	}
 }
 
@@ -131,11 +133,14 @@ func ownerRoutine(schema string) string {
 			v_moved_on DATE;
 			v_counted_on DATE;
 			v_on_hand NUMERIC;
+			v_reservation_id BIGINT;
+			v_res_state TEXT;
+			v_res_qty NUMERIC;
+			v_res_wh BIGINT;
+			v_res_sku TEXT;
 			v_reserved NUMERIC;
 			v_stop BOOLEAN;
 			v_res_id BIGINT;
-			v_res_qty NUMERIC;
-			v_res_state TEXT;
 			v_unit TEXT;
 		BEGIN
 			v_body := convert_from(p_payload, 'UTF8')::JSONB;
@@ -146,6 +151,7 @@ func ownerRoutine(schema string) string {
 			v_direction := v_body->>'direction';
 			v_moved_on := (v_body->>'movedOn')::DATE;
 			v_counted_on := NULLIF(v_body->>'countedOn','')::DATE;
+			v_reservation_id := NULLIF(v_body->>'reservationId','')::BIGINT;
 
 			-- The routine's return value is an encoded signal the Provider
 			-- reads: positive = the new resource version, 0 = resource
@@ -167,6 +173,9 @@ func ownerRoutine(schema string) string {
 			IF p_resource = 'stock.reservation' THEN
 				RETURN ` + schema + `.apply_reservation(p_application, p_resource, p_expected, p_payload, p_operation);
 			END IF;
+			IF p_resource = 'stock.stock_item' THEN
+				RETURN ` + schema + `.apply_projection(p_application, p_resource, p_expected, p_payload, p_operation);
+			END IF;
 
 			-- stock.movement.quantity_positive: 0 and negative are refused.
 			-- An absent quantity is invalid input, not a pass-through of the
@@ -183,8 +192,8 @@ func ownerRoutine(schema string) string {
 			-- The movement id is the business identity. A second write for the
 			-- same id is a conflict, not a new row.
 			INSERT INTO ` + schema + `.stock_movements
-				(movement_id, warehouse_id, sku, quantity, direction, moved_on, counted_on)
-				VALUES (v_movement_id, v_warehouse_id, v_sku, v_quantity, v_direction, v_moved_on, v_counted_on)
+				(movement_id, warehouse_id, sku, quantity, direction, moved_on, counted_on, reservation_id)
+				VALUES (v_movement_id, v_warehouse_id, v_sku, v_quantity, v_direction, v_moved_on, v_counted_on, v_reservation_id)
 				ON CONFLICT (movement_id) DO NOTHING;
 			IF NOT FOUND THEN RETURN 0; END IF;
 
@@ -214,6 +223,39 @@ func ownerRoutine(schema string) string {
 			-- held is a business refusal, and the movement is rolled back with
 			-- it.
 			IF v_on_hand < 0 THEN RETURN -1; END IF;
+
+			-- A SHIPMENT that names a reservation consumes that hold in THIS
+			-- transaction. This is what the effect rule
+			--   effect-rule stock.movement.consumes_reservation
+			--     on capability stock.movement.record
+			--     stage in-transaction
+			--     effect update stock.reservation
+			--     via capability stock.reservation.consume
+			-- declares: the outbound stock and the hold it releases from the
+			-- reservation belong to one transaction, so the goods never leave
+			-- while the hold stays behind. This is the seam between the order
+			-- side (which placed the hold) and this ledger.
+			--
+			-- The hold must be placed, and the shipment must ship the whole
+			-- hold (partial shipments are not declared here). A mismatch is a
+			-- business refusal: the movement rolls back with it.
+			IF v_direction = 'out' AND v_reservation_id IS NOT NULL THEN
+				SELECT state, quantity, warehouse_id, sku
+					INTO v_res_state, v_res_qty, v_res_wh, v_res_sku
+					FROM ` + schema + `.stock_reservations
+					WHERE reservation_id = v_reservation_id
+					FOR UPDATE;
+				IF NOT FOUND THEN RETURN -1; END IF;
+				IF v_res_state <> 'placed' THEN RETURN -1; END IF;
+				IF v_res_wh <> v_warehouse_id OR v_res_sku <> v_sku THEN RETURN -1; END IF;
+				IF v_res_qty <> v_quantity THEN RETURN -1; END IF;
+				UPDATE ` + schema + `.stock_items
+					SET reserved = reserved - v_res_qty
+					WHERE warehouse_id = v_warehouse_id AND sku = v_sku;
+				UPDATE ` + schema + `.stock_reservations
+					SET state = 'fulfilled'
+					WHERE reservation_id = v_reservation_id;
+			END IF;
 
 			-- An ARRIVAL (direction 'in') fulfils the waiting reservations for
 			-- this SKU at this warehouse, in the SAME transaction. This is
@@ -421,6 +463,44 @@ func stockCountRoutine(schema string) string {
 		END $count$`
 }
 
+// projectionRoutine is the deployment-owned apply function for the stock
+// items' projection column. The after-commit effect rule
+// stock.movement.projects_last_movement routes here through the boundary AFTER
+// the movement's transaction has committed: it writes the movement's date into
+// the stock row's last_movement_on. It is a projection — a failure here does
+// not roll the committed movement back; the journal carries the failure and
+// the value stays stale until the next run.
+func projectionRoutine(schema string) string {
+	return `CREATE FUNCTION ` + schema + `.apply_projection(
+		p_application TEXT, p_resource TEXT, p_expected BIGINT, p_payload BYTEA, p_operation TEXT)
+		RETURNS BIGINT LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $proj$
+		DECLARE
+			v_version BIGINT;
+			v_body JSONB;
+			v_warehouse_id BIGINT;
+			v_sku TEXT;
+			v_moved_on DATE;
+		BEGIN
+			v_body := convert_from(p_payload, 'UTF8')::JSONB;
+			v_warehouse_id := (v_body->>'warehouseId')::BIGINT;
+			v_sku := v_body->>'sku';
+			v_moved_on := (v_body->>'movedOn')::DATE;
+
+			UPDATE ` + schema + `.stock_items
+				SET last_movement_on = v_moved_on
+				WHERE warehouse_id = v_warehouse_id AND sku = v_sku;
+			IF NOT FOUND THEN RETURN -1; END IF;
+
+			UPDATE ` + schema + `.objects SET value=p_payload, version=version+1
+				WHERE application=p_application AND resource=p_resource AND version=p_expected
+				RETURNING version INTO v_version;
+			IF NOT FOUND THEN
+				RETURN 0;
+			END IF;
+			RETURN v_version;
+		END $proj$`
+}
+
 // reservationRoutine is the deployment-owned apply function for the
 // reservations. The payload's `kind` names the operation ("place" or
 // "release") because the boundary passes the resource, not the capability, and
@@ -470,6 +550,10 @@ func reservationRoutine(schema string) string {
 			v_release_qty NUMERIC;
 			v_release_wh BIGINT;
 			v_release_sku TEXT;
+			v_stop BOOLEAN;
+			v_on_hand NUMERIC;
+			v_reserved NUMERIC;
+			v_res_qty NUMERIC;
 		BEGIN
 			v_body := convert_from(p_payload, 'UTF8')::JSONB;
 			v_kind := v_body->>'kind';
@@ -500,6 +584,36 @@ func reservationRoutine(schema string) string {
 				UPDATE ` + schema + `.stock_reservations
 					SET state = 'cancelled'
 					WHERE reservation_id = v_res_id;
+
+				-- The capacity the release freed is offered to the waiting
+				-- queue in THIS transaction, the same way an arrival is: the
+				-- effect rule stock.reservation.release.fulfills_waiting
+				-- declares it. Receiving order (reservation_id ascending), and
+				-- the walk stops at the first waiting reservation the free
+				-- stock cannot cover.
+				v_stop := FALSE;
+				FOR v_res_id, v_res_qty IN
+					SELECT reservation_id, quantity FROM ` + schema + `.stock_reservations
+					WHERE warehouse_id = v_release_wh AND sku = v_release_sku AND state = 'waiting'
+					ORDER BY reservation_id
+					FOR UPDATE
+				LOOP
+					EXIT WHEN v_stop;
+					SELECT on_hand, reserved INTO v_on_hand, v_reserved
+						FROM ` + schema + `.stock_items
+						WHERE warehouse_id = v_release_wh AND sku = v_release_sku
+						FOR UPDATE;
+					IF (v_on_hand - v_reserved) >= v_res_qty THEN
+						UPDATE ` + schema + `.stock_items
+							SET reserved = reserved + v_res_qty
+							WHERE warehouse_id = v_release_wh AND sku = v_release_sku;
+						UPDATE ` + schema + `.stock_reservations
+							SET state = 'placed'
+							WHERE reservation_id = v_res_id;
+					ELSE
+						v_stop := TRUE;
+					END IF;
+				END LOOP;
 			ELSIF v_kind = 'place' THEN
 				-- The quantity must be a positive measurement of demand.
 				IF v_quantity IS NULL OR v_quantity <= 0 THEN RETURN -1; END IF;

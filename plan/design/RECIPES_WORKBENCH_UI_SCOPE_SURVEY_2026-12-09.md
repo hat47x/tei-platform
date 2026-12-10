@@ -37,13 +37,18 @@
 | 範囲 | 状態 | 根拠 |
 | --- | --- | --- |
 | 1. 投影系UI要素の共通形 | **済** — `cmd/tei-studio/assets/recipes-display.mjs`（`RECIPES_CALL` + 純関数 `planRecipes`）。`operation-form.mjs` と同じ形（ホストメソッド名と読み解く純関数）を選び、Workbench `main.ts` からは読み解く純関数を使う形に揃えた | #7887、独立Expected 16件 |
-| 2. `ViewRecipes` のホスト経路 | **済** — `internal/studiohost/recipe_view.go`（`ViewRecipes`、read-onlyの6つ目）。exposure分類 `"read projection"`。CLI と同じ規則v6の投影を返す | #7800、実CLIとの同一読みを実DB Workspace（stock-ledger）でも固定（#7955） |
-| 3. 表示の境界 | **済（ソースと試験の範囲）** — セクションの冒頭に `usable` は実行許可ではない / `rank` は被覆順で業務優先ではない / 順位の数は範囲内の数 を載せ、`readRecipesReport` が規則v6の封筒を検査する | Workbench セクション（`index.html`・`presentation.ts` の `readRecipesReport`） |
-| 4. 実ブラウザーのsmoke | **未実施** — Workbench bundle の再ビルドと typecheck・単体試験（90/90）までは済んだが、実ブラウザーでの表示確認は未実施 |  |
+| 2. `ViewRecipes` のホスト経路 | **済** — `internal/studiohost/recipe_view.go`（`ViewRecipes`、read-onlyの6つ目）。exposure分類 `"read projection"`。CLI と同じ規則の投影を返す | #7800、実CLIとの同一読みを実DB Workspace（stock-ledger・shop-catalog）でも固定（#7955・#8005） |
+| 3. 表示の境界 | **済（ソースと試験の範囲）** — セクションの冒頭に `usable` は実行許可ではない / `rank` は被覆順で業務優先ではない / 順位の数は範囲内の数 を載せ、`readRecipesReport` が規則の封筒を検査する | Workbench セクション（`index.html`・`presentation.ts` の `readRecipesReport`） |
+| 4. 実ブラウザーのsmoke | **済** — Workbench セクションを static composition の閉包に載せ（settings-design-view と同じ new-pin flow、section前fixtures で古いpinを自分の bytes で修飾）、CI の browser smoke（`generated-current-workbench-browser`・`server-build`）が green で受入 | #7909（20/20 checks） |
 | 実Windowでの受入 | **未実施** — Windows Stage2 の担当範囲（#1824） |  |
-| 実DB受入 | **済（読み取り専用投影の範囲）** — 実PostgreSQL 17.12 の使い捨てDBで、実Workspace（stock-ledger）に対して実DB受入試験が PASS、同じ実Workspaceで `tei recipes` が 4 Data 全 usable・決定性を実測 | `plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/`（#7929） |
+| 実DB受入 | **済（読み取り専用投影の範囲）** — 実PostgreSQL 17.12 の使い捨てDBで、実Workspace（stock-ledger・shop-catalog）に対して実DB受入試験が PASS、同じ実Workspaceで `tei recipes` の読みと決定性を実測 | `plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/`（#7929/#7938） |
 
-次に残る範囲は、**実ブラウザーsmoke（Workbench セクションの表示確認）**と、**実Windowでの受入（#1824）**、そして**Owner の意味受理（#3796/#5862）**である。
+次に残る範囲は、**実Windowでの受入（#1824）**と**Owner の意味受理（#3796/#5862）**である。
+
+## 3.6 依存解消の実測（2026-12-10追記）
+
+確定した範囲の実装中に、main-level の依存破損を根因から解消した。W3（操作面の規則が宣言 `command` と `human-gated` を返すようになった）に対して Studio 画面側の語彙が追随しておらず、`planOperationSurface` が未知の語を検出してパネルが「導出結果」に到達できないため、browser smoke 2検査が落ちていた。実応答の実測で根因を確定し、`operation-form.mjs` の語彙に `command`・`human-gated` を追随させ（`WRITE_KINDS` は変えない — command の効果は未解決）、交差検査の静的盲点（宣言操作IDは `candidate.kind` 変数で組み立てられリテラル読み取りに見えない）を塞いだ。#8098、独立Expected 追加4件。
+
 ## 4. この調査が示さないこと
 
 - 画面の見た目・操作の設計（#6113、TEI_DESKTOP_PRODUCT_CONTRACT の担当）。

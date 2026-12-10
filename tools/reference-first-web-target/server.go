@@ -37,6 +37,10 @@ type webTargetServer struct {
 	// delegatedTextStore reads the operator's current text for a delegated
 	// column. It is nil when no store is supplied.
 	delegatedTextStore messageresolve.Store
+	// messageTextStore is the deployment's write-side store for delegated
+	// message texts. It is nil when the deployment supplies none; the message
+	// maintenance surface then renders read-only.
+	messageTextStore settingmaint.MessageTextStore
 	// settingSheet is the one operation-owned sheet the maintenance screen
 	// serves. It is nil when the design declares none, and the screen route is
 	// then not registered.
@@ -76,6 +80,12 @@ func withMessageDeclarations(tables []messagedecl.Table) webTargetOption {
 // column's current wording replaces the design's initial text.
 func withDelegatedTextStore(store messageresolve.Store) webTargetOption {
 	return func(s *webTargetServer) { s.delegatedTextStore = store }
+}
+
+// withMessageTextStore attaches the deployment's write-side store for
+// delegated message texts, so the maintenance surface can save judged text.
+func withMessageTextStore(store settingmaint.MessageTextStore) webTargetOption {
+	return func(s *webTargetServer) { s.messageTextStore = store }
 }
 
 // withSettingMaintenance attaches the operation-owned sheet and the
@@ -155,6 +165,11 @@ func (s *webTargetServer) Handler() http.Handler {
 	// route answering would invent a screen for nothing.
 	if s.settingSheet != nil {
 		mux.HandleFunc("/settings/maintenance", s.handleSettingMaintenance)
+	}
+	// The message-text surface serves only when the design declares message
+	// tables: without them there is nothing to maintain.
+	if len(s.messageDeclarations) > 0 {
+		mux.HandleFunc("/messages/maintenance", s.handleMessageTextMaintenance)
 	}
 	// The comparison read serves only when the deployment attached a store: a
 	// read with no store would answer nothing and call it current.

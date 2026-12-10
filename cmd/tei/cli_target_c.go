@@ -1,8 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"io"
+	"os"
+	"runtime"
 
+	"tei/internal/codegen/record"
+	"tei/internal/plugin"
 	"tei/internal/targetgen"
 )
 
@@ -14,6 +19,15 @@ import (
 // cross-compiler, which the caller owns. It has no -rule filter either; a
 // Workspace with a rule no C path can lower is refused whole.
 func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
+	var executable record.ExternalInput
+	var lockDigest string
+	if cli.generatorLock != "" {
+		var err error
+		lockDigest, executable, err = verifyCGeneratorExecutable(cli.generatorLock)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
+		}
+	}
 	app, err := targetgen.GenerateC(targetgen.Options{
 		Root: cli.workspace,
 		// The command observes the checkout itself: the input record it
@@ -24,6 +38,10 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
+	}
+	if lockDigest != "" {
+		app.Input.Lock = lockDigest
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, executable)
 	}
 	outcome, err := app.PublishOptions(cli.out, targetgen.CPublishOptions{
 		Replace: cli.replace, Atomic: cli.atomic, SourceInventory: cli.sourceInventory,
@@ -44,7 +62,7 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		},
 		Boundary: targetBoundaryC,
 	}
-	if cli.sourceInventory {
+	if cli.sourceInventory || lockDigest != "" {
 		result.ManifestDigest = outcome.ManifestDigest
 	}
 	for _, trace := range app.Emitted.Trace {
@@ -58,6 +76,39 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		})
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+func verifyCGeneratorExecutable(path string) (string, record.ExternalInput, error) {
+	if runtime.GOOS != "linux" {
+		return "", record.ExternalInput{}, fmt.Errorf("generator executable verification requires Linux procfs")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", record.ExternalInput{}, fmt.Errorf("read generator lock: %w", err)
+	}
+	lock, err := decodePluginLockBytes(path, raw)
+	if err != nil {
+		return "", record.ExternalInput{}, err
+	}
+	if len(lock.Environments) != 0 || len(lock.Generators) != 0 || len(lock.GenerationInputs) > 1 {
+		return "", record.ExternalInput{}, fmt.Errorf("C generator lock must be a dedicated file containing only its executable pin")
+	}
+	// Open procfs directly: following the executable's original pathname
+	// could read a replacement that did not start this process.
+	image, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		return "", record.ExternalInput{}, fmt.Errorf("read the running generator image: %w", err)
+	}
+	pin, err := plugin.ResolveLockedGenerationInput(lock, plugin.GenerationInputGeneratorExecutable,
+		targetgen.CGeneration, targetgen.CGenerationVersion, image)
+	if err != nil {
+		return "", record.ExternalInput{}, err
+	}
+	return record.Fingerprint(raw), record.ExternalInput{
+		ID:      string(pin.Kind) + ":" + pin.ID,
+		Version: pin.Version,
+		Digest:  pin.Digest,
+	}, nil
 }
 
 // targetBoundaryC states the limit of the C result: the generation lowered
