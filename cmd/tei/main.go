@@ -1328,12 +1328,22 @@ func main() {
 		// `unsupported command adoption-plan` from the router's default case,
 		// which made the command unreachable from the real binary while the
 		// unit tests, which call adoptionPlanJSON directly, stayed green.
-		environmentSpecified := false
+		environmentSpecified, outputSpecified := false, false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "environment" {
 				environmentSpecified = true
 			}
+			if f.Name == "out" {
+				outputSpecified = true
+			}
 		})
+		if command == "plugin-lock" && outputSpecified {
+			code, err := writePluginLockCommand(os.Stdout, *workspacePath, *worldPath, *artifactOutDir, environmentSpecified, fs.NArg())
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		code, err := resultCommandJSON(os.Stdout, command, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginDiagnostic, environmentSpecified, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

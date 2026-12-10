@@ -123,3 +123,35 @@ func (c Catalog) ReissueLockScoped(envs []environment.Environment, previous Lock
 	}
 	return previous, nil
 }
+
+// UpdateRuntimeLockScoped replaces the Runtime resolution of a valid lock while
+// retaining its generation pins and optional extensions.
+func (c Catalog) UpdateRuntimeLockScoped(envs []environment.Environment, previous Lock) (Lock, error) {
+	if err := validatePluginLock(previous); err != nil {
+		return Lock{}, err
+	}
+	rebuilt, err := c.BuildLockScoped(envs)
+	if err != nil {
+		return Lock{}, err
+	}
+	for i := range rebuilt.Environments {
+		current := &rebuilt.Environments[i]
+		prior, ok := previous.environment(current.Environment)
+		if !ok {
+			continue
+		}
+		for j := range current.Plugins {
+			pin := &current.Plugins[j]
+			for _, old := range prior.Plugins {
+				buildPlan := old.BuildPlanFingerprint
+				old.BuildPlanFingerprint = ""
+				if *pin == old {
+					pin.BuildPlanFingerprint = buildPlan
+					break
+				}
+			}
+		}
+	}
+	previous.Environments = rebuilt.Environments
+	return previous, nil
+}

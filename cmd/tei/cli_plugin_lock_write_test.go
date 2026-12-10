@@ -1,0 +1,100 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPluginLockOutUpdatesRuntimeAndPreservesGenerationPins(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.CopyFS(workspace, os.DirFS(referenceWorkspacePath())); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(workspace, filepath.FromSlash(defaultWorkspaceLockPath))
+	read := func() []byte {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	write := func(raw []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(want int, args ...string) {
+		t.Helper()
+		base := []string{"plugin-lock", "-workspace", workspace, "-out", path}
+		out, code := runCLIProcess(t, binary, append(base, args...)...)
+		if code != want {
+			t.Fatalf("plugin-lock exit %d, want %d: %s", code, want, out)
+		}
+	}
+	run(0)
+	var lock map[string]json.RawMessage
+	if err := json.Unmarshal(read(), &lock); err != nil {
+		t.Fatal(err)
+	}
+	lock["formatVersion"] = json.RawMessage("4")
+	lock["generators"] = json.RawMessage(`[{"id":"example.generator","version":"1.0.0","sourceDigest":"sha256:1111111111111111111111111111111111111111111111111111111111111111"}]`)
+	lock["generationInputs"] = json.RawMessage(`[{"kind":"generator-executable","id":"tei/target-generator-c","version":"1.0.0","digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222"}]`)
+	lock["exampleExtension"] = json.RawMessage(`{"keep":["value",1]}`)
+	expectedEnvironments := bytes.Clone(lock["environments"])
+	lock["environments"] = json.RawMessage("[]")
+	stale, err := json.Marshal(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(stale)
+	run(0)
+	updated := read()
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(updated, &result); err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	for _, name := range []string{"formatVersion", "generators", "generationInputs", "exampleExtension", "environments"} {
+		compact.Reset()
+		if err := json.Compact(&compact, result[name]); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := lock[name]
+		if name == "environments" {
+			want = expectedEnvironments
+		}
+		var expected bytes.Buffer
+		if err := json.Compact(&expected, want); err != nil || !bytes.Equal(compact.Bytes(), expected.Bytes()) {
+			t.Fatalf("%s: got %s, want %s, err=%v", name, compact.Bytes(), expected.Bytes(), err)
+		}
+	}
+	if out, code := runCLIProcess(t, binary, "plugin-runtime-plan", "-workspace", workspace,
+		"-environment", "development", "-plugin-lock", path); code != 0 {
+		t.Fatalf("runtime reader exit %d: %s", code, out)
+	}
+	run(0)
+	run(2, "-environment", "development")
+	reservation := filepath.Join(workspace, ".tei", ".plugin-lock-update")
+	if err := os.Mkdir(reservation, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run(2)
+	if !bytes.Equal(read(), updated) {
+		t.Fatal("repeated or refused update changed the lock")
+	}
+	if err := os.Remove(reservation); err != nil {
+		t.Fatal(err)
+	}
+	broken := []byte("malformed lock\n")
+	write(broken)
+	run(2)
+	if !bytes.Equal(read(), broken) {
+		t.Fatal("invalid lock was overwritten")
+	}
+}
