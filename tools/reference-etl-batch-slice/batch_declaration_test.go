@@ -292,3 +292,97 @@ func TestTheResumeDecisionRefusesAChangedDeclaredPlan(t *testing.T) {
 		t.Fatalf("failedConditions=%v does not name the plan revision", decision.FailedConditions)
 	}
 }
+
+// A declaration whose business key differs from the implemented one is
+// refused: the slice identifies rows by the OrderRow candidate key, so a
+// different key would describe a different grain under the same plan name.
+func TestADeclarationWithADifferentKeyIsRefused(t *testing.T) {
+	root := copyExampleWorkspace(t)
+	path := filepath.Join(root, "semantic", "etl", "batch.tei")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(raw), "    key etl.order_row.order_id", "    key etl.order_row.customer", 1)
+	if edited == string(raw) {
+		t.Fatal("the declaration did not contain the key the test edits")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAtWorkspace(t, root); err == nil {
+		t.Fatal("a declaration with a different business key was accepted")
+	} else if !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "etl.order_row.order_id") {
+		t.Fatalf("the refusal does not name the implemented key: %v", err)
+	}
+}
+
+// A declaration that adds an output the slice does not publish is refused:
+// the output set must match exactly, and the refusal names the extras.
+func TestADeclarationWithAnExtraOutputIsRefused(t *testing.T) {
+	root := copyExampleWorkspace(t)
+	path := filepath.Join(root, "semantic", "etl", "batch.tei")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(raw), "    resume checkpoint\n    output etl.order_summary", "    resume checkpoint\n    output etl.order_summary\n    output etl.rate_row", 1)
+	if edited == string(raw) {
+		t.Fatal("the declaration did not contain the output the test edits")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runAtWorkspace(t, root)
+	if err == nil {
+		t.Fatalf("a declaration with an extra output was accepted (declaredPlanId=%q, unchecked=%v)", resp.Record.DeclaredPlanID, resp.Record.Unchecked)
+	} else if !strings.Contains(err.Error(), "outputs") || !strings.Contains(err.Error(), "etl.rate_row") {
+		t.Fatalf("the refusal does not name the extra output: %v", err)
+	}
+}
+
+// The declaration check is the run's first diagnostic: a mismatched
+// declaration is refused even when the input data would also have been
+// refused (here, a non-positive rate). The refusal names the declaration,
+// not the rate.
+func TestADeclarationMismatchIsTheFirstDiagnostic(t *testing.T) {
+	root := copyExampleWorkspace(t)
+	path := filepath.Join(root, "semantic", "etl", "batch.tei")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Swap two operations so the declaration is wrong.
+	edited := strings.Replace(string(raw),
+		"    operation etl.filter_orders\n    operation etl.convert_to_jpy\n",
+		"    operation etl.convert_to_jpy\n    operation etl.filter_orders\n", 1)
+	if edited == string(raw) {
+		t.Fatal("the declaration did not contain the operations the test edits")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// And make the conversion table invalid too (a zero rate the gate
+	// would refuse).
+	rates := strings.Replace(string(fixedRates(t)), "\t1.0", "\t0", 1)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = etlbatchslice.Run(loaded.World, loaded.Identity().Manifest.SHA256, etlbatchslice.Request{
+		Workspace:   root,
+		Input:       fixedInput(t),
+		Rates:       []byte(rates),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
+		OutDir:      t.TempDir(),
+	}, sampleIdentity())
+	if err == nil {
+		t.Fatal("the run was accepted despite a wrong declaration")
+	}
+	if !strings.Contains(err.Error(), "operation") {
+		t.Fatalf("the first diagnostic is not the declaration mismatch: %v", err)
+	}
+	if strings.Contains(err.Error(), "rate") {
+		t.Fatalf("the rate error came before the declaration error: %v", err)
+	}
+}

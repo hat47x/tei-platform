@@ -118,6 +118,26 @@ func (s namespacesSource) Namespaces() []semantic.Namespace { return s.namespace
 // manifest are still written for a partial run when OutDir is set, because the
 // record is how the partial result is read.
 func Run(world ir.World, workspaceManifestDigest string, request Request, identity artifact.CLIBuildIdentity) (Response, error) {
+	// The Batch declaration is checked before any data is read: a declaration
+	// that does not describe the implemented steps is refused as the run's
+	// first diagnostic, ahead of the conversion table, the quality gate and
+	// everything else. A Workspace that declares no plan keeps its fixed
+	// contract (see bindDeclaredPlan).
+	declaredPlan, err := FindDeclaredBatchPlan(world, DeclaredBatchPlanID)
+	if err != nil {
+		return Response{}, err
+	}
+	if declaredPlan != nil {
+		if err := CheckDeclaredBatchPlan(*declaredPlan); err != nil {
+			return Response{}, err
+		}
+		// The resume strategy is the caller's intent against the declaration,
+		// not a property of the implementation: a "none" declaration forbids
+		// the -resume entry but not a fresh run.
+		if err := CheckResumePermitted(*declaredPlan, request.Resume); err != nil {
+			return Response{}, err
+		}
+	}
 	spec := DefaultContractSpec()
 	data, err := DataOf(world, spec.DataID)
 	if err != nil {
@@ -138,26 +158,6 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 	contract := DefaultContract(rates)
 	ratesVersion := ratesVersionOf(rates.SourceRevision, rates)
-	// The Batch's meaning is declared in the Workspace when the Workspace
-	// carries a run plan for it (design W4: the six faces are read from the
-	// existing declarations, not from a second DSL). A declaration that
-	// disagrees with the fixed steps above is refused before any read: running
-	// it would execute a different plan under this plan's name.
-	declaredPlan, err := FindDeclaredBatchPlan(world, DeclaredBatchPlanID)
-	if err != nil {
-		return Response{}, err
-	}
-	if declaredPlan != nil {
-		if err := CheckDeclaredBatchPlan(*declaredPlan); err != nil {
-			return Response{}, err
-		}
-		// The resume strategy is the caller's intent against the declaration,
-		// not a property of the implementation: a "none" declaration forbids
-		// the -resume entry but not a fresh run.
-		if err := CheckResumePermitted(*declaredPlan, request.Resume); err != nil {
-			return Response{}, err
-		}
-	}
 	meaningDeclarations := []any{*data, *rateData}
 	if declaredPlan != nil {
 		meaningDeclarations = append(meaningDeclarations, *declaredPlan)
