@@ -66,7 +66,7 @@ button { font: inherit; padding: 8px 14px; margin-top: 16px; }
 <p><a href="/">← Projection</a></p>
 <h1>Settings Maintenance</h1>
 <p class="muted">運用持ち主の設定。保存は設計の規則（宣言された項目だけ・必須は空にできない・秘密は画面から書けない）を通ります。</p>
-{{if .Message}}<div class="notice{{if not .Saved}} refused{{end}}">{{.Message}}</div>{{end}}
+{{if .Message}}<div class="notice{{if not .Saved}} refused{{end}}">{{.Message}} <a href="/settings/maintenance">現在値を再取得</a></div>{{end}}
 {{if not .Writable}}<div class="notice">この配置は保存用のストアを持たないため、閲覧のみです。</div>{{end}}
 <table>
 <tr><th>設定</th><th>現在の値</th><th>設計の初期値</th><th>操作</th></tr>
@@ -118,7 +118,7 @@ func (s *webTargetServer) handleSettingMaintenance(w http.ResponseWriter, r *htt
 		s.applySettingSave(w, r)
 		return
 	}
-	s.renderSettingScreen(w, http.StatusOK, settingScreenData{
+	s.renderSettingScreen(w, r.Method, http.StatusOK, settingScreenData{
 		Sheet:    string(s.settingSheet.Sheet),
 		Writable: s.settingStore != nil,
 	})
@@ -147,9 +147,9 @@ func (s *webTargetServer) applySettingSave(w http.ResponseWriter, r *http.Reques
 			// The write may have been applied before the error was returned.
 			// Neither the error nor a subsequent read proves this save's outcome.
 			log.Print("TEI settings screen: save outcome unconfirmed")
-			data.Message = "保存結果を確認できませんでした。現在の値を確認してください"
+			data.Message = "保存結果を確認できませんでした。再送信する前に現在の値を確認してください"
 			data.Saved = false
-			s.renderSettingScreen(w, http.StatusInternalServerError, data)
+			s.renderSettingScreen(w, r.Method, http.StatusInternalServerError, data)
 			return
 		}
 		if result.Decision == settingmaint.DecisionAccept {
@@ -160,17 +160,20 @@ func (s *webTargetServer) applySettingSave(w http.ResponseWriter, r *http.Reques
 			data.Saved = false
 		}
 	}
-	s.renderSettingScreen(w, http.StatusOK, data)
+	s.renderSettingScreen(w, r.Method, http.StatusOK, data)
 }
 
 // renderSettingScreen preserves the declared rows and marks failed reads.
 // Never copy store or template error details into a response or ordinary log.
-func (s *webTargetServer) renderSettingScreen(w http.ResponseWriter, status int, data settingScreenData) {
+func (s *webTargetServer) renderSettingScreen(w http.ResponseWriter, method string, status int, data settingScreenData) {
 	rows, errs := settingmaint.ScreenRows(*s.settingSheet, s.settingStore)
 	data.Rows = rows
 	if len(errs) > 0 {
 		log.Printf("TEI settings screen: %d current value read(s) failed", len(errs))
-		if status == http.StatusOK {
+		// A GET requests the current rows. A POST reports the save outcome;
+		// a failed subsequent observation must not replace that outcome with
+		// a retryable HTTP error. The affected rows still show read failure.
+		if method == http.MethodGet && status == http.StatusOK {
 			status = http.StatusServiceUnavailable
 		}
 	}
