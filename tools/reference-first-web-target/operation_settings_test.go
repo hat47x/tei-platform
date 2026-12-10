@@ -286,6 +286,100 @@ func TestOperationSettingsImmediateNeverFallsBack(t *testing.T) {
 	}
 }
 
+// A failed operation must not roll a successful independent sheet read
+// back to an older value, nor expose a partial operation result.
+func TestOperationSettingsRetainsObservationAcrossOtherSheetFailure(t *testing.T) {
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	now := start
+	clock := func() time.Time { return now }
+	item := settingsop.Setting{Name: "value", Type: "std.text", Required: true}
+	interval := operationSheet("sales.interval", settingsop.ReadModeInterval, time.Minute, item)
+	immediate := operationSheet("sales.immediate", settingsop.ReadModeImmediate, 0, item)
+	text := "old"
+	failInterval, failImmediate := false, false
+	store := settingsop.StoreFunc(func(sheet core.CanonicalID, _ string) (string, bool, error) {
+		if sheet == interval.Sheet {
+			if failInterval {
+				return "", false, errors.New("synthetic interval failure")
+			}
+			return text, true, nil
+		}
+		if failImmediate {
+			return "", false, errors.New("synthetic immediate failure")
+		}
+		return "available", true, nil
+	})
+	o, err := newOperationSettings([]settingsop.Sheet{interval, immediate}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := o.valueForOperation(clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = start.Add(time.Minute)
+	text, failImmediate = "new", true
+	if got, err := o.valueForOperation(clock); err == nil || len(got.Reads) != 0 {
+		t.Fatal("failed operation exposed a partial result")
+	}
+	now = start.Add(2 * time.Minute)
+	failInterval, failImmediate = true, false
+	got, err := o.valueForOperation(clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, ok := got.Lookup(interval.Sheet, "value")
+	if !ok || value.Text != "new" || !got.Reads[0].ReadAt.Equal(start.Add(time.Minute)) {
+		t.Fatal("later fallback did not retain the latest successful observation")
+	}
+	if previous, ok := first.Lookup(interval.Sheet, "value"); !ok || previous.Text != "old" {
+		t.Fatal("an earlier operation's values were changed")
+	}
+}
+
+// After the store has confirmed a required row is absent, a transient error
+// cannot revive its previously cached value.
+func TestOperationSettingsDoesNotReviveKnownMissingRequiredValue(t *testing.T) {
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	now := start
+	clock := func() time.Time { return now }
+	sheet := operationSheet("sales.interval", settingsop.ReadModeInterval, time.Minute,
+		settingsop.Setting{Name: "value", Type: "std.text", Required: true})
+	found, fail := true, false
+	value := "old"
+	store := settingsop.StoreFunc(func(_ core.CanonicalID, _ string) (string, bool, error) {
+		if fail {
+			return "", false, errors.New("synthetic unavailable store")
+		}
+		return value, found, nil
+	})
+	o, err := newOperationSettings([]settingsop.Sheet{sheet}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.valueForOperation(clock); err != nil {
+		t.Fatal(err)
+	}
+	now = start.Add(time.Minute)
+	found = false
+	if got, err := o.valueForOperation(clock); err == nil || len(got.Reads) != 0 {
+		t.Fatal("missing required row was accepted")
+	}
+	fail = true
+	now = start.Add(90 * time.Second)
+	if got, err := o.valueForOperation(clock); err == nil || len(got.Reads) != 0 {
+		t.Fatal("a read error revived a known missing value")
+	}
+	fail, found, value = false, true, "restored"
+	got, err := o.valueForOperation(clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, ok := got.Lookup(sheet.Sheet, "value"); !ok || current.Text != "restored" {
+		t.Fatal("successful recovery did not restore the observation")
+	}
+}
+
 // countingStore counts how many Lookups it served.
 type countingStore struct {
 	values map[string]string
