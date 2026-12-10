@@ -428,10 +428,20 @@ func main() {
 	var schemaPaths pathList
 	var planPaths pathList
 	var evidencePaths pathList
+	var measurementPaths pathList
+	dbCallInputPath := fs.String("input-json", "", "db-call: JSON object of Contract Query inputs")
+	dbMeasureExpectedRows := fs.String("expected-rows", "", "db-measure: JSON array of independent Expected rows")
+	dbMeasureDatasetDigest := fs.String("dataset-digest", "", "db-measure: digest naming the dataset")
+	dbMeasureWorkloadDigest := fs.String("workload-digest", "", "db-measure: digest naming the workload")
+	dbMeasureSamples := fs.Int("samples", 30, "db-measure: timed samples per form")
+	dbMeasureRecordsDir := fs.String("records-dir", "", "db-measure: write one measurement record JSON per form here")
+	dbCallablesSchema := fs.String("catalog-schema", "", "db-callables: restrict the catalog listing to one schema")
+	dbCallablesCheckDeclarations := fs.Bool("check-declarations", false, "db-callables: compare the Workspace's declared callable realizations with the catalog facts")
 	fs.Var(&analysisPaths, "analysis", "SQL analyzer result JSON; repeatable")
 	fs.Var(&schemaPaths, "schema", "physical schema snapshot JSON; repeatable")
 	fs.Var(&planPaths, "plan", "normalized execution plan JSON; repeatable")
 	fs.Var(&evidencePaths, "evidence", "deployment evidence JSON; repeatable")
+	fs.Var(&measurementPaths, "measurement", "db-realization-plan: a declared measurement record JSON to attach by identity; repeatable")
 	queryID := fs.String("query", "", "query canonical ID (plan normalization)")
 	databaseID := fs.String("database", "", "database canonical ID (plan normalization)")
 	explainPath := fs.String("explain", "", "raw PostgreSQL EXPLAIN FORMAT JSON")
@@ -813,6 +823,18 @@ func main() {
 		case observedSnapshot != "":
 			if len(adoptionObservedPaths) > 1 {
 				fmt.Fprintln(os.Stderr, "db-introspect -observed reads one saved schema snapshot")
+				os.Exit(2)
+			}
+			// The saved path answers on stdout only: -snapshot-out and
+			// -database belong to the live-read path, so naming them here
+			// would make a caller believe a file was written or the
+			// provenance re-attributed when neither happened (#6961).
+			if *dbIntrospectOutPath != "" {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed writes to stdout only; -snapshot-out belongs to the live database read")
+				os.Exit(2)
+			}
+			if *databaseID != "" {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed keeps the saved snapshot's provenance; -database belongs to the live database read")
 				os.Exit(2)
 			}
 			if err := runDBIntrospectSnapshot(observedSnapshot, os.Stdout,
@@ -1884,6 +1906,30 @@ func main() {
 		writeJSON(result)
 	case "data-linkage":
 		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "db-callables":
+		if err := runDBCallablesCommand(*dbCallablesSchema, *workspacePath, *dbCallablesCheckDeclarations, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "db-call":
+		if err := runDBCallCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "db-measure":
+		if err := runDBMeasureCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *dbMeasureExpectedRows, *dbMeasureDatasetDigest, *dbMeasureWorkloadDigest, *dbMeasureSamples, *artifactOutDir, *dbMeasureRecordsDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "db-realization-plan":
+		if err := runDBRealizationPlanCommand(*workspacePath, *databaseID, *queryID, *providerName, measurementPaths, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

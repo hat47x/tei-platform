@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 115 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 116 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -70,6 +70,7 @@
 | [`tei-org-semantic-reference-node.yml`](tei-org-semantic-reference-node.yml) | TEI organization semantic synthetic Reference (Node) | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-person-link-postgres-ci.yml`](tei-person-link-postgres-ci.yml) | TEI Person Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-planning-cpm-ci.yml`](tei-planning-cpm-ci.yml) | TEI Planning CPM Reference CI | `pull_request`, `push` | はい |
+| [`tei-plugin-signature-real-pg-ci.yml`](tei-plugin-signature-real-pg-ci.yml) | TEI プラグイン署名・導入経路の実PostgreSQL往復 | `pull_request` | はい |
 | [`tei-postgres-unrun-suites-ci.yml`](tei-postgres-unrun-suites-ci.yml) | TEI 実PostgreSQL未実行スイートの検証 | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-product-skill-qualification.yml`](tei-product-skill-qualification.yml) | TEI Product Skill bounded qualification | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-project-advice-authority-ci.yml`](tei-project-advice-authority-ci.yml) | TEI 案件補助・Runtime Authority境界参照検証 | `pull_request` | はい |

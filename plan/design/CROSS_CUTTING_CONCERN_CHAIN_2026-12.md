@@ -1,6 +1,6 @@
 # 横断関心チェーン：既存境界への型付き貢献（2026-12）
 
-- **状態**：`internal/concern` 以下は**動く（合成試験）**。実PostgreSQLの取引は**動く（実DB・限定）**、通知の実配送・外部計測・製品CLI入口は**未実装**。PR [#8001](https://github.com/hat47x/tei-platform/pull/8001) はmainへ統合済み（merge `0061963f9`、main健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は success）。統合後のOwner Proxy Review（[#1119](https://github.com/hat47x/tei-platform/issues/1119) のコメント）のR1〜R7に対する補強を、`fix/concern-proxy-review-20261209` で行った（§9）。
+- **状態**：`internal/concern` 以下は**動く（合成試験）**。実PostgreSQLの取引は**動く（実DB・限定）**、通知の実配送・外部計測・製品CLI入口は**未実装**。PR [#8001](https://github.com/hat47x/tei-platform/pull/8001) はmainへ統合済み（merge `0061963f9`、main健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は success）。統合後のOwner Proxy Review（[#1119](https://github.com/hat47x/tei-platform/issues/1119) のコメント）のR1〜R7に対する補強を、`fix/concern-proxy-review-20261209` で行った（§8）。再レビューのB1〜B3補強も§8に記す。補強はPR [#8149](https://github.com/hat47x/tei-platform/pull/8149) としてmainへ統合済み（merge `c004a3f4a`、統合後のmain健全性 run [48364184111](https://github.com/hat47x/tei-platform/actions/runs/48364184111) と実PostgreSQL run [48364184802](https://github.com/hat47x/tei-platform/actions/runs/48364184802) は success）。残余は [#8328](https://github.com/hat47x/tei-platform/issues/8328) で管理する。
 - **位置づけ**：[横断Plugin設計 §25](PLUGIN_ROLE_COMPOSITION_AND_STUDIO_REENTRY_2026-11.md)（1400〜1487行）の「既存Ownerが公開した接続点への型付き貢献」を、実装可能な最小契約に落とす設計である。§25を複製せず、語彙・順序・失敗の扱い・再利用先だけを固定する。新しいRunner・第二Authority・Global Interceptor・新しい実行Graph正本は作らない。
 - **実装の入口**：[`internal/concern/README.md`](../../internal/concern/README.md)、参照ツール [`tools/reference-concern-chain/`](../../tools/reference-concern-chain/)。
 
@@ -94,7 +94,7 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 - 認証・認可の実判定は`reference/legacy-auth`の合成fixtureによる参照実装のみ
 - 実PostgreSQLの**限定試験**（行の可視性）と、製品経路での実DB取引参加（未接続）を区別する。限定試験は合成・CIの専用DBで動くが、製品結線・分離レベル・並行制御・取引外書き込み検出は未確認
 - **責任境界**: `Result`は宣言入力を基盤が載せない（Readsの直接非保持は基盤の責務）が、Handlerが`Observation.Message`／`Code`／返したエラーの文言へ書いた内容はRecordへ記録される。基盤はSecretを検出・除去しないため、**Handler（その内容のOwner）が秘密を載せない責任**を持つ
-- CI証拠: 統合後の main 健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は commit `0061963f9` で success。本レビュー対応の回帰試験は repository-health の `go test ./...`、実PostgreSQL試験は専用ジョブで実行される
+- CI証拠: 初版統合の main 健全性 run [48276287235](https://github.com/hat47x/tei-platform/actions/runs/48276287235) は commit `0061963f9` で success。補強の統合（merge `c004a3f4a`）では main 健全性 run [48364184111](https://github.com/hat47x/tei-platform/actions/runs/48364184111) と実PostgreSQL run [48364184802](https://github.com/hat47x/tei-platform/actions/runs/48364184802) が success（回帰試験は名前指定ステップと repository-health の `go test ./...` の双方で実行）。
 - 長寿命Serverの世代切替時の結線再検証、性能・並行性、Windows実機は未確認
 
 ## 8. 統合後Owner Proxy Review（2026-12-09）への補強
@@ -109,7 +109,7 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 | R4(P1) | 型付きnil Handler、取引を返さないBegin、hookの文脈破棄 | 宣言時・Begin直後で拒否。hookwrapはEngineが渡すcontextを本体へ転送 |
 | R5(P1) | 非空Plan+Baseなしで記録が空 | 全貢献の`not-reached`記録を返しSinkへ渡す |
 | R6(P1) | Observerの不確実な業務拒否Kind、秘密の責任境界 | 効果不明でもObserver失敗は技術的失敗。HandlerがMessage/errorへ書いた内容はHandlerの責任（§7） |
-| R7(P2) | 文書と実装・CIの整合 | 本文書とREADMEの状態・保証範囲を更新（§7・§9） |
+| R7(P2) | 文書と実装・CIの整合 | 本文書とREADMEの状態・保証範囲を更新（§7・§8） |
 
 再レビュー（2026-12-09、PR #8149コメント）で反証された境界を追加で閉じた。
 
@@ -121,7 +121,12 @@ CIの[実PostgreSQLスイート](../../.github/workflows/tei-postgres-unrun-suit
 | B2-3 | `ContextTransaction`がnil contextを返しても参加済みと報告しない | 元contextで続行し`OperationTransaction=false`を試験で固定（参加済みとは報告しない。旧版でも成立する契約pin） |
 | B3 | securityguardの未分類adapter失敗が任意Guardでwarnへ流れ得る | 効果不明・LookupFirstとしてfail-closed（任意Guardは停止） |
 
-回帰試験は`internal/concern/*_proxyreview_test.go`、`commandwrap/proxyreview_test.go`・`boundary_nil_test.go`、`hookwrap/proxyreview_test.go`・`boundary_nil_test.go`、`securityguard/proxyreview_test.go`・`boundary_nil_test.go`、`engine_boundary_nil_test.go`に置く。B1の旧版反例は合成3経路を個別の試験で観測する。
+回帰試験は`internal/concern/*_proxyreview_test.go`、`commandwrap/proxyreview_test.go`・`boundary_nil_test.go`、`hookwrap/proxyreview_test.go`・`boundary_nil_test.go`、`securityguard/proxyreview_test.go`・`boundary_nil_test.go`、`engine_boundary_nil_test.go`に置く。
+
+**製品結線前のOwner判断候補（[#8328](https://github.com/hat47x/tei-platform/issues/8328) F6/F7。本節は判断を確定しない）**
+
+- **F6 型付きnil context**: `Engine.Run` の文脈束縛（`bound != nil`）は通常nilのcontextだけを排除し、型付きnil contextは `OperationTransaction=true` になり得る。候補は (a) 取引参加必須の境界では `isNilValue(bound)` も拒否してfail-closed、(b) 現行どおり契約pin（参加済みと報告しない契約を文書化）の二つ。通常nil時の既存契約（元contextで続行、`OperationTransaction=false`）は変更しない。採用はOwnerが決め、決定後に試験を固定する。
+- **F7 手組み`command.Invoker`の迂回**: `Compose` の認可・二重取引検査は、手組みで `command.Invoker{Executor: Executor{...}, UnitOfWork: ...}` を構築すると通らない（既存docに明記）。製品接続では検査済みの合成経路（`Compose`/`WrapInvoker`）を標準とするか、既存境界（#8018のAuthorizer責任）で検証する方法をOwnerが明記する。この判断のために第二正本や新しいRunnerを作らない。B1の旧版反例は合成3経路を個別の試験で観測する。
 
 ## 9. 未決事項
 
