@@ -524,6 +524,22 @@ go run ./tools/reference-shared-acceptance map-resolution \
 - 出た候補は `review` → `accept` にそのまま渡せます。**受理は既存の契約のままで、この写しは受理しません。**
 - 入出力の全欄は `tools/reference-shared-acceptance/README.md` が正本です。
 
+### 規程・手順のWorkspaceを並行編集するとき（経路B）
+
+三要素分析モデル文書ではなく、**Workspaceそのもの（規程・手順・意味宣言）**を複数の人とAIで並行編集するときは、GitのブランチとPR（ADR-0031 の経路B）を使います。Structured Proposal（`merge` → `review-aggregate` → `review-resolve` → `map-resolution` → `accept`）は、**三要素分析モデル文書の差分**を受理入力へ写すための経路で、Workspaceの宣言（`capability`・`effect-rule`・`rule`・`persist` など）を運ぶ語彙はありません。
+
+手順は通常のGitの流れと同じです。
+
+1. Workspaceのコピーでブランチを切り、宣言を編集します。1つの規程変更は複数の宣言にまたがります（例: 属性を足すと、`persist` の列と契約と `rule` がそろって変わる）。それらは**同じコミットにまとめます**。
+2. PRを出し、レビューと必須CIを経て統合します。**基準はGitの木だけで、TEIに版を新設しません。**
+3. 統合後の木を `tei validate -workspace` で検査します。統合の際に、行ベースのマージでは競合しない**意味の競合**（例: 片方のブランチが属性の型を変え、もう片方がその型を前提とする `rule` を足す）が混ざることがあります。`validate` はそれを終了コード1と診断で返します（診断は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` のように、違反した `rule` の識別子と両属性を名指します）。診断の指示に従って統合木を直してから統合を完了します。
+
+この手順は、`tools/sharedacceptance/path_b_semantic_conflict_test.go` が実Workspaceの複製で機械的に再現しています（各ブランチ単独では検証が通り、競合なしにマージでき、統合木だけが診断で失敗する、という実測）。背景と判断は [並行編集設計 §4.5a](../plan/workstreams/SEMANTIC_MERGE_AND_PARALLEL_EDITING_DESIGN_2026-12.md) を参照してください。
+
+```bash
+go run ./cmd/tei validate -workspace examples/regulation-governance
+```
+
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
