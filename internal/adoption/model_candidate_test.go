@@ -1,6 +1,7 @@
 package adoption_test
 
 import (
+	"reflect"
 	"testing"
 
 	"tei/internal/adoption"
@@ -17,7 +18,8 @@ func TestModelCandidateSchemaVersionIsTheWireValue(t *testing.T) {
 		t.Fatalf("ModelCandidateSchemaVersion=%q, want the published wire value", adoption.ModelCandidateSchemaVersion)
 	}
 	snapshot := physical.SchemaSnapshot{
-		Database: "sales_core",
+		Database:   "sales_core",
+		CapturedAt: "2026-11-11T00:00:00Z",
 		Tables: []physical.Table{{
 			Schema: "public", Name: "customers", Kind: physical.TableKindTable,
 			Columns: []physical.Column{
@@ -29,6 +31,22 @@ func TestModelCandidateSchemaVersionIsTheWireValue(t *testing.T) {
 	report := adoption.BuildModelCandidate(ir.World{}, snapshot, "live-introspection")
 	if report.Provenance.Source != "live-introspection" {
 		t.Fatalf("provenance source=%q, want live-introspection", report.Provenance.Source)
+	}
+	saved := adoption.BuildModelCandidate(ir.World{}, snapshot, "saved-schema-snapshot")
+	if saved.Provenance.Source != "saved-schema-snapshot" {
+		t.Fatalf("provenance source=%q, want saved-schema-snapshot", saved.Provenance.Source)
+	}
+	if report.CapturedAt != snapshot.CapturedAt || report.Provenance.CapturedAt != snapshot.CapturedAt {
+		t.Fatalf("capture time changed: report=%q provenance=%q", report.CapturedAt, report.Provenance.CapturedAt)
+	}
+	if report.Provenance.ContentFingerprint == "" || report.ObservedFingerprint == "" {
+		t.Fatalf("missing fingerprints: %+v", report)
+	}
+	// Only the observation route differs. No clock, candidate or identity
+	// should change merely because the same observation was read from a file.
+	saved.Provenance.Source = report.Provenance.Source
+	if !reflect.DeepEqual(saved, report) {
+		t.Fatalf("same snapshot yielded different reports beyond source: saved=%+v live=%+v", saved, report)
 	}
 	if report.SchemaVersion != adoption.ModelCandidateSchemaVersion {
 		t.Fatalf("report schemaVersion=%q, want the constant", report.SchemaVersion)
