@@ -593,7 +593,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// media, because the read result is what the medium document needs: the
 		// values, with the three states the read decided. print stays out 驕ｯ・ｶ郢晢ｽｻa
 		// printed page of the same read is a separate decision (#5846).
-		if *format != "text" && *format != "json" && *format != "html" && !isDocumentFormat(*format) {
+		if !slices.Contains(viewFormatsForShape(*patternID, *packageID, *commandID, *environmentID, *execute), *format) {
 			return fail("INVALID_ARGUMENT",
 				fmt.Sprintf("view -environment supports -format text, json, html, xlsx, or pdf, not %q", *format), 2)
 		}
@@ -1038,8 +1038,8 @@ func viewFormatsForShape(patternID, packageID, commandID, environmentID string, 
 	case execute:
 		return narrow
 	case environmentID != "" && patternID != "" && packageID == "" && commandID == "":
-		// -environment with -pattern renders: text, json and html.
-		return []string{"text", "json", "html"}
+		// The read-backed view also renders XLSX and PDF; print is static only.
+		return []string{"text", "json", "html", "xlsx", "pdf"}
 	case patternID == "" && packageID == "" && commandID == "":
 		// -application alone is a text or json projection.
 		return narrow
