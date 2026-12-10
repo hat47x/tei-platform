@@ -208,6 +208,26 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 **結論**: 版空間は二つではなく**三つ**ある（モデル文書指紋・Workspace revision・手順書fixture指紋）。三つ目を連鎖に結ぶには、`ReviewResolutionArtifact` に手順書版の欄を足す判断が要る。足すまでは「手順書の変更はレビュー解決の基準版になれない」が正直な答えである。
 
+### 4.5a 規程・手順のSourceの並行編集は経路B（Git統合）を正とする（2026-12-10 Owner判断）
+
+[#8166](https://github.com/hat47x/tei-platform/issues/8166) の3案（射影を作る／Source水準のOperationを足す／別経路のままにする）に対するOwner判断は: **射影は作らない。Operation は、経路Aに載せるべき具体的な変更が出たとき、その変更を一つの Operation として足す（今は作らない）。そして規程・手順のSourceの並行編集は、経路B（GitのブランチとPR、統合後の木を `tei validate -workspace` と必須CIで検査）を正とする。**
+
+この判断の根拠と、判断に至る実測:
+
+| 実測（#8164・#8336・#8356） | それが示すもの |
+| --- | --- |
+| 規程Workspaceが `capability`・`effect-rule`・`rule`（.tei.md）・`persist` を宣言する | 規程の判定はData宣言の外にある |
+| 三要素分析モデルには4宣言種別を運ぶ欄が無い | 案1（射影）は判定まで届かない。取らない |
+| 受理境界の入口は元々 `[]Operation` で、`MapResolutionToCandidate` は一部品にすぎない | 案2の前提（Deltaの入力契約の変更）は成り立たなかった |
+| 規程の1変更は複数ファイルにまたがる（属性・永続化列・契約・rule） | 種別ごとのOperationは整合の責任を受理境界へ移す。まとめる働きはGitが既に持つ |
+| **経路Bの実測**: 型変更ブランチとrule追加ブランチが各単独で `tei validate` を通り、git merge が競合なしで成功し、統合木は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` で失敗し新ruleと両属性を名指した（`path_b_semantic_conflict_test.go`） | **経路Bは行ベースマージが通す意味の競合を拾う**。これが経路Bを正とする実測の根拠 |
+
+**`rule` は `add-validation` で書けない。** `add-validation` が書くのは `validation <id> <kind> { ... }` ブロックだけで、規程Workspaceの規則は `.tei.md` の `rule <id>:`（operatorの適用）である。_operator 型の validation を `add-validation` で書けるようにもしない（判断2の一部）。
+
+受入条件の改訂（二つから三つへ）: この設計の版空間は**三つ**ある——分析モデル文書の指紋、WorkspaceのSource木のrevision、手順書fixtureの指紋（§4.5の2026-12-09追記）。**三つを互いに代入しない。経路Bの基準はGitの木だけで、TEIは版空間を新設しない。**
+
+見直す条件: 経路Bでは足りない具体例が実測つきで示されたとき（そのとき初めて、その変更を一つのOperationとして足す）。統合木の検証が意味の競合を拾えなかったとき（#8356の実測は陽性。逆転したら経路Bの欠陥として別issueで起票する）。
+
 ### 4.6 レビューの役割（Role）は重みにならない（2026-12-07 実装）
 
 レビュー権限の語彙（誰がどのロールで答えられるか）はOwner判断として残る。その決定を待つ間に、**客観的に固定できる境界**が一つある: 集約は権限エンジンではない。

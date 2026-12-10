@@ -174,9 +174,9 @@ func detailInput(digest string, rows []map[string]any) map[string]any {
 		set[i] = row
 	}
 	return map[string]any{
-		"school.course.course_id": int64(1),
-		"detail_digest":           digest,
-		"enrollments":             set,
+		"school.course.course_id":   int64(1),
+		"detail_digest":             digest,
+		"school.course.enrollments": set,
 	}
 }
 
