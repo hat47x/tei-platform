@@ -17,9 +17,9 @@ import (
 // guards around it, and that a refusal leaves the three tracked files exactly as
 // they were.
 //
-// The block stages every change to `.second-next` and moves them in only after
-// all three succeeded. A failure therefore must not leave a half-rewritten
-// Workspace, which is what the "登録行が0件・2件" cases check.
+// The block stages every change to `.second-next` before replacing files.
+// A staging failure leaves the Workspace unchanged. A replacement failure
+// must stop further replacements and report possible partial changes.
 func TestSecondChangeGuideFailsClosed(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the handbook requires a POSIX shell; the guard runs in Linux CI and under WSL")
@@ -182,6 +182,50 @@ func TestSecondChangeGuideFailsClosed(t *testing.T) {
 		for relative, content := range before {
 			if after[relative] != content {
 				t.Fatalf("a refused run changed %s; the rewrite must stage all three before moving any", relative)
+			}
+		}
+	})
+
+	t.Run("replacement failure stops and reports partial changes without errexit", func(t *testing.T) {
+		root := firstChangeState(t)
+		before := readThree(t, root)
+		realMV, err := exec.LookPath("mv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		wrapper := "#!/bin/sh\ncase \"$1\" in\n  */tei.workspace.yaml.second-next) exit 73 ;;\nesac\nexec \"$TEI_TEST_REAL_MV\" \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "mv"), []byte(wrapper), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// A user pasting the block into a normal shell need not have set -e.
+		command := exec.Command("sh", "-c", block)
+		command.Dir = repoRootForGuide(t)
+		command.Env = append(os.Environ(),
+			"TEI_FIRST_WORKSPACE="+root,
+			"TEI_TEST_REAL_MV="+realMV,
+			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		output, err := command.CombinedOutput()
+		if err == nil {
+			t.Fatalf("the replacement failure was reported as success: %s", output)
+		}
+		if !strings.Contains(string(output), "一部が書き換わっている可能性") {
+			t.Fatalf("the failure does not explain possible partial changes: %s", output)
+		}
+		after := readThree(t, root)
+		application := filepath.Join("applications", "order-entry", "application.tei")
+		wantApplication := strings.Replace(before[application], "uses validation sales.order_line.unit_price_positive", "uses validation sales.order_line.unit_price_non_negative", 1)
+		if wantApplication == before[application] || after[application] != wantApplication {
+			t.Fatal("the first replacement did not take effect as expected")
+		}
+		for _, relative := range []string{"tei.workspace.yaml", filepath.Join("semantic", "sales", "unit-price.tei.md")} {
+			if after[relative] != before[relative] {
+				t.Fatalf("the failed or subsequent replacement changed %s", relative)
+			}
+		}
+		for relative := range before {
+			if _, err := os.Lstat(filepath.Join(root, relative+".second-next")); !os.IsNotExist(err) {
+				t.Fatalf("staged file not cleaned up: %s: %v", relative, err)
 			}
 		}
 	})
