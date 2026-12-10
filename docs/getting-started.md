@@ -420,6 +420,19 @@ Workspaceに全環境のLockを保存するには、`plugin-lock` に `-out <wor
 
 更新処理が異常終了して `.tei/.plugin-lock-update` が残った場合は、そのWorkspaceに対する更新処理がすべて終了していることを確認します。予約内に作業途中の `.tei/.plugin-lock-update/plugin-lock.json` があれば削除し、空になった `.tei/.plugin-lock-update` を削除してから同じコマンドを再試行してください。直前に保存された `.tei/plugin-lock.json` はそのまま使います。
 
+### コード生成に使う実行物を固定する
+
+Linuxでは、ビルド済みの同じ `tei` 実行物でピンの登録と生成を行います。以下は、手元の `./workspace` で Go の生成器を固定する例です。
+
+```bash
+tei plugin-lock -workspace ./workspace -out ./workspace/.tei/plugin-lock.json -pin-generator go
+tei target -target go -workspace ./workspace -out ./generated-go
+```
+
+C99では両方のコマンドで `go` の代わりに `c` を指定します。生成時に一致した実行物のピンは、出力先の `input-record.json` の `externalInputs` に記録されます。実行物の照合が必須の発行では、CIで期待するピンがこの記録に入っていることまで確認します。
+
+共有Workspaceでピンを登録する前に、Runtime計画を読むCLIと、生成前にピンを照合するCLIの両方を更新してください。C99で試作用の `-generator-lock` を利用している場合は、信頼済みの実行物を共有ロックに登録し、共有ロックによる生成と記録を確認してから、定常手順を共有ロックへ切り替えます。
+
 ## 6. 配備の参照経路
 
 参照用作業領域と観測試験用データを使い、保存済みの配備実行記録を再生成できます。
