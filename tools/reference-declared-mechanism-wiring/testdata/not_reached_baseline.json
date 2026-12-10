@@ -145,7 +145,7 @@
   "internal/semantic/validationgen": 1,
   "internal/servicehost": 3,
   "internal/settingmaint": 9,
-  "internal/settingseed": 3,
+  "internal/settingseed": 5,
   "internal/settingsenv": 1,
   "internal/settingsop": 11,
   "internal/settingstartup": 2,
