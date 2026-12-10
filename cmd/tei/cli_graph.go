@@ -167,8 +167,10 @@ type graphArgs struct {
 	// default.
 	DepthSet bool
 	// MaxDepth and MaxPaths bound a path search.
-	MaxDepth int
-	MaxPaths int
+	MaxDepth    int
+	MaxPaths    int
+	MaxDepthSet bool
+	MaxPathsSet bool
 	// Nodes lists the induced selection as <kind>:<id> selectors.
 	Nodes []string
 	// Scope names the scope the typed graph is read in. An empty value takes
@@ -376,6 +378,12 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 			return resultInvalidArgument(out, graphCommandName, "graph -to-subject-* flags require -graph-op paths")
 		}
 	}
+	if args.DepthSet && operation != GraphOperationNeighborhood {
+		return resultInvalidArgument(out, graphCommandName, "graph -graph-op "+args.Operation+" takes no -depth")
+	}
+	if operation != GraphOperationPaths && (args.MaxDepthSet || args.MaxPathsSet || args.MaxDepth != 0 || args.MaxPaths != 0) {
+		return resultInvalidArgument(out, graphCommandName, "graph -max-depth and -max-paths require -graph-op paths")
+	}
 	if args.DepthSet && args.Depth < 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -depth")
 	}
@@ -460,6 +468,7 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 	switch operation {
 	case GraphOperationDegrees:
 		report.Result = adjacency.Degrees()
+		report.Skipped = adjacency.Skipped()
 		report.Direction = ""
 	case GraphOperationNeighborhood:
 		subgraph, err := adjacency.Neighborhood([]modelref.Key{fromKey}, direction, args.Depth)

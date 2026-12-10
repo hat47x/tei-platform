@@ -12,6 +12,7 @@
 | `expected-before.json` | 変更の前に、受注ごと・行ごとに出る規則の答え |
 | `expected-after.json` | 変更の後の答え。二回目の手順の出発点でもある |
 | `expected-rewrite-after.json` | 二回目の手順（既存規則の書換え）の後の答え。正の規則の鍵が`unit_price_non_negative`に変わり、単価0の明細が`satisfied`になる |
+| `workload.json` | 初回と二回目の**作業量の記録**（触るファイル・shellブロック数・`./tei`呼出数・手書き期待の行数）。`tools/reference-first-web-target/change_workload_test.go` が手順書とfixtureから数え直して照合する。所要時間・人的工数・費用は含まない |
 
 ## 状態
 
