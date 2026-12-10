@@ -34,13 +34,14 @@ func TestPluginLockOutUpdatesRuntimeAndPreservesGenerationPins(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := func(want int, args ...string) {
+	run := func(want int, args ...string) []byte {
 		t.Helper()
 		base := []string{"plugin-lock", "-workspace", workspace, "-out", path}
 		out, code := runCLIProcess(t, binary, append(base, args...)...)
 		if code != want {
 			t.Fatalf("plugin-lock exit %d, want %d: %s", code, want, out)
 		}
+		return out
 	}
 	run(0)
 	var lock map[string]json.RawMessage
@@ -89,12 +90,29 @@ func TestPluginLockOutUpdatesRuntimeAndPreservesGenerationPins(t *testing.T) {
 	if err := os.Mkdir(reservation, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	run(2)
+	staged := filepath.Join(reservation, "plugin-lock.json")
+	interrupted := []byte(`{"formatVersion":`)
+	if err := os.WriteFile(staged, interrupted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(2); !bytes.Contains(out, []byte("confirm no writer is active")) {
+		t.Fatalf("missing recovery guidance: %s", out)
+	}
 	if !bytes.Equal(read(), updated) {
 		t.Fatal("repeated or refused update changed the lock")
 	}
+	if raw, err := os.ReadFile(staged); err != nil || !bytes.Equal(raw, interrupted) {
+		t.Fatalf("refused update changed the staged file: %q, %v", raw, err)
+	}
+	if err := os.Remove(staged); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(reservation); err != nil {
 		t.Fatal(err)
+	}
+	run(0)
+	if !bytes.Equal(read(), updated) {
+		t.Fatal("retry after recovery changed the committed lock")
 	}
 	broken := []byte("malformed lock\n")
 	write(broken)
