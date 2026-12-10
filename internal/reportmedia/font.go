@@ -63,6 +63,9 @@ func trueTypeFont(raw []byte) (*embeddedFont, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("%w: no font bytes", ErrUnsupportedFont)
 	}
+	if len(raw) < 4 {
+		return nil, fmt.Errorf("%w: the font header is short", ErrUnsupportedFont)
+	}
 	if len(raw) > maxEmbeddedFontBytes {
 		return nil, fmt.Errorf("%w: %d bytes exceeds the %d byte limit",
 			ErrUnsupportedFont, len(raw), maxEmbeddedFontBytes)
