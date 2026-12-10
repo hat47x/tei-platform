@@ -128,14 +128,33 @@ func TestDateRuleOptionsArePartOfRedundancy(t *testing.T) {
 			second := first
 			second.ID = "sales.order_line.period_second"
 			second.Symbol = "period_second"
+			check := func(wantRedundant bool) {
+				t.Helper()
+				diagnostics := validateSemanticBusinessValidations(world)
+				for _, d := range diagnostics {
+					if d.Severity == Error {
+						t.Fatalf("date-rule fixture must be valid: %+v", d)
+					}
+				}
+				d := semanticValidationDiagnosticByCode(diagnostics, "REDUNDANT_SEMANTIC_VALIDATION")
+				if (d != nil) != wantRedundant {
+					t.Fatalf("redundancy=%v, want %v: %+v", d != nil, wantRedundant, diagnostics)
+				}
+				if d != nil {
+					assertSemanticValidationSubject(t, d, second.ID)
+					if d.Severity != Warning || !strings.Contains(d.Message, string(first.ID)) {
+						t.Fatalf("unexpected redundancy diagnostic: %+v", d)
+					}
+				}
+			}
 			world.Semantics[1].Validations = []semantic.Validation{first, second}
-			if d := semanticValidationDiagnosticByCode(validateSemanticBusinessValidations(world), "REDUNDANT_SEMANTIC_VALIDATION"); d == nil {
-				t.Fatal("identical date rules must be diagnosed")
-			}
+			check(true)
 			tc.change(&world.Semantics[1].Validations[1])
-			if d := semanticValidationDiagnosticByCode(validateSemanticBusinessValidations(world), "REDUNDANT_SEMANTIC_VALIDATION"); d != nil {
-				t.Fatalf("rules with different date options were called redundant: %+v", d)
-			}
+			check(false)
+			tc.change(&world.Semantics[1].Validations[0])
+			check(true)
+			world.Semantics[1].Validations[1] = second
+			check(false)
 		})
 	}
 }
