@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // A Markdown file that carries the Unicode replacement character (U+FFFD) has
@@ -16,6 +17,8 @@ import (
 // The expectation is that no tracked Markdown file contains the character. A
 // document may legitimately want to *discuss* U+FFFD, so this test allows it on
 // a line that spells the character out by name, and nowhere else.
+// Check UTF-8 validity separately: a damaged byte sequence need not contain
+// an encoded U+FFFD.
 func TestNoMarkdownFileCarriesReplacementCharacters(t *testing.T) {
 	const replacement = "\uFFFD"
 	// A line that names the character is discussing it, not a casualty of a
@@ -26,6 +29,10 @@ func TestNoMarkdownFileCarriesReplacementCharacters(t *testing.T) {
 
 	var problems []string
 	err := walkMarkdown(repositoryRoot(t), func(rel, text string) {
+		if !utf8.ValidString(text) {
+			problems = append(problems, fmt.Sprintf("%s is not valid UTF-8", rel))
+			return
+		}
 		if !strings.Contains(text, replacement) {
 			return
 		}
@@ -41,7 +48,7 @@ func TestNoMarkdownFileCarriesReplacementCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(problems) > 0 {
-		t.Errorf("Markdown files carry replacement characters, so their prose is unreadable:\n%s",
+		t.Errorf("Markdown files carry invalid UTF-8 or replacement characters:\n%s",
 			strings.Join(problems, "\n"))
 	}
 }
