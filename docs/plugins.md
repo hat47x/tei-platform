@@ -889,6 +889,10 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
   **選択されたプラグインの任意依存が `satisfied` と `gain` 付きで現れる、という主張どおりです。**
   **旗なしの通常の resolve は `ok: true` で解決だけを返し、`optionalDependencies` は付きません。**
+  **`-diagnostic-candidates` と `-plugin-lock` の併用もできます**
+  （**私は Lock を作った Workspace で実測しました**——**`mode: unvalidated-candidates` で
+  `UNVALIDATED_CANDIDATES` を返し、Lock 経由の解決も同じ封筒で返ります**）。
+  **Lock を渡した場合は Lock に記録された解決が候補に入ります**。
   **`result.workspaceValidated` は、diagnostic モードでは常に false になります**
   （**私は `validate` を先に通した Workspace でも false を受け取りました**——
   **diagnostic モードは validate を再実行しないため、この欄は「この応答の中で検証されたか」の
