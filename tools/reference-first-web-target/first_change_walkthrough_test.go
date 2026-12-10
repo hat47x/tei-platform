@@ -4,7 +4,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,7 +26,7 @@ func TestFirstChangeWalkthroughWebUsesEditedWorkspace(t *testing.T) {
 	// existing fixed directory silently nests the source and can make a later
 	// test read a previously edited Rule rather than the selected Source.
 	for _, required := range []string{
-		`export TEI_FIRST_WORKSPACE="$(mktemp -d)"`,
+		`TEI_FIRST_WORKSPACE="$(mktemp -d)"`,
 		`cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"`,
 		`./tei view -workspace "$TEI_FIRST_WORKSPACE" -application order_entry`,
 		`>> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"`,
@@ -96,5 +98,71 @@ func TestFirstChangeWalkthroughWebUsesEditedWorkspace(t *testing.T) {
 		if !strings.Contains(webStep, required) {
 			t.Errorf("the browser instructions omit %q", required)
 		}
+	}
+}
+
+// Execute the printed step in an ordinary shell without errexit. Stub cp so
+// the failing mktemp case can never copy into the real root directory.
+func TestFirstChangeWorkspaceCopyStopsOnSetupFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the guide uses a POSIX shell")
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "first-change.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.SplitN(string(raw), "## 1. 作業領域の写しを作る", 2)
+	if len(parts) != 2 {
+		t.Fatal("step 1 not found")
+	}
+	step := strings.SplitN(parts[1], "## 2. 明細を読み、規則の答えを見る", 2)[0]
+	blocks := strings.SplitN(step, "```bash\n", 2)
+	if len(blocks) != 2 {
+		t.Fatal("step 1 shell block not found")
+	}
+	block := strings.SplitN(blocks[1], "\n```", 2)[0]
+	for _, tc := range []struct {
+		name, mktemp, cp string
+		wantCopy bool
+	}{
+		{"mktemp fails", "exit 73\n", "exit 0\n", false},
+		{"mktemp returns empty", "exit 0\n", "exit 0\n", false},
+		{"copy fails", "printf '%s\\n' \"$TEST_ROOT\"\n", "exit 74\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			bin := filepath.Join(root, "bin")
+			if err := os.Mkdir(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, script := range map[string]string{
+				"mktemp": tc.mktemp,
+				"cp": "printf '%s\\n' \"$@\" > \"$TEST_COPY\"\n" + tc.cp,
+			} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			copied := filepath.Join(root, "copy-arguments")
+			// The appended check preserves the block's exit status and also
+			// rejects an exported stale or partially created workspace.
+			script := block + "\nstatus=$?\n[ -z \"\${TEI_FIRST_WORKSPACE+x}\" ] || exit 99\nexit \"$status\"\n"
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "TEST_ROOT="+root, "TEST_COPY="+copied, "TEI_FIRST_WORKSPACE="+filepath.Join(root, "stale"))
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), "作業領域の作成に失敗しました") {
+				t.Fatalf("expected setup refusal: %v: %s", err, output)
+			}
+			if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 {
+				t.Fatalf("expected failure with workspace unset: %v", err)
+			}
+			_, statErr := os.Stat(copied)
+			if tc.wantCopy && statErr != nil {
+				t.Fatalf("copy failure was not exercised: %v", statErr)
+			}
+			if !tc.wantCopy && !os.IsNotExist(statErr) {
+				t.Fatalf("copy ran after mktemp failure: %v", statErr)
+			}
+		})
 	}
 }
