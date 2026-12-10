@@ -18,7 +18,7 @@ import (
 // The C path has no -build: the bundle compiles with the target's own
 // cross-compiler, which the caller owns. It has no -rule filter either; a
 // Workspace with a rule no C path can lower is refused whole.
-func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
+func runTargetCommandC(cli targetCLIArgs, out io.Writer, sharedExecutable *record.ExternalInput) (int, error) {
 	var executable record.ExternalInput
 	var lockDigest string
 	if cli.generatorLock != "" {
@@ -43,6 +43,9 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		app.Input.Lock = lockDigest
 		app.Input.ExternalInputs = append(app.Input.ExternalInputs, executable)
 	}
+	if sharedExecutable != nil {
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *sharedExecutable)
+	}
 	outcome, err := app.PublishOptions(cli.out, targetgen.CPublishOptions{
 		Replace: cli.replace, Atomic: cli.atomic, SourceInventory: cli.sourceInventory,
 	})
@@ -62,7 +65,7 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		},
 		Boundary: targetBoundaryC,
 	}
-	if cli.sourceInventory || lockDigest != "" {
+	if cli.sourceInventory || lockDigest != "" || sharedExecutable != nil {
 		result.ManifestDigest = outcome.ManifestDigest
 	}
 	for _, trace := range app.Emitted.Trace {

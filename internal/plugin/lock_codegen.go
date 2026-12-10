@@ -123,6 +123,28 @@ func ResolveLockedGenerationInput(lock Lock, kind GenerationInputKind, id, versi
 	return LockedGenerationInput{}, lockMismatch("%s input %s@%s is not in the lock", kind, id, version)
 }
 
+// LookupLockedGeneratorExecutable finds the optional executable pin for a
+// generator and platform. A pin for another version is a mismatch.
+func LookupLockedGeneratorExecutable(lock Lock, id, version string) (LockedGenerationInput, bool, error) {
+	if err := validatePluginLock(lock); err != nil {
+		return LockedGenerationInput{}, false, err
+	}
+	var selected LockedGenerationInput
+	for _, pin := range lock.GenerationInputs {
+		if pin.Kind != GenerationInputGeneratorExecutable || pin.ID != id {
+			continue
+		}
+		if selected.ID != "" {
+			return LockedGenerationInput{}, false, invalidLock("multiple generator executable versions for %s", id)
+		}
+		selected = pin
+	}
+	if selected.ID != "" && selected.Version != version {
+		return LockedGenerationInput{}, false, lockMismatch("generator executable version differs from the lock for %s", id)
+	}
+	return selected, selected.ID != "", nil
+}
+
 type lockJSON Lock
 
 // UnmarshalJSON retains optional fields at the top level for later re-encoding.

@@ -52,7 +52,7 @@ func writePluginLockCommand(out io.Writer, workspacePath, worldPath, outputPath,
 		}
 		pin = &plugin.LockedGenerationInput{
 			Kind:    plugin.GenerationInputGeneratorExecutable,
-			ID:      generator.ID + "/" + runtime.GOOS + "/" + runtime.GOARCH,
+			ID:      platformGeneratorPinID(generator.ID),
 			Version: generator.Version,
 			Digest:  record.Fingerprint(image),
 		}
