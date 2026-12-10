@@ -44,7 +44,7 @@ type operationSettings struct {
 	store  settingsop.Store
 
 	mu     sync.Mutex
-	result settingsop.Result
+	reads  map[core.CanonicalID]settingsop.Read
 	loaded bool
 }
 
@@ -97,39 +97,56 @@ func (o *operationSettings) valueForOperation(clock func() time.Time) (settingso
 		if err != nil {
 			return settingsop.Result{}, err
 		}
+		if _, err := settingsop.JudgeAll(next, now); err != nil {
+			return settingsop.Result{}, err
+		}
+		o.reads = make(map[core.CanonicalID]settingsop.Read, len(next.Reads))
+		for _, read := range next.Reads {
+			o.reads[read.Sheet] = read
+		}
+		o.loaded = true
 	} else {
-		// Preserve declaration order and build a new result. Never change
-		// a previous operation's adopted values in place.
+		// Each successful sheet read replaces its previous observation,
+		// even if another sheet prevents this operation from using a result.
+		// The operation itself still receives no partial result on failure.
 		next.Reads = make([]settingsop.Read, 0, len(o.sheets))
-		for i, sheet := range o.sheets {
-			previous := o.result.Reads[i]
+		for _, sheet := range o.sheets {
+			previous, cached := o.reads[sheet.Sheet]
 			due := settingsop.DueFor(previous, previous.ReadAt)
-			if sheet.Mode != settingsop.ReadModeImmediate &&
+			if cached && sheet.Mode != settingsop.ReadModeImmediate &&
 				(!due.ReReads || now.Before(due.At)) {
 				next.Reads = append(next.Reads, previous)
 				continue
 			}
 			fresh, err := settingsop.ReadValues([]settingsop.Sheet{sheet}, o.store, options)
 			if err != nil {
-				// A temporary store failure allows an interval read to keep
-				// its previous value only within the existing age bound.
-				// Missing required values and invalid declarations are not
-				// temporary read failures. Immediate reads never fall back.
-				if sheet.Mode != settingsop.ReadModeInterval ||
-					settingsop.Judge(previous, now).Exhausted || !onlySettingReadFailures(err) {
+				// Known absence or an invalid declaration defeats the old
+				// observation. A later store error must not resurrect it.
+				if !onlySettingReadFailures(err) {
+					delete(o.reads, sheet.Sheet)
 					return settingsop.Result{}, err
 				}
-				log.Print("TEI operation settings: refresh failed; using previous interval read")
+				// Immediate reads and sheets without a usable observation
+				// cannot fall back to an older value.
+				if !cached || sheet.Mode != settingsop.ReadModeInterval ||
+					settingsop.Judge(previous, now).Exhausted {
+					return settingsop.Result{}, err
+				}
+				log.Print("TEI operation settings: refresh failed; previous interval read remains eligible")
 				next.Reads = append(next.Reads, previous)
 				continue
 			}
+			if _, err := settingsop.JudgeAll(fresh, now); err != nil {
+				delete(o.reads, sheet.Sheet)
+				return settingsop.Result{}, err
+			}
+			o.reads[sheet.Sheet] = fresh.Reads[0]
 			next.Reads = append(next.Reads, fresh.Reads[0])
 		}
 	}
 	if _, err := settingsop.JudgeAll(next, now); err != nil {
 		return settingsop.Result{}, err
 	}
-	o.result, o.loaded = next, true
 	// The caller owns its adopted values, not the mutable cache slices.
 	result := settingsop.Result{Reads: append([]settingsop.Read(nil), next.Reads...)}
 	for i := range result.Reads {
