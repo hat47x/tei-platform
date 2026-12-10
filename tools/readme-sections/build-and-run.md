@@ -18,8 +18,6 @@
 | [`reference-go-build-stage-driver/`](../reference-go-build-stage-driver/) | Buildを別プロセスの起動として駆動し、invoker/invoked の実行ファイルdigest・argv・exit と、子の主張とディスク実物のartifact digestを別々に記録する。L3は主張しない（#2831 SB-C0/C1） |
 | [`reference-go-module-supply-verify/`](../reference-go-module-supply-verify/) | オフラインGo Module供給を、対象の実選択Moduleと`go.sum`の`h1`へ束縛して再解決する検証。供給元・署名・Build権限は扱わない（#2831 SB-0b） |
 | [`reference-go-build-reproducibility/`](../reference-go-build-reproducibility/) | 同じ対象を隔離した二つの状態で実Buildし、成果物digestの一致と試行の同一性を別々に記録する。Builder信頼・受入・権限は扱わない（#2831 SB-N8） |
-| [`reference-go-module-supply-verify/`](../reference-go-module-supply-verify/) | オフラインGo Module供給を、対象の実選択Moduleと`go.sum`の`h1`へ束縛して再解決する検証。供給元・署名・Build権限は扱わない（#2831 SB-0b） |
-| [`reference-go-build-reproducibility/`](../reference-go-build-reproducibility/) | 同じ対象を隔離した二つの状態で実Buildし、成果物digestの一致と試行の同一性を別々に記録する。Builder信頼・受入・権限は扱わない（#2831 SB-N8） |
 | [`reference-builder-contract-resolution/`](../reference-builder-contract-resolution/) | Builder契約の解決と適用 |
 | [`reference-studio-composition-evidence-7/`](../reference-studio-composition-evidence-7/) | TEI Studioの静的合成を実装外から検査する限定的な黒箱検査器（#1824 / #7） |
 | [`reference-host-acceptance/`](../reference-host-acceptance/) | 暫定のHost Acceptance Storeへ、issuerが署名したDecisionを鍵生成・署名・取込み・失効する参照ツール。効果許可は与えない（#267 / #1121） |
@@ -45,3 +43,4 @@
 | [`reference-access-survey/`](../reference-access-survey/) | `internal/access`を通さずに外部へ触る箇所を**構文木で**数える計器。ファイル・ネットワーク・環境変数の別と、呼び出しの多いディレクトリを出す。数え直せること自体が目的で、**強制の証拠ではない**（`guarded`は「その層を経由する」以上の意味を持たない） |
 | [`reference-plugin-bundle/`](../reference-plugin-bundle/) | 二つの独立プラグインを一つの成果物へ結合し、論理識別子と物理成果物を同一視しないことを確かめる参照試験（#1251） |
 | [`reference-plugin-wasi-smoke/`](../reference-plugin-wasi-smoke/) | 独立プラグインを同一ソースからLinux/amd64とWASIへ構築し、両方の実行結果を比較する試験（#1251） |
+| [`reference-infrastructure-composition/`](../reference-infrastructure-composition/) | 非機能要件シートから決定的な構成案と構成図を作り、AWS・GCP・オンプレミスの対象別にCloudFormation・Terraform・CDK・配備計画の骨格を生成し、既存のCloudFormation・Terraform・オンプレ台帳を`unresolved`と権威限界つきで読み戻す参照スライス。生成器・取り込み器は明示選択で、暗黙の代替をせず、生成物の検証・配備・実測は未実施。TEIの実行時経路とは未接続（[設計](../../plan/design/INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md)） |

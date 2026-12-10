@@ -48,26 +48,38 @@ func measured(t *testing.T) []Finding {
 	return measureFind
 }
 
-// TestTheCallGraphReachesTheRunPlanEntryPoint pins the case a call-site count
-// misses: the entry point was added later, and it calls the old name from inside
-// its own package.
-func TestTheCallGraphReachesTheRunPlanEntryPoint(t *testing.T) {
+// TestTheCallGraphReachesTheWiredMechanisms pins the direction a call-site
+// count misses: these eight are reached from cmd/ (the audit document's summary
+// table, 現在地の一覧, lists them as wired), including the case that motivated
+// the tool — the entry point was added later, and it calls the old name from
+// inside its own package, so a qualified-call count stays at zero while the
+// mechanism is wired. When one of these loses its wiring, this test fails and
+// the audit document and docs/status.md have to be updated.
+func TestTheCallGraphReachesTheWiredMechanisms(t *testing.T) {
 	findings := measured(t)
 	for _, want := range []string{
 		"internal/execution.RunPlanBound",
 		"internal/execution.RunPlanThroughCommands",
 		"internal/execution.PreflightRun",
+		"internal/execution.MappedRowReader",
+		"internal/execution.CombinePreconditions",
+		"internal/execution.PeriodPreconditions",
+		"internal/execution.EffectPreconditions",
+		"internal/execution.GrantsFromEnvironment",
 	} {
 		if containsFinding(findings, want) {
-			t.Errorf("%s is reported as not reached, but it is reached from cmd/ (see §12 of the audit): "+
-				"if this is now true, the audit document is stale", want)
+			t.Errorf("%s is reported as not reached, but it is reached from cmd/ (see the audit's 現在地の一覧): "+
+				"if this is now true, the audit document and docs/status.md are stale", want)
 		}
 	}
 }
 
 // TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions pins the other direction:
-// these seven are reached by nothing, which was established by reading every
-// occurrence of their names.
+// these ten are reached by nothing, which was established by reading every
+// occurrence of their names. They are the mechanisms the audit document's
+// summary table lists as unwired (§1, 現在地の一覧); when one gets wired, this
+// test fails and the audit document and docs/status.md have to be updated with
+// the new wiring.
 func TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions(t *testing.T) {
 	findings := measured(t)
 	for _, want := range []string{
@@ -78,10 +90,13 @@ func TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions(t *testing.T) {
 		"internal/execution.PermissionPreconditions",
 		"internal/execution.RulePreconditions",
 		"internal/execution.RequirementsFromCatalog",
+		"internal/execution.RequirementsFromWorld",
+		"internal/execution.RunEffect",
+		"internal/hook.RunSequence",
 	} {
 		if !containsFinding(findings, want) {
 			t.Errorf("%s is no longer on the not-reached list, so something now reaches it: "+
-				"the audit document lists it as unreached and has to be updated", want)
+				"the audit document lists it as unwired and has to be updated", want)
 		}
 	}
 }

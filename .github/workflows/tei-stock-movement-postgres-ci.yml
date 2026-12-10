@@ -175,6 +175,60 @@ jobs:
             grep -q -- "--- PASS: TestStockCountRecordAgainstRealPostgres/$name" "$log"
           done
           echo "stock count real-PostgreSQL write: PASS"
+      - name: 引当の同時実行を実PostgreSQLで確かめる
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Each step runs in its own shell, so the DSN is exported here too.
+          export TEI_STOCK_MOVEMENT_PG_DSN='postgres://tei_stock:local_fixture_only@127.0.0.1:5432/tei_stock_movement_e2e?sslmode=disable'
+          test -n "$TEI_STOCK_MOVEMENT_PG_DSN" || { echo "TEI_STOCK_MOVEMENT_PG_DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/reservation-go-test.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestReservationAgainstRealPostgres$' \
+            ./tools/reference-stock-movement-slice | tee "$log"
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_STOCK_MOVEMENT_PG_DSN' "$log"; then
+            echo "the reservation test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "the reservation test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          # Every subtest must be present by name: a test whose cases were
+          # removed would still exit 0.
+          for name in \
+            two_concurrent_placements_for_the_last_free_unit \
+            an_arrival_fills_the_waiting_queue_in_receiving_order \
+            the_exclusion_unit_decides_where_the_stock_comes_from
+          do
+            grep -q -- "--- PASS: TestReservationAgainstRealPostgres/$name" "$log"
+          done
+          echo "reservation real-PostgreSQL write: PASS"
+      - name: 確定後の派生を実PostgreSQLで確かめる
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Each step runs in its own shell, so the DSN is exported here too.
+          export TEI_STOCK_MOVEMENT_PG_DSN='postgres://tei_stock:local_fixture_only@127.0.0.1:5432/tei_stock_movement_e2e?sslmode=disable'
+          test -n "$TEI_STOCK_MOVEMENT_PG_DSN" || { echo "TEI_STOCK_MOVEMENT_PG_DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/after-commit-go-test.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestAfterCommitProjectionAgainstRealPostgres$' \
+            ./tools/reference-stock-movement-slice | tee "$log"
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_STOCK_MOVEMENT_PG_DSN' "$log"; then
+            echo "the after-commit test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "the after-commit test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestAfterCommitProjectionAgainstRealPostgres' "$log"
+          echo "after-commit derivation real-PostgreSQL: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash

@@ -427,6 +427,9 @@ export function collectSession(logText, options = {}) {
     const args = safeJsonParse(e.data?.arguments ?? "");
     toolCalls.push({
       seq: e.seq,
+      // The event time lets a measurement count the calls that happened inside a
+      // period instead of every call the session ever made.
+      time: typeof e.time === "number" ? e.time : null,
       callId: e.data?.callId ?? null,
       turn: e.data?.turn ?? null,
       step: e.data?.step ?? null,
@@ -480,7 +483,7 @@ export function collectSession(logText, options = {}) {
   const calls = toolCalls.map((c) => {
     const r = resultByCall.get(c.callId) ?? null;
     const row = {
-      seq: c.seq, callId: c.callId, tool: c.tool, turn: c.turn, step: c.step,
+      seq: c.seq, time: c.time, callId: c.callId, tool: c.tool, turn: c.turn, step: c.step,
       resultSeq: r ? r.seq : null, resultReceived: r !== null,
       resultBytes: r ? r.resultBytes : null, resultSha256: r ? r.resultSha256 : null,
       resultIsError: r ? r.isError : null,
@@ -603,6 +606,18 @@ export function collectSession(logText, options = {}) {
   }
   calls.length = 0;
   calls.push(...callsOut);
+  // A cycle measures a period when `sinceMs` is given: calls before it are
+  // dropped before any aggregate below reads them. Without it the totals are the
+  // session's whole history, which answers a different question (measured
+  // 2026-12-09: a long-lived session re-contributed 8-day-old failures to every
+  // cycle that selected it).
+  if (typeof options.sinceMs === "number" && Number.isFinite(options.sinceMs)) {
+    const keep = callsOut.filter((c) => typeof c.time === "number" && c.time >= options.sinceMs);
+    callsOut.length = 0;
+    callsOut.push(...keep);
+    calls.length = 0;
+    calls.push(...callsOut);
+  }
 
   // --- mistyped tool names -------------------------------------------------
   // A call to a tool that does not exist returns `Error: unknown tool "X"` and
@@ -828,6 +843,14 @@ export function evaluateFailOn(result, failOn) {
     let count;
     if (key === "errors" || key === "errorCount") {
       count = (result.calls ?? []).filter((c) => c.resultIsError === true).length;
+    } else if (key === "errorRate") {
+      // Error rate (0..1) over the calls view. Unlike `errors`, this does not
+      // grow with the session size, so one threshold works for a 1,000-call
+      // session and a 12,000-call cycle alike. Measured cycles: healthy
+      // 0.69-1.19%, burst 2.58-3.48%.
+      const calls = result.calls ?? [];
+      const errs = calls.filter((c) => c.resultIsError === true).length;
+      count = calls.length ? errs / calls.length : 0;
     } else if (key === "unknownTools") {
       count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
     } else if (key.startsWith("missingArgs:")) {

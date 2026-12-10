@@ -2,6 +2,33 @@
 
 > 状態：設計統合／実装受入案。新しい正式ABI・Schema・Gate・Owner判断ではない。今回の作業は文書のみであり、新しいGo／Windows／実DB試験は実施していない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的と適用上限](#1-目的と適用上限)
+- [2. 採用方向の不変条件](#2-採用方向の不変条件)
+- [3. Roleは利用文脈であり、新たな固定PluginKindではない](#3-roleは利用文脈であり新たな固定pluginkindではない)
+- [4. 実使用の根拠は単線ではなく複数軸の閉包](#4-実使用の根拠は単線ではなく複数軸の閉包)
+- [5. 最初の縦断ケースA：Inspector／X-TEA三視点（P0、read-only）](#5-最初の縦断ケースainspectorx-tea三視点p0read-only)
+- [6. 縦断ケースB：GeneratorとStudio自己再構築（最上位P0、並行）](#6-縦断ケースbgeneratorとstudio自己再構築最上位p0並行)
+- [7. 縦断ケースC：Data Lifecycle／Hook／Script Launch（P1、effectful）](#7-縦断ケースcdata-lifecyclehookscript-launchp1effectful)
+- [8. 縦断ケースD：外部Hostと関連製品（P2、非Blocking）](#8-縦断ケースd外部hostと関連製品p2非blocking)
+- [9. 既存テストへの引渡し（新しい独立Expected正本は増やさない）](#9-既存テストへの引渡し新しい独立expected正本は増やさない)
+- [10. 段階的実装順と停止線](#10-段階的実装順と停止線)
+- [11. 計画への反映と整合記録](#11-計画への反映と整合記録)
+- [12. 2026-11-14：Builder Pinから正式Build選択への不足一辺（P0-B1）](#12-2026-11-14builder-pinから正式build選択への不足一辺p0-b1)
+- [13. Script Launch／Hook／AI Harnessとの意味境界](#13-script-launchhookai-harnessとの意味境界)
+- [14. 2026-11-14：Plugin管理・静的包含・実行世代を混同しない（#2044 × #1223 × #4620）](#14-2026-11-14plugin管理静的包含実行世代を混同しない2044--1223--4620)
+- [15. 2026-11-14：Resolved Builder Pinの現HEAD検収と次に切る差分](#15-2026-11-14resolved-builder-pinの現head検収と次に切る差分)
+- [16. 2026-11-14：Studio Web共有サーバ・複数利用者・同時編集でのPlugin適格性](#16-2026-11-14studio-web共有サーバ複数利用者同時編集でのplugin適格性)
+- [17. 2026-11-14：Wails ServerとClient-side Go/WASMの役割分離（#1824 / #1158 / #3421）](#17-2026-11-14wails-serverとclient-side-gowasmの役割分離1824--1158--3421)
+- [18. 2026-11-14：ローカルPathをWeb権限に変換しない／独立Build資格を接続する](#18-2026-11-14ローカルpathをweb権限に変換しない独立build資格を接続する)
+- [19. 2026-11-14：外部Byte・Query Admission・UI Appearanceの独立資格](#19-2026-11-14外部bytequery-admissionui-appearanceの独立資格)
+- [20. 2026-11-14：段階別ContributionとDesktop実行配置の合流](#20-2026-11-14段階別contributionとdesktop実行配置の合流)
+- [21. 2026-11-14：分散した合格を製品の一往復へ接続する統合順序](#21-2026-11-14分散した合格を製品の一往復へ接続する統合順序)
+- [22. 2026-11-14：非Pluginセルフビルドの実製品ゲートと配布資格の分離](#22-2026-11-14非pluginセルフビルドの実製品ゲートと配布資格の分離)
+
 ## 1. 目的と適用上限
 
 TEIのEverything is Pluginを「全機能を動的ロードする」ことと解釈しない。TEIにとって必要なのは、契約が意味を保ったまま異なる実装・Target・Hostに渡り、選択したものが実際に生成・呼出し・効果確認されたかを追跡できること。標準配布はGo単一バイナリであり、業務アプリは外部Hostへ配置する。TEI専用の常駐Host、第二Resolver、第二Authority、第二Scenario／Expected正本は作らない。

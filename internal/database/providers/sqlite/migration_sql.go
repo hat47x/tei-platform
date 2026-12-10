@@ -185,7 +185,11 @@ func (p createTablePlan) render() (string, error) {
 		parts = append(parts, "CONSTRAINT "+quoteIdentifier(constraint.Name)+" UNIQUE ("+joinIdentifiers(constraint.Columns)+")")
 	}
 	for _, fk := range p.foreignKeys {
-		parts = append(parts, renderForeignKeyClause(p.table, fk))
+		clause, err := renderForeignKeyClause(p.table, fk)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, clause)
 	}
 	reference, err := tableReference(p.table)
 	if err != nil {
@@ -221,13 +225,31 @@ func renderColumnDefinition(column physical.Column) (string, error) {
 	return b.String(), nil
 }
 
-func renderForeignKeyClause(table string, fk physical.ForeignKey) string {
+func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error) {
+	// The same desired physical model must mean the same thing to every
+	// provider, so the two renderers read the delete action through the one
+	// vocabulary: an unstated policy and an observed no-action both mean NO
+	// ACTION, and both render no clause.
+	var action string
+	switch physical.EffectiveForeignKeyAction(fk.OnDelete) {
+	case physical.OnDeleteNoAction:
+	case physical.OnDeleteCascade:
+		action = " ON DELETE CASCADE"
+	case physical.OnDeleteRestrict:
+		action = " ON DELETE RESTRICT"
+	case physical.OnDeleteSetNull, physical.OnDeleteSetDefault:
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which the foreign-key declaration language does not offer: declare cascade or restrict, or leave the column's nullability to say what a removed reference means",
+			fk.Name, table, fk.OnDelete)
+	default:
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
+			fk.Name, table, fk.OnDelete)
+	}
 	referenced := strings.TrimSpace(fk.ReferencedTable)
 	if strings.TrimSpace(fk.ReferencedSchema) != "" {
 		referenced = fk.ReferencedSchema + "." + referenced
 	}
-	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)",
-		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns))
+	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)%s",
+		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns), action), nil
 }
 
 // splitSchema splits a possibly schema-qualified table name.

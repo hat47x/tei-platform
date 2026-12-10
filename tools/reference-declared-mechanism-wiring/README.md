@@ -50,10 +50,12 @@ exported 関数のうち、**どこからも到達しないもの**を名前で�
 
 ## 試験
 
-`main_test.go` が、手で読んで決めた10事例を独立した Expected として固定する。
+`main_test.go` が、手で読んで決めた18事例を独立した Expected として固定する。**監査文書の現在地の一覧（17機構）と道具の試験が同じ集合を名指す。**
 
-- 到達する: `RunPlanBound`・`RunPlanThroughCommands`・`PreflightRun`
+- 到達する: `RunPlanBound`・`RunPlanThroughCommands`・`PreflightRun`・`MappedRowReader`・
+  `CombinePreconditions`・`PeriodPreconditions`・`EffectPreconditions`・`GrantsFromEnvironment`
 - 到達しない: `RunStep`・`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・
-  `PermissionPreconditions`・`RulePreconditions`・`RequirementsFromCatalog`
+  `PermissionPreconditions`・`RulePreconditions`・`RequirementsFromCatalog`・
+  `RequirementsFromWorld`・`RunEffect`・`hook.RunSequence`
 
-**後者が配線された日にこの試験は落ち、監査文書を更新する合図になる。**
+**前者の配線が外れた日、または後者が配線された日にこの試験は落ち、監査文書と `docs/status.md` を更新する合図になる。**

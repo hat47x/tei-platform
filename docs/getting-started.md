@@ -2,6 +2,26 @@
 
 この文書では、TEIを取得して動作を確認するまでの手順を説明します。設計の考え方から知りたい場合は、[はじめてTEIを知る方へ](for-readers.md)を参照してください。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [前提](#前提)
+- [最初の小さな作業領域から始める](#最初の小さな作業領域から始める)
+- [コマンドラインを生成AIや自動化から使う](#コマンドラインを生成aiや自動化から使う)
+- [1. テスト](#1-テスト)
+- [2. 参照用ワークスペースを検証する](#2-参照用ワークスペースを検証する)
+- [3. 正規化した全体モデルを見る](#3-正規化した全体モデルを見る)
+- [4. 入力元索引で定義元を確認する](#4-入力元索引で定義元を確認する)
+- [5. 拡張機能の固定情報と実行計画](#5-拡張機能の固定情報と実行計画)
+- [6. 配備の参照経路](#6-配備の参照経路)
+- [7. 外部プロセスとして動くプラグインの参照例](#7-外部プロセスとして動くプラグインの参照例)
+- [8. PostgreSQLで期待状態と実際の状態を比較する](#8-postgresqlで期待状態と実際の状態を比較する)
+- [9. 実行中のプロセスを別の実行環境から引き継ぐ例](#9-実行中のプロセスを別の実行環境から引き継ぐ例)
+- [10. 三要素分析モデルを読み取り専用で検査する](#10-三要素分析モデルを読み取り専用で検査する)
+- [11. コードを読む順番](#11-コードを読む順番)
+- [注意](#注意)
+
 ## 前提
 
 TEIは現在、設計上の境界をGoのコードで検証している段階です。この文書では完成した画面製品の操作ではなく、参照実装を使った動作確認を説明します。
@@ -487,6 +507,22 @@ go run ./examples/runtime-reattach
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
+
+### 合意したレビューを受理入力へ渡す
+
+`review-resolve` が返すのは**候補モデル（提案）**であり、受理入力ではありません。受理境界（`tools/reference-shared-acceptance`）へ渡すには、次の写しを使います。
+
+```bash
+go run ./tools/reference-shared-acceptance map-resolution \
+  -workspace DIR \
+  -declaration FILE \
+  -merge-proposal FILE -aggregation FILE -resolution FILE -base-model FILE
+```
+
+- **`-declaration` は呼び手の宣言**です（workspace版・base モデルの指紋・namespace・追加Dataごとのplacement）。写す側は版を推測しません。base の指紋は提案の記録と照合し、一致しなければ拒否します。対応そのものは「base-fingerprint-only を検証した」と artifact Evidence に記録します。
+- `Operation`（14種）で表せない差分が1件でもあれば**候補を出さず**、`inexpressible`（category・id・reason）を終了コード1で返します。部分的な候補は作りません。
+- 出た候補は `review` → `accept` にそのまま渡せます。**受理は既存の契約のままで、この写しは受理しません。**
+- 入出力の全欄は `tools/reference-shared-acceptance/README.md` が正本です。
 
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json

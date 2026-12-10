@@ -261,6 +261,45 @@ func installFixture(ctx context.Context, pool *pgxpool.Pool, schema string) erro
 			Membership:  1,
 			Policy:      1,
 		},
+		// Placing and releasing a reservation are two capabilities over ONE
+		// resource (the reservation table), so their authority rows differ in
+		// the capability and the action but share the resource.
+		{
+			Application: sliceApplication,
+			Capability:  reservePlaceCapability,
+			Subject:     sliceSubject,
+			Action:      "create",
+			Resource:    reserveResource,
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+		{
+			Application: sliceApplication,
+			Capability:  reserveReleaseCapability,
+			Subject:     sliceSubject,
+			Action:      "update",
+			Resource:    reserveResource,
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+		// The after-commit projection is its own capability and its own
+		// resource: it runs outside the movement's transaction and commits on
+		// its own version.
+		{
+			Application: sliceApplication,
+			Capability:  projectCapability,
+			Subject:     sliceSubject,
+			Action:      "update",
+			Resource:    projectResource,
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
 	}
 	for _, stmt := range subjectStatements(schema, sliceSubject) {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
@@ -272,8 +311,27 @@ func installFixture(ctx context.Context, pool *pgxpool.Pool, schema string) erro
 			return err
 		}
 	}
+	for _, stmt := range reservationStatements(schema) {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	// The resource-version rows exist once per RESOURCE, and placing and
+	// releasing share the reservation's resource, so the loop deduplicates by
+	// resource before inserting.
+	seenResources := map[string]bool{}
 	for _, grant := range grants {
-		for _, stmt := range seedStatements(schema, sliceSubject, grant, 0) {
+		if !seenResources[grant.Resource] {
+			seenResources[grant.Resource] = true
+			if _, err := pool.Exec(ctx,
+				"INSERT INTO "+schema+".objects(application, resource, version, value) VALUES ('"+
+					grant.Application+"','"+grant.Resource+"',0,'{}')"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, grant := range grants {
+		for _, stmt := range grantStatements(schema, grant) {
 			if _, err := pool.Exec(ctx, stmt); err != nil {
 				return err
 			}

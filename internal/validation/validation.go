@@ -530,6 +530,14 @@ func Validate(w ir.World) []Diagnostic {
 	}
 
 	seenPersistence := map[core.CanonicalID]struct{}{}
+	// A physical column of one table belongs to one Mapping. Several Mappings
+	// may describe one table when they cover different columns (a person
+	// splitting a table across Data), but two of them claiming the same column
+	// is a duplicate declaration: at most one of them can be the column's
+	// meaning, and choosing by declaration order would be last-wins. The key is
+	// the database plus the table, because the same table name in two databases
+	// is two physical tables.
+	claimedColumn := map[string]core.CanonicalID{}
 	for _, m := range w.Persistence {
 		if _, dup := seenPersistence[m.ID]; dup {
 			out = append(out, errd("DUPLICATE_PERSISTENCE_MAPPING", "duplicate persistence mapping %s", m.ID))
@@ -574,6 +582,19 @@ func Validate(w ir.World) []Diagnostic {
 				out = append(out, errd("DUPLICATE_PERSISTENCE_COLUMN", "persistence mapping %s maps physical column %s more than once", m.ID, c.Column))
 			}
 			seenColumns[strings.ToLower(c.Column)] = struct{}{}
+			// The same column claimed by a different Mapping of the same table
+			// is the cross-Mapping half of the duplicate check. The table name is
+			// compared as written; resolving an unqualified name against the
+			// catalog is the plan's job, not the declaration checker's.
+			if strings.TrimSpace(m.Table) != "" {
+				claimed := strings.ToLower(string(m.Database) + "\x00" + m.Table + "\x00" + strings.TrimSpace(c.Column))
+				if owner, dup := claimedColumn[claimed]; dup && owner != m.ID {
+					out = append(out, errd("DUPLICATE_PERSISTENCE_COLUMN",
+						"persistence mappings %s and %s both map physical column %s of %s", owner, m.ID, c.Column, m.Table))
+				} else if !dup {
+					claimedColumn[claimed] = m.ID
+				}
+			}
 			if _, ok := semanticAttributeByID[c.Attribute]; !ok {
 				out = append(out, errd("UNKNOWN_PERSISTENCE_ATTRIBUTE", "persistence mapping %s refers to unknown semantic attribute %s", m.ID, c.Attribute))
 			} else if !strings.HasPrefix(string(c.Attribute), string(m.SemanticData)+".") {
@@ -737,6 +758,33 @@ func Validate(w ir.World) []Diagnostic {
 				if strings.TrimSpace(step.SQL.Source) == "" {
 					out = append(out, errd("MIGRATION_SQL_REQUIRED", "migration %s step %d has empty SQL", m.ID, i+1))
 				}
+			}
+			// A verify step is a check: it compares the number its query
+			// measures with a declared expectation. Without the declaration
+			// there is nothing to compare against, and the apply boundary
+			// refuses it — so the migration cannot run as written.
+			//
+			// This is reported as a warning rather than an error because a
+			// Source that validated before must keep validating: the reference
+			// Workspace's own migration has a verify step written before the
+			// clause existed, and turning that into `ok:false` would make the
+			// product's opening `tei validate` fail on its own accepted Source.
+			// The hard refusal stays where it belongs, at apply time.
+			if step.Kind == migration.StepVerify {
+				if _, ok := migration.ParseExpectedRows(step.Description); !ok {
+					out = append(out, warnd("MIGRATION_VERIFY_EXPECTATION_UNDECLARED",
+						"migration %s step %d is a verify step with no expected row count; the apply boundary refuses it, so write `verify sql <provider> expect <count> { ... }`",
+						m.ID, i+1))
+				}
+			}
+			// A data step that declares reversible while the Definition's
+			// recovery strategy says not-reversible contradicts itself: the
+			// step claims an undo the migration refuses to have. This is an
+			// error because no execution order can make both true.
+			if step.Kind == migration.StepData && step.Declarations != nil && step.Declarations.Reversible && m.Recovery == migration.RecoveryNotReversible {
+				out = append(out, errd("MIGRATION_DATA_STEP_REVERSIBILITY_CONTRADICTION",
+					"migration %s step %d declares reversible but the migration's recovery strategy is not-reversible; a step cannot claim an undo the definition refuses",
+					m.ID, i+1))
 			}
 		}
 	}

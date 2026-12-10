@@ -55,6 +55,99 @@ SKIP は成功ではないという規則（stock-ledger README）に従い、DS
 | 決定性 | 2回実行で同一バイト |
 
 **意味**: 2つの実Workspace（stock-ledger は実DB受入済み、shop-catalog は実DB契約を持つ出荷例）で、同じ規則v6が同じ形で返ることを実測。**宣言が完全なWorkspaceでは提案が空、宣言の無いDataは `undeclared` に数える**という規則の振る舞いが、Workspaceの違いで一貫している。
+## 4.7 規則v7での再測定（2026-12-10追記）
+
+規則が v6 から **v7**（`replacements`・`conflicts` を報告に加える）へ進んだ後、同じ2つの実Workspaceで同じ投影を再測定した。生データは `raw/recipes-stock-ledger-rule-v7.json` と `raw/recipes-shop-catalog-rule-v7.json`。
+
+### stock-ledger（v7）
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | **5 Data すべて `usable`**（v6の4 Dataに、別の増分が足した `stock.reservation` が加わる） |
+| 操作 | 20件 |
+| `undeclared` | 2件（`stock.reservation`・`stock.warehouse`） |
+| `replacements` | 5件 — 例: `stock.movement` の `read` は `stock_ledger.warehouse_movements` が、`create` は `stock_ledger.record_movement` が置き換える |
+| `conflicts` | 2件 — 例: `stock_ledger.warehouse_movements` と `stock_ledger.warehouse_movements_list` が同じ `list` を双方主張し、この規則は選ばない |
+| `gaps` | 1件 — `stock.reservation` に lifecycle 宣言が無い（`retire` / `missing-input`）。`nextStep` が同じ1件を名指す |
+| 決定性 | 2回実行で同一バイト |
+
+### shop-catalog（v7）
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | 3 Data すべて `usable`、操作12件 |
+| `replacements` | 3件 — `shop.order` の `create` は `shop_catalog.submit_order` が、`shop.order_line` の `list`/`read` は `shop_catalog.order_record` が置き換える |
+| `conflicts` | 2件 |
+| 決定性 | 2回実行で同一バイト |
+
+### 規則の進化が読みに足したこと
+
+- **`replacements`**: 宣言が導出操作を置き換える対応が、操作面から写されて報告に載る。置換は導出操作を消さない（`authorityLimits` の `a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation` がその境界を明示する）。
+- **`conflicts`**: 二つの宣言が同じ操作を主張したとき、この規則は選ばず、報告として運ぶ（`a-conflict-is-reported-and-never-resolved-by-this-projection`）。
+- **`retire` gap と `nextStep`**: lifecycle 宣言の無い Data は「 lifeサイクルの宣言が無い 」という未入力のgapを名指し、次の一手として同じ1件を提示する。
+
+状態（`usable`）とその境界（実行許可ではない）は v6 と変わらない。`authorityLimits` は8語に増え、境界の明示が広がっている。
+## 4.8 実Workspaceを広げる: xtea-lowcode と etl-first-slice（2026-12-10追記）
+
+2つの実Workspaceでの読みに加え、さらに2つの実Workspaceで同じ投影を測った。生データは `raw/recipes-xtea-lowcode-rule-v7.json` と `raw/recipes-etl-workspace-rule-v7.json`。
+
+### xtea-lowcode（v7）— 境界語彙の全体が現れるWorkspace
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | 2 Data すべて `usable`（`sales.order`・`sales.order_line`）、操作8件 |
+| `conflicts` | 3件 — 三つの宣言（`order_create`・`order_delete`・`order_record`）が同じ `read` を主張する **三重主張** を含む。規則は選ばず報告として運ぶ |
+| `replacements` | 2件 |
+| `gaps` | 5件 — interaction hooks を読まない `out-of-scope` ×3 と、lifecycle 宣言が無い `retire` / `missing-input` |
+| `unreached` | 3件 — `customer.customer` と `sales.payment` ×2 の `no-persistence` |
+| `proposals` | **2件の被覆順** — rank 1 は `sales.payment` の persistence（2宣言を解消）、rank 2 は `customer.customer` の persistence（1宣言を解消）。順位は被覆の広さの順で、`basis` が範囲を述べる |
+| 決定性 | 2回実行で同一バイト |
+
+`authorityLimits` は8語。**被覆順・置換・衝突・gap・未解決・次の一手の全語彙が、一つの実Workspaceで同時に現れる**のはこのWorkspaceが初めてである。
+
+### etl-first-slice（v7）— 空の読みも正しい
+
+| 欄 | 実測 |
+| --- | --- |
+| 構成 | 0件（空リスト）。このWorkspaceは ETL パイプライン例で、manifest は `workspace/` サブディレクトリにあり、宣言は recipes 規則が読む application/persistence の形を持たない |
+| 決定性 | 2回実行で同一バイト |
+
+空の読みは「無い」という答えであり、欄の欠落ではない。読み取り専用投影は、読む対象が無いWorkspaceでも失敗せず、空を返す。
+
+### 4つの実Workspaceでの全体像
+
+| Workspace | Data | usable | unreached | proposals | replacements | conflicts |
+| --- | --- | --- | --- | --- | --- | --- |
+| stock-ledger | 5 | 5 | 0 | 0 | 5 | 2 |
+| shop-catalog | 3 | 3 | 0 | 0 | 3 | 2 |
+| xtea-lowcode | 2 | 2 | 3 | 2 | 2 | 3 |
+| etl-first-slice/workspace | 0 | — | 0 | 0 | 0 | 0 |
+## 4.9 提案に従って宣言を一つ足す実測（2026-12-10追記）
+
+xtea-lowcode の rank 2 の提案（`customer.customer` の persistence）に従って、**宣言を一つ足した**。読みが提案どおりに変わることを、before/after の生データで固定する（`raw/recipes-xtea-lowcode-before-customer-persistence.json` と `raw/recipes-xtea-lowcode-after-customer-persistence.json`）。
+
+### 足した宣言
+
+`databases/sales-core/persistence/customer.tei`（7行のpersistence mapping。既存の `customer.customer` 意味宣言を `xtea_customers` 表へ写す）と、`database.tei` への `uses semantic customer` の1行。**意味の再導出・SQLの手書き・既存宣言の書換えはしていない。**
+
+### 読みの変化（提案どおり）
+
+| 欄 | before | after |
+| --- | --- | --- |
+| `compositions` | 2 | **3**（`customer.customer` = `usable`、操作 list/read/create/update が導出） |
+| `unreached` | 3件（customer_reference + payment ×2） | **2件**（payment ×2 のみ。`customer_reference` は提案どおり解消） |
+| `proposals` | 2件（rank 1: payment、rank 2: customer） | **1件**（rank 2 を消費し、rank 1 の payment 提案が rank 1 に繰り上がる） |
+
+### 検収した試験
+
+| 試験 | 結果 |
+| --- | --- |
+| `TestXTEAExampleWorkspace` | PASS（初回は宣言の不備 — `uses semantic customer` の欠落 — を検出してFAILし、修正後にPASS。検査が機能した実測） |
+| `TestXTEAExampleLifecycle` | PASS |
+| `TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck`（実DB） | PASS — 宣言→DDL→書込み→読取り→行判定が、新しい `xtea_customers` 表を含めて通る |
+| `TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase`（実DB） | PASS — テーブルのdrop リストに `xtea_customers` を追随させた後 |
+
+「提案が指す宣言を一つ足すと、読みが提案どおりに変わり、4つの操作が導出される」——**提案→宣言→読みの変化のループ**が、最も複雑な実Workspaceで閉じた。
 ## 5. この検収が示さないこと
 
 - **実行許可。** `usable` は「`list` と `read` が導出された」以上の意味を持たない。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。

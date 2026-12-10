@@ -5,8 +5,14 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'tools/reference-cache-full-vs-incremental-verification/**'
+      - '.github/workflows/tei-cache-full-vs-incremental-verification.yml'
   push:
     branches: [main]
+    paths:
+      - 'tools/reference-cache-full-vs-incremental-verification/**'
+      - '.github/workflows/tei-cache-full-vs-incremental-verification.yml'
 
 permissions:
   contents: read

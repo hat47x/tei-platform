@@ -27,6 +27,10 @@ data StockItem {
     attribute sku type std.code
     attribute onHand type std.decimal
     attribute reserved type std.decimal
+    // 確定後に遅れて動いてよい投影: この在庫行に最後に記録された入出庫の日付。
+    // 取引の原子性に関わらないので、派生が失敗しても記録の確定は戻らない。
+    // 派生が成功して観測できるまで、値は古いまま残る。
+    attribute lastMovementOn type std.date
 }
 
 data Movement {
@@ -39,6 +43,9 @@ data Movement {
     attribute direction type std.code
     attribute movedOn type std.date
     attribute countedOn type std.date
+    // 出荷が引当を消費するとき、どの引当を出荷したかを記録する。
+    // 入荷（in）や引当のない出荷では値を持たない。
+    attribute reservationId type std.identifier
 }
 
 data StockCount {
@@ -50,6 +57,23 @@ data StockCount {
     attribute sku type std.code
     attribute countedQuantity type std.decimal
     attribute countedOn type std.date
+}
+
+// 引当（reservation）。受注側の依頼を一件ずつ記録する。現在高に空きがあれば
+// state は placed（確保できた）、なければ waiting（引当待ち）——在庫不足でも
+// 受注を成立させる方針である（Issue #6085）。解放された引当は cancelled に
+// なり、確保を取り消す。受付順は reservation_id の昇順で表す（発行器が受付順
+// に採番する想定）。order_ref は引当を依頼した受注の参照である。
+data Reservation {
+    candidate-key ReservationKey {
+        field stock.reservation.reservation_id
+    }
+    attribute reservationId type std.identifier
+    attribute warehouseId type stock.warehouse_id
+    attribute sku type std.code
+    attribute quantity type std.decimal
+    attribute state type std.code
+    attribute orderRef type std.text
 }
 
 validation stock.movement.quantity_positive positive {
@@ -130,4 +154,107 @@ effect-rule stock.stock_count.adjusts_on_hand {
     via capability stock.stock_item.adjust_to_count
     on-failure reject
 }
+
+validation stock.reservation.quantity_positive positive {
+    attribute stock.reservation.quantity
+}
+
+// 引当を確保する能力。空き（現在高 − 引当）が要求数以上なら reserved を増やし
+// state を placed にする。空きが足りなければ受注を成立させ、state を waiting
+// （引当待ち）にする——在庫不足でも受注を成立させる方針（Issue #6085）。
+// どちらになったかは、書込み後に引当を読む側が state で知る。能力の実装
+// （所有者の処理）が同じ取引の中で在庫行の排他を取り、確認と確保を一つの
+// 操作として扱う。
+capability stock.reservation.place {
+    input reservation stock.reservation
+    outcome placed stock.reservation
+    outcome refused stock.reservation
+    effect create stock.reservation
+}
+
+// 引当を解放する能力。確保できていた引当（placed）は reserved を減らし、
+// 引当待ち（waiting）だった引当は待ちの列から外す。どちらも state を
+// cancelled にする。既存の引当を書き換えるだけて、過去の記録を作らない。
+capability stock.reservation.release {
+    input reservation stock.reservation
+    outcome released stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
+// 入荷（入出庫の in）が成立したとき、同じ取引の中で引当待ちを消化する能力。
+// 待ちは受付順（reservation_id の昇順）で、空きが要求数以上の引当だけを
+// placed に変え、reserved を増やす。空きが尽きたら残りは waiting のまま残る。
+capability stock.reservation.fulfill {
+    input movement stock.movement
+    outcome fulfilled stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
+// 出荷が引当を消費する能力。引当（placed）を持つ受注が出荷されるとき、
+// 現在高と引当を同じ取引の中で一緒に減らし、引当を fulfilled にする。
+// これは受注側（確定）と在庫側（この台帳）の鎖の継ぎ目である。
+capability stock.reservation.consume {
+    input movement stock.movement
+    outcome consumed stock.reservation
+    outcome refused stock.reservation
+    effect update stock.reservation
+}
+
+// 入出庫の記録が成立したとき、同じ取引の中で引当待ちを消化する。
+//
+// 別の取引にすると、入荷だけ残って待ちが動かない（またはその逆の）状態が起き
+// 得る。どの能力を介するかを `via capability` で名指し、失敗したら入荷ごと
+// 取り消す（`on-failure reject`）。
+effect-rule stock.movement.fulfills_waiting {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.reservation
+    via capability stock.reservation.fulfill
+    on-failure reject
+}
+
+// 出荷（out で、どの引当を出荷したかを movement が名指すとき）が、同じ取引の
+// 中で引当を消費する。現在高と引当は一緒に減り、片方だけが残ることはない。
+effect-rule stock.movement.consumes_reservation {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.reservation
+    via capability stock.reservation.consume
+    on-failure reject
+}
+
+// 解放が空きを生んだとき、同じ取引の中で待ちを繰り上げる。入荷と同じ
+// 受付順（reservation_id 昇順）・追い越しなしの消化である。解放で生まれた
+// 空きが次の入荷まで待つ状態を作らない。
+effect-rule stock.reservation.release.fulfills_waiting {
+    on capability stock.reservation.release
+    stage in-transaction
+    effect update stock.reservation
+    via capability stock.reservation.fulfill
+    on-failure reject
+}
+
+// 在庫行の投影を更新する能力。入出庫の記録の確定後に、倉庫×SKUの最新の
+// 入出庫日を在庫行へ写す。取引の原子性に関わらない投影である。
+capability stock.stock_item.project_last_movement {
+    input movement stock.movement
+    outcome projected stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+// 入出庫の記録が確定した後に、別の取引で投影を更新する。
+//
+// `stage after-commit` は、記録の確定の後に別の取引で動く派生である。確定の
+// 中では動かないので、派生が失敗しても記録の確定は戻らない。代わりに、製品の
+// effectlog の受領に失敗が記録され、独立した観測が可視性を確かめる。
+effect-rule stock.movement.projects_last_movement {
+    on capability stock.movement.record
+    stage after-commit
+    effect update stock.stock_item
+    via capability stock.stock_item.project_last_movement
+}
+
 
