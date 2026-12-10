@@ -576,6 +576,10 @@ func reservationRoutine(schema string) string {
 					FOR UPDATE;
 				IF NOT FOUND THEN RETURN -1; END IF;
 				IF v_release_state = 'cancelled' THEN RETURN -1; END IF;
+				-- A fulfilled hold left with the goods: releasing it would
+				-- subtract a hold that no longer exists and drive the row's
+				-- reserved negative.
+				IF v_release_state = 'fulfilled' THEN RETURN -1; END IF;
 				IF v_release_state = 'placed' THEN
 					UPDATE ` + schema + `.stock_items
 						SET reserved = reserved - v_release_qty
@@ -661,46 +665,38 @@ func reservationRoutine(schema string) string {
 					END IF;
 					v_serving_warehouse := v_warehouse_id;
 				ELSE
-					-- The product is one pool. Serve from the rows in
-					-- warehouse order, splitting across rows when one row
-					-- cannot cover the whole quantity. The reservation's
-					-- warehouse_id names the FIRST row that served it; the
-					-- rest of the split is visible in the rows' reserved.
-					v_remaining := v_quantity;
-					v_state := 'waiting';
-					v_serving_warehouse := NULL;
-					FOR v_serving_warehouse, v_row_on_hand, v_row_reserved IN
-						SELECT warehouse_id, on_hand, reserved
-							FROM ` + schema + `.stock_items
-							WHERE sku = v_sku
-							ORDER BY warehouse_id
-							FOR UPDATE
-					LOOP
-						EXIT WHEN v_remaining <= 0;
-						v_available := v_row_on_hand - v_row_reserved;
-						IF v_available > 0 THEN
-							IF v_available >= v_remaining THEN
-								UPDATE ` + schema + `.stock_items
-									SET reserved = reserved + v_remaining
-									WHERE warehouse_id = v_serving_warehouse AND sku = v_sku;
-								v_remaining := 0;
-							ELSE
-								UPDATE ` + schema + `.stock_items
-									SET reserved = reserved + v_available
-									WHERE warehouse_id = v_serving_warehouse AND sku = v_sku;
-								v_remaining := v_remaining - v_available;
-							END IF;
-							v_state := 'placed';
-						END IF;
-					END LOOP;
-					IF v_state = 'placed' THEN
-						v_serving_warehouse := (
-							SELECT MIN(warehouse_id) FROM ` + schema + `.stock_items WHERE sku = v_sku
-						);
+					-- The product is one pool, but a placement takes its
+					-- WHOLE quantity from ONE row: the row with the largest
+					-- free stock (ties go to the lower warehouse). Splitting
+					-- a placement across rows is deliberately unsupported —
+					-- a reservation that spanned rows could not be released
+					-- or consumed from a single record without a
+					-- per-warehouse allocation table, and an earlier draft
+					-- that split placements recorded a warehouse the hold
+					-- was not on (measured: A=0, B=5, request 3 recorded A;
+					-- releasing it took 5 from A alone and drove A negative).
+					-- If no single row covers the whole quantity, the order
+					-- waits with EVERY row unchanged: a partial hold that
+					-- still reports placed is a false success.
+					SELECT warehouse_id, on_hand, reserved
+						INTO v_serving_warehouse, v_row_on_hand, v_row_reserved
+						FROM ` + schema + `.stock_items
+						WHERE sku = v_sku
+						ORDER BY (on_hand - reserved) DESC, warehouse_id
+						LIMIT 1
+						FOR UPDATE;
+					IF FOUND AND (v_row_on_hand - v_row_reserved) >= v_quantity THEN
+						UPDATE ` + schema + `.stock_items
+							SET reserved = reserved + v_quantity
+							WHERE warehouse_id = v_serving_warehouse AND sku = v_sku;
+						v_state := 'placed';
 					ELSE
-						-- Nothing was free anywhere: the order waits at the
-						-- warehouse it asked for.
-						v_serving_warehouse := v_warehouse_id;
+						v_state := 'waiting';
+						IF NOT FOUND THEN
+							-- The product has no row anywhere: the order
+							-- waits at the warehouse it asked for.
+							v_serving_warehouse := v_warehouse_id;
+						END IF;
 					END IF;
 				END IF;
 
