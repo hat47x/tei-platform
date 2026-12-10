@@ -77,12 +77,20 @@ func ScreenRows(sheet settingsop.Sheet, store Store) ([]ScreenRow, []error) {
 			Required:   setting.Required,
 			Secret:     setting.Secret,
 		}
+		// The maintenance view may report whether a secret exists, not its
+		// value. Keep even a malformed secret initial out of the view.
+		if setting.Secret {
+			row.Initial, row.HasInitial = "", false
+		}
 		value, found, err := store.Current(core.CanonicalID(sheet.Sheet), setting.Name)
 		if err != nil {
 			errors = append(errors, err)
 			row.Current, row.Found = "", false
 		} else {
-			row.Current, row.Found = value, found
+			row.Found = found
+			if found && !setting.Secret {
+				row.Current = value
+			}
 		}
 		rows = append(rows, row)
 	}
