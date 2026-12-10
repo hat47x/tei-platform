@@ -168,6 +168,30 @@ func TestIndexLinksIgnoreCodeAndResolveFragments(t *testing.T) {
 	}
 }
 
+// A code example and a second link must not supply the selected link's description.
+func TestIndexDescriptionBelongsToSelectedLink(t *testing.T) {
+	body := "# Concepts\n\n" +
+		"* `[Example](missing.md) - example text` [Order](data/order.md) - actual description\n" +
+		"* [Order](data/order.md) [Other](data/other.md) - other description\n" +
+		"  - [Order](data/order.md) - indented description\n"
+	bundle := readFixture(t, mutateFixture(t, map[string]string{
+		"index.md": "---\nokf_version: \"0.2\"\n---\n\n" + body,
+	}))
+	if len(bundle.Indexes) != 1 {
+		t.Fatalf("index count = %d", len(bundle.Indexes))
+	}
+	entries := bundle.Indexes[0].Entries
+	want := []string{"actual description", "", "indented description"}
+	if len(entries) != len(want) {
+		t.Fatalf("entries = %+v", entries)
+	}
+	for i, entry := range entries {
+		if entry.Target != "data/order.md" || entry.Description != want[i] {
+			t.Fatalf("entry %d = %+v, want description %q", i, entry, want[i])
+		}
+	}
+}
+
 // TestLogEntriesAreRead covers section 9's date-grouped shape. The upstream sample
 // bundle carries frontmatter in log.md, so that shape is read and reported rather
 // than rejected.
