@@ -523,6 +523,18 @@ sales.final_rate	row 4	answer 40
 
 **先の決定が答えられないとき**、後の決定は答えを出さず、`undecided (not read: band)` と、読まれていない入力の名前を出します（§9・§6）。値を別のところから埋めて答えることはありません。
 
+この形も実物で試せます。rate の行は 0 以上だけを覆うので、**負の金額は先の決定が答えられません。**
+
+```
+$ tei decide -workspace <workspace> -operator sales.final_rate -values purchase_amount=-100
+before: sales.rate did not answer (no-match)
+sales.final_rate	undecided (not read: band)
+```
+
+`before:` の行は、先の決定が**答えられなかった**ことと、その理由（`no-match`：値は読んだが当たる行が無い）を示します。後の決定は band を別のところから埋めず、読まれていない入力の名前とともに `undecided` になります。先の決定単独で当てると、同じ記録に対して `no row applies to this record` と答えます。
+
+**下の出力は実物の `tei` で走らせた結果です。**
+
 ### 13.8 順序つきの通しで分かること
 
 | 確かめたこと | どこで分かるか |
