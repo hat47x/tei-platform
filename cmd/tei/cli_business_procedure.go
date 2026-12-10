@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"tei/internal/businessprocedure"
+	"tei/internal/operations"
 	"tei/internal/workspace"
 )
 
@@ -23,6 +24,15 @@ type businessProcedureResponse struct {
 	// Workspace names the Workspace whose Source Index resolved the references,
 	// so a reader can tell which Workspace a projection came from.
 	Workspace *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
+	// DBRealizations connects the resolved steps to the DB realizations
+	// declared for the Patterns they name. It is present only with
+	// -db-realizations and never authorizes a step.
+	DBRealizations []operations.BusinessProcedureDBRealizationStep `json:"dbRealizations,omitempty"`
+	// DBRealizationSchemaVersion names the sub-projection's own envelope so a
+	// consumer can read dbRealizations apart from the business-procedure
+	// projection version.
+	DBRealizationSchemaVersion string   `json:"dbRealizationSchemaVersion,omitempty"`
+	DBRealizationLimits        []string `json:"dbRealizationLimits,omitempty"`
 }
 
 func writeBusinessProcedureResponse(out io.Writer, response businessProcedureResponse, exit int) (int, error) {
@@ -48,12 +58,14 @@ func businessProcedureFlagSet(args *businessProcedureArgs) *flag.FlagSet {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&args.workspace, "workspace", "", "TEI workspace directory that declares the referenced identities")
 	fs.StringVar(&args.procedure, "procedure", "", "path to a one-level business procedure reference JSON")
+	fs.BoolVar(&args.dbRealizations, "db-realizations", false, "also project the declared DB realizations for the Patterns the steps name")
 	return fs
 }
 
 type businessProcedureArgs struct {
-	workspace string
-	procedure string
+	workspace      string
+	procedure      string
+	dbRealizations bool
 }
 
 // runBusinessProcedureCommand projects a one-level business procedure read-only.
@@ -131,6 +143,11 @@ func runBusinessProcedureCommand(argv []string, out io.Writer) (int, error) {
 		Result:        &projection,
 	}
 	response.Workspace = workspaceIdentityPointer(loaded)
+	if args.dbRealizations {
+		response.DBRealizations = operations.DeriveBusinessProcedureDBRealizations(projection.Steps, loaded.World)
+		response.DBRealizationSchemaVersion = operations.BusinessProcedureDBRealizationSchemaVersion
+		response.DBRealizationLimits = operations.BusinessProcedureDBRealizationLimits()
+	}
 	return writeBusinessProcedureResponse(out, response, 0)
 }
 

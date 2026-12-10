@@ -360,6 +360,23 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 				fk := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, ForeignKey: &fk, BeforeName: strings.TrimSpace(p.actual.Name)})
 			}
+			// A foreign key whose on-delete policy differs from the declared one
+			// is not the state the declaration asks for: the policy is part of
+			// the contract the database must carry, and a silent match would
+			// claim convergence while the database refuses or cascades
+			// differently. Neither SQLite nor PostgreSQL can alter the policy
+			// in place, so the change is the drop-and-add pair, which both
+			// providers carry as a table rebuild.
+			//
+			// The comparison goes through the effective action: an unstated
+			// policy and the database's NO ACTION are the same enforcement, so
+			// they must not surface as a difference.
+			if physical.EffectiveForeignKeyAction(p.desired.OnDelete) != physical.EffectiveForeignKeyAction(p.actual.OnDelete) {
+				desiredFK := p.desired
+				actualFK := p.actual
+				drops = append(drops, Change{Kind: DropForeignKey, Table: table, ForeignKey: &actualFK})
+				adds = append(adds, Change{Kind: AddForeignKey, Table: table, ForeignKey: &desiredFK})
+			}
 		}
 		for _, fk := range extraD {
 			fk := fk

@@ -1219,6 +1219,46 @@ undecided を satisfied／not-satisfied に書き換えない**——運び先�
 **検査が走らせるソースは決定的であり、参照Workspace を読まない。** 実DBを必要とする検査は
 この7つには含まれない（実DBでの確かめは各領域の試験が担う）。
 
+### 15.5.8 undecided 理由6が観測されていることの機械的固定（2026年12月10日実測）
+
+undecided 理由6（§15.5.2）の**観測経路**を網羅表として実測し、検査で固定した。
+
+**実測した観測現状**（`tools/repository-architecture-check/undecided_reason_observed_test.go` の
+`TestEveryUndecidedReasonIsObservedByATest` が PASS）:
+
+| 理由 | 実DB試験 | scenario 試験 |
+| --- | --- | --- |
+| `value-null` | `no_overlap_null_branches_real_db_test.go` ✓ | — |
+| `value-not-fetched` | `no_overlap_unread_branches_real_db_test.go` ✓ | — |
+| `relation-key-not-fetched` | `no_overlap_unread_branches_real_db_test.go` ✓ | — |
+| `relation-partially-read` | `existential_partial_real_db_test.go` ✓ | — |
+| `relation-key-null` | `no_overlap_null_branches_real_db_test.go` ✓ | — |
+| `read-attempt-unknown` | ✗ | `undecided_read_attempt_scenario_test.go` ✓ |
+
+**検査の設計**: 各理由の wire 文字列（引用符付き）**または** Go 定数名
+（`UndecidedReadAttemptUnknown` など）が、試験ファイル（`cmd/tei` または
+`internal/semantic` 配下の `_test.go`）に含まれることを確かめる。定数参照を観測と認めるのは、
+理由文言を引用符で囲まずに assert する試験（`validationeval.UndecidedReadAttemptUnknown` の
+参照）があるからである。
+
+**偽陽性確認の限界（正直に記録）**: `UndecidedReadAttemptUnknown` を
+`UndecidedRenamedForProbe` にリネームする一時的な変更で偽陽性確認を試みたが、
+**リネームパッチが観測も連動して変わるため PASS になってしまった**。
+validationeval 配下の試験で定数を参照するものがあれば、定数名のリネームは観測の参照も
+連動して変わる。**wire 文字列を変えて観測を消す偽陽性確認は、理由の定義と観測が
+同じ定数を共有するため、実施しにくい。**
+
+**代わりに実測したこと**: 検査が検出する理由の個数が6であること（`PASS` の出力から）と、
+6つの理由の wire 文字列が走査対象の試験ファイルに含まれることを個別に実測した
+（`no_overlap_null_branches_real_db_test.go` の `relation-key-null`・`value-null`、
+`no_overlap_unread_branches_real_db_test.go` の `relation-key-not-fetched`・`value-not-fetched`、
+`existential_partial_real_db_test.go` の `relation-partially-read`、
+`undecided_read_attempt_scenario_test.go` の `read-attempt-unknown`）。
+
+**検査が見ていないこと**: 試験が理由の**条件を実際に駆動しているか**は見ていない
+（理由の文言が試験ファイルに含まれることだけを見る）。条件の駆動は各試験の実DBでの
+実行（§15.5.2 の表に記録した5試験と §15.5.5 の2試験）が担保している。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
