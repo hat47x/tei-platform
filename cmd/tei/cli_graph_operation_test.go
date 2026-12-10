@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -685,6 +687,49 @@ func TestGraphOperationRejectsUnusedLimits(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Exercise the actual argument parser, not just a manually populated graphArgs.
+// Explicit zero and omission must remain distinguishable at the CLI boundary.
+func TestGraphCLIExplicitUnusedLimits(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	for _, limit := range []string{"depth", "max-depth", "max-paths"} {
+		t.Run(limit, func(t *testing.T) {
+			cmd := exec.Command(binary, "graph", "-workspace", "unreadable-workspace",
+				"-graph-op", "degrees", "-"+limit, "0")
+			raw, err := cmd.Output()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+				t.Fatalf("want exit 2 for explicit -%s 0: err=%v output=%s", limit, err, raw)
+			}
+			var envelope struct {
+				OK    bool `json:"ok"`
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(raw, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.OK || envelope.Error.Code != "INVALID_ARGUMENT" ||
+				!strings.Contains(envelope.Error.Message, "-"+limit) {
+				t.Fatalf("unused limit was not named before reading: %s", raw)
+			}
+		})
+	}
+	// Omission is valid for degrees; the default depth is not an explicit flag.
+	raw, err := exec.Command(binary, "graph", "-workspace", graphTestWorkspace,
+		"-graph-op", "degrees").Output()
+	if err != nil {
+		t.Fatalf("degrees with omitted limits: err=%v output=%s", err, raw)
+	}
+	var envelope struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || !envelope.OK {
+		t.Fatalf("degrees with omitted limits: err=%v output=%s", err, raw)
 	}
 }
 
