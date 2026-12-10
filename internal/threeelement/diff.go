@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -360,13 +361,8 @@ func sortedKeys(m map[string]struct{}) []string {
 }
 
 func equalData(a, b DataElement) bool {
-	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || len(a.CompositeKey) != len(b.CompositeKey) {
+	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || !slices.Equal(a.CompositeKey, b.CompositeKey) {
 		return false
-	}
-	for i := range a.CompositeKey {
-		if a.CompositeKey[i] != b.CompositeKey[i] {
-			return false
-		}
 	}
 	if len(a.Attributes) != len(b.Attributes) || len(a.Relations) != len(b.Relations) {
 		return false
@@ -394,7 +390,7 @@ func dataChangeSummary(before, after DataElement) (string, string) {
 		return "name=" + before.Name, "name=" + after.Name
 	case before.Description != after.Description:
 		return "description=" + before.Description, "description=" + after.Description
-	case !equalJSON(before.CompositeKey, after.CompositeKey):
+	case !slices.Equal(before.CompositeKey, after.CompositeKey):
 		return "compositeKey=" + summarize(before.CompositeKey), "compositeKey=" + summarize(after.CompositeKey)
 	case !equalJSON(before.Attributes, after.Attributes):
 		return "attributes=" + summarize(before.Attributes), "attributes=" + summarize(after.Attributes)
