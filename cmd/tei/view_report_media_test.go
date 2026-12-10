@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tei/internal/reportmedia"
 )
 
 // runViewMedium invokes `view` at the real argv/stdout boundary with the
@@ -374,5 +376,39 @@ func TestViewPreviewLayoutOptionsBeforeRead(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// Exercise the read-backed renderer without a database or installed font.
+// If the layout is dropped before rendering, the invalid font case would
+// produce the same successful PDF as the default case.
+func TestReadMediumUsesSuppliedFontOptions(t *testing.T) {
+	document := reportmedia.Document{
+		SchemaVersion: reportmedia.DocumentSchema,
+		Title:         "Order",
+		Source:        reportmedia.Source{Application: "sales", Pattern: "sales.orders", Kind: "browse"},
+		Sections: []reportmedia.Section{{
+			Heading: "Orders",
+			Table: &reportmedia.Table{
+				Columns: []string{"Quantity"},
+				Rows:    [][]reportmedia.Cell{{reportmedia.Value("3")}},
+			},
+		}},
+	}
+	var out bytes.Buffer
+	code, err := writeReadMedium(&out, document, t.TempDir(), reportmedia.FormatPDF,
+		reportmedia.LayoutOptions{}, "", reportmedia.PlaceRight)
+	if err != nil || code != 0 || !bytes.HasPrefix(out.Bytes(), []byte("%PDF-")) {
+		t.Fatalf("default preview: exit=%d err=%v output=%q", code, err, out.String())
+	}
+	out.Reset()
+	code, err = writeReadMedium(&out, document, t.TempDir(), reportmedia.FormatPDF,
+		reportmedia.LayoutOptions{Font: []byte("not a font")}, "", reportmedia.PlaceRight)
+	if err != nil || code == 0 {
+		t.Fatalf("invalid supplied font: exit=%d err=%v", code, err)
+	}
+	gotCode, _ := viewEnvelopeError(t, out.Bytes())
+	if gotCode != "VIEW_MEDIUM_UNSUPPORTED_FONT" || bytes.HasPrefix(out.Bytes(), []byte("%PDF-")) {
+		t.Fatalf("invalid supplied font: code=%q output=%q", gotCode, out.String())
 	}
 }
