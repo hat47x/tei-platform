@@ -6,9 +6,9 @@
 
 ## 用意するもの
 
-Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。**WindowsのPowerShellからも手順0〜5を実行できるが、`>`による書き出しだけは書き換える必要がある**（私はWindowsの実PostgreSQL 17で手順0〜5を通して確かめた）。
+Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
 
-**PowerShellの`>`はUTF-16LEで書く。** そのため手順0の
+**Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
 ```powershell
 ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > schema.sql
@@ -20,7 +20,7 @@ Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照で�
 psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 ```
 
-で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。**手順0だけ次の形に置き換える:**
+で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。PowerShellで手順0のSQL出力をUTF-8にする場合の例:
 
 ```powershell
 $schema = Join-Path $env:TEMP 'schema.sql'
@@ -30,7 +30,7 @@ psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destinati
 Remove-Item $schema
 ```
 
-**`Join-Path $env:TEMP`の一時ファイルは、POSIX側の`mktemp`と同じ役割**である（終了時に消す）。**手順1〜4の`tei`の呼び出しはそのまま動く**（`export`を`$env:NAME = '...'`に置き換え、`$TEI_FIRST_WORKSPACE`を`$env:TEI_FIRST_WORKSPACE`にする）。**手順5の`go run`も同じ形で起動でき、私はHTTP 200と画面の描画まで確かめた。**リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
+この例は文字コードの変換を示す。実際にPowerShellで実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -67,11 +67,18 @@ psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
 参照用の作業領域は変えない。写しで試す。
 
 ```bash
-export TEI_FIRST_WORKSPACE="$(mktemp -d)"
-cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"
+if TEI_FIRST_WORKSPACE="$(mktemp -d)" &&
+   [ -n "$TEI_FIRST_WORKSPACE" ] &&
+   cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"; then
+  export TEI_FIRST_WORKSPACE
+else
+  unset TEI_FIRST_WORKSPACE
+  printf '作業領域の作成に失敗しました。手順2へ進まず、原因を確認してください。\n' >&2
+  false
+fi
 ```
 
-作業領域のコピー先は毎回新しく作る。以前の試行で編集したファイルを誤って引き継がないためである。コピーに失敗したら手順2へ進まず、新しい作業領域を作り直す。以降の手順は同じシェルで実行し、`TEI_FIRST_WORKSPACE`を変更しない。
+作業領域のコピー先は毎回新しく作る。以前の試行で編集したファイルを誤って引き継がないためである。作業領域の作成またはコピーに失敗したら、以前の作業領域の指定も解除する。手順2へ進まず、原因を確認してから新しい作業領域を作り直す。以降の手順は同じシェルで実行し、`TEI_FIRST_WORKSPACE`を変更しない。
 
 ## 2. 明細を読み、規則の答えを見る
 
