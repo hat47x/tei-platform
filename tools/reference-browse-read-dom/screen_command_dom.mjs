@@ -13,6 +13,7 @@
 // whose values are the strings to fill. The form is found by its id (the
 // generated document names every form with its operation ID).
 import { access, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
