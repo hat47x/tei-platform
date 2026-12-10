@@ -274,6 +274,9 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("INVALID_ARGUMENT", "view -report-font: "+err.Error(), 2)
 		}
+		if len(fontBytes) == 0 {
+			return fail("INVALID_ARGUMENT", "view -report-font: font file is empty", 2)
+		}
 		layout.Font = fontBytes
 	}
 
