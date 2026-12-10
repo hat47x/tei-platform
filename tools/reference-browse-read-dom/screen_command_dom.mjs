@@ -65,7 +65,7 @@ try {
   // Fill the declared inputs by name, so a missing input is an error about that
   // input rather than a silent skip.
   for (const [name, value] of Object.entries(values)) {
-    const locator = page.locator(`form#${formId} [name="${name}"]`);
+    const locator = page.locator(`form[id="${formId}"] [name="${name}"]`);
     const count = await locator.count();
     if (count !== 1) throw new Error(`form ${formId} has ${count} input(s) named ${name}, want exactly 1`);
     await locator.fill(value);
@@ -73,7 +73,7 @@ try {
 
   // Submit through the form's own submit button when the document offers one;
   // a form a person cannot submit is a defect, so the button is the real path.
-  const submitButton = page.locator(`form#${formId} button[type="submit"]`);
+  const submitButton = page.locator(`form[id="${formId}"] button[type="submit"]`);
   const buttonCount = await submitButton.count();
   if (buttonCount === 1) {
     await submitButton.click();
