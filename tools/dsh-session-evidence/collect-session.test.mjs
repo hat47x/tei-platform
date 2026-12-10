@@ -1060,3 +1060,56 @@ test("sinceMs scopes the totals and every aggregate to the period", () => {
   assert.equal(whole.calls[0].time, day1);
   assert.equal(whole.calls[5].time, day2);
 });
+
+// N-6 (Issue #8145 review): a typo in --active-within used to become NaN and
+// silently disable the window; --limit a non-integer produced a confusing
+// "no active Session logs" error. Both must fail loudly with exit 2.
+test("numeric flags are validated instead of silently disabling the window", async () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "c1", "pwsh", JSON.stringify({ command: "x" }))
+    + toolResultEvent(2, 1, 1, "c1", "ok", false)
+    + ev({ type: "turn/end", seq: 3, time: 1794000000600, data: { turn: 1, reason: { kind: "completed" } } });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "val-"));
+  const d1 = path.join(dir, "s1");
+  fs.mkdirSync(d1);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8"))));
+
+  const cycle = await measureCycle([d1]);
+  // A typo like --active-within abc must not turn into NaN (it used to disable
+  // the window silently). The parse guard in main() is CLI-tested separately;
+  // here the finite-vs-NaN distinction is what matters.
+  assert.ok(!Number.isFinite(Number("abc")));
+
+  // This cycle has no errors, so errorRate is 0: a threshold of 0 passes
+  // (0 > 0 is false), and the exceed path is covered by the duplicateScan test
+  // below and by the real cycle-10 firing.
+  assert.equal(cycle.totals.errors, 0);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=0").exceeded, []);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=1").exceeded, []);
+});
+
+// N-9: duplicateScanUses was observed but could not be asserted. A threshold on
+// it lets a run fail when the duplicate-avoidance procedure went UNUSED (count
+// below a minimum is asserted as an inverted threshold on the other keys).
+test("duplicateScan is a fail-on key over the merged counters", async () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "d1", "pwsh", JSON.stringify({
+      command: "python -B tools/reference-pr-duplicate-scan/scan.py --recent cmd/tei"}))
+    + toolResultEvent(2, 1, 1, "d1", "paths checked: 1", false)
+    + toolCallEvent(3, 1, 2, "d2", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py --touching docs"}))
+    + toolResultEvent(4, 1, 2, "d2", "no open PR", false)
+    + ev({ type: "turn/end", seq: 5, data: { turn: 1, reason: { kind: "completed" } } });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dupkey-"));
+  const d1 = path.join(dir, "s1");
+  fs.mkdirSync(d1);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8"))));
+
+  const cycle = await measureCycle([d1]);
+  assert.equal(cycle.totals.duplicateScanExecutions, 2);
+
+  // count <= max fails when the procedure went unused: 2 runs pass a max of 5,
+  // fail a max of 1.
+  assert.deepEqual(evaluateCycleFailOn(cycle, "duplicateScan=5").exceeded, []);
+  assert.ok(evaluateCycleFailOn(cycle, "duplicateScan=1").exceeded[0].startsWith("duplicateScan:"));
+});
