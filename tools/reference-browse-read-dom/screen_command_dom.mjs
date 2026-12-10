@@ -63,12 +63,21 @@ try {
   await page.goto(pageURL, { waitUntil: "domcontentloaded" });
 
   // Fill the declared inputs by name, so a missing input is an error about that
-  // input rather than a silent skip.
+  // input rather than a silent skip. A read-only input is not typeable by a
+  // person — the page itself (the deployment) computes and sets such values
+  // (e.g. the detail-set digest) — so the adapter sets it through the DOM the
+  // same way the deployment's own script would, and lets the form submission
+  // carry it.
   for (const [name, value] of Object.entries(values)) {
     const locator = page.locator(`form[id="${formId}"] [name="${name}"]`);
     const count = await locator.count();
     if (count !== 1) throw new Error(`form ${formId} has ${count} input(s) named ${name}, want exactly 1`);
-    await locator.fill(value);
+    const readOnly = await locator.evaluate((el) => el.readOnly === true);
+    if (readOnly) {
+      await locator.evaluate((el, v) => { el.value = v; }, value);
+    } else {
+      await locator.fill(value);
+    }
   }
 
   // Submit through the form's own submit button when the document offers one;
