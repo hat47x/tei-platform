@@ -107,7 +107,7 @@
   "internal/plugin/implementation": 3,
   "internal/plugin/implementation/builtin": 4,
   "internal/plugin/inputprofile": 4,
-  "internal/plugin/runtime": 39,
+  "internal/plugin/runtime": 50,
   "internal/plugin/transform": 15,
   "internal/query": 20,
   "internal/query/analyzer": 2,
@@ -163,6 +163,6 @@
   "internal/typemapping": 2,
   "internal/usersetting": 15,
   "internal/validation": 4,
-  "internal/workspace": 33,
+  "internal/workspace": 32,
   "internal/xeadsource": 15
 }
