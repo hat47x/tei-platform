@@ -252,7 +252,7 @@ jobs:
           test "${TEI_OAPO_CONFIRM_ISOLATED:-}" = "tei_oapo"
           log="$RUNNER_TEMP/delegation-test.log"
           go test -race -count=1 -v ./tools/reference-order-assist-provider-offline/ \
-            -run 'TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresDG12|TestPostgresDG13|TestPostgresPWF01|TestPostgresC5' | tee "$log"
+            -run 'TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresDG12|TestPostgresDG13|TestPostgresDG14|TestPostgresPWF01|TestPostgresC5' | tee "$log"
           required=(
             'TestPostgresDG01DelegationRefusesAmplification'
             'TestPostgresDG01bDelegationRefusesAnUnknownDelegator'
@@ -273,6 +273,8 @@ jobs:
             'TestPostgresDG12cRefusesAnEmptyTenantId'
             'TestPostgresDG13RefusalAuditCarriesTheDeclaredScopes'
             'TestPostgresDG13bRefusalAuditDistinguishesEmptyFromMissing'
+            'TestPostgresDG14DelegationAuditReadsThePrincipalTrail'
+            'TestPostgresDG14bRefusesAnEmptyPrincipal'
             'TestPostgresPWF01ApprovalPinnedToQuoteDigest'
           )
           for name in "${required[@]}"; do

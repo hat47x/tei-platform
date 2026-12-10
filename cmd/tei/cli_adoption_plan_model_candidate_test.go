@@ -119,10 +119,10 @@ func TestAdoptionPlanModelCandidateReportsTheProjectionPerObservedTable(t *testi
 	if report.Database != "sales_core" {
 		t.Fatalf("database=%q", report.Database)
 	}
-	// The provenance is the projection's own, and it names a live introspection
-	// honestly: the snapshot was read from a real database by this test.
-	if report.Provenance.Source == "" {
-		t.Fatal("the report carries no provenance")
+	// The earlier catalog read used a real database, but this command reads
+	// the saved file. It must not claim to have performed a live introspection.
+	if report.Provenance.Source != "saved-schema-snapshot" {
+		t.Fatalf("provenance source=%q, want saved-schema-snapshot", report.Provenance.Source)
 	}
 	if len(report.Tables) != 2 {
 		t.Fatalf("tables=%d, want 2", len(report.Tables))
