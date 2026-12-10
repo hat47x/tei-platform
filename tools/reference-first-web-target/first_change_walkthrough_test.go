@@ -123,7 +123,7 @@ func TestFirstChangeWorkspaceCopyStopsOnSetupFailure(t *testing.T) {
 	block := strings.SplitN(blocks[1], "\n```", 2)[0]
 	for _, tc := range []struct {
 		name, mktemp, cp string
-		wantCopy bool
+		wantCopy         bool
 	}{
 		{"mktemp fails", "exit 73\n", "exit 0\n", false},
 		{"mktemp returns empty", "exit 0\n", "exit 0\n", false},
