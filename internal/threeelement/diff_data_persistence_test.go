@@ -139,3 +139,42 @@ func TestDataPersistenceComparisonPreservesObservationBoundary(t *testing.T) {
 		t.Fatalf("observation metadata or empty declarations became a structural change: %+v", diff)
 	}
 }
+
+// Test the summary against independently specified changes: nil and an empty
+// composite key are equivalent, but actual key members remain significant.
+func TestDataChangeSummaryIgnoresEmptyCompositeKeyRepresentation(t *testing.T) {
+	base := DataElement{ID: "order", Name: "Order", Table: "orders"}
+	for _, reverse := range []bool{false, true} {
+		before, after := base, base
+		after.Table = "orders_v2"
+		if reverse {
+			before.CompositeKey = []string{}
+		} else {
+			after.CompositeKey = []string{}
+		}
+		left := mergeFixture(withData(before))
+		right := mergeFixture(withData(after))
+		diff := DiffModels(left, right)
+		if len(diff.Changed) != 1 || diff.Changed[0].Before != "table=orders" ||
+			diff.Changed[0].After != "table=orders_v2" {
+			t.Fatalf("empty key representation obscured table change: %+v", diff)
+		}
+		after.Table = before.Table
+		right = mergeFixture(withData(after))
+		if ModelFingerprint(left) != ModelFingerprint(right) {
+			t.Fatal("empty key representation changed the structural fingerprint")
+		}
+		if diff := DiffModels(left, right); len(diff.Changed)+len(diff.Added)+len(diff.Removed) != 0 {
+			t.Fatalf("empty key representation became a change: %+v", diff)
+		}
+	}
+
+	before, after := base, base
+	before.CompositeKey = []string{"a"}
+	after.CompositeKey = []string{"b"}
+	diff := DiffModels(mergeFixture(withData(before)), mergeFixture(withData(after)))
+	if len(diff.Changed) != 1 || diff.Changed[0].Before != `compositeKey=["a"]` ||
+		diff.Changed[0].After != `compositeKey=["b"]` {
+		t.Fatalf("actual key change was not reported: %+v", diff)
+	}
+}
