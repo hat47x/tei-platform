@@ -107,8 +107,8 @@ func TestMalformedRulesAreStillReported(t *testing.T) {
 
 func TestDateRuleOptionsArePartOfRedundancy(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		kind semantic.ValidationKind
+		name   string
+		kind   semantic.ValidationKind
 		change func(*semantic.Validation)
 	}{
 		{"not-after if present", semantic.ValidationNotAfter, func(r *semantic.Validation) { r.IfPresent = true }},
