@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/codegen/record"
 	"tei/internal/plugin"
 )
 
@@ -128,8 +129,16 @@ func TestPluginLockOutRejectsAStaleUpdateSnapshot(t *testing.T) {
 			}
 			// Another writer has already committed before this attempt
 			// finishes resolving the Workspace and reserves its write.
-			newer := []byte(`{"formatVersion":4,"environments":[],"extension":{"edition":2}}`)
-			if err := root.WriteFile(defaultWorkspaceLockPath, newer, 0o644); err != nil {
+			pin := plugin.LockedGenerationInput{
+				Kind: plugin.GenerationInputGeneratorExecutable, ID: "test-generator/linux/amd64",
+				Version: "1.0.0", Digest: record.Fingerprint([]byte("new executable")),
+			}
+			committed, err := writeWorkspacePluginLock(root, observed, plugin.Catalog{}, nil, &pin)
+			if err != nil || !slices.Equal(committed.GenerationInputs, []plugin.LockedGenerationInput{pin}) {
+				t.Fatalf("preceding update did not save the pin: %+v, %v", committed, err)
+			}
+			newer, err := readWorkspacePluginLock(root)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := writeWorkspacePluginLock(root, observed, plugin.Catalog{}, nil, nil); err == nil ||

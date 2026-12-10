@@ -176,7 +176,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if language == "" {
 		language = "go"
 	}
-	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language])
+	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
 	}

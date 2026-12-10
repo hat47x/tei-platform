@@ -129,16 +129,37 @@ func TestTargetUsesTheSharedGeneratorExecutablePin(t *testing.T) {
 				}
 			}
 			lock.Environments = []plugin.EnvironmentLock{{Environment: "runtime-only"}}
+			unrelatedPin := lock.GenerationInputs[0]
+			unrelatedPin.ID = target.generator + "/test-os/" + runtime.GOARCH
+			unrelatedPin.Digest = secondDigest
+			lock.GenerationInputs = append(lock.GenerationInputs, unrelatedPin)
 			writeLock()
 			after := filepath.Join(root, "after-runtime-change")
 			run(first, after, 0, "")
 			if !maps.Equal(before, snapshot(after)) {
-				t.Fatal("Runtime-only change altered the publication")
+				t.Fatal("Runtime and unrelated pin changes altered the publication")
 			}
 			lock.GenerationInputs[0].Version = "9.0.0"
 			writeLock()
 			run(first, fresh, 2, "version differs")
-			lock.GenerationInputs = nil
+			if target.name == "c" {
+				lock.Environments = nil
+				lock.GenerationInputs = lock.GenerationInputs[:1]
+				lock.GenerationInputs[0].Version = want.Version
+				lock.GenerationInputs[0].ID = target.generator
+				writeLock()
+				run(first, fresh, 2, "has no platform")
+				run(first, published, 2, "has no platform")
+				if _, err := os.Lstat(fresh); !os.IsNotExist(err) || !maps.Equal(before, snapshot(published)) {
+					t.Fatalf("an unmigrated lock changed a publication: %v", err)
+				}
+				legacy := filepath.Join(root, "legacy")
+				if out, code := runCLIProcess(t, first, "target", "-target", "c", "-workspace", workspace,
+					"-out", legacy, "-no-checkout", "-generator-lock", lockPath); code != 0 {
+					t.Fatalf("explicit legacy lock exit %d: %s", code, out)
+				}
+			}
+			lock.GenerationInputs = []plugin.LockedGenerationInput{unrelatedPin}
 			writeLock()
 			unpinned := filepath.Join(root, "unpinned")
 			run(first, unpinned, 0, "")
@@ -147,6 +168,14 @@ func TestTargetUsesTheSharedGeneratorExecutablePin(t *testing.T) {
 			}
 			if bytes.Contains([]byte(snapshot(unpinned)["input-record.json"]), []byte("generator-executable:")) {
 				t.Fatal("unpinned output records an executable")
+			}
+			if err := os.WriteFile(lockPath, []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			run(first, fresh, 2, "")
+			run(first, published, 2, "")
+			if _, err := os.Lstat(fresh); !os.IsNotExist(err) || !maps.Equal(before, snapshot(published)) {
+				t.Fatalf("a malformed lock changed a publication: %v", err)
 			}
 		})
 	}
