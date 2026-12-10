@@ -77,6 +77,12 @@ var implementedStepOrder = []string{
 // RequiredOutput is the declared output the slice publishes: the summary.
 const RequiredOutput = "etl.order_summary"
 
+// ImplementedKey is the business key attribute the slice actually groups and
+// identifies rows by (OrderRow's candidate key). The declaration must name
+// exactly this key: a different key would describe a different grain, and the
+// run record would carry a plan whose identification the slice does not follow.
+const ImplementedKey = "etl.order_row.order_id"
+
 // CheckDeclaredBatchPlan reports every way the declaration disagrees with what
 // the slice implements. Each failure names the field, so a caller fixes the
 // declaration rather than guessing which condition failed.
@@ -104,18 +110,16 @@ func CheckDeclaredBatchPlan(plan DeclaredBatchPlan) error {
 		return fmt.Errorf("the declared plan %s declares concurrency %q; this slice runs one attempt per run key at a time (singleton)",
 			plan.ID, plan.Concurrency)
 	}
-	if len(plan.Key) == 0 {
-		return fmt.Errorf("the declared plan %s declares no business key, so the run cannot be identified", plan.ID)
+	if len(plan.Key) != 1 || plan.Key[0] != ImplementedKey {
+		return fmt.Errorf("the declared plan %s declares key %v; this slice identifies rows by %q, so the declaration must name exactly that key",
+			plan.ID, plan.Key, ImplementedKey)
 	}
-	found := false
-	for _, output := range plan.Outputs {
-		if output == RequiredOutput {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return fmt.Errorf("the declared plan %s does not declare the output %q this slice publishes", plan.ID, RequiredOutput)
+	// The output set must match exactly: the slice publishes only the summary,
+	// so a declaration that adds another output describes a product this run
+	// will not produce. Naming the extras keeps the refusal concrete.
+	if len(plan.Outputs) != 1 || plan.Outputs[0] != RequiredOutput {
+		return fmt.Errorf("the declared plan %s declares outputs %v; this slice publishes exactly %q, so the declaration must name exactly that output",
+			plan.ID, plan.Outputs, RequiredOutput)
 	}
 	return nil
 }

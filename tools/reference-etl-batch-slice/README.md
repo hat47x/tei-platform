@@ -88,10 +88,10 @@
 | 操作と順序（3段・この順） | 何番目の操作が何であるかを名指して拒否 |
 | `resume`（`checkpoint`であること） | `-resume`での実行は拒否（新しい実行は許す。`resume`の宣言が無い/`none`なら`batch-declaration:resume-not-declared`を記録） |
 | `concurrency`（空か`singleton`） | 他の同時実行を宣言したら拒否 |
-| `key`（業務キー） | 宣言が無ければ拒否 |
-| `output`（`etl.order_summary`を含む） | 含まなければ拒否 |
+| `key`（業務キー） | `etl.order_row.order_id`と一致しなければ拒否（粒度の違う鍵を同じ計画名で運べない） |
+| `output`（出力集合の完全一致） | `etl.order_summary`だけを宣言しなければ拒否（余分な出力は名指して拒否） |
 
-一致したときは、**宣言のID・指紋・意味revisionをrun recordへ束縛**します（`declaredPlanId`・`declaredPlanRevision`）。宣言の変更は意味revisionを変えるため、旧宣言で記録したcheckpointは再開判定で`plan-revision`不一致として拒否されます。**宣言が無いWorkspace**は従来どおり固定契約で動き、`batch-declaration:absent`を`unchecked`に残します（宣言を捏造しません）。
+突き合わせは**どのデータを読むより前**に行い、宣言不一致は実行の最初の診断になります（操作順が違いうえに変換表も壊れている入力は、宣言の拒否を返します）。一致したときは、**宣言のID・指紋・意味revisionをrun recordへ束縛**します（`declaredPlanId`・`declaredPlanRevision`）。宣言の変更は意味revisionを変えるため、旧宣言で記録したcheckpointは再開判定で`plan-revision`不一致として拒否されます。**宣言が無いWorkspace**は従来どおり固定契約で動き、`batch-declaration:absent`を`unchecked`に残します（宣言を捏造しません）。
 ## 出力（W3）
 
 - `order-summary.tsv`: 列順`customer, quantity, amount_jpy`、LF改行、金額はscale 3の十進文字列。内容で決定的。
