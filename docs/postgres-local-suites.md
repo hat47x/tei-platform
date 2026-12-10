@@ -155,6 +155,39 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 その上で、workflow の `tools/reference-first-web-target` に対する `go test -run` を実行してください。
 
+### 4.3.1 二回目の変更（既存規則の書換え）を手元で通す
+
+`TestSecondChangeGuideRewritesTheRuleEndToEnd` は、初回手順0〜4のshellを実行して
+書換え前の状態を作り、二回目の手順の書換え・`tei validate`・実PostgreSQLの再読を
+一試行で通します。初回の `TestFirstChangeGuideRunsEndToEnd` と同じDB
+（`tei_destination_order_e2e`）を使うので、DSNの確認変数も同じです。
+
+```bash
+# 1. 空のDBを作る（4.1の確認変数はこのDB名と一致させる）
+createdb tei_destination_order_e2e
+
+export TEI_WEB_READ_PG_DSN='postgres://<user>:<password>@127.0.0.1:5432/tei_destination_order_e2e?sslmode=disable'
+export TEI_WEB_READ_PG_CONFIRM_ISOLATED=tei_destination_order_e2e
+# 手順書の step 2 は ./tei view をそのまま実行するので、CLIのDSNも同じDBへ向ける。
+export TEI_VIEW_PG_DSN="$TEI_WEB_READ_PG_DSN"
+
+# 2. 手順書全体（Chromeの節は TEI_VIEW_BROWSER_BINARY が無ければSKIP）
+go test -count=1 -v -timeout 20m \
+  -run '^TestSecondChangeGuideRewritesTheRuleEndToEnd$' ./tools/reference-first-web-target
+```
+
+- **`TEI_VIEW_PG_DSN` を忘れると、step 2 の `./tei view` が
+  `TEI_VIEW_PG_DSN must be set outside the Workspace` で止まります**（試験はCLIの
+  応答をそのまま失敗として示します）。
+- `TEI_WEB_READ_PG_CONFIRM_ISOLATED` がDB名と違う場合、試験はDDLの前に拒否します。
+- 書換えのガード（未設定env・初回未了・再実行・作業途中ファイル・登録行0件/2件）は
+  この試験ではなく `TestSecondChangeGuideFailsClosed` が**DBなしで**確かめます。
+
+```bash
+go test -count=1 -v -timeout 5m \
+  -run '^TestSecondChangeGuideFailsClosed$' ./tools/reference-first-web-target
+```
+
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
 
 ### 4.6 規程ガバナンスを実DBの行から読む（オプトイン）
