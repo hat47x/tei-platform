@@ -92,9 +92,20 @@ func TestCSharpTeiFailureAxesMatchTheJavaContract(t *testing.T) {
 
 	// 実行は、生成された実行ファイルを直接呼ぶ。dotnet run は復元と再ビルドを
 	// 挟むため、ネットワークに不安がある環境では応答しなくなることがある。
-	apphost := filepath.Join(tempProject, "verify", "bin", "Debug", "net8.0", "legacy-verify.exe")
-	if _, err := os.Stat(apphost); err != nil {
-		t.Fatalf("the built apphost is missing: %v", err)
+	// apphostの綴りはOSで違う（Windowsは .exe、Linuxは拡張子なし）ので、両方を
+	// 試す。
+	var apphost string
+	for _, candidate := range []string{
+		filepath.Join(tempProject, "verify", "bin", "Debug", "net8.0", "legacy-verify.exe"),
+		filepath.Join(tempProject, "verify", "bin", "Debug", "net8.0", "legacy-verify"),
+	} {
+		if _, err := os.Stat(candidate); err == nil {
+			apphost = candidate
+			break
+		}
+	}
+	if apphost == "" {
+		t.Fatalf("the built apphost is missing under %s", filepath.Join(tempProject, "verify", "bin", "Debug", "net8.0"))
 	}
 
 	run := exec.Command(apphost)
