@@ -16,12 +16,12 @@ import (
 // screen calls Judge first; only an accepted save reaches here.
 type Store interface {
 	// Save writes the operator's value for one declared setting. The caller
-	// has already judged the save; this call applies it.
+	// has already judged the save; this call applies it. An error alone does
+	// not establish whether the write took effect.
 	Save(sheet core.CanonicalID, name string, value string) error
 	// Current returns the value the store holds for one declared setting.
-	// found is false when no row exists yet, which means the design's initial
-	// value is still the effective one. The screen shows the current value so
-	// the operator edits what is there, not what the design started with.
+	// When err is nil, found is false if no row exists. An absent row does
+	// not mean that the design's initial value is stored or effective.
 	Current(sheet core.CanonicalID, name string) (value string, found bool, err error)
 }
 
