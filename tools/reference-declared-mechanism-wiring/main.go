@@ -83,8 +83,12 @@ type function struct {
 // listPackages enumerates the module's packages with the file list the go tool
 // already filtered for the current build.
 func listPackages(root string) (map[string]packageFiles, error) {
+	// The graph must not depend on the machine that runs the tool: platform
+	// files (e.g. *_linux.go) change the file list, so the measurement pins
+	// GOOS/GOARCH to the values repository-health's runner uses.
 	cmd := exec.Command("go", "list", "-json", "./...")
 	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("go list: %w", err)
