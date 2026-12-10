@@ -188,7 +188,40 @@ func TestExecutorBindingDiagnosticsAreProduced(t *testing.T) {
 				}
 				w.ContractQueryExecutorBindings[0].Form = realization.DBExecutionFormStoredProcedure
 			},
-			code: "CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION",
+			code: "CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_EXECUTOR",
+		},
+		{
+			// A procedure realization that matches the stored-procedure binding
+			// still cannot be executed: this binary declares procedures but
+			// never runs them, so validate refuses the binding instead of
+			// leaving the refusal to the read path.
+			name: "stored-procedure binding is refused even with a matching realization",
+			mutate: func(w *ir.World) {
+				w.ContractQuerySQLRealizations = nil
+				w.ContractQueryCallableRealizations = []realization.ContractQueryCallableRealization{
+					executorBindingCallableRealization(realization.DBExecutionFormStoredProcedure),
+				}
+				w.ContractQueryExecutorBindings[0].Form = realization.DBExecutionFormStoredProcedure
+			},
+			code: "CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_EXECUTOR",
+		},
+		{
+			// The callable executor composes the database-function form for
+			// postgres only; an oracle instance cannot run it.
+			name: "database-function binding on a provider without the callable capability",
+			mutate: func(w *ir.World) {
+				w.ContractQuerySQLRealizations = nil
+				w.ContractQueryCallableRealizations = []realization.ContractQueryCallableRealization{
+					executorBindingCallableRealization(realization.DBExecutionFormDatabaseFunction),
+				}
+				w.ContractQueryExecutorBindings[0].Form = realization.DBExecutionFormDatabaseFunction
+				for i := range w.Environments {
+					for j := range w.Environments[i].Instances {
+						w.Environments[i].Instances[j].Provider = environment.ProviderOracle
+					}
+				}
+			},
+			code: "CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_EXECUTOR",
 		},
 		{
 			name: "ambiguous realization for the selected pair",
