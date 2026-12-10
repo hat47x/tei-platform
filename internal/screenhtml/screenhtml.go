@@ -47,7 +47,7 @@ textarea{font-family:ui-monospace,Menlo,Consolas,monospace}
 <h2>{{.Heading}}</h2>
 {{range .Forms}}
 <h3>{{.Heading}}</h3>
-<form method="{{.Method}}" action="{{.Action}}" id="{{.OperationID}}">
+<form method="{{.Method}}" action="{{.Action}}" id="{{.OperationID}}">{{if eq .Method "post"}}<button type="submit">送信</button>{{end}}
 {{range .Controls}}<label><span>{{.Label}}</span>{{if eq .Kind "detail-set"}}<textarea name="{{.Name}}" rows="4"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}></textarea>{{else if .Values}}<select name="{{.Name}}"{{if .Required}} required{{end}}{{if .ReadOnly}} disabled{{end}}>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{.Kind}}"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}>{{end}}</label>
 {{end}}</form>
 {{if .Outcomes}}<p class="outcomes">確定結果: {{range .Outcomes}}<code>{{.}}</code> {{end}}</p>{{end}}
