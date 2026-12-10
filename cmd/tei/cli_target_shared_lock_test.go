@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -139,6 +140,31 @@ func TestTargetUsesTheSharedGeneratorExecutablePin(t *testing.T) {
 			if !maps.Equal(before, snapshot(after)) {
 				t.Fatal("Runtime and unrelated pin changes altered the publication")
 			}
+			if out, code := runCLIProcess(t, second, "plugin-lock", "-workspace", workspace, "-out", lockPath,
+				"-pin-generator", target.name); code != 0 {
+				t.Fatalf("explicit pin update exit %d: %s", code, out)
+			}
+			var updated plugin.Lock
+			if err := json.Unmarshal(readGenerationFile(t, workspace, defaultWorkspaceLockPath), &updated); err != nil {
+				t.Fatal(err)
+			}
+			secondPin := lock.GenerationInputs[0]
+			secondPin.Digest = secondDigest
+			if !slices.Equal(updated.GenerationInputs, []plugin.LockedGenerationInput{secondPin, unrelatedPin}) {
+				t.Fatalf("explicit pin update changed the wrong inputs: %+v", updated.GenerationInputs)
+			}
+			repinned := filepath.Join(root, "repinned")
+			run(second, repinned, 0, "")
+			var repinnedInput record.InputRecord
+			if err := json.Unmarshal(readGenerationFile(t, repinned, "input-record.json"), &repinnedInput); err != nil {
+				t.Fatal(err)
+			}
+			secondInput := want
+			secondInput.Digest = secondDigest
+			if !slices.Contains(repinnedInput.ExternalInputs, secondInput) || slices.Contains(repinnedInput.ExternalInputs, want) {
+				t.Fatalf("wrong evidence after explicit pin update: %+v", repinnedInput.ExternalInputs)
+			}
+			run(first, fresh, 2, "digest differs")
 			lock.GenerationInputs[0].Version = "9.0.0"
 			writeLock()
 			run(first, fresh, 2, "version differs")
@@ -157,6 +183,21 @@ func TestTargetUsesTheSharedGeneratorExecutablePin(t *testing.T) {
 				if out, code := runCLIProcess(t, first, "target", "-target", "c", "-workspace", workspace,
 					"-out", legacy, "-no-checkout", "-generator-lock", lockPath); code != 0 {
 					t.Fatalf("explicit legacy lock exit %d: %s", code, out)
+				}
+				legacyLock := filepath.Join(root, "legacy-lock.json")
+				if err := os.WriteFile(legacyLock, readGenerationFile(t, workspace, defaultWorkspaceLockPath), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				sharedPin := secondPin
+				sharedPin.Digest = firstDigest
+				lock.GenerationInputs = []plugin.LockedGenerationInput{sharedPin}
+				writeLock()
+				if out, code := runCLIProcess(t, first, "target", "-target", "c", "-workspace", workspace,
+					"-out", fresh, "-no-checkout", "-generator-lock", legacyLock); code != 2 || !bytes.Contains(out, []byte("cannot be used together")) {
+					t.Fatalf("simultaneous shared and legacy lock exit %d: %s", code, out)
+				}
+				if _, err := os.Lstat(fresh); !os.IsNotExist(err) {
+					t.Fatalf("simultaneous lock selection changed the publication: %v", err)
 				}
 			}
 			lock.GenerationInputs = []plugin.LockedGenerationInput{unrelatedPin}
