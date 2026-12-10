@@ -85,9 +85,10 @@ type ModelCandidateTotals struct {
 // moment of the database.
 //
 // The projection is the one the plan already runs (schematosemantic.Project
-// with its default options); this package adds no second projection rule and
-// accepts no meaning.
-func BuildModelCandidate(w ir.World, observed physical.SchemaSnapshot) ModelCandidateReport {
+// with its default derivation options); source identifies how the caller obtained
+// the observation. This package adds no second projection rule and accepts no
+// meaning.
+func BuildModelCandidate(w ir.World, observed physical.SchemaSnapshot, source string) ModelCandidateReport {
 	normalized := observed.Normalize()
 	plan := Build(w, normalized)
 	byTable := map[string]TableAdoption{}
@@ -104,7 +105,9 @@ func BuildModelCandidate(w ir.World, observed physical.SchemaSnapshot) ModelCand
 		Tables:              []TableCandidate{},
 		AuthorityLimits:     append([]string(nil), modelCandidateAuthorityLimits...),
 	}
-	projection, err := schematosemantic.Project(normalized, schematosemantic.DefaultOptions())
+	opts := schematosemantic.DefaultOptions()
+	opts.Source = source
+	projection, err := schematosemantic.Project(normalized, opts)
 	if err != nil {
 		// The projection refused the snapshot. The report still exists, one row
 		// per observed table, each saying it could not be projected; a caller

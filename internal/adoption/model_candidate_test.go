@@ -26,7 +26,10 @@ func TestModelCandidateSchemaVersionIsTheWireValue(t *testing.T) {
 			PrimaryKey: []string{"customer_id"},
 		}},
 	}
-	report := adoption.BuildModelCandidate(ir.World{}, snapshot)
+	report := adoption.BuildModelCandidate(ir.World{}, snapshot, "live-introspection")
+	if report.Provenance.Source != "live-introspection" {
+		t.Fatalf("provenance source=%q, want live-introspection", report.Provenance.Source)
+	}
 	if report.SchemaVersion != adoption.ModelCandidateSchemaVersion {
 		t.Fatalf("report schemaVersion=%q, want the constant", report.SchemaVersion)
 	}
