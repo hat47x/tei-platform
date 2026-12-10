@@ -99,6 +99,9 @@ export const OPERATION_CALLS = Object.freeze({
   // write service answers EXECUTION_UNSERVICEABLE, which the panel shows as the
   // state it is rather than as a failure the caller could retry.
   execute: "main.StudioBridge.ExecuteDerivedOperation",
+  // The digest READ half: the screen asks it for the digest of the detail set
+  // the caller is looking at, and states that same digest back when saving.
+  digest: "main.StudioBridge.StoredDerivedDigest",
 });
 
 function valueOf(value) {

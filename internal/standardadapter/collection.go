@@ -33,7 +33,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"tei/internal/database/sqlgen"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -120,24 +122,32 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 			"capability %s declares detailGuard digest; the caller must state the digest of the detail set it read",
 			declaration.ID)
 	}
-	rows, ok := values["enrollments"].([]any)
-	if !ok {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
-			"collection adapter needs the replacement detail set as an array under `enrollments`; got %T", values["enrollments"])
-	}
-
 	parentData := declaration.Effect.Data
 	// The detail Data and the parent key attribute the detail rows carry are
 	// read from the parent's declared relation: a relation names its target
 	// (the detail Data) and, when declared, the key correspondence between the
 	// parent and the detail rows. Resolving both from the World keeps the
 	// adapter from guessing them by name.
-	detailData, detailFK := c.detailDataOf(parentData)
+	detailData, detailFK, detailRelation := c.detailDataOf(parentData, declaration)
 	if detailData == "" {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
 			"capability %s names no detail Data this adapter can resolve; the relation the contract derives must name it",
 			declaration.ID)
 	}
+	// The replacement set arrives under the key the contract names: the
+	// detail-set field's attribute identity IS the relation the contract
+	// derives the field from (school.course.enrollments). The digest arrives
+	// under the name the contract derives from the guard (detail_digest), the
+	// same literal both sides state.
+	set, ok := values[string(detailRelation)].([]any)
+	if !ok {
+		set, ok = values["enrollments"].([]any)
+	}
+	if !ok {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+			"collection adapter needs the replacement detail set as an array under %q; got %T", detailRelation, values[string(detailRelation)])
+	}
+	rows := set
 
 	parentMapping, err := c.mappingFor(parentData)
 	if err != nil {
@@ -211,35 +221,117 @@ func (c *CollectionAdapter) declarationOf(capability core.CanonicalID) (semantic
 // attribute on the detail side comes from that correspondence and is not
 // guessed from column names. A parent with several relations to different Data
 // is refused rather than guessed.
-func (c *CollectionAdapter) detailDataOf(parentData core.CanonicalID) (core.CanonicalID, core.CanonicalID) {
-	var found core.CanonicalID
+//
+// The detail Data is what the capability's input carries: a save_collection
+// states `input enrollment school.enrollment`, and that input's type is the
+// Data whose rows the caller replaces. The relation FROM the parent Data TO
+// that input Data is then the only one that matters - a parent can carry
+// several relations (the reference fixture's Course has enrollments and
+// roster), and the input declaration is what disambiguates them without the
+// adapter guessing. The relation's declared key correspondence names the
+// parent attribute (source) and the detail attribute (target); the detail rows
+// carry the target side. A relation with no declared correspondence keeps its
+// parent key relation-owned (the reference fixture says so), and the detail
+// side carries the parent key under the same name.
+func (c *CollectionAdapter) detailDataOf(parentData core.CanonicalID, declaration semantic.Capability) (core.CanonicalID, core.CanonicalID, core.CanonicalID) {
+	// The capability names the detail set in its inputs: the parameter whose
+	// type is not the parent Data is the set the caller replaces.
+	var detailData core.CanonicalID
+	for _, parameter := range declaration.Inputs {
+		if parameter.Type != "" && parameter.Type != core.CanonicalID(parentData) {
+			detailData = parameter.Type
+			break
+		}
+	}
+	if detailData == "" {
+		return "", "", ""
+	}
 	var fk core.CanonicalID
+	var relationID core.CanonicalID
+	var parentKeyAttribute core.CanonicalID
 	for _, namespace := range c.World.Semantics {
 		for _, data := range namespace.Data {
 			if data.ID != parentData {
 				continue
 			}
-			for _, relation := range data.Relations {
-				if found != "" && relation.Target != found {
-					return "", "" // more than one relation: ambiguous, refuse
-				}
-				if found == "" {
-					found = relation.Target
-					// The declared key correspondence names the parent
-					// attribute and the detail attribute in order; the detail
-					// side is the second one.
-					for _, key := range relation.Keys {
-						// The declared correspondence names the parent attribute
-						// (source) and the detail attribute (target); the detail
-						// rows carry the target side.
-						fk = key.TargetAttribute
-						break
+			for _, attribute := range data.Attributes {
+				for _, mapping := range c.World.Persistence {
+					if mapping.SemanticData != parentData {
+						continue
 					}
+					if len(mapping.PrimaryKey) > 0 && mapping.PrimaryKey[0] == attribute.ID {
+						parentKeyAttribute = attribute.ID
+					}
+				}
+			}
+			for _, relation := range data.Relations {
+				// Only the relation to the input's Data is the detail relation;
+				// every other relation the parent declares is someone else's.
+				if relation.Target != detailData {
+					continue
+				}
+				if fk != "" || relationID != "" {
+					return "", "", "" // two relations to the same Data: ambiguous
+				}
+				relationID = relation.ID
+				for _, key := range relation.Keys {
+					fk = key.TargetAttribute
+					break
 				}
 			}
 		}
 	}
-	return found, fk
+	if fk == "" {
+		// The parent-side relation declared no correspondence. The inverse
+		// relation on the detail Data does: the fixture's Enrollment declares
+		// `relation course to school.course one key school.enrollment.course_id
+		// -> school.course.course_id`, and the source side of that
+		// correspondence is the attribute the detail rows store.
+		for _, namespace := range c.World.Semantics {
+			for _, data := range namespace.Data {
+				if data.ID != detailData {
+					continue
+				}
+				for _, relation := range data.Relations {
+					if relation.Target != parentData {
+						continue
+					}
+					for _, key := range relation.Keys {
+						fk = key.SourceAttribute
+						break
+					}
+					if fk != "" {
+						break
+					}
+				}
+				if fk != "" {
+					break
+				}
+			}
+			if fk != "" {
+				break
+			}
+		}
+	}
+	if fk == "" && parentKeyAttribute != "" {
+		// No correspondence on either side: the last resort is the parent key
+		// attribute the detail mapping declares a column for.
+		for _, mapping := range c.World.Persistence {
+			if mapping.SemanticData != detailData {
+				continue
+			}
+			for _, column := range mapping.Columns {
+				if column.Attribute == parentKeyAttribute {
+					fk = parentKeyAttribute
+					break
+				}
+			}
+			if fk != "" {
+				break
+			}
+		}
+	}
+	return detailData, fk, relationID
 }
 
 // mappingFor is the same unique-mapping resolution the single-row Adapter uses.
@@ -318,7 +410,7 @@ func (c *CollectionAdapter) StoredDigest(ctx context.Context, capability core.Ca
 	if declaration.Effect == nil {
 		return "", fmt.Errorf("capability %s declares no effect", capability)
 	}
-	detailData, detailFK := c.detailDataOf(declaration.Effect.Data)
+	detailData, detailFK, _ := c.detailDataOf(declaration.Effect.Data, declaration)
 	if detailData == "" {
 		return "", fmt.Errorf("capability %s names no detail Data this adapter can resolve", capability)
 	}
@@ -354,7 +446,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 	if !ok {
 		return "", fmt.Errorf("the detail mapping %s has no column for the parent key %s", detail.ID, detailFK)
 	}
-	query := fmt.Sprintf(`SELECT * FROM %s WHERE %s = ? ORDER BY %s`, detail.Table, detailColumn, detailColumn)
+	query := fmt.Sprintf(`SELECT * FROM %s WHERE %s = %s ORDER BY %s`, detail.Table, detailColumn, placeholderAt(c.Dialect, 1), detailColumn)
 	rows, err := tx.QueryContext(ctx, query, parentKey)
 	if err != nil {
 		return "", fmt.Errorf("read the stored detail set: %w", err)
@@ -400,7 +492,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	if !ok {
 		return fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, detail.Table, detailColumn), parentKey); err != nil {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = %s`, detail.Table, detailColumn, placeholderAt(c.Dialect, 1)), parentKey); err != nil {
 		return fmt.Errorf("delete the stored detail set: %w", err)
 	}
 	for i, raw := range rows {
@@ -421,7 +513,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 				continue
 			}
 			columns = append(columns, column.Column)
-			placeholders = append(placeholders, "?")
+			placeholders = append(placeholders, placeholderAt(c.Dialect, len(placeholders)+1))
 			args = append(args, value)
 		}
 		if len(columns) == 0 {
@@ -434,4 +526,14 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 		}
 	}
 	return nil
+}
+
+// placeholderAt renders the n-th runtime parameter placeholder in the style the
+// dialect binds: PostgreSQL wants $1, SQLite and MySQL want ?. Writing a
+// statement in the wrong style fails at execution, not at composition.
+func placeholderAt(dialect Dialect, position int) string {
+	if dialect.PlaceholderStyle() == sqlgen.PlaceholderPositionalDollar {
+		return "$" + strconv.Itoa(position)
+	}
+	return "?"
 }
