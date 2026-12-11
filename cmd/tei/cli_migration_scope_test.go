@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const eastInst = `    database-instance sales_core.east {
@@ -62,7 +64,66 @@ func TestConnectionTargetExplicitScope(t *testing.T) {
 	if code == 0 || !strings.Contains(migrationErrorMessage(env), "MIGRATION_WEST") {
 		t.Fatalf("missing west secret must not fall back: %s", migrationErrorMessage(env))
 	}
+	// An unselected secret may be absent, but no second binding may
+	// overwrite the selected variable before the CLI reads it.
+	code, env = runMigrationApply(t, "-workspace", root, "-version", "20261211_004", "-instance", "sales_core.east")
+	if code != 0 {
+		t.Fatalf("an unset west credential blocked east: %s", migrationErrorMessage(env))
+	}
+	implicitWest := strings.Replace(westInst, "migration-credential west-secret", "", 1)
+	runtimeSecret := `    resource secret runtime -> vault.runtime inject environment "MIGRATION_EAST" refresh live
+`
+	legacySecret := `    resource secret database-credential -> development.sales_core.migration_credential inject environment "LEGACY" refresh live
+`
+	t.Run("implicit-binding-of-another-definition", func(t *testing.T) {
+		inventory := strings.ReplaceAll(implicitWest, "sales_core", "inventory")
+		implicit := strings.Replace(legacySecret, "sales_core", "inventory", 1)
+		t.Setenv("LEGACY", "postgres://inventory/shared")
+		claim := strings.Replace(eastInst, "east-secret", "database-credential", 1)
+		withInventory := func(body string) string {
+			t.Helper()
+			dir := scopeWorkspace(t, body)
+			path := filepath.Join(dir, "databases", "inventory")
+			if err := os.MkdirAll(path, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, "database.tei"), []byte("database inventory {\n    kind relational\n    ownership managed-here\n}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}
+		code, env := runMigrationApply(t, "-workspace", withInventory(inventory+claim+implicit), "-version", "20261211_004", "-instance", "sales_core.east")
+		if code == 0 || !strings.Contains(migrationErrorMessage(env), "INVALID_MIGRATION_CREDENTIAL") {
+			t.Fatal("explicit instance claimed inventory's implicit binding")
+		}
+		loaded := loadProbe(t, withInventory(inventory+eastInst+eastSecret+implicit))
+		if errs := validationErrorsOfWorkspace(loaded); len(errs) != 0 {
+			t.Fatalf("independent definitions: %v", errs)
+		}
+		envs := loaded.World.Environments
+		if target, err := resolveConnectionTarget(envs, "inventory", "inventory.west"); err != nil || target.CredentialEnvVar != "LEGACY" {
+			t.Fatal("separate implicit binding must still work")
+		}
+		if target, err := resolveConnectionTarget(envs, "sales_core", "sales_core.east"); err != nil || target.CredentialEnvVar != "MIGRATION_EAST" {
+			t.Fatal("independent explicit binding must still work")
+		}
+	})
+	for _, other := range []string{
+		strings.NewReplacer("vault.runtime", "vault.blue", "MIGRATION_EAST", "APP_RUNTIME").Replace(runtimeSecret),
+		strings.Replace(runtimeSecret, "MIGRATION_EAST", "APP_RUNTIME", 1),
+		strings.Replace(runtimeSecret, "inject environment", "inject file", 1),
+	} {
+		code, env = runMigrationApply(t, "-workspace", scopeWorkspace(t, eastInst+eastSecret+other), "-version", "20261211_004", "-instance", "sales_core.east")
+		if code != 0 {
+			t.Fatalf("unrelated binding blocked east: %s", migrationErrorMessage(env))
+		}
+	}
 	for _, tc := range []struct{ name, body, reason string }{
+		{"mixed-siblings", eastInst + implicitWest + eastSecret + legacySecret, "INVALID_MIGRATION_CREDENTIAL"},
+		{"mixed-reverse-order", implicitWest + eastInst + legacySecret + eastSecret, "INVALID_MIGRATION_CREDENTIAL"},
+		{"runtime-overwrites-selected", eastInst + eastSecret + runtimeSecret, "INVALID_MIGRATION_CREDENTIAL"},
+		{"runtime-first", eastInst + runtimeSecret + eastSecret, "INVALID_MIGRATION_CREDENTIAL"},
+		{"runtime-case-alias", eastInst + eastSecret + strings.Replace(runtimeSecret, "MIGRATION_EAST", "migration_east", 1), "INVALID_MIGRATION_CREDENTIAL"},
 		{"missing", eastInst + westInst + eastSecret, "INVALID_MIGRATION_CREDENTIAL"},
 		{"shared-scope", eastInst + strings.Replace(westInst, "west-secret", "east-secret", 1) + eastSecret, "INVALID_MIGRATION_CREDENTIAL"},
 		{"shared-variable", eastInst + westInst + eastSecret + strings.Replace(westSecret, "MIGRATION_WEST", "MIGRATION_EAST", 1), "INVALID_MIGRATION_CREDENTIAL"},
@@ -137,5 +198,54 @@ func TestDeclaredSameNameTwoServers(t *testing.T) {
 			t.Fatalf("%s apply failed: %s", side, migrationErrorMessage(env))
 		}
 		check(side == "east", true)
+	}
+}
+
+// The selected DSN intentionally omits a password. An unselected secret
+// assigned to PGPASSWORD would otherwise become the selected password.
+func TestConnectionTargetDriverInputs(t *testing.T) {
+	t.Setenv("MIGRATION_EAST", "postgres://test@127.0.0.1:5432/shared?sslmode=disable")
+	t.Setenv("PGPASSWORD", "unselected-marker")
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGPASSFILE", filepath.Join(t.TempDir(), "absent"))
+	root := scopeWorkspace(t, eastInst+westInst+eastSecret+strings.Replace(westSecret, "MIGRATION_WEST", "PGPASSWORD", 1))
+	envs := loadProbe(t, root).World.Environments
+	target, err := resolveConnectionTarget(envs, "sales_core", "sales_core.east")
+	if err == nil {
+		config, parseErr := pgx.ParseConfig(target.DSN)
+		if parseErr == nil && config.Password == "unselected-marker" {
+			t.Fatal("pgx inherited the unselected password")
+		}
+		t.Fatal("reserved driver input reached the driver")
+	}
+	if !strings.Contains(err.Error(), "PGPASSWORD") || strings.Contains(err.Error(), "unselected-marker") {
+		t.Fatal("must identify the reserved variable without its value")
+	}
+	for _, name := range []string{"PGHOST", "pgport", "PGDATABASE", "PGSERVICE", "PGPASSFILE", "PGSSLPASSWORD", "PGOPTIONS", "APPDATA"} {
+		envs[0].ResourceBindings[1].SecretTarget = name
+		if _, err := resolveConnectionTarget(envs, "sales_core", "sales_core.east"); err == nil {
+			t.Errorf("accepted driver input %s", name)
+		}
+	}
+}
+
+func TestConnectionTargetAcrossEnvironments(t *testing.T) {
+	root := scopeWorkspace(t, eastInst+eastSecret)
+	writeStagingEnvironment(t, root)
+	t.Setenv("MIGRATION_EAST", "postgres://east/shared")
+	t.Setenv("TEI_DATABASE_CREDENTIAL_STAGING", "postgres://staging/shared")
+	envs := loadProbe(t, root).World.Environments
+	for i := range envs {
+		if envs[i].ID == "staging" {
+			envs[i].ResourceBindings[0].SecretTarget = "MIGRATION_EAST"
+		}
+	}
+	for range 2 {
+		for _, id := range []string{"sales_core.east", "sales_core.staging"} {
+			if target, err := resolveConnectionTarget(envs, "sales_core", id); err == nil || target.DSN != "" || !strings.Contains(err.Error(), "MIGRATION_EAST") {
+				t.Errorf("shared variable accepted for %s", id)
+			}
+		}
+		envs[0], envs[1] = envs[1], envs[0]
 	}
 }
