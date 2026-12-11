@@ -11,7 +11,7 @@
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
       "surfaceRule": "tei.operation-surface/standard-crud/v3",
       "worldFingerprint": "sha256:d5ff358d661bde482117d6cd2edb09031ff3c36b810a2d5dbd1dfd95cb876f66",
-      "modelRevision": "sha256:835248dd935a24198e9868cf3ad92e1734d057a780cb8eb542c7a7a04341f8ff",
+      "modelRevision": "sha256:cca402e2379e9434c9860b470aa1082fdc0baa6407aedc94f1634542f6fb6d51",
       "workspace": {
         "name": "tei_reference",
         "formatVersion": 1,
