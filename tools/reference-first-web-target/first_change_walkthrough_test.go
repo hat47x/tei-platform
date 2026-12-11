@@ -68,7 +68,20 @@ func TestFirstChangeWalkthroughWebUsesEditedWorkspace(t *testing.T) {
 	if len(parts) != 2 {
 		t.Fatal("Web walkthrough step 5 was not found")
 	}
-	webStep := strings.SplitN(parts[1], "## まだできないこと", 2)[0]
+	sections := strings.SplitN(parts[1], "## 補足　参照フォームで認証と一意性を確かめる", 2)
+	if len(sections) != 2 || strings.Contains(sections[0], "tools/") {
+		t.Fatal("step 5 must run independently of the reference form")
+	}
+	for _, required := range []string{
+		`./tei target -workspace "$TEI_FIRST_WORKSPACE"`, "-build", "-reader sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-rule sales.order_line.quantity_positive", "-rule sales.order_line.unit_price_positive",
+		`export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"`, "TEI_TARGET_ADDR=127.0.0.1:8080", `"$work/app" -serve`,
+	} {
+		if !strings.Contains(sections[0], required) {
+			t.Errorf("generated screen step omitted %q", required)
+		}
+	}
+	webStep := strings.SplitN(sections[1], "## 6.", 2)[0]
 	for _, required := range []string{
 		"export TEI_WEB_READ_PG_DSN=",
 		`-workspace "$TEI_FIRST_WORKSPACE" -application order_entry`,
