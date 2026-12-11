@@ -73,7 +73,7 @@ func resolveConnectionTarget(environments []environment.Environment, versionData
 }
 
 func connectionTargetFor(environments []environment.Environment, env environment.Environment, instance environment.DatabaseInstance) (ConnectionTarget, error) {
-	credential, err := env.MigrationCredential(instance)
+	credential, err := environment.ResolveMigrationCredential(env, instance)
 	if err != nil {
 		return ConnectionTarget{}, err
 	}
