@@ -214,6 +214,7 @@ on:
       - 'cmd/tei/row_scoped_operator_pg_test.go'
       - 'cmd/tei/destination_data_form_independent_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_postgres.go'
+      - 'cmd/tei/cli_identity_collision_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_postgres_test.go'
       - 'tools/reference-first-web-target/read_scenario_page_postgres_test.go'
       - 'tools/reference-first-web-target/first_change_walkthrough_test.go'
