@@ -48,8 +48,8 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		"CREATE SCHEMA " + schema,
 		"CREATE TABLE " + schema + ".customer (customer_id bigint PRIMARY KEY, name text NOT NULL)",
 		"INSERT INTO " + schema + ".customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace')",
-		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $",
-		"CREATE PROCEDURE " + schema + ".read_customer(p_customer_id bigint) LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'procedure must not execute'; END; $",
+		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $$",
+		"CREATE PROCEDURE " + schema + ".read_customer(p_customer_id bigint) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'procedure must not execute'; END; $$",
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("cannot prepare the db-measure fixture: %v", err)
