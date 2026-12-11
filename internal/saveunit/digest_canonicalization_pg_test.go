@@ -3,6 +3,7 @@ package saveunit_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -134,6 +135,65 @@ func (w irSemanticWorld) Semantics() []semantic.Namespace { return w.world.Seman
 //	  TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e \
 //	  go test ./internal/saveunit -run TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet -v
 func TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet(t *testing.T) {
+	db, world, adapter, store := canonicalizationFixture(t)
+	_, _ = db, world
+	ctx := context.Background()
+
+	studioRead, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the digest through the collection adapter: %v", err)
+	}
+
+	ref := saveunit.DetailSetRef{
+		Relation:  "school.course.enrollments",
+		Target:    "school.enrollment",
+		Parent:    "school.course",
+		ParentKey: "course_id=1",
+	}
+	saveunitWrite, err := store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("read the digest through the generic store: %v", err)
+	}
+
+	// Each half is stable across repeated reads: the difference below is the
+	// canonicalization, not read noise.
+	studioReadAgain, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("re-read the digest through the collection adapter: %v", err)
+	}
+	if studioReadAgain != studioRead {
+		t.Fatalf("the collection adapter's digest is not stable: %q then %q", studioRead, studioReadAgain)
+	}
+	saveunitWriteAgain, err := store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("re-read the digest through the generic store: %v", err)
+	}
+	if saveunitWriteAgain != saveunitWrite {
+		t.Fatalf("the generic store's digest is not stable: %q then %q", saveunitWrite, saveunitWriteAgain)
+	}
+
+	if studioRead == "" || saveunitWrite == "" {
+		t.Fatalf("a half returned no digest: adapter=%q store=%q", studioRead, saveunitWrite)
+	}
+	// The measured divergence: the same stored rows, two different digests.
+	if studioRead == saveunitWrite {
+		t.Fatalf("the two halves agree (%q); the divergence #8359 records no longer holds", studioRead)
+	}
+	if !strings.HasPrefix(saveunitWrite, "sha256:") {
+		t.Fatalf("the generic store's digest lost its prefix: %q", saveunitWrite)
+	}
+	if strings.HasPrefix(studioRead, "sha256:") {
+		t.Fatalf("the collection adapter's digest grew the generic prefix: %q", studioRead)
+	}
+	t.Logf("measured divergence: collection adapter (Studio read) = %s; generic store (saveunit write) = %s", studioRead, saveunitWrite)
+}
+
+// canonicalizationFixture gates on the disposable database, builds the shared
+// real tables and seed, and composes BOTH digest halves over the same
+// declarations. Both canonicalization tests run over this one fixture so the
+// measured values describe the same stored rows.
+func canonicalizationFixture(t *testing.T) (*sql.DB, ir.World, *standardadapter.CollectionAdapter, *saveunit.PostgresStore) {
+	t.Helper()
 	dsn := os.Getenv("TEI_SAVEUNIT_PG_DSN")
 	if dsn == "" {
 		t.Skip("real PostgreSQL evidence unavailable: TEI_SAVEUNIT_PG_DSN unset")
@@ -180,17 +240,10 @@ func TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet(t *testing.T
 		}
 	}
 
-	// The read half: the resolver the Studio digest entrance delegates to.
 	adapter, err := standardadapter.NewCollection(world, db, standardadapter.PostgresDialect(), "school_core")
 	if err != nil {
 		t.Fatalf("compose the collection adapter: %v", err)
 	}
-	studioRead, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
-	if err != nil {
-		t.Fatalf("read the digest through the collection adapter: %v", err)
-	}
-
-	// The write half: what the generic Saver compares inside its transaction.
 	store, err := saveunit.NewPostgresStore(db, irSemanticWorld{world: world}, []saveunit.PostgresStoreMapping{
 		{
 			Mapping: world.Persistence[0],
@@ -204,46 +257,102 @@ func TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet(t *testing.T
 	if err != nil {
 		t.Fatalf("build the generic store: %v", err)
 	}
+	return db, world, adapter, store
+}
+
+// TestAStatedStudioDigestConflictsThroughTheGenericSavePath fixes the
+// consequence the divergence implies: a digest read through the Studio read
+// entrance, stated back through the generic save path, is refused as
+// SAVE_DETAIL_DIGEST_CONFLICT even when the detail set has not moved —
+// because the two halves canonicalize the rows differently. The control save
+// with the generic store's own digest applies. This is the cross-pairing
+// #8359 asks the Owner to resolve.
+//
+//	TEI_SAVEUNIT_PG_DSN='postgres://.../tei_saveunit_e2e?sslmode=disable' \
+//	  TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e \
+//	  go test ./internal/saveunit -run TestAStatedStudioDigestConflictsThroughTheGenericSavePath -v
+func TestAStatedStudioDigestConflictsThroughTheGenericSavePath(t *testing.T) {
+	db, world, adapter, store := canonicalizationFixture(t)
+	ctx := context.Background()
+
+	saver := saveunit.NewSaver(
+		saveunit.WithStore(store),
+		saveunit.WithUnitOfWork(store.UnitOfWork()),
+	)
+
+	// A child the control save adds; the key names the row so the save unit
+	// says what it means without naming any table or column.
+	statedChild := func(id, student string) saveunit.EntityChange {
+		return saveunit.EntityChange{
+			Data: "school.enrollment", Kind: saveunit.ChangeKindCreate,
+			Key: "enrollment_id=" + id,
+			Fields: saveunit.PatchSet{
+				"school.enrollment.course_id":  {Value: ptr("1")},
+				"school.enrollment.student_id": {Value: ptr(student)},
+				"school.enrollment.status":     {Value: ptr("active")},
+			},
+		}
+	}
+	guardedUnit := func(digest string, child saveunit.EntityChange) *saveunit.SaveUnit {
+		return &saveunit.SaveUnit{
+			Application: "roster",
+			Pattern:     "roster.course_roster",
+			World:       irSemanticWorld{world: world},
+			Changes: []saveunit.EntityChange{{
+				Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
+				Fields: saveunit.PatchSet{"school.course.course_name": {Value: ptr("Algebra I")}},
+				Relations: []saveunit.RelationChange{{
+					Relation: "school.course.enrollments", Target: "school.enrollment",
+					Kind:                 saveunit.ChangeKindUpdate,
+					Children:             []saveunit.EntityChange{child},
+					ExpectedDetailDigest: digest,
+				}},
+			}},
+		}
+	}
+
+	// Control: the generic store's own digest states cleanly.
 	ref := saveunit.DetailSetRef{
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
 		ParentKey: "course_id=1",
 	}
-	saveunitWrite, err := store.ReadDetailDigest(ctx, ref)
+	ownDigest, err := store.ReadDetailDigest(ctx, ref)
 	if err != nil {
-		t.Fatalf("read the digest through the generic store: %v", err)
+		t.Fatalf("read the generic digest: %v", err)
+	}
+	if _, err := saver.Save(ctx, guardedUnit(ownDigest, statedChild("21", "s21"))); err != nil {
+		t.Fatalf("a save stating the generic store's own digest was refused: %v", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `select count(*) from public.canon_enrollments where enrollment_id = 21`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("the control save did not write its row: count=%d err=%v", count, err)
 	}
 
-	// Each half is stable across repeated reads: the difference below is the
-	// canonicalization, not read noise.
-	studioReadAgain, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	// The consequence: a FRESH Studio read of the now-current set is still
+	// refused, because the halves canonicalize differently — the conflict is
+	// the pairing, not a stale value.
+	studioDigest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
 	if err != nil {
-		t.Fatalf("re-read the digest through the collection adapter: %v", err)
+		t.Fatalf("read the digest through the collection adapter: %v", err)
 	}
-	if studioReadAgain != studioRead {
-		t.Fatalf("the collection adapter's digest is not stable: %q then %q", studioRead, studioReadAgain)
+	if studioDigest == ownDigest {
+		t.Fatalf("the halves agree (%q); the divergence #8359 records no longer holds", studioDigest)
 	}
-	saveunitWriteAgain, err := store.ReadDetailDigest(ctx, ref)
-	if err != nil {
-		t.Fatalf("re-read the digest through the generic store: %v", err)
+	_, saveErr := saver.Save(ctx, guardedUnit(studioDigest, statedChild("22", "s22")))
+	if saveErr == nil {
+		t.Fatal("a stated Studio digest was accepted by the generic save path")
 	}
-	if saveunitWriteAgain != saveunitWrite {
-		t.Fatalf("the generic store's digest is not stable: %q then %q", saveunitWrite, saveunitWriteAgain)
+	var code string
+	var se *saveunit.SaveError
+	if errors.As(saveErr, &se) {
+		code = se.Code
 	}
-
-	if studioRead == "" || saveunitWrite == "" {
-		t.Fatalf("a half returned no digest: adapter=%q store=%q", studioRead, saveunitWrite)
+	if code != "SAVE_DETAIL_DIGEST_CONFLICT" {
+		t.Fatalf("the stated Studio digest error code=%q (err=%v), want SAVE_DETAIL_DIGEST_CONFLICT", code, saveErr)
 	}
-	// The measured divergence: the same stored rows, two different digests.
-	if studioRead == saveunitWrite {
-		t.Fatalf("the two halves agree (%q); the divergence #8359 records no longer holds", studioRead)
+	if err := db.QueryRowContext(ctx, `select count(*) from public.canon_enrollments where enrollment_id = 22`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("the refused cross-pairing save wrote a row: count=%d err=%v", count, err)
 	}
-	if !strings.HasPrefix(saveunitWrite, "sha256:") {
-		t.Fatalf("the generic store's digest lost its prefix: %q", saveunitWrite)
-	}
-	if strings.HasPrefix(studioRead, "sha256:") {
-		t.Fatalf("the collection adapter's digest grew the generic prefix: %q", studioRead)
-	}
-	t.Logf("measured divergence: collection adapter (Studio read) = %s; generic store (saveunit write) = %s", studioRead, saveunitWrite)
 }
