@@ -904,6 +904,21 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 				return m, err
 			}
 			m.Parents = append(m.Parents, v.Text)
+		case "based-on":
+			// The observation fingerprint the version was planned against, as
+			// `based-on "sha256:..."`. The apply compares it with the
+			// database just before running the version (ADR-0049, decision 3).
+			// A version a person wrote by hand carries no based-on, and the
+			// apply skips the drift check for it — every other check stays.
+			_, _ = p.next()
+			v, err := p.expect(TokenString)
+			if err != nil {
+				return m, err
+			}
+			if !strings.HasPrefix(v.Text, "sha256:") {
+				return m, p.errAt(v, `based-on carries an observation fingerprint, which starts with "sha256:"`)
+			}
+			m.BasedOnActualFingerprint = v.Text
 		case "recovery":
 			_, _ = p.next()
 			v, err := p.expect(TokenIdent)
@@ -956,10 +971,12 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 				return m, p.errAt(t, err.Error())
 			}
 			// A verify step may declare the row count it compares against with
-			// `expect <count>`. The clause is optional so every Source that
-			// parsed before still parses; a verify step without it is refused
-			// when it would be checked (migration.ValidateVerifySteps and the
-			// apply boundary), rather than being compared against zero.
+			// `expect <count>`, or declare the violation-rows form with
+			// `violations` (a returned row is the violation). The clause is
+			// optional so every Source that parsed before still parses; a
+			// verify step without any declaration is refused when it would be
+			// checked (migration.ValidateVerifySteps and the apply boundary),
+			// rather than being compared against zero.
 			description := ""
 			if kindTok == "verify" {
 				next, err := p.peek()
@@ -976,6 +993,11 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 					if err != nil {
 						return m, p.errAt(countTok, err.Error())
 					}
+				} else if next.Text == migration.ViolationRowsDeclaration {
+					// The two declarations are exclusive: one compares a
+					// number, the other asks whether anything came back.
+					_, _ = p.next()
+					description = migration.ViolationRowsDeclaration
 				}
 			}
 			if _, err := p.expect(TokenLBrace); err != nil {

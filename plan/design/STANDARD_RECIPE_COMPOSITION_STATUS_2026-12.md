@@ -220,6 +220,8 @@ go test ./cmd/tei -run TestRecipesCommand -count=1
 
 **この観測が示すのは「宣言の組が変われば投影が変わる」ことだけである。** `usable` は実行可否ではなく、足した表名・列名は合成であり、実DB・実Provider・画面・Ownerの意味受理は未検証のままである。記録と再現手順は[宣言一つで機能が一つ増えることの実測](../evidence/RECIPE_ONE_DECLARATION_DELTA_2026-12-03/README.md)、機械で固定した同じ観測は `TestStandardRecipesOneDeclarationBuysOneFunction` にある。
 
+**追記（2026-12-11）: 初回利用者の手順書が使う Workspace 自体での同じ主張。** 上の観測は補助Application（`repair_intake`）のフィルタ付き読みで、差分は最小（0→1構成・2操作）である。手順書 [`docs/first-change.md`](../../docs/first-change.md) が編集する `reference/workspace` を**フィルタなし**で読むと、規則v7は未解決3件・提案2件・衝突2件を返し、rank 1 の提案（`customer.customer` の persistence、where `master_data`）が `order_entry` と `repair_intake` の二つの宣言を同時に解消する。その一枚を足すと構成は 2→4、未解決は 3→1、提案は 2→1 になり、`customer.customer` は二つのApplicationで `usable`（各 `list`・`read`）になる。衝突2件は報告のままで、宣言は衝突を選ばない。**一つの宣言が二つのApplicationへ同時に機能を増やす**ことを、手順書のWorkspaceで実測した。記録は[手順書が使う Workspace で、一つの宣言が何を買うかの実測](../evidence/RECIPES_JOURNEY_WORKSPACE_DELTA_2026-12-11/README.md)。機械で固定した観測は `internal/operations/recipe_journey_workspace_test.go`・`cmd/tei/cli_recipes_test.go`（`journey_workspace_whole`）・`internal/studiohost/recipe_view_journey_workspace_test.go`（投影・実CLI・Studioホスト経路の3層）。宣言を足す操作（Recipeの適用）は #5862 の担当で、本投影は適用しない。
+
 ## 追記（2026-12-10）: Studio側の読み取り専用表示の鎖が揃った
 
 本投影を CLI の外から読む Studio 側の鎖が、実ブラウザーでの表示確認まで揃った。どれも本投影の読み取りであって、実行許可・生成・業務優先の決定を加えない。

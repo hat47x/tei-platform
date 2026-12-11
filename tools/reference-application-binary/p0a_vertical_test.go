@@ -131,8 +131,11 @@ func TestP0AStageGenerate(t *testing.T) {
 	if !strings.Contains(src, "func applyMigrations(") {
 		t.Errorf("migrations.go missing applyMigrations entrypoint")
 	}
-	if !strings.Contains(src, "applyMigration"+p0aMigrationID+"(") {
-		t.Errorf("migrations.go missing call to applyMigration%s", p0aMigrationID)
+	if !strings.Contains(src, "func migrateHint(") {
+		t.Errorf("migrations.go missing the migrate hint that keeps normal operations from migrating implicitly")
+	}
+	if !strings.Contains(src, "migrationHistoryTable") {
+		t.Errorf("migrations.go missing the history table the migrate subcommand records into")
 	}
 	if !strings.Contains(src, "CREATE INDEX orders_customer_idx") {
 		t.Errorf("migrations.go missing schema SQL first line")
