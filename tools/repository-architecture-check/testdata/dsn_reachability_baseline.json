@@ -4,18 +4,6 @@
   "scope": "DSN ゲート試験のうち、PostgreSQL DSN を設定するどのワークフローからも到達できないもの（-run は正規表現として評価、パッケージ全体実行も数える）。新規の未到達は落ち、ここから消えたものも落ちる（縮むことだけ許す）。",
   "gaps": [
     {
-      "package": "internal/command",
-      "test": "TestThePostgresExecutorRefusesADuplicateCandidateKey"
-    },
-    {
-      "package": "internal/command",
-      "test": "TestThePostgresExecutorRefusesAnImmutableChange"
-    },
-    {
-      "package": "internal/command",
-      "test": "TestThePostgresExecutorRefusesAnOutOfDomainValue"
-    },
-    {
       "package": "internal/driver/queryruntime/postgres",
       "test": "TestObserveAcquisitionLocksBeforeObserving"
     },
