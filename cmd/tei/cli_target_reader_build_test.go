@@ -118,16 +118,21 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 			if output, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("rebuild the published Reader: %v\n%s", err, output)
 			}
-			info, err := buildinfo.ReadFile(rebuilt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, dep := range info.Deps {
-				if dep.Path == "github.com/jackc/pgx/v5" && dep.Version == "v5.9.2" && dep.Replace == nil {
-					return
+			for _, executable := range []string{binaryPath, rebuilt} {
+				info, err := buildinfo.ReadFile(executable)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, dep := range info.Deps {
+					if dep.Path == "github.com/jackc/pgx/v5" && dep.Version == "v5.9.2" && dep.Replace == nil {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("%s does not use the expected PostgreSQL driver", executable)
 				}
 			}
-			t.Fatal("generated reader does not use the expected PostgreSQL driver")
 		})
 	}
 }
