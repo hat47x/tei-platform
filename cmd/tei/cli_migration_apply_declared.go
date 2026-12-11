@@ -8,7 +8,8 @@ import (
 	"io"
 	"strings"
 
-	"tei/internal/core"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"tei/internal/database/migration"
 	"tei/internal/database/providers/postgres"
 	"tei/internal/environment"
@@ -82,15 +83,14 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	if strings.TrimSpace(target.DSN) == "" {
 		return resultInvalidArgument(out, "migration-apply", "the resolved connection is empty; set the credential the environment injects")
 	}
-	conn, err := sql.Open("pgx", target.DSN)
-	if err != nil {
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed,
-			fmt.Errorf("connect: %w", err)), 1)
+	config, err := pgx.ParseConfig(target.DSN)
+	if err != nil || config.Database == "" {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, errors.New("connect: invalid migration credential or missing database name")), 1)
 	}
+	conn := stdlib.OpenDB(*config)
 	defer conn.Close()
 	if err := conn.PingContext(context.Background()); err != nil {
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed,
-			fmt.Errorf("connect: %w", err)), 1)
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, errors.New("connect: cannot reach the configured migration database")), 1)
 	}
 	// One transaction carries everything the ADR orders before the statements:
 	// the advisory lock serializes concurrent applies, the history re-read
@@ -100,13 +100,9 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	//
 	// The observation inside the transaction sees the database through the
 	// same introspection the plan's based-on came from.
-	instance := environment.DatabaseInstance{
-		ID:         core.MustCanonicalID(string(environment.ProviderPostgres)),
-		Definition: core.MustCanonicalID(string(environment.ProviderPostgres)),
-		Provider:   environment.ProviderPostgres,
-	}
+	instance := target.Instance
 	scopeRefused := errors.New("migration requires destructive consent")
-	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, conn, target.DSN,
+	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, conn, target.DSN, config.Database,
 		func(ctx context.Context, tx *sql.Tx, historyInTx migration.HistorySnapshot) error {
 			// A preceding migration may have populated the database while we waited.
 			if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {

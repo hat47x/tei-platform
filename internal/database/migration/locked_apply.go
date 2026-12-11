@@ -36,7 +36,7 @@ type PrepareFunc func(ctx context.Context, tx *sql.Tx, history HistorySnapshot) 
 //
 // When Commit fails, reconcile the version through a new connection.
 // A healthy connection in the pool says nothing about the original commit.
-func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, conn *sql.DB, dsn string, prepare PrepareFunc) error {
+func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, conn *sql.DB, dsn, expectedDatabase string, prepare PrepareFunc) error {
 	if strings.TrimSpace(definition.ID) == "" {
 		return fmt.Errorf("declared migration apply needs a migration ID")
 	}
@@ -66,6 +66,10 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return fmt.Errorf("declared migration %s begin: %w", definition.ID, err)
+	}
+	if err := checkConnectedDatabase(ctx, tx, expectedDatabase); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL lock_timeout = '%s'", MigrationLockTimeout)); err != nil {
 		_ = tx.Rollback()
@@ -130,7 +134,7 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return committedOrLost(ctx, entry, dsn)
+		return committedOrLost(ctx, entry, dsn, expectedDatabase)
 	}
 	return nil
 }
@@ -166,10 +170,26 @@ func checkPendingDeclaration(def Definition, history HistorySnapshot) error {
 // ErrCommitOutcomeUnknown means that the CLI must not report a rollback.
 var ErrCommitOutcomeUnknown = errors.New("commit outcome unknown")
 
+// Check the session that will read history and execute SQL. A pool-level
+// probe could observe another session. Equal names do not identify a server.
+func checkConnectedDatabase(ctx context.Context, tx *sql.Tx, expected string) error {
+	if expected == "" {
+		return fmt.Errorf("%w: missing database name in migration connection", ErrDeclarationRefused)
+	}
+	var actual string
+	if err := tx.QueryRowContext(ctx, "SELECT pg_catalog.current_database()").Scan(&actual); err != nil {
+		return errors.New("cannot read current_database() on migration connection")
+	}
+	if actual != expected {
+		return fmt.Errorf("%w: current_database() differs from the configured database", ErrDeclarationRefused)
+	}
+	return nil
+}
+
 // Read committed gives the history query a fresh snapshot after lock acquisition,
 // even when the server defaults to repeatable read. Do not expose connection
 // errors here: they can contain credentials or other DSN details.
-func committedOrLost(ctx context.Context, entry AppliedMigration, dsn string) error {
+func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedDatabase string) error {
 	unknown := func(reason string) error {
 		return fmt.Errorf("declared migration %s: %w (%s); reconcile history before retrying", entry.ID, ErrCommitOutcomeUnknown, reason)
 	}
@@ -188,6 +208,9 @@ func committedOrLost(ctx context.Context, entry AppliedMigration, dsn string) er
 		return unknown("cannot start history observation")
 	}
 	defer tx.Rollback()
+	if err := checkConnectedDatabase(ctx, tx, expectedDatabase); err != nil {
+		return unknown("cannot verify history database")
+	}
 	if err := takeHistoryLock(ctx, tx); err != nil {
 		return unknown("cannot acquire history lock")
 	}

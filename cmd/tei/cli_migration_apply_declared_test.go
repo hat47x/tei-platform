@@ -254,3 +254,20 @@ func declarationMigrationID(t *testing.T, declaration string) string {
 	}
 	return rest[:end]
 }
+
+func TestDeclaredInvalidCredentialIsPrivate(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", "postgres://hidden_marker:private_marker@127.0.0.1:badport/target")
+	root := writeDeclarationProbeWorkspace(t, `migration 20261211_003 {
+    database sales_core
+    recovery forward-fix
+    schema sql postgres {
+        CREATE TABLE public.credential_probe(id integer);
+    }
+}
+`)
+	code, env := runMigrationApply(t, "-workspace", root, "-version", "20261211_003", "-apply")
+	msg := migrationErrorMessage(env)
+	if code == 0 || migrationErrorCode(env) != resultCodeMigrationApplyFailed || strings.Contains(msg, "marker") || !strings.Contains(msg, "connect") {
+		t.Fatal("invalid credential must fail at connection without exposing user or password")
+	}
+}
