@@ -140,7 +140,8 @@ func TestConnectionTargetExplicitScope(t *testing.T) {
 	}
 }
 
-func TestDeclaredSameNameTwoServers(t *testing.T) {
+func migrationPair(t *testing.T, variables [2]string) []*sql.DB {
+	t.Helper()
 	second := os.Getenv("TEI_TEST_POSTGRES_SECOND_DSN")
 	if second == "" {
 		t.Skip("second isolated PostgreSQL server is not configured")
@@ -161,11 +162,16 @@ func TestDeclaredSameNameTwoServers(t *testing.T) {
 		}
 		ids = append(ids, id)
 		dbs = append(dbs, db)
-		t.Setenv([]string{"MIGRATION_EAST", "MIGRATION_WEST"}[i], os.Getenv("TEI_PROBE_CREDENTIAL"))
+		t.Setenv(variables[i], os.Getenv("TEI_PROBE_CREDENTIAL"))
 	}
 	if ids[0] == ids[1] {
 		t.Fatal("requires distinct clusters")
 	}
+	return dbs
+}
+
+func TestDeclaredSameNameTwoServers(t *testing.T) {
+	dbs := migrationPair(t, [2]string{"MIGRATION_EAST", "MIGRATION_WEST"})
 	root := scopeWorkspace(t, westInst+eastInst+eastSecret+westSecret)
 	args := []string{"-workspace", root, "-version", "20261211_004", "-apply"}
 	code, env := runMigrationApply(t, args...)

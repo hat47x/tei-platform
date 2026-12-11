@@ -119,6 +119,10 @@ environment development {
 - 従来の参照例は、その環境に対象定義のインスタンスが1つだけあり、`database-credential` が `<環境ID>.<定義ID>.migration_credential` を指す場合に限り、指定を省略できます。
 - この試作は指定が曖昧なときに候補のIDを示し、秘密を読む前に止まります。上記のホストとポートの表示には、未選択の資格情報を読まずに接続情報を得る方法が必要です。運用者が東西の変数に逆の値を入れた場合の検出も別途検討します。
 
+参照例の移行案では、実行ホストの `database-credential` と `TEI_DATABASE_CREDENTIAL` は維持します。各環境の `sales_core` インスタンスで `migration-credential cli-migration` を指定し、同じリソースIDを指す `resource secret cli-migration` を追加します。注入先は開発用の `TEI_DEV_MIGRATION_DSN` と本番用の `TEI_PROD_MIGRATION_DSN` に分けます。実行ホストにはこのスコープの権限を追加しません。
+
+`TestDeclaredReferenceHostPlan` は参照例のコピーにこの案を適用し、プラグインのロック、権限、注入先を含む実行計画が元と一致することを確かめます。`TestDeclaredReferenceTwoServers` は同じコピーに試験用の新しい版を追加して、開発と本番を模した別々のDBで表と履歴を照合します。受理済みの環境宣言とリリース済みの版は変更しません。
+
 [同名DBを持つ2台への移行試験](../../docs/postgres-local-suites.md)で、選んだ側だけに表と履歴が残ることを確認します。
 
 ### 6. 本ADRで決めること
