@@ -43,41 +43,58 @@ func TestAdoptionWithTrustMaterialButNoSignatureRefusesOnce(t *testing.T) {
 	}
 
 	trustedKey := "publisher.example=" + strings.Repeat("11", 32)
-	stdout, code := run("plugin-package-adoption",
-		"-package", packagePath,
-		"-workspace", filepath.Join("..", "..", "reference", "workspace"),
-		"-environment", "development",
-		"-trusted-key", trustedKey)
+	// All three trust materials share the same guard, so all three must refuse
+	// once in the same shape. The measured runs before the fix showed two
+	// documents and exit 0 for -trusted-key; the other two are pinned here so a
+	// later guard change cannot regress just one of them.
+	for _, test := range []struct {
+		name string
+		args []string
+	}{
+		{"trusted-key", []string{"-trusted-key", trustedKey}},
+		{"trusted-keys", []string{"-trusted-keys", "missing-trust-directory.json"}},
+		{"revocations", []string{"-revocations", "missing-revocation-list.json"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := []string{"plugin-package-adoption",
+				"-package", packagePath,
+				"-workspace", filepath.Join("..", "..", "reference", "workspace"),
+				"-environment", "development"}
+			args = append(args, test.args...)
+			stdout, code := run(args...)
 
-	if code == 0 {
-		t.Fatalf("a refused trust material must not exit 0; stdout=%q", stdout)
-	}
-	if code != 2 {
-		t.Fatalf("exit=%d, want 2 (argument error): stdout=%q", code, stdout)
-	}
+			if code == 0 {
+				t.Fatalf("a refused trust material must not exit 0; stdout=%q", stdout)
+			}
+			if code != 2 {
+				t.Fatalf("exit=%d, want 2 (argument error): stdout=%q", code, stdout)
+			}
 
-	// Exactly one JSON document: a second Decode must report EOF, not another
-	// envelope. Before the fix adoption printed the refusal and then the report.
-	dec := json.NewDecoder(strings.NewReader(stdout))
-	var first map[string]any
-	if err := dec.Decode(&first); err != nil {
-		t.Fatalf("decode first document: %v: %q", err, stdout)
-	}
-	var second map[string]any
-	if err := dec.Decode(&second); !errors.Is(err, io.EOF) {
-		t.Fatalf("stdout holds more than one document (second decode err=%v): %q", err, stdout)
-	}
+			// Exactly one JSON document: a second Decode must report EOF, not
+			// another envelope. Before the fix adoption printed the refusal and
+			// then the report.
+			dec := json.NewDecoder(strings.NewReader(stdout))
+			var first map[string]any
+			if err := dec.Decode(&first); err != nil {
+				t.Fatalf("decode first document: %v: %q", err, stdout)
+			}
+			var second map[string]any
+			if err := dec.Decode(&second); !errors.Is(err, io.EOF) {
+				t.Fatalf("stdout holds more than one document (second decode err=%v): %q", err, stdout)
+			}
 
-	if first["ok"] != false {
-		t.Fatalf("ok=%v, want false: %q", first["ok"], stdout)
-	}
-	errs, _ := first["error"].(map[string]any)
-	if errs["code"] != "INVALID_ARGUMENT" {
-		t.Fatalf("code=%v, want INVALID_ARGUMENT: %q", errs["code"], stdout)
-	}
-	message, _ := errs["message"].(string)
-	if !strings.Contains(message, "requires -signature") {
-		t.Fatalf("message=%q, want the -signature requirement", message)
+			if first["ok"] != false {
+				t.Fatalf("ok=%v, want false: %q", first["ok"], stdout)
+			}
+			errs, _ := first["error"].(map[string]any)
+			if errs["code"] != "INVALID_ARGUMENT" {
+				t.Fatalf("code=%v, want INVALID_ARGUMENT: %q", errs["code"], stdout)
+			}
+			message, _ := errs["message"].(string)
+			if !strings.Contains(message, "requires -signature") {
+				t.Fatalf("message=%q, want the -signature requirement", message)
+			}
+		})
 	}
 }
 
