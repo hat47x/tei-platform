@@ -992,10 +992,18 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		var available bool
 		dotnetPath, version, available = findDotNet()
 		receipt.Runtime = &RuntimeEvidence{
-			Language: LanguageCSharp, Command: "dotnet build; dotnet <dll>", Version: version, Available: available,
+			Language: LanguageCSharp, Command: "csc -deterministic; dotnet exec <dll>", Version: version, Available: available,
 		}
 		if !available {
 			return reject("runtime unavailable: dotnet was not found")
+		}
+		// The CLI being present is not the whole toolchain: the compile needs
+		// the SDK's Roslyn and the reference pack too. Report those as a
+		// runtime that is unavailable for this candidate rather than as a
+		// build that is not reproducible, because the candidate was never
+		// built.
+		if _, err := locateCSharpToolchain(dotnetPath); err != nil {
+			return reject("runtime unavailable: the dotnet SDK toolchain is incomplete: " + err.Error())
 		}
 		csharpProjectDir, err = os.MkdirTemp("", "tei-csharp-candidate-*")
 		if err != nil {
@@ -1450,41 +1458,82 @@ type csharpToolchain struct {
 	tfm            string
 }
 
-// locateCSharpToolchain resolves the toolchain from the dotnet CLI the runtime
-// evidence already found. Every part is a fact of the installation, not a
-// guess: the compiler ships inside the SDK, and the reference assemblies ship
-// as the Microsoft.NETCore.App.Ref pack under the same root. A missing part is
-// an error, not a fallback — building against a different runtime generation
-// than the references would make the digest evidence mean something else.
-func locateCSharpToolchain(dotnetPath, version, tfm string) (csharpToolchain, error) {
-	dotnetRoot := filepath.Dir(dotnetPath)
-	sdkDir := filepath.Join(dotnetRoot, "sdk", version)
-	cscPath := filepath.Join(sdkDir, "Roslyn", "bincore", "csc.dll")
-	if _, err := os.Stat(cscPath); err != nil {
-		return csharpToolchain{}, fmt.Errorf("the SDK at %s does not ship the Roslyn compiler: %w", sdkDir, err)
+// dotnetInstallRoot resolves the installation root the CLI belongs to.
+//
+// Linux packages commonly install /usr/bin/dotnet as a symlink into the real
+// installation, so filepath.Dir on the resolved path is the root the SDK and
+// the packs live under. Windows installs the real file at the root already,
+// where resolving changes nothing.
+func dotnetInstallRoot(dotnetPath string) string {
+	if resolved, err := filepath.EvalSymlinks(dotnetPath); err == nil {
+		return filepath.Dir(resolved)
 	}
-	packs := filepath.Join(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref")
-	entries, err := os.ReadDir(packs)
+	return filepath.Dir(dotnetPath)
+}
+
+// locateCSharpToolchain resolves the toolchain from the dotnet installation.
+// Every part is a fact of the installation, not a guess: the compiler ships
+// inside an SDK directory, and the reference assemblies ship as the
+// Microsoft.NETCore.App.Ref pack under the same root.
+//
+// The SDK directory and the reference pack are chosen by what exists on disk,
+// not by `dotnet --version`. A machine can carry several SDKs beside one CLI
+// (a Linux package does), and the CLI's own version need not name the
+// directory holding the compiler. A missing part is an error, not a fallback —
+// building against a different runtime generation than the references would
+// make the digest evidence mean something else.
+func locateCSharpToolchain(dotnetPath string) (csharpToolchain, error) {
+	root := dotnetInstallRoot(dotnetPath)
+
+	sdkEntries, err := os.ReadDir(filepath.Join(root, "sdk"))
 	if err != nil {
-		return csharpToolchain{}, fmt.Errorf("the reference pack directory %s is unreadable: %w", packs, err)
+		return csharpToolchain{}, fmt.Errorf("the SDK directory under %s is unreadable: %w", root, err)
 	}
-	var best string
-	for _, entry := range entries {
+	var cscPath string
+	for _, entry := range sdkEntries {
 		if !entry.IsDir() {
 			continue
 		}
-		if best == "" || entry.Name() > best {
-			best = entry.Name()
+		candidate := filepath.Join(root, "sdk", entry.Name(), "Roslyn", "bincore", "csc.dll")
+		if _, err := os.Stat(candidate); err != nil {
+			continue
+		}
+		// Keep the highest SDK name that actually ships the compiler; the
+		// names sort by version for the layouts dotnet uses.
+		if cscPath == "" || entry.Name() > cscPath {
+			cscPath = candidate
 		}
 	}
-	if best == "" {
+	if cscPath == "" {
+		return csharpToolchain{}, fmt.Errorf("no SDK under %s ships the Roslyn compiler (sdk/*/Roslyn/bincore/csc.dll)", root)
+	}
+
+	packs := filepath.Join(root, "packs", "Microsoft.NETCore.App.Ref")
+	packEntries, err := os.ReadDir(packs)
+	if err != nil {
+		return csharpToolchain{}, fmt.Errorf("the reference pack directory %s is unreadable: %w", packs, err)
+	}
+	var packVersion string
+	for _, entry := range packEntries {
+		if !entry.IsDir() {
+			continue
+		}
+		if packVersion == "" || entry.Name() > packVersion {
+			packVersion = entry.Name()
+		}
+	}
+	if packVersion == "" {
 		return csharpToolchain{}, fmt.Errorf("no Microsoft.NETCore.App.Ref pack is installed under %s", packs)
 	}
-	referenceDir := filepath.Join(packs, best, "ref", tfm)
-	if _, err := os.Stat(referenceDir); err != nil {
-		return csharpToolchain{}, fmt.Errorf("the reference pack %s does not carry %s: %w", best, tfm, err)
+	tfm, err := csharpTargetFramework(packVersion)
+	if err != nil {
+		return csharpToolchain{}, fmt.Errorf("the reference pack %s has no readable target framework: %w", packVersion, err)
 	}
-	return csharpToolchain{cscPath: cscPath, referenceDir: referenceDir, refPackVersion: best, tfm: tfm}, nil
+	referenceDir := filepath.Join(packs, packVersion, "ref", tfm)
+	if _, err := os.Stat(referenceDir); err != nil {
+		return csharpToolchain{}, fmt.Errorf("the reference pack %s does not carry %s: %w", packVersion, tfm, err)
+	}
+	return csharpToolchain{cscPath: cscPath, referenceDir: referenceDir, refPackVersion: packVersion, tfm: tfm}, nil
 }
 
 // buildDotNetTwice builds the candidate in two different directories with
@@ -1497,15 +1546,11 @@ func locateCSharpToolchain(dotnetPath, version, tfm string) (csharpToolchain, er
 // target framework and reference pack version ride back so the build evidence
 // records exactly what the compile checked its references against.
 func buildDotNetTwice(ctx context.Context, dotnetPath, sourceDir, projectRoot string) (string, string, string, error) {
-	_, version, _ := findDotNet()
-	tfm, err := csharpTargetFramework(version)
+	toolchain, err := locateCSharpToolchain(dotnetPath)
 	if err != nil {
 		return "", "", "", err
 	}
-	toolchain, err := locateCSharpToolchain(dotnetPath, version, tfm)
-	if err != nil {
-		return "", "", "", err
-	}
+	tfm := toolchain.tfm
 	buildOne := func(projectDir string) (string, error) {
 		if err := copyCSharpSources(sourceDir, projectDir); err != nil {
 			return "", err
