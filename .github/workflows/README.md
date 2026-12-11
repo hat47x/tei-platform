@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 118 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 119 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -110,6 +110,7 @@
 | [`tei-studio-host-asset-negative-ci.yml`](tei-studio-host-asset-negative-ci.yml) | TEI Studio #10 fixed Host HTTP negative | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-independent-consumer-main-source-ci.yml`](tei-studio-independent-consumer-main-source-ci.yml) | "TEI Studio #8 - independent consumer against exact source snapshots" | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-journal-evidence-8-ci.yml`](tei-studio-journal-evidence-8-ci.yml) | "TEI Studio #8 - independent Reading Journal fixed-component evidence" | `push`, `pull_request`, `workflow_dispatch` | はい |
+| [`tei-studio-snapshot-ci.yml`](tei-studio-snapshot-ci.yml) | Studio snapshot regression | `push`, `pull_request` | はい |
 | [`tei-studio-stage-reader-bundle-ci.yml`](tei-studio-stage-reader-bundle-ci.yml) | TEI Studio Reader Bundle stage reentry | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-wails-desktop-webview-smoke.yml`](tei-studio-wails-desktop-webview-smoke.yml) | TEI Studio Wails Desktop WebView smoke | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-wails-poc-a-ci.yml`](tei-studio-wails-poc-a-ci.yml) | TEI Studio PoC A Wails Host | `push`, `pull_request`, `workflow_dispatch` | はい |
