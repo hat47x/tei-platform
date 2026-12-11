@@ -155,6 +155,16 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 その上で、workflow の `tools/reference-first-web-target` に対する `go test -run` を実行してください。
 
+### 4.3.1 二回目の変更（既存規則の書換え）を手元で通す
+
+使い捨てサーバーの用意からE2Eの実行までの手順は、[二回目の変更のローカル再実行](postgres-local-second-change.md)に分けて書いた。要点:
+
+- ポートは、別のセッションが使っていないものを選ぶ（55433はWSL2のポート転送が握っていることがあり、その状態では外のサーバーに届かない）。
+- `tei_destination_order_e2e` と `tei_three_element_e2e` の2つのDBを作る。
+- `TEI_WEB_READ_PG_DSN`・`TEI_WEB_READ_PG_CONFIRM_ISOLATED`・`TEI_VIEW_PG_DSN` と、xtea採用試験の `TEI_ADOPTION_EXAMPLE_PG_DSN`・`TEI_ADOPTION_EXAMPLE_PG_CONFIRM_ISOLATED` を揃える。
+- `TEI_VIEW_PG_DSN` を忘れると、手順書 step 2 の `./tei view` が `TEI_VIEW_PG_DSN must be set outside the Workspace` で止まる。
+- **SKIP は合格ではない。** `--run` に名指した試験の `--- PASS` を必ず確認する。
+
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
 
 ### 4.6 規程ガバナンスを実DBの行から読む（オプトイン）

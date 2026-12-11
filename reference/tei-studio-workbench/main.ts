@@ -24,6 +24,10 @@ import {
   readXeadObservation,
   readRecipesReport,
 } from "./presentation.ts";
+import {
+  readSettingsDesignView,
+  ownerBadgeLabel,
+} from "./settings-design-view.ts";
 // The production Inspector is the contract-generated Reader, never a local copy.
 import { readInspection } from "./inspection-reader.generated.ts";
 import {
@@ -46,6 +50,7 @@ type Client = {
   inspectSubject(id: string, kind: string, subject: string): Promise<Reply>;
   observeXead(id: string, relativePath: string): Promise<Reply>;
   viewRecipes(id: string, applicationID: string): Promise<Reply>;
+  settingsDesignView(id: string): Promise<Reply>;
 };
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -395,6 +400,29 @@ function renderRecipes(raw: unknown) {
   for (const composition of view.compositions) {
     const item = document.createElement("li");
     item.textContent = `${composition.data} · ${composition.state} · 操作 ${composition.operations.join(",")}`;
+    // The declaration's reach beside the derivation, copied from the rule's
+    // readings: replacements keep the derived row, conflicts are carried and
+    // never chosen, gaps name what the rule reads, and the nextStep is the one
+    // derivation gap the report points at.
+    const details: string[] = [];
+    for (const replacement of composition.replacements) {
+      details.push(`置換: ${replacement.kind} ← ${replacement.pattern}（導出行は残る）`);
+    }
+    for (const conflict of composition.conflicts) {
+      details.push(`衝突（この規則は選ばない）: ${conflict.kind} · ${conflict.detail}`);
+    }
+    for (const gap of composition.gaps) {
+      details.push(`gap: ${gap.kind} · ${gap.reason}`);
+    }
+    if (composition.nextStep) {
+      details.push(`次の一手: ${composition.nextStep.kind} · ${composition.nextStep.reason}`);
+    }
+    if (details.length) {
+      const reach = document.createElement("p");
+      reach.className = "hint";
+      reach.textContent = details.join("\n");
+      item.append(reach);
+    }
     compositionList.append(item);
   }
   const unreachedList = document.createElement("ul");
@@ -440,6 +468,75 @@ async function observeXead() {
   }, (error) => {
     result.replaceChildren();
     element("xead-status").textContent = xeadFailureMessage(error);
+  });
+}
+// The settings design view: the screen's read of the tables the design
+// declares. The projection is the design's own data — owner marks, initial
+// values, counts — and the reader refuses a response whose authority limits
+// no longer state that, because a screen that reads like the design while
+// holding something else is worse than no screen.
+function renderSettingsDesignView(raw: unknown) {
+  const view = readSettingsDesignView(raw);
+  if (!view) throw Error("INVALID_SETTINGS_DESIGN_VIEW");
+  const result = element<HTMLDivElement>("settings-result");
+  const sections: HTMLElement[] = [];
+  for (const table of view.tables) {
+    const section = document.createElement("section");
+    section.className = "xead-table";
+    const heading = document.createElement("h3");
+    heading.textContent = `${table.sheet} · ${ownerBadgeLabel(table.owner)}${table.refresh ? ` · 読直し ${table.refresh}` : ""}`;
+    const summary = document.createElement("p");
+    summary.className = "hint";
+    summary.textContent = `項目 ${table.rows.length}件 · 初期値 ${table.initialCount}件 · 必須 ${table.requiredCount}件${table.secretCount ? ` · 秘密 ${table.secretCount}件` : ""}`;
+    const rows = document.createElement("table");
+    for (const row of table.rows) {
+      const tr = document.createElement("tr");
+      const name = document.createElement("td");
+      name.textContent = `${row.name}${row.required ? "（必須）" : ""}${row.secret ? "（秘密）" : ""}`;
+      const initial = document.createElement("td");
+      initial.textContent = row.hasInitial ? row.initial ?? "" : "（設計の初期値なし）";
+      const note = document.createElement("td");
+      note.className = "hint";
+      note.textContent = row.note ?? "";
+      tr.append(name, initial, note);
+      rows.append(tr);
+    }
+    section.append(heading, summary, rows);
+    sections.push(section);
+  }
+  if (!sections.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "この作業領域は設定の表を宣言していません。";
+    sections.push(empty);
+  }
+  result.replaceChildren(...sections);
+  element("settings-status").textContent = `読取完了：設定の表 ${view.tables.length}件`;
+}
+async function loadSettingsDesignView() {
+  if (disposed) return;
+  if (!client) {
+    element("settings-status").textContent = "Hostに接続してから読んでください。";
+    return;
+  }
+  if (!workspace.value) {
+    element("settings-status").textContent = "作業領域を選択してから読んでください。";
+    return;
+  }
+  const id = workspace.value;
+  const result = element<HTMLDivElement>("settings-result");
+  responses.invalidate("settings");
+  result.replaceChildren();
+  element("settings-status").textContent = "読取中…";
+  await responses.run("settings", () => client!.settingsDesignView(id), (reply) => {
+    renderSettingsDesignView(unwrap(reply));
+  }, (error) => {
+    result.replaceChildren();
+    const message = error instanceof Error
+      && error.message === "SETTINGS_DESIGN_VIEW_LIMITS_DROPPED"
+      ? "読めませんでした：権限の限界の記述が欠けている応答でした。"
+      : "読めませんでした：OPERATION_FAILED";
+    element("settings-status").textContent = message;
   });
 }
 function setFindings(findings: Finding[] | null) {
@@ -818,6 +915,7 @@ element("xead-path").addEventListener("input", () => {
 });
 element("observe-xead").addEventListener("click", () => void observeXead());
 element("load-recipes").addEventListener("click", () => void viewRecipes());
+element("load-settings").addEventListener("click", () => void loadSettingsDesignView());
 element("xead-path").addEventListener("keydown", (event) => {
   handleXeadPathKeydown(event, () => void observeXead());
 });

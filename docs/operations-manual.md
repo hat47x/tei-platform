@@ -2,6 +2,24 @@
 
 運用手順書・運用マニュアルを、設計情報と突き合わせて使うための読み取り専用コマンドである。設計は[運用手順書を知識資産として扱う設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)を参照。
 
+## 節の索引
+
+- [何をするか](#何をするか)
+- [手順書の書き方](#手順書の書き方)
+- [受付](#受付)
+- [生成AIに渡す例](#生成aiに渡す例)
+- [生成シナリオを実行する（pinned CLI plan）](#生成シナリオを実行するpinned-cli-plan)
+- [復旧・失敗時と operations-timeline を突き合わせる](#復旧失敗時と-operations-timeline-を突き合わせる)
+- [比較の対象範囲](#比較の対象範囲)
+- [帳票・媒体と突き合わせる（`report-issue` など）](#帳票媒体と突き合わせるreport-issue-など)
+- [規程ガバナンスと突き合わせる（`-governance-workspace`）](#規程ガバナンスと突き合わせる-governance-workspace)
+- [SHO の手順書も同じ形で読める](#sho-の手順書も同じ形で読める)
+- [変更手順書も同じ形で読める](#変更手順書も同じ形で読める)
+- [実DB経路で手順の期待を確かめる](#実db経路で手順の期待を確かめる)
+- [結果の読み方](#結果の読み方)
+- [生成 AI に渡すときの注意](#生成-ai-に渡すときの注意)
+- [検査と限界](#検査と限界)
+- [関連](#関連)
 ## 何をするか
 
 ```bash
@@ -97,6 +115,21 @@ tei scenario run -scenario <Scenario JSON> -workspace <Workspace> -step <stepId>
 `consistency.failureProcedures` に operation・effects・被覆・読む記録種別を出す。**gap の単位は effect を持つ操作**で、effect の無い操作の失敗手順を要求しない。生成AIの根拠では `citation` が effects・`recordKinds` を示し、`notDerived` の `timeline-not-read` で「観測された事実は無く、手順の期待だけ」と明示する。
 
 journal の読み取り・復旧・再送・照会はこのコマンドでは行わない。`fail:` が無いことを「失敗しない」と読まない。
+## 比較の対象範囲
+
+比較は二つの読み（手順書・Workspace、任意の規程 Workspace）に対して行う。参照の解決範囲は種別ごとに異なる。
+
+| 参照 | 解決範囲 |
+| --- | --- |
+| `operation` | 手順書の `application` の導出操作面 |
+| `query`・`rule` | Workspace 全体（全 World Source） |
+| `report-issue:` などの pattern | Workspace 全体（全 application の pattern） |
+| `decision:` | 規程 Workspace 全体（operator ID） |
+
+- application を宣言しない・Workspace が宣言しない手順書の step は、解決も帳票の被覆も行わない（`manual-without-application`・`unknown-application` を報告）。**検査と被覆は同じ契約**に従う。
+- 手順書がゼロ件のときは、棚卸し（どの手順がどの決定表・媒体を名指すか）を実行せず、`notEvaluated` に `governance-inventory-not-run`・`report-inventory-not-run` を出す（`no-manual-read` も併せて出す）。
+- 手順書 1 冊は 1 application を名指す。複数 application にまたがる運用は冊子を分ける。
+
 ## 帳票・媒体と突き合わせる（`report-issue` など）
 
 帳票の発行・再発行・訂正の手順は、Workspace が宣言する pattern と print-template に対して行う。
@@ -129,7 +162,7 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 | `unresolved-decision` | 名指した決定表をどの読みも宣言しない。`-governance-workspace` 未指定なら「読んでいない」と明示する |
 | `governance-decision-gap` | 規程 Workspace が宣言した決定表を、どの手順も名指さない（手順を足す候補点。欠陥判定ではない） |
 
-`-governance-workspace` を渡さない場合、出力の `notEvaluated` に `governance-not-read` が入り、決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
+`-governance-workspace` を渡さない場合、**同じ「読んでいない」が2つのフィールドに別のコードで入る**（契約試験 `TestGovernanceNotReadCodesDistinguishTheirFields`）：`consistency.notEvaluated` には `governance-workspace-not-read`（比較が規程参照を解決できなかった）、`context.notDerived` と封筒の要約 `notEvaluated` には `governance-not-read`（根拠が規程の事実を持たない）。決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
 
 **この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない。`approval` などの step を「承認済み」と読まない。決定表の評価もこのコマンドでは実行しない。
 ## SHO の手順書も同じ形で読める
@@ -160,7 +193,7 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 - `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定した使い捨てDBで、`cmd/tei/operations_manual_real_db_test.go` を実行する。DSN未設定はskipで、CIはDSN名指しのskipを失敗させる。
 - テストは宣言由来のDDLとSeedから独立Expected（行の値・順序）を手で決め、製品CLIの実DB読取りと比較する。
-- 手順書の `list-orders` の `expect: ok` はこの一覧挙動と対応づける。**他のstepは「not observed in this read-only browse path」として差を記録**し、満たされた期待と読まない。
+- 手順書の期待を実DBの観測と対応づける。受注運用手順書（11 step）では `list-orders`（一覧読取り）・`browse-orders`（名指したqueryのpattern読取り）・`read-order`（受注1件のheader-detail読取り。record pattern は行読取経路が無い）・`check-quantity`（名指した規則が実行で答えた）の 4 step が観測され、**他の 7 step は「not observed in this read-only browse path」として差を記録**し、満たされた期待と読まない。規則の答え（例：quantity_positive の not-satisfied）は観測であって欠陥判定ではない。
 - 観測範囲は一覧の読取りのみ。作成・更新・Effect・通知・外部作用は未実行。
 ## 結果の読み方
 

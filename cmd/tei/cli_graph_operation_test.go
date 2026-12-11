@@ -3,8 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"os/exec"
 	"strings"
 	"testing"
+
+	"tei/internal/modelref"
 )
 
 // The graph operations are the second answer `tei graph` gives: a walk from one
@@ -89,6 +93,47 @@ func TestGraphDegreesCountsTheReferenceGraph(t *testing.T) {
 	// a walk the operation did not make.
 	if result["direction"] != nil {
 		t.Fatalf("degrees echoed a direction: %v", result["direction"])
+	}
+}
+
+// A degree counts resolved edges, but must also name every edge it left out.
+// This isolates the shared answer path used by both Workspace and diagram reads.
+func TestGraphDegreesReportsSkippedEdges(t *testing.T) {
+	const scope = "degree-test"
+	a := graphSubjectKey(scope, "data", "a")
+	b := graphSubjectKey(scope, "data", "b")
+	missing := graphSubjectKey(scope, "data", "missing")
+	graph := modelref.Graph{
+		Schema: "tei.modelref.v0",
+		Nodes:  []modelref.Node{{Key: a}, {Key: b}},
+		Edges: []modelref.Edge{
+			{From: a, To: modelref.Ref{Scope: scope, Subject: b.Subject}, Relation: "reads"},
+			{From: a, To: modelref.Ref{Scope: scope, Subject: missing.Subject}, Relation: "reads"},
+		},
+	}
+	var out bytes.Buffer
+	code, err := graphOperationAnswer(&out, graphArgs{Operation: "degrees"}, GraphOperationDegrees, "both", scope, graph)
+	if err != nil || code != 0 {
+		t.Fatalf("exit=%d err=%v: %s", code, err, out.String())
+	}
+	var envelope struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Result  []modelref.Degree      `json:"result"`
+			Skipped []modelref.SkippedEdge `json:"skipped"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	degrees, skipped := envelope.Result.Result, envelope.Result.Skipped
+	if !envelope.OK || len(degrees) != 2 || degrees[0].Key != a || degrees[0].Out != 1 ||
+		degrees[0].In != 0 || degrees[1].Key != b || degrees[1].In != 1 || degrees[1].Out != 0 {
+		t.Fatalf("unexpected degree counts: %s", out.String())
+	}
+	if len(skipped) != 1 || skipped[0].At != "edges/1" ||
+		skipped[0].Issue != "missing-reference" || skipped[0].Edge.To.Subject != missing.Subject {
+		t.Fatalf("missing skipped-edge evidence: %s", out.String())
 	}
 }
 
@@ -602,6 +647,89 @@ func TestGraphOperationRejectsBadArgumentsBeforeReading(t *testing.T) {
 				t.Fatalf("message %q does not mention %q", message, tc.wantMsg)
 			}
 		})
+	}
+}
+
+// A named limit that does not belong to the operation must be rejected before
+// loading the graph, even if its value is zero (the flag's default).
+func TestGraphOperationRejectsUnusedLimits(t *testing.T) {
+	for _, operation := range []string{"degrees", "neighborhood", "reachable", "paths", "induced"} {
+		for _, limit := range []string{"depth", "max-depth", "max-paths"} {
+			if operation == "neighborhood" && limit == "depth" ||
+				operation == "paths" && limit != "depth" {
+				continue
+			}
+			for _, value := range []int{0, 2} {
+				args := graphArgs{Workspace: "unreadable-workspace", Operation: operation}
+				switch operation {
+				case "neighborhood", "reachable", "paths":
+					args.SubjectKind, args.SubjectID = "semantic-data", "a"
+				case "induced":
+					args.Nodes = []string{"semantic-data:a"}
+				}
+				if operation == "paths" {
+					args.ToSubjectKind, args.ToSubjectID = "semantic-data", "b"
+					args.MaxDepth, args.MaxPaths = 1, 1
+				}
+				switch limit {
+				case "depth":
+					args.Depth, args.DepthSet = value, true
+				case "max-depth":
+					args.MaxDepth, args.MaxDepthSet = value, true
+				case "max-paths":
+					args.MaxPaths, args.MaxPathsSet = value, true
+				}
+				envelope, text, code := runGraphOp(t, args)
+				failure, _ := envelope["error"].(map[string]any)
+				if code != 2 || failure["code"] != "INVALID_ARGUMENT" ||
+					!strings.Contains(text, "-"+limit) {
+					t.Fatalf("%s with -%s %d: exit=%d: %s", operation, limit, value, code, text)
+				}
+			}
+		}
+	}
+}
+
+// Exercise the actual argument parser, not just a manually populated graphArgs.
+// Explicit zero and omission must remain distinguishable at the CLI boundary.
+func TestGraphCLIExplicitUnusedLimits(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	for _, limit := range []string{"depth", "max-depth", "max-paths"} {
+		t.Run(limit, func(t *testing.T) {
+			cmd := exec.Command(binary, "graph", "-workspace", "unreadable-workspace",
+				"-graph-op", "degrees", "-"+limit, "0")
+			raw, err := cmd.Output()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+				t.Fatalf("want exit 2 for explicit -%s 0: err=%v output=%s", limit, err, raw)
+			}
+			var envelope struct {
+				OK    bool `json:"ok"`
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(raw, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.OK || envelope.Error.Code != "INVALID_ARGUMENT" ||
+				!strings.Contains(envelope.Error.Message, "-"+limit) {
+				t.Fatalf("unused limit was not named before reading: %s", raw)
+			}
+		})
+	}
+	// Omission is valid for degrees; the default depth is not an explicit flag.
+	raw, err := exec.Command(binary, "graph", "-workspace", graphTestWorkspace,
+		"-graph-op", "degrees").Output()
+	if err != nil {
+		t.Fatalf("degrees with omitted limits: err=%v output=%s", err, raw)
+	}
+	var envelope struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || !envelope.OK {
+		t.Fatalf("degrees with omitted limits: err=%v output=%s", err, raw)
 	}
 }
 

@@ -42,6 +42,9 @@ func runInitCommand(args []string, stdout io.Writer) error {
 		}
 		return fmt.Errorf("tei init: %w", err)
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("tei init: unexpected positional argument %q", fs.Arg(0))
+	}
 	if *outDir == "" {
 		return fmt.Errorf("tei init: -out is required")
 	}
@@ -49,22 +52,43 @@ func runInitCommand(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("tei init: %w", err)
 	}
-	if _, err := os.Stat(*outDir); err == nil {
-		return fmt.Errorf("tei init: %s already exists; write into a directory that does not exist yet", *outDir)
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("tei init: cannot inspect %s: %w", *outDir, err)
+	// The parent may already exist; acquire the output directory itself with
+	// one exclusive mkdir, rather than checking and later writing into it.
+	root := filepath.Clean(*outDir)
+	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
+		return fmt.Errorf("tei init: create parent directory: %w", err)
+	}
+	if err := os.Mkdir(root, 0o755); err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("tei init: %s already exists; write into a directory that does not exist yet", *outDir)
+		}
+		return fmt.Errorf("tei init: create %s: %w", *outDir, err)
+	}
+	// Do not delete a partially written directory: another tool may have
+	// added files to it. The caller can inspect it and choose a new location.
+	partial := func(err error) error {
+		return fmt.Errorf("tei init: %s may be partially created; inspect it and retry at a new directory: %w", *outDir, err)
 	}
 	for _, file := range files {
-		target := filepath.Join(*outDir, filepath.FromSlash(file.Path))
+		target := filepath.Join(root, filepath.FromSlash(file.Path))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("tei init: create directory for %s: %w", file.Path, err)
+			return partial(fmt.Errorf("create directory for %s: %w", file.Path, err))
 		}
-		if err := os.WriteFile(target, file.Content, 0o644); err != nil {
-			return fmt.Errorf("tei init: write %s: %w", file.Path, err)
+		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return partial(fmt.Errorf("create %s: %w", file.Path, err))
+		}
+		_, writeErr := f.Write(file.Content)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return partial(fmt.Errorf("write %s: %w", file.Path, writeErr))
+		}
+		if closeErr != nil {
+			return partial(fmt.Errorf("close %s: %w", file.Path, closeErr))
 		}
 	}
 	fmt.Fprintf(stdout, "wrote %d files to %s (template %s)\n", len(files), *outDir, *templateName)
-	fmt.Fprintf(stdout, "next: tei validate -workspace %s\n", *outDir)
+	fmt.Fprintln(stdout, "next: in the new workspace directory, run tei validate -workspace .")
 	fmt.Fprintf(stdout, "then rename change-me (tei.workspace.yaml) and change_me (*.tei) to your own names; templates/README.md in the repository explains the rename rules\n")
 	return nil
 }

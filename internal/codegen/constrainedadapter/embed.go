@@ -31,3 +31,15 @@ var Ros2DateAdapterHeader []byte
 //
 //go:embed internal/ros2/ros2_date_adapter.c
 var Ros2DateAdapterSource []byte
+
+// Ros2PresenceAdapterHeader is the presence delivery's public C header. A node
+// that judges a required-if rule from a message's fields includes it beside
+// the adapter header, and passes its reader to the presence check.
+//
+//go:embed internal/ros2/ros2_presence_adapter.h
+var Ros2PresenceAdapterHeader []byte
+
+// Ros2PresenceAdapterSource is the presence delivery's C implementation.
+//
+//go:embed internal/ros2/ros2_presence_adapter.c
+var Ros2PresenceAdapterSource []byte
