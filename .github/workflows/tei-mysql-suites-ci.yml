@@ -1,0 +1,149 @@
+name: TEI 実MySQLスイートの検証
+
+# MySQL provider の実MySQL試験と、D1（同一業務要件の異種DB比較）の第三の
+# エンジンを、使い捨ての MySQL 8.4 で走らせる。DDL・Seed・期待値は試験側が
+# 持ち、SKIP は成功とみなさない（DSN を設定しても SKIP したら失敗させる）。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-mysql-suites-ci.yml'
+      - 'internal/database/providers/mysql/**'
+      - 'internal/driver/queryruntime/mysql/**'
+      - 'internal/driver/validationread/**'
+      - 'internal/database/realization/**'
+      - 'internal/database/migration/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-mysql-suites-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mysql-suites:
+    name: TEI 実MySQLスイートと D1 第三のエンジン
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: local_fixture_only
+          MYSQL_DATABASE: tei_mysql_e2e
+        ports:
+          - 55433:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -plocal_fixture_only --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: 検証対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 実行前のheadとcleanを確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+          read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+          test -z "${extra:-}"
+          test "$merge" = "$GITHUB_SHA"
+          test "$head" = "$PR_HEAD_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+      - name: Go実行環境を準備
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: 変更したGoソースの整形
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -d \
+            internal/database/providers/mysql \
+            internal/driver/queryruntime/mysql \
+            internal/driver/validationread/cross_db_conformance_mysql_test.go \
+            internal/database/realization/provider_support.go \
+            | tee "$RUNNER_TEMP/mysql-gofmt.diff"
+          test ! -s "$RUNNER_TEMP/mysql-gofmt.diff"
+      - name: MySQL provider の実MySQL試験
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_MYSQL_DSN='root:local_fixture_only@tcp(127.0.0.1:55433)/tei_mysql_e2e?parseTime=false&loc=UTC'
+          export TEI_MYSQL_CONFIRM_ISOLATED='tei_mysql_e2e'
+          log="$RUNNER_TEMP/mysql-provider-go-test.log"
+          go test -count=1 -v -timeout 15m ./internal/database/providers/mysql | tee "$log"
+          # A skipped test exits 0, so a skip that names the DSN means the
+          # environment did not reach the test. Reject it here instead.
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*DSN' "$log"; then
+            echo "a test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "a test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+      - name: MySQL Contract Query Runner の実MySQL試験
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_MYSQL_DSN='root:local_fixture_only@tcp(127.0.0.1:55433)/tei_mysql_e2e?parseTime=false&loc=UTC'
+          export TEI_MYSQL_CONFIRM_ISOLATED='tei_mysql_e2e'
+          log="$RUNNER_TEMP/mysql-runner-go-test.log"
+          go test -count=1 -v -timeout 15m ./internal/driver/queryruntime/mysql | tee "$log"
+          # A skipped test exits 0, so a skip that names the DSN means the
+          # environment did not reach the test. Reject it here instead.
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*DSN' "$log"; then
+            echo "a test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "a test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+      - name: D1 第三のエンジン（同一業務要件を MySQL で読む）
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_VALIDATION_READ_MYSQL_DSN='root:local_fixture_only@tcp(127.0.0.1:55433)/tei_mysql_e2e?parseTime=false&loc=UTC'
+          export TEI_VALIDATION_READ_MYSQL_CONFIRM_ISOLATED='tei_mysql_e2e'
+          test -n "$TEI_VALIDATION_READ_MYSQL_DSN" || { echo "the DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/mysql-d1-go-test.log"
+          go test -count=1 -v -timeout 25m \
+            -run '^TestD1TheSameRequirementAnswersTheSameOnMySQL$' \
+            ./internal/driver/validationread | tee "$log"
+          # A skipped test exits 0, so a skip that names the DSN means the
+          # environment did not reach the test. Reject it here instead.
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*DSN' "$log"; then
+            echo "a test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "a test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestD1TheSameRequirementAnswersTheSameOnMySQL' "$log"
+          echo "D1 third engine on real MySQL: PASS"
