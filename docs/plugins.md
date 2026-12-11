@@ -184,6 +184,19 @@ tei self-build \
 - **`digest`** は起動中の生成器の実行物イメージの `sha256:<hex>`（Linux procfs から読む）
 
 **`target -generator-lock` は同じ `id` の形で pin を照合します**（`cmd/tei/cli_target_shared_lock.go`）。
+**ただし、CLI が書ける生成pinは `generator-executable` の1件だけです。** **私は本番コードを全数検索して確認しました**
+（**テストを除く全パッケージで、Lock の生成pinへ代入する箇所は `cmd/tei/cli_plugin_lock_write.go:144` の
+`updated.GenerationInputs = pins` の1箇所だけでした**）:
+
+| pin | CLI が書くか | 読む側 |
+| --- | --- | --- |
+| `generationInputs[]` の `generator-executable` | **`plugin-lock -out -pin-generator go\|c`（Linux のみ）** | `cmd/tei/cli_target_c.go` |
+| `generationInputs[]` の `authoring`・`target-contract`・`go-target` | **書く本番経路がありません**（**代入箇所は上の1つのみ**） | `tools/reference-generator-selection/`（`transform_generator_lock.go`・`transform_target_build.go`） |
+| `generators[]`（`sourceDigest`） | **書く本番経路がありません** | `tools/reference-generator-selection/transform_generator_lock.go`（`plugin.ResolveLockedGenerator`） |
+
+**つまり、Lock に `authoring`・`target-contract`・`go-target`・`generators[]` の pin が在る場合、
+それらはこの CLI ではなく別の手順（または手書きの固定）が作ったものです。**
+**`plugin-lock` を走らせても、これらの pin は生まれません。**
 **そして `plugin-lock -out` の更新は、`formatVersion 4` の Lock なら生成pinと未知の最上位欄を保ったまま再発行します**（**私の実測**）。
 
 
