@@ -79,6 +79,7 @@ func (r Reader) Attributes() []core.CanonicalID {
 // make every Rule that reads it undecided without saying why.
 func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 	var readers []Reader
+	nativeTargets := map[string]string{}
 	for _, realization := range loaded.World.ContractQuerySQLRealizations {
 		if realization.Provider != environment.ProviderPostgres {
 			continue
@@ -124,6 +125,25 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 			return reader.Columns[i].Attribute < reader.Columns[j].Attribute
 		})
 		readers = append(readers, reader)
+		nativeTargets[realization.Target.Identity()] = realization.Identity()
+	}
+	// A generated application has no executor Binding and no execution-form
+	// switch: it reads through the native SQL it was generated from. A Binding
+	// that selects a callable form for the same target would make the same
+	// declaration behave differently on TEI and on the generated application
+	// (ADR-0049: the generated artifact runs without TEI), so generation stops
+	// and names the binding instead of emitting a reader that disagrees with
+	// the composed executor. A target whose Binding names a callable form but
+	// has no native realization keeps today's behaviour: no reader is emitted.
+	for _, binding := range loaded.World.ContractQueryExecutorBindings {
+		if !binding.EffectiveForm().Callable() {
+			continue
+		}
+		if sqlRealization, conflicts := nativeTargets[binding.Target.Identity()]; conflicts {
+			return nil, fmt.Errorf(
+				"executor binding %s selects form %s for target %s, whose native SQL realization %s a generated application would read instead; a generated artifact has no execution-form switch, so generation stops rather than emitting a reader that disagrees with the composed executor",
+				binding.Identity(), binding.EffectiveForm(), binding.Target.Identity(), sqlRealization)
+		}
 	}
 	sort.Slice(readers, func(i, j int) bool { return readers[i].ID < readers[j].ID })
 	return readers, nil

@@ -24,13 +24,13 @@ func writeDiagramDraft(t *testing.T, dir string) string {
 					"diagram": map[string]any{
 						"modelId": "m1",
 						"nodes": []map[string]any{
-							{"id": "d1", "layer": "data", "name": "受注"},
+							{"id": "d:1", "layer": "data", "name": "受注"},
 							{"id": "f1", "layer": "function", "name": "受注登録"},
 							{"id": "b1", "layer": "business", "name": "受注業務"},
 						},
 						"edges": []map[string]any{
 							{"id": "e1", "kind": "business-to-function", "source": "cross-reference", "fromId": "b1", "fromLayer": "business", "toId": "f1", "toLayer": "function", "resolution": "resolved", "directed": true},
-							{"id": "e2", "kind": "function-to-data", "source": "cross-reference", "fromId": "f1", "fromLayer": "function", "toId": "d1", "toLayer": "data", "resolution": "resolved", "directed": true},
+							{"id": "e2", "kind": "function-to-data", "source": "cross-reference", "fromId": "f1", "fromLayer": "function", "toId": "d:1", "toLayer": "data", "resolution": "resolved", "directed": true},
 						},
 					},
 				},
@@ -58,6 +58,9 @@ func runGraphDiagram(t *testing.T, args graphArgs) (map[string]any, string, int)
 	var decoded map[string]any
 	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
 		t.Fatalf("graph did not write JSON: %v\n%s", err, out.String())
+	}
+	if decoded["schemaVersion"] != "tei.cli.graph/v1" {
+		t.Fatalf("diagram schemaVersion = %v: %s", decoded["schemaVersion"], out.String())
 	}
 	return decoded, out.String(), code
 }
@@ -95,7 +98,7 @@ func TestGraphDiagramAnswersInduced(t *testing.T) {
 	path := writeDiagramDraft(t, t.TempDir())
 	envelope, text, code := runGraphDiagram(t, graphArgs{
 		DiagramPath: path, Operation: "induced",
-		Nodes: []string{"b1", "f1"}, Scope: "diag-ctx",
+		Nodes: []string{"three-element-business:b1", "three-element-function:f1"}, Scope: "diag-ctx",
 	})
 	if code != 0 || envelope["ok"] != true {
 		t.Fatalf("exit=%d ok=%v: %s", code, envelope["ok"], text)
@@ -189,4 +192,55 @@ func TestGraphDiagramRejectsAFigureAndACombinedSource(t *testing.T) {
 			t.Fatalf("message %q does not name the conflict", message)
 		}
 	})
+}
+
+func TestGraphDiagramWalkSelectors(t *testing.T) {
+	draft := writeDiagramDraft(t, t.TempDir())
+	args := graphArgs{
+		DiagramPath: draft, Scope: "diagram-scope", Operation: "paths",
+		SubjectKind: "three-element-business", SubjectID: "b1",
+		ToSubjectKind: "three-element-data", ToSubjectID: "d:1",
+		Direction: "outgoing", MaxDepth: 2, MaxPaths: 1,
+	}
+	envelope, text, code := runGraphDiagram(t, args)
+	if code != 0 {
+		t.Fatalf("paths exit=%d: %s", code, text)
+	}
+	paths, _ := walkResult(t, envelope)["paths"].([]any)
+	if len(paths) != 1 {
+		t.Fatalf("want one path between the named subjects: %s", text)
+	}
+
+	args = graphArgs{
+		DiagramPath: draft, Scope: "diagram-scope", Operation: "induced",
+		Nodes: []string{"three-element-data:d:1"},
+	}
+	envelope, text, code = runGraphDiagram(t, args)
+	if code != 0 {
+		t.Fatalf("induced exit=%d: %s", code, text)
+	}
+	result := envelope["result"].(map[string]any)
+	nodes := result["nodes"].([]any)
+	if len(nodes) != 1 || nodes[0] != "three-element-data:d:1" {
+		t.Fatalf("induced did not preserve the colon in the ID: %s", text)
+	}
+}
+
+func TestGraphDiagramRejectsWorkspaceKindsBeforeReading(t *testing.T) {
+	for _, args := range []graphArgs{
+		{Operation: "reachable", SubjectKind: "semantic-data", SubjectID: "d:1"},
+		{Operation: "paths", SubjectKind: "three-element-business", SubjectID: "b1",
+			ToSubjectKind: "semantic-data", ToSubjectID: "d:1", MaxDepth: 2, MaxPaths: 1},
+		{Operation: "induced", Nodes: []string{"semantic-data:d:1"}},
+	} {
+		t.Run(args.Operation, func(t *testing.T) {
+			args.DiagramPath, args.Scope = filepath.Join(t.TempDir(), "absent.json"), "diagram-scope"
+			envelope, text, code := runGraphDiagram(t, args)
+			failure, _ := envelope["error"].(map[string]any)
+			if code != 2 || failure["code"] != "INVALID_ARGUMENT" ||
+				!strings.Contains(failure["message"].(string), "three-element-data") {
+				t.Fatalf("exit=%d, want a kind error before reading the draft: %s", code, text)
+			}
+		})
+	}
 }

@@ -524,6 +524,40 @@ func TestRejectedInputGivesItsDiagnosticAndNoFiles(t *testing.T) {
 	}
 }
 
+// A resolved non-negative flag must not silently discard contradictory rule
+// shapes, even when the caller bypasses Workspace validation.
+func TestNonNegativeRefusesConflictingBindings(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*goemit.Rule)
+	}{
+		{"positive kind", func(r *goemit.Rule) { r.Validation.Kind = semantic.ValidationPositive }},
+		{"missing operator", func(r *goemit.Rule) { r.Validation.Operator = "" }},
+		{"within binding", func(r *goemit.Rule) { r.Within = &goemit.WithinBinding{} }},
+		{"presence binding", func(r *goemit.Rule) { r.Presence = &goemit.PresenceBinding{} }},
+		{"explicit assignment", func(r *goemit.Rule) {
+			r.Validation.Inputs = []semantic.ValidationInputAssignment{{Name: "high", Value: "10"}}
+		}},
+		{"relation", func(r *goemit.Rule) { r.Validation.Relation = "sales.order.lines" }},
+		{"compared attribute", func(r *goemit.Rule) { r.Validation.Compared = "sales.order_line.max_quantity" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := quantityRule
+			rule.Validation.Kind = semantic.ValidationOperator
+			rule.Validation.Operator = "sales.non_negative"
+			rule.NonNegative = true
+			tc.edit(&rule)
+			out := goemit.Emit(goemit.Input{PackageName: "main", Rules: []goemit.Rule{rule}})
+			if got := diagnosticCodes(out); len(got) != 1 || got[0] != "INVALID_RULE_SHAPE" {
+				t.Fatalf("codes %v, want INVALID_RULE_SHAPE", got)
+			}
+			if len(out.Files) != 0 || len(out.Trace) != 0 {
+				t.Fatal("conflicting rule produced files or trace")
+			}
+		})
+	}
+}
+
 func TestNamesFollowTheAttributeWords(t *testing.T) {
 	cases := []struct {
 		attribute                        core.CanonicalID

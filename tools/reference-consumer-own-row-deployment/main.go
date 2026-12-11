@@ -68,6 +68,24 @@ type config struct {
 		ResourceColumn string `json:"resourceColumn"`
 		OwnerColumn    string `json:"ownerColumn"`
 	} `json:"ownerRow"`
+	// ProviderRead is the table that records the payload of a resource row.
+	// It is optional: when it is absent, the body discloses the row name
+	// only, and the disclosure shape stays the Owner's (#2516).
+	ProviderRead *struct {
+		Table          string `json:"table"`
+		ResourceColumn string `json:"resourceColumn"`
+		PayloadColumn  string `json:"payloadColumn"`
+	} `json:"providerRead,omitempty"`
+	// ColumnRow is the table that records which columns of a resource row the
+	// principal may read. It is optional: when it is absent, the deployment
+	// discloses no column decision, and the body decides what to show. A
+	// deployment that has no column table simply omits this section.
+	ColumnRow *struct {
+		Table           string `json:"table"`
+		PrincipalColumn string `json:"principalColumn"`
+		ResourceColumn  string `json:"resourceColumn"`
+		ColumnColumn    string `json:"columnColumn"`
+	} `json:"columnRow,omitempty"`
 	// ResourceHeader is the one fixed request header that names the resource
 	// row.
 	ResourceHeader string `json:"resourceHeader"`
@@ -93,26 +111,44 @@ func readConfig(path string) (config, error) {
 
 // assemble opens one pool and builds every store from it. The pool is shared:
 // one connection per store would make one outage look like three.
-func assemble(dsn string, c config) (*pgxpool.Pool, identitylinkpostgres.Provider, ownerpostgres.OwnerTable, error) {
+func assemble(dsn string, c config) (*pgxpool.Pool, identitylinkpostgres.Provider, ownerpostgres.OwnerTable, *ownerpostgres.ColumnTable, *ownerpostgres.ReadTable, error) {
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the deployment database could not be opened: %w", err)
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the deployment database could not be opened: %w", err)
 	}
 	if err := pool.Ping(context.Background()); err != nil {
 		pool.Close()
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the deployment database could not be reached: %w", err)
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the deployment database could not be reached: %w", err)
 	}
 	links, err := identitylinkpostgres.New(pool, c.Schema)
 	if err != nil {
 		pool.Close()
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the identity link store could not be built: %w", err)
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the identity link store could not be built: %w", err)
 	}
 	owners, err := ownerpostgres.New(pool, c.Schema, c.OwnerRow.Table, c.OwnerRow.ResourceColumn, c.OwnerRow.OwnerColumn)
 	if err != nil {
 		pool.Close()
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the owner table could not be built: %w", err)
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the owner table could not be built: %w", err)
 	}
-	return pool, links, owners, nil
+	var columns *ownerpostgres.ColumnTable
+	if c.ColumnRow != nil {
+		ct, err := ownerpostgres.NewColumnTable(pool, c.Schema, c.ColumnRow.Table, c.ColumnRow.PrincipalColumn, c.ColumnRow.ResourceColumn, c.ColumnRow.ColumnColumn)
+		if err != nil {
+			pool.Close()
+			return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the column table could not be built: %w", err)
+		}
+		columns = &ct
+	}
+	var reads *ownerpostgres.ReadTable
+	if c.ProviderRead != nil {
+		rt, err := ownerpostgres.NewReadTable(pool, c.Schema, c.ProviderRead.Table, c.ProviderRead.ResourceColumn, c.ProviderRead.PayloadColumn)
+		if err != nil {
+			pool.Close()
+			return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the read table could not be built: %w", err)
+		}
+		reads = &rt
+	}
+	return pool, links, owners, columns, reads, nil
 }
 
 // schemaSQL collects the SQL every store requires. Applying it is the
@@ -153,7 +189,7 @@ func run(args []string, stdout, stderr *os.File) error {
 	if dsn == "" {
 		return fmt.Errorf("CONSUMER_DATABASE_UNCONFIGURED: -serve requires %s", dsnEnv)
 	}
-	pool, links, owners, err := assemble(dsn, c)
+	pool, links, owners, columns, reads, err := assemble(dsn, c)
 	if err != nil {
 		return err
 	}
@@ -164,9 +200,8 @@ func run(args []string, stdout, stderr *os.File) error {
 		}
 		return nil
 	}
-	_ = owners
 	// The protected route itself is assembled in the serve step; see serve.go.
-	return serve(pool, links, owners, c, *listen, stdout, stderr)
+	return serve(pool, links, owners, columns, reads, c, *listen, stdout, stderr)
 }
 
 func main() {

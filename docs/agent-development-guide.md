@@ -33,9 +33,12 @@ python3 -B tools/check-public-boundary/check.py --root .
 `main`へのpushごとにCIが実行する必須経路です。ローカルでも同じものを実行できます（WindowsではWSLの`bash`を使う）。
 
 ```bash
-bash tools/repository-health-check.sh          # すべての段を実行
-bash tools/repository-health-check.sh --fast    # go test を除いて実行
+bash tools/repository-health-check.sh             # すべての段を実行
+bash tools/repository-health-check.sh --fast      # go test を除いて実行
+bash tools/repository-health-check.sh --docs-only # plan/文書の検査だけを実行
 ```
+
+**どの変更にどのCIが走るか（[#7070](https://github.com/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
 
 各段が確かめることは次です。**段の意味を知らずに落ちた段だけを見ると、原因を誤って読みます。**
 
@@ -195,6 +198,24 @@ $ go test ./...    → ok  (exit 0)
 **試験ファイルが生産ファイルと別の上限なのは、分割の意味が違うためです。** 試験は `_test` パッケージへ移せて**APIを変えません**。生産ファイルの分割はimport pathを変えます。同じ上限で扱うと、`cmd/tei`（生産129・試験525）が常に違反になり、ラチェットが意味を失います。
 
 **ディレクトリの広さは、ファイルを数えません。** ファイルは上の2つの検査が見ます。ここで両方数えると、同じパッケージが2つの名前と2つの上限で報告されます。
+
+### 節番号は文書の中で一意にする
+
+`## 13.` が2つある文書では `§13` が曖昧になり、読者も**生成した節の索引**も、どちらを指すか決められません。`TestTopLevelSectionNumbersAreUnique` がこれを検査します。
+
+**よくある原因は、小節をトップレベルで書くことです。** `## 7.1 表が先に見つけた` のように書くと、文書は「7番の節が18個」あるように見え、索引も7.1〜7.17を**トップレベルの節として列挙**します。**小節番号を持つ見出しは `###` にしてください。** 見出しの文字列もアンカー番号も変わらないので、リンクは壊れません。
+
+**日付で始まる見出し（`## 2026-11-09 横断統合`）は節番号ではありません。** 数字の次が `-` なので、検査は節番号として扱いません。
+
+番号を振り直すのが構造判断になる文書（同じガイドを2回読んだ記録、経路ごとに同じ番号を繰り返す測定記録など）は、**理由を添えて許可リストに入れてください**。
+
+### ワークフローには索引がある
+
+`.github/workflows/` には109本のワークフローがあり、索引が無いと**どのワークフローがどのパスを検査するか**を1つずつ開いて確かめることになります。`.github/workflows/README.md` が全数を一覧し、`name:`・実行契機・`paths:` の有無を載せています。
+
+**この表は各ファイルの `name:` と `on:` から生成しています。** 何を検査するかの説明は生成できないので、ファイル本体と検査対象の文書を正とします。
+
+**`paths:` で絞るワークフローが多い**ので、検査が読む fixture を変えたときは `paths:` に入っているかを確かめてください（入っていないと、変更したのに起動せず、検査が古いまま通ります）。`TestWorkflowReadmeMentionsEveryWorkflow` が、表に載っていないワークフローを報告します。
 
 ## 4. Web／Studio／CSSの実装規約
 

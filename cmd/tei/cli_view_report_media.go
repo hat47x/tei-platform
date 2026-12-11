@@ -69,12 +69,26 @@ func browseDocumentOf(world ir.World, applicationID, patternID core.CanonicalID,
 func writeReadMedium(
 	out io.Writer,
 	document reportmedia.Document,
+	root string,
 	format string,
 	book bool,
 	issuedAt string,
+	place reportmedia.XLSXTemplatePlace,
 ) (int, error) {
-	rendered, err := reportmedia.RenderWithOptions(context.Background(), document, format,
-		reportmedia.LayoutOptions{Book: book}, reportmedia.DefaultMaxBytes)
+	var rendered reportmedia.Rendered
+	var err error
+	handled := false
+	if format == reportmedia.FormatXLSX {
+		var filled []byte
+		filled, handled, err = renderXLSXIntoDeclaredTemplate(document, root, place)
+		if handled && err == nil {
+			rendered = reportmedia.Rendered{Bytes: filled, MediaType: reportmedia.MediaTypeXLSX, Format: reportmedia.FormatXLSX}
+		}
+	}
+	if !handled {
+		rendered, err = reportmedia.RenderWithOptions(context.Background(), document, format,
+			reportmedia.LayoutOptions{Book: book}, reportmedia.DefaultMaxBytes)
+	}
 	if errors.Is(err, reportmedia.ErrUnsupportedCharacter) {
 		return failViewMedium(out, format, err)
 	}

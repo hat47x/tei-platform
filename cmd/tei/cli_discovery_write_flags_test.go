@@ -237,11 +237,40 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 		}
 	})
 
-	// Only view, rea-evidence and plugin-package-materialize are qualified here:
-	// another command that writes a named file must not be silently treated as
-	// writing nothing. rea-evidence is skipped while it is not registered, for
-	// the reason the -request-out case above records.
-	qualified := map[string]bool{"view": true, "plugin-package-materialize": true}
+	t.Run("plugin-lock -out", func(t *testing.T) {
+		workspace := filepath.Join(t.TempDir(), "workspace")
+		if err := os.CopyFS(workspace, os.DirFS(referenceWorkspacePath())); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(workspace, filepath.FromSlash(defaultWorkspaceLockPath))
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		args := []string{"plugin-lock", "-workspace", workspace}
+		if out, code := runCLIProcess(t, binary, args...); code != 0 {
+			t.Fatalf("plugin-lock observation exit %d: %s", code, out)
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("plugin-lock without -out did not leave the lock absent: %v", err)
+		}
+		if out, code := runCLIProcess(t, binary, append(args, "-out", path)...); code != 0 {
+			t.Fatalf("plugin-lock update exit %d: %s", code, out)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodePluginLockBytes(path, raw); err != nil {
+			t.Fatalf("-out created an invalid lock: %v", err)
+		}
+		if got := writeFlags["plugin-lock"]; len(got) != 1 || got[0] != "-out" {
+			t.Fatalf("plugin-lock writeFlags=%v, want -out", got)
+		}
+	})
+
+	// A writer qualifies only after the cases above observe its file effects.
+	// rea-evidence is counted only while the command is registered.
+	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-lock": true}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}

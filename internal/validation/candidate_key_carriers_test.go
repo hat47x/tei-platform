@@ -64,3 +64,64 @@ func TestCandidateKeyIsReportedWhenTheIndexIsNotUnique(t *testing.T) {
 		t.Fatalf("diagnostics=%v, want one: a non-unique index does not make the key unique", out)
 	}
 }
+
+// An index covering only some rows, or uniqueness over an additional
+// expression, cannot establish the candidate key for every row.
+func TestCandidateKeyPartialAndExpressionIndexes(t *testing.T) {
+	code := core.CanonicalID("sales.order.code")
+	predicate := &persistence.ProviderExpressionMapping{
+		Provider: "postgres", Dialect: "postgresql", Source: "active = true",
+	}
+	expression := &persistence.ProviderExpressionMapping{
+		Provider: "postgres", Dialect: "postgresql", Source: "lower(category)",
+	}
+	for _, tc := range []struct {
+		name  string
+		index persistence.IndexMapping
+	}{
+		{
+			name: "partial attributes",
+			index: persistence.IndexMapping{
+				Name: "partial_code", Unique: true,
+				Attributes: []core.CanonicalID{code}, Predicate: predicate,
+			},
+		},
+		{
+			name: "partial keys",
+			index: persistence.IndexMapping{
+				Name: "partial_code", Unique: true,
+				Keys: []persistence.IndexKeyMapping{{Attribute: code}}, Predicate: predicate,
+			},
+		},
+		{
+			name: "expression after attribute",
+			index: persistence.IndexMapping{
+				Name: "code_category", Unique: true,
+				Keys: []persistence.IndexKeyMapping{{Attribute: code}, {Expression: expression}},
+			},
+		},
+		{
+			name: "expression before attribute",
+			index: persistence.IndexMapping{
+				Name: "category_code", Unique: true,
+				Keys: []persistence.IndexKeyMapping{{Expression: expression}, {Attribute: code}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := candidateKeyWorld(nil)
+			w.Persistence[0].Indexes = []persistence.IndexMapping{tc.index}
+			out := ValidateCandidateKeyUniquenessCorrespondence(w)
+			if len(out) != 1 || out[0].Code != "CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE" || out[0].Severity != Warning {
+				t.Fatalf("diagnostics=%v, want one candidate-key warning", out)
+			}
+			// A separate full unique constraint still carries the key.
+			w.Persistence[0].UniqueConstraints = []persistence.UniqueConstraintMapping{{
+				Name: "code_unique", Attributes: []core.CanonicalID{code},
+			}}
+			if out := ValidateCandidateKeyUniquenessCorrespondence(w); len(out) != 0 {
+				t.Fatalf("diagnostics=%v, want none with an independent full unique constraint", out)
+			}
+		})
+	}
+}

@@ -108,13 +108,22 @@ const (
 // signature vocabulary. It does not claim the publisher is trusted: that is a
 // different question, named in NotEstablished.
 type SignatureEvidence struct {
-	Status         SignatureStatus    `json:"status"`
-	Publisher      string             `json:"publisher,omitempty"`
-	PublicKey      string             `json:"publicKey,omitempty"`
-	Package        string             `json:"package,omitempty"`
-	SignedAt       string             `json:"signedAt,omitempty"`
-	Findings       []SignatureFinding `json:"findings"`
-	NotEstablished []string           `json:"notEstablished"`
+	Status    SignatureStatus    `json:"status"`
+	Publisher string             `json:"publisher,omitempty"`
+	PublicKey string             `json:"publicKey,omitempty"`
+	Package   string             `json:"package,omitempty"`
+	SignedAt  string             `json:"signedAt,omitempty"`
+	Findings  []SignatureFinding `json:"findings"`
+	// KeyBinding carries the key binding projection when the caller supplied
+	// trusted keys. Nil means no binding was attempted: the caller asked no
+	// binding question, so none is answered.
+	KeyBinding *PublisherKeyBindingReport `json:"keyBinding,omitempty"`
+	// RevocationAsked records whether the caller supplied a revocation list.
+	// It is the record of the question, not the answer: the answer is the
+	// status and the findings, and the ceiling keeps naming revocation because
+	// a supplied list is still no claim about the world's current state.
+	RevocationAsked bool     `json:"revocationAsked,omitempty"`
+	NotEstablished  []string `json:"notEstablished"`
 }
 
 // signatureNotEstablished is the fixed ceiling of the signature check. It is

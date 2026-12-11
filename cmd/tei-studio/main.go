@@ -134,6 +134,27 @@ func (b *StudioBridge) SettingsProjection(workspaceID string) studiohost.Setting
 	return b.host.SettingsProjection(workspaceID)
 }
 
+// ViewRecipes exposes the standard-recipe composition status: how far the
+// standard derivation already carries each Data of one application, which
+// declared patterns reach nothing and why, and the declarations that would move
+// the design forward, ranked by coverage. It is the same read-only projection
+// the CLI prints (`tei recipes`), so the Studio screen and the CLI answer from
+// one derivation. The rank it carries is a coverage order within the reported
+// set, not a business priority, and the report grants no execution authority.
+func (b *StudioBridge) ViewRecipes(workspaceID, applicationID string) studiohost.RecipesResponse {
+	return b.host.ViewRecipes(workspaceID, applicationID)
+}
+
+// SettingsDesignView serves the settings tables as a design view: the three-way
+// owner mark per table, the design's initial values, and the counts a screen
+// summarizes with. It reads no current value and no secret — the initial value
+// is design data the design Source already holds, shown for reading — and it
+// writes nothing: editing the initial value goes through the design Source's
+// editor.
+func (b *StudioBridge) SettingsDesignView(workspaceID string) studiohost.SettingsDesignViewResponse {
+	return b.host.SettingsDesignView(workspaceID)
+}
+
 // ViewOperationSurface and ViewOperationForm expose the derived operation
 // surface and one operation's screen form. Both are the same read-only
 // projections the CLI prints (`tei operations`, `tei operation-form`), so the
@@ -162,8 +183,19 @@ func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) 
 // which is the state every unbound write is in. A business refusal (duplicate,
 // stale expected state) is a value with an outcome word, not a Failure: the
 // operation ran and said no.
-func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) studiohost.DerivedOperationRunResponse {
+func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]any) studiohost.DerivedOperationRunResponse {
 	return b.host.ExecuteDerivedOperation(workspaceID, applicationID, operationID, inputs)
+}
+
+// StoredDerivedDigest answers with the digest of the detail set one derived
+// save_collection's parent row currently stores.
+//
+// This is the READ half of the detailGuard digest: a caller cannot state the
+// digest the save guard compares unless it can compute it, and computing it is
+// a property of the composed write service's detail set, not something a screen
+// can do. It changes nothing: the digest is read, nothing runs.
+func (b *StudioBridge) StoredDerivedDigest(workspaceID, applicationID, operationID, parentKey string) studiohost.DigestResponse {
+	return b.host.StoredDerivedDigest(workspaceID, applicationID, operationID, parentKey)
 }
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)

@@ -15,6 +15,7 @@ on:
       # the filter: a change to the CLI alone must start this job too.
       - 'cmd/tei/**'
       - 'internal/applicationview/**'
+      - 'internal/targetgen/**'
       - 'internal/driver/**'
       - 'internal/environment/**'
       - 'internal/query/**'
@@ -116,6 +117,35 @@ jobs:
           set -euo pipefail
           PGPASSWORD=local_fixture_only psql -h 127.0.0.1 -U tei_browse -d postgres \
             -v ON_ERROR_STOP=1 -c "CREATE DATABASE tei_browse_read_e2e"
+      - name: 生成した画面を実PostgreSQLと実Chromeで確かめる
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The generated application's page is observed by the same adapter the
+          # browse page uses, because both follow one DOM contract. The reader
+          # tests own the disposable database tei_fixture — that name is part of
+          # the test's contract, not chosen per workflow — so this step
+          # provisions it here instead of reusing the browse database, whose
+          # name belongs to the browse tests.
+          PGPASSWORD=local_fixture_only psql -h 127.0.0.1 -U tei_browse -d postgres \
+            -v ON_ERROR_STOP=1 -c "CREATE DATABASE tei_fixture"
+          export TEI_TEST_POSTGRES_DSN='postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable'
+          export TEI_TEST_POSTGRES_CONFIRM_ISOLATED='tei_fixture'
+          test -n "$TEI_TEST_POSTGRES_DSN" || { echo "TEI_TEST_POSTGRES_DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/generated-screen-go-test.log"
+          go test -count=1 -v -timeout 20m \
+            -run '^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$' \
+            ./internal/targetgen | tee "$log"
+          # A SKIP that names the browser or the DSN means the provisioned
+          # environment did not reach the test, so the page was not observed.
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          grep -Eq -- '^[[:space:]]*--- PASS: TestTheGeneratedScreenShowsItsAnswersInARealBrowser' "$log" || {
+            echo "the generated screen was not observed in a real browser" >&2
+            exit 1
+          }
       - name: 一覧を実PostgreSQLから読み、XLSXとPDFへ届ける
         shell: bash
         run: |
@@ -125,7 +155,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/browse-read-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$' \
+                        -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow$|^TestOrderedChainFiveDeepFeedsThroughOnRealRows$|^TestOrderedRingInsideAChainIsUndecidedOnRealRows$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestOrderedDecideOnValuesReadFromRealPostgres$|^TestFirstPolicyAnswersItsEarliestRowOnRealPostgres$|^TestNotAppliedDecisionIsReportedOnRealPostgresRows$|^TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -150,10 +180,22 @@ jobs:
             TestBrowseReadHTMLStatesTheCut \
             TestBrowseReadHTMLStaysQuietWhenNothingWasCut \
             TestReadValuesReachTheMediaFromRealPostgres \
+            TestTheDeclaredTemplateReceivesTheRealRows \
             TestBrowseReadDoesNotClaimAReader \
             TestBrowseListReadIsNotNarrowedToOneCustomer \
             TestDecisionTableAnswersRealPostgresRows \
-            TestOrderedDecisionIsAppliedToSerializedRows; do
+            TestOrderedDecisionIsAppliedToSerializedRows \
+            TestOrderedDecisionInACycleIsUndecidedOnRealRows \
+            TestOrderedChainFeedsThroughItsOwnOrderOnRealRows \
+            TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow \
+            TestOrderedChainFiveDeepFeedsThroughOnRealRows \
+            TestOrderedRingInsideAChainIsUndecidedOnRealRows \
+            TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied \
+            TestOrderedDecideOnValuesReadFromRealPostgres \
+            TestFirstPolicyAnswersItsEarliestRowOnRealPostgres \
+            TestNotAppliedDecisionIsReportedOnRealPostgresRows \
+            TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows \
+            TestABrowseReadDeclinesARuleAboutAnotherRelation; do
             grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
           done
           echo "browse read real-PostgreSQL and the narrow-width contract: PASS"
@@ -177,4 +219,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          # 変更が残ったとき、その一覧がないと原因を追えない。
+          # statusは空のとき何も出さないので、落ちる前に必ず出す。
+          status="$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          if [ -n "$status" ]; then
+            echo "the verification left changes in the tree:" >&2
+            printf '%s\n' "$status" >&2
+            exit 1
+          fi

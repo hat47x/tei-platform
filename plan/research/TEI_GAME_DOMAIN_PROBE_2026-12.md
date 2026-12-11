@@ -2,6 +2,26 @@
 
 Status: **研究・比較・小規模試作のみ（2026-12-02）**。製品のアーキテクチャ、意味DSL、`internal/`のコード、`reference/workspace`を変更していません。採用判断は行っておらず、下記の判断事項も未決です。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 何を確かめ、何を確かめないか](#1-何を確かめ何を確かめないか)
+- [2. 前回のprobeから変わったこと](#2-前回のprobeから変わったこと)
+- [3. 何を書いたか](#3-何を書いたか)
+- [3.5 イベントについて、書けるものと書けないもの](#35-イベントについて書けるものと書けないもの)
+- [3.6 シーンについて、書けるものと書けないもの](#36-シーンについて書けるものと書けないもの)
+- [3.7 遷移について、書けるものと書けないもの](#37-遷移について書けるものと書けないもの)
+- [4. Unity・Unrealとの連携方式](#4-unityunrealとの連携方式)
+- [5. 独立した期待値と試験](#5-独立した期待値と試験)
+- [6. わかったこと](#6-わかったこと)
+- [6.5 3例目：実在のGodotゲームが持つテストfixture](#65-3例目実在のgodotゲームが持つテストfixture)
+- [6.6 3エンジンの同値（GAME-13）](#66-3エンジンの同値game-13)
+- [7. 採用判断が必要な事項](#7-採用判断が必要な事項)
+- [8. 実施済み・未実施（NOT RUN）](#8-実施済み未実施not-run)
+- [9. 後続作業の作業票](#9-後続作業の作業票)
+- [10. 参照](#10-参照)
+
 ## 1. 何を確かめ、何を確かめないか
 
 [業務外領域の限定実証](TEI_CROSS_DOMAIN_PROBE_CSW_VS_BEAR_2026-11.md)はGodot製ゲーム1件（VSクマ）で、TEIが境界の**鏡**になれるが**権威**にはなれないことを示しました。本稿はその続きとして、対象をゲーム開発・シミュレーション一般へ広げます。
@@ -84,7 +104,7 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 ## 5. 独立した期待値と試験
 
-試験は**81件**です（1・2例目30件、3例目46件＋3エンジン同値5件。うち上流照合3件はチェックアウトがある環境でのみ走り、無ければskip）。期待値は、エクスポート文書・fixture・写した上流fixtureを読んで手で決め、実装を動かして写していません。実際に4回、手で書いた期待が誤っていて試験が落ちました。
+試験は**93件**です（1・2例目30件、3例目46件＋3エンジン同値5件、5例目6件、6例目6件。うち上流照合3件はチェックアウトがある環境でのみ走り、無ければskip）。期待値は、エクスポート文書・fixture・写した上流fixtureを読んで手で決め、実装を動かして写していません。実際に4回、手で書いた期待が誤っていて試験が落ちました。
 
 - 1回目：presence規則で「値が無い」を`undecided`と書いたが、製品の答えは`not-satisfied`だった。**値が無いことは「値がある」を反証する**ので、製品が正しく、こちらの期待が誤りだった。
 - 2回目：findingの並び順を文書順と書いたが、subject順が正しかった。
@@ -166,13 +186,13 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 1. **ゲーム領域を正式な`research/`の対象として維持するか**（TEI）。**3例（合成2・実1）が出ましたが、標準化の根拠にはまだ不足します。** 実データは1件、エンジンも2種類です。4例目が出るまで抽出しない判断を推奨します。
 2. **`operator`＋`rule`＋例の表を、ゲーム領域の推奨様式にするか**（TEI中核）。範囲・存在・行集合・一致の4種で有効でしたが、3例では規約にできません。[#2510](https://github.com/hat47x/tei-platform/issues/2510)の判断材料として残します。
-3. **状態遷移を意味モデルへ入れるか**（TEI中核）。`ActorTransition`は状態名とtick対を写せますが、遷移規則は書けません。[#4193](https://github.com/hat47x/tei-platform/issues/4193)の範囲です。**設計案を[ゲーム世界の遷移をTEIでどこまで表せるか](GAME_TRANSITION_MODELING_2026-12.md)に書きました（GAME-02）。** 遷移を自己整合性・順序・遷移関数の3層に分け、#4193へ返す具体的不足を既存4点から7点へ整理しています。採用判断ではありません。
+3. **状態遷移を意味モデルへ入れるか**（TEI中核）。`ActorTransition`は状態名とtick対を写せますが、遷移規則は書けません。[#4193](https://github.com/hat47x/tei-platform/issues/4193)の範囲です。**設計案を[ゲーム世界の遷移をTEIでどこまで表せるか](GAME_TRANSITION_MODELING_2026-12.md)に書きました（GAME-02）。** 遷移を自己整合性・順序・遷移関数の3層に分け、#4193へ返す具体的不足を既存4点から8点へ整理しています。採用判断ではありません。
 4. **エクスポート形式を標準化するか**（TEI）。本probeの形式は**probeのもの**で、製品の形式ではありません。標準化には2エンジン以上の**実データ**が要り、実データはまだ1件です。
 5. **実エンジン連携をどこまで求めるか**（TEI）。1・2例目は合成エクスポート、3例目は実在プロジェクトの**手で写した**データです。実ビルドからの自動抽出は未実施で、CI接続もしていません。
 
 ## 8. 実施済み・未実施（NOT RUN）
 
-実施したことは、Workspaceの作成と`tei validate`（2 Workspace。1つは宣言49件、3例目は宣言25件）、`operator`＋`rule`＋例の表の製品照合（行集合の例3件を含む）、Unity形・Unreal形のエクスポート2件、遷移fixture 4件、run fixture 3件、**実在Godotゲームのテストfixture 4件**（SHA-256固定）、**81件のGo試験**（上流照合3件を含む）、変異試験、`go test ./tools/repository-plan-check`です。
+実施したことは、Workspaceの作成と`tei validate`（2 Workspace。1つは宣言49件、3例目は宣言25件）、`operator`＋`rule`＋例の表の製品照合（行集合の例3件を含む）、Unity形・Unreal形のエクスポート2件、遷移fixture 4件、run fixture 3件、**実在Godotゲームのテストfixture 4件**（SHA-256固定）、**93件のGo試験**（上流照合3件を含む）、変異試験、`go test ./tools/repository-plan-check`です。
 
 未実施は次のとおりです。実Unity／実Unrealの実機検証、実ビルドからのエクスポート抽出（エディタ連携・CI接続）、実ゲームプレイの観測、性能測定、エンジン側の規則との一致確認、**写したfixtureと上流の現在の内容との再照合**、C#／Blueprint／GDScript／C++生成、CI必須検査への接続、本節の判断事項の決定。
 
@@ -196,14 +216,14 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 **クロスジャンルの主張の限定：** 対応整理ノートの「三つ組がジャンルをまたいで成立する」節に、**これは2ジャンルでの観測であり一般の実証ではない**こと、執筆側fixtureは合成であること、確かめた規則は数値区間1本であることを追記しました。
 
-**残存限界：** reviewer は試験を実行していないので、**期待値とfixtureの一致は文書の読み合わせによるもの**です。実行による検証は本probeの試験（87件）が担います。
+**残存限界：** reviewer は試験を実行していないので、**期待値とfixtureの一致は文書の読み合わせによるもの**です。実行による検証は本probeの試験（93件）が担います。
 
 ## 9. 後続作業の作業票
 
 | 票 | 要求ロール | 概要 | 状態 |
 | --- | --- | --- | --- |
 | GAME-01 | `implementer` | 実エンジン1件（UnityまたはUnreal）から実ビルドのエクスポートを1本作り、本probeの形式へ写す | 未着手 |
-| GAME-02 | `architect` | 状態遷移の表現を#4193の受入条件へ接続する設計案 | **実施済み**（[設計案](GAME_TRANSITION_MODELING_2026-12.md)。不足を7点に整理、3層分割を提案） |
+| GAME-02 | `architect` | 状態遷移の表現を#4193の受入条件へ接続する設計案 | **実施済み**（[設計案](GAME_TRANSITION_MODELING_2026-12.md)。不足を8点に整理、3層分割を提案） |
 | GAME-03 | `implementer` | 3例目の対象（別ジャンル・別エンジン）で同じ三つ組を試す | **実施済み**（VS Bear Simulatorのテストfixtureを写す、8件の試験） |
 | GAME-04 | `reviewer` | 本probeの独立レビュー（期待値が実装の写しでないことの確認を含む） | 一部実施（1・2例目は2回のレビューで計11件の指摘を反映。**3例目は未レビュー**） |
 | GAME-05 | `implementer` | 写したfixtureと上流の現在の内容との再照合手順（兄弟チェックアウトがある環境でだけ実行する） | **実施済み**（`upstream_test.go`・`declaration_test.go`。skipは未検証、変異試験で検出を確認） |
@@ -217,8 +237,9 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 | GAME-13 | `implementer` | Unity・Unreal・Godotの3エンジンで同一ゲーム記録が同一の規則解答になることを実証する | **実施済み**（5件の同値試験。単位変換の変異試験で確認） |
 | GAME-14 | `implementer` | 異ジャンル（執筆ワークフロー）で同じ三つ組が成立することを実証する | **実施済み**（`writing/`。実在ワークフローの受け渡し記録で6件の試験。対応整理は[GAME_DESIGN_RESEARCH_CORRESPONDENCE_2026-12.md](GAME_DESIGN_RESEARCH_CORRESPONDENCE_2026-12.md)） |
 | GAME-15 | `reviewer` | 3例目（Godot実データ）と異ジャンル実証（執筆ワークフロー）の独立レビュー | **実施済み**（2026-12-07、Codex CLI `gpt-6.1-terra` read-only。両方とも ACCEPT WITH FIXES、指摘6件を修正。詳細は§8.1） |
-| GAME-15a | `integrator` | probe branch のpushとPR作成 | **実施済み**（2026-12-08、Owner承認を得て実施。branch push後 [PR #7822](https://github.com/hat47x/tei-platform/pull/7822) を作成。PR前に build・試験87件・plan-check・architecture-check・check-public-boundary を通した） |
-| GAME-15a | `integrator` | probe branch のpushとPR作成 | **実施済み**（2026-12-08、Owner承認を得て実施。branch push後 [PR #7822](https://github.com/hat47x/tei-platform/pull/7822) を作成。PR前に build・試験87件・plan-check・architecture-check・check-public-boundary を通した） |
+| GAME-15a | `integrator` | probe branch のpushとPR作成 | **実施済み**（2026-12-08、Owner承認を得て実施。branch push後 [PR #7822](https://github.com/hat47x/tei-platform/pull/7822) を作成。PR前に build・試験87件（当時）・plan-check・architecture-check・check-public-boundary を通した） |
+| GAME-18a | `integrator` | フォローアップ成果（GAME-15レビュー・GAME-18・Owner移譲プロンプト）のPR作成 | **実施済み・統合はOwner判断で見送り**（[PR #8188](https://github.com/hat47x/tei-platform/pull/8188) を作成しCI 6件pass。2026-12-09 17:21にOwnerがマージせずクローズしhead branchを削除。理由の記載なし。成果はbranch `backup/game-probe-unmerged-20261210` に保全。**#8059は2026-12-09 19:02に統合された**（訂正前の点数版）。点数訂正のみ [PR #8229](https://github.com/hat47x/tei-platform/pull/8229) として独立に届けた。残り（GAME-18等）の再統合はOwner指示を待つ） |
+| GAME-18 | `implementer` | 第3ジャンル実証（パフォーマンス計測記録）で三つ組の一般化を確かめる | **実施済み**（2026-12-08、`perf/`。perf_baseline.gd の実計測を取り込み、区間・非負・列挙照合の3パターンが成立。試験6件。詳細は[perf/README.md](../../research/tei-game-domain-probe-2026-12/perf/README.md)） |
 | GAME-16 | `implementer` | 実Unity／実Unrealの実機で同値を検証する（ライセンスと実機が整った後） | 未着手（環境制約。2026-12-08再確認: Unity・Unreal・Epicのインストール無し） |
 | GAME-17 | `implementer` | 残る停止理由のうち `requested`・`error` 以外の観測（シナリオ経由のタイミング差）を広げる | 未着手（4値はscheduler経由でカバー済み。） |
 

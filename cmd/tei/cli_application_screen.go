@@ -14,7 +14,7 @@ import (
 // which operations are placed on which screen, and how the screens connect.
 // It is a consumer of the operation contracts, so a screen carries nothing the
 // contracts do not state.
-func runApplicationScreenCommand(workspacePath, applicationID, format, outPath string) error {
+func runApplicationScreenCommand(workspacePath, applicationID, format, outPath, commandBase string) error {
 	if workspacePath == "" {
 		return fmt.Errorf("application-screen requires -workspace")
 	}
@@ -44,7 +44,9 @@ func runApplicationScreenCommand(workspacePath, applicationID, format, outPath s
 		return writeApplicationScreenText(screen)
 	}
 	if format == "html" {
-		markup := operations.BuildScreenMarkup(screen)
+		// The base is the deployment's promise of an address, not a claim that
+		// the endpoint exists: the document keeps the authority limit either way.
+		markup := operations.WithCommandBase(operations.BuildScreenMarkup(screen), commandBase)
 		if outPath == "" {
 			return writeApplicationScreenHTML(markup)
 		}

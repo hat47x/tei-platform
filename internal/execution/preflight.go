@@ -38,6 +38,11 @@ const (
 	StepReady StepStatus = "ready"
 	// StepBlocked marks an operation a stop condition refuses before it starts.
 	StepBlocked StepStatus = "blocked"
+	// StepResolved marks an operation this attempt ran and that succeeded. It is
+	// reserved for that: a step finished in an earlier attempt is StepSettled
+	// (#6962 C3), and folding the two into one word would make a this-attempt
+	// success and an already-done step read the same.
+	StepResolved StepStatus = "resolved"
 	// StepNotReached marks an operation the plan would not reach.
 	StepNotReached StepStatus = "not-reached"
 )

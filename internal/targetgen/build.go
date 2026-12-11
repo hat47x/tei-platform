@@ -169,7 +169,7 @@ func Build(opts BuildOptions) (Built, error) {
 	}
 	closure, err := buildclosure.Observe(buildclosure.Options{
 		Dir:       dir,
-		Target:    record.TargetPin{Language: "go", Package: opts.Generation.Input.Target.Package},
+		Target:    opts.Generation.Input.Target,
 		Sources:   opts.Generation.Files,
 		Toolchain: toolchain,
 		Binary:    binaryPath,
@@ -250,17 +250,14 @@ const pgxModule = "github.com/jackc/pgx/v5 v5.9.2"
 // drift from the module the repository actually resolves, and a wrong hash
 // stops the build instead of being noticed later.
 func driverSumEntries() (string, error) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
-	if err != nil {
-		return "", fmt.Errorf("read the repository go.sum for the driver hashes: %w", err)
-	}
+	raw := moduleChecksums
 	// The whole file is copied rather than a subset. `go mod tidy` resolves
 	// the driver's complete module graph, including modules the driver only
 	// needs for its own tests (a dependency's go.mod can require them), and a
 	// subset leaves the tidy step looking for a module the sum does not cover.
 	// With GOPROXY off — which the build uses so a build cannot fetch anything
 	// — that is a hard failure.
-	kept := strings.Split(string(raw), "\n")
+	kept := strings.Split(raw, "\n")
 	for i := range kept {
 		kept[i] = strings.TrimSpace(kept[i])
 	}
@@ -332,13 +329,10 @@ func flattenRequirements(path string) error {
 // generated module copies it instead of resolving one. It is stated as
 // single-line requirements because the build closure reads only that form.
 func driverRequirements() (string, error) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
-	if err != nil {
-		return "", fmt.Errorf("read the repository go.mod for the driver requirements: %w", err)
-	}
+	raw := moduleDefinition
 	var lines []string
 	inBlock := false
-	for _, line := range strings.Split(string(raw), "\n") {
+	for _, line := range strings.Split(raw, "\n") {
 		text := strings.TrimSpace(line)
 		if inBlock {
 			if text == ")" {

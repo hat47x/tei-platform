@@ -33,45 +33,21 @@ func serve(
 	pool *pgxpool.Pool,
 	links identitylinkpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
+	columns *ownerpostgres.ColumnTable,
+	reads *ownerpostgres.ReadTable,
 	c config,
 	listen string,
 	stdout *os.File,
 	stderr *os.File,
 ) error {
-	// The row mechanic compares the verified principal with the recorded
-	// owner. It is a mechanic, not a policy: which table records ownership is
-	// the deployment's choice, made in the config.
-	rows := webcomposition.ConsumerOwnsRow{OwnerOf: owners.OwnerOf}
-	// The token verifier runs the real oidclogin boundary over a deployment
-	// supplied key set: the config directory holds the trusted public key and
-	// the issuer/client expectations. A real IdP connection (Discovery, JWKS
-	// fetch) is #3412's P2 and is NOT RUN here; what this wiring proves is
-	// that the four stages run over real PostgreSQL stores with the shipped
-	// token boundary in place.
-	verifier, err := buildVerifier(c, time.Now)
+	// The whole four-stage composition lives in composeHandler, which the E2E
+	// test calls too: the test cannot pass while this wiring is broken.
+	handler, err := composeHandler(links, owners, columns, reads, c, func(record webcomposition.ConsumerAuditRecord) {
+		// The audit never receives the token. Stage and reason only.
+		_, _ = fmt.Fprintf(stderr, "audit stage=%s reason=%s\n", record.Stage, record.Reason)
+	})
 	if err != nil {
 		return err
-	}
-	handler := webcomposition.ConsumerOwnRowHandler{
-		Verifier: verifier,
-		Route: webcomposition.ConsumerRoute{
-			Store: links,
-			Now:   time.Now,
-		},
-		Rows:           rows,
-		ResourceHeader: c.ResourceHeader,
-		Body: func(w http.ResponseWriter, _ webcomposition.ConsumerPrincipal, scope webcomposition.ConsumerScope) error {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			return json.NewEncoder(w).Encode(map[string]any{"rows": scope.Rows})
-		},
-		Audit: func(record webcomposition.ConsumerAuditRecord) {
-			// The audit never receives the token. Stage and reason only.
-			_, _ = fmt.Fprintf(stderr, "audit stage=%s reason=%s\n", record.Stage, record.Reason)
-		},
-	}
-	if err := handler.Validate(); err != nil {
-		return fmt.Errorf("the composed handler is not deployable: %w", err)
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/consumer/row", handler)

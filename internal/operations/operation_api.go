@@ -1,15 +1,27 @@
 package operations
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
+	"strings"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
+
+// decimalPattern is the JSON form of TEI decimals and money: a string so a
+// producer cannot round a value the contract never said could be rounded. It is
+// declared once because the schema writer and the initial-value conversion must
+// agree on what counts as a decimal.
+var decimalPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 // OperationAPISchemaVersion identifies the API-facing read model derived from ONE
 // operation contract. It is a projection of the contract, not a second meaning:
@@ -68,13 +80,64 @@ type OperationAPI struct {
 	AuthorityLimits []string        `json:"authorityLimits"`
 }
 
-// apiPaths is always the empty OpenAPI paths object. It is a named type so the
-// JSON is `{}` rather than `null`: an absent `paths` would read as "not stated",
-// while an empty one reads as "stated, and nothing is bound".
-type apiPaths struct{}
+// apiPaths is the OpenAPI paths object: route -> method -> operation entry.
+// It marshals `{}` when no binding declares a route, so an empty object still
+// reads as "stated, and nothing is bound" rather than "not stated".
+type apiPaths map[string]APIPathItem
 
-// MarshalJSON writes the empty OpenAPI object.
-func (apiPaths) MarshalJSON() ([]byte, error) { return []byte("{}"), nil }
+// MarshalJSON writes `{}` instead of `null` when nothing is bound.
+func (p apiPaths) MarshalJSON() ([]byte, error) {
+	if len(p) == 0 {
+		return []byte("{}"), nil
+	}
+	// Map iteration order is not stable, so the routes are emitted in order.
+	routes := make([]string, 0, len(p))
+	for route := range p {
+		routes = append(routes, route)
+	}
+	sort.Strings(routes)
+	buf := &bytes.Buffer{}
+	buf.WriteByte('{')
+	for i, route := range routes {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		routeJSON, err := json.Marshal(route)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(routeJSON)
+		buf.WriteByte(':')
+		itemJSON, err := json.Marshal(p[route])
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(itemJSON)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// APIPathItem is one bound route's methods. The key is the verb in lower case,
+// as OpenAPI spells it.
+type APIPathItem map[string]APIOperationPath
+
+// APIOperationPath is one method's operation entry: which operation it runs and
+// which derived schemas answer it. No status codes are named: a business outcome
+// is not an HTTP status, and the mapping between them is not derived.
+type APIOperationPath struct {
+	OperationID  string         `json:"operationId"`
+	Description  string         `json:"description,omitempty"`
+	RequestBody  *APIPathBody   `json:"requestBody,omitempty"`
+	Responses    map[string]any `json:"responses"`
+	XTeiOutcomes []APIOutcome   `json:"x-tei-outcomes,omitempty"`
+}
+
+// APIPathBody is the request body: one JSON schema by reference.
+type APIPathBody struct {
+	Required bool           `json:"required"`
+	Content  map[string]any `json:"content"`
+}
 
 // APIInfo is the OpenAPI info block. Title and version come from the derived
 // operation, not from a hand-written document header.
@@ -98,13 +161,17 @@ type APISourceShape struct {
 
 // APIOperationRef is the contract's non-schema half, carried unchanged.
 type APIOperationRef struct {
-	Kind        string           `json:"kind"`
-	Target      core.CanonicalID `json:"target"`
-	Origin      string           `json:"origin"`
-	Autonomy    string           `json:"autonomy,omitempty"`
-	Concurrency string           `json:"concurrency,omitempty"`
-	Binding     string           `json:"binding,omitempty"`
-	Basis       string           `json:"basis,omitempty"`
+	Kind   string           `json:"kind"`
+	Target core.CanonicalID `json:"target"`
+	Origin string           `json:"origin"`
+	// OverriddenBy names the declared Pattern that replaced the derived
+	// operation when origin is "overridden", copied from the contract so an
+	// API consumer can reach the authored route.
+	OverriddenBy string `json:"overriddenBy,omitempty"`
+	Autonomy     string `json:"autonomy,omitempty"`
+	Concurrency  string `json:"concurrency,omitempty"`
+	Binding      string `json:"binding,omitempty"`
+	Basis        string `json:"basis,omitempty"`
 	// UpdateScope is copied from the contract. A non-derived scope is carried
 	// with its reason instead of being omitted, so a reader cannot mistake
 	// "no writable attribute was derived" for "everything may change".
@@ -117,6 +184,12 @@ type APIOperationRef struct {
 	// BusinessKey is the local name of each identifying attribute, in the same
 	// spelling the request schema uses.
 	BusinessKey []core.LocalName `json:"businessKey,omitempty"`
+	// AttributeContract is copied from the contract verbatim: the per-attribute
+	// facets and their closed reason codes, so an API consumer can branch on the
+	// same values a form and the CLI read. Property schemas carry JSON Schema
+	// keywords for the parts that have them; this field carries the parts that do
+	// not, without a second derivation.
+	AttributeContract *AttributeContract `json:"attributeContract,omitempty"`
 }
 
 // APITransport states how a caller reaches the operation. Today it states only
@@ -145,11 +218,14 @@ type APIOutcome struct {
 }
 
 // APIUnresolved records one thing the derivation could not express.
-type APIUnresolved struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+//
+// It is an alias of ProjectionGap rather than a separate struct with the same
+// three fields. Five projections publish the same "subject / reason / detail"
+// shape, and an earlier change consolidated four of them into ProjectionGap; this
+// one was missed, so the package carried a second declaration of an identical
+// type. Keeping one type means a change to the published shape (a new field, a
+// renamed tag) cannot land in one projection and leave the others behind.
+type APIUnresolved = ProjectionGap
 
 const (
 	apiRequestSchemaSuffix  = "Input"
@@ -163,7 +239,7 @@ func OperationAPIAuthorityLimits() []string {
 	return []string{
 		"operation-api-is-derived-from-the-operation-contract",
 		"openapi-document-is-not-execution-authority",
-		"http-path-and-method-are-not-derived",
+		"http-path-and-method-come-only-from-a-declared-http-api-binding",
 		"document-is-not-a-deployment-or-conformance-claim",
 		"document-is-not-owner-meaning-acceptance",
 	}
@@ -215,6 +291,11 @@ func OperationAPIWorkspace(root, applicationID, operationID string) (OperationAP
 func apiForContract(world ir.World, contract OperationContract) (OperationAPI, error) {
 	types := semanticTypeIndex(world)
 	values := typeValueIndex(world)
+	attributeFacets := attributeContractFacets(contract)
+	// An initial value is the value a NEW record starts with. Publishing it as a
+	// JSON Schema default on an update or read request would tell a client to
+	// pre-fill an edit with a value the World proposed for creation.
+	proposeInitial := contract.Kind == "create"
 	target := core.CanonicalID(contract.Target)
 
 	out := OperationAPI{
@@ -233,16 +314,18 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		},
 		Components: APIComponents{Schemas: map[string]any{}},
 		XTeiOperation: APIOperationRef{
-			Kind:        contract.Kind,
-			Target:      target,
-			Origin:      contract.Origin,
-			Autonomy:    contract.Autonomy,
-			Concurrency: contract.Concurrency,
-			Binding:     contract.Binding,
-			Basis:       contract.Basis,
-			UpdateScope: contract.UpdateScope,
-			DetailSet:   contract.DetailSet,
-			Rules:       contract.Rules,
+			Kind:              contract.Kind,
+			Target:            target,
+			Origin:            contract.Origin,
+			OverriddenBy:      contract.OverriddenBy,
+			Autonomy:          contract.Autonomy,
+			Concurrency:       contract.Concurrency,
+			Binding:           contract.Binding,
+			Basis:             contract.Basis,
+			UpdateScope:       contract.UpdateScope,
+			DetailSet:         contract.DetailSet,
+			Rules:             contract.Rules,
+			AttributeContract: contract.AttributeContract,
 		},
 		XTeiTransport: APITransport{
 			Binding:  OperationAPITransportBindingNotDerived,
@@ -252,13 +335,51 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		AuthorityLimits: OperationAPIAuthorityLimits(),
 	}
 
+	// U13 candidate A: the capability's command pattern can declare how an
+	// external caller reaches it. When it does, the route, verb and body format
+	// stop being not-derived, and the secret name becomes the document's
+	// security statement — the value stays in the environment that declares it.
+	if bound := httpBindingForCapability(world, contract.Binding); bound != nil {
+		out.XTeiTransport = APITransport{
+			Binding:  bound.Entry,
+			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
+			Security: transportSecurityFor(bound.SecretRef),
+		}
+		out.Paths = apiPaths{bound.Route: APIPathItem{bound.Method: {
+			OperationID: contract.Operation,
+			Description: apiTitle(contract) + " (derived from the declared http-api binding)",
+			RequestBody: &APIPathBody{
+				Required: true,
+				Content: map[string]any{
+					"application/json": map[string]any{
+						"schema": map[string]any{
+							"$ref": "#/components/schemas/" + contract.Operation + apiRequestSchemaSuffix,
+						},
+					},
+				},
+			},
+			Responses: map[string]any{
+				"default": map[string]any{
+					"description": "the confirmed business outcomes of this operation",
+					"content": map[string]any{
+						"application/json": map[string]any{
+							"schema": map[string]any{
+								"$ref": "#/components/schemas/" + contract.Operation + apiResponseSchemaSuffix,
+							},
+						},
+					},
+				},
+			},
+		}}}
+	}
+
 	businessKey, err := localNames(contract.BusinessKey)
 	if err != nil {
 		return OperationAPI{}, err
 	}
 	out.XTeiOperation.BusinessKey = businessKey
 
-	requestProperties, requestRequired, requestGaps, err := apiPropertySet(contract.Inputs, types, values, true)
+	requestProperties, requestRequired, requestGaps, err := apiPropertySet(contract.Inputs, types, values, attributeFacets, true, true, proposeInitial)
 	if err != nil {
 		return OperationAPI{}, err
 	}
@@ -288,7 +409,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 				continue
 			}
 			field.Required = false
-			properties, _, gaps, scopeErr := apiPropertySet([]ContractField{field}, types, values, false)
+			properties, _, gaps, scopeErr := apiPropertySet([]ContractField{field}, types, values, attributeFacets, true, false, false)
 			if scopeErr != nil {
 				return OperationAPI{}, scopeErr
 			}
@@ -315,7 +436,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	}
 	sort.Strings(requestRequired)
 
-	responseProperties, _, responseGaps, err := apiPropertySet(contract.Outputs, types, values, false)
+	responseProperties, _, responseGaps, err := apiPropertySet(contract.Outputs, types, values, attributeFacets, false, false, false)
 	if err != nil {
 		return OperationAPI{}, err
 	}
@@ -344,6 +465,48 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		out.Unresolved = nil
 	}
 	return out, nil
+}
+
+// httpBindingForCapability returns the http-api binding the capability's command
+// pattern declares, or nil when none does. The pattern's interaction carries the
+// binding; the lookup reads the World rather than a second declaration, so a
+// pattern and a document cannot disagree about the route.
+func httpBindingForCapability(world ir.World, capabilityID string) *application.InteractionBinding {
+	if capabilityID == "" {
+		return nil
+	}
+	for i := range world.Applications {
+		for j := range world.Applications[i].Patterns {
+			pattern := &world.Applications[i].Patterns[j]
+			if pattern.Kind != application.PatternCommand || string(pattern.Capability) != capabilityID {
+				continue
+			}
+			if pattern.Interaction == nil {
+				continue
+			}
+			for k := range pattern.Interaction.Commands {
+				for _, binding := range pattern.Interaction.Commands[k].Bindings {
+					if binding.Entry == "http-api" {
+						found := binding
+						return &found
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// transportSecurityFor states the document's security claim. The name is the
+// resource secret's, carried as a scheme name; the value stays in the
+// environment. An operation without a secret stays not-derived: an empty
+// requirement would read as "no authentication needed", which a contract that
+// declares no scheme cannot support.
+func transportSecurityFor(secretRef string) string {
+	if secretRef == "" {
+		return OperationAPITransportBindingNotDerived
+	}
+	return secretRef
 }
 
 // contractFieldFor finds the contract field that describes one attribute,
@@ -392,12 +555,18 @@ func apiObjectSchema(properties map[string]any, required []string) map[string]an
 // `markRequired` decides whether the contract's own required flags become JSON
 // Schema `required`: a request must carry its required inputs, while a response
 // simply states which properties it may contain (an optional stored column is
-// present-but-empty rather than absent-by-rule).
+// present-but-empty rather than absent-by-rule). `request` says whether the
+// schema describes what a caller sends; facets such as the initial value and
+// editability are only stated there, because a response neither accepts an edit
+// nor proposes an initial value.
 func apiPropertySet(
 	fields []ContractField,
 	types map[core.CanonicalID]semantic.Type,
 	values map[core.CanonicalID][]string,
+	facets map[core.CanonicalID]AttributeOperationContract,
+	request bool,
 	markRequired bool,
+	proposeInitial bool,
 ) (map[string]any, []string, []APIUnresolved, error) {
 	properties := map[string]any{}
 	var required []string
@@ -419,7 +588,7 @@ func apiPropertySet(
 			)
 		}
 		seen[name] = field.Attribute
-		schema, unresolved := apiSchemaFor(field, types, values)
+		schema, unresolved := apiSchemaFor(field, types, values, facets, request, proposeInitial)
 		if unresolved != nil {
 			gaps = append(gaps, *unresolved)
 		}
@@ -434,10 +603,22 @@ func apiPropertySet(
 // apiSchemaFor maps one contract field to a JSON Schema. An undeclared semantic
 // type is reported, not guessed: a wrong `string` would validate a caller's value
 // against a contract TEI never read.
+//
+// The keywords the attribute contract states are written here: `enum` from the
+// declared value vocabulary, `maxLength` from the declared character limit,
+// `default` from the declared initial value (when the value can be written in the
+// primitive's JSON form) and `x-tei-editable` / `x-tei-checks` /
+// `x-tei-related-updates` for the facets JSON Schema has no keyword for. The
+// `x-tei-` spellings are deliberate: `readOnly` in an OpenAPI request schema has
+// its own meaning (the caller must not send it), which is not what "this
+// operation does not write it" says.
 func apiSchemaFor(
 	field ContractField,
 	types map[core.CanonicalID]semantic.Type,
 	values map[core.CanonicalID][]string,
+	facets map[core.CanonicalID]AttributeOperationContract,
+	request bool,
+	proposeInitial bool,
 ) (map[string]any, *APIUnresolved) {
 	schema := map[string]any{
 		"x-tei-attribute": string(field.Attribute),
@@ -473,14 +654,96 @@ func apiSchemaFor(
 	for key, value := range primitiveSchema(primitive) {
 		schema[key] = value
 	}
-	if declared := values[field.Type]; len(declared) > 0 {
-		enum := make([]any, 0, len(declared))
-		for _, value := range declared {
+
+	facet, hasFacet := facets[field.Attribute]
+	declaredValues := values[field.Type]
+	var gap *APIUnresolved
+	if hasFacet && len(facet.SelectionRange.Values) > 0 {
+		declaredValues = facet.SelectionRange.Values
+	}
+	if len(declaredValues) > 0 {
+		enum := make([]any, 0, len(declaredValues))
+		for _, value := range declaredValues {
 			enum = append(enum, value)
 		}
 		schema["enum"] = enum
 	}
-	return schema, nil
+	if hasFacet && facet.SelectionRange.MaxLength != nil && plainStringPrimitive(primitive) {
+		schema["maxLength"] = *facet.SelectionRange.MaxLength
+	}
+	if hasFacet && request {
+		if proposeInitial && facet.InitialValue.State != attributeFacetNotDeclared {
+			schema["x-tei-initial-value"] = facet.InitialValue.Value
+			schema["x-tei-initial-value-state"] = facet.InitialValue.State
+			if defaultValue, ok := jsonDefaultForInitial(primitive, facet.InitialValue); ok {
+				schema["default"] = defaultValue
+			} else {
+				gap = &APIUnresolved{
+					Subject: string(field.Attribute),
+					Reason:  "initial-value-not-convertible",
+					Detail:  "the initial value clause is not a value of the declared primitive, so it is stated as x-tei-initial-value and not published as a JSON default",
+				}
+			}
+		}
+		if !facet.Editable.Editable {
+			schema["x-tei-editable"] = false
+			schema["x-tei-editability-reason"] = strings.Join(facet.Editable.Reasons, "; ")
+		}
+		if len(facet.Checks.Rules) > 0 {
+			checks := make([]string, 0, len(facet.Checks.Rules))
+			for _, check := range facet.Checks.Rules {
+				checks = append(checks, string(check.ID))
+			}
+			schema["x-tei-checks"] = checks
+		}
+		if facet.RelatedUpdates.State == attributeFacetDeclared {
+			schema["x-tei-related-updates"] = facet.RelatedUpdates.Relations
+		}
+	}
+	return schema, gap
+}
+
+// plainStringPrimitive reports whether the primitive's JSON form is a bare
+// string, which is where `maxLength` can be stated without changing the type.
+func plainStringPrimitive(primitive core.CanonicalID) bool {
+	switch primitive {
+	case "std.text", "std.identifier", "std.code":
+		return true
+	}
+	return false
+}
+
+// jsonDefaultForInitial turns a declared initial value into the JSON value of the
+// primitive, and refuses when the text does not fit. A DEFAULT that a client
+// generator writes must be a valid value of the schema it belongs to; a boolean
+// schema with `"default": "yes"` would be a document that validates itself wrong.
+func jsonDefaultForInitial(primitive core.CanonicalID, facet InitialValueFacet) (any, bool) {
+	raw := facet.Value
+	if facet.State == attributeFacetExplicitEmpty {
+		raw = ""
+	}
+	switch primitive {
+	case "std.text", "std.identifier", "std.code", "std.date", "std.datetime", "std.time":
+		return raw, true
+	case "std.integer":
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil, false
+		}
+		return parsed, true
+	case "std.boolean":
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, false
+		}
+		return parsed, true
+	case "std.decimal", "std.money":
+		if decimalPattern.MatchString(raw) {
+			return raw, true
+		}
+		return nil, false
+	}
+	return nil, false
 }
 
 // primitiveOf resolves a semantic type to the primitive it ultimately denotes.
@@ -520,7 +783,7 @@ func primitiveSchema(primitive core.CanonicalID) map[string]any {
 	case "std.decimal", "std.money":
 		return map[string]any{
 			"type":    "string",
-			"pattern": `^-?[0-9]+(\.[0-9]+)?$`,
+			"pattern": decimalPattern.String(),
 		}
 	case "std.date":
 		return map[string]any{"type": "string", "format": "date"}
@@ -626,9 +889,14 @@ type ApplicationAPI struct {
 	Operations []APIOperationEntry `json:"x-tei-operations"`
 	// Gaps carries the surface's own gaps verbatim: an operation that could not
 	// be derived at all is stated here rather than silently missing.
-	Gaps            []SurfaceGap    `json:"x-tei-gaps,omitempty"`
-	Unresolved      []APIUnresolved `json:"unresolved,omitempty"`
-	AuthorityLimits []string        `json:"authorityLimits"`
+	Gaps []SurfaceGap `json:"x-tei-gaps,omitempty"`
+	// Conflicts carries the surface's declaration conflicts verbatim. A
+	// conflicted operation is not a decision, so a document that dropped it
+	// would read as a complete interface while two declarations still compete
+	// for the same operation.
+	Conflicts       []SurfaceConflict `json:"x-tei-conflicts,omitempty"`
+	Unresolved      []APIUnresolved   `json:"unresolved,omitempty"`
+	AuthorityLimits []string          `json:"authorityLimits"`
 }
 
 // APIOperationEntry is one operation inside an application document, with the
@@ -650,7 +918,7 @@ func ApplicationAPIAuthorityLimits() []string {
 	return []string{
 		"application-api-is-derived-from-the-operation-surface-and-contracts",
 		"openapi-document-is-not-execution-authority",
-		"http-path-and-method-are-not-derived",
+		"http-path-and-method-come-only-from-a-declared-http-api-binding",
 		"document-is-not-a-deployment-or-conformance-claim",
 		"document-is-not-owner-meaning-acceptance",
 		"business-outcomes-are-not-http-status-codes",
@@ -691,7 +959,9 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 			},
 		},
 		Components:      APIComponents{Schemas: map[string]any{}},
+		Paths:           apiPaths{},
 		Gaps:            append([]SurfaceGap(nil), surface.Gaps...),
+		Conflicts:       append([]SurfaceConflict(nil), surface.Conflicts...),
 		AuthorityLimits: ApplicationAPIAuthorityLimits(),
 	}
 
@@ -704,7 +974,8 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 			out.Unresolved = append(out.Unresolved, APIUnresolved{
 				Subject: operation.ID,
 				Reason:  "contract-unavailable",
-				Detail:  "the surface lists this operation but no contract could be derived for it, so it has no schema in this document",
+				Detail: "the surface lists this operation but no contract could be derived for it, so it has no schema in this document: " +
+					err.Error(),
 			})
 			continue
 		}
@@ -728,6 +999,20 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 			ResponseSchema: "#/components/schemas/" + doc.Operation + apiResponseSchemaSuffix,
 			Transport:      doc.XTeiTransport,
 		})
+		// The entry above says how its caller reaches the operation; this
+		// document's paths must say the same thing, or one document would state
+		// the route twice and disagree with itself. Two operations claiming one
+		// route+method cannot share the address, so the document is refused
+		// rather than letting one overwrite the other.
+		for route, item := range doc.Paths {
+			if _, exists := out.Paths[route]; exists {
+				return ApplicationAPI{}, fmt.Errorf(
+					"two operations of %s bind the route %q; a document cannot hold both",
+					applicationID, route,
+				)
+			}
+			out.Paths[route] = item
+		}
 		out.Unresolved = append(out.Unresolved, doc.Unresolved...)
 	}
 	if len(out.Unresolved) == 0 {

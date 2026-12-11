@@ -89,6 +89,17 @@ func runOwnershipHeartbeat(ctx context.Context, c supervisorOwnershipController)
 	}
 }
 
+// Network adapters may quote physical destinations in errors. Preserve
+// cancellation semantics without exposing the adapter's error chain.
+func networkPolicyError(stage string, cause error) error {
+	for _, safe := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(cause, safe) {
+			return fmt.Errorf("%s: %w", stage, safe)
+		}
+	}
+	return errors.New(stage)
+}
+
 type hostRefreshingLeaseController struct {
 	base ResourceLeaseController
 	host *HostSandboxLauncher
@@ -119,7 +130,7 @@ func (c *hostRefreshingLeaseController) Refresh(ctx context.Context) (resource.L
 			return fail(fmt.Errorf("live network refresh required but host network enforcer is not refresh-capable"))
 		}
 		if err := r.RefreshNetworkPolicy(ctx, oldNet, newNet); err != nil {
-			return fail(fmt.Errorf("live network refresh failed: %w", err))
+			return fail(networkPolicyError("live network refresh failed", err))
 		}
 	}
 	oldFS := FilesystemPolicy{DenyByDefault: oldProfile.DenyFilesystemByDefault, Mounts: oldProfile.Mounts}
@@ -185,17 +196,7 @@ func (h HostSandboxLauncher) Invoke(ctx context.Context, spec SandboxSpec, req R
 	if len(spec.Profile.SecretInjections) > 0 && h.Secrets == nil {
 		return Response{}, fmt.Errorf("host sandbox has secret injection requirements but no secret injector")
 	}
-	// The profile must stay within the declared permissions. A profile that
-	// allows more than the declaration names would enforce a policy nobody
-	// accepted, so the run is refused before any process starts. When nothing is
-	// declared there is no baseline to compare against; the deny-by-default
-	// policies are still required.
-	var violations []string
-	if len(spec.Permissions) > 0 {
-		violations = ProfileExceedsDeclarations(spec.Profile, spec.Permissions)
-	} else {
-		violations = ProfilePolicyViolations(spec.Profile)
-	}
+	violations := hostProfileViolations(spec, req)
 	if h.Access != nil {
 		record := access.Record{Capability: string(spec.Plugin.ID), Allowed: len(violations) == 0, Missing: append([]string(nil), violations...)}
 		if err := h.Access.Append(record); err != nil {
@@ -228,10 +229,15 @@ func (h HostSandboxLauncher) Invoke(ctx context.Context, spec SandboxSpec, req R
 		// On a partial failure, an adapter may still return a cleanup hook.
 		// Register it before processing the error to roll back partial work.
 		if c != nil {
-			cleanups = append(cleanups, c)
+			cleanups = append(cleanups, func(ctx context.Context) error {
+				if err := c(ctx); err != nil {
+					return networkPolicyError("network policy cleanup failed", err)
+				}
+				return nil
+			})
 		}
 		if err != nil {
-			return fail(fmt.Errorf("network policy enforcement failed: %w", err))
+			return fail(networkPolicyError("network policy enforcement failed", err))
 		}
 		// Without an undo hook the Host cannot guarantee invocation-scoped
 		// cleanup; fail before dispatch rather than silently accepting it.

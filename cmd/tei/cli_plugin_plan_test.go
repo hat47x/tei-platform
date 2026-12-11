@@ -49,15 +49,15 @@ func TestPluginPlanCommandsAdvertisement(t *testing.T) {
 	}
 	got := append(append([]string{}, record.RequiredFlags...), record.OptionalFlags...)
 	sort.Strings(got)
-	want := []string{"action", "environment", "plugin", "plugin-lock", "source-index", "target-lock", "workspace", "world"}
+	want := []string{"action", "environment", "package", "plugin", "plugin-lock", "revocations", "signature", "source-index", "target-lock", "trusted-key", "trusted-keys", "workspace", "world"}
 	sort.Strings(want)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("plugin-plan advertises flags %v, want %v", got, want)
 	}
 	// The closed action set is advertised, and there is no apply.
 	sets := record.ArgumentValues["action"]
-	if len(sets) != 5 {
-		t.Fatalf("plugin-plan must advertise the five actions, got %v", sets)
+	if len(sets) != 7 {
+		t.Fatalf("plugin-plan must advertise the seven actions, got %v", sets)
 	}
 	for _, a := range sets {
 		if a == "apply" {

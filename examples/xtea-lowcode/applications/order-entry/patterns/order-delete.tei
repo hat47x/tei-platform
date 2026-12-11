@@ -4,6 +4,7 @@ pattern order_entry.order_delete record {
         item sales.order.order_id
         command sales.delete_order {
             input order_id sales.order.order_id
+            input order_date sales.order.order_date
         }
     }
 }
