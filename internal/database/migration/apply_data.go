@@ -188,12 +188,30 @@ func checkVerifyStep(ctx context.Context, ordinal int, step Step, provider envir
 	if strings.TrimSpace(step.SQL.Source) == "" {
 		return outcome, fmt.Errorf("the verify step has no query")
 	}
+	if query == nil {
+		return outcome, fmt.Errorf("no verify query function was supplied")
+	}
+	// A verify step declares one of two checks: an expected row count, or the
+	// violation-rows form where a returned row is the failure. The two ask
+	// different questions of the SQL — a count query and a row query are not
+	// interchangeable — so the declaration chooses the check rather than the
+	// boundary guessing from the SQL text.
+	if IsViolationRowsDeclaration(step.Description) {
+		wrapped, err := ViolationCountQuery(step.SQL.Source)
+		if err != nil {
+			return outcome, err
+		}
+		measured, err := query(ctx, wrapped)
+		if err != nil {
+			return outcome, err
+		}
+		outcome.Measured = measured
+		outcome.Satisfied = measured == 0
+		return outcome, nil
+	}
 	expected := expectedCount(step)
 	if expected < 0 {
 		return outcome, fmt.Errorf("the verify step declares no expected count; a check with nothing to compare against is not a check")
-	}
-	if query == nil {
-		return outcome, fmt.Errorf("no verify query function was supplied")
 	}
 	measured, err := query(ctx, step.SQL.Source)
 	if err != nil {
