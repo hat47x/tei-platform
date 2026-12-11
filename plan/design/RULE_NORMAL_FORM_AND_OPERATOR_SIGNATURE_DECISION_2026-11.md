@@ -1184,6 +1184,81 @@ undecided を satisfied／not-satisfied に書き換えない**——運び先�
 
 
 **`research/` 配下の呼出し側は走査から除外している。** `research/tei-game-domain-probe-2026-12/gamedomain/workspace.go` が `validationeval.Decide` を呼ぶが、この probe は「ゲーム業界・シミュレーションへのTEI適用」の研究の記録であり、製品の呼出し側ではない（probe の README が Unity・Unreal・Godot に起動しないことを明記している）。研究の成果が製品の呼出し側として取り込まれるときは、この表に足して検査に守らせる。
+### 15.5.7 理由対応検査7が担保するものと担保しないもの（2026年12月10日実測）
+
+理由対応の検査は7つあり、個別に「見ていないこと」を記載している。**全体として何を担保し
+何を担保しないかの一覧**をこの節に置き、将来の読者が検査群の限界を一目で理解できるようにする。
+
+**検査コードの走査対象を実測で確認した**（`ReadFile`／`ReadDir`／`WalkDir` の呼出しを抽出）:
+
+| # | 検査 | 走査対象 | 担保するもの |
+| --- | --- | --- | --- |
+| 1 | `TestThePartialReasonTableNamesEveryReason` | `header_detail_coverage.go`（実装）＋この記録の §15.5.1 | partial 理由17と記録表の**語彙対応** |
+| 2 | `TestTheUndecidedReasonTableNamesEveryReason` | `validationeval/reading.go`（実装）＋この記録の §15.5.2 | undecided 理由6と記録表の**語彙対応** |
+| 3 | `TestTheUndecidedReasonsMatchTheEmbeddedReasonEnum` | `reading.go`＋`cemit/internal/stdpart/api.h` | undecided 理由6が **Go 経路と組み込み enum の両方**に存在（語彙）|
+| 4 | `TestEveryExpectationTableIsReadByBothPaths` | `codegen/*expectations`＋`semantic/validationeval`・`validationgen`・`cemit`・`constrainedadapter` の import | 期待表が **Go 側と組み込み側の両方**で import される（接続）|
+| 5 | `TestEveryGoSideReaderRangesOverTheWholeTable` | 4 の Go 側読み手のソース | 読み手が `Cases()` を range し、**手選別スライスが無い**（全行判定の構造）|
+| 6 | `TestEveryUndecidedCallerIsRecorded` | 製品ソース全体（非テスト）の `validationeval.Decide(` 呼出し＋この記録の §15.5.6 | `Decide` の呼出し側が**記録に名前がある**（呼出し側の集合）|
+| 7 | `TestNoTestIsStartedByTwoInvocations` | `.github/workflows/*` の `-run` 正規表現 | 同じテストを**2つの `-run` が選ばない**（CI 二重実行の防止）|
+
+**担保しないもの（4つ）**:
+
+| # | 担保しないこと | 担保するもの |
+| --- | --- | --- |
+| ① | 二つの経路が**同じ条件で**同じ理由を報告するか（意味の対応）| 期待表の各行と、Go 経路（`validationeval`・`validationgen` の試験）と組み込み経路（`cemit` の compiler test、`constrainedadapter` の cortex_m 試験）の試験 |
+| ② | 呼出し側が undecided を**忠実に運んでいるか** | 各呼出し側の試験（`TestRunPlanBlockedOnAnUndecidedRuleIsNotClassifiedByTheFailureModel`、`TestScenarioUndecidedErrorIsNotClassifiedByTheFailureModel` ほか）|
+| ③ | coverage と undecided の**優先順位の妥当性**（不成立と判定できないが並ぶとき不成立が先）| 実DB試験（`existential_partial_real_db_test.go` 等）と `rule_preconditions.go` の試験 |
+| ④ | 期待表の行が**実DBで**確かめられているか | **対応する検査は無い**（実測: 2026年12月10日）。実DB試験は期待表の `Cases()` を range せず、独立した期待（seed から手で書いた値）で実DBの行を判定する。期待表は合成の真理表であり、実DBの行と1対1に対応しない。この対応を機械的に固定するには、実DB試験の期待と期待表の行の**意味の対応**を設計で決める必要がある（Owner 判断）|
+
+**①〜④のうち、④だけは対応する検査が無い**（実DB試験が期待表の各行を名指していない）。
+①〜③は既存の試験が担保している。
+
+**Owner 判断待ち**: 「判定できない」を失敗モデルのどの分類へ載せるか（UNIFIED_FAILURE_MODEL
+の未適用リストに記録済み、§15.5.5 と #8231）。
+
+**検査が走らせるソースは決定的であり、参照Workspace を読まない。** 実DBを必要とする検査は
+この7つには含まれない（実DBでの確かめは各領域の試験が担う）。
+
+### 15.5.8 undecided 理由6が観測されていることの機械的固定（2026年12月10日実測）
+
+undecided 理由6（§15.5.2）の**観測経路**を網羅表として実測し、検査で固定した。
+
+**実測した観測現状**（`tools/repository-architecture-check/undecided_reason_observed_test.go` の
+`TestEveryUndecidedReasonIsObservedByATest` が PASS）:
+
+| 理由 | 実DB試験 | scenario 試験 |
+| --- | --- | --- |
+| `value-null` | `no_overlap_null_branches_real_db_test.go` ✓ | — |
+| `value-not-fetched` | `no_overlap_unread_branches_real_db_test.go` ✓ | — |
+| `relation-key-not-fetched` | `no_overlap_unread_branches_real_db_test.go` ✓ | — |
+| `relation-partially-read` | `existential_partial_real_db_test.go` ✓ | — |
+| `relation-key-null` | `no_overlap_null_branches_real_db_test.go` ✓ | — |
+| `read-attempt-unknown` | ✗ | `undecided_read_attempt_scenario_test.go` ✓ |
+
+**検査の設計**: 各理由の wire 文字列（引用符付き）**または** Go 定数名
+（`UndecidedReadAttemptUnknown` など）が、試験ファイル（`cmd/tei` または
+`internal/semantic` 配下の `_test.go`）に含まれることを確かめる。定数参照を観測と認めるのは、
+理由文言を引用符で囲まずに assert する試験（`validationeval.UndecidedReadAttemptUnknown` の
+参照）があるからである。
+
+**偽陽性確認の限界（正直に記録）**: `UndecidedReadAttemptUnknown` を
+`UndecidedRenamedForProbe` にリネームする一時的な変更で偽陽性確認を試みたが、
+**リネームパッチが観測も連動して変わるため PASS になってしまった**。
+validationeval 配下の試験で定数を参照するものがあれば、定数名のリネームは観測の参照も
+連動して変わる。**wire 文字列を変えて観測を消す偽陽性確認は、理由の定義と観測が
+同じ定数を共有するため、実施しにくい。**
+
+**代わりに実測したこと**: 検査が検出する理由の個数が6であること（`PASS` の出力から）と、
+6つの理由の wire 文字列が走査対象の試験ファイルに含まれることを個別に実測した
+（`no_overlap_null_branches_real_db_test.go` の `relation-key-null`・`value-null`、
+`no_overlap_unread_branches_real_db_test.go` の `relation-key-not-fetched`・`value-not-fetched`、
+`existential_partial_real_db_test.go` の `relation-partially-read`、
+`undecided_read_attempt_scenario_test.go` の `read-attempt-unknown`）。
+
+**検査が見ていないこと**: 試験が理由の**条件を実際に駆動しているか**は見ていない
+（理由の文言が試験ファイルに含まれることだけを見る）。条件の駆動は各試験の実DBでの
+実行（§15.5.2 の表に記録した5試験と §15.5.5 の2試験）が担保している。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。

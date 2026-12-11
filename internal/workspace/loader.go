@@ -380,7 +380,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 			if err := loadDatabases(root, &r); err != nil {
 				return Result{}, err
 			}
-			if err := loadContractQuerySQLRealizations(root, &r); err != nil {
+			if err := loadContractQueryRealizations(root, &r); err != nil {
 				return Result{}, err
 			}
 		case "environments":
@@ -1328,6 +1328,9 @@ func Normalize(w *ir.World) {
 	})
 	sort.Slice(w.ContractQuerySQLRealizations, func(i, j int) bool {
 		return w.ContractQuerySQLRealizations[i].Identity() < w.ContractQuerySQLRealizations[j].Identity()
+	})
+	sort.Slice(w.ContractQueryCallableRealizations, func(i, j int) bool {
+		return w.ContractQueryCallableRealizations[i].Identity() < w.ContractQueryCallableRealizations[j].Identity()
 	})
 	for i := range w.Applications {
 		sort.Slice(w.Applications[i].Databases, func(a, b int) bool {

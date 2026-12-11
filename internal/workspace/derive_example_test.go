@@ -23,8 +23,23 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 	if !found {
 		t.Fatal("the example states no governance.exception_coverage decision")
 	}
-	if len(table.Derivations) != 1 {
-		t.Fatalf("derivations = %+v, want one", table.Derivations)
+	if len(table.Derivations) != 2 {
+		t.Fatalf("derivations = %+v, want two (granted and in_period)", table.Derivations)
+	}
+	var grantedDerivation, periodDerivation *DecisionDerivation
+	for index := range table.Derivations {
+		switch table.Derivations[index].Input {
+		case "exception_granted":
+			grantedDerivation = &table.Derivations[index]
+		case "exception_in_period":
+			periodDerivation = &table.Derivations[index]
+		}
+	}
+	if grantedDerivation == nil || periodDerivation == nil {
+		t.Fatalf("derivations = %+v, want exception_granted and exception_in_period", table.Derivations)
+	}
+	if len(periodDerivation.Rules) != 2 {
+		t.Fatalf("in_period rules = %v, want the two period rules", periodDerivation.Rules)
 	}
 	record := Record{
 		"governance.exception.approved_on":  "2026-03-15",

@@ -55,6 +55,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"html/template\"\n")
+		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
@@ -66,6 +67,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	} else {
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
+		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
@@ -75,6 +77,24 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	b.WriteString("// record is what the application knows about one row. An attribute the\n")
 	b.WriteString("// map does not hold was not fetched; a null value is held as null.\n")
 	b.WriteString("type record map[string]*string\n\n")
+	b.WriteString(`// readRecord accepts exactly one object. A null attribute is valid,
+// but null on its own is not a record.
+func readRecord(input io.Reader) (record, error) {
+	decoder := json.NewDecoder(input)
+	var row record
+	if err := decoder.Decode(&row); err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, fmt.Errorf("expected a JSON object")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, fmt.Errorf("unexpected data after the record")
+	}
+	return row, nil
+}
+
+`)
 	b.WriteString("func main() {\n")
 	b.WriteString("\t// -serve runs the same evaluation as the command line, once per\n")
 	b.WriteString("\t// request. It is the development server: a caller posts one record and\n")
@@ -105,14 +125,15 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>, or app -serve\")\n")
 	b.WriteString("\t\tos.Exit(2)\n")
 	b.WriteString("\t}\n")
-	b.WriteString("\traw, err := os.ReadFile(os.Args[1])\n")
+	b.WriteString("\tfile, err := os.Open(os.Args[1])\n")
 	b.WriteString("\tif err != nil {\n")
 	b.WriteString("\t\tfmt.Fprintln(os.Stderr, err)\n")
 	b.WriteString("\t\tos.Exit(1)\n")
 	b.WriteString("\t}\n")
-	b.WriteString("\tvar row record\n")
-	b.WriteString("\tif err := json.Unmarshal(raw, &row); err != nil {\n")
-	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"record is not valid JSON:\", err)\n")
+	b.WriteString("\trow, err := readRecord(file)\n")
+	b.WriteString("\tfile.Close()\n")
+	b.WriteString("\tif err != nil {\n")
+	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"invalid record:\", err)\n")
 	b.WriteString("\t\tos.Exit(1)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tresults := evaluate(row)\n")
@@ -284,10 +305,9 @@ func serve() {
 			http.Error(w, "use POST with one record as the JSON body", http.StatusMethodNotAllowed)
 			return
 		}
-		var row record
-		decoder := json.NewDecoder(r.Body)
-		if err := decoder.Decode(&row); err != nil {
-			http.Error(w, "record is not a JSON object: "+err.Error(), http.StatusBadRequest)
+		row, err := readRecord(r.Body)
+		if err != nil {
+			http.Error(w, "invalid record: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

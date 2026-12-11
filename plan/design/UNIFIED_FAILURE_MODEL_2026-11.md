@@ -161,11 +161,11 @@ Go実行基盤の主要な境界——Command・Hook・EffectCommit・Studio bri
 
 | 範囲 | 状態 |
 | --- | --- |
-| Data Provider / Operator 層（`internal/database/sqlgen`） | **部分適用**。`sqlgen.DatabaseFailure`（`failure.go`）が三軸（`failure.Kind`・`retryable`・`effect`）を運ぶ実装が main にある（実測: 2026年12月10日）。SQLSTATE/result code での分類はその実装が担う。**未適用の残り**: `sqlgen` が main に無かった時代の記載は消した。残る範囲は、SQLSTATE 以外の Provider（SQLite の result code は実装済み）と、Provider 本体の error path からの接線 |
-| `LineAmounts.java.tmpl`（java-library-template） | `main`にテンプレートが無いため範囲外。業務/技術の区別はあるが再試行・効果不明の軸が無い |
+| Data Provider / Operator 層（`internal/database/sqlgen`） | **部分適用**。`sqlgen.DatabaseFailure`（`failure.go`）が三軸（`failure.Kind`・`retryable`・`effect`）を運ぶ実装が main にある（実測: 2026年12月10日）。SQLSTATE/result code での分類はその実装が担う。**未適用の残り**: `sqlgen` が main に無かった時代の記載は消した。残る範囲は、SQLSTATE 以外の Provider（SQLite の result code は実装済み）と、Provider 本体の error path からの接線 | **実DBでの確かめ**: 実PostgreSQL の一意違反（SQLSTATE 23505）が `business_rejection` に分類されることを実DBで確かめた（`internal/database/sqlgen/real_failure_classification_test.go` の `TestARealPostgresUniqueViolationClassifiesAsBusinessRejection`、2026年12月10日、#8261）。
+| `LineAmounts.java.tmpl`（java-library-template） | **テンプレートは `main` に存在する**（`tools/reference-generator-selection/templates/LineAmounts.java.tmpl`、実測: 2026年12月11日）。`BusinessRejectionException` と `TechnicalException` を投げる（業務/技術の区別はある）。**未適用の残り**: 再試行（`Retryable`）と効果不明（`EffectUnknown`）の軸はテンプレートに無い（実測: 両方 0件）。三軸を足すかは生成対象の契約次第であり Owner 判断 |
 | Web Host（Wails）の実ブラウザー確認 | ブリッジが三軸を落とさないことはGo試験で確認済み。実WebView2での表示は未確認 |
 | 他の部分成功 | RunPlan の「後の Step が失敗しても前の Step の効果は残る」ケース（[Script設計のF09](SCRIPT_INVOCATION_FAILURE_AND_RECOVERY_DESIGN_2026-11.md)）は未実装。RunPlan には製品の呼出し元がなく、API の形は設計判断 |
-| 実行計画の precondition（宣言規則で停止） | 未確定。「判定できない」（undecided）規則で unattended run が止まるとき、RunPlan は `StepResult{Status: "blocked", Detail: 文字列}` として記録し error を返さないため、この停止は三軸に分類されない（実測: 2026年12月9日、`internal/execution/precondition_classification_test.go`、[規則の設計文書 §15.5.5](RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md)）。不成立（business rejection に近い）と判定できない（re-run で答えられる）は文言で区別されるが、区別は文字列にしか載っていない。どの分類へ載せるかは Owner の判断 |
+| 「判定できない」規則で止まる2経路（RunPlan precondition ／ scenario run） | 未確定。「判定できない」（undecided）規則で停止するとき、**RunPlan** は `StepResult{Status: "blocked", Detail: 文字列}` として記録し error を返さず（実測: 2026年12月9日、`internal/execution/precondition_classification_test.go`）、**scenario** は `TEI_VALIDATION_UNDECIDED` の素の error を返す（実測: 2026年12月10日、`cmd/tei/scenario_undecided_classification_test.go`）——**どちらも三軸に分類されない**（両試験とも main で PASS、[規則の設計文書 §15.5.5](RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md)）。不成立（business rejection に近い）と判定できない（re-run で答えられる）は文言で区別されるが、区別は文字列にしか載っていない。どの分類へ載せるかは Owner の判断 |
 
 ### 生成ターゲットへの展開方針
 

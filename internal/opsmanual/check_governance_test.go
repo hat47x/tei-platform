@@ -197,3 +197,53 @@ func TestGovernanceSeamCitationStatesWhichReadDeclaredTheSubject(t *testing.T) {
 	}
 	_ = report
 }
+
+// TestGovernanceNotReadCodesDistinguishTheirFields fixes the output contract
+// (independent review 2026-12-10, P0-2): the two fields carry different codes
+// and the documentation must not conflate them.
+//
+//   - consistency.notEvaluated[] carries code "governance-workspace-not-read"
+//     (the comparison could not resolve governance references).
+//   - context.notDerived[] carries code "governance-not-read" (the grounds
+//     carry no governance facts).
+//
+// When the governance Workspace was read, neither code appears.
+func TestGovernanceNotReadCodesDistinguishTheirFields(t *testing.T) {
+	reading, design, governance := loadGovernanceFixture(t)
+
+	without := Compare(reading, design)
+	contextWithout := BuildContext(reading, design)
+	inConsistency, inContext := false, false
+	for _, fact := range without.NotEvaluated {
+		if fact.Code == "governance-workspace-not-read" {
+			inConsistency = true
+		}
+		if fact.Code == "governance-not-read" {
+			t.Fatalf("consistency.notEvaluated must carry governance-workspace-not-read, not governance-not-read: %+v", fact)
+		}
+	}
+	for _, fact := range contextWithout.NotDerived {
+		if fact.Code == "governance-not-read" {
+			inContext = true
+		}
+		if fact.Code == "governance-workspace-not-read" {
+			t.Fatalf("context.notDerived must carry governance-not-read, not governance-workspace-not-read: %+v", fact)
+		}
+	}
+	if !inConsistency || !inContext {
+		t.Fatalf("the not-read state was not stated (consistency=%v context=%v)", inConsistency, inContext)
+	}
+
+	with := Compare(reading, design.WithGovernance(governance))
+	contextWith := BuildContext(reading, design.WithGovernance(governance))
+	for _, fact := range with.NotEvaluated {
+		if fact.Code == "governance-workspace-not-read" || fact.Code == "governance-not-read" {
+			t.Fatalf("the governance Workspace was read, so a not-read code appeared in consistency.notEvaluated: %+v", fact)
+		}
+	}
+	for _, fact := range contextWith.NotDerived {
+		if fact.Code == "governance-workspace-not-read" || fact.Code == "governance-not-read" {
+			t.Fatalf("the governance Workspace was read, so a not-read code appeared in context.notDerived: %+v", fact)
+		}
+	}
+}

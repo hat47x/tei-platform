@@ -1,0 +1,294 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.operations.standard-recipes/v0",
+    "effect": "read-only",
+    "worldFingerprint": "sha256:06e4b0016a232cfa1942e58e62b28f0455afbd0b025ff797c5fb7956e8c22d9c",
+    "modelRevision": "sha256:b812f2a205586a83b1b83f2c7357c71c0aaff7d1bcda8c7f3f8f444e05daed36",
+    "rule": {
+      "id": "tei.operations.standard-recipes",
+      "version": "v7",
+      "fingerprint": "sha256:0dd81b63f6c9efe4bdea4d0a1b78145ba3a97252ca2cb95b2dd720f3b1f62ef3"
+    },
+    "compositions": [
+      {
+        "application": "order_entry",
+        "data": "customer.customer",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.customer.customer",
+          "order_entry.read.customer.customer",
+          "order_entry.create.customer.customer",
+          "order_entry.update.customer.customer"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.customer_reference",
+            "kind": "reference",
+            "via": "relation",
+            "subject": "customer.customer"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "read",
+            "pattern": "order_entry.customer_reference"
+          }
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.customer"
+      },
+      {
+        "application": "order_entry",
+        "data": "sales.order",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.sales.order",
+          "order_entry.read.sales.order",
+          "order_entry.create.sales.order",
+          "order_entry.update.sales.order"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.recent_orders",
+            "kind": "browse",
+            "via": "data",
+            "subject": "sales.order"
+          },
+          {
+            "pattern": "order_entry.submit_order",
+            "kind": "command",
+            "via": "capability",
+            "subject": "sales.order"
+          },
+          {
+            "pattern": "order_entry.order_create",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.order"
+          },
+          {
+            "pattern": "order_entry.order_delete",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.order"
+          },
+          {
+            "pattern": "order_entry.order_record",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.order"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "list",
+            "pattern": "order_entry.recent_orders"
+          }
+        ],
+        "conflicts": [
+          {
+            "kind": "read",
+            "detail": "patterns order_entry.order_create and order_entry.order_delete and order_entry.order_record both claim this operation; this rule does not choose one"
+          },
+          {
+            "kind": "update",
+            "detail": "pattern order_entry.submit_order names capability sales.submit_order but the derived operation is bound to sales.close_period"
+          }
+        ],
+        "gaps": [
+          {
+            "target": "sales.order",
+            "kind": "read",
+            "reason": "out-of-scope",
+            "detail": "pattern order_entry.order_create attaches interaction hooks or commands; this rule does not read their effects"
+          },
+          {
+            "target": "sales.order",
+            "kind": "read",
+            "reason": "out-of-scope",
+            "detail": "pattern order_entry.order_delete attaches interaction hooks or commands; this rule does not read their effects"
+          },
+          {
+            "target": "sales.order",
+            "kind": "read",
+            "reason": "out-of-scope",
+            "detail": "pattern order_entry.order_record attaches interaction hooks or commands; this rule does not read their effects"
+          },
+          {
+            "target": "sales.order",
+            "kind": "retire",
+            "reason": "missing-input",
+            "detail": "no lifecycle or state declaration exists for this data"
+          }
+        ],
+        "state": "usable",
+        "nextStep": {
+          "target": "sales.order",
+          "kind": "read",
+          "reason": "out-of-scope",
+          "detail": "pattern order_entry.order_create attaches interaction hooks or commands; this rule does not read their effects"
+        },
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.order"
+      },
+      {
+        "application": "order_entry",
+        "data": "sales.order_line",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.sales.order_line",
+          "order_entry.read.sales.order_line",
+          "order_entry.create.sales.order_line",
+          "order_entry.update.sales.order_line"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.order_lines",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "sales.order_line"
+          },
+          {
+            "pattern": "order_entry.line_create",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.order_line"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "list",
+            "pattern": "order_entry.order_lines"
+          }
+        ],
+        "conflicts": [
+          {
+            "kind": "read",
+            "detail": "patterns order_entry.line_create and order_entry.order_lines both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [
+          {
+            "target": "sales.order_line",
+            "kind": "read",
+            "reason": "out-of-scope",
+            "detail": "pattern order_entry.line_create attaches interaction hooks or commands; this rule does not read their effects"
+          }
+        ],
+        "state": "usable",
+        "nextStep": {
+          "target": "sales.order_line",
+          "kind": "read",
+          "reason": "out-of-scope",
+          "detail": "pattern order_entry.line_create attaches interaction hooks or commands; this rule does not read their effects"
+        },
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.order_line"
+      },
+      {
+        "application": "order_entry",
+        "data": "sales.payment",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.sales.payment",
+          "order_entry.read.sales.payment",
+          "order_entry.create.sales.payment",
+          "order_entry.update.sales.payment"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.payment_create",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.payment"
+          },
+          {
+            "pattern": "order_entry.payment_delete",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.payment"
+          }
+        ],
+        "replacements": [],
+        "conflicts": [
+          {
+            "kind": "read",
+            "detail": "patterns order_entry.payment_create and order_entry.payment_delete both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [
+          {
+            "target": "sales.payment",
+            "kind": "read",
+            "reason": "out-of-scope",
+            "detail": "pattern order_entry.payment_create attaches interaction hooks or commands; this rule does not read their effects"
+          },
+          {
+            "target": "sales.payment",
+            "kind": "read",
+            "reason": "out-of-scope",
+            "detail": "pattern order_entry.payment_delete attaches interaction hooks or commands; this rule does not read their effects"
+          }
+        ],
+        "state": "usable",
+        "nextStep": {
+          "target": "sales.payment",
+          "kind": "read",
+          "reason": "out-of-scope",
+          "detail": "pattern order_entry.payment_create attaches interaction hooks or commands; this rule does not read their effects"
+        },
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.payment"
+      }
+    ],
+    "unreached": [],
+    "proposals": [],
+    "summary": {
+      "applications": 1,
+      "compositions": 4,
+      "usable": 4,
+      "partial": 0,
+      "blocked": 0,
+      "unreached": 0,
+      "proposals": 0,
+      "undeclared": 0,
+      "declared": 4,
+      "operations": 16,
+      "gaps": 7,
+      "replacements": 3,
+      "conflicts": 4,
+      "maxOperationsPerData": 4
+    },
+    "authorityLimits": [
+      "composition-status-is-a-derived-read-only-projection",
+      "composition-status-is-not-execution-authority",
+      "declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+      "a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+      "a-conflict-is-reported-and-never-resolved-by-this-projection",
+      "a-missing-declaration-is-reported-and-never-invented",
+      "next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+      "an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong"
+    ]
+  }
+}
