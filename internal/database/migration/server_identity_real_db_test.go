@@ -44,7 +44,7 @@ func tableColumnFor(id string) string {
 func applyServerIdentity(t *testing.T, db *sql.DB, definition migration.Definition) error {
 	t.Helper()
 	return migration.ApplyDeclaredStepsInLockedTransaction(
-		context.Background(), definition, db, "", currentDatabaseName(t, db), nil)
+		context.Background(), definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), nil)
 }
 
 // historyRows reads the entries of one logical database.
