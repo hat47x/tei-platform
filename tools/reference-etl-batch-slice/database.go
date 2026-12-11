@@ -23,6 +23,7 @@ package etlbatchslice
 import (
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"fmt"
 	"strings"
 
@@ -101,9 +102,22 @@ func ReadDatabase(ctx context.Context, source DatabaseSource, data *semantic.Dat
 	// The header is the result's own column names, so Read's existing header
 	// matching decides whether they name the Data's attributes. Renaming them
 	// here would hide a mismatch the file path would report.
+	//
+	// The rows are written through encoding/csv (tab-delimited), not by raw
+	// concatenation. A string cell that contains a tab, a newline or a quote
+	// would otherwise break the row framing: the rendered bytes could read
+	// back as more rows or more columns than were scanned, and two different
+	// tables could render to the same bytes. csv's writer quotes exactly the
+	// cells that need it, and Read's own csv.Reader — the one reader the
+	// design allows — decodes them back, so the round trip is lossless and
+	// the single-reader discipline holds. A writer error is returned, not
+	// swallowed: a half-written frame is a partial read, not a shorter one.
 	var builder strings.Builder
-	builder.WriteString(strings.Join(columns, "\t"))
-	builder.WriteString("\n")
+	writer := csv.NewWriter(&builder)
+	writer.Comma = '\t'
+	if err := writer.Write(columns); err != nil {
+		return DatabaseReading{}, fmt.Errorf("render the header row: %w", err)
+	}
 
 	values := make([]any, len(columns))
 	pointers := make([]any, len(columns))
@@ -114,19 +128,23 @@ func ReadDatabase(ctx context.Context, source DatabaseSource, data *semantic.Dat
 		if err := rows.Scan(pointers...); err != nil {
 			return DatabaseReading{}, fmt.Errorf("scan a row: %w", err)
 		}
+		record := make([]string, len(values))
 		for i, value := range values {
-			if i > 0 {
-				builder.WriteString("\t")
-			}
-			builder.WriteString(renderDatabaseCell(value))
+			record[i] = renderDatabaseCell(value)
 		}
-		builder.WriteString("\n")
+		if err := writer.Write(record); err != nil {
+			return DatabaseReading{}, fmt.Errorf("render a row: %w", err)
+		}
 	}
 	// A read that stopped because the driver failed is a partial read, not a
 	// shorter result. Read must see it as partial, so the error is returned
 	// rather than folded into the rows.
 	if err := rows.Err(); err != nil {
 		return DatabaseReading{}, fmt.Errorf("read the result rows: %w", err)
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return DatabaseReading{}, fmt.Errorf("render the rows: %w", err)
 	}
 
 	input := []byte(builder.String())
@@ -142,6 +160,15 @@ func ReadDatabase(ctx context.Context, source DatabaseSource, data *semantic.Dat
 			"database-contents-not-attested: the read names the database it was given, not what the server holds",
 			"row-order-is-the-query-order: no business order is asserted",
 			"semantic-query-not-derived: the SQL is the caller's, not lowered from the Data",
+			// The TSV frame renders NULL and the empty string as the same cell,
+			// so this path cannot tell "the database holds NULL" from "the
+			// database holds ''". Read reports both as an absent value — the
+			// file path's convention — and whether an empty string is a real
+			// value is a business declaration the Workspace would have to
+			// carry. A use that must distinguish them needs a structured cell
+			// handed to Read directly, which is a design decision this slice
+			// does not make by inventing a second cell type.
+			"null-and-empty-string-are-one-cell: a NULL and '' render to the same absent cell; distinguishing them is a structured-cell decision this path does not make",
 		},
 	}, nil
 }

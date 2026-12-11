@@ -205,7 +205,7 @@ Issue #1165に対し、既存 `index.Build` → `modelref/derivedbridge.FromInde
 | `trace` | あり（`tei.cli.trace/v0`） | JSONの`error.code`、終了コード1または2 | CLI用の応答型 |
 | `validate -workspace -json` | あり（`tei.cli.validate/v0`） | JSONの`error.code`、終了コード1または2 | CLI用の応答型 |
 | `commands` | あり（`tei.cli.discovery/v0`） | 引数があれば標準エラーの自由文、終了コード2 | CLI用の応答型 |
-| `version -json` | あり（`tei.cli.version/v0`、#2318で追加） | 未知の引数は標準エラーの自由文、終了コード2。標準出力は空（2026-11-07に実装を修正、#2993） | CLI用の応答型 |
+| `version -json` | あり（`tei.cli.version/v0`、#2318で追加。2026-10-31時点の記録であり、現在は`v1`の結果封筒。§10.4.1） | 未知の引数は標準エラーの自由文、終了コード2。標準出力は空（2026-11-07に実装を修正、#2993） | CLI用の応答型 |
 | `validate`（テキスト） | なし（tab区切り行または`ok`） | 標準エラーの自由文、終了コード1または2 | 該当なし |
 | `workspace-files` | なし | 標準エラーの自由文、終了コード2 | `workspace.ManagedFile`の配列を直接出力 |
 | `source-index` | なし | 標準エラーの自由文、終了コード2 | 主体指定なしは`sourceindex.Index`（`artifacts`・`references`）、主体指定ありは`operations.SubjectSources`を直接出力 |
@@ -244,9 +244,9 @@ Issue #1165に対し、既存 `index.Build` → `modelref/derivedbridge.FromInde
 
 ### 10.4.1 実行ファイルの識別（#2318）
 
-`tei version`（テキスト）と`tei version -json`（`tei.cli.version/v0`）は、Goツールチェーンが実行ファイルへ埋め込んだbuild情報を返す。項目は`goVersion`、`goos`、`goarch`、`vcsRevision`、`vcsModified`、build結果を変える設定の`buildSettings`、情報源の`source`である。`git`や作業ツリーは読まない。そのため、別のcheckoutに置かれた実行ファイルでも、そのファイル自身の識別を返す。
+`tei version`（テキスト）と`tei version -json`は、Goツールチェーンが実行ファイルへ埋め込んだbuild情報を返す。2026-12-08から`-json`の応答は`schemaVersion`（`tei.cli.version/v1`）・`ok`・`result`を持つ封筒で、項目（`goVersion`、`goos`、`goarch`、`vcsRevision`、`vcsModified`、`effect`、build結果を変える設定の`buildSettings`、`declaredRevision`、情報源の`source`）は`result`にある（#6961）。`result.schemaVersion`は識別の記録形式の版（`tei.cli.version/v0`）であり、応答の版v1とは別である（`adoption-plan`の外側と内側の関係と同じ）。テキスト形式は従来どおり識別の記録を表示する。`git`や作業ツリーは読まない。そのため、別のcheckoutに置かれた実行ファイルでも、そのファイル自身の識別を返す。
 
-build情報にコミットが無い場合（`-buildvcs=false`、checkout外でのbuild、`go run`など）は`source=unavailable`とし、`vcsRevision`を推測で埋めない。`vcsModified=true`は未コミットの変更を含むbuildであり、`vcsRevision`だけでは再現できない。外部の利用者が結果を版固定するときは、`schemaVersion`の照合に加え、この識別を結果と一緒に記録する。識別は再現の手掛かりであり、配布の承認・署名・特定コミットとの一致の証明ではない。
+build情報にコミットが無い場合（`-buildvcs=false`、checkout外でのbuild、`go run`など）は`source=unavailable`とし、`vcsRevision`を推測で埋めない。`vcsModified=true`は未コミットの変更を含むbuildであり、`vcsRevision`だけでは再現できない。外部の利用者が結果を版固定するときは、応答の`schemaVersion`（v1）の照合に加え、`result`の識別を結果と一緒に記録する。識別は再現の手掛かりであり、配布の承認・署名・特定コミットとの一致の証明ではない。
 
 ### 10.5 この節が確認していないこと
 

@@ -3,6 +3,7 @@ package threeelement
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Obligation discovery: given one accepted three-element model, which
@@ -50,6 +51,18 @@ const (
 	// UNKNOWN_CROSS_REF_FROM/_TO; the obligation walk did not, so the list was silent
 	// about a declaration kind the rest of the package checks.
 	ObligationCrossReferenceResolves = "declared-cross-reference-resolves"
+	// ObligationUniqueConstraint: the attributes a Data element declares unique are unique
+	// across rows. Stated once per declared constraint, apart from the key, because a
+	// source can require uniqueness on a column that is not the primary key.
+	ObligationUniqueConstraint = "declared-unique-constraint-is-unique"
+	// ObligationForeignKeyResolves: every value a row stores in the declared reference
+	// attributes exists in the target element's rows. Without it a dangling reference read
+	// as ordinary data.
+	ObligationForeignKeyResolves = "declared-foreign-key-resolves"
+	// ObligationRelationStorageResolves: every value a relation's own rows store holds exists
+	// in the source element's rows for that attribute. A relation's storage records pairs;
+	// without this, a row recording a value the source never has read as ordinary data.
+	ObligationRelationStorageResolves = "declared-relation-storage-resolves"
 )
 
 var obligationKindList = []string{
@@ -60,6 +73,9 @@ var obligationKindList = []string{
 	ObligationOperationResolves,
 	ObligationCRUDResolves,
 	ObligationCrossReferenceResolves,
+	ObligationUniqueConstraint,
+	ObligationForeignKeyResolves,
+	ObligationRelationStorageResolves,
 }
 
 // ObligationKinds returns the closed set of obligation kinds.
@@ -205,6 +221,72 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 				Claim:  fmt.Sprintf("every row of %s has a value for key attribute %s", element.ID, key),
 				Source: "dataElements[].attributes[].nullable",
 				Detail: key,
+			})
+		}
+	}
+
+	// A relation whose storage the model declares: its rows record source attribute
+	// values, so each must exist in the source element's rows. Stated once per relation
+	// with a declared storage; a relation with no storage states nothing to read.
+	for _, element := range model.DataElements {
+		for _, relation := range element.Relations {
+			if strings.TrimSpace(relation.StorageTable) == "" || len(relation.StorageColumns) == 0 {
+				continue
+			}
+			report.add(Obligation{
+				Kind:        ObligationRelationStorageResolves,
+				Status:      ObligationNeedsData,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim: fmt.Sprintf(
+					"every value a row of relation %s stores exists in %s's rows", relation.ID, element.ID),
+				Source: "dataElements[].relations[].storageColumns",
+				Detail: relation.ID,
+			})
+		}
+	}
+
+	// A declared reference into another element. The status depends on whether the target
+	// element is declared at all: a reference to nothing cannot be settled.
+	for _, element := range model.DataElements {
+		for _, reference := range element.ForeignKeys {
+			if len(reference.Attributes) == 0 || len(reference.TargetAttributes) == 0 {
+				// A reference naming no attribute states nothing to resolve.
+				continue
+			}
+			status := ObligationStated
+			if _, ok := data[reference.TargetDataID]; !ok {
+				status = ObligationBlocked
+			}
+			report.add(Obligation{
+				Kind:        ObligationForeignKeyResolves,
+				Status:      status,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim: fmt.Sprintf("every row of %s has a value in %v that exists in %s.%v",
+					element.ID, reference.Attributes, reference.TargetDataID,
+					reference.TargetAttributes),
+				Source: "dataElements[].foreignKeys[]",
+				Detail: joinAll(reference.Attributes),
+			})
+		}
+	}
+
+	// A source can require uniqueness on a column that is not the primary key. That is a
+	// constraint the model states, so it gets its own obligation; without it the list was
+	// silent about a uniqueness the source enforces.
+	for _, element := range model.DataElements {
+		for _, constraint := range element.UniqueConstraints {
+			attributes := constraint.Attributes
+			if len(attributes) == 0 {
+				// A constraint naming no attribute states nothing to be unique about, so
+				// it yields no obligation rather than an empty claim.
+				continue
+			}
+			report.add(Obligation{
+				Kind: ObligationUniqueConstraint, Status: ObligationNeedsData,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim:  fmt.Sprintf("rows of %s are unique on %v", element.ID, attributes),
+				Source: "dataElements[].uniqueConstraints[].attributes",
+				Detail: joinAll(attributes),
 			})
 		}
 	}

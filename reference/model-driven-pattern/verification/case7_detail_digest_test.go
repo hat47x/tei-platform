@@ -60,7 +60,7 @@ func TestDetailSetDigestDetectsAConcurrentDetailOnlyChange(t *testing.T) {
 	}
 
 	// The first writer succeeds: header unchanged, digest matches.
-	first, err := adapter.save(context.Background(), "school.enrollment.save_all", firstRequest)
+	first, err := adapter.save(context.Background(), "school.enrollment.save_all_direct", firstRequest)
 	if err != nil {
 		t.Fatalf("the first save is an execution error: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestDetailSetDigestDetectsAConcurrentDetailOnlyChange(t *testing.T) {
 		{EnrollmentID: 2002, StudentID: 102, Grade: "88.0", Status: "graded"},
 	}
 	// The header is unchanged ("Algebra"), so only the digest can detect the change.
-	second, err := adapter.save(context.Background(), "school.enrollment.save_all", secondRequest)
+	second, err := adapter.save(context.Background(), "school.enrollment.save_all_direct", secondRequest)
 	if err != nil {
 		t.Fatalf("the second save is an execution error: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestDetailSetDigestDetectsAConcurrentDetailOnlyChange(t *testing.T) {
 			{EnrollmentID: 2003, StudentID: 103, Grade: "75.0", Status: "graded"},
 		},
 	}
-	third, err := adapter.save(context.Background(), "school.enrollment.save_all", thirdRequest)
+	third, err := adapter.save(context.Background(), "school.enrollment.save_all_direct", thirdRequest)
 	if err != nil {
 		t.Fatalf("the re-read save is an execution error: %v", err)
 	}

@@ -7,6 +7,8 @@ import (
 
 	"tei/internal/adoption"
 	"tei/internal/database/physical"
+	"tei/internal/database/schematosemantic"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -111,6 +113,15 @@ func adoptionPlanJSON(
 	if err != nil {
 		return resultLoadFailure(out, "adoption-plan", err)
 	}
+	// The plan is computed from declarations, so it can only be as sound as
+	// they are: a Mapping that points at undeclared Data, or two Mappings that
+	// claim the same column of one table, is refused here with validation's own
+	// diagnostic instead of being reported as a coverage state. Deciding
+	// coverage over declarations the product would not stand behind would put a
+	// plan's word on an invalid World.
+	if diagnostics := validation.Validate(loaded.World); hasValidationError(diagnostics) {
+		return resultValidationFailure(out, "adoption-plan", diagnostics)
+	}
 	// The overview plans several databases at once, so it reads every -observed
 	// snapshot. Every other aspect describes one database and uses the first.
 	if aspect == adoptionAspectOverview {
@@ -166,7 +177,7 @@ func adoptionPlanJSON(
 		}
 		result = adoption.AttachExternalEvidence(observed, set)
 	case adoptionAspectModel:
-		result = adoption.BuildModelCandidate(loaded.World, observed)
+		result = adoption.BuildModelCandidate(loaded.World, observed, schematosemantic.SavedSnapshotSource)
 	case adoptionAspectProgress:
 		// progress compares two observations, so it reads the earlier snapshot as
 		// well. Without it there is nothing to compare and the caller gets an
@@ -195,4 +206,17 @@ func adoptionPlanJSON(
 		result = adoption.Build(loaded.World, observed)
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("adoption-plan", string(aspect), result, workspaceIdentityPointer(loaded)), 0)
+}
+
+// hasValidationError reports whether any diagnostic is an error. Warnings are
+// observations the plan can still be built on; errors are declarations the
+// product would not stand behind, and building a plan over them would give the
+// plan's word to an invalid World.
+func hasValidationError(diagnostics []validation.Diagnostic) bool {
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Severity == validation.Error {
+			return true
+		}
+	}
+	return false
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -20,11 +19,11 @@ import (
 // does not accept a decision on the owner's behalf.
 func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer) error {
 	if workspacePath == "" {
-		return fmt.Errorf("decisions requires -workspace")
+		return decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decisions requires -workspace"))
 	}
 	loaded, err := workspace.Load(workspacePath)
 	if err != nil {
-		return err
+		return decideFailure(resultCodeWorkspaceLoadFailed, 2, err)
 	}
 	decisions := loaded.DecisionTables
 	if operatorID != "" {
@@ -35,17 +34,19 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 			}
 		}
 		if len(decisions) == 0 {
-			return fmt.Errorf("the Workspace states no decision table for %s", operatorID)
+			return decideFailure(resultCodeDecisionNotFound, 1,
+				fmt.Errorf("the Workspace states no decision table for %s", operatorID))
 		}
 	}
 	report := buildDecisionsReport(loaded, decisions)
 	if format == "json" {
-		encoded, err := json.MarshalIndent(report, "", "  ")
-		if err != nil {
-			return err
+		// The listing moved into the result envelope at v1 (order 6 of #6961).
+		// The report itself keeps the shape it had: decisions[] with the rows,
+		// the order, the codegen verdict and the findings.
+		if _, err := emitResult(out, resultEnvelope("decisions", "", report), 0); err != nil {
+			return decideFailure(resultCodeDecisionsFailed, 2, err)
 		}
-		_, err = fmt.Fprintln(out, string(encoded))
-		return err
+		return nil
 	}
 	if format == "markdown" {
 		// The Markdown form is the page a business reader shares: one section per
@@ -58,12 +59,12 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 		for i, table := range decisions {
 			if i != 0 {
 				if _, err := fmt.Fprintln(out); err != nil {
-					return err
+					return decideFailure(resultCodeDecisionsFailed, 2, err)
 				}
 			}
 			findings := workspace.DecisionFindingsAbout(graphFindings, table.Operator)
 			if _, err := fmt.Fprint(out, workspace.RenderDecisionReport(table, findings).Markdown); err != nil {
-				return err
+				return decideFailure(resultCodeDecisionsFailed, 2, err)
 			}
 		}
 		return nil
@@ -72,8 +73,10 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 		// The diagram form shows the shape of the model: which decisions exist and
 		// which inputs each reads. It carries no row and no answer, because a
 		// diagram is the structure, not the decision.
-		_, err := fmt.Fprint(out, workspace.RenderDecisionDiagramMarkdown(workspace.BuildDecisionGraph(loaded)))
-		return err
+		if _, err := fmt.Fprint(out, workspace.RenderDecisionDiagramMarkdown(workspace.BuildDecisionGraph(loaded))); err != nil {
+			return decideFailure(resultCodeDecisionsFailed, 2, err)
+		}
+		return nil
 	}
 	writeDecisionsText(out, report)
 	return nil
@@ -297,22 +300,28 @@ func writeDecisionsText(out io.Writer, report decisionsReport) {
 
 // runDecisionsCommandLine parses the command's own flags and runs it.
 func runDecisionsCommandLine(args []string, out io.Writer) (int, error) {
+	// The JSON form has to be known before the arguments are parsed: a refused
+	// flag still owes the caller the envelope it asked for.
+	jsonRequested := argvRequestsDecideJSON(args)
 	fs := flag.NewFlagSet("decisions", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	workspacePath := fs.String("workspace", "", "decisions: the Workspace to read")
 	operatorID := fs.String("operator", "", "decisions: list only this decision")
 	format := fs.String("format", "text", "decisions: text, json, markdown or mermaid")
 	if err := fs.Parse(args); err != nil {
-		return 2, fmt.Errorf("decisions: %w", err)
+		return finishDecideCommandLine("decisions", jsonRequested, out, 2,
+			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decisions: %w", err)))
 	}
 	if fs.NArg() != 0 {
-		return 2, fmt.Errorf("decisions: unexpected argument %q", fs.Arg(0))
+		return finishDecideCommandLine("decisions", jsonRequested, out, 2,
+			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decisions: unexpected argument %q", fs.Arg(0))))
 	}
 	if *format != "text" && *format != "json" && *format != "markdown" && *format != "mermaid" {
-		return 2, fmt.Errorf("decisions: -format is text, json, markdown or mermaid, not %q", *format)
+		return finishDecideCommandLine("decisions", jsonRequested, out, 2,
+			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decisions: -format is text, json, markdown or mermaid, not %q", *format)))
 	}
 	if err := runDecisionsCommand(*workspacePath, *operatorID, *format, out); err != nil {
-		return 1, err
+		return finishDecideCommandLine("decisions", jsonRequested, out, 1, err)
 	}
 	return 0, nil
 }

@@ -9,15 +9,15 @@
     "description": "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
-      "surfaceRule": "tei.operation-surface/standard-crud/v1",
-      "worldFingerprint": "sha256:5ef6099a03bdad60de798bbb2c2b4428232d33ea950a42bcb0f39517de8bcd74",
-      "modelRevision": "sha256:3127732a3b7fc6031e1fac679c576d903a6be15b4faa3270059cf704e2b00fdc",
+      "surfaceRule": "tei.operation-surface/standard-crud/v3",
+      "worldFingerprint": "sha256:d5ff358d661bde482117d6cd2edb09031ff3c36b810a2d5dbd1dfd95cb876f66",
+      "modelRevision": "sha256:cca402e2379e9434c9860b470aa1082fdc0baa6407aedc94f1634542f6fb6d51",
       "workspace": {
         "name": "tei_reference",
         "formatVersion": 1,
         "manifest": {
           "path": "tei.workspace.yaml",
-          "sha256": "sha256:aa29381fc7f27bea0b0fd6b47afcf2b9c168ed8668dd5d98019152a2bc870f9c"
+          "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
         }
       }
     }
@@ -35,7 +35,9 @@
             "x-tei-attribute": "sales.order.order_id",
             "x-tei-type": "sales.order_id",
             "x-tei-storage": "int64",
-            "x-tei-column": "order_id"
+            "x-tei-column": "order_id",
+            "x-tei-editable": false,
+            "x-tei-editability-reason": "the business key identifies the row; an update does not change it"
           },
           "status": {
             "type": "string",
@@ -117,7 +119,108 @@
       "derived": true,
       "attributes": ["sales.order.status"]
     },
-    "businessKey": ["order_id"]
+    "businessKey": ["order_id"],
+    "attributeContract": {
+      "schemaVersion": "tei.operations.attribute-contract/v0",
+      "effect": "read-only",
+      "attributes": [
+        {
+          "attribute": "sales.order.order_id",
+          "name": "order_id",
+          "type": "sales.order_id",
+          "initialValue": {
+            "state": "not-declared",
+            "reason": "the attribute declares no value clause, so there is no initial value to propose",
+            "reasonCode": "no-value-clause"
+          },
+          "derivation": {
+            "state": "not-declared",
+            "reason": "no declaration states that this attribute's value is computed from other values; a rule that checks a value is not a declaration that computes it",
+            "reasonCode": "no-derivation-declaration"
+          },
+          "required": {
+            "required": true,
+            "state": "declared",
+            "sources": ["operation-input", "business-key"]
+          },
+          "editable": {
+            "editable": false,
+            "state": "declared",
+            "reasons": ["the business key identifies the row; an update does not change it"],
+            "reasonCodes": ["business-key-not-an-edit"]
+          },
+          "selectionRange": {
+            "state": "not-declared",
+            "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
+            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+          },
+          "checks": {
+            "state": "not-declared",
+            "reason": "no validation rule the operation must satisfy names this attribute",
+            "reasonCode": "no-check-rule"
+          },
+          "relatedUpdates": {
+            "state": "not-declared",
+            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
+            "reasonCodes": ["no-relation-key"]
+          }
+        },
+        {
+          "attribute": "sales.order.status",
+          "name": "status",
+          "type": "sales.order_status",
+          "initialValue": {
+            "state": "not-declared",
+            "reason": "the attribute declares no value clause, so there is no initial value to propose",
+            "reasonCode": "no-value-clause"
+          },
+          "derivation": {
+            "state": "not-declared",
+            "reason": "no declaration states that this attribute's value is computed from other values; a rule that checks a value is not a declaration that computes it",
+            "reasonCode": "no-derivation-declaration"
+          },
+          "required": {
+            "required": false,
+            "state": "declared",
+            "reason": "neither the attribute, the operation input, nor the business key requires this attribute",
+            "reasonCode": "no-requirement-declaration"
+          },
+          "editable": {
+            "editable": true,
+            "state": "declared"
+          },
+          "selectionRange": {
+            "state": "not-declared",
+            "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
+            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+          },
+          "checks": {
+            "state": "not-declared",
+            "reason": "no validation rule the operation must satisfy names this attribute",
+            "reasonCode": "no-check-rule"
+          },
+          "relatedUpdates": {
+            "state": "not-declared",
+            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
+            "reasonCodes": ["no-relation-key"]
+          }
+        }
+      ],
+      "relatedUpdateEffects": {
+        "state": "not-declared",
+        "reason": "the operation declares no bound capability, so no effect rule can be read for it",
+        "reasonCode": "no-bound-capability"
+      },
+      "authorityLimits": [
+        "attribute-contract-is-derived-from-the-same-world-as-the-operation-contract",
+        "attribute-contract-is-not-execution-authority",
+        "initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value",
+        "not-declared-states-that-no-declaration-exists-not-that-the-facet-is-forbidden",
+        "reason-codes-are-a-closed-set-and-free-text-reasons-are-not-a-machine-contract",
+        "related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it",
+        "related-update-effects-are-declared-intent-not-proof-that-a-provider-ran-them"
+      ]
+    }
   },
   "x-tei-transport": {
     "binding": "not-derived",
@@ -134,7 +237,7 @@
   "authorityLimits": [
     "operation-api-is-derived-from-the-operation-contract",
     "openapi-document-is-not-execution-authority",
-    "http-path-and-method-are-not-derived",
+    "http-path-and-method-come-only-from-a-declared-http-api-binding",
     "document-is-not-a-deployment-or-conformance-claim",
     "document-is-not-owner-meaning-acceptance"
   ]

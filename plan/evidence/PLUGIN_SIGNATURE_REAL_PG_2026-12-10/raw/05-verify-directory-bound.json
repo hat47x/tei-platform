@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "tei.cli.plugin-package-verify/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-package.verify/v0",
+    "verified": true,
+    "bytesDigest": "sha256:288721de82617f11169834662b617c2cc4980143f503bb99dd70332ff153571e",
+    "bytesLength": 478,
+    "formatVersion": 1,
+    "plugin": {
+      "id": "tei.evidence.realpg",
+      "version": "1.0.0"
+    },
+    "buildPlanFingerprint": "40e6b110eb7c5a61434918229cdb580ac3467f188afe6d1df42e4ab7e33d54c1",
+    "definitionFingerprint": "17844779f5a9e92ad3e72e1f20a496e36599983bda2af270eb86c90c8acf57fc",
+    "definition": {
+      "id": "tei.evidence.realpg",
+      "version": "1.0.0",
+      "runtime": {
+        "kind": "builtin"
+      },
+      "artifact": {},
+      "provides": [
+        {
+          "kind": "observation-provider",
+          "id": "observation.evidence.realpg",
+          "actions": [
+            "application-start"
+          ]
+        }
+      ]
+    },
+    "findings": [],
+    "signature": {
+      "status": "verified",
+      "publisher": "publisher.realpg",
+      "publicKey": "8c86434722bcb50e4e3c93a81aa81fab171882ae5cc33bed34be454b429ba062",
+      "package": "sha256:288721de82617f11169834662b617c2cc4980143f503bb99dd70332ff153571e",
+      "signedAt": "2026-12-10T12:00:00Z",
+      "findings": [],
+      "keyBinding": {
+        "schemaVersion": "tei.plugin-key-binding/v0",
+        "status": "bound",
+        "publisher": "publisher.realpg",
+        "publicKey": "8c86434722bcb50e4e3c93a81aa81fab171882ae5cc33bed34be454b429ba062",
+        "trustedCount": 1,
+        "boundTo": {
+          "publisher": "publisher.realpg",
+          "publicKey": "8c86434722bcb50e4e3c93a81aa81fab171882ae5cc33bed34be454b429ba062"
+        },
+        "notEstablished": [
+          "trust-directory",
+          "revocation",
+          "install-or-enable"
+        ]
+      },
+      "notEstablished": [
+        "publisher-key-binding",
+        "revocation",
+        "install-or-enable"
+      ]
+    },
+    "checked": [],
+    "notEstablished": [
+      "build-execution",
+      "source-to-build-binding",
+      "publication-or-origin",
+      "publisher-signature",
+      "contract-conformance",
+      "consumer-adoption",
+      "runtime-authority",
+      "install-or-enable"
+    ]
+  }
+}

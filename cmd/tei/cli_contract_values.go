@@ -1,8 +1,13 @@
 package main
 
 import (
+	"maps"
+	"slices"
+
+	"tei/internal/graphview"
 	"tei/internal/knowledgecontext"
 	"tei/internal/modelref"
+	"tei/internal/modelref/diagrambridge"
 	"tei/internal/operations"
 	"tei/internal/reportmedia"
 )
@@ -23,6 +28,10 @@ var (
 	// in internal/reportmedia; this list is the one the command gates on and
 	// `tei commands` advertises, so the two cannot disagree.
 	viewFormats = []string{"text", "json", "html", "print", reportmedia.FormatXLSX, reportmedia.FormatPDF}
+	// viewTemplatePlaces are the conventions a declared XLSX template's fixed
+	// area can pair a label with its value by: the fill puts the value beside
+	// the label (right) or under it (below).
+	viewTemplatePlaces = []string{string(reportmedia.PlaceRight), string(reportmedia.PlaceBelow)}
 	// discloses are the Knowledge sections a disclosure call may select.
 	discloses = knowledgecontext.SelectableDisclosureSections
 	// candidateKinds are the two Data Design candidate families.
@@ -36,6 +45,9 @@ var (
 // the Go flag type behind each so a caller knows a comma list is allowed.
 func argumentValueSets(name string) (map[string][]string, map[string]string) {
 	switch name {
+	case "plugin-lock":
+		return map[string][]string{"pin-generator": slices.Sorted(maps.Keys(generatorPinTargets))},
+			map[string]string{"pin-generator": "string"}
 	case "inspect":
 		return map[string][]string{"subject-kind": inspectSubjectKinds},
 			map[string]string{"subject-kind": "string"}
@@ -58,8 +70,8 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 				"subject-kind": "string", "direction": "string", "mode": "string",
 			}
 	case "view":
-		return map[string][]string{"format": viewFormats},
-			map[string]string{"format": "string"}
+		return map[string][]string{"format": viewFormats, "report-template-place": viewTemplatePlaces},
+			map[string]string{"format": "string", "report-template-place": "string"}
 	case "operations-timeline":
 		// The vocabulary must be stated by whoever looks an identifier up: the
 		// same text can name a run key in one record and a capability in
@@ -88,10 +100,25 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 		return map[string][]string{"aspect": aspects},
 			map[string]string{"aspect": "string"}
 	case "graph":
-		// The vocabulary is the projection's own kind set: a kind outside it
-		// would resolve to nothing and read as "no such subject".
-		return map[string][]string{"subject-kind": graphSubjectKinds},
-			map[string]string{"subject-kind": "string"}
+		// The catalog has one value set per flag. The graph source determines
+		// which of the two vocabularies applies to both endpoints.
+		kinds := slices.Concat(graphSubjectKinds, diagrambridge.DiagramSubjectKinds)
+		return map[string][]string{
+				"subject-kind":    kinds,
+				"to-subject-kind": kinds,
+				// The figure, operation and direction sets are the ones the
+				// command validates against (graphview's closed figure set,
+				// the GraphOperation list, and the walk directions). Advertising
+				// them lets a caller read the accepted spellings before running
+				// anything (#6961 acceptance 6).
+				"figure":    graphview.FigureNames(),
+				"graph-op":  graphOperationNames(),
+				"direction": modelref.WalkDirections,
+			},
+			map[string]string{
+				"subject-kind": "string", "to-subject-kind": "string",
+				"figure": "string", "graph-op": "string", "direction": "string",
+			}
 	}
 	return nil, nil
 }
@@ -124,7 +151,7 @@ func argumentDefaults(name string) map[string]string {
 			"mode":      modelref.TraceDefaultMode,
 		}
 	case "view":
-		return map[string]string{"format": "text"}
+		return map[string]string{"format": "text", "report-template-place": "right"}
 	}
 	return nil
 }

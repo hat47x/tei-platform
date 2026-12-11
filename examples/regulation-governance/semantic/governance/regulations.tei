@@ -1,0 +1,191 @@
+namespace governance
+
+// 規程ガバナンスの意味モデル。
+//
+// 組織規程（regulation）は版を持つ。条項（clause）は規程の中の一つの義務で
+// あり、業務方針（policy）と内部統制（control）へ結ばれる。適用範囲（scope）は
+// どの対象・組織・期間に規程が及ぶかを述べる。期限付き例外（exception）は
+// 条項の義務を期間のあいだだけ免除する。承認（approval）は、例外が誰の
+// 判断で成立し、いつ失効したかを示す。
+//
+// このファイルは型と記録の形だけを定める。どの対象にどの条項が及ぶかは
+// `bindings` が述べ、適用範囲と例外の判定は決定表が述べる。
+
+type RegulationId from std.identifier
+type ClauseId from std.identifier
+type PolicyId from std.identifier
+type ControlId from std.identifier
+type ScopeId from std.identifier
+type ExceptionId from std.identifier
+type ApprovalId from std.identifier
+type BindingId from std.identifier
+
+data Regulation {
+    candidate-key RegulationKey {
+        field governance.regulation.regulation_id
+    }
+    attribute regulationId type governance.regulation_id
+    attribute title type std.text
+    attribute version type std.identifier
+    attribute effectiveFrom type std.date
+    attribute effectiveTo type std.date
+    relation exceptions to governance.exception many
+
+    // 実DBの読み取りで、評価時点と評価対象を Query へ渡すための入力の運び手。
+    // 保存列ではない。header-detail の入力は親の項目へ束縛するため、ここに
+    // 同じ型の項目を置き、Query の入力へ写す（設計 §3）。
+    attribute assessmentAsOf type std.code
+    attribute assessmentScopeRef type std.code
+    attribute assessmentSubjectKind type std.code
+    attribute assessmentOrgUnit type std.code
+}
+
+data Clause {
+    candidate-key ClauseKey {
+        field governance.clause.clause_id
+    }
+    attribute clauseId type governance.clause_id
+    attribute regulationId type governance.regulation_id
+    attribute clauseNo type std.code
+    attribute obligationClass type std.code
+    attribute targetKind type std.code
+    attribute orgUnit type std.code
+}
+
+data Policy {
+    candidate-key PolicyKey {
+        field governance.policy.policy_id
+    }
+    attribute policyId type governance.policy_id
+    attribute clauseId type governance.clause_id
+    attribute statement type std.text
+    attribute enforcement type std.code
+}
+
+data Control {
+    candidate-key ControlKey {
+        field governance.control.control_id
+    }
+    attribute controlId type governance.control_id
+    attribute policyId type governance.policy_id
+    attribute controlKind type std.code
+    attribute evidenceClass type std.code
+    attribute approvalRole type std.code
+}
+
+data Scope {
+    candidate-key ScopeKey {
+        field governance.scope.scope_id
+    }
+    attribute scopeId type governance.scope_id
+    attribute subjectKind type std.code
+    attribute subjectRef type std.identifier
+    attribute orgUnit type std.code
+    attribute validFrom type std.date
+    attribute validTo type std.date
+}
+
+data Exception {
+    candidate-key ExceptionKey {
+        field governance.exception.exception_id
+    }
+    attribute exceptionId type governance.exception_id
+    attribute clauseId type governance.clause_id
+    attribute scopeRef type std.identifier
+    attribute validFrom type std.date
+    attribute validTo type std.date
+    attribute approvedOn type std.date
+    attribute revokedOn type std.date
+    attribute requestedBy type std.text
+    attribute approvedBy type std.text
+    attribute approverRole type std.code
+
+    // 決定表が読む事実。保存列ではなく、header-detail の Contract Query が
+    // 日付・承認・範囲から SQL 側で導いた結果を、そのままこの項目として運ぶ。
+    // 読めない事実は NULL（値なし）になり、決定表は undecided を返す。
+    attribute exception_granted type std.boolean
+    attribute exception_in_period type std.boolean
+    attribute exception_scope_matches type std.boolean
+    attribute subject_kind_matches type std.boolean
+    attribute org_unit_matches type std.boolean
+    attribute regulation_in_period type std.boolean
+
+    // 評価時点（Owner判断D、#8221）。期間の内外を規則で導くための運び手であり、
+    // 保存しない（persistence の列を持たない）。`tei decide -record` の記録が
+    // この属性の値を運ぶ。渡さなければ未取得のまま、規則は undecided を返す。
+    attribute evaluatedOn type std.date
+}
+
+data Approval {
+    candidate-key ApprovalKey {
+        field governance.approval.approval_id
+    }
+    attribute approvalId type governance.approval_id
+    attribute subjectRef type std.identifier
+    attribute approver type std.text
+    attribute approverRole type std.code
+    attribute approvedOn type std.date
+    attribute revokedOn type std.date
+}
+
+// ある条項が、どの対象（Data・Rule・Operation・Application・Consumer）に
+// 及ぶかを宣言する。影響分析はこの宣言だけを辿り、宣言の無い依存を推測しない。
+data Binding {
+    candidate-key BindingKey {
+        field governance.binding.binding_id
+    }
+    attribute bindingId type governance.binding_id
+    attribute clauseId type governance.clause_id
+    attribute targetKind type std.code
+    attribute targetRef type std.identifier
+    attribute consumer type std.identifier
+}
+
+// 例外の成立は、承認の成立と同じ取引の中で行う。例外だけが残り、承認が
+// 残らない経路を作らない。
+capability governance.exception.grant {
+    input grant governance.exception
+    outcome granted governance.exception
+    outcome refused governance.exception
+    effect create governance.exception
+}
+
+capability governance.approval.grant {
+    input decision governance.approval
+    outcome granted governance.approval
+    outcome refused governance.approval
+    effect create governance.approval
+}
+
+// 失効は、例外の記録に取消日を書き、同じ取引で承認の記録にも取消日を書く。
+// どちらか片方だけが残る経路を作らないため、`revocation_withdraws_approval`
+// が同じ取引の二つ目の effect を宣言する。
+capability governance.exception.revoke {
+    input revoke governance.exception
+    outcome revoked governance.exception
+    outcome refused governance.exception
+    effect update governance.exception
+}
+
+capability governance.approval.revoke {
+    input decision governance.approval
+    outcome revoked governance.approval
+    outcome refused governance.approval
+    effect update governance.approval
+}
+
+effect-rule governance.exception.requires_approval {
+    on capability governance.exception.grant
+    stage in-transaction
+    effect create governance.approval
+    via capability governance.approval.grant
+    on-failure reject
+}
+
+effect-rule governance.exception.revocation_withdraws_approval {
+    on capability governance.exception.revoke
+    stage in-transaction
+    effect update governance.approval
+    via capability governance.approval.revoke
+    on-failure reject
+}

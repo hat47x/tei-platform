@@ -28,14 +28,17 @@ var relationSet = map[string]bool{
 // when it does not. It is used by the contract self-description so a consumer
 // reads the same mapping the checks use.
 var gapForFacet = map[string]string{
-	"unit":      GapUnitFacet,
-	"scale":     GapScaleFacet,
-	"namespace": GapNamespaceFacet,
-	"crs":       GapCRSFacet,
-	"dimension": GapDimensionFacet,
-	"timeAxes":  GapTimeAxisFacet,
-	"key":       GapKeyEqualityFacet,
-	"arity":     GapArityFacet,
+	"unit":            GapUnitFacet,
+	"scale":           GapScaleFacet,
+	"namespace":       GapNamespaceFacet,
+	"crs":             GapCRSFacet,
+	"dimension":       GapDimensionFacet,
+	"timeAxes":        GapTimeAxisFacet,
+	"key":             GapKeyEqualityFacet,
+	"arity":           GapArityFacet,
+	"presence":        GapPresenceFacet,
+	"solverStatus":    GapSolverStatusFacet,
+	"designStructure": GapDesignStructureFacet,
 }
 
 // Check judges every case.
@@ -171,6 +174,15 @@ func checkDeclaredFacets(e *evaluation, c Case) {
 	if needsArity(c.Structure.Family) && f.Arity == "" && !contains(c.Structure.Unsupported, GapArityFacet) {
 		e.gapWith(GapArityFacet, "the family has relations and no arity is declared")
 	}
+	if needsPresence(c.Structure.Family) && len(f.Presence) == 0 {
+		e.gapWith(GapPresenceFacet, "the family distinguishes missing from null and no presence is declared")
+	}
+	if needsSolverStatus(c.Structure.Family) && f.SolverStatus == "" {
+		e.gapWith(GapSolverStatusFacet, "the family distinguishes feasible, optimal, infeasible and unknown and no solver status vocabulary is declared")
+	}
+	if needsDesignStructure(c.Structure.Family) && f.DesignStructure == "" {
+		e.gapWith(GapDesignStructureFacet, "the family distinguishes a designed experiment from a combination enumeration and no design structure is declared")
+	}
 	if needsStateSpace(c.Structure.Family) && f.StateSpace == "" {
 		e.gapWith(GapStateMachineFacet, "the family carries state and no state space is declared")
 	}
@@ -181,7 +193,11 @@ func checkDeclaredFacets(e *evaluation, c Case) {
 
 func needsUnit(family string) bool {
 	switch family {
-	case "quantity":
+	// A quantity carries a unit, a planning task's duration carries the
+	// declared time unit the schedule reads, and a physics state variable
+	// carries the declared physical unit (m/s, kg, etc.): a bare number is
+	// not a safe computation.
+	case "quantity", "planning", "physics":
 		return true
 	}
 	return false
@@ -212,11 +228,37 @@ func needsKey(family string) bool {
 }
 
 func needsArity(family string) bool {
-	return family == "relation" || family == "graph"
+	// A planning family's dependency DAG is a relation structure: its
+	// direction and multiplicity are declared, never inferred from the
+	// hierarchy.
+	return family == "relation" || family == "graph" || family == "planning"
 }
 
 func needsStateSpace(family string) bool {
 	return family == "state"
+}
+
+// needsPresence reports whether the family carries observations whose missing
+// values must be told apart from nulls. A statistics descriptor that declares
+// no presence cannot say what an absent reading meant.
+func needsPresence(family string) bool {
+	return family == "statistics"
+}
+
+// needsSolverStatus reports whether the family carries solver runs whose
+// result must be classified as feasible, optimal, infeasible or unknown. A
+// solver descriptor that declares no status vocabulary cannot say whether a
+// returned value is a proven optimum or merely a feasible point.
+func needsSolverStatus(family string) bool {
+	return family == "solver"
+}
+
+// needsDesignStructure reports whether the family carries designed
+// experiments whose structure must be told apart from a bare combination
+// enumeration. A DOE descriptor that declares no design structure cannot say
+// whether the runs were randomized, blocked or replicated.
+func needsDesignStructure(family string) bool {
+	return family == "doe"
 }
 
 func needsPurity(family string) bool {

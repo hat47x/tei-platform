@@ -19,7 +19,7 @@ NAMES = ("commands", "version", "workspace-files", "catalog", "inspect",
          "source-index", "trace", "requirements", "validate")
 SCHEMAS = {
     "commands": "tei.cli.discovery/v0",
-    "version": "tei.cli.version/v0",
+    "version": "tei.cli.version/v1",
     "workspace-files": "tei.cli.workspace-files/v0",
     "catalog": "tei.cli.model/v0",
     "inspect": "tei.cli.inspect/v0",
@@ -55,8 +55,13 @@ def read_complete(folder: Path) -> tuple[dict[str, dict], dict[str, dict]]:
             raise ValueError(f"Tool reply not an object {name}")
         if item.get("schemaVersion") != SCHEMAS[name]:
             raise ValueError(f"Tool reply schema mismatch {name}")
-        if name not in ("commands", "version") and item.get("ok") is not True:
+        # `commands` is the discovery response itself; every other reply is a
+        # result envelope. `version -json` moved into the envelope in #6961, so
+        # it is no longer the exception it used to be.
+        if name != "commands" and item.get("ok") is not True:
             raise ValueError(f"Tool reply failure {name}")
+        if name == "version" and not isinstance(item.get("result"), dict):
+            raise ValueError("Tool reply version identity missing")
         docs[name] = item
         evidence[name] = {"bytes": len(raw), "sha256": sha256(raw), "received": "complete-local-file"}
     if docs["commands"].get("scope") != "selected-read-only-commands":

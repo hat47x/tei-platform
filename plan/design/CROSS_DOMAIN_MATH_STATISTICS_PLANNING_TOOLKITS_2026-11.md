@@ -7,6 +7,36 @@ issue: "https://github.com/hat47x/tei-platform/issues/4660"
 
 # 数理・統計・計画・科学向けツールキットの設計・検証計画
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的と結論](#1-目的と結論)
+- [2. 既存設計との接合](#2-既存設計との接合)
+- [3. 標準機能への採用を判断する手順](#3-標準機能への採用を判断する手順)
+- [4. 主な能力と役割の分担](#4-主な能力と役割の分担)
+- [5. 設計文書をStudioから業務・研究アプリへ自然に展開する](#5-設計文書をstudioから業務研究アプリへ自然に展開する)
+- [6. 設計文書を生成アプリケーションへつなぐ契約](#6-設計文書を生成アプリケーションへつなぐ契約)
+- [7. 計算の意味と実装を分ける契約](#7-計算の意味と実装を分ける契約)
+- [8. 数値計算の品質と製品化の判断基準](#8-数値計算の品質と製品化の判断基準)
+- [9. 専門ツールキットの構成と製品化](#9-専門ツールキットの構成と製品化)
+- [10. 異分野での検証事例と独立した期待結果](#10-異分野での検証事例と独立した期待結果)
+- [11. 実装時に照合する独立した期待結果](#11-実装時に照合する独立した期待結果)
+- [12. 実装の順序と完了条件](#12-実装の順序と完了条件)
+- [13. 計算の共通性を判断する基準](#13-計算の共通性を判断する基準)
+- [14. 設計・計算・実行・受理を分ける](#14-設計計算実行受理を分ける)
+- [15. Studioと生成アプリケーションが共有する編集の仕組み](#15-studioと生成アプリケーションが共有する編集の仕組み)
+- [16. 最初の三つの薄い縦断実証](#16-最初の三つの薄い縦断実証)
+- [17. 専門ツールキットを製品として判断する条件](#17-専門ツールキットを製品として判断する条件)
+- [18. 既存計画への具体的な引渡し](#18-既存計画への具体的な引渡し)
+- [19. RDB・NoSQL・ログから計算するときに保持する意味](#19-rdbnosqlログから計算するときに保持する意味)
+- [20. 計算Providerの能力と結果の同等性を分けて検証する](#20-計算providerの能力と結果の同等性を分けて検証する)
+- [21. 工程計画・イベント・科学計算の時間を区別する](#21-工程計画イベント科学計算の時間を区別する)
+- [22. 最小のFit/Gapと検証票を既存担当へ渡す](#22-最小のfitgapと検証票を既存担当へ渡す)
+- [23. 外部資料（仕様調査の入口）](#23-外部資料仕様調査の入口)
+- [24. 確認できたことと未実証のこと](#24-確認できたことと未実証のこと)
+- [25. KaTeXの表示とTEIの式意味を分ける受入契約（2026-11-19）](#25-katexの表示とteiの式意味を分ける受入契約2026-11-19)
+
 ## 1. 目的と結論
 
 本計画は、業務アプリケーションの設計・生成を効率化することと、TEI Studio自身を設計・編集・分析のために活用することを、共通の設計基盤の二つの用途として扱う。Studioの設計文書を、業務システムや研究支援アプリケーションの開発にも自然に展開できるかを検証する。
@@ -341,6 +371,8 @@ TEI Studioは、設計文書の構造を読むだけの専用IDEにしない。S
 
 WBSの親子関係と作業の先行・後続関係を別の構造として保持する。A=2、B=3、C=4、D=2という小さな作業群で、A→B、A→C、B→D、C→Dを設定した場合、資源制約のない最短完了時点は8であり、A→C→Dがクリティカルパスとなる。同じBとCに排他的な一つの資源を割り当てれば最短11になる。
 
+**動く（試験だけ、2026-12-09）**：TA-02aの固定Fixtureを、手計算の独立Expectedとともに[`tools/reference-planning-cpm`](../../tools/reference-planning-cpm/README.md)として実装した（入力候補・期待値は[`plan/fixtures/planning-cpm/`](../fixtures/planning-cpm/README.md)）。確かめたのは六つである。(1) base fixtureのCPM（完了8、Bの余裕1、クリティカルA・C・D）が手計算と一致する。(2) 専有資源の追加はCPMの答え（8）を書き換えず、直列化の答え（11）を**別の問い**として返す。並びは資源の作業同士の**到達可能性**（他の作業を経由する間接順序を含む）を満たす優先度つきトポロジカル順（優先順はearliest start、同点はtask id）で、一般の最適性は主張しない。同点でID順が依存と衝突する境界（Z 0 → A 1 を両方資源に載せる）、間接依存の境界（Z→X→A、資源はZとAのみ）はどちらも依存を満たす並びになり循環しない。(3) 依存循環は`rejected`になり、完了欄を持たない。循環の構成員を**強連結成分として**構造化して名指し、ループの下流にある非構成員を混ぜない。ゼロで埋めない。(4) WBS親子を先行関係として読む変異はbase fixtureを循環させるので、**既定の読み方が親子と依存を分けていること**を試験が固定する（`TreatParentsAsPrecedence`変異）。(5) 期待値の読み手自体を拘束する試験がある: 完了0の捏造、循環メンバーの混入、識別子2件を1項目へ畳んだ報告は不一致になる。完了欄の値固定と不在要求の併記は読み込みの段で拒む。期待値を8→9へずらす変異と、余裕計算を破る変異が落ちることも実測した。(6) 日数の合計が表現域を超える加算（A=MaxInt → B=1）は折り返した値を日程として返さず`DURATION_OVERFLOW`で拒否する。CIは[`tei-planning-cpm-ci.yml`](../../.github/workflows/tei-planning-cpm-ci.yml)が3件のfixtureのCLI照合と、終了コード契約（一致0・不一致1・不正入力2・Expected無しの`rejected`は0）を実バイナリで確かめる。各作業の`duration`は必須であり、欠落をmilestone 0として読まない。**未実装**：暦（稼働日・休日）の反映、確率的見積（PERT）、資源最適化、実データ・実画面・実PostgreSQL、`tei`バイナリへのCLI公開、Core型・製品構文・プラグイン契約の採用（#2495・#2501・#2514・#1180への引渡し対象）。
+
 実装では、データ構造を表示すること、CPMを計算すること、資源を考慮して予定を決めること、実績を保存することを別々に検証する。暦の休日や時刻帯の意味は、時間単位だけの例を通した後に追加する。TEIの開発計画と一般案件のWBSで同じ編集・計算契約を共有できるかを確かめるが、Studio用のProject Managerを先に必須としない。
 
 SUIのカードやキャンバス上の島は、検討中の情報を整理するための表示・分類であり、作業の実行順序を確定したものではない。SUIから工程管理へ展開する場合も、元カードのIDと出典・受理状態、WBSの作業ID、依存DAGの辺ID、工程計算の結果を別々に追跡する。自動配置や階層化を理由に依存関係を推測してはならない。
@@ -371,6 +403,45 @@ Toolkitの構成は、既存のPackage、Contract、Provider、Generator、表�
 | 次の構造実証 | TA-02のWBS/依存DAG/CPM | [#2495](https://github.com/hat47x/tei-platform/issues/2495)、[#2501](https://github.com/hat47x/tei-platform/issues/2501)、[#2514](https://github.com/hat47x/tei-platform/issues/2514) | 階層・依存・資源の意味を保ち、期待結果と負例を照合 |
 | 並行する編集検証 | 固定JSON Schemaの読み取り専用表示とSource位置への移動 | [#2497](https://github.com/hat47x/tei-platform/issues/2497)、[#2620](https://github.com/hat47x/tei-platform/issues/2620)、[#1124](https://github.com/hat47x/tei-platform/issues/1124) | 原文の保持、安定した対象選択、編集不能な写像を明示 |
 | 後続の専門実証 | Solver/DOE、物理系・生命科学の連携 | [#951](https://github.com/hat47x/tei-platform/issues/951)、[#1016](https://github.com/hat47x/tei-platform/issues/1016)、[#3791](https://github.com/hat47x/tei-platform/issues/3791) | 専門的な意味、計算品質、外部Provider、配布条件を確認 |
+
+### 18.1 実装済みの参照と未実装の残り（2026-12-10時点）
+
+上の表のうち「並行設計」「次の構造実証」「後続の専門実証」に対応する範囲で、読み取り専用の参照実装が統合された。いずれも手計算の独立Expectedと照合する試験を持ち、facetカタログ（[#4352](https://github.com/hat47x/tei-platform/issues/4352)）へその族を還元している。
+
+| TA | 参照実装 | 実装した演算 | facetカタログへの還元 | していないこと |
+| --- | --- | --- | --- | --- |
+| TA-02 計画 | `tools/reference-planning-cpm` | WBS親子・依存DAG・CPM日程・資源直列化・循環拒否 | planning族のunit+arity要求 | 暦・確率的見積・実データ |
+| TA-03 Solver | `tools/reference-solver-enumeration` | 整数変数の穷举列挙・最適解・infeasible/optimal/unknownの区別 | solver族のsolverStatus要求 | 実Solver Provider・混合整数計画・連続変数 |
+| TA-04 DOE | `tools/reference-doe-full-factorial` | 全因子実験計画の生成・ランダム化種と実行順序の記録 | doe族のdesignStructure要求 | 実DOE Provider・ブロック・交絡 |
+| TA-04 統計 | `tools/reference-statistics-sample` | 記述統計・欠測とnullの区別 | statistics族のpresence要求 | 実DB・推測統計 |
+| TA-05 数量 | `tools/reference-unit-conversion` | 宣言係数による単位変換・互換性の無い組合せの拒否 | quantity族のunit要求 | 複合単位・実Provider |
+
+「実装済みの能力やCI成功として記述しない」という§10の規則に従い、上の表は参照実装の到達点だけを記す。表の受入条件にある「Source→実Provider→結果→独立した期待値を区別して検証」は、実Provider・実DB・実画面・実データがまだ無いため満たされておらず、満たされたときに別の受入として記録する。
+
+### 18.2 facet カタログと製品宣言の接点（実測と判断待ち）
+
+標準データ構造カタログ（[`tools/reference-facet-structure-check`](../../tools/reference-facet-structure-check/README.md)、24ケース）は、族ごとに**直交Facetで載るか・現行Sourceに場所が無い意味は何か**を判定する参照である。この判定を製品の宣言へ当てる経路は**未実装**であり、実装できない理由を実測で確かめた。
+
+**実測（2026-12-12）**：現行SourceがFacetとして表現できる欄は次のとおりで、unit・scale・CRS・軸順・time-axis・key-equality・occurrence・edge-identity に当たる欄が**存在しない**。
+
+| 型 | 欄 |
+| --- | --- |
+| `semantic.Type` | `ID`・`Symbol`・`Kind`（`primitive`／`alias` の閉集合）・`Underlying`・`Values` |
+| `semantic.Attribute` | `ID`・`Symbol`・`Description`・`Display`・`TypeRef`・`Required`・`Immutable`・`Role`・`Value`（値なし／空／値の三状態）・`MaxLength` |
+
+したがって、製品宣言から族を決めるには型名や欄名からの**推定**が要る。しかしカタログ自身が「多重度・単位は推定しない」を規則とし、推定された単位を`rejected`で拒否する（`MCT-03`・`MCT-09`）。**推定で埋めた観測は、カタログの判定語彙を使う資格を持たない。**
+
+**取り得る経路（未採用。判断待ち）**:
+
+| 経路 | 内容 | 影響 |
+| --- | --- | --- |
+| A. 型へFacet宣言を足す | `semantic.Type` に単位・尺度等の宣言欄を足し、宣言が無いことを欠落として読む（推定しない） | Core／DSL／標準データの意味の正本を変える。全Generator・保存写像・`desired-schema`へ波及する |
+| B. カタログはFit/Gap票のまま | カタログの判定は合成descriptorに対してのみ行い、実Workspaceの観測は製品の外に置く（現状） | 製品の宣言に対する自動観測が無い。判断は人が行う |
+| C. Contract側で宣言する | Operatorの入出力契約やDataの属性契約にFacet宣言を載せ、型は変えない | ContractとStorageの対応を新たに定義する必要がある |
+
+**判断の主体**：経路A・Cは「汎用基盤へ取り込むか」の判断であり、[§17](CROSS_DOMAIN_MATH_STATISTICS_PLANNING_TOOLKITS_2026-11.md)が定めるとおり**既存Core／DSL／標準データ・OperatorのOwner**（採用はADR）が持つ。本参照は`core-type`を拒否してADRへ戻す立場を変えない。
+
+**次の候補（実装する場合の最小増分）**：経路Aが選ばれたときは、`semantic.Type`へ単位1欄を足し、quantity族だけを対象に「宣言がある／無い」を観測して、カタログの`unit-facet-absent`と同じ語彙で報告する1経路を作る。族の自動分類はしない（宣言の有無だけを読む）。判断が下りるまで実装しない。
 
 ### CLI/MCPから始める、意味のあるセルフビルド
 
@@ -789,6 +860,7 @@ Solver・実験計画法は、同じ計算契約・観測・受理の分離を�
 | 入力と固定Expected | [#4754](https://github.com/hat47x/tei-platform/pull/4754)：七つの観測ID、系列、順序、整数、B2の明示NULLと三種のWindow結果を別々に照合 | 固定JSONが正式Readerの選択した意味であること、外部Sourceの全件取得・一意性 |
 | 実SQLと入力変更 | [#4760](https://github.com/hat47x/tei-platform/pull/4760)、[#4822](https://github.com/hat47x/tei-platform/pull/4822)：七行の実SQLite表へのバインド、Frame変更、A3更新、B2のNULL→0→行削除で同じ生成SQLの結果と入力閉包を比較 | 標準QueryのWindow意味、製品Providerの実Call、現在のデータSnapshot／実行許可 |
 | 生成コードと資格の境界 | [Graph／Rule #4758](https://github.com/hat47x/tei-platform/pull/4758)：限定Reference生成物から候補構造指紋を実照会。[WindowのOpaque拒否 #4731](https://github.com/hat47x/tei-platform/pull/4731)：未対応SQLを意味欠落したSQLへ変換しない | 正式Target Generator、意味受理の継承、Plugin二Consumer、Studio Stage1→Stage2 |
+| 計画構造（TA-02） | [`tools/reference-planning-cpm`](../../tools/reference-planning-cpm/README.md)（2026-12-09）：TA-02aの固定Fixtureと手計算Expectedで、CPM（完了8・Bの余裕1・クリティカルA・C・D）、資源直列化（CPMの答え8を保ったまま別問いの11）、循環の名指し拒否、WBS親子を先行関係として読まないこと（読む変異は循環になる）を試験で固定 | 暦・PERT・資源最適化、実データ・実画面・実PostgreSQL、`tei`バイナリへのCLI公開、Core型・製品構文・プラグイン契約の採用 |
 
 特に[#4822](https://github.com/hat47x/tei-platform/pull/4822)では、B2をNULLから0に変更するとB3の累積RANGE平均は10から`20/3`に変わり、B2行を削除すると**平均は10へ戻るのに入力が七行から六行へ減る**。これは[BRMS決定分析 #4765](https://github.com/hat47x/tei-platform/pull/4765)で整理した部分観測と同じ問題である。**集計値の一致は、元データの同一性、取得の完全性、現在の意味・実行資格を証明しない**。元Source／候補構造／受理済みMeaning／生成Artifact／実Dataset／Observationの版・資格を、既存のEvidence／Build契約に従って区別する。
 

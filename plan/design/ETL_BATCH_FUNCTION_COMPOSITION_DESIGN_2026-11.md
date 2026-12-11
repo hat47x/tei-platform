@@ -202,6 +202,17 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 4. 非冪等・Commit不明なら、Receipt照会を行う。照会できない場合は`unknown`のまま止め、成功にも失敗にも丸めない。
 5. 回復の結果は元のRunとは別のAttemptとして記録し、元のRunの記録を書き換えない。
 
+### 9.5 再開判定の実装済み精度と回復規則の接続（2026-12-09、#7836で統合）
+
+§9.2の再開条件を`tools/reference-etl-batch-slice`に実装した結果、判定の精度として次の四つが試験で固定された。本文はこの節のとおりに読む（実装の説明の正本は[現行実装](../../docs/status.md)）。
+
+1. **必須の版は、片側だけでも両側空欄でも一致扱いにしない。** 空欄は「何も主張しない」のであり、「同じものを読んだ」の証拠ではない（plan/source revision）。journalが運ばない入力digest・出力世代は、**両側が値を持つときだけ比較**し、比べられない条件は`ResumeDecision.NotCompared`として名指す——「出力が不要」と「出力を観測していない」を区別する。journalのrevision列にこの2つを足すかは#1130の担当のまま。
+2. **journalの記録が`runlog.Record.Unresolved`を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する。** §9.1の四級の宣言は、`internal/execution.RunPlan`の回復規則が書いた耐久状態を覆さない。「自分の級は効果を持たない」という主張は、journalに記録された効果の不確実さを消す根拠にならない。
+3. **入口からの再開は、fencingの証明がない限り`attempt-fence`で拒否される。** 再起動したプロセスは旧attemptのfencingが無効になったことを証明できず、数値的一致では安全を主張できない（§9.2の後半）。Shared-Hostのfencingは#4194 W8。拒否は再開判定の失敗ではなく、現時点での正直な答えである。拒否された実行は**出力・journalの双方に何も書かない**。
+4. **公開一式の読み戻しが、W6の照合（§11）を担う。** `VerifyPublished`がrun.jsonの由来（入力・rate・規則・Summary欄）と実memberの存在・digest・byte数・世代を別々の検査で照合し、`VerifyPublishedJournal`がjournalとの対応を実行由来行として照合する。読み戻しはConsumerの実読取ではなく、#2604の担当のまま。
+
+根拠: [PR #7836](https://github.com/hat47x/tei-platform/pull/7836)（統合済み）とその試験。#4411受入の(1)・(3)と、W6受入表（Issueコメント2026-12-04）の入力由来・実行由来・公開済み一式の各行。
+
 ## 10. 実行入口・予定・場所・権限・結果の接続
 
 - **ローカル実行**: `tei`の単一バイナリを直接実行する。既定の入口であり、EKIを必要としない（[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)、[#1130](https://github.com/hat47x/tei-platform/issues/1130) BD-01）。最初の縦断実装はこの経路だけを使う。
@@ -210,6 +221,19 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 - **外部Hostへの組込み**: 既存の.NET/Java/Webプロセスから関数として呼ぶ経路。成果物の形はTarget側が決め、TEIは意味と生成物の追跡を持つ（[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)）。
 - **権限**: 入口ごとに現在のPrincipal・Scope・Grantを判定する。宣言に書いたRole名や能力名を、実行許可の代わりにしない。`internal/execution/permissions.go`の`RequirementsFromCatalog`と`GuardFromGrants`を再利用し、ETL専用の権限エンジンを作らない。
 - **結果**: 入口が違っても、同じ意味ID・同じ入力・同じ意味版なら、生成物のdigestは一致すべきである。一致しない場合は、入口・Binary・Artifact・環境の差を記録し、意味の差と環境の差を混同しない。
+
+### 10.1 EKIへの載せ替え適合判定票（2026-12-09、読み取り専用参照・NOT RUN）
+
+#4411 W8の成果物として、EKIの現行外部契約を**読み取り専用で**参照し、ETL/Batchの意味を外部Taskへ載せられるかを判定した票。接続・実行はしていない。参照した契約の版は次のGit blobに固定する（eki-fabric `256feb8`時点。blob: openapi.json `f41f9ba7bebd2b008970db35a8c330baee8bc76c`、外部README `1df2e911da750193c85517a7d0b6a0e16e51df05`）。作業ツリーは清浄（未コミット変更0件）。
+
+| 載せる対象 | EKI契約が提供するもの（実測） | 意味損失・停止線 | 判定 |
+| --- | --- | --- | --- |
+| 純粋変換級Batchの実行（workspace・入力・換算表の各パスを伴う） | `POST /v1/tasks`（`Idempotency-Key`必須）・`TaskRequest.parameters`（受理は構造検査のみ） | **parametersは実行端末へ配送されない**（外部README「parametersを実行端末へそのまま渡すことはありません」）——実行体が読むべき入力を指定できず、意味損失（O-07） | **NOT RUN**（接続なし） |
+| 純粋変換級の無人実行の前提 | `ReliabilityRequest.effect_mode`のenumは**`none`のみ**（"P0/MVP accepts pure-compute tasks only"） | 第一級（純粋変換）とは整合する。書込みを伴う三級（冪等書込み・非冪等・Commit不明）はこの契約の**外**であり、載せない（O-08） | **NOT RUN** |
+| 実行体の版の指定 | `executor.version_constraint`（指紋値には算入される） | **受理審査で評価されない**（外部README記載）——求めた版の実行体が実際に配られる保証が無い | **NOT RUN** |
+| 実行の同定と記録 | Task ID・Attempt・`Idempotency-Key`の収束（受理記録は無期限保持） | 記録自体は可能だが、TEIのrunlog/journalが運ぶ版・出力世代・fenceとは**別の欄**であり、両者を一つのPASSに畳まない。wire-shape-onlyを「実行済み」と表示しない | **NOT RUN** |
+
+**結論**: parametersの未配送のため、**純粋変換級でさえこの版のEKI Taskへは載せられない**（意味損失）。載せ替えの再評価条件は、parameters配送の契約版が公開されたとき（O-07）、または実行体登録（digest・版・schemaの一体化）が決まって受理審査が形式照合を始めたときである。停止線は設計§14 W8のとおり——EKIの契約版（上記のblob）を固定できないまま接続を主張しない。**この票は読み取り専用の参照であり、接続・実行・EKI側のOwner判断（#4194）を代替しない。**
 
 ## 11. 実行状況・件数・部分成功・失敗行・処理時間・Evidence・Receipt
 
@@ -285,17 +309,24 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 | --- | --- | --- | --- |
 | **Go（既定）** | `tools/reference-application-binary`（`internal/appgen`の`Build`/`Generator`、`templates/*.tmpl`、P0-A縦断試験）、`cmd/tei`単一バイナリ | そのまま実行単位とする。`internal/plugin/build.go`の`BuildPlan`/`BuildArtifactLock`で依存閉包と成果物を束縛 | Build closureが検証できない場合は未実装 |
 | **Java** | `tools/reference-generator-selection`の`templates/*.java.tmpl`（`Main.java`・`LineAmounts.java`・`TeiFailure.java`）と`java_test.go`・`java_failure_contract_test.go` | 契約・fixture・同じ独立Expectedで候補を生成・選択・検証する。失敗契約（`TeiFailure`）もTarget側で同一の区分を保つ | build入力の対象が基準版で解消できない場合は`unsupported` |
-| **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go`、`wasi_node.js` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
+| **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
 | **Wasm / WASI** | 同`wasi_test.go`・`wasm_test.go`、`templates/wasi_node.js` | 同一bytesを再現してからbuildする。実行はsandbox/measurementの範囲で行い、OS権限の境界を`reference-generator-selection`側の隔離に委ねる | build入力・OS承認・権限境界が未確認なら実行しない |
-| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | **評価済み・追加できない（2026-12-08実測、[#4435](https://github.com/hat47x/tei-platform/issues/4435)）**。検証環境（Windows、.NET SDK無し、Framework 4の`csc.exe`のみ）で、同一ソースの2回ビルドが**byte同一にならない**ことを実測（異なるディレクトリ・同一ディレクトリ再ビルドのいずれもdigestが変わる。`-deterministic`は旧cscで未対応＝CS2007）。既存Generator契約の受入が要求するbuild reproducibility「path-independent-twice」を満たせないため、候補を追加しない。再評価の条件：.NET SDK（Roslyn `-deterministic`付きcsc）が導入された環境での再実測。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
+| **.NET / C#** | 同`templates/LineAmounts.cs.tmpl`・`templates/TeiFailure.cs.tmpl`と`csharp_test.go`（2026-12-11追加、[#4435](https://github.com/hat47x/tei-platform/issues/4435)） | **再評価済み・追加できる**。旧評価は「.NET SDK無し・Framework 4の`csc.exe`のみ」の環境で`-deterministic`が未対応（CS2007）のためbyte同一ビルドが成立せず`unsupported`としていた。再評価の条件（.NET SDKのRoslyn csc）を満たす環境で再実測し、次を確認した：(1) SDK 8.0.428のRoslyn `csc.dll`を`-deterministic`で2つの異なるディレクトリから実行すると、生成されるアセンブリのdigestが一致する（SHA-256が両者同一）。したがって`path-independent-twice`を満たす。(2) 既存の`testdata/line-amount/contract.json`・`fixtures.json`を**そのまま**使い、候補の生成・選択・検証が通り、10件のfixture出力がGo候補と1件も違わない（第二のfixture正本を作っていない）。(3) 失敗契約は`TeiFailure.cs`がGoの`internal/failure`と同じ3軸・同じ閉じた文字列集合を持ち、業務Reject／技術失敗／部分成功の区分をTarget側で保つ。制約: 実行にdotnet SDKと`Microsoft.NETCore.App.Ref`の参照アセンブリを要する（無い環境では`runtime unavailable`で不合格にし、成功へ丸めない）。`dotnet build`はMSBuild起動が重いため、コンパイルはRoslynのコマンドラインを直接呼び、実行は`dotnet exec`＋`runtimeconfig.json`で行う。ETL/Batchの設計はTarget非依存なので、この追加はblocking条件ではない | dotnet SDKが無い環境では`unsupported`（`runtime unavailable`）。黙ってGoへ読み替えない |
+
+**候補ファミリの現在地（表の補足）**: 上の表はTargetごとの代表候補を示す。実際の`generatorTemplates`登録はそれより広く、次を持つ（2026-12-11実測）:
+
+- **実行時間の在り方の別候補**: `long-running-template`（Go）と、`java-long-running-template`・`python-long-running-template`・`javascript-long-running-template`・`wasm-long-running-template`・`wasi-long-running-template`。表の代表候補と同じ契約で、実行単位の在り方だけが違う。
+- **Goの投影系**: `text-template`（`text-projection.go.tmpl`）と`text-record-template`（`text-record.go.tmpl`）。これらは`contract.Projection`を要する点で丸め系の候補と分かれ、丸め試験は対象外にする。
+- **出自の別候補（Targetではない）**: `alternative`（手書き）と`dangerous`（生成AI）。これはTargetの別ではなく**出自**の別であり、選抜の同一比較に混ぜても意味の同一性を強めない。
+
+表に載っていない候補を「未実装」と読まないこと。逆に、表に載っている候補を「全候補」と読まないこと。
 
 **Target追加の規則（提案）**:
 1. 新しいTargetは「Generator候補」として契約・fixture・同一独立Expectedで検証してから実行単位にする。意味側にTarget名を持ち込まない（`#2510`/`#988`/`#1018`の境界）。
 2. Targetごとの実行は、`execution.measurement`（build・処理・完了の経過時間、`userCpuNanos`/`systemCpuNanos`、`goos`/`goarch`/`harnessGoVersion`）とSource/binary digest・Receiptを別に記録する。測定値は性能比較であり、意味の同一性の証明ではない。
 3. 実行中にSource/binaryが変わったcaseは拒否し、その前に読み取ったsnapshotのdigestを残す。`execution.sourceDigest`とそのcaseの直前のsnapshot digestを別の値として扱う。
-4. 実行中にSource/binaryが変わったcaseは拒否し、その前に読み取ったsnapshotのdigestを残す。`execution.sourceDigest`とそのcaseの直前のsnapshot digestを別の値として扱う。
-5. EKI・外部Hostへの載せ替え（W8）もTargetの一種として扱い、`wire-shape-only`を「Target拡張済み」と表示しない。
-6. `.NET`のようにGeneratorが存在しないTargetは、`unsupported`として記録し、Goで代替した事実を独立Expectedの不一致として残す。
+4. EKI・外部Hostへの載せ替え（W8）もTargetの一種として扱い、`wire-shape-only`を「Target拡張済み」と表示しない。
+5. Generatorが存在しないTargetは、`unsupported`として記録し、Goで代替した事実を独立Expectedの不一致として残す。`.NET`は2026-12-11の再評価で候補を持つTargetになったため、この規則の対象から外れる（旧評価の`unsupported`は残すが、現在の状態は「追加できる」である）。再評価は測定環境と結果をIssueへ記録し、以前の判定を書き換えるのではなく追記で示す。
 
 **縦断実装との関係**: 最初の縦断実装は**Go単一バイナリのみ**で成立させる（§12.1〜12.4）。Java/Wasm等への拡張は、同一の`examples/etl-first-slice/expected/`を用いて候補生成・選択・検証できることを別Issueで示してから行う。二Targetの成功を、一つの成功へ畳まない。
 
@@ -509,7 +540,7 @@ R1のFile byteが完全でも、業務対象母集団がProvider/OwnerによりC
 
 1. **P0 / #4410 W1/W2**：固定TSVのEOFとClaim-relative Population Completenessを別Assertionにする。N-11の真の空/未取得、N-03のGroup merge、#2593の単位を既存独立Expectedで確認。初回SliceへStream/CDC Engineを足さない。
 2. **P1 / #4410 W3/W5、#2604**：Data Output digest、Run Evidence、R1/R2公開Generationと実Consumer readbackを別資格として比較。新Publisher/Manifestを作らない。
-3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。
+3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。**W7の最初の接線を実装（2026-12-07〜09、[#7675](https://github.com/tei-platform/pull/7675)・[#7693](https://github.com/tei-platform/pull/7693)・[#7798](https://github.com/tei-platform/pull/7798)・[#7827](https://github.com/tei-platform/pull/7827)統合）**：`tei batch -resume -resume-journal`と直接Go入口`tei-etl-batch-slice`の同名旗が、append-onlyなjournal（`runlog.File`そのままのJSON Lines）の最終記録と、この実行が読む版（意味revision＋入力バイトのdigest）を既存の`DecideResumeFromJournal`で照合する。第一級（純粋変換）のみ。拒否は失敗条件（`run-completed`・`plan-revision`・`source-revision`・`attempt-fence`）を名指し、出力ディレクトリには何も書かない。journalは公開成功のたびに追記する。**版が一致しても`attempt-fence`（前attemptのfencing無効の証明）は新プロセスからは不可能で、再開は拒否される**（§9.2の要件どおり。fencingはW8・#4194）。**journalは入口ごとではなくrunKeyごとの履歴であり、どちらの入口が完了してももう一方の`-resume`が同じ`run-completed`で拒否することを両方向の試験と負の対照（journalを入口ごとに分ける変異で試験が落ちる）で固定**（#7827）。**残るW7**：失敗回復の照会（Receipt lookup、外部作用を伴う級が必要）、冪等書込み・非冪等外部作用・Commit結果不明の三級への判定拡張。**照会を実装（2026-12-10、正本は `receipt.go` の `DecideResumeWithLookup`）**：`EffectLookup` がステップごとの観測（`applied`／`not-applied`／未知）を返し、全stepが観測で答わったときだけ unresolved 条件を解いて版条件を改めて検査する。**級で門を付ける**：外部作用を伴う級（non-idempotent-effect・effect-unknown）の照会は局所ではないため受領を要求し、未知の観測は applied/not-applied に丸めない（N-07）。照会が供給されなければ既存の拒否を維持する。**統合記録（2026-12-11）**：#8376 が先に `LookupUnresolvedSteps`（拒否の事後refinement）を、#8347 が `DecideResumeWithLookup`（解決してから判断をやり直す形）を出し、同一契約が二本になったため **#8347 を正本として一本化**し、#8376 の重複（`LookupUnresolvedSteps` とその試験）を削除した。#8376 の負例（他条件の拒否は受領で解けない・空照会は判断を変えない）は #8347 の試験が同じ規則を固定している。**受領の実照会経路（`effectcommit.Runner.lookup` への接続）は次の受入**であり、この段階は判断の契約と負例のみ。新RunKey・Checkpoint正本は追加していない。
 4. **P2 / #2542/#2593/#4502/#4194**：実Provider/TargetのSnapshot・CDC・Event遅着・Trigger occurrence・EKI Resultを実証した範囲から段階的に接続。外部ACKやWorker CompletedはBusiness Acceptedではない。
 5. **Studio / #1124/#4510**：Dataflow/Temporal Dependency/Publication/Evidenceを型付きGraphの用途相対Projectionとし、未取得/非開示を「図に無いので実際に存在しない」と見せない。Source改版後の旧Preview・旧選択は実編集/Effect資格に昇格させない。
 

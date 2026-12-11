@@ -36,7 +36,13 @@ const callOK = args => {
 
 // The binary must be the one built from the head under test. A passing test
 // against some other build would say nothing about this commit.
-const version = callOK(["version", "-json"]);
+const versionEnvelope = callOK(["version", "-json"]);
+assert.equal(versionEnvelope.schemaVersion, "tei.cli.version/v1",
+  "version response schema changed");
+assert.equal(versionEnvelope.ok, true, "version response failed");
+const version = versionEnvelope.result;
+assert.equal(version.schemaVersion, "tei.cli.version/v0",
+  "version identity schema changed");
 assert.equal(version.vcsRevision, expectedHead, "binary was not built from the expected head");
 assert.equal(version.vcsModified ?? false, false, "binary revision is dirty");
 
@@ -101,6 +107,23 @@ test("the reference Workspace is projected from the real CLI without being modif
     "order_entry.order_lines=relation",
     "order_entry.order_lines_from_day=relation",
   ]);
+
+  // The browse and record declarations replace the derived list and read of
+  // sales.order (operation surface, declared-pattern priority). This is written
+  // from the Workspace's declarations, not from a previous run.
+  const orderReplacements = order.replacements.map(r => `${r.kind}=${r.pattern}`).sort();
+  assert.deepEqual(orderReplacements, [
+    "list=order_entry.recent_orders",
+    "read=order_entry.order_record",
+  ]);
+  assert.equal(order.conflicts.length, 0);
+
+  // The two header-details name one relation, so they compete for the list and
+  // read of its target. Neither is applied: the operations stay listed and the
+  // composition reports the two conflicts instead of choosing a declaration.
+  const lineConflicts = lines.conflicts.map(c => c.kind).sort();
+  assert.deepEqual(lineConflicts, ["list", "read"]);
+  assert.equal(lines.replacements.length, 0);
 
   // Two declarations in this Workspace reach no Data, and each says why.
   const reasons = new Map(projected.unreached.map(u => [u.pattern, u.reason]));

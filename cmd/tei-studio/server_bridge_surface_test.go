@@ -43,8 +43,10 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ViewApplicationScreen":            "read projection",
 		"ViewPackage":                      "read projection",
 		"ViewOperationSurface":             "read projection",
+		"ViewRecipes":                      "read projection",
 		"ViewOperationForm":                "read projection",
 		"SettingsProjection":               "read projection",
+		"SettingsDesignView":               "read projection",
 		"GraphProjection":                  "read projection",
 		"PlanCommand":                      "command plan",
 		"ExecuteCommand":                   "reference command",
@@ -56,8 +58,13 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		// can change durable data, so it is classified apart from the reference
 		// commands above.
 		"ExecuteDerivedOperation": "derived write against a composed execution service",
-		"OpenShoDocument":         "external child process / file path",
-		"ResumeShoDocument":       "external child process / file path",
+		// StoredDerivedDigest is the READ half of that write: it computes the
+		// digest a caller states back when it saves. It changes nothing, but it
+		// is only serviceable when a write service is composed, so it is
+		// classified beside the write it belongs to.
+		"StoredDerivedDigest": "detail-set digest read for a composed execution service",
+		"OpenShoDocument":     "external child process / file path",
+		"ResumeShoDocument":   "external child process / file path",
 		// #4583: the only Source-writing entrance. It writes only after Shared
 		// Acceptance accepts, and only when the operator started Studio with a
 		// -source-write-grant file outside every Workspace naming the Source.

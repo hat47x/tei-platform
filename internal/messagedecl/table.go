@@ -18,13 +18,13 @@
 package messagedecl
 
 import (
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // Table is the leaf shape of one message table.
 type Table struct {
 	// Sheet names the table.
-	Sheet core.CanonicalID
+	Sheet identity.CanonicalID
 	// Languages lists every language column in table order. Editable marks the
 	// columns the design delegated.
 	Languages []Language
@@ -42,7 +42,7 @@ type Language struct {
 
 // Message is one declared message of a Table.
 type Message struct {
-	ID   core.CanonicalID
+	ID   identity.CanonicalID
 	Kind string
 	// Texts holds one text per stated language. A language the row does not
 	// state is absent, which stays different from an empty text.

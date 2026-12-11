@@ -8,8 +8,12 @@ import (
 )
 
 // TestApplicationAPICoversEveryDerivedOperation pins the rule that the document
-// and the surface cannot disagree about which operations exist: the surface
-// derives them and the document lists exactly those, in the same order.
+// and the surface cannot disagree about which operations exist: every operation
+// the surface lists is either published with its schema pair, in the same
+// order, or named in the document's unresolved list with the reason it has no
+// schema. A declaration that cannot become a contract (for example a command
+// whose capability declares no effect) is therefore visible, not silently
+// dropped.
 func TestApplicationAPICoversEveryDerivedOperation(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
 	doc, err := ApplicationAPIWorkspace(root, "order_entry")
@@ -20,17 +24,41 @@ func TestApplicationAPICoversEveryDerivedOperation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive the surface: %v", err)
 	}
-	if len(surface.Operations) != len(doc.Operations) {
-		t.Fatalf("surface has %d operations, document lists %d", len(surface.Operations), len(doc.Operations))
+	unresolved := map[string]string{}
+	for _, entry := range doc.Unresolved {
+		if entry.Reason != "contract-unavailable" {
+			continue
+		}
+		unresolved[entry.Subject] = entry.Detail
 	}
-	for i := range surface.Operations {
-		if surface.Operations[i].ID != doc.Operations[i].Operation {
-			t.Fatalf("operation %d: surface lists %q, document lists %q",
-				i, surface.Operations[i].ID, doc.Operations[i].Operation)
+	var published []string
+	for _, operation := range surface.Operations {
+		if _, ok := unresolved[operation.ID]; ok {
+			if operation.Origin != "declared" {
+				t.Fatalf("only a declaration without a derivable contract may be unresolved: %+v", operation)
+			}
+			continue
+		}
+		published = append(published, operation.ID)
+	}
+	if len(published) != len(doc.Operations) {
+		t.Fatalf("surface publishes %d operations, document lists %d", len(published), len(doc.Operations))
+	}
+	for i := range published {
+		if published[i] != doc.Operations[i].Operation {
+			t.Fatalf("operation %d: surface publishes %q, document lists %q",
+				i, published[i], doc.Operations[i].Operation)
 		}
 	}
 	if len(doc.Operations) == 0 {
 		t.Fatal("the reference application derived no operation, so this test proves nothing")
+	}
+	// The surface operations that have no contract must be exactly the ones the
+	// document reports as unavailable; an extra entry would be a document that
+	// invented a refusal.
+	if len(unresolved) != len(surface.Operations)-len(doc.Operations) {
+		t.Fatalf("unresolved contract entries (%d) do not match the surface/document difference (%d)",
+			len(unresolved), len(surface.Operations)-len(doc.Operations))
 	}
 }
 
@@ -93,7 +121,7 @@ func TestApplicationAPINamesNoHTTPRoute(t *testing.T) {
 	found := false
 	for _, limit := range doc.AuthorityLimits {
 		switch limit {
-		case "http-path-and-method-are-not-derived":
+		case "http-path-and-method-come-only-from-a-declared-http-api-binding":
 			found = true
 		case "business-outcomes-are-not-http-status-codes":
 			// A consumer that mapped `conflict` to 409 would have invented a
@@ -159,5 +187,26 @@ func TestApplicationAPIDocumentIsDeterministic(t *testing.T) {
 	}
 	if string(firstBytes) != string(secondBytes) {
 		t.Fatal("two reads of the same Workspace produced different documents")
+	}
+}
+
+// TestApplicationAPICarriesTheDeclarationConflicts fixes that the application
+// document does not drop the surface's declaration conflicts: a conflicted
+// operation is not a decision, so a document that omitted it would read as a
+// complete interface while two declarations still compete.
+func TestApplicationAPICarriesTheDeclarationConflicts(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	doc, err := ApplicationAPIWorkspace(root, "order_entry")
+	if err != nil {
+		t.Fatalf("derive the application document: %v", err)
+	}
+	if len(doc.Conflicts) != 2 {
+		t.Fatalf("conflicts = %+v, want the two header-detail conflicts", doc.Conflicts)
+	}
+	for _, conflict := range doc.Conflicts {
+		if conflict.Application != "order_entry" || conflict.Target != "sales.order_line" ||
+			(conflict.Kind != "list" && conflict.Kind != "read") {
+			t.Fatalf("conflict lost its application, target or kind: %+v", conflict)
+		}
 	}
 }

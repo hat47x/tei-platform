@@ -1,0 +1,77 @@
+# reference-declared-mechanism-wiring
+
+宣言された機構が、製品の入口から到達するかを測る読み取り専用の参照ツール。
+
+```powershell
+go run ./tools/reference-declared-mechanism-wiring          # 一覧（先頭40件）
+go run ./tools/reference-declared-mechanism-wiring -n 200   # 長く出す
+```
+
+## 何を測るか
+
+`cmd/` に宣言された関数を始点に、関数単位の AST 呼出しグラフを辿る。`internal/` の
+exported 関数のうち、**どこからも到達しないもの**を名前で一覧にする。
+
+## なぜ名前で数える方法だけでは足りないか
+
+`パッケージ名.関数名(` の形で本番の呼出し元を数える方法は、**「未接続」を偽って報告する**。
+`plan/design/DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md` §12 が実例を記録している。
+
+| | 配線前（2026-12-05）| 配線後（2026-12-09）|
+| --- | --- | --- |
+| `execution.RunPlanBound(` の修飾呼出し | **0** | **0** |
+| 実行が本番から到達するか | **しない** | **する** |
+
+新しい入口（`RunPlanThroughCommands`）が足され、その中で**非修飾**に `RunPlanBound` を
+呼ぶため、**修飾呼出しを数える方法では配線が見えない**。**数は同じで、事実は逆になる。**
+
+## この道具の誤りの向き
+
+**到達する側は信頼できる。到達しない側は候補一覧である。**
+
+| 主張 | 信頼できるか | 理由 |
+| --- | --- | --- |
+| **到達する** | **できる** | 辺はすべて実際の呼出し構文から作る。無い辺を作らない |
+| **到達しない** | **できない** | インターフェース経由の dispatch・callback として渡した関数値・reflection を追わない |
+
+だから「到達しない」は**読んで確かめる候補**であって、結論ではない。名前で数える方法と
+この道具を併用すると、片方の盲点をもう片方が覆う。
+
+- どちらかが「到達する」と言えば **配線されている**
+- **両方が「呼ばれない」と言ったときだけ**、未接続の候補として読む
+
+## 何を数えていないか
+
+- `_test.go` は読まない（本番の経路だけを測る）
+- `cmd/` の全関数を始点にする。どれを runtime が最初に呼ぶかは問わない
+- 別モジュール（`cmd/tei-studio/go.mod`）の中は、`go list ./...` が返す範囲に限る
+- メソッドは名前で同一パッケージの宣言に結び付ける（型を追わない）。この結び付けは
+- **測定は \GOOS=linux GOARCH=amd64\ に固定する**——プラットフォーム専用ファイル（\*_linux.go\ など）がファイル一覧を変えるため、走らせる機械でグラフが変わらないようにする。repository-health の runner（linux/amd64）と同じグラフになる。
+  **辺を増やす方向にしか働かない**ので、「到達する」の信頼性を損なわない
+
+## 試験
+
+`main_test.go` が、手で読んで決めた18事例を独立した Expected として固定する。**監査文書の現在地の一覧（17機構）と道具の試験が同じ集合を名指す。**
+
+- 到達する: `RunPlanBound`・`RunPlanThroughCommands`・`PreflightRun`・`MappedRowReader`・
+  `CombinePreconditions`・`PeriodPreconditions`・`EffectPreconditions`・`GrantsFromEnvironment`
+- 到達しない: `RunStep`・`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・
+  `PermissionPreconditions`・`RulePreconditions`・`RequirementsFromCatalog`・
+  `RequirementsFromWorld`・`RunEffect`・`hook.RunSequence`
+
+**前者の配線が外れた日、または後者が配線された日にこの試験は落ち、監査文書と `docs/status.md` を更新する合図になる。**
+
+## Dead 宣言のラチェット
+
+`TestNoPackageGainsANewDeadDeclaration` が、`internal/` のパッケージごとの
+「本番・試験の呼出し元がゼロの exported 関数」の件数を `testdata/not_reached_baseline.json`
+に固定し、**件数が増えた PR を落ちさせて新規の dead 宣言を名指す**。
+
+```powershell
+# 基準の再生成（削減を反映するとき）
+go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/reference-declared-mechanism-wiring/testdata/not_reached_baseline.json
+```
+
+**件数が減ったら通る**——配線するのは良い変化であり、基準は次の再生成で追いつく。
+**基準の件数は水位であって dead の断言ではない**（interface 経由の偽陽性を含む）。
+ラチェットが守るのは**向き**である: 水位は決断なしには上がらない。

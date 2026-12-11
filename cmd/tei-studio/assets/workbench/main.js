@@ -18749,6 +18749,7 @@ var names = Object.freeze({
   catalog: "main.StudioBridge.CatalogWorkspace",
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
+  viewRecipes: "main.StudioBridge.ViewRecipes",
   inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   graphProjection: "main.StudioBridge.GraphProjection",
@@ -18756,6 +18757,7 @@ var names = Object.freeze({
   viewApplication: "main.StudioBridge.ViewApplication",
   viewPackage: "main.StudioBridge.ViewPackage",
   settingsProjection: "main.StudioBridge.SettingsProjection",
+  settingsDesignView: "main.StudioBridge.SettingsDesignView",
   planCommand: "main.StudioBridge.PlanCommand",
   executeCommand: "main.StudioBridge.ExecuteCommand",
   executeCommandWithPeriods: "main.StudioBridge.ExecuteCommandWithPeriods",
@@ -18780,6 +18782,9 @@ function createReadOnlyClient(callByName) {
     catalogWorkspace: (workspaceID, namespace = "") => call("catalog", workspaceID, namespace),
     validateWorkspace: (workspaceID) => call("validate", workspaceID),
     inspectSubject: (workspaceID, kind, subjectID) => call("inspect", workspaceID, kind, subjectID),
+    // The standard-recipe status reads one derivation; its rank is a coverage
+    // order and never a business priority or an execution grant.
+    viewRecipes: (workspaceID, applicationID) => call("viewRecipes", workspaceID, applicationID),
     // A snapshot match only requalifies a read; it is never a Writer Grant.
     inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) => call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath2) => call("observeXead", workspaceID, relativePath2),
@@ -18790,6 +18795,7 @@ function createReadOnlyClient(callByName) {
     viewApplication: (workspaceID, applicationID) => call("viewApplication", workspaceID, applicationID),
     viewPackage: (workspaceID, applicationID, packageID) => call("viewPackage", workspaceID, applicationID, packageID),
     settingsProjection: (workspaceID) => call("settingsProjection", workspaceID),
+    settingsDesignView: (workspaceID) => call("settingsDesignView", workspaceID),
     planCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("planCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("executeCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommandWithPeriods: (workspaceID, applicationID, patternID, capabilityID, inputs, periods) => call("executeCommandWithPeriods", workspaceID, applicationID, patternID, capabilityID, inputs, periods),
@@ -18965,6 +18971,108 @@ function sourceRef(value) {
   if (typeof v.sourceKind !== "string" || typeof v.sourceID !== "string")
     throw Error("INVALID_XEAD_RESPONSE");
   return { kind: v.sourceKind, id: v.sourceID };
+}
+function readRecipesReport(raw) {
+  const value = record3(raw);
+  const requiredLimits = ["composition-status-is-not-execution-authority"];
+  const limits = value.authorityLimits;
+  if (value.effect !== "read-only" || value.schemaVersion !== "tei.operations.standard-recipes/v0" || !Array.isArray(limits) || !requiredLimits.every((limit) => limits.includes(limit)))
+    throw Error("INVALID_RECIPES_RESPONSE");
+  const rule = typeof value.rule === "object" && value.rule !== null && typeof value.rule.version === "string" ? value.rule.version : "";
+  const compositions = (Array.isArray(value.compositions) ? value.compositions : []).map((raw2) => {
+    const composition = record3(raw2);
+    const state = typeof composition.state === "string" ? composition.state : "";
+    if (state !== "usable" && state !== "partial" && state !== "blocked")
+      throw Error("INVALID_RECIPES_RESPONSE");
+    const operations = Array.isArray(composition.operations) ? composition.operations.filter((entry) => typeof entry === "string") : [];
+    if (state === "usable" && !(operations.includes("list") && operations.includes("read")))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    if (state === "blocked" && operations.length !== 0)
+      throw Error("INVALID_RECIPES_RESPONSE");
+    const replacements = (Array.isArray(composition.replacements) ? composition.replacements : []).map((raw3) => {
+      const replacement = record3(raw3);
+      if (typeof replacement.kind !== "string" || !replacement.kind)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return {
+        kind: replacement.kind,
+        pattern: typeof replacement.pattern === "string" ? replacement.pattern : ""
+      };
+    });
+    const conflicts = (Array.isArray(composition.conflicts) ? composition.conflicts : []).map((raw3) => {
+      const conflict = record3(raw3);
+      if (typeof conflict.kind !== "string" || !conflict.kind || typeof conflict.detail !== "string" || !conflict.detail)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return { kind: conflict.kind, detail: conflict.detail };
+    });
+    const gaps = (Array.isArray(composition.gaps) ? composition.gaps : []).map((raw3) => {
+      const gap = record3(raw3);
+      if (typeof gap.kind !== "string" || !gap.kind || typeof gap.reason !== "string" || !gap.reason)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return {
+        kind: gap.kind,
+        reason: gap.reason,
+        detail: typeof gap.detail === "string" ? gap.detail : ""
+      };
+    });
+    const nextStep = composition.nextStep === void 0 || composition.nextStep === null ? null : record3(composition.nextStep);
+    if (nextStep !== null && (typeof nextStep.kind !== "string" || !nextStep.kind || typeof nextStep.reason !== "string"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      data: typeof composition.data === "string" ? composition.data : "",
+      state,
+      operations,
+      replacements,
+      conflicts,
+      gaps,
+      nextStep: nextStep === null ? null : {
+        kind: nextStep.kind,
+        reason: nextStep.reason,
+        detail: typeof nextStep.detail === "string" ? nextStep.detail : ""
+      }
+    };
+  });
+  const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw2) => {
+    const entry = record3(raw2);
+    const reason = typeof entry.reason === "string" ? entry.reason : "";
+    const next = entry.next === void 0 || entry.next === null ? null : record3(entry.next);
+    if (next !== null && (typeof next.kind !== "string" || typeof next.subject !== "string"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      pattern: typeof entry.pattern === "string" ? entry.pattern : "",
+      reason,
+      next: next === null ? null : {
+        kind: next.kind,
+        subject: next.subject,
+        where: typeof next.where === "string" ? next.where : ""
+      }
+    };
+  });
+  const proposals = (Array.isArray(value.proposals) ? value.proposals : []).map((raw2) => {
+    const proposal = record3(raw2);
+    const rank = proposal.rank;
+    if (typeof rank !== "number" || !Number.isInteger(rank) || rank < 1)
+      throw Error("INVALID_RECIPES_RESPONSE");
+    const basis = typeof proposal.basis === "string" ? proposal.basis : "";
+    if (!basis.includes("not which work matters first"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      rank,
+      kind: typeof proposal.kind === "string" ? proposal.kind : "",
+      subject: typeof proposal.subject === "string" ? proposal.subject : "",
+      where: typeof proposal.where === "string" ? proposal.where : "",
+      clears: Array.isArray(proposal.clears) ? proposal.clears.filter((entry) => typeof entry === "string") : [],
+      basis
+    };
+  });
+  const summary = record3(value.summary);
+  return {
+    rule,
+    application: typeof value.application === "string" ? value.application : "",
+    compositions,
+    unreached,
+    proposals,
+    summary: { usable: typeof summary.usable === "number" ? summary.usable : 0 }
+  };
 }
 function readXeadObservation(raw) {
   const value = record3(raw), observation = record3(value.observation);
@@ -19310,6 +19418,78 @@ function previewRequiredEditDraft(inspection, selected2, catalog, workspaceHint,
   };
 }
 
+// settings-design-view.ts
+var EXPECTED_LIMIT_PHRASES = [
+  "no current operational value",
+  "read-only",
+  "the initial value is design data"
+];
+var OWNER_MARKS = ["design", "operation", "environment"];
+function readSettingsDesignView(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw;
+  if (!Array.isArray(candidate.tables)) return null;
+  if (!Array.isArray(candidate.authorityLimits)) return null;
+  const limits = candidate.authorityLimits.filter(
+    (line) => typeof line === "string"
+  );
+  const joined = limits.join("\n");
+  for (const phrase of EXPECTED_LIMIT_PHRASES) {
+    if (!joined.includes(phrase)) {
+      throw new Error("SETTINGS_DESIGN_VIEW_LIMITS_DROPPED");
+    }
+  }
+  const tables = [];
+  for (const table of candidate.tables) {
+    if (!table || typeof table !== "object") return null;
+    const t2 = table;
+    if (typeof t2.sheet !== "string" || typeof t2.owner !== "string") return null;
+    if (!OWNER_MARKS.includes(t2.owner)) return null;
+    if (typeof t2.delegated !== "boolean") return null;
+    if (!Array.isArray(t2.rows)) return null;
+    const rows = [];
+    for (const row of t2.rows) {
+      if (!row || typeof row !== "object") return null;
+      const r = row;
+      if (typeof r.name !== "string" || typeof r.type !== "string") return null;
+      if (typeof r.required !== "boolean" || typeof r.hasInitial !== "boolean")
+        return null;
+      rows.push({
+        name: r.name,
+        type: r.type,
+        required: r.required,
+        secret: r.secret === true,
+        note: typeof r.note === "string" ? r.note : void 0,
+        initial: typeof r.initial === "string" ? r.initial : void 0,
+        hasInitial: r.hasInitial
+      });
+    }
+    tables.push({
+      sheet: t2.sheet,
+      owner: t2.owner,
+      refresh: typeof t2.refresh === "string" ? t2.refresh : void 0,
+      delegated: t2.delegated,
+      initialCount: typeof t2.initialCount === "number" ? t2.initialCount : 0,
+      requiredCount: typeof t2.requiredCount === "number" ? t2.requiredCount : 0,
+      secretCount: typeof t2.secretCount === "number" ? t2.secretCount : 0,
+      rows
+    });
+  }
+  return { tables, authorityLimits: limits };
+}
+function ownerBadgeLabel(owner) {
+  switch (owner) {
+    case "design":
+      return "\u8A2D\u8A08\u306E\u5B9A\u6570";
+    case "operation":
+      return "\u904B\u7528\u304C\u4FDD\u5B88";
+    case "environment":
+      return "\u914D\u7F6E\u5148\u304C\u4F9B\u7D66";
+    default:
+      return owner;
+  }
+}
+
 // source-save.ts
 var SOURCE_SAVE_CALLS = Object.freeze({
   plan: "main.StudioBridge.PlanRequiredCellChange",
@@ -19642,6 +19822,84 @@ function xeadFailureMessage(error) {
   const code = error instanceof Error && xeadFailureCodes.has(error.message) ? error.message : "OPERATION_FAILED";
   return `\u89B3\u5BDF\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\uFF1A${code}`;
 }
+async function viewRecipes() {
+  if (disposed) return;
+  if (!client) {
+    element("recipes-status").textContent = "Host\u306B\u63A5\u7D9A\u3057\u3066\u304B\u3089\u8AAD\u307F\u8FBC\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  const id = workspace.value;
+  const application = element("recipes-application").value.trim();
+  const result = element("recipes-result");
+  responses.invalidate("recipes");
+  result.replaceChildren();
+  if (!id) {
+    element("recipes-status").textContent = "\u4F5C\u696D\u9818\u57DF\u3092\u9078\u629E\u3057\u3066\u304B\u3089\u8AAD\u307F\u8FBC\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  if (!application) {
+    element("recipes-status").textContent = "Application ID \u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  element("recipes-status").textContent = "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026";
+  await responses.run("recipes", () => client.viewRecipes(id, application), (reply) => {
+    renderRecipes(unwrap(reply));
+  }, (error) => {
+    result.replaceChildren();
+    element("recipes-status").textContent = error instanceof Error ? `\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F\uFF1A${error.message}` : "\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F\u3002";
+  });
+}
+function renderRecipes(raw) {
+  const view = readRecipesReport(raw), result = element("recipes-result");
+  result.replaceChildren();
+  const summaryLine = document.createElement("p");
+  summaryLine.className = "hint";
+  summaryLine.textContent = `\u898F\u5247 ${view.rule} \xB7 \u69CB\u6210 ${view.compositions.length} \u4EF6\uFF08usable ${view.summary.usable} \u4EF6\uFF09 \xB7 \u672A\u89E3\u6C7A ${view.unreached.length} \u4EF6 \xB7 \u66F8\u304F\u3079\u304D\u5BA3\u8A00 ${view.proposals.length} \u4EF6`;
+  const boundary = document.createElement("p");
+  boundary.className = "hint";
+  boundary.textContent = "state \u306F\u5C0E\u51FA\u306E\u8AAD\u307F\u3067\u3042\u3063\u3066\u5B9F\u884C\u8A31\u53EF\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002rank \u306F\u88AB\u8986\u9806\u3067\u3042\u3063\u3066\u696D\u52D9\u512A\u5148\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002\u9806\u4F4D\u306E\u6570\u306F\u3053\u306E\u5831\u544A\u306E\u7BC4\u56F2\u5185\u306E\u6570\u3067\u3059\u3002";
+  const compositionList = document.createElement("ul");
+  compositionList.className = "recipes-compositions";
+  for (const composition of view.compositions) {
+    const item = document.createElement("li");
+    item.textContent = `${composition.data} \xB7 ${composition.state} \xB7 \u64CD\u4F5C ${composition.operations.join(",")}`;
+    const details = [];
+    for (const replacement of composition.replacements) {
+      details.push(`\u7F6E\u63DB: ${replacement.kind} \u2190 ${replacement.pattern}\uFF08\u5C0E\u51FA\u884C\u306F\u6B8B\u308B\uFF09`);
+    }
+    for (const conflict of composition.conflicts) {
+      details.push(`\u885D\u7A81\uFF08\u3053\u306E\u898F\u5247\u306F\u9078\u3070\u306A\u3044\uFF09: ${conflict.kind} \xB7 ${conflict.detail}`);
+    }
+    for (const gap of composition.gaps) {
+      details.push(`gap: ${gap.kind} \xB7 ${gap.reason}`);
+    }
+    if (composition.nextStep) {
+      details.push(`\u6B21\u306E\u4E00\u624B: ${composition.nextStep.kind} \xB7 ${composition.nextStep.reason}`);
+    }
+    if (details.length) {
+      const reach = document.createElement("p");
+      reach.className = "hint";
+      reach.textContent = details.join("\n");
+      item.append(reach);
+    }
+    compositionList.append(item);
+  }
+  const unreachedList = document.createElement("ul");
+  unreachedList.className = "recipes-unreached";
+  for (const entry of view.unreached) {
+    const item = document.createElement("li");
+    item.textContent = `${entry.pattern} \xB7 ${entry.reason}` + (entry.next ? ` \xB7 \u6B21\u306B\u66F8\u304F\u5BA3\u8A00: ${entry.next.kind} ${entry.next.subject}` : " \xB7 \u5BFE\u8C61\u3092\u540D\u6307\u305B\u306A\u3044\u305F\u3081\u63D0\u6848\u306A\u3057");
+    unreachedList.append(item);
+  }
+  const proposalList = document.createElement("ul");
+  proposalList.className = "recipes-proposals";
+  for (const proposal of view.proposals) {
+    const item = document.createElement("li");
+    item.textContent = `rank ${proposal.rank} \xB7 ${proposal.kind} ${proposal.subject}` + (proposal.where ? `\uFF08${proposal.where}\uFF09` : "") + ` \xB7 \u89E3\u6D88 ${proposal.clears.length} \u4EF6 \xB7 ${proposal.basis}`;
+    proposalList.append(item);
+  }
+  result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+}
 async function observeXead() {
   if (disposed) return;
   if (!client) {
@@ -19666,6 +19924,67 @@ async function observeXead() {
   }, (error) => {
     result.replaceChildren();
     element("xead-status").textContent = xeadFailureMessage(error);
+  });
+}
+function renderSettingsDesignView(raw) {
+  const view = readSettingsDesignView(raw);
+  if (!view) throw Error("INVALID_SETTINGS_DESIGN_VIEW");
+  const result = element("settings-result");
+  const sections = [];
+  for (const table of view.tables) {
+    const section = document.createElement("section");
+    section.className = "xead-table";
+    const heading2 = document.createElement("h3");
+    heading2.textContent = `${table.sheet} \xB7 ${ownerBadgeLabel(table.owner)}${table.refresh ? ` \xB7 \u8AAD\u76F4\u3057 ${table.refresh}` : ""}`;
+    const summary = document.createElement("p");
+    summary.className = "hint";
+    summary.textContent = `\u9805\u76EE ${table.rows.length}\u4EF6 \xB7 \u521D\u671F\u5024 ${table.initialCount}\u4EF6 \xB7 \u5FC5\u9808 ${table.requiredCount}\u4EF6${table.secretCount ? ` \xB7 \u79D8\u5BC6 ${table.secretCount}\u4EF6` : ""}`;
+    const rows = document.createElement("table");
+    for (const row of table.rows) {
+      const tr = document.createElement("tr");
+      const name2 = document.createElement("td");
+      name2.textContent = `${row.name}${row.required ? "\uFF08\u5FC5\u9808\uFF09" : ""}${row.secret ? "\uFF08\u79D8\u5BC6\uFF09" : ""}`;
+      const initial = document.createElement("td");
+      initial.textContent = row.hasInitial ? row.initial ?? "" : "\uFF08\u8A2D\u8A08\u306E\u521D\u671F\u5024\u306A\u3057\uFF09";
+      const note = document.createElement("td");
+      note.className = "hint";
+      note.textContent = row.note ?? "";
+      tr.append(name2, initial, note);
+      rows.append(tr);
+    }
+    section.append(heading2, summary, rows);
+    sections.push(section);
+  }
+  if (!sections.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "\u3053\u306E\u4F5C\u696D\u9818\u57DF\u306F\u8A2D\u5B9A\u306E\u8868\u3092\u5BA3\u8A00\u3057\u3066\u3044\u307E\u305B\u3093\u3002";
+    sections.push(empty);
+  }
+  result.replaceChildren(...sections);
+  element("settings-status").textContent = `\u8AAD\u53D6\u5B8C\u4E86\uFF1A\u8A2D\u5B9A\u306E\u8868 ${view.tables.length}\u4EF6`;
+}
+async function loadSettingsDesignView() {
+  if (disposed) return;
+  if (!client) {
+    element("settings-status").textContent = "Host\u306B\u63A5\u7D9A\u3057\u3066\u304B\u3089\u8AAD\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  if (!workspace.value) {
+    element("settings-status").textContent = "\u4F5C\u696D\u9818\u57DF\u3092\u9078\u629E\u3057\u3066\u304B\u3089\u8AAD\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
+    return;
+  }
+  const id = workspace.value;
+  const result = element("settings-result");
+  responses.invalidate("settings");
+  result.replaceChildren();
+  element("settings-status").textContent = "\u8AAD\u53D6\u4E2D\u2026";
+  await responses.run("settings", () => client.settingsDesignView(id), (reply) => {
+    renderSettingsDesignView(unwrap(reply));
+  }, (error) => {
+    result.replaceChildren();
+    const message = error instanceof Error && error.message === "SETTINGS_DESIGN_VIEW_LIMITS_DROPPED" ? "\u8AAD\u3081\u307E\u305B\u3093\u3067\u3057\u305F\uFF1A\u6A29\u9650\u306E\u9650\u754C\u306E\u8A18\u8FF0\u304C\u6B20\u3051\u3066\u3044\u308B\u5FDC\u7B54\u3067\u3057\u305F\u3002" : "\u8AAD\u3081\u307E\u305B\u3093\u3067\u3057\u305F\uFF1AOPERATION_FAILED";
+    element("settings-status").textContent = message;
   });
 }
 function setFindings(findings) {
@@ -20008,6 +20327,8 @@ element("xead-path").addEventListener("input", () => {
   element("xead-status").textContent = "\u30D1\u30B9\u304C\u5909\u66F4\u3055\u308C\u307E\u3057\u305F\u3002\u672A\u53D6\u5F97";
 });
 element("observe-xead").addEventListener("click", () => void observeXead());
+element("load-recipes").addEventListener("click", () => void viewRecipes());
+element("load-settings").addEventListener("click", () => void loadSettingsDesignView());
 element("xead-path").addEventListener("keydown", (event) => {
   handleXeadPathKeydown(event, () => void observeXead());
 });

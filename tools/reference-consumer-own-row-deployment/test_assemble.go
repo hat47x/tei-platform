@@ -1,10 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"net/http"
-	"time"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
@@ -22,32 +18,24 @@ func newOwnersForTest(pool *pgxpool.Pool, schema, table, resourceColumn, ownerCo
 	return ownerpostgres.New(pool, schema, table, resourceColumn, ownerColumn)
 }
 
-// buildHandler assembles the four-stage handler exactly as serve() does. The
-// E2E test calls it so the test owns the listener instead of a port.
+// buildHandler assembles the four-stage handler exactly as serve() does — by
+// calling the same composeHandler, not by copying its wiring. The E2E test calls
+// it so the test owns the listener instead of a port.
 func buildHandler(
 	links identitylinkpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
+	columns *ownerpostgres.ColumnTable,
+	reads *ownerpostgres.ReadTable,
 	c config,
 ) (webcomposition.ConsumerOwnRowHandler, error) {
-	verifier, err := buildVerifier(c, func() time.Time { return time.Now() })
+	return composeHandler(links, owners, columns, reads, c, func(webcomposition.ConsumerAuditRecord) {})
+}
+
+// newColumnsForTest builds the column table the same way assemble does.
+func newColumnsForTest(pool *pgxpool.Pool, schema, table, principalColumn, resourceColumn, columnColumn string) (*ownerpostgres.ColumnTable, error) {
+	ct, err := ownerpostgres.NewColumnTable(pool, schema, table, principalColumn, resourceColumn, columnColumn)
 	if err != nil {
-		return webcomposition.ConsumerOwnRowHandler{}, err
+		return nil, err
 	}
-	handler := webcomposition.ConsumerOwnRowHandler{
-		Verifier: verifier,
-		Route: webcomposition.ConsumerRoute{
-			Store: links,
-			Now:   func() time.Time { return time.Now() },
-		},
-		Rows:           webcomposition.ConsumerOwnsRow{OwnerOf: owners.OwnerOf},
-		ResourceHeader: c.ResourceHeader,
-		Body: func(w http.ResponseWriter, _ webcomposition.ConsumerPrincipal, scope webcomposition.ConsumerScope) error {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, err := fmt.Fprintf(w, `{"rows":%q}`, fmt.Sprintf("%v", scope.Rows))
-			return err
-		},
-		Audit: func(webcomposition.ConsumerAuditRecord) {},
-	}
-	return handler, handler.Validate()
+	return &ct, nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -27,6 +28,8 @@ const (
 	PlanActionDeleteData  = "delete-data"
 	PlanActionConvertData = "convert-data"
 	PlanActionUpdate      = "update"
+	PlanActionEnable      = "enable"
+	PlanActionInstall     = "install"
 )
 
 // PlanActions returns the closed set in report order. `tei commands` advertises
@@ -34,7 +37,8 @@ const (
 func PlanActions() []string {
 	return []string{
 		PlanActionDisable, PlanActionRemove, PlanActionDeleteData,
-		PlanActionConvertData, PlanActionUpdate,
+		PlanActionConvertData, PlanActionUpdate, PlanActionEnable,
+		PlanActionInstall,
 	}
 }
 
@@ -70,6 +74,11 @@ const (
 	PlanReasonDependentMustBeStopped    = "dependent-must-be-stopped"
 	PlanReasonIrreversibleOperation     = "irreversible-operation"
 	PlanReasonPlanTampered              = "plan-tampered"
+	// PlanReasonIncomingSignatureRefused means the incoming package's signature
+	// was asked about and refused. The bytes are still canonical, so the
+	// refusal reason cannot be folded into a byte-level refusal: what makes the
+	// package unusable is the answer the signature check gave, not the bytes.
+	PlanReasonIncomingSignatureRefused = "incoming-signature-refused"
 )
 
 // planResolverCodeByReason is the single table mapping a plan reason code to
@@ -145,6 +154,44 @@ type PlanSnapshot struct {
 	PluginLockFingerprint  string  `json:"pluginLockFingerprint,omitempty"`
 	// Permission is "unknown": a plan reads declarations, not a live grant.
 	Permission string `json:"permission"`
+	// Incoming is present only when the plan was made from an incoming package
+	// (install). It carries what the plan was made from and what trust material
+	// was asked about, so an applier can recheck both. The trust facts are
+	// facts about the question and its answer, never a permission.
+	Incoming *PlanIncoming `json:"incoming,omitempty"`
+}
+
+// PlanIncoming is the incoming-package half of the snapshot.
+type PlanIncoming struct {
+	// DefinitionFingerprint is the definition fingerprint the package declares.
+	DefinitionFingerprint string `json:"definitionFingerprint,omitempty"`
+	// ArtifactDigest is the digest of the bytes actually read (the same value
+	// package verification reports as bytesDigest), so a recheck can tell the
+	// exact bytes apart from a different package with the same definition.
+	ArtifactDigest string            `json:"artifactDigest,omitempty"`
+	Trust          PlanIncomingTrust `json:"trust"`
+}
+
+// PlanIncomingTrust records the trust questions asked about the incoming
+// package. Values of Signature are the question's record, not the permission:
+// "not-asked" means the plan was made without a signature check, and an applier
+// reading it must not read it as verified.
+type PlanIncomingTrust struct {
+	// Signature is "not-asked", "verified" or "refused".
+	Signature string `json:"signature"`
+	// Publisher is the signer's declared name. It is reported only when the
+	// signature was asked: naming a signer on an unasked plan would make the
+	// plan look signed.
+	Publisher string `json:"publisher,omitempty"`
+	// PublicKeyFingerprint is the sha256 of the signing public key, reported
+	// only when the signature was asked.
+	PublicKeyFingerprint string `json:"publicKeyFingerprint,omitempty"`
+	// KeyBinding is "bound" or "unbound". It is absent when the caller supplied
+	// no trusted keys: a binding nobody asked about is not reported.
+	KeyBinding string `json:"keyBinding,omitempty"`
+	// RevocationAsked records whether a revocation list was supplied. The
+	// answer itself stays in the signature evidence; the plan does not copy it.
+	RevocationAsked bool `json:"revocationAsked"`
 }
 
 // PlanUpdateDiff is the before/after separation an update plan returns. Each
@@ -171,10 +218,15 @@ type Plan struct {
 
 	Requested PlanRequested `json:"requested"`
 
-	Candidates                    []string       `json:"candidates"`
-	Additional                    []string       `json:"additional"`
-	Unchanged                     []string       `json:"unchanged"`
-	OptionalFeaturesLost          []string       `json:"optionalFeaturesLost"`
+	Candidates           []string `json:"candidates"`
+	Additional           []string `json:"additional"`
+	Unchanged            []string `json:"unchanged"`
+	OptionalFeaturesLost []string `json:"optionalFeaturesLost"`
+	// OptionalFeaturesGained is what the environment gains when the plan adds a
+	// plugin to the selection (enable, install). Losing and gaining are
+	// separate fields: a caller that reads one mixed field cannot tell which
+	// way the change goes.
+	OptionalFeaturesGained        []string       `json:"optionalFeaturesGained"`
 	OptionalDependencyNotModelled bool           `json:"optionalDependencyNotModelled"`
 	Unresolved                    []string       `json:"unresolved"`
 	Cycles                        []string       `json:"cycles"`
@@ -214,6 +266,9 @@ type PluginPlanInput struct {
 	Lock *plugin.Lock
 	// TargetLock is the target resolved plugin lock; required by update.
 	TargetLock *plugin.Lock
+	// Incoming is the verified SB-1 package an install plan would add. It must
+	// carry Verified: a plan is never built from bytes the verifier refused.
+	Incoming *plugin.PackageVerification
 	// SourceFingerprint is the Workspace/Source fingerprint the plan was read
 	// at, when the caller has one. It rides in the snapshot so an applier can
 	// detect a Source that moved after the plan.
@@ -394,6 +449,7 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		Additional:                    []string{},
 		Unchanged:                     []string{},
 		OptionalFeaturesLost:          []string{},
+		OptionalFeaturesGained:        []string{},
 		OptionalDependencyNotModelled: true,
 		Unresolved:                    []string{},
 		Cycles:                        []string{},
@@ -415,6 +471,13 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		DeclarationFingerprint: declarationFingerprint(plugins),
 		SourceFingerprint:      in.SourceFingerprint,
 		Permission:             "unknown",
+	}
+	// The incoming package is not part of the declarations, so its fingerprint
+	// and byte digest must ride in the snapshot or an applier cannot tell that
+	// the bytes changed after the plan. The trust facts are recorded the same
+	// way: what was asked, and what it answered.
+	if in.Action == PlanActionInstall && in.Incoming != nil {
+		plan.Snapshot.Incoming = planIncomingFacts(in.Incoming)
 	}
 
 	catalog := plugin.Catalog{Plugins: plugins, Bundles: in.Bundles}
@@ -447,6 +510,12 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		planDataChange(&plan, g, active, runtimeKind, in.Plugin, in.Action)
 	case PlanActionUpdate:
 		planUpdate(&plan, g, active, runtimeKind, plugins, in)
+	case PlanActionEnable:
+		planEnable(&plan, active, catalog, env, plugins, in.Plugin)
+	case PlanActionInstall:
+		if err := planInstall(&plan, active, catalog, env, in); err != nil {
+			return Plan{}, err
+		}
 	}
 
 	if in.Lock != nil {
@@ -457,6 +526,164 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 
 	finishPlan(&plan)
 	return plan, nil
+}
+
+// planEnable plans returning a declared-but-unselected plugin to the
+// environment's selection: the inverse of disable. The answer comes from the
+// same scoped resolution the resolver and the lock use, so what enable joins is
+// what running with it selected would actually resolve.
+func planEnable(plan *Plan, active map[string]bool, catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition, target core.CanonicalID) {
+	tid := string(target)
+	refuse := func(reason PlanReason) {
+		plan.Reasons = append(plan.Reasons, reason)
+	}
+	var definition plugin.Definition
+	found := false
+	for _, p := range plugins {
+		if string(p.ID) == tid {
+			definition = p
+			found = true
+			break
+		}
+	}
+	if !found {
+		refuse(planReason(PlanReasonPluginNotDeclared, tid, "plugin "+tid+" is not declared"))
+		return
+	}
+	if active[tid] {
+		refuse(planReason(PlanReasonEnvNotSelected, tid, "plugin "+tid+" is already active in this environment"))
+		return
+	}
+	// The selection the enable would produce: this environment plus the target
+	// at the major it declares.
+	withTarget := env
+	withTarget.Plugins = append(append([]environment.ExtensionRequirement(nil), env.Plugins...),
+		environment.ExtensionRequirement{ID: target, CompatibleMajor: declaredMajor(definition.Version)})
+	resolved, err := catalog.ResolveEnvironmentScoped(withTarget)
+	if err != nil {
+		for _, diagnostic := range plugin.ResolveDiagnostics(err) {
+			refuse(planReason(PlanReasonDependencyUnresolved, string(diagnostic.Subject), diagnostic.Message))
+		}
+		if len(plan.Reasons) == 0 {
+			refuse(planReason(PlanReasonDependencyUnresolved, tid, err.Error()))
+		}
+		return
+	}
+	var additional []string
+	for _, ident := range resolved.Plugins {
+		if !active[string(ident.ID)] {
+			additional = append(additional, string(ident.ID))
+		}
+	}
+	sort.Strings(additional)
+	plan.Candidates = append([]string{tid}, additional...)
+	plan.Additional = additional
+	plan.Unchanged = unchangedFrom(active, append(additional, tid))
+	// The capability set the selection gains, from the same resolution.
+	current, _ := catalog.ResolveEnvironmentScoped(env)
+	plan.OptionalFeaturesGained = capabilityGained(current, resolved)
+	plan.RestartRequired = builtinCandidates(append(additional, tid), runtimeKindByID(plugins))
+	plan.ConfirmationRequired = true
+}
+
+// planInstall plans adding a verified package from outside the Workspace to the
+// environment. The package is never added silently: the plan reports what the
+// selection would resolve with it present, and refuses an identity the
+// Workspace already declares.
+func planInstall(plan *Plan, active map[string]bool, catalog plugin.Catalog, env environment.Environment, in PluginPlanInput) error {
+	incoming := in.Incoming
+	if incoming == nil || !incoming.Verified || incoming.Definition == nil {
+		return fmt.Errorf("install plan requires a verified package: the plan is never built from bytes the verifier refused")
+	}
+	tid := string(incoming.Definition.ID)
+	refuse := func(reason PlanReason) {
+		plan.Reasons = append(plan.Reasons, reason)
+	}
+	// A signature that was asked about and refused is not a byte-level refusal:
+	// the bytes are canonical, and what makes the package unusable is the answer
+	// the signature check gave. A signature nobody asked about is not a refusal
+	// either — the plan is made as before and publisher-signature stays in the
+	// ceiling, so skipping the question never reads as passing or failing it.
+	if incoming.Signature != nil && incoming.Signature.Status != plugin.SignatureVerified {
+		refuse(planReason(PlanReasonIncomingSignatureRefused, tid,
+			"the incoming package's signature was checked and refused; the plan is not built under a refused signature"))
+		return nil
+	}
+	for _, p := range catalog.Plugins {
+		if string(p.ID) == tid {
+			refuse(planReason(PlanReasonPlanTampered, tid, "plugin "+tid+" is already declared at "+p.Version+"; install would repeat the declaration"))
+			return nil
+		}
+	}
+	augmented := plugin.Catalog{
+		Plugins: append(append([]plugin.Definition(nil), catalog.Plugins...), *incoming.Definition),
+		Bundles: append([]plugin.Bundle(nil), catalog.Bundles...),
+	}
+	withIncoming := env
+	withIncoming.Plugins = append(append([]environment.ExtensionRequirement(nil), env.Plugins...),
+		environment.ExtensionRequirement{ID: incoming.Definition.ID, CompatibleMajor: declaredMajor(incoming.Definition.Version)})
+	resolved, err := augmented.ResolveEnvironmentScoped(withIncoming)
+	if err != nil {
+		for _, diagnostic := range plugin.ResolveDiagnostics(err) {
+			refuse(planReason(PlanReasonDependencyUnresolved, string(diagnostic.Subject), diagnostic.Message))
+		}
+		if len(plan.Reasons) == 0 {
+			refuse(planReason(PlanReasonDependencyUnresolved, tid, err.Error()))
+		}
+		return nil
+	}
+	var additional []string
+	for _, ident := range resolved.Plugins {
+		if !active[string(ident.ID)] {
+			additional = append(additional, string(ident.ID))
+		}
+	}
+	sort.Strings(additional)
+	plan.Candidates = append([]string{tid}, additional...)
+	plan.Additional = additional
+	plan.Unchanged = unchangedFrom(active, append(additional, tid))
+	current, _ := catalog.ResolveEnvironmentScoped(env)
+	plan.OptionalFeaturesGained = capabilityGained(current, resolved)
+	plan.RestartRequired = builtinCandidates(append(additional, tid), runtimeKindByID(augmented.Plugins))
+	plan.ConfirmationRequired = true
+	return nil
+}
+
+// capabilityGained names the capability keys the new resolution carries that
+// the current one does not. Losing and gaining are separate facts in separate
+// fields.
+func capabilityGained(current, resolved plugin.ResolvedSet) []string {
+	held := map[string]bool{}
+	for _, rc := range current.Capabilities {
+		held[capabilityKeyString(rc)] = true
+	}
+	var out []string
+	for _, rc := range resolved.Capabilities {
+		key := capabilityKeyString(rc)
+		if !held[key] {
+			out = append(out, key)
+		}
+	}
+	return sortedUnique(out)
+}
+
+func capabilityKeyString(rc plugin.ResolvedCapability) string {
+	return string(rc.Capability.Kind) + " " + string(rc.Capability.ID)
+}
+
+// declaredMajor returns the major of a declared version string. An
+// unparseable version yields 0, which the resolver treats as no constraint on
+// the major — the same leniency the environment selection itself shows.
+func declaredMajor(version string) int {
+	dot := strings.IndexByte(version, '.')
+	if dot <= 0 {
+		return 0
+	}
+	major, err := strconv.Atoi(version[:dot])
+	if err != nil {
+		return 0
+	}
+	return major
 }
 
 // planStopClosure computes the candidate set for disable/remove: the target
@@ -640,6 +867,7 @@ func finishPlan(plan *Plan) {
 	plan.Additional = sortedUnique(plan.Additional)
 	plan.Unchanged = sortedUnique(plan.Unchanged)
 	plan.OptionalFeaturesLost = sortedUnique(plan.OptionalFeaturesLost)
+	plan.OptionalFeaturesGained = sortedUnique(plan.OptionalFeaturesGained)
 	plan.Unresolved = sortedUnique(plan.Unresolved)
 	plan.Cycles = sortedUnique(plan.Cycles)
 	plan.RestartRequired = sortedUnique(plan.RestartRequired)
@@ -670,6 +898,7 @@ func finishPlan(plan *Plan) {
 	plan.Additional = nonNilStrings(plan.Additional)
 	plan.Unchanged = nonNilStrings(plan.Unchanged)
 	plan.OptionalFeaturesLost = nonNilStrings(plan.OptionalFeaturesLost)
+	plan.OptionalFeaturesGained = nonNilStrings(plan.OptionalFeaturesGained)
 	plan.Unresolved = nonNilStrings(plan.Unresolved)
 	plan.Cycles = nonNilStrings(plan.Cycles)
 	plan.RestartRequired = nonNilStrings(plan.RestartRequired)
@@ -691,15 +920,55 @@ func planDigest(plan Plan) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// planIncomingFacts builds the snapshot's record of the incoming package. It
+// records what the plan was made from (definition fingerprint and the digest of
+// the bytes actually read) and the trust questions that were asked.
+//
+// The trust record separates the question from the answer on purpose:
+// "not-asked" is a record of a question nobody asked, so an applier cannot read
+// a plan made without trust material as one made under a verified signature.
+func planIncomingFacts(incoming *plugin.PackageVerification) *PlanIncoming {
+	out := &PlanIncoming{
+		DefinitionFingerprint: incoming.DefinitionFingerprint,
+		ArtifactDigest:        incoming.BytesDigest,
+		Trust: PlanIncomingTrust{
+			Signature: "not-asked",
+		},
+	}
+	if incoming.Signature == nil {
+		return out
+	}
+	out.Trust.Signature = string(incoming.Signature.Status)
+	out.Trust.Publisher = incoming.Signature.Publisher
+	out.Trust.PublicKeyFingerprint = publicKeyFingerprint(incoming.Signature.PublicKey)
+	out.Trust.RevocationAsked = incoming.Signature.RevocationAsked
+	if incoming.Signature.KeyBinding != nil {
+		out.Trust.KeyBinding = string(incoming.Signature.KeyBinding.Status)
+	}
+	return out
+}
+
+// publicKeyFingerprint is the sha256 of the signing public key bytes, reported
+// instead of the key itself: a snapshot is a record of which key answered, and
+// a digest names it without copying a value the reader may treat as authorization.
+func publicKeyFingerprint(hexKey string) string {
+	raw, err := hex.DecodeString(hexKey)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
 func planAuthorityLimits() []string {
 	return []string{
 		"plugin-plan is read-only; it applies nothing and grants no permission",
 		"a restart is required to load an updated plugin; hot-apply is not claimed",
 		"confirmation does not apply the plan; applying is a separate qualified operation",
 		"optional dependencies are not modelled; optional feature loss is not captured",
+		"a verified signature is not a permission to install; it records that the signature question was answered, and publisher trust stays the caller's",
 	}
 }
-
 func planNotModelled(action string) []string {
 	base := []string{
 		"install", "enable", "settings-version", "invocation", "effect", "optional-dependency",

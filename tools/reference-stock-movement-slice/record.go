@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"tei/internal/core"
+	"tei/internal/driver"
 	"tei/internal/security/effectcommit"
 	"tei/internal/security/legacyauthorization"
 )
@@ -31,6 +33,10 @@ type movement struct {
 	Direction   string `json:"direction"`
 	MovedOn     string `json:"movedOn"`
 	CountedOn   string `json:"countedOn"`
+	// ReservationID names the hold this outbound movement ships, when the
+	// shipment consumes a placed reservation. Zero means the movement carries
+	// no hold (arrivals, and shipments that ship unreserved stock).
+	ReservationID int64 `json:"reservationId,omitempty"`
 }
 
 // recordRequest builds the effect-commit Request for one movement.
@@ -285,4 +291,230 @@ func recordCount(ctx context.Context, runner effectcommit.Runner, c stockCount, 
 		out.Message = "the boundary returned an unrecognized status"
 	}
 	return out
+}
+
+// The reservation constants. Placing and releasing are two capabilities over
+// ONE resource: the boundary's authority is per capability, the owner
+// routine's apply function is per resource, and the payload's `kind` names the
+// operation because the routine cannot see the capability.
+const (
+	reservePlaceCapability   = "stock.reservation.place"
+	reserveReleaseCapability = "stock.reservation.release"
+	reserveResource          = "stock.reservation"
+)
+
+// reservation is the business payload of one reservation write. `kind` names
+// the operation ("place" or "release"); the rest is the reservation itself.
+// Field names are the Semantic attributes' local names.
+type reservation struct {
+	Kind          string `json:"kind"`
+	ReservationID int64  `json:"reservationId"`
+	WarehouseID   int64  `json:"warehouseId"`
+	SKU           string `json:"sku"`
+	Quantity      string `json:"quantity"`
+	OrderRef      string `json:"orderRef"`
+}
+
+// reservationRequest builds the effect-commit Request for one reservation
+// write. The OperationID carries the kind so a place and a later release of
+// the same reservation are different operations, not replays of one another.
+func reservationRequest(r reservation, capability, action string, expectedVersion uint64) (effectcommit.Request, error) {
+	payload, err := json.Marshal(r)
+	if err != nil {
+		return effectcommit.Request{}, err
+	}
+	return effectcommit.Request{
+		Scope: effectcommit.Scope{
+			Application: sliceApplication,
+			Capability:  capability,
+			Subject:     sliceSubject,
+			Action:      action,
+			Resource:    reserveResource,
+		},
+		OperationID:     fmt.Sprintf("stock-reservation/%s/%d", r.Kind, r.ReservationID),
+		ExpectedVersion: expectedVersion,
+		Payload:         payload,
+	}, nil
+}
+
+// reservationGrant is the authority the caller holds for one of the
+// reservation capabilities.
+func reservationGrant(capability, action string) legacyauthorization.AuthorizationGrant {
+	return legacyauthorization.AuthorizationGrant{
+		SubjectID: sliceSubject,
+		Action:    action,
+		Resource:  reserveResource,
+		Epochs: &legacyauthorization.AuthorityEpochs{
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+	}
+}
+
+// placeReservation runs one placement through the formal Runner.
+//
+// The owner routine decides placed or waiting from the stock that is free at
+// the moment of the write, under the deployment's exclusion unit; the caller
+// learns which by reading the reservation's state back afterwards. A conflict
+// (another write took the resource version this request expected) is reported
+// as the conflict outcome — the caller re-reads the version and re-submits.
+func placeReservation(ctx context.Context, runner effectcommit.Runner, r reservation, expectedVersion uint64) outcome {
+	out := outcome{Input: inputAccepted, MovementID: r.ReservationID}
+	req, err := reservationRequest(r, reservePlaceCapability, "create", expectedVersion)
+	if err != nil {
+		out.Execution = executionTechnicalFailure
+		out.Business = businessNotAttempted
+		out.Message = "the reservation payload could not be encoded"
+		return out
+	}
+	result, err := runner.Execute(ctx, req, reservationGrant(reservePlaceCapability, "create"))
+	if err != nil {
+		if errors.Is(err, effectcommit.ErrBusinessDenied) {
+			out.Execution = executionCompleted
+			out.Business = businessRefused
+			out.Message = "the owner routine refused the placement"
+			return out
+		}
+		out.Execution = executionTechnicalFailure
+		out.Business = businessNotAttempted
+		out.Message = "the effect-commit boundary failed"
+		return out
+	}
+	out.Execution = executionCompleted
+	switch result.Status {
+	case effectcommit.StatusCommitted:
+		out.Business = businessRecorded
+		out.ResourceVersion = result.Receipt.ResourceVersion
+	case effectcommit.StatusReplayed:
+		out.Business = businessRecorded
+		out.Replayed = true
+		out.ResourceVersion = result.Receipt.ResourceVersion
+	case effectcommit.StatusDenied:
+		out.Business = businessRefused
+		out.Message = "the owner routine refused the placement"
+	case effectcommit.StatusConflict:
+		out.Business = businessUndetermined
+		out.Message = "the resource version moved under this request"
+	default:
+		out.Business = businessUndetermined
+		out.Message = "the boundary returned an unrecognized status"
+	}
+	return out
+}
+
+// releaseReservation runs one release through the formal Runner. Releasing an
+// unknown or already-cancelled reservation is a business refusal.
+func releaseReservation(ctx context.Context, runner effectcommit.Runner, r reservation, expectedVersion uint64) outcome {
+	out := outcome{Input: inputAccepted, MovementID: r.ReservationID}
+	req, err := reservationRequest(r, reserveReleaseCapability, "update", expectedVersion)
+	if err != nil {
+		out.Execution = executionTechnicalFailure
+		out.Business = businessNotAttempted
+		out.Message = "the release payload could not be encoded"
+		return out
+	}
+	result, err := runner.Execute(ctx, req, reservationGrant(reserveReleaseCapability, "update"))
+	if err != nil {
+		if errors.Is(err, effectcommit.ErrBusinessDenied) {
+			out.Execution = executionCompleted
+			out.Business = businessRefused
+			out.Message = "the owner routine refused the release"
+			return out
+		}
+		out.Execution = executionTechnicalFailure
+		out.Business = businessNotAttempted
+		out.Message = "the effect-commit boundary failed"
+		return out
+	}
+	out.Execution = executionCompleted
+	switch result.Status {
+	case effectcommit.StatusCommitted:
+		out.Business = businessRecorded
+		out.ResourceVersion = result.Receipt.ResourceVersion
+	case effectcommit.StatusReplayed:
+		out.Business = businessRecorded
+		out.Replayed = true
+		out.ResourceVersion = result.Receipt.ResourceVersion
+	case effectcommit.StatusDenied:
+		out.Business = businessRefused
+		out.Message = "the owner routine refused the release"
+	case effectcommit.StatusConflict:
+		out.Business = businessUndetermined
+		out.Message = "the resource version moved under this request"
+	default:
+		out.Business = businessUndetermined
+		out.Message = "the boundary returned an unrecognized status"
+	}
+	return out
+}
+
+// The projection constants. The after-commit effect rule
+// stock.movement.projects_last_movement routes here after the movement's
+// transaction has committed: the via-capability writes the movement's date
+// into the stock row's projection column, through the SAME boundary, on its
+// own resource.
+const (
+	projectCapability = "stock.stock_item.project_last_movement"
+	projectResource   = "stock.stock_item"
+)
+
+// projectionGrant is the authority the caller holds for the projection
+// capability.
+func projectionGrant() legacyauthorization.AuthorizationGrant {
+	return legacyauthorization.AuthorizationGrant{
+		SubjectID: sliceSubject,
+		Action:    "update",
+		Resource:  projectResource,
+		Epochs: &legacyauthorization.AuthorityEpochs{
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+	}
+}
+
+// projectionInvoker implements execution.Invoker for the after-commit effect:
+// the capability it names is executed through the SAME effect-commit boundary,
+// on the projection's own resource, as one committed write outside the
+// movement's transaction. An unknown capability is refused; a business denial
+// or a version conflict surfaces as the error RunEffect records in the
+// journal.
+type projectionInvoker struct {
+	runner effectcommit.Runner
+}
+
+func (i projectionInvoker) InvokeCapability(ctx context.Context, applicationID, capabilityID core.CanonicalID, _ driver.BindingAdapterResolver, input any) (driver.CapabilityInvocation, error) {
+	if capabilityID != projectCapability {
+		return driver.CapabilityInvocation{}, fmt.Errorf("no Command is bound to %s", capabilityID)
+	}
+	m, ok := input.(movement)
+	if !ok {
+		return driver.CapabilityInvocation{}, fmt.Errorf("the projection capability takes a movement payload, got %T", input)
+	}
+	payload, err := json.Marshal(m)
+	if err != nil {
+		return driver.CapabilityInvocation{}, err
+	}
+	req := effectcommit.Request{
+		Scope: effectcommit.Scope{
+			Application: sliceApplication,
+			Capability:  projectCapability,
+			Subject:     sliceSubject,
+			Action:      "update",
+			Resource:    projectResource,
+		},
+		OperationID: fmt.Sprintf("stock-projection/%d/%d", m.MovementID, m.WarehouseID),
+		Payload:     payload,
+	}
+	result, err := i.runner.Execute(ctx, req, projectionGrant())
+	if err != nil {
+		return driver.CapabilityInvocation{}, err
+	}
+	if result.Status != effectcommit.StatusCommitted && result.Status != effectcommit.StatusReplayed {
+		return driver.CapabilityInvocation{}, fmt.Errorf("the projection write ended as %s", result.Status)
+	}
+	return driver.CapabilityInvocation{}, nil
 }

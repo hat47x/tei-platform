@@ -84,7 +84,7 @@ type DerivedOperationRunValue struct {
 // workspace load and cannot accidentally appear to have tried. Then the
 // operation must be one the surface derives: a caller cannot reach a capability
 // the screen never showed.
-func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) DerivedOperationRunResponse {
+func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]any) DerivedOperationRunResponse {
 	root, denied := h.workspace(workspaceID)
 	if denied != nil {
 		return DerivedOperationRunResponse{Failure: denied}
@@ -123,25 +123,8 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 			"the requested operation is not derived for this application",
 		)}
 	}
-	// A read never runs through this entrance: it declares no effect, and
-	// executing one would give a projection write authority it does not have.
-	// This check precedes the binding check because a read is refused for what
-	// it IS, not for lacking an executor - saying "unbound" would suggest that
-	// wiring one would make a projection runnable here.
-	if named.Kind == "list" || named.Kind == "read" {
-		return DerivedOperationRunResponse{Failure: businessRejection(
-			"OPERATION_NOT_WRITE",
-			"this entrance runs write operations only; a read is a projection",
-		)}
-	}
-	if named.Binding == "" {
-		// The surface says no executor exists for this operation. Reporting it
-		// as an execution failure would suggest the write was attempted; the
-		// honest answer is that nothing is wired.
-		return DerivedOperationRunResponse{Failure: businessRejection(
-			"OPERATION_UNBOUND",
-			"the derived operation declares no execution binding; no capability is wired to it",
-		)}
+	if failure := runnableDerivedOperation(named); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
 	}
 
 	result, err := service.Invoke(
@@ -170,6 +153,52 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 // Execution error code for this entrance. It is a technical failure with an
 // unknown effect, which is why it is not a business rejection.
 const derivedOperationExecutionFailureCode = "DERIVED_OPERATION_EXECUTION_FAILED"
+
+// runnableDerivedOperation refuses an operation this entrance must not run. It
+// lives in one place so the handler and the tests read the same conditions.
+//
+// A declared or overridden operation is authored intent, not a derived standard
+// operation: executing it here would take the declaration's binding and effects
+// without going through the route that declared them (an interaction command,
+// an acceptance, or the owning Writer). The derived-write entrance therefore
+// runs origin "derived" only.
+func runnableDerivedOperation(operation *operations.Operation) *Failure {
+	if operation.Origin != "derived" {
+		return businessRejection(
+			"OPERATION_NOT_DERIVED",
+			"the surface operation is "+quoteOrigin(operation.Origin)+
+				"; this entrance runs derived operations only",
+		)
+	}
+	// A read never runs through this entrance: it declares no effect, and
+	// executing one would give a projection write authority it does not have.
+	// This check precedes the binding check because a read is refused for what
+	// it IS, not for lacking an executor — saying "unbound" would suggest that
+	// wiring one would make a projection runnable here.
+	if operation.Kind == "list" || operation.Kind == "read" {
+		return businessRejection(
+			"OPERATION_NOT_WRITE",
+			"this entrance runs write operations only; a read is a projection",
+		)
+	}
+	if operation.Binding == "" {
+		// The surface says no executor exists for this operation. Reporting it
+		// as an execution failure would suggest the write was attempted; the
+		// honest answer is that nothing is wired.
+		return businessRejection(
+			"OPERATION_UNBOUND",
+			"the derived operation declares no execution binding; no capability is wired to it",
+		)
+	}
+	return nil
+}
+
+func quoteOrigin(origin string) string {
+	if origin == "" {
+		return "not a derived operation"
+	}
+	return "origin " + origin
+}
 
 // executionFailureFor exists so the classification of this entrance's failures
 // is written once. The code is technical: the service started the work and
@@ -215,19 +244,20 @@ func (h *ReadOnly) executionFor(root string) (ExecutionService, *Failure) {
 	)
 }
 
-// stringMapToAny widens the string map a renderer can send into the
-// map[string]any a capability invocation takes. It is a widening, not a parse:
-// the entrance does not coerce "1" to a number, because doing so would let a
-// screen decide a value's type the model never stated.
-func stringMapToAny(values map[string]string) map[string]any {
+// stringMapToAny widens the value map a renderer sends into the map[string]any
+// a capability invocation takes. It is a widening, not a parse: the entrance
+// does not coerce "1" to a number, because doing so would let a screen decide a
+// value's type the model never stated.
+//
+// The map a renderer sends is map[string]any in the Wails envelope even though
+// most of its values are strings, because a save_collection's detail set is a
+// JSON array the renderer already parsed: re-stringifying it here would make
+// the binding receive text where the model declared a set of rows.
+func stringMapToAny(values map[string]any) map[string]any {
 	if len(values) == 0 {
 		return nil
 	}
-	out := make(map[string]any, len(values))
-	for name, value := range values {
-		out[name] = value
-	}
-	return out
+	return values
 }
 
 // DriverExecutionService adapts a driver.Resolver plus an adapter resolver into
@@ -249,4 +279,17 @@ func (s DriverExecutionService) Invoke(ctx context.Context, applicationID, capab
 		return capabilityinvoke.BusinessResult{}, err
 	}
 	return invocation.Result, nil
+}
+
+// StoredDigest answers the digest READ half through the same adapter resolver
+// the write goes through, when that resolver can read detail sets. It is
+// declared here so a Host that composes an adapter resolver which implements
+// DigestResolver is reachable from the digest entrance without a second
+// composition of the same adapters.
+func (s DriverExecutionService) StoredDigest(ctx context.Context, capability core.CanonicalID, parentKey string) (string, error) {
+	resolver, ok := s.Adapters.(DigestResolver)
+	if !ok {
+		return "", fmt.Errorf("the composed adapter resolver cannot read detail-set digests")
+	}
+	return resolver.StoredDigest(ctx, capability, parentKey)
 }

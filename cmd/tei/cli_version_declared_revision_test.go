@@ -113,14 +113,11 @@ func TestVersionCommandInABuiltProcessWithInjectedRevision(t *testing.T) {
 	}
 
 	raw := run("version", "-json")
-	var identity struct {
-		Source           string `json:"source"`
-		VCSRevision      string `json:"vcsRevision"`
-		DeclaredRevision string `json:"declaredRevision"`
+	envelope := decodeVersionEnvelope(t, []byte(raw))
+	if envelope.SchemaVersion != versionResponseSchemaVersion || !envelope.OK {
+		t.Fatalf("version -json lost the response envelope: %+v (%q)", envelope, raw)
 	}
-	if err := json.Unmarshal([]byte(raw), &identity); err != nil {
-		t.Fatalf("version -json is not one JSON document: %v: %q", err, raw)
-	}
+	identity := envelope.Result
 	if identity.Source != "ldflags" || identity.DeclaredRevision != declared {
 		t.Fatalf("injected identity not reported: %+v", identity)
 	}

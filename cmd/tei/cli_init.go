@@ -6,8 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
+
+	"tei/templates"
 )
 
 // errInitHelp reports that the caller asked `tei init -h`: main.go answers it
@@ -15,44 +15,11 @@ import (
 // does init read" stay one answer.
 var errInitHelp = fmt.Errorf("help requested")
 
-// workspaceTemplates are the three shapes a first workspace takes, in the order
-// a reader outgrows them. The bytes are the same ones templates/<name>/ ships,
-// and initTemplateMatchesShippedFiles keeps the two from drifting: a template
-// that validates in the repository but not through `tei init` would hand the
-// first failure to the person least able to diagnose it (#6612 C).
-var workspaceTemplates = map[string][]workspaceTemplateFile{
-	"minimal": {
-		{Path: "tei.workspace.yaml", Content: "workspace: change-me\nformatVersion: 1\nsources:\n  - semantic\n"},
-		{Path: "semantic/example.tei", Content: "namespace change_me\n\ndata Example {\n    attribute exampleId type std.identifier\n    attribute name type std.text\n}\n"},
-	},
-	"with-database": {
-		{Path: "tei.workspace.yaml", Content: "workspace: change-me\nformatVersion: 1\nsources:\n  - semantic\n  - databases\n  - applications\n"},
-		{Path: "semantic/customer.tei", Content: "namespace change_me\n\ndata Customer {\n    attribute customerId type std.identifier\n    attribute name type std.text\n    attribute email type std.text\n}\n"},
-		{Path: "databases/customer-core/database.tei", Content: "database customer_core {\n    kind relational\n    ownership managed-here\n    uses semantic change_me\n}\n"},
-		{Path: "databases/customer-core/persistence/customer.tei", Content: "persist customer_core.customer {\n    database customer_core\n    semantic change_me.customer\n    table public.customers\n\n    column change_me.customer.customer_id -> customer_id storage varchar required\n    column change_me.customer.name -> name storage varchar required\n    column change_me.customer.email -> email storage varchar optional\n\n    primary-key change_me.customer.customer_id\n}\n"},
-		{Path: "applications/customer-app/application.tei", Content: "application customer_app {\n    uses semantic change_me\n}\n"},
-	},
-	"with-plugin": {
-		{Path: "tei.workspace.yaml", Content: "workspace: change-me\nformatVersion: 1\nsources:\n  - semantic\n  - databases\n  - plugins\n  - environments\n"},
-		{Path: "semantic/note.tei", Content: "namespace change_me\n\ndata Note {\n    attribute noteId type std.identifier\n    attribute body type std.text\n}\n"},
-		{Path: "databases/note-core/database.tei", Content: "database note_core {\n    kind relational\n    ownership managed-here\n    uses semantic change_me\n}\n"},
-		{Path: "databases/note-core/persistence/note.tei", Content: "persist note_core.note {\n    database note_core\n    semantic change_me.note\n    table public.notes\n\n    column change_me.note.note_id -> note_id storage varchar required\n    column change_me.note.body -> body storage text required\n\n    primary-key change_me.note.note_id\n}\n"},
-		{Path: "plugins/note-store/1.0.0/plugin.tei", Content: "plugin change_me.note.store v1.0.0 {\n    runtime builtin\n\n    provides database-provider database.note {\n        provider postgres\n    }\n}\n"},
-		{Path: "environments/development/environment.tei", Content: "environment development {\n    plugin change_me.note.store ^1\n\n    database-instance note_core.dev {\n        definition note_core\n        provider postgres\n    }\n}\n"},
-	},
-}
-
-// workspaceTemplateFile is one file a template writes, at its path under the
-// new workspace root.
-type workspaceTemplateFile struct {
-	Path    string
-	Content string
-}
-
 // workspaceTemplateNames lists the template names in the order a reader
-// outgrows them, so usage and error text stay stable.
+// outgrows them, so usage and error text stay stable. The names and the bytes
+// live in the templates package, which embeds templates/<name>/ (#6612 C).
 func workspaceTemplateNames() []string {
-	return []string{"minimal", "with-database", "with-plugin"}
+	return templates.Names()
 }
 
 // runInitCommand writes one workspace template into a new directory. It refuses
@@ -75,31 +42,53 @@ func runInitCommand(args []string, stdout io.Writer) error {
 		}
 		return fmt.Errorf("tei init: %w", err)
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("tei init: unexpected positional argument %q", fs.Arg(0))
+	}
 	if *outDir == "" {
 		return fmt.Errorf("tei init: -out is required")
 	}
-	files, ok := workspaceTemplates[*templateName]
-	if !ok {
-		return fmt.Errorf("tei init: unknown template %q; known templates are %s", *templateName, strings.Join(workspaceTemplateNames(), ", "))
+	files, err := templates.Files(*templateName)
+	if err != nil {
+		return fmt.Errorf("tei init: %w", err)
 	}
-	if _, err := os.Stat(*outDir); err == nil {
-		return fmt.Errorf("tei init: %s already exists; write into a directory that does not exist yet", *outDir)
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("tei init: cannot inspect %s: %w", *outDir, err)
+	// The parent may already exist; acquire the output directory itself with
+	// one exclusive mkdir, rather than checking and later writing into it.
+	root := filepath.Clean(*outDir)
+	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
+		return fmt.Errorf("tei init: create parent directory: %w", err)
 	}
-	sorted := append([]workspaceTemplateFile(nil), files...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
-	for _, file := range sorted {
-		target := filepath.Join(*outDir, filepath.FromSlash(file.Path))
+	if err := os.Mkdir(root, 0o755); err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("tei init: %s already exists; write into a directory that does not exist yet", *outDir)
+		}
+		return fmt.Errorf("tei init: create %s: %w", *outDir, err)
+	}
+	// Do not delete a partially written directory: another tool may have
+	// added files to it. The caller can inspect it and choose a new location.
+	partial := func(err error) error {
+		return fmt.Errorf("tei init: %s may be partially created; inspect it and retry at a new directory: %w", *outDir, err)
+	}
+	for _, file := range files {
+		target := filepath.Join(root, filepath.FromSlash(file.Path))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("tei init: create directory for %s: %w", file.Path, err)
+			return partial(fmt.Errorf("create directory for %s: %w", file.Path, err))
 		}
-		if err := os.WriteFile(target, []byte(file.Content), 0o644); err != nil {
-			return fmt.Errorf("tei init: write %s: %w", file.Path, err)
+		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return partial(fmt.Errorf("create %s: %w", file.Path, err))
+		}
+		_, writeErr := f.Write(file.Content)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return partial(fmt.Errorf("write %s: %w", file.Path, writeErr))
+		}
+		if closeErr != nil {
+			return partial(fmt.Errorf("close %s: %w", file.Path, closeErr))
 		}
 	}
-	fmt.Fprintf(stdout, "wrote %d files to %s (template %s)\n", len(sorted), *outDir, *templateName)
-	fmt.Fprintf(stdout, "next: tei validate -workspace %s\n", *outDir)
+	fmt.Fprintf(stdout, "wrote %d files to %s (template %s)\n", len(files), *outDir, *templateName)
+	fmt.Fprintln(stdout, "next: in the new workspace directory, run tei validate -workspace .")
 	fmt.Fprintf(stdout, "then rename change-me (tei.workspace.yaml) and change_me (*.tei) to your own names; templates/README.md in the repository explains the rename rules\n")
 	return nil
 }

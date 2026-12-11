@@ -2,6 +2,29 @@
 
 GitHub #1080 / #1097 / #1102 のread-only Referenceです。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [固定版の検証入口](#固定版の検証入口)
+- [分けるidentity](#分けるidentity)
+- [current BuildPlanとの互換](#current-buildplanとの互換)
+- [既存LockedBuildから複数member ArtifactSetへ](#既存lockedbuildから複数member-artifactsetへ)
+- [BuildExecutionResultは実行回数を識別しない](#buildexecutionresultは実行回数を識別しない)
+- [Artifact Set](#artifact-set)
+- [Authority](#authority)
+- [非目標](#非目標)
+- [Reproducibility Evidence](#reproducibility-evidence)
+- [非Plugin artifact](#非plugin-artifact)
+- [read-only Evidence runner](#read-only-evidence-runner)
+- [Build-only DAG](#build-only-dag)
+- [Subject bindingはBuildExecutionResultへ束縛する](#subject-bindingはbuildexecutionresultへ束縛する)
+- [Attestation / Trust](#attestation--trust)
+- [Build graphはambient inputを許さない](#build-graphはambient-inputを許さない)
+- [Producer outputもBuildExecutionResultへ束縛する](#producer-outputもbuildexecutionresultへ束縛する)
+- [self-hosted Builderのsubject binding](#self-hosted-builderのsubject-binding)
+- [実TEI CLIの限定束縛](#実tei-cliの限定束縛)
+
 ## 固定版の検証入口
 
 リポジトリのGo版、Bash、Python 3があるLinux環境で、ルートから実行する。追跡・未追跡・無視ファイルがないクリーンなチェックアウトと、完全な対象SHAを使用する。

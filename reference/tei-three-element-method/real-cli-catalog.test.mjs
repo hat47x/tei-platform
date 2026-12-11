@@ -51,7 +51,13 @@ function withFixture(bad, run) {
   }
 }
 
-const version = call(["version", "-json"], 0).response;
+const versionEnvelope = call(["version", "-json"], 0).response;
+assert.equal(versionEnvelope.schemaVersion, "tei.cli.version/v1",
+  "version response schema changed");
+assert.equal(versionEnvelope.ok, true, "version response failed");
+const version = versionEnvelope.result;
+assert.equal(version.schemaVersion, "tei.cli.version/v0",
+  "version identity schema changed");
 assert.equal(version.vcsRevision, expectedHead, "binary not built from PR exact head");
 assert.equal(version.vcsModified ?? false, false, "dirty binary revision");
 

@@ -219,7 +219,7 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if err := expectLexerKind(lx, TokenLBrace, "semantic effect-rule body"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticPeriodBody(lx); err != nil {
+			if err := semanticEffectRuleBody(lx, &anchors); err != nil {
 				return nil, err
 			}
 		case "run-plan":
@@ -235,7 +235,7 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if err := expectLexerKind(lx, TokenLBrace, "semantic run-plan body"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticPeriodBody(lx); err != nil {
+			if err := semanticRunPlanBody(lx, &anchors); err != nil {
 				return nil, err
 			}
 		default:
@@ -799,6 +799,190 @@ func skipSemanticPeriodBody(lx *Lexer) error {
 		}
 		if t.Kind == TokenEOF {
 			return fmt.Errorf("unterminated semantic period body")
+		}
+	}
+}
+
+// appendEffectRuleCapabilityAnchor records the capability an effect rule's
+// `on capability <id>` or `via capability <id>` names.
+//
+// The identity is a declared capability, so the anchor is a usage of that
+// subject: the Source Index carries it as a RoleUsage reference, and the
+// back-reference and rename paths see the effect rule's token the same way
+// they see a validation body's attribute reference. The role (trigger or
+// delegated) stays readable in the Source's own wording; the index answers
+// "this capability is named here".
+func appendEffectRuleCapabilityAnchor(anchors *[]SubjectAnchor, tok Token) error {
+	id, err := core.ParseCanonicalID(tok.Text)
+	if err != nil {
+		return fmt.Errorf("semantic effect-rule capability %s: %w", tok.Text, err)
+	}
+	*anchors = append(*anchors, SubjectAnchor{
+		Kind:   "semantic-capability",
+		ID:     string(id),
+		Anchor: tokenAnchor(tok),
+		Usage:  true,
+	})
+	return nil
+}
+
+// appendEffectRuleTypeAnchor records the Data an effect rule's `effect <kind>
+// <data>` names. Like the capability anchors it is a usage of a declared
+// subject, so the index carries it as a RoleUsage reference.
+func appendEffectRuleTypeAnchor(anchors *[]SubjectAnchor, tok Token) error {
+	id, err := core.ParseCanonicalID(tok.Text)
+	if err != nil {
+		return fmt.Errorf("semantic effect-rule data %s: %w", tok.Text, err)
+	}
+	*anchors = append(*anchors, SubjectAnchor{
+		Kind:   "semantic-data",
+		ID:     string(id),
+		Anchor: tokenAnchor(tok),
+		Usage:  true,
+	})
+	return nil
+}
+
+// appendRunPlanReferenceAnchor records one identity a run plan's member names.
+// The member keyword decides the declared subject kind, exactly the way
+// internal/validation/runplan.go resolves it: `operation` names a capability,
+// `key` an attribute, `output` data. The anchor is a usage of that subject, so
+// the Source Index carries it as a RoleUsage reference and the back-reference
+// and rename paths see the run plan's token the same way they see an effect
+// rule's capability reference (#8177).
+func appendRunPlanReferenceAnchor(anchors *[]SubjectAnchor, member string, tok Token) error {
+	kind := map[string]string{
+		"operation": "semantic-capability",
+		"key":       "semantic-attribute",
+		"output":    "semantic-data",
+	}[member]
+	id, err := core.ParseCanonicalID(tok.Text)
+	if err != nil {
+		return fmt.Errorf("semantic run-plan %s %s: %w", member, tok.Text, err)
+	}
+	*anchors = append(*anchors, SubjectAnchor{
+		Kind:   kind,
+		ID:     string(id),
+		Anchor: tokenAnchor(tok),
+		Usage:  true,
+	})
+	return nil
+}
+
+// semanticEffectRuleBody walks an effect-rule body and records the identities
+// it names as anchors under role-only kinds.
+//
+// The value parser reads `on capability <id>` into
+// semantic.EffectRule.OnCapability, `effect <kind> <data>` into
+// EffectKind/EffectData, and `via capability <id>` into ViaCapability; the
+// anchor pass used to walk this body with skipSemanticPeriodBody, which
+// discarded every token. The Source Index does not carry effect rules at all
+// (internal/index does not walk them), so nothing else records where an
+// effect rule names its trigger, its data effect, or the capability it
+// delegates to.
+//
+// The anchor pass mirrors the value parser's grammar rather than a looser one,
+// so a source the parser rejects is not accepted by the anchor pass alone.
+func semanticEffectRuleBody(lx *Lexer, anchors *[]SubjectAnchor) error {
+	for {
+		t, err := lx.Next()
+		if err != nil {
+			return err
+		}
+		if t.Kind == TokenRBrace {
+			return nil
+		}
+		if t.Kind == TokenEOF {
+			return fmt.Errorf("unterminated semantic effect-rule body")
+		}
+		if t.Kind != TokenIdent {
+			return fmt.Errorf("expected semantic effect-rule member at %d:%d, got %q", t.Start.Line, t.Start.Column, t.Text)
+		}
+		switch t.Text {
+		case "on":
+			if _, err := expectLexerText(lx, "capability"); err != nil {
+				return err
+			}
+			refTok, err := expectLexerIdent(lx, "semantic effect-rule trigger capability")
+			if err != nil {
+				return err
+			}
+			if err := appendEffectRuleCapabilityAnchor(anchors, refTok); err != nil {
+				return err
+			}
+		case "stage":
+			if _, err := expectLexerIdent(lx, "semantic effect-rule stage"); err != nil {
+				return err
+			}
+		case "effect":
+			if _, err := expectLexerIdent(lx, "semantic effect-rule effect kind"); err != nil {
+				return err
+			}
+			dataTok, err := expectLexerIdent(lx, "semantic effect-rule effect data")
+			if err != nil {
+				return err
+			}
+			if err := appendEffectRuleTypeAnchor(anchors, dataTok); err != nil {
+				return err
+			}
+		case "via":
+			if _, err := expectLexerText(lx, "capability"); err != nil {
+				return err
+			}
+			refTok, err := expectLexerIdent(lx, "semantic effect-rule delegated capability")
+			if err != nil {
+				return err
+			}
+			if err := appendEffectRuleCapabilityAnchor(anchors, refTok); err != nil {
+				return err
+			}
+		case "on-failure":
+			if _, err := expectLexerIdent(lx, "semantic effect-rule on-failure"); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unexpected semantic effect-rule member %q at %d:%d", t.Text, t.Start.Line, t.Start.Column)
+		}
+	}
+}
+
+// semanticRunPlanBody walks a run-plan body and records the identities its
+// `operation`, `key` and `output` members name.
+//
+// The value parser reads them into semantic.RunPlan.Operations/Key/Outputs;
+// the anchor pass used to walk this body with skipSemanticPeriodBody, which
+// discarded every token. The Source Index does not carry run plans, so nothing
+// else records where a run plan names its operations.
+func semanticRunPlanBody(lx *Lexer, anchors *[]SubjectAnchor) error {
+	for {
+		t, err := lx.Next()
+		if err != nil {
+			return err
+		}
+		if t.Kind == TokenRBrace {
+			return nil
+		}
+		if t.Kind == TokenEOF {
+			return fmt.Errorf("unterminated semantic run-plan body")
+		}
+		if t.Kind != TokenIdent {
+			return fmt.Errorf("expected semantic run-plan member at %d:%d, got %q", t.Start.Line, t.Start.Column, t.Text)
+		}
+		switch t.Text {
+		case "operation", "key", "output":
+			refTok, err := expectLexerIdent(lx, "semantic run-plan reference")
+			if err != nil {
+				return err
+			}
+			if err := appendRunPlanReferenceAnchor(anchors, t.Text, refTok); err != nil {
+				return err
+			}
+		case "concurrency", "resume", "autonomy":
+			if _, err := expectLexerIdent(lx, "semantic run-plan "+t.Text); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unexpected semantic run-plan member %q at %d:%d", t.Text, t.Start.Line, t.Start.Column)
 		}
 	}
 }

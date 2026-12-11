@@ -118,6 +118,26 @@ func (s namespacesSource) Namespaces() []semantic.Namespace { return s.namespace
 // manifest are still written for a partial run when OutDir is set, because the
 // record is how the partial result is read.
 func Run(world ir.World, workspaceManifestDigest string, request Request, identity artifact.CLIBuildIdentity) (Response, error) {
+	// The Batch declaration is checked before any data is read: a declaration
+	// that does not describe the implemented steps is refused as the run's
+	// first diagnostic, ahead of the conversion table, the quality gate and
+	// everything else. A Workspace that declares no plan keeps its fixed
+	// contract (see bindDeclaredPlan).
+	declaredPlan, err := FindDeclaredBatchPlan(world, DeclaredBatchPlanID)
+	if err != nil {
+		return Response{}, err
+	}
+	if declaredPlan != nil {
+		if err := CheckDeclaredBatchPlan(*declaredPlan); err != nil {
+			return Response{}, err
+		}
+		// The resume strategy is the caller's intent against the declaration,
+		// not a property of the implementation: a "none" declaration forbids
+		// the -resume entry but not a fresh run.
+		if err := CheckResumePermitted(*declaredPlan, request.Resume); err != nil {
+			return Response{}, err
+		}
+	}
 	spec := DefaultContractSpec()
 	data, err := DataOf(world, spec.DataID)
 	if err != nil {
@@ -138,7 +158,11 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 	contract := DefaultContract(rates)
 	ratesVersion := ratesVersionOf(rates.SourceRevision, rates)
-	meaningRevision, err := MeaningRevision(*data, *rateData)
+	meaningDeclarations := []any{*data, *rateData}
+	if declaredPlan != nil {
+		meaningDeclarations = append(meaningDeclarations, *declaredPlan)
+	}
+	meaningRevision, err := MeaningRevision(meaningDeclarations...)
 	if err != nil {
 		return Response{}, err
 	}
@@ -201,9 +225,12 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			reading.Counts, identity, reading.Unchecked)
 		// No row was evaluated, so the gate's answer is the empty one, with
 		// the same unchecked list: an unavailable read is not a passing gate.
+		record = bindDeclaredPlan(record, declaredPlan)
 		record.Quality = quality
 		record.RelationQuality = relationQuality
 		record.RateQuality = rates.Quality
+		record.InputClosed = reading.InputClosed
+		record.InputClosureReason = reading.InputClosureReason
 		response.Record = record
 		return response, nil
 	}
@@ -216,9 +243,12 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 				reading.SourceRevision, rates, ratesVersion, decision, VPartial, unsupported.Error(), counts, identity,
 				append(append([]string(nil), reading.Unchecked...), "unsupported:"+unsupported.What))
+			record = bindDeclaredPlan(record, declaredPlan)
 			record.Quality = quality
 			record.RelationQuality = relationQuality
 			record.RateQuality = rates.Quality
+			record.InputClosed = reading.InputClosed
+			record.InputClosureReason = reading.InputClosureReason
 			response.Record = record
 			return response, nil
 		}
@@ -263,9 +293,12 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 
 	record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 		reading.SourceRevision, rates, ratesVersion, decision, verdict, reason, transformed.Counts, identity, unchecked)
+	record = bindDeclaredPlan(record, declaredPlan)
 	record.Quality = quality
 	record.RelationQuality = relationQuality
 	record.RateQuality = rates.Quality
+	record.InputClosed = reading.InputClosed
+	record.InputClosureReason = reading.InputClosureReason
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary
@@ -301,6 +334,26 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	response.Record = published
 	response.Manifest = manifest
 	return response, nil
+}
+
+// bindDeclaredPlan records the Batch declaration the attempt was bound to, or
+// names its absence. It is applied to every record the run builds — including
+// the early returns — so a partial run says the same thing about its
+// declaration that a complete one does.
+func bindDeclaredPlan(record RunRecord, plan *DeclaredBatchPlan) RunRecord {
+	if plan == nil {
+		record.Unchecked = append(record.Unchecked, "batch-declaration:absent")
+		return record
+	}
+	record.DeclaredPlanID = plan.ID
+	record.DeclaredPlanRevision = plan.Revision
+	if plan.Resume != "checkpoint" {
+		// A fresh run is allowed under a "none" declaration; the record names
+		// that resuming this run would not be permitted, so a reader does not
+		// mistake the run for one that may be continued.
+		record.Unchecked = append(record.Unchecked, "batch-declaration:resume-not-declared")
+	}
+	return record
 }
 
 // RunFromWorkspace is the direct-Go entry used by the reference command: it loads

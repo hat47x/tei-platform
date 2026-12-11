@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/semantic/validationeval"
 	"tei/internal/workspace"
 )
 
@@ -618,7 +619,7 @@ func TestReferenceCommandScenarioRefusesAnEmptyOrderLineCollection(t *testing.T)
 
 	// Record-level: one rule asked of every line. No lines means no evaluation
 	// happened, and that must not be reported as satisfaction.
-	if _, err := evaluateCommandValidation(quantityPositive, nil); err == nil {
+	if _, err := evaluateCommandValidation(quantityPositive, nil, validationeval.Operators{}); err == nil {
 		t.Fatal("a positive rule over no lines returned no error")
 	} else if !strings.Contains(err.Error(), "cannot evaluate positive validation") ||
 		!strings.Contains(err.Error(), string(quantityPositive.ID)) {

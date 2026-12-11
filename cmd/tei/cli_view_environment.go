@@ -20,7 +20,6 @@ import (
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
-	sqlquery "tei/internal/driver/queryruntime/sql"
 	"tei/internal/driver/validationread"
 	"tei/internal/environment"
 	"tei/internal/ir"
@@ -392,15 +391,18 @@ func readEnvironmentRowsWithDeciderAndTables(
 	}
 	defer tx.Rollback()
 
-	executor := sqlquery.Executor{
-		Provider:     environment.ProviderPostgres,
-		Realizations: world.ContractQuerySQLRealizations,
-		Runner:       postgresquery.Runner{DB: tx},
-	}
+	// Each binding names the execution form it selects. The executor is
+	// composed from that declaration rather than from which realization
+	// happens to exist, so a callable form never silently runs as native SQL
+	// and a form this read path cannot compose stops the read.
 	registry := driver.ContractQueryExecutorMap{}
 	for _, binding := range world.ContractQueryExecutorBindings {
 		if binding.Environment != envID || binding.Instance != instance.ID || binding.Target != prepared.Binding.Target {
 			continue
+		}
+		executor, err := composeContractQueryExecutor(world, binding, instance.Provider, postgresquery.Runner{DB: tx})
+		if err != nil {
+			return destinationRead{}, err
 		}
 		registry[driver.ContractQueryExecutorRuntimeKey{
 			Environment: binding.Environment,
@@ -591,16 +593,21 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 	// discarded by the evaluator before it reads the predecessor's answer (ﾂｧ88),
 	// so any item the rows carry serves as a place to build the record.
 	fed := map[string]core.CanonicalID{}
-	predecessorTables := make(decisiontable.DecisionTables, 0, len(table.After))
 	for _, after := range table.After {
 		if after.Takes != "" {
 			fed[after.Takes] = after.Operator
 		}
-		predecessor, found := findViewDecisionTable(loaded, after.Operator)
-		if !found {
-			return false, fmt.Errorf("decision %s is applied after %s, but the Workspace states no table for it", table.Operator, after.Operator)
-		}
-		predecessorTables = append(predecessorTables, predecessor.AsDecisionTable())
+	}
+	// The order may reach further than one step: a predecessor can state its own
+	// order, and the nested call that decides it resolves its predecessors among
+	// the tables this read passes. The closure is what lets a chain decided from
+	// its far end answer through every link (§93.2, §94). Collecting only the
+	// first step is what the real-database chain test caught: the middle decision
+	// stated no table of the far end's predecessor, and the read failed instead
+	// of answering.
+	predecessorTables := make(decisiontable.DecisionTables, 0, len(table.After))
+	if err := collectViewPredecessors(loaded, table, map[string]bool{string(table.Operator): true}, &predecessorTables); err != nil {
+		return false, err
 	}
 	placeholders := viewPlaceholderItems(loaded.World, detail)
 	itemOf := map[string]core.CanonicalID{}
@@ -697,6 +704,31 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 		}
 	}
 	return true, nil
+}
+
+// collectViewPredecessors gathers every table the decision's order needs,
+// transitively: each predecessor's own predecessors too, until the walk reaches
+// a decision it has already collected (which also stops it from re-entering the
+// decision being decided, so a ring collects its members once each). A
+// predecessor the Workspace does not state is an error: the order names a
+// decision the author never wrote, and answering without it would be answering
+// from nothing.
+func collectViewPredecessors(loaded workspace.Result, table workspace.DecisionTable, seen map[string]bool, collected *decisiontable.DecisionTables) error {
+	for _, after := range table.After {
+		if seen[string(after.Operator)] {
+			continue
+		}
+		predecessor, found := findViewDecisionTable(loaded, after.Operator)
+		if !found {
+			return fmt.Errorf("decision %s is applied after %s, but the Workspace states no table for it", table.Operator, after.Operator)
+		}
+		seen[string(after.Operator)] = true
+		*collected = append(*collected, predecessor.AsDecisionTable())
+		if err := collectViewPredecessors(loaded, predecessor, seen, collected); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // findViewDecisionTable returns the one table of an operator among the tables the

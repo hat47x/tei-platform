@@ -18,14 +18,20 @@ var acceptedCommands = []string{
 	"application-release-compatibility",
 	"adoption-plan",
 	"application-api",
+	"artifact-status",
 	"artifacts",
 	"business-procedure",
+	"change-classification",
 	"commands",
 	"consumer-impact",
 	"data-linkage",
 	"database-compatibility",
 	"database-reconcile",
+	"db-call",
+	"db-callables",
 	"db-introspect",
+	"db-measure",
+	"db-realization-plan",
 	"dbcheck",
 	"decide",
 	"decisions",
@@ -75,6 +81,7 @@ var acceptedCommands = []string{
 	"operation-form",
 	"application-screen",
 	"operations",
+	"operations-manual",
 	"operations-timeline",
 	"rule-constraint-plan",
 	"run-plan",
@@ -96,6 +103,7 @@ var acceptedCommands = []string{
 	"type-storage",
 	"target",
 	"target-readers",
+	"test-cases",
 	"validate",
 	"version",
 	"view",
@@ -112,6 +120,10 @@ var acceptedCommands = []string{
 var helperDispatchedCommands = []string{
 	"requirements",
 	"plugin-lock",
+	"plugin-lock-status",
+	"settings-status",
+	"lifecycle-status",
+	"source-status",
 	"plugin-resolve",
 	"plugin-runtime-plan",
 	"plugin-inventory",
@@ -335,13 +347,21 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// reads, and without them the handoff needs a shell redirection
 			// (whose encoding the producer does not control) and an
 			// observation that names no Database definition.
+			//
+			// -observed reads one saved snapshot file instead of a database,
+			// so an external developer can re-read an observation they saved
+			// earlier without connecting to the database again (#6961). It
+			// requires -semantic or -semantic-source, refuses -snapshot-out
+			// and -database (the saved path writes to stdout only and keeps
+			// the saved provenance), and is exclusive with -provider/-dsn.
 			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
 			fmt.Fprintf(&out, "  -dsn string\n    \tdatabase connection string\n")
 			fmt.Fprintf(&out, "  -database string\n    \tthe Database definition this observation belongs to; plan-migration compares it with the plan's database\n")
 			fmt.Fprintf(&out, "  -snapshot-out string\n    \twrite the observed snapshot here instead of stdout\n")
+			fmt.Fprintf(&out, "  -observed string\n    \tread one saved physical schema snapshot JSON (from an earlier -snapshot-out) instead of connecting to a database; requires -semantic or -semantic-source, and refuses -snapshot-out, -database, -provider and -dsn\n")
 			fmt.Fprintf(&out, "  -semantic\n    \tconvert the physical schema to a TEI semantic namespace\n")
 			fmt.Fprintf(&out, "  -semantic-source\n    \trender the semantic projection as Workspace source text; implies -semantic\n")
-			fmt.Fprintf(&out, "\nreads the tables, columns, keys and foreign keys of one database and answers them as a\nphysical schema snapshot. The snapshot is not accepted meaning, and reading a database\nis not adopting it as a model: this command changes nothing.\n")
+			fmt.Fprintf(&out, "\nreads the tables, columns, keys and foreign keys of one database and answers them as a\nphysical schema snapshot. The snapshot is not accepted meaning, and reading a database\nis not adopting it as a model: this command changes nothing. With -observed, the saved\nsnapshot is re-read without contacting any database, and the provenance names the file\nrather than a live read.\n")
 			return out.String()
 		}
 		if command == "type-storage" {
@@ -354,6 +374,30 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory; with it, the answer proposes a storage for every declared attribute\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
 			fmt.Fprintf(&out, "\nthe answer is read-only: it states which storage types carry which standard\nmeaning, which pairs `tei validate` refuses, and what storage this program would\npropose. A proposal is an answer to a database owner, not a changed column, and\na pair validation is silent about is not evidence that the meaning survives.\n")
+			return out.String()
+		}
+		if command == "database-reconcile" {
+			// database-reconcile is dispatched but absent from the read-only
+			// discovery catalog, so its flags are stated here. The optional
+			// -observation is what lets the compatibility verdict answer
+			// whether existing rows need writing; without it the verdict stays
+			// unknown rather than claiming compatibility.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \tdatabase canonical ID\n")
+			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
+			fmt.Fprintf(&out, "  -actual string\n    \tactual physical schema snapshot JSON\n")
+			fmt.Fprintf(&out, "  -history string\n    \tnormalized migration history JSON\n")
+			fmt.Fprintf(&out, "  -observation string\n    \tPostgreSQL schema observation JSON whose existing-row counts answer the data question\n")
+			return out.String()
+		}
+		if command == "change-classification" {
+			// change-classification reads the same two snapshot files
+			// schema-diff reads plus one optional observation file, and it is
+			// dispatched but deliberately absent from the read-only discovery
+			// catalog alongside schema-diff, so its flags are stated here.
+			fmt.Fprintf(&out, "  -desired string\n    \tdesired physical schema JSON\n")
+			fmt.Fprintf(&out, "  -actual string\n    \tactual physical schema snapshot JSON\n")
+			fmt.Fprintf(&out, "  -observation string\n    \tPostgreSQL schema observation JSON whose existing-row counts answer the data question; without it those answers stay undetermined\n")
 			return out.String()
 		}
 		if command == "desired-schema" {
@@ -442,6 +486,55 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
 			return out.String()
 		}
+		if command == "db-callables" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -catalog-schema string\n    \toptional schema name; narrows the catalog listing to that schema\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
+			fmt.Fprintf(&out, "\nlists the functions and procedures a real PostgreSQL database currently holds,\nread-only and without executing any of them. Each entry carries the catalog's\nargument and result text, volatility, whether it returns a rowset, and the\nrealization form a declaration would use. The DSN comes from TEI_DB_CALL_PG_DSN.\nThe listing is discovery, not acceptance: an object that looks similar is still\nbound to a Contract Query only by an explicit realization declaration and its\nmapping.\n")
+			return out.String()
+		}
+		if command == "db-call" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \tdatabase ID the Contract Query belongs to\n")
+			fmt.Fprintf(&out, "  -query string\n    \tQuery name to call\n")
+			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider; this binary composes PostgreSQL only (default postgres)\n")
+			fmt.Fprintf(&out, "  -input-json string\n    \tJSON object of Contract Query inputs; type and nullability come from the declaration\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
+			fmt.Fprintf(&out, "\ncalls one declared PostgreSQL database-function realization through the same\nSQL runner and result mapping the product read path uses, inside a server-enforced\nread-only transaction. The DSN comes from TEI_DB_CALL_PG_DSN, not from the Workspace.\nThe answer lists the rows the function returned; it does not prove the function body,\nits grant coverage or its semantics.\n")
+			return out.String()
+		}
+		if command == "db-measure" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \tdatabase ID the Contract Query belongs to\n")
+			fmt.Fprintf(&out, "  -query string\n    \tQuery name to measure\n")
+			fmt.Fprintf(&out, "  -provider string\n    \tDatabase provider; PostgreSQL only (default postgres)\n")
+			fmt.Fprintf(&out, "  -input-json string\n    \tJSON object of Contract Query inputs\n")
+			fmt.Fprintf(&out, "  -expected-rows string\n    \tJSON array of independent Expected rows (attribute to value); required\n")
+			fmt.Fprintf(&out, "  -dataset-digest string\n    \tdigest naming the dataset the rows came from; required\n")
+			fmt.Fprintf(&out, "  -workload-digest string\n    \tdigest naming the workload; required\n")
+			fmt.Fprintf(&out, "  -samples int\n    \ttimed samples per form (default 30)\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the measurement answer here instead of stdout\n")
+			fmt.Fprintf(&out, "  -records-dir string\n    \twrite one measurement record JSON per form here; db-realization-plan -measurement reads them directly\n")
+			fmt.Fprintf(&out, "\nmeasures every execution form the Workspace declares exactly once for one Contract\nQuery on a real PostgreSQL database, inside a read-only transaction. Every\nsample is checked against the caller-supplied independent Expected rows before\nits duration is kept. Records share dataset, workload and Expected digests so a\nlater comparison has one basis; no form is declared faster here.\n")
+			return out.String()
+		}
+		if command == "db-realization-plan" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \toptional database canonical ID; narrows the answer to that database\n")
+			fmt.Fprintf(&out, "  -query string\n    \toptional query name, or a full database/contract/query identity\n")
+			fmt.Fprintf(&out, "  -provider string\n    \toptional database provider; narrows the answer to that provider\n")
+			fmt.Fprintf(&out, "  -measurement string\n    \toptional declared measurement record JSON; repeatable, attached by full identity\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates, for each declared Contract Query and provider, which realization forms exist\n(native SQL, stored procedure, database function), which one a caller must select, and\nwhy any other candidate is not selectable. A rejected candidate carries its reason;\na plan never falls back to another form or provider.\nThis is a declaration-level plan: no connection is opened, no procedure or function is\ncalled, no SQL runs, and no performance is measured. A callable form is reported as\ndeclared-not-executable while this binary composes no callable executor, and an\nunbound contract revision is not read as current.\nA callable candidate also carries the call text this binary would render for it\n(named arguments, placeholders, no values), or the reason it cannot render one yet.\nRendering the call text is not executing it.\nA supplied -measurement record is an observation declared elsewhere; it is attached to\nits exact identity (target, provider, form and callable object) and never averaged\nacross datasets or workloads. Without a matching record the candidate says\nunmeasured, and a record no candidate matches is listed as unmatched.\n")
+			return out.String()
+		}
 		if command == "external-candidates" {
 			var args externalCandidatesCLIArgs
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
@@ -488,7 +581,56 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// health check would be a claim its inputs cannot support.
 			var args deploymentStatusArgs
 			writeFlagHelp(&out, deploymentStatusFlagSet(&args), command, nil)
-			fmt.Fprintf(&out, "\nthe read is derived: it joins the durable run, the environment declaration and\nthe routing between them, and writes nothing. A ready action that resolves to no\nexecutor, or to more than one, is reported as a configuration defect rather than\na failed deployment: nothing ran and the fix is in the declaration.\n\nwith -current the run's last observation is compared with a fresh one, and the\ndifferences are reported one by one. A database or application that disappeared is\ndrift, not 'nothing to compare': comparing only the keys both sides have would call\na removed database unchanged. A run that recorded no observation has no baseline,\nand every facet is reported as unobserved rather than as equal. The comparison\ndoes not decide whether a difference is an incident.\n\nstatus.unchecked names what this read did not verify: whether a bound executor is\nreachable, whether a provider answers, and whether the recorded observation is\nstill current. An exit code of 0 means the declaration and the run were read, not\nthat the environment is healthy; a caller that wants to fail on an unconfigured\nenvironment reads configuration.gaps.\n")
+			fmt.Fprintf(&out, "\nthe read is derived: it joins the durable run, the environment declaration and\nthe routing between them, and writes nothing. A ready action that resolves to no\nexecutor, or to more than one, is reported as a configuration defect rather than\na failed deployment: nothing ran and the fix is in the declaration.\n\nwith -current the run's last observation is compared with a fresh one, and the\ndifferences are reported one by one. A database or application that disappeared is\ndrift, not 'nothing to compare': comparing only the keys both sides have would call\na removed database unchanged. A run that recorded no observation has no baseline,\nand every facet is reported as unobserved rather than as equal. The comparison\ndoes not decide whether a difference is an incident.\n\nthe same read derives remediation candidates from the run's own declared command\nactions: a candidate exists only when the run's plan declares a command whose target\nmatches what the run recorded. No inverse action, database creation, or action the\nrun never declared is invented; every other difference is reported as notDerived\nwith the declaration fact that leaves it without a candidate. A candidate is a\nproposal, not a dispatch: nothing is executed or authorized, and whether an executor\nwould treat the run's idempotency key as a new attempt is not established.\n\nstatus.unchecked names what this read did not verify: whether a bound executor is\nreachable, whether a provider answers, and whether the recorded observation is\nstill current. An exit code of 0 means the declaration and the run were read, not\nthat the environment is healthy; a caller that wants to fail on an unconfigured\nenvironment reads configuration.gaps.\n\nwith -plugin-lock the run's pinned plugin lock and runtime policy are compared with\nthe fingerprints the current declaration resolves. A moved pin makes the run's\ncontinuation refused by the deployment commands, so a would-be dispatch, reconcile\nor resume step becomes start-new-run: a new run under the current declaration is\nthe next explicit decision. Recovery steps are not overridden because a recovery\nrun may bind another implementation set. pinRemediation states one candidate (start\na new deployment run) or the fact that leaves a difference without one; the read\nstarts and resumes nothing, and a matching pin is not permission to resume.\n")
+			return out.String()
+		}
+		if command == "artifact-status" {
+			// artifact-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose says
+			// what the comparison can and cannot establish, because a matching
+			// manifest is not a publication and not a consumer read.
+			var args artifactStatusArgs
+			writeFlagHelp(&out, artifactStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it derives the current artifact set from the Workspace,\nreads the manifest a previous `tei artifacts -out` wrote, and states the differences.\nA published artifact whose file is missing or whose bytes differ is named; a file\nthe current derivation does not name is named too. It writes nothing and publishes\nnothing.\n\nthe same read derives one repair candidate, republishing the current set, only when\nthe current derivation recorded no consistency findings, its manifest is complete,\nand no two artifacts want the same output file name. Every other difference names\nthe current-set fact that blocks republishing. A candidate is a proposal: it is not\nauthorization, and a successful publish is not verified here.\n\ncomparison.note and remediation.unchecked name what the read did not establish:\nwhether a consumer serves the published directory, whether files a consumer already\ncopied were updated, and whether republishing succeeds. Status `current` means the\ncompared sets agree, not that the publication or its consumers are healthy.\n")
+			return out.String()
+		}
+		if command == "plugin-lock-status" {
+			// plugin-lock-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose says what
+			// the comparison cannot establish, because a matching lock is not a
+			// host state observation.
+			var args pluginLockStatusArgs
+			writeFlagHelp(&out, pluginLockStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it compares a recorded Plugin Lock with the selection the\ncurrent declaration resolves to for one environment. The current side uses the\nsame scoped resolution that issues locks, so the comparison and lock issuance\nagree about what the declaration selects. It issues no lock, load no plugin, and\nwrites nothing.\n\nthe same read derives one repair candidate, issuing a new lock, only when the current\ndeclaration resolves. Every other difference names why a lock issued now would\nrecord no current pins. A candidate is a proposal: it is not authorization, and\nissuing a lock writes a configuration that is not verified here.\n\nstatus `current` means the lock and the current selection agree, not that a host\nloaded or enabled the pins. unchecked names what the read did not establish: host\nloading, package existence, and whether a deployment run pinned to the old lock\nwould accept a new one.\n")
+			return out.String()
+		}
+		if command == "lifecycle-status" {
+			// lifecycle-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. The prose states
+			// that the read rolls the domains up and does not run them periodically.
+			var args lifecycleStatusArgs
+			writeFlagHelp(&out, lifecycleStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read runs only the lifecycle domains whose inputs are all supplied:\ndeployment (with -environment, optionally -run/-current/-plugin-lock), artifact\n(with -application and -published), plugin lock (with -environment and\n-plugin-lock), configuration settings (with -values) and design source (with\n-recorded). Domains whose inputs are missing are listed in notChecked with the\nmissing input, not called current.\n\nthe rolled-up status is current only when at least one domain ran and every\ndomain that ran is current; any stale or unresolved domain makes it stale. Each\ndomain keeps its own note and unchecked list, and its detail is carried in the\nresponse. This read does not run the domains periodically, does not persist the\nresult, and does not establish that the observations describe the same moment.\n\n-fail-on-stale makes the command exit 3 when the rolled-up status is not current,\nfor a periodic job; the response remains a successful read (ok true).\n")
+			return out.String()
+		}
+		if command == "source-status" {
+			// source-status parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose says what the
+			// comparison cannot establish: a stale snapshot is not an incident
+			// and a current one is not a consumer's read of the current bytes.
+			var args sourceStatusArgs
+			writeFlagHelp(&out, sourceStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it compares a recorded Source Index with the Workspace's\ncurrent managed Source bytes. The recorded side is the envelope `tei source-index`\nwrote, or its result object. Per-file byte fingerprints are compared by path;\nadded, removed and changed Sources are named one by one. It writes no record and\nre-indexes nothing for a consumer.\n\nwhen the recorded snapshot names another Workspace, the read reports that instead\nof comparing files across Workspaces: comparing a snapshot of one Workspace with\nanother's Sources would call every difference between them a change of one. A\nsnapshot that names no Workspace is compared by file, and the read says the\nbelonging was not established.\n\nthe same read derives one candidate action, refreshing the recorded Source Index,\nfor each file difference; a Workspace mismatch yields no action about this\nWorkspace's Sources. A candidate is a proposal: this read does not refresh the\nrecord, and a refreshed snapshot is not evidence that a consumer used it.\n")
+			return out.String()
+		}
+		if command == "settings-status" {
+			// settings-status parses its own FlagSet, so the listing is derived
+			// from the same FlagSet that parses the arguments. A CLI process's own
+			// environment is not the deployed application's configuration, so the
+			// deployment side is a file the caller observed.
+			var args settingsStatusArgs
+			writeFlagHelp(&out, settingsStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read runs the same startup settings check the generated application runs\n(internal/settingstartup), against a deployment configuration the caller observed\nand named by -values. It does not read the CLI process's environment, does not\nspeak to the deployment, and does not start the application.\n\nfor every finding the read proposes one candidate action (provide a required\nsetting, deliver a secret through an allowed channel, fix a duplicate declaration,\nor remove/declare an undeclared value), or names why no action can be derived when\nthe declaration itself could not be checked. The candidates are actions for the\ndeployment owner or the declaration's owner; this read changes neither.\n\nvalues are never echoed: the observation is read to know which names are stated,\nand the text is not carried into the check, the report or a diagnostic. status\n`resolved` means the check passed for the observed configuration, not that the\ndeployment is healthy or that the application started.\n")
 			return out.String()
 		}
 		if command == "business-procedure" {
@@ -498,6 +640,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			var args businessProcedureArgs
 			writeFlagHelp(&out, businessProcedureFlagSet(&args), command, nil)
 			fmt.Fprintf(&out, "\nthe projection is read-only. A manual step is kept with its actor and\ninstruction, a business trigger is not an automatic run, approval and\nrejection are separate branches, and a Function reference that does not\nreach exactly one declared target is reported, never guessed.\n")
+			return out.String()
+		}
+		if command == "migration-apply" {
+			// migration-apply parses its own FlagSet, and #7802 added -workspace
+			// and -version to it for applying a migration the Workspace declares.
+			// The listing is derived from the same FlagSet that parses the
+			// arguments, so a flag added to the grammar cannot be missing from
+			// -h (the shared fallback map below was written before them).
+			writeFlagHelp(&out, fs, command, nil)
+			fmt.Fprintf(&out, "\napplying a migration is a write: -confirm must name the database, and -dsn is required with -apply.\nA run with neither -plan nor -workspace with -version only reports what it would do.\n")
 			return out.String()
 		}
 		if strings.HasPrefix(command, "three-element") {
@@ -592,12 +744,17 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 var sharedFlagNamesForDispatch = map[string][]string{
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
-	"application-screen":                {"application", "out", "workspace"},
+	"application-screen":                {"application", "command-base", "out", "workspace"},
 	"artifacts":                         {"application", "check", "out", "verification-output", "workspace"},
+	"change-classification":             {"actual", "desired", "observation"},
 	"consumer-impact":                   {"database", "deployment", "version"},
 	"data-linkage":                      {"application", "out", "workspace"},
 	"database-compatibility":            {"application", "deployment", "state"},
-	"database-reconcile":                {"actual", "database", "history", "history-dsn", "provider"},
+	"database-reconcile":                {"actual", "database", "history", "history-dsn", "observation", "provider"},
+	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
+	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
+	"db-callables":                      {"catalog-schema", "check-declarations", "out", "workspace"},
+	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "records-dir", "samples", "workload-digest", "workspace"},
 	"dbcheck":                           {"dsn"},
 	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
@@ -620,7 +777,6 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
-	"migration-apply":                   {"allow-destructive", "apply", "confirm", "dsn", "plan"},
 	"migration-fingerprint":             {"database", "version"},
 	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
 	"observed-index":                    {"analysis", "plan", "schema"},
@@ -631,16 +787,20 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
 	"operation-form":                    {"application", "operation", "out", "workspace"},
 	"operations":                        {"application", "out", "workspace"},
+	"operations-manual":                 {"root", "workspace", "governance-workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
-	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version"},
+	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version", "workspace", "write-version"},
 	"provider-capabilities":             {"out"},
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"application", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
-	"validate":                          {},
-	"workbench-model":                   {"analysis", "plan", "schema"},
+	// test-cases parses its own FlagSet before the shared flags, so it reads
+	// none of them.
+	"test-cases":      {},
+	"validate":        {},
+	"workbench-model": {"analysis", "plan", "schema"},
 }

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "tei.reference.planning-cpm-input/v0",
+  "timeUnit": "day",
+  "tasks": [
+    { "id": "A", "title": "requirements sign-off", "duration": 2 },
+    { "id": "B", "title": "build the reader", "duration": 3 },
+    { "id": "C", "title": "build the screen", "duration": 4 },
+    { "id": "D", "title": "end-to-end rehearsal", "duration": 2 }
+  ],
+  "dependencies": [
+    { "from": "A", "to": "B" },
+    { "from": "B", "to": "D" },
+    { "from": "D", "to": "A" },
+    { "from": "A", "to": "C" }
+  ]
+}

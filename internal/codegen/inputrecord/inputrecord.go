@@ -99,6 +99,9 @@ func FromLoadWithObservation(loaded workspace.Result, opts Options) (record.Inpu
 		input.Rule = observation.Rules[0]
 	} else {
 		input.Schema = record.InputRecordSchemaV2
+		if opts.Target.Reader != "" {
+			input.Schema = record.InputRecordSchemaV3
+		}
 		input.Rules = observation.Rules
 	}
 	validated, err := record.NewInputRecord(input)
@@ -127,9 +130,6 @@ func ObserveRules(loaded workspace.Result, root string, ids []string) (Workspace
 	}
 	if len(ids) == 0 {
 		return WorkspaceObservation{}, fmt.Errorf("input record needs at least one lowered rule")
-	}
-	if len(loaded.Imports) != 0 {
-		return WorkspaceObservation{}, fmt.Errorf("input record cannot observe a Workspace with imports; its provider bytes are not part of this Load")
 	}
 	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
 	if err != nil {

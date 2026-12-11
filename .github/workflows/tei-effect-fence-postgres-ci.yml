@@ -179,6 +179,37 @@ jobs:
             exit 1
           fi
 
+      - name: 生成画面のフォーム投稿を実ブラウザで観測（U8）
+        if: ${{ !cancelled() && steps.source_check.outcome == 'success' && steps.setup_go.outcome == 'success' }}
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          TEI_MDP_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_mdp_e2e?sslmode=disable
+          TEI_MDP_PG_CONFIRM_ISOLATED: tei_mdp_e2e
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          command -v google-chrome
+          export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/u8-screen-playwright"
+          node --check tools/reference-browse-read-dom/screen_command_dom.mjs
+          npm install --prefix "$TEI_PLAYWRIGHT_ROOT" \
+            --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
+            playwright-core@1.56.1
+          test -f "$TEI_PLAYWRIGHT_ROOT/node_modules/playwright-core/index.mjs"
+          export TEI_TEST_BROWSER=google-chrome
+          log="$RUNNER_TEMP/u8-screen-browser-go-test.log"
+          go test -count=1 -v -timeout 10m \
+            -run '^TestGeneratedScreenFormSubmitsInARealBrowser$' \
+            ./reference/model-driven-pattern/verification | tee "$log"
+          grep -Eq '^--- PASS: TestGeneratedScreenFormSubmitsInARealBrowser \(' "$log" || {
+            echo 'the generated form was not driven in a real browser' >&2
+            exit 1
+          }
+          if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo 'unexpected SKIP or FAIL in the U8 screen browser test' >&2
+            exit 1
+          fi
+
       - name: 検証後の変更を拒否
         if: always()
         shell: bash

@@ -68,7 +68,8 @@ END $f$;
 CREATE OR REPLACE FUNCTION ` + s + `.apply_owner_effect(
   p_application text, p_resource text, p_expected bigint, p_payload bytea, p_operation text)
 RETURNS bigint LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $f$
-DECLARE v_doc jsonb; v_course bigint; v_name text; v_expected_name text; v_rows jsonb; v_row jsonb;
+DECLARE v_doc jsonb; v_course bigint; v_name text;
+  v_current_digest text; v_expected_name text; v_rows jsonb; v_row jsonb;
 BEGIN
   BEGIN
     v_doc := convert_from(p_payload,'UTF8')::jsonb;
@@ -83,6 +84,17 @@ BEGIN
   UPDATE public.school_courses SET course_name = v_name
     WHERE course_id = v_course AND course_name = v_expected_name;
   IF NOT FOUND THEN RETURN -1; END IF;
+  IF COALESCE(v_doc->>'expectedDetailDigest', '') <> '' THEN
+    SELECT COALESCE(md5(string_agg(t.row_text, '|' ORDER BY t.student_id, t.enrollment_id)), 'empty')
+      INTO v_current_digest
+      FROM (SELECT enrollment_id, student_id,
+                   enrollment_id::text || ':' || student_id::text || ':' || grade::text || ':' || status AS row_text
+              FROM public.school_enrollments WHERE course_id = v_course
+              FOR UPDATE) AS t;
+    IF v_current_digest <> v_doc->>'expectedDetailDigest' THEN
+      RETURN 0;
+    END IF;
+  END IF;
   DELETE FROM public.school_enrollments WHERE course_id = v_course;
   FOR v_row IN SELECT * FROM jsonb_array_elements(v_rows) LOOP
     INSERT INTO public.school_enrollments (enrollment_id, course_id, student_id, grade, status)
@@ -124,8 +136,12 @@ func aggregatePayload(request saveEnrollmentsRequest) ([]byte, error) {
 		CourseID     int64  `json:"courseId"`
 		ExpectedName string `json:"expectedName"`
 		NewName      string `json:"newName"`
-		Enrollments  []row  `json:"enrollments"`
-	}{request.CourseID, request.ExpectedName, request.NewName, rows})
+		// ExpectedDetailDigest carries the digest the caller read, so the owner's
+		// routine can compare the set it is about to replace. Empty means the
+		// capability declares no digest guard for this save.
+		ExpectedDetailDigest string `json:"expectedDetailDigest,omitempty"`
+		Enrollments          []row  `json:"enrollments"`
+	}{request.CourseID, request.ExpectedName, request.NewName, request.ExpectedDetailDigest, rows})
 }
 
 var aggregateSpec = submit.Spec{Application: "roster", Capability: "school.enrollment.save_all"}

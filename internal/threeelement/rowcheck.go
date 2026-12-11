@@ -263,6 +263,83 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 	}
 	sort.Strings(out.NullsInNonNullable)
 
+	// A relation's own rows, when the set carries them. Each value a relation row stores
+	// must exist in the source element's rows for that attribute. Without the source rows
+	// the finding is not-evaluable, because an absent source set settles nothing.
+	if len(dataset.RelationRows) > 0 {
+		sourceRows := map[string][]GeneratedRow{}
+		for _, row := range dataset.Rows {
+			sourceRows[row.DataID] = append(sourceRows[row.DataID], row)
+		}
+		known := map[string]map[string]map[string]bool{}
+		for dataID, rows := range sourceRows {
+			perAttribute := map[string]map[string]bool{}
+			for _, row := range rows {
+				for _, value := range row.Values {
+					if perAttribute[value.Attribute] == nil {
+						perAttribute[value.Attribute] = map[string]bool{}
+					}
+					perAttribute[value.Attribute][value.Value] = true
+				}
+			}
+			known[dataID] = perAttribute
+		}
+
+		groups := map[string][]RelationRow{}
+		order := []string{}
+		for _, row := range dataset.RelationRows {
+			key := row.DataID + "|" + row.RelationID
+			if _, seen := groups[key]; !seen {
+				order = append(order, key)
+			}
+			groups[key] = append(groups[key], row)
+		}
+
+		for _, key := range order {
+			group := groups[key]
+			first := group[0]
+			missing := []int{}
+			missingValue := ""
+			for _, row := range group {
+				for _, value := range row.Values {
+					values, present := known[first.DataID][value.Attribute]
+					if !present || len(values) == 0 {
+						continue
+					}
+					if values[value.Value] {
+						continue
+					}
+					missing = append(missing, row.Index)
+					if missingValue == "" {
+						missingValue = value.Attribute + "=" + value.Value
+					}
+					break
+				}
+			}
+
+			verdict := RowVerdictSatisfied
+			switch {
+			case len(known[first.DataID]) == 0:
+				// The set carries no rows for the source element, so no value could be
+				// resolved. Saying satisfied would claim the relation resolves without
+				// having looked.
+				verdict = RowVerdictNotEvaluable
+				missing = nil
+				missingValue = ""
+			case len(missing) > 0:
+				verdict = RowVerdictViolated
+			}
+			out.Findings = append(out.Findings, RowFinding{
+				DataID:     first.DataID,
+				Obligation: ObligationRelationStorageResolves,
+				Verdict:    verdict,
+				Rows:       missing,
+				KeyValue:   missingValue,
+				Detail:     "every value a relation row stores must exist in the source element's rows",
+			})
+		}
+	}
+
 	data, _, _ := model.Index()
 	ids := make([]string, 0, len(data))
 	for id := range data {
@@ -334,6 +411,74 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 			findingFor(id, ObligationKeyUnique, rows, duplicates, duplicateValue,
 				"no two rows may share the declared key"),
 		)
+
+		// The constraints the model declares unique besides the key. Each is judged on its
+		// own attribute set, because a source can require uniqueness on a column that is
+		// not the primary key and the key check would never look at it.
+		for _, constraint := range element.UniqueConstraints {
+			attributes := constraint.Attributes
+			if len(attributes) == 0 {
+				continue
+			}
+			constraintDuplicates := []int{}
+			constraintSeen := map[string]int{}
+			constraintValue := ""
+			for _, row := range rows {
+				tuple := tupleOf(row, attributes)
+				if first, ok := constraintSeen[tuple]; ok {
+					constraintDuplicates = append(constraintDuplicates, first, row.Index)
+					if constraintValue == "" {
+						constraintValue = tupleDisplayOf(row, attributes)
+					}
+					continue
+				}
+				constraintSeen[tuple] = row.Index
+			}
+			out.Findings = append(out.Findings,
+				findingFor(id, ObligationUniqueConstraint, rows,
+					dedupeInts(constraintDuplicates), constraintValue,
+					"no two rows may share the declared unique attributes"))
+		}
+
+		// The declared references. A reference is resolved against the target element's
+		// rows, so it can only be judged when this set carries rows for the target. When it
+		// does not, the finding is not-evaluable rather than satisfied: an absent parent set
+		// settles nothing, and reporting it as satisfied would claim the references resolve
+		// without having looked.
+		for _, reference := range element.ForeignKeys {
+			if len(reference.Attributes) == 0 || len(reference.TargetAttributes) == 0 {
+				continue
+			}
+			parentRows := rowsByData[reference.TargetDataID]
+			if len(parentRows) == 0 {
+				out.Findings = append(out.Findings, RowFinding{
+					DataID: id, Obligation: ObligationForeignKeyResolves,
+					Verdict: RowVerdictNotEvaluable,
+					Detail: fmt.Sprintf("the set carries no row for %s, so the reference cannot be resolved",
+						reference.TargetDataID),
+				})
+				continue
+			}
+			parents := map[string]bool{}
+			for _, parent := range parentRows {
+				parents[tupleOf(parent, reference.TargetAttributes)] = true
+			}
+			missing := []int{}
+			missingValue := ""
+			for _, row := range rows {
+				tuple := tupleOf(row, reference.Attributes)
+				if parents[tuple] {
+					continue
+				}
+				missing = append(missing, row.Index)
+				if missingValue == "" {
+					missingValue = tupleDisplayOf(row, reference.Attributes)
+				}
+			}
+			out.Findings = append(out.Findings,
+				findingFor(id, ObligationForeignKeyResolves, rows, missing, missingValue,
+					fmt.Sprintf("every declared reference must exist in %s", reference.TargetDataID)))
+		}
 		// An empty row list settles nothing: neither obligation is satisfied by
 		// having no rows to check.
 		if len(rows) == 0 {
@@ -509,4 +654,25 @@ func valueReadsAsType(value, declaredType string) bool {
 	// A type the vocabulary does not publish has no shape to check against, so the
 	// value is not called a mismatch on a guess.
 	return true
+}
+
+// tupleOf builds the comparison tuple for one row over the given attributes, so a declared
+// unique constraint can be judged without reusing the key's tuple.
+func tupleOf(row GeneratedRow, attributes []string) string {
+	var builder strings.Builder
+	for _, attribute := range attributes {
+		builder.WriteString(rowValue(row, attribute))
+		builder.WriteString("\x00")
+	}
+	return builder.String()
+}
+
+// tupleDisplayOf renders the tuple for a reader, naming each attribute, so "rows 0 and 1
+// collide" also says on what.
+func tupleDisplayOf(row GeneratedRow, attributes []string) string {
+	parts := make([]string, 0, len(attributes))
+	for _, attribute := range attributes {
+		parts = append(parts, attribute+"="+rowValue(row, attribute))
+	}
+	return strings.Join(parts, ",")
 }

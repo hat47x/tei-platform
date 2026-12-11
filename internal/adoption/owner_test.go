@@ -26,10 +26,12 @@ func TestEveryActionableStepNamesAnOwner(t *testing.T) {
 		),
 		// model-table: nothing accepted.
 		"model-table": adoption.Build(emptyWorld(), schemaWithSingleTable("orders", "id")),
-		// reconcile-mapping: declared columns disagree with the catalog.
+		// reconcile-mapping: the Mapping declares a column the catalog does not
+		// have (#6964 C2: drift is that direction; an extra observed column is
+		// a fact, not drift).
 		"reconcile-mapping": adoption.Build(
 			worldWithMappedData("public_orders", "public.orders", "id"),
-			schemaWithSingleTable("orders", "id", "extra"),
+			schemaWithSingleTable("orders", "extra"),
 		),
 		// map-data: accepted Data with no mapping.
 		"map-data": adoption.Build(

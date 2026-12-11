@@ -2,6 +2,26 @@
 
 この文書では、TEIを取得して動作を確認するまでの手順を説明します。設計の考え方から知りたい場合は、[はじめてTEIを知る方へ](for-readers.md)を参照してください。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [前提](#前提)
+- [最初の小さな作業領域から始める](#最初の小さな作業領域から始める)
+- [コマンドラインを生成AIや自動化から使う](#コマンドラインを生成aiや自動化から使う)
+- [1. テスト](#1-テスト)
+- [2. 参照用ワークスペースを検証する](#2-参照用ワークスペースを検証する)
+- [3. 正規化した全体モデルを見る](#3-正規化した全体モデルを見る)
+- [4. 入力元索引で定義元を確認する](#4-入力元索引で定義元を確認する)
+- [5. 拡張機能の固定情報と実行計画](#5-拡張機能の固定情報と実行計画)
+- [6. 配備の参照経路](#6-配備の参照経路)
+- [7. 外部プロセスとして動くプラグインの参照例](#7-外部プロセスとして動くプラグインの参照例)
+- [8. PostgreSQLで期待状態と実際の状態を比較する](#8-postgresqlで期待状態と実際の状態を比較する)
+- [9. 実行中のプロセスを別の実行環境から引き継ぐ例](#9-実行中のプロセスを別の実行環境から引き継ぐ例)
+- [10. 三要素分析モデルを読み取り専用で検査する](#10-三要素分析モデルを読み取り専用で検査する)
+- [11. コードを読む順番](#11-コードを読む順番)
+- [注意](#注意)
+
 ## 前提
 
 TEIは現在、設計上の境界をGoのコードで検証している段階です。この文書では完成した画面製品の操作ではなく、参照実装を使った動作確認を説明します。
@@ -113,7 +133,7 @@ snake_caseへの変換は、大文字の前に`_`を置き、`-`・空白・連�
 go run ./cmd/tei commands
 ```
 
-結果を記録して後から再現できるようにするには、使った`tei`の識別も一緒に残します。`go build`で作った実行ファイルに対して次を実行すると、埋め込まれたコミット（`vcsRevision`）、未コミット変更の有無（`vcsModified`）、Goのバージョン、OSとCPUの種類が返ります。
+結果を記録して後から再現できるようにするには、使った`tei`の識別も一緒に残します。`go build`で作った実行ファイルに対して次を実行すると、埋め込まれたコミット（`vcsRevision`）、未コミット変更の有無（`vcsModified`）、Goのバージョン、OSとCPUの種類が返ります。`-json`の応答は`schemaVersion`・`ok`・`result`を持つJSONの封筒で、これらの識別は`result`の中にあります（応答の版は`tei.cli.version/v1`、識別の記録形式の版は`result.schemaVersion`の`tei.cli.version/v0`）。`-json`を指定しない場合は、識別をテキストで表示します。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -131,7 +151,7 @@ go build -buildvcs=false \
 ./tei version -json
 ```
 
-この場合、`source`は`ldflags`になり、値は`vcsRevision`ではなく`declaredRevision`へ入ります。`declaredRevision`は**buildした側の自己申告**で、実行物がそのcommitのsourceから作られたことを証明するものではありません。toolchainの`vcsRevision`がある場合は、より強い証拠として`source`は`build-info`のままです（両方を持つ場合も`declaredRevision`は残ります）。注入しないbuildは、従来どおり`source`が`unavailable`になります。
+この場合、`result.source`は`ldflags`になり、値は`result.vcsRevision`ではなく`result.declaredRevision`へ入ります。`declaredRevision`は**buildした側の自己申告**で、実行物がそのcommitのsourceから作られたことを証明するものではありません。toolchainの`vcsRevision`がある場合は、より強い証拠として`source`は`build-info`のままです（両方を持つ場合も`declaredRevision`は残ります）。注入しないbuildは、従来どおり`source`が`unavailable`になります。
 
 モデルや定義の整合性を調べる場合、生成AIなどの呼出し元は次のようにJSON形式の診断結果を取得できます。
 
@@ -319,7 +339,7 @@ go run ./cmd/tei world \
 
 正本となる全体モデルには、入力ファイルの場所を含めません。元ファイルの場所は、次に説明する入力元索引で確認します。
 
-## 3.5 少量の宣言がどこまで機能になっているかを見る
+### 3.5 少量の宣言がどこまで機能になっているかを見る
 
 ```bash
 go run ./cmd/tei recipes \
@@ -338,6 +358,10 @@ go run ./cmd/tei recipes \
 `state` は導出の読みであって実行許可ではありません。絞った報告（`-application`）の `rank` はフィルタの範囲内の数であり、そのことを `basis` が述べます。
 
 `reference/workspace` の `order_entry` では、`sales.order` と `sales.order_line` が `usable` になり、`order_entry.submit_order`（Capabilityが効果を宣言していないcommand）が `capability-without-effect` として `unreached` に現れます。
+
+`-application` を付けない**Workspace 全体**の読みでは、この Workspace は未解決3件・提案2件・衝突2件を返します（実測 2026-12-11、規則v7）。rank 1 の提案は `customer.customer` の persistence（where: `master_data`）で、`order_entry` と `repair_intake` の**二つの Application の宣言を同時に**解消します。
+
+その提案が名指す宣言を一枚（`databases/master-data/persistence/customer.tei`）足すと、読みは次のように変わります — 構成 2→4、未解決 3→1、提案 2→1、`customer.customer` が二つの Application で `usable`（各 `list`・`read`）。**衝突2件は報告のままで、宣言は衝突を選ばない**。実測の記録は[手順書が使う Workspace で、一つの宣言が何を買うかの実測](../plan/evidence/RECIPES_JOURNEY_WORKSPACE_DELTA_2026-12-11/README.md)にあります。宣言を足す操作（Recipeの適用）は本投影の担当ではありません。
 
 設計と境界の詳細は [標準Recipeの構成状態](../plan/design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) を参照してください。
 ## 4. 入力元索引で定義元を確認する
@@ -395,6 +419,25 @@ go run ./cmd/tei plugin-runtime-plan \
 `plugin-lock`は結果をJSON envelopeで返します。`-plugin-lock`は、その envelope をそのまま受け付けます（内側の`result`だけを渡しても同じ結果になります）。`-environment production`を指定したLockはproductionだけを対象とし、別の環境には使えません。この指定を省略した従来の操作は全環境のLockを作ります。どちらの場合もWorkspace全体の検証は省略されず、Lockの作成・選択は実行権限や成果物バイト列の検証ではありません。
 
 リポジトリに保存した参照用プラグインの実装固定情報についても、作業領域から再生成して一致することを自動検査で確認しています。
+
+Workspaceに全環境のLockを保存するには、`plugin-lock` に `-out <workspace>/.tei/plugin-lock.json` を指定します。更新中は同じWorkspaceへの別の更新が拒否されます。まず先行する更新が終わってから再試行してください。
+
+更新処理が異常終了して `.tei/.plugin-lock-update` が残った場合は、そのWorkspaceに対する更新処理がすべて終了していることを確認します。予約内に作業途中の `.tei/.plugin-lock-update/plugin-lock.json` があれば削除し、空になった `.tei/.plugin-lock-update` を削除してから同じコマンドを再試行してください。直前に保存された `.tei/plugin-lock.json` はそのまま使います。
+
+### コード生成に使う実行物を固定する
+
+`-pin-generator`を付けた`plugin-lock -out`は、指定した生成器の実行物をOSとCPUアーキテクチャの組み合わせごとに登録します。このとき、Workspaceの全環境でRuntimeが使うプラグインを原文から選び直します。選択したプラグインの版や定義、成果物が変わると、以前のビルド計画の指紋は引き継ぎません。登録後は`.tei/plugin-lock.json`の差分を確認し、意図した変更だけが含まれていることを確かめてください。
+
+Linuxでは、ビルド済みの同じ `tei` 実行物でピンの登録と生成を行います。以下は、手元の `./workspace` で Go の生成器を固定する例です。
+
+```bash
+tei plugin-lock -workspace ./workspace -out ./workspace/.tei/plugin-lock.json -pin-generator go
+tei target -target go -workspace ./workspace -out ./generated-go
+```
+
+C99では両方のコマンドで `go` の代わりに `c` を指定します。生成時に一致した実行物のピンは、出力先の `input-record.json` の `externalInputs` に記録されます。実行物の照合が必須の発行では、CIで期待するピンがこの記録に入っていることまで確認します。
+
+共有Workspaceでピンを登録する前に、Runtime計画を読むCLIと、生成前にピンを照合するCLIの両方を更新してください。C99で試作用の `-generator-lock` を利用している場合は、信頼済みの実行物を共有ロックに登録し、共有ロックによる生成と記録を確認してから、定常手順を共有ロックへ切り替えます。
 
 ## 6. 配備の参照経路
 
@@ -462,9 +505,10 @@ go run ./examples/runtime-reattach
 
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
-| `check-rows` | `-model`（任意で `-rows` / `-rows-file`） | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `check-rows` | `-model`（任意で `-rows` / `-rows-file` / `-rows-dsn`） / `-persist` / `-db-limit` | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `persistence` | `-model`（任意で `-persist`） | モデルが宣言した永続化写像（Data の `table`・属性の `column`）を返し、宣言の無い要素を `unmappedData` として名指す。**宣言が無い要素は読めない**（識別子からテーブル名を作らない）。同じテーブル・同じ列を二つが主張する曖昧さは `problems` に両方を返す。**データベースは読まない**（`notCovered` が述べる） |
 | `test-data` | `-model`（任意で `-rows`） | 宣言された型だけから作る候補行（値域・書式・属性間規則は `notCovered`） |
-| `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
+| `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） / `-rows-dsn` / `-persist` / `-db-limit` | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
 | `diagnose-progress` | `-before` `-after` | 編集で診断がどう変わったか（fixed・remaining・introduced を宣言ごとに名指す） |
 | `diagnose` | `-model` | 各診断の対象宣言の種別と、次に見る欄（修正の証明ではない） |
 | `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
@@ -476,7 +520,7 @@ go run ./examples/runtime-reattach
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
 | `obligation-regression` | `-before` `-after`（任意で `-gate`） | 二つのモデルで検証義務がどう変わったか（追加・削除・状態変化を宣言ごとに名指す） |
 | `obligations` | `-model` | そのモデルが課す検証義務の候補（由来の宣言・出所・状態つき）。値域・件数上下限・二宣言の組合せ・実行時状態は `notCovered` |
-| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する** |
+| `merge` | `-base` `-ours` `-theirs` または `-inputs` DIR（**どちらかが必須**。両方の指定は拒否。任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する**。`-inputs DIR` は `base.json`／`ours.json`／`theirs.json` を置いたdirectoryから三側を解決する（片方だけ欠ければ `INPUT_RESOLUTION_FAILED` で拒否し、勝手に補わない） |
 | `merge-currentness` | `-proposal` `-base` `-ours` `-theirs` | 保存したマージ提案が、いまの三文書の上の提案かどうか（`current`／`stale`と動いた側。**判定は読み取り専用で、書き込み資格でも受理でもない**） |
 | `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（`references`／`referenced-by` の両方向）。**宣言された参照を1段だけ返し、推移閉包ではない**。**辺はEffectの見積もりではなく、「その編集が何を壊すか」も言わない**。対象外は `notCovered`（`transitive-dependencies`・`runtime-consumers`・`source-references`・`owner-acceptance`） |
 | `review-aggregate` | `-merge`（任意で `-review` を複数） | 競合した識別子への複数レビューの集約（一致は提案。競合は解かない） |
@@ -486,6 +530,38 @@ go run ./examples/runtime-reattach
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
+
+### 合意したレビューを受理入力へ渡す
+
+`review-resolve` が返すのは**候補モデル（提案）**であり、受理入力ではありません。受理境界（`tools/reference-shared-acceptance`）へ渡すには、次の写しを使います。
+
+```bash
+go run ./tools/reference-shared-acceptance map-resolution \
+  -workspace DIR \
+  -declaration FILE \
+  -merge-proposal FILE -aggregation FILE -resolution FILE -base-model FILE
+```
+
+- **`-declaration` は呼び手の宣言**です（workspace版・base モデルの指紋・namespace・追加Dataごとのplacement）。写す側は版を推測しません。base の指紋は提案の記録と照合し、一致しなければ拒否します。対応そのものは「base-fingerprint-only を検証した」と artifact Evidence に記録します。
+- `Operation`（14種）で表せない差分が1件でもあれば**候補を出さず**、`inexpressible`（category・id・reason）を終了コード1で返します。部分的な候補は作りません。
+- 出た候補は `review` → `accept` にそのまま渡せます。**受理は既存の契約のままで、この写しは受理しません。**
+- 入出力の全欄は `tools/reference-shared-acceptance/README.md` が正本です。
+
+### 規程・手順のWorkspaceを並行編集するとき（経路B）
+
+三要素分析モデル文書ではなく、**Workspaceそのもの（規程・手順・意味宣言）**を複数の人とAIで並行編集するときは、GitのブランチとPR（ADR-0031 の経路B）を使います。Structured Proposal（`merge` → `review-aggregate` → `review-resolve` → `map-resolution` → `accept`）は、**三要素分析モデル文書の差分**を受理入力へ写すための経路で、Workspaceの宣言（`capability`・`effect-rule`・`rule`・`persist` など）を運ぶ語彙はありません。
+
+手順は通常のGitの流れと同じです。
+
+1. Workspaceのコピーでブランチを切り、宣言を編集します。1つの規程変更は複数の宣言にまたがります（例: 属性を足すと、`persist` の列と契約と `rule` がそろって変わる）。それらは**同じコミットにまとめます**。
+2. PRを出し、レビューと必須CIを経て統合します。**基準はGitの木だけで、TEIに版を新設しません。**
+3. 統合後の木を `tei validate -workspace` で検査します。統合の際に、行ベースのマージでは競合しない**意味の競合**（例: 片方のブランチが属性の型を変え、もう片方がその型を前提とする `rule` を足す）が混ざることがあります。`validate` はそれを終了コード1と診断で返します（診断は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` のように、違反した `rule` の識別子と両属性を名指します）。診断の指示に従って統合木を直してから統合を完了します。
+
+この手順は、`tools/sharedacceptance/path_b_semantic_conflict_test.go` が実Workspaceの複製で機械的に再現しています（各ブランチ単独では検証が通り、競合なしにマージでき、統合木だけが診断で失敗する、という実測）。背景と判断は [並行編集設計 §4.5a](../plan/workstreams/SEMANTIC_MERGE_AND_PARALLEL_EDITING_DESIGN_2026-12.md) を参照してください。
+
+```bash
+go run ./cmd/tei validate -workspace examples/regulation-governance
+```
 
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json

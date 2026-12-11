@@ -6,6 +6,30 @@
 - 主担当要求: RQ-031 / RQ-032 / RQ-033
 - 評価目的: 構造の妥当性を肯定するのではなく、意味の再現性・依存解決・Authority分離を破る反例を探す
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 結論](#1-結論)
+- [2. 評価方法](#2-評価方法)
+- [3. A1 — greedy resolverはfalse conflictを作れる](#3-a1--greedy-resolverはfalse-conflictを作れる)
+- [4. A2 — Semantic Interfaceを文字列だけで名乗らせない](#4-a2--semantic-interfaceを文字列だけで名乗らせない)
+- [5. A3 — namespace ownershipをfirst claimantへ与えない](#5-a3--namespace-ownershipをfirst-claimantへ与えない)
+- [6. A4 — exact versionだけではlockにならない](#6-a4--exact-versionだけではlockにならない)
+- [7. A5 — EvaluatorをEnvironmentへ任せるとmeaningが揺れる](#7-a5--evaluatorをenvironmentへ任せるとmeaningが揺れる)
+- [8. A6 — optional contributionからAcceptanceへ逆流できる](#8-a6--optional-contributionからacceptanceへ逆流できる)
+- [9. A7 — Standard Profileも意味に影響する](#9-a7--standard-profileも意味に影響する)
+- [10. A8 — Bridgeは循環を減らすが組合せ爆発を起こせる](#10-a8--bridgeは循環を減らすが組合せ爆発を起こせる)
+- [11. A9 — compatibility levelを第二のversion軸として固定しない](#11-a9--compatibility-levelを第二のversion軸として固定しない)
+- [12. A10 — meaning identityとsupply-chain trustを混ぜない](#12-a10--meaning-identityとsupply-chain-trustを混ぜない)
+- [13. A11 — resolver自体をDoS対象にできる](#13-a11--resolver自体をdos対象にできる)
+- [14. A12 — Extension removalで意味を消してはいけない](#14-a12--extension-removalで意味を消してはいけない)
+- [15. 敵対的評価後の構造](#15-敵対的評価後の構造)
+- [16. Referenceへ追加する敵対的ケース](#16-referenceへ追加する敵対的ケース)
+- [17. A13〜A18 — Plugin化による性能・storage・可搬性の劣化](#17-a13a18--plugin化による性能storage可搬性の劣化)
+- [18. 性能・可搬性を含めた追加Reference条件](#18-性能可搬性を含めた追加reference条件)
+- [19. ADRへ進むための追加条件](#19-adrへ進むための追加条件)
+
 ## 1. 結論
 
 Semantic ExtensionとRuntime Pluginを分離し、Semantic SetをEnvironmentより上流で固定する方向は妥当である。

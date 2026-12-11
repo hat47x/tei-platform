@@ -31,11 +31,39 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: {{.ApplicationID}} <query|command|validate|provenance> ...")
+		return errors.New("usage: {{.ApplicationID}} <query|command|migrate|validate|provenance> ...")
 	}
 	switch strings.ToLower(os.Args[1]) {
 	case "provenance":
 		fmt.Println(ProvenanceMetadata)
+		return nil
+	case "migrate":
+		// The one explicit path that may create a database and apply the
+		// migrations the binary carries. Query, command and validate never
+		// migrate implicitly.
+		cfg, err := loadConfig()
+		if err != nil {
+			return err
+		}
+		db, err := openSQLiteForMigrate(cfg.DSN)
+		if err != nil {
+			return fmt.Errorf("open database for migrate: %w", err)
+		}
+		defer db.Close()
+		if err := db.Ping(); err != nil {
+			return fmt.Errorf("ping database: %w", err)
+		}
+		applied, err := applyMigrations(context.Background(), db)
+		if err != nil {
+			return err
+		}
+		if len(applied) == 0 {
+			fmt.Println("database is up to date")
+			return nil
+		}
+		for _, version := range applied {
+			fmt.Printf("applied %s\n", version)
+		}
 		return nil
 	case "validate":
 		// Pure validation neither requires a database nor authorizes migration.
@@ -56,6 +84,12 @@ func run() error {
 
 		if err := db.Ping(); err != nil {
 			return fmt.Errorf("ping existing database: %w", err)
+		}
+
+		// A migration this binary can apply and this database has not applied
+		// is a state to report, not to paper over: the caller runs migrate.
+		if err := migrateHint(context.Background(), db); err != nil {
+			return err
 		}
 
 		if strings.EqualFold(os.Args[1], "query") {

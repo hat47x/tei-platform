@@ -429,7 +429,7 @@ func verifyDocumentedGuideGoRunWeb(t *testing.T, handbook, root, dsn, browser, f
 		}
 	}
 	script := documentedGuideShellStep(t, handbook,
-		"## 5. Webの画面で同じ答えを見る", "## まだできないこと")
+		"## 補足　参照フォームで認証と一意性を確かめる", "## 6. CLIのコマンドだけで移行を適用する")
 	const publishedListen = "-listen 127.0.0.1:8080"
 	if strings.Count(script, "go run ./tools/reference-first-web-target") != 1 ||
 		strings.Count(script, publishedListen) != 1 ||

@@ -156,9 +156,74 @@ const WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE = Object.freeze({
 // responses.ts and graph.ts keep the blobs the settings pin holds — so only
 // the client source is re-pinned, per the documented new-pin flow.
 export const WORKBENCH_GRAPH_PROJECTION_HEAD = '8ce5db2e9582f6cd32ce84c665ca7501a5cb929a';
-const WORKBENCH_GRAPH_PROJECTION_CLOSURE = Object.freeze({
+// The exact-head commit that qualified the ViewRecipes client revision.
+export const WORKBENCH_VIEW_RECIPES_HEAD = '16f10cbefafbf8800d5525907220f75b8369c917';
+export const WORKBENCH_GRAPH_PROJECTION_CLOSURE = Object.freeze({
   ...WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE,
   'cmd/tei-studio/assets/client.mjs': 'd6efdaa62c202c679faed6da6281b5d3d7f8570b',
+});
+
+// #7800: the same closure with the client source that registers the
+// ViewRecipes read projection. Nothing else moved — main.ts, command.ts,
+// responses.ts and graph.ts keep the blobs the GraphProjection pin holds — so
+// only the client source is re-pinned, per the documented new-pin flow.
+export const WORKBENCH_VIEW_RECIPES_CLOSURE = Object.freeze({
+  ...WORKBENCH_GRAPH_PROJECTION_CLOSURE,
+  'cmd/tei-studio/assets/client.mjs': 'd487f9e444f509e0d79cede6bcb0c7082018a9ad',
+});
+// The settings design view: the client source that registers the
+// SettingsDesignView read projection beside SettingsProjection, the index.html
+// section that hosts the settings table, the package manifest that runs the
+// view's tests, and the main.ts that wires the screen to the client. command,
+// responses and graph are untouched — so the moved sources are re-pinned, per
+// the documented new-pin flow. Measured on feat/studio-settings-owner-mark
+// (the commit that adds the SettingsDesignView bridge method and screen).
+export const WORKBENCH_SETTINGS_DESIGN_VIEW_HEAD = 'fb4eff14a1fcd2a15f5ac25e3ecbaf1d86e2d78a';
+export const WORKBENCH_SETTINGS_DESIGN_VIEW_MAIN_BLOB = '9189052ef9c387f9681554cc16298f2134087612';
+const WORKBENCH_SETTINGS_DESIGN_VIEW_CLOSURE = Object.freeze({
+  ...WORKBENCH_VIEW_RECIPES_CLOSURE,
+  'cmd/tei-studio/assets/client.mjs': '7c977affe448a24658db2c1486e43f76109ef91c',
+});
+
+// #7909: the Workbench section that displays the standard-recipe status
+// (`ViewRecipes`). The section changes index.html and main.ts, and reads the
+// report through presentation.ts, so index.html and presentation.ts are
+// re-pinned and mainBlob carries the section's main.ts — the revision lookup
+// matches the source blob. The client source keeps the bytes the design-view
+// pin holds.
+const WORKBENCH_RECIPES_SECTION_MAIN_BLOB = '5b6913fbbae782d8b9560d3c7f7fb5850bfc82a5';
+export const WORKBENCH_RECIPES_SECTION_HEAD = '252b41ebf3c7a36956f0264973ee4e02daeca703';
+export const WORKBENCH_RECIPES_SECTION_CLOSURE = Object.freeze({
+  ...WORKBENCH_SETTINGS_DESIGN_VIEW_CLOSURE,
+  'reference/tei-studio-workbench/index.html': 'a06ecbe9c10a1263b4cc03e54642a9207fece7c0',
+  'reference/tei-studio-workbench/presentation.ts': '9f8288fa6ced04147ba49da0ff5da5f5c4ae84c5',
+});
+
+// The settings table's section on top of the recipes section: the section's
+// main.ts with the settings wiring added (the loadSettingsDesignView listener
+// and its Client method), and the index.html with the settings table section
+// beside the recipes section. The client, presentation and package keep the
+// bytes the recipes-section pin holds. The newest pin: the current checkout
+// qualifies it as-is.
+export const WORKBENCH_SETTINGS_TABLE_SECTION_MAIN_BLOB = '9189052ef9c387f9681554cc16298f2134087612';
+export const WORKBENCH_SETTINGS_TABLE_SECTION_HEAD = '8b9e520e204b5191fea5463332344efadae58f23';
+export const WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE = Object.freeze({
+  ...WORKBENCH_RECIPES_SECTION_CLOSURE,
+  'reference/tei-studio-workbench/index.html': 'b2eeb7e07462278b08fe3089817aeb03d407e24b',
+  'reference/tei-studio-workbench/package.json': 'e6b4a2bd7b94d85da32aa0f1c3d24107389525ba',
+});
+
+// The recipes section carrying the surface rule v2/v7 fields on top of the
+// settings table section: the section's main.ts renders the replacements,
+// conflicts, gaps and nextStep the rule reports, and presentation.ts reads
+// them (copying the rule's readings, never resolving a conflict). index.html
+// and the client keep the bytes the settings-table pin holds. The newest pin:
+// the current checkout qualifies it as-is.
+export const WORKBENCH_RECIPES_V7_FIELDS_MAIN_BLOB = 'dec9a8c746ff4ceaae599eb1002550ef89bcd371';
+export const WORKBENCH_RECIPES_V7_FIELDS_HEAD = '72b6e6efe0a8c6681f558d5e2ecd63a5895a5ae6';
+export const WORKBENCH_RECIPES_V7_FIELDS_CLOSURE = Object.freeze({
+  ...WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE,
+  'reference/tei-studio-workbench/presentation.ts': '1d801e300f56d3d7da3881bb23a1f6dc27abaf62',
 });
 
 export const WORKBENCH_PINS = Object.freeze([
@@ -276,6 +341,57 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_GRAPH_PROJECTION_CLOSURE}),
+  // ViewRecipes read projection: the same Workbench sources with the client
+  // that names viewRecipes. One derivation, one coverage rank, no grant.
+  Object.freeze({head: WORKBENCH_VIEW_RECIPES_HEAD,
+    mainBlob: WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_VIEW_RECIPES_CLOSURE}),
+  Object.freeze({head: WORKBENCH_SETTINGS_DESIGN_VIEW_HEAD,
+    mainBlob: 'dc0e65554936f41c5e2833412a8016243a1b6099',
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_SETTINGS_DESIGN_VIEW_CLOSURE}),
+  // The recipes-section pin is the newest candidate: the Workbench section
+  // that displays the standard-recipe status. It re-pins index.html and
+  // presentation.ts, and its mainBlob is the section's main.ts; the client
+  // source keeps the bytes the design-view pin holds.
+  Object.freeze({head: WORKBENCH_RECIPES_SECTION_HEAD,
+    mainBlob: WORKBENCH_RECIPES_SECTION_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_RECIPES_SECTION_CLOSURE}),
+  // The settings table's section on top of the recipes section: the section's
+  // main.ts with the settings wiring added, and the index.html with the
+  // settings table section beside the recipes section. The client,
+  // presentation and package keep the bytes the recipes-section pin holds.
+  // The newest pin: the current checkout qualifies it as-is.
+  Object.freeze({head: WORKBENCH_SETTINGS_TABLE_SECTION_HEAD,
+    mainBlob: WORKBENCH_SETTINGS_TABLE_SECTION_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE}),
+  // The recipes v7-fields pin is the newest candidate: the recipes section's
+  // main.ts with the replacements/conflicts/gaps/nextStep rendering added, and
+  // presentation.ts reading those fields (copying the rule's readings, never
+  // resolving a conflict). index.html, the client and package keep the bytes
+  // the settings-table pin holds. The checkout qualifies it as-is.
+  Object.freeze({head: WORKBENCH_RECIPES_V7_FIELDS_HEAD,
+    mainBlob: WORKBENCH_RECIPES_V7_FIELDS_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_RECIPES_V7_FIELDS_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';

@@ -22,20 +22,30 @@ const OperationContractSchemaVersion = "tei.operations.operation-contract/v0"
 // a refusal is reported. It is derived from the same World as the surface, so
 // a consumer (CLI, screen generator, adapter) never needs a second meaning.
 type OperationContract struct {
-	SchemaVersion string          `json:"schemaVersion"`
-	Effect        string          `json:"effect"`
-	Operation     string          `json:"operation"`
-	Kind          string          `json:"kind"`
-	Target        string          `json:"target"`
-	Origin        string          `json:"origin"`
-	Inputs        []ContractField `json:"inputs,omitempty"`
-	Outputs       []ContractField `json:"outputs,omitempty"`
-	BusinessKey   []ContractField `json:"businessKey,omitempty"`
-	Rules         []ContractRule  `json:"rules,omitempty"`
+	SchemaVersion string `json:"schemaVersion"`
+	Effect        string `json:"effect"`
+	Operation     string `json:"operation"`
+	Kind          string `json:"kind"`
+	Target        string `json:"target"`
+	Origin        string `json:"origin"`
+	// OverriddenBy names the declared Pattern that replaced the derived
+	// operation when origin is "overridden". It is copied from the surface so a
+	// consumer can find the authored route without reading the surface.
+	OverriddenBy string          `json:"overriddenBy,omitempty"`
+	Inputs       []ContractField `json:"inputs,omitempty"`
+	Outputs      []ContractField `json:"outputs,omitempty"`
+	BusinessKey  []ContractField `json:"businessKey,omitempty"`
+	Rules        []ContractRule  `json:"rules,omitempty"`
 	// UpdateScope is what an update may change. The surface derives none today,
 	// so the field is present with derived=false instead of absent (an absent
 	// field would read like "everything may change").
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// AttributeContract is the per-attribute half of this contract: for every
+	// attribute the operation takes or may change, the facets derived from the
+	// World (initial value, derivation, required, editable, selection range,
+	// checks and related-row policy). The form, the dialogue channel and the API
+	// projection read this one value, so they cannot disagree about an attribute.
+	AttributeContract *AttributeContract `json:"attributeContract,omitempty"`
 	// DetailSet is the multi-level part of a save_collection operation. It names
 	// the rows the operation replaces and carries the rules that govern them, and
 	// it states plainly when the detail-set guard was not derived. It is absent
@@ -100,7 +110,13 @@ type ContractRule struct {
 	ID        core.CanonicalID `json:"id"`
 	Kind      string           `json:"kind"`
 	Attribute core.CanonicalID `json:"attribute,omitempty"`
-	Relation  core.CanonicalID `json:"relation,omitempty"`
+	// Compared names the second attribute a rule reads, when it declares one
+	// (`not-after`, `required-if`). It is carried so an attribute facet can show
+	// the rule as one this attribute takes part in, not only as one it constrains.
+	Compared core.CanonicalID `json:"compared,omitempty"`
+	// GroupBy names the attribute `no-overlap` groups rows by, when declared.
+	GroupBy  core.CanonicalID `json:"groupBy,omitempty"`
+	Relation core.CanonicalID `json:"relation,omitempty"`
 }
 
 // UpdateScope is what an update may change. Derived=false means the surface
@@ -146,6 +162,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		Kind:          operation.Kind,
 		Target:        operation.Target,
 		Origin:        operation.Origin,
+		OverriddenBy:  operation.OverriddenBy,
 		Concurrency:   operation.Concurrency,
 		Binding:       operation.Binding,
 		Autonomy:      operation.Autonomy,
@@ -157,8 +174,44 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		},
 	}
 
+	// A declared command names a business procedure (a capability), not a data
+	// with a standard operation. It has no derived contract: saying "the data
+	// of the operation target is not declared" would blame the data when the
+	// real reason is that this operation was authored, not derived.
+	if operation.Kind == "command" {
+		return OperationContract{}, &ValidationFailure{
+			Stage: StageLoad,
+			Err: fmt.Errorf(
+				"operation %s is a declared command on capability %s (basis %q); a standard-operation contract is not derived for a declaration with no data effect",
+				operation.ID, operation.Target, operation.Basis,
+			),
+		}
+	}
+	// A declared operation has no derivation to fall back on for its physical
+	// shape. The contract is built from a persistence mapping, so the mapping
+	// must be one the application can actually reach: a mapping in another
+	// database would produce a contract the application cannot execute.
+	if operation.Origin == "declared" && !persistenceReachable(world, applicationID, core.CanonicalID(operation.Target)) {
+		return OperationContract{}, &ValidationFailure{
+			Stage: StageLoad,
+			Err: fmt.Errorf(
+				"operation %s is declared (basis %q) and no persistence mapping for %s is reachable through application %s's database aliases; a standard contract would describe storage the application cannot reach",
+				operation.ID, operation.Basis, operation.Target, applicationID,
+			),
+		}
+	}
+
 	data, mapping, err := dataAndMapping(world, core.CanonicalID(operation.Target))
 	if err != nil {
+		if operation.Origin == "declared" {
+			return OperationContract{}, &ValidationFailure{
+				Stage: StageLoad,
+				Err: fmt.Errorf(
+					"operation %s is declared (basis %q) and has no derived contract: %w",
+					operation.ID, operation.Basis, err,
+				),
+			}
+		}
 		return OperationContract{}, err
 	}
 
@@ -207,7 +260,35 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 			}
 		}
 	}
+	// The attribute facets are derived last: editability reads the update scope,
+	// which is already stated above, so the facet and the scope cannot disagree.
+	out.AttributeContract = attributeContractFor(world, out, data)
 	return out, nil
+}
+
+// persistenceReachable reports whether the application can reach a persistence
+// mapping for the data through one of its database aliases. It is the same
+// reachability the derivation uses, so a declared operation cannot receive a
+// contract from a mapping the application does not alias.
+func persistenceReachable(world ir.World, applicationID, dataID core.CanonicalID) bool {
+	var app *application.Application
+	for i := range world.Applications {
+		if world.Applications[i].ID == applicationID {
+			app = &world.Applications[i]
+			break
+		}
+	}
+	if app == nil {
+		return false
+	}
+	for _, alias := range app.Databases {
+		for _, mapping := range persistenceForDatabase(world.Persistence, alias.TargetDatabase) {
+			if mapping.SemanticData == dataID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func dataAndMapping(world ir.World, dataID core.CanonicalID) (semantic.Data, persistence.Mapping, error) {
@@ -284,6 +365,8 @@ func ruleFor(world ir.World, ruleID core.CanonicalID) (ContractRule, bool) {
 					ID:        validation.ID,
 					Kind:      string(validation.Kind),
 					Attribute: validation.Attribute,
+					Compared:  validation.Compared,
+					GroupBy:   validation.GroupBy,
 					Relation:  validation.Relation,
 				}, true
 			}
@@ -483,6 +566,8 @@ func ruleForValidation(rule semantic.Validation) ContractRule {
 		ID:        rule.ID,
 		Kind:      string(rule.Kind),
 		Attribute: rule.Attribute,
+		Compared:  rule.Compared,
+		GroupBy:   rule.GroupBy,
 		Relation:  rule.Relation,
 	}
 }
