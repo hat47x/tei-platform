@@ -9,10 +9,22 @@ import (
 	"testing"
 )
 
+// findDotNetOrSkip skips a positive test when the machine cannot build a C#
+// candidate at all. The skip names what is missing, so a skipped run is
+// reported as unmeasured rather than as a pass: an environment without the
+// toolchain is not evidence that the candidate works. The toolchain check is
+// the same one the candidate's own build runs, so a skip here means the
+// candidate would have been rejected as `runtime unavailable` — which
+// TestUnavailableDotNetRuntimeIsNotSuccess covers without needing the
+// toolchain.
 func findDotNetOrSkip(t *testing.T) {
 	t.Helper()
-	if _, _, ok := findDotNet(); !ok {
+	dotnet, version, ok := findDotNet()
+	if !ok {
 		t.Skip("dotnet is not available")
+	}
+	if _, err := locateCSharpToolchain(dotnet); err != nil {
+		t.Skipf("the dotnet SDK toolchain is incomplete (dotnet %s): %v", version, err)
 	}
 }
 
