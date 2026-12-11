@@ -711,7 +711,7 @@ jobs:
           go test -count=1 -v -timeout 10m -run '^TestShippedWebPageShowsRealPostgresRowAnswers$|^TestFirstWebAcceptsARuleChangeEndToEnd$|^TestFirstChangeGuideRunsEndToEnd$' \
             ./tools/reference-first-web-target | tee -a "$log"
           # The second handbook rewrites an existing rule after the first
-          # change. It reruns the first handbook's steps 0-4 to establish the
+          # change. It reruns the first handbook's steps 0-5 to establish the
           # documented before state, so it runs with its own timeout.
           go test -count=1 -v -timeout 10m -run '^TestSecondChangeGuideRewritesTheRuleEndToEnd$' \
             ./tools/reference-first-web-target | tee -a "$log"
@@ -1044,6 +1044,8 @@ jobs:
             'TestFirstWebAcceptsARuleChangeEndToEnd/after/chrome-dom'
             'TestFirstChangeGuideRunsEndToEnd'
             'TestSecondChangeGuideRewritesTheRuleEndToEnd'
+            'TestSecondChangeGuideRewritesTheRuleEndToEnd/generated-before'
+            'TestSecondChangeGuideRewritesTheRuleEndToEnd/generated-after'
             'TestServeReadFromDBRefusesAHostSuppliedDatabase'
             'TestServeReadFromDBRequiresTheEnvironmentDSN'
             'TestServeReadFromDBUnusableDoesNotLeakTheDSN'
