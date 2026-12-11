@@ -40,6 +40,9 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailure("migration-apply", resultCodeInputLoadFailed,
 			fmt.Errorf("the Workspace declares no migration %s", cli.version)), 2)
 	}
+	if err := migration.ValidatePostgresVerifySteps(definition); err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
+	}
 	// The connection resolves through the environment's credential (ADR-0049,
 	// decision 5): the version names a database definition, the environment
 	// declares an instance of it, and the credential resource injects the
