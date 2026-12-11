@@ -274,9 +274,13 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	if len(plan.Plans) != 1 || plan.Plans[0].Status != "ambiguous" {
 		t.Fatalf("two executable forms were not reported ambiguous: %#v", plan.Plans)
 	}
+	if len(plan.Plans[0].Candidates) != 3 {
+		t.Fatalf("the unexecuted procedure declaration disappeared: %#v", plan.Plans[0].Candidates)
+	}
 	for _, candidate := range plan.Plans[0].Candidates {
-		if candidate.Performance == nil || !candidate.Performance.Measured {
-			t.Fatalf("candidate %s lost its measured performance: %#v", candidate.Form, candidate)
+		wantMeasured := candidate.Form != string(realization.DBExecutionFormStoredProcedure)
+		if candidate.Performance == nil || candidate.Performance.Measured != wantMeasured {
+			t.Fatalf("candidate %s measurement attribution changed: %#v", candidate.Form, candidate)
 		}
 	}
 
