@@ -464,9 +464,10 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   同じ入力に2つの導出を書くことも拒否されます。
 - **宣言の無い入力は導出しません。** `-values` で呼出し側が与えるか、未決のまま
   残します。既定値で埋めません。
-- この節が定めるのは宣言の読み取りと解決までです。`tei decide -record` が記録から
-  事実を導く実行は [#8141](https://github.com/hat47x/tei-platform/issues/8141) が
-  持ちます。実DBの行から導く経路は `tei view -environment` です。
+- 宣言の読み取り・解決と `tei decide -record` による記録からの導出は
+  [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
+  実DBの行から導く経路は `tei view -environment` です。
+
 ### 13.7 順序つきの決定を試す
 
 決定どうしに順序がある形も、同じ通しで試せます。**先の決定が答えた値を、後の決定が入力として受け取る**形です。二枚の表と、二つの演算子を用意します。
@@ -549,14 +550,30 @@ sales.final_rate	undecided (not read: band)
 ### 13.9 記録から導いて答える（`tei decide -record`）
 
 決定表のmarkに `derives`（§13.7）で導出を宣言した真偽値入力は、`-values` の代わりに
-**一つの記録**から導けます。
+**一つの記録**から導けます。例えば `record.json` に次の合成記録を用意します。
+
+```json
+{
+  "governance.exception.valid_from": "2026-04-01",
+  "governance.exception.valid_to": "2026-06-30",
+  "governance.exception.approved_on": "2026-03-15",
+  "governance.exception.approved_by": "suzuki",
+  "governance.exception.requested_by": "sato",
+  "governance.exception.evaluated_on": "2026-05-01"
+}
+```
 
 ```bash
 tei decide -workspace examples/regulation-governance \
   -operator governance.exception_coverage \
   -record record.json \
-  -values exception_in_period=true,exception_scope_matches=true
+  -values exception_scope_matches=true
 ```
+
+現在の導出は `exception_granted` と `exception_in_period` を記録から求めるため、
+`-values` では導出しない範囲一致のみを指定します。この合成記録での期待は
+`exception-covers` です（`cmd/tei/cli_decide_record_test.go`）。承認・取消日や要求roleを
+含むSQL経路との意味一致は #8412 の未完了受入であり、実運用の認可を示す例ではありません。
 
 - `-record <file>` は **canonical属性ID→値** のJSONオブジェクト一つ（例
   `{"governance.exception.approved_on":"2026-03-15", ...}`）。表が宣言した導出だけを
@@ -574,7 +591,8 @@ tei decide -workspace examples/regulation-governance \
 
   「記録は読めたが値が無い（null）」と「読んでいない（未取得）」は別であり、
   未取得を `false` に丸めない。
-- 答えは判断であり実行許可ではない（`authorityLimits`、§13.6）。
+- 答えは判断であり実行許可ではない（`authorityLimits`、§13.6）。呼出し側から渡された
+  記録の真正性・最新性・完全性は保証しません。
 
 ### 13.10 評価時点を運ぶ属性（#8221・Owner判断D）
 
