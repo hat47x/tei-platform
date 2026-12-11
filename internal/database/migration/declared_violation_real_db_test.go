@@ -86,7 +86,7 @@ func TestViolationRowsVerifyStepFailsWithoutRecordingHistory(t *testing.T) {
 		t.Fatalf("seed the violation: %v", err)
 	}
 	definition := violationDefinition(t, "20261212_101")
-	err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, definition, db, "", currentDatabaseName(t, db), nil)
+	err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), nil)
 	if err == nil {
 		t.Fatal("a verify step that returned a violation row applied successfully")
 	}
@@ -109,7 +109,7 @@ func TestViolationRowsVerifyStepRecordsHistoryWhenClean(t *testing.T) {
 		t.Fatalf("seed the clean row: %v", err)
 	}
 	definition := violationDefinition(t, "20261212_102")
-	if err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, definition, db, "", currentDatabaseName(t, db), nil); err != nil {
+	if err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), nil); err != nil {
 		t.Fatalf("a clean violations check refused the apply: %v", err)
 	}
 	ids := recordedVersions(t, ctx, db)
@@ -128,7 +128,7 @@ func TestCancelledViolationCheckRecordsNothing(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	definition := violationDefinition(t, "20261212_103")
-	err := migration.ApplyDeclaredStepsInLockedTransaction(cancelled, definition, db, "", currentDatabaseName(t, db), nil)
+	err := migration.ApplyDeclaredStepsInLockedTransaction(cancelled, definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), nil)
 	if err == nil {
 		t.Fatal("a cancelled apply succeeded")
 	}
