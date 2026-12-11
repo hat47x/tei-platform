@@ -111,6 +111,7 @@ var declaredLayerKinds = []struct {
 	{"header-detail-contract-query-binding", func(w ir.World) int { return len(w.HeaderDetailContractQueryBindings) }},
 	{"contract-query-executor-binding", func(w ir.World) int { return len(w.ContractQueryExecutorBindings) }},
 	{"contract-query-sql-realization", func(w ir.World) int { return len(w.ContractQuerySQLRealizations) }},
+	{"contract-query-callable-realization", func(w ir.World) int { return len(w.ContractQueryCallableRealizations) }},
 }
 
 // sectionScope derives the scope statement from the catalog and the World.

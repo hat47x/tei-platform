@@ -36,6 +36,12 @@ rule governance.exception.revocation_not_before_approval:
 rule governance.exception.requester_differs_from_approver:
   governance.exception.requested_by is governance.exception.people_differ other: governance.exception.approved_by
 
+rule governance.exception.valid_from_not_after_evaluated_on:
+  governance.exception.valid_from is not after governance.exception.evaluated_on
+
+rule governance.exception.evaluated_on_not_after_valid_to:
+  governance.exception.evaluated_on is not after governance.exception.valid_to
+
 rule governance.regulation.effective_from_not_after_effective_to:
   governance.regulation.effective_from is not after governance.regulation.effective_to if present
 ```
@@ -127,6 +133,32 @@ rule governance.regulation.effective_from_not_after_effective_to:
 | "suzuki" | "sato" | satisfied |
 | "suzuki" | "suzuki" | not-satisfied |
 |  | "suzuki" | undecided |
+
+## 期間の始まりは評価時点より後に始まらない
+
+例外の開始日は、評価時点を超えて未来に始まらない。評価時点が無い記録は、
+この規則の答えを決められない（`undecided`）。未取得を false に丸めない。
+
+<!-- tei: example of governance.exception -->
+| validFrom | evaluatedOn | governance.exception.valid_from_not_after_evaluated_on |
+| --- | --- | --- |
+| 2026-04-01 | 2026-05-01 | satisfied |
+| 2026-04-01 | 2026-04-01 | satisfied |
+| 2026-05-02 | 2026-05-01 | not-satisfied |
+| 2026-04-01 |  | undecided |
+
+## 評価時点は終了日を超えない
+
+評価時点が例外の終了日を超えていれば、時点は期間の外である。評価時点が無い
+記録は undecided（未取得を期間外に丸めない）。当日は両端に含める。
+
+<!-- tei: example of governance.exception -->
+| evaluatedOn | validTo | governance.exception.evaluated_on_not_after_valid_to |
+| --- | --- | --- |
+| 2026-05-01 | 2026-06-30 | satisfied |
+| 2026-06-30 | 2026-06-30 | satisfied |
+| 2026-07-01 | 2026-06-30 | not-satisfied |
+|  | 2026-06-30 | undecided |
 
 ## 規程の有効期間は順序を持つ
 

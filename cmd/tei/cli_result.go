@@ -509,7 +509,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			// The scoped reissue rebuilds through the same resolution that
 			// created the lock, so a lock that recorded a capability
 			// requirement's answer survives reissue.
-			lock, err := catalog.ReissueLockScoped(environments, previous)
+			// The CLI has no Generator Source or generation input to read, so
+			// a lock with generation pins is refused rather than re-emitted
+			// with pins nobody verified.
+			lock, err := catalog.ReissueLockScoped(environments, previous, nil)
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}

@@ -1,6 +1,6 @@
 module tei/cmd/tei-studio
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2

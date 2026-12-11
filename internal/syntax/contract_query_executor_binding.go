@@ -90,8 +90,18 @@ func (p *Parser) ParseContractQueryExecutorBinding() (realization.ContractQueryE
 			if err != nil {
 				return out, p.errAt(v, err.Error())
 			}
+		case "form":
+			v, err := p.expect(TokenIdent)
+			if err != nil {
+				return out, err
+			}
+			form := realization.DBExecutionForm(v.Text)
+			if !form.Known() {
+				return out, p.errAt(v, "form must be native-sql, stored-procedure, or database-function")
+			}
+			out.Form = form
 		default:
-			return out, p.errAt(field, "expected environment, instance, database, contract, query, or executor")
+			return out, p.errAt(field, "expected environment, instance, database, contract, query, executor, or form")
 		}
 	}
 
