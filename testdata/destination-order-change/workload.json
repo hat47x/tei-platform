@@ -24,8 +24,8 @@
   "secondChange": {
     "guide": "docs/second-change.md",
     "headings": ["1", "2", "3", "4"],
-    "shellBlocks": 4,
-    "teiInvocations": 2,
+    "shellBlocks": 5,
+    "teiInvocations": 3,
     "editedFiles": [
       { "path": "semantic/sales/unit-price.tei.md", "kind": "replace-document" },
       { "path": "applications/order-entry/application.tei", "kind": "rewrite-registration" },
@@ -44,8 +44,8 @@
   "comparison": {
     "filesEdited": [2, 3],
     "filesEditedDiffer": true,
-    "shellBlocks": [10, 4],
-    "teiInvocations": [8, 2],
+    "shellBlocks": [10, 5],
+    "teiInvocations": [8, 3],
     "note": "両手順が確認するSourceは同じ3パス。reference/workspaceには言語宣言があるため初回の変更対象は2パス、二回目は実装選択を含む3パス。言語宣言がない別の作業領域では初回も3パスになる。作業量をファイル数だけで比べない。"
   }
 }
