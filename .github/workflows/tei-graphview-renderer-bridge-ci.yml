@@ -17,8 +17,9 @@ on:
       - 'reference/tei-studio-graph/placement-browser.py'
       - 'reference/tei-studio-graph/placement-coordinates.mjs'
       - 'reference/tei-studio-graph/renderer-bridge.mjs'
-      - 'cmd/tei/graph_real_workspace_screen_test.go'
-      - 'cmd/tei/cli_graph.go'
+      # The job runs go test ./cmd/tei, so the package's directory must be in the
+      # filter: a change to the CLI alone must start this job too.
+      - 'cmd/tei/**'
       - 'internal/operations/graph_projection.go'
       - 'reference/workspace/**'
       - 'go.mod'
