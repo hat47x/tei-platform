@@ -12,67 +12,45 @@ import (
 )
 
 // The migration loop a person runs, from the CLI alone: observe a real
-// database, plan the difference, emit the declaration form, apply the plan,
+// database, plan the difference, write the version, apply that declaration,
 // and read the result back from the database.
 //
 // Each stage is the product's own command, invoked as a user invokes it. The
 // expected end state comes from the declaration's statements and is checked
 // against what PostgreSQL holds afterwards — not against the command's report.
 func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
-	db := realMigrationApplyDatabase(t)
-	if _, err := db.Exec(`drop schema public cascade`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`create schema public`); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = db.Exec(`drop schema public cascade`)
-		_, _ = db.Exec(`create schema public`)
-	})
-
+	db := newMigrationGuardDB(t)
 	cli := buildProductCLI(t)
-	dsn := os.Getenv("TEI_TEST_POSTGRES_DSN")
-	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
-	if _, err := os.Stat(filepath.Join(workspaceRoot, "tei.workspace.yaml")); err != nil {
-		t.Skipf("the reference Workspace is unavailable: %v", err)
-	}
-
+	dsn := os.Getenv("TEI_PROBE_CREDENTIAL")
 	dir := t.TempDir()
+	workspaceRoot := filepath.Join(dir, "workspace")
+	if err := os.CopyFS(workspaceRoot, os.DirFS(filepath.Join("..", "..", "reference", "workspace"))); err != nil {
+		t.Fatal(err)
+	}
+	// Give the disposable development database a dedicated injection target.
+	dev := filepath.Join(workspaceRoot, "environments", "development", "environment.tei")
+	env, err := os.ReadFile(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dev, bytes.ReplaceAll(env, []byte("TEI_DATABASE_CREDENTIAL"), []byte("TEI_LOOP_CREDENTIAL")), 0600); err != nil {
+		t.Fatal(err)
+	}
 	snapshotPath := filepath.Join(dir, "snapshot.json")
-	actualPath := filepath.Join(dir, "actual.json")
 	planPath := filepath.Join(dir, "plan.json")
 	declPath := filepath.Join(dir, "migration.tei")
 
-	// Stage 1: observe the real database through the CLI.
-	runCLI(t, cli,
-		"db-introspect", "-provider", "postgres", "-dsn", dsn,
-		"-database", "sales_core", "-snapshot-out", snapshotPath)
-	raw, err := os.ReadFile(snapshotPath)
-	if err != nil {
-		t.Fatalf("the observation was not written: %v", err)
+	// Never include the DSN in a failing command's diagnostics.
+	if err := exec.Command(cli, "db-introspect", "-provider", "postgres", "-dsn", dsn, "-database", "sales_core", "-snapshot-out", snapshotPath).Run(); err != nil {
+		t.Fatalf("observe disposable database: %v", err)
 	}
-	var observed struct {
-		Database string `json:"database"`
-	}
-	if err := json.Unmarshal(raw, &observed); err != nil {
-		t.Fatalf("the observation is not JSON: %v", err)
-	}
-	// The plan is made against the schema as it now stands. The public schema
-	// was emptied above, so the observation is written back as an empty one:
-	// the observation said what it said, and the plan needs the snapshot shape
-	// plan-migration reads.
-	if err := os.WriteFile(actualPath, []byte(`{"database":"sales_core"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	// Stage 2: plan, and emit both forms from the one plan.
 	runCLI(t, cli,
 		"plan-migration",
 		"-workspace", workspaceRoot,
 		"-database", "sales_core",
 		"-provider", "postgres",
-		"-actual", actualPath,
+		"-actual", snapshotPath,
 		"-version", "20261208_001",
 		"-plan-out", planPath)
 	// The declaration form is emitted by the same plan, written by a second
@@ -82,7 +60,7 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 		"-workspace", workspaceRoot,
 		"-database", "sales_core",
 		"-provider", "postgres",
-		"-actual", actualPath,
+		"-actual", snapshotPath,
 		"-version", "20261208_001",
 		"-plan-source",
 		"-plan-out", declPath)
@@ -122,12 +100,39 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 		}
 	}
 
-	// Stage 4: the declaration is a declaration: it loads as a Workspace and
-	// the product reads a migration out of it.
-	wsRoot := writeDeclarationWorkspace(t, string(declaration))
+	// Write into the same workspace, preserving the shipped historical version.
+	versions := filepath.Join(workspaceRoot, "databases", "sales-core", "migrations")
+	legacyPath := filepath.Join(versions, "20260826_001", "migration.tei")
+	legacy, err := os.ReadFile(legacyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"plan-migration", "-workspace", workspaceRoot, "-database", "sales_core", "-provider", "postgres", "-actual", snapshotPath, "-version", "20261208_001", "-write-version"}
+	runCLI(t, cli, args...)
+	if err := exec.Command(cli, args...).Run(); err == nil {
+		t.Fatal("repeated write-version succeeded")
+	}
+	written, err := os.ReadFile(filepath.Join(versions, "20261208_001", "migration.tei"))
+	if err != nil || !bytes.Equal(written, declaration) || !bytes.Contains(written, []byte("based-on ")) {
+		t.Fatalf("written version differs from plan-source or lacks its observation: %v", err)
+	}
+	if after, err := os.ReadFile(legacyPath); err != nil || !bytes.Equal(legacy, after) {
+		t.Fatal("shipped migration changed")
+	}
+	// The loader uses the declared ID even when its directory has another name.
+	original := filepath.Join(versions, "20261208_001")
+	if err := os.Rename(original, filepath.Join(versions, "initial")); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(cli, args...).CombinedOutput(); err == nil || !bytes.Contains(output, []byte("already exists")) {
+		t.Fatal("did not refuse a duplicate ID under a different directory")
+	}
+	if _, err := os.Stat(original); !os.IsNotExist(err) {
+		t.Fatal("created a duplicate version directory")
+	}
 	fingerprint := runCLI(t, cli,
 		"migration-fingerprint",
-		"-workspace", wsRoot,
+		"-workspace", workspaceRoot,
 		"-database", "sales_core",
 		"-version", "20261208_001")
 	if !strings.HasPrefix(strings.TrimSpace(fingerprint), "sha256:") {
@@ -139,7 +144,7 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 	// migration's judgment lives: the thing a person maintains is the thing
 	// that runs.
 	t.Setenv("TEI_LOOP_CREDENTIAL", dsn)
-	runCLI(t, cli, "migration-apply", "-workspace", wsRoot, "-version", "20261208_001", "-apply")
+	runCLI(t, cli, "migration-apply", "-workspace", workspaceRoot, "-version", "20261208_001", "-instance", "sales_core.dev", "-apply")
 	want := tablesCreatedByStatements(planned)
 	if len(want) == 0 {
 		t.Fatalf("no CREATE TABLE among the plan's statements:\n%s", strings.Join(planned, "\n"))
@@ -154,6 +159,26 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 			t.Fatalf("the declaration says it creates table %q; the database holds no such table with a column", table)
 		}
 	}
+	// Check the shipped orders independently of the planner's own SQL.
+	for _, name := range []string{"seed-orders.sql", "seed.sql"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "destination-order-change", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(data)); err != nil {
+			t.Fatalf("load %s: %v", name, err)
+		}
+	}
+	var matches bool
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM public.orders)=3
+ AND (SELECT count(*) FROM public.order_lines WHERE order_id=1001)=3
+ AND (SELECT count(*) FROM public.order_lines WHERE order_id=1002)=2
+ AND NOT EXISTS (SELECT 1 FROM public.order_lines WHERE order_id=1003)
+ AND count(*)=1 AND bool_and(id='20261208_001' AND checksum=$1 AND state='applied')
+ FROM public.tei_migration_history`, strings.TrimSpace(fingerprint)).Scan(&matches); err != nil || !matches {
+		t.Fatalf("unexpected order rows or version history: %v", err)
+	}
+
 }
 
 // buildProductCLI builds the command under test, because the loop this test
@@ -230,38 +255,4 @@ func tablesCreatedByStatements(statements []string) []string {
 		out = append(out, rest[:end])
 	}
 	return out
-}
-
-// writeDeclarationWorkspace writes the declaration into a temporary Workspace
-// with the database unit a migration hangs off.
-func writeDeclarationWorkspace(t *testing.T, declaration string) string {
-	t.Helper()
-	root := t.TempDir()
-	write := func(path, content string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(filepath.Join(root, "tei.workspace.yaml"),
-		"workspace: migration_declaration_probe\nformatVersion: 1\nsources:\n  - plugins\n  - bundles\n  - databases\n  - environments\n")
-	write(filepath.Join(root, "databases", "sales-core", "database.tei"),
-		"database sales_core {\n    kind relational\n    ownership managed-here\n}\n")
-	// The apply resolves its connection through the environment's credential
-	// (ADR-0049, decision 5): the probe declares the instance and the
-	// credential variable the test sets.
-	write(filepath.Join(root, "environments", "development", "environment.tei"),
-		"environment development {\n    bundle tei.reference.providers ^1\n    database-instance sales_core.dev {\n        definition sales_core\n        provider postgres\n    }\n\n    resource secret database-credential -> development.sales_core.migration_credential inject environment \"TEI_LOOP_CREDENTIAL\" refresh live\n}\n")
-	shipped := filepath.Join("..", "..", "reference", "workspace")
-	for _, dir := range []string{"plugins", "bundles"} {
-		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(shipped, dir))); err != nil {
-			t.Fatalf("copy the shipped %s: %v", dir, err)
-		}
-	}
-	write(filepath.Join(root, "databases", "sales-core", "migrations", "20261208_001", "migration.tei"),
-		declaration)
-	return root
 }
