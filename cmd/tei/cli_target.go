@@ -205,6 +205,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	var closure *buildclosure.Closure
 	var binaryDigest string
 	var binary []byte
+	var goMod, goSum []byte
 	if cli.build {
 		// The build happens beside the output directory, not inside it: the
 		// published generation is the output directory, and a build area
@@ -234,9 +235,11 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		binaryDigest = built.BinaryDigest
 		binary = built.Binary
+		goMod, goSum = built.GoMod, built.GoSum
 	}
 	outcome, err := app.PublishWithOptions(cli.out, targetgen.PublicationOptions{
 		Replace: cli.replace, Atomic: cli.atomic, Closure: closure, Binary: binary,
+		GoMod: goMod, GoSum: goSum,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
