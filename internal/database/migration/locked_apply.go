@@ -102,6 +102,16 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 			continue
 		}
 		if step.Kind == StepVerify {
+			// A verify step declares what it compares: an expected row count,
+			// or the violation-rows form where a returned row is the failure.
+			// The two run different checks; neither is inferred from the other.
+			if IsViolationRowsDeclaration(step.Description) {
+				if err := readVerifyViolation(ctx, tx, step.SQL.Source); err != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("migration %s verify step %d: %w", definition.ID, i+1, err)
+				}
+				continue
+			}
 			outcome, err := checkVerifyStep(ctx, i+1, step, environment.ProviderPostgres, func(ctx context.Context, query string) (int64, error) {
 				return readVerifyCount(ctx, tx, query)
 			})

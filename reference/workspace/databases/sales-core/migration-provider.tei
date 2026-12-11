@@ -1,4 +1,4 @@
 migration-provider sales_core {
-    tool atlas
+    tool native
     mode versioned
 }

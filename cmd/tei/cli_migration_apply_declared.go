@@ -52,7 +52,21 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	// connection string the caller set. The -confirm check is replaced by the
 	// current_database comparison at the connection, because a database name
 	// typed twice proves nothing — what the connection reached does.
-	target, err := resolveConnectionTarget(loaded.World.Environments, definition.Database, cli.instance)
+	//
+	// The instance is named either directly (-instance) or through the
+	// application binding the caller knows (-application with -alias); the two
+	// are two names for one choice, so both together is refused rather than
+	// resolved by an arbitrary precedence.
+	if strings.TrimSpace(cli.instance) != "" && (strings.TrimSpace(cli.application) != "" || strings.TrimSpace(cli.alias) != "") {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
+			fmt.Errorf("-instance and -alias both name the connection target; pass one of them so the choice is the caller's")), 1)
+	}
+	var target ConnectionTarget
+	if strings.TrimSpace(cli.application) != "" || strings.TrimSpace(cli.alias) != "" {
+		target, err = resolveConnectionTargetFromBinding(loaded.World.Environments, definition.Database, cli.application, cli.alias)
+	} else {
+		target, err = resolveConnectionTarget(loaded.World.Environments, definition.Database, cli.instance)
+	}
 	if err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
 	}
