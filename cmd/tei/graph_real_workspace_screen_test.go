@@ -145,6 +145,29 @@ func TestTheRealWorkspaceIsDrawnAtThePlacedPoints(t *testing.T) {
 	}
 }
 
+// TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout draws the 81-subject
+// network figure with each layout that decides positions by itself. The fixture
+// tests cover every layout at three nodes; the real Workspace covers one layout at
+// 81. Neither sees a layout whose arithmetic breaks at breadth, so this pairs the
+// two: the same figure at the real size, once per layout.
+//
+// geo and timeline are not here: they draw declared values, and the pair test
+// below exercises them with 81 declarations.
+func TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout(t *testing.T) {
+	bounds := graphview.Bounds{Width: 1200, Height: 800, Padding: 40}
+	projection, _, err := operations.ProjectWorkspaceGraphInScope(realGraphWorkspace, graphview.FigureNetwork, "default")
+	if err != nil {
+		t.Fatalf("project network: %v", err)
+	}
+	for _, layout := range []string{"grid", "layered", "radial", "sequence"} {
+		t.Run(layout, func(t *testing.T) {
+			checkOneRealScreen(t, graphview.FigureNetwork, layout, graphview.LayoutRequest{
+				Projection: projection, Layout: layout, Bounds: bounds,
+			})
+		})
+	}
+}
+
 // TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints draws the two
 // declaration-driven pairs over every subject of the reference Workspace. The
 // declarations are synthetic and derived from node order: the point of this test
