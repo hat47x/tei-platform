@@ -4,7 +4,9 @@ MySQL provider の実MySQL試験を、CI と同じ条件で手元で再現する
 
 ## 対象
 
-- `internal/database/providers/mysql` — MySQL 8.4.11 での物理実現・DDL 描画・introspection・収束の往復（`TestMySQLGeneratedDDLAppliesAndConverges`、`TestMySQLForeignKeyOnDeletePolicyRoundTrips`、`TestMySQLPolicyRefusalReachesTheDesiredPath`）
+- `internal/database/providers/mysql` — MySQL 8.4.11 での物理実現・DDL 描画・introspection・収束の往復（`TestMySQLGeneratedDDLAppliesAndConverges`、`TestMySQLForeignKeyOnDeletePolicyRoundTrips`、`TestMySQLPolicyRefusalReachesTheDesiredPath`）、named parameter の束縛（`TestBindNamedParameters*`）
+- `internal/driver/queryruntime/mysql` — Contract Query Runner の実MySQL実行と値の形（`TestRunnerHandsTheBoundaryTheTextTheDriverMeant`）
+- `internal/driver/validationread` — D1 の第三のエンジン（`TestD1TheSameRequirementAnswersTheSameOnMySQL`）。同じ業務要件を実 MySQL で読み、SQLite・PostgreSQL と同じ独立 Expected（Rule 三値）と照合する
 
 ## 安全に使う前提
 
@@ -32,11 +34,24 @@ until docker exec tei-mysql-fixture mysqladmin ping -uroot -plocal_fixture_only 
 ## 2. DSN を設定して試験を走らせる
 
 ```bash
-export TEI_MYSQL_DSN='root:local_fixture_only@tcp(localhost:55433)/tei_mysql_e2e?parseTime=false'
+export TEI_MYSQL_DSN='root:local_fixture_only@tcp(localhost:55433)/tei_mysql_e2e?parseTime=false&loc=UTC'
 export TEI_MYSQL_CONFIRM_ISOLATED=tei_mysql_e2e
 
-go test -count=1 -v ./internal/database/providers/mysql/ -run TestMySQL
+# MySQL provider の実測（物理実現・DDL・introspection・収束・束縛）
+go test -count=1 -v ./internal/database/providers/mysql/
+
+# Contract Query Runner の実MySQL実行と値の形
+go test -count=1 -v ./internal/driver/queryruntime/mysql/
+
+# D1 の第三のエンジン（同じ業務要件を実MySQLで読み、独立Expectedと照合）
+export TEI_VALIDATION_READ_MYSQL_DSN="$TEI_MYSQL_DSN"
+export TEI_VALIDATION_READ_MYSQL_CONFIRM_ISOLATED=tei_mysql_e2e
+go test -count=1 -v -timeout 25m \
+  -run '^TestD1TheSameRequirementAnswersTheSameOnMySQL$' \
+  ./internal/driver/validationread
 ```
+
+CI は `.github/workflows/tei-mysql-suites-ci.yml` が同じ DSN・確認変数・試験名で走らせ、**DSN を設定しても SKIP したら失敗させる**（DSN-gated 試験の規約）。
 
 DSN を設定しない場合、試験は SKIP します。SKIP を成功と読まないこと。
 

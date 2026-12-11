@@ -113,8 +113,7 @@ func ProviderCapabilitiesOf() ProviderCapabilityTable {
 
 		{Provider: environment.ProviderMySQL, Capability: CapabilityDesiredSchema, Supported: true},
 		{Provider: environment.ProviderMySQL, Capability: CapabilityMigrationRendering, Supported: true},
-		{Provider: environment.ProviderMySQL, Capability: CapabilityContractQueryExecution, Supported: false,
-			Reason: "no mysql contract-query runner is composed"},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityContractQueryExecution, Supported: true},
 		{Provider: environment.ProviderMySQL, Capability: CapabilityRelationQueryExecution, Supported: false,
 			Reason: "no mysql relation-query executor is composed"},
 		{Provider: environment.ProviderMySQL, Capability: CapabilityIntrospection, Supported: true},

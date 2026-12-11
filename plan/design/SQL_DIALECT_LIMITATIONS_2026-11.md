@@ -177,7 +177,14 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 **収束の実測**: 生成 DDL を実 MySQL へ適用 → introspect → Desired と差分ゼロで収束（8つの型・主キー・FK CASCADE を含む。`TestMySQLGeneratedDDLAppliesAndConverges`）。FK ポリシーの往復も cascade/restrict/no-action の3値で固定（`TestMySQLForeignKeyOnDeletePolicyRoundTrips`）。
 
-**主張しないこと**: 行の読み書き（Contract Query runner・関係クエリ runner・`tei view` の store）は未実装で、capability 表は理由つきで unsupported と返す。`FOR UPDATE`/`RETURNING` は非対応（§4 の表のとおり）。実業務DBでの適用、使い捨て DB 以外での適用。
+**Contract Query の実行と値の形（2026-12-11 実測）**: `driver/queryruntime/mysql.Runner` が `sqlquery.Runner` を実装し、native SQL を実行する。実測（MySQL 8.4.11、go-sql-driver/mysql v1.9.3）:
+
+- **named parameter は driver が拒否する**: `sql.Named` を渡すと "mysql: driver does not support the use of Named Parameters"。位置の `?` は動く（`SELECT ?+?` に 1・2 を渡すと 3）。そこで `:name` を **出現順に `?` へ書き換え**、値を同じ順で並べる（`mysql.BindNamedParameters`）。同じ名前が2回出る場合は2つの `?` と2つの値になる——SQLite が1つの値を共有するのと対照的である。
+- **parameter として扱わない字句**: 単一引用符文字列（`'it''s'` と `'it\'s'` の両方がリテラルを開いたままにする。MySQL は逆斜線エスケープと重複引用符の両方を解釈する）、二重引用符文字列、バックティック識別子、`#` 行コメント、`-- ` 行コメント（8.4.11 実測で `--1` は構文誤りなので、`--` の直後が空白・制御文字・入力末のときだけコメント）、`/* */` ブロックコメント。**ソース中の `?` との混在は名指しで拒否する**。
+- **値の形**: 整数以外はすべて `[]uint8` で届く——`DECIMAL(12,3)` は `"2.500"`（**宣言スケールを保つ**。PostgreSQL の numeric(12,3) と同じで、SQLite の TEXT が `"2.5"` になるのと違う）、VARCHAR/TEXT は本文、`DATE` は `"2026-04-01"`、`DATETIME(6)` は `"2026-04-01 12:34:56.789000"`、JSON は正規化後の本文。`BIGINT` と `TINYINT(1)` は `int64`、NULL は `nil`。Runner は `[]uint8` を**テキストとして**意味境界へ渡す（保存語彙に binary 型が無いので、バイト列として保つ列は宣言されたデータベースに存在しない）。
+
+**D1 の第三のエンジン（2026-12-11 実測）**: 同じ業務要件（参照 Workspace の `find_by_order`）を MySQL で実現し、実 MySQL の使い捨てDBへ DDL を適用して読んだ答えを、SQLite・PostgreSQL と同じ独立 Expected（Rule 三値）と照合する（`TestD1TheSameRequirementAnswersTheSameOnMySQL`）。**答えは3 provider で一致し、値の綴りは方言差として残る**（quantity は MySQL・PostgreSQL が `"2.500"`、SQLite が `"2.5"`）。
+**主張しないこと**: 関係クエリ実行・行の書き込み・`tei view` への MySQL store 合成は未実装（capability 表は relation-query-execution を理由つき unsupported と返す）。Contract Query の読みは runner で可能だが、製品の `tei view -environment` 経路はまだ PostgreSQL 固定である。`FOR UPDATE`/`RETURNING` は非対応（§4 の表のとおり）。実業務DBでの適用、使い捨て DB 以外での適用。
 
 ## 5. 既知の制限（呼出し側の契約）
 
