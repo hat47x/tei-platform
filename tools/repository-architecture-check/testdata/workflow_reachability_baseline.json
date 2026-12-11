@@ -1,0 +1,179 @@
+{
+  "schemaVersion": "tei.workflow-reachability-baseline/v0",
+  "scope": "The DSN-gated tests a workflow selects with -run whose paths: filter does not cover the file that declares the test. Recorded as measured 2026-12-12 so a new gap fails the architecture check; entries here must be fixed or removed, not extended.",
+  "measuredAt": "2026-12-12",
+  "gaps": [
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestABrowseReadDeclinesARuleAboutAnotherRelation"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestBrowseListPageShowsTheRealRowsInARealBrowser"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestBrowseListReadIsNotNarrowedToOneCustomer"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestBrowsePatternReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestDecisionTableAnswersRealPostgresRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestFirstPolicyAnswersItsEarliestRowOnRealPostgres"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestNotAppliedDecisionIsReportedOnRealPostgresRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedChainFeedsThroughItsOwnOrderOnRealRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedChainFiveDeepFeedsThroughOnRealRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedDecideOnValuesReadFromRealPostgres"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedDecisionInACycleIsUndecidedOnRealRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedDecisionIsAppliedToSerializedRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestOrderedRingInsideAChainIsUndecidedOnRealRows"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestReadValuesReachTheMediaFromRealPostgres"
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "test": "TestTheDeclaredTemplateReceivesTheRealRows"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "test": "TestCheckRowsJudgesARelationsOwnRowsFromTheCli"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "test": "TestCheckRowsStatesTheDatabaseBoundItApplied"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "test": "TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads"
+    },
+    {
+      "workflow": "tei-run-plan-output-postgres-ci.yml",
+      "test": "TestRunPlanOutputReportCarriesTheCountTheDatabaseHas"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCatalogListPageShowsEveryListedProductInARealBrowser"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCatalogPagesThroughTheListedProducts"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCatalogReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCatalogSearchPageShowsTheFoundProductsInARealBrowser"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCatalogSearchesByNameThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCatalogTellsTheVisitorWhatCanBeOrdered"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCatalogWorkbookCarriesTheListedProductsFromRealPostgres"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCategoryListPageShowsTheChoicesInARealBrowser"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopCategoryListReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopOrderHistoryPageShowsTheReceiptInARealBrowser"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopOrderRecordReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopProductDetailPageShowsTheProductInARealBrowser"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopProductDetailReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "test": "TestShopProductPageCarriesTheRuleAnswersInARealBrowser"
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "test": "TestStockCountListReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "test": "TestStockLedgerReadsRealPostgresThroughTheProductCLI"
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "test": "TestStockListReadsRealPostgresThroughTheProductCLI"
+    }
+  ]
+}
