@@ -587,6 +587,7 @@ func main() {
 	runPath := fs.String("run", "", "durable deployment run JSON")
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
 	pluginLockPath := fs.String("plugin-lock", "", "resolved TEI plugin lock JSON")
+	pluginLockPinTarget := fs.String("pin-generator", "", "plugin-lock: pin this running executable for the go or c generator (requires -out)")
 	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin")
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
@@ -1364,12 +1365,22 @@ func main() {
 		// `unsupported command adoption-plan` from the router's default case,
 		// which made the command unreachable from the real binary while the
 		// unit tests, which call adoptionPlanJSON directly, stayed green.
-		environmentSpecified := false
+		environmentSpecified, outputSpecified := false, false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "environment" {
 				environmentSpecified = true
 			}
+			if f.Name == "out" {
+				outputSpecified = true
+			}
 		})
+		if command == "plugin-lock" && (outputSpecified || *pluginLockPinTarget != "") {
+			code, err := writePluginLockCommand(os.Stdout, *workspacePath, *worldPath, *artifactOutDir, *pluginLockPinTarget, environmentSpecified, fs.NArg())
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		code, err := resultCommandJSON(os.Stdout, command, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginDiagnostic, environmentSpecified, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

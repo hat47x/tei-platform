@@ -39,6 +39,9 @@ import (
 // Generation names the target application this package produces.
 const Generation = "tei.targetgen/go-application/v0"
 
+// GenerationVersion identifies the built-in Go generator in input records.
+const GenerationVersion = "1.0.0"
+
 // Options are the inputs of one generation.
 type Options struct {
 	// Root is the Workspace directory to load.
@@ -441,7 +444,7 @@ func Generate(opts Options) (Application, error) {
 	recordOptions := inputrecord.Options{
 		Root: opts.Root,
 		Generator: record.GeneratorPin{
-			ID: Generation, Version: "1.0.0",
+			ID: Generation, Version: GenerationVersion,
 		},
 		Target:  record.TargetPin{Language: "go", Package: opts.PackageName},
 		Commit:  opts.Checkout.Commit,
