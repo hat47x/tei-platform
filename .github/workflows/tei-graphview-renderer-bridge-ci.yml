@@ -98,7 +98,7 @@ jobs:
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
           go test ./cmd/tei/ -count=1 -v -timeout 30m \
-            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$' \
+            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$' \
             | tee -a "$log"
 
       - name: SKIP と FAIL の検証、名指しした試験の PASS 要求
@@ -148,6 +148,11 @@ jobs:
             'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/state'
             'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/map'
             'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/time-series'
+            'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout'
+            'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/grid'
+            'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/layered'
+            'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/radial'
+            'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/sequence'
             'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints'
             'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/map+geo'
             'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/time-series+timeline'
