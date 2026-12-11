@@ -165,7 +165,7 @@ tei self-build \
 
 | コマンド | 何を返すか |
 | --- | --- |
-| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。 |
+| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。**書き込みは `-out` で行い、`<workspace>/.tei/plugin-lock.json` を名指す必要があります**（**私は別パスの `-out` が `must name the Workspace lock .tei/plugin-lock.json` で拒否されることを実測しました**）。**`-out` は `-world`・`-environment`・位置引数と併用できません**（**実測: `-out requires -workspace and does not accept -world, -environment or positional arguments`**）。**`-pin-generator go|c` は生成器の実行物をピン留めします**（**`-out` を要し、実測では Linux procfs を要するため Windows では `requires Linux procfs` で拒否**）。 |
 | `plugin-inventory` | **環境の棚卸し**（`rows[]` の `pluginId`・`version`・`declared`・`envSelected`・`resolved`・`runtimeKind`・`roles`・`capabilities`・`reasonCodes`、`resolver.resolved`、`scanState`）。`-plugin` で1件の詳細、`-diagnose` で理由コードを持つ行だけに絞る。 |
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
@@ -906,7 +906,7 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
   **diagnostic モードは validate を再実行しないため、この欄は「この応答の中で検証されたか」の
   報告であり、true になる条件は現行実装ではありません**）。
   **validate は別途 `tei validate` で実行してください。**
-- **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります。生成 pin（`generators`・`generationInputs`）を持つLockは、再発行に実のSourceを渡して指紋を照合できたときだけ保持され、CLIは実のSourceを読めないため、生成pinを持つLockの再発行は拒否します
+- **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります。**生成 pin（`generators`・`generationInputs`）を持つ Lock は、`formatVersion 4` なら `-out` の更新で**保持されたまま**再発行されます**（**私は v4 の Lock に生成pinと未知の最上位欄を注入し、`plugin-lock -out` を再実行して、`generators`・`generationInputs` が保持されることを実測しました**）。**`formatVersion 2`・`3` の Lock に生成pinが在る場合は `plugin lock format N cannot contain generation pins` で拒否され、既存のファイルは無変更で保たれます**（**私の実測では拒否後に `generators`・`generationInputs`・未知欄のすべてがディスク上に残っていました**）
 - **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
 - **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません
