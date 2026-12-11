@@ -1,0 +1,77 @@
+name: TEI 図法・配置の実レンダラ受入
+
+# layout が決めた点を、実 TypeScript レンダラ（reference/tei-studio-graph/graph.ts）が
+# 同じ座標で描くことの検収である。受入れ（ドキュメントが通る）と描画（点が変わらない）は
+# 別の主張で、後者が崩れると宣言駆動配置（geo/timeline）の点が宣言値を答えなくなる。
+# node 不在で SKIP になった実行は成功とみなさない（下の grep が SKIP を失敗にする）。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-graphview-renderer-bridge-ci.yml'
+      - 'internal/graphview/**'
+      - 'reference/tei-studio-graph/graph.ts'
+      - 'reference/tei-studio-graph/placement-coordinates.mjs'
+      - 'reference/tei-studio-graph/renderer-bridge.mjs'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-graphview-renderer-bridge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  renderer-bridge:
+    name: layout が決めた座標を実レンダラが同じ値で描く
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the exact PR merge HEAD
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Record the renderer revision this run read
+        run: |
+          set -euo pipefail
+          git log -1 --format='HEAD=%H' 
+          git hash-object reference/tei-studio-graph/graph.ts
+          node --version
+
+      - name: Every layout's points survive the real renderer
+        run: |
+          set -euo pipefail
+          go test ./internal/graphview/ -count=1 -run 'TestTheRenderer' -v 2>&1 | tee "$RUNNER_TEMP/renderer-bridge.log"
+          # A skip is not a pass: the bridge needs node, and this job installed it,
+          # so any SKIP means the check did not run.
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/renderer-bridge.log"; then
+            echo "the renderer bridge skipped; a skip is not a pass" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates' "$RUNNER_TEMP/renderer-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredGeoPoints' "$RUNNER_TEMP/renderer-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredInstants' "$RUNNER_TEMP/renderer-bridge.log"
+          # The three sub-runs of the per-layout check are the acceptance of every
+          # layout in the closed set; a layout that stopped being exercised would
+          # quietly leave the check green.
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/geo' "$RUNNER_TEMP/renderer-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/timeline' "$RUNNER_TEMP/renderer-bridge.log"
+
+      - name: gofmt and vet the package the check reads
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/graphview)"
+          go vet ./internal/graphview/
