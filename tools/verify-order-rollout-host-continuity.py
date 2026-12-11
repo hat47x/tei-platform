@@ -31,6 +31,8 @@ PREFIX = "tei-orhc-"
 DATABASE = "tei_orhc"
 EXPECTED_DB_TESTS = (
     "TestPostgresStage2LeaseFailureFailsCall",
+    "TestPostgresStage2LeaseFailureFailsCall/renewal",
+    "TestPostgresStage2LeaseFailureFailsCall/heartbeat",
     "TestPostgresThroughHostTakeover",
     "TestPostgresPTX02RuntimeUnknownStaysUnresolved",
     "TestPostgresPTX02RuntimeLostArrivalUnconfirmed",
@@ -78,9 +80,10 @@ def summarize(events):
     results = {}
     for ev in events:
         test = ev.get("Test")
-        if test and "/" not in test and ev.get("Action") in ("pass", "fail", "skip"):
+        if test and ev.get("Action") in ("pass", "fail", "skip"):
             results[test] = ev["Action"]
-    return results
+    missing = [t for t in EXPECTED_DB_TESTS if results.get(t) != "pass"]
+    return results, missing
 
 
 def main():
@@ -100,6 +103,8 @@ def main():
     if out == REPO or REPO in out.parents:
         raise SystemExit("output directory must be outside the repository")
     out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise SystemExit("use an empty receipt directory for each run")
     (out / "observed.jsonl").write_text("")
 
     name = f"{PREFIX}{secrets.token_hex(4)}-pg"
@@ -120,16 +125,19 @@ def main():
         "race": args.race,
         "cpuCount": os.cpu_count(),
     }
+    container_id = None
     try:
-        if subprocess.run(["docker", "container", "inspect", name], capture_output=True).returncode == 0:
-            raise SystemExit(f"container {name} already exists; refusing to reuse it")
-        run(["docker", "run", "-d", "--name", name, "-e", f"POSTGRES_PASSWORD={password}",
-             "-p", f"127.0.0.1:{port}:5432", args.image])
-        wait_ready(name)
-        psql(name, f"CREATE DATABASE {DATABASE}")
-        receipt["serverVersion"] = psql(name, "SHOW server_version")
-        receipt["passwordEncryption"] = psql(name, "SHOW password_encryption")
-        receipt["imageId"] = run(["docker", "image", "inspect", "--format", "{{.Id}}", args.image])
+        # Docker rejects a name collision. Only the ID returned by our own
+        # successful create can authorize cleanup, even if the name is reused.
+        container_id = run(["docker", "create", "--name", name, "-e", "POSTGRES_PASSWORD",
+                            "-p", f"127.0.0.1:{port}:5432", args.image],
+                           env=dict(os.environ, POSTGRES_PASSWORD=password))
+        run(["docker", "start", container_id])
+        wait_ready(container_id)
+        psql(container_id, f"CREATE DATABASE {DATABASE}")
+        receipt["serverVersion"] = psql(container_id, "SHOW server_version")
+        receipt["passwordEncryption"] = psql(container_id, "SHOW password_encryption")
+        receipt["imageId"] = run(["docker", "container", "inspect", "--format", "{{.Image}}", container_id])
         receipt["goVersion"] = run([args.go, "version"])
         env = dict(os.environ)
         env["TEI_ORHC_ADMIN_DSN"] = f"postgres://postgres:{password}@127.0.0.1:{port}/{DATABASE}?sslmode=disable"
@@ -145,11 +153,10 @@ def main():
         receipt["testSeconds"] = round(time.time() - started, 1)
         (out / "go-test.jsonl").write_text(proc.stdout)
         events = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
-        results = summarize(events)
+        results, missing = summarize(events)
         counts = {a: sum(1 for v in results.values() if v == a) for a in ("pass", "fail", "skip")}
         receipt["tests"] = results
         receipt["counts"] = counts
-        missing = [t for t in EXPECTED_DB_TESTS if results.get(t) != "pass"]
         receipt["observed"] = [json.loads(l) for l in (out / "observed.jsonl").read_text().splitlines() if l]
         chain = out / "chain.json"
         if chain.exists():
@@ -167,16 +174,18 @@ def main():
             leaked.append("go-test stderr")
         receipt["leakedInOutputs"] = leaked
         receipt["passed"] = (proc.returncode == 0 and counts["fail"] == 0 and counts["skip"] == 0 and not missing
-                             and chain.exists() and not leaked)
+                             and receipt.get("chain", {}).get("records", 0) > 0 and not leaked)
         if missing:
             receipt["missingOrNotPassed"] = missing
-        if proc.stderr.strip():
+        if proc.stderr.strip() and not leaked:
             receipt["stderrTail"] = proc.stderr.strip()[-2000:].replace(password, "[password]")
     finally:
         removed = []
-        if subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True).returncode == 0:
+        if container_id and subprocess.run(["docker", "rm", "-f", "-v", container_id], capture_output=True).returncode == 0:
             removed.append(name)
         receipt["containersRemoved"] = removed
+        if not removed:
+            receipt["passed"] = False
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({k: receipt.get(k) for k in ("repositoryRevision", "workingTreeClean", "race", "counts", "passed",
                                                    "serverVersion", "testSeconds", "leakedInOutputs", "containersRemoved")}, ensure_ascii=False))
