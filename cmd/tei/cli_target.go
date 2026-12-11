@@ -213,7 +213,11 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		closure = &built.Closure
+		if app.Reader != nil && built.Closure.Schema == "" {
+			app.Warnings = append(app.Warnings, "build closure not recorded for the generated reader; external module closure is not verified")
+		} else {
+			closure = &built.Closure
+		}
 		binaryDigest = built.BinaryDigest
 		binary = built.Binary
 	}
