@@ -323,3 +323,16 @@ CREATE TABLE "public"."t" ("a" text)`, false},
 	}
 	_ = schemadiff.Diff{}
 }
+
+func TestMigrationApplyUnknownCommitDoesNotClaimRollback(t *testing.T) {
+	envelope := resultFailureMigrationApply(resultCodeMigrationApplyFailed, migration.ErrCommitOutcomeUnknown, false, 1)
+	result := envelope.Result.(map[string]any)
+	if result["commitOutcome"] != "unknown" || result["statementCount"] != 1 {
+		t.Fatal("missing unknown commit outcome")
+	}
+	for _, field := range []string{"applied", "databaseChanged"} {
+		if value, ok := result[field]; !ok || value != nil {
+			t.Fatalf("%s must be explicitly null for an unresolved commit", field)
+		}
+	}
+}
