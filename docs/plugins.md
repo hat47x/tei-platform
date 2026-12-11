@@ -242,7 +242,7 @@ tei self-build \
 | `lock-environment-missing` | Lock に比較対象の環境の項目が無い |
 | `current-selection-unresolved` | 現在の宣言が選択を解決できない（現在の側が無い） |
 
-**修正候補は `issue-new-plugin-lock` だけです。** 現在の宣言が解決できるとき、差ごとに「新しい Lock を発行して現在の固定を記録する」候補を返します。解決できないときは、Lock を発行しても現在の固定が存在しないため、差ごとに理由を返します。**`plugin-lock -plugin-lock` は再発行であり、固定が変わると拒否する**ので、候補は前の Lock を渡さずに発行する経路を指します。
+**修正候補は `issue-new-plugin-lock` だけです。** 現在の宣言が解決できるとき、差ごとに「新しい Lock を発行して現在の固定を記録する」候補を返します。解決できないときは、Lock を発行しても現在の固定が存在しないため、差ごとに理由を返します。**`plugin-lock` では既存 Lock を渡す `-plugin-lock` が引数の検査で拒否され**（**実測: `plugin-lock does not accept -plugin-lock`**）、**ライブラリの再発行（`ReissueLock`・`ReissueLockScoped`）は Runtime の固定内容が変わると拒否する**ので、候補は前の Lock を渡さずに発行する経路を指します。
 
 **候補は提案であり、実行ではありません。** この読み取りは Lock を発行せず、ホストが何を導入・有効化・読込したかも観測しません。`status: current` は Lock と現在の選択が一致したことであり、実行許可・ホスト状態・意味の受理ではありません。
 
