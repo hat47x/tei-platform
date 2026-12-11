@@ -356,10 +356,19 @@ PowerShell 5.1の`>`は既定でUTF-16LEで書くため、次の`migration-apply
 
 受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。SourceやDBの接続情報そのもの、合成Credentialは記録に転記しない。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
 
+## 補足　この作業領域に、まだ届いていない宣言がある
+
+手順2〜4で読んだり書き足したりするこの作業領域（`reference/workspace`）には、**どのDataにも届いていない宣言**が残っています。手順を進める前に、あるいは終えたあとに、次の読み取り専用コマンドで確かめられます。
+
+`go run ./cmd/tei recipes -workspace reference/workspace`
+
+この読みは、Dataごとの導出の状態（`usable`など）、届かなかった宣言とその理由（`no-persistence`など）、そして**次に一つ書けば何が解消されるか**の提案（`rank`付き）を返します。手順0〜5は編集対象を規則（`*.tei.md`）に限っているため、この提案の宣言（Persistenceの対応など）を書くことは含みません。提案は**実行許可でも業務の優先順位でもなく**、この報告が読んだ範囲での被覆順です。実測（2026-12-11、規則v7）: この作業領域は未解決3件・提案2件・衝突2件を返し、rank 1 の提案（`customer.customer` の persistence）を一枚足すと、`order_entry` と `repair_intake` の二つのApplicationで同時に `customer.customer` が `usable` になります（構成 2→4・未解決 3→1）。記録は[手順書が使う Workspace で、一つの宣言が何を買うかの実測](../plan/evidence/RECIPES_JOURNEY_WORKSPACE_DELTA_2026-12-11/README.md)にあります。この補足は手順0〜5の本文・期待値・合格条件を変えません。
+
 ## まだできないこと
 
 - 異なる属性集合を持つ**さらに別の**業務モデル。**列構成・主キー・Query入力が異なるモデルは通った**（`testdata/destination-order-change/alternate-model/`・`cmd/tei/destination_order_alternate_pg_case_test.go`・#5362）。
 - 行を落とすQueryや宣言のない束縛から、一意性の「成立」を証明すること。取得範囲が確認できない場合は、理由を残して`undecided`にする。
+- `tei recipes` の提案が名指す宣言（Persistenceの対応・効果の宣言など）を、手順書の五段階で書くこと。提案は「一つ書けば何が増えるか」を述べる読み取りであって、適用は別の担当（#5862）である。
 
 
 

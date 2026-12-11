@@ -53,6 +53,8 @@ func Record(opts RecordOptions, outDir string) (CandidateManifest, error) {
 		expectedExtension = ".js"
 	case LanguageJava:
 		expectedExtension = ".java"
+	case LanguageCSharp:
+		expectedExtension = ".cs"
 	case LanguageWasm, LanguageWasi:
 		expectedExtension = ".go"
 	}
@@ -145,6 +147,8 @@ func normalizeLanguage(language string) (string, error) {
 		return LanguageJavaScript, nil
 	case LanguageJava:
 		return LanguageJava, nil
+	case LanguageCSharp:
+		return LanguageCSharp, nil
 	case LanguageWasm:
 		return LanguageWasm, nil
 	case LanguageWasi:
@@ -162,6 +166,8 @@ func candidateSourceName(language string) string {
 		return "main.js"
 	case LanguageJava:
 		return "Main.java"
+	case LanguageCSharp:
+		return "Program.cs"
 	case LanguageWasm, LanguageWasi:
 		return "main.go"
 	default:

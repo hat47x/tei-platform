@@ -49,6 +49,12 @@ type migrationApplyArgs struct {
 	// the same definition; the connection the caller did not choose cannot be
 	// told apart from another one by name alone (ADR-0049, decision 5).
 	instance string
+	// application and alias name the binding whose instance the migration
+	// reaches, so a caller uses the key the application's declaration already
+	// states instead of an instance ID. -instance and -alias are two names for
+	// one choice and are refused together.
+	application string
+	alias       string
 }
 
 // migrationApplyResult is what the command reports.
@@ -313,6 +319,8 @@ func migrationApplyFlagSet(args *migrationApplyArgs) *flag.FlagSet {
 	fs.StringVar(&args.confirm, "confirm", "", "the database this migration is allowed to change; must equal the migration's database")
 	fs.StringVar(&args.workspace, "workspace", "", "apply the migration this Workspace declares instead of a plan file; requires -version")
 	fs.StringVar(&args.instance, "instance", "", "name one database-instance when several environments instance the same definition")
+	fs.StringVar(&args.application, "application", "", "with -alias, the application whose binding names the database-instance the migration reaches")
+	fs.StringVar(&args.alias, "alias", "", "with -application, the binding alias whose instance the migration reaches")
 	fs.StringVar(&args.version, "version", "", "with -workspace, the declared migration ID to apply")
 	return fs
 }
