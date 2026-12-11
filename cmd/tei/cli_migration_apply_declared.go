@@ -40,8 +40,10 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailure("migration-apply", resultCodeInputLoadFailed,
 			fmt.Errorf("the Workspace declares no migration %s", cli.version)), 2)
 	}
-	if err := migration.ValidatePostgresVerifySteps(definition); err != nil {
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
+	if !cli.apply {
+		if err := migration.ValidatePostgresVerifySteps(definition); err != nil {
+			return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
+		}
 	}
 	// The connection resolves through the environment's credential (ADR-0049,
 	// decision 5): the version names a database definition, the environment
@@ -89,30 +91,6 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	if err := conn.PingContext(context.Background()); err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed,
 			fmt.Errorf("connect: %w", err)), 1)
-	}
-	// The record has to be read before the declaration runs: a declaration
-	// already applied must not run a second time, and one that changed after
-	// it ran must not be applied as if it were the same declaration. Reading
-	// it needs the connection, so the connection is opened first and the
-	// decision is made on what the database remembers.
-	history, err := migration.ReadHistoryFromDatabase(context.Background(), conn, definition.Database)
-	if err != nil {
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
-	}
-	state, err := migration.DeclaredMigrationState(definition.Database,
-		declaredMigrationsFor(loaded), history, definition.ID)
-	if err != nil {
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
-	}
-	switch state.State {
-	case migration.RepoApplied:
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
-			fmt.Errorf("migration %s was already applied to %s at %s (checksum %s); refusing to apply it again, because running the same declaration twice changes a database the first run already changed",
-				definition.ID, definition.Database, state.AppliedAt, state.AppliedChecksum)), 1)
-	case migration.RepoDiverged:
-		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
-			fmt.Errorf("migration %s was applied to %s with checksum %s but the declaration now has checksum %s; the declaration changed after it ran, so applying it would be a different migration under the same name",
-				definition.ID, definition.Database, state.AppliedChecksum, state.RepositoryChecksum)), 1)
 	}
 	// One transaction carries everything the ADR orders before the statements:
 	// the advisory lock serializes concurrent applies, the history re-read
@@ -162,7 +140,7 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 			}
 			return nil
 		})
-	if errors.Is(err, scopeRefused) {
+	if errors.Is(err, scopeRefused) || errors.Is(err, migration.ErrDeclarationRefused) {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
 	}
 	if err != nil {
@@ -209,18 +187,6 @@ func declaredStatementsOf(definition migration.Definition) []string {
 	}
 	if out == nil {
 		return []string{}
-	}
-	return out
-}
-
-// declaredMigrationsFor returns every migration the Workspace declares for this
-// database, so the record is compared against the whole declaration set rather
-// than against the one being applied: a migration that is pending, absent or
-// orphaned changes what the record means.
-func declaredMigrationsFor(loaded workspace.Result) []migration.Definition {
-	var out []migration.Definition
-	for _, candidate := range loaded.World.Migrations {
-		out = append(out, candidate)
 	}
 	return out
 }

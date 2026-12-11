@@ -51,9 +51,6 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s carries %d realization(s); a declared migration states its SQL in steps, and a Definition holding both a diff and declared SQL is ambiguous about what the database should become",
 			definition.ID, len(definition.Realizations))
 	}
-	if err := ValidatePostgresVerifySteps(definition); err != nil {
-		return err
-	}
 	steps, err := declaredStatements(definition)
 	if err != nil {
 		return err
@@ -86,12 +83,9 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return fmt.Errorf("declared migration %s re-read the history inside the lock: %w", definition.ID, err)
 	}
-	for _, entry := range history.Entries {
-		if entry.ID == definition.ID && entry.State == AppliedSucceeded {
-			_ = tx.Rollback()
-			return fmt.Errorf("declared migration %s is already recorded as applied at %s; refusing to run it again",
-				definition.ID, entry.AppliedAt)
-		}
+	if err := checkPendingDeclaration(definition, history); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	if prepare != nil {
 		if err := prepare(ctx, tx, history); err != nil {
@@ -139,6 +133,34 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return committedOrLost(ctx, entry, dsn)
 	}
 	return nil
+}
+
+// ErrDeclarationRefused indicates that no migration SQL was attempted.
+var ErrDeclarationRefused = errors.New("declaration refused")
+
+// Compare the target version under the lock before enforcing today's verify
+// rules. Editing a released declaration to add an expectation changes its checksum.
+func checkPendingDeclaration(def Definition, history HistorySnapshot) error {
+	state, err := DeclaredMigrationState(def.Database, []Definition{def}, history, def.ID)
+	if err != nil {
+		return err
+	}
+	switch state.State {
+	case RepoPending:
+		if err := ValidatePostgresVerifySteps(def); err != nil {
+			return fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
+		}
+		return nil
+	case RepoApplied:
+		if strings.TrimSpace(state.AppliedChecksum) == "" {
+			return fmt.Errorf("%w: migration %s has no recorded checksum; reconcile its history before proceeding", ErrDeclarationRefused, def.ID)
+		}
+		return fmt.Errorf("%w: migration %s was already applied to %s at %s (checksum %s); refusing to apply it again", ErrDeclarationRefused, def.ID, def.Database, state.AppliedAt, state.AppliedChecksum)
+	case RepoDiverged:
+		return fmt.Errorf("%w: migration %s changed after it ran on %s (recorded checksum %s, declaration checksum %s)", ErrDeclarationRefused, def.ID, def.Database, state.AppliedChecksum, state.RepositoryChecksum)
+	default:
+		return fmt.Errorf("%w: migration %s has history state %s; reconcile its history before proceeding", ErrDeclarationRefused, def.ID, state.State)
+	}
 }
 
 // ErrCommitOutcomeUnknown means that the CLI must not report a rollback.
