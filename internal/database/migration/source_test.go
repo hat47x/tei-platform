@@ -284,3 +284,44 @@ func TestRenderSourceCarriesDeclarationsAndExpectations(t *testing.T) {
 		t.Fatalf("round trip lost the verify expectation: %d ok=%v", expected, ok)
 	}
 }
+
+// A version planned against an observation carries the observation's
+// fingerprint as based-on, and reading the declaration back gives the same
+// fingerprint: the apply compares the database with what the plan saw, so the
+// value must survive the round trip unchanged.
+func TestAPlannedVersionCarriesItsBasedOnThroughTheRoundTrip(t *testing.T) {
+	definition := migration.Definition{
+		ID:                       "sales_core_20261210_001",
+		Database:                 "sales_core",
+		Recovery:                 migration.RecoveryForwardFix,
+		BasedOnActualFingerprint: "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`CREATE TABLE "public"."based_probe" ("probe_id" text NOT NULL)`},
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if !strings.Contains(source, `based-on "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f0"`) {
+		t.Fatalf("the declaration does not carry the based-on line:\n%s", source)
+	}
+	loaded, err := workspace.Load(writeMigrationWorkspace(t, source))
+	if err != nil {
+		t.Fatalf("the declaration does not load:\n%s\n%v", source, err)
+	}
+	var found *migration.Definition
+	for i := range loaded.World.Migrations {
+		if loaded.World.Migrations[i].ID == definition.ID {
+			found = &loaded.World.Migrations[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("the loaded Workspace carries no migration %s", definition.ID)
+	}
+	if found.BasedOnActualFingerprint != definition.BasedOnActualFingerprint {
+		t.Fatalf("based-on read back as %q, the plan holds %q",
+			found.BasedOnActualFingerprint, definition.BasedOnActualFingerprint)
+	}
+}
