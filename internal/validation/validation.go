@@ -1023,6 +1023,13 @@ func Validate(w ir.World) []Diagnostic {
 			}
 			seenResourceBindings[rb.Key()] = struct{}{}
 		}
+		for _, inst := range e.Instances {
+			if inst.MigrationCredentialScope != "" {
+				if _, err := e.MigrationCredential(inst); err != nil {
+					out = append(out, errd("INVALID_MIGRATION_CREDENTIAL", "environment %s: %v", e.ID, err))
+				}
+			}
+		}
 		if resolveErr != nil {
 			out = append(out, errd("PLUGIN_RESOLUTION_FAILED", "environment %s: %v", e.ID, resolveErr))
 		}

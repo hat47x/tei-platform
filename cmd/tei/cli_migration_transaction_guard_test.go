@@ -36,8 +36,12 @@ func TestMigrationStatementBoundaries(t *testing.T) {
 
 func newMigrationGuardDB(t *testing.T) *sql.DB {
 	t.Helper()
+	return newNamedMigrationGuardDB(t, fmt.Sprintf("tei_guard_%d", time.Now().UnixNano()))
+}
+
+func newNamedMigrationGuardDB(t *testing.T, name string) *sql.DB {
+	t.Helper()
 	admin := realMigrationApplyDatabase(t)
-	name := fmt.Sprintf("tei_guard_%d", time.Now().UnixNano())
 	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
 		t.Fatal(err)
 	}
