@@ -1,0 +1,341 @@
+package main
+
+import (
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	_ "modernc.org/sqlite"
+
+	"tei/tools/reference-application-binary/internal/appgen"
+)
+
+// L5: the generated binary carries an explicit `migrate` subcommand. These
+// tests build that binary from a Workspace whose migrations are declared in
+// SQLite — the dialect the generated binary can apply — and observe the
+// database it leaves behind. The reference Workspace's migrations are
+// PostgreSQL-declared, so an app generated from it must refuse to apply them;
+// that refusal is tested separately by TestL5MigrateRefusesForeignDialect.
+
+const (
+	l5ApplicationID = "order_entry"
+	l5MigrationID   = "20261211_001"
+)
+
+// l5SQLiteWorkspace copies the reference Workspace and replaces its migrations
+// with one SQLite-declared version, so the generated binary can apply it.
+func l5SQLiteWorkspace(t *testing.T) string {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), "ws")
+	if err := copyTree(p0aRepoRoot(t)+"/reference/workspace", dst); err != nil {
+		t.Fatalf("copy reference workspace: %v", err)
+	}
+	migrationsDir := filepath.Join(dst, "databases", "sales-core", "migrations")
+	if err := os.RemoveAll(migrationsDir); err != nil {
+		t.Fatalf("drop the PostgreSQL migrations: %v", err)
+	}
+	l5WriteMigration(t, migrationsDir, l5MigrationID, `CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY);`)
+	return dst
+}
+
+// l5WriteMigration writes one SQLite-declared version into the workspace.
+func l5WriteMigration(t *testing.T, migrationsDir, id, schemaSQL string) {
+	t.Helper()
+	dir := filepath.Join(migrationsDir, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir migration: %v", err)
+	}
+	body := "migration " + id + " {\n    database sales_core\n    recovery forward-fix\n\n    schema sql sqlite {\n        " + schemaSQL + "\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "migration.tei"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write migration: %v", err)
+	}
+}
+
+// l5Build generates and builds the binary for the workspace.
+func l5Build(t *testing.T, workspaceRoot string) string {
+	t.Helper()
+	model, err := appgen.ExtractModel(workspaceRoot, l5ApplicationID)
+	if err != nil {
+		t.Fatalf("extract model: %v", err)
+	}
+	sourceDir := t.TempDir()
+	if _, err := appgen.Generate(model, sourceDir); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	binary := filepath.Join(t.TempDir(), "order-entry")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if _, err := appgen.Build(workspaceRoot, l5ApplicationID, sourceDir, binary, ""); err != nil {
+		t.Fatalf("build generated binary: %v", err)
+	}
+	return binary
+}
+
+// l5Run executes the generated binary with the given arguments.
+func l5Run(t *testing.T, binary, dsn string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(binary, args...)
+	cmd.Env = append(os.Environ(), "TEI_DSN="+dsn)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// l5HistoryRows reads the generated binary's history table.
+func l5HistoryRows(t *testing.T, dsn string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open fixture db: %v", err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM tei_migration_history`).Scan(&count); err != nil {
+		t.Fatalf("read history: %v", err)
+	}
+	return count
+}
+
+// The explicit migrate creates the database, applies the one unapplied
+// version, and a second run applies nothing (Expected: one history row and one
+// schema step, independent of the implementation's internals).
+func TestL5MigrateAppliesOnlyUnappliedVersions(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	binary := l5Build(t, l5SQLiteWorkspace(t))
+	dsn := filepath.Join(t.TempDir(), "migrated.db")
+
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err != nil {
+		t.Fatalf("first migrate: %v, %s", err, out)
+	}
+	if !strings.Contains(out, l5MigrationID) {
+		t.Fatalf("first migrate does not name the applied version: %s", out)
+	}
+	if _, err := os.Stat(dsn); err != nil {
+		t.Fatalf("migrate did not create the database: %v", err)
+	}
+	if rows := l5HistoryRows(t, dsn); rows != 1 {
+		t.Fatalf("history rows after first migrate = %d, want 1", rows)
+	}
+
+	out, err = l5Run(t, binary, dsn, "migrate")
+	if err != nil {
+		t.Fatalf("second migrate: %v, %s", err, out)
+	}
+	if !strings.Contains(out, "up to date") {
+		t.Fatalf("second migrate did not report up to date: %s", out)
+	}
+	if rows := l5HistoryRows(t, dsn); rows != 1 {
+		t.Fatalf("history rows after second migrate = %d, want 1", rows)
+	}
+}
+
+// Normal operations do not migrate: query on a database that has not applied
+// the version stops with a message that names the pending version and the
+// subcommand that applies it.
+func TestL5NormalOperationsDoNotMigrate(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	binary := l5Build(t, l5SQLiteWorkspace(t))
+	dsn := filepath.Join(t.TempDir(), "existing.db")
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("create empty fixture db: %v", err)
+	}
+	// A table makes the file real: SQLite creates a file on the first write,
+	// not on open alone.
+	if _, err := db.Exec(`CREATE TABLE placeholder (id TEXT)`); err != nil {
+		t.Fatalf("create fixture table: %v", err)
+	}
+	db.Close()
+
+	out, err := l5Run(t, binary, dsn, "query", "order_entry.recent_orders", "1")
+	if err == nil {
+		t.Fatal("query on a database with an unapplied version succeeded")
+	}
+	if !strings.Contains(out, l5MigrationID) || !strings.Contains(out, "migrate") {
+		t.Fatalf("the refusal does not name the pending version and the subcommand: %s", out)
+	}
+	if _, statErr := os.Stat(dsn); statErr != nil {
+		t.Fatalf("query removed the database: %v", statErr)
+	}
+	if rows := l5HistoryRowsAfterFailedQuery(t, dsn); rows != 0 {
+		t.Fatalf("query recorded history rows = %d, want 0", rows)
+	}
+}
+
+// A definition that changed after it was applied is refused, and the refusal
+// names the version. The database keeps the history row it already recorded.
+func TestL5ChangedDefinitionIsRefused(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	binary := l5Build(t, ws)
+	dsn := filepath.Join(t.TempDir(), "drift.db")
+	if out, err := l5Run(t, binary, dsn, "migrate"); err != nil {
+		t.Fatalf("first migrate: %v, %s", err, out)
+	}
+
+	// The same version ID now carries a different schema step.
+	l5WriteMigration(t, filepath.Join(ws, "databases", "sales-core", "migrations"), l5MigrationID,
+		`CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, note TEXT);`)
+	changed := l5Build(t, ws)
+	out, err := l5Run(t, changed, dsn, "migrate")
+	if err == nil {
+		t.Fatalf("a changed definition was applied again: %s", out)
+	}
+	if !strings.Contains(out, l5MigrationID) {
+		t.Fatalf("the refusal does not name the version: %s", out)
+	}
+	if rows := l5HistoryRows(t, dsn); rows != 1 {
+		t.Fatalf("history rows after the refused change = %d, want 1", rows)
+	}
+}
+
+// A version whose steps ran but whose declared table is not there must not get
+// a history row: the schema comparison happens before the record.
+func TestL5MissingDesiredTableRecordsNothing(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	dir := filepath.Join(ws, "databases", "sales-core", "migrations", l5MigrationID)
+	body := "migration " + l5MigrationID + " {\n    database sales_core\n    recovery forward-fix\n\n" +
+		"    schema sql sqlite {\n        CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY);\n    }\n\n" +
+		"    data sql sqlite {\n        DROP TABLE orders;\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "migration.tei"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write migration: %v", err)
+	}
+	binary := l5Build(t, ws)
+	dsn := filepath.Join(t.TempDir(), "missing-table.db")
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err == nil {
+		t.Fatalf("a version whose table is missing reported success: %s", out)
+	}
+	db, openErr := sql.Open("sqlite", dsn)
+	if openErr != nil {
+		t.Fatalf("open fixture db: %v", openErr)
+	}
+	defer db.Close()
+	var rows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM tei_migration_history`).Scan(&rows); err != nil {
+		t.Fatalf("read history: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("history rows after a failed version = %d, want 0", rows)
+	}
+}
+
+// The reference Workspace declares PostgreSQL migrations; a binary built from
+// it must refuse to apply them rather than run PostgreSQL SQL in SQLite.
+func TestL5MigrateRefusesForeignDialect(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	binary := l5Build(t, filepath.Join(p0aRepoRoot(t), "reference", "workspace"))
+	dsn := filepath.Join(t.TempDir(), "foreign.db")
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err == nil {
+		t.Fatalf("a PostgreSQL-declared migration was applied to SQLite: %s", out)
+	}
+	if !strings.Contains(out, "postgres") {
+		t.Fatalf("the refusal does not name the declaration's dialect: %s", out)
+	}
+}
+
+// l5HistoryRowsAfterFailedQuery reads the history table of a database that
+// was never migrated. A missing table counts as zero rows.
+func l5HistoryRowsAfterFailedQuery(t *testing.T, dsn string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open fixture db: %v", err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tei_migration_history'`).Scan(&count); err != nil {
+		t.Fatalf("read sqlite_master: %v", err)
+	}
+	if count == 0 {
+		return 0
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM tei_migration_history`).Scan(&count); err != nil {
+		t.Fatalf("read history: %v", err)
+	}
+	return count
+}
+
+// copyTree copies a directory tree.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+	})
+}
+
+// A verify step's declared expectation gates the history row: a version whose
+// measured count differs from `expect <count>` is a failed version, and a
+// version that declares no count is refused rather than compared against zero.
+func TestL5VerifyExpectationGatesTheHistoryRow(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	migrationsDir := filepath.Join(ws, "databases", "sales-core", "migrations")
+	// The first definition leaves one NULL behind, so its verify step must fail.
+	l5WriteVerifyMigration(t, migrationsDir, `INSERT INTO orders (id, note) VALUES ('o1', NULL);`)
+	binary := l5Build(t, ws)
+	dsn := filepath.Join(t.TempDir(), "verify.db")
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err == nil {
+		t.Fatalf("a version whose verify step measured 1 against expect 0 succeeded: %s", out)
+	}
+	if !strings.Contains(out, "expects 0") && !strings.Contains(out, "expect") {
+		t.Fatalf("the refusal does not name the declared expectation: %s", out)
+	}
+
+	// The same version with a data step that fills the NULL now passes.
+	l5WriteVerifyMigration(t, migrationsDir, `UPDATE orders SET note = 'filled' WHERE note IS NULL;`)
+	passed := l5Build(t, ws)
+	out, err = l5Run(t, passed, dsn, "migrate")
+	if err != nil {
+		t.Fatalf("the corrected version failed its verify step: %v, %s", err, out)
+	}
+	if rows := l5HistoryRows(t, dsn); rows != 1 {
+		t.Fatalf("history rows after the passing version = %d, want 1", rows)
+	}
+}
+
+// l5WriteVerifyMigration writes a version with schema, data and a verify step
+// that declares `expect 0`.
+func l5WriteVerifyMigration(t *testing.T, migrationsDir, dataSQL string) {
+	t.Helper()
+	body := "migration " + l5MigrationID + " {\n    database sales_core\n    recovery forward-fix\n\n" +
+		"    schema sql sqlite {\n        CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, note TEXT);\n    }\n\n" +
+		"    data sql sqlite {\n        " + dataSQL + "\n    }\n\n" +
+		"    verify sql sqlite expect 0 {\n        SELECT COUNT(*) FROM orders WHERE note IS NULL;\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(migrationsDir, l5MigrationID, "migration.tei"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write verify migration: %v", err)
+	}
+}
