@@ -6,9 +6,9 @@
 
 ## 用意するもの
 
-Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。**WindowsのPowerShellからも手順0〜5を実行できるが、`>`による書き出しだけは書き換える必要がある**（私はWindowsの実PostgreSQL 17で手順0〜5を通して確かめた）。
+Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
 
-**PowerShellの`>`はUTF-16LEで書く。** そのため手順0の
+**Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
 ```powershell
 ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > schema.sql
@@ -20,17 +20,26 @@ Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照で�
 psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 ```
 
-で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。**手順0だけ次の形に置き換える:**
+で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。PowerShellで手順0のSQL出力をUTF-8にする場合の例:
 
 ```powershell
-$schema = Join-Path $env:TEMP 'schema.sql'
-$sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
-[System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
-psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
-Remove-Item $schema
+& {
+    $ErrorActionPreference = 'Stop'
+    if ([string]::IsNullOrWhiteSpace($env:TEI_VIEW_PG_DSN)) { throw '検証用DBの接続先を指定してください。' }
+    $schema = [System.IO.Path]::GetTempFileName()
+    try {
+        $sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sql -join '')) { throw 'DDLを生成できませんでした。' }
+        [System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+        psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
+        if ($LASTEXITCODE -ne 0) { throw '表の作成または初期データの投入に失敗しました。' }
+    } finally {
+        Remove-Item -LiteralPath $schema
+    }
+}
 ```
 
-**`Join-Path $env:TEMP`の一時ファイルは、POSIX側の`mktemp`と同じ役割**である（終了時に消す）。**手順1〜4の`tei`の呼び出しはそのまま動く**（`export`を`$env:NAME = '...'`に置き換え、`$TEI_FIRST_WORKSPACE`を`$env:TEI_FIRST_WORKSPACE`にする）。**手順5の`go run`も同じ形で起動でき、私はHTTP 200と画面の描画まで確かめた。**リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
+この例は文字コードの変換を示す。実際にPowerShellで実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -39,7 +48,7 @@ export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/<空のデータ�
 
 ## 0. 表を作り、明細を入れる
 
-表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合は次へ進まず、DBへの変更を確定しない。SQLの一時ファイルは終了時に削除する。
+表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。SQLの一時ファイルは終了時に削除する。
 
 ```bash
 (
@@ -67,11 +76,18 @@ psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
 参照用の作業領域は変えない。写しで試す。
 
 ```bash
-export TEI_FIRST_WORKSPACE="$(mktemp -d)"
-cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"
+if TEI_FIRST_WORKSPACE="$(mktemp -d)" &&
+   [ -n "$TEI_FIRST_WORKSPACE" ] &&
+   cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"; then
+  export TEI_FIRST_WORKSPACE
+else
+  unset TEI_FIRST_WORKSPACE
+  printf '作業領域の作成に失敗しました。手順2へ進まず、原因を確認してください。\n' >&2
+  false
+fi
 ```
 
-作業領域のコピー先は毎回新しく作る。以前の試行で編集したファイルを誤って引き継がないためである。以降の手順は同じシェルで実行し、`TEI_FIRST_WORKSPACE`を変更しない。
+作業領域のコピー先は毎回新しく作る。以前の試行で編集したファイルを誤って引き継がないためである。作業領域の作成またはコピーに失敗したら、以前の作業領域の指定も解除する。手順2へ進まず、原因を確認してから新しい作業領域を作り直す。以降の手順は同じシェルで実行し、`TEI_FIRST_WORKSPACE`を変更しない。
 
 ## 2. 明細を読み、規則の答えを見る
 
@@ -180,9 +196,9 @@ rule sales.order_line.unit_price_positive:
 | 0 | not-satisfied |
 ````
 
-Applicationへの登録先が見つからない、複数ある、または追加する規則が既に登録されている場合は、元の`application.tei`を上書きせずにエラーで止まる。言語設定がすでにある、規則ファイルが存在する、前回の`.next`が残っている場合に加え、作業領域の入口・配置先のディレクトリ・Applicationの元ファイルがシンボリックリンクなどで確認できない場合も、**どのSourceも上書き・削除せずに停止する**。登録先の検査に失敗したときは、三つのSourceを変更しない。今回作成した`.next`は失敗時に削除するが、書込み途中の別のエラーまで三ファイル一括で巻き戻すものではない。その場合は新しい作業領域を作り直して試す。
+Applicationへの登録先が見つからない、複数ある、または追加する規則が既に登録されている場合は、元の`application.tei`を上書きせずにエラーで止まる。言語設定がすでにある場合はそのまま使う。規則ファイルが存在する、前回の`.next`が残っている場合に加え、作業領域の入口・配置先のディレクトリ・Applicationの元ファイルがシンボリックリンクなどで確認できない場合も、**どのSourceも上書き・削除せずに停止する**。登録先の検査に失敗したときは、三つのSourceを変更しない。今回作成した`.next`は失敗時に削除するが、書込み途中の別のエラーまで三ファイル一括で巻き戻すものではない。手順3のシェルブロックがエラーで終わったら手順4へ進まず、新しい作業領域を作り直して試す。
 
-この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。変更するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。通常開発との作業量の比較でも、この3ファイルをすべて数える。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
+この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
 ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。
 
@@ -192,7 +208,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
 ./tei validate -workspace "$TEI_FIRST_WORKSPACE"
 ```
 
-`ok`で終わる。参照用の作業領域に残るRelease契約の警告は、今回追加した規則の失敗を意味しない。例の表の`not-satisfied`を`satisfied`へ書き換えてもう一度実行すると、`RULE_EXAMPLE_MISMATCH`で止まる。例と規則が食い違っていることを、文書の段階で見つけている。
+`ok`で終わる。参照用の作業領域に残るRelease契約の警告は、今回追加した規則の失敗を意味しない。例の表の`not-satisfied`を`satisfied`へ書き換えてもう一度実行すると、`RULE_EXAMPLE_MISMATCH`で止まる。例と規則が食い違っていることを、文書の段階で見つけている。この失敗を試した場合は、`semantic/sales/unit-price.tei.md` の単価0の例を元の `not-satisfied` に戻し、上の `tei validate` を再実行して `ok` を確認してから先へ進む。二回目の変更も、この検証を通過した作業領域から始める。
 
 手順2と同じコマンドをもう一度打つ。同じ行に対して、単価が0の明細（`key` 3）に`sales.order_line.unit_price_positive: not-satisfied`が増えている。データベースもプログラムも変えていない。
 
@@ -254,7 +270,7 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 
 `-plan-out`は必須ではないが、**付けることを勧める**。付けないと計画は
 標準出力にしか出ず、シェルのリダイレクトが選んだ符号化で書かれる。Windows
-のPowerShellの`>`はUTF-16LEで書くため、次の`migration-apply`が
+PowerShell 5.1の`>`は既定でUTF-16LEで書くため、次の`migration-apply`が
 `INPUT_LOAD_FAILED`で計画を読めない。`-plan-out`は生成側が渡すバイトを
 決める。
 
