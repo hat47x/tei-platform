@@ -195,3 +195,17 @@
 | 正準化はアダプタの性質と宣言する | ダイジェストの形をアダプタが明示し、READ と WRITE は同じアダプタの対の中でだけ成立する | 実装は動かさない。ただし呼び出し側は「どの READ の値をどの WRITE に渡せるか」を知っていなければならない |
 
 **判断を要する点（Owner）**: どちらの方向に寄せるか。寄せる場合、正準化の選択（行テキストか canonical JSON か、順序の定義、空集合の扱い）は [§11 の行バージョンの論点](#11-ダイジェストの限界とどの守りが必要かの判断材料) とは独立に決まる。本稿はこの不一致を実測として記録しただけで、寄せる変更はしていない。
+
+### 13.1 判断待ちの間の利用条件（呼び出し側が守る境界）
+
+上の二択が決まるまで、**どちらの経路も自分の対の中でだけ使える**。実測で固定した帰結（`internal/saveunit/digest_canonicalization_pg_test.go` の `TestAStatedStudioDigestConflictsThroughTheGenericSavePath`）は「集合が動いていなくても、READ の値が WRITE の期待と食い違えば `SAVE_DETAIL_DIGEST_CONFLICT` になる」である。したがって:
+
+| READ した入口 | その値を述べてよい WRITE | 理由 |
+| --- | --- | --- |
+| Studio の digest 入口（`StudioHost.StoredDerivedDigest` → `CollectionAdapter.StoredDigest`） | Studio の save 経路（同じ `CollectionAdapter.Invoke`） | 同一アダプタの WRITE が同じ正準化で比較する |
+| 本稿の store（`PostgresStore.ReadDetailDigest`） | 本稿の保存経路（`Saver` の `checkDetailDigests`） | 同一 store の WRITE が同じ正準化で比較する |
+| どちらの READ でも | **他方の WRITE** | **成立しない**。必ず衝突する（綴りが違うので、値の新旧は無関係） |
+
+呼び出し側が両方の経路を使う場合は、**READ と WRITE を同じ対に揃える**か、#8359 の判断が下りて正準化が一つになるまで**片方の対だけを使う**。揃えないまま「Studio で読んで CLI で保存する」ような跨ぎを書くと、利用者には「保存が拒否される」としか見えない（原因は綴りであり、メッセージからは読み取れない）。
+
+この表は寄せ方が決まった時点で不要になる（正本が一つになれば全部の組み合わせが成立する）。それまでは、呼び出し側の設計判断としてこの境界を守る。
