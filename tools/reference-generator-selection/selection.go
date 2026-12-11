@@ -46,6 +46,7 @@ const (
 	LanguagePython     = "python"
 	LanguageJavaScript = "javascript"
 	LanguageJava       = "java"
+	LanguageCSharp     = "csharp"
 	LanguageWasm       = "wasm"
 	LanguageWasi       = "wasi"
 )
@@ -743,7 +744,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 	if manifest.ID == "" || manifest.Origin == "" || manifest.Source == "" || manifest.SourceDigest == "" {
 		return reject("candidate identity is incomplete")
 	}
-	if language != LanguageGo && language != LanguagePython && language != LanguageJavaScript && language != LanguageJava && language != LanguageWasm && language != LanguageWasi {
+	if language != LanguageGo && language != LanguagePython && language != LanguageJavaScript && language != LanguageJava && language != LanguageCSharp && language != LanguageWasm && language != LanguageWasi {
 		return reject("unsupported candidate language: " + language)
 	}
 	expectedExtension := ".go"
@@ -754,6 +755,8 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		expectedExtension = ".js"
 	case LanguageJava:
 		expectedExtension = ".java"
+	case LanguageCSharp:
+		expectedExtension = ".cs"
 	case LanguageWasm, LanguageWasi:
 		expectedExtension = ".go"
 	}
@@ -891,6 +894,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 	var snapshotPath string
 	var snapshot snapshotState
 	var binaryPath, scriptPath, javaPath, javacPath, javaClassesDir, wasmPath, wasmExecPath, nodePath, wasiRunnerPath string
+	var dotnetPath, csharpDllPath, csharpProjectDir string
 	switch language {
 	case LanguageGo:
 		binaryDir, err := os.MkdirTemp("", "tei-generator-candidate-*")
@@ -980,6 +984,39 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 			Language: LanguageJava, Command: "javac", Toolchain: version,
 			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(classBytes),
 			ReproducedDigest: reproduced, BuildInputDigest: javaBuildInputDigest(source, version),
+			Reproducibility: "path-independent-twice",
+		}
+		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
+	case LanguageCSharp:
+		var version string
+		var available bool
+		dotnetPath, version, available = findDotNet()
+		receipt.Runtime = &RuntimeEvidence{
+			Language: LanguageCSharp, Command: "dotnet build; dotnet <dll>", Version: version, Available: available,
+		}
+		if !available {
+			return reject("runtime unavailable: dotnet was not found")
+		}
+		csharpProjectDir, err = os.MkdirTemp("", "tei-csharp-candidate-*")
+		if err != nil {
+			return CandidateReceipt{}, err
+		}
+		defer os.RemoveAll(csharpProjectDir)
+		buildCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		csharpReproduced, csharpTfm, csharpRefPack, err := buildDotNetTwice(buildCtx, dotnetPath, dir, csharpProjectDir)
+		if err != nil {
+			return reject("csharp build is not reproducible: " + err.Error())
+		}
+		csharpDllPath = filepath.Join(csharpProjectDir, "Candidate.dll")
+		assemblyBytes, err := os.ReadFile(csharpDllPath)
+		if err != nil {
+			return reject("compiled assembly is unreadable: " + err.Error())
+		}
+		receipt.BuildEvidence = &BuildEvidence{
+			Language: LanguageCSharp, Command: "csc -deterministic", Toolchain: version,
+			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(assemblyBytes),
+			ReproducedDigest: csharpReproduced, BuildInputDigest: csharpBuildInputDigest(source, version, csharpTfm, csharpRefPack),
 			Reproducibility: "path-independent-twice",
 		}
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
@@ -1080,6 +1117,8 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 			got, execution, err = runScriptCandidate(ctx, scriptPath, snapshotPath, tc.Input, executionOptions)
 		case LanguageJava:
 			got, execution, err = runProgram(ctx, javaPath, []string{"-cp", javaClassesDir, "Main"}, tc.Input, executionOptions)
+		case LanguageCSharp:
+			got, execution, err = runProgram(ctx, dotnetPath, []string{"exec", csharpDllPath}, tc.Input, executionOptions)
 		case LanguageWasm:
 			got, execution, err = runWasmProgram(ctx, nodePath, []string{wasmExecPath, wasmPath}, tc.Input, executionOptions)
 		case LanguageWasi:
@@ -1381,6 +1420,266 @@ func copyJavaSources(srcDir, dstDir string) error {
 	}
 	if copied == 0 {
 		return fmt.Errorf("no Java sources in %s", srcDir)
+	}
+	return nil
+}
+
+// csharpRuntimeConfig is the host configuration the build writes beside the
+// compiled assembly. The compiler itself produces no host config; `dotnet exec`
+// reads this one to pick the installed runtime. The framework version is the
+// reference pack's own version, so the run uses the same runtime generation
+// the compile checked its references against.
+const csharpRuntimeConfig = `{
+  "runtimeOptions": {
+    "tfm": "%s",
+    "framework": {
+      "name": "Microsoft.NETCore.App",
+      "version": "%s"
+    }
+  }
+}
+`
+
+// csharpToolchain is everything the compile needs from the installed SDK: the
+// Roslyn compiler, the reference assemblies, and the runtime generation those
+// references describe.
+type csharpToolchain struct {
+	cscPath        string
+	referenceDir   string
+	refPackVersion string
+	tfm            string
+}
+
+// locateCSharpToolchain resolves the toolchain from the dotnet CLI the runtime
+// evidence already found. Every part is a fact of the installation, not a
+// guess: the compiler ships inside the SDK, and the reference assemblies ship
+// as the Microsoft.NETCore.App.Ref pack under the same root. A missing part is
+// an error, not a fallback — building against a different runtime generation
+// than the references would make the digest evidence mean something else.
+func locateCSharpToolchain(dotnetPath, version, tfm string) (csharpToolchain, error) {
+	dotnetRoot := filepath.Dir(dotnetPath)
+	sdkDir := filepath.Join(dotnetRoot, "sdk", version)
+	cscPath := filepath.Join(sdkDir, "Roslyn", "bincore", "csc.dll")
+	if _, err := os.Stat(cscPath); err != nil {
+		return csharpToolchain{}, fmt.Errorf("the SDK at %s does not ship the Roslyn compiler: %w", sdkDir, err)
+	}
+	packs := filepath.Join(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref")
+	entries, err := os.ReadDir(packs)
+	if err != nil {
+		return csharpToolchain{}, fmt.Errorf("the reference pack directory %s is unreadable: %w", packs, err)
+	}
+	var best string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if best == "" || entry.Name() > best {
+			best = entry.Name()
+		}
+	}
+	if best == "" {
+		return csharpToolchain{}, fmt.Errorf("no Microsoft.NETCore.App.Ref pack is installed under %s", packs)
+	}
+	referenceDir := filepath.Join(packs, best, "ref", tfm)
+	if _, err := os.Stat(referenceDir); err != nil {
+		return csharpToolchain{}, fmt.Errorf("the reference pack %s does not carry %s: %w", best, tfm, err)
+	}
+	return csharpToolchain{cscPath: cscPath, referenceDir: referenceDir, refPackVersion: best, tfm: tfm}, nil
+}
+
+// buildDotNetTwice builds the candidate in two different directories with
+// Roslyn's deterministic mode and compares the produced assemblies. The
+// candidate's own source files are copied into each build directory, so the
+// compiler sees the same inputs in both; if the two assemblies still differ,
+// the candidate is not reproducible and the selection rejects it with both
+// digests. The assembly the fixture cases run is a third compile in the
+// candidate's own directory, so the run keeps the artifacts it needs. The
+// target framework and reference pack version ride back so the build evidence
+// records exactly what the compile checked its references against.
+func buildDotNetTwice(ctx context.Context, dotnetPath, sourceDir, projectRoot string) (string, string, string, error) {
+	_, version, _ := findDotNet()
+	tfm, err := csharpTargetFramework(version)
+	if err != nil {
+		return "", "", "", err
+	}
+	toolchain, err := locateCSharpToolchain(dotnetPath, version, tfm)
+	if err != nil {
+		return "", "", "", err
+	}
+	buildOne := func(projectDir string) (string, error) {
+		if err := copyCSharpSources(sourceDir, projectDir); err != nil {
+			return "", err
+		}
+		if err := compileCSharpCandidate(ctx, dotnetPath, toolchain, projectDir); err != nil {
+			return "", err
+		}
+		return filepath.Join(projectDir, "Candidate.dll"), nil
+	}
+	firstDir, err := os.MkdirTemp("", "tei-csharp-repro-a-*")
+	if err != nil {
+		return "", "", "", err
+	}
+	defer os.RemoveAll(firstDir)
+	secondDir, err := os.MkdirTemp("", "tei-csharp-repro-b-*")
+	if err != nil {
+		return "", "", "", err
+	}
+	defer os.RemoveAll(secondDir)
+	firstPath, err := buildOne(firstDir)
+	if err != nil {
+		return "", "", "", err
+	}
+	secondPath, err := buildOne(secondDir)
+	if err != nil {
+		return "", "", "", err
+	}
+	first, err := os.ReadFile(firstPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	second, err := os.ReadFile(secondPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	firstDigest, secondDigest := digest(first), digest(second)
+	if firstDigest != secondDigest {
+		return secondDigest, "", "", fmt.Errorf("first %s, second %s", firstDigest, secondDigest)
+	}
+	// The assembly the fixture cases run is a third compile in the directory
+	// the caller owns, so the run keeps the artifacts it needs.
+	if err := copyCSharpSources(sourceDir, projectRoot); err != nil {
+		return secondDigest, tfm, toolchain.refPackVersion, err
+	}
+	if err := compileCSharpCandidate(ctx, dotnetPath, toolchain, projectRoot); err != nil {
+		return secondDigest, tfm, toolchain.refPackVersion, err
+	}
+	if err := os.WriteFile(filepath.Join(projectRoot, "Candidate.runtimeconfig.json"),
+		[]byte(fmt.Sprintf(csharpRuntimeConfig, tfm, toolchain.refPackVersion)), 0o644); err != nil {
+		return secondDigest, tfm, toolchain.refPackVersion, err
+	}
+	return secondDigest, tfm, toolchain.refPackVersion, nil
+}
+
+// csharpBuildInputDigest is the build's own input identity: the compiler
+// command, the language, the source, the toolchain version, and the reference
+// generation the compile resolved against. Two builds that share this digest
+// compiled the same bytes against the same contract of the runtime.
+func csharpBuildInputDigest(source []byte, toolchainVersion, tfm, refPackVersion string) string {
+	return digest([]byte(strings.Join([]string{
+		"csc -deterministic", LanguageCSharp, digest(source), toolchainVersion, tfm, refPackVersion,
+	}, "\x00")))
+}
+
+// compileCSharpCandidate compiles the candidate sources with Roslyn's own
+// command line: -deterministic for the byte identity the reproducibility check
+// proves, -nostdlib+ with the SDK's reference assemblies so the compiled
+// contract is the checked-in one, and -target:exe with a .dll output name —
+// the same shape `dotnet build` produces, which `dotnet exec` runs through the
+// runtime config written beside it.
+func compileCSharpCandidate(ctx context.Context, dotnetPath string, toolchain csharpToolchain, projectDir string) error {
+	refs, err := filepath.Glob(filepath.Join(toolchain.referenceDir, "*.dll"))
+	if err != nil || len(refs) == 0 {
+		return fmt.Errorf("no reference assemblies in %s", toolchain.referenceDir)
+	}
+	args := []string{
+		"exec", toolchain.cscPath,
+		"-nologo", "-target:exe", "-out:Candidate.dll", "-deterministic",
+		"-nostdlib+", "-noconfig", "-langversion:latest",
+		"-define:TRACE", "-warn:1",
+	}
+	for _, ref := range refs {
+		args = append(args, "-r:"+ref)
+	}
+	entries, err := os.ReadDir(projectDir)
+	if err != nil {
+		return err
+	}
+	sources := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".cs") {
+			continue
+		}
+		args = append(args, entry.Name())
+		sources++
+	}
+	if sources == 0 {
+		return fmt.Errorf("no C# sources in %s", projectDir)
+	}
+	compile := exec.CommandContext(ctx, dotnetPath, args...)
+	compile.Dir = projectDir
+	if out, err := compile.CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, out)
+	}
+	return nil
+}
+
+// buildDotNetTwice builds the candidate in two different directories with
+// Roslyn's deterministic mode and compares the produced assemblies. The
+// candidate's own source files are copied into each build directory, so the
+// compiler sees the same inputs in both; if the two assemblies still differ,
+// the candidate is not reproducible and the selection rejects it with both
+// digests. The assembly the fixture cases run is a third build in the
+// candidate's own directory, so the run keeps the artifacts it needs.
+// findDotNet locates the dotnet CLI and reports its version. The C# candidate
+// runs through `dotnet build` and `dotnet exec`, both of which ride the same
+// CLI, so one lookup covers the build and the run.
+func findDotNet() (dotnetPath, version string, available bool) {
+	dotnet, err := exec.LookPath("dotnet")
+	if err != nil {
+		return "", "", false
+	}
+	out, err := exec.Command(dotnet, "--version").CombinedOutput()
+	if err != nil {
+		return dotnet, "", false
+	}
+	return dotnet, strings.TrimSpace(string(out)), true
+}
+
+// csharpTargetFramework maps the CLI's version onto the target framework
+// moniker the build uses. A version the mapping cannot read is an error, not a
+// guess: building against the wrong TFM would fail later with a worse message.
+func csharpTargetFramework(version string) (string, error) {
+	major := strings.SplitN(version, ".", 2)[0]
+	if major == "" {
+		return "", fmt.Errorf("dotnet version %q has no major component", version)
+	}
+	for _, ch := range major {
+		if ch < '0' || ch > '9' {
+			return "", fmt.Errorf("dotnet version %q has a non-numeric major component", version)
+		}
+	}
+	return "net" + major + ".0", nil
+}
+
+// buildDotNetTwice builds the candidate in two different directories and
+// compares the produced assemblies. Roslyn's deterministic mode normalizes the
+// paths that would otherwise leak the build directory into the bytes; if the
+// two assemblies still differ, the candidate is not reproducible and the
+// selection rejects it with both digests. The candidate's own source files are
+// copied into each build directory, so the compiler sees the same inputs in
+// both; the digests are only comparable when the inputs match.
+
+func copyCSharpSources(srcDir, dstDir string) error {
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return err
+	}
+	copied := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".cs") {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(srcDir, entry.Name()))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dstDir, entry.Name()), content, 0o644); err != nil {
+			return err
+		}
+		copied++
+	}
+	if copied == 0 {
+		return fmt.Errorf("no C# sources in %s", srcDir)
 	}
 	return nil
 }
