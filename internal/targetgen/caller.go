@@ -420,7 +420,7 @@ func hasWithin(entries []callerEntry) bool {
 // only then.
 func hasInteger(entries []callerEntry) bool {
 	for _, entry := range entries {
-		if entry.Rule.AttributeType == "std.integer" {
+		if entry.Rule.AttributeType == "std.integer" || entry.Rule.HighAttributeType == "std.integer" {
 			return true
 		}
 	}
