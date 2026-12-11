@@ -99,6 +99,13 @@ type graphReport struct {
 	Scope      string               `json:"scope"`
 	Projection graphview.Projection `json:"projection"`
 	Placement  *graphview.Placement `json:"placement,omitempty"`
+	// DeclarationsUnmatched names the subjects a -declarations file declared
+	// that no node of this projection carries. The layout drops them (a figure
+	// cannot draw what it does not show), but a caller needs to see the drop:
+	// an identifier typo otherwise appears only as position-missing on the
+	// subject the author meant. Empty means every declaration addressed a
+	// projected node.
+	DeclarationsUnmatched []string `json:"declarationsUnmatched,omitempty"`
 }
 
 // graphWalkReport is the result of a graph operation. It carries the operation's
@@ -261,21 +268,38 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 			layoutRequest.AxisOrder = declarations.AxisOrder
 			layoutRequest.Clock = declarations.Clock
 			// Resolve the declared subjects to the projection's nodes by
-			// matching scope, kind and ID. A declaration for a subject the
-			// projection does not show is out of scope and is silently ignored
-			// (the layout handles this the same way the Go API does).
+			// matching scope, kind and ID. The layout drops a declaration for a
+			// subject the projection does not carry — a figure cannot draw what
+			// it does not show — but dropping it silently would leave a typo in
+			// the file visible only as position-missing on the subject the
+			// author meant. So the ones that match no node are named in the
+			// answer instead of being forgotten.
+			projectedKey := make(map[modelref.Key]bool, len(projected.Nodes))
+			for _, node := range projected.Nodes {
+				projectedKey[node.Key] = true
+			}
+			unmatched := make([]string, 0, 0)
 			for _, dp := range declarations.Positions {
+				key := modelref.Key{Scope: dp.Scope, Subject: subject.Subject{Kind: dp.Kind, ID: dp.ID}}
+				if !projectedKey[key] {
+					unmatched = append(unmatched, declaredSubjectName(dp.Scope, dp.Kind, dp.ID))
+				}
 				layoutRequest.Positions = append(layoutRequest.Positions, graphview.DeclaredPosition{
-					Key: modelref.Key{Scope: dp.Scope, Subject: subject.Subject{Kind: dp.Kind, ID: dp.ID}},
+					Key: key,
 					X:   dp.X, Y: dp.Y,
 				})
 			}
 			for _, di := range declarations.Instants {
+				key := modelref.Key{Scope: di.Scope, Subject: subject.Subject{Kind: di.Kind, ID: di.ID}}
+				if !projectedKey[key] {
+					unmatched = append(unmatched, declaredSubjectName(di.Scope, di.Kind, di.ID))
+				}
 				layoutRequest.Instants = append(layoutRequest.Instants, graphview.DeclaredInstant{
-					Key: modelref.Key{Scope: di.Scope, Subject: subject.Subject{Kind: di.Kind, ID: di.ID}},
+					Key: key,
 					At:  di.At,
 				})
 			}
+			report.DeclarationsUnmatched = unmatched
 		}
 		placement, err := graphview.Lay(layoutRequest)
 		if err != nil {
@@ -315,6 +339,13 @@ type graphDeclarationsFile struct {
 // refusing it would report a parse error about a document the author cannot see
 // anything wrong with.
 var utf8BOM = []byte("\xef\xbb\xbf")
+
+// declaredSubjectName writes one declared subject the way the declarations file
+// addresses it. It is the identifier a caller can search for in their own file,
+// not a surface ID.
+func declaredSubjectName(scope, kind, id string) string {
+	return scope + "/" + kind + "/" + id
+}
 
 func readGraphDeclarations(path string) (graphDeclarationsFile, error) {
 	var decl graphDeclarationsFile
