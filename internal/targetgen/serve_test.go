@@ -120,17 +120,50 @@ func TestTheGeneratedApplicationServesRecordsOverHTTP(t *testing.T) {
 		})
 	}
 
-	// A body that is not one JSON object is a 400, not an answer.
-	response, err = http.Post("http://"+addr+"/evaluate", "application/json", strings.NewReader("not json"))
-	if err != nil {
-		t.Fatalf("POST /evaluate with a bad body: %v", err)
-	}
-	body, err = readAllAndClose(response)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.StatusCode != http.StatusBadRequest {
-		t.Fatalf("a bad body answered %d: %s", response.StatusCode, body)
+	// Run both entry points of the same binary on identical bytes. Invalid
+	// input must never be mistaken for an undecided rule.
+	for _, tc := range []struct{ name, input, want string }{
+		{"empty", "", ""},
+		{"malformed", "not json", ""},
+		{"null record", "null", ""},
+		{"array", "[]", ""},
+		{"number attribute", `{"sales.order_line.quantity":1}`, ""},
+		{"two records", `{"sales.order_line.quantity":"5"} {}`, ""},
+		{"trailing junk", "{}x", ""},
+		{"truncated suffix", "{} {", ""},
+		{"missing attribute", "{}", "undecided"},
+		{"null attribute", `{"sales.order_line.quantity":null}`, "undecided"},
+		{"zero with whitespace", `{"sales.order_line.quantity":"0"}` + "\r\n\t ", "not-satisfied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "record.json")
+			if err := os.WriteFile(path, []byte(tc.input), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cli := exec.Command(binary, path)
+			output, cliErr := cli.Output()
+			resp, err := http.Post("http://"+addr+"/evaluate", "application/json", strings.NewReader(tc.input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := readAllAndClose(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const rule = "sales.order_line.quantity_positive"
+			if tc.want == "" {
+				exit, ok := cliErr.(*exec.ExitError)
+				if !ok || exit.ExitCode() != 1 || len(output) != 0 || resp.StatusCode != http.StatusBadRequest || strings.Contains(body, rule) {
+					t.Fatalf("invalid record: CLI %v %q, HTTP %d %q", cliErr, output, resp.StatusCode, body)
+				}
+				return
+			}
+			var answers map[string]string
+			if cliErr != nil || string(output) != rule+":"+tc.want+"\n" || resp.StatusCode != http.StatusOK ||
+				json.Unmarshal([]byte(body), &answers) != nil || answers[rule] != tc.want {
+				t.Fatalf("want %s: CLI %v %q, HTTP %d %q", tc.want, cliErr, output, resp.StatusCode, body)
+			}
+		})
 	}
 
 	// A method other than POST is refused, so a browser cannot read an

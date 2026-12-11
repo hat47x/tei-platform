@@ -371,3 +371,132 @@ func TestBusinessProcedureResultSchemaVersionIsAsserted(t *testing.T) {
 			envelope.Result.SchemaVersion, businessprocedure.ProjectionSchemaVersion)
 	}
 }
+
+// TestBusinessProcedureDBRealizationsConnectStepsToDeclaredForms reads the
+// reference procedure and Workspace and checks that each step's declared DB
+// realization view follows the Pattern bindings: the bound detail step names
+// the sales_core Query and its executable native SQL form, a Pattern without a
+// header-detail binding is reported as binding-not-declared, a validation
+// reference is not a DB query, and manual steps stay manual. Nothing is
+// executed.
+func TestBusinessProcedureDBRealizationsConnectStepsToDeclaredForms(t *testing.T) {
+	code, body := runBusinessProcedure(t,
+		"-workspace", filepath.Join("..", "..", "reference", "workspace"),
+		"-procedure", businessProcedureFixturePath(),
+		"-db-realizations",
+	)
+	if code != 0 {
+		t.Fatalf("business-procedure -db-realizations failed: code=%d body=%s", code, body)
+	}
+	var doc struct {
+		DBRealizations []struct {
+			StepID        string `json:"stepId"`
+			Realization   string `json:"realization"`
+			Status        string `json:"status"`
+			ReferenceKind string `json:"referenceKind"`
+			ReferenceID   string `json:"referenceId"`
+			Targets       []struct {
+				Application string `json:"application"`
+				Pattern     string `json:"pattern"`
+				Datasource  string `json:"datasource"`
+				Database    string `json:"database"`
+				Contract    string `json:"contract"`
+				Query       string `json:"query"`
+				Forms       []struct {
+					Form     string `json:"form"`
+					Callable string `json:"callable"`
+					Status   string `json:"status"`
+				} `json:"forms"`
+			} `json:"targets"`
+		} `json:"dbRealizations"`
+		DBRealizationSchemaVersion string   `json:"dbRealizationSchemaVersion"`
+		DBRealizationLimits        []string `json:"dbRealizationLimits"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v (%s)", err, body)
+	}
+	wantStatus := map[string]string{
+		"BP-A01": "binding-not-declared",
+		"BP-A02": "manual-step",
+		"BP-A03": "db-query-bound",
+		"BP-A04": "reference-not-db-query",
+		"BP-A05": "manual-step",
+		"BP-A06": "binding-not-declared",
+		"BP-A07": "manual-step",
+	}
+	if len(doc.DBRealizations) != len(wantStatus) {
+		t.Fatalf("dbRealizations = %d, want %d: %s", len(doc.DBRealizations), len(wantStatus), body)
+	}
+	stepsByID := map[string]struct {
+		Status  string
+		Targets []struct {
+			Application string `json:"application"`
+			Pattern     string `json:"pattern"`
+			Datasource  string `json:"datasource"`
+			Database    string `json:"database"`
+			Contract    string `json:"contract"`
+			Query       string `json:"query"`
+			Forms       []struct {
+				Form     string `json:"form"`
+				Callable string `json:"callable"`
+				Status   string `json:"status"`
+			} `json:"forms"`
+		}
+	}{}
+	for _, step := range doc.DBRealizations {
+		stepsByID[step.StepID] = struct {
+			Status  string
+			Targets []struct {
+				Application string `json:"application"`
+				Pattern     string `json:"pattern"`
+				Datasource  string `json:"datasource"`
+				Database    string `json:"database"`
+				Contract    string `json:"contract"`
+				Query       string `json:"query"`
+				Forms       []struct {
+					Form     string `json:"form"`
+					Callable string `json:"callable"`
+					Status   string `json:"status"`
+				} `json:"forms"`
+			}
+		}{Status: step.Status, Targets: step.Targets}
+	}
+	for stepID, want := range wantStatus {
+		if got := stepsByID[stepID].Status; got != want {
+			t.Fatalf("step %s status = %q, want %q: %s", stepID, got, want, body)
+		}
+	}
+	detail := stepsByID["BP-A03"]
+	if len(detail.Targets) != 1 {
+		t.Fatalf("BP-A03 targets = %d, want 1: %s", len(detail.Targets), body)
+	}
+	target := detail.Targets[0]
+	if target.Database != "sales_core" || target.Contract != "sales_core.order_line" || target.Query != "find_by_order" || target.Datasource != "sales" {
+		t.Fatalf("BP-A03 binding target changed: %#v", target)
+	}
+	if len(target.Forms) != 1 || target.Forms[0].Form != "native-sql" || target.Forms[0].Status != "executable" {
+		t.Fatalf("BP-A03 declared forms changed: %#v", target.Forms)
+	}
+	if doc.DBRealizationSchemaVersion != "tei.business-procedure.db-realization/v0" {
+		t.Fatalf("the DB realization schema version changed: %q", doc.DBRealizationSchemaVersion)
+	}
+	if len(doc.DBRealizationLimits) == 0 {
+		t.Fatalf("the DB realization projection states no limits")
+	}
+	joined := strings.Join(doc.DBRealizationLimits, " ")
+	if !strings.Contains(joined, "read-only") || !strings.Contains(joined, "neither executes") {
+		t.Fatalf("the DB realization limits changed: %v", doc.DBRealizationLimits)
+	}
+
+	// Without the flag the projection carries no DB realization section.
+	code, plainBody := runBusinessProcedure(t,
+		"-workspace", filepath.Join("..", "..", "reference", "workspace"),
+		"-procedure", businessProcedureFixturePath(),
+	)
+	if code != 0 {
+		t.Fatalf("plain business-procedure failed: code=%d", code)
+	}
+	if strings.Contains(plainBody, "dbRealizations") {
+		t.Fatalf("a projection without -db-realizations carried the section: %s", plainBody)
+	}
+}

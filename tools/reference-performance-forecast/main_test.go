@@ -179,7 +179,7 @@ func TestCLICalibratePredictEvaluateJoin(t *testing.T) {
 
 	// Verified attachment needs a same-run identity and exactly one matching
 	// receipt. Operation name alone is not identity.
-	join := &spec.JoinContext{OperationName: "read/order_entry.recent_orders", RunID: "run-verified", RequestID: "req-verified", Attempt: 1}
+	join := &spec.JoinContext{OperationName: "read/order_entry.recent_orders", RunID: "w-verified-2000-r0", RequestID: "req-verified", Attempt: 1}
 	singlePath, _ := writeReceiptSet(t, dir, "verified", 2000, 1, join)
 	// Keep exactly one receipt: repetitions are separate run identities and a
 	// single concern attempt must not be copied to all of them.
@@ -208,7 +208,7 @@ func TestCLICalibratePredictEvaluateJoin(t *testing.T) {
 	if err := json.Unmarshal(joinedRaw[:bytes.IndexByte(joinedRaw, '\n')], &joined); err != nil {
 		t.Fatal(err)
 	}
-	if joined.Concern == nil || joined.Join == nil || joined.Join.RunID != "run-verified" {
+	if joined.Concern == nil || joined.Join == nil || joined.Join.RunID != "w-verified-2000-r0" {
 		t.Fatalf("verified concern/join missing: %+v", joined.Join)
 	}
 	if _, err := joined.Concern.AsMeasuredOutcome(); err == nil {
@@ -218,7 +218,7 @@ func TestCLICalibratePredictEvaluateJoin(t *testing.T) {
 
 func TestCLIJoinConcernRefusesAmbiguousIdentity(t *testing.T) {
 	dir := t.TempDir()
-	join := &spec.JoinContext{OperationName: "read/order_entry.recent_orders", RunID: "run-dup", RequestID: "req-dup", Attempt: 1}
+	join := &spec.JoinContext{OperationName: "read/order_entry.recent_orders", RunID: "w-dup-3000-r0", RequestID: "req-dup", Attempt: 1}
 	receiptsPath, _ := writeReceiptSet(t, dir, "dup", 3000, 2, join)
 	identityPath := filepath.Join(dir, "identity.json")
 	if err := spec.SaveJSON(identityPath, join); err != nil {

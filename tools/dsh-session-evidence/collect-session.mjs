@@ -853,6 +853,11 @@ export function evaluateFailOn(result, failOn) {
       count = calls.length ? errs / calls.length : 0;
     } else if (key === "unknownTools") {
       count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
+    } else if (key === "duplicateScan") {
+      // Duplicate-avoidance runs the session (or cycle) made. The knowledge
+      // index tracks this count, so a threshold can assert the habit is being
+      // exercised: count <= max fails when the procedure went unused.
+      count = Object.values(result.duplicateScanUses ?? {}).reduce((a, b) => a + b, 0);
     } else if (key.startsWith("missingArgs:")) {
       count = result.missingArgs?.[key.slice("missingArgs:".length)] ?? 0;
     } else {

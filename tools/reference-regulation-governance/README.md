@@ -235,10 +235,11 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
   `go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$'`
   が、`tei desired-schema` のDDLとSeedを適用した使い捨てPostgreSQLから
   `tei view -environment` で例外の行を読み、行別規則と2つの決定表の答えを
-  独立Expectedと照合する。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で
-  **PASS**。CI workflow
-  `.github/workflows/tei-regulation-governance-postgres-ci.yml` で実行され、
-  **PR #8054 のRunで `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`
+  独立Expectedと照合する。ローカル受入は 2026-12-09、使い捨てPostgreSQL（**17.12**）で
+  **PASS**。CI受入は workflow
+  `.github/workflows/tei-regulation-governance-postgres-ci.yml` が **`postgres:16`
+  サービス**で実行され、**PR #8054 のRunで
+  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`
   （2.93s、SKIPなし）を観測した。**
 - **実PostgreSQLへの書込み受入**（#8018。このブランチで追加）:
   `TestRegulationGovernanceEffectAgainstRealPostgres` が、使い捨てPostgreSQLの
@@ -247,14 +248,16 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
   `command.Invoker` と effect-commit 境界で実行する。認可拒否・4種の業務拒否・
   付与・再送・失効・失効済みの再失効・失効後の再付与の9サブテストが
   **2026-12-09にローカルの使い捨てPostgreSQL（17.12）でPASS**。
-  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDBで
-  実行し、SKIPを拒否する。
+  CI受入は同じworkflowが **`postgres:16` サービス**の同じDBで実行し、SKIPを拒否する
+  （Run `48285293302` で `regulation governance real-PostgreSQL grant and revoke: PASS`）。
 - **監査・通知の接続**（#8018のS4。PR #8001統合後）:
   `TestRegulationGovernanceConcernAuditAfterEffect` が、既存`command.Invoker`の外側に
   after-effect監査と通知の計画を適用する。付与の成功では監査record（操作の同一性と
   件数のみ）とoutbox意図（`not-attempted`）が残り、業務拒否ではobserverが
   `not-reached`で通知0件。監査journalに申請者・承認者・日付の値が入らないことを
   照合する。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で **PASS**。
+  **件数・内容の照合先はconcern journalファイル（`sinkjsonl`）であり、
+  監査の独立したDB観測・記録の真正性・最新性を主張するものではない。**
 
 ### 検証していないこと
 
@@ -263,6 +266,10 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
   スキーマで行い、実運用のスキーマ・Ownerルーチン・権限分離には接続していない。
 - **実承認権限・実署名・実Hostの認可。** `approverRole` はパケットの文字で、
   組織図や権限ストアから解決していません。`Approval` record の署名も検証しません。
+- **実運用の認可・配送・Consumer・記録の真正性。** 実運用の認可判断、通知の実配送・
+  ACK・再送、bindingのConsumerの実在・現在の開示、監査記録の真正性・最新性・
+  改ざん検出は保証しません。監査はconcern journalへの追記であり、証拠であって意味では
+  ありません（`internal/concern` のREADMEも参照）。
 - **製品CLIの新しいサブコマンド。** この参照実装は `tools/` の実行ファイルであり、
   `tei` のコマンド面を増やしていません。
 - **TEI規則の実行時評価。** preflight が読む記録の形（終了日の有無・日付の順序・
