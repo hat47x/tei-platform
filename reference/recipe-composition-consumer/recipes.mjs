@@ -116,6 +116,34 @@ function readComposition(entry, where) {
     requireText(declaration.pattern, where + ".declarations[].pattern");
     requireText(declaration.subject, where + ".declarations[].subject");
   }
+  // A replacement is copied from the operation surface: the declaration that
+  // replaced a derived operation of this Data. The derived operation stays in
+  // `operations`, so a consumer must not read a replacement as a removal.
+  const replacements = requireArray(entry.replacements ?? [], where + ".replacements");
+  for (const replacement of replacements) {
+    if (!isObject(replacement)) fail(where + ".replacements[] must be an object");
+    requireText(replacement.kind, where + ".replacements[].kind");
+    requireText(replacement.pattern, where + ".replacements[].pattern");
+    if (!operations.includes(replacement.kind)) {
+      fail(where + ".replacements[] names a kind the composition does not list: " + replacement.kind);
+    }
+  }
+  // A conflict is two declarations competing for one operation. It is reported
+  // and never resolved: the derived operation stays, and the consumer does not
+  // choose between the declarations.
+  const conflicts = requireArray(entry.conflicts ?? [], where + ".conflicts");
+  for (const conflict of conflicts) {
+    if (!isObject(conflict)) fail(where + ".conflicts[] must be an object");
+    requireText(conflict.kind, where + ".conflicts[].kind");
+    requireText(conflict.detail, where + ".conflicts[].detail");
+  }
+  // The same operation cannot be both replaced and conflicted: a conflict means
+  // no declaration was applied.
+  for (const conflict of conflicts) {
+    if (replacements.some(r => r.kind === conflict.kind)) {
+      fail(where + " reports kind " + conflict.kind + " as both replaced and conflicted");
+    }
+  }
   // State is derived from the kinds; a consumer that re-derived it here would
   // be a second authority, so this only checks the claim is not empty.
   if (entry.state === "blocked" && operations.length !== 0) {
@@ -133,6 +161,8 @@ function readComposition(entry, where) {
     declarations: (entry.declarations ?? []).map(d => ({
       pattern: d.pattern, kind: d.kind ?? "", via: d.via, subject: d.subject,
     })),
+    replacements: replacements.map(r => ({ kind: r.kind, pattern: r.pattern })),
+    conflicts: conflicts.map(c => ({ kind: c.kind, detail: c.detail })),
     nextStep: isObject(entry.nextStep) ? entry.nextStep.kind ?? "" : "",
   };
 }

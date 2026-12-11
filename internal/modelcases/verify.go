@@ -9,6 +9,14 @@ import (
 	"tei/internal/semantic/validationeval"
 )
 
+// decideForVerification is the evaluator the verification path asks about one
+// rule. It is a variable for exactly one purpose: the fixed-candidate mutant
+// harness (mutant_test.go) replaces it with a deliberately wrong evaluator and
+// proves that the hand-written fixture — whose Expected stays unchanged —
+// detects the wrong answer. Production code never replaces it, so everywhere
+// else the value is the shipped evaluator.
+var decideForVerification = validationeval.Decide
+
 // caseSource is one synthesized record read the way a rule reads a record.
 //
 // Every value of one case belongs to one read: the case is one record written
@@ -143,7 +151,7 @@ func verifyExpectation(facts workspaceFacts, source caseSource, expectation Expe
 		check.Detail = "the rule reads a relation; one synthesized record is not that relation and the rule was not asked"
 		return check
 	}
-	decision, err := validationeval.Decide(rule, source, operators)
+	decision, err := decideForVerification(rule, source, operators)
 	if err != nil {
 		check.Detail = "the rule could not be asked: " + err.Error()
 		return check

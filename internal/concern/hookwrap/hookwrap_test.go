@@ -16,10 +16,14 @@ type fakeBody struct {
 	runs    int
 	callers []hook.Caller
 	runErr  error
+	onRun   func(context.Context)
 }
 
-func (b *fakeBody) Run(context.Context, hook.Invocation) error {
+func (b *fakeBody) Run(ctx context.Context, _ hook.Invocation) error {
 	b.runs++
+	if b.onRun != nil {
+		b.onRun(ctx)
+	}
 	return b.runErr
 }
 
@@ -30,9 +34,12 @@ type fakeCallingBody struct {
 	withCallerCalls int
 }
 
-func (b *fakeCallingBody) RunWithCaller(_ context.Context, _ hook.Invocation, caller hook.Caller) error {
+func (b *fakeCallingBody) RunWithCaller(ctx context.Context, _ hook.Invocation, caller hook.Caller) error {
 	b.withCallerCalls++
 	b.callers = append(b.callers, caller)
+	if b.onRun != nil {
+		b.onRun(ctx)
+	}
 	return nil
 }
 

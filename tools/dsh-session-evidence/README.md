@@ -120,6 +120,13 @@ node tools/dsh-session-evidence/collect-session.mjs <session.v4.jsonl.zstd|dir> 
 
 ## 限界（このツールが証明しないこと）
 
+- **測定の因果は主張しない**。サイクル間の率比較（例 1.1% → 0.84%）は**選択した
+  セッション集合が変わる**ため before/after の制御がなく、規約・モデル・タスク内容の
+  変化が混ざる。規約の効果は「その型が消失した」という観察までしか言えない
+  （2026-12-10 のレビュー N-7 で指摘された限界）。
+
+
+
 - 記録の**真正性**（ログが改ざんされていないこと）は外部の独立Observationが担う
 - モデルへ渡った**全Byte**の受領は、Session Logのresultと回答内のresult固有値の
   引用で裏付るが、Provider側の請求額・実model revisionの同一性はProviderの応答metadataが必要
@@ -149,12 +156,15 @@ node measure-cycle.mjs <session-dir>... | --auto [--active-within <min>] [--limi
 - 出力: `sessions`（1セッションごとの calls/errors/errorRate/unknownTools/
   duplicateScanExecutions）と `totals`、そして 4つの集計
   （`unknownToolNames`・`errorFamilies`・`missingArgs`・`duplicateScanUses`）
-- **`--auto`** は Session パスを手で渡さない代わりに、`$DSH_HOME/sessions/<cwd>/session-<id>/`
+- **`--auto`** は Session パスを手で渡さない代わりに、`$DSH_HOME/sessions/<cwd>/session-<id>/` **最上位 Session のみ**を選ぶ（`session-` 前置のディレクトリ。subagent は bare UUID のディレクトリ名なので自然に除外される。親子の二重計上を避ける意図）。 **Window（`--active-within`）はセッション選択にだけ効く**——集計する call の期間ではない。集計範囲を期間で切るには `--since` を使う（上記「集計範囲」）。
   のレイアウトを走査し、**ログの mtime が Window 内（既定4時間）の最新 N 件（既定4）**を拾う。
   `--cwd-substring` でリポジトリを絞れる。2026-12-09 の実測では、この1コマンドで
-  4セッション・10,509 call を集約し、**errorRate 2.88% と missingArgs バースト（216件）を
-  しきい値超過として自動で検知した**（exit 1）。自動検査が初めて実運用で発火した例。
-- **`errorRate=<max>`**（0..1）は call 数に依らないしきい値。`errors=<max>` は call 数に
+  4セッション・10,509 call を集約し、**errorRate 2.88% と missingArgs 216件を
+  しきい値超過として自動で検知した**（exit 1）。ただし 2026-12-09 のレビュー（Issue #8145
+  の B-1）で、この 216件は**選択された長命セッションの過去の失敗の累計**であって
+  「新しいバースト」ではないと判明した。`measureCycle` は**選択セッションの全履歴**を
+  集計し、`--auto` の Window は**セッション選択にしか効かない**（下記「集計範囲」参照）。
+- **`errorRate=<max>`**（0..1）は call 数に依らないしきい値。`errors=<max>` は call 数に `duplicateScan=<max>` は duplicate-scan の実行回数の上限（観測した習慣が使われたかを検査できる。count <= max は通過）。**`--auto` と明示パスの併用はエラー（exit 2）**:どちらを選んだのか黙って決めない。`--active-within` と `--limit` は数値検査され、不正値は exit 2（従来は NaN で Window が黙って無効化されていた）。
   比例して増えるので、サイクルの規模が変わると手計算が要った。測定サイクルの実測
   （健全 0.69〜1.19%・バースト 2.58〜3.48%）から **0.02** を目安にする。
   しきい値超過は `--fail-on exceeded: ...` を stderr へ出して exit 1
@@ -168,14 +178,40 @@ node measure-cycle.mjs <session-dir>... | --auto [--active-within <min>] [--limi
 
 | キー | しきい値の根拠 |
 | --- | --- |
-| `unknownTools=<max>` | 健全サイクルは 0〜5。バースト時は 16〜20。**30** |
+| `unknownTools=<max>` | 健全サイクルは 0〜5。バースト時は 16〜20 だが、**30 では 16〜20 を検知できない**（レビュー N-3 の指摘）。実測の直近2セッションは 44 だった。**要再検討** |
 | `missingArgs:pwsh: command=<max>` | 健全サイクルは 0〜6。バースト時は 210以上。**25** |
-| `missingArgs:pwsh: description=<max>` | 同上（バースト時 19〜29）。**25** |
+| `missingArgs:pwsh: description=<max>` | 同上（バースト時 19〜29）。**25 では 19〜25 を通過する**（レビュー N-3 の指摘）。**要再検討** |
 | `errors=<max>` | call 数に比例するので絶対値では置かない。**レートで判断する**（0.02 × calls を目安に、そのサイクルの call 数から計算して渡す） |
 
 実測例（2026-12-09、4セッション・5,409 call・エラー率 0.85%・unknownTools 1・
 missingArgs 1件）は `unknownTools=30,missingArgs:pwsh: command=25,missingArgs:pwsh: description=25`
-で exit 0 で通る。しきい値は固定値ではなく**バースト検知の目安**であり、
+で exit 0 で通る。### 集計範囲（重要・2026-12-09 追記）
+
+**`measureCycle` の totals は、選択されたセッションの「全履歴」の累計である。**
+`--auto` の `--active-within` は**どのセッションを選ぶか**のフィルタで、**どの call を
+数えるか**のフィルタではない。したがって:
+
+- 長命セッションを選ぶと、**そのセッションの過去の失敗が毎回再計上される**
+- サイクル間の率比較（例 0.84% → 2.88%）は、**選択集合が変われば意味を持たない**
+- 「新しいバーストが出た」と読むには、**期間で切る**必要がある → `--since <iso>` を使う
+
+```
+node measure-cycle.mjs --auto --since 2026-12-09T00:00:00Z --fail-on "errorRate=0.02"
+```
+
+`--since` は**その時刻以降に発生した call だけ**を集計する（イベントの `time` で判定）。
+これがない測定は「そのセッションがこれまでに何をしたか」であって「この期間に何が
+起きたか」ではない。
+
+しきい値は固定値ではなく**バースト検知の目安**であり、小標本ノイズがある。
+2026-12-10 のサイクル11（`--since` 期間計測の初運用）では **202 call / errors 6件**
+でレート 2.97% がしきい値を超えたが、errors はすべて `old_string was not found`
+（edit の置換不一致）で、**必須引数の欠落のバーストは無かった**。**500 call 未満の
+サイクルではレートしきい値を参考値として読む**（小標本では1件が数パーセント動く）。
+しきい値で何が超えたかは、出力の `errorFamilies` / `missingArgs` / `sessions[]` を
+見て型で判断する（`-o` の出力はサイクルの記録として残す）。
+
+しきい値は固定値ではなく**バースト検知の目安**であり、
 測定サイクルを重ねて型の分布が変わったら見直す。
 
 ## Session棚卸し（`inventory-sessions.mjs`、#4450）

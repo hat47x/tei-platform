@@ -84,7 +84,7 @@ type DerivedOperationRunValue struct {
 // workspace load and cannot accidentally appear to have tried. Then the
 // operation must be one the surface derives: a caller cannot reach a capability
 // the screen never showed.
-func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) DerivedOperationRunResponse {
+func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]any) DerivedOperationRunResponse {
 	root, denied := h.workspace(workspaceID)
 	if denied != nil {
 		return DerivedOperationRunResponse{Failure: denied}
@@ -244,19 +244,20 @@ func (h *ReadOnly) executionFor(root string) (ExecutionService, *Failure) {
 	)
 }
 
-// stringMapToAny widens the string map a renderer can send into the
-// map[string]any a capability invocation takes. It is a widening, not a parse:
-// the entrance does not coerce "1" to a number, because doing so would let a
-// screen decide a value's type the model never stated.
-func stringMapToAny(values map[string]string) map[string]any {
+// stringMapToAny widens the value map a renderer sends into the map[string]any
+// a capability invocation takes. It is a widening, not a parse: the entrance
+// does not coerce "1" to a number, because doing so would let a screen decide a
+// value's type the model never stated.
+//
+// The map a renderer sends is map[string]any in the Wails envelope even though
+// most of its values are strings, because a save_collection's detail set is a
+// JSON array the renderer already parsed: re-stringifying it here would make
+// the binding receive text where the model declared a set of rows.
+func stringMapToAny(values map[string]any) map[string]any {
 	if len(values) == 0 {
 		return nil
 	}
-	out := make(map[string]any, len(values))
-	for name, value := range values {
-		out[name] = value
-	}
-	return out
+	return values
 }
 
 // DriverExecutionService adapts a driver.Resolver plus an adapter resolver into
@@ -278,4 +279,17 @@ func (s DriverExecutionService) Invoke(ctx context.Context, applicationID, capab
 		return capabilityinvoke.BusinessResult{}, err
 	}
 	return invocation.Result, nil
+}
+
+// StoredDigest answers the digest READ half through the same adapter resolver
+// the write goes through, when that resolver can read detail sets. It is
+// declared here so a Host that composes an adapter resolver which implements
+// DigestResolver is reachable from the digest entrance without a second
+// composition of the same adapters.
+func (s DriverExecutionService) StoredDigest(ctx context.Context, capability core.CanonicalID, parentKey string) (string, error) {
+	resolver, ok := s.Adapters.(DigestResolver)
+	if !ok {
+		return "", fmt.Errorf("the composed adapter resolver cannot read detail-set digests")
+	}
+	return resolver.StoredDigest(ctx, capability, parentKey)
 }

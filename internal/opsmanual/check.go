@@ -8,6 +8,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/opstimeline"
 	"tei/internal/scenariotest"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -56,6 +57,38 @@ const (
 	// inline code that no World source declares. The prose is not interpreted;
 	// only the spelling it names is resolved.
 	CheckUnresolvedProseReference = "unresolved-prose-reference"
+	// CheckUnresolvedDecision: a step names a decision table that no read
+	// Workspace declares. When no governance Workspace was given, the detail
+	// says the decision tables were not read rather than that they do not exist.
+	CheckUnresolvedDecision = "unresolved-decision"
+	// CheckUnknownRecordKind: a recovery step names a record kind that is not
+	// one of the operations-timeline sources. The Sources list is the only
+	// vocabulary; a second alias would make two spellings look different.
+	CheckUnknownRecordKind = "unknown-record-kind"
+	// CheckRecoveryWithoutFailure: a recovery step names an operation that no
+	// failure step documents. The recovery has no stated trigger; both halves
+	// of the pair are required to read the procedure as one.
+	CheckRecoveryWithoutFailure = "recovery-without-failure"
+	// CheckFailureProcedureGap: an operation with effects has neither a failure
+	// step nor a recovery step. It is a candidate point for adding a procedure,
+	// not a claim that the operation cannot fail.
+	CheckFailureProcedureGap = "failure-procedure-gap"
+	// CheckUnresolvedReport: a step names a report pattern no compared
+	// Workspace declares.
+	CheckUnresolvedReport = "unresolved-report"
+	// CheckReportWithoutTemplate: the step names a declared pattern, but that
+	// pattern declares no print template, so the media the step issues is not
+	// declared (the manual has a procedure, the design has no media).
+	CheckReportWithoutTemplate = "report-without-template"
+	// CheckReportIssueProcedureGap: a pattern with a declared print template is
+	// issued by no manual step. Reissue and correction procedures are optional;
+	// issuance is the gap unit because a report with no issuance procedure has
+	// no documented way to be produced at all.
+	CheckReportIssueProcedureGap = "report-issue-procedure-gap"
+	// CheckGovernanceDecisionGap: a decision table declared by the governance
+	// Workspace is named by no manual step. It is a candidate point for adding
+	// a procedure, not a defect verdict about the manual.
+	CheckGovernanceDecisionGap = "governance-decision-gap"
 	// CheckManualGap: an operation of the application appears in no manual step.
 	// It is a navigation observation, not a defect verdict: the operation may be
 	// operated elsewhere.
@@ -71,6 +104,11 @@ const (
 	// CandidateUndesignedAction: a step performs an action kind TEI does not
 	// model (manual, screen, ui, job).
 	CandidateUndesignedAction = "undesigned-action"
+	// CandidateUndeclaredControlStep: a step performs an approval, an exception
+	// or a control — a record the regulation-governance model describes but does
+	// not publish as an executable subject. The proposal is to declare the
+	// control basis or to record the step as practice outside TEI.
+	CandidateUndeclaredControlStep = "undeclared-control-step"
 	// CandidateUndeclaredOutcome was considered and folded into the
 	// expectation-not-declared check: the contract says nothing, which is not a
 	// proposal about a missing design element.
@@ -159,12 +197,58 @@ type DesignFacts struct {
 	Applications           []string `json:"applications"`
 }
 
+// GovernanceDecision is one declared decision table: the operator its rows
+// answer for and the Workspace-relative Source that declares it.
+type GovernanceDecision struct {
+	ID   string `json:"id"`
+	File string `json:"file"`
+}
+
+// GovernanceFacts records what a second, regulation-governance Workspace
+// declared. It is read-only: it names decision tables and validations a manual
+// may reference; it does not accept approvals, exceptions or controls.
+type GovernanceFacts struct {
+	WorldFingerprint       string               `json:"worldFingerprint"`
+	SourceIndexFingerprint string               `json:"sourceIndexFingerprint"`
+	ModelRevision          string               `json:"modelRevision"`
+	Validations            []string             `json:"validations"`
+	Decisions              []GovernanceDecision `json:"decisions"`
+	Applications           []string             `json:"applications"`
+}
+
+// FailureProcedure is one operation with effects and what the manuals state
+// about its failure handling. Covered flags are observations about the manuals,
+// not claims that the operation failed or that a recovery ran.
+type FailureProcedure struct {
+	Operation       string   `json:"operation"`
+	Application     string   `json:"application"`
+	Effects         []string `json:"effects"`
+	FailureCovered  bool     `json:"failureCovered"`
+	RecoveryCovered bool     `json:"recoveryCovered"`
+	RecordKinds     []string `json:"recordKinds,omitempty"`
+}
+
+// ReportDeclaration is one declared report media: the pattern, the print template
+// it names, and which procedures the manuals in this read cover. The three
+// booleans are observations about the manuals, not claims that a procedure ran.
+type ReportDeclaration struct {
+	Pattern        string `json:"pattern"`
+	Application    string `json:"application"`
+	Template       string `json:"template"`
+	IssueCovered   bool   `json:"issueCovered"`
+	ReissueCovered bool   `json:"reissueCovered"`
+	CorrectCovered bool   `json:"correctCovered"`
+}
+
 // Report is the read-only result of one manual/design comparison.
 type Report struct {
 	SchemaVersion      string              `json:"schemaVersion"`
 	Effect             string              `json:"effect"`
 	ManualRevision     string              `json:"manualRevision"`
 	Design             DesignFacts         `json:"design"`
+	Governance         *GovernanceFacts    `json:"governance,omitempty"`
+	Reports            []ReportDeclaration `json:"reports,omitempty"`
+	FailureProcedures  []FailureProcedure  `json:"failureProcedures,omitempty"`
 	Checks             []Check             `json:"checks"`
 	Candidates         []Candidate         `json:"specificationCandidates"`
 	GeneratedScenarios []GeneratedScenario `json:"generatedScenarios"`
@@ -190,6 +274,15 @@ type Design struct {
 	patterns     map[string][]application.Pattern
 	outcomes     map[string][]string
 	applications map[string]bool
+
+	// Governance is the optional second Workspace read for the governance
+	// seam. When it is nil the comparison states that the governance
+	// declarations were not read; it does not report them as absent.
+	Governance *GovernanceFacts
+	// governanceRules and governanceDecisions index what the governance
+	// Workspace declared, so rule/decision steps can resolve across both reads.
+	governanceRules     map[string]bool
+	governanceDecisions map[string]string
 }
 
 // DesignFromWorkspace reads the Workspace observations the comparison uses.
@@ -215,16 +308,78 @@ func DesignFromWorkspace(root string) (Design, error) {
 	return design, nil
 }
 
+// GovernanceFromWorkspace reads the optional regulation-governance Workspace.
+// It indexes the declarations a manual may name: validations (rules) and
+// decision tables (by the operator their rows answer for). It records the same
+// two fingerprints as the main read; it accepts nothing.
+func GovernanceFromWorkspace(root string) (GovernanceFacts, error) {
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return GovernanceFacts{}, err
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		return GovernanceFacts{}, err
+	}
+	worldFingerprint, sourceFingerprint, err := operations.WorkspaceProjectionFingerprints(loaded.World, index)
+	if err != nil {
+		return GovernanceFacts{}, err
+	}
+	facts := GovernanceFacts{
+		WorldFingerprint:       worldFingerprint,
+		SourceIndexFingerprint: sourceFingerprint,
+		ModelRevision:          sourceindex.ModelRevision(index),
+	}
+	var validations []string
+	for _, namespace := range loaded.World.Semantics {
+		for _, validation := range namespace.Validations {
+			validations = append(validations, string(validation.ID))
+		}
+	}
+	sort.Strings(validations)
+	facts.Validations = validations
+	decisions := make([]GovernanceDecision, 0, len(loaded.DecisionTables))
+	for _, table := range loaded.DecisionTables {
+		decisions = append(decisions, GovernanceDecision{ID: string(table.Operator), File: table.File})
+	}
+	sort.Slice(decisions, func(i, j int) bool { return decisions[i].ID < decisions[j].ID })
+	facts.Decisions = decisions
+	applications := make([]string, 0, len(loaded.World.Applications))
+	for _, declared := range loaded.World.Applications {
+		applications = append(applications, string(declared.ID))
+	}
+	sort.Strings(applications)
+	facts.Applications = applications
+	return facts, nil
+}
+
+// WithGovernance attaches a governance read to the design. It returns a copy,
+// so a Design read once can be compared with and without the governance seam.
+func (d Design) WithGovernance(facts GovernanceFacts) Design {
+	d.Governance = &facts
+	d.governanceRules = map[string]bool{}
+	for _, validation := range facts.Validations {
+		d.governanceRules[validation] = true
+	}
+	d.governanceDecisions = map[string]string{}
+	for _, decision := range facts.Decisions {
+		d.governanceDecisions[decision.ID] = decision.File
+	}
+	return d
+}
+
 // newDesign indexes the World once. It is exported to the package for tests that
 // build a World without a Workspace directory.
 func newDesign(world ir.World) Design {
 	design := Design{
-		surfaces:     map[string]operations.OperationSurface{},
-		validations:  map[string]bool{},
-		queries:      map[string]bool{},
-		patterns:     map[string][]application.Pattern{},
-		outcomes:     map[string][]string{},
-		applications: map[string]bool{},
+		surfaces:            map[string]operations.OperationSurface{},
+		validations:         map[string]bool{},
+		queries:             map[string]bool{},
+		patterns:            map[string][]application.Pattern{},
+		outcomes:            map[string][]string{},
+		applications:        map[string]bool{},
+		governanceRules:     map[string]bool{},
+		governanceDecisions: map[string]string{},
 	}
 	for _, declared := range world.Applications {
 		appID := string(declared.ID)
@@ -291,6 +446,7 @@ func Compare(reading Reading, design Design) Report {
 
 	var generatedByApplication = map[string][]GeneratedStep{}
 	covered := map[string]map[string]bool{} // application -> operation id -> true
+	failureStates := map[string]*failureState{}
 
 	for _, manual := range reading.Manuals {
 		applicationID := manual.Application
@@ -316,10 +472,18 @@ func Compare(reading Reading, design Design) Report {
 			if covered[applicationID] == nil {
 				covered[applicationID] = map[string]bool{}
 			}
+			if failureStates[applicationID] == nil {
+				failureStates[applicationID] = newFailureState()
+			}
 		}
 
 		for _, step := range manual.Steps {
-			if applicationID != "" {
+			// Rule and decision references are resolved against the two Workspace
+			// reads, not against the manual application, so they are checked even
+			// when the manual declares no application. Operation and query
+			// references need the application surface and are checked only when
+			// it was found.
+			if applicationID != "" || step.Action.Kind == ActionRule || step.Action.Kind == ActionDecision {
 				report.Checks = append(report.Checks, checkStep(design, manual, step)...)
 			}
 			if candidate, ok := candidateForStep(design, manual, step); ok {
@@ -335,6 +499,7 @@ func Compare(reading Reading, design Design) Report {
 			if step.Action.Kind == ActionOperation {
 				covered[applicationID][step.Action.Target] = true
 			}
+			failureStates[applicationID].note(step)
 			generated, reason := generateStep(design, applicationID, manual, step)
 			if reason != "" {
 				report.NotGenerated = append(report.NotGenerated, NotGenerated{
@@ -374,6 +539,71 @@ func Compare(reading Reading, design Design) Report {
 		}
 	}
 
+	// Failure and recovery correspondence. A recovery step whose operation has
+	// no failure step has no stated trigger: both halves of the pair are needed
+	// to read the procedure as one. A write operation with neither half is a
+	// candidate point for adding a procedure, not a claim that it cannot fail.
+	failureApplications := make([]string, 0, len(failureStates))
+	for applicationID := range failureStates {
+		failureApplications = append(failureApplications, applicationID)
+	}
+	sort.Strings(failureApplications)
+	writeOperationCount := 0
+	for _, applicationID := range failureApplications {
+		state := failureStates[applicationID]
+		recoveryOperations := make([]string, 0, len(state.recovery))
+		for operationID := range state.recovery {
+			recoveryOperations = append(recoveryOperations, operationID)
+		}
+		sort.Strings(recoveryOperations)
+		for _, operationID := range recoveryOperations {
+			if state.failure[operationID] {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionManualToDesign,
+				Code:      CheckRecoveryWithoutFailure,
+				Subject:   operationID,
+				Detail:    "a recovery step names this operation (" + applicationID + "), but no failure step documents why it can fail",
+			})
+		}
+		surface := design.surfaces[applicationID]
+		writeOperations := make([]operations.Operation, 0, len(surface.Operations))
+		for _, operation := range surface.Operations {
+			if len(operation.Effects) == 0 {
+				continue
+			}
+			writeOperations = append(writeOperations, operation)
+		}
+		sort.Slice(writeOperations, func(i, j int) bool { return writeOperations[i].ID < writeOperations[j].ID })
+		for _, operation := range writeOperations {
+			writeOperationCount++
+			facts := FailureProcedure{
+				Operation:       operation.ID,
+				Application:     applicationID,
+				Effects:         append([]string{}, operation.Effects...),
+				FailureCovered:  state.failure[operation.ID],
+				RecoveryCovered: state.recovery[operation.ID],
+				RecordKinds:     append([]string{}, state.recordKindsByID[operation.ID]...),
+			}
+			report.FailureProcedures = append(report.FailureProcedures, facts)
+			if facts.FailureCovered || facts.RecoveryCovered {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionDesignToManual,
+				Code:      CheckFailureProcedureGap,
+				Subject:   operation.ID,
+				Detail:    "the operation has effects (" + strings.Join(operation.Effects, ",") + ") but no manual step documents its failure or recovery",
+			})
+		}
+	}
+	if writeOperationCount == 0 {
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+			Code:   "no-effect-operation",
+			Detail: "the covered applications derive no operation with effects, so failure procedure gaps were not evaluated",
+		})
+	}
 	scenarioIDs := make([]string, 0, len(generatedByApplication))
 	for applicationID := range generatedByApplication {
 		scenarioIDs = append(scenarioIDs, applicationID)
@@ -393,6 +623,130 @@ func Compare(reading Reading, design Design) Report {
 			continue
 		}
 		report.GeneratedScenarios = append(report.GeneratedScenarios, renderScenario(applicationID, kept))
+	}
+
+	// The governance seam: a decision table the governance Workspace declares
+	// but no manual step names is a candidate point for adding a procedure. The
+	// direction is design-to-manual and is reported only when the governance
+	// Workspace was read; reading nothing is stated as "not read", not as "no
+	// declaration". Decision-table references resolve across every application
+	// of the compared Workspace — the same workspace-wide contract as rule
+	// references — because a regulation applies beyond one application's
+	// surface. With no manual read there is no manual side to compare, so the
+	// inventory is not run and that is stated.
+	if design.Governance != nil {
+		if len(reading.Manuals) > 0 {
+			referenced := map[string]bool{}
+			for _, manual := range reading.Manuals {
+				for _, step := range manual.Steps {
+					if step.Action.Kind == ActionDecision {
+						referenced[step.Action.Target] = true
+					}
+				}
+			}
+			for _, decision := range design.Governance.Decisions {
+				if referenced[decision.ID] {
+					continue
+				}
+				report.Checks = append(report.Checks, Check{
+					Direction: DirectionDesignToManual,
+					Code:      CheckGovernanceDecisionGap,
+					Subject:   decision.ID,
+					Detail:    "the governance Workspace declares this decision table (" + decision.File + "), but no manual step names it with decision:<id>",
+				})
+			}
+		} else {
+			report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+				Code:   "governance-inventory-not-run",
+				Detail: "no manual was read, so the decision-table inventory (which manual names which decision) was not run",
+			})
+		}
+		report.Governance = design.Governance
+	} else {
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+			Code:   "governance-workspace-not-read",
+			Detail: "no -governance-workspace was given, so approval, exception, control and decision references were not resolved against the regulation governance model",
+		})
+	}
+
+	// Report media seam. A pattern that declares a print template is a media
+	// the compared Workspace publishes; the manuals' report steps cover
+	// issuance, reissue and correction. Issuance is the gap unit: a report with
+	// no issuance procedure has no documented way to be produced at all, while
+	// reissue and correction are optional operational coverage. Pattern
+	// references resolve across every application of the compared Workspace —
+	// the same workspace-wide contract as rule and decision references — while
+	// operation references resolve within the manual's own application. The
+	// coverage flags follow the same contract as the checks: only a manual
+	// whose declared application exists in the Workspace can resolve its report
+	// steps, so only those steps set a coverage flag. With no manual read the
+	// issue-gap inventory is not run and that is stated.
+	reportCoverage := map[string]*ReportDeclaration{}
+	for applicationID, patterns := range design.patterns {
+		for _, pattern := range patterns {
+			if pattern.PrintTemplate == "" {
+				continue
+			}
+			reportCoverage[string(pattern.ID)] = &ReportDeclaration{
+				Pattern:     string(pattern.ID),
+				Application: applicationID,
+				Template:    pattern.PrintTemplate,
+			}
+		}
+	}
+	for _, manual := range reading.Manuals {
+		if manual.Application == "" || !design.applications[manual.Application] {
+			// A manual whose application is missing or unknown cannot resolve
+			// its report steps (checkStep does not run for them), so it must
+			// not mark a medium as covered either. The same contract as the
+			// manual-to-design checks, on both sides.
+			continue
+		}
+		for _, step := range manual.Steps {
+			declaration, declared := reportCoverage[step.Action.Target]
+			if !declared {
+				continue
+			}
+			switch step.Action.Kind {
+			case ActionReportIssue:
+				declaration.IssueCovered = true
+			case ActionReportReissue:
+				declaration.ReissueCovered = true
+			case ActionReportCorrect:
+				declaration.CorrectCovered = true
+			}
+		}
+	}
+	if len(reportCoverage) > 0 {
+		patterns := make([]string, 0, len(reportCoverage))
+		for patternID := range reportCoverage {
+			patterns = append(patterns, patternID)
+		}
+		sort.Strings(patterns)
+		for _, patternID := range patterns {
+			declaration := reportCoverage[patternID]
+			report.Reports = append(report.Reports, *declaration)
+			if declaration.IssueCovered || len(reading.Manuals) == 0 {
+				continue
+			}
+			report.Checks = append(report.Checks, Check{
+				Direction: DirectionDesignToManual,
+				Code:      CheckReportIssueProcedureGap,
+				Subject:   patternID,
+				Detail:    "the Compared Workspace declares a print-template for this pattern, but no comparable manual step issues it with report-issue:<pattern-id>",
+			})
+		}
+		if len(reading.Manuals) == 0 {
+			report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+				Code:   "report-inventory-not-run",
+				Detail: "no manual was read, so the print-template inventory (which manual issues which medium) was not run",
+			})
+		}
+	} else {
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+			Code:   "report-media-not-declared",
+			Detail: "the compared Workspace declares no print-template, so report media gaps were not evaluated",
+		})
 	}
 
 	if len(reading.Manuals) == 0 {
@@ -461,11 +815,155 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 			add(CheckUnresolvedQuery, "no World source declares a query of this id")
 		}
 	case ActionRule:
-		if !design.validations[step.Action.Target] {
+		if !ruleDeclared(design, step.Action.Target) {
 			add(CheckUnresolvedRule, "no World source declares a validation of this id")
+		}
+	case ActionFail:
+		if _, _, found := operationShape(design, manual.Application, step.Action.Target); !found {
+			add(CheckUnresolvedOperation, "the application declares no derived operation of this id, so a failure step cannot name it")
+		}
+	case ActionRecover:
+		recordKind, operationID, ok := parseRecoverTarget(step.Action.Target)
+		if !ok {
+			add(CheckUnknownRecordKind, "the recover action must be written recover:<record-kind>:<operation-id>")
+			return checks
+		}
+		if !recordKindKnown(recordKind) {
+			checks = append(checks, Check{
+				Direction: DirectionManualToDesign, Code: CheckUnknownRecordKind, ManualID: manual.ID,
+				Procedure: step.Procedure, StepID: step.ID, Subject: recordKind,
+				Detail: "the record kind " + recordKind + " is not one of the operations-timeline sources", Line: step.Line,
+			})
+		}
+		if _, _, found := operationShape(design, manual.Application, operationID); !found {
+			checks = append(checks, Check{
+				Direction: DirectionManualToDesign, Code: CheckUnresolvedOperation, ManualID: manual.ID,
+				Procedure: step.Procedure, StepID: step.ID, Subject: operationID,
+				Detail: "the application declares no derived operation of this id, so a recovery step cannot name it", Line: step.Line,
+			})
+		}
+	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
+		pattern, found := patternByID(design, step.Action.Target)
+		if !found {
+			add(CheckUnresolvedReport, "no application declares a pattern of this id")
+			return checks
+		}
+		if pattern.PrintTemplate == "" {
+			add(CheckReportWithoutTemplate, "the pattern "+string(pattern.ID)+" declares no print-template, so the report media this step issues is not declared")
+		}
+	case ActionDecision:
+		if design.Governance == nil {
+			add(CheckUnresolvedDecision, "a decision table reference was not resolved because no governance Workspace was read; pass -governance-workspace to read the decision tables")
+			return checks
+		}
+		if _, declared := design.governanceDecisions[step.Action.Target]; !declared {
+			add(CheckUnresolvedDecision, "the governance Workspace declares no decision table for this operator ID")
 		}
 	}
 	return checks
+}
+
+// parseRecoverTarget splits a recover action target into the record kind and the
+// operation ID. The operation ID may contain dots but not colons, so the first
+// colon separates the two halves.
+func parseRecoverTarget(target string) (recordKind, operationID string, ok bool) {
+	parts := strings.SplitN(target, ":", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	recordKind = strings.TrimSpace(parts[0])
+	operationID = strings.TrimSpace(parts[1])
+	if recordKind == "" || operationID == "" {
+		return "", "", false
+	}
+	return recordKind, operationID, true
+}
+
+// recordKindKnown reports whether a record kind is one the operations timeline
+// reads. opstimeline.Sources is the only vocabulary.
+func recordKindKnown(kind string) bool {
+	for _, source := range opstimeline.Sources {
+		if string(source) == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// failureState collects the failure and recovery statements for one application
+// from the steps of the manuals that declare it.
+type failureState struct {
+	failure         map[string]bool
+	recovery        map[string]bool
+	recordKindsByID map[string][]string
+}
+
+func newFailureState() *failureState {
+	return &failureState{
+		failure:         map[string]bool{},
+		recovery:        map[string]bool{},
+		recordKindsByID: map[string][]string{},
+	}
+}
+
+func (s *failureState) note(step Step) {
+	switch step.Action.Kind {
+	case ActionFail:
+		s.failure[step.Action.Target] = true
+	case ActionRecover:
+		recordKind, operationID, ok := parseRecoverTarget(step.Action.Target)
+		if !ok || !recordKindKnown(recordKind) {
+			// An unknown record kind is reported by checkStep; it is not copied
+			// into the facts, where it would look like a source the timeline
+			// could read.
+			return
+		}
+		s.recovery[operationID] = true
+		for _, existing := range s.recordKindsByID[operationID] {
+			if existing == recordKind {
+				return
+			}
+		}
+		s.recordKindsByID[operationID] = append(s.recordKindsByID[operationID], recordKind)
+	}
+}
+
+// operationEffects returns the declared effects of one operation, or nil when
+// the application does not declare the operation. It is a declared fact, not an
+// observed side effect.
+func operationEffects(design Design, applicationID, operationID string) []string {
+	surface, declared := design.surfaces[applicationID]
+	if !declared {
+		return nil
+	}
+	for _, operation := range surface.Operations {
+		if operation.ID == operationID {
+			return append([]string{}, operation.Effects...)
+		}
+	}
+	return nil
+}
+
+// patternByID resolves a pattern ID across every application of the compared
+// Workspace. A pattern ID is application-prefixed in the reference data, so one
+// scan answers "is this report declared" without inventing a second namespace.
+func patternByID(design Design, patternID string) (application.Pattern, bool) {
+	for _, patterns := range design.patterns {
+		for _, pattern := range patterns {
+			if string(pattern.ID) == patternID {
+				return pattern, true
+			}
+		}
+	}
+	return application.Pattern{}, false
+}
+
+// ruleDeclared resolves a validation reference across the main Workspace and
+// the optional governance Workspace. The two reads are separate: a rule that
+// only the governance Workspace declares is still declared, but it is not a
+// rule of the main Workspace and the citation says which read carried it.
+func ruleDeclared(design Design, validationID string) bool {
+	return design.validations[validationID] || design.governanceRules[validationID]
 }
 
 // checkProseMention reports a canonical reference written in prose that no
@@ -508,9 +1006,12 @@ func proseReferenceDeclared(design Design, mention ProseMention) bool {
 	case "query":
 		return design.queries[reference]
 	case "rule":
-		return design.validations[reference]
+		return ruleDeclared(design, reference)
 	}
-	if design.queries[reference] || design.validations[reference] {
+	if design.queries[reference] || ruleDeclared(design, reference) {
+		return true
+	}
+	if _, declared := design.governanceDecisions[reference]; declared {
 		return true
 	}
 	for _, surface := range design.surfaces {
@@ -566,6 +1067,19 @@ func candidateForStep(design Design, manual Manual, step Step) (Candidate, bool)
 			ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
 			Subject: note, Note: note, Line: step.Line,
 			Proposal: "the manual step relies on the stated condition; declare it as a validation or effect rule (or annotate the step with a declared rule) before treating it as design",
+		}, true
+	case step.Action.Kind.isGovernancePractice():
+		proposal := "the step performs an approval, an exception or a control; the regulation governance model declares these records but not an executable subject, so decide whether a control basis should be declared or the step recorded as practice outside TEI"
+		if design.Governance != nil {
+			proposal += "; the governance Workspace was read, so name the decision table or rule the step relies on with decision:<id> or rule:<id>"
+		} else {
+			proposal += "; no governance Workspace was read, so this proposal cannot say whether the record shape is declared"
+		}
+		return Candidate{
+			ID: "candidate-control-" + base, Kind: CandidateUndeclaredControlStep,
+			ManualID: manual.ID, Procedure: step.Procedure, StepID: step.ID,
+			Subject: step.Action.String(), Note: note, Line: step.Line,
+			Proposal: proposal,
 		}, true
 	case !step.Action.Kind.isTEISubject():
 		return Candidate{

@@ -58,6 +58,11 @@ type Dialect interface {
 	Insert(ctx context.Context, opts sqlgen.InsertOptions) (sqlgen.SQL, error)
 	Update(ctx context.Context, opts sqlgen.UpdateOptions) (sqlgen.SQL, error)
 	IsUniqueViolation(err error) bool
+	// PlaceholderStyle is what the adapters that write their own statements
+	// (the collection adapter) read to bind runtime parameters in the provider's
+	// form: a statement built with the wrong style fails at execution, not at
+	// composition, and the difference is the provider's, not the caller's.
+	PlaceholderStyle() sqlgen.PlaceholderStyle
 }
 
 // Outcome vocabulary this adapter can report.

@@ -20,7 +20,7 @@
 として扱い、免除しない。「わからない」はこの表に書かない。三つの事実のどれかが
 読めないときは、表を当てずに判定不能として返す。
 
-<!-- tei: decision of governance.exception_coverage unique answers text -->
+<!-- tei: decision of governance.exception_coverage unique answers text derives exception_granted from governance.exception.approved_on_is_stated governance.exception.approved_by_is_stated governance.exception.requester_differs_from_approver derives exception_in_period from governance.exception.valid_from_not_after_evaluated_on governance.exception.evaluated_on_not_after_valid_to -->
 | exception_granted | exception_in_period | exception_scope_matches | answer |
 | --- | --- | --- | --- |
 | true | true | true | "exception-covers" |

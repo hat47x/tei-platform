@@ -62,6 +62,8 @@ Reference Workspaceだけを保持し、生成結果を毎回そのまま受け�
 
 ## 影響
 
+生成時に使う共有ロックと発行記録の提案は [ADR-0050](0050-shared-plugin-lock-and-generation-record.md) に記します。
+
 Canonical Model、Plugin解決、Deployment planなどを正当に変更した場合は、対応するgoldenの更新も必要になります。その差分は単なる生成物の更新ではなく、入力や設計判断の変化と一緒にレビューします。
 
 Reference artifactを追加するときも、生成できることだけを理由にはしません。何を再現するのか、どのテストや実行例が依存するのか、生成物なのか手書きfixtureなのかを説明できるものに限ります。

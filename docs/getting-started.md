@@ -359,6 +359,10 @@ go run ./cmd/tei recipes \
 
 `reference/workspace` の `order_entry` では、`sales.order` と `sales.order_line` が `usable` になり、`order_entry.submit_order`（Capabilityが効果を宣言していないcommand）が `capability-without-effect` として `unreached` に現れます。
 
+`-application` を付けない**Workspace 全体**の読みでは、この Workspace は未解決3件・提案2件・衝突2件を返します（実測 2026-12-11、規則v7）。rank 1 の提案は `customer.customer` の persistence（where: `master_data`）で、`order_entry` と `repair_intake` の**二つの Application の宣言を同時に**解消します。
+
+その提案が名指す宣言を一枚（`databases/master-data/persistence/customer.tei`）足すと、読みは次のように変わります — 構成 2→4、未解決 3→1、提案 2→1、`customer.customer` が二つの Application で `usable`（各 `list`・`read`）。**衝突2件は報告のままで、宣言は衝突を選ばない**。実測の記録は[手順書が使う Workspace で、一つの宣言が何を買うかの実測](../plan/evidence/RECIPES_JOURNEY_WORKSPACE_DELTA_2026-12-11/README.md)にあります。宣言を足す操作（Recipeの適用）は本投影の担当ではありません。
+
 設計と境界の詳細は [標準Recipeの構成状態](../plan/design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) を参照してください。
 ## 4. 入力元索引で定義元を確認する
 
@@ -415,6 +419,25 @@ go run ./cmd/tei plugin-runtime-plan \
 `plugin-lock`は結果をJSON envelopeで返します。`-plugin-lock`は、その envelope をそのまま受け付けます（内側の`result`だけを渡しても同じ結果になります）。`-environment production`を指定したLockはproductionだけを対象とし、別の環境には使えません。この指定を省略した従来の操作は全環境のLockを作ります。どちらの場合もWorkspace全体の検証は省略されず、Lockの作成・選択は実行権限や成果物バイト列の検証ではありません。
 
 リポジトリに保存した参照用プラグインの実装固定情報についても、作業領域から再生成して一致することを自動検査で確認しています。
+
+Workspaceに全環境のLockを保存するには、`plugin-lock` に `-out <workspace>/.tei/plugin-lock.json` を指定します。更新中は同じWorkspaceへの別の更新が拒否されます。まず先行する更新が終わってから再試行してください。
+
+更新処理が異常終了して `.tei/.plugin-lock-update` が残った場合は、そのWorkspaceに対する更新処理がすべて終了していることを確認します。予約内に作業途中の `.tei/.plugin-lock-update/plugin-lock.json` があれば削除し、空になった `.tei/.plugin-lock-update` を削除してから同じコマンドを再試行してください。直前に保存された `.tei/plugin-lock.json` はそのまま使います。
+
+### コード生成に使う実行物を固定する
+
+`-pin-generator`を付けた`plugin-lock -out`は、指定した生成器の実行物をOSとCPUアーキテクチャの組み合わせごとに登録します。このとき、Workspaceの全環境でRuntimeが使うプラグインを原文から選び直します。選択したプラグインの版や定義、成果物が変わると、以前のビルド計画の指紋は引き継ぎません。登録後は`.tei/plugin-lock.json`の差分を確認し、意図した変更だけが含まれていることを確かめてください。
+
+Linuxでは、ビルド済みの同じ `tei` 実行物でピンの登録と生成を行います。以下は、手元の `./workspace` で Go の生成器を固定する例です。
+
+```bash
+tei plugin-lock -workspace ./workspace -out ./workspace/.tei/plugin-lock.json -pin-generator go
+tei target -target go -workspace ./workspace -out ./generated-go
+```
+
+C99では両方のコマンドで `go` の代わりに `c` を指定します。生成時に一致した実行物のピンは、出力先の `input-record.json` の `externalInputs` に記録されます。実行物の照合が必須の発行では、CIで期待するピンがこの記録に入っていることまで確認します。
+
+共有Workspaceでピンを登録する前に、Runtime計画を読むCLIと、生成前にピンを照合するCLIの両方を更新してください。C99で試作用の `-generator-lock` を利用している場合は、信頼済みの実行物を共有ロックに登録し、共有ロックによる生成と記録を確認してから、定常手順を共有ロックへ切り替えます。
 
 ## 6. 配備の参照経路
 
@@ -507,6 +530,38 @@ go run ./examples/runtime-reattach
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
+
+### 合意したレビューを受理入力へ渡す
+
+`review-resolve` が返すのは**候補モデル（提案）**であり、受理入力ではありません。受理境界（`tools/reference-shared-acceptance`）へ渡すには、次の写しを使います。
+
+```bash
+go run ./tools/reference-shared-acceptance map-resolution \
+  -workspace DIR \
+  -declaration FILE \
+  -merge-proposal FILE -aggregation FILE -resolution FILE -base-model FILE
+```
+
+- **`-declaration` は呼び手の宣言**です（workspace版・base モデルの指紋・namespace・追加Dataごとのplacement）。写す側は版を推測しません。base の指紋は提案の記録と照合し、一致しなければ拒否します。対応そのものは「base-fingerprint-only を検証した」と artifact Evidence に記録します。
+- `Operation`（14種）で表せない差分が1件でもあれば**候補を出さず**、`inexpressible`（category・id・reason）を終了コード1で返します。部分的な候補は作りません。
+- 出た候補は `review` → `accept` にそのまま渡せます。**受理は既存の契約のままで、この写しは受理しません。**
+- 入出力の全欄は `tools/reference-shared-acceptance/README.md` が正本です。
+
+### 規程・手順のWorkspaceを並行編集するとき（経路B）
+
+三要素分析モデル文書ではなく、**Workspaceそのもの（規程・手順・意味宣言）**を複数の人とAIで並行編集するときは、GitのブランチとPR（ADR-0031 の経路B）を使います。Structured Proposal（`merge` → `review-aggregate` → `review-resolve` → `map-resolution` → `accept`）は、**三要素分析モデル文書の差分**を受理入力へ写すための経路で、Workspaceの宣言（`capability`・`effect-rule`・`rule`・`persist` など）を運ぶ語彙はありません。
+
+手順は通常のGitの流れと同じです。
+
+1. Workspaceのコピーでブランチを切り、宣言を編集します。1つの規程変更は複数の宣言にまたがります（例: 属性を足すと、`persist` の列と契約と `rule` がそろって変わる）。それらは**同じコミットにまとめます**。
+2. PRを出し、レビューと必須CIを経て統合します。**基準はGitの木だけで、TEIに版を新設しません。**
+3. 統合後の木を `tei validate -workspace` で検査します。統合の際に、行ベースのマージでは競合しない**意味の競合**（例: 片方のブランチが属性の型を変え、もう片方がその型を前提とする `rule` を足す）が混ざることがあります。`validate` はそれを終了コード1と診断で返します（診断は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` のように、違反した `rule` の識別子と両属性を名指します）。診断の指示に従って統合木を直してから統合を完了します。
+
+この手順は、`tools/sharedacceptance/path_b_semantic_conflict_test.go` が実Workspaceの複製で機械的に再現しています（各ブランチ単独では検証が通り、競合なしにマージでき、統合木だけが診断で失敗する、という実測）。背景と判断は [並行編集設計 §4.5a](../plan/workstreams/SEMANTIC_MERGE_AND_PARALLEL_EDITING_DESIGN_2026-12.md) を参照してください。
+
+```bash
+go run ./cmd/tei validate -workspace examples/regulation-governance
+```
 
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json

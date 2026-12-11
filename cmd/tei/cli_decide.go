@@ -23,7 +23,14 @@ import (
 // It does not read a database and it does not write anything: the record is the
 // one the caller wrote on the command line, so the answer is about that record
 // and no other.
+// runDecideCommand applies one decision table to one record written as name and
+// value pairs. It is the older entry; a caller that has a record file uses
+// runDecideCommandWithRecord.
 func runDecideCommand(workspacePath, operatorID, values string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
+	return runDecideCommandWithRecord(workspacePath, operatorID, values, "", bindings, format, out)
+}
+
+func runDecideCommandWithRecord(workspacePath, operatorID, values, recordPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
 	if workspacePath == "" {
 		return decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide requires -workspace"))
 	}
@@ -41,6 +48,35 @@ func runDecideCommand(workspacePath, operatorID, values string, bindings []works
 	record, err := parseDecisionRecord(decision, values)
 	if err != nil {
 		return decideFailure(resultCodeInvalidArgument, 2, err)
+	}
+	// The table's declared derivations are evaluated over the record before the
+	// table is applied. An input supplied by -values and derived from the record
+	// is refused: one input has one source, and picking one silently would make
+	// the answer depend on which source was read first.
+	if recordPath != "" {
+		derivedValues, derived, err := decideDerivedValues(loaded, decision, recordPath)
+		if err != nil {
+			return decideFailure(resultCodeInvalidArgument, 2, err)
+		}
+		for _, input := range derived {
+			if _, supplied := record[input.Input]; supplied {
+				return decideFailure(resultCodeInvalidArgument, 2,
+					fmt.Errorf("input %q is derived from the record and also supplied by -values; a decision input has one source", input.Input))
+			}
+		}
+		for name, text := range derivedValues {
+			var declaration semantic.OperatorInputDeclaration
+			for _, input := range decision.Inputs {
+				if input.Name == name {
+					declaration = input.Input
+				}
+			}
+			value, err := decisionValue(declaration, text)
+			if err != nil {
+				return decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("derived input %s: %w", name, err))
+			}
+			record[name] = value
+		}
 	}
 	// The order is stated on the table, so the evaluation decides the
 	// predecessors first and offers their answers to the inputs the caller
@@ -134,6 +170,26 @@ func parseDecisionRecord(decision workspace.DecisionTable, values string) (works
 	return record, nil
 }
 
+// decideDerivedValues reads the caller's record and evaluates the decision's
+// declared derivations over it. The record's keys are canonical attribute ids,
+// so the caller names the attribute the rules read instead of a local spelling
+// this command would have to guess.
+func decideDerivedValues(loaded workspace.Result, decision workspace.DecisionTable, recordPath string) (map[string]string, []workspace.DerivedInput, error) {
+	raw, err := os.ReadFile(recordPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the record file cannot be read: %w", err)
+	}
+	var attributes map[string]string
+	if err := json.Unmarshal(raw, &attributes); err != nil {
+		return nil, nil, fmt.Errorf("the record file is not one JSON object of canonical attribute id to value: %w", err)
+	}
+	record := workspace.Record{}
+	for attribute, text := range attributes {
+		record[core.CanonicalID(attribute)] = text
+	}
+	return workspace.DeriveInputs(loaded, decision, record)
+}
+
 // decisionValue reads one written value as the input's kind. The spellings are
 // the ones the table's cells use, so a reader does not learn a second notation.
 func decisionValue(input semantic.OperatorInputDeclaration, text string) (workspace.DecisionInputValue, error) {
@@ -176,6 +232,16 @@ func unquoteDecisionText(text string) string {
 	return text
 }
 
+// decisionAuthorityLimits states what a decision answer is not. It rides in the
+// `authorityLimits` field of the decide envelope, so a caller reading only the
+// JSON sees the same non-claims the README states: the answer is a judgement,
+// not permission to execute, and an undecided record is not "no obligation".
+var decisionAuthorityLimits = []string{
+	"the answer is a judgement, not permission to execute (isApproval=false)",
+	"approval authority, signature and host authorization belong to their owners",
+	"a record the inference could not read stays undecided; undecided is not no-obligation",
+}
+
 // decisionReport is the JSON form of one decision applied to one record.
 type decisionReport struct {
 	Operator string   `json:"operator"`
@@ -186,6 +252,8 @@ type decisionReport struct {
 	Rows     []int    `json:"rows,omitempty"`
 	Missing  []string `json:"missing,omitempty"`
 	Unread   []string `json:"unread,omitempty"`
+	// AuthorityLimits states what this answer is not.
+	AuthorityLimits []string `json:"authorityLimits"`
 	// Reasons says why each row applies or does not, so a reader can check the
 	// answer without running the table again.
 	Reasons []decisionRowReasonReport `json:"reasons,omitempty"`
@@ -258,15 +326,16 @@ func writeDecisionJSONWithPredecessors(
 	predecessors []workspace.DecisionPredecessorAnswer,
 ) error {
 	report := decisionReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Outcome:  string(inference.Outcome),
-		Row:      inference.Row,
-		Answer:   inference.Answer,
-		Rows:     inference.Rows,
-		Missing:  inference.Missing,
-		Unread:   inference.Unread,
-		Reasons:  decideReasonReports(inference.Reasons),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Outcome:         string(inference.Outcome),
+		Row:             inference.Row,
+		Answer:          inference.Answer,
+		Rows:            inference.Rows,
+		Missing:         inference.Missing,
+		Unread:          inference.Unread,
+		Reasons:         decideReasonReports(inference.Reasons),
+		AuthorityLimits: decisionAuthorityLimits,
 	}
 	for _, predecessor := range predecessors {
 		entry, err := writeDecisionPredecessor(out, predecessor, "json")
@@ -280,15 +349,16 @@ func writeDecisionJSONWithPredecessors(
 
 func writeDecisionJSON(out io.Writer, decision workspace.DecisionTable, inference workspace.DecisionInference) error {
 	report := decisionReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Outcome:  string(inference.Outcome),
-		Row:      inference.Row,
-		Answer:   inference.Answer,
-		Rows:     inference.Rows,
-		Missing:  inference.Missing,
-		Unread:   inference.Unread,
-		Reasons:  decideReasonReports(inference.Reasons),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Outcome:         string(inference.Outcome),
+		Row:             inference.Row,
+		Answer:          inference.Answer,
+		Rows:            inference.Rows,
+		Missing:         inference.Missing,
+		Unread:          inference.Unread,
+		Reasons:         decideReasonReports(inference.Reasons),
+		AuthorityLimits: decisionAuthorityLimits,
 	}
 	return emitDecideJSON(out, report)
 }
@@ -368,6 +438,7 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	workspacePath := fs.String("workspace", "", "decide: the Workspace to read")
 	operatorID := fs.String("operator", "", "decide: the decision to apply, named by its operator")
 	values := fs.String("values", "", "decide: the record, as name=value pairs separated by commas")
+	recordPath := fs.String("record", "", "decide: a JSON object of one record keyed by canonical attribute id; the table's declared truth inputs are derived from it")
 	feeds := fs.String("feed", "", "decide: how a predecessor's answer reaches an input, as <operator>=<input> pairs separated by commas")
 	recordsPath := fs.String("records", "", "decide: a JSON file of records, each an object of name to value")
 	format := fs.String("format", "text", "decide: text or json")
@@ -382,6 +453,10 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	if *values != "" && *recordsPath != "" {
 		return finishDecideCommandLine("decide", jsonRequested, out, 2,
 			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -values and -records state the record twice; write one")))
+	}
+	if *recordPath != "" && *recordsPath != "" {
+		return finishDecideCommandLine("decide", jsonRequested, out, 2,
+			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -record applies to one record and -records to a file of them; write one")))
 	}
 	if *format != "text" && *format != "json" {
 		return finishDecideCommandLine("decide", jsonRequested, out, 2,
@@ -400,7 +475,7 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		}
 		return 0, nil
 	}
-	if err := runDecideCommand(*workspacePath, *operatorID, *values, bindings, *format, out); err != nil {
+	if err := runDecideCommandWithRecord(*workspacePath, *operatorID, *values, *recordPath, bindings, *format, out); err != nil {
 		return finishDecideCommandLine("decide", jsonRequested, out, 1, err)
 	}
 	return 0, nil
@@ -560,7 +635,9 @@ type decideBatchReport struct {
 	Operator string                        `json:"operator"`
 	File     string                        `json:"file"`
 	Counts   workspace.DecisionBatchCounts `json:"counts"`
-	Records  []decideBatchRecordReport     `json:"records"`
+	// AuthorityLimits states what these answers are not.
+	AuthorityLimits []string                  `json:"authorityLimits"`
+	Records         []decideBatchRecordReport `json:"records"`
 }
 
 // decideBatchRecordReport is one record's answer in the batch report.
@@ -582,9 +659,10 @@ type decideBatchRecordReport struct {
 // answers that fed it.
 func writeDecideOrderedBatchJSON(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionOrderedBatch) error {
 	report := decideBatchReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Counts:   batch.Counts(),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Counts:          batch.Counts(),
+		AuthorityLimits: decisionAuthorityLimits,
 	}
 	for _, record := range batch.Records {
 		entry := decideBatchRecordReport{
@@ -623,10 +701,11 @@ func writeDecideOrderedBatchText(out io.Writer, decision workspace.DecisionTable
 
 func writeDecideBatchJSON(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionBatch) error {
 	report := decideBatchReport{
-		Operator: string(decision.Operator),
-		File:     decision.File,
-		Counts:   batch.Counts(),
-		Records:  make([]decideBatchRecordReport, 0, len(batch.Records)),
+		Operator:        string(decision.Operator),
+		File:            decision.File,
+		Counts:          batch.Counts(),
+		AuthorityLimits: decisionAuthorityLimits,
+		Records:         make([]decideBatchRecordReport, 0, len(batch.Records)),
 	}
 	for _, record := range batch.Records {
 		report.Records = append(report.Records, decideBatchRecordReport{

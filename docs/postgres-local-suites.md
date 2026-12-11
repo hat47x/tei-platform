@@ -1,4 +1,4 @@
-﻿# 実PostgreSQLスイートをローカルで実行する
+# 実PostgreSQLスイートをローカルで実行する
 
 [`tei-postgres-unrun-suites-ci.yml`](../.github/workflows/tei-postgres-unrun-suites-ci.yml) がCIで実行する実PostgreSQLの試験を、手元でも同じ条件で再現するための手順です。単一DBの利用者向け手順は[はじめての一変更](first-change.md)にあります。
 
@@ -155,6 +155,10 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 その上で、workflow の `tools/reference-first-web-target` に対する `go test -run` を実行してください。
 
+### 4.3.1 二回目の変更（既存規則の書換え）を手元で通す
+
+[Linux／WSLでの再実行手順](postgres-local-second-change.md)では使い捨ての `tei_destination_order_e2e` を用意し、初回の規則追加後と書換え後にアプリを生成する。親試験に加え、実Chromeで検査した `generated-before` と `generated-after` の合格を確認する。Windows版のGoでは手順全体がスキップされる。
+
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
 
 ### 4.6 規程ガバナンスを実DBの行から読む（オプトイン）
@@ -175,6 +179,27 @@ go test -count=1 -v -run '^TestRegulationGovernanceReadsRealPostgresThroughThePr
 行別規則と `governance.regulation_applies`・`governance.exception_coverage` の
 行・答えを独立Expectedと照合します。CIは
 `tei-regulation-governance-postgres-ci.yml` が同じDB名で実行し、SKIPを拒否します。
+
+同じDBで、例外の付与・失効を製品の `command.Invoker` と effect-commit 境界で
+実行する受入（fixtureスキーマを使う）も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' ./tools/reference-regulation-governance
+```
+
+この試験は、認可拒否・業務拒否（期限の順序・職務分掌・範囲不一致・失効済み）・
+付与の成功（例外1行と承認1行）・同じOperationIDの再送・失効の連動・失効後の
+再付与を独立Expectedと照合します。CIは同じworkflowがSKIPを拒否して実行します。
+
+同じDBで、after-effectの監査・通知（`internal/concern`、PR #8001）を既存command境界の
+外側に適用する受入も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceConcernAuditAfterEffect$' ./tools/reference-regulation-governance
+```
+
+監査recordは操作の同一性と件数だけを持ち、例外recordの値を持ちません。通知は
+outboxの意図（`not-attempted`）までで、業務拒否ではobserverが`not-reached`・通知0件です。
 
 
 
@@ -235,3 +260,14 @@ unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_I
 - **WindowsのWSL（Ubuntu 22.04）で全節を試した（2026-12-01）。** 使ったPostgreSQLはCIと同じ **16.14**（ローカルの `postgres:16-alpine` コンテナ）で、7つのデータベース名は本文のとおりに作成した。実行した範囲と結果: 「コマンドのライフサイクル」ok（2.9秒）、「標準CRUD」`TestStandardCRUDUpdateAgainstIsolatedPostgres` PASS、「番号ストア」6件 PASS、「期待状態の更新」`TestPG*` PASS、「Webのスコープ」`TestScopedPostgres*` PASS、「組織軸の as-of」`TestOrgAxisAsOf*` 5件 PASS、「到達点」`TestACrossSourceAssignmentIsReadByTheEvaluator` PASS（11.8秒）・`TestADayRuleDecidesRealPostgresRows` PASS（4.3秒）。**SKIPは0件**。**Chromeを使う節（4.4）は、WSLから Windows の Chrome を `/mnt/c` 経由で試した（2026-12-01）。** `TestShippedWebPageShowsRealPostgresRowAnswers` は **PASS**（Chrome DOM の subtest も PASS。この試験は node を使わない）。`TestFirstChangeGuideRunsEndToEnd` は **FAIL** した: Adapter は PATH の `node` を使い、WSL の node は 12 で `playwright-core` の要件（18以上）を満たさない。Windows の node 24 を interop で差しても、Windows 側が `TEI_GUIDE_PLAYWRIGHT_ROOT` を Windows のパスとして解決する一方 Adapter には `/mnt/c` のパスを渡すため import に失敗した。**WSL では node 18以上を用意する必要がある**。
 - Chromeの実行ファイル名は環境によって異なります（`google-chrome`／`chromium`／Edge）。`TEI_VIEW_BROWSER_BINARY` で指定してください。
 - ここに書いた試験名はworkflowの内容を参照していますが、**試験の追加・改名時はworkflow側も更新してください**。正本はあくまでCIのworkflowです。
+
+## 空のDBで受注の初版を確かめる
+
+`TestTheMigrationRoleFromObservationToAppliedDeclaration` は、接続先に一時的な空のDBを別途作り、終了時に削除します。接続ユーザーにはDBの作成権限が必要です。参照ワークスペースは一時ディレクトリにコピーし、開発環境の接続変数を試験用に分けます。
+
+1. `db-introspect -snapshot-out` の観測結果を、そのまま `plan-migration -actual` に渡します。
+2. `-write-version` で作った版を `-plan-source` の出力と照合します。同じ版を再度書く場合は、既存の宣言が別名のディレクトリにあっても拒否します。
+3. `migration-apply -instance sales_core.dev -version 20261208_001 -apply` でその版だけを適用します。履歴に成功が1件あり、版の指紋が一致することを確認します。
+4. [受注と明細の試験データ](../testdata/destination-order-change/README.md)を投入し、受注1001、1002、1003の明細件数が順に3件、2件、0件であることを実DBから読み取ります。
+
+この試験は、既存の `20260826_001` を変更せず、空のDBに選択した版を適用できることを確認します。全版を順に適用する配布方式や、既存DBから新しい初版への切り替えは検証していません。

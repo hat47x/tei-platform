@@ -9,15 +9,15 @@
     "description": "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
-      "surfaceRule": "tei.operation-surface/standard-crud/v2",
-      "worldFingerprint": "sha256:5ef6099a03bdad60de798bbb2c2b4428232d33ea950a42bcb0f39517de8bcd74",
-      "modelRevision": "sha256:3127732a3b7fc6031e1fac679c576d903a6be15b4faa3270059cf704e2b00fdc",
+      "surfaceRule": "tei.operation-surface/standard-crud/v3",
+      "worldFingerprint": "sha256:d5ff358d661bde482117d6cd2edb09031ff3c36b810a2d5dbd1dfd95cb876f66",
+      "modelRevision": "sha256:cca402e2379e9434c9860b470aa1082fdc0baa6407aedc94f1634542f6fb6d51",
       "workspace": {
         "name": "tei_reference",
         "formatVersion": 1,
         "manifest": {
           "path": "tei.workspace.yaml",
-          "sha256": "sha256:aa29381fc7f27bea0b0fd6b47afcf2b9c168ed8668dd5d98019152a2bc870f9c"
+          "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
         }
       }
     }
@@ -237,7 +237,7 @@
   "authorityLimits": [
     "operation-api-is-derived-from-the-operation-contract",
     "openapi-document-is-not-execution-authority",
-    "http-path-and-method-are-not-derived",
+    "http-path-and-method-come-only-from-a-declared-http-api-binding",
     "document-is-not-a-deployment-or-conformance-claim",
     "document-is-not-owner-meaning-acceptance"
   ]

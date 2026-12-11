@@ -77,7 +77,7 @@ func TestPreflightWithALookupShowsReady(t *testing.T) {
 // stop, not a silent guess: the detail names the failure.
 func TestPreflightWithALookupSaysTheLookupFailed(t *testing.T) {
 	preflight := preflightWithLookup(t, func(context.Context, core.CanonicalID) (execution.Resolution, error) {
-		return execution.ResolutionUnknown, context.DeadlineExceeded
+		return "", context.DeadlineExceeded
 	})
 	if preflight.Steps[0].Status != execution.StepBlocked {
 		t.Fatalf("the step is %q, want blocked", preflight.Steps[0].Status)

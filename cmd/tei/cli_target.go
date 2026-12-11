@@ -39,6 +39,7 @@ type targetCLIArgs struct {
 	// rules into a Go application, "c" lowers them into a C99 bundle.
 	language        string
 	sourceInventory bool
+	generatorLock   string
 }
 
 // stringList collects a repeatable flag.
@@ -67,6 +68,13 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
+	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
+		if strings.TrimSpace(path) == "" {
+			return fmt.Errorf("generator-lock requires a file path")
+		}
+		args.generatorLock = path
+		return nil
+	})
 	return fs
 }
 
@@ -82,7 +90,7 @@ type targetResult struct {
 	Files []record.ManifestFile `json:"files"`
 	// InputRecordDigest names the input record written beside the output.
 	InputRecordDigest string `json:"inputRecordDigest"`
-	// ManifestDigest identifies the C publication when -source-inventory is set.
+	// ManifestDigest identifies a C publication with inventory or a generator lock.
 	ManifestDigest string `json:"manifestDigest,omitempty"`
 	// Diff is the change from the previously published generation.
 	Diff targetDiffResult `json:"diff"`
@@ -161,8 +169,22 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if cli.sourceInventory && cli.language != "c" {
 		return resultInvalidArgument(out, targetCommand, "-source-inventory requires -target c")
 	}
+	if cli.generatorLock != "" && cli.language != "c" {
+		return resultInvalidArgument(out, targetCommand, "-generator-lock requires -target c")
+	}
+	language := cli.language
+	if language == "" {
+		language = "go"
+	}
+	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
+	if err != nil {
+		return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
+	}
+	if executable != nil && cli.generatorLock != "" {
+		return resultInvalidArgument(out, targetCommand, "Workspace generator pin and -generator-lock cannot be used together")
+	}
 	if cli.language == "c" {
-		return runTargetCommandC(cli, out)
+		return runTargetCommandC(cli, out, executable)
 	}
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:  cli.workspace,
@@ -176,6 +198,9 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
+	}
+	if executable != nil {
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
 	}
 	var closure *buildclosure.Closure
 	var binaryDigest string
@@ -202,7 +227,11 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		closure = &built.Closure
+		if app.Reader != nil && built.Closure.Schema == "" {
+			app.Warnings = append(app.Warnings, "build closure not recorded for the generated reader; external module closure is not verified")
+		} else {
+			closure = &built.Closure
+		}
 		binaryDigest = built.BinaryDigest
 		binary = built.Binary
 	}

@@ -87,6 +87,35 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 
 出力は `governance.regulation_applies	row 3	answer "not-applies"` です。
 
+複数の記録をまとめて当てるときは `-records` に記録のJSON配列を渡します。応答は
+既存の `tei.cli.decide/v1` 封筒で、`authorityLimits` には次の非主張が入ります。
+
+- 答えは判断であり実行許可ではない（`isApproval=false`）
+- 承認権限・署名・Host認可はそれぞれのOwnerのもの
+- 読めなかった記録は `undecided` のままで、「義務なし」ではない
+
+`-records` の入力は**事実**（true/false）です。単一記録からの導出は決定表のmarkの
+`derives` に宣言します。評価時点による期間の内外の導出は
+[#8221](https://github.com/hat47x/tei-platform/issues/8221)（PR #8389）で実装済みです。
+承認・取消日や要求roleを含むSQL経路との意味一致は
+[#8412](https://github.com/hat47x/tei-platform/issues/8412) の未完了受入です。
+実DBの行から事実を導く経路は次の節の `tei view -environment` です。
+
+一つの記録（canonical属性ID→値のJSON）から、決定表のmarkに導出を宣言した
+真偽値入力を導くこともできます: `tei decide -record <file>`。記録が値を持たない属性は
+**未取得**として `undecided` のまま残り（falseに丸めない）、空文字は**null**として
+presence規則を不成立にします。同じ入力を `-record` と `-values` の両方で与えると
+拒否されます。詳しくは [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
+の「事実の導出を宣言する」「記録から導いて答える」「評価時点を運ぶ属性」。
+
+**評価時点**（`governance.exception.evaluated_on`、保存しない運び手・Owner判断D #8221）
+も記録の属性として渡します。期間の内外は2本の規則
+（`valid_from` は `evaluated_on` より後に始まらない／`evaluated_on` は `valid_to` を
+超えない。当日は両端に含める）から `exception_in_period` として導かれます。
+評価時点を渡さなければ両規則は未取得のまま `undecided` を返し、**既定日・暗黙の時計は
+使いません**。呼出し側から渡された記録の真正性・最新性・完全性や実運用の認可を
+保証するものではありません。
+
 `validate` を通して記録の形を確かめ、`decide` で一枚の記録への答えを見たあと、
 複数の記録・規程変更・承認の状態遷移を扱うには参照実装を使います。
 
@@ -116,11 +145,41 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
 - **評価に使う6つの真偽値は、Contract Query のSQLが現在の日付・対象・組織の入力から
   導く。** 保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして
   返り、決定表は `undecided` を返す（falseに丸めない）。
-- 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（17.12）でこの試験は **PASS**。
-  CIは `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDB名・
-  DSNで実行し、SKIPを拒否する。**PR #8054 のCI Runで
-  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
-  SKIPなし）を観測した。**
+- 実測は2系統あり、**使用したPostgreSQLの版が違う**ことを区別して記録します:
+  - ローカル受入: 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（**17.12**）で **PASS**。
+  - CI受入: `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDB名・DSNで
+    **`postgres:16` サービス**に対して実行し、SKIPを拒否する。**PR #8054 のCI Runで
+    `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
+    SKIPなし）を観測した。**
+
+## 例外の付与と失効を実DBへ書く
+
+`governance_administration` の `command` Pattern は、例外の付与
+（`governance.exception.grant`）と失効（`governance.exception.revoke`）を宣言します。
+付与は同じ取引で承認を書き（`governance.exception.requires_approval`）、失効は同じ
+取引で例外と承認の両方に取消日を書きます（`governance.exception.revocation_withdraws_approval`）。
+どちらも**製品の機構**（`command.Invoker` と effect-commit 境界）を**参照実行から**通り、
+新しいWriter・Store・Authorityを作りません。**製品CLI（`tei` コマンド）からの書込み入口は
+未実装**です——書込み経路を持つのは参照実行の受入だけです。
+
+```bash
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_regulation_governance_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test ./tools/reference-regulation-governance \
+  -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' -count=1 -v
+```
+
+- 期待は、モデルの7つの例外規則と2つの効果規則、そしてfixtureのOwner契約から
+  独立に書いている。認可拒否（行0・版0）、期限の順序・職務分掌・範囲の
+  不一致の業務拒否、付与の成功（例外1行と承認1行）、再送（同じOperationIDは
+  1記録1行）、失効（両方に同じ取消日）、失効済みの再失効の拒否、失効後の
+  再付与が2つ目の例外を作らないことを照合する。
+- 実測の版の区別: ローカル受入は 2026-12-09、使い捨てPostgreSQL（**17.12**）で
+  **PASS**（9サブテスト）。CI受入は同じworkflowが **`postgres:16` サービス**の同じDBで
+  実行し、SKIPを拒否する。
+- **認可拒否・業務拒否・不明の区別は参照実行の読み取りです。** 製品の
+  `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に包むため、参照実行は
+  原因鎖をたどって区別しています。製品全体の分類は #8018 が所有します。
 
 ## この例のファイル
 
@@ -145,14 +204,15 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
   判断であり、実行の許可・保存・外部効果の成功ではありません。
 - **`DECISION_UNPROVED` が出ていることは「表が正しい」の証明ではありません。**
   数値入力が無いため、表が答える範囲を証明できないという意味です。
-- **効果規則は宣言です。** `governance.exception.requires_approval` は、例外の成立が
-  承認の成立と同じ取引で行われることを宣言しますが、この例はその実行経路を
-  接続していません（実DBの書込みもありません）。
+- **効果規則の実行は参照実行の中だけ。** `governance.exception.requires_approval` と
+  `governance.exception.revocation_withdraws_approval` は、同じ取引で承認を書く/
+  取り消すことを宣言します。`tools/reference-regulation-governance` の受入は
+  fixtureのOwnerルーチンでそれを実行しますが、製品CLIからの書込み入口はまだありません。
 - **承認roleは文字です。** 組織図・権限ストア・実署名から解決していません。
 - **`governance.binding` のConsumerは宣言です。** 実在・到達性・現在の開示を
   保証しません。
-- **実DBの受入は読み取りだけです。** 例外・承認の付与/失効をEffectとして実行する
-  経路、実承認権限、Studio、Web、MCPの画面・入口は、この例の範囲外です。
+- **実DBの受入の書込みはfixtureスキーマです。** 実運用のスキーマ・Ownerルーチン・
+  権限分離・実承認権限、Studio、Web、MCPの画面・入口は、この例の範囲外です。
 
 ## 関連
 

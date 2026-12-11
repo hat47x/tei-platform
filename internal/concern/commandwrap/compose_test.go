@@ -49,7 +49,7 @@ func TestComposeRefusesATransactionPlanWithoutAnEngineUnitOfWork(t *testing.T) {
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	inner := command.Invoker{Authorizer: command.ReferenceAuthorizer{}}
-	invoke, err := Compose(inner, concern.Engine{Plan: plan})
+	invoke, err := Compose(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if err == nil {
 		t.Fatal("Compose() error = nil, want a transaction-unavailable refusal")
 	}
@@ -78,7 +78,7 @@ func TestComposeKeepsTheExistingBoundaryForAPlanWithoutATransaction(t *testing.T
 		Executor:   &fakeExecutor{result: declaredEffect()},
 		UnitOfWork: innerUnit,
 	}
-	invoke, err := Compose(inner, concern.Engine{Plan: plan})
+	invoke, err := Compose(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
 	if err != nil {
 		t.Fatalf("Compose() error = %v, want nil", err)
 	}

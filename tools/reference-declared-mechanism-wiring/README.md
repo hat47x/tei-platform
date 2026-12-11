@@ -46,14 +46,32 @@ exported 関数のうち、**どこからも到達しないもの**を名前で�
 - `cmd/` の全関数を始点にする。どれを runtime が最初に呼ぶかは問わない
 - 別モジュール（`cmd/tei-studio/go.mod`）の中は、`go list ./...` が返す範囲に限る
 - メソッドは名前で同一パッケージの宣言に結び付ける（型を追わない）。この結び付けは
+- **測定は \GOOS=linux GOARCH=amd64\ に固定する**——プラットフォーム専用ファイル（\*_linux.go\ など）がファイル一覧を変えるため、走らせる機械でグラフが変わらないようにする。repository-health の runner（linux/amd64）と同じグラフになる。
   **辺を増やす方向にしか働かない**ので、「到達する」の信頼性を損なわない
 
 ## 試験
 
-`main_test.go` が、手で読んで決めた10事例を独立した Expected として固定する。
+`main_test.go` が、手で読んで決めた18事例を独立した Expected として固定する。**監査文書の現在地の一覧（17機構）と道具の試験が同じ集合を名指す。**
 
-- 到達する: `RunPlanBound`・`RunPlanThroughCommands`・`PreflightRun`
+- 到達する: `RunPlanBound`・`RunPlanThroughCommands`・`PreflightRun`・`MappedRowReader`・
+  `CombinePreconditions`・`PeriodPreconditions`・`EffectPreconditions`・`GrantsFromEnvironment`
 - 到達しない: `RunStep`・`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・
-  `PermissionPreconditions`・`RulePreconditions`・`RequirementsFromCatalog`
+  `PermissionPreconditions`・`RulePreconditions`・`RequirementsFromCatalog`・
+  `RequirementsFromWorld`・`RunEffect`・`hook.RunSequence`
 
-**後者が配線された日にこの試験は落ち、監査文書を更新する合図になる。**
+**前者の配線が外れた日、または後者が配線された日にこの試験は落ち、監査文書と `docs/status.md` を更新する合図になる。**
+
+## Dead 宣言のラチェット
+
+`TestNoPackageGainsANewDeadDeclaration` が、`internal/` のパッケージごとの
+「本番・試験の呼出し元がゼロの exported 関数」の件数を `testdata/not_reached_baseline.json`
+に固定し、**件数が増えた PR を落ちさせて新規の dead 宣言を名指す**。
+
+```powershell
+# 基準の再生成（削減を反映するとき）
+go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/reference-declared-mechanism-wiring/testdata/not_reached_baseline.json
+```
+
+**件数が減ったら通る**——配線するのは良い変化であり、基準は次の再生成で追いつく。
+**基準の件数は水位であって dead の断言ではない**（interface 経由の偽陽性を含む）。
+ラチェットが守るのは**向き**である: 水位は決断なしには上がらない。

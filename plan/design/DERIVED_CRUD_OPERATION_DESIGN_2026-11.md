@@ -171,7 +171,7 @@ go run ./cmd/tei scenario -workspace reference/workspace -scenario reference/dri
 | W5 | CLI と出力契約 | `cmd/tei/cli_surface.go`（新規）、`cli_contract.go`、`cli_result.go` | `tei commands` に現れ、`schemaVersion` と失敗時のエンベロープが既存の形式に揃う | M |
 | W6 | 受入用の負例作業領域 | `reference/standard-crud/workspace/`（新規） | 5.2 の N-01〜N-05 を一つの作業領域で再現でき、`validate` の診断コードが固定される | S |
 | W7 | 一覧 → 参照 → 登録 → 更新の縦切り（[#2485](https://github.com/hat47x/tei-platform/issues/2485)） | `internal/driver/bound_write_test.go`、`reference/standard-crud/` | 束縛ありの create・update が能力呼出しを通り、独立した観測で結果を確かめられる。Scenario の語彙追加は別の判断 | M |
-| W8 | 第一Web実行先への提示 | `tools/reference-first-web-target/`（参照のみ、必要なら小さな追加） | P-1127-02 が Web 経由でも同じ結果になる。表示の忠実度は判定しない | M |
+| W8 | 第一Web実行先への提示 | **Studioのserver mode**（`cmd/tei-studio -tags server`。`tools/reference-first-web-target/` は独自のscenario経路を持ち導出実行経路には載っていない—2026-12-10調査） | save_collectionがWeb（実Chromium＋HTTP）経由でも同じ結果になることを実測（下記の実測節）。表示の忠実度は判定しない | M |
 
 W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と並行、W7 は W3・W5 の後、W8 は W7 の後。
 
@@ -182,8 +182,53 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 - `retire` は、そのデータへの更新の意図（`effect update`）があるのにライフサイクルの宣言が無い場合に、`missing-input` の未解決として返します。意図が無ければ何も返しません。
 - 同じ保存先へ複数の別名から届く場合、操作と未解決を重複させません。
 
-`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は、その後の実測で埋まった。internal/standardadapter/concurrent_cas_pg_test.go が、実PostgreSQL 17.12で同じ期待状態を持つ2つの書込みを**真に同時**に発行し、PostgreSQLの行ロックで1件だけ updated・他方は conflict になり、行が勝者の値で終わることを独立読取で確かめた（2026-12-09。どちらのwriterが勝つかは実行順序に依存するため、断言は結果の組と最終行に対して行う）。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
+`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は、その後の実測で埋まった。internal/standardadapter/concurrent_cas_pg_test.go が、実PostgreSQL 17.12で同じ期待状態を持つ2つの書込みを**真に同時**に発行し、PostgreSQLの行ロックで1件だけ updated・他方は conflict になり、行が勝者の値で終わることを独立読取で確かめた（2026-12-09。どちらのwriterが勝つかは実行順序に依存するため、断言は結果の組と最終行に対して行う）。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）は未着手です。W7（Scenario）・W8（Web）のうちWeb側は、**Studioのserver mode（\-tags server\）が第一Web実行先として動く**ことを実測した（2026-12-10。下記の実測節を参照）。
 
+### save_collectionの実行経路の実測（2026-12-10）
+
+`CollectionAdapter`（digestガード）と READ半分の入口 `StoredDerivedDigest`、
+rendererのdigest自動取得を統合したうえで、実Chromium＋実PostgreSQL 17.12で
+`roster.save_collection.school.course` の実行を測った。測定の中で4つの接続不良
+が判明し、修正した（PR #8315）。
+
+- **digest入力欄の自動設定**： rendererが業務キー入力を引き金に `StoredDerivedDigest`
+  を呼び、digest入力欄へ64文字のdigestを自動設定する。取得できない場合は理由コード
+  （`DIGEST_UNSERVICEABLE` など）を入力欄に表示する。呼び出し側が digest を手で
+  計算する必要はない。
+- **明細集合の正型入力**： Bridge/入口の inputs を `map[string]any` へ広げた。
+  明細集合はJSON配列であり、文字列へ再封入するとモデルが宣言した集合がtextに落ちる。
+- **契約の名指すキー**： adapterは明細集合を、契約が detail-set フィールドに
+  名指すキー（relation ID＝属性ID、`school.course.enrollments`）で読む。
+  短名（`enrollments`）はフォールバックである。
+- **方言対応のプレースホルダ**： statementは `Dialect` が宣言する形式
+  （PostgreSQL `$1`、SQLite `?`）で出す。SQLite形式の `?` をPostgreSQLへ送ると
+  SQLSTATE 42601 で実行時に落ちる（組立て時ではなく実行時に落ちるのが厄介）。
+
+明細Dataの解決は **capabilityのinput宣言から**読む。親のDataが複数のrelationを
+持つ場合（fixtureのCourseはenrollmentsとroster）、input宣言
+（`input enrollment school.enrollment`）があいまいさを解消する。FK属性は
+親側relationのkey対応、無ければ逆relation（Enrollment側の
+`relation course ... key school.enrollment.course_id -> school.course.course_id`）、
+それも無ければ親主キーと同名のdetail列、の順で宣言から読む。
+
+**実測の結果**（使い捨てDB。receipt requiredを理由つき拒否する経路と、receiptを
+除いた実験コピーでの完了経路の両方）：
+
+| 手順 | 実測 |
+| --- | --- |
+| 結線済み `save_all`（receipt required）での実行 | **理由つき拒否**（「確定結果の記録の保存先を宣言するpersistence mappingが無い」）。効果は不明として表示される。これは正しい振る舞い |
+| receiptを除いた実験コピーで実行 | 業務キー `1` の入力で digest入力欄に **64文字のdigestが自動設定** され、実行で **結果DOM `saved（binding: school.enrollment.save_all）`** |
+| 独立読取（第2接続） | seed行(10)は消滅し、**呼び出し側の置換集合だけが格納**（`enrollment=11 student=501 grade=90.0 status=active`） |
+
+**W8（第一Web実行先）の調査結果**： `tools/reference-first-web-target` は
+`standardadapter` をimportせず、独自のscenario書込み経路（`order_submit_postgres.go`
+等）を持つ。導出実行経路（ExecuteDerivedOperation → standardadapter）はそこには
+載っていない。一方、**Studioのserver mode（`-tags server`、HTTP/WebSocket）は
+実Chromiumから `ExecuteDerivedOperation` と `StoredDerivedDigest` を経由して
+導出書込みを実行しており、上記の実測はまさにWeb経由で行われた**。第一Web実行先は
+Studioのserver modeが担っている。P-1127-02 の「Web 経由でも同じ結果になる」は、
+save_collection については上の表で満たされている。reference-first-web-target の
+scenario経路を導出実行経路へ載せるかは別の判断（Owner判断）として残す。
 ### W5とW7の間に残る隙間（2026-12-05 実測）
 
 W7 の「束縛ありの create・update が能力呼出しを通る」は `internal/driver/bound_write_test.go` で成立しており、実 PostgreSQL の縦検証も `internal/driver/standard_crud_pg_roundtrip_test.go` にある。**しかし、導出した操作を外から実行する入口は無い。** 私は次を実測して、阻害要因が1点に絞られることを確認した。
@@ -220,7 +265,7 @@ Owner 判断を待たずに確かめられる部分から着手し、**汎用 Ad
 | Studio の `-write-dsn` 合成 | **動く**（起動まで実測） | `cmd/tei-studio/write_composition.go` |
 | Studio の Wails Bridge メソッド | **動く** | `ExecuteDerivedOperation`。#7122 で統合済み。露出分類と件数（20→21メソッド）の4検査を追随させた |
 | 画面（renderer）からの実行 | **動く** | `main.js` が実行UI（業務キー＋範囲内の入力欄と実行ボタン）を出し、`planDerivedRun` で業務拒否と失敗を区別して表示する（#7270・#7563）。実Chromiumでの実行→実PostgreSQLへのINSERT→独立読取を実測（#7357・#7801） |
-| **`save_collection` の実行** | **拒否する**（実装しない） | `declared_requirements_test.go`。`detailGuard`/`receipt` を宣言した能力を拒否 |
+| `save_collection` の実行（digestガード） | **動く**（Host側。`CollectionAdapter` が digest を照合し、明細集合を1トランザクションに置き換える。`receipt` は記録先のstorage判断待ちで理由つき拒否。rendererはdigest入力と明細textareaを出す） | `collection.go`＋`collection_test.go`（3件）。「digestの定義」はOwner判断として記録 |
 
 **語彙の問題（実測）。** Adapter は結末の語を既定値（`created`/`updated`/`conflict`/`duplicate`）で持ち、Host が上書きできる。しかし実在の契約は語が揃っていない。
 
