@@ -355,7 +355,7 @@ func TestPracticalBScratchFixtureLineEndings(t *testing.T) {
 // `tei.text.at-most-length` の宣言・例表と実装選択を足した変更（#4134）でも
 // 測り直した。変更前の値は履歴である。
 const (
-	practicalBBaseModelRevision = "sha256:5b94e92ee8fc8df871235a6f2408f16532ec97397ef324121ab33e7119773a3f"
+	practicalBBaseModelRevision = "sha256:7a616b7dc72e23293d79ed85caca289d5729eaf6f42736c4238976680442525f"
 	practicalBApplicationSource = "applications/order-entry/application.tei"
 	practicalBValidationSource  = "semantic/sales/validation.tei"
 	practicalBQuerySource       = "applications/order-entry/queries/recent_orders.tei"
