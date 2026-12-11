@@ -438,6 +438,27 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 
 五つの入口は、どれも**実行権限を発行しません**。失効一覧（revocation list）の読みと署名検査への消費は実装されています。署名の検証の残り、実Build入力との対応、公開・readback、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化は、それぞれ別のOwner（#2589・#1104・#1105・#2604・#951・#2044 S2〜S5）に属します。**`verified:true`・`adoptable:true`・`switchable:true`は、これらの資格の代わりになりません。**
 
+### 信頼の材料を、検査だけでなく決定の入口にも渡す（2026-12-11）
+
+`-signature`／`-trusted-key`／`-trusted-keys`／`-revocations` は、`plugin-package-verify` だけでなく **`plugin-package-adoption` と `plugin-plan -action install`** でも使えます。同じバイト列について同じ問いを、同じ読みで答えるためです。
+
+```bash
+# 導入してよいかを、署名・台帳・失効の材料と一緒に問う
+tei plugin-package-adoption -package <パッケージ> -workspace <作業領域> \
+  -environment development -signature <sidecar> \
+  -trusted-keys <台帳JSON> -revocations <失効一覧JSON>
+
+# 導入計画を、同じ材料の下で作る
+tei plugin-plan -workspace <作業領域> -environment development \
+  -action install -package <パッケージ> -signature <sidecar> \
+  -trusted-keys <台帳JSON> -revocations <失効一覧JSON>
+```
+
+- **問われて拒否された署名の下では、計画を作りません。** 失効した鍵のパッケージはバイト列としては正しいので、拒否理由は `reasons[]` の `incoming-signature-refused` として名指されます。**署名を供給しなければ計画はこれまでどおり作られ、`publisher-signature` は `notEstablished[]` に残ります**——問いを省いたことは、通ったことにも拒否されたことにもなりません。
+- 計画の `snapshot.incoming.trust` に、**問いの記録**（`signature` = `not-asked`／`verified`／`refused`、`revocationAsked`）と**答え**（`publisher`・`publicKeyFingerprint`・`keyBinding`）が載ります。問われていない束縛の欄は現れません。**これは適用側が再照合するための事実であり、導入の許可ではありません。**
+- 導入判断（adoption）では、材料は `verification` の半分にだけ届きます。**`adoption` の答えと天井は変わりません**——「誰が署名したか」と「この環境で解決するか」は別の問いです。
+- **信頼の証拠は Lock に載りません。** 信頼は呼び手に相対的で、Lockは共有されるからです（[設計 §5](../plan/design/PLUGIN_TRUST_INTO_DECISION_2026-12-11.md)）。
+
 入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)に定めています。
 
 
