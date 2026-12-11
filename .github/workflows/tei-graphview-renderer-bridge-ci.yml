@@ -31,23 +31,26 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout the exact PR merge HEAD
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Set up Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
 
       - name: Record the renderer revision this run read
         run: |
           set -euo pipefail
-          git log -1 --format='HEAD=%H' 
+          git log -1 --format='HEAD=%H'
           git hash-object reference/tei-studio-graph/graph.ts
           node --version
 
@@ -64,9 +67,8 @@ jobs:
           grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates' "$RUNNER_TEMP/renderer-bridge.log"
           grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredGeoPoints' "$RUNNER_TEMP/renderer-bridge.log"
           grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredInstants' "$RUNNER_TEMP/renderer-bridge.log"
-          # The three sub-runs of the per-layout check are the acceptance of every
-          # layout in the closed set; a layout that stopped being exercised would
-          # quietly leave the check green.
+          # The per-layout sub-runs are the acceptance of every layout in the closed
+          # set; a layout that stopped being exercised would leave the check green.
           grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/geo' "$RUNNER_TEMP/renderer-bridge.log"
           grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/timeline' "$RUNNER_TEMP/renderer-bridge.log"
 
