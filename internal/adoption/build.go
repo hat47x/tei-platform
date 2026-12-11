@@ -100,7 +100,11 @@ type mappingClaim struct {
 	Data         core.CanonicalID
 	DataAccepted bool
 	Columns      []string
-	AcceptedKeys []core.CanonicalID
+	// Nullabilities maps the column name (normalized) to the nullability the
+	// Mapping declares for it, so the drift comparison can compare the
+	// declared requirement against what the catalog observes.
+	Nullabilities map[string]persistence.Nullability
+	AcceptedKeys  []core.CanonicalID
 }
 
 // resolvedClaims groups the accepted Mappings by the observed table they claim,
@@ -121,11 +125,16 @@ func resolvedClaims(
 			continue
 		}
 		ref, isAccepted := accepted[mapping.SemanticData]
+		nullabilities := make(map[string]persistence.Nullability, len(mapping.Columns))
+		for _, column := range mapping.Columns {
+			nullabilities[normalizeColumn(column.Column)] = column.Nullability
+		}
 		claim := mappingClaim{
-			MappingID:    mapping.ID,
-			Data:         mapping.SemanticData,
-			DataAccepted: isAccepted,
-			Columns:      MappedColumnNames(mapping),
+			MappingID:     mapping.ID,
+			Data:          mapping.SemanticData,
+			DataAccepted:  isAccepted,
+			Columns:       MappedColumnNames(mapping),
+			Nullabilities: nullabilities,
 		}
 		if isAccepted {
 			claim.AcceptedKeys = ref.Keys
@@ -269,6 +278,19 @@ func adoptTable(
 			row.Reasons = append(row.Reasons, "mapped-column-missing-from-catalog")
 			return row
 		}
+		// Nullability drift: the Mapping says the column is required (or
+		// optional) but the catalog observes the opposite. A required column
+		// the catalog lets NULL through is a narrowing the Mapping does not
+		// cover; an optional column the catalog enforces NOT NULL on is a
+		// requirement the declaration does not state. Either way the two sides
+		// disagree about what the column accepts, which is drift.
+		row.NullabilityDrift = nullabilityDrift(claim, table)
+		if len(row.NullabilityDrift) > 0 {
+			row.State = CoverageMappedWithDrift
+			row.NextStep = StepReconcileMapping
+			row.Reasons = append(row.Reasons, "column-nullability-drift")
+			return row
+		}
 		row.State = CoverageModelled
 		row.Reasons = append(row.Reasons, "every-mapped-column-exists-in-the-catalog")
 		if len(claim.AcceptedKeys) == 0 {
@@ -410,6 +432,42 @@ func columnDelta(mapped, observed []string) (missingInCatalog, unmappedInMapping
 	sort.Strings(missingInCatalog)
 	sort.Strings(unmappedInMapping)
 	return missingInCatalog, unmappedInMapping
+}
+
+// nullabilityDrift returns the column names where the Mapping's declared
+// nullability disagrees with what the catalog observes. A required column the
+// catalog lets NULL through narrows what the declaration covers; an optional
+// column the catalog enforces NOT NULL on is a requirement the declaration
+// does not state. The comparison uses the catalog's own nullable flag, so it
+// works for every provider without a policy lookup.
+func nullabilityDrift(claim mappingClaim, table physical.Table) []string {
+	var out []string
+	observed := map[string]bool{}
+	for _, column := range table.Columns {
+		observed[normalizeColumn(column.Name)] = column.Nullable
+	}
+	for _, name := range claim.Columns {
+		key := normalizeColumn(name)
+		mappedNullable, has := claim.Nullabilities[key]
+		if !has {
+			continue
+		}
+		observedNullable, isObserved := observed[key]
+		if !isObserved {
+			continue
+		}
+		declaredRequired := mappedNullable == persistence.Required
+		if declaredRequired != observedNullable {
+			continue
+		}
+		if declaredRequired {
+			out = append(out, name+": declared required but the catalog allows NULL")
+		} else {
+			out = append(out, name+": declared optional but the catalog enforces NOT NULL")
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func normalizeColumn(name string) string {
