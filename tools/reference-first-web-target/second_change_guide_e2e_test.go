@@ -423,7 +423,7 @@ func verifySecondChangeGoRunWeb(t *testing.T, handbook, root, dsn, browser, fixt
 		}
 	}
 	script := documentedGuideShellStep(t, handbook,
-		"## 4. Webの画面で同じ答えを見る", "## 初回追加と書き換えを混同しない")
+		"## 補足　書き換え後の参照フォームを試す", "## 初回追加と書き換えを混同しない")
 	const publishedListen = "-listen 127.0.0.1:8080"
 	if strings.Count(script, "go run ./tools/reference-first-web-target") != 1 ||
 		strings.Count(script, publishedListen) != 1 ||
@@ -492,4 +492,24 @@ func mustRead(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return content
+}
+
+func TestSecondChangeRegeneratesWithOnlyThePriceRuleReplaced(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(repoRootForGuide(t), "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(data), "\r\n", "\n")
+	}
+	first := documentedGuideShellStep(t, read("first-change.md"),
+		"## 5. Webの画面で同じ答えを見る", "## 補足　参照フォームで認証と一意性を確かめる")
+	second := documentedGuideShellStep(t, read("second-change.md"),
+		"## 4. Webの画面で同じ答えを見る", "## 補足　書き換え後の参照フォームを試す")
+	const oldRule = "-rule sales.order_line.unit_price_positive"
+	const newRule = "-rule sales.order_line.unit_price_non_negative"
+	if strings.Count(first, oldRule) != 1 || second != strings.Replace(first, oldRule, newRule, 1) {
+		t.Fatal("the second generated screen must change only the selected price rule")
+	}
 }
