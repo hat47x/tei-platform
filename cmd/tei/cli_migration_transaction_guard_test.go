@@ -34,13 +34,14 @@ func TestMigrationStatementBoundaries(t *testing.T) {
 	}
 }
 
-func TestDeclaredMigrationTransactionBoundary(t *testing.T) {
+func newMigrationGuardDB(t *testing.T) *sql.DB {
+	t.Helper()
 	admin := realMigrationApplyDatabase(t)
 	name := fmt.Sprintf("tei_guard_%d", time.Now().UnixNano())
 	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
 	u, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal("invalid test connection")
@@ -54,11 +55,16 @@ func TestDeclaredMigrationTransactionBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot open disposable database")
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	var actual string
 	if err := db.QueryRow("SELECT current_database()").Scan(&actual); err != nil || actual != name {
 		t.Fatal("wrong database")
 	}
+	return db
+}
+
+func TestDeclaredMigrationTransactionBoundary(t *testing.T) {
+	db := newMigrationGuardDB(t)
 	args := func(sqlText string) []string {
 		root := writeDeclarationProbeWorkspace(t, "migration 20261211_052 {\n    database sales_core\n    recovery forward-fix\n    schema sql postgres {\n        "+sqlText+"\n    }\n}\n")
 		return []string{"-workspace", root, "-version", "20261211_052", "-apply"}
