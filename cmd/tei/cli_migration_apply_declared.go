@@ -102,7 +102,7 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	// same introspection the plan's based-on came from.
 	instance := target.Instance
 	scopeRefused := errors.New("migration requires destructive consent")
-	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, conn, target.DSN, config.Database,
+	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, loaded.World.Migrations, conn, target.DSN, config.Database,
 		func(ctx context.Context, tx *sql.Tx, historyInTx migration.HistorySnapshot) error {
 			// A preceding migration may have populated the database while we waited.
 			if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {
