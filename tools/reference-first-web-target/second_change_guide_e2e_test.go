@@ -24,7 +24,7 @@ import (
 // change, instead of adding a new one.
 //
 // The test establishes the first guide's post-change state by executing the
-// first handbook's literal shell steps 0-4 (no browser), verifies it matches
+// first handbook's literal shell steps 0-5, verifies it matches
 // expected-after.json, and then runs the second handbook's documented blocks:
 // the guarded rewrite of the rule document, the Application registration line
 // and the implementation selection; validate; the CLI re-read; and the shipped
@@ -190,6 +190,16 @@ func TestSecondChangeGuideRewritesTheRuleEndToEnd(t *testing.T) {
 		t.Fatalf("step 4: the zero-price line is not the documented before state: %+v", after.Answers["3"])
 	}
 
+	browser := os.Getenv("TEI_VIEW_BROWSER_BINARY")
+	if browser != "" && runtime.GOOS == "linux" {
+		script := documentedGuideShellStep(t, firstHandbook,
+			"## 5. Webの画面で同じ答えを見る", "## 補足　参照フォームで認証と一意性を確かめる")
+		t.Run("generated-before", func(t *testing.T) {
+			verifyGeneratedGuide(t, attempt, root, dsn, browser, script,
+				filepath.Join(fixtures, "expected-after.json"), "sales.order_line.unit_price_positive")
+		})
+	}
+
 	// Second guide, section 1: the guarded rewrite of the rule document, the
 	// Application registration line and the implementation selection. The
 	// handbook's shell is executed literally, not replaced by a Go helper.
@@ -278,9 +288,16 @@ func TestSecondChangeGuideRewritesTheRuleEndToEnd(t *testing.T) {
 
 	// Second guide, section 4: the rewritten workspace in the shipped Web, in
 	// real Chrome. Skipped where the browser binary is not configured.
-	browser := os.Getenv("TEI_VIEW_BROWSER_BINARY")
 	if browser == "" {
 		t.Skip("TEI_VIEW_BROWSER_BINARY is unset; the browser receipt not run")
+	}
+	if runtime.GOOS == "linux" {
+		script := documentedGuideShellStep(t, secondHandbook,
+			"## 4. Webの画面で同じ答えを見る", "## 補足　書き換え後の参照フォームを試す")
+		t.Run("generated-after", func(t *testing.T) {
+			verifyGeneratedGuide(t, attempt, root, dsn, browser, script,
+				filepath.Join(fixtures, "expected-rewrite-after.json"), "sales.order_line.unit_price_non_negative")
+		})
 	}
 	webBinary := filepath.Join(t.TempDir(), "first-web-target")
 	buildWeb := exec.Command("go", "build", "-o", webBinary, "./tools/reference-first-web-target")
@@ -384,7 +401,7 @@ FROM public.order_lines`).Scan(&persistedLines, &unchangedLines); err != nil {
 	if persistedLines != 5 || unchangedLines != 5 {
 		t.Fatalf("diagnostic Web form changed seeded detail rows: count=%d unchanged=%d; want 5 and 5", persistedLines, unchangedLines)
 	}
-	t.Log("second-change guide verified end to end against real PostgreSQL and Chrome: the first handbook's steps 0-4 established the documented before state; the second handbook's rewrite, validation, CLI re-read and shipped Web page all matched independently authored expectations")
+	t.Log("second-change guide verified end to end against real PostgreSQL and Chrome: the first handbook's steps 0-5 established the documented before state; the second handbook's rewrite, validation, CLI re-read and shipped Web page all matched independently authored expectations")
 }
 
 // contradictTheRewrittenRuleExample makes the copy the second handbook
