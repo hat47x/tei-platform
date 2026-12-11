@@ -724,6 +724,13 @@ jobs:
           # engineering coverage report are judged against real PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$' ./internal/database/migration | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestObservedDecimalWidthMatchesTheDeclaredWidth$' ./internal/database/providers/postgres | tee -a "$log"
+          # The command store refuses a duplicate candidate key, an immutable
+          # change, and an out-of-domain value against real PostgreSQL. The job
+          # already sets TEI_COMMAND_STORE_PG_DSN for tei_command_pg_e2e; these
+          # three tests were never selected, so the DSN-gated reachability check
+          # recorded them as unreachable (#8494).
+          go test -count=1 -v -timeout 10m -run '^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$' \
+            ./internal/command | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
