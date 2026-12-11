@@ -93,7 +93,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
 		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env",
 	},
-	"plugin-lock":         {"workspace", "world", "environment"},
+	"plugin-lock":         {"workspace", "world", "environment", "out", "pin-generator"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
 	"plugin-runtime-plan": {"workspace", "world", "environment", "plugin-lock"},
 	// `three-element` is deliberately absent. Its subcommands parse their own
@@ -347,7 +347,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"period-states": true, "period-state-file": true, "run-log": true,
 		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true, "grant-env": true,
 	},
-	"plugin-lock": {"workspace": true, "environment": true},
+	"plugin-lock": {"workspace": true, "environment": true, "out": true, "pin-generator": true},
 	"plugin-resolve": {
 		"workspace": true, "environment": true, "plugin-lock": true,
 	},
