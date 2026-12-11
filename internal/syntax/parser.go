@@ -904,6 +904,21 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 				return m, err
 			}
 			m.Parents = append(m.Parents, v.Text)
+		case "based-on":
+			// The observation fingerprint the version was planned against, as
+			// `based-on "sha256:..."`. The apply compares it with the
+			// database just before running the version (ADR-0049, decision 3).
+			// A version a person wrote by hand carries no based-on, and the
+			// apply skips the drift check for it — every other check stays.
+			_, _ = p.next()
+			v, err := p.expect(TokenString)
+			if err != nil {
+				return m, err
+			}
+			if !strings.HasPrefix(v.Text, "sha256:") {
+				return m, p.errAt(v, `based-on carries an observation fingerprint, which starts with "sha256:"`)
+			}
+			m.BasedOnActualFingerprint = v.Text
 		case "recovery":
 			_, _ = p.next()
 			v, err := p.expect(TokenIdent)

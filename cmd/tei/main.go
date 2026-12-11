@@ -10,6 +10,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"tei/internal/application"
@@ -529,6 +530,13 @@ func main() {
 	// person places in the Workspace, so the plan becomes a Source declaration
 	// rather than a JSON file beside the tree.
 	planMigrationSourceFlag := fs.Bool("plan-source", false, "plan-migration: emit the .tei migration declaration instead of JSON")
+	// plan-migration can also write the version into the Workspace tree, at
+	// the migrations directory of the database the version belongs to. The
+	// version is the migration's Source (ADR-0049, decision 1): once written,
+	// a person reads it, edits it and commits it. A version that already
+	// exists is never overwritten — the file a person may have edited is the
+	// migration's authority, not the plan.
+	planMigrationWriteVersion := fs.Bool("write-version", false, "plan-migration: write the version into the Workspace tree; an existing version is never overwritten")
 	planMigrationOutPath := fs.String("plan-out", "", "plan-migration: write the Definition here instead of stdout")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
@@ -1785,10 +1793,57 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		m, err := migration.Plan(*migrationVersion, dbid, actual.Fingerprint, diff, pid)
+		// The version carries the observation the plan was made against, and
+		// the fingerprint comes from the one function the apply also uses: a
+		// plan's based-on and the apply's pre-run observation are only
+		// comparable when both come from the same reading (ADR-0049,
+		// decision 3).
+		basedOn, fpErr := migration.ObservationFingerprint(actual)
+		if fpErr != nil {
+			fmt.Fprintln(os.Stderr, fpErr)
+			os.Exit(2)
+		}
+		m, err := migration.Plan(*migrationVersion, dbid, basedOn, diff, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
+		}
+		if *planMigrationWriteVersion {
+			// The version is the migration's Source. It is written where the
+			// Workspace reads versions, and an existing version is never
+			// overwritten: the file a person may have edited is the authority,
+			// not the plan (ADR-0049, decision 1).
+			loaded, loadErr := workspace.Load(*workspacePath)
+			if loadErr != nil {
+				fmt.Fprintln(os.Stderr, loadErr)
+				os.Exit(2)
+			}
+			dbSource, ok := loaded.Sources["database:"+string(dbid)]
+			if !ok {
+				fmt.Fprintf(os.Stderr, "the Workspace does not say where database %s is declared; cannot place the version\n", dbid)
+				os.Exit(2)
+			}
+			versionDir := filepath.Join(*workspacePath, filepath.Dir(dbSource.File), "migrations", *migrationVersion)
+			versionPath := filepath.Join(versionDir, "migration.tei")
+			if _, err := os.Stat(versionPath); err == nil {
+				fmt.Fprintf(os.Stderr, "version %s already exists at %s; plan-migration never overwrites a version a person may have edited\n", *migrationVersion, versionPath)
+				os.Exit(2)
+			}
+			declaration, err := migration.RenderSource(m)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if err := os.MkdirAll(versionDir, 0o755); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if err := os.WriteFile(versionPath, []byte(declaration), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			fmt.Fprintf(os.Stdout, "wrote %s\n", versionPath)
+			return
 		}
 		if *planMigrationSourceFlag {
 			// A declaration a person can place in the tree. It carries the
