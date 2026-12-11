@@ -193,7 +193,7 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 - `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定した使い捨てDBで、`cmd/tei/operations_manual_real_db_test.go` を実行する。DSN未設定はskipで、CIはDSN名指しのskipを失敗させる。
 - テストは宣言由来のDDLとSeedから独立Expected（行の値・順序）を手で決め、製品CLIの実DB読取りと比較する。
-- 手順書の `list-orders` の `expect: ok` はこの一覧挙動と対応づける。**他のstepは「not observed in this read-only browse path」として差を記録**し、満たされた期待と読まない。
+- 手順書の期待を実DBの観測と対応づける。受注運用手順書（11 step）では `list-orders`（一覧読取り）・`browse-orders`（名指したqueryのpattern読取り）・`read-order`（受注1件のheader-detail読取り。record pattern は行読取経路が無い）・`check-quantity`（名指した規則が実行で答えた）の 4 step が観測され、**他の 7 step は「not observed in this read-only browse path」として差を記録**し、満たされた期待と読まない。規則の答え（例：quantity_positive の not-satisfied）は観測であって欠陥判定ではない。
 - 観測範囲は一覧の読取りのみ。作成・更新・Effect・通知・外部作用は未実行。
 ## 結果の読み方
 

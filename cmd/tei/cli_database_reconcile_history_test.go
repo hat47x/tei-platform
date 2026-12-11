@@ -26,6 +26,7 @@ type reconcileEntry struct {
 // The expected states are written from what this test did: it applied one
 // declaration, then edited it.
 func TestDatabaseReconcileReadsTheRecordFromTheDatabase(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)

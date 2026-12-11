@@ -18,7 +18,7 @@ import (
 // The C path has no -build: the bundle compiles with the target's own
 // cross-compiler, which the caller owns. It has no -rule filter either; a
 // Workspace with a rule no C path can lower is refused whole.
-func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
+func runTargetCommandC(cli targetCLIArgs, out io.Writer, sharedExecutable *record.ExternalInput) (int, error) {
 	var executable record.ExternalInput
 	var lockDigest string
 	if cli.generatorLock != "" {
@@ -43,6 +43,9 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		app.Input.Lock = lockDigest
 		app.Input.ExternalInputs = append(app.Input.ExternalInputs, executable)
 	}
+	if sharedExecutable != nil {
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *sharedExecutable)
+	}
 	outcome, err := app.PublishOptions(cli.out, targetgen.CPublishOptions{
 		Replace: cli.replace, Atomic: cli.atomic, SourceInventory: cli.sourceInventory,
 	})
@@ -62,7 +65,7 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		},
 		Boundary: targetBoundaryC,
 	}
-	if cli.sourceInventory || lockDigest != "" {
+	if cli.sourceInventory || lockDigest != "" || sharedExecutable != nil {
 		result.ManifestDigest = outcome.ManifestDigest
 	}
 	for _, trace := range app.Emitted.Trace {
@@ -93,11 +96,9 @@ func verifyCGeneratorExecutable(path string) (string, record.ExternalInput, erro
 	if len(lock.Environments) != 0 || len(lock.Generators) != 0 || len(lock.GenerationInputs) > 1 {
 		return "", record.ExternalInput{}, fmt.Errorf("C generator lock must be a dedicated file containing only its executable pin")
 	}
-	// Open procfs directly: following the executable's original pathname
-	// could read a replacement that did not start this process.
-	image, err := os.ReadFile("/proc/self/exe")
+	image, err := readRunningGeneratorImage()
 	if err != nil {
-		return "", record.ExternalInput{}, fmt.Errorf("read the running generator image: %w", err)
+		return "", record.ExternalInput{}, err
 	}
 	pin, err := plugin.ResolveLockedGenerationInput(lock, plugin.GenerationInputGeneratorExecutable,
 		targetgen.CGeneration, targetgen.CGenerationVersion, image)
@@ -109,6 +110,16 @@ func verifyCGeneratorExecutable(path string) (string, record.ExternalInput, erro
 		Version: pin.Version,
 		Digest:  pin.Digest,
 	}, nil
+}
+
+func readRunningGeneratorImage() ([]byte, error) {
+	// Read the image that started this process, including after its original
+	// path is replaced.
+	image, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		return nil, fmt.Errorf("read the running generator image: %w", err)
+	}
+	return image, nil
 }
 
 // targetBoundaryC states the limit of the C result: the generation lowered

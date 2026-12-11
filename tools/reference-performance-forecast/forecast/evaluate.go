@@ -55,6 +55,10 @@ type Evaluation struct {
 	EnvironmentComparable bool               `json:"environment_comparable"`
 	Comparable            bool               `json:"comparable"`
 	RefusalReasons        []string           `json:"refusal_reasons,omitempty"`
+	// PrimaryQualified: both primary targets (wall + peak RSS) measured on a
+	// common profile population. A partial evaluation is diagnosis only.
+	PrimaryQualified         bool   `json:"primary_qualified"`
+	PrimaryUnqualifiedReason string `json:"primary_unqualified_reason,omitempty"`
 }
 
 // PrimaryTargets are the targets the design decision is based on: wall time
@@ -142,6 +146,10 @@ func Evaluate(a *Artifact, test []TrainObservation) (Evaluation, error) {
 	ev.PrimaryMedAPE = targetMedAPE(ev.Targets, PrimaryTargets)
 	ev.AllMedAPE = targetMedAPE(ev.Targets, spec.AllTargets)
 	ev.MetricDefinition = "MedAPE = median |pred - actual| / max(pred, actual, epsilon); conventional APE is reported separately (actual denominator)"
+	ev.PrimaryQualified = !math.IsNaN(ev.PrimaryMedAPE) && primaryCommonPopulation(ev.Targets, PrimaryTargets)
+	if !ev.PrimaryQualified {
+		ev.PrimaryUnqualifiedReason = "primary targets (wall + peak RSS) must both be measured on a common profile population before a family-selection verdict"
+	}
 	ev.EvaluationKind = "in-sample diagnostic"
 	ev.InSample = true
 	ev.EnvironmentComparable = true
@@ -156,13 +164,20 @@ func Evaluate(a *Artifact, test []TrainObservation) (Evaluation, error) {
 	return ev, nil
 }
 
+// targetMedAPE averages the primary metrics. It returns NaN when any named
+// target has no measured samples: averaging over a subset would let a wall-only
+// comparison stand in for the wall+RSS contract.
 func targetMedAPE(targets map[string]Metrics, names []string) float64 {
 	var sum float64
 	var n int
+	var minN = -1
 	for _, name := range names {
 		m, ok := targets[name]
 		if !ok || m.N == 0 {
-			continue
+			return math.NaN()
+		}
+		if minN < 0 || m.N < minN {
+			minN = m.N
 		}
 		sum += m.MedAPE
 		n++
@@ -171,6 +186,33 @@ func targetMedAPE(targets map[string]Metrics, names []string) float64 {
 		return math.NaN()
 	}
 	return sum / float64(n)
+}
+
+// primaryCommonPopulation requires the smallest primary target sample to cover
+// a meaningful share of the profiles: a wall-only evaluation must not decide a
+// wall+RSS contract.
+func primaryCommonPopulation(targets map[string]Metrics, names []string) bool {
+	var minN = -1
+	for _, name := range names {
+		m, ok := targets[name]
+		if !ok || m.N == 0 {
+			return false
+		}
+		if minN < 0 || m.N < minN {
+			minN = m.N
+		}
+	}
+	return minN > 0 && float64(minN) >= 0.8*float64(maxTargetN(targets, names))
+}
+
+func maxTargetN(targets map[string]Metrics, names []string) int {
+	best := 0
+	for _, name := range names {
+		if m, ok := targets[name]; ok && m.N > best {
+			best = m.N
+		}
+	}
+	return best
 }
 
 func mean(values []float64) float64 {
@@ -331,7 +373,26 @@ func CompareFamilies(train, test []TrainObservation, lambda float64, criteria Pr
 // not against a single baseline picked by an average: otherwise a good average
 // can hide a large regression in one resource dimension.
 func DecideSelection(results []FamilyResult, criteria PreregCriteria) SelectionDecision {
-	decision := SelectionDecision{Criteria: criteria}
+	var decision SelectionDecision
+	// A family-selection verdict requires both primary targets measured on a
+	// common population. Partial evaluations may inform diagnosis but must not
+	// promote a candidate.
+	unqualified := []string{}
+	for _, r := range results {
+		if !r.Evaluation.PrimaryQualified {
+			unqualified = append(unqualified,
+				fmt.Sprintf("family %s: %s; a family-selection verdict requires wall and peak RSS measured on a common population (partial evaluation is diagnosis only)",
+					r.Family, r.Evaluation.PrimaryUnqualifiedReason))
+		}
+	}
+	if len(unqualified) > 0 {
+		decision.SelectedFamily = "none"
+		decision.FinalPass = false
+		decision.Reasons = append(decision.Reasons, unqualified...)
+		return decision
+	}
+
+	decision = SelectionDecision{Criteria: criteria}
 	byFamily := map[string]*FamilyResult{}
 	for i := range results {
 		byFamily[results[i].Family] = &results[i]
@@ -730,6 +791,9 @@ func EvaluateHoldout(a *Artifact, test []TrainObservation, opts EvaluateOptions)
 		trainRuns[id] = true
 	}
 	if !opts.InSample {
+		if len(a.TrainProfileIDs) == 0 && len(a.TrainWorkloadFingerprints) == 0 && a.Method != MethodPrior {
+			return ev, fmt.Errorf("artifact carries no calibration provenance; independence cannot be established (a true uncalibrated prior is a different claim)")
+		}
 		for _, ob := range test {
 			if trainProfiles[ob.ProfileID] {
 				return ev, fmt.Errorf("profile %s was used for calibration; repeat the same input is not independent evaluation (pass InSample for an explicit diagnostic)", ob.ProfileID)

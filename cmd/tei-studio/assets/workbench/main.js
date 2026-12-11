@@ -18989,7 +18989,47 @@ function readRecipesReport(raw) {
       throw Error("INVALID_RECIPES_RESPONSE");
     if (state === "blocked" && operations.length !== 0)
       throw Error("INVALID_RECIPES_RESPONSE");
-    return { data: typeof composition.data === "string" ? composition.data : "", state, operations };
+    const replacements = (Array.isArray(composition.replacements) ? composition.replacements : []).map((raw3) => {
+      const replacement = record3(raw3);
+      if (typeof replacement.kind !== "string" || !replacement.kind)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return {
+        kind: replacement.kind,
+        pattern: typeof replacement.pattern === "string" ? replacement.pattern : ""
+      };
+    });
+    const conflicts = (Array.isArray(composition.conflicts) ? composition.conflicts : []).map((raw3) => {
+      const conflict = record3(raw3);
+      if (typeof conflict.kind !== "string" || !conflict.kind || typeof conflict.detail !== "string" || !conflict.detail)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return { kind: conflict.kind, detail: conflict.detail };
+    });
+    const gaps = (Array.isArray(composition.gaps) ? composition.gaps : []).map((raw3) => {
+      const gap = record3(raw3);
+      if (typeof gap.kind !== "string" || !gap.kind || typeof gap.reason !== "string" || !gap.reason)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return {
+        kind: gap.kind,
+        reason: gap.reason,
+        detail: typeof gap.detail === "string" ? gap.detail : ""
+      };
+    });
+    const nextStep = composition.nextStep === void 0 || composition.nextStep === null ? null : record3(composition.nextStep);
+    if (nextStep !== null && (typeof nextStep.kind !== "string" || !nextStep.kind || typeof nextStep.reason !== "string"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      data: typeof composition.data === "string" ? composition.data : "",
+      state,
+      operations,
+      replacements,
+      conflicts,
+      gaps,
+      nextStep: nextStep === null ? null : {
+        kind: nextStep.kind,
+        reason: nextStep.reason,
+        detail: typeof nextStep.detail === "string" ? nextStep.detail : ""
+      }
+    };
   });
   const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw2) => {
     const entry = record3(raw2);
@@ -19823,6 +19863,25 @@ function renderRecipes(raw) {
   for (const composition of view.compositions) {
     const item = document.createElement("li");
     item.textContent = `${composition.data} \xB7 ${composition.state} \xB7 \u64CD\u4F5C ${composition.operations.join(",")}`;
+    const details = [];
+    for (const replacement of composition.replacements) {
+      details.push(`\u7F6E\u63DB: ${replacement.kind} \u2190 ${replacement.pattern}\uFF08\u5C0E\u51FA\u884C\u306F\u6B8B\u308B\uFF09`);
+    }
+    for (const conflict of composition.conflicts) {
+      details.push(`\u885D\u7A81\uFF08\u3053\u306E\u898F\u5247\u306F\u9078\u3070\u306A\u3044\uFF09: ${conflict.kind} \xB7 ${conflict.detail}`);
+    }
+    for (const gap of composition.gaps) {
+      details.push(`gap: ${gap.kind} \xB7 ${gap.reason}`);
+    }
+    if (composition.nextStep) {
+      details.push(`\u6B21\u306E\u4E00\u624B: ${composition.nextStep.kind} \xB7 ${composition.nextStep.reason}`);
+    }
+    if (details.length) {
+      const reach = document.createElement("p");
+      reach.className = "hint";
+      reach.textContent = details.join("\n");
+      item.append(reach);
+    }
     compositionList.append(item);
   }
   const unreachedList = document.createElement("ul");

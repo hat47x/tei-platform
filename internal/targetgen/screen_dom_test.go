@@ -34,7 +34,7 @@ type screenDOMObservation struct {
 // page that renders the wrong text is not a page that shows the right answer.
 //
 // The adapter is the same one the product's own browse page is observed with,
-// because both screens follow one DOM contract: a header row, a key cell, answer
+// because both screens follow one DOM contract: a header row, a first cell, answer
 // cells carrying answer-<state>, and a coverage statement.
 func TestTheGeneratedScreenShowsItsAnswersInARealBrowser(t *testing.T) {
 	playwrightRoot := os.Getenv("TEI_PLAYWRIGHT_ROOT")
@@ -64,7 +64,7 @@ func TestTheGeneratedScreenShowsItsAnswersInARealBrowser(t *testing.T) {
 	}
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, line_number, item_code, quantity, unit_price, order_id)
-		values (1, 1, 'A-100', 3, 100, 1001), (2, 2, 'B-200', 0, 250, 1001)`); err != nil {
+		values (41, 7, 'A-100', 3, 100, 1001), (53, 9, 'B-200', 0, 250, 1001)`); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
@@ -134,6 +134,12 @@ func TestTheGeneratedScreenShowsItsAnswersInARealBrowser(t *testing.T) {
 	}
 	if len(observed.Rows) != 2 {
 		t.Fatalf("the browser holds %d row(s), the SQL returns 2: %+v", len(observed.Rows), observed.Rows)
+	}
+	// The adapter calls its first cell Key. Here it holds a result position,
+	// distinct from both order_line_id (41, 53) and line_number (7, 9).
+	if len(observed.Headers) == 0 || observed.Headers[0] != "row number" ||
+		observed.Rows[0].Key != "1" || observed.Rows[1].Key != "2" {
+		t.Fatalf("expected labelled result positions: %+v", observed)
 	}
 	for row := range observed.Rows {
 		if len(observed.Rows[row].Answers) != len(ruleColumns) {

@@ -240,3 +240,72 @@ test("a rule v7 summary count the module does not read is not a problem", () => 
   assert.equal(plan.ok, true, plan.problems.join(","));
   assert.equal(plan.summary.compositions, 1);
 });
+// Surface rule v2/v7 carries the declaration's reach beside the derivation:
+// replacements (a declared pattern replacing a derived operation, whose row
+// stays), conflicts (claims the rule refuses to choose between), gaps (what
+// the rule reads and what it leaves), and a nextStep. The module copies these
+// readings with light shape checks — it never resolves a conflict or invents
+// the choice the rule declined to make. The fixture mirrors the real
+// stock-ledger v7 response recorded in
+// plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/raw/.
+test("carries replacements, conflicts, gaps and the nextStep beside the derivation", () => {
+  const plan = planRecipes(envelope({
+    rule: {id: "tei.operations.standard-recipes", version: "v7", fingerprint: "sha256:v7"},
+    compositions: [
+      {
+        application: "stock_ledger",
+        data: "stock.movement",
+        operations: ["list", "read", "create", "update"],
+        operationIds: [],
+        declarations: [{pattern: "stock_ledger.record_movement", kind: "command", via: "capability", subject: "stock.movement"}],
+        replacements: [{kind: "create", pattern: "stock_ledger.record_movement"}],
+        conflicts: [{kind: "list", detail: "patterns warehouse_movements and warehouse_movements_list both claim this operation; this rule does not choose one"}],
+        gaps: [],
+        state: "usable",
+        basis: "b",
+      },
+      {
+        application: "stock_ledger",
+        data: "stock.reservation",
+        operations: ["list", "read", "create", "update"],
+        operationIds: [],
+        declarations: [],
+        replacements: [],
+        conflicts: [],
+        gaps: [{target: "stock.reservation", kind: "retire", reason: "missing-input", detail: "no lifecycle or state declaration exists for this data"}],
+        state: "usable",
+        nextStep: {target: "stock.reservation", kind: "retire", reason: "missing-input", detail: "no lifecycle or state declaration exists for this data"},
+        basis: "b",
+      },
+    ],
+    summary: {compositions: 2, usable: 2, unreached: 0, proposals: 0},
+  }));
+  assert.equal(plan.ok, true, plan.problems.join(","));
+  const movement = plan.compositions.find((c) => c.data === "stock.movement");
+  assert.deepEqual(movement.replacements, [{kind: "create", pattern: "stock_ledger.record_movement"}]);
+  assert.equal(movement.conflicts.length, 1);
+  assert.ok(movement.conflicts[0].detail.includes("does not choose one"));
+  const reservation = plan.compositions.find((c) => c.data === "stock.reservation");
+  assert.equal(reservation.gaps[0].kind, "retire");
+  assert.equal(reservation.nextStep.kind, "retire");
+  assert.equal(reservation.nextStep.reason, "missing-input");
+});
+
+test("names a replacement, conflict, gap or nextStep that arrives without its kind", () => {
+  const plan = planRecipes(envelope({
+    compositions: [
+      {
+        application: "a", data: "d", operations: ["list", "read"], operationIds: [],
+        declarations: [], replacements: [{pattern: "p"}], conflicts: [{kind: "list"}],
+        gaps: [{kind: "retire"}], nextStep: {reason: "missing-input"},
+        state: "usable", basis: "b",
+      },
+    ],
+    summary: {compositions: 1, usable: 1, unreached: 0, proposals: 0},
+  }));
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("REPLACEMENT_WITHOUT_KIND:d"), plan.problems);
+  assert.ok(plan.problems.includes("CONFLICT_WITHOUT_DETAIL:d"), plan.problems);
+  assert.ok(plan.problems.includes("GAP_WITHOUT_REASON:d"), plan.problems);
+  assert.ok(plan.problems.includes("NEXT_STEP_WITHOUT_KIND:d"), plan.problems);
+});

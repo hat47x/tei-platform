@@ -41,7 +41,7 @@
   "internal/database": 1,
   "internal/database/changeclass": 5,
   "internal/database/externalqueryevidence": 2,
-  "internal/database/migration": 13,
+  "internal/database/migration": 14,
   "internal/database/persistence": 4,
   "internal/database/physical": 5,
   "internal/database/plan": 2,

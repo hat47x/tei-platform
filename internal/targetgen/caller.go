@@ -35,7 +35,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		if !ok {
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
-		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Kind: string(rule.Kind)})
+		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != ""})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Rule.ID < entries[j].Rule.ID })
 	var b bytes.Buffer
@@ -55,6 +55,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"html/template\"\n")
+		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
@@ -66,6 +67,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	} else {
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
+		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
@@ -75,6 +77,24 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	b.WriteString("// record is what the application knows about one row. An attribute the\n")
 	b.WriteString("// map does not hold was not fetched; a null value is held as null.\n")
 	b.WriteString("type record map[string]*string\n\n")
+	b.WriteString(`// readRecord accepts exactly one object. A null attribute is valid,
+// but null on its own is not a record.
+func readRecord(input io.Reader) (record, error) {
+	decoder := json.NewDecoder(input)
+	var row record
+	if err := decoder.Decode(&row); err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, fmt.Errorf("expected a JSON object")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, fmt.Errorf("unexpected data after the record")
+	}
+	return row, nil
+}
+
+`)
 	b.WriteString("func main() {\n")
 	b.WriteString("\t// -serve runs the same evaluation as the command line, once per\n")
 	b.WriteString("\t// request. It is the development server: a caller posts one record and\n")
@@ -105,14 +125,15 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>, or app -serve\")\n")
 	b.WriteString("\t\tos.Exit(2)\n")
 	b.WriteString("\t}\n")
-	b.WriteString("\traw, err := os.ReadFile(os.Args[1])\n")
+	b.WriteString("\tfile, err := os.Open(os.Args[1])\n")
 	b.WriteString("\tif err != nil {\n")
 	b.WriteString("\t\tfmt.Fprintln(os.Stderr, err)\n")
 	b.WriteString("\t\tos.Exit(1)\n")
 	b.WriteString("\t}\n")
-	b.WriteString("\tvar row record\n")
-	b.WriteString("\tif err := json.Unmarshal(raw, &row); err != nil {\n")
-	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"record is not valid JSON:\", err)\n")
+	b.WriteString("\trow, err := readRecord(file)\n")
+	b.WriteString("\tfile.Close()\n")
+	b.WriteString("\tif err != nil {\n")
+	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"invalid record:\", err)\n")
 	b.WriteString("\t\tos.Exit(1)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tresults := evaluate(row)\n")
@@ -192,11 +213,10 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	fmt.Fprintf(&b, "%d)\n", len(entries))
 	for _, e := range entries {
 		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
-		switch e.Kind {
-		case "positive":
-			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
-		default:
+		if e.Within {
 			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
+		} else {
+			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
 		}
 	}
 	b.WriteString("\treturn results\n")
@@ -285,10 +305,9 @@ func serve() {
 			http.Error(w, "use POST with one record as the JSON body", http.StatusMethodNotAllowed)
 			return
 		}
-		var row record
-		decoder := json.NewDecoder(r.Body)
-		if err := decoder.Decode(&row); err != nil {
-			http.Error(w, "record is not a JSON object: "+err.Error(), http.StatusBadRequest)
+		row, err := readRecord(r.Body)
+		if err != nil {
+			http.Error(w, "invalid record: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -384,11 +403,10 @@ func readWithin(valueType, highType, highAttribute string, row record, check fun
 	return format.Source([]byte(b.String()))
 }
 
-// hasWithin reports whether the application lowered an operator rule, whose
-// generated check takes the WithinReading reader.
+// hasWithin reports whether an emitted check takes a WithinReading reader.
 func hasWithin(entries []callerEntry) bool {
 	for _, entry := range entries {
-		if entry.Kind != "positive" {
+		if entry.Within {
 			return true
 		}
 	}
@@ -400,7 +418,7 @@ func hasWithin(entries []callerEntry) bool {
 // only then.
 func hasInteger(entries []callerEntry) bool {
 	for _, entry := range entries {
-		if entry.Rule.AttributeType == "std.integer" {
+		if entry.Rule.AttributeType == "std.integer" || entry.Rule.HighAttributeType == "std.integer" {
 			return true
 		}
 	}
@@ -409,7 +427,7 @@ func hasInteger(entries []callerEntry) bool {
 
 // callerEntry is one Rule the generated caller asks about.
 type callerEntry struct {
-	Rule  Rule
-	Check string
-	Kind  string
+	Rule   Rule
+	Check  string
+	Within bool
 }

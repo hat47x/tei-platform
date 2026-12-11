@@ -135,6 +135,7 @@ func TestAdoptRefusals(t *testing.T) {
 		{"unknown target", []Observation{valid}, "azure", "ADOPT_TARGET_UNKNOWN"},
 		{"no observation", nil, "aws", "ADOPT_NO_OBSERVATION"},
 		{"bad schema", []Observation{{Format: "cloudformation", Schema: "other"}}, "aws", "ADOPT_OBSERVATION_UNREADABLE"},
+		{"conflicting content under one pin", adoptConflictingContent(t), "aws", "ADOPT_OBSERVATION_CONTENT_CONFLICT"},
 		{"missing format", []Observation{{Schema: ObservationSchema}}, "aws", "ADOPT_OBSERVATION_UNREADABLE"},
 	}
 	for _, c := range cases {
@@ -225,7 +226,21 @@ func TestAdoptRefusesConflictingSourcePin(t *testing.T) {
 	conflicting.Assets = append(conflicting.Assets, Asset{ID: "extra", Type: "extra"})
 	_, err := Adopt([]Observation{observation, conflicting}, "aws")
 	refusal, ok := err.(*Refusal)
-	if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
+	// The content check runs first: a different asset set under one pin is
+	// both a count conflict and a content conflict, and the content refusal
+	// names the same fact without implying a first-wins choice.
+	if !ok || (refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" && refusal.Code != "ADOPT_OBSERVATION_CONTENT_CONFLICT") {
 		t.Fatalf("refusal = %#v", err)
 	}
+}
+
+// adoptConflictingContent builds two observations that share a pin but carry
+// different asset content with the same asset count.
+func adoptConflictingContent(t *testing.T) []Observation {
+	t.Helper()
+	observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
+	conflicting := observation
+	conflicting.Assets = append([]Asset{}, observation.Assets[:len(observation.Assets)-1]...)
+	conflicting.Assets = append(conflicting.Assets, Asset{ID: "replaced", Type: "replaced"})
+	return []Observation{observation, conflicting}
 }

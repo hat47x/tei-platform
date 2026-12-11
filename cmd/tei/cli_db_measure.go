@@ -118,6 +118,9 @@ func runDBMeasureCommand(
 		return err
 	}
 	forms := dbMeasureForms(loaded.World, target, provider)
+	if len(forms.records) == 0 {
+		return fmt.Errorf("db-measure matched no executable realization for %s / provider %s: %v", target.Identity(), provider, forms.unavailable)
+	}
 
 	dsn := os.Getenv("TEI_DB_CALL_PG_DSN")
 	if dsn == "" {
@@ -250,9 +253,9 @@ type dbMeasureFormsResult struct {
 	unavailable []dbMeasureUnavailableForm
 }
 
-// dbMeasureForms finds every execution form the World declares exactly once for
-// the target and provider. Two realizations of one form are not a reason to
-// measure one of them; the command reports the form as unavailable.
+// dbMeasureForms finds each supported execution form declared exactly once for
+// the target and provider. A duplicate within one form or a declared but
+// unsupported procedure is reported unavailable, not executed or substituted.
 func dbMeasureForms(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) dbMeasureFormsResult {
 	var out dbMeasureFormsResult
 	sqlCount := 0
@@ -270,21 +273,31 @@ func dbMeasureForms(world ir.World, target realization.ContractQueryTarget, prov
 		out.unavailable = append(out.unavailable, dbMeasureUnavailableForm{Form: realization.DBExecutionFormNativeSQL, Reason: "no-realization-declared"})
 	}
 
-	callableCount := 0
-	var callable realization.ContractQueryCallableRealization
+	functionCount := 0
+	procedureDeclared := false
+	var function realization.ContractQueryCallableRealization
 	for _, candidate := range world.ContractQueryCallableRealizations {
-		if candidate.Target == target && candidate.Provider == provider && candidate.Form.Callable() {
-			callable = candidate
-			callableCount++
+		if candidate.Target != target || candidate.Provider != provider {
+			continue
+		}
+		switch candidate.Form {
+		case realization.DBExecutionFormDatabaseFunction:
+			function = candidate
+			functionCount++
+		case realization.DBExecutionFormStoredProcedure:
+			procedureDeclared = true
 		}
 	}
 	switch {
-	case callableCount == 1:
-		out.records = append(out.records, dbMeasurePlan{form: callable.Form, callable: callable.Callable})
-	case callableCount > 1:
+	case functionCount == 1:
+		out.records = append(out.records, dbMeasurePlan{form: realization.DBExecutionFormDatabaseFunction, callable: function.Callable})
+	case functionCount > 1:
 		out.unavailable = append(out.unavailable, dbMeasureUnavailableForm{Form: realization.DBExecutionFormDatabaseFunction, Reason: "more-than-one-callable-realization-declared"})
 	default:
 		out.unavailable = append(out.unavailable, dbMeasureUnavailableForm{Form: realization.DBExecutionFormDatabaseFunction, Reason: "no-callable-realization-declared"})
+	}
+	if procedureDeclared {
+		out.unavailable = append(out.unavailable, dbMeasureUnavailableForm{Form: realization.DBExecutionFormStoredProcedure, Reason: "form-has-no-executor"})
 	}
 	return out
 }
