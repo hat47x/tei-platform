@@ -92,6 +92,23 @@ func violationQuery(source string) (string, error) {
 	return "SELECT * FROM (\n" + parts[0].SQL + "\n) AS tei_violation LIMIT 1", nil
 }
 
+// ViolationCountQuery wraps a violations declaration's SQL so a boundary that
+// reads one integer can measure how many offending rows the query returns. The
+// staged data-apply boundary takes a scalar query function (the same one the
+// count form uses), so the violation form reports its row count through that
+// function rather than needing a second callback. Zero is the satisfied
+// answer; any row is a violation.
+func ViolationCountQuery(source string) (string, error) {
+	parts, err := postgres.MigrationStatements(source)
+	if err != nil {
+		return "", err
+	}
+	if len(parts) != 1 || (parts[0].Verb != "SELECT" && parts[0].Verb != "WITH") {
+		return "", fmt.Errorf("a violations declaration expects a single SELECT query, got %d statement(s)", len(parts))
+	}
+	return "SELECT count(*) FROM (\n" + parts[0].SQL + "\n) AS tei_violation", nil
+}
+
 // readVerifyViolation runs a violations declaration's query and reports the
 // violation when a row comes back. No row means the declaration holds.
 func readVerifyViolation(ctx context.Context, tx *sql.Tx, source string) error {
