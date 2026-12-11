@@ -1,4 +1,4 @@
-﻿package adoption_test
+package adoption_test
 
 import (
 	"testing"
