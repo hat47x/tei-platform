@@ -103,7 +103,7 @@ jobs:
           # rendererInput out of it. The struct-level test cannot see a JSON tag
           # or nesting mistake, so the document itself is handed to the renderer.
           go test ./internal/studiohost/ -count=1 -v -timeout 20m \
-            -run '^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$' \
+            -run '^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$' \
             | tee -a "$log"
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
@@ -160,6 +160,9 @@ jobs:
             'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/time-series'
             'TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement'
             'TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput'
+            'TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer'
+            'TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer'
+            'TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/grid'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/layered'
