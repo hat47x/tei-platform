@@ -115,6 +115,9 @@ type Migration struct {
 	SchemaDialect string
 	DataDialect   string
 	VerifyDialect string
+	// VerifyExpectation is the declaration's own expectation for the verify
+	// step (`expect <count>`), empty when the step declares none.
+	VerifyExpectation string
 }
 
 // ParseWorld parses a TEI workspace directory into a World.
@@ -214,6 +217,23 @@ func parseDatabaseFile(f *os.File, world *World) error {
 	return scanner.Err()
 }
 
+// parseVerifyHeader reads a verify step's header: the dialect and, when the
+// step declares one, the expected row count (`expect <count>`). The
+// expectation is part of the declaration; a header without it leaves it empty
+// so the generated migrate refuses the step instead of comparing against zero.
+func parseVerifyHeader(rest string) (dialect, expectation string) {
+	rest = strings.TrimRight(strings.TrimSpace(rest), "{")
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", ""
+	}
+	dialect = strings.ToLower(fields[0])
+	if len(fields) >= 3 && strings.ToLower(fields[1]) == "expect" {
+		expectation = "expect " + fields[2]
+	}
+	return dialect, expectation
+}
+
 func parseMigrationFile(f *os.File, world *World) error {
 	scanner := bufio.NewScanner(f)
 	var mig *Migration
@@ -262,7 +282,7 @@ func parseMigrationFile(f *os.File, world *World) error {
 			inSchema = false
 			inData = false
 			inVerify = true
-			mig.VerifyDialect = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "verify sql ")), " {")
+			mig.VerifyDialect, mig.VerifyExpectation = parseVerifyHeader(strings.TrimPrefix(line, "verify sql "))
 			currentSQL.Reset()
 			continue
 		}

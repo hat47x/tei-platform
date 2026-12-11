@@ -26,6 +26,8 @@ type generatedMigration struct {
 	HasSchema     bool
 	HasData       bool
 	HasVerify     bool
+	ExpectCount   int64
+	HasExpect     bool
 	Checksum      string
 	Tables        []string
 	MixedDialects bool
@@ -43,6 +45,8 @@ var generatedMigrations = []generatedMigration{
 		HasSchema:     {{.HasSchema}},
 		HasData:       {{.HasData}},
 		HasVerify:     {{.HasVerify}},
+		ExpectCount:   {{.ExpectCount}},
+		HasExpect:     {{.HasExpect}},
 		Checksum:      {{printf "%q" .Checksum}},
 		Tables:        []string{ {{- range .Tables }}{{printf "%q" .}}, {{- end }} },
 		MixedDialects: {{.MixedDialects}},
@@ -173,13 +177,21 @@ func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration) er
 			return fmt.Errorf("migration %s data step: %w", m.ID, err)
 		}
 	}
-	// The verify step is the declaration's own expectation check. A generated
-	// binary has no expected counts to compare against yet, so it runs the SQL
-	// and refuses when it cannot run at all, instead of reporting a pass it
-	// did not measure.
+	// The verify step is the declaration's own expectation check. It runs the
+	// SQL, reads the one number the declaration's `expect <count>` names, and
+	// refuses the version when the two differ. A verify step with no declared
+	// count is refused: comparing an unstated expectation against zero is a
+	// guess the declaration did not make.
 	if m.HasVerify {
-		if _, err := tx.ExecContext(ctx, m.VerifySQL); err != nil {
+		if !m.HasExpect {
+			return fmt.Errorf("migration %s verify step declares no `expect <count>`; write the number the check compare against", m.ID)
+		}
+		var measured int64
+		if err := tx.QueryRowContext(ctx, m.VerifySQL).Scan(&measured); err != nil {
 			return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+		}
+		if measured != m.ExpectCount {
+			return fmt.Errorf("migration %s verify step measured %d, the declaration expects %d", m.ID, measured, m.ExpectCount)
 		}
 	}
 	// Compare the schema the steps just made with the tables the declaration
