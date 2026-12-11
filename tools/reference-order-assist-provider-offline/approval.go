@@ -262,10 +262,14 @@ func (s *Server) AddDelegationInTenant(ctx context.Context, delegator, delegate,
 }
 
 func (s *Server) addDelegation(ctx context.Context, delegator, delegate, role, from, to string, amountCapMinor int64, caseScope, tenantScope string) error {
+	// The refusal record carries the scopes the grant tried to declare. An
+	// audit that shows "amplification refused" without the scopes cannot
+	// answer "what would this grant have covered had it succeeded".
 	refuse := func(reason string, err error) error {
 		recordErr := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 			_, err := recordEvent(ctx, tx, "delegation-refused", "", "", map[string]any{
 				"delegator": delegator, "delegate": delegate, "role": role, "reason": reason,
+				"caseScope": caseScope, "tenantScope": tenantScope,
 			})
 			return err
 		})
@@ -321,6 +325,50 @@ func (s *Server) addDelegation(ctx context.Context, delegator, delegate, role, f
 		})
 		return err
 	})
+}
+
+// DelegationAuditRow is one delegation audit event for one principal: what was
+// granted, refused, or revoked, with the scopes the grant declared.
+type DelegationAuditRow struct {
+	Seq    int64
+	Kind   string
+	Detail []byte
+}
+
+// DelegationAudit reads the delegation audit trail for one principal — the
+// grants, refusals, and revocations whose delegator or delegate is that
+// principal, oldest first. It is the read path a deployment's audit display
+// composes on; this reference records the events but displays nothing, and the
+// display shape is the Owner's (#5875/#2020).
+//
+// The returned Detail is the event's JSON payload as recorded — this read path
+// does not filter, reshape, or interpret it. A principal with no audit trail
+// returns an empty slice; a store failure is an execution error.
+func (s *Server) DelegationAudit(ctx context.Context, principal string) ([]DelegationAuditRow, error) {
+	if principal == "" {
+		return nil, errors.New("reading a delegation audit trail needs a principal")
+	}
+	rows, err := s.Pool.Query(ctx,
+		`SELECT seq, kind, detail FROM oapo.event
+		 WHERE kind IN ('delegation-granted','delegation-refused','delegation-revoked')
+		   AND (detail->>'delegator' = $1 OR detail->>'delegate' = $1)
+		 ORDER BY seq`, principal)
+	if err != nil {
+		return nil, fmt.Errorf("the delegation audit trail could not be read: %w", err)
+	}
+	defer rows.Close()
+	var out []DelegationAuditRow
+	for rows.Next() {
+		var r DelegationAuditRow
+		if err := rows.Scan(&r.Seq, &r.Kind, &r.Detail); err != nil {
+			return nil, fmt.Errorf("the delegation audit trail could not be read: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("the delegation audit trail could not be read: %w", err)
+	}
+	return out, nil
 }
 
 // RevokeDelegation withdraws a current delegation named by its full key

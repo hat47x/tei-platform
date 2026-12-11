@@ -1,0 +1,169 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// TestDBCallablesChecksDeclarationsAgainstRealPostgres runs the catalog
+// declaration check against a real PostgreSQL database and a Workspace that
+// declares one present function, one missing function, and one procedure. The
+// expected statuses are fixed from that fixture, not from the command output.
+func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
+	dsn := os.Getenv("TEI_DB_CALL_PG_DSN")
+	if dsn == "" {
+		dsn = os.Getenv("TEI_VIEW_PG_DSN")
+	}
+	if dsn == "" {
+		t.Skip("TEI_DB_CALL_PG_DSN and TEI_VIEW_PG_DSN are unset; the catalog declaration check was not run")
+	}
+	previousDSN, hadDSN := os.LookupEnv("TEI_DB_CALL_PG_DSN")
+	if err := os.Setenv("TEI_DB_CALL_PG_DSN", dsn); err != nil {
+		t.Fatalf("cannot set the catalog-check DSN for the test: %v", err)
+	}
+	t.Cleanup(func() {
+		if hadDSN {
+			_ = os.Setenv("TEI_DB_CALL_PG_DSN", previousDSN)
+			return
+		}
+		_ = os.Unsetenv("TEI_DB_CALL_PG_DSN")
+	})
+	parsedDSN, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("cannot parse the PostgreSQL DSN")
+	}
+	databaseName := strings.TrimPrefix(parsedDSN.Path, "/")
+	if databaseName == "" || os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create a schema without disposable database confirmation: DSN database %q", databaseName)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	defer db.Close()
+
+	const schema = "tei_catalog_check_slice"
+	for _, statement := range []string{
+		"DROP SCHEMA IF EXISTS " + schema + " CASCADE",
+		"CREATE SCHEMA " + schema,
+		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$",
+		"CREATE FUNCTION " + schema + ".find_customer_by_code(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$",
+		"CREATE PROCEDURE " + schema + ".maintain() LANGUAGE plpgsql AS $$ BEGIN NULL; END $$",
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("cannot prepare the catalog-check fixture: %v", err)
+		}
+	}
+	defer func() {
+		if _, err := db.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); err != nil {
+			t.Logf("could not drop the catalog-check schema: %v", err)
+		}
+	}()
+
+	root := t.TempDir()
+	writeDBRealizationFixture(t, filepath.Join(root, "tei.workspace.yaml"), "workspace: fixture\nformatVersion: 1\nsources:\n  - databases\n")
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "database.tei"), "database master_data {\n    kind relational\n    ownership external-observed\n}\n")
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "contracts", "customer.tei"), `contract master_data.customer v1.0 {
+    query find_by_id {
+        input id type customer.customer_id
+        result customer.customer zero-or-one
+    }
+    query find_elsewhere {
+        input id type customer.customer_id
+        result customer.customer zero-or-one
+    }
+    query maintain {
+        result customer.customer zero-or-one
+    }
+}
+`)
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "present-function.tei"), fmt.Sprintf(`contract-query-database-function-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_id
+    function postgres "%s.find_customer"
+    input id -> p_customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "missing-function.tei"), fmt.Sprintf(`contract-query-database-function-realization {
+    database master_data
+    contract master_data.customer
+    query find_elsewhere
+    function postgres "%s.no_such_function"
+    input id -> p_customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "maintain-procedure.tei"), fmt.Sprintf(`contract-query-stored-procedure-realization {
+    database master_data
+    contract master_data.customer
+    query maintain
+    procedure postgres "%s.maintain"
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+
+	outPath := filepath.Join(root, "callables.json")
+	if err := runDBCallablesCommand(schema, root, true, outPath); err != nil {
+		t.Fatalf("db-callables -check-declarations failed: %v", err)
+	}
+	encoded, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("the declaration-check answer was not written: %v", err)
+	}
+	var surface struct {
+		SchemaVersion     string `json:"schemaVersion"`
+		DeclarationChecks []struct {
+			CatalogObject string   `json:"catalogObject"`
+			Form          string   `json:"form"`
+			Status        string   `json:"status"`
+			Reasons       []string `json:"reasons"`
+		} `json:"declarationChecks"`
+		AuthorityLimits []string `json:"authorityLimits"`
+	}
+	if err := json.Unmarshal(encoded, &surface); err != nil {
+		t.Fatalf("the declaration-check answer is not valid JSON: %v", err)
+	}
+	if surface.SchemaVersion != DBCallablesSchemaVersion {
+		t.Fatalf("the db-callables envelope changed: %q", surface.SchemaVersion)
+	}
+	if len(surface.DeclarationChecks) != 3 {
+		t.Fatalf("declaration checks = %d, want 3: %#v", len(surface.DeclarationChecks), surface.DeclarationChecks)
+	}
+	statusByObject := map[string]string{}
+	for _, check := range surface.DeclarationChecks {
+		statusByObject[check.Form+"|"+check.CatalogObject] = check.Status
+	}
+	expectations := map[string]string{
+		"database-function|" + schema + ".find_customer":    "current",
+		"database-function|" + schema + ".no_such_function": "object-missing",
+		"stored-procedure|" + schema + ".maintain":          "declared-not-executable",
+	}
+	for key, want := range expectations {
+		if got := statusByObject[key]; got != want {
+			t.Fatalf("%s status = %q, want %q (checks: %#v)", key, got, want, surface.DeclarationChecks)
+		}
+	}
+	if len(surface.AuthorityLimits) == 0 || !strings.Contains(strings.Join(surface.AuthorityLimits, " "), "declaration-checks-compare-catalog-facts") {
+		t.Fatalf("the declaration-check authority limits changed: %#v", surface.AuthorityLimits)
+	}
+}

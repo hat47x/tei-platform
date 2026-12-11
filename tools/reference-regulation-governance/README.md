@@ -103,6 +103,19 @@ actions 4件です。
 
 変更の種別ごとの次動作は `governance.change_reverify` が答えます。表が答えない種別
 （未知の `changeKind`）は、その意味を推測せず unanswered として警告します。
+
+### 既存change-assuranceとの共通変更packet（#8019）
+
+変更の同一性と、規程側・保証側の面を一つのpacketに置きます。両ツールが同じ
+[`testdata/regulation-governance/shared-change-packet.json`](../../testdata/regulation-governance/shared-change-packet.json)
+を読み、同じ変更に二つのidを振りません。
+
+- 規程側は `changeId`・`changeKind`・`clauseId`・期間だけを読み、保証側の
+  `subject`・`aspects` を `changeKind` として解釈しません。逆に保証側は `changeKind`
+  を保証の分類として読みません。
+- `TestImpactReadsTheSharedChangePacket` が、報告の `changeId` がpacketのidと一致し、
+  保証側の語が報告に現れないことを照合します。
+- このpacketは**変更の記述であり、影響の結論でも保証の合格でもありません**。
 有効期間の変更は、`asOf` で期間内/期間外が変わる記録を `temporalFlips` として
 列挙します（このパケットでは `CLAUSE-SALES-3.2` の9件が in-period → out-of-period）。
 
@@ -148,6 +161,51 @@ binding を `unknown` として返します。`deny` があるときは `deny` �
 拒否し、失効をA→B→Aと戻す操作は受けません。延長は新しい承認を伴う新しい例外として
 付与する必要があります。
 
+## effect（例外の付与と失効を実DBへ書く）
+
+例外の付与と失効は、モデルの `command` Pattern を、製品の `command.Invoker` と
+effect-commit 境界（`internal/security/effectcommit` とそのPostgreSQL Provider）で
+実行する受入です。fixtureのOwnerルーチンが、7つの例外規則と2つの効果規則を
+同じ取引の中で適用します。
+
+```bash
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_regulation_governance_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test ./tools/reference-regulation-governance \
+  -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' -count=1 -v
+```
+
+受け入れる答え:
+
+| 入力 | 期待 | 観測する証拠 |
+| --- | --- | --- |
+| 認可（AllowList Authorizer）拒否 | `unauthorized` | 例外0行・承認0行・版0 |
+| 期間の順序が逆 | `business-refused` | 例外0行・版0 |
+| 申請者と承認者が同一 | `business-refused` | 例外0行・版0 |
+| 例外の期間が範囲外 | `business-refused` | 例外0行・版0 |
+| 付与の成功 | `committed` | 例外1行・承認1行・版1 |
+| 同じOperationIDの再送 | `committed`（`Lookup` は `replayed`） | 例外1行・承認1行・版1 |
+| 失効の成功 | `committed` | 例外と承認に同じ取消日・版2 |
+| 失効済みの再失効 | `business-refused` | 取消日は変わらない・版2 |
+| 失効後の再付与（別OperationID） | `business-refused` | 2つ目の例外を作らない |
+
+## concern（監査・通知を既存境界の外側に付ける）
+
+PR #8001 で統合された横断関心チェーン（`internal/concern`）を、既存の
+`command.Invoker` の**外側**に適用します。計画は after-effect の監査と通知だけで、
+authorizationの貢献は宣言しません（command境界が認可判断を持つため、外側に置くと
+第二のAuthorityになる）。
+
+- 監査は操作の同一性と件数だけを記録し、例外recordの値（申請者・承認者・日付・
+  payload）を写しません。engineは貢献にpayloadを渡しません。
+- 通知はoutboxへの意図（`not-attempted`）まで。`sent`・`acknowledged`とは書きません。
+- 業務拒否ではobserverは実行されず、通知もqueueしません（記録は`not-reached`）。
+
+```bash
+go test ./tools/reference-regulation-governance \
+  -run '^TestRegulationGovernanceConcernAuditAfterEffect$' -count=1 -v
+```
+
 ## 検証したこと
 
 2026-12-09、この作業ツリーで次を実行しました。
@@ -177,19 +235,41 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
   `go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$'`
   が、`tei desired-schema` のDDLとSeedを適用した使い捨てPostgreSQLから
   `tei view -environment` で例外の行を読み、行別規則と2つの決定表の答えを
-  独立Expectedと照合する。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で
-  **PASS**。CI workflow
-  `.github/workflows/tei-regulation-governance-postgres-ci.yml` で実行され、
-  **PR #8054 のRunで `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`
+  独立Expectedと照合する。ローカル受入は 2026-12-09、使い捨てPostgreSQL（**17.12**）で
+  **PASS**。CI受入は workflow
+  `.github/workflows/tei-regulation-governance-postgres-ci.yml` が **`postgres:16`
+  サービス**で実行され、**PR #8054 のRunで
+  `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`
   （2.93s、SKIPなし）を観測した。**
+- **実PostgreSQLへの書込み受入**（#8018。このブランチで追加）:
+  `TestRegulationGovernanceEffectAgainstRealPostgres` が、使い捨てPostgreSQLの
+  fixtureスキーマに effect-commit 境界とOwnerルーチンを置き、例の
+  `governance.exception.grant` / `governance.exception.revoke` を製品の
+  `command.Invoker` と effect-commit 境界で実行する。認可拒否・4種の業務拒否・
+  付与・再送・失効・失効済みの再失効・失効後の再付与の9サブテストが
+  **2026-12-09にローカルの使い捨てPostgreSQL（17.12）でPASS**。
+  CI受入は同じworkflowが **`postgres:16` サービス**の同じDBで実行し、SKIPを拒否する
+  （Run `48285293302` で `regulation governance real-PostgreSQL grant and revoke: PASS`）。
+- **監査・通知の接続**（#8018のS4。PR #8001統合後）:
+  `TestRegulationGovernanceConcernAuditAfterEffect` が、既存`command.Invoker`の外側に
+  after-effect監査と通知の計画を適用する。付与の成功では監査record（操作の同一性と
+  件数のみ）とoutbox意図（`not-attempted`）が残り、業務拒否ではobserverが
+  `not-reached`で通知0件。監査journalに申請者・承認者・日付の値が入らないことを
+  照合する。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で **PASS**。
+  **件数・内容の照合先はconcern journalファイル（`sinkjsonl`）であり、
+  監査の独立したDB観測・記録の真正性・最新性を主張するものではない。**
 
 ### 検証していないこと
 
 - **参照実装の入力は合成パケットのまま。** 実DBの行を読む受入は Workspace 側の
-  `cmd/tei` 試験（#8017）が持つ。この参照実装は実DB・実Storeへ接続せず、実DBの
-  書込みもしない。
+  `cmd/tei` 試験（#8017）が持つ。実DBへの書込みは `effect_pg_test.go` がfixture
+  スキーマで行い、実運用のスキーマ・Ownerルーチン・権限分離には接続していない。
 - **実承認権限・実署名・実Hostの認可。** `approverRole` はパケットの文字で、
   組織図や権限ストアから解決していません。`Approval` record の署名も検証しません。
+- **実運用の認可・配送・Consumer・記録の真正性。** 実運用の認可判断、通知の実配送・
+  ACK・再送、bindingのConsumerの実在・現在の開示、監査記録の真正性・最新性・
+  改ざん検出は保証しません。監査はconcern journalへの追記であり、証拠であって意味では
+  ありません（`internal/concern` のREADMEも参照）。
 - **製品CLIの新しいサブコマンド。** この参照実装は `tools/` の実行ファイルであり、
   `tei` のコマンド面を増やしていません。
 - **TEI規則の実行時評価。** preflight が読む記録の形（終了日の有無・日付の順序・
@@ -212,6 +292,10 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 | `impact.go` | binding・Consumer・時点の影響と、変更種別の決定表の実行 |
 | `preflight.go` | モデル検証・変更の形・記録の形・承認の権限と現在性 |
 | `lifecycle.go` | 付与・失効・延長・期限の遷移と冪等・再送の拒否 |
+| `effect.go` | 例外の付与・失効を製品の `command.Invoker` と effect-commit 境界で実行する参照経路 |
+| `effect_fixture.go` | 使い捨てPostgreSQLに置く境界表・Ownerルーチン・範囲のfixture |
+| `effect_pg_test.go` | 認可拒否・業務拒否・付与・再送・失効・A→B→Aの実DB受入 |
+| `effect_concern_test.go` | 既存command境界の外側への監査・通知（after-effect）の適用と、拒否時の`not-reached` |
 | `testdata/packet.json` | evaluate・impact・preflight の合成パケット |
 | `testdata/lifecycle.json` | lifecycle の合成パケット |
 | `cmd/tei-regulation-governance/` | 実行ファイル（モード選択とJSON封筒） |

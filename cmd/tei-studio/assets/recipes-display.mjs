@@ -89,12 +89,44 @@ export function planRecipes(response) {
         subject: isObject(d) ? valueOf(d.subject) : "",
       };
     });
+    // Surface rule v2/v7 carries the declaration's reach beside the derivation:
+    // which declared patterns replace which derived operations (the derivation
+    // row stays), which claims the rule refuses to choose between, and the
+    // gaps it reads. The module copies these readings; it never resolves a
+    // conflict or invents the choice the rule declined to make.
+    const replacements = (Array.isArray(entry.replacements) ? entry.replacements : []).map((r) => {
+      const kind = isObject(r) ? valueOf(r.kind) : "";
+      if (!kind) problems.push(`REPLACEMENT_WITHOUT_KIND:${data}`);
+      return {kind, pattern: isObject(r) ? valueOf(r.pattern) : ""};
+    });
+    const conflicts = (Array.isArray(entry.conflicts) ? entry.conflicts : []).map((c) => {
+      const kind = isObject(c) ? valueOf(c.kind) : "";
+      const detail = isObject(c) ? valueOf(c.detail) : "";
+      if (!kind) problems.push(`CONFLICT_WITHOUT_KIND:${data}`);
+      if (!detail) problems.push(`CONFLICT_WITHOUT_DETAIL:${data}`);
+      return {kind, detail};
+    });
+    const gaps = (Array.isArray(entry.gaps) ? entry.gaps : []).map((g) => {
+      const kind = isObject(g) ? valueOf(g.kind) : "";
+      const reason = isObject(g) ? valueOf(g.reason) : "";
+      if (!kind) problems.push(`GAP_WITHOUT_KIND:${data}`);
+      if (!reason) problems.push(`GAP_WITHOUT_REASON:${data}`);
+      return {kind, reason, detail: isObject(g) ? valueOf(g.detail) : ""};
+    });
+    const nextStep = isObject(entry.nextStep) ? entry.nextStep : null;
+    if (nextStep && !valueOf(nextStep.kind)) problems.push(`NEXT_STEP_WITHOUT_KIND:${data}`);
     compositions.push({
       application: valueOf(entry.application),
       data,
       state,
       operations: operations.slice(),
       declarations,
+      replacements,
+      conflicts,
+      gaps,
+      nextStep: nextStep
+        ? {kind: valueOf(nextStep.kind), reason: valueOf(nextStep.reason), detail: valueOf(nextStep.detail)}
+        : null,
     });
   }
 

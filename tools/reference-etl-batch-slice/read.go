@@ -244,13 +244,24 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 				parts = append(parts, cell.Raw)
 			}
 			if complete {
-				fingerprint := strings.Join(parts, "\x1f")
-				if first, duplicate := seen[fingerprint]; duplicate {
+				// The fingerprint must be injective: a separator join (a raw
+				// "\x1f" between parts) would collide when a cell itself
+				// carries the separator — ("a\x1fb","c") and ("a","b\x1fc")
+				// would join to the same bytes and one would be read as the
+				// other's duplicate. Length-prefixing each part is injective
+				// without a second escaping convention.
+				var fingerprint strings.Builder
+				for _, part := range parts {
+					fingerprint.WriteString(strconv.Itoa(len(part)))
+					fingerprint.WriteString(":")
+					fingerprint.WriteString(part)
+				}
+				if first, duplicate := seen[fingerprint.String()]; duplicate {
 					outcome.Status = moreSevere(outcome.Status, OutcomeRejected)
 					outcome.Codes = append(outcome.Codes, dataimportcheck.DuplicateKeyCode(first))
 					reading.Counts.DuplicateKeys++
 				} else {
-					seen[fingerprint] = rowNumber
+					seen[fingerprint.String()] = rowNumber
 				}
 			}
 		}

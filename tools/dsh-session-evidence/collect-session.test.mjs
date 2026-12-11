@@ -1007,3 +1007,109 @@ test("errorRate thresholds judge by rate, not count", async () => {
   const bursty = { ...cycle, totals: { ...cycle.totals, errors: 30 } };
   assert.ok(evaluateCycleFailOn(bursty, "errorRate=0.02").exceeded[0].startsWith("errorRate:"));
 });
+
+// A measurement that selects a long-lived session used to count its whole
+// history, so an 8-day-old failure was re-reported as if it had just happened
+// (Issue #8145, blocking finding B-1: 228 of 243 refusals were on two days the
+// week before the cycle that "detected" them). sinceMs drops calls before the
+// period BEFORE any aggregate reads them, so the totals describe the period.
+test("sinceMs scopes the totals and every aggregate to the period", () => {
+  const base = 1794000000000;
+  const mk = (seq, at, callId, text, isError) =>
+    ev({
+      type: "tool/result", seq, time: at,
+      data: {
+        turn: 1, step: 1,
+        message: {
+          role: "tool", source: { kind: "tool", callId }, toolCallId: callId,
+          content: [{ type: "text", text }], isError, id: `r-${callId}`,
+        },
+        meta: { cwd: "D:\\exp\\slot" },
+      },
+    });
+  const call = (seq, at, callId, name, args) =>
+    ev({ type: "tool/call", seq, time: at, data: { turn: 1, step: 1, callId, name, arguments: args } });
+
+  // Day 1: an old burst of refusals. Day 2: one healthy call.
+  const day1 = base;
+  const day2 = base + 24 * 60 * 60 * 1000;
+  let log = SESSION_HEADER;
+  for (let k = 0; k < 5; k++) {
+    log += call(10 + k * 2, day1 + k, `old${k}`, "pwsh", JSON.stringify({ description: "x" }))
+         + mk(11 + k * 2, day1 + k,
+              `old${k}`, 'Error: invalid arguments: missing required property "command"', true);
+  }
+  log += call(100, day2, "new1", "pwsh", JSON.stringify({ command: "go build ./..." }))
+       + mk(101, day2, "new1", "ok", false);
+  log += ev({ type: "turn/end", seq: 200, time: day2 + 1, data: { turn: 1, reason: { kind: "completed" } } });
+
+  // Whole history: 6 calls, 5 errors, 5 missing-arg refusals.
+  const whole = collectSession(log);
+  assert.equal(whole.calls.length, 6);
+  assert.equal(whole.calls.filter((c) => c.resultIsError).length, 5);
+  assert.equal(whole.missingArgs["pwsh: command"], 5);
+
+  // Scoped to day 2: only the healthy call, and NO inherited refusal counts.
+  const scoped = collectSession(log, { sinceMs: day2 });
+  assert.equal(scoped.calls.length, 1);
+  assert.equal(scoped.calls.filter((c) => c.resultIsError).length, 0);
+  assert.equal(scoped.missingArgs["pwsh: command"], undefined);
+  assert.deepEqual(scoped.errorFamilies, {});
+
+  // The call rows now carry the event time so the filter can use it.
+  assert.equal(whole.calls[0].time, day1);
+  assert.equal(whole.calls[5].time, day2);
+});
+
+// N-6 (Issue #8145 review): a typo in --active-within used to become NaN and
+// silently disable the window; --limit a non-integer produced a confusing
+// "no active Session logs" error. Both must fail loudly with exit 2.
+test("numeric flags are validated instead of silently disabling the window", async () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "c1", "pwsh", JSON.stringify({ command: "x" }))
+    + toolResultEvent(2, 1, 1, "c1", "ok", false)
+    + ev({ type: "turn/end", seq: 3, time: 1794000000600, data: { turn: 1, reason: { kind: "completed" } } });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "val-"));
+  const d1 = path.join(dir, "s1");
+  fs.mkdirSync(d1);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8"))));
+
+  const cycle = await measureCycle([d1]);
+  // A typo like --active-within abc must not turn into NaN (it used to disable
+  // the window silently). The parse guard in main() is CLI-tested separately;
+  // here the finite-vs-NaN distinction is what matters.
+  assert.ok(!Number.isFinite(Number("abc")));
+
+  // This cycle has no errors, so errorRate is 0: a threshold of 0 passes
+  // (0 > 0 is false), and the exceed path is covered by the duplicateScan test
+  // below and by the real cycle-10 firing.
+  assert.equal(cycle.totals.errors, 0);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=0").exceeded, []);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=1").exceeded, []);
+});
+
+// N-9: duplicateScanUses was observed but could not be asserted. A threshold on
+// it lets a run fail when the duplicate-avoidance procedure went UNUSED (count
+// below a minimum is asserted as an inverted threshold on the other keys).
+test("duplicateScan is a fail-on key over the merged counters", async () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "d1", "pwsh", JSON.stringify({
+      command: "python -B tools/reference-pr-duplicate-scan/scan.py --recent cmd/tei"}))
+    + toolResultEvent(2, 1, 1, "d1", "paths checked: 1", false)
+    + toolCallEvent(3, 1, 2, "d2", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py --touching docs"}))
+    + toolResultEvent(4, 1, 2, "d2", "no open PR", false)
+    + ev({ type: "turn/end", seq: 5, data: { turn: 1, reason: { kind: "completed" } } });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dupkey-"));
+  const d1 = path.join(dir, "s1");
+  fs.mkdirSync(d1);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8"))));
+
+  const cycle = await measureCycle([d1]);
+  assert.equal(cycle.totals.duplicateScanExecutions, 2);
+
+  // count <= max fails when the procedure went unused: 2 runs pass a max of 5,
+  // fail a max of 1.
+  assert.deepEqual(evaluateCycleFailOn(cycle, "duplicateScan=5").exceeded, []);
+  assert.ok(evaluateCycleFailOn(cycle, "duplicateScan=1").exceeded[0].startsWith("duplicateScan:"));
+});

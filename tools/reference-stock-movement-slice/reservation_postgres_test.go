@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -257,6 +258,360 @@ func TestReservationAgainstRealPostgres(t *testing.T) {
 			t.Fatalf("product unit: warehouse 2 reserved=%q, want 0", reserved)
 		}
 	})
+
+	// ---- #8276-1/2: no partial hold, and the row that served is named ------
+	t.Run("the product unit never places a partial hold and names the serving row", func(t *testing.T) {
+		// SKU-R: warehouse 1 holds 2, warehouse 2 holds 1 (the fixture's
+		// seed gives warehouse 1 two units of SKU-S and warehouse 2 none —
+		// the same shape, asserted here by reading it first).
+		// Product unit, request 5: no single row covers 5, so the contract
+		// is WAITING with every row unchanged. The earlier draft placed the
+		// 3 it could split across the rows and still reported placed — a
+		// false success (measured in the review of Issue #6085).
+		if _, err := pool.Exec(ctx,
+			"INSERT INTO "+schema+".stock_items(warehouse_id, sku, on_hand, reserved) VALUES (3,'SKU-R',2,0),(4,'SKU-R',1,0)"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx,
+			"UPDATE "+schema+".stock_config SET exclusion_unit = 'product'"); err != nil {
+			t.Fatal(err)
+		}
+		out := placeWithRetry(t, ctx, runner, pool, schema,
+			reservation{Kind: "place", ReservationID: 800, WarehouseID: 3, SKU: "SKU-R", Quantity: "5", OrderRef: "SO-R5"})
+		if out.Business != businessRecorded {
+			t.Fatalf("the placement was not recorded: %+v", out)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 800); st != "waiting" {
+			t.Fatalf("a request no single row covers is %q, want waiting (no partial hold)", st)
+		}
+		if wh := readReservationWarehouse(t, ctx, pool, schema, 800); wh != "3" {
+			t.Fatalf("the waiting reservation names warehouse %q, want the asked one (3)", wh)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 3, "SKU-R"); reserved != "0" {
+			t.Fatalf("warehouse 3 reserved=%q, want 0 (no partial hold)", reserved)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 4, "SKU-R"); reserved != "0" {
+			t.Fatalf("warehouse 4 reserved=%q, want 0 (no partial hold)", reserved)
+		}
+
+		// The MIN bug: with warehouse 3 empty and warehouse 4 holding 5, a
+		// request of 3 is served from warehouse 4 and NAMES warehouse 4. The
+		// earlier draft recorded MIN(warehouse_id) = 3, and releasing that
+		// hold took the whole quantity from warehouse 3 and drove it
+		// negative.
+		if _, err := pool.Exec(ctx,
+			"INSERT INTO "+schema+".stock_items(warehouse_id, sku, on_hand, reserved) VALUES (5,'SKU-R',0,0),(6,'SKU-R',5,0)"); err != nil {
+			t.Fatal(err)
+		}
+		out2 := placeWithRetry(t, ctx, runner, pool, schema,
+			reservation{Kind: "place", ReservationID: 801, WarehouseID: 3, SKU: "SKU-R", Quantity: "3", OrderRef: "SO-R3"})
+		if out2.Business != businessRecorded {
+			t.Fatalf("the second placement was not recorded: %+v", out2)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 801); st != "placed" {
+			t.Fatalf("reservation 801 state=%q, want placed", st)
+		}
+		if wh := readReservationWarehouse(t, ctx, pool, schema, 801); wh != "6" {
+			t.Fatalf("the placed reservation names warehouse %q, want 6 (the row that served it)", wh)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 6, "SKU-R"); reserved != "3" {
+			t.Fatalf("warehouse 6 reserved=%q, want 3", reserved)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 5, "SKU-R"); reserved != "0" {
+			t.Fatalf("warehouse 5 reserved=%q, want 0", reserved)
+		}
+
+		// Releasing the hold takes it from the SAME row it was placed on.
+		relOut := releaseWithRetry(t, ctx, runner, pool, schema,
+			reservation{Kind: "release", ReservationID: 801})
+		if relOut.Business != businessRecorded {
+			t.Fatalf("the release failed: %+v", relOut)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 6, "SKU-R"); reserved != "0" {
+			t.Fatalf("after the release warehouse 6 reserved=%q, want 0", reserved)
+		}
+		if _, err := pool.Exec(ctx,
+			"UPDATE "+schema+".stock_config SET exclusion_unit = 'row'"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// ---- lifecycle: the release lifts the waiting queue --------------------
+	t.Run("a release lifts the waiting queue in receiving order", func(t *testing.T) {
+		// Condition 1 left SKU-B at warehouse 1 with reservation 500 holding
+		// 49, reservation 501 holding 1, and reservation 502 waiting. The
+		// free stock is zero. Releasing 500 frees 49, and the SAME
+		// transaction offers that capacity to the waiting queue: 502 stands
+		// earlier than any later order and its one unit now fits, so the
+		// walk places it. The freed capacity does not wait for the next
+		// arrival.
+		rel := reservation{Kind: "release", ReservationID: 500}
+		out := releaseWithRetry(t, ctx, runner, pool, schema, rel)
+		if out.Business != businessRecorded || out.Execution != executionCompleted {
+			t.Fatalf("the release failed: %+v", out)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 500); st != "cancelled" {
+			t.Fatalf("reservation 500 state=%q, want cancelled", st)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 502); st != "placed" {
+			t.Fatalf("reservation 502 state=%q, want placed (the freed capacity lifted it)", st)
+		}
+		// 501 still holds its unit and 502 holds one more: two reserved.
+		if reserved := readReserved(t, ctx, pool, schema, 1, "SKU-B"); reserved != "2" {
+			t.Fatalf("reserved=%q, want 2", reserved)
+		}
+		if onHand := readOnHand(t, ctx, pool, schema, "1/SKU-B"); onHand != "50" {
+			t.Fatalf("on_hand=%q, want 50", onHand)
+		}
+	})
+
+	// ---- lifecycle: the shipment consumes the hold -------------------------
+	t.Run("a shipment consumes the placed reservation", func(t *testing.T) {
+		// SKU-A at warehouse 1 holds 100 and nothing reserved. A placement
+		// takes ten, and the outbound movement that ships them names the
+		// hold: the stock and the hold go down together, in the arrival's
+		// own transaction, and the reservation is fulfilled.
+		pre := reservation{Kind: "place", ReservationID: 700, WarehouseID: 1, SKU: "SKU-A", Quantity: "10", OrderRef: "SO-SHIP"}
+		preOut := placeWithRetry(t, ctx, runner, pool, schema, pre)
+		if preOut.Business != businessRecorded {
+			t.Fatalf("the placement failed: %+v", preOut)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 1, "SKU-A"); reserved != "10" {
+			t.Fatalf("reserved=%q, want 10 after the placement", reserved)
+		}
+
+		mov := movement{MovementID: 310, WarehouseID: 1, SKU: "SKU-A", Quantity: "10",
+			Direction: "out", MovedOn: "2026-12-02", ReservationID: 700}
+		movOut := record(ctx, runner, mov, readVersionFor(t, ctx, pool, schema, sliceResource))
+		if movOut.Business != businessRecorded {
+			t.Fatalf("the shipment was not recorded: %+v", movOut)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 700); st != "fulfilled" {
+			t.Fatalf("reservation 700 state=%q, want fulfilled", st)
+		}
+		if onHand := readOnHand(t, ctx, pool, schema, "1/SKU-A"); onHand != "90" {
+			t.Fatalf("on_hand=%q, want 90 (the goods left)", onHand)
+		}
+		if reserved := readReserved(t, ctx, pool, schema, 1, "SKU-A"); reserved != "0" {
+			t.Fatalf("reserved=%q, want 0 (the hold left with the goods)", reserved)
+		}
+
+		// Shipping the same hold again is a business refusal: the hold is
+		// fulfilled, there is nothing left to consume. The movement rolls
+		// back with it.
+		again := movement{MovementID: 311, WarehouseID: 1, SKU: "SKU-A", Quantity: "10",
+			Direction: "out", MovedOn: "2026-12-02", ReservationID: 700}
+		againOut := record(ctx, runner, again, readVersionFor(t, ctx, pool, schema, sliceResource))
+		if againOut.Business != businessRefused {
+			t.Fatalf("a second shipment of the same hold was not refused: %+v", againOut)
+		}
+		if n := countMovementRows(t, ctx, pool, schema, 311); n != 0 {
+			t.Fatalf("the refused shipment left %d row(s) behind", n)
+		}
+		if onHand := readOnHand(t, ctx, pool, schema, "1/SKU-A"); onHand != "90" {
+			t.Fatalf("on_hand=%q after the refusal, want 90", onHand)
+		}
+	})
+
+	// ---- #8276-4: a fulfilled hold cannot be released ----------------------
+	t.Run("a fulfilled hold cannot be released", func(t *testing.T) {
+		// The shipment test left reservation 700 fulfilled: its hold left
+		// with the goods. Releasing it would subtract a hold that no longer
+		// exists and drive the row's reserved negative.
+		if st := readReservationState(t, ctx, pool, schema, 700); st != "fulfilled" {
+			t.Fatalf("precondition: reservation 700 is %q, want fulfilled", st)
+		}
+		out := releaseWithRetry(t, ctx, runner, pool, schema,
+			reservation{Kind: "release", ReservationID: 700})
+		if out.Business != businessRefused {
+			t.Fatalf("releasing a fulfilled hold was not refused: %+v", out)
+		}
+		if st := readReservationState(t, ctx, pool, schema, 700); st != "fulfilled" {
+			t.Fatalf("reservation 700 state=%q after the refusal, want fulfilled", st)
+		}
+	})
+
+	// ---- #8276-3: the granularity's lock is observable across connections --
+	t.Run("the exclusion granularity locks across connections", func(t *testing.T) {
+		// Two dedicated connections and one outside observer. A manual
+		// transaction on the first connection takes the lock that the
+		// granularity names; a placement through the second connection then
+		// either proceeds (the lock does not cover it) or waits (it does).
+		// The wait itself is the evidence: no retry, no version confound.
+		connA, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer connA.Release()
+		if _, err := pool.Exec(ctx,
+			"INSERT INTO "+schema+".stock_items(warehouse_id, sku, on_hand, reserved) VALUES (7,'SKU-L',2,0),(8,'SKU-L',2,0)"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx,
+			"UPDATE "+schema+".stock_config SET exclusion_unit = 'row'"); err != nil {
+			t.Fatal(err)
+		}
+
+		// ROW unit: a manual row lock on warehouse 7. A placement aimed at
+		// warehouse 8 does not touch that row, so it finishes even while the
+		// lock is held.
+		txA, err := connA.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := txA.Exec(ctx,
+			"SELECT * FROM "+schema+".stock_items WHERE warehouse_id=7 AND sku='SKU-L' FOR UPDATE"); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			done <- placeWithRetry(t, ctx, runner, pool, schema,
+				reservation{Kind: "place", ReservationID: 810, WarehouseID: 8, SKU: "SKU-L", Quantity: "1", OrderRef: "SO-L8"})
+		}()
+		finished := false
+		for i := 0; i < 30; i++ {
+			select {
+			case <-done:
+				finished = true
+			case <-time.After(100 * time.Millisecond):
+			}
+			if finished {
+				break
+			}
+		}
+		if !finished {
+			t.Fatal("row unit: a placement aimed at another warehouse blocked on warehouse 7's row lock")
+		}
+		if st := readReservationState(t, ctx, pool, schema, 810); st != "placed" {
+			t.Fatalf("row unit: the other warehouse's placement is %q, want placed", st)
+		}
+
+		// ROW unit, the SAME row: the placement now waits until the manual
+		// transaction lets go. The wait is observed through pg_stat_activity.
+		blocked := make(chan outcome, 1)
+		go func() {
+			blocked <- placeWithRetry(t, ctx, runner, pool, schema,
+				reservation{Kind: "place", ReservationID: 811, WarehouseID: 7, SKU: "SKU-L", Quantity: "1", OrderRef: "SO-L7"})
+		}()
+		sawWait := false
+		for i := 0; i < 30; i++ {
+			time.Sleep(100 * time.Millisecond)
+			var n int
+			if err := pool.QueryRow(ctx,
+				"SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "+
+					"AND state = 'active' AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				sawWait = true
+				break
+			}
+		}
+		if !sawWait {
+			t.Fatal("row unit: a placement aimed at the same warehouse did not wait on its row lock")
+		}
+		if err := txA.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rel811 := <-blocked
+		if rel811.Business != businessRecorded {
+			t.Fatalf("the blocked placement failed after the release: %+v", rel811)
+		}
+
+		// PRODUCT unit: the same SKU, a DIFFERENT warehouse's row. The
+		// advisory lock on the product blocks the placement even though its
+		// own warehouse's row is free — that is what the unit changes.
+		if _, err := pool.Exec(ctx,
+			"UPDATE "+schema+".stock_config SET exclusion_unit = 'product'"); err != nil {
+			t.Fatal(err)
+		}
+		txB, err := connA.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := txB.Exec(ctx,
+			"SELECT pg_advisory_xact_lock(hashtext('SKU-L'))"); err != nil {
+			t.Fatal(err)
+		}
+		blocked2 := make(chan outcome, 1)
+		go func() {
+			blocked2 <- placeWithRetry(t, ctx, runner, pool, schema,
+				reservation{Kind: "place", ReservationID: 812, WarehouseID: 8, SKU: "SKU-L", Quantity: "1", OrderRef: "SO-L8b"})
+		}()
+		sawWait2 := false
+		for i := 0; i < 30; i++ {
+			time.Sleep(100 * time.Millisecond)
+			var n int
+			if err := pool.QueryRow(ctx,
+				"SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "+
+					"AND state = 'active' AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				sawWait2 = true
+				break
+			}
+		}
+		if !sawWait2 {
+			t.Fatal("product unit: a placement for the same SKU on another warehouse did not wait on the product's lock")
+		}
+		if err := txB.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rel812 := <-blocked2
+		if rel812.Business != businessRecorded {
+			t.Fatalf("the blocked placement failed after the release: %+v", rel812)
+		}
+		if _, err := pool.Exec(ctx,
+			"UPDATE "+schema+".stock_config SET exclusion_unit = 'row'"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// ---- #8276-D: the business invariants hold after every path ------------
+	t.Run("the reservation invariants hold", func(t *testing.T) {
+		// The invariants the review asks for, checked by independent SQL over
+		// the whole schema: every row's reserved equals the placed holds
+		// named on that row, no counter is negative, and no placed hold
+		// names a stock row that does not exist.
+		var broken int
+		if err := pool.QueryRow(ctx,
+			"SELECT count(*) FROM "+schema+".stock_items si WHERE si.reserved <> "+
+				"(SELECT coalesce(sum(r.quantity),0) FROM "+schema+".stock_reservations r "+
+				"WHERE r.state = 'placed' AND r.warehouse_id = si.warehouse_id AND r.sku = si.sku)").Scan(&broken); err != nil {
+			t.Fatal(err)
+		}
+		if broken != 0 {
+			t.Fatalf("%d stock row(s) carry a reserved amount the placed holds do not add up to", broken)
+		}
+		if err := pool.QueryRow(ctx,
+			"SELECT count(*) FROM "+schema+".stock_items WHERE on_hand < 0 OR reserved < 0").Scan(&broken); err != nil {
+			t.Fatal(err)
+		}
+		if broken != 0 {
+			t.Fatalf("%d stock row(s) went negative", broken)
+		}
+		if err := pool.QueryRow(ctx,
+			"SELECT count(*) FROM "+schema+".stock_reservations WHERE state = 'placed' AND "+
+				"NOT EXISTS (SELECT 1 FROM "+schema+".stock_items si WHERE si.warehouse_id = stock_reservations.warehouse_id "+
+				"AND si.sku = stock_reservations.sku)").Scan(&broken); err != nil {
+			t.Fatal(err)
+		}
+		if broken != 0 {
+			t.Fatalf("%d placed hold(s) name a stock row that does not exist", broken)
+		}
+	})
+}
+
+// countMovementRows counts the movements with the given id (0 or 1).
+func countMovementRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema string, id int64) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM "+schema+".stock_movements WHERE movement_id=$1", id).Scan(&n); err != nil {
+		t.Fatalf("cannot count movement %d: %v", id, err)
+	}
+	return n
 }
 
 // placeWithRetry submits a placement and, when the resource version moved

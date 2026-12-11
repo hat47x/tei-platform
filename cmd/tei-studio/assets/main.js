@@ -424,6 +424,46 @@ function renderExecutionControls(output, plan) {
     form.appendChild(label);
     inputs.push(input);
   }
+  // A save_collection carries two more inputs the contract derives, and the
+  // run control cannot work without either: the digest the caller states for
+  // the detail set it read (the guard compares it), and the replacement detail
+  // set itself. The digest is declared read-only (it names what the caller
+  // must state, not a value the model owns), and the detail set is a set of
+  // rows, so neither appears among the editable fields.
+  for (const field of plan.detailFields) {
+    if (!field.attribute || offered.has(field.attribute)) continue;
+    offered.add(field.attribute);
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（明細集合・JSON配列）");
+    const input = document.createElement("textarea");
+    input.name = field.attribute;
+    input.setAttribute("data-attribute", field.attribute);
+    input.setAttribute("data-detail-set", "true");
+    if (field.required) input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+  for (const field of plan.detailDigestFields) {
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（ガード用ダイジェスト）");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = field.name;
+    input.setAttribute("data-digest-input", field.name);
+    if (field.required) input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+    // The digest is READ, not typed: the screen asks the Host for the digest of
+    // the detail set as it is stored right now, and offers that as the value.
+    // The caller states it back when saving, and the guard refuses if another
+    // writer moved the set in between. Fetching it here is what makes the
+    // run control usable without the caller computing a digest by hand.
+    // The digest is keyed by the parent row, so it is fetched once the caller
+    // has entered the business key (see fetchDigest's listener).
+    fetchDigest(input, field.name, form, plan);
+  }
 
   const button = document.createElement("button");
   button.type = "submit";
@@ -449,6 +489,30 @@ async function runDerivedOperation(output, plan, form) {
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;
+  }
+  // A detail set arrives as JSON the caller typed into its textarea. It is
+  // parsed here rather than sent as a string, because the Host reads a set of
+  // rows: sending the literal text would turn a syntax error in the JSON into
+  // a database error instead of the input problem it is. A set the caller did
+  // not type is left absent, so the Host answers with its reason rather than
+  // with an empty replacement.
+  for (const area of form.querySelectorAll("textarea[data-attribute]")) {
+    const attribute = area.getAttribute("data-attribute");
+    const text = area.value.trim();
+    if (!text) continue;
+    try {
+      inputs[attribute] = JSON.parse(text);
+    } catch {
+      const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+      if (result) result.textContent = "実行できず: " + attribute + " はJSON配列として解釈できません";
+      return;
+    }
+  }
+  // The guard's digest is keyed by the input NAME the contract declares
+  // (detail_digest), not by an attribute identity: it names what the caller
+  // must state, and the Host passes it through to the binding under that name.
+  for (const input of form.querySelectorAll("input[data-digest-input]")) {
+    inputs[input.getAttribute("data-digest-input")] = input.value;
   }
   const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
   const button = form.querySelector('[data-execute-operation="' + plan.operation + '"]');
@@ -669,3 +733,43 @@ if (!listed.ok) {
 
 
 
+
+// fetchDigest asks the Host for the digest of the detail set the parent row
+// currently stores, once the caller has entered the business key.
+//
+// The digest is keyed by the parent row, so it cannot be fetched before the
+// caller names the row: the listener reads the business-key input on each
+// change and fills the digest input with what the Host answers. A Host without
+// a write service answers DIGEST_UNSERVICEABLE, which is shown in the digest
+// input's own line rather than silently left blank, so a reader sees why the
+// save cannot run.
+async function fetchDigest(input, digestName, form, plan) {
+  const parentKeyInput = form.querySelector("input[data-attribute]");
+  if (!parentKeyInput) return;
+  const fill = async () => {
+    const key = parentKeyInput.value.trim();
+    if (!key) {
+      input.value = "";
+      input.placeholder = "";
+      return;
+    }
+    const response = await callOperation(
+      OPERATION_CALLS.digest,
+      selectedID(),
+      applicationInput.value.trim(),
+      plan.operation,
+      key,
+    );
+    if (response.ok && response.value && typeof response.value.digest === "string") {
+      input.value = response.value.digest;
+      input.placeholder = "";
+    } else {
+      input.value = "";
+      input.placeholder = typeof response.failure?.code === "string"
+        ? "取得できず: " + response.failure.code
+        : "取得できず: HOST_TRANSPORT_FAILURE";
+    }
+  };
+  parentKeyInput.addEventListener("change", fill);
+  parentKeyInput.addEventListener("blur", fill);
+}

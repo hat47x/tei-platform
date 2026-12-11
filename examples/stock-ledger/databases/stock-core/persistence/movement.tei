@@ -9,6 +9,7 @@ persist stock_core.movement {
     column stock.movement.direction -> direction storage varchar required
     column stock.movement.moved_on -> moved_on storage date required
     column stock.movement.counted_on -> counted_on storage date optional
+    column stock.movement.reservation_id -> reservation_id storage int64 optional
 
     primary-key stock.movement.movement_id
 }

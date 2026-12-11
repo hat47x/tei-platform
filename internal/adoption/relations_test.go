@@ -1,6 +1,7 @@
 package adoption_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/adoption"
@@ -432,5 +433,98 @@ func TestPartialRelationStorageIsNotModelled(t *testing.T) {
 	}
 	if row.State != adoption.RelationAcceptedNotStored {
 		t.Fatalf("state=%q, want accepted-not-stored (reasons=%v)", row.State, row.Reasons)
+	}
+}
+
+// The declared delete policy and the enforced action are reported per relation:
+// a match is visible, a mismatch is visible without changing the coverage state,
+// and the undeclared update action is carried alongside.
+func TestRelationAdoptionReportsTheDeleteActionCorrespondence(t *testing.T) {
+	world := relationWorld()
+	observed := relationSchema()
+	rows := relationsByName(adoption.BuildRelations(world, observed))
+
+	// shipments is declared (OnDelete unset: the database enforces NO ACTION) and
+	// stores the relation. Its observed key carries the same enforcement, so the
+	// correspondence matches and no update action is undeclared.
+	shipments := rows["shipments_order_fk"]
+	if shipments.State != adoption.RelationModelled {
+		t.Fatalf("shipments state=%q, want modelled", shipments.State)
+	}
+	if shipments.DeleteActionMatched == nil || !*shipments.DeleteActionMatched {
+		t.Fatalf("shipments deleteActionMatched=%v, want true (both sides are NO ACTION)",
+			shipments.DeleteActionMatched)
+	}
+	if shipments.UndeclaredOnUpdate != "" {
+		t.Fatalf("shipments undeclaredOnUpdate=%q, want empty", shipments.UndeclaredOnUpdate)
+	}
+}
+
+// A declaration of cascade against a database enforcing NO ACTION keeps the
+// coverage state (the columns are stored) but the mismatch is named, and the
+// undeclared update action is carried alongside.
+func TestRelationAdoptionReportsADeclaredCascadeAgainstNoAction(t *testing.T) {
+	world := relationWorld()
+	// Declare the policy on the shipments relation.
+	world.Semantics[0].Data[2].Relations[0].OnDelete = "cascade"
+	observed := relationSchema()
+
+	plan := adoption.BuildRelations(world, observed)
+	rows := relationsByName(plan)
+	shipments := rows["shipments_order_fk"]
+	if shipments.State != adoption.RelationModelled {
+		t.Fatalf("shipments state=%q, want modelled (coverage is unaffected by the policy)",
+			shipments.State)
+	}
+	if shipments.DeclaredOnDelete != "cascade" {
+		t.Fatalf("declaredOnDelete=%q", shipments.DeclaredOnDelete)
+	}
+	if physical.EffectiveForeignKeyAction(shipments.ObservedOnDelete) != physical.OnDeleteNoAction {
+		t.Fatalf("observedOnDelete=%q, want no-action", shipments.ObservedOnDelete)
+	}
+	if shipments.DeleteActionMatched == nil || *shipments.DeleteActionMatched {
+		t.Fatalf("deleteActionMatched=%v, want false", shipments.DeleteActionMatched)
+	}
+	named := false
+	for _, reason := range shipments.Reasons {
+		if strings.Contains(reason, "declared-on-delete-differs-from-the-enforced-action") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("reasons=%v, want the mismatch named", shipments.Reasons)
+	}
+}
+
+// An observed update action other than NO ACTION has no declaration to compare
+// with, so it is carried as undeclared alongside the row.
+func TestRelationAdoptionCarriesAnUndeclaredUpdateAction(t *testing.T) {
+	world := relationWorld()
+	observed := relationSchema()
+	for i := range observed.Tables {
+		if observed.Tables[i].Name != "shipments" {
+			continue
+		}
+		for j := range observed.Tables[i].ForeignKeys {
+			observed.Tables[i].ForeignKeys[j].OnUpdate = physical.OnDeleteCascade
+		}
+	}
+	plan := adoption.BuildRelations(world, observed)
+	shipments := relationsByName(plan)["shipments_order_fk"]
+	if shipments.UndeclaredOnUpdate != physical.OnDeleteCascade {
+		t.Fatalf("undeclaredOnUpdate=%q, want cascade", shipments.UndeclaredOnUpdate)
+	}
+	named := false
+	for _, reason := range shipments.Reasons {
+		if strings.Contains(reason, "the-update-action-is-undeclared") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("reasons=%v, want the undeclared action named", shipments.Reasons)
+	}
+	// The coverage state is unchanged: the undeclared action is not a coverage gap.
+	if shipments.State != adoption.RelationModelled {
+		t.Fatalf("state=%q, want modelled", shipments.State)
 	}
 }

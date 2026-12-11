@@ -1,0 +1,167 @@
+name: TEI 図法・配置の実レンダラ受入
+
+# layout が決めた点を、実 TypeScript レンダラ（reference/tei-studio-graph/graph.ts）が
+# 同じ座標で描くことの検収である。受入れ（ドキュメントが通る）と描画（点が変わらない）は
+# 別の主張で、後者が崩れると宣言駆動配置（geo/timeline）の点が宣言値を答えなくなる。
+# 三段で確かめる: node 上の実モジュール（値を保つか）、実 Chromium の mount（動かさないか）、
+# 実参照Workspace の 81 主体（広い絵でも全点が置かれ描かれるか）。
+# node / python / Chromium の不在で SKIP になった実行は成功とみなさない。
+# 名指しした試験は required として下のループが PASS 行を要求する。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-graphview-renderer-bridge-ci.yml'
+      - 'internal/graphview/**'
+      - 'internal/operations/graph_projection.go'
+      # The job runs go test ./cmd/tei, so the package's directory must be in the
+      # filter: a change to the CLI alone must start this job too.
+      - 'cmd/tei/**'
+      - 'reference/tei-studio-graph/graph.ts'
+      - 'reference/tei-studio-graph/placement-browser.py'
+      - 'reference/tei-studio-graph/placement-coordinates.mjs'
+      - 'reference/tei-studio-graph/renderer-bridge.mjs'
+      - 'reference/workspace/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-graphview-renderer-bridge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  renderer-bridge:
+    name: layout が決めた座標を実レンダラが同じ値で描く
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the exact PR merge HEAD
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Install isolated TypeScript compiler
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/tei-placement-ts" --no-audit --no-fund \
+            typescript@5.9.3
+          test -s "$RUNNER_TEMP/tei-placement-ts/node_modules/typescript/bin/tsc"
+
+      - name: Install isolated Python Playwright and Chromium
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/tei-placement-pw"
+          "$RUNNER_TEMP/tei-placement-pw/bin/pip" install --disable-pip-version-check \
+            playwright==1.57.0
+          "$RUNNER_TEMP/tei-placement-pw/bin/python" -m playwright install --with-deps chromium
+
+      - name: Record the renderer and browser revision this run read
+        run: |
+          set -euo pipefail
+          git log -1 --format='HEAD=%H'
+          git hash-object reference/tei-studio-graph/graph.ts
+          node --version
+          "$RUNNER_TEMP/tei-placement-pw/bin/python" -c \
+            'from playwright.sync_api import sync_playwright; print("playwright import ok", sync_playwright().start().chromium.launch(headless=True).version)'
+
+      - name: Run the renderer bridge checks into one log
+        env:
+          TEI_PYTHON: ${{ runner.temp }}/tei-placement-pw/bin/python
+          TEI_TSC: ${{ runner.temp }}/tei-placement-ts/node_modules/.bin/tsc
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/renderer-bridge.log"
+          # The module keeps the placed coordinates (no browser needed beyond node).
+          go test ./internal/graphview/ -count=1 -v -timeout 20m \
+            -run '^TestTheRendererKeepsEveryLayoutsCoordinates$|^TestTheRendererKeepsTheDeclaredGeoPoints$|^TestTheRendererKeepsTheDeclaredInstants$' \
+            | tee -a "$log"
+          # The mount keeps them: real Chromium reads back the SVG coordinates.
+          go test ./internal/graphview/ -count=1 -v -timeout 20m \
+            -run '^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$' \
+            | tee -a "$log"
+          # The real reference Workspace carries 81 subjects; the fixture checks
+          # cannot see a layout that drops its eightieth node.
+          go test ./cmd/tei/ -count=1 -v -timeout 30m \
+            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$' \
+            | tee -a "$log"
+
+      - name: SKIP と FAIL の検証、名指しした試験の PASS 要求
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/renderer-bridge.log"
+          # A skip is not a pass: the bridge needs node and Chromium, and this job
+          # installed both, so any SKIP means the check did not run.
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "a renderer bridge test skipped although node and Chromium are installed:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "unexpected FAIL in the renderer bridge run:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          # Name the tests so a rename or a removed call cannot turn this job green
+          # by running nothing. The subtest rows pin each layout and each figure, so
+          # a layout or figure that stopped being exercised is a failure too.
+          required=(
+            'TestTheRendererKeepsEveryLayoutsCoordinates'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/grid'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/layered'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/radial'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/sequence'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/geo'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/timeline'
+            'TestTheRendererKeepsTheDeclaredGeoPoints'
+            'TestTheRendererKeepsTheDeclaredInstants'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/grid'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/layered'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/radial'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/sequence'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/geo'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/timeline'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/network'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/hierarchy'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/matrix'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/table'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/sequence'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/flow'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/state'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/map'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/time-series'
+            'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints'
+            'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/map+geo'
+            'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/time-series+timeline'
+          )
+          for name in "${required[@]}"; do
+            # -F, not -E: a subtest name can carry a regex metacharacter (map+geo,
+            # time-series+timeline), and an ERE would read + as one-or-more and
+            # never match the literal row. The trailing " (" keeps a name from
+            # matching a longer name that starts with it.
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
+      - name: gofmt and vet the package the checks read
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/graphview cmd/tei)"
+          go vet ./internal/graphview/ ./cmd/tei/

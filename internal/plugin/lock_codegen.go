@@ -59,16 +59,55 @@ func validateCodegenPins(lock Lock) error {
 	return validateGenerationInputs(lock.GenerationInputs)
 }
 
+// GenerationPinSource supplies the actual bytes behind the generation pins of
+// a lock: the Generator Source for a generator, and for a generation input the
+// content its Kind defines (see LockedGenerationInput).
+type GenerationPinSource interface {
+	GeneratorSource(Identity) ([]byte, error)
+	GenerationInput(kind GenerationInputKind, id, version string) ([]byte, error)
+}
+
+// verifyGenerationPins checks every generation pin of lock against sources.
+func verifyGenerationPins(lock Lock, sources GenerationPinSource) error {
+	if len(lock.Generators) == 0 && len(lock.GenerationInputs) == 0 {
+		return nil
+	}
+	if sources == nil {
+		return lockMismatch("plugin lock has %d generator and %d generation input pins that cannot be verified without their Sources",
+			len(lock.Generators), len(lock.GenerationInputs))
+	}
+	for _, pin := range lock.Generators {
+		source, err := sources.GeneratorSource(pin.Identity)
+		if err != nil {
+			return lockMismatch("read Generator Source for %s@%s: %s", pin.ID, pin.Version, err)
+		}
+		if _, err := ResolveLockedGenerator(lock, pin.Identity, source); err != nil {
+			return err
+		}
+	}
+	for _, pin := range lock.GenerationInputs {
+		content, err := sources.GenerationInput(pin.Kind, pin.ID, pin.Version)
+		if err != nil {
+			return lockMismatch("read %s input %s@%s: %s", pin.Kind, pin.ID, pin.Version, err)
+		}
+		if _, err := ResolveLockedGenerationInput(lock, pin.Kind, pin.ID, pin.Version, content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type GenerationInputKind string
 
 const (
-	GenerationInputAuthoring      GenerationInputKind = "authoring"
-	GenerationInputTargetContract GenerationInputKind = "target-contract"
-	GenerationInputGoTarget       GenerationInputKind = "go-target"
+	GenerationInputAuthoring           GenerationInputKind = "authoring"
+	GenerationInputTargetContract      GenerationInputKind = "target-contract"
+	GenerationInputGoTarget            GenerationInputKind = "go-target"
+	GenerationInputGeneratorExecutable GenerationInputKind = "generator-executable"
 )
 
 // LockedGenerationInput identifies one input alongside the generator. Digest
-// covers the selected binding or contract, according to Kind.
+// covers the selected binding, contract, or executable, according to Kind.
 type LockedGenerationInput struct {
 	Kind    GenerationInputKind `json:"kind"`
 	ID      string              `json:"id"`
@@ -83,7 +122,7 @@ func validateGenerationInputs(inputs []LockedGenerationInput) error {
 	}]bool, len(inputs))
 	for _, input := range inputs {
 		switch input.Kind {
-		case GenerationInputAuthoring, GenerationInputTargetContract, GenerationInputGoTarget:
+		case GenerationInputAuthoring, GenerationInputTargetContract, GenerationInputGoTarget, GenerationInputGeneratorExecutable:
 		default:
 			return fmt.Errorf("unsupported generation input kind %q", input.Kind)
 		}
@@ -120,6 +159,28 @@ func ResolveLockedGenerationInput(lock Lock, kind GenerationInputKind, id, versi
 		return pin, nil
 	}
 	return LockedGenerationInput{}, lockMismatch("%s input %s@%s is not in the lock", kind, id, version)
+}
+
+// LookupLockedGeneratorExecutable finds the optional executable pin for a
+// generator and platform. A pin for another version is a mismatch.
+func LookupLockedGeneratorExecutable(lock Lock, id, version string) (LockedGenerationInput, bool, error) {
+	if err := validatePluginLock(lock); err != nil {
+		return LockedGenerationInput{}, false, err
+	}
+	var selected LockedGenerationInput
+	for _, pin := range lock.GenerationInputs {
+		if pin.Kind != GenerationInputGeneratorExecutable || pin.ID != id {
+			continue
+		}
+		if selected.ID != "" {
+			return LockedGenerationInput{}, false, invalidLock("multiple generator executable versions for %s", id)
+		}
+		selected = pin
+	}
+	if selected.ID != "" && selected.Version != version {
+		return LockedGenerationInput{}, false, lockMismatch("generator executable version differs from the lock for %s", id)
+	}
+	return selected, selected.ID != "", nil
 }
 
 type lockJSON Lock

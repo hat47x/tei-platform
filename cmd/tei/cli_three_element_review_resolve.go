@@ -30,7 +30,7 @@ func runThreeElementReviewResolve(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element review-resolve")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	for _, required := range []struct{ name, value string }{
 		{"merge", parsed.merge},
@@ -38,28 +38,28 @@ func runThreeElementReviewResolve(args []string, out io.Writer) (int, error) {
 		{"theirs", parsed.theirs},
 	} {
 		if strings.TrimSpace(required.value) == "" {
-			return failThreeElement("INVALID_ARGUMENT",
+			return failThreeElement(resultCodeInvalidArgument,
 				"three-element review-resolve requires -"+required.name, 2, out)
 		}
 	}
 
 	merge, err := decodeMergeResponse(parsed.merge)
 	if err != nil {
-		return failThreeElement("MERGE_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeMergeLoadFailed, err.Error(), 2, out)
 	}
 	oursModel, err := loadThreeElementModel(parsed.ours)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	theirsModel, err := loadThreeElementModel(parsed.theirs)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	reviews := make([]threeelement.MergeReview, 0, len(parsed.reviews))
 	for _, path := range parsed.reviews {
 		review, err := decodeMergeReview(path)
 		if err != nil {
-			return failThreeElement("REVIEW_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeReviewLoadFailed, err.Error(), 2, out)
 		}
 		reviews = append(reviews, review)
 	}
@@ -68,11 +68,11 @@ func runThreeElementReviewResolve(args []string, out io.Writer) (int, error) {
 	// the library cannot disagree about what a review settles.
 	aggregation, err := threeelement.AggregateReviews(merge, reviews)
 	if err != nil {
-		return failThreeElement("REVIEW_AGGREGATION_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeReviewAggregationFailed, err.Error(), 2, out)
 	}
 	resolution, err := threeelement.ResolveReviews(merge, oursModel, theirsModel, aggregation)
 	if err != nil {
-		return failThreeElement("REVIEW_RESOLUTION_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeReviewResolutionFailed, err.Error(), 2, out)
 	}
 
 	// ok says a proposal with the unanimously reviewed identities applied was

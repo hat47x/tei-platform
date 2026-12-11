@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,8 +168,10 @@ type graphArgs struct {
 	// default.
 	DepthSet bool
 	// MaxDepth and MaxPaths bound a path search.
-	MaxDepth int
-	MaxPaths int
+	MaxDepth    int
+	MaxPaths    int
+	MaxDepthSet bool
+	MaxPathsSet bool
 	// Nodes lists the induced selection as <kind>:<id> selectors.
 	Nodes []string
 	// Scope names the scope the typed graph is read in. An empty value takes
@@ -305,12 +308,24 @@ type graphDeclarationsFile struct {
 	} `json:"instants,omitempty"`
 }
 
+// utf8BOM is the byte order mark a Windows editor writes in front of a UTF-8
+// file. RFC 8259 lets a parser ignore a BOM at the start of the text, and the
+// repository's own lexer already ignores one; a declarations file written by
+// PowerShell's `Out-File -Encoding utf8` is a normal way to produce this file, so
+// refusing it would report a parse error about a document the author cannot see
+// anything wrong with.
+var utf8BOM = []byte("\xef\xbb\xbf")
+
 func readGraphDeclarations(path string) (graphDeclarationsFile, error) {
 	var decl graphDeclarationsFile
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return decl, fmt.Errorf("graphview: read declarations file: %w", err)
 	}
+	// Only the leading BOM is ignored. A BOM anywhere else stays a parse error:
+	// it means the bytes are not the single UTF-8 document the caller believes
+	// they wrote.
+	raw = bytes.TrimPrefix(raw, utf8BOM)
 	if err := json.Unmarshal(raw, &decl); err != nil {
 		return decl, fmt.Errorf("graphview: parse declarations file: %w", err)
 	}
@@ -375,6 +390,12 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		} else if args.ToSubjectKind != "" || args.ToSubjectID != "" {
 			return resultInvalidArgument(out, graphCommandName, "graph -to-subject-* flags require -graph-op paths")
 		}
+	}
+	if args.DepthSet && operation != GraphOperationNeighborhood {
+		return resultInvalidArgument(out, graphCommandName, "graph -graph-op "+args.Operation+" takes no -depth")
+	}
+	if operation != GraphOperationPaths && (args.MaxDepthSet || args.MaxPathsSet || args.MaxDepth != 0 || args.MaxPaths != 0) {
+		return resultInvalidArgument(out, graphCommandName, "graph -max-depth and -max-paths require -graph-op paths")
 	}
 	if args.DepthSet && args.Depth < 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -depth")
@@ -460,6 +481,7 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 	switch operation {
 	case GraphOperationDegrees:
 		report.Result = adjacency.Degrees()
+		report.Skipped = adjacency.Skipped()
 		report.Direction = ""
 	case GraphOperationNeighborhood:
 		subgraph, err := adjacency.Neighborhood([]modelref.Key{fromKey}, direction, args.Depth)

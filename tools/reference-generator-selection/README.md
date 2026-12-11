@@ -378,7 +378,7 @@ Generator Sourceのdigestは、v0の候補では`Generation`の`promptDigest`に
 
 候補ディレクトリの `input-record.json` に生成器と解決済みの入力指定、評価Profile、同じWorkspace読取りで得た規則の原文位置と指紋を記録する。[Referenceの入力記録 v2 のJSON Schema](schema/transform-input-v2.schema.json)で形を確認できる。指紋が実際のファイルと一致するかは、生成時の照合とManifestで確認する。`codegen-manifest.json` は入力記録のバイトと生成した `main.go` を既存のManifest形式で結ぶ。生成器の固定にはPlugin Lockを使い、入力と出力のJSONはReferenceの付随記録として書く。ロック指定のない既存呼出しは従来どおり動く。確認には `go test -run ^TestLockedTransform ./tools/reference-generator-selection` を使う。
 
-**既存ロックと生成先の扱い。** `tei plugin-lock -plugin-lock <既存ロック>` は、同じ環境範囲を指定して再解決したRuntimeの固定内容が既存ロックと一致する場合、既存のロックを返す。生成指定、Build Plan指紋、未知の最上位の任意欄を保持する。Runtimeの固定内容や環境範囲が変わる場合はエラーを返す。CLIは結果を標準出力に書くため、結果は入力と異なるパスへ受け取り、終了状態を確認してから利用する。
+**既存ロックと生成先の扱い。** **CLI の `plugin-lock` は既存ロックを指定する `-plugin-lock` を受け付けません**（**引数検査で `INVALID_ARGUMENT: plugin-lock does not accept -plugin-lock`。ADR-0050 が「再発行するライブラリ関数があっても、この入口からは呼ばれません」と述べています**）。**CLI で既存のロックを更新する唯一の入口は、既定位置 `<workspace>/.tei/plugin-lock.json` を `-out` で名指す経路です**: `formatVersion 4` のロックは `generators`・`generationInputs` と未知の最上位の任意欄を保ったまま再発行され、`formatVersion 2`・`3` に生成指定が在る場合は `plugin lock format N cannot contain generation pins` で拒否され、既存ファイルは無変更で残ります（**実測**）。**ライブラリの `ReissueLock`・`ReissueLockScoped` は、`Sources` を渡さない場合に生成指定を持つロックを拒否します**（`plugin lock has N generator and M generation input pins that cannot be verified without their Sources`。**`GenerationPinSource` を実装する型は本番コードに無く、この経路はテスト専用です**）。Runtime の固定内容や環境範囲が変わる場合はエラーを返します。
 
 生成結果は出力先と同じ親ディレクトリに一式を準備し、書込みが完了した時点で未使用のパスへ移す。選抜は予約接頭辞を持つ一時領域を候補一覧から除外する。書込みに失敗したときは出力先を作らず、既存の出力先があるときはそのまま残して終了する。稼働中の生成先を更新する場合は、利用側の参照まで含めた切替手順が必要になる。
 

@@ -106,6 +106,10 @@
 - [92. 前段が SQL NULL を読むとき、二つの決定が別の理由を述べることを実DBで確かめる（2026-12-09、実DBで実測）](#92-前段が-sql-null-を読むとき二つの決定が別の理由を述べることを実dbで確かめる2026-12-09実dbで実測)
 - [93. 環の実DB実測が、ネスト呼出しの漏れという本物のバグを捕まえる（2026-12-09、実DBで実測・修正）](#93-環の実db実測がネスト呼出しの漏れという本物のバグを捕まえる2026-12-09実dbで実測修正)
 - [94. 三段の鎖の実DB実測が、順序の遷移閉包の欠けを捕まえる（2026-12-09、実DBで実測・修正）](#94-三段の鎖の実db実測が順序の遷移閉包の欠けを捕まえる2026-12-09実dbで実測修正)
+- [95. 四段の鎖と NULL の行が、鎖の残りの主張を実DBで確かめる（2026-12-09、実DBで実測）](#95-四段の鎖と-null-の行が鎖の残りの主張を実dbで確かめる2026-12-09実dbで実測)
+- [96. 鎖の途中に環が埋め込まれた形が、閉包と循環検出の協調を実DBで確かめる（2026-12-09、実DBで実測）](#96-鎖の途中に環が埋め込まれた形が閉包と循環検出の協調を実dbで確かめる2026-12-09実dbで実測)
+- [97. 二つの評価器を一つの意味へ束ねる — workspace は委譲する（2026-12-10、実装・全試験）](#97-二つの評価器を一つの意味へ束ねる--workspace-は委譲する2026-12-10実装全試験)
+- [98. 記録と答えの型を共有型の alias にし、変換の層を消す（2026-12-10、実装・全試験）](#98-記録と答えの型を共有型の-alias-にし変換の層を消す2026-12-10実装全試験)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -1844,7 +1848,7 @@ tei decide -workspace <ws> -operator sales.final_rate \
 
 - 表が束縛を書く日は来ていない。**順序は表、束縛は呼出し側**のままである（第67.2節の候補Bは未着手）。
 - 候補B（`after sales.rate takes band`）を足していないので、表からだけでは「どの入力を読むか」は分からない。
-- 実PostgreSQL の行に対してこの経路を通すことは、まだ確かめていない。`tei view` は第65節のままで、前段の答えを渡す口を持たない。
+- 実PostgreSQL の行に対してこの経路を通すことは、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**（第89節の実PostgreSQL試験 `TestOrderedDecisionIsAppliedToSerializedRows` と同じ Seed・二つの表で、`tei decide` の単一記録にも実DBから読んだ行の値を与えて実走した。PR #8158、`TestOrderedDecideOnValuesReadFromRealPostgres`、PASS 9.13s）。`tei view` の前段の答えを渡す口も、第89節で実DBの行に届けられた。
 - 先の答えを入力として読むことが、業務として正しい決定かを受理したことにはならない。
 ## 70. 記録の集まりにも、順序の先の答えを渡す（2026-12-07、試験だけ）
 
@@ -1898,7 +1902,7 @@ tei decide -workspace <ws> -operator sales.final_rate \
 ### 70.5 主張しないこと
 
 - 記録をまたいで答えを受け渡すことはない。集まりは同じ問いの繰り返しである。
-- 実PostgreSQL の行の集まりにこの経路を通すことは、まだ確かめていない。
+- 実PostgreSQL の行の集まりにこの経路を通すことは、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**（PR #8158、`TestOrderedDecideOnValuesReadFromRealPostgres` の batch 部分。実DBから読んだ三行の quantity の値を `-records` の記録の集まりとして与え、単一記録と同じ答えになることを確かめた）。
 - 表が束縛を書く候補B（第67.2節）は未着手のままである。
 - 集まりの答えが `matched` であることは、その記録が業務として正しいことでも、決定を受理したことでもない。
 ## 71. 表の順序を優先順位として使う `first` を足す（2026-12-07、試験だけ）
@@ -2249,7 +2253,7 @@ if <条件> {
 
 - 二つの評価器を一つに統合していない。**同じ意味の正本は今も二つある。**
 - この試験が通ることは、両方の評価器が業務として正しいことでも、Ownerが受理したことでもない。両方がこのファイルの読みと一致することを言うだけである。
-- 実PostgreSQL の行に対して `first` を流す試験は、まだ無い（第75.6節と同じ）。
+- 実PostgreSQL の行に対して `first` を流す試験は、~~まだ無い~~ **2026-12-10 実走で確かめた**（PR #8354、`TestFirstPolicyAnswersItsEarliestRowOnRealPostgres`、PASS 34.26s。重なりのある二つの行 `0 ..` と `0 ..< 5` を持つ `first` の表を実DBの行で当て、最も早い行が答え両方の当たり行が `rows` に報告されることを確かめた）。
 - 適合試験は表と記録を**合成した**ものである。実DBから来た行の値・NULL・未読の扱いをそのまま通したわけではない。
 ## 77. `first` の表を、実DBから読んだ行へ当てる（2026-12-07、試験だけ）
 
@@ -2283,9 +2287,9 @@ seedのD2は、allocation が `1` と `1` の二行を持つ。二行とも当�
 
 ### 77.4 主張しないこと
 
-- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから `first` の表を流すことは、まだ確かめていない。
+- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから `first` の表を流すことは、~~まだ確かめていない~~ **2026-12-10 実走で確かめた**。browse-read-postgres CI が `TestFirstPolicyAnswersItsEarliestRowOnRealPostgres` を名指しで走らせ、PR #8354 のCIで緑になった。
 
-> **2026-12-09 実走追記**：順序つき決定の**実PostgreSQLでの実走**を手元で確認した。契約のDB名（`tei_browse_read_e2e`）の使い捨てPostgreSQLへ `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定し、`TestOrderedDecisionIsAppliedToSerializedRows`（第89節、#7774 が main に入れた実PostgreSQLの試験）が **PASS（7.78s）**。前段の band が後段の答えへ渡ることを、手元の実PostgreSQL 17.12 で確かめた。CI の postgres-suites でも同じ試験が名指しで走る。**ただしこの試験の表は `unique` であり、`first` の表の実PostgreSQL走行は、まだ確かめていない。**
+> **2026-12-09 実走追記**：順序つき決定の**実PostgreSQLでの実走**を手元で確認した。契約のDB名（`tei_browse_read_e2e`）の使い捨てPostgreSQLへ `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定し、`TestOrderedDecisionIsAppliedToSerializedRows`（第89節、#7774 が main に入れた実PostgreSQLの試験）が **PASS（7.78s）**。前段の band が後段の答えへ渡ることを、手元の実PostgreSQL 17.12 で確かめた。CI の postgres-suites でも同じ試験が名指しで走る。**この試験の表は `unique` であったが、`first` の表の実PostgreSQL走行も 2026-12-10 に実走で確かめた**（PR #8354、`TestFirstPolicyAnswersItsEarliestRowOnRealPostgres`、PASS 34.26s。重なりのある行で最も早い行が答え、`rows` に全当たり行が報告される）。
 - `tei view` の行別表示（第65節）に `first` の答えが出ることは、この実走では確かめていない。
 - `first` の表の重なりが解析で指摘され続けることは変わらない（第71.3節）。実DBで答えが出ることは、表に問題が無いことを意味しない。
 - `first` が重なりを許すことは、その表が業務として正しいことでも、Ownerが受理したことでもない。
@@ -2354,7 +2358,7 @@ seedのD2は、allocation が `1` と `1` の二行を持つ。二行とも当�
 
 - 順序と束縛が一つの印に載ることで、**表からだけでは決まらないことが残る**。先の決定の答えが `matched` でなければ、この決定は依然 `undecided` である（第69.4節の循環と同じ）。
 - 表の束縛が呼出し側より「業務として正しい」ことを証明したわけではない。**正本を一つに決めた**だけである。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- 実PostgreSQL の行にこの経路を通すことは、~~まだ確かめていない~~ **2026-12-09 実走で確かめた**（第89節の実PostgreSQL試験 `TestOrderedDecisionIsAppliedToSerializedRows` が `after sales.quantity_band takes band` の束縛つきの表を実DBの行で実走、PASS 7.78s）。
 - `takes` は生成Go（第72節）には下げていない。生成した関数は順序も束縛も持たない。
 
 
@@ -2413,7 +2417,7 @@ sales.final_rate	unique	semantic/sales/decisions.tei.md
 - ページと一覧は**表の記述を写す**だけである。順序が実際に守られたことを確かめたわけではない。
 - 一覧の JSON に `after` を足したことは、`tei decisions` の仕様を広げたことである。既存の欄は変えていない（足すだけ）。
 - Studio の射影（第68節）は `RenderDecisionReport` を呼ぶのでページの変更は届くが、**一覧の `after` は Studio には届かない**（別の経路である）。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- 実PostgreSQL の行にこの経路を通すことは、~~まだ確かめていない~~ **2026-12-11 実走で確かめた**（`TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows`、PASS 58.11s。同じWorkspaceで `tei decisions` のページが順序と束縛（`- 順序:`、`の後に当て、その答えを`、`に入れる`）を載せること、同じ表が実PostgreSQLの行で順序どおりに当たること（§89のExpectedどおり、10/10/undecided）を一つの試験で確かめた。PR #8354系と同じ Seed・DDL）。
 
 ## 80. 順序を述べる表を、生成器が黙って下げない（2026-12-07、試験だけ）
 
@@ -2463,7 +2467,7 @@ decision sales.final_rate is applied after sales.rate, and a generated function 
 - 生成Goで順序つきの決定を使えるようにしたわけではない。**使えないことを明示した**だけである。
 - 順序つきの決定は、`tei decide` と `tei view`（第69・70・78節）では使える。**生成物だけが使えない**、という非対称が残る。
 - 第79節のページと一覧は順序を表示するが、生成Goの非対称は表示していない。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- **この経路は実DBの行を読まない。** 判定は `DecisionCodegenVerdictFor(table)` が表宣言だけを見て述べ、生成器は `decisiongen.Generate(table, packageName)` が表とパッケージ名だけを受け取る（`internal/workspace/decision_codegen_verdict.go`、`internal/codegen/decisiongen/decisiongen.go`）。**実PostgreSQL の行を通すことは、この経路には無い**（対象外であって、未検証の穴ではない）。実DBの行を読む側の経路は第89節の試験が担う。
 
 ## 81. 生成Goに出せない理由を、読者が読む場所に書く（2026-12-08、試験だけ）
 
@@ -2572,7 +2576,7 @@ verdict says lowerable=true but the generator lowered=false
 
 - 二つの実装を**一つに統合していない**。判定と生成器は今も別のコードで、同じ条件を並べている。**試験が保つのは「今一致していること」であって「これからも一致すること」ではない。**
 - 五つの形しか通していない。入力種別・方針のすべての組み合わせではない。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- **この経路は実DBの行を読まない。** 判定と生成器は表宣言だけを入力に取り（第80.5節）、行も Workspace の読取り結果も渡らない。実PostgreSQL の行を通すことは、この経路には無い（対象外）。二つの実装の一致は、表宣言を入力にする適合試験（`verdict_conformance_test.go`）が保つ。
 
 
 ## 83. 業務専門家が読む「決定表の書き方」を一冊にする（2026-12-08、実測つき）
@@ -2653,7 +2657,7 @@ verdict says lowerable=true but the generator lowered=false
 | --- | --- |
 | JSON | `decisionNotApplied[]`（`operator`・`file`・`input`・`reason`） |
 | テキスト | `decision <演算子> not-applied (<理由>)` |
-| HTML | 未接続 |
+| HTML | 「当てなかった決定」の節（第85節で接続、§86.5で実PostgreSQLの行で実走） |
 
 テキストでは演算子の順に並べる（一覧の他の節と同じ規律）。
 
@@ -2674,7 +2678,7 @@ verdict says lowerable=true but the generator lowered=false
 - 順序つきの決定を**実DBの行で決められるようにしたわけではない。** 決められないことを告げるようにしただけである。
 - この報告は**決定が当たらなかった**ことを言う。当たったかどうかは分かっていない。
 - ~~HTML 形式には載せていない。~~ **第85節で接続した。** この節を書いた時点では JSON とテキストだけだった。
-- 実PostgreSQL の行で新しい欄が出ることは、まだ確かめていない（合成した `Detail` を作れないため、理由の組み立てを純粋関数として固定した）。
+- 実PostgreSQL の行で新しい欄が出ることは、~~まだ確かめていない~~ **2026-12-10 実走で確かめた**（PR #8354、`TestNotAppliedDecisionIsReportedOnRealPostgresRows`、PASS 18.12s。行が持たない入力 `region` を読む表を実DB読みに足し、`decisionNotApplied[]` に operator・input と `do not carry the input` の理由が出ること、`fed by the earlier decision` の理由と混ざらないこと、他の決定（順序つき・`first`）が同じ行で当たり続けることを確かめた）。
 
 ## 85. 順序の先の答えを、実DBから読んだ行へ渡す（2026-12-08、試験だけ）
 
@@ -2716,7 +2720,7 @@ verdict says lowerable=true but the generator lowered=false
 
 ### 85.4 主張しないこと
 
-- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、まだ確かめていない。
+- **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、~~まだ確かめていない~~ **2026-12-09〜10 実走で確かめた**。browse-read-postgres CI が `TestOrderedDecisionIsAppliedToSerializedRows` を名指しで走らせ、緑になった（PR #8158・#8232・#8234・#8236 のCI）。手元の実走（次の追記）に続き、CI スイートでも同じ試験が走る。
 
 > **2026-12-09 実走追記**：この経路の**実PostgreSQLでの実走**を手元で確認した（第77.4節の追記と同じ試験、`TestOrderedDecisionIsAppliedToSerializedRows`、PASS 7.78s）。第89節の `tei view` の行別表示に順序の先の答えが載ることも、この試験が実PostgreSQLで確かめている。
 - `takes` は生成Go（第72節）には下げていない。
@@ -3136,6 +3140,137 @@ row 0: the decisions state no table of sales.rate
 
 ### 94.5 主張しないこと
 
-- 閉包は**任意の深さ**で動くはずだが、実測は三段までである。
-- 前段が SQL NULL を読む場合と鎖の組み合わせは、別の機会である。
+- 閉包は**任意の深さ**で動くはずだが、実測は三段までである → **第95節で四段を実測した**。
+- 前段が SQL NULL を読む場合と鎖の組み合わせは、別の機会である → **第95節で実測した**（四段の鎖で NULL の行）。
 - この修正は `tei view` の経路だけである。`tei decide` は Workspace の全表を渡すため、元々この問題を持たない。
+
+## 95. 四段の鎖と NULL の行が、鎖の残りの主張を実DBで確かめる（2026-12-09、実DBで実測）
+
+第94.5節に「実測は三段まで」「前段が SQL NULL を読む場合と鎖の組み合わせは別の機会」と残っていた。**一度に塞いだ。** 状態は「実DBで実測」。
+
+### 95.1 どう確かめたか
+
+`top → upper → mid → rate` の**四段**の鎖を遠い端から当て、行3の数量を使い捨てDBで SQL NULL に更新する。
+
+| 明細 | rate | mid | upper | top |
+| --- | --- | --- | --- | --- |
+| line 1・2（数量2・0） | matched 1 | **matched 10** | **matched 100** | **matched 1000** |
+| line 3（NULL） | undecided、missing `quantity` | undecided、未読 `band` | undecided、未読 `band` | undecided、未読 `band` |
+
+**二つを一度に観測した:**
+
+- **閉包は四段でも動く**: 四つのリンクを各自の表の束縛を通って渡る。
+- **NULL で鎖全体が未決になる**: rate が値を読んで「無い」と言い、その下の束縛先はすべて読まれないまま。**鎖の途中で置き場所の値が答えに変わる箇所が無い**ことを、四段の深さで観測する。
+
+置き場所がどこかで漏れたら mid は 20、upper は 200 になるので、**この試験は漏れを区別できる**。
+
+### 95.2 固定した独立Expected
+
+`cmd/tei/decision_four_chain_view_pg_test.go`。期待値はSeedと四枚の表から手で書いた。ワークフローに登録済み（DSNゲート検査の要求）。CI の使い捨て PostgreSQL で **PASS** した。
+
+### 95.3 主張しないこと
+
+- 五段以上はこの試験の範囲外である（閉包は再帰なので動くはずだが、実測は四段まで）。
+- 環と鎖の組み合わせ（一部が環の一部が鎖）は、**第96節で実DBで確かめた**。
+- 実装を変えていない。第93.2節・第94.2節の修正が作った経路を、より深い鎖と NULL の組み合わせで確かめただけである。
+
+## 96. 鎖の途中に環が埋め込まれた形が、閉包と循環検出の協調を実DBで確かめる（2026-12-09、実DBで実測）
+
+第95.3節に「環と鎖の組み合わせは別の機会」と残っていた。**塞いだ。** 状態は「実DBで実測」。
+
+### 96.1 どう確かめたか
+
+`top → mid → ring_a → ring_b → ring_a`（**鎖の途中に環**）という形を、実DBの明細行に当てた。この形は、**閉包収集（第94.2節）と循環検出が初めて協調する場所**である。
+
+- `collectViewPredecessors` は環の構成員を**一度だけ**集める（`seen` が環の再入を止める）
+- 評価器は鎖を下って環に入り、環の中のどの決定も**すでに決定中の決定**を待つので、環は何も答えず、**その上の鎖も未決のまま**
+
+### 96.2 実測
+
+| 決定 | 期待 |
+| --- | --- |
+| `rate`（環と無関係） | **matched 1** — 環がかかるのは環の中とその上だけであり、読み全体ではない |
+| `ring_a`・`ring_b`・`mid`・`top` | **undecided、未読は `band`** — 置き場所が環のどの層でも答えに変わらない（第93.1節） |
+
+五つの決定すべて「当てられた決定」として現れ、「当てられなかった決定」は現れない。`validate` は `DECISION_CYCLE` の警告と `ok`（第91.2節・第93.5節と同じ一致）。
+
+### 96.3 CI が期待値の誤りを捕まえた
+
+最初の試験は rate に全行 `matched 1` を期待した。CI は次で落ちた。
+
+```
+line 3 rate: outcome="no-match" answer="", want matched "1"
+```
+
+行3の数量5は rate の行（4 未満）が覆わないので、rate の結果は `no-match` である（値を読んだが当たる行が無い）。**第90節の「覆わない値」と同じ区別を、期待値を書くときにも守るべきだった。** 直して CI で **PASS** した。
+
+### 96.4 固定した独立Expected
+
+`cmd/tei/decision_ring_chain_view_pg_test.go`。期待値はSeedと五枚の表から手で書いた。ワークフローに登録済み（DSNゲート検査の要求）。
+
+### 96.5 主張しないこと
+
+- 二つの環、環の中に鎖がある形（環が他の環を参照する形）は、この試験の範囲外である。
+- 実装を変えていない。第93.2節・第94.2節の修正が作った経路を、組み合わせの形で確かめただけである。
+
+## 97. 二つの評価器を一つの意味へ束ねる — workspace は委譲する（2026-12-10、実装・全試験）
+
+第77節は「意味の重複を減らす」ことを誓い、第76節の適合試験が二つの評価器を同じ答えに保ってきた。棚卸し（DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08 §4）は、workspace 側の複製が当時 dead であることと、一括形の受理する hit policy が違うことを名指し、「**どちらかを接続した人が、もう一方の期待と違う結果を得る**」と予告していた。その後、規程ガバナンスの参照が `workspace.ApplyDecisionTable` を生産で呼び、**複製は生き返った。****委譲に変えて、意味の正本を `internal/decisiontable` に一つだけ置いた。** 状態は「実装・全試験」。
+
+### 97.1 何を変えたか
+
+| 関数 | 前 | 後 |
+| --- | --- | --- |
+| `workspace.ApplyDecisionTable` | 180行の複製 | `AsDecisionTable` + `sharedRecord` → 共有評価器 → `workspaceInference` で戻す |
+| `workspace.ApplyDecisionTableToRecords` | `unique` のみ受理 | 共有一括形へ委譲。**両方の hit policy を答える** |
+
+**178行の複製が消えた。** 呼び出し側の API の形は変わらない（規程ガバナンスは `Outcome`・`Row`・`Answer`・`Rows`・`Missing`・`Unread`・`Reasons` をそのまま読む）。順序つきの評価は既に第85節で委譲済み。これで**決定の意味は `internal/decisiontable` に一つだけ**である。
+
+### 97.2 棚卸しが予告した欠陥の解消
+
+一括形の受理は共有の振る舞いに揃えた。複製は `unique` のみを受理し `first` を拒んでいたが、単数形は初めから `first` を答えていた。棚卸しは、この差を「接続した瞬間に欠陥になる」と名指していた。接続は規程ガバナンスで起きたので、欠陥はこの修正で解消される。
+
+**独立Expected:** `internal/workspace/decision_batch_wrapper_test.go` が一括形が `first` を答えることを固定（最も早く当たる行が答え、両方の当たり行が `Rows` に報告される）。**守り:** 複製の `unique`-only 検査を一時的に戻して走らせ、`TestBatchWrapperAnswersAFirstTable` が「the batch refused a first table」で落ちることを確かめた。戻すと通る。
+
+### 97.3 適合試験は変わらず守り続ける
+
+第76節の適合試験（`decision_evaluator_conformance_test.go`）は、**wrapper と共有実装に同じ問いを投げる形のまま**残った。意味が一つになっても、wrapper が正しく運べているかを問う試験として意味を持つ。
+
+### 97.4 主張しないこと
+
+- **型の統合はしていない。** `workspace.DecisionInference` などの結果型は CLI と規程ガバナンスが読む API の形として残り、バック変換（`workspaceInference`）が形を運ぶ。型を共有型の alias にする次の一手は、別の判断である。
+- 一括形の `first` 受理は**振る舞いの拡大**である。呼び出しは今のところ `unique` の表だけなので、表に出る変化は無い。
+- 解析（重複・重なり・穴）と図と報告は、workspace 側に残る（それらは Workspace の Source 位置とDomains を読むためである）。
+
+## 98. 記録と答えの型を共有型の alias にし、変換の層を消す（2026-12-10、実装・全試験）
+
+第97.4節は「型の統合は次の判断」として残していた。実施した。状態は「実装・全試験」。
+
+### 98.1 何を変えたか
+
+記録と答えの型は、第97節の調査で**共有型とフィールドが同一**であることを確かめてあった。その13の型（記録3・答え3・一括3・順序の答え4）を**共有型の alias** にした。**意味が一つなら型も一つでよい。**
+
+### 98.2 変換の層が消えた
+
+| 消えたもの | 役割 |
+| --- | --- |
+| `sharedRecord`・`sharedRecords` | 記録を共有型へ写す |
+| `workspaceInference` | 答えのフィールドを一つずつ運ぶ |
+| `workspaceOrdered` | 順序の答えのフィールドを運ぶ |
+
+`ApplyDecisionTable` は**表の変換だけ**（Source位置を持つ workspace 型から、意味だけの共有型へ — 第65節以来の原則）を残して共有を呼び、順序つきの二つは `orderedTables` の変換だけを残して直接返す。
+
+**282行が消えた。** 決定の意味とその型は `internal/decisiontable` に一つだけである。
+
+### 98.3 Counts メソッドの移住
+
+alias 型にはメソッドを定義できないため、`DecisionOrderedBatch.Counts` は**共有側へ移住した**。CLI の呼び出し（`batch.Counts()`）は変わらない。
+
+### 98.4 適合試験は表の変換を問い続ける
+
+記録の変換呼び出し（`sharedRecord`）は型が alias になったので外したが、**表の変換（`AsDecisionTable`）は残っている実作業**であり、適合試験は wrapper と共有実装に同じ問いを投げる形でそれを問い続ける。
+
+### 98.5 主張しないこと
+
+- **表の型の統合はしない。** workspace の `DecisionTable`・`DecisionInput`・`DecisionCellValue` は Source 位置と Domains を運ぶ解析側の型であり、意味だけを運ぶ共有型とは意図的に別である（第65節以来の原則）。
+- 実DB試験・適合試験・CLI の全試験は PASS したが、振る舞いは変わっていない（alias は名前の別名であり、値の解釈は変わらない）。

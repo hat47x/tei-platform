@@ -69,6 +69,13 @@ export const OPERATION_KINDS = Object.freeze([
 // effects are reported as gaps.
 export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended", "human-gated"]);
 
+// ORIGINS is the closed set of operation origins the surface reports. A screen
+// that showed an origin outside it would invent a third state beside a derived
+// operation, a declaration and a declared replacement.
+export const ORIGINS = Object.freeze(["derived", "declared", "overridden"]);
+
+const ORIGIN_SET = new Set(ORIGINS);
+
 // WRITE_KINDS are the operation kinds that declare an effect. A derived
 // operation of one of these kinds must never be classified unattended.
 export const WRITE_KINDS = Object.freeze(["create", "update", "save_collection"]);
@@ -92,6 +99,9 @@ export const OPERATION_CALLS = Object.freeze({
   // write service answers EXECUTION_UNSERVICEABLE, which the panel shows as the
   // state it is rather than as a failure the caller could retry.
   execute: "main.StudioBridge.ExecuteDerivedOperation",
+  // The digest READ half: the screen asks it for the digest of the detail set
+  // the caller is looking at, and states that same digest back when saving.
+  digest: "main.StudioBridge.StoredDerivedDigest",
 });
 
 function valueOf(value) {
@@ -236,6 +246,7 @@ export function planOperationSurface(surface) {
   if (valueOf(surface.effect) !== "read-only") problems.push("SURFACE_CLAIMS_EFFECT");
   const operations = Array.isArray(surface.operations) ? surface.operations : [];
   const gaps = Array.isArray(surface.gaps) ? surface.gaps : [];
+  const conflicts = Array.isArray(surface.conflicts) ? surface.conflicts : [];
 
   const byTarget = new Map();
   const seen = new Set();
@@ -259,6 +270,14 @@ export function planOperationSurface(surface) {
     seen.add(id);
     if (!OPERATION_KINDS.includes(kind)) problems.push(`UNKNOWN_OPERATION_KIND:${id}:${kind}`);
     if (!AUTONOMY_CLASSES.includes(autonomy)) problems.push(`UNKNOWN_AUTONOMY:${id}:${autonomy}`);
+    // The origin vocabulary is closed: a screen that shows an origin outside it
+    // would be inventing a third state beside "derived", "declared" and
+    // "overridden".
+    const origin = valueOf(operation.origin);
+    if (origin && !ORIGIN_SET.has(origin)) problems.push(`UNKNOWN_ORIGIN:${id}:${origin}`);
+    if (origin === "overridden" && !valueOf(operation.overriddenBy)) {
+      problems.push(`OVERRIDDEN_WITHOUT_DECLARATION:${id}`);
+    }
     // The invariant that makes the autonomy class readable: a kind that declares
     // an effect cannot be reported as running without a person.
     if (isWriteKind(kind) && autonomy === "unattended") {
@@ -278,7 +297,8 @@ export function planOperationSurface(surface) {
       id,
       kind,
       target,
-      origin: valueOf(operation.origin),
+      origin,
+      overriddenBy: valueOf(operation.overriddenBy),
       autonomy,
       effects,
       inputs: strings(operation.inputs),
@@ -306,20 +326,68 @@ export function planOperationSurface(surface) {
     if (!gap.reason) problems.push(`GAP_WITHOUT_REASON:${gap.target}:${gap.kind}`);
   }
 
+  // A conflict is two declarations competing for one operation: the derived
+  // operation stays listed and the screen must be able to say that nobody chose
+  // between them. Dropping the conflicts would make the plan read as complete.
+  const plannedConflicts = conflicts
+    .filter((conflict) => conflict && typeof conflict === "object")
+    .map((conflict) => ({
+      application: valueOf(conflict.application),
+      target: valueOf(conflict.target),
+      kind: valueOf(conflict.kind),
+      detail: valueOf(conflict.detail),
+    }));
+  const surfaceApplication = valueOf(surface.application);
+  for (const conflict of plannedConflicts) {
+    if (!conflict.kind) problems.push(`CONFLICT_WITHOUT_KIND:${conflict.target}`);
+    if (!conflict.detail) problems.push(`CONFLICT_WITHOUT_DETAIL:${conflict.target}:${conflict.kind}`);
+    if (conflict.application && surfaceApplication && conflict.application !== surfaceApplication) {
+      problems.push(`CONFLICT_OUTSIDE_APPLICATION:${conflict.application}:${conflict.target}`);
+    }
+  }
+
   // The summary is a count the surface publishes. Recomputing it here is what
   // catches a summary that disagrees with the list a screen actually shows.
   const summary = surface.summary && typeof surface.summary === "object" ? surface.summary : null;
   if (summary) {
     const derived = operations.filter((operation) => operation && operation.origin === "derived").length;
+    const declared = operations.filter((operation) => operation && operation.origin === "declared").length;
+    const overridden = operations.filter((operation) => operation && operation.origin === "overridden").length;
     const unattended = operations.filter((operation) => operation && operation.autonomy === "unattended").length;
     if (summary.operations !== operations.length) problems.push("SUMMARY_OPERATION_COUNT");
     if (summary.derived !== derived) problems.push("SUMMARY_DERIVED_COUNT");
     if (summary.unattended !== unattended) problems.push("SUMMARY_UNATTENDED_COUNT");
     if (summary.gaps !== gaps.length) problems.push("SUMMARY_GAP_COUNT");
+    // The declaration counts are optional for a reader of an older surface, but
+    // when the surface states them a disagreement is reported.
+    if (typeof summary.overridden === "number" && summary.overridden !== overridden) {
+      problems.push("SUMMARY_OVERRIDDEN_COUNT");
+    }
+    if (typeof summary.declared === "number" && summary.declared !== declared) {
+      problems.push("SUMMARY_DECLARED_COUNT");
+    }
+    if (typeof summary.conflicts === "number" && summary.conflicts !== conflicts.length) {
+      problems.push("SUMMARY_CONFLICT_COUNT");
+    }
   }
 
   const limits = strings(surface.authorityLimits);
   if (!limits.includes(SURFACE_AUTHORITY_LIMIT)) problems.push("MISSING_AUTHORITY_LIMIT");
+
+  // The plan echoes only the summary fields the surface states, so an older
+  // surface without the declaration counts does not gain invented fields.
+  let plannedSummary = null;
+  if (summary) {
+    plannedSummary = {
+      operations: summary.operations,
+      derived: summary.derived,
+      declared: summary.declared,
+      unattended: summary.unattended,
+      gaps: summary.gaps,
+    };
+    if (typeof summary.overridden === "number") plannedSummary.overridden = summary.overridden;
+    if (typeof summary.conflicts === "number") plannedSummary.conflicts = summary.conflicts;
+  }
 
   return {
     ok: problems.length === 0,
@@ -328,15 +396,8 @@ export function planOperationSurface(surface) {
     application: valueOf(surface.application),
     targets,
     gaps: plannedGaps,
-    summary: summary
-      ? {
-          operations: summary.operations,
-          derived: summary.derived,
-          declared: summary.declared,
-          unattended: summary.unattended,
-          gaps: summary.gaps,
-        }
-      : null,
+    conflicts: plannedConflicts,
+    summary: plannedSummary,
     limits,
   };
 }
@@ -479,6 +540,7 @@ export function planOperationForm(form) {
     fields,
     keyFields: fields.filter((field) => field.key),
     detailFields: fields.filter((field) => field.role === "detail-set"),
+    detailDigestFields: fields.filter((field) => field.role === "detail-digest"),
     editFields: fields.filter((field) => !field.readOnly && field.role !== "detail-set"),
     readOnlyFields: fields.filter((field) => field.readOnly),
     actions,
