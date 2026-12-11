@@ -293,3 +293,49 @@ func copyTree(src, dst string) error {
 		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
 	})
 }
+
+// A verify step's declared expectation gates the history row: a version whose
+// measured count differs from `expect <count>` is a failed version, and a
+// version that declares no count is refused rather than compared against zero.
+func TestL5VerifyExpectationGatesTheHistoryRow(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	migrationsDir := filepath.Join(ws, "databases", "sales-core", "migrations")
+	// The first definition leaves one NULL behind, so its verify step must fail.
+	l5WriteVerifyMigration(t, migrationsDir, `INSERT INTO orders (id, note) VALUES ('o1', NULL);`)
+	binary := l5Build(t, ws)
+	dsn := filepath.Join(t.TempDir(), "verify.db")
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err == nil {
+		t.Fatalf("a version whose verify step measured 1 against expect 0 succeeded: %s", out)
+	}
+	if !strings.Contains(out, "expects 0") && !strings.Contains(out, "expect") {
+		t.Fatalf("the refusal does not name the declared expectation: %s", out)
+	}
+
+	// The same version with a data step that fills the NULL now passes.
+	l5WriteVerifyMigration(t, migrationsDir, `UPDATE orders SET note = 'filled' WHERE note IS NULL;`)
+	passed := l5Build(t, ws)
+	out, err = l5Run(t, passed, dsn, "migrate")
+	if err != nil {
+		t.Fatalf("the corrected version failed its verify step: %v, %s", err, out)
+	}
+	if rows := l5HistoryRows(t, dsn); rows != 1 {
+		t.Fatalf("history rows after the passing version = %d, want 1", rows)
+	}
+}
+
+// l5WriteVerifyMigration writes a version with schema, data and a verify step
+// that declares `expect 0`.
+func l5WriteVerifyMigration(t *testing.T, migrationsDir, dataSQL string) {
+	t.Helper()
+	body := "migration " + l5MigrationID + " {\n    database sales_core\n    recovery forward-fix\n\n" +
+		"    schema sql sqlite {\n        CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, note TEXT);\n    }\n\n" +
+		"    data sql sqlite {\n        " + dataSQL + "\n    }\n\n" +
+		"    verify sql sqlite expect 0 {\n        SELECT COUNT(*) FROM orders WHERE note IS NULL;\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(migrationsDir, l5MigrationID, "migration.tei"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write verify migration: %v", err)
+	}
+}
