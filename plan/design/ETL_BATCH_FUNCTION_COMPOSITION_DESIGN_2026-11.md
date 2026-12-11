@@ -309,9 +309,17 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 | --- | --- | --- | --- |
 | **Go（既定）** | `tools/reference-application-binary`（`internal/appgen`の`Build`/`Generator`、`templates/*.tmpl`、P0-A縦断試験）、`cmd/tei`単一バイナリ | そのまま実行単位とする。`internal/plugin/build.go`の`BuildPlan`/`BuildArtifactLock`で依存閉包と成果物を束縛 | Build closureが検証できない場合は未実装 |
 | **Java** | `tools/reference-generator-selection`の`templates/*.java.tmpl`（`Main.java`・`LineAmounts.java`・`TeiFailure.java`）と`java_test.go`・`java_failure_contract_test.go` | 契約・fixture・同じ独立Expectedで候補を生成・選択・検証する。失敗契約（`TeiFailure`）もTarget側で同一の区分を保つ | build入力の対象が基準版で解消できない場合は`unsupported` |
-| **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go`、`wasi_node.js` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
+| **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
 | **Wasm / WASI** | 同`wasi_test.go`・`wasm_test.go`、`templates/wasi_node.js` | 同一bytesを再現してからbuildする。実行はsandbox/measurementの範囲で行い、OS権限の境界を`reference-generator-selection`側の隔離に委ねる | build入力・OS承認・権限境界が未確認なら実行しない |
 | **.NET / C#** | 同`templates/LineAmounts.cs.tmpl`・`templates/TeiFailure.cs.tmpl`と`csharp_test.go`（2026-12-11追加、[#4435](https://github.com/hat47x/tei-platform/issues/4435)） | **再評価済み・追加できる**。旧評価は「.NET SDK無し・Framework 4の`csc.exe`のみ」の環境で`-deterministic`が未対応（CS2007）のためbyte同一ビルドが成立せず`unsupported`としていた。再評価の条件（.NET SDKのRoslyn csc）を満たす環境で再実測し、次を確認した：(1) SDK 8.0.428のRoslyn `csc.dll`を`-deterministic`で2つの異なるディレクトリから実行すると、生成されるアセンブリのdigestが一致する（SHA-256が両者同一）。したがって`path-independent-twice`を満たす。(2) 既存の`testdata/line-amount/contract.json`・`fixtures.json`を**そのまま**使い、候補の生成・選択・検証が通り、10件のfixture出力がGo候補と1件も違わない（第二のfixture正本を作っていない）。(3) 失敗契約は`TeiFailure.cs`がGoの`internal/failure`と同じ3軸・同じ閉じた文字列集合を持ち、業務Reject／技術失敗／部分成功の区分をTarget側で保つ。制約: 実行にdotnet SDKと`Microsoft.NETCore.App.Ref`の参照アセンブリを要する（無い環境では`runtime unavailable`で不合格にし、成功へ丸めない）。`dotnet build`はMSBuild起動が重いため、コンパイルはRoslynのコマンドラインを直接呼び、実行は`dotnet exec`＋`runtimeconfig.json`で行う。ETL/Batchの設計はTarget非依存なので、この追加はblocking条件ではない | dotnet SDKが無い環境では`unsupported`（`runtime unavailable`）。黙ってGoへ読み替えない |
+
+**候補ファミリの現在地（表の補足）**: 上の表はTargetごとの代表候補を示す。実際の`generatorTemplates`登録はそれより広く、次を持つ（2026-12-11実測）:
+
+- **実行時間の在り方の別候補**: `long-running-template`（Go）と、`java-long-running-template`・`python-long-running-template`・`javascript-long-running-template`・`wasm-long-running-template`・`wasi-long-running-template`。表の代表候補と同じ契約で、実行単位の在り方だけが違う。
+- **Goの投影系**: `text-template`（`text-projection.go.tmpl`）と`text-record-template`（`text-record.go.tmpl`）。これらは`contract.Projection`を要する点で丸め系の候補と分かれ、丸め試験は対象外にする。
+- **出自の別候補（Targetではない）**: `alternative`（手書き）と`dangerous`（生成AI）。これはTargetの別ではなく**出自**の別であり、選抜の同一比較に混ぜても意味の同一性を強めない。
+
+表に載っていない候補を「未実装」と読まないこと。逆に、表に載っている候補を「全候補」と読まないこと。
 
 **Target追加の規則（提案）**:
 1. 新しいTargetは「Generator候補」として契約・fixture・同一独立Expectedで検証してから実行単位にする。意味側にTarget名を持ち込まない（`#2510`/`#988`/`#1018`の境界）。
