@@ -311,15 +311,14 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 | **Java** | `tools/reference-generator-selection`の`templates/*.java.tmpl`（`Main.java`・`LineAmounts.java`・`TeiFailure.java`）と`java_test.go`・`java_failure_contract_test.go` | 契約・fixture・同じ独立Expectedで候補を生成・選択・検証する。失敗契約（`TeiFailure`）もTarget側で同一の区分を保つ | build入力の対象が基準版で解消できない場合は`unsupported` |
 | **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go`、`wasi_node.js` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
 | **Wasm / WASI** | 同`wasi_test.go`・`wasm_test.go`、`templates/wasi_node.js` | 同一bytesを再現してからbuildする。実行はsandbox/measurementの範囲で行い、OS権限の境界を`reference-generator-selection`側の隔離に委ねる | build入力・OS承認・権限境界が未確認なら実行しない |
-| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | **評価済み・追加できない（2026-12-08実測、[#4435](https://github.com/hat47x/tei-platform/issues/4435)）**。検証環境（Windows、.NET SDK無し、Framework 4の`csc.exe`のみ）で、同一ソースの2回ビルドが**byte同一にならない**ことを実測（異なるディレクトリ・同一ディレクトリ再ビルドのいずれもdigestが変わる。`-deterministic`は旧cscで未対応＝CS2007）。既存Generator契約の受入が要求するbuild reproducibility「path-independent-twice」を満たせないため、候補を追加しない。再評価の条件：.NET SDK（Roslyn `-deterministic`付きcsc）が導入された環境での再実測。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
+| **.NET / C#** | 同`templates/LineAmounts.cs.tmpl`・`templates/TeiFailure.cs.tmpl`と`csharp_test.go`（2026-12-11追加、[#4435](https://github.com/hat47x/tei-platform/issues/4435)） | **再評価済み・追加できる**。旧評価は「.NET SDK無し・Framework 4の`csc.exe`のみ」の環境で`-deterministic`が未対応（CS2007）のためbyte同一ビルドが成立せず`unsupported`としていた。再評価の条件（.NET SDKのRoslyn csc）を満たす環境で再実測し、次を確認した：(1) SDK 8.0.428のRoslyn `csc.dll`を`-deterministic`で2つの異なるディレクトリから実行すると、生成されるアセンブリのdigestが一致する（SHA-256が両者同一）。したがって`path-independent-twice`を満たす。(2) 既存の`testdata/line-amount/contract.json`・`fixtures.json`を**そのまま**使い、候補の生成・選択・検証が通り、10件のfixture出力がGo候補と1件も違わない（第二のfixture正本を作っていない）。(3) 失敗契約は`TeiFailure.cs`がGoの`internal/failure`と同じ3軸・同じ閉じた文字列集合を持ち、業務Reject／技術失敗／部分成功の区分をTarget側で保つ。制約: 実行にdotnet SDKと`Microsoft.NETCore.App.Ref`の参照アセンブリを要する（無い環境では`runtime unavailable`で不合格にし、成功へ丸めない）。`dotnet build`はMSBuild起動が重いため、コンパイルはRoslynのコマンドラインを直接呼び、実行は`dotnet exec`＋`runtimeconfig.json`で行う。ETL/Batchの設計はTarget非依存なので、この追加はblocking条件ではない | dotnet SDKが無い環境では`unsupported`（`runtime unavailable`）。黙ってGoへ読み替えない |
 
 **Target追加の規則（提案）**:
 1. 新しいTargetは「Generator候補」として契約・fixture・同一独立Expectedで検証してから実行単位にする。意味側にTarget名を持ち込まない（`#2510`/`#988`/`#1018`の境界）。
 2. Targetごとの実行は、`execution.measurement`（build・処理・完了の経過時間、`userCpuNanos`/`systemCpuNanos`、`goos`/`goarch`/`harnessGoVersion`）とSource/binary digest・Receiptを別に記録する。測定値は性能比較であり、意味の同一性の証明ではない。
 3. 実行中にSource/binaryが変わったcaseは拒否し、その前に読み取ったsnapshotのdigestを残す。`execution.sourceDigest`とそのcaseの直前のsnapshot digestを別の値として扱う。
-4. 実行中にSource/binaryが変わったcaseは拒否し、その前に読み取ったsnapshotのdigestを残す。`execution.sourceDigest`とそのcaseの直前のsnapshot digestを別の値として扱う。
-5. EKI・外部Hostへの載せ替え（W8）もTargetの一種として扱い、`wire-shape-only`を「Target拡張済み」と表示しない。
-6. `.NET`のようにGeneratorが存在しないTargetは、`unsupported`として記録し、Goで代替した事実を独立Expectedの不一致として残す。
+4. EKI・外部Hostへの載せ替え（W8）もTargetの一種として扱い、`wire-shape-only`を「Target拡張済み」と表示しない。
+5. Generatorが存在しないTargetは、`unsupported`として記録し、Goで代替した事実を独立Expectedの不一致として残す。`.NET`は2026-12-11の再評価で候補を持つTargetになったため、この規則の対象から外れる（旧評価の`unsupported`は残すが、現在の状態は「追加できる」である）。再評価は測定環境と結果をIssueへ記録し、以前の判定を書き換えるのではなく追記で示す。
 
 **縦断実装との関係**: 最初の縦断実装は**Go単一バイナリのみ**で成立させる（§12.1〜12.4）。Java/Wasm等への拡張は、同一の`examples/etl-first-slice/expected/`を用いて候補生成・選択・検証できることを別Issueで示してから行う。二Targetの成功を、一つの成功へ畳まない。
 
