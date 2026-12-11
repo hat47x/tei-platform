@@ -36,24 +36,19 @@ type DestructiveStatement struct {
 // treating every statement as destructive would be a classification too, and
 // a provider that cannot read its own SQL has no business applying it.
 func DestructiveStatements(provider environment.DatabaseProvider, version string, blocks []string) ([]DestructiveStatement, error) {
-	var statements []string
+	var out []DestructiveStatement
 	switch provider {
 	case environment.ProviderPostgres:
 		for _, block := range blocks {
-			statements = append(statements, postgres.SplitStatements(block)...)
-		}
-		offending := postgres.ClassifyDestructive(statements)
-		out := make([]DestructiveStatement, 0, len(offending))
-		for _, one := range offending {
-			if one.Index >= len(statements) {
-				return nil, fmt.Errorf("the provider classified statement %d of migration %s, which the version does not hold", one.Index, version)
+			statements, err := postgres.MigrationStatements(block)
+			if err != nil {
+				return nil, fmt.Errorf("migration %s: %w", version, err)
 			}
-			out = append(out, DestructiveStatement{
-				Version: version,
-				Verb:    one.Verb,
-				Reason:  one.Reason,
-				SQL:     strings.TrimSpace(statements[one.Index]),
-			})
+			for _, one := range statements {
+				if one.Reason != "" {
+					out = append(out, DestructiveStatement{Version: version, Verb: one.Verb, Reason: one.Reason, SQL: one.SQL})
+				}
+			}
 		}
 		return out, nil
 	default:
