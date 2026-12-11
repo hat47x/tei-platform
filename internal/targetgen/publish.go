@@ -3,6 +3,8 @@ package targetgen
 import (
 	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"tei/internal/codegen/buildclosure"
@@ -27,6 +29,10 @@ type PublicationOptions struct {
 	// beside the sources, so a caller that built the application receives a
 	// program it can run instead of a digest of bytes the build discarded.
 	Binary []byte
+	// Optional module files returned by Build. Source-only publication does
+	// not add a module to a receiving project.
+	GoMod []byte
+	GoSum []byte
 }
 
 // BinaryName is the name the built executable is published under. It carries
@@ -104,6 +110,38 @@ func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (
 		delete(expected, file.Path)
 	}
 	files := app.Files
+	if len(opts.GoSum) != 0 && len(opts.GoMod) == 0 {
+		return publish.Outcome{}, fmt.Errorf("cannot publish module checksums without go.mod")
+	}
+	if len(opts.GoMod) != 0 {
+		if opts.Closure != nil && opts.Closure.Module.Digest != record.Fingerprint(opts.GoMod) {
+			return publish.Outcome{}, fmt.Errorf("published go.mod does not match the build closure")
+		}
+		// Older generations did not manage module files. Never take over a
+		// receiving project's module or remove its unmanaged go.sum during an
+		// atomic replacement, even when -replace was given.
+		previous, _, _, err := publish.ReadPrevious(dir)
+		if err != nil {
+			return publish.Outcome{}, err
+		}
+		for _, name := range []string{"go.mod", "go.sum"} {
+			owned := slices.ContainsFunc(previous.Files, func(file record.ManifestFile) bool {
+				return file.Path == name
+			})
+			if owned {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+				return publish.Outcome{}, fmt.Errorf("output contains an unmanaged %s; publish to a new directory", name)
+			} else if !os.IsNotExist(err) {
+				return publish.Outcome{}, err
+			}
+		}
+		files = append(slices.Clone(files), record.FileContent{Path: "go.mod", Content: opts.GoMod})
+		if len(opts.GoSum) != 0 {
+			files = append(files, record.FileContent{Path: "go.sum", Content: opts.GoSum})
+		}
+	}
 	if opts.Closure != nil {
 		raw, err := opts.Closure.Bytes()
 		if err != nil {
