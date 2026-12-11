@@ -94,10 +94,11 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 - 承認権限・署名・Host認可はそれぞれのOwnerのもの
 - 読めなかった記録は `undecided` のままで、「義務なし」ではない
 
-`-records` の入力は**事実**（true/false）です。記録の日付・承認・範囲から事実を導く
-宣言は、決定表のmarkの `derives`（§13.7）で済みました。**評価時点（`-as-of`）による
-期間の内外は未実装**で、[#8221](https://github.com/hat47x/tei-platform/issues/8221) が
-持ちます。
+`-records` の入力は**事実**（true/false）です。単一記録からの導出は決定表のmarkの
+`derives` に宣言します。評価時点による期間の内外の導出は
+[#8221](https://github.com/hat47x/tei-platform/issues/8221)（PR #8389）で実装済みです。
+承認・取消日や要求roleを含むSQL経路との意味一致は
+[#8412](https://github.com/hat47x/tei-platform/issues/8412) の未完了受入です。
 実DBの行から事実を導く経路は次の節の `tei view -environment` です。
 
 一つの記録（canonical属性ID→値のJSON）から、決定表のmarkに導出を宣言した
@@ -105,14 +106,15 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 **未取得**として `undecided` のまま残り（falseに丸めない）、空文字は**null**として
 presence規則を不成立にします。同じ入力を `-record` と `-values` の両方で与えると
 拒否されます。詳しくは [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
-の §13.7〜13.9。
+の「事実の導出を宣言する」「記録から導いて答える」「評価時点を運ぶ属性」。
 
 **評価時点**（`governance.exception.evaluated_on`、保存しない運び手・Owner判断D #8221）
 も記録の属性として渡します。期間の内外は2本の規則
 （`valid_from` は `evaluated_on` より後に始まらない／`evaluated_on` は `valid_to` を
 超えない。当日は両端に含める）から `exception_in_period` として導かれます。
 評価時点を渡さなければ両規則は未取得のまま `undecided` を返し、**既定日・暗黙の時計は
-使いません**。
+使いません**。呼出し側から渡された記録の真正性・最新性・完全性や実運用の認可を
+保証するものではありません。
 
 `validate` を通して記録の形を確かめ、`decide` で一枚の記録への答えを見たあと、
 複数の記録・規程変更・承認の状態遷移を扱うには参照実装を使います。
