@@ -206,3 +206,35 @@ func TestConnectionTargetSelectsBeforeReadingSecrets(t *testing.T) {
 	}
 	t.Fatal("development environment missing")
 }
+
+func TestConnectionTargetSiblingInstances(t *testing.T) {
+	root := writeConnectionProbeWorkspace(t, `environment development {
+    database-instance sales_core.east {
+        definition sales_core
+        provider postgres
+    }
+    database-instance sales_core.west {
+        definition sales_core
+        provider postgres
+    }
+    resource secret database-credential -> development.sales_core.migration_credential inject environment "EAST_MIGRATION_DSN" refresh live
+}
+`)
+	envs := loadProbe(t, root).World.Environments
+	if len(envs) != 1 || len(envs[0].Instances) != 2 {
+		t.Fatal("expected two sibling instances")
+	}
+	for _, secret := range []string{"postgres://east/shared", ""} {
+		t.Setenv("EAST_MIGRATION_DSN", secret)
+		for range 2 {
+			for _, name := range []string{"", "sales_core.west", "sales_core.east"} {
+				target, err := resolveConnectionTarget(envs, "sales_core", name)
+				if err == nil || target.DSN != "" || !strings.Contains(err.Error(), "ambiguous") || strings.Contains(err.Error(), "EAST_MIGRATION_DSN") {
+					t.Errorf("instance %q must be refused before credential lookup", name)
+				}
+			}
+			ii := envs[0].Instances
+			ii[0], ii[1] = ii[1], ii[0]
+		}
+	}
+}

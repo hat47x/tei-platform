@@ -41,8 +41,8 @@ type ConnectionTarget struct {
 // development start-up procedure; the command never carries or echoes it.
 //
 // Two environments that declare instances of the same definition leave the
-// choice ambiguous: the caller names one with -instance. The same ambiguity
-// inside one environment is resolved the same way.
+// choice ambiguous: the caller names one with -instance. Within one environment the migration credential
+// is definition-scoped, so a name alone cannot disambiguate sibling instances.
 func resolveConnectionTarget(environments []environment.Environment, versionDatabase core.CanonicalID, namedInstance string) (ConnectionTarget, error) {
 	namedInstance = strings.TrimSpace(namedInstance)
 	var selected environment.Environment
@@ -66,6 +66,13 @@ func resolveConnectionTarget(environments []environment.Environment, versionData
 	case 1:
 		if chosen.Provider != environment.ProviderPostgres {
 			return ConnectionTarget{}, fmt.Errorf("database-instance %s requires provider postgres for declared migration apply", chosen.ID)
+		}
+		// A name selects an instance, but a definition-scoped credential
+		// cannot tell two instances of this definition apart.
+		for _, sibling := range selected.Instances {
+			if sibling.Definition == chosen.Definition && sibling.ID != chosen.ID {
+				return ConnectionTarget{}, fmt.Errorf("ambiguous migration credential in %s: instances %s and %s share definition %s; -instance cannot select separate credentials", selected.ID, chosen.ID, sibling.ID, chosen.Definition)
+			}
 		}
 		return connectionTargetFor(selected, chosen)
 	default:
