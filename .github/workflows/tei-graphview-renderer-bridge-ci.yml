@@ -3,9 +3,10 @@ name: TEI 図法・配置の実レンダラ受入
 # layout が決めた点を、実 TypeScript レンダラ（reference/tei-studio-graph/graph.ts）が
 # 同じ座標で描くことの検収である。受入れ（ドキュメントが通る）と描画（点が変わらない）は
 # 別の主張で、後者が崩れると宣言駆動配置（geo/timeline）の点が宣言値を答えなくなる。
-# 二段で確かめる: node 上で実モジュールを走らせる段（renormalize が値を保つか）と、
-# 実 Chromium に mount して SVG の座標を読む段（mount が動かさないか）。
+# 三段で確かめる: node 上の実モジュール（値を保つか）、実 Chromium の mount（動かさないか）、
+# 実参照Workspace の 81 主体（広い絵でも全点が置かれ描かれるか）。
 # node / python / Chromium の不在で SKIP になった実行は成功とみなさない。
+# 名指しした試験は required として下のループが PASS 行を要求する。
 on:
   pull_request:
     branches: [main]
@@ -13,14 +14,14 @@ on:
     paths:
       - '.github/workflows/tei-graphview-renderer-bridge-ci.yml'
       - 'internal/graphview/**'
+      - 'internal/operations/graph_projection.go'
+      # The job runs go test ./cmd/tei, so the package's directory must be in the
+      # filter: a change to the CLI alone must start this job too.
+      - 'cmd/tei/**'
       - 'reference/tei-studio-graph/graph.ts'
       - 'reference/tei-studio-graph/placement-browser.py'
       - 'reference/tei-studio-graph/placement-coordinates.mjs'
       - 'reference/tei-studio-graph/renderer-bridge.mjs'
-      # The job runs go test ./cmd/tei, so the package's directory must be in the
-      # filter: a change to the CLI alone must start this job too.
-      - 'cmd/tei/**'
-      - 'internal/operations/graph_projection.go'
       - 'reference/workspace/**'
       - 'go.mod'
       - 'go.sum'
@@ -79,53 +80,88 @@ jobs:
           "$RUNNER_TEMP/tei-placement-pw/bin/python" -c \
             'from playwright.sync_api import sync_playwright; print("playwright import ok", sync_playwright().start().chromium.launch(headless=True).version)'
 
-      - name: Node bridge - the module keeps every layout's points
-        run: |
-          set -euo pipefail
-          go test ./internal/graphview/ -count=1 -run 'TestTheRenderer' -v 2>&1 | tee "$RUNNER_TEMP/node-bridge.log"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/node-bridge.log"; then
-            echo "the node bridge skipped; a skip is not a pass" >&2
-            exit 1
-          fi
-          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates' "$RUNNER_TEMP/node-bridge.log"
-          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredGeoPoints' "$RUNNER_TEMP/node-bridge.log"
-          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredInstants' "$RUNNER_TEMP/node-bridge.log"
-          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/geo' "$RUNNER_TEMP/node-bridge.log"
-          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/timeline' "$RUNNER_TEMP/node-bridge.log"
-
-      - name: Real Chromium - the mount keeps every layout's points
+      - name: Run the renderer bridge checks into one log
         env:
           TEI_PYTHON: ${{ runner.temp }}/tei-placement-pw/bin/python
           TEI_TSC: ${{ runner.temp }}/tei-placement-ts/node_modules/.bin/tsc
         run: |
           set -euo pipefail
-          go test ./internal/graphview/ -count=1 -run 'TestTheRealBrowserDraws' -v 2>&1 | tee "$RUNNER_TEMP/browser-bridge.log"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/browser-bridge.log"; then
-            echo "the real-browser check skipped; a skip is not a pass" >&2
-            exit 1
-          fi
-          grep -q -- '--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints' "$RUNNER_TEMP/browser-bridge.log"
+          log="$RUNNER_TEMP/renderer-bridge.log"
+          # The module keeps the placed coordinates (no browser needed beyond node).
+          go test ./internal/graphview/ -count=1 -v -timeout 20m \
+            -run '^TestTheRendererKeepsEveryLayoutsCoordinates$|^TestTheRendererKeepsTheDeclaredGeoPoints$|^TestTheRendererKeepsTheDeclaredInstants$' \
+            | tee -a "$log"
+          # The mount keeps them: real Chromium reads back the SVG coordinates.
+          go test ./internal/graphview/ -count=1 -v -timeout 20m \
+            -run '^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$' \
+            | tee -a "$log"
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
-          go test ./cmd/tei/ -count=1 -run 'TestTheRealWorkspace' -v 2>&1 | tee "$RUNNER_TEMP/real-workspace.log"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/real-workspace.log"; then
-            echo "the real-workspace screen check skipped; a skip is not a pass" >&2
+          go test ./cmd/tei/ -count=1 -v -timeout 30m \
+            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$' \
+            | tee -a "$log"
+
+      - name: SKIP と FAIL の検証、名指しした試験の PASS 要求
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/renderer-bridge.log"
+          # A skip is not a pass: the bridge needs node and Chromium, and this job
+          # installed both, so any SKIP means the check did not run.
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "a renderer bridge test skipped although node and Chromium are installed:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
             exit 1
           fi
-          grep -q -- '--- PASS: TestTheRealWorkspaceIsDrawnAtThePlacedPoints' "$RUNNER_TEMP/real-workspace.log"
-          for figure in network hierarchy matrix table sequence flow state map time-series; do
-            grep -q -- "--- PASS: TestTheRealWorkspaceIsDrawnAtThePlacedPoints/$figure" "$RUNNER_TEMP/real-workspace.log"
-          done
-          grep -q -- '--- PASS: TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints' "$RUNNER_TEMP/real-workspace.log"
-          for pair in 'map+geo' 'time-series+timeline'; do
-            grep -q -- "--- PASS: TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/$pair" "$RUNNER_TEMP/real-workspace.log"
-          done
-          for layout in grid layered radial sequence geo timeline; do
-            grep -q -- "--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/$layout" "$RUNNER_TEMP/browser-bridge.log"
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "unexpected FAIL in the renderer bridge run:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          # Name the tests so a rename or a removed call cannot turn this job green
+          # by running nothing. The subtest rows pin each layout and each figure, so
+          # a layout or figure that stopped being exercised is a failure too.
+          required=(
+            'TestTheRendererKeepsEveryLayoutsCoordinates'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/grid'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/layered'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/radial'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/sequence'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/geo'
+            'TestTheRendererKeepsEveryLayoutsCoordinates/timeline'
+            'TestTheRendererKeepsTheDeclaredGeoPoints'
+            'TestTheRendererKeepsTheDeclaredInstants'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/grid'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/layered'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/radial'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/sequence'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/geo'
+            'TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/timeline'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/network'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/hierarchy'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/matrix'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/table'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/sequence'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/flow'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/state'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/map'
+            'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/time-series'
+            'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints'
+            'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/map+geo'
+            'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/time-series+timeline'
+          )
+          for name in "${required[@]}"; do
+            # -F, not -E: a subtest name can carry a regex metacharacter (map+geo,
+            # time-series+timeline), and an ERE would read + as one-or-more and
+            # never match the literal row. The trailing " (" keeps a name from
+            # matching a longer name that starts with it.
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
           done
 
       - name: gofmt and vet the package the checks read
         run: |
           set -euo pipefail
-          test -z "$(gofmt -l internal/graphview)"
-          go vet ./internal/graphview/
+          test -z "$(gofmt -l internal/graphview cmd/tei)"
+          go vet ./internal/graphview/ ./cmd/tei/
