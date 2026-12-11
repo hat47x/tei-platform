@@ -222,17 +222,17 @@ func callableRealizationForDBCall(world ir.World, target realization.ContractQue
 	var found realization.ContractQueryCallableRealization
 	count := 0
 	for _, candidate := range world.ContractQueryCallableRealizations {
-		if candidate.Target != target || candidate.Provider != provider || !candidate.Form.Callable() {
+		if candidate.Target != target || candidate.Provider != provider || candidate.Form != realization.DBExecutionFormDatabaseFunction {
 			continue
 		}
 		found = candidate
 		count++
 	}
 	if count == 0 {
-		return realization.ContractQueryCallableRealization{}, fmt.Errorf("no callable realization is declared for %s / provider %s", target.Identity(), provider)
+		return realization.ContractQueryCallableRealization{}, fmt.Errorf("no database-function realization is declared for %s / provider %s", target.Identity(), provider)
 	}
 	if count > 1 {
-		return realization.ContractQueryCallableRealization{}, fmt.Errorf("%s / provider %s declares more than one callable realization; db-call does not choose one", target.Identity(), provider)
+		return realization.ContractQueryCallableRealization{}, fmt.Errorf("%s / provider %s declares more than one database-function realization; db-call does not choose one", target.Identity(), provider)
 	}
 	return found, nil
 }

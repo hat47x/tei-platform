@@ -127,6 +127,36 @@ func TestCallableExecutorRefusesAmbiguousCallablesForOnePair(t *testing.T) {
 	}
 }
 
+func TestCallableExecutorHonorsExplicitForm(t *testing.T) {
+	contract, realizations := callableExecutorFixture()
+	target := realizations[0].Target
+	runner := &fakeCallableRunner{raw: queryresult.RawResult{
+		Columns: []string{"CUSTOMER_ID", "NAME"},
+		Rows:    [][]any{{int64(42), "Ada"}},
+	}}
+	executor := Executor{
+		Provider:     environment.ProviderPostgres,
+		Form:         realization.DBExecutionFormDatabaseFunction,
+		Realizations: realizations,
+		Runner:       runner,
+	}
+	if _, err := executor.ExecuteContractQuery(context.Background(), target, contract, map[string]any{"id": int64(42)}); err != nil {
+		t.Fatalf("procedure declaration blocked an explicitly selected function: %v", err)
+	}
+	if runner.calls != 1 || runner.realization.Callable.Name != "find_customer" {
+		t.Fatalf("wrong callable reached the runner: calls=%d realization=%#v", runner.calls, runner.realization)
+	}
+	runner.calls = 0
+	executor.Realizations = append(realizations, realizations[0])
+	if _, err := executor.ExecuteContractQuery(context.Background(), target, contract, map[string]any{"id": int64(42)}); err == nil || runner.calls != 0 {
+		t.Fatalf("duplicate selected form was not refused before the runner: calls=%d err=%v", runner.calls, err)
+	}
+	executor.Realizations = realizations[1:2]
+	if _, err := executor.ExecuteContractQuery(context.Background(), target, contract, map[string]any{"id": int64(42)}); err == nil || runner.calls != 0 {
+		t.Fatalf("absent selected form fell back to procedure: calls=%d err=%v", runner.calls, err)
+	}
+}
+
 func TestCallableExecutorRefusesAnAbsentCallable(t *testing.T) {
 	contract, realizations := callableExecutorFixture()
 	realizations = realizations[:1]

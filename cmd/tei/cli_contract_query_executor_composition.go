@@ -36,6 +36,7 @@ func composeContractQueryExecutor(
 	case realization.DBExecutionFormDatabaseFunction:
 		return callablequery.Executor{
 			Provider:     provider,
+			Form:         binding.EffectiveForm(),
 			Realizations: world.ContractQueryCallableRealizations,
 			Runner:       postgresquery.CallableRunner{Runner: runner},
 		}, nil

@@ -48,7 +48,8 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		"CREATE SCHEMA " + schema,
 		"CREATE TABLE " + schema + ".customer (customer_id bigint PRIMARY KEY, name text NOT NULL)",
 		"INSERT INTO " + schema + ".customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace')",
-		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $$",
+		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $",
+		"CREATE PROCEDURE " + schema + ".read_customer(p_customer_id bigint) LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'procedure must not execute'; END; $",
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("cannot prepare the db-measure fixture: %v", err)
@@ -89,6 +90,18 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
     contract master_data.customer
     query find_by_id
     function postgres "%s.find_customer"
+    input id -> p_customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-id-procedure.tei"), fmt.Sprintf(`contract-query-stored-procedure-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_id
+    procedure postgres "%s.read_customer"
     input id -> p_customer_id
     result {
         column customer_id -> customer.customer.customer_id
@@ -151,8 +164,8 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	if surface.Samples != samples || len(surface.Records) != 2 {
 		t.Fatalf("records or samples changed: samples=%d records=%d", surface.Samples, len(surface.Records))
 	}
-	if len(surface.UnavailableForms) != 0 {
-		t.Fatalf("two declared forms were reported unavailable: %#v", surface.UnavailableForms)
+	if len(surface.UnavailableForms) != 1 || surface.UnavailableForms[0].Form != realization.DBExecutionFormStoredProcedure || surface.UnavailableForms[0].Reason != "form-has-no-executor" {
+		t.Fatalf("only the declared procedure should be unavailable: %#v", surface.UnavailableForms)
 	}
 	forms := map[realization.DBExecutionForm]bool{}
 	for _, record := range surface.Records {

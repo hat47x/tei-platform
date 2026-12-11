@@ -205,6 +205,35 @@ func TestDBMeasureFormsNamesEveryDeclaredAndMissingForm(t *testing.T) {
 	}
 }
 
+func TestDBMeasureFormsKeepSupportedFormsWhenProcedureIsDeclared(t *testing.T) {
+	world := dbCallWorldFixture()
+	function := world.ContractQueryCallableRealizations[0]
+	procedure := function
+	procedure.Form = realization.DBExecutionFormStoredProcedure
+	procedure.Callable.Name = "read_customer"
+	world.ContractQuerySQLRealizations = []realization.ContractQuerySQLRealization{{
+		Target: measureTarget(), Provider: environment.ProviderPostgres,
+	}}
+	world.ContractQueryCallableRealizations = []realization.ContractQueryCallableRealization{procedure, function}
+	forms := dbMeasureForms(world, measureTarget(), environment.ProviderPostgres)
+	if len(forms.records) != 2 || forms.records[0].form != realization.DBExecutionFormNativeSQL || forms.records[1].form != realization.DBExecutionFormDatabaseFunction || forms.records[1].callable.Name != "find_customer" {
+		t.Fatalf("procedure declaration changed the executable forms: %#v", forms)
+	}
+	if len(forms.unavailable) != 1 || forms.unavailable[0].Form != realization.DBExecutionFormStoredProcedure || forms.unavailable[0].Reason != "form-has-no-executor" {
+		t.Fatalf("procedure refusal was not named: %#v", forms)
+	}
+	world.ContractQueryCallableRealizations = []realization.ContractQueryCallableRealization{procedure}
+	forms = dbMeasureForms(world, measureTarget(), environment.ProviderPostgres)
+	if len(forms.records) != 1 || forms.records[0].form != realization.DBExecutionFormNativeSQL {
+		t.Fatalf("procedure-only callable declaration blocked native measurement: %#v", forms)
+	}
+	world.ContractQueryCallableRealizations = []realization.ContractQueryCallableRealization{function, function, procedure}
+	forms = dbMeasureForms(world, measureTarget(), environment.ProviderPostgres)
+	if len(forms.records) != 1 || forms.records[0].form != realization.DBExecutionFormNativeSQL || len(forms.unavailable) != 2 {
+		t.Fatalf("duplicate function was chosen or blocked the independent SQL form: %#v", forms)
+	}
+}
+
 func TestDBMeasureCommandRefusesMissingArguments(t *testing.T) {
 	cases := []struct {
 		name string
