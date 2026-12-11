@@ -53,8 +53,14 @@ type MigrationView struct {
 	HasSchema bool
 	HasData   bool
 	HasVerify bool
-	Checksum  string
-	Tables    []string
+	// ExpectCount is the verify step's declared expected row count
+	// ("expect <count>"). HasExpect distinguishes a declared zero from no
+	// declaration: a step that declares nothing is refused, never compared
+	// against zero.
+	ExpectCount int64
+	HasExpect   bool
+	Checksum    string
+	Tables      []string
 	// MixedDialects reports that the steps declare more than one dialect, so
 	// no single database can apply them.
 	MixedDialects bool
@@ -194,18 +200,21 @@ func migrationViews(migrations []*teiparse.Migration) []MigrationView {
 		if m == nil {
 			continue
 		}
+		expectCount, hasExpect := expectedRowsOf(m.VerifyExpectation)
 		v := MigrationView{
-			ID:        m.ID,
-			Database:  m.Database,
-			SchemaSQL: m.SchemaSQL,
-			DataSQL:   m.DataSQL,
-			VerifySQL: m.VerifySQL,
-			HasSchema: strings.TrimSpace(m.SchemaSQL) != "",
-			HasData:   strings.TrimSpace(m.DataSQL) != "",
-			HasVerify: strings.TrimSpace(m.VerifySQL) != "",
-			Dialect:   effectiveDialect(m),
-			Checksum:  migrationChecksum(m),
-			Tables:    tablesCreatedBy(m.SchemaSQL),
+			ID:          m.ID,
+			Database:    m.Database,
+			SchemaSQL:   m.SchemaSQL,
+			DataSQL:     m.DataSQL,
+			VerifySQL:   m.VerifySQL,
+			HasSchema:   strings.TrimSpace(m.SchemaSQL) != "",
+			HasData:     strings.TrimSpace(m.DataSQL) != "",
+			HasVerify:   strings.TrimSpace(m.VerifySQL) != "",
+			ExpectCount: expectCount,
+			HasExpect:   hasExpect,
+			Dialect:     effectiveDialect(m),
+			Checksum:    migrationChecksum(m),
+			Tables:      tablesCreatedBy(m.SchemaSQL),
 
 			MixedDialects: mixedDialects(m),
 		}
@@ -251,9 +260,26 @@ func migrationChecksum(m *teiparse.Migration) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "schema:%s:%s\n", strings.ToLower(strings.TrimSpace(m.SchemaDialect)), strings.TrimSpace(m.SchemaSQL))
 	fmt.Fprintf(&b, "data:%s:%s\n", strings.ToLower(strings.TrimSpace(m.DataDialect)), strings.TrimSpace(m.DataSQL))
+	fmt.Fprintf(&b, "expect:%s\n", strings.TrimSpace(m.VerifyExpectation))
 	fmt.Fprintf(&b, "verify:%s:%s\n", strings.ToLower(strings.TrimSpace(m.VerifyDialect)), strings.TrimSpace(m.VerifySQL))
 	sum := sha256.Sum256([]byte(b.String()))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// expectedRowsOf reads the count out of a verify step's declaration. It
+// accepts exactly the authored form `expect <count>`; anything else counts as
+// no declaration, which the generated migrate refuses rather than comparing
+// against zero.
+func expectedRowsOf(declaration string) (int64, bool) {
+	fields := strings.Fields(strings.TrimSpace(declaration))
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "expect") {
+		return 0, false
+	}
+	value, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil || value < 0 {
+		return 0, false
+	}
+	return value, true
 }
 
 // tableNamePattern finds a CREATE TABLE's name.
