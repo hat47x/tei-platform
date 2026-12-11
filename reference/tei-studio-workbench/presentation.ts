@@ -84,7 +84,15 @@ function sourceRef(value: unknown): { kind: string; id: string } {
 export type RecipesReport = {
   rule: string;
   application: string;
-  compositions: { data: string; state: string; operations: string[] }[];
+  compositions: {
+    data: string;
+    state: string;
+    operations: string[];
+    replacements: { kind: string; pattern: string }[];
+    conflicts: { kind: string; detail: string }[];
+    gaps: { kind: string; reason: string; detail: string }[];
+    nextStep: { kind: string; reason: string; detail: string } | null;
+  }[];
   unreached: { pattern: string; reason: string; next: { kind: string; subject: string; where: string } | null }[];
   proposals: { rank: number; kind: string; subject: string; where: string; clears: string[]; basis: string }[];
   summary: { usable: number };
@@ -115,7 +123,54 @@ export function readRecipesReport(raw: unknown): RecipesReport {
       throw Error("INVALID_RECIPES_RESPONSE");
     if (state === "blocked" && operations.length !== 0)
       throw Error("INVALID_RECIPES_RESPONSE");
-    return { data: typeof composition.data === "string" ? composition.data : "", state, operations };
+    // Surface rule v2/v7 carries the declaration's reach beside the derivation.
+    // The screen copies these readings; it never resolves a conflict or picks
+    // the choice the rule declined to make.
+    const replacements = (Array.isArray(composition.replacements) ? composition.replacements : []).map((raw) => {
+      const replacement = record(raw);
+      if (typeof replacement.kind !== "string" || !replacement.kind)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return {
+        kind: replacement.kind,
+        pattern: typeof replacement.pattern === "string" ? replacement.pattern : "",
+      };
+    });
+    const conflicts = (Array.isArray(composition.conflicts) ? composition.conflicts : []).map((raw) => {
+      const conflict = record(raw);
+      if (typeof conflict.kind !== "string" || !conflict.kind ||
+          typeof conflict.detail !== "string" || !conflict.detail)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return { kind: conflict.kind, detail: conflict.detail };
+    });
+    const gaps = (Array.isArray(composition.gaps) ? composition.gaps : []).map((raw) => {
+      const gap = record(raw);
+      if (typeof gap.kind !== "string" || !gap.kind || typeof gap.reason !== "string" || !gap.reason)
+        throw Error("INVALID_RECIPES_RESPONSE");
+      return {
+        kind: gap.kind,
+        reason: gap.reason,
+        detail: typeof gap.detail === "string" ? gap.detail : "",
+      };
+    });
+    const nextStep = composition.nextStep === undefined || composition.nextStep === null
+      ? null
+      : record(composition.nextStep);
+    if (nextStep !== null && (typeof nextStep.kind !== "string" || !nextStep.kind ||
+        typeof nextStep.reason !== "string"))
+      throw Error("INVALID_RECIPES_RESPONSE");
+    return {
+      data: typeof composition.data === "string" ? composition.data : "",
+      state,
+      operations,
+      replacements,
+      conflicts,
+      gaps,
+      nextStep: nextStep === null ? null : {
+        kind: nextStep.kind as string,
+        reason: nextStep.reason as string,
+        detail: typeof nextStep.detail === "string" ? nextStep.detail : "",
+      },
+    };
   });
   const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw) => {
     const entry = record(raw);

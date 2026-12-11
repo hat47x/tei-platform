@@ -182,10 +182,12 @@ func projectedData(snapshot physical.SchemaSnapshot) map[string]projectedDataInd
 	for _, table := range snapshot.Tables {
 		name := table.QualifiedName()
 		entry, ok := byDataID[schematosemantic.TableDataID(table)]
-		if !ok {
-			// Project emits one Data per table, so this is a shape change worth
-			// seeing. The table stays absent rather than being invented.
-			continue
+		// A table the projection refused (its derived identity collides with
+		// another observed table's) has no Data. Its refusal diagnostic still
+		// belongs to it, so the row says why every caller agreed there is no
+		// candidate rather than looking like a missing projection (#8286 B1).
+		if ok {
+			entry.Present = true
 		}
 		entry.Diagnostics = append([]string(nil), diagnosticsByTable[name]...)
 		sort.Strings(entry.Diagnostics)
@@ -210,12 +212,13 @@ func adoptTable(
 	if projected.Present {
 		row.CandidateData = projected.Data
 		row.CandidateKeyCount = projected.CandidateKeys
-		// The projection's own diagnostics about this table travel with the
-		// candidate: a caller deciding whether to review the candidate should
-		// see what the projection itself could not decide or could not name.
-		// They are facts about the candidate, never findings about the plan.
-		row.CandidateDiagnostics = append([]string(nil), projected.Diagnostics...)
 	}
+	// The projection's own diagnostics about this table travel with the row even
+	// when it derived no candidate: a refusal diagnostic (an identity collision,
+	// #8286 B1) is the fact that explains why there is no candidate, and a caller
+	// that only saw "no candidate" would read it as a missing projection. They
+	// are facts about the candidate, never findings about the plan.
+	row.CandidateDiagnostics = append([]string(nil), projected.Diagnostics...)
 
 	row.MappingCount = len(claims)
 
@@ -226,6 +229,9 @@ func adoptTable(
 			row.NextStep = StepNone
 			row.Reasons = append(row.Reasons, "no-accepted-mapping-claims-this-table")
 			row.Reasons = append(row.Reasons, "no-projection-was-derived-for-this-table")
+			if len(row.CandidateDiagnostics) > 0 {
+				row.Reasons = append(row.Reasons, "the-projection-refused-this-tables-candidate-identity")
+			}
 			return row
 		}
 		row.State = CoverageCandidateOnly

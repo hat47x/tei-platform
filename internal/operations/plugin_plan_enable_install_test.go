@@ -13,7 +13,7 @@ import (
 // and materializes one verified package that is NOT in the catalog. The
 // package provides an observation capability, so the install gains something
 // measurable.
-func installFixture(t *testing.T) (PluginPlanInput, plugin.PackageVerification) {
+func installFixture(t *testing.T) (PluginPlanInput, plugin.PackageVerification, []byte) {
 	t.Helper()
 	root := pbuiltin(t, "tei.plan.root")
 	env := penv(t, "development", "tei.plan.root")
@@ -66,14 +66,14 @@ func installFixture(t *testing.T) (PluginPlanInput, plugin.PackageVerification) 
 		Environments: []environment.Environment{env},
 		Environment:  env.ID,
 	}
-	return input, verification
+	return input, verification, raw
 }
 
 // An install plan for a verified package reports what joins the resolution
 // (the package plus what it brings), what capabilities the environment gains,
 // and that a separate qualified operation must apply it.
 func TestInstallPlanReportsTheJoinAndTheGain(t *testing.T) {
-	input, verification := installFixture(t)
+	input, verification, _ := installFixture(t)
 	input.Action = PlanActionInstall
 	input.Incoming = &verification
 	input.Plugin = verification.Plugin.ID
@@ -104,7 +104,7 @@ func TestInstallPlanReportsTheJoinAndTheGain(t *testing.T) {
 
 // An install plan is never built from bytes the verifier refused.
 func TestInstallPlanRefusesAnUnverifiedPackage(t *testing.T) {
-	input, _ := installFixture(t)
+	input, _, _ := installFixture(t)
 	input.Action = PlanActionInstall
 	input.Incoming = &plugin.PackageVerification{Verified: false}
 	input.Plugin = pcid(t, "tei.plan.incoming")
@@ -120,7 +120,7 @@ func TestInstallPlanRefusesAnUnverifiedPackage(t *testing.T) {
 // An install whose identity the Workspace already declares is refused: the
 // plan does not pick between two declarations of the same plugin.
 func TestInstallPlanRefusesAnAlreadyDeclaredIdentity(t *testing.T) {
-	input, verification := installFixture(t)
+	input, verification, _ := installFixture(t)
 	// Add the incoming plugin to the catalog under the same id.
 	declared := *verification.Definition
 	input.Plugins = append(input.Plugins, declared)

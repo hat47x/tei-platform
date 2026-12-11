@@ -108,7 +108,7 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // so `tei validate` checks it against the reference data. The new digest was
 // measured by this test with only that declaration and example added and the
 // reference golden regenerated; the previous one is historical.
-const referenceLoadFingerprintOnOriginMain = "3c74f2d553649e82c7ca3ba01a81e7cc747e85bd93f1f8040c6df5b014ff2142"
+const referenceLoadFingerprintOnOriginMain = "dc6010c06f0a68eae4a1e771aee94465d0282fed060d89277369006e84519ebb"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

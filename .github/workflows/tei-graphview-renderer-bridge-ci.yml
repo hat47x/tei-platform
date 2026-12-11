@@ -1,0 +1,131 @@
+name: TEI 図法・配置の実レンダラ受入
+
+# layout が決めた点を、実 TypeScript レンダラ（reference/tei-studio-graph/graph.ts）が
+# 同じ座標で描くことの検収である。受入れ（ドキュメントが通る）と描画（点が変わらない）は
+# 別の主張で、後者が崩れると宣言駆動配置（geo/timeline）の点が宣言値を答えなくなる。
+# 二段で確かめる: node 上で実モジュールを走らせる段（renormalize が値を保つか）と、
+# 実 Chromium に mount して SVG の座標を読む段（mount が動かさないか）。
+# node / python / Chromium の不在で SKIP になった実行は成功とみなさない。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-graphview-renderer-bridge-ci.yml'
+      - 'internal/graphview/**'
+      - 'reference/tei-studio-graph/graph.ts'
+      - 'reference/tei-studio-graph/placement-browser.py'
+      - 'reference/tei-studio-graph/placement-coordinates.mjs'
+      - 'reference/tei-studio-graph/renderer-bridge.mjs'
+      # The job runs go test ./cmd/tei, so the package's directory must be in the
+      # filter: a change to the CLI alone must start this job too.
+      - 'cmd/tei/**'
+      - 'internal/operations/graph_projection.go'
+      - 'reference/workspace/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-graphview-renderer-bridge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  renderer-bridge:
+    name: layout が決めた座標を実レンダラが同じ値で描く
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the exact PR merge HEAD
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Install isolated TypeScript compiler
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/tei-placement-ts" --no-audit --no-fund \
+            typescript@5.9.3
+          test -s "$RUNNER_TEMP/tei-placement-ts/node_modules/typescript/bin/tsc"
+
+      - name: Install isolated Python Playwright and Chromium
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/tei-placement-pw"
+          "$RUNNER_TEMP/tei-placement-pw/bin/pip" install --disable-pip-version-check \
+            playwright==1.57.0
+          "$RUNNER_TEMP/tei-placement-pw/bin/python" -m playwright install --with-deps chromium
+
+      - name: Record the renderer and browser revision this run read
+        run: |
+          set -euo pipefail
+          git log -1 --format='HEAD=%H'
+          git hash-object reference/tei-studio-graph/graph.ts
+          node --version
+          "$RUNNER_TEMP/tei-placement-pw/bin/python" -c \
+            'from playwright.sync_api import sync_playwright; print("playwright import ok", sync_playwright().start().chromium.launch(headless=True).version)'
+
+      - name: Node bridge - the module keeps every layout's points
+        run: |
+          set -euo pipefail
+          go test ./internal/graphview/ -count=1 -run 'TestTheRenderer' -v 2>&1 | tee "$RUNNER_TEMP/node-bridge.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/node-bridge.log"; then
+            echo "the node bridge skipped; a skip is not a pass" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredGeoPoints' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredInstants' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/geo' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/timeline' "$RUNNER_TEMP/node-bridge.log"
+
+      - name: Real Chromium - the mount keeps every layout's points
+        env:
+          TEI_PYTHON: ${{ runner.temp }}/tei-placement-pw/bin/python
+          TEI_TSC: ${{ runner.temp }}/tei-placement-ts/node_modules/.bin/tsc
+        run: |
+          set -euo pipefail
+          go test ./internal/graphview/ -count=1 -run 'TestTheRealBrowserDraws' -v 2>&1 | tee "$RUNNER_TEMP/browser-bridge.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/browser-bridge.log"; then
+            echo "the real-browser check skipped; a skip is not a pass" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints' "$RUNNER_TEMP/browser-bridge.log"
+          # The real reference Workspace carries 81 subjects; the fixture checks
+          # cannot see a layout that drops its eightieth node.
+          go test ./cmd/tei/ -count=1 -run 'TestTheRealWorkspace' -v 2>&1 | tee "$RUNNER_TEMP/real-workspace.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/real-workspace.log"; then
+            echo "the real-workspace screen check skipped; a skip is not a pass" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestTheRealWorkspaceIsDrawnAtThePlacedPoints' "$RUNNER_TEMP/real-workspace.log"
+          for figure in network hierarchy matrix table sequence flow state map time-series; do
+            grep -q -- "--- PASS: TestTheRealWorkspaceIsDrawnAtThePlacedPoints/$figure" "$RUNNER_TEMP/real-workspace.log"
+          done
+          grep -q -- '--- PASS: TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints' "$RUNNER_TEMP/real-workspace.log"
+          for pair in 'map+geo' 'time-series+timeline'; do
+            grep -q -- "--- PASS: TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/$pair" "$RUNNER_TEMP/real-workspace.log"
+          done
+          for layout in grid layered radial sequence geo timeline; do
+            grep -q -- "--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/$layout" "$RUNNER_TEMP/browser-bridge.log"
+          done
+
+      - name: gofmt and vet the package the checks read
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/graphview)"
+          go vet ./internal/graphview/

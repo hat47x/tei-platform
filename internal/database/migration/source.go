@@ -32,6 +32,14 @@ func RenderSource(definition Definition) (string, error) {
 		fmt.Fprintf(&b, "    parent %s\n", parent)
 	}
 	fmt.Fprintf(&b, "    recovery %s\n", definition.Recovery)
+	// The observation the version was planned against. The apply compares it
+	// with the database just before running the version, so a database that
+	// changed since the plan was written stops the version instead of running
+	// against a schema the plan did not see. A version a person wrote by hand
+	// carries no based-on, and the apply skips the drift check for it.
+	if definition.BasedOnActualFingerprint != "" {
+		fmt.Fprintf(&b, "    based-on %q\n", definition.BasedOnActualFingerprint)
+	}
 
 	// One `schema sql <provider>` block carries the plan's statements. A plan
 	// derives statements from a diff, so they are schema statements; a
@@ -72,6 +80,11 @@ func RenderSource(definition Definition) (string, error) {
 			case kind == StepVerify && strings.HasPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix):
 				fmt.Fprintf(&b, "    %s sql %s expect %s {\n", step.Kind, step.SQL.Provider,
 					strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix)))
+			case kind == StepVerify && IsViolationRowsDeclaration(step.Description):
+				// The violation-rows declaration is rendered as itself, so a
+				// declaration that round-trips through RenderSource keeps
+				// saying which question its SQL answers.
+				fmt.Fprintf(&b, "    %s sql %s %s {\n", step.Kind, step.SQL.Provider, ViolationRowsDeclaration)
 			default:
 				fmt.Fprintf(&b, "    %s sql %s {\n", step.Kind, step.SQL.Provider)
 			}

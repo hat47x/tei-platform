@@ -40,8 +40,11 @@ type Runner interface {
 }
 
 // Executor selects one callable realization and performs it through the runner.
+// Form scopes selection when a binding has chosen an execution form. An empty
+// Form retains the unbound caller's requirement for a unique callable.
 type Executor struct {
 	Provider     environment.DatabaseProvider
+	Form         realization.DBExecutionForm
 	Realizations []realization.ContractQueryCallableRealization
 	Runner       Runner
 }
@@ -123,6 +126,9 @@ func (e Executor) resolveRealization(target realization.ContractQueryTarget) (re
 	for i := range e.Realizations {
 		candidate := e.Realizations[i]
 		if candidate.Provider != e.Provider || candidate.Target != target {
+			continue
+		}
+		if e.Form != "" && candidate.Form != e.Form {
 			continue
 		}
 		if matched != nil {
