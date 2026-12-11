@@ -98,6 +98,10 @@ func compositionRawResult() sqlquery.RawExecution {
 
 func TestComposeContractQueryExecutorSelectsEachDeclaredForm(t *testing.T) {
 	world := compositionWorld()
+	procedure := world.ContractQueryCallableRealizations[0]
+	procedure.Form = realization.DBExecutionFormStoredProcedure
+	procedure.Callable.Name = "read_customer"
+	world.ContractQueryCallableRealizations = append(world.ContractQueryCallableRealizations, procedure)
 	contract := compositionContract()
 
 	// Native SQL is the default form; the composed executor runs the declared
@@ -133,7 +137,7 @@ func TestComposeContractQueryExecutorSelectsEachDeclaredForm(t *testing.T) {
 		t.Fatalf("callable composed executor failed: %v", err)
 	}
 	wantCall := `SELECT * FROM "customer_api"."find_customer"("customer_id" => :customer_id)`
-	if callableRunner.source != wantCall {
+	if callableRunner.calls != 1 || callableRunner.source != wantCall {
 		t.Fatalf("rendered call text changed:\n got: %s\nwant: %s", callableRunner.source, wantCall)
 	}
 	if callableRunner.parameters["customer_id"] != int64(42) {

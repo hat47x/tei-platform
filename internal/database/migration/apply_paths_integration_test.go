@@ -10,22 +10,10 @@ import (
 	"tei/internal/environment"
 )
 
-// The two apply paths take different halves of a declared migration, and the
-// split has to be stated rather than discovered by a caller that runs the wrong
-// one:
-//
-//   - ApplyDeclaredSteps (main) runs every SQL step of the declaration in one
-//     transaction, data and verify alike, and records the application in the
-//     migration history.
-//   - ApplyDataSteps runs data steps statement by statement and checks verify
-//     steps against their declared expectation, reporting what ran and what was
-//     refused.
-//
-// A verify step declares `expect <count>`. ApplyDeclaredSteps passes the SQL
-// through as authored, so the expectation is not checked there. The caller that
-// wants the expectation checked must use ApplyDataSteps for the verify steps.
-// These tests pin that split so a future edit to either path cannot silently
-// change which boundary checks what.
+// ApplyDeclaredSteps only forwards SQL to an executor; it has no query
+// callback or history writer. ApplyDataSteps and the PostgreSQL CLI's
+// ApplyDeclaredStepsInLockedTransaction both check declared counts.
+// TestDeclaredVerifyBeforeRecording covers the latter with real PostgreSQL.
 func TestDeclaredApplyRunsDataAndVerifyAlike(t *testing.T) {
 	definition := migration.Definition{
 		ID:       "20261209_001",
@@ -89,7 +77,7 @@ func TestApplyDataStepsChecksTheExpectationDeclaredApplyDoesNot(t *testing.T) {
 	}
 
 	// ApplyDataSteps reads the measured number and compares it with the
-	// declaration. Measured 2 against `expect 0` fails here and only here.
+	// declaration. Measured 2 against `expect 0` fails when the measured count is available.
 	_, err := migration.ApplyDataSteps(context.Background(), definition, environment.ProviderPostgres,
 		nil,
 		func(context.Context, string) (int64, error) { return 2, nil })

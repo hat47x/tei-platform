@@ -51,7 +51,7 @@
 | 段階 | この群での意味 | 現在 |
 | --- | --- | --- |
 | R0 | 群の参照実装だけがあり、generic Contractは無い | PR #8085の修正前（R1/R2実装で置き換え済み） |
-| R1 | 既存のPlugin宣言・Environment選択・`serve` schemaから、generic Contract/Provider候補を一方向projectionする。projection元fingerprintを保持し、Source変更でstaleにする | **実装済み（`capability-candidate`）。fingerprintはsurface-description限定で、Contract meaningの完全な指紋とstale判定は未確立** |
+| R1 | 既存のPlugin宣言・Environment選択・`serve` schemaから、generic Contract/Provider候補を一方向projectionする。projection元fingerprintを保持し、Source変更でstaleにする | **実装済み（`capability-candidate`）。`projectionSource`に宣言fingerprintを返し、保存済み候補との比較でstale判定が可能。surface-description限定のfingerprintとContract meaningの完全な指紋は未確立** |
 | R2 | generic dispatch planを参照輸送で運び、identityのecho・drift検出を行う（Authorityは既存のまま） | **実装済み（`invoke`の参照輸送。payload digestは送信bytesを覆い、operation結合・非主張比較・未知field拒否を含む。Authorityなし）** |
 | P1 | production dispatch planとConformance Evidenceが成立し、Ownerがtool-scopeの接続を受理する | 未実装・Owner判断 |
 

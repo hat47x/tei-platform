@@ -359,6 +359,10 @@ go run ./cmd/tei recipes \
 
 `reference/workspace` の `order_entry` では、`sales.order` と `sales.order_line` が `usable` になり、`order_entry.submit_order`（Capabilityが効果を宣言していないcommand）が `capability-without-effect` として `unreached` に現れます。
 
+`-application` を付けない**Workspace 全体**の読みでは、この Workspace は未解決3件・提案2件・衝突2件を返します（実測 2026-12-11、規則v7）。rank 1 の提案は `customer.customer` の persistence（where: `master_data`）で、`order_entry` と `repair_intake` の**二つの Application の宣言を同時に**解消します。
+
+その提案が名指す宣言を一枚（`databases/master-data/persistence/customer.tei`）足すと、読みは次のように変わります — 構成 2→4、未解決 3→1、提案 2→1、`customer.customer` が二つの Application で `usable`（各 `list`・`read`）。**衝突2件は報告のままで、宣言は衝突を選ばない**。実測の記録は[手順書が使う Workspace で、一つの宣言が何を買うかの実測](../plan/evidence/RECIPES_JOURNEY_WORKSPACE_DELTA_2026-12-11/README.md)にあります。宣言を足す操作（Recipeの適用）は本投影の担当ではありません。
+
 設計と境界の詳細は [標準Recipeの構成状態](../plan/design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) を参照してください。
 ## 4. 入力元索引で定義元を確認する
 
@@ -415,6 +419,25 @@ go run ./cmd/tei plugin-runtime-plan \
 `plugin-lock`は結果をJSON envelopeで返します。`-plugin-lock`は、その envelope をそのまま受け付けます（内側の`result`だけを渡しても同じ結果になります）。`-environment production`を指定したLockはproductionだけを対象とし、別の環境には使えません。この指定を省略した従来の操作は全環境のLockを作ります。どちらの場合もWorkspace全体の検証は省略されず、Lockの作成・選択は実行権限や成果物バイト列の検証ではありません。
 
 リポジトリに保存した参照用プラグインの実装固定情報についても、作業領域から再生成して一致することを自動検査で確認しています。
+
+Workspaceに全環境のLockを保存するには、`plugin-lock` に `-out <workspace>/.tei/plugin-lock.json` を指定します。更新中は同じWorkspaceへの別の更新が拒否されます。まず先行する更新が終わってから再試行してください。
+
+更新処理が異常終了して `.tei/.plugin-lock-update` が残った場合は、そのWorkspaceに対する更新処理がすべて終了していることを確認します。予約内に作業途中の `.tei/.plugin-lock-update/plugin-lock.json` があれば削除し、空になった `.tei/.plugin-lock-update` を削除してから同じコマンドを再試行してください。直前に保存された `.tei/plugin-lock.json` はそのまま使います。
+
+### コード生成に使う実行物を固定する
+
+`-pin-generator`を付けた`plugin-lock -out`は、指定した生成器の実行物をOSとCPUアーキテクチャの組み合わせごとに登録します。このとき、Workspaceの全環境でRuntimeが使うプラグインを原文から選び直します。選択したプラグインの版や定義、成果物が変わると、以前のビルド計画の指紋は引き継ぎません。登録後は`.tei/plugin-lock.json`の差分を確認し、意図した変更だけが含まれていることを確かめてください。
+
+Linuxでは、ビルド済みの同じ `tei` 実行物でピンの登録と生成を行います。以下は、手元の `./workspace` で Go の生成器を固定する例です。
+
+```bash
+tei plugin-lock -workspace ./workspace -out ./workspace/.tei/plugin-lock.json -pin-generator go
+tei target -target go -workspace ./workspace -out ./generated-go
+```
+
+C99では両方のコマンドで `go` の代わりに `c` を指定します。生成時に一致した実行物のピンは、出力先の `input-record.json` の `externalInputs` に記録されます。実行物の照合が必須の発行では、CIで期待するピンがこの記録に入っていることまで確認します。
+
+共有Workspaceでピンを登録する前に、Runtime計画を読むCLIと、生成前にピンを照合するCLIの両方を更新してください。C99で試作用の `-generator-lock` を利用している場合は、信頼済みの実行物を共有ロックに登録し、共有ロックによる生成と記録を確認してから、定常手順を共有ロックへ切り替えます。
 
 ## 6. 配備の参照経路
 

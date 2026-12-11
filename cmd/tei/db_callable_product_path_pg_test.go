@@ -105,6 +105,14 @@ $$`
 	if err := os.WriteFile(filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order-function.tei"), []byte(callableRealization), 0o644); err != nil {
 		t.Fatalf("cannot write the callable realization: %v", err)
 	}
+	// An additional procedure declaration for this Query must not displace the
+	// explicit database-function binding. The procedure is deliberately not
+	// installed: this read path must never attempt to execute it.
+	procedureRealization := strings.Replace(callableRealization, "contract-query-database-function-realization", "contract-query-stored-procedure-realization", 1)
+	procedureRealization = strings.Replace(procedureRealization, "function postgres \"public.find_order_lines\"", "procedure postgres \"public.read_order_lines\"", 1)
+	if err := os.WriteFile(filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order-procedure.tei"), []byte(procedureRealization), 0o644); err != nil {
+		t.Fatalf("cannot write the procedure declaration: %v", err)
+	}
 	bindingPath := filepath.Join(root, "environments", "development", "contract-query-executors", "order-line-find-by-order.tei")
 	binding, err := os.ReadFile(bindingPath)
 	if err != nil {

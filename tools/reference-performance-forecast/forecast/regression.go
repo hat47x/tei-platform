@@ -199,6 +199,7 @@ func AggregateReceipts(receipts []spec.Receipt) ([]TrainObservation, error) {
 		runIDs      []string
 	}
 	groups := map[string]*group{}
+	groupByFingerprint := map[string]string{}
 	order := []string{}
 	runIDs := map[string]bool{}
 	var environment string
@@ -234,6 +235,13 @@ func AggregateReceipts(receipts []spec.Receipt) ([]TrainObservation, error) {
 		}
 		g, ok := groups[r.ProfileID]
 		if !ok {
+			// A differently-named profile with the same declared workload
+			// fingerprint is the same workload: merge instead of treating it
+			// as a fresh group (which would let CV folds leak copies).
+			if existing, same := groupByFingerprint[fingerprint]; same && existing != r.ProfileID {
+				return nil, fmt.Errorf("profiles %s and %s declare the same workload fingerprint; use one profile id per workload (fold leakage otherwise)", existing, r.ProfileID)
+			}
+			groupByFingerprint[fingerprint] = r.ProfileID
 			g = &group{workload: &w, fingerprint: fingerprint, measured: measured, values: map[string][]float64{}, first: r.ReceivedAt}
 			groups[r.ProfileID] = g
 			order = append(order, r.ProfileID)

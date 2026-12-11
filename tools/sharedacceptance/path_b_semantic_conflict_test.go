@@ -187,6 +187,36 @@ func pathBApplyRegulationAmendment(t *testing.T, ws string) {
 	replaceInFileForPathB(t, app, map[string]string{
 		"uses validation governance.exception.valid_from_not_after_valid_to\n": "",
 	})
+
+	// The evaluation-time rules introduced for #8221 read valid_to as a
+	// calendar day too, so the amendment's blast radius spans them: the two
+	// rules, their example tables and the decision table's derives that names
+	// them go with the declaration they compared.
+	replaceInFileForPathB(t, rules, map[string]string{
+		"rule governance.exception.valid_from_not_after_evaluated_on:\n" +
+			"  governance.exception.valid_from is not after governance.exception.evaluated_on\n": "",
+		"rule governance.exception.evaluated_on_not_after_valid_to:\n" +
+			"  governance.exception.evaluated_on is not after governance.exception.valid_to\n": "",
+		"<!-- tei: example of governance.exception -->\n" +
+			"| validFrom | evaluatedOn | governance.exception.valid_from_not_after_evaluated_on |\n" +
+			"| --- | --- | --- |\n" +
+			"| 2026-04-01 | 2026-05-01 | satisfied |\n" +
+			"| 2026-04-01 | 2026-04-01 | satisfied |\n" +
+			"| 2026-05-02 | 2026-05-01 | not-satisfied |\n" +
+			"| 2026-04-01 |  | undecided |\n": "",
+		"<!-- tei: example of governance.exception -->\n" +
+			"| evaluatedOn | validTo | governance.exception.evaluated_on_not_after_valid_to |\n" +
+			"| --- | --- | --- |\n" +
+			"| 2026-05-01 | 2026-06-30 | satisfied |\n" +
+			"| 2026-06-30 | 2026-06-30 | satisfied |\n" +
+			"| 2026-07-01 | 2026-06-30 | not-satisfied |\n" +
+			"|  | 2026-06-30 | undecided |\n": "",
+	})
+	coverage := filepath.Join(ws, "semantic", "governance", "exception-coverage.tei.md")
+	replaceInFileForPathB(t, coverage, map[string]string{
+		" derives exception_in_period from governance.exception.valid_from_not_after_evaluated_on" +
+			" governance.exception.evaluated_on_not_after_valid_to": "",
+	})
 }
 
 // pathBAddRule applies branch B: a new not-after rule between two attributes

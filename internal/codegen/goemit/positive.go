@@ -23,6 +23,12 @@ func positiveFile(packageName string, rule Rule, names ruleNames) ([]byte, error
 	if rule.DisplayName != "" {
 		ruleName = fmt.Sprintf("「%s」（%s）", rule.DisplayName, v.ID)
 	}
+	comparison := token.GTR
+	condition := "0 より大きい"
+	if rule.NonNegative {
+		comparison = token.GEQ
+		condition = "0 以上"
+	}
 	value := func() *ast.Ident { return ast.NewIdent(names.Parameter) }
 	parameters := func() *ast.FieldList {
 		return &ast.FieldList{List: []*ast.Field{{
@@ -40,14 +46,14 @@ func positiveFile(packageName string, rule Rule, names ruleNames) ([]byte, error
 	decision := &ast.FuncDecl{
 		Doc: docComment(
 			fmt.Sprintf("%s は、規則%sの判定です。", names.Decision, ruleName),
-			fmt.Sprintf("%s が 0 より大きいとき true を返します。", names.Parameter),
+			fmt.Sprintf("%s が %sとき true を返します。", names.Parameter, condition),
 			fmt.Sprintf("値がないときの扱いは %s にあります。", names.Check),
 		),
 		Name: ast.NewIdent(names.Decision),
 		Type: &ast.FuncType{Params: parameters(), Results: results("bool")},
 		Body: returns(&ast.BinaryExpr{
 			X:  &ast.CallExpr{Fun: &ast.SelectorExpr{X: value(), Sel: ast.NewIdent("Sign")}},
-			Op: token.GTR,
+			Op: comparison,
 			Y:  &ast.BasicLit{Kind: token.INT, Value: "0"},
 		}),
 	}
@@ -55,7 +61,7 @@ func positiveFile(packageName string, rule Rule, names ruleNames) ([]byte, error
 		Doc: docComment(
 			fmt.Sprintf("%s は、規則%sを確かめます。", names.Check, ruleName),
 			fmt.Sprintf("%s には属性 %s の値を渡します。", names.Parameter, v.Attribute),
-			"値がない（nil）ときは Undecided、0 より大きいときは Satisfied、それ以外は NotSatisfied を返します。",
+			fmt.Sprintf("値がない（nil）ときは Undecided、%sときは Satisfied、それ以外は NotSatisfied を返します。", condition),
 		),
 		Name: ast.NewIdent(names.Check),
 		Type: &ast.FuncType{Params: parameters(), Results: results("Result")},

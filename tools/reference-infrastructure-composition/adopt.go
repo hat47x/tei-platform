@@ -52,6 +52,19 @@ type adoptionDraft struct {
 	AuthorityLimits []string           `json:"authorityLimits"`
 }
 
+// observationContentDigest digests the canonical JSON of the asset list with
+// IDs sorted, so two observations that read the same assets in a different
+// document order count as the same content, and a different asset set does
+// not.
+func observationContentDigest(observation Observation) (string, error) {
+	ids := make([]string, 0, len(observation.Assets))
+	for _, asset := range observation.Assets {
+		ids = append(ids, asset.ID+"\x1f"+asset.Type+"\x1f"+asset.Category)
+	}
+	sort.Strings(ids)
+	return digestBytes([]byte(strings.Join(ids, "\x1e"))), nil
+}
+
 // Adopt builds a draft from imported observations. It unions the categories the
 // importers already mapped, keeps every candidate ID, and refuses an unknown
 // target. It does not derive requirements, choose a placement service, infer
@@ -78,6 +91,7 @@ func Adopt(observations []Observation, target string) (adoptionDraft, error) {
 	}
 	type sourceKey struct{ format, sha string }
 	seenSources := map[sourceKey]int{}
+	seenContent := map[string]string{}
 	candidatesByCategory := map[string]map[string]bool{}
 	unresolvedCodes := map[string]bool{}
 	for _, observation := range observations {
@@ -88,6 +102,22 @@ func Adopt(observations []Observation, target string) (adoptionDraft, error) {
 			return adoptionDraft{}, refuse("ADOPT_OBSERVATION_UNREADABLE", "observation has no format")
 		}
 		key := sourceKey{format: observation.Format, sha: observation.Source.SHA256}
+		contentDigest, contentErr := observationContentDigest(observation)
+		if contentErr != nil {
+			return adoptionDraft{}, contentErr
+		}
+		contentKey := key.format + "|" + key.sha
+		if previousContent, contentSeen := seenContent[contentKey]; contentSeen {
+			// The same source pin must describe the same assets: a different
+			// asset set under one digest is inconsistent input, not a
+			// first-wins ordering choice.
+			if previousContent != contentDigest {
+				return adoptionDraft{}, refuse("ADOPT_OBSERVATION_CONTENT_CONFLICT",
+					"observations with the same format and digest report different asset content")
+			}
+		} else {
+			seenContent[contentKey] = contentDigest
+		}
 		if previous, seen := seenSources[key]; seen {
 			// The same source pin must describe the same observation; a
 			// different asset count means the input is inconsistent.
