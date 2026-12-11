@@ -3,7 +3,9 @@ name: TEI 図法・配置の実レンダラ受入
 # layout が決めた点を、実 TypeScript レンダラ（reference/tei-studio-graph/graph.ts）が
 # 同じ座標で描くことの検収である。受入れ（ドキュメントが通る）と描画（点が変わらない）は
 # 別の主張で、後者が崩れると宣言駆動配置（geo/timeline）の点が宣言値を答えなくなる。
-# node 不在で SKIP になった実行は成功とみなさない（下の grep が SKIP を失敗にする）。
+# 二段で確かめる: node 上で実モジュールを走らせる段（renormalize が値を保つか）と、
+# 実 Chromium に mount して SVG の座標を読む段（mount が動かさないか）。
+# node / python / Chromium の不在で SKIP になった実行は成功とみなさない。
 on:
   pull_request:
     branches: [main]
@@ -12,6 +14,7 @@ on:
       - '.github/workflows/tei-graphview-renderer-bridge-ci.yml'
       - 'internal/graphview/**'
       - 'reference/tei-studio-graph/graph.ts'
+      - 'reference/tei-studio-graph/placement-browser.py'
       - 'reference/tei-studio-graph/placement-coordinates.mjs'
       - 'reference/tei-studio-graph/renderer-bridge.mjs'
       - 'go.mod'
@@ -28,7 +31,7 @@ jobs:
   renderer-bridge:
     name: layout が決めた座標を実レンダラが同じ値で描く
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout the exact PR merge HEAD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -47,32 +50,61 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Record the renderer revision this run read
+      - name: Install isolated TypeScript compiler
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/tei-placement-ts" --no-audit --no-fund \
+            typescript@5.9.3
+          test -s "$RUNNER_TEMP/tei-placement-ts/node_modules/typescript/bin/tsc"
+
+      - name: Install isolated Python Playwright and Chromium
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/tei-placement-pw"
+          "$RUNNER_TEMP/tei-placement-pw/bin/pip" install --disable-pip-version-check \
+            playwright==1.57.0
+          "$RUNNER_TEMP/tei-placement-pw/bin/python" -m playwright install --with-deps chromium
+
+      - name: Record the renderer and browser revision this run read
         run: |
           set -euo pipefail
           git log -1 --format='HEAD=%H'
           git hash-object reference/tei-studio-graph/graph.ts
           node --version
+          "$RUNNER_TEMP/tei-placement-pw/bin/python" -c \
+            'from playwright.sync_api import sync_playwright; print("playwright import ok", sync_playwright().start().chromium.launch(headless=True).version)'
 
-      - name: Every layout's points survive the real renderer
+      - name: Node bridge - the module keeps every layout's points
         run: |
           set -euo pipefail
-          go test ./internal/graphview/ -count=1 -run 'TestTheRenderer' -v 2>&1 | tee "$RUNNER_TEMP/renderer-bridge.log"
-          # A skip is not a pass: the bridge needs node, and this job installed it,
-          # so any SKIP means the check did not run.
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/renderer-bridge.log"; then
-            echo "the renderer bridge skipped; a skip is not a pass" >&2
+          go test ./internal/graphview/ -count=1 -run 'TestTheRenderer' -v 2>&1 | tee "$RUNNER_TEMP/node-bridge.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/node-bridge.log"; then
+            echo "the node bridge skipped; a skip is not a pass" >&2
             exit 1
           fi
-          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates' "$RUNNER_TEMP/renderer-bridge.log"
-          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredGeoPoints' "$RUNNER_TEMP/renderer-bridge.log"
-          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredInstants' "$RUNNER_TEMP/renderer-bridge.log"
-          # The per-layout sub-runs are the acceptance of every layout in the closed
-          # set; a layout that stopped being exercised would leave the check green.
-          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/geo' "$RUNNER_TEMP/renderer-bridge.log"
-          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/timeline' "$RUNNER_TEMP/renderer-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredGeoPoints' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsTheDeclaredInstants' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/geo' "$RUNNER_TEMP/node-bridge.log"
+          grep -q -- '--- PASS: TestTheRendererKeepsEveryLayoutsCoordinates/timeline' "$RUNNER_TEMP/node-bridge.log"
 
-      - name: gofmt and vet the package the check reads
+      - name: Real Chromium - the mount keeps every layout's points
+        env:
+          TEI_PYTHON: ${{ runner.temp }}/tei-placement-pw/bin/python
+          TEI_TSC: ${{ runner.temp }}/tei-placement-ts/node_modules/.bin/tsc
+        run: |
+          set -euo pipefail
+          go test ./internal/graphview/ -count=1 -run 'TestTheRealBrowserDraws' -v 2>&1 | tee "$RUNNER_TEMP/browser-bridge.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/browser-bridge.log"; then
+            echo "the real-browser check skipped; a skip is not a pass" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints' "$RUNNER_TEMP/browser-bridge.log"
+          for layout in grid layered radial sequence geo timeline; do
+            grep -q -- "--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/$layout" "$RUNNER_TEMP/browser-bridge.log"
+          done
+
+      - name: gofmt and vet the package the checks read
         run: |
           set -euo pipefail
           test -z "$(gofmt -l internal/graphview)"
