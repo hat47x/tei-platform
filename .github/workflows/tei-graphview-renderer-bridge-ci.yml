@@ -153,7 +153,11 @@ jobs:
             'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/time-series+timeline'
           )
           for name in "${required[@]}"; do
-            grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+            # -F, not -E: a subtest name can carry a regex metacharacter (map+geo,
+            # time-series+timeline), and an ERE would read + as one-or-more and
+            # never match the literal row. The trailing " (" keeps a name from
+            # matching a longer name that starts with it.
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
           done
 
       - name: gofmt and vet the package the checks read
