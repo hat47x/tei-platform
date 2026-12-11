@@ -115,7 +115,7 @@ func (c Catalog) ReissueLockScoped(envs []environment.Environment, previous Lock
 
 // UpdateRuntimeLockScoped replaces the Runtime resolution of a valid lock while
 // retaining its generation pins and optional extensions.
-func (c Catalog) UpdateRuntimeLockScoped(envs []environment.Environment, previous Lock) (Lock, error) {
+func UpdateRuntimeLockScoped(c Catalog, envs []environment.Environment, previous Lock) (Lock, error) {
 	if err := validatePluginLock(previous); err != nil {
 		return Lock{}, err
 	}

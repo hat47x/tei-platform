@@ -59,7 +59,7 @@ func TestScopedRuntimeUpdateKeepsOnlyMatchingBuildEvidence(t *testing.T) {
 	}
 	changedPlugin := catalog.Plugins[0].ID
 	catalog.Plugins[0].Artifact.Digest = "sha256:" + strings.Repeat("3", 64)
-	got, err := catalog.UpdateRuntimeLockScoped([]environment.Environment{env}, previous)
+	got, err := plugin.UpdateRuntimeLockScoped(catalog, []environment.Environment{env}, previous)
 	if err != nil {
 		t.Fatal(err)
 	}

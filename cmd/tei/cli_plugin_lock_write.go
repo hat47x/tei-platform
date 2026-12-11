@@ -119,7 +119,7 @@ func writeWorkspacePluginLock(root *os.Root, previous []byte, catalog plugin.Cat
 		if err != nil {
 			return plugin.Lock{}, &plugin.InvalidLockError{Message: err.Error()}
 		}
-		updated, err = catalog.UpdateRuntimeLockScoped(environments, existing)
+		updated, err = plugin.UpdateRuntimeLockScoped(catalog, environments, existing)
 	}
 	if err != nil {
 		return plugin.Lock{}, err
