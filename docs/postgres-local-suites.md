@@ -157,13 +157,7 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 ### 4.3.1 二回目の変更（既存規則の書換え）を手元で通す
 
-使い捨てサーバーの用意からE2Eの実行までの手順は、[二回目の変更のローカル再実行](postgres-local-second-change.md)に分けて書いた。要点:
-
-- ポートは、別のセッションが使っていないものを選ぶ（55433はWSL2のポート転送が握っていることがあり、その状態では外のサーバーに届かない）。
-- `tei_destination_order_e2e` と `tei_three_element_e2e` の2つのDBを作る。
-- `TEI_WEB_READ_PG_DSN`・`TEI_WEB_READ_PG_CONFIRM_ISOLATED`・`TEI_VIEW_PG_DSN` と、xtea採用試験の `TEI_ADOPTION_EXAMPLE_PG_DSN`・`TEI_ADOPTION_EXAMPLE_PG_CONFIRM_ISOLATED` を揃える。
-- `TEI_VIEW_PG_DSN` を忘れると、手順書 step 2 の `./tei view` が `TEI_VIEW_PG_DSN must be set outside the Workspace` で止まる。
-- **SKIP は合格ではない。** `--run` に名指した試験の `--- PASS` を必ず確認する。
+[Linux／WSLでの再実行手順](postgres-local-second-change.md)では使い捨ての `tei_destination_order_e2e` を用意し、初回の規則追加後と書換え後にアプリを生成する。親試験に加え、実Chromeで検査した `generated-before` と `generated-after` の合格を確認する。Windows版のGoでは手順全体がスキップされる。
 
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
 
