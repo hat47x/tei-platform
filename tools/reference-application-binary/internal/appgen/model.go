@@ -61,6 +61,10 @@ type MigrationView struct {
 	HasExpect   bool
 	Checksum    string
 	Tables      []string
+	// TableColumns lists the columns each declared table has, so the generated
+	// migrate can compare the real schema with what the schema step declares
+	// instead of only checking the table exists.
+	TableColumns []TableColumns
 	// MixedDialects reports that the steps declare more than one dialect, so
 	// no single database can apply them.
 	MixedDialects bool
@@ -202,19 +206,20 @@ func migrationViews(migrations []*teiparse.Migration) []MigrationView {
 		}
 		expectCount, hasExpect := expectedRowsOf(m.VerifyExpectation)
 		v := MigrationView{
-			ID:          m.ID,
-			Database:    m.Database,
-			SchemaSQL:   m.SchemaSQL,
-			DataSQL:     m.DataSQL,
-			VerifySQL:   m.VerifySQL,
-			HasSchema:   strings.TrimSpace(m.SchemaSQL) != "",
-			HasData:     strings.TrimSpace(m.DataSQL) != "",
-			HasVerify:   strings.TrimSpace(m.VerifySQL) != "",
-			ExpectCount: expectCount,
-			HasExpect:   hasExpect,
-			Dialect:     effectiveDialect(m),
-			Checksum:    migrationChecksum(m),
-			Tables:      tablesCreatedBy(m.SchemaSQL),
+			ID:           m.ID,
+			Database:     m.Database,
+			SchemaSQL:    m.SchemaSQL,
+			DataSQL:      m.DataSQL,
+			VerifySQL:    m.VerifySQL,
+			HasSchema:    strings.TrimSpace(m.SchemaSQL) != "",
+			HasData:      strings.TrimSpace(m.DataSQL) != "",
+			HasVerify:    strings.TrimSpace(m.VerifySQL) != "",
+			ExpectCount:  expectCount,
+			HasExpect:    hasExpect,
+			Dialect:      effectiveDialect(m),
+			Checksum:     migrationChecksum(m),
+			Tables:       tablesCreatedBy(m.SchemaSQL),
+			TableColumns: tableColumnsCreatedBy(m.SchemaSQL),
 
 			MixedDialects: mixedDialects(m),
 		}
@@ -291,11 +296,9 @@ var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+("[
 func tablesCreatedBy(sql string) []string {
 	var tables []string
 	for _, match := range tableNamePattern.FindAllStringSubmatch(sql, -1) {
-		name := match[1]
-		if strings.HasPrefix(name, `"`) {
-			name = strings.Trim(name, `"`)
-		} else if at := strings.LastIndex(name, "."); at >= 0 {
-			name = name[at+1:]
+		name := unquoteName(match[1])
+		if at := strings.LastIndex(name, "."); at >= 0 {
+			name = unquoteName(name[at+1:])
 		}
 		if name != "" {
 			tables = append(tables, name)
