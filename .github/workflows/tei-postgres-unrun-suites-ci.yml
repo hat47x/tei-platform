@@ -37,6 +37,7 @@ on:
       - 'cmd/tei/cli_xtea_example_adoption_pg_test.go'
       - 'cmd/tei/cli_reference_relation_storage_pg_test.go'
       - 'cmd/tei/cli_saveunit_example_pg_test.go'
+      - 'cmd/tei/cli_identity_collision_pg_test.go'
       - 'cmd/tei/cli_migration_on_delete_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
