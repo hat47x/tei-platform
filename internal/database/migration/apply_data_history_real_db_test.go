@@ -33,6 +33,7 @@ const historyTableDDLTest = `CREATE TABLE IF NOT EXISTS public.tei_migration_his
 	"applied_at" text NOT NULL DEFAULT '',
 	"tool" text NOT NULL,
 	"description" text NOT NULL DEFAULT '',
+	"server_identity" text NOT NULL DEFAULT '',
 	PRIMARY KEY ("database", "id")
 )`
 
