@@ -197,6 +197,12 @@ tei self-build \
 **つまり、Lock に `authoring`・`target-contract`・`go-target`・`generators[]` の pin が在る場合、
 それらはこの CLI ではなく別の手順（または手書きの固定）が作ったものです。**
 **`plugin-lock` を走らせても、これらの pin は生まれません。**
+**さらに、これらの pin を読む側もテストからしか呼ばれません**（**`GenerateFromTransformSource` と
+`BuildLockedTransformTarget` の非テスト呼び出し元は0件、`LockedTransformGenerator` を組み立てるのも
+テスト1箇所だけです**）。**pin 入りの Lock は `transform_generator_lock_test.go` が
+`formatVersion 4` と `generators[]`・`generationInputs[]` をインライン JSON で組み立てて作っており、
+照合の拒否（`not in the lock`・`digest differs from the lock`・`target-contract input`・
+`authoring input`）もその試験が固定しています。**
 **そして `plugin-lock -out` の更新は、`formatVersion 4` の Lock なら生成pinと未知の最上位欄を保ったまま再発行します**（**私の実測**）。
 
 
