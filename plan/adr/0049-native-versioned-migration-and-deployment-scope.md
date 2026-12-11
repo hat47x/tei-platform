@@ -89,6 +89,34 @@ TEIの開発の一巡は、生成、build、DBの移行、開発サーバでの�
 - `-dsn`と`-confirm`は消します。
 - 破壊的かどうかの確認は決定3で行います。
 
+#### 検討案　インスタンスごとに移行用の資格情報を指定する
+
+同じ環境の東西に同名のDBがあると、DB名を照合しても東西を区別できません。そこで、各 `database-instance` の `migration-credential` で、その環境の `resource secret` のスコープを指定します。次の例では `-instance sales_core.west` を指定すると `west-secret` を経て `MIGRATION_WEST` だけを読みます。
+
+```tei
+environment development {
+    bundle tei.reference.providers ^1
+    database-instance sales_core.east {
+        definition sales_core
+        provider postgres
+        migration-credential east-secret
+    }
+    database-instance sales_core.west {
+        definition sales_core
+        provider postgres
+        migration-credential west-secret
+    }
+    resource secret east-secret -> vault.blue inject environment "MIGRATION_EAST" refresh live
+    resource secret west-secret -> vault.green inject environment "MIGRATION_WEST" refresh live
+}
+```
+
+- 同じ環境で移行用のスコープ、リソースID、注入先の変数をインスタンス間で共有すると検証エラーにします。明示したスコープが見つからない場合や、選んだ変数に値がない場合も接続しません。
+- 従来の参照例は、その環境に対象定義のインスタンスが1つだけあり、`database-credential` が `<環境ID>.<定義ID>.migration_credential` を指す場合に限り、指定を省略できます。
+- この試作は指定が曖昧なときに候補のIDを示し、秘密を読む前に止まります。上記のホストとポートの表示には、未選択の資格情報を読まずに接続情報を得る方法が必要です。運用者が東西の変数に逆の値を入れた場合の検出も別途検討します。
+
+[同名DBを持つ2台への移行試験](../../docs/postgres-local-suites.md)で、選んだ側だけに表と履歴が残ることを確認します。
+
 ### 6. 本ADRで決めること
 
 次の二つは、#7154の判断の更新3と4がADRに任せたものです。本ADRで決めます。決定3の指紋の欄の構文（`based-on "<指紋>"`の一行）も本ADRで決めたものです。

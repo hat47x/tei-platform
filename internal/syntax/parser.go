@@ -519,8 +519,18 @@ func (p *Parser) ParseEnvironment() (environment.Environment, error) {
 						return e, err
 					}
 					inst.Provider = environment.DatabaseProvider(v.Text)
+				case "migration-credential":
+					if inst.MigrationCredentialScope != "" {
+						return e, p.errAt(z, "duplicate migration-credential")
+					}
+					_, _ = p.next()
+					scope, err := p.expect(TokenIdent)
+					if err != nil {
+						return e, err
+					}
+					inst.MigrationCredentialScope = scope.Text
 				default:
-					return e, p.errAt(z, "expected definition or provider")
+					return e, p.errAt(z, "expected definition, provider or migration-credential")
 				}
 			}
 			e.Instances = append(e.Instances, inst)

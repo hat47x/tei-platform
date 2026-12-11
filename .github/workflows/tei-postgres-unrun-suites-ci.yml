@@ -102,6 +102,11 @@ on:
       - 'cmd/tei/cli_migration_apply_declared_test.go'
       - 'cmd/tei/cli_migration_connection_key.go'
       - 'cmd/tei/cli_migration_connection_key_test.go'
+      - 'cmd/tei/cli_migration_scope_test.go'
+      - 'internal/environment/model.go'
+      - 'internal/environment/migration_credential.go'
+      - 'internal/syntax/parser.go'
+      - 'internal/validation/validation.go'
       - 'cmd/tei/cli_migration_transaction_guard_test.go'
       - 'cmd/tei/cli_migration_verify_test.go'
       - 'reference/workspace/databases/sales-core/migrations/20260826_001/migration.tei'
@@ -259,6 +264,11 @@ on:
       - 'cmd/tei/cli_migration_apply_declared_test.go'
       - 'cmd/tei/cli_migration_connection_key.go'
       - 'cmd/tei/cli_migration_connection_key_test.go'
+      - 'cmd/tei/cli_migration_scope_test.go'
+      - 'internal/environment/model.go'
+      - 'internal/environment/migration_credential.go'
+      - 'internal/syntax/parser.go'
+      - 'internal/validation/validation.go'
       - 'cmd/tei/cli_migration_transaction_guard_test.go'
       - 'cmd/tei/cli_migration_verify_test.go'
       - 'reference/workspace/databases/sales-core/migrations/20260826_001/migration.tei'
@@ -373,6 +383,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      postgres-peer:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tei
+          POSTGRES_PASSWORD: tei_integration_only
+          POSTGRES_DB: tei_fixture
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U tei -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       GOENV: off
       GOWORK: off
@@ -414,6 +437,8 @@ jobs:
       # The migration-apply suite creates and drops its own probe tables in the
       # fixture database, and refuses to run unless this names that database.
       TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+      TEI_TEST_POSTGRES_SECOND_DSN: postgres://tei:tei_integration_only@localhost:5433/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_SECOND_CONFIRM_ISOLATED: tei_fixture
       # The validation-read suite creates and drops its own membership
       # tables, so it needs a database of its own.
       TEI_VALIDATION_READ_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_validation_read_e2e?sslmode=disable
@@ -625,7 +650,7 @@ jobs:
           # apply is refused, an edited declaration is divergence, and the
           # reconcile report reads the record instead of a history file.
           go test -count=1 -v -timeout 15m \
-            -run 'TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources' \
+            -run 'TestDeclaredSameNameTwoServers|TestConnectionTargetExplicitScope|TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m \
             -run 'TestDeclaredInvalidCredentialIsPrivate|TestTheDeclaredMigrationIsAppliedFromTheWorkspace|TestADeclaredMigrationThatFailsChangesNothing|TestDeclaredMigrationRefusals' \
@@ -870,6 +895,8 @@ jobs:
             'TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows'
             'TestDesiredSchemaSQLCreatesTheTableTheReadNeeds'
             'TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack'
+            'TestDeclaredSameNameTwoServers'
+            'TestConnectionTargetExplicitScope'
             'TestConnectionTargetSiblingInstances'
             'TestConnectionTargetSelectsBeforeReadingSecrets'
             'TestDeclaredVerifyLegacyHistory'

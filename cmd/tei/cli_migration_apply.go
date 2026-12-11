@@ -312,7 +312,7 @@ func migrationApplyFlagSet(args *migrationApplyArgs) *flag.FlagSet {
 	fs.Var(&args.allowDestructive, "allow-destructive", "allow this execution to run the named version's destructive statements; repeat the flag per version")
 	fs.StringVar(&args.confirm, "confirm", "", "the database this migration is allowed to change; must equal the migration's database")
 	fs.StringVar(&args.workspace, "workspace", "", "apply the migration this Workspace declares instead of a plan file; requires -version")
-	fs.StringVar(&args.instance, "instance", "", "name one database-instance when several environments instance the same definition")
+	fs.StringVar(&args.instance, "instance", "", "select a unique database-instance ID; instances of the same definition in one environment need separate migration-credential scopes")
 	fs.StringVar(&args.version, "version", "", "with -workspace, the declared migration ID to apply")
 	return fs
 }

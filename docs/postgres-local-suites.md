@@ -69,6 +69,19 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 
 `TEI_WEB_READ_PG_DSN` は `TEI_VIEW_PG_DSN` と同じDBを共有します（workflow の `env:` にあるコメント）。`TEI_TEST_POSTGRES_DSN` も `tei_fixture` を共有します（workflow の `env:` にあるコメント）。**別DBを作っても分離は増えません。**
 
+### 同名DBを持つ2台への移行を検証する場合
+
+この試験だけは、別々に初期化した2つの使い捨てPostgreSQL 16クラスタを使います。両方に `tei_fixture` を作り、DBを作成でき、`pg_control_system()` を読める試験用ユーザーで接続します。以下は2台目を localhost のポート5433に割り当てた例です。
+
+```bash
+export TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
+export TEI_TEST_POSTGRES_SECOND_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5433/tei_fixture?sslmode=disable"
+export TEI_TEST_POSTGRES_SECOND_CONFIRM_ISOLATED=tei_fixture
+go test ./cmd/tei -run '^TestDeclaredSameNameTwoServers$' -count=1 -v
+```
+
+試験は両クラスタに同じ名前の一時DBを作り、終了時に削除します。指定なしではどちらも変更せず、西を指定すると西だけに表と履歴ができ、続けて東にも同じ版を適用できることを確認します。2台目の接続設定がない場合はスキップされるため、試験名の横に `PASS` が出たことを確認してください。
+
 ## 3. スイートとDBの対応
 
 | スイート | DSN | 主な試験 |
