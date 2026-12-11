@@ -94,7 +94,7 @@ go run ./tools/reference-infrastructure-composition capability-candidate \
   -workspace examples/infrastructure-composition -environment development
 ```
 
-環境が選んだプラグインの宣言と群の表面から、unit family（対象プロファイル・生成器・取込み器）ごとのContract/Provider候補を**一方向に投影**します。返すのは`contractId`・`contractVersion`・`contractFingerprint`、`fingerprintScope`（`surface-description-only`。Contract meaningの完全な指紋ではない）、`operations`（そのunitが宣言するoperation集合）、request/result schema、tool scopeの`effect`（read-only/local-write）、provider（Plugin ID/version・宣言runtime・artifact digestの有無）、selection（environment）、`notEstablished`（Contract meaningの指紋未確立・projection元のstale判定未確立・Conformance Evidence未発行・production dispatch plan未構築・invocation context slot未定義・Owner未採用・artifact digest未固定）です。**候補であり、production schema・`CapabilityKind`・Lock・Grant・実行権限のいずれも変更しません。** 選択されていない環境（例: `minimal`）は`CAPABILITY_PLUGIN_NOT_SELECTED`で拒否します。
+環境が選んだプラグインの宣言と群の表面から、unit family（対象プロファイル・生成器・取込み器）ごとのContract/Provider候補を**一方向に投影**します。返すのは`contractId`・`contractVersion`・`contractFingerprint`、`fingerprintScope`（`surface-description-only`。Contract meaningの完全な指紋ではない）、`operations`（そのunitが宣言するoperation集合）、request/result schema、tool scopeの`effect`（read-only/local-write）、provider（Plugin ID/version・宣言runtime・artifact digestの有無）、selection（environment）、`projectionSource`（選択済みプラグイン宣言と環境宣言のfingerprint。保存済み候補との比較でstale判定ができる）、`notEstablished`（Contract meaningの指紋未確立・Conformance Evidence未発行・production dispatch plan未構築・invocation context slot未定義・Owner未採用・artifact digest未固定）です。**候補であり、production schema・`CapabilityKind`・Lock・Grant・実行権限のいずれも変更しません。** 選択されていない環境（例: `minimal`）は`CAPABILITY_PLUGIN_NOT_SELECTED`で拒否します。
 
 ### 既存資産から構成候補のドラフトを作る（`adopt`）
 
@@ -205,7 +205,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 - `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと
 - `invoke`が群の単位には`capability-candidate`のdispatch metadataを添え、プラグインのechoと照合する。echo欠落・差分を拒否し、echoをConformance EvidenceやRuntime Authorityと読まないこと
 - `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
-- `capability-candidate`がEnvironmentの選択と宣言runtimeからunit familyごとのContract/Provider候補を一方向投影し、絶対パスを含めず決定的に返すこと。未選択環境・未知環境の拒否と、artifact digest・Conformance Evidence等の未確立の列挙
+- `capability-candidate`がEnvironmentの選択と宣言runtimeからunit familyごとのContract/Provider候補を一方向投影し、絶対パスを含めず決定的に返すこと。projection元の宣言fingerprintを`projectionSource`として返し、環境や宣言が変わればpinが変わること。未選択環境・未知環境の拒否と、artifact digest・Conformance Evidence等の未確立の列挙
 - `cost-tier`が`preferredTier`と宣言された課金モデルの比較だけを行い、`preferredTier`が無ければ推測せず`unresolved`にすること
 - `docker-compose`が`services`・`networks`・`secrets`の宣言キーを区分へ写し、`volumes`は区分を推測せず名指しで残すこと
 - `adopt`が既存資産の観測から区分候補のドラフトを作り、要件・配置・計画を持たないこと（`planFingerprint`・`requirements`・`placements`がJSONに存在しない）。複数観測の和集合・候補IDの決定的順序・未知targetの拒否
