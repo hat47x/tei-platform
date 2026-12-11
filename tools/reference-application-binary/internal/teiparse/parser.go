@@ -107,6 +107,14 @@ type Migration struct {
 	SchemaSQL string
 	DataSQL   string
 	VerifySQL string
+	// The dialect each step's SQL was written for, as declared by
+	// `schema sql <dialect>`, `data sql <dialect>`, `verify sql <dialect>`.
+	// A generated binary can only apply a step whose dialect matches the
+	// database it opened; recording the dialect here keeps the mismatch
+	// visible instead of discovering it as a driver error mid-apply.
+	SchemaDialect string
+	DataDialect   string
+	VerifyDialect string
 }
 
 // ParseWorld parses a TEI workspace directory into a World.
@@ -238,6 +246,7 @@ func parseMigrationFile(f *os.File, world *World) error {
 			inSchema = true
 			inData = false
 			inVerify = false
+			mig.SchemaDialect = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "schema sql ")), " {")
 			currentSQL.Reset()
 			continue
 		}
@@ -245,6 +254,7 @@ func parseMigrationFile(f *os.File, world *World) error {
 			inSchema = false
 			inData = true
 			inVerify = false
+			mig.DataDialect = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "data sql ")), " {")
 			currentSQL.Reset()
 			continue
 		}
@@ -252,6 +262,7 @@ func parseMigrationFile(f *os.File, world *World) error {
 			inSchema = false
 			inData = false
 			inVerify = true
+			mig.VerifyDialect = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "verify sql ")), " {")
 			currentSQL.Reset()
 			continue
 		}

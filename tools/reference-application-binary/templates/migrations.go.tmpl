@@ -6,25 +6,250 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
+	"time"
 )
 
-{{- range .Migrations }}
+// migrationHistoryTable is the generated binary's own record of what it
+// applied. It names versions and the definition each was applied from, so a
+// second migrate run applies nothing and a changed declaration is refused
+// instead of silently re-applied.
+const migrationHistoryTable = "tei_migration_history"
 
-const migration{{.ID | toGoIdentifier}} = {{.SchemaSQL | quoteSQL}}
+// generatedMigration is one migration the binary carries.
+type generatedMigration struct {
+	ID            string
+	Dialect       string
+	SchemaSQL     string
+	DataSQL       string
+	VerifySQL     string
+	HasSchema     bool
+	HasData       bool
+	HasVerify     bool
+	Checksum      string
+	Tables        []string
+	MixedDialects bool
+}
 
-func applyMigration{{.ID | toGoIdentifier}}(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, migration{{.ID | toGoIdentifier}}); err != nil {
-		return fmt.Errorf("migration {{.ID}}: %w", err)
+// generatedMigrations is the ordered set the binary applies.
+var generatedMigrations = []generatedMigration{
+	{{- range .MigrationViews }}
+	{
+		ID:            {{printf "%q" .ID}},
+		Dialect:       {{printf "%q" .Dialect}},
+		SchemaSQL:     {{printf "%q" .SchemaSQL}},
+		DataSQL:       {{printf "%q" .DataSQL}},
+		VerifySQL:     {{printf "%q" .VerifySQL}},
+		HasSchema:     {{.HasSchema}},
+		HasData:       {{.HasData}},
+		HasVerify:     {{.HasVerify}},
+		Checksum:      {{printf "%q" .Checksum}},
+		Tables:        []string{ {{- range .Tables }}{{printf "%q" .}}, {{- end }} },
+		MixedDialects: {{.MixedDialects}},
+	},
+	{{- end }}
+}
+
+// targetDialect is the dialect this binary's migrate can apply.
+const targetDialect = "sqlite"
+
+// ensureMigrationHistory creates the history table if it is not there yet.
+func ensureMigrationHistory(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+migrationHistoryTable+` (
+		version TEXT PRIMARY KEY,
+		checksum TEXT NOT NULL,
+		applied_at TEXT NOT NULL,
+		tool TEXT NOT NULL
+	)`)
+	if err != nil {
+		return fmt.Errorf("create migration history: %w", err)
 	}
 	return nil
 }
-{{- end }}
 
-func applyMigrations(ctx context.Context, db *sql.DB) error {
-	{{- range .Migrations }}
-	if err := applyMigration{{.ID | toGoIdentifier}}(ctx, db); err != nil {
+// appliedMigrations reads what this database has applied.
+func appliedMigrations(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	applied := map[string]string{}
+	rows, err := db.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable)
+	if err != nil {
+		return nil, fmt.Errorf("read migration history: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var version, checksum string
+		if err := rows.Scan(&version, &checksum); err != nil {
+			return nil, fmt.Errorf("read migration history: %w", err)
+		}
+		applied[version] = checksum
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read migration history: %w", err)
+	}
+	return applied, nil
+}
+
+// unappliedMigrations lists the versions this database has not applied, in
+// the order the definition carries them. A migrated database that has not yet
+// created the history table counts every version as unapplied.
+func unappliedMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
+	applied, err := appliedMigrations(ctx, db)
+	if err != nil {
+		// A database without the history table has applied nothing; that is a
+		// state a caller reports, not a read failure to abort on.
+		if strings.Contains(err.Error(), "no such table") {
+			applied = map[string]string{}
+		} else {
+			return nil, err
+		}
+	}
+	var pending []string
+	for _, m := range generatedMigrations {
+		if _, ok := applied[m.ID]; ok {
+			continue
+		}
+		pending = append(pending, m.ID)
+	}
+	return pending, nil
+}
+
+// applyMigrations applies the versions this database has not applied, and only
+// those. It records each one before moving on; a step that fails leaves no
+// history row for it.
+func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
+	if err := ensureMigrationHistory(ctx, db); err != nil {
+		return nil, err
+	}
+	applied, err := appliedMigrations(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	// Refuse a definition this binary cannot apply before running any step,
+	// so a mixed or foreign-dialect migration leaves the database untouched.
+	for _, m := range generatedMigrations {
+		if _, ok := applied[m.ID]; ok {
+			if recorded := recordedChecksum(applied, m.ID); recorded != m.Checksum {
+				return nil, fmt.Errorf("migration %s was applied from a different definition (%s, the binary carries %s); reconcile the difference instead of re-applying", m.ID, recorded, m.Checksum)
+			}
+			continue
+		}
+		if m.MixedDialects {
+			return nil, fmt.Errorf("migration %s declares more than one SQL dialect; one database cannot apply it", m.ID)
+		}
+		if m.Dialect != targetDialect {
+			return nil, fmt.Errorf("migration %s is declared for %q; this binary's migrate applies %q only", m.ID, m.Dialect, targetDialect)
+		}
+	}
+
+	var newlyApplied []string
+	for _, m := range generatedMigrations {
+		if _, ok := applied[m.ID]; ok {
+			continue
+		}
+		if err := applyOneMigration(ctx, db, m); err != nil {
+			return newlyApplied, err
+		}
+		newlyApplied = append(newlyApplied, m.ID)
+	}
+	return newlyApplied, nil
+}
+
+// applyOneMigration runs one version's steps and records it. The history row
+// is written only after every step succeeded, inside one transaction.
+func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration %s: %w", m.ID, err)
+	}
+	defer tx.Rollback()
+
+	if m.HasSchema {
+		if _, err := tx.ExecContext(ctx, m.SchemaSQL); err != nil {
+			return fmt.Errorf("migration %s schema step: %w", m.ID, err)
+		}
+	}
+	if m.HasData {
+		if _, err := tx.ExecContext(ctx, m.DataSQL); err != nil {
+			return fmt.Errorf("migration %s data step: %w", m.ID, err)
+		}
+	}
+	// The verify step is the declaration's own expectation check. A generated
+	// binary has no expected counts to compare against yet, so it runs the SQL
+	// and refuses when it cannot run at all, instead of reporting a pass it
+	// did not measure.
+	if m.HasVerify {
+		if _, err := tx.ExecContext(ctx, m.VerifySQL); err != nil {
+			return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+		}
+	}
+	// Compare the schema the steps just made with the tables the declaration
+	// says they create, inside the same transaction: a version whose table is
+	// not there must not get a history row.
+	if err := checkDesiredSchema(ctx, tx, m); err != nil {
 		return err
 	}
-	{{- end }}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO `+migrationHistoryTable+` (version, checksum, applied_at, tool) VALUES (?, ?, ?, ?)`,
+		m.ID, m.Checksum, time.Now().UTC().Format(time.RFC3339), "native"); err != nil {
+		return fmt.Errorf("record migration %s: %w", m.ID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %s: %w", m.ID, err)
+	}
 	return nil
+}
+
+// recordedChecksum is applied's entry for a version, for a message that names
+// what the database believes it applied.
+func recordedChecksum(applied map[string]string, version string) string {
+	if checksum, ok := applied[version]; ok {
+		return checksum
+	}
+	return ""
+}
+
+// checkDesiredSchema compares the transaction's schema with the tables the
+// migration says it creates. It runs before the history row is written, so a
+// version whose table is missing is a failed version, not a recorded one.
+func checkDesiredSchema(ctx context.Context, tx *sql.Tx, m generatedMigration) error {
+	for _, table := range m.Tables {
+		var name string
+		err := tx.QueryRowContext(ctx,
+			`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				return fmt.Errorf("migration %s ran but its table %q is not in the database", m.ID, table)
+			}
+			return fmt.Errorf("compare desired schema for %s: %w", m.ID, err)
+		}
+	}
+	return nil
+}
+
+// migrateHint reports whether normal operations must refuse to run because a
+// migration this binary can apply has not been applied. It is silent for a
+// definition the binary cannot apply (for example a PostgreSQL-declared one),
+// because a refusal there would tell the caller to run a migrate that cannot
+// succeed either.
+func migrateHint(ctx context.Context, db *sql.DB) error {
+	pending, err := unappliedMigrations(ctx, db)
+	if err != nil {
+		return err
+	}
+	var appliable []string
+	for _, id := range pending {
+		for _, m := range generatedMigrations {
+			if m.ID != id {
+				continue
+			}
+			if m.Dialect == targetDialect && !m.MixedDialects {
+				appliable = append(appliable, id)
+			}
+		}
+	}
+	if len(appliable) == 0 {
+		return nil
+	}
+	return fmt.Errorf("database has %d unapplied migration(s) (%s); run `{{.ApplicationID}} migrate` first",
+		len(appliable), strings.Join(appliable, ", "))
 }
