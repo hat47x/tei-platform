@@ -103,6 +103,9 @@ on:
       - 'cmd/tei/cli_migration_connection_key.go'
       - 'cmd/tei/cli_migration_connection_key_test.go'
       - 'cmd/tei/cli_migration_scope_test.go'
+      - 'cmd/tei/cli_migration_reference_test.go'
+      - 'reference/workspace/environments/*/environment.tei'
+      - 'reference/workspace/.tei/plugin-lock.json'
       - 'internal/environment/model.go'
       - 'internal/environment/migration_credential.go'
       - 'internal/syntax/parser.go'
@@ -265,6 +268,9 @@ on:
       - 'cmd/tei/cli_migration_connection_key.go'
       - 'cmd/tei/cli_migration_connection_key_test.go'
       - 'cmd/tei/cli_migration_scope_test.go'
+      - 'cmd/tei/cli_migration_reference_test.go'
+      - 'reference/workspace/environments/*/environment.tei'
+      - 'reference/workspace/.tei/plugin-lock.json'
       - 'internal/environment/model.go'
       - 'internal/environment/migration_credential.go'
       - 'internal/syntax/parser.go'
@@ -650,7 +656,7 @@ jobs:
           # apply is refused, an edited declaration is divergence, and the
           # reconcile report reads the record instead of a history file.
           go test -count=1 -v -timeout 15m \
-            -run 'TestDeclaredSameNameTwoServers|TestConnectionTargetDriverInputs|TestConnectionTargetAcrossEnvironments|TestConnectionTargetExplicitScope|TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources' \
+            -run 'TestDeclaredReferenceHostPlan|TestDeclaredReferenceTwoServers|TestDeclaredSameNameTwoServers|TestConnectionTargetDriverInputs|TestConnectionTargetAcrossEnvironments|TestConnectionTargetExplicitScope|TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m \
             -run 'TestDeclaredInvalidCredentialIsPrivate|TestTheDeclaredMigrationIsAppliedFromTheWorkspace|TestADeclaredMigrationThatFailsChangesNothing|TestDeclaredMigrationRefusals' \
@@ -895,6 +901,8 @@ jobs:
             'TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows'
             'TestDesiredSchemaSQLCreatesTheTableTheReadNeeds'
             'TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack'
+            'TestDeclaredReferenceHostPlan'
+            'TestDeclaredReferenceTwoServers'
             'TestDeclaredSameNameTwoServers'
             'TestConnectionTargetDriverInputs'
             'TestConnectionTargetAcrossEnvironments'
