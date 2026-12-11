@@ -57,7 +57,7 @@ func (tx lostReplyTx) Commit() error {
 }
 
 func TestDeclaredCommitReplyLost(t *testing.T) {
-	for _, mode := range []string{"applied", "failed", "checksum", "locked", "reconnect"} {
+	for _, mode := range []string{"applied", "failed", "checksum", "locked", "reconnect", "other-database"} {
 		t.Run(mode, func(t *testing.T) {
 			db, dsn := historyTestDBWithDSN(t)
 			config, err := pgx.ParseConfig(dsn)
@@ -97,10 +97,13 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 					SQL:  &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "CREATE TABLE public.commit_receipt (id bigint)"},
 				}},
 			}
+			if mode == "other-database" {
+				_, dsn = historyTestDBWithDSN(t)
+			}
 			if mode == "reconnect" {
 				dsn = "postgres://user:private-marker@127.0.0.1:badport/db"
 			}
-			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, pool, dsn, nil)
+			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, pool, dsn, config.Database, nil)
 			if !committed {
 				t.Fatalf("server never committed: %v", err)
 			}
@@ -116,5 +119,27 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 				t.Fatal("unconfirmed outcome must stay unknown without leaking connection details")
 			}
 		})
+	}
+}
+
+func TestDeclaredWrongDatabase(t *testing.T) {
+	actual, _ := historyTestDBWithDSN(t)
+	_, expectedDSN := historyTestDBWithDSN(t)
+	def := migration.Definition{
+		ID: "20261211_002", Database: core.MustCanonicalID("sales_core"), Recovery: migration.RecoveryForwardFix,
+		Steps: []migration.Step{{Kind: migration.StepSchema, SQL: &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "CREATE TABLE public.wrong_target(id integer)"}}},
+	}
+	config, err := pgx.ParseConfig(expectedDSN)
+	if err != nil {
+		t.Fatal("invalid expected DSN")
+	}
+	prepared := false
+	err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, actual, expectedDSN, config.Database, func(context.Context, *sql.Tx, migration.HistorySnapshot) error { prepared = true; return nil })
+	var changed bool
+	if e := actual.QueryRow("SELECT to_regclass('public.wrong_target') IS NOT NULL OR to_regclass('public.tei_migration_history') IS NOT NULL").Scan(&changed); e != nil {
+		t.Fatal(e)
+	}
+	if !errors.Is(err, migration.ErrDeclarationRefused) || !strings.Contains(err.Error(), "current_database") || prepared || changed {
+		t.Fatalf("wrong target: refused=%v prepared=%v changed=%v", errors.Is(err, migration.ErrDeclarationRefused), prepared, changed)
 	}
 }
