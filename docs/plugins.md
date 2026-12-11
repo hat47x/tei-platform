@@ -170,6 +170,22 @@ tei self-build \
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
 
+**Lock は Runtime の解決結果と生成時の pin を同居させます（ADR-0050）。** **私は main で実測しました:**
+
+| 欄 | 形 | 何を固定するか |
+| --- | --- | --- |
+| `environments[]` | 既存の `plugins[]`（`id`・`version`・`fingerprint`） | 各環境が解決した Runtime の Plugin |
+| **`generators[]`** | `id`・`version`・**`sourceDigest`**（`sha256:<hex>`） | **生成時部品の Source バイト列**。`plugin.ResolveLockedGenerator` が、評価するバイト列の digest を照合し、**Runtime Plugin の項目で生成時の pin を満たすことは拒否します** |
+| **`generationInputs[]`** | **`kind`**・`id`・`version`・**`digest`**（`sha256:<hex>`） | **生成の入力**。`kind` は **`authoring`（様式）・`target-contract`（ターゲット契約）・`go-target`・`generator-executable`（生成器の実行物）の4種**で、語彙外は `internal/plugin/lock_codegen.go` が拒否します |
+
+**`-pin-generator go|c` が書くのは `generationInputs[]` の `generator-executable` 1件です**（**実装 `cmd/tei/cli_plugin_lock_write.go` を読みました**）:
+- **`id`** は `<生成器ID>/<GOOS>/<GOARCH>` の形（`platformGeneratorPinID` が `runtime.GOOS + "/" + runtime.GOARCH` を付ける）
+- **生成器ID** は Go が `tei.targetgen/go-application/v0`、C が `tei/target-generator-c`（版はいずれも `1.0.0`）
+- **`digest`** は起動中の生成器の実行物イメージの `sha256:<hex>`（Linux procfs から読む）
+
+**`target -generator-lock` は同じ `id` の形で pin を照合します**（`cmd/tei/cli_target_shared_lock.go`）。
+**そして `plugin-lock -out` の更新は、`formatVersion 4` の Lock なら生成pinと未知の最上位欄を保ったまま再発行します**（**私の実測**）。
+
 
 **`plugin-inventory` は三つの形を持ちます。私は `reference/workspace` の `development` で実測しました。**
 - **既定（`mode` 空）** — `rows[]` が全プラグインを1行ずつ返します（**実測: 8行**）。
