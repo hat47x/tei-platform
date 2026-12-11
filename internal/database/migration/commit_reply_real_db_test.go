@@ -103,7 +103,7 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 			if mode == "reconnect" {
 				dsn = "postgres://user:private-marker@127.0.0.1:badport/db"
 			}
-			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, pool, dsn, config.Database, nil)
+			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, pool, dsn, config.Database, nil)
 			if !committed {
 				t.Fatalf("server never committed: %v", err)
 			}
@@ -134,7 +134,7 @@ func TestDeclaredWrongDatabase(t *testing.T) {
 		t.Fatal("invalid expected DSN")
 	}
 	prepared := false
-	err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, actual, expectedDSN, config.Database, func(context.Context, *sql.Tx, migration.HistorySnapshot) error { prepared = true; return nil })
+	err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, actual, expectedDSN, config.Database, func(context.Context, *sql.Tx, migration.HistorySnapshot) error { prepared = true; return nil })
 	var changed bool
 	if e := actual.QueryRow("SELECT to_regclass('public.wrong_target') IS NOT NULL OR to_regclass('public.tei_migration_history') IS NOT NULL").Scan(&changed); e != nil {
 		t.Fatal(e)
