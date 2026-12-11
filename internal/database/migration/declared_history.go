@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -29,6 +30,15 @@ const historyTableDDL = `CREATE TABLE IF NOT EXISTS public.` + MigrationHistoryT
 	PRIMARY KEY ("database", "id")
 )`
 
+// historyQueryer is the query surface reading the history needs. A connection
+// and a transaction both carry it: the fast-path read runs on the connection,
+// and the authoritative read runs inside the locked transaction (ADR-0049,
+// decision 4).
+type historyQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // ReadHistoryFromDatabase reads the applied-migration record TEI wrote for
 // this database.
 //
@@ -37,7 +47,7 @@ const historyTableDDL = `CREATE TABLE IF NOT EXISTS public.` + MigrationHistoryT
 // absence is tested with to_regclass so "no table" and "unreadable table" stay
 // different answers — a permission failure must not be mistaken for a fresh
 // database, because a fresh database is exactly what an apply proceeds on.
-func ReadHistoryFromDatabase(ctx context.Context, db *sql.DB, database core.CanonicalID) (HistorySnapshot, error) {
+func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database core.CanonicalID) (HistorySnapshot, error) {
 	var present *string
 	if err := db.QueryRowContext(ctx,
 		`SELECT to_regclass($1)::text`, "public."+MigrationHistoryTable).Scan(&present); err != nil {
@@ -143,4 +153,14 @@ func DeclaredMigrationState(database core.CanonicalID, defs []Definition, histor
 		}
 	}
 	return HistoryComparisonEntry{Database: database, ID: id, State: RepoPending}, nil
+}
+
+// HistoryLockKey derives the advisory-lock key the apply takes on the history
+// table. Every migrate of one database takes this key, so two concurrent
+// applies of the same database serialize: the second one waits, and inside the
+// lock it reads the history the first one wrote (ADR-0049, decision 4).
+func HistoryLockKey() int64 {
+	hasher := fnv.New64a()
+	fmt.Fprint(hasher, "public."+MigrationHistoryTable)
+	return int64(hasher.Sum64())
 }
