@@ -383,6 +383,20 @@ sales.band	row 1	answer "small"
 
 `stated` が**表に書いた範囲**、`held` が**記録の値**、`matched` が**その条件が成り立ったか**です。業務専門家はこの3つを見て、答えが正しいかを自分で確かめられます。
 
+スクリプトからこの応答を読むときは、**判定状態を数値に落とさない**でください。`matched`・`no-match`・`conflict`・`undecided` はすべて処理成功（`ok:true`・終了コード0）であり、`result.answer` をそのまま金額として読む単純な式は、no-match や conflict を「0円」と誤って解釈します。次の例は、処理の成功と業務の結果を分けて確認する最小の形です（Bash の例。`jq` が無い環境では任意の JSON パーサで同じ順で確認します）。
+
+```bash
+tei decide -workspace <workspace> -operator sales.band \
+  -values purchase_amount=5000 -format json \
+  | jq -e 'select(.ok == true)                      # 処理の成功（終了コード0と二重に確認）
+           | select(.schemaVersion == "tei.cli.decide/v1")
+           | .result' \
+  | jq -e 'select(.outcome == "matched")            # 業務の結果を名前で確認する
+           | .answer'                               # answer は表が定めた型の文字列
+```
+
+終了コードの非0と `ok:false` は処理の失敗（引数不正、Workspace の読込み失敗など）です。`outcome` 以外の判定状態で金額を補完したり、`answer` の型を推測して数値へ変換するのは、表が定めた意味を上書きするので避けます。#1168 の送料決定表をスクリプトから使う場合も、この順で確認してください。
+
 ### 13.4 共有できるページにする
 
 ```
@@ -390,6 +404,18 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 ```
 
 表・入力・行・指摘・順序・生成Goの可否が、一枚の Markdown ページになります。そのまま業務の関係者へ渡せます。
+
+**指摘は同じページに、節として出ます。** 環になっている二つの決定（A が B の後、B が A の後）があるとき、決定 A のページに次の節が加わります。
+
+```
+## 検査結果
+
+### 表どうしが互いを待っている（循環）
+
+the decisions wait for each other: sales.a -> sales.b; a decision in a cycle cannot be decided from the tables alone
+```
+
+（実物の `tei` で `decisions -format markdown` を走らせた出力の形。§10 の `DECISION_CYCLE` が、ここではページの節として読める形になります。環の中の決定は答えを出せないので、ページを見た関係者は「この表はまだ動かない」とその場で分かります。）
 
 `-format mermaid` にすると、決定と入力の関係が図になります。
 
@@ -438,9 +464,10 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
   同じ入力に2つの導出を書くことも拒否されます。
 - **宣言の無い入力は導出しません。** `-values` で呼出し側が与えるか、未決のまま
   残します。既定値で埋めません。
-- この節が定めるのは宣言の読み取りと解決までです。`tei decide -record` が記録から
-  事実を導く実行は [#8141](https://github.com/hat47x/tei-platform/issues/8141) が
-  持ちます。実DBの行から導く経路は `tei view -environment` です。
+- 宣言の読み取り・解決と `tei decide -record` による記録からの導出は
+  [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
+  実DBの行から導く経路は `tei view -environment` です。
+
 ### 13.7 順序つきの決定を試す
 
 決定どうしに順序がある形も、同じ通しで試せます。**先の決定が答えた値を、後の決定が入力として受け取る**形です。二枚の表と、二つの演算子を用意します。
@@ -497,6 +524,18 @@ sales.final_rate	row 4	answer 40
 
 **先の決定が答えられないとき**、後の決定は答えを出さず、`undecided (not read: band)` と、読まれていない入力の名前を出します（§9・§6）。値を別のところから埋めて答えることはありません。
 
+この形も実物で試せます。rate の行は 0 以上だけを覆うので、**負の金額は先の決定が答えられません。**
+
+```
+$ tei decide -workspace <workspace> -operator sales.final_rate -values purchase_amount=-100
+before: sales.rate did not answer (no-match)
+sales.final_rate	undecided (not read: band)
+```
+
+`before:` の行は、先の決定が**答えられなかった**ことと、その理由（`no-match`：値は読んだが当たる行が無い）を示します。後の決定は band を別のところから埋めず、読まれていない入力の名前とともに `undecided` になります。先の決定単独で当てると、同じ記録に対して `no row applies to this record` と答えます。
+
+**下の出力は実物の `tei` で走らせた結果です。**
+
 ### 13.8 順序つきの通しで分かること
 
 | 確かめたこと | どこで分かるか |
@@ -511,14 +550,30 @@ sales.final_rate	row 4	answer 40
 ### 13.9 記録から導いて答える（`tei decide -record`）
 
 決定表のmarkに `derives`（§13.7）で導出を宣言した真偽値入力は、`-values` の代わりに
-**一つの記録**から導けます。
+**一つの記録**から導けます。例えば `record.json` に次の合成記録を用意します。
+
+```json
+{
+  "governance.exception.valid_from": "2026-04-01",
+  "governance.exception.valid_to": "2026-06-30",
+  "governance.exception.approved_on": "2026-03-15",
+  "governance.exception.approved_by": "suzuki",
+  "governance.exception.requested_by": "sato",
+  "governance.exception.evaluated_on": "2026-05-01"
+}
+```
 
 ```bash
 tei decide -workspace examples/regulation-governance \
   -operator governance.exception_coverage \
   -record record.json \
-  -values exception_in_period=true,exception_scope_matches=true
+  -values exception_scope_matches=true
 ```
+
+現在の導出は `exception_granted` と `exception_in_period` を記録から求めるため、
+`-values` では導出しない範囲一致のみを指定します。この合成記録での期待は
+`exception-covers` です（`cmd/tei/cli_decide_record_test.go`）。承認・取消日や要求roleを
+含むSQL経路との意味一致は #8412 の未完了受入であり、実運用の認可を示す例ではありません。
 
 - `-record <file>` は **canonical属性ID→値** のJSONオブジェクト一つ（例
   `{"governance.exception.approved_on":"2026-03-15", ...}`）。表が宣言した導出だけを
@@ -536,5 +591,25 @@ tei decide -workspace examples/regulation-governance \
 
   「記録は読めたが値が無い（null）」と「読んでいない（未取得）」は別であり、
   未取得を `false` に丸めない。
-- 答えは判断であり実行許可ではない（`authorityLimits`、§13.6）。
+- 答えは判断であり実行許可ではない（`authorityLimits`、§13.6）。呼出し側から渡された
+  記録の真正性・最新性・完全性は保証しません。
 
+### 13.10 評価時点を運ぶ属性（#8221・Owner判断D）
+
+期間の内外のように「いま」を要する事実は、**評価時点を運ぶ非永続の属性**を Data に
+宣言し（persistence の列を持たない）、記録の属性として渡します。新しいフラグ・
+新しい状態・暗黙の時計は作りません。
+
+- `examples/regulation-governance` では `governance.exception.evaluated_on`
+  （`std.date`）が運び手です。`tei decide -record` の記録がこの属性の値を運び、
+  2本の規則（`valid_from` は `evaluated_on` より後に始まらない／`evaluated_on` は
+  `valid_to` を超えない。当日含む）が `derives exception_in_period` として宣言されています。
+- **単一供給源**: 評価時点は記録の属性として一度だけ渡す。別の供給源（既定日・時計・
+  環境）から補わない。
+- **渡さなければ undecided**: 記録が `evaluated_on` を持たなければ両規則は未取得で
+  `undecided` を返す（falseに丸めない）。**null（空文字）も undecided** であり、
+  `not after` の存在確認（`if present`）とは逆の選択であることに注意:
+  この規則は「評価時点が無い」ことを「期間の外」とは読まない。
+- **CLI表記の差分**（#8221で調整済み）: 新しい `-as-of` フラグは作らず、
+  記録の属性として渡す。`view` 経路の `-input as_of=...`（Contract Query の入力名）とは
+  供給境界が違い、`decide` は realization を読まないため、属性IDで直接運ぶ。

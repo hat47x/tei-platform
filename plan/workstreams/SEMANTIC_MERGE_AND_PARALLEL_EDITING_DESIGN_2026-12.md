@@ -157,7 +157,7 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 **今できること**: 台帳の提案は `revisions` を持つので、「どの三文書の上の提案か」は `merge-currentness` で検証できる（§4.4追補）。**2026-12-09（実装）: 判断①②③に沿った写す関数 `sharedacceptance.MapResolutionToCandidate` を実装した。** `base` と `resolved` を識別子ごとに比べ、追加Data（placement宣言つき・identifier形のsymbol・属性型完備・構造なし）と同一segment内の改名だけを `add-data`／`set-symbol` に写す。**`Operation` で表せない差分が1件でもあれば候補を作らず、`InexpressibleDiff`（category・id・reason）を返す**——部分的な候補は作らない。baseの指紋は提案の記録と照合し、対応は「base-fingerprint-only」の検証範囲を明示してartifact payloadに記録する。Evidenceはartifact形の新種別 `three-element-review-resolution`（schema `tei.reference.review-resolution-artifact/v0`、中身は三版・解決指紋・対応宣言・集約結果・適用一覧）で、`normalizeEvidenceArtifact` が指紋を検証する。写された候補は受理境界自身の `normalizeCandidate` を通してから返す。CLIへの公開は #8051 で実装済み（`reference-shared-acceptance map-resolution`）。写しの検証（`Delta` が `resolved` と意味一致するか）は、写す経路ができたときの試験の一部になる。
 
-**実測で見つかった設計制約（2026-12-09、#8056の接続試験）**: 受理境界の `add-data` は、namespaceが既に存在すると `NAMESPACE_ALREADY_EXISTS` で拒否する（「このReferenceは新しいnamespaceへのData追加だけを扱う」）。並行編集の自然な利用場面（既存namespaceへの要素追加）を受理に繋ぐには、受理境界のadd-data語彙を伸ばす別判断が要る。fixtureは新しいnamespaceを使って通る。**これは写像が产出できるものの制限であり、写像のバグではない。**
+**実測で見つかった設計制約（2026-12-09、#8056の接続試験）**: 受理境界の `add-data` は、namespaceが既に存在すると `NAMESPACE_ALREADY_EXISTS` で拒否する（「このReferenceは新しいnamespaceへのData追加だけを扱う」）。fixtureは新しいnamespaceを使って通る。**これは写像が产出できるものの制限であり、写像のバグではない。** **Owner判断（2026-12-10、[#8166](https://github.com/hat47x/tei-platform/issues/8166) 判断6）: この規則を保つ**——語彙は伸ばさず、既存namespaceへの変更は経路B（§4.5a）で行う。
 
 ### 4.4 提案の記録台帳（2026-12-06 実装）
 

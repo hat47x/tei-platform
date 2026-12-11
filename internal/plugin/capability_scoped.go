@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 
 	"tei/internal/core"
@@ -111,22 +110,37 @@ func (c Catalog) ReissueLockScoped(envs []environment.Environment, previous Lock
 	if err != nil {
 		return Lock{}, err
 	}
-	if len(rebuilt.Environments) != len(previous.Environments) {
-		return Lock{}, lockMismatch("regeneration would change the Plugin Lock environment scope")
-	}
-	for _, current := range rebuilt.Environments {
-		prior, ok := previous.environment(current.Environment)
-		if !ok || !slices.EqualFunc(current.Plugins, prior.Plugins, func(want, pinned LockedPlugin) bool {
-			// A Runtime-only rebuild cannot recreate build evidence. It is
-			// retained only if the actual Runtime pins are unchanged.
-			pinned.BuildPlanFingerprint = ""
-			return want == pinned
-		}) {
-			return Lock{}, lockMismatch("regeneration would change Runtime pins for %s", current.Environment)
-		}
-	}
-	if err := verifyGenerationPins(previous, sources); err != nil {
+	return keepReissuedLock(rebuilt, previous, sources)
+}
+
+// UpdateRuntimeLockScoped replaces the Runtime resolution of a valid lock while
+// retaining its generation pins and optional extensions.
+func UpdateRuntimeLockScoped(c Catalog, envs []environment.Environment, previous Lock) (Lock, error) {
+	if err := validatePluginLock(previous); err != nil {
 		return Lock{}, err
 	}
+	rebuilt, err := c.BuildLockScoped(envs)
+	if err != nil {
+		return Lock{}, err
+	}
+	for i := range rebuilt.Environments {
+		current := &rebuilt.Environments[i]
+		prior, ok := previous.environment(current.Environment)
+		if !ok {
+			continue
+		}
+		for j := range current.Plugins {
+			pin := &current.Plugins[j]
+			for _, old := range prior.Plugins {
+				buildPlan := old.BuildPlanFingerprint
+				old.BuildPlanFingerprint = ""
+				if *pin == old {
+					pin.BuildPlanFingerprint = buildPlan
+					break
+				}
+			}
+		}
+	}
+	previous.Environments = rebuilt.Environments
 	return previous, nil
 }
