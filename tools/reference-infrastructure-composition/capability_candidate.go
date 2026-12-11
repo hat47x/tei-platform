@@ -19,6 +19,7 @@ const capabilityCandidateSchema = "tei.infrastructure.capability-candidate/v0"
 // artifact-digest ceiling is added per candidate only when the declaration does
 // not fix an artifact.
 var capabilityNotEstablished = []string{
+	"contract-meaning-fingerprint-not-established",
 	"conformance-evidence-not-issued",
 	"production-dispatch-plan-not-built",
 	"invocation-context-slot-not-defined",
@@ -77,8 +78,30 @@ type capabilityCandidateSet struct {
 	Environment     string                `json:"environment"`
 	SelectedPlugins []capabilityIdentity  `json:"selectedPlugins"`
 	Candidates      []capabilityCandidate `json:"candidates"`
-	AuthorityLimits []string              `json:"authorityLimits"`
-	NotEstablished  []string              `json:"notEstablished"`
+	// ProjectionSource pins what this projection was derived from: the
+	// workspace's plugin declaration fingerprints and the selected
+	// environment's declaration fingerprint. A consumer that saved an earlier
+	// candidate set can compare this pin and see whether the projection is
+	// stale; the tool itself does not persist anything.
+	ProjectionSource projectionSourcePin `json:"projectionSource"`
+	AuthorityLimits  []string            `json:"authorityLimits"`
+	NotEstablished   []string            `json:"notEstablished"`
+}
+
+// projectionSourcePin is the one-way projection's source fingerprint. It is
+// computed from the loaded workspace declarations (plugin definitions and the
+// selected environment), not from the local path, so the same declarations
+// produce the same pin.
+type projectionSourcePin struct {
+	PluginFingerprints     []pluginFingerprint `json:"pluginFingerprints"`
+	EnvironmentFingerprint string              `json:"environmentFingerprint"`
+}
+
+// pluginFingerprint is one selected plugin's declaration fingerprint.
+type pluginFingerprint struct {
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Fingerprint string `json:"fingerprint"`
 }
 
 // GroupUnit describes one of the group's unit families and the contract surface
@@ -156,6 +179,40 @@ func ProjectCapabilityCandidates(root, environmentID string) (capabilityCandidat
 	for _, identity := range resolved.Plugins {
 		set.SelectedPlugins = append(set.SelectedPlugins, capabilityIdentity{ID: string(identity.ID), Version: identity.Version})
 	}
+	sort.SliceStable(set.SelectedPlugins, func(i, j int) bool { return set.SelectedPlugins[i].ID < set.SelectedPlugins[j].ID })
+	// Pin the projection source: each selected plugin's declaration and the
+	// selected environment's declaration. A consumer that saved an earlier
+	// candidate set compares these fingerprints and sees a stale projection
+	// when any of them changed. The tool does not persist anything.
+	for _, definition := range loaded.World.Plugins {
+		selected := false
+		for _, identity := range resolved.Plugins {
+			if string(identity.ID) == string(definition.ID) && identity.Version == definition.Version {
+				selected = true
+				break
+			}
+		}
+		if !selected {
+			continue
+		}
+		fingerprint, fpErr := digestJSON(definition)
+		if fpErr != nil {
+			return capabilityCandidateSet{}, refuse("CAPABILITY_PROJECTION_SOURCE_FAILED", "fingerprint plugin %s declaration: %v", definition.ID, fpErr)
+		}
+		set.ProjectionSource.PluginFingerprints = append(set.ProjectionSource.PluginFingerprints, pluginFingerprint{
+			ID:          string(definition.ID),
+			Version:     definition.Version,
+			Fingerprint: fingerprint,
+		})
+	}
+	sort.SliceStable(set.ProjectionSource.PluginFingerprints, func(i, j int) bool {
+		return set.ProjectionSource.PluginFingerprints[i].ID < set.ProjectionSource.PluginFingerprints[j].ID
+	})
+	environmentFingerprint, envErr := digestJSON(selected)
+	if envErr != nil {
+		return capabilityCandidateSet{}, refuse("CAPABILITY_PROJECTION_SOURCE_FAILED", "fingerprint environment %s declaration: %v", environmentID, envErr)
+	}
+	set.ProjectionSource.EnvironmentFingerprint = environmentFingerprint
 	sort.SliceStable(set.SelectedPlugins, func(i, j int) bool { return set.SelectedPlugins[i].ID < set.SelectedPlugins[j].ID })
 
 	group := DescribeGroup()
