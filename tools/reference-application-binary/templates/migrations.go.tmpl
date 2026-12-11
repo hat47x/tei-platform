@@ -30,7 +30,17 @@ type generatedMigration struct {
 	HasExpect     bool
 	Checksum      string
 	Tables        []string
+	// TableColumns is the declared column list of each table the schema step
+	// creates, so the post-apply comparison checks the shape the declaration
+	// states rather than only that a table exists.
+	TableColumns  []generatedTableColumns
 	MixedDialects bool
+}
+
+// generatedTableColumns is one table's declared columns.
+type generatedTableColumns struct {
+	Table   string
+	Columns []string
 }
 
 // generatedMigrations is the ordered set the binary applies.
@@ -49,6 +59,11 @@ var generatedMigrations = []generatedMigration{
 		HasExpect:     {{.HasExpect}},
 		Checksum:      {{printf "%q" .Checksum}},
 		Tables:        []string{ {{- range .Tables }}{{printf "%q" .}}, {{- end }} },
+		TableColumns: []generatedTableColumns{
+			{{- range .TableColumns }}
+			{Table: {{printf "%q" .Table}}, Columns: []string{ {{- range .Columns }}{{printf "%q" .}}, {{- end }} }},
+			{{- end }}
+		},
 		MixedDialects: {{.MixedDialects}},
 	},
 	{{- end }}
@@ -220,9 +235,10 @@ func recordedChecksum(applied map[string]string, version string) string {
 	return ""
 }
 
-// checkDesiredSchema compares the transaction's schema with the tables the
-// migration says it creates. It runs before the history row is written, so a
-// version whose table is missing is a failed version, not a recorded one.
+// checkDesiredSchema compares the transaction's schema with what the
+// migration says it creates: the table, and the columns the schema step
+// declares. It runs before the history row is written, so a version whose
+// declared shape is not there is a failed version, not a recorded one.
 func checkDesiredSchema(ctx context.Context, tx *sql.Tx, m generatedMigration) error {
 	for _, table := range m.Tables {
 		var name string
@@ -235,7 +251,36 @@ func checkDesiredSchema(ctx context.Context, tx *sql.Tx, m generatedMigration) e
 			return fmt.Errorf("compare desired schema for %s: %w", m.ID, err)
 		}
 	}
+	for _, want := range m.TableColumns {
+		actual, err := declaredTableColumns(ctx, tx, want.Table)
+		if err != nil {
+			return fmt.Errorf("compare desired schema for %s: %w", m.ID, err)
+		}
+		for _, column := range want.Columns {
+			if !actual[column] {
+				return fmt.Errorf("migration %s ran but table %q has no column %q, which the schema step declares", m.ID, want.Table, column)
+			}
+		}
+	}
 	return nil
+}
+
+// declaredTableColumns reads the column names the real table has.
+func declaredTableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		columns[name] = true
+	}
+	return columns, rows.Err()
 }
 
 // migrateHint reports whether normal operations must refuse to run because a

@@ -339,3 +339,45 @@ func l5WriteVerifyMigration(t *testing.T, migrationsDir, dataSQL string) {
 		t.Fatalf("write verify migration: %v", err)
 	}
 }
+
+// The post-apply comparison checks the columns the schema step declares, not
+// only that a table exists. A version whose data step leaves the table without
+// a declared column is a failed version: no history row is written.
+func TestL5MissingDesiredColumnRecordsNothing(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	migrationsDir := filepath.Join(ws, "databases", "sales-core", "migrations")
+	// The schema step declares id and note; the data step rebuilds the table
+	// with id only, so the declared shape is not there.
+	body := "migration " + l5MigrationID + " {\n    database sales_core\n    recovery forward-fix\n\n" +
+		"    schema sql sqlite {\n        CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, note TEXT);\n    }\n\n" +
+		"    data sql sqlite {\n        DROP TABLE orders;\n        CREATE TABLE orders (id TEXT PRIMARY KEY);\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(migrationsDir, l5MigrationID, "migration.tei"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write migration: %v", err)
+	}
+	binary := l5Build(t, ws)
+	dsn := filepath.Join(t.TempDir(), "missing-column.db")
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err == nil {
+		t.Fatalf("a version that lost a declared column reported success: %s", out)
+	}
+	if !strings.Contains(out, "note") {
+		t.Fatalf("the refusal does not name the missing column: %s", out)
+	}
+	if rows := l5HistoryRowsAfterFailedQuery(t, dsn); rows != 0 {
+		t.Fatalf("history rows after a failed version = %d, want 0", rows)
+	}
+
+	// Declaring the columns the table really has lets the same version pass.
+	l5WriteMigration(t, migrationsDir, l5MigrationID, `CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY);`)
+	fixed := l5Build(t, ws)
+	out, err = l5Run(t, fixed, dsn, "migrate")
+	if err != nil {
+		t.Fatalf("the corrected version failed: %v, %s", err, out)
+	}
+	if rows := l5HistoryRowsAfterFailedQuery(t, dsn); rows != 1 {
+		t.Fatalf("history rows after the corrected version = %d, want 1", rows)
+	}
+}
