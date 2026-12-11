@@ -17,6 +17,10 @@ on:
       - 'reference/tei-studio-graph/placement-browser.py'
       - 'reference/tei-studio-graph/placement-coordinates.mjs'
       - 'reference/tei-studio-graph/renderer-bridge.mjs'
+      - 'cmd/tei/graph_real_workspace_screen_test.go'
+      - 'cmd/tei/cli_graph.go'
+      - 'internal/operations/graph_projection.go'
+      - 'reference/workspace/**'
       - 'go.mod'
       - 'go.sum'
 
@@ -31,7 +35,7 @@ jobs:
   renderer-bridge:
     name: layout が決めた座標を実レンダラが同じ値で描く
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout the exact PR merge HEAD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -100,6 +104,21 @@ jobs:
             exit 1
           fi
           grep -q -- '--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints' "$RUNNER_TEMP/browser-bridge.log"
+          # The real reference Workspace carries 81 subjects; the fixture checks
+          # cannot see a layout that drops its eightieth node.
+          go test ./cmd/tei/ -count=1 -run 'TestTheRealWorkspace' -v 2>&1 | tee "$RUNNER_TEMP/real-workspace.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/real-workspace.log"; then
+            echo "the real-workspace screen check skipped; a skip is not a pass" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestTheRealWorkspaceIsDrawnAtThePlacedPoints' "$RUNNER_TEMP/real-workspace.log"
+          for figure in network hierarchy matrix table sequence flow state map time-series; do
+            grep -q -- "--- PASS: TestTheRealWorkspaceIsDrawnAtThePlacedPoints/$figure" "$RUNNER_TEMP/real-workspace.log"
+          done
+          grep -q -- '--- PASS: TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints' "$RUNNER_TEMP/real-workspace.log"
+          for pair in 'map+geo' 'time-series+timeline'; do
+            grep -q -- "--- PASS: TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/$pair" "$RUNNER_TEMP/real-workspace.log"
+          done
           for layout in grid layered radial sequence geo timeline; do
             grep -q -- "--- PASS: TestTheRealBrowserDrawsEveryLayoutsPlacedPoints/$layout" "$RUNNER_TEMP/browser-bridge.log"
           done
