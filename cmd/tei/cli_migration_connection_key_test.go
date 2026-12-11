@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tei/internal/environment"
 )
 
 // A resolver probe: one workspace whose development environment declares the
@@ -138,5 +140,101 @@ func writeStagingEnvironment(t *testing.T, root string) {
 }
 `), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConnectionTargetSelectsBeforeReadingSecrets(t *testing.T) {
+	root := writeConnectionProbeWorkspace(t, `environment development {
+    database-instance sales_core.dev {
+        definition sales_core
+        provider postgres
+    }
+    resource secret database-credential -> development.sales_core.migration_credential inject environment "TEI_DATABASE_CREDENTIAL" refresh live
+}
+`)
+	writeStagingEnvironment(t, root)
+	envs := loadProbe(t, root).World.Environments
+	t.Setenv("TEI_DATABASE_CREDENTIAL", "")
+	t.Setenv("TEI_DATABASE_CREDENTIAL_STAGING", "postgres://staging")
+	if _, err := resolveConnectionTarget(envs, "sales_core", ""); err == nil || !strings.Contains(err.Error(), "-instance") {
+		t.Errorf("ambiguity must precede secret lookup: %v", err)
+	}
+	if target, err := resolveConnectionTarget(envs, "sales_core", "sales_core.staging"); err != nil || target.Environment != "staging" {
+		t.Errorf("unselected environment blocked staging: %v", err)
+	}
+	t.Setenv("TEI_DATABASE_CREDENTIAL", "postgres://development")
+	for _, env := range envs {
+		if env.ID != "development" {
+			continue
+		}
+		original := env.ResourceBindings[0]
+		for _, tc := range []struct {
+			name   string
+			mutate func(*environment.Environment)
+		}{
+			{"substring", func(e *environment.Environment) {
+				e.ResourceBindings[0].ResourceID = "development.sales_core_archive.migration_credential"
+			}},
+			{"other-purpose", func(e *environment.Environment) {
+				e.ResourceBindings[0].ResourceID = "development.sales_core.runtime_credential"
+			}},
+			{"wrong-environment", func(e *environment.Environment) {
+				e.ResourceBindings[0].ResourceID = "staging.sales_core.migration_credential"
+			}},
+			{"wrong-scope", func(e *environment.Environment) { e.ResourceBindings[0].Scope = "report-credential" }},
+			{"duplicate-binding", func(e *environment.Environment) {
+				other := original
+				other.SecretTarget = "TEI_DATABASE_CREDENTIAL_STAGING"
+				e.ResourceBindings = append(e.ResourceBindings, other)
+			}},
+			{"wrong-provider", func(e *environment.Environment) { e.Instances[0].Provider = environment.ProviderOracle }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				candidate := env
+				candidate.ResourceBindings = []environment.ResourceBinding{original}
+				candidate.Instances = append([]environment.DatabaseInstance(nil), env.Instances...)
+				tc.mutate(&candidate)
+				if _, err := resolveConnectionTarget([]environment.Environment{candidate}, "sales_core", "sales_core.dev"); err == nil {
+					t.Fatal("unsafe credential was selected")
+				}
+			})
+		}
+		if _, err := resolveConnectionTarget([]environment.Environment{env, env}, "sales_core", "sales_core.dev"); err == nil {
+			t.Error("duplicate named instance selected by order")
+		}
+		return
+	}
+	t.Fatal("development environment missing")
+}
+
+func TestConnectionTargetSiblingInstances(t *testing.T) {
+	root := writeConnectionProbeWorkspace(t, `environment development {
+    database-instance sales_core.east {
+        definition sales_core
+        provider postgres
+    }
+    database-instance sales_core.west {
+        definition sales_core
+        provider postgres
+    }
+    resource secret database-credential -> development.sales_core.migration_credential inject environment "EAST_MIGRATION_DSN" refresh live
+}
+`)
+	envs := loadProbe(t, root).World.Environments
+	if len(envs) != 1 || len(envs[0].Instances) != 2 {
+		t.Fatal("expected two sibling instances")
+	}
+	for _, secret := range []string{"postgres://east/shared", ""} {
+		t.Setenv("EAST_MIGRATION_DSN", secret)
+		for range 2 {
+			for _, name := range []string{"", "sales_core.west", "sales_core.east"} {
+				target, err := resolveConnectionTarget(envs, "sales_core", name)
+				if err == nil || target.DSN != "" || !strings.Contains(err.Error(), "ambiguous") || strings.Contains(err.Error(), "EAST_MIGRATION_DSN") {
+					t.Errorf("instance %q must be refused before credential lookup", name)
+				}
+			}
+			ii := envs[0].Instances
+			ii[0], ii[1] = ii[1], ii[0]
+		}
 	}
 }
