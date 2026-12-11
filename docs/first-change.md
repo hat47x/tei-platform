@@ -2,11 +2,11 @@
 
 受注明細を実際のPostgreSQLから読み、設計文書へ新しい規則を追加し、CLIとWebで答えが増えることを確かめる手順である。[いま進めること](../plan/NOW.md)の五段階を試す最初の例であり、既存規則の書換えは扱わない。
 
-2026年11月17日に手順0〜4をPostgreSQL 16で確認した。その後、[#5588](https://github.com/hat47x/tei-platform/pull/5588)で、手順0・1・3のシェルコマンドをこのページから読み取り、同じ実DB・作業領域で実行した。手順2・4のCLIと手順5の実Chromeも一つの試行で検査した。[#5602](https://github.com/hat47x/tei-platform/pull/5602)では第一Webを実行ファイルとしてビルドし、別プロセスから実DBの答えを画面へ返した。さらに[#5633](https://github.com/hat47x/tei-platform/pull/5633)では、手順5の`go run`も同じ実PostgreSQL・編集済み作業領域・実Chromeの試行で検査した。待受ポートだけは他の試験と衝突しない値に変えている。さらに[#5642](https://github.com/hat47x/tei-platform/pull/5642)で、出荷Webのフォームを実Chromeで開き、四つの入力欄を自動操作して送信する検査も通った。初めて使う人自身による手順0〜5の完走は、引き続き未確認である。
+2026年11月17日に手順0〜4をPostgreSQL 16で確認した。その後、[#5588](https://github.com/hat47x/tei-platform/pull/5588)で、手順0・1・3のシェルコマンドをこのページから読み取り、同じ実DB・作業領域で実行した。手順2・4のCLIと手順5の実Chromeも一つの試行で検査した。[#5602](https://github.com/hat47x/tei-platform/pull/5602)では第一Webを実行ファイルとしてビルドし、別プロセスから実DBの答えを画面へ返した。さらに[#5633](https://github.com/hat47x/tei-platform/pull/5633)では、当時の手順5の`go run`も同じ実PostgreSQL・編集済み作業領域・実Chromeの試行で検査した。待受ポートだけは他の試験と衝突しない値に変えている。さらに[#5642](https://github.com/hat47x/tei-platform/pull/5642)で、出荷Webのフォームを実Chromeで開き、四つの入力欄を自動操作して送信する検査も通った。初めて使う人自身による手順0〜5の完走は、引き続き未確認である。
 
 ## 用意するもの
 
-Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
+Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5ではPython 3と、生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
 
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
@@ -216,7 +216,43 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 ## 5. Webの画面で同じ答えを見る
 
-手順3で規則を追加した作業領域（`TEI_FIRST_WORKSPACE`）を第一Web Targetにも渡し、実PostgreSQLの同じ明細に対する判定を画面で見る。元の`reference/workspace`を渡すと、編集前の規則しか表示されない。この画面は手書きのReferenceフォームであり、TEIによって画面自体が生成されたわけではない。実PostgreSQLから読み取った明細について、追加したRuleの回答がWeb画面に表示されるところまでを確認する。
+手順3で編集した作業領域から、数量と単価の二つの規則を選んで読取り専用のアプリを生成する。手順4と同じDBを使う。認証のない検証用画面なので、手元の検証用DBだけに接続し、待受先はループバックのままにする。
+
+```bash
+(
+  set -eu
+  : "${TEI_FIRST_WORKSPACE:?}" "${TEI_VIEW_PG_DSN:?}"
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' 0
+  ./tei target -workspace "$TEI_FIRST_WORKSPACE" -out "$work/out" \
+    -module example.com/firstchange -build -no-checkout \
+    -reader sales_core/sales_core.order_line/find_by_order/sql/postgres \
+    -rule sales.order_line.quantity_positive \
+    -rule sales.order_line.unit_price_positive > "$work/build.json" || { cat "$work/build.json" >&2; exit 1; }
+  python3 - "$work" <<'PY'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+expected = json.loads((root / "build.json").read_text())["result"]["binaryDigest"]
+data = (root / "out" / "target-app").read_bytes()
+if "sha256:" + hashlib.sha256(data).hexdigest() != expected:
+    sys.exit("target-app digest mismatch")
+app = root / "app"
+app.write_bytes(data)
+app.chmod(0o700)
+PY
+  export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"
+  export TEI_TARGET_ADDR=127.0.0.1:8080
+  "$work/app" -serve
+)
+```
+
+ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は検索ごとの表示位置で、明細の主キーは手順4の結果で確認する。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
+
+確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
+
+## 補足　参照フォームで認証と一意性を確かめる
+
+手順5のサーバーを止めてから、こちらを起動する。手順3で規則を追加した作業領域（`TEI_FIRST_WORKSPACE`）を第一Web Targetにも渡し、実PostgreSQLの同じ明細に対する判定を画面で見る。元の`reference/workspace`を渡すと、編集前の規則しか表示されない。この画面は手書きのReferenceフォームであり、TEIによって画面自体が生成されたわけではない。実PostgreSQLから読み取った明細について、追加したRuleの回答がWeb画面に表示されるところまでを確認する。
 CLIと同じ定義・接続先を使うが、各HTTP要求は別の読取であり、同じDBスナップショットで実行されたという意味ではない。接続文字列は**環境変数**から渡し、作業領域へ書かない。
 
 ```bash
@@ -243,7 +279,7 @@ go run ./tools/reference-first-web-target \
 `-serve-read-from-db` を付けたのに `TEI_WEB_READ_PG_DSN` が無い場合は、
 起動が `WEB_READ_DATABASE_UNCONFIGURED` で止まる（合成の行へ黙って落ちない）。
 
-CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業務主キーごとの独立した期待値へ照合する（[#5492](https://github.com/hat47x/tei-platform/pull/5492)・[#5588](https://github.com/hat47x/tei-platform/pull/5588)）。第一Webも実際の読取トランザクションで全件性を確認できる場合だけ一意性を成立とし、RLSで確認できないときは保留する（[#5571](https://github.com/hat47x/tei-platform/pull/5571)・[#5583](https://github.com/hat47x/tei-platform/pull/5583)）。出荷用Web入口を実ビルド・別OSプロセスで使う検査は[#5602](https://github.com/hat47x/tei-platform/pull/5602)、手順5の`go run`で同じ実DBとChromeを使う検査は[#5633](https://github.com/hat47x/tei-platform/pull/5633)で追加した。加えて、実PostgreSQLを使う公開手順のE2Eでは、製品の`GET /custom-submit`を実Chromeで開き、四つの入力欄に値を入れ、表示されたSubmitボタンを押して受注1001／1002を照合する（[#5642](https://github.com/hat47x/tei-platform/pull/5642)）。出荷相当のWebバイナリと公開した`go run`の両方で確かめ、判定は独立した期待値に照合する。これはブラウザーの**自動操作**であり、初回利用者自身が手順0〜5を完走したことではない。試験で使う認可は参照用の合成ファイルであり、本番認可ではない。
+CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業務主キーごとの独立した期待値へ照合する（[#5492](https://github.com/hat47x/tei-platform/pull/5492)・[#5588](https://github.com/hat47x/tei-platform/pull/5588)）。第一Webも実際の読取トランザクションで全件性を確認できる場合だけ一意性を成立とし、RLSで確認できないときは保留する（[#5571](https://github.com/hat47x/tei-platform/pull/5571)・[#5583](https://github.com/hat47x/tei-platform/pull/5583)）。出荷用Web入口を実ビルド・別OSプロセスで使う検査は[#5602](https://github.com/hat47x/tei-platform/pull/5602)、参照フォームの`go run`で同じ実DBとChromeを使う検査は[#5633](https://github.com/hat47x/tei-platform/pull/5633)で追加した。加えて、実PostgreSQLを使う公開手順のE2Eでは、製品の`GET /custom-submit`を実Chromeで開き、四つの入力欄に値を入れ、表示されたSubmitボタンを押して受注1001／1002を照合する（[#5642](https://github.com/hat47x/tei-platform/pull/5642)）。出荷相当のWebバイナリと公開した`go run`の両方で確かめ、判定は独立した期待値に照合する。これはブラウザーの**自動操作**であり、初回利用者自身が手順0〜5を完走したことではない。試験で使う認可は参照用の合成ファイルであり、本番認可ではない。
 
 さらに[#5715](https://github.com/hat47x/tei-platform/pull/5715)・[#5719](https://github.com/hat47x/tei-platform/pull/5719)では、この試行の終了時に実PostgreSQLの受注3件（受注ID・顧客ID・受注日時・状態・金額）と明細5行（明細ID・受注ID・明細番号・品目・数量・単価）を、あらかじめ定めたSeedの値と独立SQLで照合した。**確認できたのは、検査対象の2表が終了時点でSeedと一致することだけ**である。途中の変更と復元、DB全体への副作用、実際の受注確定やCommit・Receiptを確かめたものではない。
 
@@ -318,7 +354,7 @@ PowerShell 5.1の`>`は既定でUTF-16LEで書くため、次の`migration-apply
 
 自動Chrome試験が成功しても、初回利用者が公開手順を実行できることの証明にはならない。初めてTEIを使う検収者が、空の検証用PostgreSQLデータベースと新しい作業領域を使い、このページの手順0〜5を同じシェルで順に進める。開発者によるコマンドの修正や、事前に編集したWorkspace・起動済みWebを使った代行は、完走として数えない。手順の不明点や失敗箇所も記録し、途中で追加の説明が必要になった場合は未完了とする。
 
-受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とRelation判定、Webフォームの選択値と画面上の回答を残す。SourceやDBの接続情報そのもの、合成Credentialは記録に転記しない。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
+受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。SourceやDBの接続情報そのもの、合成Credentialは記録に転記しない。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
 
 ## まだできないこと
 
