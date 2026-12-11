@@ -240,6 +240,10 @@ func runMigrationApplyCommand(args []string, out io.Writer) (int, error) {
 // change".
 func resultFailureMigrationApply(code string, cause error, executed bool, statementCount int) cliResultEnvelope {
 	envelope := resultFailure("migration-apply", code, cause)
+	if errors.Is(cause, migration.ErrCommitOutcomeUnknown) {
+		envelope.Result = map[string]any{"applied": nil, "databaseChanged": nil, "commitOutcome": "unknown", "statementCount": statementCount}
+		return envelope
+	}
 	envelope.Result = map[string]any{
 		"applied":         false,
 		"databaseChanged": executed,
