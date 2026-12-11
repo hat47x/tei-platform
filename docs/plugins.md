@@ -225,7 +225,7 @@ tei plugin-package-verify \
 
 結果は`verified`・`findings[]`・`checked[]`・`deferred[]`・`notEstablished[]`で返ります。**パッケージ自体が拒否されても終了コードは0**です。バイト列は読めて、その内容を拒否したという観測だからです。`ok:true`と`verified:false`を分けて読み、`findings[].code`（`PACKAGE_*`）で理由を判別します。`expected-*`を渡したのにバイト列が先に拒否された場合、その期待値は`checked[]`ではなく`deferred[]`に載ります。**確かめていない期待値を、確かめたように扱いません。**
 
-`notEstablished[]`は、このコマンドが**言っていないこと**を毎回列挙します。現時点では、構築が実行されたこと、申告Sourceと実Build入力の対応、公開・出所、Publisherの署名の失効状態を除く署名の資格、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化のいずれも含みません。**失効一覧の読みと消費は実装されています**（**`-revocation-list` で渡した失効一覧の鍵は、署名検証の前に拒否されます**——**失効は署名の成立より先に勝つ、という設計（§3）に従います**）。**`revocation` はこの天井から外れました。**`verified:true`は「これらの資格を持つ」という意味ではありません。
+`notEstablished[]`は、このコマンドが**言っていないこと**を毎回列挙します。現時点では、構築が実行されたこと、申告Sourceと実Build入力の対応、公開・出所、Publisherの署名の失効状態を除く署名の資格、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化のいずれも含みません。**失効一覧の読みと消費は実装されています**（**`-revocation-list` で渡した失効一覧の鍵は、署名検証の前に拒否されます**——**失効は署名の成立より先に勝つ、という設計（§3）に従います**）。**`revocation` はこの天井から外れました。** **ただし「誰が失効を承認したか」の承認 record は未実装です**——**registry で `revoked` を宣言した鍵の拒否だけが動き、承認と registry 編集の分離は ADR-0040（ADR-0045 へ統合を提案）で扱います。**`verified:true`は「これらの資格を持つ」という意味ではありません。
 
 依存関係と版の互換は、このコマンドでは解決しません。パッケージの`requires`は宣言として結果に写すだけです。実際に選べるかは`tei plugin-resolve`と`tei plugin-plan`の既存の解決結果で確認してください。**この二つを混ぜないこと**が、配布物の受け取りと実行時選択を別の資格として保つ境界です。
 
@@ -865,6 +865,14 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
 - **`confirmationRequired` は、変化がある計画で true です**。計画は自分を適用しない。適用は別の資格ある操作であり、実行時の起動も別です。**変化しない計画（既に選択されているプラグインへの enable）では false になります**——適用すべき変化が無いためです
 - `additional[]`・`unresolved[]`・`reasons[]` は、Resolverと同じ語彙で返ります。**同じ宣言が、どの入口から見ても同じ答えになる**規則は、計画でも保たれます
+  **私が install の応答で実測した値**（**2026-12-10、main**）：
+  ```json
+  "additional": ["tei.memo.store"],
+  "candidates": ["tei.memo.store"]
+  ```
+  **`additional[]` は、install で解決に新しく加わるプラグイン（パッケージ自身と、
+  その依存・能力要求の答え）を名指します。** **`candidates[]` は、計画が比較した
+  候補の集合です。** **いずれも `id` の並びであり、Resolver が返す語彙と同じです。**
 ### 製品経路の現在地（2026-12-08）
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
@@ -889,7 +897,16 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 
   **選択されたプラグインの任意依存が `satisfied` と `gain` 付きで現れる、という主張どおりです。**
   **旗なしの通常の resolve は `ok: true` で解決だけを返し、`optionalDependencies` は付きません。**
-- **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります
+  **`-diagnostic-candidates` と `-plugin-lock` の併用もできます**
+  （**私は Lock を作った Workspace で実測しました**——**`mode: unvalidated-candidates` で
+  `UNVALIDATED_CANDIDATES` を返し、Lock 経由の解決も同じ封筒で返ります**）。
+  **Lock を渡した場合は Lock に記録された解決が候補に入ります**。
+  **`result.workspaceValidated` は、diagnostic モードでは常に false になります**
+  （**私は `validate` を先に通した Workspace でも false を受け取りました**——
+  **diagnostic モードは validate を再実行しないため、この欄は「この応答の中で検証されたか」の
+  報告であり、true になる条件は現行実装ではありません**）。
+  **validate は別途 `tei validate` で実行してください。**
+- **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります。生成 pin（`generators`・`generationInputs`）を持つLockは、再発行に実のSourceを渡して指紋を照合できたときだけ保持され、CLIは実のSourceを読めないため、生成pinを持つLockの再発行は拒否します
 - **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
 - **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません

@@ -183,7 +183,7 @@ func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) 
 // which is the state every unbound write is in. A business refusal (duplicate,
 // stale expected state) is a value with an outcome word, not a Failure: the
 // operation ran and said no.
-func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) studiohost.DerivedOperationRunResponse {
+func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]any) studiohost.DerivedOperationRunResponse {
 	return b.host.ExecuteDerivedOperation(workspaceID, applicationID, operationID, inputs)
 }
 

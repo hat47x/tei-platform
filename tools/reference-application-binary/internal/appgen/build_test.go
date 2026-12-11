@@ -121,3 +121,23 @@ func TestWriteGoModMakesTheModuleDirectoryTheCalledOne(t *testing.T) {
 		t.Fatalf("go.mod was not written into the module directory: %v", err)
 	}
 }
+
+// Short environment entries are ordinary inputs, not malformed data. The
+// former prefix switch sliced beyond their length before the build started.
+func TestBuildEnvInheritsShortEntries(t *testing.T) {
+	t.Setenv("X", "ab")
+	t.Setenv("GO111MODULE", "off")
+	got := buildEnv()
+	found := false
+	for _, entry := range got {
+		if entry == "X=ab" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("build environment did not inherit X=ab")
+	}
+	if len(got) == 0 || got[len(got)-1] != "GO111MODULE=on" {
+		t.Fatal("build environment did not append GO111MODULE=on")
+	}
+}

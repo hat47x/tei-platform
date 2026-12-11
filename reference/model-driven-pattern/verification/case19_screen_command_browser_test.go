@@ -1,0 +1,200 @@
+package mdpverify
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"tei/internal/operations"
+	"tei/internal/screenhtml"
+	"tei/internal/security/effectcommit/submit"
+)
+
+// The real-browser observation of the write path (U8 acceptance condition 5, in
+// a real browser): a person fills the generated screen's form, submits it, and
+// reads the business answer the page shows. The HTTP-level contract is pinned by
+// TestGeneratedScreenFormReachesTheReceiptRoute; this test adds what that one
+// cannot see — the form is operable by a person in a browser, and the answer the
+// browser displays is the same business vocabulary.
+//
+// Skipped unless TEI_PLAYWRIGHT_ROOT (playwright-core) and TEI_TEST_BROWSER
+// (a Chrome binary) are set: a missing browser must not read as a pass.
+func TestGeneratedScreenFormSubmitsInARealBrowser(t *testing.T) {
+	playwrightRoot := os.Getenv("TEI_PLAYWRIGHT_ROOT")
+	if playwrightRoot == "" {
+		t.Skip("TEI_PLAYWRIGHT_ROOT is unset; the generated form was not driven in a browser")
+	}
+	browser := os.Getenv("TEI_TEST_BROWSER")
+	if browser == "" {
+		t.Skip("TEI_TEST_BROWSER is unset; the generated form was not driven in a browser")
+	}
+
+	dsn := disposableDSN(t)
+	writer, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	t.Cleanup(func() { writer.Close() })
+	reader := independentReader(t, dsn)
+	_, runner, grant := newAggregateFixture(t, dsn)
+
+	world, _ := loadWorld(t)
+	ensureTables(t, writer, world)
+	seedCoursesAndEnrollments(t, writer)
+
+	screen, err := operations.BuildApplicationScreen(world, "roster")
+	if err != nil {
+		t.Fatalf("build the screen: %v", err)
+	}
+	ctx := context.Background()
+
+	currentName := func() string {
+		var name string
+		if err := reader.QueryRow(`SELECT course_name FROM public.school_courses WHERE course_id=1`).Scan(&name); err != nil {
+			t.Fatalf("read the header name: %v", err)
+		}
+		return name
+	}
+	receiptCount := func() int {
+		var n int
+		if err := reader.QueryRow(`SELECT count(*) FROM "` + aggregateEffectSchema + `"."receipts"`).Scan(&n); err != nil {
+			t.Fatalf("read receipts: %v", err)
+		}
+		return n
+	}
+
+	contract, err := operations.BuildOperationContract(world, "roster", "roster.save_collection.school.course")
+	if err != nil {
+		t.Fatalf("build the collection contract: %v", err)
+	}
+	requestFor := func(form url.Values) (saveEnrollmentsRequest, error) {
+		courseID, err := strconv.ParseInt(form.Get("course_id"), 10, 64)
+		if err != nil {
+			return saveEnrollmentsRequest{}, err
+		}
+		var rows []enrollmentRow
+		if err := json.Unmarshal([]byte(form.Get("enrollments")), &rows); err != nil {
+			return saveEnrollmentsRequest{}, err
+		}
+		return collectionRequestFromInputs(contractInputsOf(contract), courseID, map[string]string{
+			"detail_digest":             form.Get("detail_digest"),
+			"school.course.course_name": currentName(),
+		}, rows, currentName())
+	}
+
+	saveID := "roster.save_collection.school.course"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		rendered, err := screenhtml.Render(operations.WithCommandBase(operations.BuildScreenMarkup(screen), "/command"))
+		if err != nil {
+			http.Error(w, "render", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(rendered)
+	})
+	mux.HandleFunc("/command/", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form", http.StatusBadRequest)
+			return
+		}
+		request, err := requestFor(r.PostForm)
+		if err != nil {
+			http.Error(w, "request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		intent, err := aggregateIntent(request)
+		if err != nil {
+			http.Error(w, "intent: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		req, err := submit.RequestFromGrant(aggregateSpec, grant, intent)
+		if err != nil {
+			http.Error(w, "request: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		result, err := runner.Execute(ctx, req, grant)
+		if err != nil {
+			http.Error(w, "execute: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"status": string(result.Status)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	// The form values a person would enter, written to a file the adapter reads.
+	digest := readDetailDigest(t, reader, 1)
+	valuesFile := filepath.Join(t.TempDir(), "values.json")
+	if err := os.WriteFile(valuesFile, []byte(`{
+		"course_id": "1",
+		"detail_digest": "`+digest+`",
+		"enrollments": "[{\"EnrollmentID\":4001,\"StudentID\":101,\"Grade\":\"93.0\",\"Status\":\"graded\"}]"
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	adapter := filepath.Join("..", "..", "..", "tools", "reference-browse-read-dom", "screen_command_dom.mjs")
+	command := exec.Command("node", adapter, browser, srv.URL+"/", playwrightRoot,
+		strconv.Itoa(1280), strconv.Itoa(800), valuesFile, saveID)
+	var stdout, stderr strings.Builder
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		t.Fatalf("the browser adapter failed: %v\nstdout:\n%s\nstderr:\n%s",
+			err, stdout.String(), stderr.String())
+	}
+	var observation struct {
+		FormID     string            `json:"formId"`
+		BodyText   string            `json:"bodyText"`
+		Answer     map[string]string `json:"answer"`
+		PageErrors []any             `json:"pageErrors"`
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &observation); err != nil {
+		t.Fatalf("the adapter did not answer with JSON: %v\n%s", err, stdout.String())
+	}
+	if len(observation.PageErrors) != 0 {
+		t.Fatalf("the page raised script errors: %v", observation.PageErrors)
+	}
+	if observation.Answer == nil {
+		t.Fatalf("the browser received no JSON answer:\n%s", observation.BodyText)
+	}
+	if observation.Answer["status"] != "committed" {
+		t.Fatalf("the browser's answer is %v, want committed", observation.Answer)
+	}
+	if receipts := receiptCount(); receipts != 1 {
+		t.Fatalf("the committed save recorded %d receipts", receipts)
+	}
+
+	// The same submission again: the receipt answers replayed, so a person who
+	// retries in the browser is not told a second save happened.
+	if err := command.Run(); err != nil {
+		t.Fatalf("the browser adapter failed on retry: %v\nstderr:\n%s", err, stderr.String())
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &observation); err != nil {
+		t.Fatalf("the adapter did not answer with JSON on retry: %v", err)
+	}
+	if observation.Answer["status"] != "replayed" {
+		t.Fatalf("the browser's retry answer is %v, want replayed", observation.Answer)
+	}
+	if receipts := receiptCount(); receipts != 1 {
+		t.Fatalf("the replay added a receipt: %d", receipts)
+	}
+
+	t.Logf("U8 observed in a real browser: the generated form was filled and submitted, the answer " +
+		"the page showed was committed then replayed, and the receipt count did not move")
+}

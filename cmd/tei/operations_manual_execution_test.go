@@ -104,22 +104,50 @@ func TestGeneratedScenariosExecuteThroughThePinnedCLIPlan(t *testing.T) {
 			t.Fatalf("plan pins are empty: %+v", plan)
 		}
 	}
-	if len(plan.Commands) != len(scenarios[0].Steps) {
-		t.Fatalf("plan commands = %d, want one per generated step (%d)", len(plan.Commands), len(scenarios[0].Steps))
+	// Independent expectations, hand-written from the order-entry fixture
+	// manual (testdata/operations-manual/order-entry/order-entry.ops.md) and
+	// the reference Workspace's declared patterns — not from the generator's
+	// own output. The manual has eleven steps; exactly three are
+	// pattern-capable operations/queries, and each binds to the pattern the
+	// Workspace declares for it:
+	//
+	//   browse-orders (query:order_entry.recent_orders) → the browse Pattern
+	//     that declares that query → order_entry.recent_orders;
+	//   list-orders (operation:order_entry.list.sales.order, kind=list) → the
+	//     browse Pattern reading sales.order → order_entry.recent_orders;
+	//   read-order (operation:order_entry.read.sales.order, kind=read) → the
+	//     record Pattern for sales.order → order_entry.order_record.
+	//
+	// The other eight steps are excluded by the declared rules, and their
+	// exclusion reasons are fixed independently in internal/opsmanual/
+	// check_test.go (receive/cancel: operation-kind-not-pattern-capable;
+	// check-quantity: action-kind-not-pattern-capable; cancel-after-close:
+	// expectation-is-not-a-pattern-observation; submit-order:
+	// unresolved-operation; typo-query: no-browse-pattern-for-query).
+	wantSteps := map[string]string{
+		"order-entry-operations-browse-orders": "order_entry.recent_orders",
+		"order-entry-operations-list-orders":   "order_entry.recent_orders",
+		"order-entry-operations-read-order":    "order_entry.order_record",
+	}
+	if len(plan.Commands) != len(wantSteps) {
+		t.Fatalf("plan commands = %d, want one per hand-derived step (%d): %+v", len(plan.Commands), len(wantSteps), plan.Commands)
+	}
+	if len(scenarios[0].Steps) != len(wantSteps) {
+		t.Fatalf("generated steps = %d, want the three pattern-capable steps of the fixture", len(scenarios[0].Steps))
 	}
 
-	wantStepIDs := make([]string, 0, len(scenarios[0].Steps))
-	for _, step := range scenarios[0].Steps {
-		wantStepIDs = append(wantStepIDs, step.ScenarioStepID)
-	}
-	sort.Strings(wantStepIDs)
 	gotStepIDs := make([]string, 0, len(plan.Commands))
 	for _, command := range plan.Commands {
 		gotStepIDs = append(gotStepIDs, command.StepID)
 	}
 	sort.Strings(gotStepIDs)
+	wantStepIDs := make([]string, 0, len(wantSteps))
+	for stepID := range wantSteps {
+		wantStepIDs = append(wantStepIDs, stepID)
+	}
+	sort.Strings(wantStepIDs)
 	if strings.Join(gotStepIDs, ",") != strings.Join(wantStepIDs, ",") {
-		t.Fatalf("plan steps = %v, want %v", gotStepIDs, wantStepIDs)
+		t.Fatalf("plan steps = %v, want the fixture-derived %v", gotStepIDs, wantStepIDs)
 	}
 
 	for _, command := range plan.Commands {
@@ -141,6 +169,12 @@ func TestGeneratedScenariosExecuteThroughThePinnedCLIPlan(t *testing.T) {
 			t.Fatalf("evidence = %+v for step %s", result.Evidence, command.StepID)
 		}
 		evidence := result.Evidence[0]
+		// The resolved pattern is the one the Workspace declares for the
+		// manual's step, hand-derived above — the oracle is the fixture and
+		// the declaration, not the generator.
+		if evidence.Pattern != wantSteps[command.StepID] {
+			t.Fatalf("evidence pattern for %s = %q, want the declared %q", command.StepID, evidence.Pattern, wantSteps[command.StepID])
+		}
 		if !evidence.Verified || evidence.EvidenceNature != "canonical-pattern-resolution-only" {
 			t.Fatalf("evidence for %s = %+v, want verified canonical-pattern-resolution-only", command.StepID, evidence)
 		}

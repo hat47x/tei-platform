@@ -137,7 +137,7 @@ func TestFirstChangeWorkspaceCopyStopsOnSetupFailure(t *testing.T) {
 			}
 			for name, script := range map[string]string{
 				"mktemp": tc.mktemp,
-				"cp": "printf '%s\\n' \"$@\" > \"$TEST_COPY\"\n" + tc.cp,
+				"cp":     "printf '%s\\n' \"$@\" > \"$TEST_COPY\"\n" + tc.cp,
 			} {
 				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
 					t.Fatal(err)
