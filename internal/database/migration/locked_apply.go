@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"tei/internal/environment"
 )
 
 // MigrationLockTimeout bounds how long an apply waits for the history lock
@@ -18,16 +20,8 @@ const (
 	MigrationLockTimeoutDuration = 5 * time.Second
 )
 
-// PrepareFunc runs inside the locked transaction after the history re-read. It
-// reports whether the version is already recorded — another migrate that just
-// finished wins — and performs the pre-run checks the ADR orders inside the
-// transaction, among them the drift check a version's based-on carries
-// (ADR-0049, decisions 3-4).
-type PrepareFunc func(ctx context.Context, tx *sql.Tx) (alreadyRecorded bool, err error)
-
-// RunFunc runs the version's statements and writes the history record, inside
-// the same transaction the prepare ran in.
-type RunFunc func(ctx context.Context, tx *sql.Tx) error
+// PrepareFunc evaluates the version against the history observed under the lock.
+type PrepareFunc func(ctx context.Context, tx *sql.Tx, history HistorySnapshot) error
 
 // ApplyDeclaredStepsInLockedTransaction applies a declared migration in one
 // transaction that also takes the history table's advisory lock and re-reads
@@ -42,10 +36,7 @@ type RunFunc func(ctx context.Context, tx *sql.Tx) error
 //
 // When Commit fails, reconcile the version through a new connection.
 // A healthy connection in the pool says nothing about the original commit.
-func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, conn *sql.DB, dsn string, prepare PrepareFunc, run RunFunc) error {
-	if run == nil {
-		return fmt.Errorf("declared migration apply has no runner")
-	}
+func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, conn *sql.DB, dsn string, prepare PrepareFunc) error {
 	if strings.TrimSpace(definition.ID) == "" {
 		return fmt.Errorf("declared migration apply needs a migration ID")
 	}
@@ -68,7 +59,11 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s carries no SQL step, so there is nothing to apply", definition.ID)
 	}
 
-	tx, err := conn.BeginTx(ctx, nil)
+	// A direct caller must not be able to end the transaction through authored SQL.
+	if _, err := DestructiveStatements(environment.ProviderPostgres, definition.ID, steps); err != nil {
+		return err
+	}
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return fmt.Errorf("declared migration %s begin: %w", definition.ID, err)
 	}
@@ -96,14 +91,9 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		}
 	}
 	if prepare != nil {
-		alreadyRecorded, err := prepare(ctx, tx)
-		if err != nil {
+		if err := prepare(ctx, tx, history); err != nil {
 			_ = tx.Rollback()
 			return err
-		}
-		if alreadyRecorded {
-			_ = tx.Rollback()
-			return fmt.Errorf("declared migration %s is already recorded as applied; refusing to run it again", definition.ID)
 		}
 	}
 	for _, statement := range steps {

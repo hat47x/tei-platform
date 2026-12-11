@@ -35,8 +35,8 @@ type lostReplyConn struct {
 	after func()
 }
 
-func (c lostReplyConn) Begin() (driver.Tx, error) {
-	tx, err := c.Conn.Begin()
+func (c lostReplyConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	tx, err := c.Conn.(driver.ConnBeginTx).BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 			if mode == "reconnect" {
 				dsn = "postgres://user:private-marker@127.0.0.1:badport/db"
 			}
-			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, pool, dsn, nil, func(context.Context, *sql.Tx) error { return nil })
+			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, pool, dsn, nil)
 			if !committed {
 				t.Fatalf("server never committed: %v", err)
 			}
