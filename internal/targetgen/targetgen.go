@@ -288,6 +288,31 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
+		if r.implementations[rule.Operator] == "tei.number.non-negative" {
+			operator, ok := r.operators[rule.Operator]
+			if !ok {
+				return goemit.Rule{}, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+			}
+			// The selected built-in reads just the rule's Attribute. Do not
+			// erase explicit assignments or row/absence semantics.
+			if operator.Input != semantic.OperatorInputNumber || operator.AbsentAs != "" ||
+				len(operator.Inputs) > 1 || operator.RefutesOnSomeRows || operator.ConfirmsOnSomeRows ||
+				rule.Relation != "" || len(rule.Inputs) != 0 {
+				return goemit.Rule{}, fmt.Errorf("Rule %s requires a single numeric input without row or absence bindings for non-negative", rule.ID)
+			}
+			if len(operator.Inputs) == 1 {
+				input := operator.Inputs[0]
+				if input.Type != semantic.OperatorInputNumber || input.OfEachRow || input.AbsentAs != "" {
+					return goemit.Rule{}, fmt.Errorf("Rule %s requires a single numeric input without row or absence bindings for non-negative", rule.ID)
+				}
+			}
+			switch attributeType {
+			case "std.integer", "std.decimal", "std.money":
+				return goemit.Rule{Validation: rule, AttributeType: attributeType, NonNegative: true}, nil
+			default:
+				return goemit.Rule{}, fmt.Errorf("Rule %s has non-numeric Attribute type %s for non-negative", rule.ID, attributeType)
+			}
+		}
 		binding, err := r.withinBinding(rule)
 		if err != nil {
 			return goemit.Rule{}, err
