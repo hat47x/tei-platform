@@ -18,7 +18,9 @@ package main
 // document has to be updated with it. That is the point of pinning them.
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -121,4 +123,59 @@ func containsFinding(findings []Finding, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestNoPackageGainsANewDeadDeclaration is the ratchet: per-package counts of
+// not-reached exported functions are pinned in testdata, and a count that GROWS
+// means the package gained declarations that nothing calls. A PR that adds
+// dead declarations is where that decision is cheapest, so the test fails there
+// and names the new entries. A count that shrinks passes — wiring something is
+// the good direction, and the baseline can catch up at the next regeneration.
+//
+// The counts include interface-dispatch false positives (the graph does not
+// follow interfaces), so a number in the baseline is not a claim that those
+// functions are dead — it is the water level. What the ratchet guards is the
+// direction: levels here must not rise without a decision.
+func TestNoPackageGainsANewDeadDeclaration(t *testing.T) {
+	findings := measured(t)
+	current := map[string][]string{}
+	for _, f := range findings {
+		current[f.Package] = append(current[f.Package], f.Func)
+	}
+
+	baselinePath := filepath.Join("testdata", "not_reached_baseline.json")
+	baseline, err := LoadBaseline(baselinePath)
+	if err != nil {
+		t.Fatalf("the ratchet needs a baseline: %v (regenerate with `go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/reference-declared-mechanism-wiring/testdata/not_reached_baseline.json`)", err)
+	}
+
+	problems := []string{}
+	for pkg, funcs := range current {
+		before, pinned := baseline[pkg]
+		if !pinned {
+			problems = append(problems,
+				fmt.Sprintf("%s: a package the baseline does not know now holds %d not-reached declarations (%s)", pkg, len(funcs), strings.Join(heads(funcs), ", ")))
+			continue
+		}
+		if len(funcs) <= before {
+			continue
+		}
+		newest := funcs
+		// names already counted before are unknown (the baseline holds counts,
+		// not names), so a growth is reported as the whole current set to read.
+		problems = append(problems,
+			fmt.Sprintf("%s: not-reached declarations grew %d → %d. New ones are among: %s",
+				pkg, before, len(funcs), strings.Join(heads(newest), ", ")))
+	}
+	if len(problems) > 0 {
+		t.Fatalf("internal packages gained declarations that nothing calls; wire them, add a caller, or record the decision and update the baseline:\n%s",
+			strings.Join(problems, "\n"))
+	}
+}
+
+func heads(names []string) []string {
+	if len(names) > 6 {
+		names = append(names[:6], "…")
+	}
+	return names
 }

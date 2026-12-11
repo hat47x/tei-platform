@@ -30,6 +30,10 @@ func TestTheGuideStatesHowToRunItsStepsFromPowerShell(t *testing.T) {
 		"invalid byte sequence for encoding",
 		// The working form: capture the output, write UTF-8 without a BOM.
 		"System.Text.UTF8Encoding",
+		"GetTempFileName()",
+		"IsNullOrWhiteSpace($env:TEI_VIEW_PG_DSN)",
+		"IsNullOrWhiteSpace($sql -join '')",
+		"Remove-Item -LiteralPath $schema",
 	} {
 		if !strings.Contains(guide, required) {
 			t.Errorf("the guide's PowerShell section does not state %q; "+
@@ -38,6 +42,9 @@ func TestTheGuideStatesHowToRunItsStepsFromPowerShell(t *testing.T) {
 	}
 
 	// Keep the guide connected to the numbered steps.
+	if strings.Count(guide, "if ($LASTEXITCODE -ne 0") < 2 {
+		t.Error("check both schema generation and psql before continuing")
+	}
 	if !strings.Contains(guide, "手順2") && !strings.Contains(guide, "step 2") {
 		t.Error("the guide does not identify step 2")
 	}

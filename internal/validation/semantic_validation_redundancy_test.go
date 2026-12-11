@@ -104,3 +104,57 @@ func TestMalformedRulesAreStillReported(t *testing.T) {
 		t.Fatalf("a rule with no attribute was not reported: %#v", validateSemanticBusinessValidations(world))
 	}
 }
+
+func TestDateRuleOptionsArePartOfRedundancy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   semantic.ValidationKind
+		change func(*semantic.Validation)
+	}{
+		{"not-after if present", semantic.ValidationNotAfter, func(r *semantic.Validation) { r.IfPresent = true }},
+		{"no-overlap open end", semantic.ValidationNoOverlap, func(r *semantic.Validation) { r.OpenEnded = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := validSemanticBusinessValidationWorld()
+			addNoOverlapAttributes(&world)
+			first := semantic.Validation{
+				ID: "sales.order_line.period_first", Symbol: "period_first",
+				Kind: tc.kind, Attribute: "sales.order_line.valid_from",
+				Compared: "sales.order_line.valid_to",
+			}
+			if tc.kind == semantic.ValidationNoOverlap {
+				first.Relation = "sales.order.lines"
+			}
+			second := first
+			second.ID = "sales.order_line.period_second"
+			second.Symbol = "period_second"
+			check := func(wantRedundant bool) {
+				t.Helper()
+				diagnostics := validateSemanticBusinessValidations(world)
+				for _, d := range diagnostics {
+					if d.Severity == Error {
+						t.Fatalf("date-rule fixture must be valid: %+v", d)
+					}
+				}
+				d := semanticValidationDiagnosticByCode(diagnostics, "REDUNDANT_SEMANTIC_VALIDATION")
+				if (d != nil) != wantRedundant {
+					t.Fatalf("redundancy=%v, want %v: %+v", d != nil, wantRedundant, diagnostics)
+				}
+				if d != nil {
+					assertSemanticValidationSubject(t, d, second.ID)
+					if d.Severity != Warning || !strings.Contains(d.Message, string(first.ID)) {
+						t.Fatalf("unexpected redundancy diagnostic: %+v", d)
+					}
+				}
+			}
+			world.Semantics[1].Validations = []semantic.Validation{first, second}
+			check(true)
+			tc.change(&world.Semantics[1].Validations[1])
+			check(false)
+			tc.change(&world.Semantics[1].Validations[0])
+			check(true)
+			world.Semantics[1].Validations[1] = second
+			check(false)
+		})
+	}
+}

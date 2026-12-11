@@ -140,3 +140,38 @@ main の `internal/adoption`（既存資産からの段階移行、`stages.go`�
 矛盾はない。`mapped-with-drift`（宣言が古いか schema が動いた）は、**差分が生じた**ことを述べる状態であり、その差分を `schemadiff` が出し、`changeclass` が変更ごとに分類する。つまり adoption が「どこにいるか」を述べ、changeclass が「動くと何が起きるか」を述べる。語彙を統合しない理由: 統合すると表の状態と変更の性質が一つの語に押し込まれ、どちらの問いに対しても答えが消える。
 
 機械的な接続は2点だけ確かめた: adoption の `mapped-with-drift` は schemadiff が変更を出す前提と同じ観測から来ること（共通の入口は `schemadiff.Compare`）、changeclass の分類が adoption の状態を前提として読み替えないこと（`mapped-with-drift` の表への変更でも、分類は変更の内容だけから決まる）。
+
+
+## 9. adoption の drift と changeclass の接続（2026-12-10に起草、未実装）
+
+main の `internal/adoption` は、既存DBの表を受容済みの意味と突き合わせ、`mapped-with-drift` を返す。その drift の検出は `columnDelta` が行い、**列名の集合の差分だけ**を見る。列名が一致しても型・nullability・default が違う列は、adoption からは drift として見えない。
+
+この隙間は、自分の往復設計が埋める形をしている:
+
+### 9.1. 接続点
+
+- adoption は `persistence.Mapping` を既に持っている（`resolvedClaims`）。宣言側の物理スナップショットは `persistence.RealizeDesired(mapping, policy)` で作れる。
+- 観測側のスナップショットは adoption が既に読んでいる（`physical.SchemaSnapshot`）。
+- したがって drift テーブルごとに `schemadiff.Compare(realize(mapping), observedTable)` が作れ、その `Diff` を `changeclass.Classify` に渡せば、**adoption が drift と名指した表の変更ごとの段階・データ移行の必要・値の損失**が出る。
+
+### 9.2. 必要な型
+
+新しい型は無い。`schemadiff.Diff`、`changeclass.Report`、`releaseplan.ChangeClassification` はすべて既存。足すのは、drift テーブルの Mapping と観測 Table から Diff を組み立てる変換と、`adoption-plan`（または別コマンド）の応答に分類を添える出口だけ。
+
+### 9.3. 試験の Expected
+
+- drift テーブルへの nullable 列の追加は expand
+- drift テーブルの列の削除は contract で loses
+- 既存行が違反する一意制約の追加は contract で required（件数は観測で決める）
+- 名前の一致する列の型変更は contract で undetermined（桁数の観測が無ければ）
+- adoption の CoverageState は分類の入力にはならない（drift の有無だけが入口）
+
+### 9.4. 証明しないこと
+
+- adoption の gate が閉じたこと（gate は観測でしか閉じない）
+- 分類された変更の適用、意味の受理、次の一手の実行
+- `columnDelta` の名前差分が全部の drift を見つけること（型差分はこの接続が初めて見せる）
+
+### 9.5. 未実装の理由
+
+adoption-plan の応答の形を変える（分類を添える）のは製品表面の変更であり、Owner 方針の確認を前提とする。この節は接続点と Expected を確定させた設計の起草であり、実装は別 PR とする。

@@ -23,11 +23,20 @@ psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。PowerShellで手順0のSQL出力をUTF-8にする場合の例:
 
 ```powershell
-$schema = Join-Path $env:TEMP 'schema.sql'
-$sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
-[System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
-psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
-Remove-Item $schema
+& {
+    $ErrorActionPreference = 'Stop'
+    if ([string]::IsNullOrWhiteSpace($env:TEI_VIEW_PG_DSN)) { throw '検証用DBの接続先を指定してください。' }
+    $schema = [System.IO.Path]::GetTempFileName()
+    try {
+        $sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sql -join '')) { throw 'DDLを生成できませんでした。' }
+        [System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+        psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
+        if ($LASTEXITCODE -ne 0) { throw '表の作成または初期データの投入に失敗しました。' }
+    } finally {
+        Remove-Item -LiteralPath $schema
+    }
+}
 ```
 
 この例は文字コードの変換を示す。実際にPowerShellで実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
