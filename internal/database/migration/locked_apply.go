@@ -91,6 +91,19 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
+	// The server this connection reached is recorded with the version and
+	// compared with what the history recorded before. A credential whose value
+	// now points at a different server is refused here instead of writing the
+	// version against the wrong database.
+	observedServer, err := ConnectionServerIdentity(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
+	}
+	if err := checkServerIdentity(history, observedServer); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
 	if prepare != nil {
 		if err := prepare(ctx, tx, history); err != nil {
 			_ = tx.Rollback()
@@ -139,6 +152,7 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
+	entry.ServerIdentity = observedServer
 	if err := RecordAppliedMigration(ctx, tx, entry); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
