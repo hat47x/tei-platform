@@ -74,7 +74,7 @@ func pluginPackageAdoptionJSON(out io.Writer, packagePath, workspacePath, worldP
 	// environment resolve with it" are different questions.
 	material, code, materialErr := loadPluginTrustMaterial("plugin-package-adoption", out, raw,
 		signaturePath, trustedKeys, trustedDirectoryPath, revocationListPath)
-	if materialErr != nil {
+	if code != 0 {
 		return code, materialErr
 	}
 	material.applyTo(&verification)
