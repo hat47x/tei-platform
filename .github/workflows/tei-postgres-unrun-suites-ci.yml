@@ -469,6 +469,7 @@ jobs:
           set -euo pipefail
           gofmt -d cmd/tei/cli_view.go cmd/tei/cli_view_environment.go \
             cmd/tei/db_callable_execution_pg_test.go \
+            cmd/tei/cli_identity_collision_pg_test.go \
             cmd/tei/cli_view_environment_test.go cmd/tei/destination_order_runtime_pg_test.go \
             cmd/tei/undecided_read_attempt_real_db_test.go \
             cmd/tei/no_storage_declared_real_db_test.go \
@@ -593,7 +594,7 @@ jobs:
           # declaration to compare with, so it is reported as undeclared.
           go test -count=1 -v -timeout 10m -run 'TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan|TestTheObservedUpdateActionIsReportedAsUndeclared|TestTheObservedUpdateCascadeIsEnforced|TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres' \
             ./internal/database/providers/postgres | tee -a "$log"
-          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction|TestDBMeasureCommandMeasuresBothFormsOnRealPostgres|TestDBCallablesListsExistingRoutinesOnRealPostgres|TestDBCallablesChecksDeclarationsAgainstRealPostgres|TestDBCallBindsTypedDateInputOnRealPostgres|TestDBCallBindsTypedDecimalInputOnRealPostgres|TestCallableRealizationReadsThroughTheProductViewPath' \
+          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction|TestDBMeasureCommandMeasuresBothFormsOnRealPostgres|TestDBCallablesListsExistingRoutinesOnRealPostgres|TestDBCallablesChecksDeclarationsAgainstRealPostgres|TestDBCallBindsTypedDateInputOnRealPostgres|TestDBCallBindsTypedDecimalInputOnRealPostgres|TestCallableRealizationReadsThroughTheProductViewPath|TestTheCollisionIsRefusedFromARealPostgresCatalog' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
@@ -1083,6 +1084,7 @@ jobs:
             'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
             'TestThePlanFileRoundTripsThroughJSON'
             'TestTheMigrationRoleFromObservationToAppliedDeclaration'
+            'TestTheCollisionIsRefusedFromARealPostgresCatalog'
           )
           for name in "${required[@]}"; do
             grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
