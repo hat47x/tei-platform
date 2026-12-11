@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/migration"
@@ -55,7 +55,7 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	// statements too, so the caller learns the naming requirement before they
 	// execute anything.
 	offending, err := migration.DestructiveStatements(environment.ProviderPostgres,
-		definition.ID, declaredBlocksOf(definition))
+		definition.ID, declaredStatementsOf(definition))
 	if err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
 	}
@@ -111,28 +111,10 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 			fmt.Errorf("migration %s was applied to %s with checksum %s but the declaration now has checksum %s; the declaration changed after it ran, so applying it would be a different migration under the same name",
 				definition.ID, definition.Database, state.AppliedChecksum, state.RepositoryChecksum)), 1)
 	}
-	// The destructive gate carries one exception that needs the database:
-	// starting from an empty database — no history and no tables — a version
-	// cannot destroy anything that pre-existed the run, so naming the version
-	// is not required (ADR-0049, decision 3). The gate sits after the
-	// already-applied checks, so a second run of a destructive version is
-	// refused for the earlier reason, not for the naming.
-	if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {
-		emptyStart, err := emptyTargetDatabase(context.Background(), conn, history)
-		if err != nil {
-			return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, err), 1)
-		}
-		if !emptyStart {
-			return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
-				fmt.Errorf("migration %s carries statements that remove or overwrite what the database holds, or that this provider cannot classify; name this version with -allow-destructive %s because the version's text alone does not show whether the current rows survive it:\n%s",
-					definition.ID, definition.ID, migration.DescribeDestructive(offending))), 1)
-		}
-	}
 	// One transaction carries everything the ADR orders before the statements:
 	// the advisory lock serializes concurrent applies, the history re-read
 	// inside the lock is the authoritative record, the observation the based-on
-	// is checked against is taken inside the same transaction so nothing can
-	// interleave, and the statements plus the history record land with it
+	// is checked against is taken inside the same transaction after the lock, and the statements plus the history record land with it
 	// (ADR-0049, decisions 3-4).
 	//
 	// The observation inside the transaction sees the database through the
@@ -142,23 +124,21 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		Definition: core.MustCanonicalID(string(environment.ProviderPostgres)),
 		Provider:   environment.ProviderPostgres,
 	}
-	failed := false
+	scopeRefused := errors.New("migration requires destructive consent")
 	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, conn, target.DSN,
-		func(ctx context.Context, tx *sql.Tx) (bool, error) {
-			// Inside the lock: the authoritative history. A version already
-			// recorded is not applied a second time — another migrate that
-			// just finished wins.
-			historyInTx, err := migration.ReadHistoryFromDatabase(ctx, tx, definition.Database)
-			if err != nil {
-				return true, err
-			}
-			for _, entry := range historyInTx.Entries {
-				if entry.ID == definition.ID && entry.State == migration.AppliedSucceeded {
-					return true, nil
+		func(ctx context.Context, tx *sql.Tx, historyInTx migration.HistorySnapshot) error {
+			// A preceding migration may have populated the database while we waited.
+			if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {
+				empty, err := emptyTargetDatabase(ctx, tx, historyInTx)
+				if err != nil {
+					return err
+				}
+				if !empty {
+					return fmt.Errorf("%w: name this version with -allow-destructive %s:\n%s", scopeRefused, definition.ID, migration.DescribeDestructive(offending))
 				}
 			}
 			// The drift check: the observation is taken inside the transaction,
-			// so nothing can interleave between it and the statements. A version
+			// after other cooperating applies have finished. A version
 			// that carries based-on is checked against it; one a person wrote by
 			// hand carries no observation, and every other check still applies
 			// (ADR-0049, decisions 3 and 6(a)).
@@ -166,37 +146,24 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 				probe := postgres.Provider{Catalog: postgres.SQLCatalogReader{DB: tx}}
 				observed, err := probe.ObserveSchema(ctx, instance)
 				if err != nil {
-					return true, fmt.Errorf("observe the database before applying: %w", err)
+					return fmt.Errorf("observe the database before applying: %w", err)
 				}
 				fingerprint, err := migration.ObservationFingerprint(observed.Snapshot)
 				if err != nil {
-					return true, err
+					return err
 				}
 				if fingerprint != definition.BasedOnActualFingerprint {
-					return true, fmt.Errorf("the database changed since version %s was planned: the version is based on %s and the database now is %s; refusing to run against a schema the plan did not see",
+					return fmt.Errorf("the database changed since version %s was planned: the version is based on %s and the database now is %s; refusing to run against a schema the plan did not see",
 						definition.ID, definition.BasedOnActualFingerprint, fingerprint)
 				}
 			}
-			return false, nil
-		},
-		func(ctx context.Context, tx *sql.Tx) error {
-			for _, statement := range result.Statements {
-				if _, err := tx.ExecContext(ctx, statement); err != nil {
-					failed = true
-					return err
-				}
-			}
-			if err := migration.EnsureHistoryTable(ctx, tx); err != nil {
-				return err
-			}
-			entry, err := migration.NewAppliedEntry(definition.Database, definition, time.Now())
-			if err != nil {
-				return err
-			}
-			return migration.RecordAppliedMigration(ctx, tx, entry)
+			return nil
 		})
+	if errors.Is(err, scopeRefused) {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
+	}
 	if err != nil {
-		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, failed, len(result.Statements)), 1)
+		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, false, len(result.Statements)), 1)
 	}
 	result.Applied = true
 	return emitResult(out, resultEnvelope("migration-apply", "declared-apply", result), 0)
@@ -229,7 +196,6 @@ func declaredMigration(loaded workspace.Result, version string) (migration.Defin
 	return migration.Definition{}, false
 }
 
-// declaredIsDestructive reports whether a declared migration drops or narrows
 // declaredStatementsOf returns the SQL the declaration carries, for a report.
 func declaredStatementsOf(definition migration.Definition) []string {
 	var out []string
