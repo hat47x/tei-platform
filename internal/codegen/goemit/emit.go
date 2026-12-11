@@ -319,7 +319,7 @@ func Emit(input Input) Output {
 			hasWithin = true
 			trace.WithinHigh = item.within.high
 			trace.Parameter = "read"
-			if item.rule.AttributeType == integerType {
+			if item.rule.AttributeType == integerType || item.rule.Within.HighAttributeType == integerType {
 				hasInteger = true
 			}
 			content, err = withinFile(input.PackageName, item.rule, item.names, *item.within)
