@@ -41,85 +41,66 @@ type ConnectionTarget struct {
 // development start-up procedure; the command never carries or echoes it.
 //
 // Two environments that declare instances of the same definition leave the
-// choice ambiguous: the caller names one with -instance. The same ambiguity
-// inside one environment is resolved the same way.
+// choice ambiguous: the caller names one with -instance. Within one environment the migration credential
+// is definition-scoped, so a name alone cannot disambiguate sibling instances.
 func resolveConnectionTarget(environments []environment.Environment, versionDatabase core.CanonicalID, namedInstance string) (ConnectionTarget, error) {
-	var matches []ConnectionTarget
+	namedInstance = strings.TrimSpace(namedInstance)
+	var selected environment.Environment
+	var chosen environment.DatabaseInstance
+	var matches []string
 	for _, env := range environments {
 		for _, instance := range env.Instances {
-			if instance.Definition != versionDatabase {
+			if instance.Definition != versionDatabase || (namedInstance != "" && string(instance.ID) != namedInstance) {
 				continue
 			}
-			target, err := connectionTargetFor(env, instance)
-			if err != nil {
-				return ConnectionTarget{}, err
-			}
-			matches = append(matches, target)
+			matches = append(matches, fmt.Sprintf("%s (%s)", instance.ID, env.ID))
+			selected, chosen = env, instance
 		}
 	}
-	if len(matches) == 0 {
-		return ConnectionTarget{}, fmt.Errorf("no environment declares a database-instance of %s, so the migration's connection cannot be resolved from the Workspace; declare one, or run the apply through the development start-up procedure that resolves the credential", versionDatabase)
-	}
-	if len(matches) == 1 && strings.TrimSpace(namedInstance) == "" {
-		return matches[0], nil
-	}
-	if strings.TrimSpace(namedInstance) != "" {
-		for _, match := range matches {
-			if string(match.Instance.ID) == namedInstance {
-				return match, nil
+	switch len(matches) {
+	case 0:
+		if namedInstance != "" {
+			return ConnectionTarget{}, fmt.Errorf("no database-instance named %s for %s", namedInstance, versionDatabase)
+		}
+		return ConnectionTarget{}, fmt.Errorf("no environment declares a database-instance of %s", versionDatabase)
+	case 1:
+		if chosen.Provider != environment.ProviderPostgres {
+			return ConnectionTarget{}, fmt.Errorf("database-instance %s requires provider postgres for declared migration apply", chosen.ID)
+		}
+		// A name selects an instance, but a definition-scoped credential
+		// cannot tell two instances of this definition apart.
+		for _, sibling := range selected.Instances {
+			if sibling.Definition == chosen.Definition && sibling.ID != chosen.ID {
+				return ConnectionTarget{}, fmt.Errorf("ambiguous migration credential in %s: instances %s and %s share definition %s; -instance cannot select separate credentials", selected.ID, chosen.ID, sibling.ID, chosen.Definition)
 			}
 		}
-		return ConnectionTarget{}, fmt.Errorf("no database-instance named %s instances the definition %s", namedInstance, versionDatabase)
+		return connectionTargetFor(selected, chosen)
+	default:
+		return ConnectionTarget{}, fmt.Errorf("ambiguous database-instances for %s: %s; select a unique -instance", versionDatabase, strings.Join(matches, ", "))
 	}
-	var ids []string
-	for _, match := range matches {
-		ids = append(ids, fmt.Sprintf("%s (%s)", match.Instance.ID, match.CredentialEnvVar))
-	}
-	return ConnectionTarget{}, fmt.Errorf("the definition %s is instanced by %d database-instances: %s; name one with -instance, because a connection the caller did not choose cannot be told apart from another one by name alone",
-		versionDatabase, len(matches), strings.Join(ids, ", "))
 }
 
-// connectionTargetFor resolves one instance's credential through the
-// environment's resource bindings: a secret binding whose inject target names
-// the environment variable the caller set.
+// Match the complete migration resource used by the shipped environments.
+// A runtime secret or a similarly named database must never supply this DSN.
 func connectionTargetFor(env environment.Environment, instance environment.DatabaseInstance) (ConnectionTarget, error) {
-	for _, binding := range env.ResourceBindings {
-		if binding.Kind != permission.KindSecret {
+	want := fmt.Sprintf("%s.%s.migration_credential", env.ID, instance.Definition)
+	var credential *environment.ResourceBinding
+	for i := range env.ResourceBindings {
+		binding := &env.ResourceBindings[i]
+		if binding.Kind != permission.KindSecret || binding.Scope != "database-credential" || string(binding.ResourceID) != want {
 			continue
 		}
-		if binding.SecretDelivery != resource.SecretDeliveryEnvironment || binding.SecretTarget == "" {
-			continue
+		if credential != nil {
+			return ConnectionTarget{}, fmt.Errorf("multiple migration credentials for %s in %s", instance.ID, env.ID)
 		}
-		// The credential's resource ID names the instance's definition (the
-		// shipped environment spells it development.sales_core.migration_
-		// credential for sales_core.dev); matching on the definition's local
-		// name keeps the pairing without hard-coding one environment's
-		// spelling.
-		if !strings.Contains(string(binding.ResourceID), localNameOf(instance.Definition)) {
-			continue
-		}
-		dsn := os.Getenv(binding.SecretTarget)
-		if strings.TrimSpace(dsn) == "" {
-			return ConnectionTarget{}, fmt.Errorf("the credential for %s injects %s, which is not set in this process; set it as part of the development start-up procedure",
-				instance.ID, binding.SecretTarget)
-		}
-		return ConnectionTarget{
-			Environment:      env.ID,
-			Instance:         instance,
-			DSN:              strings.TrimSpace(dsn),
-			CredentialEnvVar: binding.SecretTarget,
-		}, nil
+		credential = binding
 	}
-	return ConnectionTarget{}, fmt.Errorf("the environment %s declares the instance %s but no secret credential that injects its connection; declare a resource secret for it", env.ID, instance.ID)
-}
-
-// localNameOf reads the local part of a canonical ID — the segment after the
-// last dot — so a credential whose resource ID carries the definition's name
-// pairs with the instance without hard-coding one environment's spelling.
-func localNameOf(id core.CanonicalID) string {
-	text := string(id)
-	if at := strings.LastIndex(text, "."); at >= 0 {
-		return strings.ToLower(text[at+1:])
+	if credential == nil || credential.SecretDelivery != resource.SecretDeliveryEnvironment || strings.TrimSpace(credential.SecretTarget) == "" {
+		return ConnectionTarget{}, fmt.Errorf("the environment %s declares the instance %s but no environment-injected database-credential for %s", env.ID, instance.ID, want)
 	}
-	return strings.ToLower(text)
+	dsn := strings.TrimSpace(os.Getenv(credential.SecretTarget))
+	if dsn == "" {
+		return ConnectionTarget{}, fmt.Errorf("the credential for %s injects %s, which is not set in this process", instance.ID, credential.SecretTarget)
+	}
+	return ConnectionTarget{Environment: env.ID, Instance: instance, DSN: dsn, CredentialEnvVar: credential.SecretTarget}, nil
 }
