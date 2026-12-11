@@ -8,10 +8,10 @@ import (
 	"tei/internal/resource"
 )
 
-// MigrationCredential resolves only the binding, never the injected value.
+// ResolveMigrationCredential resolves only the binding, never the injected value.
 // An explicit scope is authoritative. Older declarations can use the shipped
 // resource name only when the definition identifies a single instance.
-func (e Environment) MigrationCredential(inst DatabaseInstance) (ResourceBinding, error) {
+func ResolveMigrationCredential(e Environment, inst DatabaseInstance) (ResourceBinding, error) {
 	scope := inst.MigrationCredentialScope
 	legacy := scope == ""
 	if legacy {
