@@ -1,9 +1,12 @@
 package appgen
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
@@ -31,6 +34,30 @@ type GenerationContext struct {
 	CommandTypes        []CommandType
 	Databases           []*teiparse.Database
 	Migrations          []*teiparse.Migration
+	// MigrationViews is the same set of migrations in the shape the templates
+	// render: each step with its declared dialect, a checksum over the steps,
+	// and the tables the schema step creates. The generated `migrate`
+	// subcommand uses the checksum to detect a definition that moved under it
+	// and the table list to compare the real schema after applying.
+	MigrationViews []MigrationView
+}
+
+// MigrationView is one migration as the generated code sees it.
+type MigrationView struct {
+	ID        string
+	Database  string
+	Dialect   string
+	SchemaSQL string
+	DataSQL   string
+	VerifySQL string
+	HasSchema bool
+	HasData   bool
+	HasVerify bool
+	Checksum  string
+	Tables    []string
+	// MixedDialects reports that the steps declare more than one dialect, so
+	// no single database can apply them.
+	MixedDialects bool
 }
 
 // CommandType represents an input/output struct for a command.
@@ -139,6 +166,7 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.Validations = extractValidations(app)
 	ctx.Databases = world.Databases
 	ctx.Migrations = world.Migrations
+	ctx.MigrationViews = migrationViews(world.Migrations)
 
 	prov := map[string]any{
 		"schemaVersion":       ctx.SchemaVersion,
@@ -155,6 +183,99 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.ProvenanceJSON = strconv.Quote(string(b))
 
 	return ctx, nil
+}
+
+// migrationViews turns parsed migrations into the template view: effective
+// dialect, per-step presence, a checksum over the steps, and the tables the
+// schema step creates.
+func migrationViews(migrations []*teiparse.Migration) []MigrationView {
+	views := make([]MigrationView, 0, len(migrations))
+	for _, m := range migrations {
+		if m == nil {
+			continue
+		}
+		v := MigrationView{
+			ID:        m.ID,
+			Database:  m.Database,
+			SchemaSQL: m.SchemaSQL,
+			DataSQL:   m.DataSQL,
+			VerifySQL: m.VerifySQL,
+			HasSchema: strings.TrimSpace(m.SchemaSQL) != "",
+			HasData:   strings.TrimSpace(m.DataSQL) != "",
+			HasVerify: strings.TrimSpace(m.VerifySQL) != "",
+			Dialect:   effectiveDialect(m),
+			Checksum:  migrationChecksum(m),
+			Tables:    tablesCreatedBy(m.SchemaSQL),
+
+			MixedDialects: mixedDialects(m),
+		}
+		views = append(views, v)
+	}
+	return views
+}
+
+// effectiveDialect is the dialect the steps agree on. A migration whose steps
+// declare different dialects has no single target, so the view keeps the
+// schema step's dialect and the generated migrate refuses a mixed one.
+func effectiveDialect(m *teiparse.Migration) string {
+	for _, d := range []string{m.SchemaDialect, m.DataDialect, m.VerifyDialect} {
+		if strings.TrimSpace(d) != "" {
+			return strings.ToLower(strings.TrimSpace(d))
+		}
+	}
+	return ""
+}
+
+// mixedDialects reports whether the steps declare more than one dialect.
+func mixedDialects(m *teiparse.Migration) bool {
+	first := ""
+	for _, d := range []string{m.SchemaDialect, m.DataDialect, m.VerifyDialect} {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" {
+			continue
+		}
+		if first == "" {
+			first = d
+			continue
+		}
+		if d != first {
+			return true
+		}
+	}
+	return false
+}
+
+// migrationChecksum hashes the steps as the definition carries them, so a
+// generated binary can tell an applied definition from a changed one.
+func migrationChecksum(m *teiparse.Migration) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "schema:%s:%s\n", strings.ToLower(strings.TrimSpace(m.SchemaDialect)), strings.TrimSpace(m.SchemaSQL))
+	fmt.Fprintf(&b, "data:%s:%s\n", strings.ToLower(strings.TrimSpace(m.DataDialect)), strings.TrimSpace(m.DataSQL))
+	fmt.Fprintf(&b, "verify:%s:%s\n", strings.ToLower(strings.TrimSpace(m.VerifyDialect)), strings.TrimSpace(m.VerifySQL))
+	sum := sha256.Sum256([]byte(b.String()))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// tableNamePattern finds a CREATE TABLE's name.
+var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+("[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)`)
+
+// tablesCreatedBy lists the tables a schema step creates, keeping the name as
+// written and also its last segment so a schema-qualified name can be compared
+// with a database that ignores the qualification.
+func tablesCreatedBy(sql string) []string {
+	var tables []string
+	for _, match := range tableNamePattern.FindAllStringSubmatch(sql, -1) {
+		name := match[1]
+		if strings.HasPrefix(name, `"`) {
+			name = strings.Trim(name, `"`)
+		} else if at := strings.LastIndex(name, "."); at >= 0 {
+			name = name[at+1:]
+		}
+		if name != "" {
+			tables = append(tables, name)
+		}
+	}
+	return tables
 }
 
 func extractDataModels(world *teiparse.World, app *teiparse.Application) []DataModel {
