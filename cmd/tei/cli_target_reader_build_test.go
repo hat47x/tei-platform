@@ -93,7 +93,32 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 			if !found || envelope.Result.BinaryDigest != "sha256:"+wantDigest {
 				t.Fatal("manifest or CLI result does not identify the published executable")
 			}
-			info, err := buildinfo.ReadFile(binaryPath)
+			for _, name := range []string{"go.mod", "go.sum"} {
+				content, err := os.ReadFile(filepath.Join(dest, name))
+				if err != nil || len(content) == 0 {
+					t.Fatalf("published %s: %v", name, err)
+				}
+				digest := sha256.Sum256(content)
+				found := false
+				for _, file := range manifest.Files {
+					if file.Path == name && file.SHA256 == hex.EncodeToString(digest[:]) {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("manifest does not identify %s", name)
+				}
+			}
+			// No checkout-specific module files are needed to rebuild the
+			// published Reader. This uses the existing prepared module cache.
+			rebuilt := filepath.Join(t.TempDir(), "reader-rebuilt")
+			build := exec.Command("go", "build", "-trimpath", "-o", rebuilt, ".")
+			build.Dir = dest
+			build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+			if output, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("rebuild the published Reader: %v\n%s", err, output)
+			}
+			info, err := buildinfo.ReadFile(rebuilt)
 			if err != nil {
 				t.Fatal(err)
 			}
