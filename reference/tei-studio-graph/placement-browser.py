@@ -83,7 +83,9 @@ def main() -> int:
         ],
         "edges": [
             {"id": edge["id"], "source": edge["from"], "target": edge["to"]}
-            for edge in placement["projection"]["edges"]
+            # A figure with no drawable edge carries JSON null, not []. 0 edges is
+            # an answer, not a malformed document.
+            for edge in (placement["projection"].get("edges") or [])
             if edge["from"] in placed_ids and edge["to"] in placed_ids
         ],
     }
