@@ -16,7 +16,7 @@
 | `applications/order-entry/application.tei` | 登録行の書き換え（`uses validation`の行を1行だけ書き換える） |
 | `tei.workspace.yaml` | 実装の選択を1行ずつ追記（`implementations:`の末尾） |
 
-初回は言語宣言を足したが、二回目では既に登録済みなので触らない。この3つは、初回の3ファイルと**別の受入として**数える。
+参照用の作業領域には言語宣言がある。初回は規則の文書とApplicationの2ファイルを変更し、今回はその2ファイルに加え、非負演算子の実装を選ぶために `tei.workspace.yaml` も変更する。
 
 ## 1. 規則と例を書き換える
 
@@ -144,6 +144,44 @@ rule sales.order_line.unit_price_non_negative:
 
 ## 4. Webの画面で同じ答えを見る
 
+初回のサーバーが動いていれば Ctrl+C で止める。書き換えた作業領域からアプリを作り直す。初回と同じ読取りと数量の規則を使い、単価の規則だけを `unit_price_non_negative` に替える。認証のない検証用画面なので、検証用DBとループバックの待受先を使う。
+
+```bash
+(
+  set -eu
+  : "${TEI_FIRST_WORKSPACE:?}" "${TEI_VIEW_PG_DSN:?}"
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' 0
+  ./tei target -workspace "$TEI_FIRST_WORKSPACE" -out "$work/out" \
+    -module example.com/firstchange -build -no-checkout \
+    -reader sales_core/sales_core.order_line/find_by_order/sql/postgres \
+    -rule sales.order_line.quantity_positive \
+    -rule sales.order_line.unit_price_non_negative > "$work/build.json" || { cat "$work/build.json" >&2; exit 1; }
+  python3 - "$work" <<'PY'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+expected = json.loads((root / "build.json").read_text())["result"]["binaryDigest"]
+data = (root / "out" / "target-app").read_bytes()
+if "sha256:" + hashlib.sha256(data).hexdigest() != expected:
+    sys.exit("target-app digest mismatch")
+app = root / "app"
+app.write_bytes(data)
+app.chmod(0o700)
+PY
+  export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"
+  export TEI_TARGET_ADDR=127.0.0.1:8080
+  "$work/app" -serve
+)
+```
+
+[受注1001](http://127.0.0.1:8080/?order_id=1001) を開き、単価の列の判定見出しが `sales.order_line.unit_price_non_negative` になったことを確認する。単価0の行は `satisfied` に変わり、数量0の行の数量判定は `not-satisfied` のままになる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両規則が成立し、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は表示位置を表す。主キーは手順3の結果で確認する。
+
+確認後は Ctrl+C で止める。一時ディレクトリの生成物は削除される。初回と同様に生成物のダイジェストを照合し、生成記録にコミットは含めない。
+
+## 補足　書き換え後の参照フォームを試す
+
+生成した画面とは別に、認証を含む参照フォームでも判定を確かめられる。
+
 ```bash
 export TEI_WEB_READ_PG_DSN="$TEI_VIEW_PG_DSN"
 go run ./tools/reference-first-web-target \
@@ -154,7 +192,7 @@ go run ./tools/reference-first-web-target \
   -listen 127.0.0.1:8080
 ```
 
-初回の手順の画面と同じ出荷Webに、**書き換え後の作業領域**を渡す。ブラウザで `http://127.0.0.1:8080/custom-submit` を開き、初回と同じ値（`Login ID`は`legacy-order-editor`、`Credential`は`editor-secret`、`Browse from`は`2026-09-01T00:00:00Z`、`Selected row`は`0`）を入れて送信する。明細の行ごとの答えが書き換え後のものになり、単価0の明細も`satisfied`と表示される。`Selected row`を`1`（受注1002）にすると、単価の規則の名前が書き換わっていること以外、初回の画面と同じ答えになる。
+初回の補足と同じ参照フォームに、**書き換え後の作業領域**を渡す。ブラウザで `http://127.0.0.1:8080/custom-submit` を開き、初回と同じ値（`Login ID`は`legacy-order-editor`、`Credential`は`editor-secret`、`Browse from`は`2026-09-01T00:00:00Z`、`Selected row`は`0`）を入れて送信する。明細の行ごとの答えが書き換え後のものになり、単価0の明細も`satisfied`と表示される。`Selected row`を`1`（受注1002）にすると、単価の規則の名前が書き換わっていること以外、初回の画面と同じ答えになる。
 
 作業領域に検査エラーがあれば、起動の診断を表示して `WORKSPACE_INVALID` で止まる。画面の`completed`やHTTP 200を、DBへの確定の証拠と解釈しない（初回の手順と同じ）。
 
@@ -163,13 +201,13 @@ go run ./tools/reference-first-web-target \
 | 問い | 初回（[first-change](first-change.md)） | この手順（書き換え） |
 | --- | --- | --- |
 | 作業の種類 | 新しい規則と例の**追加** | 既存の規則と例の**書換え** |
-| 触るファイル | 3つ（言語宣言を含む。言語は初回で足す） | 3つ（言語宣言は触らない） |
+| 触るファイル | 2つ（規則の文書とApplication） | 3つ（左の2つと実装の選択） |
 | 答えの変わり方 | 答えの**鍵が増える** | 答えの**鍵が書き変わり**、1行の答えが変わる |
 | 確かめ方 | `expected-before.json`／`expected-after.json` | `expected-after.json`（出発点）／`expected-rewrite-after.json` |
 
 初回の追加を、書き換えの代わりに使わない。既存規則の値だけを書き換える試験を初回追加の代わりにしないのは[初回の手順](first-change.md)と同じで、逆に、この手順の書き換えを初回の追加として数えない。**二つの作業量を混ぜない**——比較は[#2018](https://github.com/hat47x/tei-platform/issues/2018)が、初回と二回目以降を分けて受け取る。
 
-この手順が確かめるのは、書き換えが規則・例・実装の選択・Applicationの登録に正しく届き、CLIと出荷Webが書き換え後の答えを返すことまでである。**0を許すという業務上の判断が正しいか（Ownerの意味の受理）は、この手順が確かめない。** 例の`0 | satisfied`は実装との照合であり、業務の受け取りを決めるものではない。
+この手順が確かめるのは、書き換えが規則・例・実装の選択・Applicationの登録に正しく届き、CLIと生成画面が書き換え後の答えを返すことまでである。**0を許すという業務上の判断が正しいか（Ownerの意味の受理）は、この手順が確かめない。** 例の`0 | satisfied`は実装との照合であり、業務の受け取りを決めるものではない。
 
 ## まだできないこと
 
