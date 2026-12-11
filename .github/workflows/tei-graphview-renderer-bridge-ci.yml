@@ -22,6 +22,10 @@ on:
       - 'reference/tei-studio-graph/placement-browser.py'
       - 'reference/tei-studio-graph/placement-coordinates.mjs'
       - 'reference/tei-studio-graph/renderer-bridge.mjs'
+      - 'reference/tei-studio-graph/renderer-input-coordinates.mjs'
+      # The job runs go test ./internal/studiohost, so the package's directory
+      # must be in the filter: a change to the host alone must start this job too.
+      - 'internal/studiohost/**'
       - 'reference/workspace/**'
       - 'go.mod'
       - 'go.sum'
@@ -95,6 +99,12 @@ jobs:
           go test ./internal/graphview/ -count=1 -v -timeout 20m \
             -run '^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$' \
             | tee -a "$log"
+          # The Studio host ships a JSON document; a consumer reads
+          # rendererInput out of it. The struct-level test cannot see a JSON tag
+          # or nesting mistake, so the document itself is handed to the renderer.
+          go test ./internal/studiohost/ -count=1 -v -timeout 20m \
+            -run '^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$' \
+            | tee -a "$log"
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
           go test ./cmd/tei/ -count=1 -v -timeout 30m \
@@ -148,6 +158,8 @@ jobs:
             'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/state'
             'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/map'
             'TestTheRealWorkspaceIsDrawnAtThePlacedPoints/time-series'
+            'TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement'
+            'TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/grid'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/layered'
