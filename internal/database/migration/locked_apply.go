@@ -51,6 +51,9 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s carries %d realization(s); a declared migration states its SQL in steps, and a Definition holding both a diff and declared SQL is ambiguous about what the database should become",
 			definition.ID, len(definition.Realizations))
 	}
+	if err := ValidatePostgresVerifySteps(definition); err != nil {
+		return err
+	}
 	steps, err := declaredStatements(definition)
 	if err != nil {
 		return err
@@ -96,8 +99,25 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 			return err
 		}
 	}
-	for _, statement := range steps {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
+	for i, step := range definition.Steps {
+		if step.SQL == nil {
+			continue
+		}
+		if step.Kind == StepVerify {
+			outcome, err := checkVerifyStep(ctx, i+1, step, environment.ProviderPostgres, func(ctx context.Context, query string) (int64, error) {
+				return readVerifyCount(ctx, tx, query)
+			})
+			if err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("migration %s verify step %d: %w", definition.ID, i+1, err)
+			}
+			if !outcome.Satisfied {
+				_ = tx.Rollback()
+				return fmt.Errorf("migration %s verify step %d: measured %d, expected %d", definition.ID, i+1, outcome.Measured, expectedCount(step))
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, step.SQL.Source); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("declared migration %s execution: %w", definition.ID, err)
 		}
