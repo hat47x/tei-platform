@@ -10,7 +10,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"tei/internal/application"
@@ -1823,10 +1822,8 @@ func main() {
 				fmt.Fprintf(os.Stderr, "the Workspace does not say where database %s is declared; cannot place the version\n", dbid)
 				os.Exit(2)
 			}
-			versionDir := filepath.Join(*workspacePath, filepath.Dir(dbSource.File), "migrations", *migrationVersion)
-			versionPath := filepath.Join(versionDir, "migration.tei")
-			if _, err := os.Stat(versionPath); err == nil {
-				fmt.Fprintf(os.Stderr, "version %s already exists at %s; plan-migration never overwrites a version a person may have edited\n", *migrationVersion, versionPath)
+			if existing, ok := loaded.Sources["migration:"+string(dbid)+"/"+*migrationVersion]; ok {
+				fmt.Fprintf(os.Stderr, "version %s already exists at %s; plan-migration never overwrites a version a person may have edited\n", *migrationVersion, existing.File)
 				os.Exit(2)
 			}
 			declaration, err := migration.RenderSource(m)
@@ -1834,11 +1831,8 @@ func main() {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
-			if err := os.MkdirAll(versionDir, 0o755); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
-			}
-			if err := os.WriteFile(versionPath, []byte(declaration), 0o644); err != nil {
+			versionPath, err := writeMigrationVersion(*workspacePath, dbSource.File, *migrationVersion, declaration)
+			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
