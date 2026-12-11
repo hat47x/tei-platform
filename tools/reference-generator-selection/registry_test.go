@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -190,5 +191,223 @@ func TestRegistryAndTemplateUseTheAcceptedSelectionContract(t *testing.T) {
 	}
 	if !receipt.Passed || receipt.Generator == nil || receipt.Generator.ContractDigest != selection.digest {
 		t.Fatalf("fixed candidate passed=%v, provenance=%+v, reason=%q", receipt.Passed, receipt.Generator, receipt.RejectReason)
+	}
+}
+
+func TestRegistryV2BindsGoBuildSources(t *testing.T) {
+	workspaceDir, contractPath, fixtures, _ := paths(t)
+	var contract Contract
+	contractBytes, err := readJSON(contractPath, &contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, variant := range []struct {
+		language string
+		strategy string
+	}{
+		{LanguageGo, "template"},
+		{LanguageWasm, "wasm-template"},
+		{LanguageWasi, "wasi-template"},
+	} {
+		t.Run(variant.language, func(t *testing.T) {
+			switch variant.language {
+			case LanguageWasm:
+				if _, _, _, ok := resolveWasmRuntime(); !ok {
+					t.Skip("Node or the Go WASM runtime is unavailable")
+				}
+			case LanguageWasi:
+				if _, _, ok := resolveWasiRuntime(); !ok {
+					t.Skip("Node is unavailable")
+				}
+			}
+
+			root := t.TempDir()
+			candidates := filepath.Join(root, "candidates")
+			dir := filepath.Join(candidates, variant.strategy)
+			generated, err := GenerateVersion(contractPath, variant.strategy, "1", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest := generated.Manifest
+			entryPath := filepath.Join(dir, "entry.go")
+			if err := os.Rename(filepath.Join(dir, manifest.Source), entryPath); err != nil {
+				t.Fatal(err)
+			}
+			manifest.Source = "entry.go"
+			write := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeJSON := func(path string, data any) {
+				t.Helper()
+				raw, err := json.Marshal(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(path, raw)
+			}
+			writeJSON(filepath.Join(dir, "candidate.json"), manifest)
+			const support = "package main\n\n// edition A\n"
+			pins := []GoBuildSource{
+				{Path: "entry.go", Digest: manifest.SourceDigest},
+				{Path: "support.go", Digest: digest([]byte(support))},
+			}
+			supportPath := filepath.Join(dir, "support.go")
+			write(supportPath, []byte(support))
+			registry := filepath.Join(root, "registry.json")
+			writeJSON(registry, Registry{
+				Schema: RegistrySchemaV2, ContractID: contract.ID, ContractVersion: contract.Version,
+				ContractDigest: digest(contractBytes),
+				Entries: []RegistryEntry{{ID: manifest.ID, Version: manifest.Version, Status: RegistryActive,
+					Language: variant.language, SourceDigest: manifest.SourceDigest, GoSourceFiles: pins}},
+			})
+			selectOne := func() CandidateReceipt {
+				t.Helper()
+				receipt, err := SelectWithRegistry(context.Background(), workspaceDir, contractPath, fixtures, candidates, registry)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(receipt.Candidates) != 1 {
+					t.Fatalf("expected one result, got %+v", receipt)
+				}
+				return receipt.Candidates[0]
+			}
+			first := selectOne()
+			if !first.Passed || first.BuildEvidence == nil || !slices.Equal(first.BuildEvidence.GoSourceFiles, pins) {
+				t.Fatalf("registered sources did not qualify: %+v", first)
+			}
+			assertStatus := func(status string) {
+				t.Helper()
+				report, err := Reconcile(registry, contractPath, candidates)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(report.Candidates) != 1 || report.Candidates[0].Status != status || report.Passed != (status == ReconcileCurrent) {
+					t.Fatalf("registry inspection = %+v, want %q", report, status)
+				}
+			}
+			assertStatus(ReconcileCurrent)
+			assertMismatch := func() {
+				t.Helper()
+				assertStatus(ReconcileStaleSource)
+				second := selectOne()
+				if second.Passed || second.BuildEvidence != nil || second.RejectReason != "registry Go source files do not match the staged build inputs" {
+					t.Fatalf("mismatched sources reached build or produced the wrong decision: %+v", second)
+				}
+			}
+			write(supportPath, []byte("package main\n\n// edition B\n"))
+			assertMismatch()
+			if variant.language == LanguageGo {
+				write(supportPath, []byte(support))
+				extraPath := filepath.Join(dir, "extra.go")
+				write(extraPath, []byte("package main\n"))
+				assertMismatch()
+				if err := os.Remove(extraPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(supportPath, filepath.Join(dir, "renamed.go")); err != nil {
+					t.Fatal(err)
+				}
+				assertMismatch()
+				if err := os.Remove(filepath.Join(dir, "renamed.go")); err != nil {
+					t.Fatal(err)
+				}
+				assertMismatch()
+			}
+		})
+	}
+}
+
+func TestRegistryV2ChecksSourceListShape(t *testing.T) {
+	const goodDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	file := GoBuildSource{Path: "entry.go", Digest: goodDigest}
+	for _, tc := range []struct {
+		name     string
+		schema   string
+		language string
+		pins     []GoBuildSource
+	}{
+		{"legacy format", RegistrySchemaV1, LanguageGo, []GoBuildSource{file}},
+		{"missing pin", RegistrySchemaV2, LanguageGo, nil},
+		{"unsupported language", RegistrySchemaV2, LanguagePython, []GoBuildSource{file}},
+		{"nested path", RegistrySchemaV2, LanguageGo, []GoBuildSource{{Path: "pkg/entry.go", Digest: goodDigest}}},
+		{"duplicate path", RegistrySchemaV2, LanguageGo, []GoBuildSource{file, file}},
+		{"case ambiguity", RegistrySchemaV2, LanguageGo, []GoBuildSource{{Path: "Entry.go", Digest: goodDigest}, file}},
+		{"out of order", RegistrySchemaV2, LanguageGo, []GoBuildSource{{Path: "support.go", Digest: goodDigest}, file}},
+		{"invalid digest", RegistrySchemaV2, LanguageGo, []GoBuildSource{{Path: "entry.go", Digest: "unknown"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateRegistryEntries(Registry{
+				Schema: tc.schema,
+				Entries: []RegistryEntry{{ID: "example", Version: "1", Status: RegistryActive,
+					Language: tc.language, SourceDigest: goodDigest, GoSourceFiles: tc.pins}},
+			})
+			if err == nil {
+				t.Fatal("invalid registration accepted")
+			}
+		})
+	}
+}
+
+func TestRegistryV2RequiresTheDeclaredSourceInActiveBuildPins(t *testing.T) {
+	declared := GoBuildSource{Path: "entry.go", Digest: digest([]byte("declared source"))}
+	support := GoBuildSource{Path: "support.go", Digest: digest([]byte("support source"))}
+	for _, language := range []string{LanguageGo, LanguageWasm, LanguageWasi} {
+		t.Run(language, func(t *testing.T) {
+			entry := RegistryEntry{
+				ID: "example", Version: "1", Status: RegistryActive, Language: language,
+				SourceDigest: declared.Digest, GoSourceFiles: []GoBuildSource{support},
+			}
+			registry := Registry{Schema: RegistrySchemaV2, Entries: []RegistryEntry{entry}}
+			if err := validateRegistryEntries(registry); err == nil ||
+				!strings.Contains(err.Error(), "goSourceFiles must include the declared sourceDigest") {
+				t.Fatalf("unbound declared source: %v", err)
+			}
+			registry.Entries[0].GoSourceFiles = []GoBuildSource{declared, support}
+			if err := validateRegistryEntries(registry); err != nil {
+				t.Fatalf("declared source and support source: %v", err)
+			}
+		})
+	}
+}
+
+func TestRegistryV2RetainsV1HistoryWithoutLanguage(t *testing.T) {
+	_, contractPath, _, _, registryPath := registryPaths(t)
+	registry, err := LoadRegistry(registryPath, contractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Schema = RegistrySchemaV1
+	source := digest([]byte("reference source"))
+	registry.Entries = []RegistryEntry{
+		{ID: "example", Version: "1", Status: RegistrySuperseded, SourceDigest: source},
+		{ID: "example", Version: "2", Status: RegistryActive, SourceDigest: source, Supersedes: "1"},
+		{ID: "retired", Version: "1", Status: RegistryRevoked, SourceDigest: source, Reason: "retired"},
+	}
+	if _, err := LoadRegistry(writeRegistry(t, registry), contractPath); err != nil {
+		t.Fatalf("legacy registry: %v", err)
+	}
+
+	registry.Schema = RegistrySchemaV2
+	registry.Entries[1].Language = LanguageGo
+	registry.Entries[1].GoSourceFiles = []GoBuildSource{{Path: "entry.go", Digest: source}}
+	upgraded, err := LoadRegistry(writeRegistry(t, registry), contractPath)
+	if err != nil {
+		t.Fatalf("v2 registry with legacy history: %v", err)
+	}
+	old, ok := Entry(upgraded, "example", "1")
+	retired, retiredOK := Entry(upgraded, "retired", "1")
+	active, err := ActiveEntry(upgraded, "example")
+	if !ok || old.Status != RegistrySuperseded || old.Language != "" || old.GoSourceFiles != nil ||
+		!retiredOK || retired.Status != RegistryRevoked || retired.Language != "" || retired.GoSourceFiles != nil ||
+		err != nil || active.Version != "2" || active.Supersedes != "1" {
+		t.Fatalf("upgrade changed registry history: old=%+v retired=%+v active=%+v err=%v", old, retired, active, err)
+	}
+
+	registry.Entries[1].Language = ""
+	if _, err := LoadRegistry(writeRegistry(t, registry), contractPath); err == nil {
+		t.Fatal("v2 accepted an active entry without its language")
 	}
 }
