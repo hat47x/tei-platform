@@ -3,6 +3,7 @@ package migration
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -39,14 +40,8 @@ type RunFunc func(ctx context.Context, tx *sql.Tx) error
 // holds the lock until its transaction ends; this one waits up to the lock
 // timeout, and inside the lock it sees the history that apply wrote.
 //
-// The commit's outcome is never guessed. An error before the commit, and an
-// error the database returns from the commit itself with the connection
-// intact, mean the database is unchanged. A connection lost around the commit
-// means the database may have changed: the apply reconnects with the caller's
-// DSN, takes the lock, and reads the history — the statements and the record
-// shared one transaction, so the history is the fact — and reports applied
-// when the record is there, unchanged when it is not, and unknown when even
-// that cannot be read.
+// When Commit fails, reconcile the version through a new connection.
+// A healthy connection in the pool says nothing about the original commit.
 func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, conn *sql.DB, dsn string, prepare PrepareFunc, run RunFunc) error {
 	if run == nil {
 		return fmt.Errorf("declared migration apply has no runner")
@@ -131,46 +126,53 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return committedOrLost(ctx, definition, entry, conn, dsn, err)
+		return committedOrLost(ctx, entry, dsn)
 	}
 	return nil
 }
 
-// committedOrLost answers what a failed commit means, instead of guessing.
-//
-// A commit the database answered with an error — connection intact — failed:
-// the transaction rolled back and the database is unchanged. A connection lost
-// around the commit says nothing: the statements may have run. The apply then
-// reconnects with the caller's DSN, takes the lock, and reads the history —
-// the statements and the record shared one transaction, so the history is the
-// fact — and reports applied when the record is there, unchanged when it is
-// not, and unknown when even that cannot be read.
-func committedOrLost(ctx context.Context, definition Definition, entry AppliedMigration, conn *sql.DB, dsn string, commitErr error) error {
-	if pingErr := conn.PingContext(ctx); pingErr == nil {
-		return fmt.Errorf("declared migration %s execution: %w; the database rejected the commit and the connection still answers, so the database is unchanged", definition.ID, commitErr)
+// ErrCommitOutcomeUnknown means that the CLI must not report a rollback.
+var ErrCommitOutcomeUnknown = errors.New("commit outcome unknown")
+
+// Read committed gives the history query a fresh snapshot after lock acquisition,
+// even when the server defaults to repeatable read. Do not expose connection
+// errors here: they can contain credentials or other DSN details.
+func committedOrLost(ctx context.Context, entry AppliedMigration, dsn string) error {
+	unknown := func(reason string) error {
+		return fmt.Errorf("declared migration %s: %w (%s); reconcile history before retrying", entry.ID, ErrCommitOutcomeUnknown, reason)
 	}
+	if strings.TrimSpace(dsn) == "" {
+		return unknown("no connection target")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*MigrationLockTimeoutDuration)
+	defer cancel()
 	probe, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return fmt.Errorf("declared migration %s was applied or not (%w); reconnecting to read the history failed: %w — the next migrate reads the history before it applies",
-			definition.ID, commitErr, err)
+		return unknown("cannot open history connection")
 	}
 	defer probe.Close()
-	if err := probe.PingContext(ctx); err != nil {
-		return fmt.Errorf("declared migration %s was applied or not (%w); the database does not answer again: %w — the next migrate reads the history before it applies",
-			definition.ID, commitErr, err)
-	}
-	history, err := ReadHistoryFromDatabase(ctx, probe, definition.Database)
+	tx, err := probe.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
 	if err != nil {
-		return fmt.Errorf("declared migration %s was applied or not (%w); reading the history failed: %w — the next migrate reads the history before it applies",
-			definition.ID, commitErr, err)
+		return unknown("cannot start history observation")
+	}
+	defer tx.Rollback()
+	if err := takeHistoryLock(ctx, tx); err != nil {
+		return unknown("cannot acquire history lock")
+	}
+	history, err := ReadHistoryFromDatabase(ctx, tx, entry.Database)
+	if err != nil {
+		return unknown("cannot read history")
 	}
 	for _, recorded := range history.Entries {
-		if recorded.ID == definition.ID && recorded.Checksum == entry.Checksum {
+		if recorded.ID != entry.ID {
+			continue
+		}
+		if recorded.State == AppliedSucceeded && recorded.Checksum == entry.Checksum && recorded.Tool == entry.Tool {
 			return nil
 		}
+		return unknown("history does not match the expected successful version")
 	}
-	return fmt.Errorf("declared migration %s execution: %w; the history does not record it, so the database is unchanged and a retry applies it",
-		definition.ID, commitErr)
+	return fmt.Errorf("declared migration %s: commit failed; no version recorded under the history lock", entry.ID)
 }
 
 // takeHistoryLock takes the history table's advisory lock inside the
