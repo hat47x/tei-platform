@@ -26,6 +26,7 @@ func TestMapChangedDataRefusesRenameWithOtherDeclarations(t *testing.T) {
 	}{
 		{"rename-only", nil},
 		{"description", func(d *threeelement.DataElement) { d.Description = "new description" }},
+		{"authority", func(d *threeelement.DataElement) { d.AuthorityLimits = []string{"read-only"} }},
 		{"composite-key-member", func(d *threeelement.DataElement) { d.CompositeKey[0] = "sales.order_line.b" }},
 		{"unique-member", func(d *threeelement.DataElement) { d.UniqueConstraints[0].Attributes[0] = "sales.order_line.b" }},
 		{"foreign-source-member", func(d *threeelement.DataElement) { d.ForeignKeys[0].Attributes[0] = "sales.order_line.b" }},
