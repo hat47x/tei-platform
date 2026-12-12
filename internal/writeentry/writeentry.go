@@ -19,6 +19,7 @@ import (
 	"tei/internal/driver"
 	"tei/internal/ir"
 	"tei/internal/realization"
+	"tei/internal/receiptjournal"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/standardadapter"
@@ -27,15 +28,16 @@ import (
 
 // Entry is one composed write service over one World and one database.
 type Entry struct {
-	world   ir.World
-	service studiohost.ExecutionService
-	digests studiohost.DigestResolver
-	closeDB func() error
+	world      ir.World
+	collection *standardadapter.CollectionAdapter
+	service    studiohost.ExecutionService
+	digests    studiohost.DigestResolver
+	closeDB    func() error
 }
 
 // Compose builds the write execution service for the given World and DSN. The
 // caller owns Close.
-func Compose(ctx context.Context, dsn string, world ir.World) (*Entry, error) {
+func Compose(ctx context.Context, dsn string, world ir.World, options ...Option) (*Entry, error) {
 	writer, err := standardadapter.OpenPostgres(ctx, dsn)
 	if err != nil {
 		return nil, err
@@ -56,9 +58,22 @@ func Compose(ctx context.Context, dsn string, world ir.World) (*Entry, error) {
 	// stated in DeriveOutcomeWords below.
 	adapter.OutcomeWords = standardadapter.Outcomes{}
 	collection.OutcomeWords = standardadapter.Outcomes{}
+	settings := compositionSettings{}
+	for _, option := range options {
+		option(&settings)
+	}
+	if settings.receipts != "" {
+		withReceipts, err := collection.WithReceipts(settings.receipts)
+		if err != nil {
+			writer.Close()
+			return nil, err
+		}
+		collection = withReceipts
+	}
 	resolver := Resolver{world: world, adapter: adapter, collection: collection}
 	return &Entry{
-		world: world,
+		world:      world,
+		collection: collection,
 		service: studiohost.DriverExecutionService{
 			Resolver: driver.NewResolver(world),
 			Adapters: resolver,
@@ -252,4 +267,30 @@ func DeriveOutcomeWords(world ir.World, capability core.CanonicalID) (standardad
 		return standardadapter.Outcomes{Created: words.Created, Updated: words.Updated}, nil
 	}
 	return words, nil
+}
+
+// compositionSettings is what the deployment states at startup: today the
+// confirmed-result table (#8096). It is a startup setting, not a model or
+// environment declaration, and it is passed in rather than discovered.
+type compositionSettings struct {
+	receipts string
+}
+
+// Option sets one startup setting of the composition.
+type Option func(*compositionSettings)
+
+// WithReceiptTable names the confirmed-result table the deployment created. An
+// empty name means no table, and a capability that requires a receipt is then
+// refused before it runs.
+func WithReceiptTable(table string) Option {
+	return func(settings *compositionSettings) { settings.receipts = table }
+}
+
+// LookupReceipt answers the READ half of the confirmed result (found says
+// whether a record exists). A missing record is `unknown`, not "not applied".
+func (e *Entry) LookupReceipt(ctx context.Context, operationID string) (receiptjournal.Receipt, bool, error) {
+	if e.collection == nil {
+		return receiptjournal.Receipt{}, false, fmt.Errorf("this composition carries no collection adapter, so there is no confirmed-result record to look up")
+	}
+	return e.collection.LookupReceipt(ctx, operationID)
 }

@@ -390,3 +390,29 @@ func xteaStoreWorkspace(t *testing.T) string {
 	}
 	return target
 }
+
+// xteaReceiptWorkspace is xteaStoreWorkspace with the collection capability
+// declaring `receipt required`: the confirmed result must be recorded in the
+// same transaction as the effect (#8096).
+func xteaReceiptWorkspace(t *testing.T) string {
+	t.Helper()
+	target := xteaStoreWorkspace(t)
+	capabilityPath := filepath.Join(target, "semantic", "sales", "save-lines.tei")
+	declaration := "namespace sales\n" +
+		"\n" +
+		"capability save_order_lines {\n" +
+		"    input order_id std.identifier\n" +
+		"    input lines sales.order_line\n" +
+		"    detailGuard digest\n" +
+		"    receipt required\n" +
+		"    outcome updated sales.order\n" +
+		"    outcome conflict sales.order\n" +
+		"    effect update sales.order\n" +
+		"}\n"
+	if err := os.WriteFile(capabilityPath, []byte(declaration), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A second binding directory is not needed: xteaStoreWorkspace already
+	// declares the custom-Go binding for this capability.
+	return target
+}

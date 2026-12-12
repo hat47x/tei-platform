@@ -34,10 +34,14 @@ import (
 	"strings"
 	"tei/internal/database/sqlgen"
 
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
+	"tei/internal/receiptjournal"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -52,6 +56,10 @@ type CollectionAdapter struct {
 	World   ir.World
 	Writer  *sql.DB
 	Dialect Dialect
+	// Receipts is the confirmed-result table the deployment configured at
+	// startup (#8096). Unset means a capability that declares `receipt required`
+	// cannot be honoured, and Invoke refuses it BEFORE any write.
+	Receipts receiptjournal.Table
 	// Database narrows a Data to one Database when the same semantic Data is
 	// stored more than once, exactly as the single-row Adapter does.
 	Database core.CanonicalID
@@ -101,12 +109,14 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 			"capability %s declares detailGuard %q; this adapter implements the digest guard only",
 			declaration.ID, declaration.DetailGuard)
 	}
-	if declaration.Receipt != "" {
-		// A receipt needs a confirmed-result record whose storage no mapping
-		// declares. Refusing with the reason is honest; pretending a record was
-		// written is not.
+	// `receipt required` is honoured in the SAME transaction as the effect
+	// (#8096). The deployment names the table at startup; without one the
+	// capability is refused before any write, because a receipt that cannot be
+	// recorded is not a receipt.
+	receiptRequired := declaration.Receipt != ""
+	if receiptRequired && c.Receipts == "" {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
-			"capability %s declares receipt %q, which requires a confirmed-result record; no persistence mapping declares where that record lives, so this adapter cannot honour it",
+			"capability %s declares receipt %q, which requires a confirmed-result record; no receipt table was configured in this deployment's startup settings, so the save did not run",
 			declaration.ID, declaration.Receipt)
 	}
 
@@ -172,6 +182,46 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	}
 	defer tx.Rollback()
 
+	// The operation identity and the request digest make a retry identifiable:
+	// the record written in this same transaction carries both, so a replay
+	// with the same request answers the stored result instead of applying the
+	// effect twice, and the same identity with a different request is refused
+	// instead of overwriting the first result.
+	operationID := ""
+	requestDigest := ""
+	if receiptRequired {
+		operationID, _ = values["operation_id"].(string)
+		if operationID == "" {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+				"capability %s declares receipt %q and needs an operation_id; a result cannot be confirmed without an identity", declaration.ID, declaration.Receipt)
+		}
+		requestDigest = c.requestDigest(declaration.ID, operationID, statedDigest, rows)
+		stored, found, err := c.Receipts.Find(ctx, tx, operationID)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("read the confirmed result: %w", err)
+		}
+		if found {
+			if stored.RequestDigest != requestDigest {
+				return capabilityinvoke.BusinessResult{
+					Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+					Outcome: conflictWord, Payload: map[string]any{
+						"operation_id": operationID,
+						"reason":       "the operation identity already holds a confirmed result for a different request, so the stored result is kept",
+					},
+				}, nil
+			}
+			// The same request was already confirmed: answer it instead of
+			// applying the effect again.
+			return capabilityinvoke.BusinessResult{
+				Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: core.LocalName(stored.Outcome), Payload: map[string]any{
+					"operation_id": operationID,
+					"replayed":     true,
+				},
+			}, nil
+		}
+	}
+
 	storedDigest, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -186,14 +236,27 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	if err := c.replaceDetailSet(ctx, tx, detailMapping, detailFK, parentKey, rows); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if receiptRequired {
+		// Same transaction: a record that fails takes the effect with it, so the
+		// state "rows confirmed, record missing" cannot be created here.
+		if err := c.Receipts.Record(ctx, tx, receiptjournal.Receipt{
+			OperationID:   operationID,
+			RequestDigest: requestDigest,
+			Outcome:       string(updatedWord),
+		}); err != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("record the confirmed result in the save transaction: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("commit the save: %w", err)
 	}
+	payload := map[string]any{"table": detailMapping.Table, "rows": len(rows)}
+	if receiptRequired {
+		payload["operation_id"] = operationID
+	}
 	return capabilityinvoke.BusinessResult{
 		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
-		Outcome: updatedWord, Payload: map[string]any{
-			"table": detailMapping.Table, "rows": len(rows),
-		},
+		Outcome: updatedWord, Payload: payload,
 	}, nil
 }
 
@@ -694,4 +757,60 @@ func placeholderAt(dialect Dialect, position int) (string, error) {
 		return "", fmt.Errorf("the dialect binds parameters as %q; this adapter composes positional SQL and supports only %q and %q",
 			dialect.PlaceholderStyle(), sqlgen.PlaceholderPositionalDollar, sqlgen.PlaceholderPositionalQuestion)
 	}
+}
+
+// WithReceipts returns a copy of this adapter that records confirmed results in
+// the named table. The name comes from the deployment's startup settings
+// (#8096); the composition states it rather than this adapter discovering one.
+func (c *CollectionAdapter) WithReceipts(table string) (*CollectionAdapter, error) {
+	parsed, err := receiptjournal.New(table)
+	if err != nil {
+		return nil, err
+	}
+	copied := *c
+	copied.Receipts = parsed
+	return &copied, nil
+}
+
+// requestDigest identifies one request: the capability, the operation identity,
+// the detail-set digest the caller stated, and the replacement rows. It is not
+// the guard's digest (that compares the stored set); it is what tells a retry of
+// the same request from a different request that reuses the identity.
+func (c *CollectionAdapter) requestDigest(capability core.CanonicalID, operationID, statedDigest string, rows []any) string {
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		// Rows are the caller's JSON values; a value this package cannot encode
+		// is not something it can confirm. The empty encoding keeps the digest
+		// well-defined and the record still names the request by its other parts.
+		encoded = []byte("{}")
+	}
+	text := strings.Join([]string{string(capability), operationID, statedDigest, string(encoded)}, "\n")
+	sum := sha256.Sum256([]byte(text))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// LookupReceipt answers the READ half of the confirmed result: found says whether
+// a record exists. A missing record is `unknown`, not "not applied" - the effect
+// may have been confirmed and the record lost by an operation outside this
+// package - so a caller must not read false as permission to resend.
+func (c *CollectionAdapter) LookupReceipt(ctx context.Context, operationID string) (receiptjournal.Receipt, bool, error) {
+	if c.Receipts == "" {
+		return receiptjournal.Receipt{}, false, fmt.Errorf("no receipt table was configured in this deployment's startup settings")
+	}
+	db := c.Writer
+	var receipt receiptjournal.Receipt
+	var storedOperationID, digest, outcome string
+	err := db.QueryRowContext(ctx,
+		"SELECT operation_id, request_digest, outcome FROM "+string(c.Receipts)+" WHERE operation_id = $1",
+		operationID).Scan(&storedOperationID, &digest, &outcome)
+	if err == sql.ErrNoRows {
+		return receiptjournal.Receipt{}, false, nil
+	}
+	if err != nil {
+		return receiptjournal.Receipt{}, false, err
+	}
+	receipt.OperationID = storedOperationID
+	receipt.RequestDigest = digest
+	receipt.Outcome = outcome
+	return receipt, true, nil
 }
