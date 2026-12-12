@@ -224,6 +224,16 @@ func parseWorkflowTriggers(text string) ([]workflowTrigger, error) {
 // logicalLines joins a shell command split across physical lines by a trailing
 // backslash, so `go test -count=1 \` + `./pkg` is seen as one command.
 func logicalLines(text string) []string {
+	// Normalize the line endings here: the join below looks for a trailing
+	// backslash, and a CRLF checkout leaves a "\r" after it. Without this,
+	// `go test -count=1 \` + `./pkg` never joins, so every package that is
+	// written on its own continuation line drops out of the target scan - the
+	// check then inspects a handful of packages and reports nothing about the
+	// rest, while the workflow is still full of them. This session measured
+	// exactly that: a CRLF workflow yielded 5 targets where the LF form yields
+	// dozens.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
 	var out []string
 	current := ""
 	for _, line := range strings.Split(text, "\n") {
