@@ -59,8 +59,12 @@ type MigrationView struct {
 	// against zero.
 	ExpectCount int64
 	HasExpect   bool
-	Checksum    string
-	Tables      []string
+	// HasViolations is the other verify declaration: the SQL returns the
+	// offending rows themselves and a returned row is the failure. It is
+	// exclusive with HasExpect, the way the grammar keeps them apart.
+	HasViolations bool
+	Checksum      string
+	Tables        []string
 	// TableColumns lists the columns each declared table has, so the generated
 	// migrate can compare the real schema with what the schema step declares
 	// instead of only checking the table exists.
@@ -204,22 +208,23 @@ func migrationViews(migrations []*teiparse.Migration) []MigrationView {
 		if m == nil {
 			continue
 		}
-		expectCount, hasExpect := expectedRowsOf(m.VerifyExpectation)
+		expectCount, hasExpect, hasViolations := expectedRowsOf(m.VerifyExpectation)
 		v := MigrationView{
-			ID:           m.ID,
-			Database:     m.Database,
-			SchemaSQL:    m.SchemaSQL,
-			DataSQL:      m.DataSQL,
-			VerifySQL:    m.VerifySQL,
-			HasSchema:    strings.TrimSpace(m.SchemaSQL) != "",
-			HasData:      strings.TrimSpace(m.DataSQL) != "",
-			HasVerify:    strings.TrimSpace(m.VerifySQL) != "",
-			ExpectCount:  expectCount,
-			HasExpect:    hasExpect,
-			Dialect:      effectiveDialect(m),
-			Checksum:     migrationChecksum(m),
-			Tables:       tablesCreatedBy(m.SchemaSQL),
-			TableColumns: tableColumnsCreatedBy(m.SchemaSQL),
+			ID:            m.ID,
+			Database:      m.Database,
+			SchemaSQL:     m.SchemaSQL,
+			DataSQL:       m.DataSQL,
+			VerifySQL:     m.VerifySQL,
+			HasSchema:     strings.TrimSpace(m.SchemaSQL) != "",
+			HasData:       strings.TrimSpace(m.DataSQL) != "",
+			HasVerify:     strings.TrimSpace(m.VerifySQL) != "",
+			ExpectCount:   expectCount,
+			HasExpect:     hasExpect,
+			HasViolations: hasViolations,
+			Dialect:       effectiveDialect(m),
+			Checksum:      migrationChecksum(m),
+			Tables:        tablesCreatedBy(m.SchemaSQL),
+			TableColumns:  tableColumnsCreatedBy(m.SchemaSQL),
 
 			MixedDialects: mixedDialects(m),
 		}
@@ -275,16 +280,19 @@ func migrationChecksum(m *teiparse.Migration) string {
 // accepts exactly the authored form `expect <count>`; anything else counts as
 // no declaration, which the generated migrate refuses rather than comparing
 // against zero.
-func expectedRowsOf(declaration string) (int64, bool) {
+func expectedRowsOf(declaration string) (count int64, hasExpect, hasViolations bool) {
 	fields := strings.Fields(strings.TrimSpace(declaration))
+	if len(fields) == 1 && strings.EqualFold(fields[0], "violations") {
+		return 0, false, true
+	}
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "expect") {
-		return 0, false
+		return 0, false, false
 	}
 	value, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil || value < 0 {
-		return 0, false
+		return 0, false, false
 	}
-	return value, true
+	return value, true, false
 }
 
 // tableNamePattern finds a CREATE TABLE's name.

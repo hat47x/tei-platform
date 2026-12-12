@@ -165,6 +165,28 @@ func TestMigrationVerifyStepWithoutExpectationIsReported(t *testing.T) {
 	}
 }
 
+// The violation-rows declaration is the other expectation the apply boundary
+// accepts, so the diagnostic must not warn about it. Warning would tell an
+// author to rewrite a declaration the apply boundary already runs.
+func TestMigrationViolationRowsDeclarationIsNotReported(t *testing.T) {
+	declared := ir.World{
+		Databases: []database.Database{{ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere}},
+		Migrations: []migration.Definition{{
+			ID: "probe", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+			Steps: []migration.Step{{
+				Kind:        migration.StepVerify,
+				SQL:         &migration.SQLStep{Provider: "postgres", Source: "SELECT id FROM t WHERE note IS NULL"},
+				Description: migration.ViolationRowsDeclaration,
+			}},
+		}},
+	}
+	for _, d := range Validate(declared) {
+		if string(d.Code) == "MIGRATION_VERIFY_EXPECTATION_UNDECLARED" {
+			t.Fatalf("a violations declaration was still reported as undeclared: %s", d.Message)
+		}
+	}
+}
+
 // A data step that declares reversible while the Definition's recovery
 // strategy says not-reversible contradicts itself: the step claims an undo the
 // migration refuses to have. No execution order can make both true, so this is

@@ -228,8 +228,19 @@ func parseVerifyHeader(rest string) (dialect, expectation string) {
 		return "", ""
 	}
 	dialect = strings.ToLower(fields[0])
-	if len(fields) >= 3 && strings.ToLower(fields[1]) == "expect" {
-		expectation = "expect " + fields[2]
+	if len(fields) == 1 {
+		return dialect, ""
+	}
+	switch strings.ToLower(fields[1]) {
+	case "expect":
+		if len(fields) >= 3 {
+			expectation = "expect " + fields[2]
+		}
+	case "violations":
+		// The violation-rows form declares the check the SQL answers: a
+		// returned row is the failure. It is carried as itself, not translated
+		// into a count, so the generated migrate can keep the two apart.
+		expectation = "violations"
 	}
 	return dialect, expectation
 }
