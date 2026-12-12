@@ -131,11 +131,30 @@ func TestDBRealizationPlanCommandRefusesAnInvalidMeasurement(t *testing.T) {
     ownership external-observed
 }
 `)
-	badPath := filepath.Join(root, "measurement.json")
-	writeDBRealizationFixture(t, badPath, `{"schemaVersion":"wrong"}`)
+	// Keep the schema-version negative independent of percentile presence.
+	// The valid-version negatives exercise the new intake through the CLI.
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"unsupported version", `{"schemaVersion":"wrong","p50Microseconds":0,"p95Microseconds":0}`, "schemaVersion"},
+		{"missing percentile", `{"schemaVersion":"tei.db-realization.measurement/v0","p95Microseconds":0}`, "p50Microseconds"},
+		{"null percentile", `{"schemaVersion":"tei.db-realization.measurement/v0","p50Microseconds":0,"p95Microseconds":null}`, "p95Microseconds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			badPath := filepath.Join(dir, "measurement.json")
+			outPath := filepath.Join(dir, "plan.json")
+			writeDBRealizationFixture(t, badPath, tc.body)
 
-	err := runDBRealizationPlanCommand(root, "", "", "", []string{badPath}, filepath.Join(root, "plan.json"))
-	if err == nil || !strings.Contains(err.Error(), "schemaVersion") {
-		t.Fatalf("an invalid measurement record was accepted: %v", err)
+			err := runDBRealizationPlanCommand(root, "", "", "", []string{badPath}, outPath)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("measurement rejection = %v, want %q", err, tc.want)
+			}
+			if _, err := os.Stat(outPath); !os.IsNotExist(err) {
+				t.Fatalf("invalid measurement produced a plan or an unexpected file error: %v", err)
+			}
+		})
 	}
 }
