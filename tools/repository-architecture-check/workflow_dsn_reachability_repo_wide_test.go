@@ -27,13 +27,20 @@ import (
 // (evaluated as the regular expression `go test` evaluates, so composed names
 // work), or runs `go test` on the test's package without any `-run`.
 //
-// Measured on 2026-12-12: 158 gated tests in 24 packages, 15 gaps in 7
-// packages. The gaps are recorded in testdata/dsn_reachability_baseline.json:
+// Measured on 2026-12-12 (strict: the test itself reads the DSN): 141 gated
+// tests in 20 packages, 1 gap. The gaps are recorded in testdata/dsn_reachability_baseline.json:
 // a new gap fails here, and a recorded gap that disappears also fails, so the
 // file can only shrink.
 
 // dsnEnvRe finds a PostgreSQL DSN variable a workflow sets or passes.
 var dsnEnvRe = regexp.MustCompile(`TEI[A-Za-z0-9_]*_PG_DSN|POSTGRES_DSN`)
+
+// dsnReadRe finds a test that actually reads the DSN. A test can mention
+// the variable name without gating on it (reader_source_test.go asserts that
+// the generated reader names "TEI_TARGET_PG_DSN"), and counting that mention
+// would report a gap where the skip is about a missing fixture, not a missing
+// DSN.
+var dsnReadRe = regexp.MustCompile(`(?:os\.Getenv|os\.LookupEnv)\("(TEI[A-Za-z0-9_]*_PG_DSN|POSTGRES_DSN)"\)`)
 
 // goTestChunkRe captures one `go test` invocation, allowing shell line
 // continuations.
@@ -153,7 +160,7 @@ func gatedTestsRepoWide(root string) (map[string]string, error) {
 			return readErr
 		}
 		body := string(text)
-		if !dsnEnvRe.MatchString(body) || !skipRe.MatchString(body) {
+		if !dsnReadRe.MatchString(body) || !skipRe.MatchString(body) {
 			return nil
 		}
 		pkg, relErr := filepath.Rel(root, filepath.Dir(path))
@@ -177,7 +184,7 @@ func gatedTestsRepoWide(root string) (map[string]string, error) {
 				fn.WriteString("\n")
 			}
 			i = j - 1
-			if dsnEnvRe.MatchString(fn.String()) && skipRe.MatchString(fn.String()) {
+			if dsnReadRe.MatchString(fn.String()) && skipRe.MatchString(fn.String()) {
 				gated[m[1]] = pkg
 			}
 		}
