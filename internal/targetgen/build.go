@@ -23,6 +23,10 @@ type Built struct {
 	Binary []byte
 	// BinaryDigest is the digest of Binary.
 	BinaryDigest string
+	// GoMod and GoSum are the module files observed after the build. GoSum
+	// is nil for a standard-library-only application.
+	GoMod []byte
+	GoSum []byte
 	// Closure is the dependency closure the build filled in: the toolchain,
 	// module, sources and the binary's own build info.
 	Closure buildclosure.Closure
@@ -167,6 +171,17 @@ func Build(opts BuildOptions) (Built, error) {
 	if info.Path != opts.ModulePath {
 		return Built{}, fmt.Errorf("the built binary was built as module %q, not %q", info.Path, opts.ModulePath)
 	}
+	moduleRaw, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return Built{}, fmt.Errorf("read the built module file: %w", err)
+	}
+	var sumRaw []byte
+	if opts.Generation.Reader != nil {
+		sumRaw, err = os.ReadFile(filepath.Join(dir, "go.sum"))
+		if err != nil {
+			return Built{}, fmt.Errorf("read the built module checksums: %w", err)
+		}
+	}
 	closure, err := buildclosure.Observe(buildclosure.Options{
 		Dir:       dir,
 		Target:    opts.Generation.Input.Target,
@@ -186,6 +201,8 @@ func Build(opts BuildOptions) (Built, error) {
 				Application:  opts.Generation,
 				Binary:       binary,
 				BinaryDigest: record.Fingerprint(binary),
+				GoMod:        moduleRaw,
+				GoSum:        sumRaw,
 				Dir:          dir,
 			}, nil
 		}
@@ -195,6 +212,8 @@ func Build(opts BuildOptions) (Built, error) {
 		Application:  opts.Generation,
 		Binary:       binary,
 		BinaryDigest: record.Fingerprint(binary),
+		GoMod:        moduleRaw,
+		GoSum:        sumRaw,
 		Closure:      closure,
 		Dir:          dir,
 	}, nil
