@@ -45,7 +45,8 @@ type targetEnvelope struct {
 		Closure *struct {
 			Schema string `json:"schema"`
 			Module struct {
-				Path string `json:"path"`
+				Path   string `json:"path"`
+				Digest string `json:"digest"`
 			} `json:"module"`
 			Requirements []struct {
 				Path string `json:"path"`
@@ -456,12 +457,35 @@ func TestTargetSelfBuildsTheShippedRulesIntoOneApplication(t *testing.T) {
 	if err := os.WriteFile(binary, []byte{}, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Build the published generation with the module the command named.
-	if err := os.WriteFile(filepath.Join(outDir, "go.mod"), []byte("module example.com/tei-self-build\n\ngo 1.23\n"), 0o600); err != nil {
-		t.Fatal(err)
+	// Rebuild from the actual published module, without supplying missing
+	// files in the test. Copy the named members to a separate project.
+	moduleRaw := readGenerationFile(t, outDir, "go.mod")
+	sum := sha256.Sum256(moduleRaw)
+	digest := hex.EncodeToString(sum[:])
+	if envelope.Result.Closure.Module.Digest != "sha256:"+digest {
+		t.Fatal("published go.mod differs from the observed build module")
+	}
+	rebuildDir := t.TempDir()
+	found := false
+	for _, file := range envelope.Result.Files {
+		raw := readGenerationFile(t, outDir, file.Path)
+		if file.Path == "go.mod" && file.SHA256 == digest {
+			found = true
+		}
+		if file.Path != "target-app" && file.Path != "build-closure.json" {
+			if err := os.WriteFile(filepath.Join(rebuildDir, file.Path), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("manifest does not identify the published module")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "go.sum")); !os.IsNotExist(err) {
+		t.Fatalf("standard-library application published checksums: %v", err)
 	}
 	build := exec.Command("go", "build", "-trimpath", "-o", binary, ".")
-	build.Dir = outDir
+	build.Dir = rebuildDir
 	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("the self-build application did not build: %v\n%s", err, output)
@@ -616,5 +640,56 @@ func TestTheGeneratedApplicationRuns(t *testing.T) {
 	const want = "sales.order_line.quantity_positive:satisfied\n"
 	if string(output) != want {
 		t.Fatalf("the generated application answered %q, want %q", output, want)
+	}
+}
+
+// An older publication can contain a module supplied by the receiving project.
+// Publishing a built module must not silently take ownership of it.
+func TestTargetBuildPreservesUnmanagedModuleFiles(t *testing.T) {
+	workspace := filepath.Join("..", "..", "reference", "workspace")
+	for _, tc := range []struct {
+		name   string
+		member string
+		atomic bool
+		build  bool
+	}{
+		{"module", "go.mod", false, true},
+		{"checksums", "go.sum", true, true},
+		{"source-only-module", "go.mod", true, false},
+		{"source-only-checksums", "go.sum", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "app")
+			args := []string{"-workspace", workspace, "-out", dir, "-no-checkout",
+				"-rule", "sales.order_line.line_number_positive"}
+			if code, envelope := runTarget(t, args...); code != 0 || !envelope.OK {
+				t.Fatalf("source publication: %d %+v", code, envelope.Error)
+			}
+			before := readGenerationFile(t, dir, "codegen-manifest.json")
+			marker := []byte("receiving project file\n")
+			path := filepath.Join(dir, tc.member)
+			if err := os.WriteFile(path, marker, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Also keep a generated member as an independent witness that
+			// neither the directory nor the old record was replaced.
+			previousSource := readGenerationFile(t, dir, "app.go")
+			if tc.build {
+				args = append(args, "-module", "example.com/generated", "-build", "-replace")
+			}
+			if tc.atomic {
+				args = append(args, "-atomic")
+			}
+			code, envelope := runTargetFailure(t, args...)
+			if code == 0 || envelope.OK || envelope.Error == nil ||
+				!strings.Contains(envelope.Error.Message, "unmanaged "+tc.member) {
+				t.Fatalf("expected refusal, got %d %+v", code, envelope)
+			}
+			if !bytes.Equal(readGenerationFile(t, dir, tc.member), marker) ||
+				!bytes.Equal(readGenerationFile(t, dir, "codegen-manifest.json"), before) ||
+				!bytes.Equal(readGenerationFile(t, dir, "app.go"), previousSource) {
+				t.Fatal("refusal changed the previous publication or its project file")
+			}
+		})
 	}
 }

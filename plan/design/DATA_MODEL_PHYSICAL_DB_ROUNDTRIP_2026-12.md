@@ -92,6 +92,8 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **宣言が無い`verify`の扱いは、Source の互換性と適用の安全で強さが違う。** 適用境界（`ApplyDataSteps` と宣言適用）は拒否する。実行しても比較する相手が無いためで、これは手順の実行を止める強い拒否である。`tei validate`は警告（`MIGRATION_VERIFY_EXPECTATION_UNDECLARED`）にする。**警告に留めるのは、句より前に書かれたSourceが検証を通り続ける必要があるからである** — 参照Workspaceの移行がまさにその形で、errorにすると製品の入口の`tei validate`が自分の受理済みSourceで落ちる。Sourceの互換性と適用の安全を同じ強さで扱わない。
 
+**`tei validate`も二つの宣言を区別する。** 警告（`MIGRATION_VERIFY_EXPECTATION_UNDECLARED`）を出すのは、`expect` も `violations` も持たない `verify` だけである。適用境界が実行する宣言を「宣言が無い」と警告すると、著者に動いている宣言を書き換えさせることになるため、検証と適用で同じ宣言を同じ意味に読む。
+
 **データ手順は取り消さない。** 適用境界はデータを書いた後に巻き戻さない。戻すのはDefinitionが宣言した回復方針（`forward-fix`/`explicit-rollback`/`not-reversible`）の仕事であり、境界が推測する仕事ではない。
 
 ### 5.1. 生成アプリの `migrate`（#7154 L5）
@@ -103,6 +105,8 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 **適用の規則。** 未適用の版だけを宣言順に適用する。1版を1トランザクションで実行し、schema step・data step・verify step（`expect <count>` を測って照合）の後、宣言した表と宣言した列が実スキーマにあることを同じトランザクションで確かめてから履歴行を書く。失敗した版は履歴行を残さない。適用済みの版の checksum が違えば再適用せず拒否し、step 間で dialect が混在する版・この binary が適用できない dialect の版は**何も実行する前に**拒否する。
 
 **未適用がある DB への通常操作。** `query` と `command` は「未適用の版がある。`<app> migrate` を先に実行せよ」と返して止まる。ただし案内はこの binary が適用できる dialect の版に限る: 参照Workspaceの移行は PostgreSQL 宣言なので、SQLite の生成バイナリでは案内せず、`migrate` 自体が dialect 不一致で拒否する（案内と実行が食い違わない）。
+
+**生成アプリの verify も二つの宣言を区別する。** `expect <count>` は測定値と宣言値を比べ、`violations` は SQL を実行して行が返れば失敗とする（行の有無だけを読み、件数比較と混同しない）。どちらも宣言の無い `verify` は拒否し、0 を推測しない。二つの宣言は checksum に含まれるので、件数だけ・宣言種別だけを変えた定義は別定義として扱う。
 
 **生成物は TEI を import しない。** 履歴と判定はテンプレートに埋め込まれたコードで閉じる。L5 の検収（生成バイナリが独立に適用すること）と verify の検収は別々に記録する。
 
