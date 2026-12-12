@@ -343,6 +343,34 @@ func xteaStoreWorkspace(t *testing.T) string {
 	if err := os.WriteFile(capabilityPath, []byte(capability), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The multi-level save: the capability states that it updates the header and
+	// accepts the detail Data, and requires the detail-set digest. The
+	// derivation turns exactly that into a save_collection operation whose
+	// contract names the detail set (#8095).
+	collectionCapability := "namespace sales\n" +
+		"\n" +
+		"capability save_order_lines {\n" +
+		"    input order_id std.identifier\n" +
+		"    input lines sales.order_line\n" +
+		"    detailGuard digest\n" +
+		"    outcome updated sales.order\n" +
+		"    outcome conflict sales.order\n" +
+		"    effect update sales.order\n" +
+		"}\n"
+	if err := os.WriteFile(filepath.Join(target, "semantic", "sales", "save-lines.tei"), []byte(collectionCapability), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The capability needs a binding before the driver chain can run it: the
+	// same `realize <capability> with custom go` declaration the other writes in
+	// this fixture use. The composition resolves the adapter per binding.
+	bindingDir := filepath.Join(target, "applications", "order-entry", "realizations")
+	if err := os.MkdirAll(bindingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bindingDir, "save-lines.tei"),
+		[]byte("realize sales.save_order_lines with custom go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	patternDir := filepath.Join(target, "applications", "order-entry", "patterns")
 	pattern := "pattern order_entry.order_update record {\n" +
 		"    data sales.order\n" +
