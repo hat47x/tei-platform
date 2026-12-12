@@ -200,51 +200,33 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 		}
 	})
 
-	t.Run("detail rows cannot reach the database until #8095 is decided", func(t *testing.T) {
-		// #8095 P-8095-1 (owner-proxy proposal, NOT adopted) requires that
-		// `tei view ... -execute -postgres-store -rows` save a parent and its
-		// detail rows. This measures whether that acceptance is reachable today.
-		//
-		// It is not, and the refusal names why: the -execute path is gated on
-		// applicationview.BuildCommandPlan, which requires the pattern to carry
-		// `data`. A header-detail pattern (the only kind that declares a
-		// `relation` to a detail Data) carries no `data`, and a record pattern
-		// cannot declare a `relation` (internal/syntax/application_pattern.go).
-		// So the two halves a save_collection needs - a data-carrying execute
-		// pattern and a declared detail relation - cannot be present on one
-		// pattern today, whether the rows carry values only (c') or anything
-		// else. Opening the route needs a decision: let the plan gate accept a
-		// header-detail pattern (option (b) of #8095), or state the detail set
-		// for a data-carrying capability's contract (#8095's remaining question).
-		//
-		// The detail table below is the one the example's own persistence
-		// declaration names; it exists so that this test flips from refusal to
-		// acceptance in one edit once the route is decided, without touching the
-		// fixture again.
-		rows := `[{"_kind":"create","order_line_id":"7101","order_id":"9101","quantity":"2","amount":"10.0"}]`
+	t.Run("the pattern path carries no detail-row flag", func(t *testing.T) {
+		// The Owner decision of 2026-12-12 (#8095) settled the route: a
+		// save_collection runs through the operation contract's DetailSet and
+		// the standardadapter.CollectionAdapter (tei collection-save), never
+		// through the pattern path's -execute. So the pattern path has no
+		// detail-row flag at all, and naming one is refused before anything
+		// runs. The accepted route is measured in cli_collection_save_pg_test.go.
 		code, out := run(t, "view", "-workspace", workspace,
 			"-application", "order_entry", "-pattern", "order_entry.order_lines",
 			"-command", "sales.create_order",
 			"-input", "order_id=9101",
-			"-input", "status=open",
-			"-input", "order_date=2026-12-10",
-			"-rows", rows,
+			"-rows", "[]",
 			"-period-state", periodState,
 			"-execute", "-postgres-store", "-format", "json")
 		if code == 0 {
-			t.Fatalf("a header-detail pattern was accepted on the execute path; #8095 may have opened the route, so update this test to assert the save: %s", out)
+			t.Fatalf("the pattern path accepted a detail-row flag; the decision says it must not carry one: %s", out)
 		}
-		if !strings.Contains(out, "はdataを持ちません") {
-			t.Fatalf("the refusal does not name the missing data on the pattern, so the reason for this boundary may have changed: %s", out)
+		if !strings.Contains(out, "rows") {
+			t.Fatalf("the refusal does not name the flag it cannot accept: %s", out)
 		}
-		// Nothing was written: the refusal happens before the save unit is built.
 		var lines int
 		if err := db.QueryRowContext(ctx,
 			`select count(*) from public.xtea_order_lines where order_id = 9101`).Scan(&lines); err != nil {
 			t.Fatalf("independent read of the detail table: %v", err)
 		}
 		if lines != 0 {
-			t.Fatalf("a refused rows run wrote %d line(s)", lines)
+			t.Fatalf("a refused detail-row run wrote %d line(s)", lines)
 		}
 	})
 
