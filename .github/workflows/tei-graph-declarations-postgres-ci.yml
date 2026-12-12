@@ -65,7 +65,7 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/graph-declarations.log"
           go test ./tools/reference-graph-declarations/ -count=1 -v -timeout 10m \
-            -run '^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadingPositionsFromRealPostgres$' \
+            -run '^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadInstantsWritesTheDeclaredInstants$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestANonNumericInstantIsRefused$|^TestReadingPositionsFromRealPostgres$|^TestReadingInstantsFromRealPostgres$' \
             2>&1 | tee -a "$log"
           # A skip is not a pass: this job supplies the DSN, so a skipped read
           # means the observation did not happen.
@@ -86,6 +86,10 @@ jobs:
             'TestANonNumericCoordinateIsRefused'
             'TestTheDocumentParsesIntoTheHostShape'
             'TestReadingPositionsFromRealPostgres'
+            'TestReadInstantsWritesTheDeclaredInstants'
+            'TestAnInstantSourceWithAPositionHeaderIsRefused'
+            'TestANonNumericInstantIsRefused'
+            'TestReadingInstantsFromRealPostgres'
           )
           for name in "${required[@]}"; do
             grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
