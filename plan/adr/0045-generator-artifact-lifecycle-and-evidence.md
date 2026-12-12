@@ -1,6 +1,6 @@
 # ADR-0045: 生成器と生成物を、版付き成果物・ライフサイクル・独立証拠の組として扱う
 
-- 状態: 提案中
+- 状態: 一部承認（2026-12-12、アーキテクトによるオーナー判断の代行）。決定1・2・5・6・7を承認する。決定3の生成器の状態（active / superseded / revoked）と決定4の失効承認recordは却下し、ADR-0050 のロックのピン（ピンがあるか、ないか）とGitの履歴で表す
 - 日付: 2026-11-04
 - 統合元: [ADR-0034](0034-generator-as-derived-artifact.md) / [ADR-0037](0037-generator-lifecycle-separation.md) / [ADR-0040](0040-generator-revocation-approval-separation.md) / [ADR-0041](0041-generated-artifact-provenance-boundaries.md)（いずれも提案中）
 - 関連ADR: ADR-0022 / ADR-0032 / ADR-0036 / ADR-0042 / ADR-0043
