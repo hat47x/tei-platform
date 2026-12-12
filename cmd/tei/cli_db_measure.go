@@ -227,6 +227,7 @@ func runDBMeasureCommand(
 			"a-measurement-is-an-observation-on-the-named-host-and-dataset-not-a-general-performance-claim",
 			"no-form-is-declared-faster-or-slower-here; the records share dataset/workload/Expected so a later comparison has one basis",
 			"the-independent-Expected-is-supplied-by-the-caller-and-is-not-accepted-semantics",
+			"comparison-basis-matching-does-not-establish-equivalent-execution-environments",
 			"a-read-only-transaction-is-not-evidence-that-the-function-is-semantically-read-only",
 		},
 	}

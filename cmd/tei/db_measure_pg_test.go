@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -200,6 +201,16 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	comparison := surface.Comparisons[0]
 	if comparison.Status != operations.DBRealizationComparisonComparable || len(comparison.Entries) != 2 {
 		t.Fatalf("the comparable group changed: %#v", comparison)
+	}
+	for _, entry := range comparison.Entries {
+		for _, record := range surface.Records {
+			if entry.Form == record.Form && (record.ProviderVersion == "" || entry.ProviderVersion != record.ProviderVersion || entry.Host != record.Host) {
+				t.Fatalf("comparison lost the observed host or PostgreSQL version: %#v / %#v", entry, record)
+			}
+		}
+	}
+	if !slices.Contains(comparison.Reasons, "recorded-host-and-provider-version-do-not-establish-equivalent-execution-environments") {
+		t.Fatalf("comparison promoted matching recorded facts to environment equivalence: %#v", comparison)
 	}
 	if comparison.DatasetDigest != surface.DatasetDigest || comparison.ExpectedDigest != surface.ExpectedDigest || comparison.WorkloadDigest != surface.WorkloadDigest {
 		t.Fatalf("the comparison conditions differ from the surface: %#v", comparison)
