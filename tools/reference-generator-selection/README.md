@@ -86,7 +86,13 @@ go run ./tools/reference-generator-selection/cmd/tei-generator-build \
   -strategy csharp-template -out /tmp/line-amount-csharp
 ```
 
-常駐（long-running）のC#候補はこの参照実装にありません。単発のprocess modelだけを持ちます。
+常駐（long-running）のC#候補も生成できます。同じ計算・拒否を、標準入力のnewline-delimited JSONをEOFまで読む形で実装し、単発形と同じく`csc -deterministic`で選抜の`binaryDigest`を再現します。
+
+```text
+go run ./tools/reference-generator-selection/cmd/tei-generator-build \
+  -contract tools/reference-generator-selection/testdata/line-amount/contract.json \
+  -strategy csharp-long-running-template -out /tmp/line-amount-csharp-long-running
+```
 
 WebAssemblyの参照候補も生成できます。
 
@@ -213,7 +219,7 @@ go run ./tools/reference-generator-selection/cmd/tei-generator-meta \
 
 ## 生成器sourceの生成
 
-`tei-generator-build`は、契約JSONと固定strategy（`template`、`alternative`、`dangerous`、`python-template`、`javascript-template`、`java-template`、`wasm-template`、`wasi-template`、`long-running-template`、`python-long-running-template`、`javascript-long-running-template`、`java-long-running-template`、`wasm-long-running-template`、`wasi-long-running-template`）から、候補sourceを決定的に生成します。
+`tei-generator-build`は、契約JSONと固定strategy（`template`、`alternative`、`dangerous`、`python-template`、`javascript-template`、`java-template`、`wasm-template`、`wasi-template`、`long-running-template`、`python-long-running-template`、`javascript-long-running-template`、`java-long-running-template`、`wasm-long-running-template`、`wasi-long-running-template`、`csharp-template`、`csharp-long-running-template`）から、候補sourceを決定的に生成します。
 
 - Goのsourceは`go/format`で整形してから書き出します。Python・JavaScript・Javaのsourceは整形せず、生成したbyte列をそのまま使います。
 - `candidate.json`には`language`、`source`（`main.go`/`main.py`/`main.js`）、`generator`を記録します。
@@ -253,7 +259,7 @@ go run ./tools/reference-generator-selection/cmd/tei-generator-meta \
 - 選抜のfixture実行は、これまでどおりcaseごとにprocessを起動します。
 - `tei-target-profile`のlong-running profileは、この候補を1 processで起動し、全requestのresponseをfixtureと比較します。
 - processが途中で終了した場合、response数が足りない場合、fixtureと異なる場合は失敗します。
-- `python-long-running-template`、`javascript-long-running-template`、`java-long-running-template`、`wasm-long-running-template`、`wasi-long-running-template`は、同じ計算・拒否を各言語・実行形式のnewline-delimited JSON処理として生成します。既存の単発テンプレートは変更せず、別のtemplate digestで識別します。
+- `python-long-running-template`、`javascript-long-running-template`、`java-long-running-template`、`wasm-long-running-template`、`wasi-long-running-template`、`csharp-long-running-template`は、同じ計算・拒否を各言語・実行形式のnewline-delimited JSON処理として生成します。既存の単発テンプレートは変更せず、別のtemplate digestで識別します。
 - Target ProfileのprobeはGo・Python・JavaScript・Java・WASM・WASI候補を対象とします。WASMのlong-running/batchはLinux CIで検証し、WindowsのNode wasm_execは未対応です。WASIはNodeの`node:wasi`で実行します。処理系がなければ不合格とし、Go以外にはGoのメモリ上限が効かないことをreceiptへ記録します。
 
 ## Go候補のbuild evidence
@@ -349,7 +355,7 @@ reconcileは候補をビルド・実行・選抜しません。再生成した�
 - 深さ2以上のメタ生成、失効に伴う自動再生成・自動選抜・失効の承認。
 - Python/JavaScript/Java/WASM sourceを出力するメタ生成器のlineage検証。
 - WindowsでのWASM long-running候補。
-- Java以外のJVM言語、WASMの実Target等と、実Targetでの処理系固定・依存解決。C#は単発候補まで実装し、常駐候補と実Targetでの処理系固定は未実装。
+- Java以外のJVM言語、WASMの実Target等と、実Targetでの処理系固定・依存解決。C#は実Targetでの処理系固定が未実装。
 - 実Provider・実Targetでの比較。
 - 候補のartifact store、別machine・別toolchain・clean cacheでのbuild再現性（#943 / #1370 / #1104）。
 

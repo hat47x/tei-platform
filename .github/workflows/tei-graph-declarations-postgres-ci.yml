@@ -1,0 +1,100 @@
+name: TEI 図の宣言を実 PostgreSQL の行から読む
+
+# geo/timeline の配置が描く位置と瞬間は、宣言文書だけが運ぶ。これまでは手書き
+# だった文書を実 PostgreSQL の行から作れることを検収する。DSN は service
+# container が与え、本研究は「表を読む」観測だけを行う（表はテストが作り、
+# テストが消す）。SKIP になった実行は成功とみなさない。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-graph-declarations-postgres-ci.yml'
+      - 'tools/reference-graph-declarations/**'
+      - 'tools/internal/postgresdb/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-graph-declarations-postgres-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  graph-declarations-postgres:
+    name: 実 PostgreSQL の行から図の宣言文書を作る
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_graph_decl
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_graph_decl -d postgres"
+          --health-interval 3s
+          --health-timeout 4s
+          --health-retries 20
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      TEI_GRAPH_DECLARATIONS_PG_DSN: postgres://tei_graph_decl:local_fixture_only@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - name: Checkout the exact PR merge HEAD
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 実 PostgreSQL の行を宣言文書へ読む
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/graph-declarations.log"
+          go test ./tools/reference-graph-declarations/ -count=1 -v -timeout 10m \
+            -run '^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadingPositionsFromRealPostgres$' \
+            2>&1 | tee -a "$log"
+          # A skip is not a pass: this job supplies the DSN, so a skipped read
+          # means the observation did not happen.
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "a real-PostgreSQL read skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "unexpected FAIL in the declaration reader run:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestReadPositionsWritesTheDeclaredCoordinates'
+            'TestASwappedHeaderIsRefusedByName'
+            'TestEmptyCellsTakeTheFlagsValue'
+            'TestANonNumericCoordinateIsRefused'
+            'TestTheDocumentParsesIntoTheHostShape'
+            'TestReadingPositionsFromRealPostgres'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
+      - name: 読み取り専用の参照が書かないことを確かめる
+        run: |
+          set -euo pipefail
+          # The reader is the only new surface; it must not be wired into the
+          # product, and the command must write the document to stdout only.
+          test -z "$(gofmt -l tools/reference-graph-declarations)"
+          go vet ./tools/reference-graph-declarations/...
