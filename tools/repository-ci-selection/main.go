@@ -58,6 +58,10 @@ type selection struct {
 type catalog struct {
 	Schema     string      `json:"schema"`
 	Selections []selection `json:"selections"`
+	// RequiredByWorkflow holds the test names a workflow demands by name, keyed
+	// by workflow file. It is the single place those names are written: the
+	// workflow's `required=(` block is generated from here (#8515).
+	RequiredByWorkflow map[string][]string `json:"requiredByWorkflow,omitempty"`
 }
 
 // testNames returns every top-level test name in the module.
@@ -152,7 +156,11 @@ func build(root string) (catalog, int, error) {
 	if len(parts) == 0 {
 		return catalog{}, 0, fmt.Errorf("no -run argument found under %s", root)
 	}
-	return catalog{Schema: schema, Selections: parts}, len(names), nil
+	required, reqErr := requiredRegions(root)
+	if reqErr != nil {
+		return catalog{}, 0, reqErr
+	}
+	return catalog{Schema: schema, Selections: parts, RequiredByWorkflow: required}, len(names), nil
 }
 
 // unmarshaledCatalog reads a catalog file.

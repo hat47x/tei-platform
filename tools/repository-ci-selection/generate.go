@@ -39,9 +39,11 @@ import (
 var timeoutPatternRe = regexp.MustCompile(`-timeout ([0-9]+m)`)
 
 const (
-	beginPrefix  = "# BEGIN generated: ci-selection run "
-	endPrefix    = "# END generated: ci-selection run "
-	regionIndent = "          "
+	beginPrefix   = "# BEGIN generated: ci-selection run "
+	endPrefix     = "# END generated: ci-selection run "
+	requiredBegin = "# BEGIN generated: ci-selection required"
+	requiredEnd   = "# END generated: ci-selection required"
+	regionIndent  = "          "
 )
 
 // canonicalExpression is the `-run` expression a selection's tests imply: each
@@ -136,7 +138,7 @@ func readRegionShape(body, pattern string) (string, string, error) {
 // It refuses a body whose markers do not pair up, and a marked pattern the
 // catalog does not hold: a region nobody can regenerate is exactly the drift
 // this tool exists to stop.
-func Generate(body string, selectionsForWorkflow []selection) (string, error) {
+func Generate(body string, selectionsForWorkflow []selection, required []string) (string, error) {
 	byPattern := map[string]selection{}
 	for _, part := range selectionsForWorkflow {
 		byPattern[part.Pattern] = part
@@ -147,6 +149,26 @@ func Generate(body string, selectionsForWorkflow []selection) (string, error) {
 	currentPattern := ""
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
+		if strings.TrimSpace(line) == requiredBegin {
+			if inside {
+				return "", fmt.Errorf("a required BEGIN marker appears inside the unterminated region %q", currentPattern)
+			}
+			// The required list is emitted from the catalog, sorted, one name
+			// per line so a diff shows exactly which name changed.
+			if len(required) == 0 {
+				return "", fmt.Errorf("the workflow carries a required region but the catalog holds no required names")
+			}
+			inside = true
+			currentPattern = requiredBegin
+			out = append(out, regionIndent+requiredBegin, regionIndent+"required=(")
+			sorted := append([]string(nil), required...)
+			sort.Strings(sorted)
+			for _, name := range sorted {
+				out = append(out, regionIndent+"  '"+name+"'")
+			}
+			out = append(out, regionIndent+")", regionIndent+requiredEnd)
+			continue
+		}
 		if named, ok := markedPattern(line); ok {
 			if inside {
 				return "", fmt.Errorf("a BEGIN marker appears inside the unterminated region %q", currentPattern)
@@ -173,9 +195,15 @@ func Generate(body string, selectionsForWorkflow []selection) (string, error) {
 			)
 			continue
 		}
-		if isEndMarker(line) {
+		if isEndMarker(line) || strings.TrimSpace(line) == requiredEnd {
 			if !inside {
 				return "", fmt.Errorf("an END marker closes no region")
+			}
+			if strings.TrimSpace(line) == requiredEnd && currentPattern != requiredBegin {
+				return "", fmt.Errorf("a required END marker closes the region %q", currentPattern)
+			}
+			if strings.TrimSpace(line) != requiredEnd && currentPattern == requiredBegin {
+				return "", fmt.Errorf("a run END marker closes the required region")
 			}
 			inside = false
 			currentPattern = ""
@@ -212,11 +240,11 @@ func generateWorkflows(root string, built catalog) ([]string, error) {
 			return nil, readErr
 		}
 		body := string(raw)
-		if !strings.Contains(body, beginPrefix) {
+		if !strings.Contains(body, beginPrefix) && !strings.Contains(body, requiredBegin) {
 			continue
 		}
 		workflow := filepath.Base(path)
-		generated, genErr := Generate(body, byWorkflow[workflow])
+		generated, genErr := Generate(body, byWorkflow[workflow], built.RequiredByWorkflow[workflow])
 		if genErr != nil {
 			return nil, fmt.Errorf("%s: %w", workflow, genErr)
 		}
@@ -229,4 +257,44 @@ func generateWorkflows(root string, built catalog) ([]string, error) {
 		changed = append(changed, workflow)
 	}
 	return changed, nil
+}
+
+// requiredRegions reads the committed required list of every workflow that
+// carries a generated required region, so the catalog records what the workflow
+// demands today and `-generate` emits the same set sorted.
+func requiredRegions(root string) (map[string][]string, error) {
+	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, path := range paths {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		lines := strings.Split(string(raw), "\n")
+		inRegion := false
+		var names []string
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			switch {
+			case trimmed == requiredBegin:
+				inRegion = true
+				names = nil
+			case trimmed == requiredEnd:
+				if !inRegion {
+					return nil, fmt.Errorf("%s: a required END marker closes no region", filepath.Base(path))
+				}
+				inRegion = false
+				out[filepath.Base(path)] = names
+			case inRegion && strings.HasPrefix(trimmed, "'"):
+				names = append(names, strings.Trim(strings.TrimSuffix(strings.TrimPrefix(trimmed, "'"), "'"), "'"))
+			}
+		}
+		if inRegion {
+			return nil, fmt.Errorf("%s: the required region is unterminated", filepath.Base(path))
+		}
+	}
+	return out, nil
 }
