@@ -733,10 +733,11 @@ conflicts: 1
    kind:     multiple-providers
    subject:  editor-intelligence editor.sqlglot
    ids:      ['tei.editor.intel.a', 'tei.editor.intel.b']
+   code:     contract-incompatible
    message:  capability editor-intelligence editor.sqlglot is provided by more than one plugin
 ```
 
-**`ok: true` のまま計画は返り、競合は `conflicts[]` に並びます。** **つまり `plugin-plan` は曖昧を**止めずに並べる**入口です。**
+**`ok: true` のまま計画は返り、競合は `conflicts[]` に並びます。** **私は main で再現しました**（**`examples/first-plugin` を複製し、`editor-intelligence editor.sqlglot` を提供する2つのプラグインを足し、`-action disable -plugin tei.memo.store` を実行**）。**再現条件は「2つの提供元が環境で選択されていること」です**: **足すだけで環境が選んでいない場合、`conflicts` は `[]` のままでした**（**`conflicts[]` の各行は `kind`・`subject`・`ids`・`code`・`message` を持ち、`code` は `contract-incompatible` でした**）。**`plugin-plan` は曖昧を止めずに並べる入口です。**
 
 **同じ「2つが同じ能力を提供する」状態が、入口ごとに違う形で現れます:**
 
