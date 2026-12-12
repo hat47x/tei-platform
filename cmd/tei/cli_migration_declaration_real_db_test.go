@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"tei/internal/database/migration"
 )
 
 // The migration loop a person runs, from the CLI alone: observe a real
@@ -144,7 +146,49 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 	// migration's judgment lives: the thing a person maintains is the thing
 	// that runs.
 	t.Setenv("TEI_LOOP_CREDENTIAL", dsn)
-	runCLI(t, cli, "migration-apply", "-workspace", workspaceRoot, "-version", "20261208_001", "-instance", "sales_core.dev", "-apply")
+	// A database that already carries the native history table is not the
+	// empty observation used for this version. The planning projection must
+	// not make that structural difference invisible to the apply guard.
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := migration.EnsureHistoryTable(t.Context(), tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	apply := []string{"migration-apply", "-workspace", workspaceRoot, "-version", "20261208_001", "-instance", "sales_core.dev", "-apply"}
+	output, err := exec.Command(cli, append(append([]string(nil), apply...), "-allow-destructive", "20261208_001")...).Output()
+	if err == nil || !bytes.Contains(output, []byte("the database changed since version")) {
+		t.Fatal("the initial version must refuse the different physical observation")
+	}
+	var unchanged bool
+	if err := db.QueryRow(`SELECT to_regclass('public.orders') IS NULL
+		AND to_regclass('public.order_lines') IS NULL
+		AND NOT EXISTS (SELECT 1 FROM public.tei_migration_history)`).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("the refused apply changed the tables or history: %v", err)
+	}
+	if _, err := db.Exec("DROP TABLE public.tei_migration_history"); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, cli, apply...)
+	after := filepath.Join(dir, "after.json")
+	if err := exec.Command(cli, "db-introspect", "-provider", "postgres", "-dsn", dsn, "-database", "sales_core", "-snapshot-out", after).Run(); err != nil {
+		t.Fatalf("observe after apply: %v", err)
+	}
+	result := runCLI(t, cli, "plan-migration", "-workspace", workspaceRoot, "-database", "sales_core", "-provider", "postgres", "-actual", after, "-version", "20261208_002")
+	var again struct {
+		Realizations []struct {
+			Statements []string `json:"statements"`
+		} `json:"realizations"`
+	}
+	if err := json.Unmarshal([]byte(result), &again); err != nil || len(again.Realizations) != 1 || len(again.Realizations[0].Statements) != 0 {
+		t.Fatalf("a fresh plan after apply must contain no application SQL: %v", err)
+	}
+
 	want := tablesCreatedByStatements(planned)
 	if len(want) == 0 {
 		t.Fatalf("no CREATE TABLE among the plan's statements:\n%s", strings.Join(planned, "\n"))
