@@ -107,8 +107,8 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(doc)
 	})
-	// The receipt route: the same Runner the CLI verification executes.
-	mux.HandleFunc("/command/", func(w http.ResponseWriter, r *http.Request) {
+	// The receipt route: bind the placed operation to its exact path.
+	mux.HandleFunc("/command/roster.save_collection.school.course", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -254,6 +254,17 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 		json.NewDecoder(resp.Body).Decode(&body)
 		return resp.StatusCode, body
 	}
+	// A valid body cannot select the fixed Runner through an unknown operation.
+	// Check this before the real submission so a replay cannot mask an effect.
+	unknownName, unknownReceipts := currentName(), receiptCount()
+	unknownCode, _ := post(srv.URL+"/command/roster.unknown.school.course", form)
+	if unknownCode != http.StatusNotFound {
+		t.Fatalf("an unknown operation answered %d, want 404", unknownCode)
+	}
+	if currentName() != unknownName || readDetailDigest(t, reader, 1) != digest || receiptCount() != unknownReceipts {
+		t.Fatal("the unknown operation changed the header, detail digest, or receipt count")
+	}
+
 	code, body := post(saveAction, form)
 	if code != http.StatusOK || body["status"] != string(effectcommit.StatusCommitted) {
 		t.Fatalf("the posted form answered %d %v, want 200 committed", code, body)
