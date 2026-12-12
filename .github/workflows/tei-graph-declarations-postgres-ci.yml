@@ -67,6 +67,11 @@ jobs:
           go test ./tools/reference-graph-declarations/ -count=1 -v -timeout 10m \
             -run '^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadInstantsWritesTheDeclaredInstants$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestANonNumericInstantIsRefused$|^TestReadingPositionsFromRealPostgres$|^TestReadingInstantsFromRealPostgres$' \
             2>&1 | tee -a "$log"
+          # The command is the only surface a caller runs; its flags and
+          # refusals are covered separately from the readers it wires.
+          go test ./tools/reference-graph-declarations/cmd/tei-graph-declarations/ -count=1 -v -timeout 10m \
+            -run '^TestTheCommandWritesTheDeclaredDocument$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesPositionalArguments$' \
+            2>&1 | tee -a "$log"
           # A skip is not a pass: this job supplies the DSN, so a skipped read
           # means the observation did not happen.
           if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
@@ -90,6 +95,12 @@ jobs:
             'TestAnInstantSourceWithAPositionHeaderIsRefused'
             'TestANonNumericInstantIsRefused'
             'TestReadingInstantsFromRealPostgres'
+            'TestTheCommandWritesTheDeclaredDocument'
+            'TestTheCommandRefusesWithoutASource'
+            'TestTheCommandRefusesTwoSourcesOfOneKind'
+            'TestTheCommandRefusesARelationWithoutADSN'
+            'TestTheCommandRefusesAMalformedRowWithoutAPartialDocument'
+            'TestTheCommandRefusesPositionalArguments'
           )
           for name in "${required[@]}"; do
             grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
