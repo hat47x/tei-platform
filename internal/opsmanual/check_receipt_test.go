@@ -17,7 +17,7 @@ func TestCompareTreatsTheReceiptJournalProcedureAsOperationsFoundation(t *testin
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	if len(reading.Manuals) != 1 || len(reading.Manuals[0].Steps) != 6 {
+	if len(reading.Manuals) != 1 || len(reading.Manuals[0].Steps) != 7 {
 		t.Fatalf("reading = %+v", reading.Manuals)
 	}
 	design, err := DesignFromWorkspace(referenceSpace)
@@ -30,7 +30,7 @@ func TestCompareTreatsTheReceiptJournalProcedureAsOperationsFoundation(t *testin
 	if got := checkKeys(report.Checks); len(got) != 1 || got[0] != want[0] {
 		t.Fatalf("checks = %v, want %v", got, want)
 	}
-	if len(report.Candidates) != 6 {
+	if len(report.Candidates) != 7 {
 		t.Fatalf("candidates = %+v", report.Candidates)
 	}
 	for _, candidate := range report.Candidates {
@@ -41,7 +41,7 @@ func TestCompareTreatsTheReceiptJournalProcedureAsOperationsFoundation(t *testin
 	if len(report.GeneratedScenarios) != 0 {
 		t.Fatalf("generated scenarios = %+v", report.GeneratedScenarios)
 	}
-	if len(report.NotGenerated) != 6 {
+	if len(report.NotGenerated) != 7 {
 		t.Fatalf("notGenerated = %+v", report.NotGenerated)
 	}
 
@@ -58,6 +58,7 @@ func TestCompareTreatsTheReceiptJournalProcedureAsOperationsFoundation(t *testin
 		"candidate-action-receipt-journal-operations-keep-one-row-per-operation",
 		"candidate-action-receipt-journal-operations-read-effect-unknown",
 		"candidate-action-receipt-journal-operations-confirm-by-lookup",
+		"candidate-action-receipt-journal-operations-found-false-is-unknown",
 	}
 	seen := map[string]bool{}
 	for _, candidate := range report.Candidates {
