@@ -1,4 +1,4 @@
-﻿# TEIのビジネスルール分析・決定表統合（設計候補）
+# TEIのビジネスルール分析・決定表統合（設計候補）
 
 - 状態：**一般Decision Analysisは未採用の横断設計**。限定的な製品実装として、内蔵Markdown Rule Reader→型付きValidation→Go判断処理生成→通常`tei self-build`による実Binary生成・実行まで進展した。ただし正式な生成元束縛、一般Unique決定表、公開Function→実Provider、Studio Stage1→Stage2は別資格。現在の実装・優先順位は§47〜49を参照。
 - 役割：BRMSの有用な機能を、TEI既存のData Script／Validation／Derivation／Operator／Function／Graph／コード生成へ重ねる横断案。新しい製品要件、Gate、Runtime、権限、Canonical schemaを採用する文書ではない。
@@ -113,6 +113,7 @@
 - [99. 決定表が、事実の導出を宣言し、記録から導いて答える（2026-12-10、実装・試験）](#99-決定表が事実の導出を宣言し記録から導いて答える2026-12-10実装試験)
 - [100. 五段の鎖が、実DBの行で答えを渡す（2026-12-11、実DBで実測）](#100-五段の鎖が実dbの行で答えを渡す2026-12-11実dbで実測)
 - [101. 判定と生成器の一致を、入力種別×方針×順序の全30通りで照合する（2026-12-12、試験）](#101-判定と生成器の一致を入力種別方針順序の全30通りで照合する2026-12-12試験)
+- [102. 導出の未決理由と実評価範囲を、評価器から消費側へ失わずに渡す（2026-12-13、検収中の実装・試験）](#102-導出の未決理由と実評価範囲を評価器から消費側へ失わずに渡す2026-12-13検収中の実装試験)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -3311,7 +3312,7 @@ alias 型にはメソッドを定義できないため、`DecisionOrderedBatch.C
 ### 99.5 主張しないこと
 
 - **導出の宣言と実際の評価範囲は、まだ説明し尽くしていない。** どの規則が評価されたかは報告するが、「宣言した導出のうち実際に効いたもの」を読者向けに整理する表示は別である（#8141 の残件）。
-- 正常な `undecided` の原因（未取得／NULL）を CLI で区別して投影することは、この節の範囲外である。
+- 正常な `undecided` の原因（未取得／NULL）を CLI で区別して投影することは、この節の範囲外である。**Workspace 側は §102 で検収中（PR #8618）、CLI への投影は残件。**
 - 導出した値が業務として正しいことの受理ではない。規則の AND が false を述べたことを、決定の入力として使うだけである。
 
 ## 100. 五段の鎖が、実DBの行で答えを渡す（2026-12-11、実DBで実測）
@@ -3369,3 +3370,42 @@ alias 型にはメソッドを定義できないため、`DecisionOrderedBatch.C
 - 30通りを並べただけで、**起こりうるすべての表**を証明したわけではない。
 - 生成器の受理条件（`unique`/`first`・行あり・順序なし・`number`/`text`/`truth`）は変えていない。
 - 二つの実装を一つに統合していない（§82.6 の既存の主張のまま）。判定は生成器を呼ばずに条件を並べている。
+
+## 102. 導出の未決理由と実評価範囲を、評価器から消費側へ失わずに渡す（2026-12-13、検収中の実装・試験）
+
+§99.2 は「読めなかった」と「偽だった」を区別することを要点にしたが、**正常な未決の理由（未取得と NULL）を消費側へ伝えることと、実際に評価した規則だけを保持すること**を §99.5 の残件に残していた。その Workspace 側を PR #8618 が実装する。状態は「**Workspace 実装・試験（検収中）。CLI への投影は残件**」。
+
+### 102.1 足した欄
+
+`internal/workspace/derive.go` の `DerivedInput` に欄を足した。新しい理由 enum も評価器も作らず、既存の `validationeval.Undecided` を規則 ID と組にして運ぶ。
+
+| 欄 | 意味 |
+| --- | --- |
+| `Rules` | 宣言された規則参照（従来の格納内容を維持） |
+| `EvaluatedRules` | **実際に評価した**規則（評価順） |
+| `UndecidedReasons` | 未決になったときに観測した原因（`DerivedUndecidedReason{Rule, Cause}`） |
+
+`Rules` の意味を変えず、実際に評価した規則を別欄に足しているので、既存の消費側の意味を壊さない。
+
+### 102.2 三つの規律
+
+| 規律 | 検査 |
+| --- | --- |
+| 短絡（false が確定）で未評価の規則を評価済みにしない | `short_circuit_leaves_invalid_end_unvisited` |
+| 既知 false で確定した fact に未決理由を付けない | `unread_followed_by_false`（`UndecidedReasons` を nil に戻す） |
+| 未取得と NULL の原因を区別して保持する | `evaluation_day_not_fetched`・`evaluation_day_read_as_null` |
+
+§8578（実際に生じた評価エラーを判定不能に丸めない）の error 即時返却は維持する。
+
+### 102.3 独立Expected
+
+PR #8618 が追加する試験（`derive_reason_test.go`、未マージ）の `TestDerivationPreservesObservedUndecidedCauses`（6ケース）。手元の worktree（`35bd3077f7`）で **6/6 PASS**、`internal/workspace` の全試験 **PASS（121.85s）**。
+
+**試験の試験**：コードを壊して実効性を実測した。短絡後に未評価の規則も `EvaluatedRules` へ記録すると `unread_followed_by_false`・`short_circuit_leaves_invalid_end_unvisited` が落ちる。false 確定後も `UndecidedReasons` を残すと `unread_followed_by_false` が落ちる。どちらも戻すと通る。
+
+### 102.4 主張しないこと
+
+- **CLI（text/JSON）への投影は残件である。** この節は Workspace 層で原因を失わずに保持するまでで、消費側の表示は別の作業である。
+- PR #8618 は検収中であり、この節を書いた時点で**マージされていない**。CI の全 suite も未実施である。
+- `#8412`・`#7157` の契約は変わらない。
+- 追加6ケースの PASS は `internal/workspace` の実走であり、製品の `-record` 経路から理由が投影されることは、まだ確認していない。
