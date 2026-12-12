@@ -24,7 +24,7 @@ func dbDeclarationFingerprint(kind string, declaration any) string {
 	payload, err := json.Marshal(struct {
 		Kind        string `json:"kind"`
 		Declaration any    `json:"declaration"`
-	}{Kind: kind, Declaration: declaration})
+	}{Kind: "db-realization-declaration/v1/" + kind, Declaration: declaration})
 	if err != nil {
 		return ""
 	}
