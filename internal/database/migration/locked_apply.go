@@ -11,15 +11,6 @@ import (
 	"tei/internal/environment"
 )
 
-// MigrationLockTimeout bounds how long an apply waits for the history lock
-// before it stops without running anything. A concurrent apply of the same
-// database holds the lock until its transaction ends; this bound keeps a
-// second migrate from waiting forever behind it (ADR-0049, decision 4).
-const (
-	MigrationLockTimeout         = "5s"
-	MigrationLockTimeoutDuration = 5 * time.Second
-)
-
 // DeclaredApplyPolicy carries consent for this invocation's one version.
 // Schema and history checks always run inside the lock.
 type DeclaredApplyPolicy struct {
@@ -360,28 +351,4 @@ func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedD
 		return unknown("history does not match the expected successful version")
 	}
 	return fmt.Errorf("declared migration %s: commit failed; no version recorded under the history lock", entry.ID)
-}
-
-// takeHistoryLock takes the history table's advisory lock inside the
-// transaction, waiting at most the lock timeout. The try form is used in a
-// loop because an advisory lock does not honor lock_timeout.
-func takeHistoryLock(ctx context.Context, tx *sql.Tx) error {
-	deadline := time.Now().Add(MigrationLockTimeoutDuration)
-	for {
-		var taken bool
-		if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", HistoryLockKey()).Scan(&taken); err != nil {
-			return fmt.Errorf("take the history lock: %w", err)
-		}
-		if taken {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the history lock did not free within %s; another apply of this database is still running", MigrationLockTimeout)
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("take the history lock: %w", ctx.Err())
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 }

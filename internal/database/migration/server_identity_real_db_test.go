@@ -3,6 +3,7 @@ package migration_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -142,5 +143,42 @@ func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 	}
 	if err := applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_206")); err != nil {
 		t.Fatalf("a history without a recorded server refused the next apply: %v", err)
+	}
+}
+
+func TestDeclaredLegacyHistoryWithoutServerColumn(t *testing.T) {
+	db := historyTestDB(t)
+	first := serverIdentityDefinition(t, "20261212_207")
+	if err := applyServerIdentity(t, db, first); err != nil {
+		t.Fatal(err)
+	}
+	before := historyRows(t, db)[0]
+	if _, err := db.Exec("ALTER TABLE public.tei_migration_history DROP COLUMN server_identity"); err != nil {
+		t.Fatal(err)
+	}
+	before.ServerIdentity = ""
+	if rows := historyRows(t, db); len(rows) != 1 || rows[0] != before {
+		t.Fatalf("legacy row changed: %+v", rows)
+	}
+	var skip *migration.DeclarationAlreadyAppliedError
+	if err := applyServerIdentity(t, db, first); !errors.Is(err, migration.ErrDeclarationRefused) || errors.As(err, &skip) {
+		t.Fatalf("unverified version must remain a refusal: %v", err)
+	}
+	var added bool
+	if err := db.QueryRow(`SELECT EXISTS (
+		SELECT FROM information_schema.columns WHERE table_schema='public'
+		AND table_name='tei_migration_history' AND column_name='server_identity'
+	)`).Scan(&added); err != nil || added {
+		t.Fatalf("read or refusal upgraded the table: %v", err)
+	}
+	if err := applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_208")); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := migration.ConnectionServerIdentity(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := historyRows(t, db); len(rows) != 2 || rows[0] != before || rows[1].ServerIdentity != observed {
+		t.Fatalf("unexpected rows after history upgrade: %+v", rows)
 	}
 }
