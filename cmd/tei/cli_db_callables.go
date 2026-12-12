@@ -94,7 +94,7 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 	}
 	defer tx.Rollback()
 
-	meta, err := (postgres.SQLCatalogReader{DB: tx}).Routines(ctx, schemaFilter)
+	meta, err := postgres.ReadRoutines(ctx, tx, schemaFilter)
 	if err != nil {
 		return fmt.Errorf("cannot read the read-only routine catalog")
 	}

@@ -24,10 +24,10 @@ type RoutineMeta struct {
 	OutputNames   []string
 }
 
-// Routines observes functions and procedures using the same Queryer as other
+// ReadRoutines observes functions and procedures using the same Queryer as other
 // PostgreSQL catalog reads. The caller owns the connection and transaction.
 // No routine body is invoked, and no search_path or overload is resolved.
-func (r SQLCatalogReader) Routines(ctx context.Context, schemaFilter string) ([]RoutineMeta, error) {
+func ReadRoutines(ctx context.Context, db Queryer, schemaFilter string) ([]RoutineMeta, error) {
 	query := `SELECT n.nspname, p.proname, p.prokind,
     COALESCE(pg_catalog.pg_get_function_identity_arguments(p.oid), ''),
     COALESCE(pg_catalog.pg_get_function_result(p.oid), ''),
@@ -54,7 +54,7 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		args = append(args, schemaFilter)
 	}
 	query += " ORDER BY n.nspname, p.proname, p.oid"
-	rows, err := r.DB.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
