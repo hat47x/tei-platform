@@ -33,7 +33,7 @@ func referenceWorkspace(t *testing.T) string {
 // Studio composes no write service, so a derived write answers
 // EXECUTION_UNSERVICEABLE rather than appearing to have run.
 func TestNoDSNComposesNothing(t *testing.T) {
-	service, closer, err := composeWriteService(context.Background(), "", []string{referenceWorkspace(t)})
+	service, closer, err := composeWriteService(context.Background(), "", "", []string{referenceWorkspace(t)})
 	if err != nil {
 		t.Fatalf("an empty DSN is not an error: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestNoDSNComposesNothing(t *testing.T) {
 // instead of writing through the wrong one.
 func TestTwoWorkspacesAreRefused(t *testing.T) {
 	_, _, err := composeWriteService(context.Background(),
-		"postgres://example/never-dialled",
+		"postgres://example/never-dialled", "",
 		[]string{referenceWorkspace(t), referenceWorkspace(t)})
 	if err == nil {
 		t.Fatal("two workspaces with a write DSN must be refused")
@@ -63,7 +63,7 @@ func TestTwoWorkspacesAreRefused(t *testing.T) {
 // TestZeroWorkspacesAreRefused fixes the same rule from the other side: a write
 // DSN with no workspace has no model to write through.
 func TestZeroWorkspacesAreRefused(t *testing.T) {
-	_, _, err := composeWriteService(context.Background(), "postgres://example/never-dialled", nil)
+	_, _, err := composeWriteService(context.Background(), "postgres://example/never-dialled", "", nil)
 	if err == nil {
 		t.Fatal("a write DSN with no workspace must be refused")
 	}
@@ -77,7 +77,7 @@ func TestZeroWorkspacesAreRefused(t *testing.T) {
 // DSN here points at a port nothing listens on, so the Ping fails fast.
 func TestAnUnreachableDSNFailsAtComposition(t *testing.T) {
 	_, _, err := composeWriteService(context.Background(),
-		"postgres://user:pass@127.0.0.1:1/never?sslmode=disable&connect_timeout=2",
+		"postgres://user:pass@127.0.0.1:1/never?sslmode=disable&connect_timeout=2", "",
 		[]string{referenceWorkspace(t)})
 	if err == nil {
 		t.Fatal("an unreachable DSN must fail at composition")
