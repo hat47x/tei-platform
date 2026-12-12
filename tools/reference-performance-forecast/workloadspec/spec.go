@@ -339,6 +339,9 @@ func (r *Receipt) Validate() error {
 	if err := w.Validate(); err != nil {
 		return err
 	}
+	if r.RunID == "" {
+		return fmt.Errorf("receipt run_id is required for identity binding")
+	}
 	if r.Join != nil {
 		if err := r.Join.Validate(); err != nil {
 			return fmt.Errorf("receipt join: %w", err)
@@ -354,20 +357,16 @@ func (r *Receipt) Validate() error {
 		if err := r.Concern.Validate(); err != nil {
 			return fmt.Errorf("receipt concern: %w", err)
 		}
-		if r.Concern.Join.RunID != "" && r.Concern.Join.RunID != r.RunID {
-			return fmt.Errorf("receipt run_id %q does not match concern run_id %q", r.RunID, r.Concern.Join.RunID)
+		// The concern binding is provenance for this attempt, so it must match
+		// the receipt's measured join in every identity field. Comparing only
+		// run_id would let a directly-embedded binding smuggle a different
+		// request, attempt or operation while sharing the run.
+		if err := checkConcernIdentity(r, r.Concern.Join); err != nil {
+			return fmt.Errorf("receipt concern: %w", err)
 		}
 		if r.Concern.Join.Attempt == 0 && len(r.Concern.Records) > 0 {
 			return fmt.Errorf("receipt %s carries concern records without an attempt identity", r.RunID)
 		}
-	}
-	if r.Concern != nil {
-		if err := r.Concern.Validate(); err != nil {
-			return fmt.Errorf("receipt concern: %w", err)
-		}
-	}
-	if r.RunID == "" {
-		return fmt.Errorf("receipt run_id is required for identity binding")
 	}
 	if r.Outcome.RowsIn <= 0 {
 		return fmt.Errorf("receipt %s has no observed row count", r.RunID)
@@ -431,10 +430,43 @@ func (r *Receipt) Validate() error {
 	return nil
 }
 
+// checkConcernIdentity is the single identity check shared by Receipt.Validate
+// and AttachConcern. A concern binding is evidence about one operation attempt:
+// the receipt must carry a measured join with a run identity, and all four
+// identity fields (run, request, attempt, operation) must agree. Missing
+// identity is not matched by treating empty values as equal.
+func checkConcernIdentity(r *Receipt, concernJoin JoinContext) error {
+	if r == nil {
+		return fmt.Errorf("receipt is required")
+	}
+	if r.RunID == "" {
+		return fmt.Errorf("receipt run_id is required for identity binding")
+	}
+	if r.Join == nil {
+		return fmt.Errorf("receipt has no measured run identity; a concern binding cannot be verified against it (use related-only handling)")
+	}
+	if err := r.Join.Validate(); err != nil {
+		return fmt.Errorf("receipt join: %w", err)
+	}
+	if r.Join.RunID == "" {
+		return fmt.Errorf("receipt join has no run_id; a concern binding cannot be verified against an unnamed attempt")
+	}
+	if r.Join.RunID != r.RunID {
+		return fmt.Errorf("receipt run_id %q does not match join run_id %q", r.RunID, r.Join.RunID)
+	}
+	if concernJoin.RunID == "" {
+		return fmt.Errorf("concern binding has no run_id; it cannot be attached as this receipt's identity (use related-only handling)")
+	}
+	if !r.Join.SameIdentity(concernJoin) {
+		return fmt.Errorf("receipt join %q does not match concern join %q", r.Join.Key(), concernJoin.Key())
+	}
+	return nil
+}
+
 // AttachConcern copies a validated concern binding onto a receipt. The join
-// identity must agree when both sides declare one; a mismatch is rejected
-// rather than overwritten, because the receipt would otherwise claim an
-// identity it was not measured under.
+// identity must agree in all four fields; a mismatch is rejected rather than
+// overwritten, because the receipt would otherwise claim an identity it was
+// not measured under. The same identity check as Receipt.Validate is used.
 func AttachConcern(r *Receipt, b *ConcernBinding) error {
 	if r == nil || b == nil {
 		return fmt.Errorf("receipt and concern binding are required")
@@ -442,26 +474,34 @@ func AttachConcern(r *Receipt, b *ConcernBinding) error {
 	if err := b.Validate(); err != nil {
 		return err
 	}
-	// A concern output without a concrete run identity is related material, not
-	// evidence about this receipt. Do not invent identity from an operation name.
-	if b.Join.RunID == "" {
-		return fmt.Errorf("concern binding has no run_id; it cannot be attached as this receipt's identity (use related-only handling)")
+	if err := checkConcernIdentity(r, b.Join); err != nil {
+		return err
 	}
 	if b.Join.Attempt == 0 {
 		return fmt.Errorf("concern binding has no attempt; an operation attempt cannot be inferred from an operation name")
 	}
-	if r.Join == nil {
-		return fmt.Errorf("receipt has no measured run identity; refusing to copy concern identity onto it")
-	}
 	if r.Concern != nil {
 		return fmt.Errorf("receipt already has a concern binding; refusing to overwrite")
 	}
-	if r.Join.RunID != b.Join.RunID || r.Join.RequestID != b.Join.RequestID ||
-		r.Join.Attempt != b.Join.Attempt || r.Join.OperationName != b.Join.OperationName {
-		return fmt.Errorf("receipt join %q does not match concern join %q", r.Join.Key(), b.Join.Key())
-	}
 	r.Concern = b
 	return nil
+}
+
+// DecodeReceipt decodes one JSON document into a Receipt and checks that every
+// target declared in measured_targets has a numeric field actually present in
+// the document (absent and null are unknown, not zero). It is the one entry
+// used by both the file loader and the JSONL receipt loader, so a CLI path
+// cannot bypass the presence check. Semantic validation (Validate) stays a
+// separate step.
+func DecodeReceipt(raw []byte) (Receipt, error) {
+	var receipt Receipt
+	if err := json.Unmarshal(raw, &receipt); err != nil {
+		return Receipt{}, err
+	}
+	if err := checkMeasuredFieldsPresent(raw, receipt); err != nil {
+		return Receipt{}, err
+	}
+	return receipt, nil
 }
 
 // LoadJSON decodes a JSON file into out. For Receipts it additionally checks
@@ -473,19 +513,24 @@ func LoadJSON(path string, out any) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("decode %s: %w", path, err)
-	}
 	if receipt, isReceipt := out.(*Receipt); isReceipt {
-		if err := checkMeasuredFieldsPresent(raw, *receipt); err != nil {
+		decoded, err := DecodeReceipt(raw)
+		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
+		*receipt = decoded
+		return nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decode %s: %w", path, err)
 	}
 	return nil
 }
 
 // jsonFieldPresent reports whether the JSON document carries the numeric field
-// for target with an actual value (not absent, not null).
+// for target with an actual number (not absent, not null). Decoding into
+// float64 would accept JSON null without an error and leave zero, so the value
+// is decoded through a pointer and nil is rejected.
 func jsonFieldPresent(raw []byte, field string) bool {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -503,8 +548,11 @@ func jsonFieldPresent(raw []byte, field string) bool {
 	if !ok {
 		return false
 	}
-	var value float64
-	return json.Unmarshal(valueRaw, &value) == nil
+	var value *float64
+	if err := json.Unmarshal(valueRaw, &value); err != nil {
+		return false
+	}
+	return value != nil
 }
 
 // outcomeJSONField maps a target to its Outcome JSON field.
