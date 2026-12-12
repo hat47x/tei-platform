@@ -90,10 +90,12 @@ func loadReceipts(paths []string) ([]spec.Receipt, error) {
 				continue
 			}
 			var receipt spec.Receipt
-			if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
+			decoded, err := spec.DecodeReceipt([]byte(raw))
+			if err != nil {
 				file.Close()
 				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 			}
+			receipt = decoded
 			if err := receipt.Validate(); err != nil {
 				file.Close()
 				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)

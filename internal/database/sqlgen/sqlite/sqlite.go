@@ -3,8 +3,11 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+
+	"modernc.org/sqlite"
 
 	sqlgen "tei/internal/database/sqlgen"
 )
@@ -74,45 +77,85 @@ func (d *Dialect) BeginTransaction(ctx context.Context, db *sql.DB) (*sql.Tx, er
 	return db.BeginTx(ctx, nil)
 }
 
-// IsUniqueViolation reports whether err is a unique constraint violation.
+// The SQLite extended result codes the constraint classifiers read.
+//
+// Measured on modernc.org/sqlite 3.46.0 (`:memory:`, foreign_keys=ON): each
+// violation arrives as a *sqlite.Error whose Code() is the extended code, and
+// whose message repeats the kind:
+//
+//	PRIMARY KEY 1555  "constraint failed: UNIQUE constraint failed: students.student_id (1555)"
+//	UNIQUE      2067  "constraint failed: UNIQUE constraint failed: child.code (2067)"
+//	FOREIGN KEY  787  "constraint failed: FOREIGN KEY constraint failed (787)"
+//	NOT NULL    1299  "constraint failed: NOT NULL constraint failed: child.qty (1299)"
+//	CHECK        275  "constraint failed: CHECK constraint failed: qty >= 0 (275)"
+//
+// A duplicate primary key and a duplicate unique index are different extended
+// codes but the same business answer, so IsUniqueViolation accepts both. The
+// primary code alone (19, SQLITE_CONSTRAINT) cannot tell the kinds apart; the
+// extended code can, so the classifiers read it first.
+const (
+	sqliteExtendedPrimaryKey = 1555
+	sqliteExtendedUnique     = 2067
+	sqliteExtendedForeignKey = 787
+	sqliteExtendedNotNull    = 1299
+	sqliteExtendedCheck      = 275
+	// sqliteConstraintPrimary is SQLITE_CONSTRAINT without a subtype.
+	sqliteConstraintPrimary = 19
+)
+
+// IsUniqueViolation reports whether err is a unique constraint violation,
+// whether the constraint is a primary key or a unique index.
+//
+// Before this change the classifier matched the words "unique" or the generic
+// "constraint failed" — and so did the other three. Measured against the real
+// driver, a FOREIGN KEY, NOT NULL or CHECK violation was reported as a unique
+// violation too. The caller that reads this answer (internal/standardadapter)
+// turns it into the business outcome "duplicate", so a broken reference or a
+// missing value came back as a duplicate key: a wrong business result, not a
+// wording problem. The extended code names exactly one violation kind, and the
+// message fallback below accepts only that kind's own phrase.
 func (d *Dialect) IsUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique constraint") ||
-		strings.Contains(msg, "unique") ||
-		strings.Contains(msg, "constraint failed")
+	return sqliteViolation(err, "unique constraint failed", sqliteExtendedPrimaryKey, sqliteExtendedUnique)
 }
 
 // IsForeignKeyViolation reports whether err is a foreign key violation.
 func (d *Dialect) IsForeignKeyViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "foreign key") ||
-		strings.Contains(msg, "constraint failed")
+	return sqliteViolation(err, "foreign key constraint failed", sqliteExtendedForeignKey)
 }
 
 // IsNullViolation reports whether err is a NOT NULL violation.
 func (d *Dialect) IsNullViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "not null") ||
-		strings.Contains(msg, "constraint failed")
+	return sqliteViolation(err, "not null constraint failed", sqliteExtendedNotNull)
 }
 
 // IsCheckViolation reports whether err is a CHECK constraint violation.
 func (d *Dialect) IsCheckViolation(err error) bool {
+	return sqliteViolation(err, "check constraint failed", sqliteExtendedCheck)
+}
+
+// sqliteViolation reports whether err is one of the given constraint violations.
+//
+// The extended code decides when the error carries one: a *sqlite.Error — also
+// when wrapped, because sqlgen's DatabaseFailure unwraps — says exactly which
+// constraint failed. A bare primary SQLITE_CONSTRAINT (19) carries no subtype,
+// so the classifier falls back to that kind's own phrase rather than to the
+// generic "constraint failed" that every kind shares.
+func sqliteViolation(err error, phrase string, extendedCodes ...int) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "check") ||
-		strings.Contains(msg, "constraint failed")
+	var driverErr *sqlite.Error
+	if errors.As(err, &driverErr) {
+		if code := driverErr.Code(); code != 0 && code != sqliteConstraintPrimary {
+			for _, want := range extendedCodes {
+				if code == want {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return strings.Contains(strings.ToLower(err.Error()), phrase)
 }
 
 // Select builds a SELECT statement with ? placeholders.

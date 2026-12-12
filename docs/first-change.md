@@ -286,69 +286,48 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 
 ## 6. CLIのコマンドだけで移行を適用する
 
-手順0では`desired-schema -format sql`の出力を`psql`へ流している。これは
-**空の観測から作る初回作成**の道であり、既にある表との差分を埋める道では
-ない。既存のデータベースを相手にするときは、計画と適用を`tei`の中で
-行う。
+`migration-apply` は、作業領域に宣言した移行版（`-workspace -version`）と、観測から作った差分計画（`-plan`）を受け付ける。一回の実行ではどちらか一方を指定する。ここでは空の検証DB向けに宣言版を生成・適用する。既存DBで使う版の配布方法と、生成した `migrate` への一本化は [ADR-0049](../plan/adr/0049-native-versioned-migration-and-deployment-scope.md) で検討している。
 
-計画は、そのとき観測したスキーマとの差分から作る。`-actual`には
-`db-introspect`が書いた観測を渡す。観測には`-database`でデータベース名を
-渡す。渡さないと観測はDSNの物理名（`postgres`など）を名指し、計画が
-`schema database mismatch: desired sales_core actual postgres`で止まる。
+### 作業領域に移行版を作って適用する
+
+この例はPOSIXシェル用で、リポジトリのルートから実行する。ビルド済みの `./tei` と、表のない使い捨てのPostgreSQLデータベースを用意する。手順0で作成した表があるDBとは別に、接続文字列を `TEI_MIGRATION_DEMO_DSN` に設定する。
+
+観測では `-database sales_core` で作業領域の論理DB名を指定する。PostgreSQLでは省略すると観測のDBラベルは `postgres` になり、`sales_core` を対象とする計画に渡すと名前が一致せずに止まる。
 
 ```bash
-./tei db-introspect -provider postgres -dsn "$TEI_VIEW_PG_DSN" \
-  -database sales_core -snapshot-out observed.json
-./tei plan-migration -workspace "$TEI_FIRST_WORKSPACE" \
-  -database sales_core -provider postgres \
-  -actual observed.json -version 1 -plan-out plan.json
+(
+set -eu
+: "${TEI_MIGRATION_DEMO_DSN:?空の検証DBの接続先を設定してください}"
+migration_demo="$(mktemp -d)"
+mkdir "$migration_demo/workspace"
+cp -R reference/workspace/. "$migration_demo/workspace/"
+
+./tei db-introspect -provider postgres -dsn "$TEI_MIGRATION_DEMO_DSN" \
+  -database sales_core -snapshot-out "$migration_demo/observed.json"
+./tei plan-migration -workspace "$migration_demo/workspace" \
+  -database sales_core -provider postgres -actual "$migration_demo/observed.json" \
+  -version 20261212_001 -write-version
+
+export TEI_DATABASE_CREDENTIAL="$TEI_MIGRATION_DEMO_DSN"
+./tei migration-apply -workspace "$migration_demo/workspace" \
+  -version 20261212_001 -instance sales_core.dev
+./tei migration-apply -workspace "$migration_demo/workspace" \
+  -version 20261212_001 -instance sales_core.dev -apply
+printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-core/migrations/20261212_001/migration.tei"
+)
 ```
 
-`-plan-out`は必須ではないが、**付けることを勧める**。付けないと計画は
-標準出力にしか出ず、シェルのリダイレクトが選んだ符号化で書かれる。Windows
-PowerShell 5.1の`>`は既定でUTF-16LEで書くため、次の`migration-apply`が
-`INPUT_LOAD_FAILED`で計画を読めない。`-plan-out`は生成側が渡すバイトを
-決める。
+最初の `migration-apply` は宣言の検査と実行予定の表示を行う。二回目の `-apply` は選んだインスタンスの環境宣言から接続変数を解決し、DB内で親版と履歴、`based-on` に記した観測の指紋を照合する。適用が成功すると `public.tei_migration_history` にこの版を記録する。開始時の状態が違うDBでは停止する。生成した版は表示された保存先で確認できる。試行ごとの作業領域は、それぞれ固有の一時ディレクトリに残る。
 
-適用は、計画が名指すデータベースを`-confirm`で言い直してから実行する。
-`-apply`を省くと、**何を実行するかを報告するだけで、接続もしない**。
+ここで使う出荷例の開発環境は `TEI_DATABASE_CREDENTIAL` を宣言している。本番用の資格情報はこの試行に含めない。既存の参照版 `20260826_001` は、このコマンド列では選択しない。空のDBには生成した初版を指定する。旧版の履歴があるDBでは、その版の指紋を維持したうえで後続版を作る。参照例の開発用・本番用の注入先分離と旧版からの配布手順は [#7154](https://github.com/hat47x/tei-platform/issues/7154) で検討している。
 
-```bash
-./tei migration-apply -plan plan.json -confirm sales_core
-./tei migration-apply -plan plan.json -confirm sales_core \
-  -apply -dsn "$TEI_VIEW_PG_DSN"
-```
+### JSONの差分計画を確認する
 
-適用の直前に、`migration-apply`は**同じ接続でスキーマを観測し直し、
-観測を踏まえた描画が計画の文と一致することを要求する**。計画を立てた後に
-誰かが表を変えていれば、**一文も実行せずに**`MIGRATION_PRECONDITION_FAILED`
-で止まる。この検査は緩められない。
+観測を `-actual` に渡し、`plan-migration -plan-out plan.json` でJSONの差分計画をファイルに書ける。`-plan-out` を使うと、PowerShell 5.1のリダイレクトによるUTF-16LEへの変換を防げる。`migration-apply -plan plan.json -confirm sales_core` は実行予定を表示する。実行する場合は `-apply -dsn "$TEI_MIGRATION_DEMO_DSN"` を付ける。`-confirm` が照合するのは差分計画に記された論理DB名なので、実行前にDSNの接続先も確認する。
 
-`DROP`・`TRUNCATE`・`DELETE`を含む計画は、`-allow-destructive`を明示する
-まで拒否される（`MIGRATION_SCOPE_REFUSED`、何も実行しない）。計画だけでは
-現在の行がその操作を生き残るか分からないためである。
+データを失う可能性がある文を含む計画には、表示だけの場合も、その計画の版IDを `-allow-destructive <版ID>` で指定する必要がある。実行時は再観測からSQLを組み立て、計画と食い違えば `MIGRATION_PRECONDITION_FAILED` で止まる。JSON計画の文は順に実行するため、途中で失敗した場合は一部の文が反映され得る。再実行の前にDBを確認する。
 
-失敗の語彙は、データベースが変わったかどうかで分かれる。
-
-| コード | 意味 | 変わったか |
-| --- | --- | --- |
-| `INVALID_ARGUMENT` | 引数の不足・未知 | いいえ |
-| `INPUT_LOAD_FAILED` | 計画を読めない | いいえ |
-| `INVALID_PLUGIN_LOCK` | 計画が database・ID・provider・realizationを名指していない | いいえ |
-| `MIGRATION_SCOPE_REFUSED` | `-confirm`の不一致・非PostgreSQL・破壊的計画に同意が無い | いいえ |
-| `MIGRATION_PRECONDITION_FAILED` | 適用直前の再観測が計画と一致しない | **いいえ** |
-| `MIGRATION_APPLY_FAILED` | 文の実行が途中で失敗した | **一部の可能性あり** |
-
-**移行の正本は`plan-migration`のDefinitionだけである。**
-`desired-schema`のSQLは初回作成の投影であり、適用の経路ではない。Sourceに
-宣言した移行の意図は`migration-fingerprint`と`database-reconcile`が読む。
-三つの経路が同じ差分区間を別々に計算している事実は残っており、一本化は
-未着手である（[CLI_FIRST_INTERFACE_DESIGN §13](../plan/design/CLI_FIRST_INTERFACE_DESIGN.md)）。
-
-実測（2026-12-07、使い捨てPostgreSQL 17）: 空の観測から作った計画の19文を
-`migration-apply -apply`で実行し、`information_schema`を直接読んで
-`orders`・`order_lines`の2表14列が宣言どおりの型で作られたことを確認した。
-
+使い捨てのPostgreSQLで、空の観測から作ったJSON計画を適用して受注・明細表ができることと、宣言版の生成・適用で受注データと版の履歴を確認できることを試験している。[実DB試験の再現手順](postgres-local-suites.md#空のdbで受注の初版を確かめる)
 
 ## 初回利用者による完走の受入
 
