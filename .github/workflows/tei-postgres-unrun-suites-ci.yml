@@ -10,6 +10,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - 'internal/database/providers/postgres/**'
+      - 'internal/database/sqlgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
       - 'internal/threeelementpersist/**'
@@ -102,6 +103,7 @@ on:
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
       - 'cmd/tei/cli_migration_declaration_real_db_test.go'
+      - 'cmd/tei/cli_database_reconcile_history_test.go'
       - 'cmd/tei/cli_migration_write_version.go'
       - 'cmd/tei/cli_migration_write_version_test.go'
       - 'cmd/tei/cli_migration_apply_declared.go'
@@ -197,6 +199,7 @@ on:
     branches: [main]
     paths:
       - 'internal/database/providers/postgres/**'
+      - 'internal/database/sqlgen/**'
       - 'internal/saveunit/**'
       - 'internal/concern/**'
       - 'internal/concern/pgunit/**'
@@ -266,6 +269,7 @@ on:
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
       - 'cmd/tei/cli_migration_declaration_real_db_test.go'
+      - 'cmd/tei/cli_database_reconcile_history_test.go'
       - 'cmd/tei/cli_migration_write_version.go'
       - 'cmd/tei/cli_migration_write_version_test.go'
       - 'cmd/tei/cli_migration_apply_declared.go'
@@ -625,6 +629,13 @@ jobs:
             ./internal/database/providers/postgres | tee -a "$log"
           go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction|TestDBMeasureCommandMeasuresBothFormsOnRealPostgres|TestDBCallablesListsExistingRoutinesOnRealPostgres|TestDBCallablesChecksDeclarationsAgainstRealPostgres|TestDBCallBindsTypedDateInputOnRealPostgres|TestDBCallBindsTypedDecimalInputOnRealPostgres|TestCallableRealizationReadsThroughTheProductViewPath|TestTheCollisionIsRefusedFromARealPostgresCatalog' \
             ./cmd/tei | tee -a "$log"
+          # The same four constraint violations are raised on PostgreSQL and on
+          # SQLite, and both dialects must name the same one kind: a write refused
+          # for a broken reference must be a broken reference on every provider,
+          # not a duplicate on one of them.
+          go test -count=1 -v -timeout 10m -run '^TestCrossDBConstraintClassificationAgrees$' \
+            ./internal/database/sqlgen | tee -a "$log"
+
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
           # The ETL quality gate over a real PostgreSQL read answers like the
@@ -659,7 +670,7 @@ jobs:
           # apply is refused, an edited declaration is divergence, and the
           # reconcile report reads the record instead of a history file.
           go test -count=1 -v -timeout 15m \
-            -run 'TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources' \
+            -run 'TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m \
             -run 'TestDeclaredInvalidCredentialIsPrivate|TestTheDeclaredMigrationIsAppliedFromTheWorkspace|TestADeclaredMigrationThatFailsChangesNothing|TestDeclaredMigrationRefusals' \
@@ -865,6 +876,7 @@ jobs:
             'TestF4RunWithCallerRefusesADirectlyConstructedAdapterWithATypedNilBody'
             'TestF4RunWithCallerRefusesAPlanWithAnAuthorizationContribution'
             'TestF4RunWithCallerRefusesARequiredRecordWithATypedNilSink'
+            'TestF4ARequiredRecordPlanWithAUsableSinkRunsTheCallingBodyOnce'
             'TestRowLockBlocksASecondWriter'
             'TestTwoProcessesCannotBothDispatch'
             'TestTwoProcessesCannotBothTakeOver'
@@ -878,6 +890,7 @@ jobs:
             'TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres'
             'TestTheObservedUpdateActionIsReportedAsUndeclared'
             'TestTheObservedUpdateCascadeIsEnforced'
+            'TestCrossDBConstraintClassificationAgrees'
             'TestCLIAppliesADeclaredEffectToRealPostgres'
             'TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck'
             'TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase'

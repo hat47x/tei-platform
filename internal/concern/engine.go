@@ -340,7 +340,11 @@ func (e Engine) Run(ctx context.Context, operation Operation, base Base) (Result
 	operationTransaction := false
 	if transaction != nil {
 		if provider, ok := transaction.(ContextTransaction); ok {
-			if bound := provider.TransactionContext(ctx); bound != nil {
+			// A typed nil context passes a plain nil check but cannot be used:
+			// the body would receive an invalid context while the result
+			// claims the operation ran on the transaction. Treat it as no
+			// usable context and keep the original context, as for a plain nil.
+			if bound := provider.TransactionContext(ctx); bound != nil && !isNilValue(bound) {
 				baseContext = bound
 				operationTransaction = true
 			}
