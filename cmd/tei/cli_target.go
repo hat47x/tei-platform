@@ -61,10 +61,10 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.out, "out", "", "directory the generated application and its records are written to")
 	fs.StringVar(&args.module, "module", "", "module path the generated application is built as")
 	fs.Var(&args.rules, "rule", "rule to lower; repeatable; default is every rule the target can realize")
-	fs.BoolVar(&args.build, "build", false, "build the generated application and record its dependency closure")
+	fs.BoolVar(&args.build, "build", false, "build the generated application and publish its module files and available dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
-	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation before replacing the published directory; the destination can briefly be absent")
+	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
@@ -205,6 +205,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	var closure *buildclosure.Closure
 	var binaryDigest string
 	var binary []byte
+	var goMod, goSum []byte
 	if cli.build {
 		// The build happens beside the output directory, not inside it: the
 		// published generation is the output directory, and a build area
@@ -234,9 +235,11 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		binaryDigest = built.BinaryDigest
 		binary = built.Binary
+		goMod, goSum = built.GoMod, built.GoSum
 	}
 	outcome, err := app.PublishWithOptions(cli.out, targetgen.PublicationOptions{
 		Replace: cli.replace, Atomic: cli.atomic, Closure: closure, Binary: binary,
+		GoMod: goMod, GoSum: goSum,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
