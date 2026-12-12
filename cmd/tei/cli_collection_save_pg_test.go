@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -259,6 +260,162 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		}
 		if winnerKey != 7401 && winnerKey != 7402 {
 			t.Fatalf("the final set holds unknown line %d", winnerKey)
+		}
+	})
+
+	t.Run("concurrent empty and non-empty sets: one wins, one conflicts", func(t *testing.T) {
+		// The review addendum asks for empty/non-empty controls: the guard is a
+		// comparison of the stated set's digest, so an empty replacement is a
+		// value like any other, not a "no change" that slips through. The set must
+		// actually MOVE for the race to be meaningful: replacing an empty set with
+		// an empty set leaves the digest unchanged, and a digest guard cannot see
+		// that (the recorded limit), so both callers would legitimately succeed.
+		if _, err := db.ExecContext(ctx, `delete from public.xtea_order_lines where order_id = 9101`); err != nil {
+			t.Fatalf("clear the fixture set: %v", err)
+		}
+		for _, row := range twoLines {
+			if _, err := db.ExecContext(ctx,
+				`insert into public.xtea_order_lines (order_line_id, order_id, quantity, amount) values ($1, 9101, $2, $3)`,
+				row["sales.order_line.order_line_id"], row["sales.order_line.quantity"], row["sales.order_line.amount"]); err != nil {
+				t.Fatalf("seed the current set: %v", err)
+			}
+		}
+		stale := readDigest("9101")
+		type answer struct {
+			ok      bool
+			outcome string
+			out     string
+		}
+		answers := make(chan answer, 2)
+		start := make(chan struct{})
+		// Both replacements must MOVE the set: replacing the seeded two lines with
+		// the same two lines leaves the digest unchanged, and a digest guard cannot
+		// see that (the recorded limit), so both callers would legitimately succeed.
+		movedLines := []map[string]any{
+			{"sales.order_line.order_line_id": int64(7601), "sales.order_line.quantity": "8", "sales.order_line.amount": "4"},
+		}
+		go func() {
+			<-start
+			code, out := run(t, "collection-save",
+				"-workspace", workspacePath,
+				"-operation", operationID,
+				"-record", recordOf(stale, movedLines...))
+			a := answer{out: out}
+			if code == 0 {
+				a.ok = true
+				var report struct {
+					Result struct {
+						Outcome string `json:"outcome"`
+					} `json:"result"`
+				}
+				_ = json.Unmarshal([]byte(out), &report)
+				a.outcome = report.Result.Outcome
+			}
+			answers <- a
+		}()
+		go func() {
+			<-start
+			code, out := run(t, "collection-save",
+				"-workspace", workspacePath,
+				"-operation", operationID,
+				"-record", recordOf(stale))
+			a := answer{out: out}
+			if code == 0 {
+				a.ok = true
+				var report struct {
+					Result struct {
+						Outcome string `json:"outcome"`
+					} `json:"result"`
+				}
+				_ = json.Unmarshal([]byte(out), &report)
+				a.outcome = report.Result.Outcome
+			}
+			answers <- a
+		}()
+		close(start)
+		successes, conflicts := 0, 0
+		for i := 0; i < 2; i++ {
+			a := <-answers
+			if a.ok && a.outcome == "updated" {
+				successes++
+				continue
+			}
+			if a.ok && a.outcome == "conflict" {
+				conflicts++
+				continue
+			}
+			t.Fatalf("a concurrent caller did not answer a business result: ok=%t outcome=%q out=%s", a.ok, a.outcome, a.out)
+		}
+		if successes != 1 || conflicts != 1 {
+			t.Fatalf("empty/non-empty callers answered successes=%d conflicts=%d", successes, conflicts)
+		}
+		// The winner's set is the final set: either the moved line or nothing.
+		after := lineCountOf(t, db)
+		if after != 0 && after != 1 {
+			t.Fatalf("the final set has %d lines; only the winner's set may remain", after)
+		}
+	})
+
+	t.Run("different parents can both replace their own sets", func(t *testing.T) {
+		// The lock is per parent row, so it must not serialise two parents into
+		// one: the control for the concurrency expectation.
+		if _, err := db.ExecContext(ctx, `insert into public.xtea_orders values (9102, 'open', '2026-12-10') on conflict (order_id) do nothing`); err != nil {
+			t.Fatalf("seed the second parent: %v", err)
+		}
+		if _, err := db.ExecContext(ctx, `delete from public.xtea_order_lines where order_id = 9102`); err != nil {
+			t.Fatalf("clear the second parent's set: %v", err)
+		}
+		digestOf := func(parent string) string {
+			t.Helper()
+			value, err := entry.Digests().StoredDigest(ctx, capabilityID, parent)
+			if err != nil {
+				t.Fatalf("read the digest for %s: %v", parent, err)
+			}
+			return value
+		}
+		recordFor := func(parent int64, lineID int64) string {
+			t.Helper()
+			record := map[string]any{
+				"sales.order.order_id": parent,
+				"detail_digest":        digestOf(strconv.FormatInt(parent, 10)),
+				"sales.order.lines": toAny([]map[string]any{
+					{"sales.order_line.order_line_id": lineID, "sales.order_line.quantity": "7", "sales.order_line.amount": "3"},
+				}),
+			}
+			encoded, err := json.Marshal(record)
+			if err != nil {
+				t.Fatalf("encode the record: %v", err)
+			}
+			return string(encoded)
+		}
+		errs := make(chan string, 2)
+		start := make(chan struct{})
+		for _, pair := range [][2]int64{{9101, 7501}, {9102, 7502}} {
+			parent, line := pair[0], pair[1]
+			go func() {
+				<-start
+				code, out := run(t, "collection-save",
+					"-workspace", workspacePath,
+					"-operation", operationID,
+					"-record", recordFor(parent, line))
+				if code != 0 {
+					errs <- out
+					return
+				}
+				errs <- ""
+			}()
+		}
+		close(start)
+		for i := 0; i < 2; i++ {
+			if failure := <-errs; failure != "" {
+				t.Fatalf("a different-parent save was refused: %s", failure)
+			}
+		}
+		for _, pair := range [][2]int64{{9101, 7501}, {9102, 7502}} {
+			var count int
+			if err := db.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_id = $1`, pair[0]).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("parent %d has %d lines (err=%v)", pair[0], count, err)
+			}
 		}
 	})
 	t.Run("a stale digest is refused and writes nothing", func(t *testing.T) {
