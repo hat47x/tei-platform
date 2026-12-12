@@ -209,3 +209,20 @@
 呼び出し側が両方の経路を使う場合は、**READ と WRITE を同じ対に揃える**か、#8359 の判断が下りて正準化が一つになるまで**片方の対だけを使う**。揃えないまま「Studio で読んで CLI で保存する」ような跨ぎを書くと、利用者には「保存が拒否される」としか見えない（原因は綴りであり、メッセージからは読み取れない）。
 
 この表は寄せ方が決まった時点で不要になる（正本が一つになれば全部の組み合わせが成立する）。それまでは、呼び出し側の設計判断としてこの境界を守る。
+
+## 14. #8095 の Owner 代行提案（P-8095-1）に対する実測の追随
+
+提案 P-8095-1 は (c′)（`-rows` は値だけ、明細 Data は宣言から）を提案している（**提案であり採用ではない**）。本稿の実装を基準に、提案の受入に対して測った事実を記録する。
+
+**(1) 受入1（`tei view ... -execute -postgres-store -rows` で親と明細が保存される）は、この実装では到達できない。** `cmd/tei/cli_postgres_store_pg_test.go` の sub-test（実PostgreSQL、DSN無しはSKIP）が固定している:
+
+- 実行は `VIEW_FAILED`「application pattern … は data を持ちません」で拒否され、行は 0 件（独立読み取り）。
+- 理由は入口条件の連鎖である。`-execute` は `applicationview.BuildCommandPlan` を通り、その関数は pattern に `data` を要求する（`internal/applicationview/view.go`）。一方 `relation` を宣言できるのは `header-detail` だけで、`header-detail` は `data` を拒否する（`internal/syntax/application_pattern.go`）。**`data` を持つ実行 pattern** と **明細の `relation` を宣言した pattern** は同一 pattern で両立しない。
+- したがって (c′) の採否とは独立に、経路を開くには次のどれかが要る: (i) 計画入口が `header-detail` を受ける（#8095 の (b) に当たる）、(ii) `data` を持つ能力の契約が `DetailSet` を述べる（= 明細集合を入力に持つ能力を宣言できるようにする）、(iii) 別の入口を足す。
+
+**(2) 受入2（宣言と異なる明細 Data の名指しを拒否）は、この実装では試験として書けない。** `tei view` に明細 Data を名指すフラグは無く（`-rows` は値、`-detail-digest` はダイジェスト）、`command.Request` にも明細 Data の欄が無い。名指す経路を持たないため、宣言の関係（pattern の `relation`）が唯一の決定者であり、食い違いは構造的に起こらない。提案が前提とする「名指せるが上書きできない」形にするには、名指しの欄を足す実装が先に要る。
+
+**(3) 提案の「実装の現在地」の記述は、この branch では古い。** 提案は「`detailGuard digest` と `receipt required` は汎用経路で満たしていない」としているが、本稿の §9〜§10 のとおり両方とも実装済みで、実PostgreSQLの試験で固定されている（同一トランザクション内の比較、受領表の記録・照会・操作ID主意）。ただし (1) の入口条件のため、**CLI からその経路に入ることはまだできない**。
+
+いずれも判定材料であり、提案の採否・変形の選択はしない。
+
