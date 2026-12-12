@@ -128,6 +128,7 @@ type Check struct {
 	Subject   string    `json:"subject"`
 	Detail    string    `json:"detail"`
 	Line      int       `json:"line,omitempty"`
+
 	// ComparisonCoverage is unestablished when the step was outside the
 	// report comparison scope; it is not a runtime or inventory observation.
 	ComparisonCoverage semantic.Coverage `json:"comparisonCoverage,omitempty"`
