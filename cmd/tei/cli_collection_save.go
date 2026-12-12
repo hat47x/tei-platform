@@ -41,6 +41,7 @@ func runCollectionSaveCommand(args []string, out io.Writer) (int, error) {
 	applicationID := fs.String("application", "", "application canonical ID; optional because the operation ID names it")
 	operationID := fs.String("operation", "", "derived save_collection operation ID")
 	recordText := fs.String("record", "", "JSON object: the parent key attributes, the replacement detail set under the declared relation ID, and detail_digest")
+	receiptTable := fs.String("receipts", "", "confirmed-result table this deployment created (startup setting); required when the capability declares receipt required")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(out, "usage: tei collection-save [options]")
@@ -100,7 +101,7 @@ func runCollectionSaveCommand(args []string, out io.Writer) (int, error) {
 		return failCollectionSave(out, "INVALID_ARGUMENT", err.Error(), 2)
 	}
 
-	entry, err := writeentry.Compose(context.Background(), dsn, loaded.World)
+	entry, err := writeentry.Compose(context.Background(), dsn, loaded.World, writeentry.WithReceiptTable(*receiptTable))
 	if err != nil {
 		return failCollectionSave(out, "POSTGRES_STORE_COMPOSE_FAILED", err.Error(), 1)
 	}
