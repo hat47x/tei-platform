@@ -153,6 +153,46 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 **主張しないこと**: 実業務DBでの適用、使い捨て DB 以外（本番・共有環境）での適用。
 
+## 4f. MySQL の物理実現・introspection・DDL 描画（2026-12-10 実測）
+
+`providers/mysql` の第一断片。実測は `tei-mysql-fixture`（Docker、mysql:8.4.11、ポート55433、STRICT_TRANS_TABLES を含むサーバ既定の sql_mode）で行った。
+
+**物理実現（`mysql.RealizationPolicy`）**: 8つの保存の型の対応を実列で確定した。
+
+| 保存の型 | MySQL 宣言型 | 実測の振る舞い |
+| --- | --- | --- |
+| `int64` | `BIGINT` | information_schema.COLUMNS が bigint と報告 |
+| `varchar`（幅つき） | `VARCHAR(n)` | **長さは強制される**: `VARCHAR(5)` への10文字は strict 既定で error 1406 で拒否され、行は保存されない |
+| `varchar`（幅なし）/ `text` | `TEXT` | VARCHAR に長さは必須なので、幅のない宣言は TEXT（64KiB）へ落ちる |
+| `date` | `DATE` | |
+| `datetime-tz` | `DATETIME(6)` | **タイムゾーンは運ばれない**: `2026-03-31T12:34:56.789+09:00` はセッションタイムゾーン経由で変換され `2026-03-31 03:34:56.789000` で戻る（オフセットは消え、マイクロ秒は保たれる） |
+| `decimal`（幅つき） | `DECIMAL(p,s)` | 桁の丸めは declared-convention: `DECIMAL(6,2)` への `1.234` は `1.23` に丸まって保存（strict 既定でも error 1264/1265 は桁の丸めでは出ない）。幅そのものは運ばれる |
+| `decimal`（幅なし） | `DECIMAL(65,30)` | MySQL の bare `DECIMAL` は `DECIMAL(10,0)` で小数を一切保持しないため、最も広い形で宣言する |
+| `json` | `JSON` | **キー順は正規化され重複キーは落ちる**: `{"b":1,"a":2}` は `{"a": 2, "b": 1}` で戻る |
+| `boolean` | `TINYINT(1)` | **真偽は強制されない**: 2 を入れると 2 のまま戻る（SQLite ポリシーの INTEGER と同じ扱い） |
+
+**DDL 描画（`mysql.RenderMigrationSQL`）**: CREATE TABLE（列・主キー・UNIQUE KEY を1文に含める）、ADD/DROP COLUMN、DROP TABLE、CREATE INDEX、DROP INDEX（`ALTER TABLE … DROP INDEX`。MySQL に独立した DROP INDEX 文は無い）、FK の追加。**FK は全表の作成後に出す**——MySQL は参照先の無い CREATE TABLE の FOREIGN KEY で error 1824（Failed to open the referenced table）で落ちる（8.4.11 実測）。無名 FK は MySQL が自分で名前を付けるため名指して拒否。型変更（MODIFY COLUMN）・主キーの追加置換・UNIQUE 制約の追加削除・既存表への FK 追加削除・制約名変更は、この断片では名指して拒否する。
+
+**introspection（`information_schema`）**: 表・列（COLUMN_TYPE の宣言形）・主キー・UNIQUE 制約・FK（REFERENTIAL_CONSTRAINTS.DELETE_RULE を正本語彙 no-action/cascade/restrict/set-null/set-default へ正規化）・索引（SHOW INDEX と同じ BTREE 表記）。**MySQL は FK をその裏の索引で実装し、索引名を制約名と同じに付ける**（実測: ALTER ADD CONSTRAINT と同じ名前の索引が STATISTICS に現れる）ため、FK 名と同じ名前の索引は観測から除外する（PRIMARY 索引の除外と対称）。UNIQUE 索引は UNIQUE 制約として観測する（MySQL では両者は同一体）。**接頭辞索引（SUB_PART）と FULLTEXT/SPATIAL は物理モデルに載らないため名指して拒否する**。
+
+**収束の実測**: 生成 DDL を実 MySQL へ適用 → introspect → Desired と差分ゼロで収束（8つの型・主キー・FK CASCADE を含む。`TestMySQLGeneratedDDLAppliesAndConverges`）。FK ポリシーの往復も cascade/restrict/no-action の3値で固定（`TestMySQLForeignKeyOnDeletePolicyRoundTrips`）。
+
+**Contract Query の実行と値の形（2026-12-11 実測）**: `driver/queryruntime/mysql.Runner` が `sqlquery.Runner` を実装し、native SQL を実行する。実測（MySQL 8.4.11、go-sql-driver/mysql v1.9.3）:
+
+- **named parameter は driver が拒否する**: `sql.Named` を渡すと "mysql: driver does not support the use of Named Parameters"。位置の `?` は動く（`SELECT ?+?` に 1・2 を渡すと 3）。そこで `:name` を **出現順に `?` へ書き換え**、値を同じ順で並べる（`mysql.BindNamedParameters`）。同じ名前が2回出る場合は2つの `?` と2つの値になる——SQLite が1つの値を共有するのと対照的である。
+- **parameter として扱わない字句**: 単一引用符文字列（`'it''s'` と `'it\'s'` の両方がリテラルを開いたままにする。MySQL は逆斜線エスケープと重複引用符の両方を解釈する）、二重引用符文字列、バックティック識別子、`#` 行コメント、`-- ` 行コメント（8.4.11 実測で `--1` は構文誤りなので、`--` の直後が空白・制御文字・入力末のときだけコメント）、`/* */` ブロックコメント。**ソース中の `?` との混在は名指しで拒否する**。
+- **値の形**: 整数以外はすべて `[]uint8` で届く——`DECIMAL(12,3)` は `"2.500"`（**宣言スケールを保つ**。PostgreSQL の numeric(12,3) と同じで、SQLite の TEXT が `"2.5"` になるのと違う）、VARCHAR/TEXT は本文、`DATE` は `"2026-04-01"`、`DATETIME(6)` は `"2026-04-01 12:34:56.789000"`、JSON は正規化後の本文。`BIGINT` と `TINYINT(1)` は `int64`、NULL は `nil`。Runner は `[]uint8` を**テキストとして**意味境界へ渡す（保存語彙に binary 型が無いので、バイト列として保つ列は宣言されたデータベースに存在しない）。
+
+**D1 の第三のエンジン（2026-12-11/12 実測）**: 同じ業務要件（参照 Workspace の `find_by_order`）を MySQL で実現し、実 MySQL の使い捨てDBへ DDL を適用して読んだ答えを、SQLite・PostgreSQL と同じ独立 Expected（Rule 三値）と照合する（`TestD1TheSameRequirementAnswersTheSameOnMySQL`）。**答えは3 provider で一致し、値の綴りは方言差として残る**（quantity は MySQL・PostgreSQL が `"2.500"`、SQLite が `"2.5"`）。
+
+**D1 の拡張も第三のエンジンで実測（2026-12-12）**: 2エンジンだけで固定していた CTE+COUNT（`TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL`、ITEM-A 1・ITEM-C 1）と JOIN fanout（`TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL`、submitted 3・draft 1）を MySQL でも読んだ。MySQL で現れた差:
+
+- **COUNT の型**: `count(*)` は `int64` で届く（PostgreSQL の `int8` と同じ扱い。driver は整数を int64 で返す）。
+- **DATE と文字列の比較**: `WHERE shipped_on >= :ordered_on` に `"2026-04-01"` を渡すと、MySQL は DATE と文字列を比較して同じ行を返す（`CAST(... AS DATE)` 形でも同じ）。realization に cast は要らない。
+- **ONLY_FULL_GROUP_BY**: 既定の sql_mode にこれが入るので、`SELECT o.order_id, o.status, count(*) ... GROUP BY o.order_id, o.status` のように**集約しない選択列をすべて GROUP BY に名指す**必要がある。同じ文が GROUP BY を欠くと MySQL は答えずに拒否する（PostgreSQL・SQLite は通す）。
+- **金額の並び（ORDER の比較）**: `TestD1TheAmountOrderDiffersBetweenProviders` が3エンジンで同じ明細集合を `ORDER BY unit_price` で読む。**集合は同じ、並びは違う**——PostgreSQL `numeric(12,2)` と MySQL `DECIMAL(12,2)` は数値順（10.00, 500.50, 1000.00 → 明細 13, 12, 11）、SQLite の TEXT は辞書順（"10" < "1000" < "500.5" → 明細 13, 11, 12）。**D1 はこの差を平滑化せず、名指しで表明する**（金額の並びが要る呼出し側は SQLite で明示的な数値順を宣言しなければならない）。
+**主張しないこと**: 関係クエリ実行・行の書き込み・`tei view` への MySQL store 合成は未実装（capability 表は relation-query-execution を理由つき unsupported と返す）。Contract Query の読みは runner で可能だが、製品の `tei view -environment` 経路はまだ PostgreSQL 固定である。`FOR UPDATE`/`RETURNING` は非対応（§4 の表のとおり）。実業務DBでの適用、使い捨て DB 以外での適用。
+
 ## 5. 既知の制限（呼出し側の契約）
 
 - **識別子は呼出し側が検証済みのものを渡す。** 表名・列名・別名はそのまま文字列へ埋め込む。この契約はSQL本文の検証境界ではなく、`Condition.Expression` が生のSQL fragmentを受け取る設計とも一致する。未知の入力から組み立てる経路では、native SQL realization を使う。

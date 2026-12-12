@@ -111,6 +111,13 @@ func ProviderCapabilitiesOf() ProviderCapabilityTable {
 		{Provider: environment.ProviderOracle, Capability: CapabilityCallableQueryExecution, Supported: false,
 			Reason: "the callable executor composes the postgres database-function form only"},
 
+		{Provider: environment.ProviderMySQL, Capability: CapabilityDesiredSchema, Supported: true},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityMigrationRendering, Supported: true},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityContractQueryExecution, Supported: true},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityRelationQueryExecution, Supported: false,
+			Reason: "no mysql relation-query executor is composed"},
+		{Provider: environment.ProviderMySQL, Capability: CapabilityIntrospection, Supported: true},
+
 		{Provider: environment.ProviderSQLite, Capability: CapabilityDesiredSchema, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityMigrationRendering, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityContractQueryExecution, Supported: true},

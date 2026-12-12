@@ -17,6 +17,8 @@ TEIのProject codeには、この文書および各コンポーネントの個�
 | Module | Version | 分類 | License | 掲載理由・用途 |
 | --- | --- | --- | --- | --- |
 | `github.com/jackc/pgx/v5` | v5.9.2 | 参照ツール専用 | MIT | PostgreSQL driver。`internal/security/effectcommit/postgres` と `tools/internal/postgresdb`、生成したサーバーの実行に使う。本文は下記の専用節。 |
+| `github.com/go-sql-driver/mysql` | v1.9.3 | 試験専用 | MPL-2.0 | MySQL driver。`internal/database/providers/mysql` の実MySQL往復試験が使う。 |
+| `filippo.io/edwards25519` | v1.1.0 | 試験専用 | BSD 3-Clause | go-sql-driver/mysqlの実行時依存。 |
 | `github.com/jackc/pgpassfile` | v1.0.0 | 参照ツール専用 | MIT | pgxの実行時依存。 |
 | `gopkg.in/yaml.v3` | v3.0.1 | 参照ツール専用 | MIT + Apache-2.0 | `internal/okf`（OKF Reader）がfrontmatterのYAML解析に使う。本文は下記の専用節。 |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | 参照ツール専用 | MIT | pgxの実行時依存。 |

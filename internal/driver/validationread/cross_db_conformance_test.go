@@ -6,15 +6,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 
+	_ "github.com/go-sql-driver/mysql"
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/driver"
+
+	mysqlquery "tei/internal/driver/queryruntime/mysql"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
 	sqlquery "tei/internal/driver/queryruntime/sql"
 	sqlitequery "tei/internal/driver/queryruntime/sqlite"
@@ -879,4 +883,166 @@ func d1CompareJoinRows(t *testing.T, result driver.ContractQueryResult, want map
 			t.Fatalf("order %s counted %d lines, want %d", statusText, totalNumber, want[statusText])
 		}
 	}
+}
+
+// d1SQLiteOrderRealization and d1PostgresOrderRealization read the lines of one
+// order ordered by the amount instead of by line number. Each names the same
+// query the direct read targets, so the Workspace's binding and result mapping
+// apply unchanged; only the ORDER BY differs.
+func d1SQLiteOrderRealization() realization.ContractQuerySQLRealization {
+	r := d1SQLiteRealization()
+	r.Source = strings.ReplaceAll(r.Source, "ORDER BY line_number, order_line_id", "ORDER BY unit_price")
+	r.Source = strings.ReplaceAll(r.Source, ";", "") + ";"
+	return r
+}
+
+func d1PostgresOrderRealization() realization.ContractQuerySQLRealization {
+	r := d1PostgresRealization()
+	r.Source = strings.ReplaceAll(r.Source, "ORDER BY line_number, order_line_id", "ORDER BY unit_price")
+	r.Source = strings.ReplaceAll(r.Source, ";", "") + ";"
+	return r
+}
+
+// TestD1TheAmountOrderDiffersBetweenProviders is D1's ORDER comparison on three
+// engines. The same lines of order 1001 are read with the same statement shape
+// (identical apart from the namespace) and ordered by the amount, and what the
+// engines do with that ORDER is measured rather than assumed:
+//
+//   - PostgreSQL's numeric(12,2) and MySQL's DECIMAL(12,2) compare as numbers,
+//     so the order is 10.00, 500.50, 1000.00 — lines 13, 12, 11;
+//   - SQLite stores the amount as TEXT (its only faithful carrier), so ORDER BY
+//     compares the strings: "10" < "1000" < "500.5" — lines 13, 11, 12.
+//
+// The row set is the same on every engine; the order is not. That difference is
+// the point of D1: a common SQL shape does not make the answers equivalent, and
+// a caller that needs amount order on SQLite has to say so.
+func TestD1TheAmountOrderDiffersBetweenProviders(t *testing.T) {
+	const (
+		wantNumericOrder = "13, 12, 11"
+		wantTextOrder    = "13, 11, 12"
+	)
+	wantSet := []int64{11, 12, 13}
+	orders := map[string][]int64{}
+
+	t.Run("sqlite", func(t *testing.T) {
+		world := d1SQLiteWorld(t)
+		db := d1SQLiteOpen(t)
+		executor := sqlquery.Executor{
+			Provider: environment.ProviderSQLite,
+			Runner:   sqlitequery.Runner{DB: db},
+			Realizations: []realization.ContractQuerySQLRealization{
+				d1SQLiteOrderRealization(),
+			},
+		}
+		observed := d1Execute(t, world, executor, "database.query.sqlite", 1001)
+		got := d1OrderedLineIDs(t, observed.Execution)
+		orders["sqlite"] = got
+		if formatted := formatIDs(got); formatted != wantTextOrder {
+			t.Fatalf("SQLite ordered the lines %s, want the text order %s (TEXT comparison is lexicographic)", formatted, wantTextOrder)
+		}
+	})
+
+	t.Run("postgres", func(t *testing.T) {
+		if os.Getenv("TEI_VALIDATION_READ_PG_DSN") == "" {
+			t.Skip("D1 order comparison NOT RUN on PostgreSQL: TEI_VALIDATION_READ_PG_DSN unset")
+		}
+		world := d1World(t)
+		db := d1PostgresOpen(t)
+		executor := sqlquery.Executor{
+			Provider: environment.ProviderPostgres,
+			Runner:   postgresquery.Runner{DB: db},
+			Realizations: []realization.ContractQuerySQLRealization{
+				d1PostgresOrderRealization(),
+			},
+		}
+		observed := d1Execute(t, world, executor, "database.query.postgres", 1001)
+		got := d1OrderedLineIDs(t, observed.Execution)
+		orders["postgres"] = got
+		if formatted := formatIDs(got); formatted != wantNumericOrder {
+			t.Fatalf("PostgreSQL ordered the lines %s, want the numeric order %s", formatted, wantNumericOrder)
+		}
+	})
+
+	t.Run("mysql", func(t *testing.T) {
+		if os.Getenv("TEI_VALIDATION_READ_MYSQL_DSN") == "" {
+			t.Skip("D1 order comparison NOT RUN on MySQL: TEI_VALIDATION_READ_MYSQL_DSN unset")
+		}
+		world := d1MySQLWorld(t)
+		db := d1MySQLOpen(t)
+		executor := sqlquery.Executor{
+			Provider: environment.ProviderMySQL,
+			Runner:   mysqlquery.Runner{DB: db},
+			Realizations: []realization.ContractQuerySQLRealization{
+				d1MySQLOrderRealization(),
+			},
+		}
+		observed := d1Execute(t, world, executor, "database.query.mysql", 1001)
+		got := d1OrderedLineIDs(t, observed.Execution)
+		orders["mysql"] = got
+		if formatted := formatIDs(got); formatted != wantNumericOrder {
+			t.Fatalf("MySQL ordered the lines %s, want the numeric order %s", formatted, wantNumericOrder)
+		}
+	})
+
+	// Whatever the order, the engines must have answered about the same rows.
+	// Comparing the sets (not the sequences) is what lets the ORDER differ while
+	// the requirement stays one requirement.
+	sqlite, ok := orders["sqlite"]
+	if !ok {
+		t.Fatal("the SQLite half did not run, so the comparison has no baseline")
+	}
+	for name, got := range orders {
+		t.Run("same set "+name, func(t *testing.T) {
+			if !sameIDSet(got, wantSet) {
+				t.Fatalf("%s answered about %s, want the same rows %s", name, formatIDs(got), formatIDs(wantSet))
+			}
+		})
+	}
+	_ = sqlite
+}
+
+// d1OrderedLineIDs reads the ordered line identifiers the Contract Query
+// answered, in the order the engine returned them.
+func d1OrderedLineIDs(t *testing.T, execution driver.HeaderDetailContractQueryExecution) []int64 {
+	t.Helper()
+	var out []int64
+	for _, row := range execution.Result.Rows {
+		value, ok := row.Attributes["sales.order_line.order_line_id"]
+		if !ok {
+			t.Fatalf("a row does not carry the line identifier: %#v", row.Attributes)
+		}
+		id, isInt := value.(int64)
+		if !isInt {
+			t.Fatalf("the line identifier is %T, want int64", value)
+		}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		t.Fatal("the ordered read answered no rows")
+	}
+	return out
+}
+
+func formatIDs(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = fmt.Sprintf("%d", id)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func sameIDSet(got, want []int64) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	gotCopy := append([]int64(nil), got...)
+	wantCopy := append([]int64(nil), want...)
+	sort.Slice(gotCopy, func(i, j int) bool { return gotCopy[i] < gotCopy[j] })
+	sort.Slice(wantCopy, func(i, j int) bool { return wantCopy[i] < wantCopy[j] })
+	for i := range gotCopy {
+		if gotCopy[i] != wantCopy[i] {
+			return false
+		}
+	}
+	return true
 }
