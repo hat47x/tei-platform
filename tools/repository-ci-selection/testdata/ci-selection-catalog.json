@@ -282,6 +282,18 @@
       ]
     },
     {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadingPositionsFromRealPostgres$",
+      "tests": [
+        "TestANonNumericCoordinateIsRefused",
+        "TestASwappedHeaderIsRefusedByName",
+        "TestEmptyCellsTakeTheFlagsValue",
+        "TestReadPositionsWritesTheDeclaredCoordinates",
+        "TestReadingPositionsFromRealPostgres",
+        "TestTheDocumentParsesIntoTheHostShape"
+      ]
+    },
+    {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
       "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$",
       "tests": [
