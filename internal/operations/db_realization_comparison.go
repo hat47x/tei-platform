@@ -20,16 +20,16 @@ const (
 
 // DBRealizationComparisonEntry is one measured form inside a comparison.
 type DBRealizationComparisonEntry struct {
-	Form            realization.DBExecutionForm `json:"form"`
-	Callable        string                      `json:"callable,omitempty"`
-	SampleCount     int                         `json:"sampleCount"`
-	P50Microseconds int64                       `json:"p50Microseconds"`
-	P95Microseconds int64                       `json:"p95Microseconds"`
-	MeasuredAt      string                      `json:"measuredAt"`
-	Host            string                      `json:"host"`
-	ProviderVersion string                      `json:"providerVersion,omitempty"`
-	ContractSignature      string `json:"contractSignature,omitempty"`
-	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
+	Form                   realization.DBExecutionForm `json:"form"`
+	Callable               string                      `json:"callable,omitempty"`
+	SampleCount            int                         `json:"sampleCount"`
+	P50Microseconds        int64                       `json:"p50Microseconds"`
+	P95Microseconds        int64                       `json:"p95Microseconds"`
+	MeasuredAt             string                      `json:"measuredAt"`
+	Host                   string                      `json:"host"`
+	ProviderVersion        string                      `json:"providerVersion,omitempty"`
+	ContractSignature      string                      `json:"contractSignature,omitempty"`
+	DeclarationFingerprint string                      `json:"declarationFingerprint,omitempty"`
 }
 
 // DBRealizationComparison groups measurements that share the comparison
@@ -98,14 +98,14 @@ func CompareDBRealizationMeasurements(measurements []DBRealizationMeasurement) [
 			}
 		}
 		groups[key] = append(groups[key], DBRealizationComparisonEntry{
-			Form:            measurement.Form,
-			Callable:        measurement.Callable,
-			SampleCount:     measurement.SampleCount,
-			P50Microseconds: measurement.P50Microseconds,
-			P95Microseconds: measurement.P95Microseconds,
-			MeasuredAt:      measurement.MeasuredAt,
-			Host:            measurement.Host,
-			ProviderVersion: measurement.ProviderVersion,
+			Form:                   measurement.Form,
+			Callable:               measurement.Callable,
+			SampleCount:            measurement.SampleCount,
+			P50Microseconds:        measurement.P50Microseconds,
+			P95Microseconds:        measurement.P95Microseconds,
+			MeasuredAt:             measurement.MeasuredAt,
+			Host:                   measurement.Host,
+			ProviderVersion:        measurement.ProviderVersion,
 			ContractSignature:      measurement.ContractSignature,
 			DeclarationFingerprint: measurement.DeclarationFingerprint,
 		})

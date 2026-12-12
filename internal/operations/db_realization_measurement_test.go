@@ -82,6 +82,9 @@ func TestAttachMeasurementToTheExactIdentity(t *testing.T) {
 }
 
 func TestMeasurementDeclarationAttribution(t *testing.T) {
+	if DBRealizationRevisionMeasurementSchemaVersion != "tei.db-realization.measurement/v1" {
+		t.Fatal("versioned measurement schema changed")
+	}
 	world := dbRealizationPlanFixture()
 	contract := world.Databases[0].Contracts[0].Queries[0]
 	record := measurementFixture(func(m *DBRealizationMeasurement) {
@@ -140,6 +143,46 @@ func TestMeasurementDeclarationAttribution(t *testing.T) {
 	invalid.SchemaVersion = DBRealizationMeasurementSchemaVersion
 	if err := ValidateDBRealizationMeasurement(invalid); err == nil {
 		t.Fatal("v0 carrying v1 attribution was accepted")
+	}
+}
+
+func TestCallableMeasurementDeclarationIsNotLiveBodyEvidence(t *testing.T) {
+	world := dbRealizationPlanFixture()
+	decl := world.ContractQueryCallableRealizations[0]
+	decl.AssetRevision = "declared-v1"
+	world.ContractQueryCallableRealizations[0] = decl
+	record := measurementFixture(func(m *DBRealizationMeasurement) {
+		m.SchemaVersion = DBRealizationRevisionMeasurementSchemaVersion
+		m.Form = decl.Form
+		m.Callable = decl.Callable.Identity()
+		m.ContractSignature = realization.ContractSignature(world.Databases[0].Contracts[0].Queries[0])
+		m.DeclarationFingerprint = DBCallableDeclarationFingerprint(decl)
+	})
+	for _, changed := range []bool{false, true} {
+		w := dbRealizationPlanFixture()
+		w.ContractQueryCallableRealizations[0].AssetRevision = "declared-v1"
+		want := "matched-declaration"
+		if changed {
+			w.ContractQueryCallableRealizations[0].Inputs[0].Parameter = "other_parameter"
+			want = "declaration-fingerprint-mismatch"
+		}
+		surface := DeriveDBRealizationPlansWithMeasurements(w, "", "", "", []DBRealizationMeasurement{record})
+		found := false
+		for _, candidate := range surface.Plans[0].Candidates {
+			if candidate.Form != realization.DBExecutionFormDatabaseFunction {
+				continue
+			}
+			found = true
+			if candidate.Performance == nil || len(candidate.Performance.Measurements) != 1 || candidate.Performance.Measurements[0].DeclarationMatch != want {
+				t.Fatalf("callable attribution changed: %#v", candidate)
+			}
+		}
+		if !found {
+			t.Fatal("callable candidate missing")
+		}
+		if !strings.Contains(strings.Join(surface.AuthorityLimits, " "), "declaration-match-does-not-establish-live-database-body-or-dependency-revision") {
+			t.Fatal("declaration match lacks its observation limit")
+		}
 	}
 }
 
