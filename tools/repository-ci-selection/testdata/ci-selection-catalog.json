@@ -1,6 +1,5 @@
 {
   "schema": "tei.ci-selection-catalog/v0",
-  "testCount": 17507,
   "selections": [
     {
       "workflow": "action-surface-real-cli.yml",

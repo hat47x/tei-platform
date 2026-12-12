@@ -50,9 +50,13 @@ type selection struct {
 }
 
 // catalog is the file this tool writes.
+//
+// It holds the selections only. A repository-wide test count used to sit here,
+// and it made the artifact stale whenever anyone added a test anywhere, even
+// when no `-run` argument changed. The count is still printed by -print, but it
+// is not part of the contract the artifact records.
 type catalog struct {
 	Schema     string      `json:"schema"`
-	TestCount  int         `json:"testCount"`
 	Selections []selection `json:"selections"`
 }
 
@@ -133,22 +137,22 @@ func selections(root string, names map[string]bool) ([]selection, error) {
 }
 
 // build assembles the catalog for a module root.
-func build(root string) (catalog, error) {
+func build(root string) (catalog, int, error) {
 	names, err := testNames(root)
 	if err != nil {
-		return catalog{}, err
+		return catalog{}, 0, err
 	}
 	if len(names) == 0 {
-		return catalog{}, fmt.Errorf("no test names found under %s", root)
+		return catalog{}, 0, fmt.Errorf("no test names found under %s", root)
 	}
 	parts, err := selections(root, names)
 	if err != nil {
-		return catalog{}, err
+		return catalog{}, 0, err
 	}
 	if len(parts) == 0 {
-		return catalog{}, fmt.Errorf("no -run argument found under %s", root)
+		return catalog{}, 0, fmt.Errorf("no -run argument found under %s", root)
 	}
-	return catalog{Schema: schema, TestCount: len(names), Selections: parts}, nil
+	return catalog{Schema: schema, Selections: parts}, len(names), nil
 }
 
 // unmarshaledCatalog reads a catalog file.
@@ -171,7 +175,7 @@ func main() {
 	root := flag.String("root", ".", "module root to read")
 	flag.Parse()
 
-	built, err := build(*root)
+	built, testCount, err := build(*root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", err)
 		os.Exit(1)
@@ -192,7 +196,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "repository-ci-selection: %s is stale; run -catalog-out to regenerate\n", *catalogOut)
 			os.Exit(1)
 		}
-		fmt.Printf("catalog matches %s (%d selections, %d tests)\n", *catalogOut, len(built.Selections), built.TestCount)
+		fmt.Printf("catalog matches %s (%d selections)\n", *catalogOut, len(built.Selections))
 	case *catalogOut != "":
 		raw, marshalErr := json.MarshalIndent(built, "", "  ")
 		if marshalErr != nil {
@@ -203,17 +207,17 @@ func main() {
 			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", writeErr)
 			os.Exit(1)
 		}
-		fmt.Printf("wrote %s (%d selections, %d tests)\n", *catalogOut, len(built.Selections), built.TestCount)
+		fmt.Printf("wrote %s (%d selections, %d tests in the repo)\n", *catalogOut, len(built.Selections), testCount)
 	case *printSummary:
-		printCatalogSummary(built)
+		printCatalogSummary(built, testCount)
 	default:
-		printCatalogSummary(built)
+		printCatalogSummary(built, testCount)
 	}
 }
 
 // printCatalogSummary prints the shapes a reader asks about: how many
 // selections name nothing, and how many tests are reached by at least one.
-func printCatalogSummary(built catalog) {
+func printCatalogSummary(built catalog, testCount int) {
 	unmatched := 0
 	reachedTests := map[string]bool{}
 	for _, part := range built.Selections {
@@ -224,11 +228,11 @@ func printCatalogSummary(built catalog) {
 			reachedTests[name] = true
 		}
 	}
-	fmt.Printf("tests: %d\n", built.TestCount)
+	fmt.Printf("tests: %d\n", testCount)
 	fmt.Printf("selections: %d\n", len(built.Selections))
 	fmt.Printf("selections that name no test: %d\n", unmatched)
 	fmt.Printf("tests named by at least one selection: %d\n", len(reachedTests))
-	fmt.Printf("tests named by no selection: %d\n", built.TestCount-len(reachedTests))
+	fmt.Printf("tests named by no selection: %d\n", testCount-len(reachedTests))
 	for _, part := range built.Selections {
 		if len(part.Tests) == 0 {
 			fmt.Printf("  names no test: %s %q\n", part.Workflow, part.Pattern)

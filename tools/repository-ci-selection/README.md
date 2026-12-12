@@ -27,10 +27,11 @@ go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection
 
 ## 読み方
 
-- `testCount`: 目録にあるトップレベル試験名の数。
 - `selections[].pattern`: ワークフローの `-run` 引数（そのまま）。
 - `selections[].tests`: その式が選ぶ試験名（名前順）。
 - `tests` が空の選択は、**改名などで選択が空振りしている**ことを意味する（`go test` は0件を選んでも `ok` を返すため、ジョブは緑のまま試験が走らない）。
+
+リポジトリ全体の試験数は、この記録には**含めない**（`-print` は出す）。どこかに試験が1つ増えるだけでカタログが stale になるのは、選択の契約とは無関係なので避ける。この道具が stale と判定するのは、**`-run` が選ぶ試験の集合が変わったとき**だけである。
 
 ## 限界
 
