@@ -130,6 +130,9 @@ type DBRealizationCandidate struct {
 	// AssetRevision is the declared revision, or omitted when none is
 	// declared. It is a declaration, not an observation of the object.
 	AssetRevision string `json:"assetRevision,omitempty"`
+	// Fingerprints identify the present declaration, not the live DB body.
+	ContractSignature      string `json:"contractSignature,omitempty"`
+	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
 	// Invocation is the rendered call text for a callable form, or the reason
 	// the provider/form cannot render one yet. It is a rendering, not an
 	// execution, and it never contains runtime values.
@@ -213,6 +216,9 @@ func DeriveDBRealizationPlansWithMeasurements(w ir.World, databaseFilter, queryF
 			"rendering-the-call-text-is-not-executing-it",
 			"a-measurement-record-is-a-declared-observation-not-a-verification-by-this-projection",
 			"measurements-are-not-aggregated-or-averaged-across-datasets-or-workloads",
+			"comparison-basis-matching-does-not-establish-equivalent-execution-environments",
+			"measurement-identity-matching-does-not-establish-current-implementation-revision",
+			"declaration-match-does-not-establish-live-database-body-or-dependency-revision",
 		},
 	}
 	out.Declarations.Databases = len(w.Databases)
@@ -389,6 +395,8 @@ func dbRealizationCandidateForSQL(sqlRealization realization.ContractQuerySQLRea
 		candidate.ContractDrift = realization.ContractDriftUnbound
 		return candidate
 	}
+	candidate.ContractSignature = realization.ContractSignature(contract)
+	candidate.DeclarationFingerprint = DBSQLDeclarationFingerprint(sqlRealization)
 	candidate.ContractDrift = realization.ContractDrift(sqlRealization.ContractRevision, contract)
 	if candidate.ContractDrift == realization.ContractDriftStale {
 		candidate.Status = DBRealizationCandidateRejected
@@ -424,6 +432,8 @@ func dbRealizationCandidateForCallable(callableRealization realization.ContractQ
 		candidate.ContractDrift = realization.ContractDriftUnbound
 		return candidate
 	}
+	candidate.ContractSignature = realization.ContractSignature(contract)
+	candidate.DeclarationFingerprint = DBCallableDeclarationFingerprint(callableRealization)
 	candidate.ContractDrift = realization.ContractDrift(callableRealization.ContractRevision, contract)
 	if candidate.ContractDrift == realization.ContractDriftStale {
 		candidate.Status = DBRealizationCandidateRejected
@@ -607,6 +617,10 @@ func attachDBRealizationMeasurements(surface *DBRealizationPlanSurface, measurem
 			runs := make([]DBRealizationMeasuredRun, 0, len(records))
 			for _, record := range records {
 				runs = append(runs, DBRealizationMeasuredRun{
+					ContractSignature:      record.ContractSignature,
+					DeclarationFingerprint: record.DeclarationFingerprint,
+					DeclarationMatch:       dbMeasurementDeclarationMatch(record, *candidate),
+
 					DatasetDigest:   record.DatasetDigest,
 					WorkloadDigest:  record.WorkloadDigest,
 					ExpectedDigest:  record.ExpectedDigest,
