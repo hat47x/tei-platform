@@ -172,27 +172,10 @@ type PlanIncoming struct {
 	Trust          PlanIncomingTrust `json:"trust"`
 }
 
-// PlanIncomingTrust records the trust questions asked about the incoming
-// package. Values of Signature are the question's record, not the permission:
-// "not-asked" means the plan was made without a signature check, and an applier
-// reading it must not read it as verified.
-type PlanIncomingTrust struct {
-	// Signature is "not-asked", "verified" or "refused".
-	Signature string `json:"signature"`
-	// Publisher is the signer's declared name. It is reported only when the
-	// signature was asked: naming a signer on an unasked plan would make the
-	// plan look signed.
-	Publisher string `json:"publisher,omitempty"`
-	// PublicKeyFingerprint is the sha256 of the signing public key, reported
-	// only when the signature was asked.
-	PublicKeyFingerprint string `json:"publicKeyFingerprint,omitempty"`
-	// KeyBinding is "bound" or "unbound". It is absent when the caller supplied
-	// no trusted keys: a binding nobody asked about is not reported.
-	KeyBinding string `json:"keyBinding,omitempty"`
-	// RevocationAsked records whether a revocation list was supplied. The
-	// answer itself stays in the signature evidence; the plan does not copy it.
-	RevocationAsked bool `json:"revocationAsked"`
-}
+// PlanIncomingTrust is the trust facts the plan recorded. It is the shared
+// projection every entry that reports trust facts uses, so the words are
+// learned once.
+type PlanIncomingTrust = plugin.PackageTrustFacts
 
 // PlanUpdateDiff is the before/after separation an update plan returns. Each
 // field is a separate fact so a caller can tell a contract change from a mere
@@ -928,36 +911,11 @@ func planDigest(plan Plan) string {
 // "not-asked" is a record of a question nobody asked, so an applier cannot read
 // a plan made without trust material as one made under a verified signature.
 func planIncomingFacts(incoming *plugin.PackageVerification) *PlanIncoming {
-	out := &PlanIncoming{
+	return &PlanIncoming{
 		DefinitionFingerprint: incoming.DefinitionFingerprint,
 		ArtifactDigest:        incoming.BytesDigest,
-		Trust: PlanIncomingTrust{
-			Signature: "not-asked",
-		},
+		Trust:                 plugin.ProjectPackageTrustFacts(incoming.Signature),
 	}
-	if incoming.Signature == nil {
-		return out
-	}
-	out.Trust.Signature = string(incoming.Signature.Status)
-	out.Trust.Publisher = incoming.Signature.Publisher
-	out.Trust.PublicKeyFingerprint = publicKeyFingerprint(incoming.Signature.PublicKey)
-	out.Trust.RevocationAsked = incoming.Signature.RevocationAsked
-	if incoming.Signature.KeyBinding != nil {
-		out.Trust.KeyBinding = string(incoming.Signature.KeyBinding.Status)
-	}
-	return out
-}
-
-// publicKeyFingerprint is the sha256 of the signing public key bytes, reported
-// instead of the key itself: a snapshot is a record of which key answered, and
-// a digest names it without copying a value the reader may treat as authorization.
-func publicKeyFingerprint(hexKey string) string {
-	raw, err := hex.DecodeString(hexKey)
-	if err != nil || len(raw) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func planAuthorityLimits() []string {

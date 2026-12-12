@@ -215,7 +215,8 @@ func Put(ctx context.Context, opts StoreOptions) (Receipt, error) {
 	}
 	switch candidate.Language {
 	case generatorselection.LanguageGo, generatorselection.LanguageJava, generatorselection.LanguageWasm,
-		generatorselection.LanguageWasi, generatorselection.LanguagePython, generatorselection.LanguageJavaScript:
+		generatorselection.LanguageWasi, generatorselection.LanguagePython, generatorselection.LanguageJavaScript,
+		generatorselection.LanguageCSharp:
 	default:
 		receipt.Reason = "unsupported candidate language in this reference"
 		return receipt, nil
@@ -239,6 +240,8 @@ func Put(ctx context.Context, opts StoreOptions) (Receipt, error) {
 	switch candidate.Language {
 	case generatorselection.LanguageJava:
 		sourceName = "Main.java"
+	case generatorselection.LanguageCSharp:
+		sourceName = "Program.cs"
 	case generatorselection.LanguagePython:
 		sourceName = "main.py"
 	case generatorselection.LanguageJavaScript:
@@ -276,6 +279,22 @@ func Put(ctx context.Context, opts StoreOptions) (Receipt, error) {
 			binary, javaClasses, javaClassBytes = mainBytes, members, blobs
 			if err := os.WriteFile(binaryPath, mainBytes, 0o755); err != nil {
 				return receipt, err
+			}
+		} else if candidate.Language == generatorselection.LanguageCSharp {
+			// The selection records the digest of the assembly its own csc
+			// invocation produced. Rebuilding here has to be the same
+			// invocation, so it goes through the shared entry rather than a
+			// second copy of the Roslyn flags (see
+			// generatorselection.CompileCSharpCandidate).
+			assemblyPath, err := generatorselection.CompileCSharpCandidate(ctx, candidateDir, sourceName, source, tempDir)
+			if err != nil {
+				receipt.Reason = "candidate build failed: " + err.Error()
+				return receipt, nil
+			}
+			binary, err = os.ReadFile(assemblyPath)
+			if err != nil {
+				receipt.Reason = err.Error()
+				return receipt, nil
 			}
 		} else {
 			if err := buildArtifact(ctx, candidate.Language, candidateDir, binaryPath); err != nil {
