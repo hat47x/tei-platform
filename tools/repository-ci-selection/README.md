@@ -53,9 +53,27 @@ go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection
 go run ./tools/repository-ci-selection -generate -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json
 ```
 
-- 生成するのは**領域内の `go test` とマーカーだけ**。タイムアウト・パッケージ・ログ整形・`required=` は手書きのまま（step の設計であり、カタログは選択を記録するもの）。
+- 生成するのは**領域内の `go test` とマーカーだけ**。タイムアウト・パッケージ・ログ整形は手書きのまま（step の設計であり、カタログは選択を記録するもの）。
+- **`required=` もカタログから生成する**（下記）。名前は `requiredByWorkflow` に1箇所だけ書き、ワークフローの `required=(` ブロックは生成物になる。
 - 式はカタログの `tests` から**決定的**に組み立てる：名前順・各名前を `^Name$` でアンカー。アンカーの無い式は `TestFoo` が `TestFooBar` にも一致するため、展開された試験名を明示する形へ変える。
 - マーカーの名前は**生成後の式**へ書き換えるので、次の実行は新しい名前で領域を見つけ、同じ本文を作る（**1回で不動点**）。
 - `-generate` は最後にカタログも書き直す（式が変わるため）。`TestCommittedWorkflowsMatchTheGeneratedSelections` が、コミット済みワークフロー＝生成物をCIで検査する。**領域内を手で書き換えると落ちる。**
 - マーカーが対になっていない、カタログに無い式を名指す、領域のコマンドがタイムアウトやパッケージを述べていない、はエラー。
 - 移行は領域を1つずつ足すだけ。マーカーの無いワークフローは触らない。
+## `required=` の生成
+
+`required=( ... )` は「SKIPを成功と区別するために名前で要求する試験」の一覧です。ここも**カタログが正本**です。
+
+```yaml
+          # BEGIN generated: ci-selection required
+          required=(
+            'TestA'
+            'TestB'
+          )
+          # END generated: ci-selection required
+```
+
+- 名前はカタログの `requiredByWorkflow.<workflow>` にだけ書く。生成は名前順・1行1名（差分が「どの名前が変わったか」を示す）。
+- `TestX/case` のような**サブテスト名**も要求できる（`-run` は親試験を選ぶので、同じワークフローの選択に親の名前があることを `TestEveryRequiredNameIsSelectedByItsWorkflow` が検査する）。
+- `required` 領域が空のカタログ（0名）は拒否する——名前で何も要求しないとSKIPが緑に見える。
+- ランナーの `required=()` を読む行（`for name in "${required[@]}"` など）は手書きのまま。
