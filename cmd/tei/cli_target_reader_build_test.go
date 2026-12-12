@@ -109,14 +109,38 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 					t.Fatalf("manifest does not identify %s", name)
 				}
 			}
-			// No checkout-specific module files are needed to rebuild the
-			// published Reader. This uses the existing prepared module cache.
+			// Hand off only the published members, preserving their relative
+			// paths and checking their bytes independently. The receiving
+			// project is outside both the checkout and the publication.
+			received := t.TempDir()
+			for _, file := range manifest.Files {
+				content := readGenerationFile(t, dest, file.Path)
+				digest := sha256.Sum256(content)
+				if hex.EncodeToString(digest[:]) != file.SHA256 {
+					t.Fatalf("published member %s differs from its manifest", file.Path)
+				}
+				path := filepath.Join(received, filepath.FromSlash(file.Path))
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Rebuild without editing the module, using the prepared cache.
 			rebuilt := filepath.Join(t.TempDir(), "reader-rebuilt")
-			build := exec.Command("go", "build", "-trimpath", "-o", rebuilt, ".")
-			build.Dir = dest
+			build := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-o", rebuilt, ".")
+			build.Dir = received
 			build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
 			if output, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("rebuild the published Reader: %v\n%s", err, output)
+			}
+			for _, file := range manifest.Files {
+				content := readGenerationFile(t, received, file.Path)
+				digest := sha256.Sum256(content)
+				if hex.EncodeToString(digest[:]) != file.SHA256 {
+					t.Fatalf("rebuild changed the received member %s", file.Path)
+				}
 			}
 			for _, executable := range []string{binaryPath, rebuilt} {
 				info, err := buildinfo.ReadFile(executable)
