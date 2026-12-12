@@ -198,9 +198,18 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	// The row lock is the provider's: PostgreSQL has SELECT ... FOR UPDATE and
+	// SQLite does not. Where the provider cannot lock, the parent row is still
+	// required to exist, but concurrent saves of the same parent are only as
+	// serialised as that provider's own write locking makes them - a limit the
+	// provider states, not one this adapter hides.
+	lock := ""
+	if c.Dialect.PlaceholderStyle() == sqlgen.PlaceholderPositionalDollar {
+		lock = " FOR UPDATE"
+	}
 	var lockedParent int
 	err = tx.QueryRowContext(ctx,
-		fmt.Sprintf(`SELECT 1 FROM %s WHERE %s = %s FOR UPDATE`, parentMapping.Table, parentColumn, parentPlaceholder),
+		fmt.Sprintf(`SELECT 1 FROM %s WHERE %s = %s%s`, parentMapping.Table, parentColumn, parentPlaceholder, lock),
 		parentKey).Scan(&lockedParent)
 	if err == sql.ErrNoRows {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
