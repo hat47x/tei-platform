@@ -318,12 +318,13 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$",
       "tests": [
         "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
         "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
         "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
         "TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout",
+        "TestTheRowsInRealPostgresReachTheRealScreen",
         "TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost",
         "TestTheTwoDeclarationShapesCarryTheSameFields",
         "TestTheTwoDeclarationShapesReadTheSameDocument"
