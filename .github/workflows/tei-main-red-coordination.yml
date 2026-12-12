@@ -1,0 +1,78 @@
+name: TEI main 赤の調整窓口
+
+# main の `TEI PR・main 健全性確認` が赤くなったとき、直す担当を1箇所へ集める。
+# 根拠は `plan/NOW.md` の決まり5（mainで失敗している検査を、ほかの統合より先に
+# 直す。見つけた人が担当の課題へ知らせる）と、重複の実測を記録した #4450。
+#
+# このワークフローは判定も修正もしない。run の結果と、失敗した仕事の名前を
+# 単一の窓口 Issue へ記録するだけである。複数セッションが同じ main の赤を
+# 別々に直す重複を、窓口の1行で防ぐ。
+#
+# `tei-repository-health-ci.yml` は「Secretsや書込み権限を使わない」ことを
+# 保っているので、そこへ issues 権限を足さない。記録はこの別ワークフローが
+# 受け、PR の run は head_branch で落とす。
+#
+# 発火を増やさない方針（CONTRIBUTING.md）に対して、これは main への push ごとに
+# 1つの短い仕事だけを足す。手作業で重複した修正（#4450）より安い。
+
+on:
+  workflow_run:
+    workflows: ["TEI PR・main 健全性確認"]
+    types: [completed]
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: tei-main-red-coordination
+  cancel-in-progress: false
+
+jobs:
+  record:
+    if: github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record the outcome on the single coordination issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # 窓口 Issue は題名の ASCII 識別子 main-red-window で見つける。無ければ1回だけ作る。
+          # 検索語に記号を混ぜると GitHub のクエリ構文に食われるため、識別子だけで引く。
+          issue="$(gh issue list --repo "$REPO" --state open \
+              --search 'in:title main-red-window' \
+              --json number --jq '.[0].number')"
+          if [ -z "$issue" ] || [ "$issue" = "null" ]; then
+              body="$(printf '%s\n' \
+                  'main の `TEI PR・main 健全性確認` が赤くなったとき、直す担当をここへ書く窓口です。' \
+                  '' \
+                  '- 失敗時は、このワークフローが run・commit・失敗した仕事の名前を自動で追記します。' \
+                  '- 直す担当は、次の1行をこの Issue へ書いてください: `担当: <セッション名> / <branch または PR>`' \
+                  '- 同じ赤を別々に直さないこと（重複の実測は #4450）。main の復帰も自動で追記されます。' \
+                  '- 根拠: `plan/NOW.md` の決まり5、`CONTRIBUTING.md` の「統合後の片付け」。')"
+              issue_url="$(gh issue create --repo "$REPO" \
+                  --title 'main-red-window: main の赤の調整窓口' --body "$body")"
+              issue="$(basename "$issue_url")"
+          fi
+          short="$(printf '%s' "$HEAD_SHA" | cut -c1-8)"
+          if [ "$CONCLUSION" = "failure" ]; then
+              jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+                  --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')"
+              if [ -z "$jobs" ]; then
+                  jobs='(失敗した仕事の名前を取得できなかった)'
+              fi
+              printf 'main-red: run=%s commit=%s jobs=%s\n\n- run: %s\n- 失敗した仕事: %s\n- 直す担当は `担当: <セッション名> / <branch または PR>` をこの Issue へ1行で書く。\n' \
+                  "$RUN_ID" "$short" "$jobs" "$RUN_URL" "$jobs" \
+                  | gh issue comment "$issue" --repo "$REPO" --body-file -
+          else
+              printf 'main-green: commit=%s conclusion=%s run=%s\n\n- run: %s\n- main は復帰した。「担当」を書いたセッションは、ここへ完了を記録する。\n' \
+                  "$short" "$CONCLUSION" "$RUN_ID" "$RUN_URL" \
+                  | gh issue comment "$issue" --repo "$REPO" --body-file -
+          fi
