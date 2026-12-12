@@ -54,17 +54,24 @@ func TestParseDialogueAnswersKeepsOrderAndRefusesDuplicates(t *testing.T) {
 	}
 }
 
-// TestOperationDialogueSessionRefusesAnUnsupportedChannel keeps the session from
-// collecting values for something that cannot be sent.
-func TestOperationDialogueSessionRefusesAnUnsupportedChannel(t *testing.T) {
+// TestOperationDialogueSessionRefusesAnUndirectableOperation keeps the session
+// from collecting values for something that cannot be sent.
+//
+// The reference workspace's save_collection identity is ambiguous (two
+// capabilities accept the same detail set), so #8095 S-8095-ID1 derives no
+// operation for it and the session refuses before the channel question is
+// reached. The earlier form of this test expected the voice channel's refusal;
+// that refusal still exists in the derivation, but this workspace no longer
+// derives the operation it would have applied to.
+func TestOperationDialogueSessionRefusesAnUndirectableOperation(t *testing.T) {
 	err := runOperationDialogueSessionCommand(
 		"../../reference/model-driven-pattern/workspace", "roster",
 		"roster.save_collection.school.course", "voice", nil, "json", "")
 	if err == nil {
-		t.Fatal("an unsupported channel produced a session")
+		t.Fatal("an underivable operation produced a session")
 	}
-	if !strings.Contains(err.Error(), "cannot supply") {
-		t.Fatalf("error %q does not say why the channel cannot drive the operation", err)
+	if !strings.Contains(err.Error(), "is not derived") {
+		t.Fatalf("error %q does not say why the operation cannot be driven", err)
 	}
 }
 
