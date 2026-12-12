@@ -343,7 +343,7 @@ func TestConditionalStrictDayComparison(t *testing.T) {
 					t.Fatal(err)
 				}
 				source := &dateSource{dates: map[core.CanonicalID]validationeval.DateReading{
-					rule.Attribute: dateReading(value),
+					rule.Attribute:                  dateReading(value),
 					"sales.order_line.deadline_at": dateReading(cutoff),
 				}}
 				got, err := validationeval.Decide(rule, source, validationeval.Operators{
