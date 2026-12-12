@@ -1,0 +1,255 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.operations.standard-recipes/v0",
+    "effect": "read-only",
+    "worldFingerprint": "sha256:7de9b061db0610de1c3dff4527f2389ea002492bd8da6d9549c18a8413a0391e",
+    "modelRevision": "sha256:3f24712ebdf7718f77807ab7fd822fb2e590a1ca51d81e51a2d4f9c4242dc6ec",
+    "rule": {
+      "id": "tei.operations.standard-recipes",
+      "version": "v7",
+      "fingerprint": "sha256:0dd81b63f6c9efe4bdea4d0a1b78145ba3a97252ca2cb95b2dd720f3b1f62ef3"
+    },
+    "compositions": [
+      {
+        "application": "order_entry",
+        "data": "sales.order",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.sales.order",
+          "order_entry.read.sales.order",
+          "order_entry.create.sales.order",
+          "order_entry.update.sales.order"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.recent_orders",
+            "kind": "browse",
+            "via": "data",
+            "subject": "sales.order"
+          },
+          {
+            "pattern": "order_entry.order_record",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.order"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "list",
+            "pattern": "order_entry.recent_orders"
+          },
+          {
+            "kind": "read",
+            "pattern": "order_entry.order_record"
+          }
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.order"
+      },
+      {
+        "application": "order_entry",
+        "data": "sales.order_line",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.sales.order_line",
+          "order_entry.read.sales.order_line",
+          "order_entry.create.sales.order_line",
+          "order_entry.update.sales.order_line"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.order_lines",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "sales.order_line"
+          },
+          {
+            "pattern": "order_entry.order_lines_from_day",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "sales.order_line"
+          }
+        ],
+        "replacements": [],
+        "conflicts": [
+          {
+            "kind": "list",
+            "detail": "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one"
+          },
+          {
+            "kind": "read",
+            "detail": "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.order_line"
+      }
+    ],
+    "unreached": [
+      {
+        "application": "order_entry",
+        "pattern": "order_entry.submit_order",
+        "kind": "command",
+        "subject": "sales.order.submit",
+        "reason": "capability-without-effect",
+        "detail": "capability sales.order.submit declares no effect on a data, so no derived operation can stand beside it",
+        "next": {
+          "kind": "effect",
+          "subject": "sales.order.submit",
+          "elements": [
+            "sales.order"
+          ],
+          "where": "sales",
+          "detail": "declares what sales.order.submit intends to change, which lets the command pattern bind to the derived write operation",
+          "basis": "the capability sales.order.submit declares no effect; a command pattern names it"
+        }
+      },
+      {
+        "application": "order_entry",
+        "pattern": "order_entry.customer_reference",
+        "kind": "reference",
+        "subject": "customer.customer",
+        "reason": "no-persistence",
+        "detail": "the data customer.customer is named by this declaration but has no persistence mapping reachable through the application's database aliases",
+        "next": {
+          "kind": "persistence",
+          "subject": "customer.customer",
+          "elements": [
+            "customer.customer",
+            "master_data"
+          ],
+          "where": "master_data",
+          "detail": "adds the persistence mapping for customer.customer, which turns its unreached declarations into a usable composition with list and read",
+          "basis": "the declaration names customer.customer; no persistence mapping for it is reachable through the application's database aliases"
+        }
+      },
+      {
+        "application": "order_entry",
+        "pattern": "order_entry.orphan_reference",
+        "kind": "reference",
+        "subject": "sales.order.missing_relation",
+        "reason": "relation-unresolved",
+        "detail": "relation sales.order.missing_relation has no declared target in this Workspace",
+        "next": {
+          "kind": "relation",
+          "subject": "sales.order.missing_relation",
+          "detail": "declares the relation sales.order.missing_relation and its target data, which lets the pattern read through to a derived operation",
+          "basis": "the declaration names relation sales.order.missing_relation, which no data in this Workspace declares"
+        }
+      },
+      {
+        "application": "repair_intake",
+        "pattern": "repair_intake.customer_reference",
+        "kind": "reference",
+        "subject": "customer.customer",
+        "reason": "no-persistence",
+        "detail": "the data customer.customer is named by this declaration but has no persistence mapping reachable through the application's database aliases",
+        "next": {
+          "kind": "persistence",
+          "subject": "customer.customer",
+          "elements": [
+            "customer.customer",
+            "master_data"
+          ],
+          "where": "master_data",
+          "detail": "adds the persistence mapping for customer.customer, which turns its unreached declarations into a usable composition with list and read",
+          "basis": "the declaration names customer.customer; no persistence mapping for it is reachable through the application's database aliases"
+        }
+      }
+    ],
+    "proposals": [
+      {
+        "kind": "persistence",
+        "subject": "customer.customer",
+        "where": "master_data",
+        "elements": [
+          "customer.customer",
+          "master_data"
+        ],
+        "clears": [
+          "order_entry/order_entry.customer_reference",
+          "repair_intake/repair_intake.customer_reference"
+        ],
+        "applications": [
+          "order_entry",
+          "repair_intake"
+        ],
+        "rank": 1,
+        "detail": "adds the persistence mapping for customer.customer, which turns its unreached declarations into a usable composition with list and read",
+        "basis": "ranked by coverage: this declaration reaches 2 unreached declaration(s) in 2 application(s). The counts cover every application in this Workspace. The order is how much each declaration reaches in this report, not which work matters first; that is the Owner's judgement"
+      },
+      {
+        "kind": "effect",
+        "subject": "sales.order.submit",
+        "where": "sales",
+        "elements": [
+          "sales.order"
+        ],
+        "clears": [
+          "order_entry/order_entry.submit_order"
+        ],
+        "applications": [
+          "order_entry"
+        ],
+        "rank": 2,
+        "detail": "declares what sales.order.submit intends to change, which lets the command pattern bind to the derived write operation",
+        "basis": "ranked by coverage: this declaration reaches 1 unreached declaration(s) in 1 application(s). The counts cover every application in this Workspace. The order is how much each declaration reaches in this report, not which work matters first; that is the Owner's judgement"
+      },
+      {
+        "kind": "relation",
+        "subject": "sales.order.missing_relation",
+        "clears": [
+          "order_entry/order_entry.orphan_reference"
+        ],
+        "applications": [
+          "order_entry"
+        ],
+        "rank": 3,
+        "detail": "declares the relation sales.order.missing_relation and its target data, which lets the pattern read through to a derived operation",
+        "basis": "ranked by coverage: this declaration reaches 1 unreached declaration(s) in 1 application(s). The counts cover every application in this Workspace. The order is how much each declaration reaches in this report, not which work matters first; that is the Owner's judgement"
+      }
+    ],
+    "summary": {
+      "applications": 2,
+      "compositions": 2,
+      "usable": 2,
+      "partial": 0,
+      "blocked": 0,
+      "unreached": 4,
+      "proposals": 3,
+      "undeclared": 0,
+      "declared": 2,
+      "operations": 8,
+      "gaps": 0,
+      "replacements": 2,
+      "conflicts": 2,
+      "maxOperationsPerData": 4
+    },
+    "authorityLimits": [
+      "composition-status-is-a-derived-read-only-projection",
+      "composition-status-is-not-execution-authority",
+      "declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+      "a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+      "a-conflict-is-reported-and-never-resolved-by-this-projection",
+      "a-missing-declaration-is-reported-and-never-invented",
+      "next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+      "an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong"
+    ]
+  }
+}

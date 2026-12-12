@@ -47,6 +47,24 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 
 **`unreached` は宣言の誤りを判定しない。** 効果を持たない `command` やpersistence mappingの無い `reference` は宣言の**状態**であり、本投影はその状態が機能導出に届かないことを理由付きで述べるだけである。理由は宣言の読みから決まり、`detail` にその読みを書く。並べられた宣言は `declarations` に、並べられなかった宣言は `unreached` に入り、**黙って消える宣言は無い**。
 
+#### 実在の Workspace での語彙の現れ方（2026-12-12 実測）
+
+上の2つの語彙は閉じた語彙である。**閉じていることと、実在の Workspace がその語を出すことは別**なので、shipped の実 Workspace と、`reference/workspace` の写しへの最小の宣言変更で測った結果を書く（生データと条件は[実測の記録](../evidence/RECIPES_VOCABULARY_COVERAGE_2026-12-12/README.md)）。
+
+| 語彙 | shipped の実 Workspace で観測 | 実宣言から届く条件 |
+| --- | --- | --- |
+| `usable` | **観測する**（`reference/workspace`・手順書の作業領域のほか、`stock-ledger`・`shop-catalog`・`xtea-lowcode`・`regulation-governance`） | Persistence mapping から `list` と `read` が導出される |
+| `partial` | **観測しない** | **届く**: データベース別名を `access write`（書き込み専用）にすると `list` の導出が止まり、書き込み側（または主キーの無い mapping では `read` のみ）の組が `partial` になる |
+| `blocked` | **観測しない** | **実宣言からの到達は確認できていない**。組は必ず Persistence mapping から作られ、mapping は読み・書きのどちらかの操作を導出するため、操作ゼロの組を実宣言で作れない（shipped の全組が1操作以上を導出することを `TestStandardRecipesEveryShippedCompositionDerivesAnOperation` が固定する） |
+| `relation-unresolved` | **観測しない** | **届く**: `reference` pattern が存在しない Relation を名指す |
+| `capability-without-effect` | **観測する**（`reference/workspace`） | `command` の Capability が効果を宣言しない |
+| `no-persistence` | **観測する**（`reference/workspace`・`regulation-governance`・`first-capability-effect`） | 宣言が名指した Data への mapping が無い |
+| `missing-semantics` | **観測しない**（`unreached` の理由としては） | **届かない**: 必須の対象を名指さない宣言・Workspace に無い Data を名指す宣言は、ローダーが `WORKSPACE_LOAD_FAILED` で拒否するため、規則が見る前に止まる。**構成の `gaps` の理由としては届く**（主キーの無い mapping で `read:missing-semantics`） |
+| `unsupported-kind` | **観測しない** | **届かない**: ローダーの Pattern kind の語彙が本規則の読む五種類と同じで、語彙外の Kind は `WORKSPACE_LOAD_FAILED` で拒否される |
+
+**この表が語彙の当否を決めない。** `missing-semantics`・`unsupported-kind`・`blocked` を語彙から外すかは設計の判断である。投影は合成の World を直接受けられるため、これらは API 契約として閉じたまま保ち得る。ここに書いたのは、**読み込み可能な実 Workspace の経路でどの語が現れるか**という事実だけである。`
+
+
 ## 3. 何を導出し、何を導出しないか
 
 ### 3.1 操作は再導出しない
@@ -179,7 +197,7 @@ v5までは `basis` が被覆の数だけを述べていたため、絞った報
 | 期待 | 何を固定するか |
 | --- | --- |
 | Dataごとの操作種別 | 操作面の部分集合であること、順序が安定すること |
-| `state` | `list`+`read` の有無だけで決まること（`sales.note` は `partial`） |
+| `state` | `list`+`read` の有無だけで決まること（`sales.note` は `partial`）。**実在の宣言から `partial` に届くこと**は `TestStandardRecipesPartialIsReachableView` が固定する（`access write` の別名で `list` の導出が止まる） |
 | `nextStep` | 報告順ではなく操作種別順で選ばれること、`gaps` の要素と同一であること |
 | `declarations` | `data`/`relation`/`capability` の三経路と `subject`、効果なし `command` が付かないこと |
 | `replacements` / `conflicts` | 操作面の置換・衝突を写すこと、置換が導出操作を消さないこと、衝突時にどちらも適用しないこと |
