@@ -552,7 +552,7 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 | --- | --- |
 | `plugin-resolve` | **`ok: true`、4プラグインを解決。** **能力要求の曖昧を拒否しません。** |
 | `plugin-candidate-set` | **`ambiguous: true`、`ambiguousRequirements: ['editor-intelligence editor.sqlglot']`。** |
-| `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **`-package` に渡したパッケージが依存を宣言しないため。** |
+| `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **私は `examples/first-plugin` のパッケージで実測し、これらが `closure` の下に在ることを確認しました**（**トップの鍵は `schemaVersion`・`package`・`closure` で、`closure.complete: true`・`closure.nodes: []`・`closure.direct: 0`・`closure.transitive: 0`・`closure.missing: []`**）。**`-package` に渡したパッケージが依存を宣言しないためです。** |
 
 **つまり `plugin-resolve` は「選ぶ」入口であり、曖昧なままでも歩き続けます。** **`plugin-candidate-set` は「選ぶ前」を見る入口であり、そこで初めて曖昧が現れます。** **同じ能力要求でも、どの入口に聞くかで答えが変わります。**
 
