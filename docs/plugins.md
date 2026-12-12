@@ -560,7 +560,7 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 
 | 入口 | 実測 |
 | --- | --- |
-| `plugin-resolve` | **`ok: true`、4プラグインを解決。** **能力要求の曖昧を拒否しません。** |
+| `plugin-resolve` | **同じ最新版の提供元が2つある場合は拒否します**: **`ok: false`・`PLUGIN_RESOLVE_FAILED`**、メッセージは `plugin <要求したプラグイン> requires capability ...: plugin <候補のID> version <版> is declared more than once`**（**`PLUGIN_RESOLVE_DUPLICATE_PLUGIN_VERSION`**）。**版が違えば新しい版が勝ち、`ok: true` で解決します**（**私は 1.0.0 と 2.0.0 の提供元で実測し、`plugin tei.cap.needy@1.0.0`・`plugin tei.editor.beta@2.0.0`・`plugin tei.memo.store@1.0.0` の3件を解決しました**）。 |
 | `plugin-candidate-set` | **`ambiguous: true`、`ambiguousRequirements: ['editor-intelligence editor.sqlglot']`。** |
 | `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **私は `examples/first-plugin` のパッケージで実測し、これらが `closure` の下に在ることを確認しました**（**トップの鍵は `schemaVersion`・`package`・`closure` で、`closure.complete: true`・`closure.nodes: []`・`closure.direct: 0`・`closure.transitive: 0`・`closure.missing: []`**）。**`-package` に渡したパッケージが依存を宣言しないためです。** |
 
@@ -577,7 +577,7 @@ requirements = [{
 ambiguousRequirements = ["editor-intelligence editor.sqlglot"]
 ```
 
-**つまり `plugin-resolve` は「選ぶ」入口であり、曖昧なままでも歩き続けます。** **`plugin-candidate-set` は「選ぶ前」を見る入口であり、そこで初めて曖昧が現れます。** **同じ能力要求でも、どの入口に聞くかで答えが変わります。**
+**つまり `plugin-resolve` は「選ぶ」入口です。****選ぶ規則は「環境が名指した実装 → 新しい版」の順で、同じ最新版の候補が2つ残るときだけ拒否します**（**実装 `internal/plugin/capability_resolve.go:57-62`**）。**`plugin-candidate-set` は「選ぶ前」を見る入口であり、同じ版の候補が2つあることを `ambiguous: true` で見せます。** **同じ能力要求でも、どの入口に聞くかで答えが変わります。**
 
 **そして `database-provider` では別の検査が先に止めます。** **私は2つのプラグインが同じ `database-provider database.memo` を提供する Workspace で実測し、`DATABASE_PROVIDER_PLUGIN_AMBIGUOUS: environment development instance memo_core.dev provider postgres is provided by 2 resolved plugins` で止まることを確認しました。** **つまり能力の重複は、能力の解決より前に環境の束縛検査が捕まえる場合があります。**
 
