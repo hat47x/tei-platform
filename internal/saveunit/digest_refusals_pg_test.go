@@ -72,3 +72,38 @@ func TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize(t *testing.T) 
 		t.Fatalf("the refusal does not name SAVE_PG_DIGEST_VALUE: %v", err)
 	}
 }
+
+// TestAnExtraPhysicalColumnDoesNotReachTheDigest fixes the "physical column
+// order / surplus columns" expectation of the #8359 review addendum: the digest
+// reads the DECLARED attributes only, so a column the model does not declare
+// cannot change the value an entry computes. Two entrances that agree only
+// because they both read the same wrong column set would fail this.
+func TestAnExtraPhysicalColumnDoesNotReachTheDigest(t *testing.T) {
+	db, _, _, store := canonicalizationFixture(t)
+	ctx := context.Background()
+
+	ref := saveunit.DetailSetRef{
+		Relation:  "school.course.enrollments",
+		Target:    "school.enrollment",
+		Parent:    "school.course",
+		ParentKey: "course_id=1",
+	}
+	before, err := store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("read the digest: %v", err)
+	}
+	// A physical column arrives that the persistence mapping does not declare.
+	if _, err := db.ExecContext(ctx, `ALTER TABLE public.canon_enrollments ADD COLUMN observer_note text`); err != nil {
+		t.Fatalf("add a physical column: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE public.canon_enrollments SET observer_note = 'x' WHERE enrollment_id = 11`); err != nil {
+		t.Fatalf("fill the physical column: %v", err)
+	}
+	after, err := store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("read the digest after the physical column arrived: %v", err)
+	}
+	if after != before {
+		t.Fatalf("an undeclared physical column changed the digest: %s -> %s", before, after)
+	}
+}
