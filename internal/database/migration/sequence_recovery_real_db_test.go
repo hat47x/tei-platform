@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/database/migration"
@@ -64,11 +65,32 @@ func TestDeclaredSequenceCanResumeAfterFailedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// This test driver models the generated command's requested contract. The
-	// transaction boundary and read-back checks are the real PostgreSQL paths.
-	first, err := runDeclaredSequence(ctx, db, dsn, physicalName, versions)
+	desired := physical.SchemaSnapshot{Database: instance.Definition, Tables: []physical.Table{{
+		Schema: "public", Name: "sequence_probe", PrimaryKey: []string{"id"},
+		Columns: []physical.Column{
+			{Name: "id", PhysicalType: "pg_catalog.int8", Ordinal: 1},
+			{Name: "status", PhysicalType: "pg_catalog.varchar", Ordinal: 2},
+			{Name: "note", PhysicalType: "pg_catalog.varchar", Nullable: true, Ordinal: 3},
+		},
+	}}}
+
+	run := func(allowed ...string) (migration.DeclaredSequenceResult, error) {
+		return migration.ApplyDeclaredSequence(ctx, db, dsn, physicalName, migration.DeclaredRun{
+			Declarations: versions, Desired: desired, AllowDestructive: allowed, ExclusiveBootstrap: true,
+		})
+	}
 	wantFirst := []string{"20261212_701", "20261212_702"}
-	if err == nil || first.failed != "20261212_703" || !reflect.DeepEqual(first.applied, wantFirst) {
+	shared, sharedDSN := historyTestDBWithDSN(t)
+	sharedRun, err := migration.ApplyDeclaredSequence(ctx, shared, sharedDSN, currentDatabaseName(t, shared), migration.DeclaredRun{
+		Declarations: versions, Desired: desired,
+	})
+	if !errors.Is(err, migration.ErrDeclarationRefused) || sharedRun.Failed != versions[2].ID || !reflect.DeepEqual(sharedRun.Applied, wantFirst) {
+		t.Fatalf("shared bootstrap must require consent after the first commit: %+v, %v", sharedRun, err)
+	}
+
+	first, err := run()
+	var violation *pgconn.PgError
+	if !errors.As(err, &violation) || violation.Code != "23502" || first.Failed != "20261212_703" || !reflect.DeepEqual(first.Applied, wantFirst) {
 		t.Fatalf("first run: %+v, %v", first, err)
 	}
 	var rolledBack bool
@@ -83,15 +105,25 @@ func TestDeclaredSequenceCanResumeAfterFailedVersion(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE public.sequence_probe SET status='ready' WHERE id=1001"); err != nil {
 		t.Fatal(err)
 	}
-	second, err := runDeclaredSequence(ctx, db, dsn, physicalName, versions)
-	if err != nil || !reflect.DeepEqual(second.skipped, wantFirst) ||
-		!reflect.DeepEqual(second.applied, []string{"20261212_703"}) {
+	refused, err := run()
+	if !errors.Is(err, migration.ErrDeclarationRefused) || refused.Failed != versions[2].ID || !reflect.DeepEqual(refused.Skipped, wantFirst) {
+		t.Fatalf("retry without fresh consent: %+v, %v", refused, err)
+	}
+	second, err := run(versions[2].ID)
+	if err != nil || !reflect.DeepEqual(second.Skipped, wantFirst) ||
+		!reflect.DeepEqual(second.Applied, []string{"20261212_703"}) {
 		t.Fatalf("second run: %+v, %v", second, err)
 	}
-	third, err := runDeclaredSequence(ctx, db, dsn, physicalName, versions)
-	if err != nil || len(third.applied) != 0 ||
-		!reflect.DeepEqual(third.skipped, []string{"20261212_701", "20261212_702", "20261212_703"}) {
+	third, err := run()
+	if err != nil || len(third.Applied) != 0 ||
+		!reflect.DeepEqual(third.Skipped, []string{"20261212_701", "20261212_702", "20261212_703"}) {
 		t.Fatalf("third run: %+v, %v", third, err)
+	}
+
+	wrong := physical.SchemaSnapshot{Database: instance.Definition}
+	checked, err := migration.ApplyDeclaredSequence(ctx, db, dsn, physicalName, migration.DeclaredRun{Declarations: versions, Desired: wrong})
+	if err == nil || checked.Failed != "" || len(checked.Skipped) != 3 {
+		t.Fatalf("schema mismatch after confirmed commits: %+v, %v", checked, err)
 	}
 
 	var preserved bool
@@ -105,58 +137,22 @@ func TestDeclaredSequenceCanResumeAfterFailedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desired := physical.SchemaSnapshot{Database: instance.Definition, Tables: []physical.Table{{
-		Schema: "public", Name: "sequence_probe", PrimaryKey: []string{"id"},
-		Columns: []physical.Column{
-			{Name: "id", PhysicalType: "pg_catalog.int8", Ordinal: 1},
-			{Name: "status", PhysicalType: "pg_catalog.varchar", Ordinal: 2},
-			{Name: "note", PhysicalType: "pg_catalog.varchar", Nullable: true, Ordinal: 3},
-		},
-	}}}
 	diff, err := migration.CompareApplicationSchema(desired, actual, environment.ProviderPostgres)
 	if err != nil || len(diff.Changes) != 0 || len(diff.Undeclared) != 0 || len(diff.Unresolved) != 0 {
 		t.Fatalf("the resumed run did not reach the expected application schema: %+v, %v", diff, err)
 	}
-}
 
-type declaredSequenceRun struct {
-	applied []string
-	skipped []string
-	failed  string
-}
-
-func runDeclaredSequence(ctx context.Context, db *sql.DB, dsn, physicalName string, versions []migration.Definition) (declaredSequenceRun, error) {
-	var run declaredSequenceRun
-	history, err := migration.ReadHistoryFromDatabase(ctx, db, versions[0].Database)
-	if err != nil {
-		return run, err
+	// A pending version must not run before detecting an undeclared later row.
+	pending := version("20261212_700", "", migration.StepSchema, "CREATE TABLE public.unexpected(id bigint)")
+	incomplete := []migration.Definition{pending, versions[0], versions[1]}
+	rejected, err := migration.ApplyDeclaredSequence(ctx, db, dsn, physicalName, migration.DeclaredRun{Declarations: incomplete, Desired: desired})
+	if !errors.Is(err, migration.ErrDeclarationRefused) || len(rejected.Applied) != 0 {
+		t.Fatalf("undeclared history: %+v, %v", rejected, err)
 	}
-	comparison, err := migration.CompareHistory(versions[0].Database, versions, history)
-	if err != nil {
-		return run, err
+	var untouched bool
+	if err := db.QueryRowContext(ctx, "SELECT to_regclass('public.unexpected') IS NULL AND count(*)=3 FROM public.tei_migration_history").Scan(&untouched); err != nil || !untouched {
+		t.Fatalf("wrote before checking the entire history: %v", err)
 	}
-	for _, entry := range comparison.Entries {
-		switch {
-		case entry.State == migration.RepoPending:
-		case entry.State == migration.RepoApplied && entry.AppliedChecksum != "" && entry.AppliedChecksum == entry.RepositoryChecksum:
-		default:
-			return run, fmt.Errorf("cannot proceed with history for %s in state %s", entry.ID, entry.State)
-		}
-	}
-	for _, version := range versions {
-		policy := migration.DeclaredApplyPolicy{AllowDestructive: version.ID == "20261212_703"}
-		if err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, version, versions, db, dsn, physicalName, policy); err != nil {
-			var already *migration.DeclarationAlreadyAppliedError
-			if errors.As(err, &already) {
-				run.skipped = append(run.skipped, version.ID)
-				continue
-			}
-			run.failed = version.ID
-			return run, err
-		}
-		run.applied = append(run.applied, version.ID)
-	}
-	return run, nil
 }
 
 func TestDeclaredConcurrentApplyObservesCommittedVersionUnderLock(t *testing.T) {
