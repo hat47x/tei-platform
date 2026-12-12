@@ -24,14 +24,14 @@ const DBCallablesSchemaVersion = "tei.cli.db-callables/v0"
 // discovery entry, not an accepted realization: reusing it still needs an
 // explicit declaration with inputs and result mapping.
 type dbCallableAsset struct {
-	Schema        string `json:"schema"`
-	Name          string `json:"name"`
-	Identity      string `json:"identity"`
-	Kind          string `json:"kind"`
-	Arguments     string `json:"arguments"`
-	Result        string `json:"result"`
-	Volatility    string `json:"volatility"`
-	ReturnsRowset bool   `json:"returnsRowset"`
+	Schema         string                              `json:"schema"`
+	Name           string                              `json:"name"`
+	Identity       string                              `json:"identity"`
+	Kind           string                              `json:"kind"`
+	Arguments      string                              `json:"arguments"`
+	Result         string                              `json:"result"`
+	Volatility     string                              `json:"volatility"`
+	ReturnsRowset  bool                                `json:"returnsRowset"`
 	InputSignature *operations.DBCatalogInputSignature `json:"inputSignature,omitempty"`
 	// DeclarableForm is the realization form a declaration would use. A
 	// procedure is declarable as the stored-procedure form, which this binary
