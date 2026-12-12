@@ -27,10 +27,7 @@ package standardadapter
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -39,6 +36,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
@@ -565,42 +563,69 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 	if err != nil {
 		return "", err
 	}
-	query := fmt.Sprintf(`SELECT * FROM %s WHERE %s = %s ORDER BY %s`, detail.Table, detailColumn, placeholder, detailColumn)
+	// The canonical digest is one definition shared with the generic save unit
+	// (#8359): declared attributes only (never SELECT * and never the database's
+	// row text), explicit expressions (a decimal is read as its exact text so
+	// the provider cannot round it), and the declared identifier key for the
+	// order.
+	columns := make([]detaildigest.Column, 0, len(detail.Columns))
+	selects := make([]string, 0, len(detail.Columns))
+	for _, column := range detail.Columns {
+		columns = append(columns, detaildigest.Column{
+			Attribute: string(column.Attribute),
+			Storage:   column.Storage,
+			Precision: column.Precision,
+			Scale:     column.Scale,
+		})
+		if column.Storage == persistence.StorageDecimal {
+			selects = append(selects, column.Column+"::text")
+			continue
+		}
+		selects = append(selects, column.Column)
+	}
+	order := make([]string, 0, len(detail.PrimaryKey))
+	for _, attribute := range detail.PrimaryKey {
+		column, ok := columnForAttribute(detail, attribute)
+		if !ok {
+			return "", fmt.Errorf("the detail mapping %s has no column for its primary key attribute %s, so the rows have no declared order", detail.ID, attribute)
+		}
+		order = append(order, column)
+	}
+	if len(order) == 0 {
+		return "", fmt.Errorf("the detail mapping %s declares no primary key, so the rows have no declared order", detail.ID)
+	}
+	query := fmt.Sprintf(`SELECT %s FROM %s WHERE %s = %s ORDER BY %s`,
+		strings.Join(selects, ", "), detail.Table, detailColumn, placeholder, strings.Join(order, ", "))
 	rows, err := tx.QueryContext(ctx, query, parentKey)
 	if err != nil {
 		return "", fmt.Errorf("read the stored detail set: %w", err)
 	}
 	defer rows.Close()
-	names, err := rows.Columns()
-	if err != nil {
-		return "", fmt.Errorf("read the detail columns: %w", err)
-	}
-	digest := sha256.New()
-	index := 0
+
+	var digestRows []detaildigest.Row
 	for rows.Next() {
-		values := make([]any, len(names))
-		ptrs := make([]any, len(names))
-		for i := range values {
-			ptrs[i] = &values[i]
+		raw := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range raw {
+			pointers[i] = &raw[i]
 		}
-		if err := rows.Scan(ptrs...); err != nil {
+		if err := rows.Scan(pointers...); err != nil {
 			return "", fmt.Errorf("read a detail row: %w", err)
 		}
-		row := map[string]any{}
-		for i, name := range names {
-			row[name] = values[i]
+		row := make(detaildigest.Row, len(columns))
+		for i, column := range columns {
+			canonical, err := detaildigest.CanonicalValue(column, raw[i])
+			if err != nil {
+				return "", err
+			}
+			row[i] = canonical
 		}
-		encoded, err := json.Marshal(row)
-		if err != nil {
-			return "", fmt.Errorf("encode a detail row: %w", err)
-		}
-		fmt.Fprintf(digest, "%d:%s\n", index, encoded)
-		index++
+		digestRows = append(digestRows, row)
 	}
 	if err := rows.Err(); err != nil {
 		return "", fmt.Errorf("read the detail rows: %w", err)
 	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
+	return detaildigest.Of(columns, digestRows)
 }
 
 // replaceDetailSet deletes the stored detail rows and inserts the caller's

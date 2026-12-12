@@ -5,6 +5,24 @@
 - 前提: [汎用保存機構](../../internal/saveunit/README.md)（`SaveUnit`／`EntityChange`／`RelationChange`）、[宣言効果の実PostgreSQL適用](../../internal/command/postgres_store.go)（`PostgresDataExecutor`）
 - この文書の役割: 親子（見出し＋明細）を一つの保存単位として実DBへ適用するために、**呼び出し側が明細行をどう渡すか**の型を決める。実装はしない。
 
+## 節の索引
+
+- [1. 現在できないこと（2026-12-07 時点の main で確認）](#1-現在できないこと2026-12-07-時点の-main-で確認)
+- [2. 決めること・決めないこと](#2-決めること決めないこと)
+- [3. 明細行の受け渡し形式の候補](#3-明細行の受け渡し形式の候補)
+- [4. 明細行の適用の意味（全置換か差分か）](#4-明細行の適用の意味全置換か差分か)
+- [5. 明細行の削除の表現](#5-明細行の削除の表現)
+- [6. Owner判断が要る点](#6-owner判断が要る点)
+- [7. 停止条件](#7-停止条件)
+- [8. 検収の条件（実装するとき）](#8-検収の条件実装するとき)
+- [9. 実装の現在地（2026-12-08 実測）](#9-実装の現在地2026-12-08-実測)
+- [10. 受領表（receipt journal）の運用手順](#10-受領表receipt-journalの運用手順)
+- [11. ダイジェストの限界と、どの守りが必要かの判断材料](#11-ダイジェストの限界とどの守りが必要かの判断材料)
+- [12. CLI 経路の構造欠落 — 3つの選択肢の影響見積り（実装しない・Owner が選ぶため）](#12-cli-経路の構造欠落--3つの選択肢の影響見積り実装しないowner-が選ぶため)
+- [13. ダイジェストの READ 半分と WRITE 半分は同じ正準化を返すか（実測した不一致）](#13-ダイジェストの-read-半分と-write-半分は同じ正準化を返すか実測した不一致)
+- [14. #8095 の Owner 代行提案（P-8095-1）に対する実測の追随](#14-8095-の-owner-代行提案p-8095-1に対する実測の追随)
+- [15. 2026-12-12 の Owner 判断と、本ブランチの実装の向き](#15-2026-12-12-の-owner-判断と本ブランチの実装の向き)
+
 ## 1. 現在できないこと（2026-12-07 時点の main で確認）
 
 `command.Request.Inputs` は `map[string]string` であり、**一つの Data の属性値しか表現できない**。見出し1件と明細N行を一つの保存単位で渡す入口が無い。
@@ -236,3 +254,13 @@ P-8095-1 の「残る判断」にあった (ii)「`data` を持つ能力の契�
 3. **ただし pattern がその入力を束縛できない。** `record` pattern の `interaction` に `item sales.order.lines` を書くと `UNKNOWN_APPLICATION_PATTERN_INTERACTION_ITEM`（item は属性でなければならない）、`input lines sales.order.lines` を書くと `APPLICATION_PATTERN_INTERACTION_COMMAND_INPUT_DATA_MISMATCH` と `UNKNOWN_APPLICATION_PATTERN_INTERACTION_COMMAND_BINDING_ATTRIBUTE` で拒否される。`header-detail` は `command` を拒否する（§12）。したがって **能力宣言側の材料は在るが、pattern 側に束縛の形が無い**。
 
 結論として、`-execute` の入口を開くには **(a) 能力の明細入力を pattern が束縛できる形（新しい interaction 項目か、関係/Data を取る束縛）** か **(b) 計画入口が `header-detail` を受けけること** のどちらかが要る。どちらも**宣言の意味を広げる変更**であり、Owner 判断に属する。本稿は測って記録するだけで、実装していない。
+
+## 15. 2026-12-12 の Owner 判断と、本ブランチの実装の向き
+
+#8095・#8096・#8359 の判断（いずれも route:implementer / state:ready）を、本稿の記述に上書きするかたちで記録する。
+
+- **実行器は一つ**: save_collection は main の `standardadapter.CollectionAdapter` で実行する。CLI も Studio と同じ経路（操作契約 `DetailSet` → `CollectionAdapter`）を使い、表示 pattern（`BuildCommandPlan`）は通さない。書き込みの組み立ては `cmd/tei-studio/write_composition.go` を共有の場所へ移し、両 CLI が同じものを使う。明細の形は**集合の置き換え**で、行ごとの `_kind` は使わない。本稿 §3〜§8 が検討した「行ごとの差分・明示削除」の入力型（`Request.Rows`）は main へ入れず、**実測の記録として branch に残す**。
+- **digest の正準化は一つ**: `internal/detaildigest` に置き、`CollectionAdapter` と `saveunit` の両方が呼ぶ（§13 の不一致はこれで解消した。実測で両者が同じ値を返すことを確認済み）。
+- **受領の記録は効果と同じトランザクション**: commit 後の別書込みと `SAVE_RECEIPT_FAILED` の窓を作らない。表名は生成アプリの起動時設定から受け取り、モデル・環境宣言・Host 構成からは導かない。保持は下限のみを文書化し、`found=偽` は `unknown` という境界は残す。
+
+§9〜§12 は「判断前の現在地と見積り」として履歴に残す。§13.1 の利用条件（READ と WRITE を同じ対に揃える）は、正準化が一つになったため**もう不要**である（全部の組み合わせが成立する）。

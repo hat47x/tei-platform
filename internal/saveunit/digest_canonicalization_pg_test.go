@@ -120,21 +120,23 @@ type irSemanticWorld struct{ world ir.World }
 
 func (w irSemanticWorld) Semantics() []semantic.Namespace { return w.world.Semantics }
 
-// TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet measures the
-// two digest canonicalizations against the SAME real detail set, and fixes the
-// divergence that issue #8359 asks the Owner to resolve.
-//
-// The read half (standardadapter.CollectionAdapter.StoredDigest, the resolver
-// the Studio digest entrance delegates to) and the write half
+// TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet fixes the state
+// after the Owner decision of 2026-12-12 (#8359, option 1): the read half
+// (standardadapter.CollectionAdapter.StoredDigest, the resolver the Studio
+// digest entrance delegates to) and the write half
 // (saveunit.PostgresStore.DetailDigest, what the Saver compares inside its
-// transaction) both SHA-256 the stored detail rows. This test shows each half
-// is stable across repeated reads and that their values differ, so a digest
-// read through one half cannot be stated to the other.
+// transaction) compute ONE canonicalization, so the same stored set yields the
+// same digest from both and a digest read through either half can be stated to
+// either writer.
+//
+// This test used to measure a divergence (each half was stable but the values
+// differed). That is the history the decision resolved: the measurement is
+// kept as its shape, with the expectation flipped to the agreed value.
 //
 //	TEI_SAVEUNIT_PG_DSN='postgres://.../tei_saveunit_e2e?sslmode=disable' \
 //	  TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e \
 //	  go test ./internal/saveunit -run TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet -v
-func TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet(t *testing.T) {
+func TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet(t *testing.T) {
 	db, world, adapter, store := canonicalizationFixture(t)
 	_, _ = db, world
 	ctx := context.Background()
@@ -175,17 +177,14 @@ func TestStudioReadAndSaveunitWriteDigestsDivergeOnTheSameDetailSet(t *testing.T
 	if studioRead == "" || saveunitWrite == "" {
 		t.Fatalf("a half returned no digest: adapter=%q store=%q", studioRead, saveunitWrite)
 	}
-	// The measured divergence: the same stored rows, two different digests.
-	if studioRead == saveunitWrite {
-		t.Fatalf("the two halves agree (%q); the divergence #8359 records no longer holds", studioRead)
+	// The agreed value: the same stored rows, one canonicalization.
+	if studioRead != saveunitWrite {
+		t.Fatalf("the two halves disagree after the shared canonicalization: adapter=%q store=%q", studioRead, saveunitWrite)
 	}
-	if !strings.HasPrefix(saveunitWrite, "sha256:") {
-		t.Fatalf("the generic store's digest lost its prefix: %q", saveunitWrite)
+	if !strings.HasPrefix(studioRead, "sha256:") {
+		t.Fatalf("the shared digest lost its prefix: %q", studioRead)
 	}
-	if strings.HasPrefix(studioRead, "sha256:") {
-		t.Fatalf("the collection adapter's digest grew the generic prefix: %q", studioRead)
-	}
-	t.Logf("measured divergence: collection adapter (Studio read) = %s; generic store (saveunit write) = %s", studioRead, saveunitWrite)
+	t.Logf("agreed digest: collection adapter (Studio read) = %s; generic store (saveunit write) = %s", studioRead, saveunitWrite)
 }
 
 // canonicalizationFixture gates on the disposable database, builds the shared
@@ -260,18 +259,18 @@ func canonicalizationFixture(t *testing.T) (*sql.DB, ir.World, *standardadapter.
 	return db, world, adapter, store
 }
 
-// TestAStatedStudioDigestConflictsThroughTheGenericSavePath fixes the
-// consequence the divergence implies: a digest read through the Studio read
-// entrance, stated back through the generic save path, is refused as
-// SAVE_DETAIL_DIGEST_CONFLICT even when the detail set has not moved —
-// because the two halves canonicalize the rows differently. The control save
-// with the generic store's own digest applies. This is the cross-pairing
-// #8359 asks the Owner to resolve.
+// TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath
+// fixes the state after the Owner decision of 2026-12-12 (#8359, option 1). A
+// digest read through the Studio read entrance, stated back through the generic
+// save path, now applies: both halves compute one canonicalization. The control
+// save with the generic store's own digest applies too, and the pair proves the
+// cross-pairing works in both directions. A digest read before another change
+// is still refused as a business conflict and writes nothing.
 //
 //	TEI_SAVEUNIT_PG_DSN='postgres://.../tei_saveunit_e2e?sslmode=disable' \
 //	  TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e \
-//	  go test ./internal/saveunit -run TestAStatedStudioDigestConflictsThroughTheGenericSavePath -v
-func TestAStatedStudioDigestConflictsThroughTheGenericSavePath(t *testing.T) {
+//	  go test ./internal/saveunit -run TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath -v
+func TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath(t *testing.T) {
 	db, world, adapter, store := canonicalizationFixture(t)
 	ctx := context.Background()
 
@@ -311,13 +310,14 @@ func TestAStatedStudioDigestConflictsThroughTheGenericSavePath(t *testing.T) {
 		}
 	}
 
-	// Control: the generic store's own digest states cleanly.
 	ref := saveunit.DetailSetRef{
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
 		ParentKey: "course_id=1",
 	}
+
+	// 1. Control: the generic store's own digest states cleanly.
 	ownDigest, err := store.ReadDetailDigest(ctx, ref)
 	if err != nil {
 		t.Fatalf("read the generic digest: %v", err)
@@ -330,19 +330,42 @@ func TestAStatedStudioDigestConflictsThroughTheGenericSavePath(t *testing.T) {
 		t.Fatalf("the control save did not write its row: count=%d err=%v", count, err)
 	}
 
-	// The consequence: a FRESH Studio read of the now-current set is still
-	// refused, because the halves canonicalize differently — the conflict is
-	// the pairing, not a stale value.
+	// 2. The cross-pairing: a FRESH Studio read of the current set is the same
+	// value as the generic store's read, and a save stating it applies.
 	studioDigest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
 	if err != nil {
 		t.Fatalf("read the digest through the collection adapter: %v", err)
 	}
-	if studioDigest == ownDigest {
-		t.Fatalf("the halves agree (%q); the divergence #8359 records no longer holds", studioDigest)
+	nowDigest, err := store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("re-read the generic digest: %v", err)
 	}
-	_, saveErr := saver.Save(ctx, guardedUnit(studioDigest, statedChild("22", "s22")))
+	if studioDigest != nowDigest {
+		t.Fatalf("the two halves disagree on the current set: adapter=%q store=%q", studioDigest, nowDigest)
+	}
+	if _, err := saver.Save(ctx, guardedUnit(studioDigest, statedChild("22", "s22"))); err != nil {
+		t.Fatalf("a save stating the Studio digest was refused after the shared canonicalization: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `select count(*) from public.canon_enrollments where enrollment_id = 22`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("the cross-pairing save did not write its row: count=%d err=%v", count, err)
+	}
+
+	// 3. A digest that predates a change is refused as a business conflict and
+	// writes nothing: the guard still works, it is only one spelling now.
+	staleDigest := studioDigest
+	if _, err := saver.Save(ctx, guardedUnit(ownDigest, statedChild("23", "s23"))); err == nil {
+		t.Fatal("a stale digest was accepted")
+	}
+	nowDigest, err = store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("re-read the generic digest after the second save: %v", err)
+	}
+	if nowDigest == staleDigest {
+		t.Fatalf("the set did not move, so the stale-digest step proves nothing: %q", nowDigest)
+	}
+	_, saveErr := saver.Save(ctx, guardedUnit(staleDigest, statedChild("24", "s24")))
 	if saveErr == nil {
-		t.Fatal("a stated Studio digest was accepted by the generic save path")
+		t.Fatal("a stale-digest save was accepted")
 	}
 	var code string
 	var se *saveunit.SaveError
@@ -350,9 +373,9 @@ func TestAStatedStudioDigestConflictsThroughTheGenericSavePath(t *testing.T) {
 		code = se.Code
 	}
 	if code != "SAVE_DETAIL_DIGEST_CONFLICT" {
-		t.Fatalf("the stated Studio digest error code=%q (err=%v), want SAVE_DETAIL_DIGEST_CONFLICT", code, saveErr)
+		t.Fatalf("the stale digest error code=%q (err=%v), want SAVE_DETAIL_DIGEST_CONFLICT", code, saveErr)
 	}
-	if err := db.QueryRowContext(ctx, `select count(*) from public.canon_enrollments where enrollment_id = 22`).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("the refused cross-pairing save wrote a row: count=%d err=%v", count, err)
+	if err := db.QueryRowContext(ctx, `select count(*) from public.canon_enrollments where enrollment_id = 24`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("the refused stale-digest save wrote a row: count=%d err=%v", count, err)
 	}
 }
