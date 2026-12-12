@@ -279,7 +279,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 
 - 業務処理のDB realizations（Capability操作欄からの実行・RunPlan接続・書込み）: **未実装**（D1で宣言欄の所在は確定。実装は#2622/#1129/#2502の後続）
 - Effect/Tx/冪等キーの宣言欄と、その検証: **宣言欄の所在は確定（D1=A）**、具体欄の実装は**未実装**
-- bodyの引数型・rowset形状と宣言の照合: catalog textの名前照合まで実装（`db-callables -check-declarations`。構造化引数情報で必須入力の未写像・OUT/TABLEの入力扱い・既定値の省略を区別する増分を追加（新headの実DB検証待ち）。variadicはargument-shape-unverified、overloadは曖昧のまま。スキーマ絞込みの範囲外と、絞込み下の非修飾名の不在・一意性はcatalog-scope-unverifiedとし、観測範囲の制約を名前解決や不存在の証明に読み替えない。PostgreSQLの除外system schemaも未照合。既存PostgreSQL SQLCatalogReaderへroutine取得を移し、OUT/INOUT/TABLEの名前を構造化して照合する（新headの実DB検証待ち）。名前を取得できない複合型・動的record等は未照合のまま。型解決・body・依存先・実行資格の保証は後続）
+- bodyの引数型・rowset形状と宣言の照合: catalog textの名前照合まで実装（`db-callables -check-declarations`。構造化引数情報で必須入力の未写像・OUT/TABLEの入力扱い・既定値の省略を区別する増分を追加（新headの実DB検証待ち）。variadicはargument-shape-unverified、overloadは曖昧のまま。スキーマ絞込みの範囲外と、絞込み下の非修飾名の不在・一意性はcatalog-scope-unverifiedとし、観測範囲の制約を名前解決や不存在の証明に読み替えない。PostgreSQLの除外system schemaも未照合。既存PostgreSQL Providerの共通Queryerを使うReadRoutinesへroutine取得を移し、OUT/INOUT/TABLEの名前を構造化して照合する（新headの実DB検証待ち）。名前を取得できない複合型・動的record等は未照合のまま。型解決・body・依存先・実行資格の保証は後続）
 - 性能比較からの自動選択・最適化の判断: **未実装**（D4=順位付けなし。将来は#2387/#4120と接続）
 
 ### 13.5 引継ぎ
