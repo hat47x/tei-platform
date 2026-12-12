@@ -69,19 +69,19 @@ git grep -n "ADR-0035" -- . ':!plan/adr/0035-autonomy-levels-and-verification-pa
 - [ADR-0035: 自律開発を段階づけ、機械可読な作業票と変更範囲に応じた検証で人間の関与を減らす](0035-autonomy-levels-and-verification-packets.md)（採用。2026-11-07改訂、A3を機械確認へ寄せ人確認は外部効果のみ）
 - [ADR-0036: 提供形態の違いはプラグインの選択で実現し、形態別の実装を作らない](0036-delivery-forms-as-plugin-composition.md)（採用）
 - [ADR-0037: 生成器の失効・置換を、意味・生成物・実行受理の版から分離する](0037-generator-lifecycle-separation.md)（却下。ADR-0045）
-- [ADR-0038: 認知機能を提案ポートとして扱い、受理・権限・実行から分離する](0038-cognition-as-proposal-port.md)（承認）
-- [ADR-0039: Data Operation入力の不在と明示NULLを契約で分け、Provider呼出し前に拒否する](0039-query-input-presence-and-null.md)（承認）
+- [ADR-0038: 認知機能を提案ポートとして扱い、受理・権限・実行から分離する](0038-cognition-as-proposal-port.md)（採用）
+- [ADR-0039: Data Operation入力の不在と明示NULLを契約で分け、Provider呼出し前に拒否する](0039-query-input-presence-and-null.md)（採用）
 - [ADR-0040: 生成器の失効承認をregistryの編集と分離し、承認recordの対象一致だけを検証する](0040-generator-revocation-approval-separation.md)（却下。ADR-0045）
 - [ADR-0041: 生成物の来歴・選抜・artifact・auditを分離し、実行権限へ接続しない](0041-generated-artifact-provenance-boundaries.md)（置き換え済み。ADR-0045）
 - [ADR-0042: Decision witnessのactor・authority状態は、policy検証configurationによるexact bindingでのみ解決し、受理とは混同しない](0042-decision-witness-authority-qualified-boundary.md)（却下）
 - [ADR-0043: TEI独自Hostを前提とせず、成果物を対象環境に適応させる](0043-target-native-artifacts-without-tei-host.md)（採用。ADR-0032・ADR-0033のHost必須部分を更新）
 - [ADR-0044: 認証をTEIコアの規定・実現対象としない](0044-authentication-not-a-core-concern.md)（採用。Studioはローカルで認証無し原則、ランタイム認証はPlugin依存。ADR-0019・ADR-0043の認証側の分離を具体化）
-- [ADR-0045: 生成器と生成物を、版付き成果物・ライフサイクル・独立証拠の組として扱う](0045-generator-artifact-lifecycle-and-evidence.md)（一部承認。決定3の状態と決定4は却下）
-- [ADR-0046: 業務状態遷移を、標準データ上のLifecycle役割とOwner Actionのガードとして扱う](0046-business-lifecycle-as-standard-data-role.md)（承認。ADR-0024・0025を置き換え）
-- [ADR-0047: ADR-0043・ADR-0044を既存ADRへ適用する範囲を定める](0047-applying-adr-0043-0044-to-existing-adrs.md)（承認）
+- [ADR-0045: 生成器と生成物を、版付き成果物・ライフサイクル・独立証拠の組として扱う](0045-generator-artifact-lifecycle-and-evidence.md)（採用。一部。決定3の状態と決定4は却下）
+- [ADR-0046: 業務状態遷移を、標準データ上のLifecycle役割とOwner Actionのガードとして扱う](0046-business-lifecycle-as-standard-data-role.md)（採用。ADR-0024・0025を置き換え）
+- [ADR-0047: ADR-0043・ADR-0044を既存ADRへ適用する範囲を定める](0047-applying-adr-0043-0044-to-existing-adrs.md)（採用）
 - [ADR-0048: CLI・MCP・API・Web・Desktopの操作を共通アプリケーションAPIに集約する](0048-shared-application-api-and-transport-adapters.md)（採用。HTTPサーバー非必須、意味契約の共有と入口別Adapter、段階移行）
-- [ADR-0049: DBの移行をSourceの版と生成したmigrateに一本化し、deployment-*の状態機械を外す](0049-native-versioned-migration-and-deployment-scope.md)（提案中。ADR-0003の一部を置き換え、#7154の判断3と判断の更新1-5を記録し、更新3-5の一部を改める）
-- [ADR-0050: プラグインと生成器のロックを共有し、発行時に照合した入力を記録する](0050-shared-plugin-lock-and-generation-record.md)（承認。#7155・#5774）
+- [ADR-0049: DBの移行をSourceの版と生成したmigrateに一本化し、deployment-*の状態機械を外す](0049-native-versioned-migration-and-deployment-scope.md)（採用。ADR-0003の一部を置き換え、#7154の判断3と判断の更新1-5を記録し、更新3-5の一部を改める）
+- [ADR-0050: プラグインと生成器のロックを共有し、発行時に照合した入力を記録する](0050-shared-plugin-lock-and-generation-record.md)（採用。#7155・#5774）
 - [ADR-0051: 属性操作契約のfacet状態を「宣言の有無」と「導出判断」に分け、操作種別は閉集合で扱う](0051-attribute-contract-state-normalization-and-operation-kind-allowlist.md)（提案中。#8132・#8165のB1/B2/Q1）
 
 ## 判断履歴
