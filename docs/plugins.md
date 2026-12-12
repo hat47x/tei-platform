@@ -192,6 +192,10 @@ tei self-build \
 | --- | --- | --- |
 | `generationInputs[]` の `generator-executable` | **`plugin-lock -out -pin-generator go\|c`（Linux のみ）** | `cmd/tei/cli_target_c.go` |
 | `generationInputs[]` の `authoring`・`target-contract`・`go-target` | **書く本番経路がありません**（**代入箇所は上の1つのみ**） | `tools/reference-generator-selection/`（`transform_generator_lock.go`・`transform_target_build.go`） |
+
+**Lock の生成pinの検証は、同一版の重複だけを拒否します**（**私は main で実測しました**）: **同じ `kind`・`id` で `version` が違う2件を含む `formatVersion 4` の Lock を `plugin-lock -out` に渡すと `ok: true`（受理）**、**同じ `kind`・`id`・`version` の2件なら `INVALID_PLUGIN_LOCK`: `locked generator-executable input <id>@<version> is declared more than once` で拒否**されました。
+**実装 `internal/plugin/lock_codegen.go:118-144` の一意キーは `(kind, id, version)` の3つ組だからです。**
+**ADR-0050 のオーナー判断（2026-12-12）は「一回の発行で同じ kind/id の複数の版を使うことは今は拒否する（fail closed）」と述べています**（**Issue #8454 に記録**）。**現行の検証はその判断より狭く、異なる版を受理します。**
 | `generators[]`（`sourceDigest`） | **書く本番経路がありません** | `tools/reference-generator-selection/transform_generator_lock.go`（`plugin.ResolveLockedGenerator`） |
 
 **つまり、Lock に `authoring`・`target-contract`・`go-target`・`generators[]` の pin が在る場合、
