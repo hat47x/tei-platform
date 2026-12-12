@@ -120,6 +120,16 @@ jobs:
             'TestPostgresConcurrentRevokeAndCommitLinearize'
             'TestPostgresSchemaConfigurationRejectsUnsafeNames'
             'TestPostgresCommitErrorRemainsUncertain'
+            # #8350 の最小反例6軸のうち、テストは在るが名指しされていなかった軸。
+            # 名指しが無いと、既存試験が改名・削除されても件数だけで緑になり得る。
+            # (a) 呼出前の形状拒否が Provider へ到達しないこと（無変更の独立観測）
+            'TestRealRunnerRefusesScopeDisagreeingWithGrantBeforeProvider'
+            'TestNilEpochsGrantNeverChecksAuthority'
+            # (b) 認可拒否（Authority版の不一致）で Receipt も効果も残らないこと
+            'TestAuthorityVersionChangeBlocksCommit'
+            # (e) 確定後の記録・観測の失敗で commit と Receipt が維持されること
+            'TestPostgresRecorderFailureAfterCommitIsUnknownAndRecoverableByReceipt'
+            'TestPostgresLifecycleObserveFailureAfterCommitStaysInDoubt'
             'TestTrustedOwnerRoutineConcurrentSharedInventory'
             'TestTrustedOwnerRoutineReceiptFailureRollsBackAndMissingRoutineFailsClosed'
             'TestTrustedOwnerRoutineDistinguishesVersionConflictOwnerDenialAndInvalidInput'
