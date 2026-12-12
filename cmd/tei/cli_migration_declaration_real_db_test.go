@@ -145,6 +145,20 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 	// that runs.
 	t.Setenv("TEI_LOOP_CREDENTIAL", dsn)
 	runCLI(t, cli, "migration-apply", "-workspace", workspaceRoot, "-version", "20261208_001", "-instance", "sales_core.dev", "-apply")
+	after := filepath.Join(dir, "after.json")
+	if err := exec.Command(cli, "db-introspect", "-provider", "postgres", "-dsn", dsn, "-database", "sales_core", "-snapshot-out", after).Run(); err != nil {
+		t.Fatalf("observe after apply: %v", err)
+	}
+	result := runCLI(t, cli, "plan-migration", "-workspace", workspaceRoot, "-database", "sales_core", "-provider", "postgres", "-actual", after, "-version", "20261208_002")
+	var again struct {
+		Realizations []struct {
+			Statements []string `json:"statements"`
+		} `json:"realizations"`
+	}
+	if err := json.Unmarshal([]byte(result), &again); err != nil || len(again.Realizations) != 1 || len(again.Realizations[0].Statements) != 0 {
+		t.Fatalf("a fresh plan after apply must contain no application SQL: %v", err)
+	}
+
 	want := tablesCreatedByStatements(planned)
 	if len(want) == 0 {
 		t.Fatalf("no CREATE TABLE among the plan's statements:\n%s", strings.Join(planned, "\n"))
