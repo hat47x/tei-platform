@@ -556,13 +556,26 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 
 `state`が`incompatible`の行は、別の経路が先に同じIDの版を確定したため、この要求のメジャーを満たせないことを示します。`message`が確定済みの版を名指しします。`cycle`は循環、`ambiguous`は同じIDと版の宣言が複数ある状態です。
 **`ambiguous`は「同じIDと版の宣言が複数ある」ことだけを見ており、内容の一致を見ていません。**
-**そして私は、能力による要求が2つのプラグインで満たせるとき、三つの入口がそれぞれ違うことを実測しました。** **`examples/first-plugin` を複製し、同じ `editor-intelligence editor.sqlglot` を提供する2つ目のプラグインと、その能力を要求する3つ目のプラグインを足して走らせました。**
+**そして私は、能力による要求が2つのプラグインで満たせるとき、三つの入口がそれぞれ違うことを実測しました。** **`examples/first-plugin` を複製し、同じ `editor-intelligence editor.sqlglot` を提供する2つのプラグインを足し、`plugin-candidate-set` にはその能力を名指す旗を付けて走らせました**（**私は main で再現しました: `-capability-kind editor-intelligence -capability-id editor.sqlglot`**）。**旗を付けないと `requirements: []`・`ambiguousRequirements: []` です**（**この入口は「名指した能力」の候補を返すのであり、パッケージの能力要求を自動で列挙しません。パッケージの定義に `requires capability` が在っても、旗を付けなければ空のままです**）。
 
 | 入口 | 実測 |
 | --- | --- |
 | `plugin-resolve` | **`ok: true`、4プラグインを解決。** **能力要求の曖昧を拒否しません。** |
 | `plugin-candidate-set` | **`ambiguous: true`、`ambiguousRequirements: ['editor-intelligence editor.sqlglot']`。** |
 | `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **私は `examples/first-plugin` のパッケージで実測し、これらが `closure` の下に在ることを確認しました**（**トップの鍵は `schemaVersion`・`package`・`closure` で、`closure.complete: true`・`closure.nodes: []`・`closure.direct: 0`・`closure.transitive: 0`・`closure.missing: []`**）。**`-package` に渡したパッケージが依存を宣言しないためです。** |
+
+**私が実測した `plugin-candidate-set` の応答（2提供元・同一能力）:**
+
+```json
+requirements = [{
+  "plugin": "editor.sqlglot", "major": 0,
+  "capability": "editor-intelligence editor.sqlglot",
+  "candidates": [
+    {"plugin": "tei.editor.intelligence.alt", "version": "1.0.0", "provides": ["editor-intelligence editor.sqlglot"]},
+    {"plugin": "tei.editor.intelligence.sql", "version": "1.0.0", "provides": ["editor-intelligence editor.sqlglot"]}],
+  "ambiguous": true, "missing": false}]
+ambiguousRequirements = ["editor-intelligence editor.sqlglot"]
+```
 
 **つまり `plugin-resolve` は「選ぶ」入口であり、曖昧なままでも歩き続けます。** **`plugin-candidate-set` は「選ぶ前」を見る入口であり、そこで初めて曖昧が現れます。** **同じ能力要求でも、どの入口に聞くかで答えが変わります。**
 
