@@ -80,18 +80,6 @@
       "test": "TestTheDeclaredTemplateReceivesTheRealRows"
     },
     {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "test": "TestCheckRowsJudgesARelationsOwnRowsFromTheCli"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "test": "TestCheckRowsStatesTheDatabaseBoundItApplied"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "test": "TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads"
-    },
-    {
       "workflow": "tei-run-plan-output-postgres-ci.yml",
       "test": "TestRunPlanOutputReportCarriesTheCountTheDatabaseHas"
     },
