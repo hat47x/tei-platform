@@ -24,6 +24,7 @@ const (
 // Schema and history checks always run inside the lock.
 type DeclaredApplyPolicy struct {
 	AllowDestructive bool
+	sequence         *sequenceState
 }
 
 // ApplyDeclaredStepsInLockedTransaction applies a declared migration in one
@@ -104,6 +105,13 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
+	if policy.sequence != nil {
+		if err := policy.sequence.check(ctx, tx, declarations, history, observedServer); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
+		}
+		policy.AllowDestructive = policy.AllowDestructive || policy.sequence.fromEmpty
+	}
 	if err := checkPendingDeclaration(definition, declarations, history, observedServer); err != nil {
 		_ = tx.Rollback()
 		return err
@@ -160,6 +168,11 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
+		// A matching record on reconnect could have come from a concurrent
+		// retry. It confirms the version but cannot establish exclusive use.
+		if policy.sequence != nil {
+			policy.sequence.fromEmpty = false
+		}
 		return committedOrLost(ctx, entry, dsn, expectedDatabase)
 	}
 	return nil

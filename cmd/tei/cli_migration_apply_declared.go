@@ -104,8 +104,9 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	if err := conn.PingContext(context.Background()); err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, errors.New("connect: cannot reach the configured migration database")), 1)
 	}
-	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, loaded.World.Migrations, conn, target.DSN, config.Database,
-		migration.DeclaredApplyPolicy{AllowDestructive: destructiveAllowedFor(cli.allowDestructive, definition.ID)})
+	_, err = migration.ApplyDeclaredSequence(context.Background(), conn, target.DSN, config.Database, migration.DeclaredRun{
+		Declarations: loaded.World.Migrations, OnlyVersion: &definition, AllowDestructive: cli.allowDestructive,
+	})
 	if errors.Is(err, migration.ErrDeclarationRefused) {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
 	}
