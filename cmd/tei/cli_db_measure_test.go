@@ -54,6 +54,38 @@ func TestReadDBMeasureExpectedRowsKeepsTheCallerFileDigest(t *testing.T) {
 	}
 }
 
+func TestReadDBMeasureExpectedRowsRequiresOneCompleteDocument(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "expected.json")
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"trailing whitespace", "[{\"id\":42}] \n\t", ""},
+		{"null attribute", `[{"id":null}]`, ""},
+		{"second array", `[{"id":42}][{"id":43}]`, "exactly one JSON array"},
+		{"invalid suffix", `[{"id":42}]x`, "exactly one JSON array"},
+		{"null row", `[null]`, "row 1 is null"},
+		{"mixed null row", `[{"id":42},null]`, "row 2 is null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rows, digest, err := readDBMeasureExpectedRows(path)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("Expected intake error = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || len(rows) != 1 || digest != digestOfText(tc.body) {
+				t.Fatalf("valid Expected changed: %#v, %s, %v", rows, digest, err)
+			}
+		})
+	}
+}
+
 func TestRowsEqualDBCallComparesAttributesNotPosition(t *testing.T) {
 	first := map[string]any{"customer.customer.customer_id": int64(42), "customer.customer.name": "Ada"}
 	second := map[string]any{"customer.customer.customer_id": int64(43), "customer.customer.name": "Grace"}
