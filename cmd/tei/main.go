@@ -1927,6 +1927,9 @@ func main() {
 			os.Exit(2)
 		}
 		var h migration.HistorySnapshot
+		// historyServer is what the session is when the record came from a
+		// connection; a history file carries no session to compare with.
+		var historyServer string
 		if *historyDSN != "" {
 			conn, err := sql.Open("pgx", *historyDSN)
 			if err != nil {
@@ -1939,6 +1942,11 @@ func main() {
 				os.Exit(2)
 			}
 			h, err = migration.ReadHistoryFromDatabase(context.Background(), conn, dbid)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			historyServer, err = migration.ConnectionServerIdentity(context.Background(), conn)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
@@ -1961,8 +1969,9 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		result := reconcile.Build(dbid, hc, diff).
-			WithCompatibility(reconcile.BuildCompatibility(diff, facts))
+		result := reconcile.WithHistoryServer(
+			reconcile.Build(dbid, hc, diff).WithCompatibility(reconcile.BuildCompatibility(diff, facts)),
+			recordedHistoryServers(h), historyServer)
 		writeJSON(result)
 	case "data-linkage":
 		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
@@ -2707,6 +2716,21 @@ func findApplication(w ir.World, id core.CanonicalID) (application.Application, 
 	}
 	return application.Application{}, false
 }
+
+// recordedHistoryServers lists the server identities the history rows carry.
+// Rows written before the column existed carry nothing, and a history that
+// names several servers is not reduced to one: the reconcile report says all
+// of them so a reader sees the record is not from a single place.
+func recordedHistoryServers(h migration.HistorySnapshot) []string {
+	var identities []string
+	for _, entry := range h.Entries {
+		if entry.ServerIdentity != "" {
+			identities = append(identities, entry.ServerIdentity)
+		}
+	}
+	return identities
+}
+
 func findDatabaseRelease(w ir.World, id core.CanonicalID, version string) (release.Definition, bool) {
 	for _, r := range w.DatabaseReleases {
 		if r.Database == id && r.Version == version {
