@@ -579,6 +579,13 @@ type OperatorValue struct {
 正しいが、**実装が一つの名前で二つの値を持つことを許さない**と、上側の規則は
 期限なしを反例として読む。
 
+**厳密比較（2026年12月12日、#7157・#8412）**：`tei.day.before` は暦日 `value` と `cutoff` を受け、
+`value < cutoff` を判定する。既存の `ValidationOperator` を使い、規則の種別は増やさない。
+等しい日は不成立である。厳密比較には、上記の `open` の最大日への読み替えを流用しない。
+最大日そのものを評価した場合に不成立になり、「期限を課さない」という意味を失うためである。
+この比較本体には欠損の読み替えを持たせない。欠損時の条件付き適用、表記 `is before` の
+正規形への変換、規程の取消条件への接続は後続の受入とする。既存の `not-after` の意味は変えない。
+
 **この判断を確かめたもの**：`tei.day.not-after`・`tei.day.every-not-after` は
 `cmd/tei/day_not_after_real_db_test.go` の `TestTheDayNotAfterImplementationsDecideRealPostgresRows`
 が実 PostgreSQL の行で判定する（受注2001の3行・受注2002の2行）。**実装の比較を
