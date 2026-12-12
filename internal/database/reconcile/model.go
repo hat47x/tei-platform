@@ -1,6 +1,10 @@
 package reconcile
 
 import (
+	"fmt"
+	"sort"
+	"strings"
+
 	"tei/internal/core"
 	"tei/internal/database/changeclass"
 	"tei/internal/database/migration"
@@ -15,6 +19,12 @@ const (
 	FindingDivergedMigration FindingKind = "diverged-migration"
 	FindingOrphanApplied     FindingKind = "orphan-applied-migration"
 	FindingSchemaDrift       FindingKind = "schema-drift"
+	// FindingHistoryFromAnotherServer reports that the record does not come
+	// from the database this connection reached. A history carried over from
+	// another server describes a different database's past, so comparing it
+	// with this Workspace says nothing about this database until a person
+	// decides which record is authoritative.
+	FindingHistoryFromAnotherServer FindingKind = "history-from-another-server"
 )
 
 type Finding struct {
@@ -75,5 +85,49 @@ func Build(database core.CanonicalID, history migration.HistoryComparison, diff 
 // accidental "compatible".
 func (r Result) WithCompatibility(compatibility Compatibility) Result {
 	r.Compatibility = compatibility
+	return r
+}
+
+// WithHistoryServer reports when the record being compared does not come from
+// the server this connection reached. The recorded identities are what the
+// history rows say; observed is what the session reports. An empty observation
+// (a Unix socket, or a history file that was never written by a connection)
+// proves nothing, so nothing is claimed then; so does an empty record.
+//
+// The result keeps the comparison it already holds — a caller may still want
+// the states — but the finding says the states describe another database's
+// past, and names both servers so a person can tell which one to trust. This is
+// a fact, not a refusal: comparing a restored copy's record against this
+// Workspace is a legitimate read, and refusing it would hide the states the
+// caller asked for.
+//
+// It is a package function rather than a method so the reachability
+// measurement in tools/reference-declared-mechanism-wiring can follow the call
+// from cmd/tei: that walk resolves package-qualified calls, not methods on a
+// value, so an exported method here would be reported as a dead declaration
+// even though the CLI calls it.
+func WithHistoryServer(r Result, recorded []string, observed string) Result {
+	if observed == "" {
+		return r
+	}
+	seen := map[string]bool{}
+	var others []string
+	for _, identity := range recorded {
+		identity = strings.TrimSpace(identity)
+		if identity == "" || identity == observed || seen[identity] {
+			continue
+		}
+		seen[identity] = true
+		others = append(others, identity)
+	}
+	if len(others) == 0 {
+		return r
+	}
+	sort.Strings(others)
+	r.Findings = append(r.Findings, Finding{
+		Kind: FindingHistoryFromAnotherServer,
+		Detail: fmt.Sprintf("migration history was recorded on server %s, but this connection reached %s: the record describes another database's past",
+			strings.Join(others, ", "), observed),
+	})
 	return r
 }
