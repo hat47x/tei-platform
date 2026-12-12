@@ -220,7 +220,10 @@ func evaluate(root string, data []byte) (evaluation, error) {
 		return out
 	})
 
-	run("architecture-policy", func() []Diagnostic { return checkContainment(before, after, ev.edits) })
+	run("architecture-policy", func() []Diagnostic {
+		out := checkContainment(before, after, ev.edits)
+		return append(out, validateAcceptedMigrationCredentials(after.loaded.World.Environments, candidate.Delta)...)
+	})
 
 	run("semantic-diff", func() []Diagnostic {
 		semanticChanges, err := changeanalysis.Diff(before.loaded.World, after.loaded.World)
@@ -389,6 +392,10 @@ func expectedChanges(ops []Operation) []changeanalysis.SubjectChange {
 			add("application", op.Application.ID)
 		case opAddReferencePattern:
 			add("application-pattern", op.Pattern.ID)
+		case opAddMigrationCredential:
+			c := op.MigrationCredential
+			add("migration-credential", c.Environment+"/"+c.Instance)
+			add("environment-secret-binding", c.Environment+"/"+c.Scope)
 		case opAddEnvironmentBinding:
 			b := op.EnvironmentBinding
 			add("environment-binding", b.Environment+"/"+b.Application+"."+b.Alias)
@@ -420,7 +427,7 @@ func expectedCollections(ops []Operation) []string {
 			set["semantics"] = true
 		case opAddApplication, opAddReferencePattern, opAddApplicationValidationUse:
 			set["applications"] = true
-		case opAddEnvironmentBinding:
+		case opAddEnvironmentBinding, opAddMigrationCredential:
 			set["environments"] = true
 		}
 	}

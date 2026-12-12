@@ -7,8 +7,6 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/environment"
-	"tei/internal/permission"
-	"tei/internal/resource"
 )
 
 // ConnectionTarget is the resolved connection for one migration apply: the
@@ -40,9 +38,8 @@ type ConnectionTarget struct {
 // this process's environment. The caller sets that variable as part of the
 // development start-up procedure; the command never carries or echoes it.
 //
-// Two environments that declare instances of the same definition leave the
-// choice ambiguous: the caller names one with -instance. Within one environment the migration credential
-// is definition-scoped, so a name alone cannot disambiguate sibling instances.
+// Select the instance before reading any secret. Siblings require explicit
+// migration credential scopes to distinguish their connections.
 func resolveConnectionTarget(environments []environment.Environment, versionDatabase core.CanonicalID, namedInstance string) (ConnectionTarget, error) {
 	namedInstance = strings.TrimSpace(namedInstance)
 	var selected environment.Environment
@@ -67,36 +64,16 @@ func resolveConnectionTarget(environments []environment.Environment, versionData
 		if chosen.Provider != environment.ProviderPostgres {
 			return ConnectionTarget{}, fmt.Errorf("database-instance %s requires provider postgres for declared migration apply", chosen.ID)
 		}
-		// A name selects an instance, but a definition-scoped credential
-		// cannot tell two instances of this definition apart.
-		for _, sibling := range selected.Instances {
-			if sibling.Definition == chosen.Definition && sibling.ID != chosen.ID {
-				return ConnectionTarget{}, fmt.Errorf("ambiguous migration credential in %s: instances %s and %s share definition %s; -instance cannot select separate credentials", selected.ID, chosen.ID, sibling.ID, chosen.Definition)
-			}
-		}
-		return connectionTargetFor(selected, chosen)
+		return connectionTargetFor(environments, selected, chosen)
 	default:
 		return ConnectionTarget{}, fmt.Errorf("ambiguous database-instances for %s: %s; select a unique -instance", versionDatabase, strings.Join(matches, ", "))
 	}
 }
 
-// Match the complete migration resource used by the shipped environments.
-// A runtime secret or a similarly named database must never supply this DSN.
-func connectionTargetFor(env environment.Environment, instance environment.DatabaseInstance) (ConnectionTarget, error) {
-	want := fmt.Sprintf("%s.%s.migration_credential", env.ID, instance.Definition)
-	var credential *environment.ResourceBinding
-	for i := range env.ResourceBindings {
-		binding := &env.ResourceBindings[i]
-		if binding.Kind != permission.KindSecret || binding.Scope != "database-credential" || string(binding.ResourceID) != want {
-			continue
-		}
-		if credential != nil {
-			return ConnectionTarget{}, fmt.Errorf("multiple migration credentials for %s in %s", instance.ID, env.ID)
-		}
-		credential = binding
-	}
-	if credential == nil || credential.SecretDelivery != resource.SecretDeliveryEnvironment || strings.TrimSpace(credential.SecretTarget) == "" {
-		return ConnectionTarget{}, fmt.Errorf("the environment %s declares the instance %s but no environment-injected database-credential for %s", env.ID, instance.ID, want)
+func connectionTargetFor(environments []environment.Environment, env environment.Environment, instance environment.DatabaseInstance) (ConnectionTarget, error) {
+	credential, err := environment.ResolveMigrationCredentialForWorkspace(environments, env, instance)
+	if err != nil {
+		return ConnectionTarget{}, err
 	}
 	dsn := strings.TrimSpace(os.Getenv(credential.SecretTarget))
 	if dsn == "" {
@@ -113,7 +90,7 @@ func connectionTargetFor(env environment.Environment, instance environment.Datab
 // detail of the environment.
 //
 // The binding does not decide the credential: once the instance is known, the
-// same definition-scoped rules as -instance apply. A binding that names an
+// same migration credential rules as -instance apply. A binding that names an
 // instance of a different database definition is refused, because applying a
 // migration to a database the application's alias does not reach is the same
 // mistake as typing the wrong instance.
@@ -149,5 +126,8 @@ func resolveConnectionTargetFromBinding(environments []environment.Environment, 
 	if instance.Definition != versionDatabase {
 		return ConnectionTarget{}, fmt.Errorf("%s.%s reaches %s, whose definition is %s; the migration names %s", application, alias, instance.ID, instance.Definition, versionDatabase)
 	}
-	return resolveConnectionTarget(environments, versionDatabase, string(instance.ID))
+	if instance.Provider != environment.ProviderPostgres {
+		return ConnectionTarget{}, fmt.Errorf("database-instance %s requires provider postgres for declared migration apply", instance.ID)
+	}
+	return connectionTargetFor(environments, env, instance)
 }

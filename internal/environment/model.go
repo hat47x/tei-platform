@@ -43,9 +43,10 @@ func (f Feature) Known() bool {
 }
 
 type DatabaseInstance struct {
-	ID         core.CanonicalID `json:"id"`
-	Definition core.CanonicalID `json:"definition"`
-	Provider   DatabaseProvider `json:"provider"`
+	MigrationCredentialScope string           `json:"migrationCredentialScope,omitempty"`
+	ID                       core.CanonicalID `json:"id"`
+	Definition               core.CanonicalID `json:"definition"`
+	Provider                 DatabaseProvider `json:"provider"`
 }
 
 type ApplicationDatabaseBinding struct {

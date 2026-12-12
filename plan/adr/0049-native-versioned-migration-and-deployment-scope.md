@@ -93,6 +93,42 @@ TEIの開発の一巡は、生成、build、DBの移行、開発サーバでの�
 - `-dsn`と`-confirm`は消します。
 - 破壊的かどうかの確認は決定3で行います。
 
+#### 検討案　インスタンスごとに移行用の資格情報を指定する
+
+同じ環境の東西に同名のDBがあると、DB名を照合しても東西を区別できません。そこで、各 `database-instance` の `migration-credential` で、その環境の `resource secret` のスコープを指定します。次の例では `-instance sales_core.west` を指定すると `west-secret` を経て `MIGRATION_WEST` だけを読みます。
+
+```tei
+environment development {
+    bundle tei.reference.providers ^1
+    database-instance sales_core.east {
+        definition sales_core
+        provider postgres
+        migration-credential east-secret
+    }
+    database-instance sales_core.west {
+        definition sales_core
+        provider postgres
+        migration-credential west-secret
+    }
+    resource secret east-secret -> vault.blue inject environment "MIGRATION_EAST" refresh live
+    resource secret west-secret -> vault.green inject environment "MIGRATION_WEST" refresh live
+}
+```
+
+- 同じ環境で同一定義のインスタンスを複数使う場合は、すべてに別々の移行用スコープを指定します。一部だけ明示すると検証エラーになります。別の定義の省略形が使う秘密も流用できません。
+- 同じ環境の移行先ごとに、リソースIDを分けます。移行以外の用途で同じリソースを参照する場合は、注入先の変数を分ければ使えます。Windowsでも同じ結果になるよう、変数名の大文字と小文字は区別せずに比較します。
+- 移行CLIで複数の環境を読み込むときは、選んだ変数が別環境の秘密にも割り当てられていれば接続しません。たとえば参照例の development と production はともに `TEI_DATABASE_CREDENTIAL` を使います。両方を読み込んで移行するには、環境ごとに変数を分ける必要があります。
+- PostgreSQLドライバーが接続設定を補う際に読む `PGPASSWORD`、`PGHOST` などに秘密を注入する宣言があれば、未選択の環境にある場合も移行CLIは接続前に拒否します。これはWorkspaceの宣言を検査するものです。プロセスに元からある変数や利用者の `.pgpass` の読み取りを無効にはしません。
+- 明示したスコープが見つからない場合や、選んだ変数に値がない場合は接続しません。選ばなかったインスタンスの変数に値を用意する必要はありません。
+- 従来の参照例は、その環境に対象定義のインスタンスが1つだけあり、`database-credential` が `<環境ID>.<定義ID>.migration_credential` を指す場合に限り、指定を省略できます。
+- この試作は指定が曖昧なときに候補のIDを示し、秘密を読む前に止まります。上記のホストとポートの表示には、未選択の資格情報を読まずに接続情報を得る方法が必要です。運用者が東西の変数に逆の値を入れた場合の検出も別途検討します。
+
+参照例の移行案では、実行ホストの `database-credential` と `TEI_DATABASE_CREDENTIAL` は維持します。各環境の `sales_core` インスタンスで `migration-credential cli-migration` を指定し、同じリソースIDを指す `resource secret cli-migration` を追加します。注入先は開発用の `TEI_DEV_MIGRATION_DSN` と本番用の `TEI_PROD_MIGRATION_DSN` に分けます。実行ホストにはこのスコープの権限を追加しません。
+
+`TestDeclaredReferenceHostPlan` は参照例のコピーにこの案を適用し、プラグインのロック、権限、注入先を含む実行計画が元と一致することを確かめます。`TestDeclaredReferenceTwoServers` は同じコピーに試験用の新しい版を追加して、開発と本番を模した別々のDBで表と履歴を照合します。受理済みの環境宣言とリリース済みの版は変更しません。
+
+[同名DBを持つ2台への移行試験](../../docs/postgres-local-suites.md)で、選んだ側だけに表と履歴が残ることを確認します。
+
 ### 6. 本ADRで決めること
 
 次の二つは、#7154の判断の更新3と4がADRに任せたものです。本ADRで決めます。決定3の指紋の欄の構文（`based-on "<指紋>"`の一行）も本ADRで決めたものです。

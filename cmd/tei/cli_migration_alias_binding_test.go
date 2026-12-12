@@ -81,3 +81,29 @@ func TestConnectionTargetRefusesInstanceAndAliasTogether(t *testing.T) {
 		t.Fatalf("the two single-key resolutions should both work: alias=%v instance=%v", aliasErr, instanceErr)
 	}
 }
+
+func TestConnectionTargetAliasKeepsItsEnvironment(t *testing.T) {
+	dev := aliasBindingProbe(t)
+	dev.Instances[0].MigrationCredentialScope = "migration-dev"
+	dev.ResourceBindings[0].Scope = "migration-dev"
+	prod := aliasBindingProbe(t)
+	prod.ID = "production"
+	prod.Bindings = nil
+	prod.Instances[0].MigrationCredentialScope = "migration-prod"
+	prod.ResourceBindings[0].Scope = "migration-prod"
+	prod.ResourceBindings[0].SecretTarget = "TEI_ALIAS_PROD_PROBE_CREDENTIAL"
+	t.Setenv("TEI_ALIAS_PROBE_CREDENTIAL", "postgres://dev/sales_core")
+	t.Setenv("TEI_ALIAS_PROD_PROBE_CREDENTIAL", "postgres://prod/sales_core")
+	envs := []environment.Environment{prod, dev}
+
+	target, err := resolveConnectionTargetFromBinding(envs, "sales_core", "order_entry", "sales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Environment != dev.ID || target.CredentialEnvVar != "TEI_ALIAS_PROBE_CREDENTIAL" {
+		t.Fatal("the alias did not retain its environment and credential")
+	}
+	if _, err := resolveConnectionTarget(envs, "sales_core", "sales_core.dev"); err == nil {
+		t.Fatal("a shared instance ID needs the environment identified by the alias")
+	}
+}

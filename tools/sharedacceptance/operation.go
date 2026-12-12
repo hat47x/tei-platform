@@ -19,6 +19,7 @@ const (
 	opAddFunctionalDependency     = "add-functional-dependency"
 	opRemoveCandidateKey          = "remove-candidate-key"
 	opRemoveFunctionalDependency  = "remove-functional-dependency"
+	opAddMigrationCredential      = "add-migration-credential"
 	opAddEnvironmentBinding       = "add-environment-binding"
 	opAddApplication              = "add-application"
 	opAddReferencePattern         = "add-reference-pattern"
@@ -53,7 +54,8 @@ type Operation struct {
 	Application             *ApplicationSpec             `json:"application,omitempty"`
 	Pattern                 *PatternSpec                 `json:"pattern,omitempty"`
 
-	EnvironmentBinding *EnvironmentBindingSpec `json:"environmentBinding,omitempty"`
+	MigrationCredential *MigrationCredentialSpec `json:"migrationCredential,omitempty"`
+	EnvironmentBinding  *EnvironmentBindingSpec  `json:"environmentBinding,omitempty"`
 
 	ApplicationValidationUse *ApplicationValidationUseSpec `json:"applicationValidationUse,omitempty"`
 }
@@ -222,6 +224,7 @@ func onlyFields(op Operation, allowed ...string) error {
 		"addCandidateKey": op.AddCandidateKey != nil, "addFunctionalDependency": op.AddFunctionalDependency != nil,
 		"removeBusinessRule": op.RemoveBusinessRule != nil,
 		"application":        op.Application != nil, "pattern": op.Pattern != nil,
+		"migrationCredential": op.MigrationCredential != nil,
 	}
 	for _, name := range allowed {
 		delete(present, name)
@@ -251,6 +254,8 @@ func normalizeOperation(op Operation) (Operation, error) {
 		return normalizeRemoveBusinessRule(op)
 	case opAddEnvironmentBinding:
 		return normalizeAddEnvironmentBinding(op)
+	case opAddMigrationCredential:
+		return normalizeAddMigrationCredential(op)
 	case opAddApplicationValidationUse:
 		return normalizeAddApplicationValidationUse(op)
 	case opAddApplication:
@@ -264,7 +269,7 @@ func normalizeOperation(op Operation) (Operation, error) {
 	case opSetAttributeRequired:
 		return normalizeSetAttributeRequired(op)
 	default:
-		return op, fmt.Errorf("operation %q は未対応です（add-validation / add-data / add-relation / add-candidate-key / add-functional-dependency / remove-candidate-key / remove-functional-dependency / add-application / add-reference-pattern / add-environment-binding / add-application-validation-use / set-symbol / set-attribute-type / set-attribute-required）", op.Op)
+		return op, fmt.Errorf("operation %q は未対応です（add-validation / add-data / add-relation / add-candidate-key / add-functional-dependency / remove-candidate-key / remove-functional-dependency / add-application / add-reference-pattern / add-environment-binding / add-migration-credential / add-application-validation-use / set-symbol / set-attribute-type / set-attribute-required）", op.Op)
 	}
 }
 
@@ -675,6 +680,9 @@ func operationKey(op Operation) string {
 		return "candidate-key:" + op.RemoveBusinessRule.ID
 	case opRemoveFunctionalDependency:
 		return "functional-dependency:" + op.RemoveBusinessRule.ID
+	case opAddMigrationCredential:
+		c := op.MigrationCredential
+		return "migration-credential:" + c.Environment + "/" + c.Instance
 	case opAddEnvironmentBinding:
 		b := op.EnvironmentBinding
 		return "environment-binding:" + b.Environment + "/" + b.Application + "." + b.Alias
