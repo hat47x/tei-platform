@@ -309,3 +309,48 @@ test("names a replacement, conflict, gap or nextStep that arrives without its ki
   assert.ok(plan.problems.includes("GAP_WITHOUT_REASON:d"), plan.problems);
   assert.ok(plan.problems.includes("NEXT_STEP_WITHOUT_KIND:d"), plan.problems);
 });
+// The projection has two scopes: a filtered read names its application and
+// counts within it, and the whole-Workspace read names none and counts across
+// every application. The plan carries the scope (the report's `application` and
+// `summary.applications`) so a screen states which question it answered, and it
+// carries a proposal's `applications` so the whole-Workspace screen can show
+// that one declaration reaches more than one application.
+test("carries the scope of a whole-Workspace response", () => {
+  const plan = planRecipes(envelope({
+    application: "",
+    compositions: [],
+    unreached: [
+      {application: "a", pattern: "a.ref", kind: "reference", reason: "no-persistence", subject: "customer.customer",
+        detail: "d", next: {kind: "persistence", subject: "customer.customer", where: "master_data"}},
+      {application: "b", pattern: "b.ref", kind: "reference", reason: "no-persistence", subject: "customer.customer",
+        detail: "d", next: {kind: "persistence", subject: "customer.customer", where: "master_data"}},
+    ],
+    proposals: [
+      {kind: "persistence", subject: "customer.customer", where: "master_data", rank: 1,
+        clears: ["a/a.ref", "b/b.ref"], applications: ["a", "b"],
+        basis: "ranked by coverage: this declaration reaches 2 unreached declaration(s) in 2 application(s). " +
+          "The counts cover every application in this Workspace. The order is how much each declaration reaches " +
+          "in this report, not which work matters first; that is the Owner's judgement"},
+    ],
+    summary: {applications: 2, compositions: 0, usable: 0, unreached: 2, proposals: 1},
+  }));
+  assert.equal(plan.ok, true, plan.problems.join(","));
+  // The scope is stated, not inferred: no application is named and the counts
+  // say how many applications they cover.
+  assert.equal(plan.application, "");
+  assert.equal(plan.summary.applications, 2);
+  // One declaration reaches both applications, and the plan keeps that fact.
+  assert.deepEqual(plan.proposals[0].applications, ["a", "b"]);
+  assert.deepEqual(plan.proposals[0].clears, ["a/a.ref", "b/b.ref"]);
+  assert.ok(plan.proposals[0].basis.includes("cover every application"));
+});
+
+test("keeps a filtered response scoped to its one application", () => {
+  const plan = planRecipes(envelope({
+    application: "a",
+    summary: {applications: 1, compositions: 0, usable: 0, unreached: 0, proposals: 0},
+  }));
+  assert.equal(plan.ok, true, plan.problems.join(","));
+  assert.equal(plan.application, "a");
+  assert.equal(plan.summary.applications, 1);
+});

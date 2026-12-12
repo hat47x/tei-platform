@@ -12,6 +12,30 @@ func transactionalContribution() concern.Contribution {
 	return contribution(concern.KindTransaction, concern.JoinTransaction, concern.RoleBoundary, 0, true, testHandler{})
 }
 
+// F7 (#8328): the reference tool used to assemble command.Invoker by hand, which
+// skipped the checks Compose makes. An authorization contribution is refused
+// before the boundary runs: the existing invoker already owns that decision.
+func TestComposeRefusesAnAuthorizationContribution(t *testing.T) {
+	plan, err := concern.Resolve([]concern.Contribution{
+		contribution(concern.KindAuthorization, concern.JoinBeforeEffect, concern.RoleGuard, 0, true, testHandler{}),
+	})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	inner := command.Invoker{Executor: command.ReferenceExecutor{}}
+	invoke, err := Compose(inner, concern.Engine{Plan: plan, Sink: &captureSink{}})
+	if err == nil {
+		t.Fatal("Compose() accepted an authorization contribution")
+	}
+	if invoke != nil {
+		t.Fatal("Compose() returned a callable boundary with a refused composition")
+	}
+	classified, ok := failure.AsFailure(err)
+	if !ok || classified.FailureCode() != "CONCERN_AUTHORIZATION_CONFLICT" {
+		t.Fatalf("failure = %v, want CONCERN_AUTHORIZATION_CONFLICT", err)
+	}
+}
+
 func TestComposeRefusesATwoTransactionComposition(t *testing.T) {
 	plan, err := concern.Resolve([]concern.Contribution{transactionalContribution()})
 	if err != nil {

@@ -14,6 +14,7 @@
 | [`reference-worktree-inventory/`](../reference-worktree-inventory/) | 登録済みworktreeの一覧を、未コミット変更・base branchへの到達・固有commit数とともに読み取り専用で示す。片付けてよいworktree（cleanかつ全commitがbaseにある）と、残すべき理由を1行ずつ出す。削除・pruneは一切行わない |
 | [`reference-workspace-layout/`](../reference-workspace-layout/) | ワークスペース直下（リポジトリの親）の全エントリを、Gitの実体で分類する: 登録worktree・同一リポジトリのclone・別リポジトリ・Git管理外のscratch・ばらけたファイル。名前では区別できない置き場を、開かずに判別できるようにする（`-strict` で規則違反を exit 1） |
 | [`repository-workflow-inventory/`](../repository-workflow-inventory/) | `.github/workflows/README.md` をワークフローファイルから生成し、コミット済みの内容と照合する。索引は置いたその日に2回ずれている（1本追加と契機変更）ので、「ファイル名が載っているか」ではなく**生成物と全体を突き合わせる**（`-check` で exit 1） |
+| [`repository-ci-selection/`](../repository-ci-selection/) | ワークフローの `-run` が**何を選んでいるか**を、リポジトリの試験名の目録に対して式を評価して `testdata/ci-selection-catalog.json` へ書き出す。選択が空振りしている `-run` を要約で示す。ワークフローは編集しない（`-run` を単一源から生成する #8515 の下地） |
 | [`reference-declared-mechanism-wiring/`](../reference-declared-mechanism-wiring/) | `cmd/` から始まる呼出しの連鎖を関数単位のAST呼出しグラフで辿り、`internal/` のexported関数のうち到達しないものを一覧にする。**「呼出し元0件」は「未接続」ではない**——新しい入口が足されて旧名を同一パッケージ内から非修飾で呼ぶ形の配線は、名前で数える方法では0件のままになる（`RunPlanBound`）。到達する側は信頼でき、到達しない側はインターフェース経由・callback・reflectionを追わないため候補一覧である。既知の10事例を独立Expectedとして固定する |
 | [`reference-adr-index-check/`](../reference-adr-index-check/) | `plan/adr/README.md`の索引と`plan/adr/0*.md`の対応を単体で検査する。各ファイルが一度だけ載り、リンク先が実在し、索引の状態がファイルの状態行と一致することを確かめる。索引は文書であり、この検査は記録との対応だけを守る（#2343） |
 | [`doc-reference-probe/`](../doc-reference-probe/) | 文書中の明示パス参照と暗黙候補を調べる任意実行の限定試作（#2309） |
