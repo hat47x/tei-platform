@@ -91,10 +91,6 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return fmt.Errorf("declared migration %s re-read the history inside the lock: %w", definition.ID, err)
 	}
-	if err := checkPendingDeclaration(definition, declarations, history); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
 	// The server this connection reached is recorded with the version and
 	// compared with what the history recorded before. A credential whose value
 	// now points at a different server is refused here instead of writing the
@@ -105,6 +101,10 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := checkServerIdentity(history, observedServer); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := checkPendingDeclaration(definition, declarations, history, observedServer); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -168,9 +168,29 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 // ErrDeclarationRefused indicates that no migration SQL was attempted.
 var ErrDeclarationRefused = errors.New("declaration refused")
 
+// DeclarationAlreadyAppliedError reports a successful record with the same
+// fingerprint. Apply returns it after reading history under the lock and
+// matching the server recorded for this version to the connected server. A series runner can skip this
+// version. A single-version caller can report the refusal to run it again.
+type DeclarationAlreadyAppliedError struct {
+	Entry HistoryComparisonEntry
+}
+
+func (e *DeclarationAlreadyAppliedError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrDeclarationRefused, e.message())
+}
+
+func (e *DeclarationAlreadyAppliedError) message() string {
+	entry := e.Entry
+	return fmt.Sprintf("migration %s was already applied to %s at %s (checksum %s); refusing to apply it again",
+		entry.ID, entry.Database, entry.AppliedAt, entry.AppliedChecksum)
+}
+
+func (e *DeclarationAlreadyAppliedError) Unwrap() error { return ErrDeclarationRefused }
+
 // Compare the target version under the lock before enforcing today's verify
 // rules. Editing a released declaration to add an expectation changes its checksum.
-func checkPendingDeclaration(def Definition, declarations []Definition, history HistorySnapshot) error {
+func checkPendingDeclaration(def Definition, declarations []Definition, history HistorySnapshot, observedServer string) error {
 	state, err := DeclaredMigrationState(def.Database, []Definition{def}, history, def.ID)
 	if err != nil {
 		return err
@@ -188,7 +208,15 @@ func checkPendingDeclaration(def Definition, declarations []Definition, history 
 		if strings.TrimSpace(state.AppliedChecksum) == "" {
 			return fmt.Errorf("%w: migration %s has no recorded checksum; reconcile its history before proceeding", ErrDeclarationRefused, def.ID)
 		}
-		return fmt.Errorf("%w: migration %s was already applied to %s at %s (checksum %s); refusing to apply it again", ErrDeclarationRefused, def.ID, def.Database, state.AppliedAt, state.AppliedChecksum)
+		already := &DeclarationAlreadyAppliedError{Entry: state}
+		for _, recorded := range history.Entries {
+			if recorded.ID == def.ID && observedServer != "" && recorded.ServerIdentity == observedServer {
+				return already
+			}
+		}
+		// Older history and Unix-socket connections may lack a server ID.
+		// Preserve the single-version refusal without admitting an automatic skip.
+		return fmt.Errorf("%w: %s", ErrDeclarationRefused, already.message())
 	case RepoDiverged:
 		return fmt.Errorf("%w: migration %s changed after it ran on %s (recorded checksum %s, declaration checksum %s)", ErrDeclarationRefused, def.ID, def.Database, state.AppliedChecksum, state.RepositoryChecksum)
 	default:
