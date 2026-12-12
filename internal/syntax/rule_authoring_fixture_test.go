@@ -1,29 +1,14 @@
 package syntax_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
-
-type ruleExpectedFixture struct {
-	Status     string `json:"status"`
-	CaseGroups []struct {
-		Group string             `json:"group"`
-		Cases []ruleExpectedCase `json:"cases"`
-	} `json:"caseGroups"`
-}
-
-type ruleExpectedCase struct {
-	ID       string          `json:"id"`
-	Source   string          `json:"source"`
-	Status   json.RawMessage `json:"status,omitempty"`
-	Expected map[string]any  `json:"expected"`
-}
 
 // This test ties the implemented rule surfaces to the independent expected
 // fixture. Its meaning values are not regenerated from the parser output.
@@ -33,20 +18,11 @@ func TestRuleAuthoringExpectedFixtureCoversImplementedSurfaces(t *testing.T) {
 	}
 }
 
-func readRuleExpectedFixture(t *testing.T) []byte {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(repositoryRoot(t), "plan", "fixtures", "dsl-syntax-candidates", "rule_authoring_expected_20261111.json"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	return raw
-}
-
 func compareRuleExpectedFixture(t *testing.T, raw []byte) error {
 	t.Helper()
-	var fixture ruleExpectedFixture
-	if err := json.Unmarshal(raw, &fixture); err != nil {
-		return fmt.Errorf("fixture must be JSON: %w", err)
+	fixture, err := decodeRuleExpectedFixture(raw)
+	if err != nil {
+		return err
 	}
 	if fixture.Status != "INDEPENDENT_EXPECTED_NOT_OWNER_ACCEPTED" {
 		return fmt.Errorf("fixture status=%q", fixture.Status)
@@ -64,9 +40,8 @@ func compareRuleExpectedFixture(t *testing.T, raw []byte) error {
 		return fmt.Errorf("expected exactly one same-meaning surfaces group, got %d", groups)
 	}
 
-	// These are the execution obligations of this test, not a second
-	// meaning oracle. Extending the implemented set requires an explicit
-	// fixture/test change rather than letting the fixture silently skip it.
+	// Execution obligations, not a second meaning oracle. Changing the
+	// implemented set requires an explicit fixture/test change.
 	required := []string{"SF-01", "SF-02", "SF-03", "SF-04", "SF-05", "SF-06"}
 	implemented := map[string]bool{"SF-01": true, "SF-02": true, "SF-03": true, "SF-04": true, "SF-05": false, "SF-06": false}
 	seen := make(map[string]bool)
@@ -79,35 +54,40 @@ func compareRuleExpectedFixture(t *testing.T, raw []byte) error {
 			return fmt.Errorf("duplicate surface case ID %s", tc.ID)
 		}
 		seen[tc.ID] = true
-		if run && len(tc.Status) != 0 {
+		status, err := tc.implementationStatus()
+		if err != nil {
+			return err
+		}
+		if run && status != "" {
 			return fmt.Errorf("%s: implemented case must not declare status", tc.ID)
 		}
-		if !run {
-			var status string
-			if err := json.Unmarshal(tc.Status, &status); err != nil || status != "NOT IMPLEMENTED" {
-				return fmt.Errorf("%s: unimplemented case must declare NOT IMPLEMENTED", tc.ID)
-			}
+		if !run && status != "NOT IMPLEMENTED" {
+			return fmt.Errorf("%s: unimplemented case must declare NOT IMPLEMENTED", tc.ID)
 		}
 		if strings.TrimSpace(tc.Source) == "" {
 			return fmt.Errorf("%s has no source", tc.ID)
 		}
+		var expected map[string]json.RawMessage
+		if err := json.Unmarshal(tc.Expected, &expected); err != nil {
+			return fmt.Errorf("%s: invalid expected object: %w", tc.ID, err)
+		}
 		want := make(map[string]string)
 		for _, field := range []string{"id", "kind", "attribute", "relation"} {
-			value, present := tc.Expected[field]
+			value, present := expected[field]
 			if !present {
 				return fmt.Errorf("%s: missing expected field %s", tc.ID, field)
 			}
 			if tc.ID == "SF-06" && field == "id" {
-				if value != nil {
+				if !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 					return fmt.Errorf("%s: unresolved rule ID must remain null", tc.ID)
 				}
 				continue
 			}
-			s, ok := value.(string)
-			if !ok {
+			var s *string
+			if err := json.Unmarshal(value, &s); err != nil || s == nil {
 				return fmt.Errorf("%s: expected field %s must be a string", tc.ID, field)
 			}
-			want[field] = s
+			want[field] = *s
 		}
 		if !run {
 			t.Logf("%s: NOT IMPLEMENTED (not compared)", tc.ID)
@@ -136,6 +116,26 @@ func compareRuleExpectedFixture(t *testing.T, raw []byte) error {
 	return nil
 }
 
+// Change only the requested field of the authored expected object. A nil
+// replacement removes the field rather than writing JSON null.
+func mutateRuleExpectedField(t *testing.T, c *ruleExpectedCase, field string, replacement json.RawMessage) {
+	t.Helper()
+	var expected map[string]json.RawMessage
+	if err := json.Unmarshal(c.Expected, &expected); err != nil {
+		t.Fatal(err)
+	}
+	if replacement == nil {
+		delete(expected, field)
+	} else {
+		expected[field] = replacement
+	}
+	raw, err := json.Marshal(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Expected = raw
+}
+
 func TestRuleAuthoringExpectedFixtureRejectsCoverageAndFieldMutations(t *testing.T) {
 	raw := readRuleExpectedFixture(t)
 	if err := compareRuleExpectedFixture(t, raw); err != nil {
@@ -143,22 +143,57 @@ func TestRuleAuthoringExpectedFixtureRejectsCoverageAndFieldMutations(t *testing
 	}
 	tests := []struct {
 		name   string
-		mutate func([]ruleExpectedCase) []ruleExpectedCase
+		mutate func(*testing.T, []ruleExpectedCase) []ruleExpectedCase
 		want   string
 	}{
-		{"duplicate replaces SF-04", func(c []ruleExpectedCase) []ruleExpectedCase { c[3] = c[0]; return c }, "duplicate surface case ID SF-01"},
-		{"missing SF-04", func(c []ruleExpectedCase) []ruleExpectedCase { return append(c[:3], c[4:]...) }, "missing surface case ID SF-04"},
-		{"unknown ID", func(c []ruleExpectedCase) []ruleExpectedCase { c[3].ID = "SF-99"; return c }, "unknown surface case ID"},
-		{"missing relation", func(c []ruleExpectedCase) []ruleExpectedCase { delete(c[0].Expected, "relation"); return c }, "SF-01: missing expected field relation"},
-		{"null relation", func(c []ruleExpectedCase) []ruleExpectedCase { c[0].Expected["relation"] = nil; return c }, "SF-01: expected field relation must be a string"},
-		{"numeric relation", func(c []ruleExpectedCase) []ruleExpectedCase { c[0].Expected["relation"] = 1; return c }, "SF-01: expected field relation must be a string"},
-		{"explicit empty relation", func(c []ruleExpectedCase) []ruleExpectedCase { c[0].Expected["relation"] = ""; return c }, ""},
-		{"demote SF-02", func(c []ruleExpectedCase) []ruleExpectedCase { c[1].Status = json.RawMessage(`"NOT IMPLEMENTED"`); return c }, "SF-02: implemented case must not declare status"},
-		{"null status", func(c []ruleExpectedCase) []ruleExpectedCase { c[1].Status = json.RawMessage("null"); return c }, "SF-02: implemented case must not declare status"},
-		{"promote SF-05", func(c []ruleExpectedCase) []ruleExpectedCase { c[4].Status = nil; return c }, "SF-05: unimplemented case must declare NOT IMPLEMENTED"},
-		{"invent SF-06 identity", func(c []ruleExpectedCase) []ruleExpectedCase { c[5].Expected["id"] = "sales.order_line.quantity_positive"; return c }, "SF-06: unresolved rule ID must remain null"},
-		{"wrong expected Rule ID", func(c []ruleExpectedCase) []ruleExpectedCase { c[2].Expected["id"] = "sales.order_line.line_number_unique"; return c }, "SF-03 value="},
-		{"reverse order", func(c []ruleExpectedCase) []ruleExpectedCase {
+		{"duplicate replaces SF-04", func(_ *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			c[3] = c[0]
+			return c
+		}, "duplicate surface case ID SF-01"},
+		{"missing SF-04", func(_ *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			return append(c[:3], c[4:]...)
+		}, "missing surface case ID SF-04"},
+		{"unknown ID", func(_ *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			c[3].ID = "SF-99"
+			return c
+		}, "unknown surface case ID"},
+		{"missing relation", func(t *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			mutateRuleExpectedField(t, &c[0], "relation", nil)
+			return c
+		}, "SF-01: missing expected field relation"},
+		{"null relation", func(t *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			mutateRuleExpectedField(t, &c[0], "relation", json.RawMessage("null"))
+			return c
+		}, "SF-01: expected field relation must be a string"},
+		{"numeric relation", func(t *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			mutateRuleExpectedField(t, &c[0], "relation", json.RawMessage("1"))
+			return c
+		}, "SF-01: expected field relation must be a string"},
+		{"explicit empty relation", func(t *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			mutateRuleExpectedField(t, &c[0], "relation", json.RawMessage(`""`))
+			return c
+		}, ""},
+		{"demote SF-02", func(_ *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			c[1].Status = json.RawMessage(`"NOT IMPLEMENTED"`)
+			return c
+		}, "SF-02: implemented case must not declare status"},
+		{"null status", func(_ *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			c[1].Status = json.RawMessage("null")
+			return c
+		}, "SF-02 has unrecognized implementation status"},
+		{"promote SF-05", func(_ *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			c[4].Status = nil
+			return c
+		}, "SF-05: unimplemented case must declare NOT IMPLEMENTED"},
+		{"invent SF-06 identity", func(t *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			mutateRuleExpectedField(t, &c[5], "id", json.RawMessage(`"sales.order_line.quantity_positive"`))
+			return c
+		}, "SF-06: unresolved rule ID must remain null"},
+		{"wrong expected Rule ID", func(t *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
+			mutateRuleExpectedField(t, &c[2], "id", json.RawMessage(`"sales.order_line.line_number_unique"`))
+			return c
+		}, "SF-03 value="},
+		{"reverse order", func(_ *testing.T, c []ruleExpectedCase) []ruleExpectedCase {
 			for i, j := 0, len(c)-1; i < j; i, j = i+1, j-1 {
 				c[i], c[j] = c[j], c[i]
 			}
@@ -167,24 +202,26 @@ func TestRuleAuthoringExpectedFixtureRejectsCoverageAndFieldMutations(t *testing
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var fixture ruleExpectedFixture
-			if err := json.Unmarshal(raw, &fixture); err != nil {
+			fixture, err := decodeRuleExpectedFixture(raw)
+			if err != nil {
 				t.Fatal(err)
 			}
 			for i := range fixture.CaseGroups {
-				if fixture.CaseGroups[i].Group == "same-meaning surfaces" {
-					cases := fixture.CaseGroups[i].Cases
-					// Mutations identify cases by ID, independent of JSON order.
-					ordered := make([]ruleExpectedCase, 0, 6)
-					for _, id := range []string{"SF-01", "SF-02", "SF-03", "SF-04", "SF-05", "SF-06"} {
-						for _, c := range cases {
-							if c.ID == id {
-								ordered = append(ordered, c)
-							}
-						}
-					}
-					fixture.CaseGroups[i].Cases = tc.mutate(ordered)
+				group := &fixture.CaseGroups[i]
+				if group.Group != "same-meaning surfaces" {
+					continue
 				}
+				// The unmodified fixture was verified above. Select the
+				// mutation inputs by ID independently of their file order.
+				byID := make(map[string]ruleExpectedCase)
+				for _, c := range group.Cases {
+					byID[c.ID] = c
+				}
+				ordered := make([]ruleExpectedCase, 0, 6)
+				for _, id := range []string{"SF-01", "SF-02", "SF-03", "SF-04", "SF-05", "SF-06"} {
+					ordered = append(ordered, byID[id])
+				}
+				group.Cases = tc.mutate(t, ordered)
 			}
 			mutated, err := json.Marshal(fixture)
 			if err != nil {
