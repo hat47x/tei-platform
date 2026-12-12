@@ -36,6 +36,7 @@ var implementationEvidence = map[string]string{
 	"tei.day.not-before":            "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
 	"tei.day.every-not-before":      "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
 	"tei.day.not-after":             "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
+	"tei.day.before":                "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
 	"tei.day.every-not-after":       "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
 	"tei.day.some-after":            "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
 	"tei.day.some-before":           "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
