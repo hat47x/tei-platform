@@ -2,14 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
 
 // M-02残余: two observations with the same format+digest pin and the same
-// asset count but different content were silently merged. The draft now
-// records the content digest of each observation's assets so a conflicting
-// content under one pin is refused instead of mixed.
+// asset count but different content were silently merged. Adopt compares a
+// content digest internally so conflicting assets or diagnostics under one pin
+// are refused instead of mixed; the draft does not publish that digest.
 func TestAdoptRefusesSamePinSameCountDifferentContent(t *testing.T) {
 	first := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
 	second := first
@@ -68,6 +69,17 @@ func TestObservationContentDigestNormalization(t *testing.T) {
 	if modifiedDigest == digest {
 		t.Fatal("a different asset set produced the same content digest")
 	}
+	// Multiplicity belongs to the reported content, even if the candidate
+	// display deduplicates IDs. Keep the input slice untouched as well.
+	duplicate := observation
+	duplicate.Assets = append(append([]Asset{}, observation.Assets...), observation.Assets[0])
+	duplicateDigest, err := observationContentDigest(duplicate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicateDigest == digest {
+		t.Fatal("adding a duplicate asset did not change the content digest")
+	}
 	var decoded map[string]any
 	raw, err := canonicalJSON(observation)
 	if err != nil {
@@ -91,6 +103,7 @@ func TestAdoptRejectsAmbiguousTupleAndDiagnosticChanges(t *testing.T) {
 		{"diagnostic code", func(o *Observation) { o.Unresolved[0].Code = "other" }},
 		{"diagnostic subject", func(o *Observation) { o.Unresolved[0].Subject = "other" }},
 		{"diagnostic reason", func(o *Observation) { o.Unresolved[0].Reason = "other" }},
+		{"diagnostic multiplicity", func(o *Observation) { o.Unresolved = append(o.Unresolved, o.Unresolved[0]) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,7 +112,10 @@ func TestAdoptRejectsAmbiguousTupleAndDiagnosticChanges(t *testing.T) {
 			second.Unresolved = append([]Unresolved{}, first.Unresolved...)
 			tc.change(&second)
 			for _, inputs := range [][]Observation{{first, second}, {second, first}} {
-				_, err := Adopt(inputs, "aws")
+				draft, err := Adopt(inputs, "aws")
+				if !reflect.DeepEqual(draft, adoptionDraft{}) {
+					t.Fatalf("conflicting input returned a partial draft: %#v", draft)
+				}
 				refusal, ok := err.(*Refusal)
 				if !ok || refusal.Code != "ADOPT_OBSERVATION_CONTENT_CONFLICT" {
 					t.Fatalf("refusal = %#v, want content conflict", err)
@@ -110,7 +126,7 @@ func TestAdoptRejectsAmbiguousTupleAndDiagnosticChanges(t *testing.T) {
 }
 
 func TestAdoptRejectsMissingAndMalformedSourceDigest(t *testing.T) {
-	for _, pin := range []string{"", "sha256:short", "sha256:" + strings.Repeat("z", 64)} {
+	for _, pin := range []string{"", "sha256:short", "sha256:" + strings.Repeat("z", 64), "sha256:" + strings.Repeat("A", 64)} {
 		observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
 		observation.Source.SHA256 = pin
 		_, err := Adopt([]Observation{observation}, "aws")
