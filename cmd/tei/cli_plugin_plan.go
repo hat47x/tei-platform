@@ -17,7 +17,7 @@ import (
 // returns the plan the existing resolver and declarations support. It applies
 // nothing: no Source edit, no setting change, no data deletion, no Artifact
 // change. Applying a plan is a separate, qualified operation (#2550/#2553).
-func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, action, pluginID, pluginLockPath, targetLockPath, sourceIndexPath, incomingPackagePath string, extraArgs int) (int, error) {
+func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, action, pluginID, pluginLockPath, targetLockPath, sourceIndexPath, incomingPackagePath string, signaturePath string, trustedKeys []string, trustedDirectoryPath, revocationListPath string, extraArgs int) (int, error) {
 	if (workspacePath == "") == (worldPath == "") {
 		return resultInvalidArgument(out, "plugin-plan", "plugin-plan requires exactly one of -workspace or -world")
 	}
@@ -35,6 +35,12 @@ func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, acti
 	}
 	if action != "install" && incomingPackagePath != "" {
 		return resultInvalidArgument(out, "plugin-plan", "-package belongs to -action install")
+	}
+	if action != "install" {
+		if signaturePath != "" || len(trustedKeys) > 0 || trustedDirectoryPath != "" || revocationListPath != "" {
+			return resultInvalidArgument(out, "plugin-plan",
+				"trust material belongs to -action install: no other action reads an incoming package to check")
+		}
 	}
 	if action != "install" && pluginID == "" {
 		return resultInvalidArgument(out, "plugin-plan", "plugin-plan requires -plugin")
@@ -65,17 +71,37 @@ func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, acti
 	// produces no plan (operations refuses), so the refusal path stays in one
 	// place.
 	var incoming *plugin.PackageVerification
+	var incomingRaw []byte
 	if incomingPackagePath != "" {
 		raw, readErr := os.ReadFile(incomingPackagePath)
 		if readErr != nil {
 			return resultInputLoadFailure(out, "plugin-plan", readErr)
 		}
+		incomingRaw = raw
 		verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: raw})
 		incoming = &verification
 		if verification.Verified {
 			// The planner names the target from the package itself; the -plugin
 			// flag names an already-declared plugin and does not apply here.
 			targetID = verification.Plugin.ID
+		}
+	}
+
+	// The trust material answers the same question about the same bytes that the
+	// byte observation asks, read by the same code. Supplying it is what makes
+	// the incoming package's signature part of the plan's fact set: a signature
+	// asked about and refused stops the plan, while a signature nobody asked
+	// about leaves the plan as it was and keeps the ceiling honest.
+	if incomingPackagePath != "" {
+		material, code, materialErr := loadPluginTrustMaterial("plugin-plan", out, incomingRaw,
+			signaturePath, trustedKeys, trustedDirectoryPath, revocationListPath)
+		if code != 0 {
+			return code, materialErr
+		}
+		// The plan only accepts a verified incoming package, so attaching the
+		// evidence to an unverified one would create an answer nothing reads.
+		if incoming.Verified {
+			material.applyTo(incoming)
 		}
 	}
 

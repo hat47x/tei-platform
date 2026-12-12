@@ -34,9 +34,13 @@ type recipesReport struct {
 			Via     string `json:"via"`
 			Subject string `json:"subject"`
 		} `json:"declarations"`
-		Gaps  []map[string]any `json:"gaps"`
-		State string           `json:"state"`
-		Basis string           `json:"basis"`
+		Gaps      []map[string]any `json:"gaps"`
+		Conflicts []struct {
+			Kind   string `json:"kind"`
+			Detail string `json:"detail"`
+		} `json:"conflicts"`
+		State string `json:"state"`
+		Basis string `json:"basis"`
 	} `json:"compositions"`
 	// Unreached holds the declarations the projection could not place beside a
 	// Data, with the reason. The reference Workspace declares two of them, and
@@ -57,12 +61,23 @@ type recipesReport struct {
 			Basis    string   `json:"basis"`
 		} `json:"next"`
 	} `json:"unreached"`
+	Proposals []struct {
+		Kind         string   `json:"kind"`
+		Subject      string   `json:"subject"`
+		Where        string   `json:"where"`
+		Clears       []string `json:"clears"`
+		Applications []string `json:"applications"`
+		Rank         int      `json:"rank"`
+		Basis        string   `json:"basis"`
+	} `json:"proposals"`
 	Summary struct {
+		Applications int `json:"applications"`
 		Compositions int `json:"compositions"`
 		Usable       int `json:"usable"`
 		Partial      int `json:"partial"`
 		Blocked      int `json:"blocked"`
 		Unreached    int `json:"unreached"`
+		Proposals    int `json:"proposals"`
 		Undeclared   int `json:"undeclared"`
 		Declared     int `json:"declared"`
 	} `json:"summary"`
@@ -293,6 +308,95 @@ func TestRecipesCommand(t *testing.T) {
 		}
 	})
 
+	// The documented first-user journey (docs/first-change.md) edits this same
+	// Workspace. The unfiltered report is what tells a reader, before they edit
+	// anything, which declarations reach no Data and which ONE declaration
+	// would clear the most of them. The expectations below are written from the
+	// Workspace's declarations: order_entry and repair_intake each declare a
+	// reference through sales.order.customer to customer.customer, master_data
+	// declares no persistence mapping for it, the capability behind submit_order
+	// names no effect, and sales.order_line carries two competing
+	// header-detail declarations.
+	t.Run("journey workspace whole", func(t *testing.T) {
+		code, body, stderr := run("recipes", "-workspace", "../../reference/workspace")
+		if code != 0 {
+			t.Fatalf("recipes failed: exit=%d stderr=%q", code, stderr)
+		}
+		report := decode(t, body)
+		if report.Summary.Applications != 2 {
+			t.Fatalf("applications = %d, want order_entry and repair_intake", report.Summary.Applications)
+		}
+		if report.Summary.Compositions != 2 || report.Summary.Usable != 2 {
+			t.Fatalf("summary = %+v, want the two mapped Data usable", report.Summary)
+		}
+		if report.Summary.Unreached != 3 || report.Summary.Proposals != 2 {
+			t.Fatalf("summary = %+v, want three unreached declarations and two proposals", report.Summary)
+		}
+
+		reasons := map[string]string{}
+		for _, entry := range report.Unreached {
+			reasons[entry.Application+"/"+entry.Pattern] = entry.Reason
+			if entry.Next == nil {
+				t.Fatalf("unreached entry %s names no next declaration", entry.Pattern)
+			}
+		}
+		wantReasons := map[string]string{
+			"order_entry/order_entry.customer_reference":     "no-persistence",
+			"order_entry/order_entry.submit_order":           "capability-without-effect",
+			"repair_intake/repair_intake.customer_reference": "no-persistence",
+		}
+		for key, want := range wantReasons {
+			if reasons[key] != want {
+				t.Fatalf("%s reason = %q, want %q (all: %v)", key, reasons[key], want, reasons)
+			}
+		}
+
+		// ONE declaration clears two Applications' references; it ranks first
+		// because it reaches the most entries in this report. The order is a
+		// coverage order, not a business priority.
+		if len(report.Proposals) != 2 {
+			t.Fatalf("proposals = %+v, want the persistence and the effect", report.Proposals)
+		}
+		persistence := report.Proposals[0]
+		if persistence.Kind != "persistence" || persistence.Subject != "customer.customer" ||
+			persistence.Where != "master_data" || persistence.Rank != 1 {
+			t.Fatalf("rank 1 = %+v, want the customer.customer persistence in master_data", persistence)
+		}
+		wantClears := []string{
+			"order_entry/order_entry.customer_reference",
+			"repair_intake/repair_intake.customer_reference",
+		}
+		if strings.Join(persistence.Clears, ",") != strings.Join(wantClears, ",") {
+			t.Fatalf("clears = %v, want %v", persistence.Clears, wantClears)
+		}
+		if strings.Join(persistence.Applications, ",") != "order_entry,repair_intake" {
+			t.Fatalf("applications = %v, want both Applications", persistence.Applications)
+		}
+		if !strings.Contains(persistence.Basis, "cover every application") {
+			t.Fatalf("basis = %q, want the workspace-wide scope", persistence.Basis)
+		}
+		effect := report.Proposals[1]
+		if effect.Kind != "effect" || effect.Subject != "sales.order.submit" || effect.Rank != 2 {
+			t.Fatalf("rank 2 = %+v, want the sales.order.submit effect", effect)
+		}
+
+		// The two competing declarations are reported and never resolved.
+		var lineConflicts int
+		for _, composition := range report.Compositions {
+			if composition.Data != "sales.order_line" {
+				continue
+			}
+			lineConflicts = len(composition.Conflicts)
+			for _, conflict := range composition.Conflicts {
+				if !strings.Contains(conflict.Detail, "does not choose one") {
+					t.Fatalf("conflict detail = %q, want the rule's refusal to choose", conflict.Detail)
+				}
+			}
+		}
+		if lineConflicts != 2 {
+			t.Fatalf("sales.order_line conflicts = %d, want the two competing declarations", lineConflicts)
+		}
+	})
 	t.Run("argument failures are envelopes", func(t *testing.T) {
 		for _, args := range [][]string{
 			{"recipes"},

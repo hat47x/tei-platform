@@ -67,6 +67,14 @@ type DialogueIndexEntry struct {
 	ParameterNames map[string]string `json:"parameterNames,omitempty"`
 	// DeferredSlots are supplied from the screen, not by speech.
 	DeferredSlots []string `json:"deferredSlots,omitempty"`
+	// Route and Method carry the http-api transport the operation's interaction
+	// command declares (U13). They sit on http-api entries only and are absent
+	// when no binding declares them: an empty string would read as a route.
+	// The values are the ones `tei operation-api` publishes in paths and the
+	// channel projection carries, so the three derivations agree on where a
+	// caller goes.
+	Route  string `json:"route,omitempty"`
+	Method string `json:"method,omitempty"`
 	// Origin and OverriddenBy are copied from the operation surface so an
 	// entry says whether a declaration replaced the derived operation and
 	// which declaration did so. They are a reading, not execution authority.
@@ -176,6 +184,8 @@ func BuildDialogueIndex(world ir.World, applicationID core.CanonicalID, channelN
 			Slots:          slots,
 			ParameterNames: channel.ParameterNames,
 			DeferredSlots:  append([]string(nil), projection.DeferredSlots...),
+			Route:          projection.Route,
+			Method:         projection.Method,
 		}
 		out.Entries = append(out.Entries, entry)
 		byTarget[entry.Target] = append(byTarget[entry.Target], entry)

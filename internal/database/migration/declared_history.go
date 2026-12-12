@@ -27,8 +27,15 @@ const historyTableDDL = `CREATE TABLE IF NOT EXISTS public.` + MigrationHistoryT
 	"applied_at" text NOT NULL DEFAULT '',
 	"tool" text NOT NULL,
 	"description" text NOT NULL DEFAULT '',
+	"server_identity" text NOT NULL DEFAULT '',
 	PRIMARY KEY ("database", "id")
 )`
+
+// historyTableAddServerIdentity adds the column to a table an earlier TEI
+// created. A database that already holds history keeps it, and the column
+// starts empty for rows written before the identity was recorded.
+const historyTableAddServerIdentity = `ALTER TABLE public.` + MigrationHistoryTable + `
+	ADD COLUMN IF NOT EXISTS "server_identity" text NOT NULL DEFAULT ''`
 
 // historyQueryer is the query surface reading the history needs. A connection
 // and a transaction both carry it: the fast-path read runs on the connection,
@@ -57,7 +64,7 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 		return HistorySnapshot{Database: database, Tool: ToolNative}, nil
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT "database", "id", "state", "checksum", "applied_at", "tool", "description"
+		`SELECT "database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity"
 		 FROM public.`+MigrationHistoryTable+` WHERE "database" = $1 ORDER BY "id"`, string(database))
 	if err != nil {
 		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
@@ -68,7 +75,7 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 		var entry AppliedMigration
 		var state, tool string
 		if err := rows.Scan(&entry.Database, &entry.ID, &state, &entry.Checksum,
-			&entry.AppliedAt, &tool, &entry.Description); err != nil {
+			&entry.AppliedAt, &tool, &entry.Description, &entry.ServerIdentity); err != nil {
 			return HistorySnapshot{}, fmt.Errorf("read a migration history row: %w", err)
 		}
 		entry.State = AppliedState(state)
@@ -88,6 +95,9 @@ func EnsureHistoryTable(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, historyTableDDL); err != nil {
 		return fmt.Errorf("create the migration history table: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, historyTableAddServerIdentity); err != nil {
+		return fmt.Errorf("add the server identity column to the migration history table: %w", err)
+	}
 	return nil
 }
 
@@ -106,10 +116,10 @@ func RecordAppliedMigration(ctx context.Context, tx *sql.Tx, entry AppliedMigrat
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO public.`+MigrationHistoryTable+`
-			("database", "id", "state", "checksum", "applied_at", "tool", "description")
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			("database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity")
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		string(entry.Database), entry.ID, string(entry.State), entry.Checksum,
-		entry.AppliedAt, string(entry.Tool), entry.Description); err != nil {
+		entry.AppliedAt, string(entry.Tool), entry.Description, entry.ServerIdentity); err != nil {
 		return fmt.Errorf("record migration %s as applied: %w", entry.ID, err)
 	}
 	return nil

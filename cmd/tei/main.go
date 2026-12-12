@@ -10,7 +10,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"tei/internal/application"
@@ -607,11 +606,11 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
-	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
+	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
 	var pluginTrustedKeys pathList
-	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
-	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
-	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
+	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
+	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
+	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
@@ -711,7 +710,7 @@ func main() {
 
 	if command == "plugin-package-adoption" {
 		code, err := pluginPackageAdoptionJSON(os.Stdout, *pluginPackageVerifyPath,
-			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, fs.NArg())
+			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -720,7 +719,7 @@ func main() {
 
 	if command == "plugin-package-switch" {
 		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
-			*workspacePath, *worldPath, *environmentID, fs.NArg())
+			*workspacePath, *worldPath, *environmentID, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -751,7 +750,7 @@ func main() {
 		// -current is shared with plugin-package-switch: both compare against a
 		// baseline package, and reusing the flag keeps one name for one meaning.
 		code, err := pluginPackageConformanceJSON(os.Stdout, *pluginPackageVerifyPath, *pluginPackageCurrentPath,
-			*workspacePath, *worldPath, *environmentID, fs.NArg())
+			*workspacePath, *worldPath, *environmentID, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1113,7 +1112,7 @@ func main() {
 		return
 	}
 	if command == "plugin-plan" {
-		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, fs.NArg())
+		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1788,7 +1787,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		diff, err := schemadiff.Compare(desired.Normalize(), actual.Normalize())
+		diff, err := migration.CompareApplicationSchema(desired, actual, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1823,10 +1822,8 @@ func main() {
 				fmt.Fprintf(os.Stderr, "the Workspace does not say where database %s is declared; cannot place the version\n", dbid)
 				os.Exit(2)
 			}
-			versionDir := filepath.Join(*workspacePath, filepath.Dir(dbSource.File), "migrations", *migrationVersion)
-			versionPath := filepath.Join(versionDir, "migration.tei")
-			if _, err := os.Stat(versionPath); err == nil {
-				fmt.Fprintf(os.Stderr, "version %s already exists at %s; plan-migration never overwrites a version a person may have edited\n", *migrationVersion, versionPath)
+			if existing, ok := loaded.Sources["migration:"+string(dbid)+"/"+*migrationVersion]; ok {
+				fmt.Fprintf(os.Stderr, "version %s already exists at %s; plan-migration never overwrites a version a person may have edited\n", *migrationVersion, existing.File)
 				os.Exit(2)
 			}
 			declaration, err := migration.RenderSource(m)
@@ -1834,11 +1831,8 @@ func main() {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
-			if err := os.MkdirAll(versionDir, 0o755); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
-			}
-			if err := os.WriteFile(versionPath, []byte(declaration), 0o644); err != nil {
+			versionPath, err := writeMigrationVersion(*workspacePath, dbSource.File, *migrationVersion, declaration)
+			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
@@ -1927,12 +1921,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		diff, err := schemadiff.Compare(desired.Normalize(), actual.Normalize())
+		diff, err := migration.CompareApplicationSchema(desired, actual, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
 		var h migration.HistorySnapshot
+		// historyServer is what the session is when the record came from a
+		// connection; a history file carries no session to compare with.
+		var historyServer string
 		if *historyDSN != "" {
 			conn, err := sql.Open("pgx", *historyDSN)
 			if err != nil {
@@ -1945,6 +1942,11 @@ func main() {
 				os.Exit(2)
 			}
 			h, err = migration.ReadHistoryFromDatabase(context.Background(), conn, dbid)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			historyServer, err = migration.ConnectionServerIdentity(context.Background(), conn)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
@@ -1967,8 +1969,9 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		result := reconcile.Build(dbid, hc, diff).
-			WithCompatibility(reconcile.BuildCompatibility(diff, facts))
+		result := reconcile.WithHistoryServer(
+			reconcile.Build(dbid, hc, diff).WithCompatibility(reconcile.BuildCompatibility(diff, facts)),
+			recordedHistoryServers(h), historyServer)
 		writeJSON(result)
 	case "data-linkage":
 		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
@@ -2713,6 +2716,21 @@ func findApplication(w ir.World, id core.CanonicalID) (application.Application, 
 	}
 	return application.Application{}, false
 }
+
+// recordedHistoryServers lists the server identities the history rows carry.
+// Rows written before the column existed carry nothing, and a history that
+// names several servers is not reduced to one: the reconcile report says all
+// of them so a reader sees the record is not from a single place.
+func recordedHistoryServers(h migration.HistorySnapshot) []string {
+	var identities []string
+	for _, entry := range h.Entries {
+		if entry.ServerIdentity != "" {
+			identities = append(identities, entry.ServerIdentity)
+		}
+	}
+	return identities
+}
+
 func findDatabaseRelease(w ir.World, id core.CanonicalID, version string) (release.Definition, bool) {
 	for _, r := range w.DatabaseReleases {
 		if r.Database == id && r.Version == version {

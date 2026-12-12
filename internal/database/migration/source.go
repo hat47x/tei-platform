@@ -80,6 +80,11 @@ func RenderSource(definition Definition) (string, error) {
 			case kind == StepVerify && strings.HasPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix):
 				fmt.Fprintf(&b, "    %s sql %s expect %s {\n", step.Kind, step.SQL.Provider,
 					strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix)))
+			case kind == StepVerify && IsViolationRowsDeclaration(step.Description):
+				// The violation-rows declaration is rendered as itself, so a
+				// declaration that round-trips through RenderSource keeps
+				// saying which question its SQL answers.
+				fmt.Fprintf(&b, "    %s sql %s %s {\n", step.Kind, step.SQL.Provider, ViolationRowsDeclaration)
 			default:
 				fmt.Fprintf(&b, "    %s sql %s {\n", step.Kind, step.SQL.Provider)
 			}

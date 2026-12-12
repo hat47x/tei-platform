@@ -181,11 +181,18 @@ func TestGeneratedScreenFormSubmitsInARealBrowser(t *testing.T) {
 	}
 
 	// The same submission again: the receipt answers replayed, so a person who
-	// retries in the browser is not told a second save happened.
-	if err := command.Run(); err != nil {
-		t.Fatalf("the browser adapter failed on retry: %v\nstderr:\n%s", err, stderr.String())
+	// retries in the browser is not told a second save happened. Go refuses to
+	// run one exec.Cmd twice ("exec: already started"), so the retry builds its
+	// own command and its own output buffers.
+	var retryStdout, retryStderr strings.Builder
+	retry := exec.Command("node", adapter, browser, srv.URL+"/", playwrightRoot,
+		strconv.Itoa(1280), strconv.Itoa(800), valuesFile, saveID)
+	retry.Stdout = &retryStdout
+	retry.Stderr = &retryStderr
+	if err := retry.Run(); err != nil {
+		t.Fatalf("the browser adapter failed on retry: %v\nstderr:\n%s", err, retryStderr.String())
 	}
-	if err := json.Unmarshal([]byte(stdout.String()), &observation); err != nil {
+	if err := json.Unmarshal([]byte(retryStdout.String()), &observation); err != nil {
 		t.Fatalf("the adapter did not answer with JSON on retry: %v", err)
 	}
 	if observation.Answer["status"] != "replayed" {

@@ -359,6 +359,10 @@ go run ./cmd/tei recipes \
 
 `reference/workspace` の `order_entry` では、`sales.order` と `sales.order_line` が `usable` になり、`order_entry.submit_order`（Capabilityが効果を宣言していないcommand）が `capability-without-effect` として `unreached` に現れます。
 
+`-application` を付けない**Workspace 全体**の読みでは、この Workspace は未解決3件・提案2件・衝突2件を返します（実測 2026-12-11、規則v7）。rank 1 の提案は `customer.customer` の persistence（where: `master_data`）で、`order_entry` と `repair_intake` の**二つの Application の宣言を同時に**解消します。
+
+その提案が名指す宣言を一枚（`databases/master-data/persistence/customer.tei`）足すと、読みは次のように変わります — 構成 2→4、未解決 3→1、提案 2→1、`customer.customer` が二つの Application で `usable`（各 `list`・`read`）。**衝突2件は報告のままで、宣言は衝突を選ばない**。実測の記録は[手順書が使う Workspace で、一つの宣言が何を買うかの実測](../plan/evidence/RECIPES_JOURNEY_WORKSPACE_DELTA_2026-12-11/README.md)にあります。宣言を足す操作（Recipeの適用）は本投影の担当ではありません。
+
 設計と境界の詳細は [標準Recipeの構成状態](../plan/design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) を参照してください。
 ## 4. 入力元索引で定義元を確認する
 

@@ -105,9 +105,13 @@ calibrate→predict→evaluate→join-concern の一連。
 - per-target選択（M3）も他の校正方式と同じ学習来歴束縛を持つ。来歴の無いartifactは
   独立評価として扱えない（PM-B1）。
 - `measured_targets` に宣言したtargetの数値欄はJSON上に実在しなければならない。
-  欠落・nullは拒否され、明示された0だけが実測0として受理される（PM-B2）。
-- Receipt自体の `run_id` と `join.run_id`／埋込concernの `run_id` は一致しなければならず、
-  `AttachConcern` 以外の経路でも同一性を検査する（PM-B3）。
+  欠落・nullは拒否され、明示された0だけが実測0として受理される（PM-B2・R2-B1）。
+  この検査はファイル読込とJSONL読込が共有する `DecodeReceipt` が行い、CLIの各入口が
+  検査を迂回できない。
+- Receiptの `run_id` と `join.run_id` は一致し、埋込concernは `join` の4項目
+  （operation_name・request_id・attempt・run_id）がすべて一致しなければならない。
+  欠落したrun identityはワイルドカードではなく、receiptのjoinが無い埋込も拒否する。
+  `AttachConcern` と `Receipt.Validate` は同じ照合を使う（PM-B3・R2-B3）。
 - 測定環境fingerprintは指標別のunit/method/boundaryを含む。同一workload fingerprintを
   別名profileにしても別groupにはならない（PM-B4）。
 - 主指標（wall + peak RSS）が共通母集団で測定されていない評価は、方式選択の判定を

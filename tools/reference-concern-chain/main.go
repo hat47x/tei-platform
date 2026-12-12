@@ -14,9 +14,10 @@
 //
 //   - the command boundary is the existing command.Invoker, with the existing
 //     command.ReferenceAuthorizer and command.MemoryUnitOfWork;
-//   - the concern plan is applied by commandwrap.Executor inside that boundary,
-//     so the transaction opens after the boundary's authorization and period
-//     checks;
+//   - the boundary is composed through commandwrap.Compose, which installs
+//     commandwrap.Executor inside the existing invoker, so the transaction
+//     opens after the boundary's authorization and period checks and the
+//     composition conflicts are refused before the boundary runs;
 //   - the records the plan produced are printed as JSON, including every
 //     not-reached or skipped-unresolved entry.
 //
@@ -100,10 +101,20 @@ func run(stdout, stderr io.Writer, args []string) int {
 		Sink:       sink,
 		Now:        fixedClock(time.Millisecond),
 	}
-	invoker := command.Invoker{
+	// The boundary is composed through commandwrap.Compose, not assembled by
+	// hand. Compose refuses the declarations a manual composition would leave
+	// unchecked (an authorization contribution, a second transaction provider,
+	// a plan that requires a transaction with no engine unit of work, and a
+	// required record with no usable sink) before the boundary runs.
+	inner := command.Invoker{
 		World:      world,
-		Executor:   commandwrap.Executor{Next: command.ReferenceExecutor{World: world}, Engine: engine},
+		Executor:   command.ReferenceExecutor{World: world},
 		Authorizer: command.ReferenceAuthorizer{},
+	}
+	invoke, err := commandwrap.Compose(inner, engine)
+	if err != nil {
+		fmt.Fprintf(stderr, "concern composition: %v\n", err)
+		return 1
 	}
 	request := command.Request{
 		Application: "order_entry",
@@ -111,7 +122,7 @@ func run(stdout, stderr io.Writer, args []string) int {
 		Capability:  "sales.submit",
 		Inputs:      map[string]string{"order": "ORD-1"},
 	}
-	result, invokeErr := invoker.Invoke(context.Background(), request)
+	result, invokeErr := invoke(context.Background(), request)
 	commits, rollbacks := unit.Counts()
 	output := outputEnvelope{
 		Mode:                 "command",

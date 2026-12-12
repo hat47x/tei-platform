@@ -113,6 +113,55 @@ func TestDeclaredVerifyLegacyHistory(t *testing.T) {
 		}
 	}
 	refuse(root, "expect <count>")
+	// The released parent still parses. Its presence in Source cannot replace
+	// a successful, matching entry in the history of this database.
+	const child = "20261211_201"
+	childDir := filepath.Join(root, "databases", "sales-core", "migrations", child)
+	if err := os.MkdirAll(childDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(childDir, "migration.tei"), []byte(`migration 20261211_201 {
+    database sales_core
+    parent 20260826_001
+    recovery forward-fix
+    schema sql postgres {
+        CREATE TABLE public.child_evidence(id integer);
+    }
+    data sql postgres {
+        UPDATE public.orders SET status = 'UNKNOWN' WHERE status IS NULL;
+    }
+    verify sql postgres expect 0 {
+        SELECT COUNT(*) FROM public.orders WHERE status IS NULL;
+    }
+}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	applyChild := func(wantRefusal bool) {
+		t.Helper()
+		code, env := runMigrationApply(t, "-workspace", root, "-version", child, "-allow-destructive", child, "-apply")
+		var exists bool
+		if err := db.QueryRow("SELECT to_regclass('public.child_evidence') IS NOT NULL").Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if wantRefusal {
+			if code == 0 || exists || migrationErrorCode(env) != resultCodeMigrationScopeRefused || !strings.Contains(migrationErrorMessage(env), version) {
+				t.Fatalf("unapplied parent: code=%d child_table=%v error=%s", code, exists, migrationErrorMessage(env))
+			}
+			return
+		}
+		if code != 0 || !exists {
+			t.Fatalf("matching applied parent: code=%d child_table=%v error=%s", code, exists, migrationErrorMessage(env))
+		}
+	}
+	if _, err := db.Exec("CREATE TABLE public.orders(customer_id integer, status text); INSERT INTO public.orders VALUES(1,NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	applyChild(true)
+	var untouched bool
+	if err := db.QueryRow("SELECT status IS NULL AND to_regclass('public.tei_migration_history') IS NULL FROM public.orders").Scan(&untouched); err != nil || !untouched {
+		t.Fatalf("child changed data or history without its parent: %v", err)
+	}
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -126,9 +175,6 @@ func TestDeclaredVerifyLegacyHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("CREATE TABLE public.orders(customer_id integer, status text); INSERT INTO public.orders VALUES(1,NULL)"); err != nil {
-		t.Fatal(err)
-	}
 	// Reproduce the previous executor, which executed verify without comparing its result.
 	for _, step := range def.Steps {
 		if _, err := tx.Exec(step.SQL.Source); err != nil {
@@ -160,5 +206,15 @@ func TestDeclaredVerifyLegacyHistory(t *testing.T) {
  AND (SELECT count(*) FROM public.tei_migration_history)=1
  AND EXISTS (SELECT 1 FROM public.tei_migration_history WHERE id=$1 AND checksum=$2 AND state='applied')`, version, entry.Checksum).Scan(&unchanged); err != nil || !unchanged {
 		t.Fatalf("legacy data or history changed: %v", err)
+	}
+	applyChild(false)
+	var recorded bool
+	if err := db.QueryRow(`SELECT count(*)=2
+ AND bool_or(id=$1 AND checksum=$2 AND state='applied')
+ AND bool_or(id=$3 AND state='applied')
+ AND (SELECT status='UNKNOWN' FROM public.orders)
+ AND to_regclass('public.orders_customer_idx') IS NULL
+ FROM public.tei_migration_history`, version, entry.Checksum, child).Scan(&recorded); err != nil || !recorded {
+		t.Fatalf("expected unchanged parent and one successful child: %v", err)
 	}
 }

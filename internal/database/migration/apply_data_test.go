@@ -341,3 +341,71 @@ func TestSplitMigrationStatementsRefusesUnterminatedLiteral(t *testing.T) {
 		t.Fatal("an unterminated string literal was accepted")
 	}
 }
+
+// The staged data-apply boundary runs the violation-rows check through the
+// scalar query function it already takes: the wrapper counts the offending
+// rows, and any row at all is the failure. The count form and the violation
+// form therefore share one callback without being confused for each other.
+func TestViolationRowsVerifyStepFailsWhenARowComesBack(t *testing.T) {
+	var statements []executedStatement
+	definition := dataDefinition(
+		dataStep("UPDATE public.orders SET note = '' WHERE note IS NULL"),
+		verifyStep(migration.ViolationRowsDeclaration, "SELECT id FROM public.orders WHERE note IS NULL"),
+	)
+
+	report, err := migration.ApplyDataSteps(context.Background(), definition, environment.ProviderPostgres,
+		recordingExecutor(&statements, []int64{4}),
+		func(_ context.Context, query string) (int64, error) {
+			if !strings.Contains(query, "count(*)") || !strings.Contains(query, "AS tei_violation") {
+				t.Fatalf("the violations query was not wrapped into a count: %q", query)
+			}
+			return 2, nil
+		})
+	if err == nil {
+		t.Fatalf("a violations step that returned 2 rows passed: %#v", report)
+	}
+	if !strings.Contains(err.Error(), "violation") {
+		t.Fatalf("the failure does not say a violation row came back: %v", err)
+	}
+	// The failing check is reported as an outcome, the way a count-form
+	// failure is, so the report says what was measured before the refusal.
+	verify := report.Outcomes[len(report.Outcomes)-1]
+	if verify.Kind != migration.StepVerify || verify.Satisfied || verify.Measured != 2 {
+		t.Fatalf("verify outcome=%#v", verify)
+	}
+}
+
+// No returned row means the declaration holds.
+func TestViolationRowsVerifyStepPassesWhenNoRowComesBack(t *testing.T) {
+	var statements []executedStatement
+	definition := dataDefinition(
+		dataStep("UPDATE public.orders SET note = '' WHERE note IS NULL"),
+		verifyStep(migration.ViolationRowsDeclaration, "SELECT id FROM public.orders WHERE note IS NULL"),
+	)
+
+	report, err := migration.ApplyDataSteps(context.Background(), definition, environment.ProviderPostgres,
+		recordingExecutor(&statements, []int64{4}),
+		func(context.Context, string) (int64, error) { return 0, nil })
+	if err != nil {
+		t.Fatalf("a violations step with no returned row failed: %v", err)
+	}
+	verify := report.Outcomes[len(report.Outcomes)-1]
+	if verify.Kind != migration.StepVerify || !verify.Satisfied || verify.Measured != 0 {
+		t.Fatalf("verify outcome=%#v", verify)
+	}
+}
+
+// A violations declaration whose SQL is not a single query is refused before
+// anything is measured: wrapping an arbitrary statement into a count query
+// would be a guess about what it does.
+func TestViolationRowsVerifyStepRefusesNonQuerySQL(t *testing.T) {
+	definition := dataDefinition(
+		verifyStep(migration.ViolationRowsDeclaration, "DELETE FROM public.orders WHERE note IS NULL"),
+	)
+	_, err := migration.ApplyDataSteps(context.Background(), definition, environment.ProviderPostgres,
+		recordingExecutor(new([]executedStatement), nil),
+		func(context.Context, string) (int64, error) { return 0, nil })
+	if err == nil || !strings.Contains(err.Error(), "single SELECT query") {
+		t.Fatalf("a non-query violations step was not refused by its SQL shape: %v", err)
+	}
+}
