@@ -60,7 +60,8 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 
 	// The fixture is the review's counterexample in real PostgreSQL: schema
 	// tei_b1 holds collision_case, schema tei_b1_collision holds case, and the
-	// candidate naming rule derives tei_b1_collision_case for both.
+	// candidate naming rule derives tei_b1_collision_case for both. The second
+	// table's d_e also collides with the third table's e.
 	for _, statement := range []string{
 		"DROP SCHEMA IF EXISTS " + collisionSchema + " CASCADE",
 		"DROP SCHEMA IF EXISTS " + collisionSecondSchema + " CASCADE",
@@ -116,7 +117,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	// collision is not a reason to refuse the whole database.
 	var live bytes.Buffer
 	if err := runDBIntrospect(ctx, "postgres", dsn, &live, true, false); err != nil {
-		t.Fatalf("the live semantic read must answer for a real database with a colliding pair: %v", err)
+		t.Fatalf("the live semantic read must answer for a real database with colliding identities: %v", err)
 	}
 	var liveResult struct {
 		Provenance struct {
@@ -131,7 +132,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	}
 
 	// The saved entry reads the same observation, names the saved snapshot, and
-	// refuses only the colliding pair.
+	// refuses all three collision participants.
 	snapshotPath := filepath.Join(t.TempDir(), "observed.json")
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
