@@ -22,6 +22,7 @@ import {
   WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD, WORKBENCH_GRAPH_PROJECTION_HEAD,
   WORKBENCH_VIEW_RECIPES_HEAD, WORKBENCH_VIEW_RECIPES_CLOSURE, WORKBENCH_GRAPH_PROJECTION_CLOSURE,
   WORKBENCH_SETTINGS_DESIGN_VIEW_HEAD, WORKBENCH_RECIPES_V7_FIELDS_HEAD, WORKBENCH_RECIPES_V7_FIELDS_CLOSURE,
+  WORKBENCH_RECIPES_WORKSPACE_SCOPE_HEAD, WORKBENCH_RECIPES_WORKSPACE_SCOPE_CLOSURE,
   WORKBENCH_SETTINGS_TABLE_SECTION_HEAD, WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE,
   WORKBENCH_RECIPES_SECTION_HEAD, WORKBENCH_RECIPES_SECTION_CLOSURE,
 } from './connect-workbench.mjs';
@@ -38,18 +39,18 @@ const workbench = 'import { createReadOnlyTextEditor } from "../tei-studio-edito
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 23);
+  assert.equal(WORKBENCH_PINS.length, 24);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
-  const candidate = WORKBENCH_PINS.at(-11);
-  const snapshot = WORKBENCH_PINS.at(-10);
-  const current = WORKBENCH_PINS.at(-9);
-  const requiredSave = WORKBENCH_PINS.at(-8);
-  const combined = WORKBENCH_PINS.at(-7);
-  const graphProjection = WORKBENCH_PINS.at(-6);
-  const viewRecipes = WORKBENCH_PINS.at(-5);
-  const designView = WORKBENCH_PINS.at(-4);
-  const recipesSection = WORKBENCH_PINS.at(-3);
+  const candidate = WORKBENCH_PINS.at(-12);
+  const snapshot = WORKBENCH_PINS.at(-11);
+  const current = WORKBENCH_PINS.at(-10);
+  const requiredSave = WORKBENCH_PINS.at(-9);
+  const combined = WORKBENCH_PINS.at(-8);
+  const graphProjection = WORKBENCH_PINS.at(-7);
+  const viewRecipes = WORKBENCH_PINS.at(-6);
+  const designView = WORKBENCH_PINS.at(-5);
+  const recipesSection = WORKBENCH_PINS.at(-4);
   // The settings-table section (at(-2)) and the recipes v7-fields pin (at(-1))
   // are qualified in the later block by their heads.
   assert.equal(viewRecipes.head, WORKBENCH_VIEW_RECIPES_HEAD);
@@ -231,6 +232,13 @@ test('new generated Inspector closure is qualified separately from historical na
   // through the settings table holds the pre-v7-fields bytes for both files.
   const v7Before = name => readFile(
     new URL(`./testdata/recipes-v7-fields-before/${name}.snapshot`, import.meta.url), 'utf8');
+  // The whole-Workspace scope pin re-pins the client source, so the pins that
+  // hold the previous client bytes are qualified with that revision from a
+  // fixture (the checkout now names the whole-Workspace call).
+  const scopeBefore = name => readFile(
+    new URL(`./testdata/recipes-workspace-scope-before/${name}.snapshot`, import.meta.url), 'utf8');
+  const clientBeforeScope = readFile(
+    new URL('./testdata/client-before-workspace-scope.mjs.snapshot', import.meta.url), 'utf8');
   const v7Files = ['reference/tei-studio-workbench/main.ts',
     'reference/tei-studio-workbench/presentation.ts'];
   const projectionClosure = Object.fromEntries(await Promise.all(
@@ -268,7 +276,9 @@ test('new generated Inspector closure is qualified separately from historical na
         ? await sectionBefore(path.split('/').pop())
         : path === 'reference/tei-studio-workbench/package.json'
           ? await readFile(new URL('./testdata/historical-package-before-designview.json.snapshot', import.meta.url), 'utf8')
-          : await readFile(new URL(path, root), 'utf8')])));
+          : path === 'cmd/tei-studio/assets/client.mjs'
+            ? await clientBeforeScope
+            : await readFile(new URL(path, root), 'utf8')])));
   // The design view's source is the pre-section main.ts: the checkout now
   // holds the section's main.ts, which only the recipes-section pin matches.
   const designViewSource = await sectionBefore('main.ts');
@@ -309,30 +319,63 @@ test('new generated Inspector closure is qualified separately from historical na
           ? await readFile(new URL('./testdata/historical-package-before-designview.json.snapshot', import.meta.url), 'utf8')
           : path === 'reference/tei-studio-workbench/presentation.ts'
             ? await v7Before('presentation.ts')
-            : await readFile(new URL(path, root), 'utf8')])));
+            : path === 'cmd/tei-studio/assets/client.mjs'
+              ? await clientBeforeScope
+              : await readFile(new URL(path, root), 'utf8')])));
   // The recipes v7-fields pin is the newest: the section's main.ts with the
   // replacements/conflicts/gaps/nextStep rendering, and presentation.ts reading
   // those fields. The checkout qualifies it as-is; the settings-table pin
   // stays qualified by its own pre-change bytes.
   const settingsTableClosure = Object.fromEntries(await Promise.all(
     Object.keys(settingsTableSection.closureBlobs).map(async path =>
-      [path, v7Files.includes(path)
-        ? await v7Before(path.split('/').pop())
-        : await readFile(new URL(path, root), 'utf8')])));
+      [path, path === 'cmd/tei-studio/assets/client.mjs'
+        ? await clientBeforeScope
+        : v7Files.includes(path)
+          ? await v7Before(path.split('/').pop())
+          : await readFile(new URL(path, root), 'utf8')])));
   const settingsTableSource = await v7Before('main.ts');
   assert.equal(pinnedWorkbenchRevision(settingsTableSource, graphSource), settingsTableSection);
   assert.throws(() => pinnedWorkbenchRevision(settingsTableSource, historicalGraphSource), /graph_revision_mismatch/);
   assert.equal(inspectPinnedDependencies(settingsTableSection, commandSource, responsesSource, graphSource, settingsTableClosure), true);
-  // The recipes v7-fields pin is the newest: the checkout qualifies it as-is.
+  // The recipes v7-fields pin carried the rendering of the surface rule's
+  // replacements/conflicts/gaps/nextStep. The whole-Workspace scope pin moved
+  // main.ts, presentation.ts and the client source, so this pin is qualified
+  // with its own bytes from fixtures.
   const recipesV7Fields = WORKBENCH_PINS.find(value => value.head === WORKBENCH_RECIPES_V7_FIELDS_HEAD);
   assert.ok(recipesV7Fields);
   const recipesV7FieldsClosure = Object.fromEntries(await Promise.all(
     Object.keys(recipesV7Fields.closureBlobs).map(async path =>
-      [path, await readFile(new URL(path, root), 'utf8')])));
-  assert.equal(pinnedWorkbenchRevision(currentSource), recipesV7Fields);
-  assert.equal(pinnedWorkbenchRevision(currentSource, graphSource), recipesV7Fields);
-  assert.throws(() => pinnedWorkbenchRevision(currentSource, historicalGraphSource), /graph_revision_mismatch/);
+      [path, path === 'cmd/tei-studio/assets/client.mjs'
+        ? await clientBeforeScope
+        : path === 'reference/tei-studio-workbench/presentation.ts'
+          ? await scopeBefore('presentation.ts')
+          : await readFile(new URL(path, root), 'utf8')])));
+  const recipesV7FieldsSource = await scopeBefore('main.ts');
+  assert.equal(pinnedWorkbenchRevision(recipesV7FieldsSource, graphSource), recipesV7Fields);
+  assert.throws(() => pinnedWorkbenchRevision(recipesV7FieldsSource, historicalGraphSource), /graph_revision_mismatch/);
   assert.equal(inspectPinnedDependencies(recipesV7Fields, commandSource, responsesSource, graphSource, recipesV7FieldsClosure), true);
+  // The whole-Workspace scope pin is the newest: the section offers both scopes,
+  // presentation.ts carries the scope counts and a proposal's applications, and
+  // the client names the whole-Workspace call. The checkout qualifies it as-is.
+  const workspaceScope = WORKBENCH_PINS.find(value => value.head === WORKBENCH_RECIPES_WORKSPACE_SCOPE_HEAD);
+  assert.ok(workspaceScope);
+  assert.notEqual(workspaceScope.mainBlob, recipesV7Fields.mainBlob);
+  assert.notEqual(
+    workspaceScope.closureBlobs['reference/tei-studio-workbench/presentation.ts'],
+    recipesV7Fields.closureBlobs['reference/tei-studio-workbench/presentation.ts']);
+  assert.notEqual(
+    workspaceScope.closureBlobs['cmd/tei-studio/assets/client.mjs'],
+    recipesV7Fields.closureBlobs['cmd/tei-studio/assets/client.mjs']);
+  assert.equal(
+    workspaceScope.closureBlobs['reference/tei-studio-workbench/index.html'],
+    recipesV7Fields.closureBlobs['reference/tei-studio-workbench/index.html']);
+  const workspaceScopeClosure = Object.fromEntries(await Promise.all(
+    Object.keys(workspaceScope.closureBlobs).map(async path =>
+      [path, await readFile(new URL(path, root), 'utf8')])));
+  assert.equal(pinnedWorkbenchRevision(currentSource), workspaceScope);
+  assert.equal(pinnedWorkbenchRevision(currentSource, graphSource), workspaceScope);
+  assert.throws(() => pinnedWorkbenchRevision(currentSource, historicalGraphSource), /graph_revision_mismatch/);
+  assert.equal(inspectPinnedDependencies(workspaceScope, commandSource, responsesSource, graphSource, workspaceScopeClosure), true);
   // The ViewRecipes pin is qualified by the checkout bytes it names: the
   // design-view pin re-pinned only the client, so the ViewRecipes closure's
   // other files are the checkout's, and its client is the previous revision's

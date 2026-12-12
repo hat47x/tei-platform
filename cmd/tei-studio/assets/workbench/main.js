@@ -18750,6 +18750,7 @@ var names = Object.freeze({
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
   viewRecipes: "main.StudioBridge.ViewRecipes",
+  viewRecipesWorkspace: "main.StudioBridge.ViewRecipesWorkspace",
   inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   graphProjection: "main.StudioBridge.GraphProjection",
@@ -18785,6 +18786,9 @@ function createReadOnlyClient(callByName) {
     // The standard-recipe status reads one derivation; its rank is a coverage
     // order and never a business priority or an execution grant.
     viewRecipes: (workspaceID, applicationID) => call("viewRecipes", workspaceID, applicationID),
+    // The whole-Workspace read is the CLI's reading when no application is
+    // named. Its counts cover every application, which the basis states.
+    viewRecipesWorkspace: (workspaceID) => call("viewRecipesWorkspace", workspaceID),
     // A snapshot match only requalifies a read; it is never a Writer Grant.
     inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) => call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath2) => call("observeXead", workspaceID, relativePath2),
@@ -19061,6 +19065,10 @@ function readRecipesReport(raw) {
       subject: typeof proposal.subject === "string" ? proposal.subject : "",
       where: typeof proposal.where === "string" ? proposal.where : "",
       clears: Array.isArray(proposal.clears) ? proposal.clears.filter((entry) => typeof entry === "string") : [],
+      // The applications whose report this declaration would change. A
+      // workspace-wide read uses this to show that one declaration reaches
+      // more than one application.
+      applications: Array.isArray(proposal.applications) ? proposal.applications.filter((entry) => typeof entry === "string") : [],
       basis
     };
   });
@@ -19071,7 +19079,10 @@ function readRecipesReport(raw) {
     compositions,
     unreached,
     proposals,
-    summary: { usable: typeof summary.usable === "number" ? summary.usable : 0 }
+    summary: {
+      applications: typeof summary.applications === "number" ? summary.applications : 0,
+      usable: typeof summary.usable === "number" ? summary.usable : 0
+    }
   };
 }
 function readXeadObservation(raw) {
@@ -19837,12 +19848,9 @@ async function viewRecipes() {
     element("recipes-status").textContent = "\u4F5C\u696D\u9818\u57DF\u3092\u9078\u629E\u3057\u3066\u304B\u3089\u8AAD\u307F\u8FBC\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
     return;
   }
-  if (!application) {
-    element("recipes-status").textContent = "Application ID \u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
-    return;
-  }
-  element("recipes-status").textContent = "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026";
-  await responses.run("recipes", () => client.viewRecipes(id, application), (reply) => {
+  const scope = application ? `Application ${application}` : "Workspace \u5168\u4F53";
+  element("recipes-status").textContent = `${scope}\u3092\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026`;
+  await responses.run("recipes", () => application ? client.viewRecipes(id, application) : client.viewRecipesWorkspace(id), (reply) => {
     renderRecipes(unwrap(reply));
   }, (error) => {
     result.replaceChildren();
@@ -19854,7 +19862,8 @@ function renderRecipes(raw) {
   result.replaceChildren();
   const summaryLine = document.createElement("p");
   summaryLine.className = "hint";
-  summaryLine.textContent = `\u898F\u5247 ${view.rule} \xB7 \u69CB\u6210 ${view.compositions.length} \u4EF6\uFF08usable ${view.summary.usable} \u4EF6\uFF09 \xB7 \u672A\u89E3\u6C7A ${view.unreached.length} \u4EF6 \xB7 \u66F8\u304F\u3079\u304D\u5BA3\u8A00 ${view.proposals.length} \u4EF6`;
+  const scopeLine = view.application ? `\u7BC4\u56F2 Application ${view.application}` : `\u7BC4\u56F2 Workspace \u5168\u4F53\uFF08${view.summary.applications} Application\uFF09`;
+  summaryLine.textContent = `${scopeLine} \xB7 \u898F\u5247 ${view.rule} \xB7 \u69CB\u6210 ${view.compositions.length} \u4EF6\uFF08usable ${view.summary.usable} \u4EF6\uFF09 \xB7 \u672A\u89E3\u6C7A ${view.unreached.length} \u4EF6 \xB7 \u66F8\u304F\u3079\u304D\u5BA3\u8A00 ${view.proposals.length} \u4EF6`;
   const boundary = document.createElement("p");
   boundary.className = "hint";
   boundary.textContent = "state \u306F\u5C0E\u51FA\u306E\u8AAD\u307F\u3067\u3042\u3063\u3066\u5B9F\u884C\u8A31\u53EF\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002rank \u306F\u88AB\u8986\u9806\u3067\u3042\u3063\u3066\u696D\u52D9\u512A\u5148\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002\u9806\u4F4D\u306E\u6570\u306F\u3053\u306E\u5831\u544A\u306E\u7BC4\u56F2\u5185\u306E\u6570\u3067\u3059\u3002";
@@ -19895,7 +19904,8 @@ function renderRecipes(raw) {
   proposalList.className = "recipes-proposals";
   for (const proposal of view.proposals) {
     const item = document.createElement("li");
-    item.textContent = `rank ${proposal.rank} \xB7 ${proposal.kind} ${proposal.subject}` + (proposal.where ? `\uFF08${proposal.where}\uFF09` : "") + ` \xB7 \u89E3\u6D88 ${proposal.clears.length} \u4EF6 \xB7 ${proposal.basis}`;
+    const reaches = proposal.applications.length > 1 ? `\uFF08${proposal.applications.join(", ")}\uFF09` : "";
+    item.textContent = `rank ${proposal.rank} \xB7 ${proposal.kind} ${proposal.subject}` + (proposal.where ? `\uFF08${proposal.where}\uFF09` : "") + ` \xB7 \u89E3\u6D88 ${proposal.clears.length} \u4EF6${reaches} \xB7 ${proposal.basis}`;
     proposalList.append(item);
   }
   result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
