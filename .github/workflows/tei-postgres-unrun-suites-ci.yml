@@ -876,6 +876,7 @@ jobs:
             'TestF4RunWithCallerRefusesADirectlyConstructedAdapterWithATypedNilBody'
             'TestF4RunWithCallerRefusesAPlanWithAnAuthorizationContribution'
             'TestF4RunWithCallerRefusesARequiredRecordWithATypedNilSink'
+            'TestF4ARequiredRecordPlanWithAUsableSinkRunsTheCallingBodyOnce'
             'TestRowLockBlocksASecondWriter'
             'TestTwoProcessesCannotBothDispatch'
             'TestTwoProcessesCannotBothTakeOver'
