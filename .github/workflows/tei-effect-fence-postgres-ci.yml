@@ -127,6 +127,11 @@ jobs:
             'TestNilEpochsGrantNeverChecksAuthority'
             # (b) 認可拒否（Authority版の不一致）で Receipt も効果も残らないこと
             'TestAuthorityVersionChangeBlocksCommit'
+            # (a) 呼出前の形状拒否のうち「引数の欠落・空白」: provider へ到達しないことを
+            # db.events の空で独立に観測する。
+            'TestGrantScopeEpochAndOperationMismatch'
+            'TestGrantScopeEpochAndOperationMismatch/empty-operation-id'
+            'TestGrantScopeEpochAndOperationMismatch/blank-operation-id'
             # (e) 確定後の記録・観測の失敗で commit と Receipt が維持されること
             'TestPostgresRecorderFailureAfterCommitIsUnknownAndRecoverableByReceipt'
             'TestPostgresLifecycleObserveFailureAfterCommitStaysInDoubt'
