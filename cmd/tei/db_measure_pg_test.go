@@ -259,7 +259,7 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 			Candidates []struct {
 				Form        string `json:"form"`
 				Performance *struct {
-					Measured     bool                                 `json:"measured"`
+					Measured     bool                                  `json:"measured"`
 					Measurements []operations.DBRealizationMeasuredRun `json:"measurements"`
 				} `json:"performance"`
 			} `json:"candidates"`
