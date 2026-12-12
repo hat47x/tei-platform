@@ -72,10 +72,9 @@ func DeriveInputs(loaded Result, table DecisionTable, record Record) (map[string
 			}
 			decision, err := validationeval.Decide(rule, RecordSource{Values: record}, operators)
 			if err != nil {
-				// The rule could not be decided from this record. It only
-				// leaves the input undecided: another rule may still say false.
-				undecided = fmt.Sprintf("rule %s could not be decided: %v", ruleID, err)
-				continue
+				// An observed evaluation error is not a missing value.
+				// Return it before a later false can hide it.
+				return nil, nil, fmt.Errorf("derive input %s from rule %s: %w", derivation.Input, ruleID, err)
 			}
 			if decision.Result == validationeval.ResultNotSatisfied {
 				falseRule = ruleID

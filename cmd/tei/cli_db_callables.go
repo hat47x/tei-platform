@@ -11,6 +11,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"tei/internal/database/providers/postgres"
 	"tei/internal/environment"
 	"tei/internal/operations"
 	"tei/internal/workspace"
@@ -33,6 +34,7 @@ type dbCallableAsset struct {
 	Volatility     string                              `json:"volatility"`
 	ReturnsRowset  bool                                `json:"returnsRowset"`
 	InputSignature *operations.DBCatalogInputSignature `json:"inputSignature,omitempty"`
+	OutputNames    []string                            `json:"outputNames,omitempty"`
 	// DeclarableForm is the realization form a declaration would use. A
 	// procedure is declarable as the stored-procedure form, which this binary
 	// reports as declared and does not execute.
@@ -92,61 +94,29 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 	}
 	defer tx.Rollback()
 
-	query := `SELECT n.nspname, p.proname, p.prokind,
-    COALESCE(pg_get_function_identity_arguments(p.oid), ''),
-    COALESCE(pg_get_function_result(p.oid), ''),
-    p.provolatile, p.proretset,
-    array_to_json(ARRAY(
-        SELECT COALESCE(p.proargnames[arg.pos], '')
-        FROM generate_series(1, COALESCE(array_length(p.proallargtypes, 1), p.pronargs::integer)) AS arg(pos)
-        WHERE COALESCE(p.proargmodes[arg.pos], 'i'::"char") IN ('i', 'b', 'v')
-        ORDER BY arg.pos
-    ))::text, p.pronargs::integer, p.pronargdefaults::integer, p.provariadic <> 0
-FROM pg_proc p
-JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND p.prokind IN ('f', 'p')`
-	args := []any{}
-	if schemaFilter != "" {
-		query += " AND n.nspname = $1"
-		args = append(args, schemaFilter)
-	}
-	query += " ORDER BY n.nspname, p.proname, p.oid"
-	rows, err := tx.QueryContext(ctx, query, args...)
+	meta, err := (postgres.SQLCatalogReader{DB: tx}).Routines(ctx, schemaFilter)
 	if err != nil {
 		return fmt.Errorf("cannot read the read-only routine catalog")
 	}
-	defer rows.Close()
-	assets := make([]dbCallableAsset, 0)
-	routines := make([]operations.DBCatalogRoutine, 0)
-	for rows.Next() {
-		var schema, name, kind, arguments, result, volatility string
-		var returnsSet, variadic bool
-		var namesJSON string
-		var inputCount, defaultCount int
-		if err := rows.Scan(&schema, &name, &kind, &arguments, &result, &volatility, &returnsSet, &namesJSON, &inputCount, &defaultCount, &variadic); err != nil {
-			return fmt.Errorf("cannot read a routine catalog row")
-		}
-		signature := &operations.DBCatalogInputSignature{RequiredCount: inputCount - defaultCount, Variadic: variadic}
-		if err := json.Unmarshal([]byte(namesJSON), &signature.Names); err != nil || len(signature.Names) != inputCount || signature.RequiredCount < 0 || signature.RequiredCount > inputCount {
-			return fmt.Errorf("cannot read structured routine input signature")
-		}
-		asset := newDBCallableAsset(schema, name, kind, arguments, result, volatility, returnsSet)
+	assets := make([]dbCallableAsset, 0, len(meta))
+	routines := make([]operations.DBCatalogRoutine, 0, len(meta))
+	for _, row := range meta {
+		signature := &operations.DBCatalogInputSignature{Names: row.InputNames, RequiredCount: row.RequiredCount, Variadic: row.Variadic}
+		asset := newDBCallableAsset(row.Schema, row.Name, row.Kind, row.Arguments, row.Result, row.Volatility, row.ReturnsRowset)
 		asset.InputSignature = signature
+		asset.OutputNames = row.OutputNames
 		assets = append(assets, asset)
 		routines = append(routines, operations.DBCatalogRoutine{
-			Schema:         schema,
-			Name:           name,
-			Kind:           callableKindName(kind),
-			Arguments:      arguments,
-			Result:         result,
-			Volatility:     volatilityName(volatility),
-			ReturnsRowset:  returnsSet,
+			Schema:         row.Schema,
+			Name:           row.Name,
+			Kind:           callableKindName(row.Kind),
+			Arguments:      row.Arguments,
+			Result:         row.Result,
+			Volatility:     volatilityName(row.Volatility),
+			ReturnsRowset:  row.ReturnsRowset,
 			InputSignature: signature,
+			OutputNames:    row.OutputNames,
 		})
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("cannot finish reading the routine catalog")
 	}
 
 	// The caller asked for a read-only answer. The closing Rollback is explicit
@@ -160,7 +130,11 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		if err != nil {
 			return err
 		}
-		declarationChecks = operations.CheckCallableDeclarationsInSchema(loaded.World, routines, environment.ProviderPostgres, schemaFilter)
+		if schemaFilter == "" {
+			declarationChecks = operations.CheckCallableDeclarations(loaded.World, routines, environment.ProviderPostgres)
+		} else {
+			declarationChecks = operations.CheckCallableDeclarationsInSchema(loaded.World, routines, environment.ProviderPostgres, schemaFilter)
+		}
 	}
 	surface := dbCallablesSurface{
 		SchemaVersion:     DBCallablesSchemaVersion,
@@ -176,6 +150,7 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 			"the-answer-is-an-observation-of-this-database-version-and-role-not-of-other-environments",
 			"declaration-checks-compare-catalog-facts-with-the-declared-names-and-parameter-names; they are not a body, type or semantics match",
 			"structured-input-signatures-check-required-input-coverage-not-type-resolution-or-variadic-invocation",
+			"structured-output-names-describe-catalog-out-inout-and-table-parameters-not-contract-type-compatibility",
 			"a-schema-filter-limits-observation-not-name-resolution; excluded-schemas-are-not-proven-absent",
 			"a-current-check-does-not-prove-the-Contract-Query-semantics-or-the-object-revision; execution still goes through db-call/db-measure with their own limits",
 		},

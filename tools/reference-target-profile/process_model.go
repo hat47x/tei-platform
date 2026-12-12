@@ -194,6 +194,44 @@ func longRunningEvidence(ctx context.Context, opts RunOptions, selected generato
 		}
 		executable = java
 		args = []string{"-cp", classesDir, "Main"}
+	case generatorselection.LanguageCSharp:
+		dotnet, version, available := generatorselection.CSharpRuntime()
+		if !available {
+			evidence.Reason = "runtime unavailable: dotnet was not found"
+			return evidence
+		}
+		snapshotSource, err := os.ReadFile(filepath.Join(tempDir, manifest.Source))
+		if err != nil {
+			evidence.Reason = "snapshot source is unreadable: " + err.Error()
+			return evidence
+		}
+		// The selection recorded the assembly digest of its own csc run; the
+		// probe rebuilds through the same shared entry, so the digest it
+		// compares is the same evidence rather than a second compiler dialect.
+		artifactDir := filepath.Join(tempDir, "artifact")
+		assemblyPath, err := generatorselection.CompileCSharpCandidate(ctx, tempDir, manifest.Source, snapshotSource, artifactDir)
+		if err != nil {
+			evidence.Reason = "csharp compile failed: " + err.Error()
+			return evidence
+		}
+		assembly, err := os.ReadFile(assemblyPath)
+		if err != nil {
+			evidence.Reason = "probe assembly is unreadable: " + err.Error()
+			return evidence
+		}
+		evidence.BinaryDigest = digestBytes(assembly)
+		if selected.BinaryDigest == "" || evidence.BinaryDigest != selected.BinaryDigest {
+			evidence.Reason = "probe assembly digest differs from selection"
+			return evidence
+		}
+		evidence.Binding = "source-and-binary-digest"
+		evidence.Runtime = &generatorselection.RuntimeEvidence{
+			Language: generatorselection.LanguageCSharp,
+			Command:  dotnet + " exec <assembly>",
+			Version:  version, Available: true,
+		}
+		executable = dotnet
+		args = []string{"exec", assemblyPath}
 	case generatorselection.LanguageWasm:
 		node, wasmExec, version, available := findWasmForProbe()
 		if !available {

@@ -142,6 +142,28 @@ func TestStructuredCatalogInputCoverage(t *testing.T) {
 	}
 }
 
+func TestStructuredCatalogOutputNames(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outputs []string
+		want    string
+		reason  string
+	}{
+		{"named outputs", []string{"customer_id", "customer name"}, DBCatalogCheckCurrent, "not a body or type match"},
+		{"renamed output", []string{"customer_id", "other_name"}, DBCatalogCheckResultColumnMissing, "customer name"},
+		{"unnamed output", []string{"customer_id", ""}, DBCatalogCheckCurrent, "not fully checked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := DBCatalogDeclarationCheck{DeclaredResultColumns: []string{"customer_id", "customer name"}}
+			routine := DBCatalogRoutine{Kind: "function", ReturnsRowset: true, Result: "SETOF record", OutputNames: tc.outputs}
+			setDBCatalogDeclarationStatus(&check, routine, realization.DBExecutionFormDatabaseFunction)
+			if check.Status != tc.want || !strings.Contains(strings.Join(check.Reasons, " "), tc.reason) {
+				t.Fatalf("output check = %#v, want %s / %s", check, tc.want, tc.reason)
+			}
+		})
+	}
+}
+
 func TestCatalogDeclarationCheckRespectsObservationScope(t *testing.T) {
 	cases := []struct {
 		name   string
