@@ -6,8 +6,9 @@ import (
 	"testing"
 )
 
-// #8277: persistence declarations are part of the structural model. Diff and
-// merge must observe changes to them even when all identities stay the same.
+// #8277: diff and merge compare persistence and authority declarations even
+// when all identities stay the same. Authority does not change the structural
+// fingerprint's existing contract.
 func TestDataPersistenceDeclarationsAreComparedAndMerged(t *testing.T) {
 	order := DataElement{
 		ID: "order", Name: "Order",
@@ -43,6 +44,13 @@ func TestDataPersistenceDeclarationsAreComparedAndMerged(t *testing.T) {
 		}
 		return d
 	}
+	withAuthority := func(limit string) DataElement {
+		d := order
+		if limit != "" {
+			d.AuthorityLimits = []string{limit}
+		}
+		return d
+	}
 	model := func(d DataElement) ThreeElementModel {
 		return mergeFixture(withData(d, customer))
 	}
@@ -59,11 +67,15 @@ func TestDataPersistenceDeclarationsAreComparedAndMerged(t *testing.T) {
 		{"foreign-add", "foreignKeys", withForeign(""), withForeign("a"), withForeign("b")},
 		{"foreign-change", "foreignKeys", withForeign("a"), withForeign("b"), withForeign("c")},
 		{"foreign-remove", "foreignKeys", withForeign("a"), withForeign(""), withForeign("b")},
+		{"authority-add", "authorityLimits", withAuthority(""), withAuthority("read-only"), withAuthority("candidate-only")},
+		{"authority-change", "authorityLimits", withAuthority("observation-only"), withAuthority("read-only"), withAuthority("candidate-only")},
+		{"authority-remove", "authorityLimits", withAuthority("observation-only"), withAuthority(""), withAuthority("candidate-only")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base, ours, theirs := model(tc.base), model(tc.ours), model(tc.theirs)
-			if ModelFingerprint(base) == ModelFingerprint(ours) {
-				t.Fatal("fixture does not change the structural fingerprint")
+			sameFingerprint := ModelFingerprint(base) == ModelFingerprint(ours)
+			if sameFingerprint != (tc.field == "authorityLimits") {
+				t.Fatal("diff/merge declaration comparison must not silently redefine the structural fingerprint")
 			}
 			diff := DiffModels(base, ours)
 			if len(diff.Added) != 0 || len(diff.Removed) != 0 || len(diff.Changed) != 1 {
@@ -124,10 +136,13 @@ func TestDataPersistenceDeclarationsAreComparedAndMerged(t *testing.T) {
 	}
 }
 
-func TestDataPersistenceComparisonPreservesObservationBoundary(t *testing.T) {
+func TestDataComparisonIgnoresEmptyOptionalSlices(t *testing.T) {
 	base := DataElement{ID: "order", Name: "Order"}
 	observed := base
-	observed.AuthorityLimits = []string{"observation-only"}
+	observed.AuthorityLimits = []string{}
+	observed.Attributes = []DataAttribute{}
+	observed.Relations = []DataRelation{}
+	observed.CompositeKey = []string{}
 	observed.UniqueConstraints = []UniqueConstraint{}
 	observed.ForeignKeys = []ForeignKeyConstraint{}
 	before := mergeFixture(withData(base))
@@ -136,7 +151,7 @@ func TestDataPersistenceComparisonPreservesObservationBoundary(t *testing.T) {
 		t.Fatal("fixture changed structural fingerprint")
 	}
 	if diff := DiffModels(before, after); len(diff.Changed)+len(diff.Added)+len(diff.Removed) != 0 {
-		t.Fatalf("observation metadata or empty declarations became a structural change: %+v", diff)
+		t.Fatalf("empty optional declarations became a change: %+v", diff)
 	}
 }
 
