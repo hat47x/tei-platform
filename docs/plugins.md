@@ -247,6 +247,18 @@ tei self-build \
 **候補は提案であり、実行ではありません。** この読み取りは Lock を発行せず、ホストが何を導入・有効化・読込したかも観測しません。`status: current` は Lock と現在の選択が一致したことであり、実行許可・ホスト状態・意味の受理ではありません。
 
 **私は main で「一致する」場合の応答を実測しました**（**`reference/workspace` の `development` で `plugin-lock` の出力を `-plugin-lock` に渡し、同じ環境を比べました**）:
+
+**私は `reference/workspace` の複製で3つの状態を実測しました**（**Lock を発行してから、宣言を1箇所ずつ変えて比べる**）:
+
+| 状態 | `comparison.status` | `comparison.current.resolved` | `drifts[]` | `remediation.candidates[]` |
+| --- | --- | --- | --- | --- |
+| 一致 | `current` | `true` | **`null`** | **0件** |
+| 選択を1つ外した | **`stale`** | `true` | **1件**: `{kind: "plugin-not-selected", plugin: "tei.editor.intelligence.sql", lockedVersion: "1.0.0", reason: "the current declaration no longer selects this plugin"}` | **1件**: `{driftKind, plugin, kind: "issue-new-plugin-lock", why, caveats[]}` |
+| 定義の版を 1.0.0 → 2.0.0 に変えた | **`unresolved`** | **`false`** | **2件**: `{kind: "current-selection-unresolved", reason: "no plugin tei.database.postgres compatible with major 1"}` と `{kind: "locked-plugin-not-in-catalog", plugin, lockedVersion, reason: "the locked plugin identity is not in the catalogue"}` | **0件** |
+
+**`drifts[]` の各要素は `kind`・`plugin`・`lockedVersion`・`reason` を持ちます**（**`kind` は上の差の語彙**）。
+**`remediation.candidates[]` の各要素は `driftKind`・`plugin`・`kind`・`why`・`caveats[]` を持ちます**（**`caveats[]` は「新しい Lock は明示的な構成変更であり、この読み取りは発行も置換もしない」「`plugin-lock -plugin-lock` は再発行であり変わった固定を設計上拒否する」「Lock は構成を記録し、ホストが何をしたかではない」など**）。
+**現在の宣言が解決できない（`unresolved`）ときは、修復候補は0件です**（**Lock を発行しても現在の固定が存在しないため**）。
 `result` は **`comparison`・`remediation` の2つ**で、**`comparison.status: "current"`・`comparison.drifts: null`**・
 **`comparison.locked` は `{formatVersion: 2, environments: 1, plugins: 8}`**・
 **`comparison.current` は `{resolved: true, plugins: 8}`** でした。
