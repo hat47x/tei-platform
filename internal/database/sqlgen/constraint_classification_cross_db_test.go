@@ -88,6 +88,16 @@ func TestCrossDBConstraintClassificationAgrees(t *testing.T) {
 		t.Fatalf("isolated database check failed: actual=%q err=%v", name, err)
 	}
 	seedCrossDBTables(t, pgDB, false)
+	// The disposable database is shared with other suites that compare the
+	// whole catalog against a desired schema (for example the foreign-key
+	// on-delete round trip), so the tables this test creates must not outlive
+	// it: a leftover table would appear to those suites as drift this test
+	// caused.
+	t.Cleanup(func() {
+		for _, table := range []string{"xdb_child", "xdb_grades"} {
+			_, _ = pgDB.Exec("DROP TABLE IF EXISTS " + table)
+		}
+	})
 	for _, kind := range crossDBKinds {
 		err := raiseViolation(t, pgDB, kind, false)
 		got := classificationOf(pgDialect.IsUniqueViolation, pgDialect.IsForeignKeyViolation, pgDialect.IsNullViolation, pgDialect.IsCheckViolation, err)
