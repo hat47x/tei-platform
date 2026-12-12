@@ -40,7 +40,7 @@ func TestGenerateEmitsTheAnchoredSortedExpression(t *testing.T) {
 		Pattern:  "TestB|TestA",
 		Tests:    []string{"TestFooBar", "TestB", "TestA"},
 	}}
-	generated, err := Generate(generateFixture(), selections)
+	generated, err := Generate(generateFixture(), selections, nil)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestGenerateReachesAFixedPoint(t *testing.T) {
 		Pattern:  "TestB|TestA",
 		Tests:    []string{"TestB", "TestA"},
 	}}
-	first, err := Generate(generateFixture(), selections)
+	first, err := Generate(generateFixture(), selections, nil)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestGenerateReachesAFixedPoint(t *testing.T) {
 		Pattern:  canonicalExpression(selections[0].Tests),
 		Tests:    selections[0].Tests,
 	}}
-	again, err := Generate(first, second)
+	again, err := Generate(first, second, nil)
 	if err != nil {
 		t.Fatalf("generate again: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestGenerateReachesAFixedPoint(t *testing.T) {
 // marked command is rewritten.
 func TestGenerateLeavesTheRestOfTheBodyAlone(t *testing.T) {
 	selections := []selection{{Pattern: "TestB|TestA", Tests: []string{"TestB", "TestA"}}}
-	generated, err := Generate(generateFixture(), selections)
+	generated, err := Generate(generateFixture(), selections, nil)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestGenerateLeavesTheRestOfTheBodyAlone(t *testing.T) {
 // pattern the catalog does not hold cannot be regenerated, so it must be an
 // error rather than a silent skip.
 func TestGenerateRefusesAnUnknownPattern(t *testing.T) {
-	if _, err := Generate(generateFixture(), []selection{{Pattern: "TestA", Tests: []string{"TestA"}}}); err == nil {
+	if _, err := Generate(generateFixture(), []selection{{Pattern: "TestA", Tests: []string{"TestA"}}}, nil); err == nil {
 		t.Fatal("a region naming a pattern the catalog does not hold was generated")
 	}
 }
@@ -125,7 +125,7 @@ func TestGenerateRefusesAnUnpairedRegion(t *testing.T) {
 		t.Fatal("the fixture did not change; the negative control is not set up")
 	}
 	selections := []selection{{Pattern: "TestB|TestA", Tests: []string{"TestB", "TestA"}}}
-	if _, err := Generate(unterminated, selections); err == nil {
+	if _, err := Generate(unterminated, selections, nil); err == nil {
 		t.Fatal("an unterminated region was accepted")
 	}
 }
@@ -136,7 +136,7 @@ func TestGenerateRefusesAnUnpairedRegion(t *testing.T) {
 func TestGenerateRefusesARegionWithoutAShape(t *testing.T) {
 	noTimeout := strings.Replace(generateFixture(), "-timeout 15m ", "", 1)
 	selections := []selection{{Pattern: "TestB|TestA", Tests: []string{"TestB", "TestA"}}}
-	if _, err := Generate(noTimeout, selections); err == nil {
+	if _, err := Generate(noTimeout, selections, nil); err == nil {
 		t.Fatal("a region whose command states no timeout was generated")
 	}
 }
@@ -178,7 +178,7 @@ func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 		}
 		workflow := filepath.Base(path)
 		marked[workflow] = true
-		generated, genErr := Generate(body, byWorkflow[workflow])
+		generated, genErr := Generate(body, byWorkflow[workflow], built.RequiredByWorkflow[workflow])
 		if genErr != nil {
 			t.Fatalf("%s: %v", workflow, genErr)
 		}
@@ -188,5 +188,128 @@ func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 	}
 	if len(marked) == 0 {
 		t.Fatal("no workflow carries a generated region; the guard would pass without checking anything")
+	}
+}
+
+// requiredFixture is a workflow body whose required list is stale: the catalog
+// is the source, so Generate must replace the names with the catalog's list.
+func requiredFixture() string {
+	return strings.Join([]string{
+		"      - name: suites",
+		"        shell: bash",
+		"        run: |",
+		generateIndent + "# BEGIN generated: ci-selection required",
+		generateIndent + "required=(",
+		generateIndent + "  'TestStaleName'",
+		generateIndent + "  'TestZeta'",
+		generateIndent + ")",
+		generateIndent + "# END generated: ci-selection required",
+		generateIndent + `for name in "${required[@]}"; do`,
+		generateIndent + `  grep -Fq -- "--- PASS: $name" "$log"`,
+		generateIndent + "done",
+		"",
+	}, "\n")
+}
+
+// TestGenerateEmitsTheRequiredListFromTheCatalog pins that the required block is
+// generated from the catalog, sorted, one name per line.
+func TestGenerateEmitsTheRequiredListFromTheCatalog(t *testing.T) {
+	generated, err := Generate(requiredFixture(), nil, []string{"TestBeta", "TestAlpha"})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if strings.Contains(generated, "TestStaleName") {
+		t.Fatalf("a stale required name survived generation:\n%s", generated)
+	}
+	want := strings.Join([]string{
+		generateIndent + "required=(",
+		generateIndent + "  'TestAlpha'",
+		generateIndent + "  'TestBeta'",
+		generateIndent + ")",
+	}, "\n")
+	if !strings.Contains(generated, want) {
+		t.Fatalf("the required block is not the catalog's list sorted:\n%s", generated)
+	}
+	// The lines that read the list stay hand-written.
+	if !strings.Contains(generated, `grep -Fq -- "--- PASS: $name" "$log"`) {
+		t.Fatalf("a line outside the required region was changed:\n%s", generated)
+	}
+}
+
+// TestRequiredGenerationIsIdempotent keeps `-generate` safe to run twice.
+func TestRequiredGenerationIsIdempotent(t *testing.T) {
+	required := []string{"TestBeta", "TestAlpha"}
+	first, err := Generate(requiredFixture(), nil, required)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	again, err := Generate(first, nil, required)
+	if err != nil {
+		t.Fatalf("generate again: %v", err)
+	}
+	if first != again {
+		t.Fatalf("generating twice changed the text:\nfirst:\n%s\nsecond:\n%s", first, again)
+	}
+}
+
+// TestRequiredRegionWithoutCatalogNamesIsRefused keeps a region from being
+// emptied: demanding nothing by name would make a SKIP look like success.
+func TestRequiredRegionWithoutCatalogNamesIsRefused(t *testing.T) {
+	if _, err := Generate(requiredFixture(), nil, nil); err == nil {
+		t.Fatal("a required region with no catalog names was generated")
+	}
+}
+
+// TestRequiredRegionMustBeTerminated keeps a malformed workflow from being
+// rewritten.
+func TestRequiredRegionMustBeTerminated(t *testing.T) {
+	broken := strings.Replace(requiredFixture(),
+		generateIndent+"# END generated: ci-selection required"+"\n", "", 1)
+	if broken == requiredFixture() {
+		t.Fatal("the fixture did not change; the negative control is not set up")
+	}
+	if _, err := Generate(broken, nil, []string{"TestAlpha"}); err == nil {
+		t.Fatal("an unterminated required region was accepted")
+	}
+}
+
+// TestEveryRequiredNameIsSelectedByItsWorkflow keeps the generated list honest:
+// a name the workflow demands by name must be selected by one of that
+// workflow's `-run` expressions, otherwise the job waits for a test it never
+// runs and a SKIP looks like success.
+func TestEveryRequiredNameIsSelectedByItsWorkflow(t *testing.T) {
+	root := filepath.Join("..", "..")
+	built, _, err := build(root)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if len(built.RequiredByWorkflow) == 0 {
+		t.Fatal("no workflow carries a required region; the guard would pass without checking anything")
+	}
+	for workflow, required := range built.RequiredByWorkflow {
+		selected := map[string]bool{}
+		for _, part := range built.Selections {
+			if part.Workflow != workflow {
+				continue
+			}
+			for _, name := range part.Tests {
+				selected[name] = true
+			}
+		}
+		for _, name := range required {
+			if selected[name] {
+				continue
+			}
+			// A required name may be a subtest (`TestX/case`): the `-run`
+			// expression selects the parent test, so the top-level part is what
+			// must be selected.
+			top := name
+			if slash := strings.Index(top, "/"); slash >= 0 {
+				top = top[:slash]
+			}
+			if !selected[top] {
+				t.Fatalf("%s demands %s by name but none of its -run expressions selects %s", workflow, name, top)
+			}
+		}
 	}
 }
