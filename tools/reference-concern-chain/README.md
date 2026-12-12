@@ -13,7 +13,7 @@ go run ./tools/reference-concern-chain -read -subject subject-order-viewer -acti
 
 ## 何を確かめるか
 
-既存の`command.Invoker`（認可必須・期間検査・取引・記録・永続観測）を**変更しない**まま、`internal/concern/commandwrap`の`Executor`で計画を差し込み、次を一回の実行で確かめる。
+既存の`command.Invoker`（認可必須・期間検査・取引・記録・永続観測）を**変更しない**まま、`internal/concern/commandwrap`の`Compose`で計画を差し込み（手組みの合成ではなく、認可宣言・二重取引・必須記録のSink欠落を実行前に拒否する検査済み経路）、次を一回の実行で確かめる。
 
 | 段 | 期待 |
 | --- | --- |

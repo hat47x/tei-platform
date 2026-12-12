@@ -59,6 +59,8 @@ go run ./cmd/tei validate -workspace reference/workspace
 
 試験時間は実行環境や負荷によって変わります。`cmd/tei`のローカル実測で935秒かかり、既定の10分で時間切れになったため、上の例では`tools/repository-health-check.sh`と同じ`-timeout 60m`を明示しています。`-count=1`は試験結果のキャッシュを避けます。`panic: test timed out after 10m0s`が出た場合は、時間切れまでの出力も確認し、個別の試験の失敗や停止と区別してください。
 
+整形の正本は、CIと同じ`go.mod`の`go`行の版の`gofmt`です。手元のGoが新しい場合は、`GOTOOLCHAIN=go$(go mod edit -json | jq -r .Go) go fmt ./...`のように同じ版で整形してください。`gofmt`の整形は版によって変わることがあり、新しい版で`gofmt -l .`が空でも、CIの検査が通るとは限りません。どちらの版でも同じ形になる書き方にしても構いません（[PR #8048](https://github.com/hat47x/tei-platform/pull/8048)、#8055）。
+
 上記をまとめて確認する読み取り専用のスクリプトが`tools/repository-health-check.sh`です（`--fast`では`go test`を省略します）。これは任意の広範囲診断であり、`main`への統合条件ではありません。通常は変更範囲に関連する検証を優先します。
 
 参照用作業領域には、過去の仕様との互換性を確認するための警告が含まれる場合があります。
