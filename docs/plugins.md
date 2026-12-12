@@ -365,6 +365,16 @@ tei plugin-package-switch \
 
 結果は`current`・`target`（各バイト列の観測）・`targetAdoption`（導入可否）・`switch`（差分）の**別々の欄**です。`switch.switchable`は差分の判定であり、切替を実行した意味ではありません。
 
+**同じバイト列のときにどうなるかを、私は実測しました**（**`examples/first-plugin` の同じパッケージを
+`-current` と `-target` の両方に渡し、`reference/workspace` の `development` で実行**）:
+**`scanState: "complete"`・`switch.switchable: false`**・
+**`switch.findings[0]` が `code: "SWITCH_SAME_BYTES"`・`blocking: true`・
+`message: "the two packages are the same bytes; there is nothing to switch to"`**・
+**`switch.capabilitiesLost: []`・`switch.permissionsAdded: []`**・
+**`switch.rollback.declarationReversible: true`・`capabilitiesLostOnRollback: null`**・
+**`rollback.notChecked[]` に `data-written-by-the-target` などが残る**です。
+**`current` と `target` は同じ `bytesDigest`（`sha256:a9e1d5ec…`）を返します。**
+
 `switch.findings[]`は`SWITCH_*`の閉じた12値で事実を返します。`blocking`が`true`のものは切替を止める事実、`false`のものは記録すべき事実です。
 
 | コード | 意味 | 止めるか |
