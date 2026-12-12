@@ -46,8 +46,8 @@ go test -count=1 -v ./internal/driver/queryruntime/mysql/
 # D1 の第三のエンジン（同じ業務要件を実MySQLで読み、独立Expectedと照合）
 export TEI_VALIDATION_READ_MYSQL_DSN="$TEI_MYSQL_DSN"
 export TEI_VALIDATION_READ_MYSQL_CONFIRM_ISOLATED=tei_mysql_e2e
-go test -count=1 -v -timeout 25m \\
-  -run '^TestD1TheSameRequirementAnswersTheSameOnMySQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL$|^TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL$|^TestD1TheAmountOrderDiffersBetweenProviders$' \\
+go test -count=1 -v -timeout 25m \
+  -run '^TestD1TheSameRequirementAnswersTheSameOnMySQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL$|^TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL$|^TestD1TheAmountOrderDiffersBetweenProviders$' \
   ./internal/driver/validationread
 ```
 
