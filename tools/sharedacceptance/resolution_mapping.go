@@ -374,10 +374,10 @@ func findData(model threeelement.ThreeElementModel, id string) (threeelement.Dat
 	return model.DataElements[found], true
 }
 
-// sameDataShape compares everything about two data elements except the display
-// name, so a rename that carries any other change is refused.
+// sameDataShape compares structural declarations other than the display name.
+// AuthorityLimits are observational metadata, not part of ModelFingerprint.
 func sameDataShape(a, b threeelement.DataElement) bool {
-	if a.ID != b.ID || len(a.Attributes) != len(b.Attributes) ||
+	if a.ID != b.ID || a.Description != b.Description || len(a.Attributes) != len(b.Attributes) ||
 		len(a.Relations) != len(b.Relations) || len(a.CompositeKey) != len(b.CompositeKey) ||
 		a.Table != b.Table || len(a.UniqueConstraints) != len(b.UniqueConstraints) ||
 		len(a.ForeignKeys) != len(b.ForeignKeys) {
@@ -388,9 +388,13 @@ func sameDataShape(a, b threeelement.DataElement) bool {
 			return false
 		}
 	}
-	// DataRelation carries a slice, so the relations are compared deeply: a
-	// storage-column change is a real change, not part of a rename.
-	return reflect.DeepEqual(a.Relations, b.Relations)
+	// Comparing counts alone loses changes to the members of a key or the
+	// referenced attributes of a foreign key. Empty and omitted constraint
+	// lists have the same structural representation.
+	return reflect.DeepEqual(a.Relations, b.Relations) &&
+		(len(a.CompositeKey) == 0 || reflect.DeepEqual(a.CompositeKey, b.CompositeKey)) &&
+		(len(a.UniqueConstraints) == 0 || reflect.DeepEqual(a.UniqueConstraints, b.UniqueConstraints)) &&
+		(len(a.ForeignKeys) == 0 || reflect.DeepEqual(a.ForeignKeys, b.ForeignKeys))
 }
 
 func buildResolutionArtifact(
