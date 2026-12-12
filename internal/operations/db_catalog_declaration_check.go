@@ -31,13 +31,13 @@ const (
 // DBCatalogRoutine is the part of a routine's catalog facts a declaration can
 // be checked against. The text fields are carried as the catalog wrote them.
 type DBCatalogRoutine struct {
-	Schema        string `json:"schema"`
-	Name          string `json:"name"`
-	Kind          string `json:"kind"`
-	Arguments     string `json:"arguments"`
-	Result        string `json:"result"`
-	Volatility    string `json:"volatility"`
-	ReturnsRowset bool   `json:"returnsRowset"`
+	Schema         string                   `json:"schema"`
+	Name           string                   `json:"name"`
+	Kind           string                   `json:"kind"`
+	Arguments      string                   `json:"arguments"`
+	Result         string                   `json:"result"`
+	Volatility     string                   `json:"volatility"`
+	ReturnsRowset  bool                     `json:"returnsRowset"`
 	InputSignature *DBCatalogInputSignature `json:"inputSignature,omitempty"`
 }
 

@@ -120,10 +120,10 @@ func TestCheckCallableDeclarationsDetectsArgumentKindAndRowsetGaps(t *testing.T)
 
 func TestStructuredCatalogInputCoverage(t *testing.T) {
 	cases := []struct {
-		name string
-		declared []string
+		name      string
+		declared  []string
 		signature DBCatalogInputSignature
-		want string
+		want      string
 	}{
 		{"required input missing", []string{"p_id"}, DBCatalogInputSignature{Names: []string{"p_id", "p_other"}, RequiredCount: 2}, DBCatalogCheckArgumentMissing},
 		{"default omitted", []string{"p_id"}, DBCatalogInputSignature{Names: []string{"p_id", "p_other"}, RequiredCount: 1}, ""},
