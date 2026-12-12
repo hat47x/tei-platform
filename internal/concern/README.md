@@ -1,4 +1,4 @@
-﻿# `internal/concern` — 横断関心の型付き貢献
+# `internal/concern` — 横断関心の型付き貢献
 
 このパッケージは、認証・認可・検査・監査・通知・計測・トランザクションを、既存の境界へ**透過的に**適用するための共通契約を持つ。万能な割込み基盤ではない。
 
@@ -28,7 +28,7 @@
 
 1. `before-effect`の貢献（Guard）を宣言順で実行する。必須Guardの失敗は**効果の前**に止める。任意Guardを警告として継続できるのは、**分類済みで効果不明でない失敗**だけ。効果不明の失敗と未分類のエラーは、任意でも停止する（同じ効果の二度適用と、落ちた検査を「通した」と記録することを避ける）。
 2. 計画が`transaction`を宣言していれば、まず境界の前提検査（取引contributionsのHandler）を実行し、その後に取引を開く。取引は任意指定できず（`CONCERN_TRANSACTION_OPTIONAL`）、`UnitOfWork`未設定なら**どのGuardよりも前に**拒否する（宣言を不活性にしない）。取引は1操作に1つだけ。
-3. 保護対象の操作を**ちょうど1回**実行する。貢献には操作を実行する手段を渡さない。`UnitOfWork.Begin`が取引を返さない場合（nil・型付きnil）は、宣言した境界を守れないため**操作の前に**拒否する。
+3. 保護対象の操作を**ちょうど1回**実行する。貢献には操作を実行する手段を渡さない。`UnitOfWork.Begin`が取引を返さない場合（nil・型付きnil）は、宣言した境界を守れないため**操作の前に**拒否する。取引が`ContextTransaction`として返すcontextがnil・型付きnilの場合は、束縛したと報告せず（`OperationTransaction=false`）元のcontextで操作を実行する。
 4. 取引をCommitする。Commit失敗は効果不明として記録し、Observerを`skipped-unresolved`にする。
 5. `after-effect`の貢献（Observer）を宣言順で実行する。Observerは確定済みの効果を書き換えられない。任意Observerを警告として継続できるのは分類済みで効果不明でない失敗だけ。効果不明の失敗は`CONCERN_OBSERVER_UNRESOLVED`で停止し、未分類のエラーも停止する（同じ観測を二度送らない）。
 6. 記録をSinkへ渡す。記録は必ず`Result.Records`として呼出し側へも返る（全貢献ぶん・未実行含む）。`Sink`を設定した場合、必須（`Required`）の記録を保存できなければ成功扱いにせず`CONCERN_RECORD_FAILED`を返す。操作が走った後の失敗は常に`LookupFirst`で返し、Commitを観測していなければ効果不明として扱う。
@@ -90,10 +90,10 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 
 ## 試験
 
-- `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定、型付きnil Handler）、取引前提検査、取引を返さないBegin（nil・型付きnil）の拒否、保護対象なしでも全not-reached記録を返すこと、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗（記録失敗は独自の技術的失敗としてLookupFirst）、Delivery語彙とその不確実性の継承、Resultが入力値を運ばないこと、時計注入による計測
+- `internal/concern`: 宣言の拒否（語彙・順序・取引重複・取引の任意指定、型付きnil Handler）、取引前提検査、取引を返さないBegin（nil・型付きnil）の拒否、取引が返すcontext（通常nil・型付きnil）を束縛と報告しないこと、保護対象なしでも全not-reached記録を返すこと、必須/任意のGuardとObserver、任意Guard・任意Observerの効果不明/未分類での停止、効果不明の伝播、Commit失敗時のRollback失敗、必須記録のSink失敗（記録失敗は独自の技術的失敗としてLookupFirst）、Delivery語彙とその不確実性の継承、Resultが入力値を運ばないこと、時計注入による計測
 - `internal/concern/commandwrap`: 既存の`command.Invoker`と`ReferenceAuthorizer`を使った透過適用、Guard拒否が効果と取引の前に来ること、計画を2つの既存Executorへ使い直せること、認可宣言・取引宣言・**必須記録+Sink欠落（通常nil・型付きnil）**の合成拒否（WrapInvoker／Compose／直接Executor）、型付きnil Executorの拒否、**取引adapterがnil/型付きnilの取引をwrapperに隠さないこと**（Begin拒否でBase=0、Commit/Rollbackは拒否により到達不能、wrapperのCommit/Rollbackもnil防御）
 - `internal/concern/hookwrap`: 既存フック本体への適用、Caller転送、必須記録のSink必須（通常nil・型付きnil）、認可宣言の拒否、**取引文脈のフック本体への転送**、型付きnil本体の拒否、**Newを経ない直接構築でも実行前に同じ検査**、宣言済み結末名への拒否写像（語彙外は既存Runnerが拒否、効果不明は写像しない）、実`hook.Runner`の位相解決・拒否包み込みのもとでの適用
-- `tools/reference-concern-chain`: 既存Command境界の合成を変えずに計画を適用した実行結果と、取引を持たない読取境界の適用
+- `tools/reference-concern-chain`: 既存Command境界の合成を変えずに`Compose`経由で計画を適用した実行結果と、取引を持たない読取境界の適用
 - `internal/concern/sinkjsonl`: 追記・再読・欠損行・Engine経由の永続化
 - `internal/concern/commandwrap` の capstone: **同一の既存`command.Invoker`に7関心を同時適用**する試験（合成と実PostgreSQL）。認証（既存legacyauth adapter）→検査→取引→監査（jsonl sink）→通知（outbox）→計測。独立接続で確定行を確認し、監査ファイルとoutboxを読み、認証拒否では取引開始0回・行0・outbox 0、必須監査記録の保存失敗でもCommit済みの行は残る（`CONCERN_RECORD_FAILED`を原因鎖に残す）
 - `internal/concern/notifyoutbox`:  queue・Deliveryの区別・append失敗・破損行・Engine経由の記録
@@ -105,6 +105,7 @@ invoke := commandwrap.WrapInvoker(existingCommandInvoker, concern.Engine{Plan: p
 go test ./internal/concern/... ./tools/reference-concern-chain/
 go run ./tools/reference-concern-chain
 ```
+
 
 
 
