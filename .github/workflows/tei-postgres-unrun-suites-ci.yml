@@ -15,6 +15,7 @@ on:
       - 'internal/threeelementpersist/**'
       - 'internal/threeelementpg/**'
       - 'internal/driver/**'
+      - 'internal/standardadapter/**'
       - 'internal/saveunit/**'
       - 'internal/concern/**'
       - 'internal/concern/pgunit/**'
@@ -206,6 +207,7 @@ on:
       - 'internal/threeelementpersist/**'
       - 'internal/threeelementpg/**'
       - 'internal/driver/**'
+      - 'internal/standardadapter/**'
       - 'internal/saveunit/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
@@ -412,6 +414,15 @@ jobs:
       # disposable database; nothing set it, so the observer skipped (#8494).
       TEI_ACQ_OBS_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_acq_obs_e2e?sslmode=disable
       TEI_ACQ_OBS_PG_CONFIRM: tei_acq_obs_e2e
+      # The standard adapter suites name their own variables; nothing set them
+      # before, so the adapter, the create path, and the concurrent expected-
+      # state update skipped in every job (#8494).
+      TEI_CONCURRENT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_concurrent_e2e?sslmode=disable
+      TEI_CONCURRENT_PG_CONFIRM_ISOLATED: tei_concurrent_e2e
+      TEI_ADAPTER_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_adapter_e2e?sslmode=disable
+      TEI_ADAPTER_PG_CONFIRM_ISOLATED: tei_adapter_e2e
+      TEI_CREATE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_create_e2e?sslmode=disable
+      TEI_CREATE_PG_CONFIRM_ISOLATED: tei_create_e2e
       # The shipped example's demonstrations create and drop their own tables in
       # a database of their own, and refuse to run unless it is named here.
       TEI_XTEA_EXAMPLE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_three_element_e2e?sslmode=disable
@@ -565,7 +576,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_etl_quality_e2e tei_three_element_e2e tei_acq_obs_e2e; do
+          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_etl_quality_e2e tei_three_element_e2e tei_acq_obs_e2e tei_concurrent_e2e tei_adapter_e2e tei_create_e2e; do
             docker exec "${{ job.services.postgres.id }}" \
               psql -v ON_ERROR_STOP=1 -U tei -d postgres -c "CREATE DATABASE ${name}"
           done
@@ -751,6 +762,11 @@ jobs:
             ./internal/threeelementpersist | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestReadRowsAgainstRealPostgres$|^TestReadRowsStatesWhetherItSawEveryRow$' \
             ./internal/threeelementpg | tee -a "$log"
+          # The standard adapter writes against real PostgreSQL, the reference
+          # create path runs there, and two concurrent expected-state updates
+          # serialize on one row.
+          go test -count=1 -v -timeout 10m -run '^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$' \
+            ./internal/standardadapter | tee -a "$log"
           # The acquisition observer must take the row locks it reports before
           # it observes them.
           go test -count=1 -v -timeout 10m -run '^TestObserveAcquisitionLocksBeforeObserving$' \
