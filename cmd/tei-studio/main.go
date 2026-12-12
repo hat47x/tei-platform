@@ -145,6 +145,17 @@ func (b *StudioBridge) ViewRecipes(workspaceID, applicationID string) studiohost
 	return b.host.ViewRecipes(workspaceID, applicationID)
 }
 
+// ViewRecipesWorkspace serves the standard-recipe composition status of every
+// application in one Workspace: the CLI's reading when `-application` is
+// omitted. It is the scope that shows a declaration clearing entries in more
+// than one application; the filtered read cannot show that, because its counts
+// cover the filtered application only. Like ViewRecipes it is a read-only
+// projection: no execution authority, and `rank` is a coverage order, not a
+// business priority.
+func (b *StudioBridge) ViewRecipesWorkspace(workspaceID string) studiohost.WorkspaceRecipesResponse {
+	return b.host.ViewRecipesWorkspace(workspaceID)
+}
+
 // SettingsDesignView serves the settings tables as a design view: the three-way
 // owner mark per table, the design's initial values, and the counts a screen
 // summarizes with. It reads no current value and no secret — the initial value
