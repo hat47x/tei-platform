@@ -245,6 +245,8 @@ go test ./cmd/tei -run TestRecipesCommand -count=1
 本投影を CLI の外から読む Studio 側の鎖が、実ブラウザーでの表示確認まで揃った。どれも本投影の読み取りであって、実行許可・生成・業務優先の決定を加えない。
 
 - **ホスト経路**: `internal/studiohost` の `ViewRecipes`（read-onlyの6つ目、exposure分類 `read projection`）。CLI と同じ規則の投影を、allowlist解決・一つの導出の読み取りという同じホスト境界で返す（#7800）。実CLIとの同一読みを実DB Workspace（stock-ledger・shop-catalog）でも固定した（#7955・#8005）。
+
+  **追記（2026-12-12）: ホスト経路は2つの範囲を持つ。** CLI は `-application` で一つのApplicationに絞り、省くとWorkspace全体を読む。ホスト経路も同じ2つの範囲を2つの契約として返す — `ViewRecipes(workspaceID, applicationID)` は一つのApplication（空のIDは引数誤りとして拒否）と、`ViewRecipesWorkspace(workspaceID)` はWorkspace全体。範囲は報告が名乗る（全体の報告は application を名指さず `summary.applications` を運び、提案の `basis` が「この報告の範囲内の数」と述べる）。全体の読みは、一つの宣言が複数のApplicationの宣言を同時に解消することを示せる唯一の範囲である。
 - **読み解く共通形**: `cmd/tei-studio/assets/recipes-display.mjs`。`operation-form.mjs` と同じ形（ホストメソッド名と、封筒を読み解く純関数 `planRecipes`）。`usable` を実行許可と読ませない `authorityLimits` の確認、`state` の不変条件、`rank` の被覆順、`basis` の範囲語を検査し、問題を名指すだけで埋めない（#7887）。
 - **Workbench セクション**: 「標準構成の状態」セクション。Application ID で読み込み、Dataごとの `state`・導出済み操作・未解決の理由・次に書く一つの宣言・被覆順の提案（`rank` と `basis` の全文）を表示する。`usable` は実行許可ではない、`rank` は被覆順であって業務優先ではない、順位の数はこの報告の範囲内の数、をセクションの冒頭に載せる。static composition の閉包に new-pin flow で載せ（#7909）、CI の browser smoke が表示を検収する。
 - **依存解消**: W3 が操作面に宣言 `command` と `human-gated` を載せたとき、Studio 画面側の語彙が追随せず browser smoke が落ちた。実応答の実測で根因を確定し、語彙を追随させ、交差検査の静的盲点（宣言操作IDは変数で組み立てられリテラル読み取りに見えない）を塞いだ（#8098）。

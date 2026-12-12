@@ -94,8 +94,8 @@ export type RecipesReport = {
     nextStep: { kind: string; reason: string; detail: string } | null;
   }[];
   unreached: { pattern: string; reason: string; next: { kind: string; subject: string; where: string } | null }[];
-  proposals: { rank: number; kind: string; subject: string; where: string; clears: string[]; basis: string }[];
-  summary: { usable: number };
+  proposals: { rank: number; kind: string; subject: string; where: string; clears: string[]; applications: string[]; basis: string }[];
+  summary: { applications: number; usable: number };
 };
 
 export function readRecipesReport(raw: unknown): RecipesReport {
@@ -204,6 +204,12 @@ export function readRecipesReport(raw: unknown): RecipesReport {
       clears: Array.isArray(proposal.clears)
         ? proposal.clears.filter((entry): entry is string => typeof entry === "string")
         : [],
+      // The applications whose report this declaration would change. A
+      // workspace-wide read uses this to show that one declaration reaches
+      // more than one application.
+      applications: Array.isArray(proposal.applications)
+        ? proposal.applications.filter((entry): entry is string => typeof entry === "string")
+        : [],
       basis,
     };
   });
@@ -214,7 +220,10 @@ export function readRecipesReport(raw: unknown): RecipesReport {
     compositions,
     unreached,
     proposals,
-    summary: { usable: typeof summary.usable === "number" ? summary.usable : 0 },
+    summary: {
+      applications: typeof summary.applications === "number" ? summary.applications : 0,
+      usable: typeof summary.usable === "number" ? summary.usable : 0,
+    },
   };
 }
 export function readXeadObservation(raw: unknown): XeadObservation {
