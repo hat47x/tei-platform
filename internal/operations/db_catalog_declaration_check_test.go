@@ -118,6 +118,30 @@ func TestCheckCallableDeclarationsDetectsArgumentKindAndRowsetGaps(t *testing.T)
 	}
 }
 
+func TestStructuredCatalogInputCoverage(t *testing.T) {
+	cases := []struct {
+		name string
+		declared []string
+		signature DBCatalogInputSignature
+		want string
+	}{
+		{"required input missing", []string{"p_id"}, DBCatalogInputSignature{Names: []string{"p_id", "p_other"}, RequiredCount: 2}, DBCatalogCheckArgumentMissing},
+		{"default omitted", []string{"p_id"}, DBCatalogInputSignature{Names: []string{"p_id", "p_other"}, RequiredCount: 1}, ""},
+		{"output is not input", []string{"out_value"}, DBCatalogInputSignature{Names: []string{"p_id"}, RequiredCount: 1}, DBCatalogCheckArgumentMissing},
+		{"unnamed required input", []string{"p_id"}, DBCatalogInputSignature{Names: []string{"p_id", ""}, RequiredCount: 2}, DBCatalogCheckArgumentMissing},
+		{"no inputs", nil, DBCatalogInputSignature{}, ""},
+		{"variadic unverified", []string{"p_id"}, DBCatalogInputSignature{Names: []string{"p_id"}, RequiredCount: 1, Variadic: true}, DBCatalogCheckArgumentShapeUnverified},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, reasons := checkStructuredCatalogInputs(tc.declared, tc.signature)
+			if status != tc.want || (status != "" && len(reasons) == 0) {
+				t.Fatalf("status %q, reasons %v, want %q", status, reasons, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckCallableDeclarationsReportsAmbiguousSchema(t *testing.T) {
 	world := ir.World{ContractQueryCallableRealizations: []realization.ContractQueryCallableRealization{{
 		Target:   realization.ContractQueryTarget{Database: "master_data", Contract: "master_data.customer", Query: "find_by_id"},

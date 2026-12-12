@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -18,6 +19,7 @@ const (
 	DBCatalogCheckObjectMissing   = "object-missing"
 	DBCatalogCheckObjectAmbiguous = "object-ambiguous"
 	DBCatalogCheckArgumentMissing = "argument-missing"
+	DBCatalogCheckArgumentShapeUnverified = "argument-shape-unverified"
 	DBCatalogCheckKindMismatch    = "kind-mismatch"
 	DBCatalogCheckNotRowset       = "not-a-rowset"
 	// DBCatalogCheckResultColumnMissing means the catalog's TABLE result text
@@ -36,6 +38,16 @@ type DBCatalogRoutine struct {
 	Result        string `json:"result"`
 	Volatility    string `json:"volatility"`
 	ReturnsRowset bool   `json:"returnsRowset"`
+	InputSignature *DBCatalogInputSignature `json:"inputSignature,omitempty"`
+}
+
+// DBCatalogInputSignature carries names in physical input order (IN, INOUT,
+// VARIADIC), including empty names for unnamed inputs. OUT/TABLE are not inputs.
+// RequiredCount excludes trailing defaults. Variadic call shape is not checked.
+type DBCatalogInputSignature struct {
+	Names         []string `json:"names"`
+	RequiredCount int      `json:"requiredCount"`
+	Variadic      bool     `json:"variadic"`
 }
 
 // DBCatalogDeclarationCheck is one declared callable realization compared with
@@ -93,7 +105,7 @@ func CheckCallableDeclarations(world ir.World, routines []DBCatalogRoutine, prov
 			check.Reasons = []string{"no catalog routine has this schema and name"}
 		case len(matches) > 1:
 			check.Status = DBCatalogCheckObjectAmbiguous
-			check.Reasons = []string{"more than one catalog routine has this name and the declaration names no schema; the check does not pick one"}
+			check.Reasons = []string{"more than one catalog routine matches this name (schema ambiguity or overload); the check does not pick one"}
 		default:
 			setDBCatalogDeclarationStatus(&check, matches[0], callableRealization.Form)
 		}
@@ -130,11 +142,18 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 		check.Reasons = []string{"the catalog routine is a " + routine.Kind + ", but the " + string(form) + " form needs a " + wantedKind}
 		return
 	}
-	missing := missingDeclaredParameters(check.DeclaredParameters, routine.Arguments)
-	if len(missing) > 0 {
-		check.Status = DBCatalogCheckArgumentMissing
-		check.Reasons = []string{"the catalog argument text does not name " + strings.Join(missing, ", ")}
-		return
+	if routine.InputSignature != nil {
+		if status, reasons := checkStructuredCatalogInputs(check.DeclaredParameters, *routine.InputSignature); status != "" {
+			check.Status, check.Reasons = status, reasons
+			return
+		}
+	} else {
+		missing := missingDeclaredParameters(check.DeclaredParameters, routine.Arguments)
+		if len(missing) > 0 {
+			check.Status = DBCatalogCheckArgumentMissing
+			check.Reasons = []string{"the catalog argument text does not name " + strings.Join(missing, ", ")}
+			return
+		}
 	}
 	if form == realization.DBExecutionFormStoredProcedure {
 		check.Status = DBCatalogCheckDeclaredNotExecutable
@@ -158,6 +177,39 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 			check.Reasons = []string{"the catalog result text does not expose column names, so the declared result mapping was not checked; this is not a body or type match"}
 		}
 	}
+}
+
+// checkStructuredCatalogInputs never treats OUT parameters as inputs or a
+// mapped subset of required inputs as a complete named call.
+func checkStructuredCatalogInputs(declared []string, signature DBCatalogInputSignature) (string, []string) {
+	if signature.RequiredCount < 0 || signature.RequiredCount > len(signature.Names) || signature.Variadic {
+		return DBCatalogCheckArgumentShapeUnverified, []string{"the catalog input shape is not checked for variadic or inconsistent signatures"}
+	}
+	mapped := map[string]bool{}
+	available := map[string]bool{}
+	for _, name := range signature.Names {
+		if name != "" {
+			available[name] = true
+		}
+	}
+	var reasons []string
+	for _, name := range declared {
+		if !available[name] {
+			reasons = append(reasons, "declared parameter is not a named input: "+name)
+		}
+		mapped[name] = true
+	}
+	for index, name := range signature.Names[:signature.RequiredCount] {
+		if name == "" {
+			reasons = append(reasons, fmt.Sprintf("required input at position %d is unnamed and cannot be mapped by name", index+1))
+		} else if !mapped[name] {
+			reasons = append(reasons, "required input is not mapped: "+name)
+		}
+	}
+	if len(reasons) > 0 {
+		return DBCatalogCheckArgumentMissing, reasons
+	}
+	return "", nil
 }
 
 // matchingCatalogRoutines finds the routines a declaration names. A declaration

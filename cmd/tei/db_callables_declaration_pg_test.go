@@ -163,6 +163,52 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 			t.Fatalf("%s status = %q, want %q (checks: %#v)", key, got, want, surface.DeclarationChecks)
 		}
 	}
+	// Change only the actual catalog while retaining the declaration. A named
+	// subset is insufficient when the added input is required; a default makes
+	// omission legal. The SQL bodies are not invoked by this check.
+	if _, err := db.Exec("DROP FUNCTION " + schema + ".find_customer(bigint)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		defaultClause string
+		want          string
+	}{
+		{"", "argument-missing"},
+		{" DEFAULT 1", "current"},
+	} {
+		statement := "CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint, p_required bigint" + tc.defaultClause + ") RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$"
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+		if err := runDBCallablesCommand(schema, root, true, outPath); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(encoded, &surface); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, check := range surface.DeclarationChecks {
+			if check.CatalogObject == schema+".find_customer" {
+				found = true
+				if check.Status != tc.want {
+					t.Fatalf("default clause %q: got %#v, want %s", tc.defaultClause, check, tc.want)
+				}
+				if tc.want == "argument-missing" && !strings.Contains(strings.Join(check.Reasons, " "), "p_required") {
+					t.Fatalf("missing required input was not named: %#v", check)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("changed catalog object disappeared")
+		}
+		if _, err := db.Exec("DROP FUNCTION " + schema + ".find_customer(bigint, bigint)"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if len(surface.AuthorityLimits) == 0 || !strings.Contains(strings.Join(surface.AuthorityLimits, " "), "declaration-checks-compare-catalog-facts") {
 		t.Fatalf("the declaration-check authority limits changed: %#v", surface.AuthorityLimits)
 	}
