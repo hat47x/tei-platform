@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"os"
@@ -26,7 +27,7 @@ type ruleExpectedCase struct {
 	Source    string          `json:"source"`
 	Input     json.RawMessage `json:"input"`
 	Expected  json.RawMessage `json:"expected"`
-	Status    string          `json:"status"`
+	Status    json.RawMessage `json:"status,omitempty"`
 	Note      string          `json:"note"`
 	Forbidden string          `json:"forbidden"`
 }
@@ -46,23 +47,47 @@ type ruleExpectedFixture struct {
 	} `json:"caseGroups"`
 }
 
-func loadRuleExpectedFixture(t *testing.T) ruleExpectedFixture {
+func readRuleExpectedFixture(t *testing.T) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repositoryRoot(t), "plan", "fixtures", "dsl-syntax-candidates", "rule_authoring_expected_20261111.json"))
 	if err != nil {
 		t.Fatalf("read S0 fixture: %v", err)
 	}
+	return raw
+}
+
+func decodeRuleExpectedFixture(raw []byte) (ruleExpectedFixture, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var fixture ruleExpectedFixture
 	if err := decoder.Decode(&fixture); err != nil {
-		t.Fatalf("S0 fixture has an unknown field or invalid JSON: %v", err)
+		return fixture, fmt.Errorf("S0 fixture has an unknown field or invalid JSON: %w", err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		t.Fatalf("S0 fixture must contain exactly one JSON object, trailing decode=%v", err)
+		return fixture, fmt.Errorf("S0 fixture must contain exactly one JSON object, trailing decode=%v", err)
+	}
+	return fixture, nil
+}
+
+func loadRuleExpectedFixture(t *testing.T) ruleExpectedFixture {
+	t.Helper()
+	fixture, err := decodeRuleExpectedFixture(readRuleExpectedFixture(t))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return fixture
+}
+
+func (c ruleExpectedCase) implementationStatus() (string, error) {
+	if len(c.Status) == 0 {
+		return "", nil
+	}
+	var status *string
+	if err := json.Unmarshal(c.Status, &status); err != nil || status == nil || *status != "NOT IMPLEMENTED" {
+		return "", fmt.Errorf("%s has unrecognized implementation status %s", c.ID, c.Status)
+	}
+	return *status, nil
 }
 
 func TestRuleExpectedFixtureCatalogIntegrity(t *testing.T) {
@@ -97,8 +122,9 @@ func TestRuleExpectedFixtureCatalogIntegrity(t *testing.T) {
 			if len(c.Expected) == 0 || bytes.Equal(bytes.TrimSpace(c.Expected), []byte("null")) {
 				t.Fatalf("%s has no expected value", c.ID)
 			}
-			if c.Status != "" && c.Status != "NOT IMPLEMENTED" {
-				t.Fatalf("%s has unrecognized implementation status %q", c.ID, c.Status)
+			status, err := c.implementationStatus()
+			if err != nil {
+				t.Fatal(err)
 			}
 			if group.Group == "same-meaning surfaces" && c.Source == "" {
 				t.Fatalf("%s has no authored surface", c.ID)
@@ -110,7 +136,7 @@ func TestRuleExpectedFixtureCatalogIntegrity(t *testing.T) {
 				if err := json.Unmarshal(c.Expected, &expected); err != nil {
 					t.Fatalf("SF-06 expected: %v", err)
 				}
-				if c.Status != "NOT IMPLEMENTED" || !bytes.Equal(bytes.TrimSpace(expected["id"]), []byte("null")) {
+				if status != "NOT IMPLEMENTED" || !bytes.Equal(bytes.TrimSpace(expected["id"]), []byte("null")) {
 					t.Fatal("SF-06 must keep unresolved rule identity and NOT IMPLEMENTED status")
 				}
 			}
