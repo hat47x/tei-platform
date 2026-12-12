@@ -1,15 +1,16 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// M-01/M-03残余: the projection pins what it was derived from. A consumer that
-// saved an earlier candidate set can compare this pin and see a stale
-// projection when the plugin declarations or the environment declaration
-// changed. The tool itself does not persist anything.
+// M-01/M-03残余: the projection pins its declaration inputs. This permits
+// comparison of saved pins, not consumer-side stale rejection or authority.
 func TestCapabilityCandidatePinsProjectionSource(t *testing.T) {
 	set := projectExampleCandidates(t)
 	if len(set.ProjectionSource.PluginFingerprints) != 3 {
@@ -57,49 +58,87 @@ func TestCapabilityCandidateProjectionSourceIsStableAndPathFree(t *testing.T) {
 	}
 }
 
-// A changed plugin declaration changes the pin: this is the stale detection
-// a consumer performs by comparing two saved projections. The negative case
-// is constructed by copying the fixture and editing one plugin declaration.
+// Change a selected declaration in a copied workspace, not the environment.
 func TestCapabilityCandidateProjectionSourceChangesWithDeclarations(t *testing.T) {
-	set := projectExampleCandidates(t)
-	baseRaw, err := canonicalJSON(set.ProjectionSource)
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(exampleWorkspace())); err != nil {
+		t.Fatal(err)
+	}
+	project := func() capabilityCandidateSet {
+		t.Helper()
+		set, err := ProjectCapabilityCandidates(root, "development")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	base := project()
+	original := projectExampleCandidates(t)
+	if !reflect.DeepEqual(base.ProjectionSource, original.ProjectionSource) {
+		t.Fatal("relocating the workspace changed its projection source pin")
+	}
+	path := filepath.Join(root, "plugins", "tei-infra-composition-targets", "1.0.0", "plugin.tei")
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The minimal environment selects nothing, so its projection has no
-	// candidates and no plugin fingerprints; its environment fingerprint is
-	// different from development's.
-	minimal, err := ProjectCapabilityCandidates(exampleWorkspace(), "minimal")
-	if err == nil {
-		if !reflect.DeepEqual(minimal.ProjectionSource.PluginFingerprints, set.ProjectionSource.PluginFingerprints) {
-			t.Fatalf("a different environment produced the same plugin fingerprints")
+	modified := strings.Replace(string(raw), "\"serve\"", "\"serve-alt\"", 1)
+	if modified == string(raw) {
+		t.Fatal("fixture declaration was not changed")
+	}
+	if err := os.WriteFile(path, []byte(modified), 0644); err != nil {
+		t.Fatal(err)
+	}
+	changed := project()
+	if changed.ProjectionSource.EnvironmentFingerprint != base.ProjectionSource.EnvironmentFingerprint {
+		t.Fatal("plugin-only change changed environment fingerprint")
+	}
+	before, after := base.ProjectionSource.PluginFingerprints, changed.ProjectionSource.PluginFingerprints
+	if len(before) != 3 || len(after) != 3 {
+		t.Fatalf("unexpected plugin fingerprint counts: %d / %d", len(before), len(after))
+	}
+	for i := range before {
+		if before[i].ID != after[i].ID || before[i].Version != after[i].Version {
+			t.Fatalf("selection changed: %#v / %#v", before[i], after[i])
 		}
-		if minimal.ProjectionSource.EnvironmentFingerprint == set.ProjectionSource.EnvironmentFingerprint {
-			t.Fatal("different environments produced the same environment fingerprint")
+		wantChanged := before[i].ID == "tei.infra.composition.targets"
+		if (before[i].Fingerprint != after[i].Fingerprint) != wantChanged {
+			t.Fatalf("unexpected fingerprint change: %s", before[i].ID)
 		}
 	}
-	// The development pin does not equal the minimal pin: a saved projection
-	// from one environment is stale for the other.
-	if err == nil {
-		minimalRaw, rawErr := canonicalJSON(minimal.ProjectionSource)
-		if rawErr != nil {
-			t.Fatal(rawErr)
-		}
-		if string(minimalRaw) == string(baseRaw) {
-			t.Fatal("two different environments produced identical projection source pins")
-		}
+	unselected := filepath.Join(root, "plugins", "tei-infra-composition-unselected", "1.0.0")
+	if err := os.MkdirAll(unselected, 0755); err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Replace(string(raw), "tei.infra.composition.targets", "tei.infra.composition.unselected", 1)
+	if err := os.WriteFile(filepath.Join(unselected, "plugin.tei"), []byte(other), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := project(); !reflect.DeepEqual(got.ProjectionSource, changed.ProjectionSource) {
+		t.Fatal("adding an unselected plugin changed selected declaration pins")
+	}
+	otherModified := strings.Replace(other, "\"serve\"", "\"serve-other\"", 1)
+	if otherModified == other {
+		t.Fatal("unselected declaration was not changed")
+	}
+	if err := os.WriteFile(filepath.Join(unselected, "plugin.tei"), []byte(otherModified), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := project(); !reflect.DeepEqual(got.ProjectionSource, changed.ProjectionSource) {
+		t.Fatal("editing an unselected plugin changed selected declaration pins")
 	}
 }
 
-// The stale ceiling is removed from notEstablished because the pin now exists;
-// the remaining honesty markers stay.
-func TestCapabilityCandidateStaleCeilingReplacedByPin(t *testing.T) {
+func TestCapabilityCandidateRetainsStaleRejectionCeiling(t *testing.T) {
 	set := projectExampleCandidates(t)
-	joined := strings.Join(set.NotEstablished, ",")
-	if strings.Contains(joined, "projection-source-stale-detection-not-established") {
-		t.Fatalf("stale ceiling remains although the pin is recorded: %v", set.NotEstablished)
-	}
-	if !strings.Contains(joined, "contract-meaning-fingerprint-not-established") {
-		t.Fatalf("the contract meaning ceiling was lost: %v", set.NotEstablished)
+	for _, marker := range []string{"projection-source-stale-detection-not-established", "contract-meaning-fingerprint-not-established"} {
+		if !slices.Contains(set.NotEstablished, marker) {
+			t.Fatalf("missing set ceiling %s", marker)
+		}
+		for _, candidate := range set.Candidates {
+			if !slices.Contains(candidate.NotEstablished, marker) {
+				t.Fatalf("missing candidate ceiling %s", marker)
+			}
+		}
 	}
 }

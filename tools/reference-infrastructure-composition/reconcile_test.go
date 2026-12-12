@@ -367,3 +367,49 @@ func TestReconcileAgainstOnPremPlanAndInventory(t *testing.T) {
 		t.Fatalf("unmapped assets = %v", report.UnmappedAssets)
 	}
 }
+
+func TestReconcilePreservesSameLocalIDInDifferentCategories(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	read := func(path, source string) Observation {
+		t.Helper()
+		raw := []byte(source)
+		observation, err := importCloudFormation(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation.Source = SourcePin{Path: path, SHA256: digestBytes(raw)}
+		return observation
+	}
+	first := read("a", `{"Resources":{"Shared":{"Type":"AWS::S3::Bucket"}}}`)
+	second := read("b", `{"Resources":{"Shared":{"Type":"AWS::RDS::DBInstance"}}}`)
+	if first.Source.SHA256 == second.Source.SHA256 {
+		t.Fatal("expected distinct source pins")
+	}
+	var previous string
+	for _, observations := range [][]Observation{{first, second}, {second, first}} {
+		report, err := Reconcile(plan, observations, "aws")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, row := range report.Rows {
+			if row.Category == "object" || row.Category == "relational" {
+				if row.State != ReconcileCandidate || len(row.Candidates) != 1 || row.Candidates[0] != "Shared" {
+					t.Fatalf("category candidate lost: %#v", row)
+				}
+				seen[row.Category] = true
+			}
+		}
+		if !seen["object"] || !seen["relational"] {
+			t.Fatal("expected both categories")
+		}
+		raw, err := canonicalJSON(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if previous != "" && previous != string(raw) {
+			t.Fatal("reversing observations changed the report")
+		}
+		previous = string(raw)
+	}
+}
