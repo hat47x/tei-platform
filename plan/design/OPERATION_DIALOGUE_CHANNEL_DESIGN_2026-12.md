@@ -290,18 +290,20 @@ roster.read.school.class / natural-language
 
 | チャネル | 駆動 | 拒否 | 駆動する種別 |
 | --- | --- | --- | --- |
-| `gui-form` | **25** | 0 | list 6・read 6・create 6・update 6・save_collection 1 |
-| `cli` | **12** | 13 | list 6・read 6 |
-| `http-api` | 15 | 10 | list 6・read 6・create 1・update 1・save_collection 1 |
-| `natural-language` | 15 | 10 | 同上 |
-| `voice` | 14 | 11 | save_collection が外れる |
+| `gui-form` | **24** | 0 | list 6・read 6・create 6・update 6 |
+| `cli` | **12** | 12 | list 6・read 6 |
+| `http-api` | 14 | 10 | list 6・read 6・create 1・update 1 |
+| `natural-language` | 14 | 10 | 同上 |
+| `voice` | 14 | 10 | save_collection が外れる制約は残るが、下記のとおり対象が無い |
+
+**2026-12-12 の追記（#8095 S-8095-ID1）。** 参照Workspaceの `school.course.enrollments` には、同じ header・同じ detail を受ける更新 Capability が**二つ**宣言されている（`school.enrollment.save_all` と `school.enrollment.save_all_direct`）。以前の導出は小さいIDの一つを黙って選び、save_collection を1操作として載せていた。IDの辞書順は「どちらが正しいか」の宣言ではないため、Surface はこれを**一意に選べない保存対象**として `ambiguous-capability` の gap で示し、save_collection を導出しない（同じ header に複数の明細 relation が適合する場合は `ambiguous-detail-set`）。導出されないので、どの入口も駆動せず、driver の呼出しも起きない。件数が25から24になったのはこの1操作である。
 
 **読み方。**
 
 - `gui-form` は0件拒否する。**表示は実行の主張ではない**ので、まだ実行できない操作の入力材料も出せる。
 - `http-api` と `natural-language` は**完全に一致**する（15）。片方だけが制約を名乗る状態は、実装の不足か過剰拒否である。
 - `cli` は3件少ない（12）。実測した追加の拒否は、**束縛された能力に command pattern が無い**書込み3件（`school.student.register`/`save`/`school.enrollment.save_all`）である。`tei view -command` は能力を宣言された pattern を通じて走らせるので、pattern が無い書込みに「実行できる」と報告するのは過剰な derived である（§7.6）。
-- `voice` は save_collection が外れる。明細集合とダイジェストを要求し、音声では渡せないため（§6）。
+- `voice` は save_collection を駆動しない（明細集合とダイジェストを要求し、音声では渡せないため。§6）。ただし**参照Workspaceの save_collection は2026-12-12から導出されない**（下記）ので、いまは voice と natural-language の件数が等しい。制約は消えておらず、対象が無いだけである。
 - `http-api`/`natural-language` の拒否10件はすべて**束縛能力の無い書込み**（create/update）。`cli` の拒否13件は、この10件＋pattern が無い3件である。
 
 ### 実装で見つけた過剰拒否
