@@ -719,7 +719,7 @@ func main() {
 
 	if command == "plugin-package-switch" {
 		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
-			*workspacePath, *worldPath, *environmentID, fs.NArg())
+			*workspacePath, *worldPath, *environmentID, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -750,7 +750,7 @@ func main() {
 		// -current is shared with plugin-package-switch: both compare against a
 		// baseline package, and reusing the flag keeps one name for one meaning.
 		code, err := pluginPackageConformanceJSON(os.Stdout, *pluginPackageVerifyPath, *pluginPackageCurrentPath,
-			*workspacePath, *worldPath, *environmentID, fs.NArg())
+			*workspacePath, *worldPath, *environmentID, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
