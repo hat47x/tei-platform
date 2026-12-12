@@ -77,3 +77,58 @@ func TestSettingsMigrationSourceRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// These values would be changed or rejected by the raw-block reader if
+// generated as ordinary quoted strings. Check the exact expression after
+// parsing; whitespace normalization is deliberately not used here.
+func TestSettingsMigrationSourcePreservesSpecialText(t *testing.T) {
+	for _, tc := range []struct {
+		provider environment.DatabaseProvider
+		want     string
+	}{
+		{environment.ProviderPostgres, "('path', 'C:' || pg_catalog.chr(92) || 'work' || pg_catalog.chr(92)),\n('lines', 'A' || pg_catalog.chr(13) || pg_catalog.chr(10) || '  B''s')"},
+		{environment.DatabaseProvider("sqlite"), "('path', 'C:' || char(92) || 'work' || char(92)),\n('lines', 'A' || char(13) || char(10) || '  B''s')"},
+	} {
+		t.Run(string(tc.provider), func(t *testing.T) {
+			plan := migration.Definition{ID: "settings_initial", Database: "shop_core", Recovery: migration.RecoveryForwardFix}
+			sheets := []settingsop.Sheet{{
+				Sheet: "sales.return_reason",
+				Mode:  settingsop.ReadModeImmediate,
+				Settings: []settingsop.Setting{
+					{Name: "path", Type: "std.text", HasInitial: true, Initial: "C:\\work\\"},
+					{Name: "lines", Type: "std.text", HasInitial: true, Initial: "A\r\n  B's"},
+				},
+			}}
+			augmented, err := settingseed.AppendToDefinition(plan, tc.provider, sheets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := migration.RenderSource(augmented)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := syntax.NewParser(source).ParseMigration()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(parsed.Steps) != 2 || parsed.Steps[1].SQL == nil {
+				t.Fatal("missing data step")
+			}
+			statements, err := migration.SplitMigrationStatements(parsed.Steps[1].SQL.Source)
+			if err != nil || len(statements) != 1 {
+				t.Fatalf("expected exactly one seed statement: %v", err)
+			}
+			// Remove only formatting at the start of SQL lines, never spaces
+			// inside a quoted value.
+			lines := strings.Split(statements[0], "\n")
+			for i := range lines {
+				lines[i] = strings.TrimLeft(lines[i], " \t")
+			}
+			got := strings.TrimSuffix(strings.Join(lines, "\n"), ";")
+			want := "INSERT INTO \"sales.return_reason\" (\"setting\", \"value\") VALUES\n" + tc.want + "\nON CONFLICT (\"setting\") DO NOTHING"
+			if got != want {
+				t.Fatalf("seed expression differs: got %q, want %q", got, want)
+			}
+		})
+	}
+}
