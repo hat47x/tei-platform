@@ -298,6 +298,18 @@
       ]
     },
     {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestTheCommandWritesTheDeclaredDocument$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesPositionalArguments$",
+      "tests": [
+        "TestTheCommandRefusesAMalformedRowWithoutAPartialDocument",
+        "TestTheCommandRefusesARelationWithoutADSN",
+        "TestTheCommandRefusesPositionalArguments",
+        "TestTheCommandRefusesTwoSourcesOfOneKind",
+        "TestTheCommandRefusesWithoutASource",
+        "TestTheCommandWritesTheDeclaredDocument"
+      ]
+    },
+    {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
       "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$",
       "tests": [
