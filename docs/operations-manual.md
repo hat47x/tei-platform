@@ -179,7 +179,7 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 [二回目の変更](second-change.md)（既存規則の書換え）を、`tei-ops-step` に写した例が `testdata/operations-manual/destination-order-change/second-change.ops.md` である。`internal/opsmanual/change_manual_test.go` が次を固定している。
 
-- 手順書は 10 step で読まれ、診断は無い。
+- 手順書は 16 step で読まれ、診断は無い。生成Webの生成・照合・起動・3受注の画面確認を本線の6 stepに置き、参照フォームの2 stepは補足とする。本線の6 stepは出典つきの `undesigned-action` の候補であり、解決済みのTEI操作や実行済みの手順ではない。実行の証拠は[既存の生成画面のE2E](postgres-local-second-change.md)で別に確認する。
 - **初回の変更を終えた状態**では、書換え前の規則 `sales.order_line.unit_price_positive` が解決し、書換え後の規則 `sales.order_line.unit_price_non_negative` だけが `unresolved-rule` になる。
 - **二回目の変更を終えた状態**では逆になり、書換え後の規則が解決し、置き換えられた規則だけが `unresolved-rule` になる。
 
