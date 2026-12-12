@@ -651,9 +651,12 @@ func TestTargetBuildPreservesUnmanagedModuleFiles(t *testing.T) {
 		name   string
 		member string
 		atomic bool
+		build  bool
 	}{
-		{"module", "go.mod", false},
-		{"checksums", "go.sum", true},
+		{"module", "go.mod", false, true},
+		{"checksums", "go.sum", true, true},
+		{"source-only-module", "go.mod", true, false},
+		{"source-only-checksums", "go.sum", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "app")
@@ -668,7 +671,12 @@ func TestTargetBuildPreservesUnmanagedModuleFiles(t *testing.T) {
 			if err := os.WriteFile(path, marker, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args = append(args, "-module", "example.com/generated", "-build", "-replace")
+			// Also keep a generated member as an independent witness that
+			// neither the directory nor the old record was replaced.
+			previousSource := readGenerationFile(t, dir, "app.go")
+			if tc.build {
+				args = append(args, "-module", "example.com/generated", "-build", "-replace")
+			}
 			if tc.atomic {
 				args = append(args, "-atomic")
 			}
@@ -678,7 +686,8 @@ func TestTargetBuildPreservesUnmanagedModuleFiles(t *testing.T) {
 				t.Fatalf("expected refusal, got %d %+v", code, envelope)
 			}
 			if !bytes.Equal(readGenerationFile(t, dir, tc.member), marker) ||
-				!bytes.Equal(readGenerationFile(t, dir, "codegen-manifest.json"), before) {
+				!bytes.Equal(readGenerationFile(t, dir, "codegen-manifest.json"), before) ||
+				!bytes.Equal(readGenerationFile(t, dir, "app.go"), previousSource) {
 				t.Fatal("refusal changed the previous publication or its project file")
 			}
 		})
