@@ -60,3 +60,28 @@ func TestTableColumnsCreatedByLeavesUnreadableBodiesEmpty(t *testing.T) {
 		t.Fatalf("an empty body produced %#v", got)
 	}
 }
+
+// A verify step's declaration decides which check the generated migrate runs:
+// a counted check carries the number, the violation-rows form carries none.
+func TestExpectedRowsOfKeepsTheTwoDeclarationsApart(t *testing.T) {
+	cases := []struct {
+		declaration string
+		count       int64
+		expect      bool
+		violations  bool
+	}{
+		{declaration: "", violations: false},
+		{declaration: "violations", violations: true},
+		{declaration: "expect 0", count: 0, expect: true},
+		{declaration: "expect 3", count: 3, expect: true},
+		{declaration: "expect -1", violations: false},
+		{declaration: "expect 3 violations", violations: false},
+	}
+	for _, c := range cases {
+		count, expect, violations := expectedRowsOf(c.declaration)
+		if count != c.count || expect != c.expect || violations != c.violations {
+			t.Fatalf("declaration %q parsed as count=%d expect=%v violations=%v, want %d/%v/%v",
+				c.declaration, count, expect, violations, c.count, c.expect, c.violations)
+		}
+	}
+}
