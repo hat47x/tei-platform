@@ -142,6 +142,41 @@ func TestStructuredCatalogInputCoverage(t *testing.T) {
 	}
 }
 
+func TestCatalogDeclarationCheckRespectsObservationScope(t *testing.T) {
+	cases := []struct {
+		name   string
+		schema string
+		filter string
+		rows   int
+		want   string
+	}{
+		{"qualified present", "customer_api", "customer_api", 1, DBCatalogCheckCurrent},
+		{"qualified missing", "customer_api", "customer_api", 0, DBCatalogCheckObjectMissing},
+		{"qualified outside", "customer_api", "other", 1, DBCatalogCheckScopeUnverified},
+		{"unqualified single match", "", "customer_api", 1, DBCatalogCheckScopeUnverified},
+		{"unqualified no match", "", "customer_api", 0, DBCatalogCheckScopeUnverified},
+		{"unqualified observed overload", "", "customer_api", 2, DBCatalogCheckObjectAmbiguous},
+		{"system schema excluded", "pg_catalog", "", 0, DBCatalogCheckScopeUnverified},
+		{"information schema excluded", "information_schema", "", 0, DBCatalogCheckScopeUnverified},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			world := catalogCheckWorld()
+			world.ContractQueryCallableRealizations = world.ContractQueryCallableRealizations[:1]
+			world.ContractQueryCallableRealizations[0].Callable.Schema = tc.schema
+			routine := catalogCheckRoutines()[0]
+			routines := make([]DBCatalogRoutine, tc.rows)
+			for i := range routines {
+				routines[i] = routine
+			}
+			checks := CheckCallableDeclarationsInSchema(world, routines, environment.ProviderPostgres, tc.filter)
+			if len(checks) != 1 || checks[0].Status != tc.want || len(checks[0].Reasons) == 0 {
+				t.Fatalf("scope check = %#v, want %s", checks, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckCallableDeclarationsReportsAmbiguousSchema(t *testing.T) {
 	world := ir.World{ContractQueryCallableRealizations: []realization.ContractQueryCallableRealization{{
 		Target:   realization.ContractQueryTarget{Database: "master_data", Contract: "master_data.customer", Query: "find_by_id"},

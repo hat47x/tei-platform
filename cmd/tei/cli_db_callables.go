@@ -160,7 +160,7 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		if err != nil {
 			return err
 		}
-		declarationChecks = operations.CheckCallableDeclarations(loaded.World, routines, environment.ProviderPostgres)
+		declarationChecks = operations.CheckCallableDeclarationsInSchema(loaded.World, routines, environment.ProviderPostgres, schemaFilter)
 	}
 	surface := dbCallablesSurface{
 		SchemaVersion:     DBCallablesSchemaVersion,
@@ -176,6 +176,7 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 			"the-answer-is-an-observation-of-this-database-version-and-role-not-of-other-environments",
 			"declaration-checks-compare-catalog-facts-with-the-declared-names-and-parameter-names; they are not a body, type or semantics match",
 			"structured-input-signatures-check-required-input-coverage-not-type-resolution-or-variadic-invocation",
+			"a-schema-filter-limits-observation-not-name-resolution; excluded-schemas-are-not-proven-absent",
 			"a-current-check-does-not-prove-the-Contract-Query-semantics-or-the-object-revision; execution still goes through db-call/db-measure with their own limits",
 		},
 	}

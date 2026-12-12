@@ -165,7 +165,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 | 宣言型に従うCLI入力の変換（`tei db-call`／`tei db-measure`） | 実装済み（`std.integer`/`std.decimal`/`std.boolean`/`std.date`/`std.datetime`/`std.text`/`std.identifier`を規則で変換し、未対応std型・binary float・非date綴りは拒否。custom型はstorage表現を推測せずそのまま。**実DBはCIとローカルfixtureでPASS（std.date・std.decimalを実DBで観測）**） |
 | `tei db-callables`（既存DB資産の発見：PostgreSQLの関数・procedureを読み取り専用で列挙） | 実装済み（`-catalog-schema`・`-out`。catalogの引数/結果text・volatility・rowset可否・宣言に使うformを返し、bodyの意味受理ではないことを明記。DSNは`TEI_DB_CALL_PG_DSN`。**実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS**） |
 | 既存DB objectのbody・引数型・結果形状の宣言との照合 | **未実装**（catalog textの発見まで。Contract Queryへの束縛は明示realization宣言と写像が行う） |
-| 宣言callable realizationと実DB catalogのread-only照合（`tei db-callables -check-declarations -workspace`） | 実装済み（object存在・kind・宣言parameter名・function formのrowset有無をcatalog factsと照合し、`current`／`object-missing`／`object-ambiguous`／`argument-missing`／`argument-shape-unverified`／`kind-mismatch`／`not-a-rowset`／`result-column-missing`／`declared-not-executable`を返す。`TABLE(...)`の結果textから宣言されたraw result column名を照合し、名前を公開しない結果textでは「照合しなかった」と理由に残す。**body・型・意味の一致は主張しない**。実PostgreSQL 16.14でPASS（ローカルfixture） |
+| 宣言callable realizationと実DB catalogのread-only照合（`tei db-callables -check-declarations -workspace`） | 実装済み（object存在・kind・宣言parameter名・function formのrowset有無をcatalog factsと照合し、`current`／`object-missing`／`object-ambiguous`／`argument-missing`／`argument-shape-unverified`／`catalog-scope-unverified`／`kind-mismatch`／`not-a-rowset`／`result-column-missing`／`declared-not-executable`を返す。`TABLE(...)`の結果textから宣言されたraw result column名を照合し、名前を公開しない結果textでは「照合しなかった」と理由に残す。**body・型・意味の一致は主張しない**。実PostgreSQL 16.14でPASS（ローカルfixture） |
 | `tei business-procedure -db-realizations`（business-procedure step→Pattern binding→Contract Query→宣言formの接続） | 実装済み（解決済みstepのapplication-pattern参照をheader-detail binding経由でtargetへ接続し、form/status/callableを返す。manual/validation/unresolved/binding不在は推測せずstatusで名指し。**実行・Effect/Tx/冪等の判断はしない**。reference fixture＋reference workspaceでPASS） |
 
 ### 8.1 実DB観測の記録場所（履歴はPR本文とIssue #8183へ）
@@ -279,7 +279,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 
 - 業務処理のDB realizations（Capability操作欄からの実行・RunPlan接続・書込み）: **未実装**（D1で宣言欄の所在は確定。実装は#2622/#1129/#2502の後続）
 - Effect/Tx/冪等キーの宣言欄と、その検証: **宣言欄の所在は確定（D1=A）**、具体欄の実装は**未実装**
-- bodyの引数型・rowset形状と宣言の照合: catalog textの名前照合まで実装（`db-callables -check-declarations`。構造化引数情報で必須入力の未写像・OUT/TABLEの入力扱い・既定値の省略を区別する増分を追加（新headの実DB検証待ち）。variadicはargument-shape-unverified、overloadは曖昧のまま。型解決・body・依存先・実行資格の保証は後続）
+- bodyの引数型・rowset形状と宣言の照合: catalog textの名前照合まで実装（`db-callables -check-declarations`。構造化引数情報で必須入力の未写像・OUT/TABLEの入力扱い・既定値の省略を区別する増分を追加（新headの実DB検証待ち）。variadicはargument-shape-unverified、overloadは曖昧のまま。スキーマ絞込みの範囲外と、絞込み下の非修飾名の不在・一意性はcatalog-scope-unverifiedとし、観測範囲の制約を名前解決や不存在の証明に読み替えない。PostgreSQLの除外system schemaも未照合。型解決・body・依存先・実行資格の保証は後続）
 - 性能比較からの自動選択・最適化の判断: **未実装**（D4=順位付けなし。将来は#2387/#4120と接続）
 
 ### 13.5 引継ぎ

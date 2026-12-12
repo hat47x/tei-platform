@@ -209,6 +209,26 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A filter outside the declarations' schema cannot prove absence, even
+	// though the catalog returns no matching rows.
+	if err := runDBCallablesCommand(schema+"_outside", root, true, outPath); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &surface); err != nil {
+		t.Fatal(err)
+	}
+	if len(surface.DeclarationChecks) != 3 {
+		t.Fatalf("out-of-scope declarations disappeared: %#v", surface.DeclarationChecks)
+	}
+	for _, check := range surface.DeclarationChecks {
+		if check.Status != "catalog-scope-unverified" {
+			t.Fatalf("a filtered catalog claimed absence or presence outside its scope: %#v", check)
+		}
+	}
 	if len(surface.AuthorityLimits) == 0 || !strings.Contains(strings.Join(surface.AuthorityLimits, " "), "declaration-checks-compare-catalog-facts") {
 		t.Fatalf("the declaration-check authority limits changed: %#v", surface.AuthorityLimits)
 	}
