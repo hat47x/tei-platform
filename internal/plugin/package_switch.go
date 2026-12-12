@@ -78,6 +78,11 @@ type PackageSwitch struct {
 	// PermissionsAdded names permissions the target requires and the current
 	// package did not. They are reported, not granted.
 	PermissionsAdded []string `json:"permissionsAdded"`
+	// TargetTrust records the trust questions asked about the target package,
+	// beside the switch answer rather than inside it: the switch question is
+	// "what changes", not "is the target trustworthy", so TargetTrust never
+	// moves Switchable. It is absent when no trust material was supplied.
+	TargetTrust *PackageTrustFacts `json:"targetTrust,omitempty"`
 	// Findings is the ordered list of observations.
 	Findings []SwitchFinding `json:"findings"`
 	// Rollback names what a return to the current package would still have to
@@ -157,6 +162,11 @@ func CheckPackageSwitch(current, target PackageVerification, catalog Catalog, en
 			"applied-data-migration-reversal",
 		},
 		NotEstablished: append([]string(nil), switchNotEstablished...),
+		// The target's trust facts are reported beside the switch answer, read
+		// from the target verification the caller completed with the material it
+		// supplied. This function answers the switch question and never the trust
+		// question.
+		TargetTrust: projectTargetTrust(target),
 		Rollback: SwitchRollback{
 			NotChecked: append([]string(nil), switchRollbackNotChecked...),
 		},
@@ -428,4 +438,14 @@ func permissionsAdded(from, to []Capability) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// projectTargetTrust reports the target's trust facts, or nil when the caller
+// asked nothing: a trust question nobody asked is not answered here.
+func projectTargetTrust(target PackageVerification) *PackageTrustFacts {
+	if target.Signature == nil {
+		return nil
+	}
+	facts := ProjectPackageTrustFacts(target.Signature)
+	return &facts
 }

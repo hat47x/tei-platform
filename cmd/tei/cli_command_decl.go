@@ -212,12 +212,14 @@ var (
 	}
 
 	pluginPackageSwitchCommandDecl = cliCommandDecl{
-		Name:          "plugin-package-switch",
-		Effect:        "read-only",
-		Required:      []string{"-current", "-target", "exactly one of -workspace or -world", "-environment"},
-		Output:        "json; what changes if this environment moved from the current package to the target package; not a switch, restart or rollback",
-		SchemaVersion: "tei.cli.plugin-package-switch/v0",
-		JSONContract:  "enveloped",
+		Name:            "plugin-package-switch",
+		Effect:          "read-only",
+		Required:        []string{"-current", "-target", "exactly one of -workspace or -world", "-environment"},
+		Optional:        []string{"-signature (the target's sidecar)", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
+		Output:          "json; what changes if this environment moved from the current package to the target package; not a switch, restart or rollback. Trust material answers the target's signature question and is reported in targetTrust beside the switch answer; it never moves switchable",
+		SchemaVersion:   "tei.cli.plugin-package-switch/v0",
+		RepeatableFlags: []string{"-trusted-key"},
+		JSONContract:    "enveloped",
 	}
 
 	pluginCatalogSearchCommandDecl = cliCommandDecl{
@@ -231,13 +233,14 @@ var (
 	}
 
 	pluginPackageConformanceCommandDecl = cliCommandDecl{
-		Name:          "plugin-package-conformance",
-		Effect:        "read-only",
-		Required:      []string{"-package", "exactly one of -workspace or -world", "-environment"},
-		Optional:      []string{"-current"},
-		Output:        "json; an ordered four-stage report (bytes, declaration, environment, comparison) that names the first stage to fix; composes the existing projections and adds no new refusal vocabulary",
-		SchemaVersion: "tei.cli.plugin-package-conformance/v0",
-		JSONContract:  "enveloped",
+		Name:            "plugin-package-conformance",
+		Effect:          "read-only",
+		Required:        []string{"-package", "exactly one of -workspace or -world", "-environment"},
+		Optional:        []string{"-current", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
+		Output:          "json; an ordered report (bytes, signature, declaration, environment, comparison) that names the first stage to fix; composes the existing projections and adds no new refusal vocabulary",
+		SchemaVersion:   "tei.cli.plugin-package-conformance/v0",
+		RepeatableFlags: []string{"-trusted-key"},
+		JSONContract:    "enveloped",
 	}
 
 	pluginDependencyClosureCommandDecl = cliCommandDecl{

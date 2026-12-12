@@ -420,6 +420,8 @@ tei plugin-package-switch \
 
 **切替は、切替の前後で進行中の処理がどちらの版で完了するかを決めません**（#6075）。適用済みの移行を戻せるかも決めません（#6076）。どちらも`switch.notEstablished[]`に載ります。`switchable:true`は「宣言と解決の水準で切替を妨げる事実が見つからなかった」であり、切替を実行した・再起動した・戻せる、のいずれでもありません。
 
+**切替の入口も、対象（`-target`）の署名・鍵台帳・失効の材料を受けます**（`-signature`／`-trusted-key`／`-trusted-keys`／`-revocations`）。材料を渡すと、対象の信頼の事実が **`switch.targetTrust`** に載ります（`signature`＝`not-asked`／`verified`／`refused`、`publisher`、`publicKeyFingerprint`、`keyBinding`、`revocationAsked`）。**`switchable` は材料で動きません**——切替の問いは「何が変わるか」であり、「対象を信頼できるか」ではありません。**拒否された署名でも切替の事実（喪失・追加・再起動）は返り続け、止めるかどうかは呼び手が `targetTrust.signature` を読んで決めます**。止める資格は導入の入口（`plugin-plan -action install` は拒否する）が持っています。
+
 
 ### 採用する前に、何が宣言されているかを探す
 
@@ -513,7 +515,7 @@ tei plugin-plan -workspace <作業領域> -environment development \
 入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)に定めています。
 
 
-### 四つの段を一度に確かめる（適合性レポート）
+### 段を一度に確かめる（適合性レポート）
 
 ここまでの入口を一つずつ呼ぶ代わりに、**この一つのパッケージが、この環境で、宣言どおり使えるか**を段の順で返す入口が`plugin-package-conformance`です。新しい規則は足さず、既にある投影を順に呼んで並べるだけです。
 
@@ -526,6 +528,10 @@ tei plugin-package-conformance \
 tei plugin-package-conformance \
   -package <新しいパッケージ> -current <現在のパッケージ> \
   -workspace <作業領域> -environment development
+# 署名・鍵台帳・失効の材料も渡せる（欠くと同じ問いは聞かれない）
+tei plugin-package-conformance -package <パッケージ> -workspace <作業領域> \
+  -environment development -signature <sidecar> \
+  -trusted-keys <台帳JSON> -revocations <失効一覧JSON>
 ```
 
 `stages[]`は次の順で返ります。**上から読み、最初に`failed`になった段を直します。** それが`firstFailure`です。
@@ -533,28 +539,21 @@ tei plugin-package-conformance \
 | 段 | 確かめること | 拒否コードの出所 |
 | --- | --- | --- |
 | `bytes` | 正規のSB-1直列化か、指紋が同梱定義と合うか | `PACKAGE_*` |
+| `signature` | 署名が通り、鍵が台帳に束縛され、失効していないか | `SIGNATURE_*` |
 | `declaration` | 宣言と依存が、このCatalogで解決するか | `ADOPTION_*`のうち宣言・解決に関するもの |
 | `environment` | この環境が選んでいるか、権限を付与しているか | `ADOPTION_*`のうち選択・権限に関するもの |
 | `comparison` | 現在のパッケージから切り替えると機能を失わないか | `SWITCH_*`のうち止めるもの |
 
-**各段の`verdict`は`passed`・`failed`・`not-attempted`・`not-applicable`のいずれかです。** 認められなかった段より下は**導出しません**。バイト列が拒否されたら`declaration`と`environment`は`not-attempted`になり、`notChecked[]`に名前が残ります。現在のパッケージを渡さなければ`comparison`は`not-applicable`です。**空の成功応答を「全部確かめた」と読ませないための区別です。**
+**`signature`段はバイト列の後、宣言の前です。** 正規形でないバイト列への署名は意味を持たず、鍵が使えないパッケージの宣言適合を先に読ませるべきではありません。
 
-`codes[]`は既存の語彙をそのまま持ちます。**第五の拒否語彙を作らないこと**が、入口を増やしても語彙が増えない境界です。`notEstablished[]`は合成した投影の天井の和集合で、公開・署名・意味適合・採用・実行権限・導入を含みます。
+**各段の`verdict`は`passed`・`failed`・`not-attempted`・`not-applicable`のいずれかです。** 認められなかった段より下は**導出しません**。バイト列が拒否されたら`signature`・`declaration`・`environment`は`not-attempted`になり、`notChecked[]`に名前が残ります。**trust材料を渡さなければ`signature`は`not-attempted`** で、`notChecked[]`に載り、`conformant`は変わりません——**問いを省いたことは、通ったことにも拒否されたことにもなりません**。現在のパッケージを渡さなければ`comparison`は`not-applicable`です。**空の成功応答を「全部確かめた」と読ませないための区別です。**
 
-**`plugin-package-conformance` は署名の検証をしません。trust 材料の旗を渡しても無視されます**
-（**私は main で実測しました**: `-signature`・`-trusted-key`・`-revocations` を付けた応答は、
-付けない応答と**バイト単位で同一**で、`ok: true` のままです。
-**これらの旗は CLI の共通の旗集合に定義されているため解析は通り、この入口では読まれません**）。
-**したがって合成レポートに署名の答えを求めるなら、`plugin-package-verify` を別に呼ぶ必要があります。**
+`codes[]`は既存の語彙をそのまま持ちます。**第五の拒否語彙を作らないこと**が、入口を増やしても語彙が増えない境界です。**`signature`段のコードは署名の証拠が報告した`SIGNATURE_*`をそのまま載せ、適合性の語彙は作りません。** `notEstablished[]`は合成した投影（byte検証・署名・採用・切替）の天井の和集合で、`publisher-signature`・`publisher-key-binding`・`revocation`を含みます。**天井は封筒の中身で動きません**——`signature`段は問われなくてもレポートに居るので、署名の天井は常に和集合に入ります。
 
 **私は `examples/first-plugin` から作った SB-1 パッケージを `reference/workspace` の `development` で実測しました:**
-`conformant: false`・`firstFailure: "environment"`・**`stages[]` は `bytes: passed`・`declaration: passed`・
+`conformant: false`・`firstFailure: "environment"`・**`stages[]` は `bytes: passed`・`signature: not-attempted`・`declaration: passed`・
 `environment: failed`・`comparison: not-applicable`**・`checked[]` は `bytes`・`declaration`・`environment`・
-`notChecked[]` は `comparison` です。**`notEstablished[]` は12語**で、`publisher-signature` を含みます
-（`applied-data-migration-reversal`・`build-execution`・`consumer-adoption`・`contract-conformance`・
-`in-progress-invocation-version`・`install-or-enable`・`provider-binding-coverage`・`publication-or-origin`・
-`publisher-signature`・`runtime-authority`・`source-to-build-binding`・`workspace-declaration`）。
-
+`notChecked[]` は `signature`・`comparison` です。**`notEstablished[]` は12語**で、`publisher-signature`・`publisher-key-binding`・`revocation` を含みます。
 
 ### 依存の閉包を、導入前に全部見る
 
