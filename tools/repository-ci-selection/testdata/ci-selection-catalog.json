@@ -283,12 +283,16 @@
     },
     {
       "workflow": "tei-graph-declarations-postgres-ci.yml",
-      "pattern": "^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadingPositionsFromRealPostgres$",
+      "pattern": "^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadInstantsWritesTheDeclaredInstants$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestANonNumericInstantIsRefused$|^TestReadingPositionsFromRealPostgres$|^TestReadingInstantsFromRealPostgres$",
       "tests": [
         "TestANonNumericCoordinateIsRefused",
+        "TestANonNumericInstantIsRefused",
         "TestASwappedHeaderIsRefusedByName",
+        "TestAnInstantSourceWithAPositionHeaderIsRefused",
         "TestEmptyCellsTakeTheFlagsValue",
+        "TestReadInstantsWritesTheDeclaredInstants",
         "TestReadPositionsWritesTheDeclaredCoordinates",
+        "TestReadingInstantsFromRealPostgres",
         "TestReadingPositionsFromRealPostgres",
         "TestTheDocumentParsesIntoTheHostShape"
       ]
