@@ -18,6 +18,7 @@ const (
 	DBCatalogCheckCurrent                 = "current"
 	DBCatalogCheckObjectMissing           = "object-missing"
 	DBCatalogCheckObjectAmbiguous         = "object-ambiguous"
+	DBCatalogCheckScopeUnverified         = "catalog-scope-unverified"
 	DBCatalogCheckArgumentMissing         = "argument-missing"
 	DBCatalogCheckArgumentShapeUnverified = "argument-shape-unverified"
 	DBCatalogCheckKindMismatch            = "kind-mismatch"
@@ -74,6 +75,23 @@ type DBCatalogDeclarationCheck struct {
 // provider with the catalog facts. Routines of other providers are not checked
 // because the catalog answer only describes one provider's database.
 func CheckCallableDeclarations(world ir.World, routines []DBCatalogRoutine, provider environment.DatabaseProvider) []DBCatalogDeclarationCheck {
+	return CheckCallableDeclarationsInSchema(world, routines, provider, "")
+}
+
+// CheckCallableDeclarationsInSchema describes the observed catalog scope, not
+// a search_path or a binding. An unqualified name cannot be established as
+// unique by a single-schema observation. PostgreSQL system schemas are
+// excluded by the discovery query even when no filter was supplied.
+func CheckCallableDeclarationsInSchema(world ir.World, routines []DBCatalogRoutine, provider environment.DatabaseProvider, schemaFilter string) []DBCatalogDeclarationCheck {
+	if schemaFilter != "" {
+		observed := make([]DBCatalogRoutine, 0, len(routines))
+		for _, routine := range routines {
+			if routine.Schema == schemaFilter {
+				observed = append(observed, routine)
+			}
+		}
+		routines = observed
+	}
 	checks := make([]DBCatalogDeclarationCheck, 0, len(world.ContractQueryCallableRealizations))
 	for _, callableRealization := range world.ContractQueryCallableRealizations {
 		if callableRealization.Provider != provider {
@@ -99,7 +117,15 @@ func CheckCallableDeclarations(world ir.World, routines []DBCatalogRoutine, prov
 		}
 
 		matches := matchingCatalogRoutines(routines, callableRealization.Callable.Schema, callableRealization.Callable.Name)
+		schema := callableRealization.Callable.Schema
 		switch {
+		case (schemaFilter != "" && schema != "" && schema != schemaFilter) ||
+			(provider == environment.ProviderPostgres && (schema == "pg_catalog" || schema == "information_schema")):
+			check.Status = DBCatalogCheckScopeUnverified
+			check.Reasons = []string{"the declared schema is outside the observed routine catalog"}
+		case schemaFilter != "" && schema == "" && len(matches) < 2:
+			check.Status = DBCatalogCheckScopeUnverified
+			check.Reasons = []string{"a single-schema observation cannot establish absence or uniqueness of an unqualified routine name"}
 		case len(matches) == 0:
 			check.Status = DBCatalogCheckObjectMissing
 			check.Reasons = []string{"no catalog routine has this schema and name"}
