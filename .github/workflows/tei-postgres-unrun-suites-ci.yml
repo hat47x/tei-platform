@@ -102,6 +102,7 @@ on:
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
       - 'cmd/tei/cli_migration_declaration_real_db_test.go'
+      - 'cmd/tei/cli_database_reconcile_history_test.go'
       - 'cmd/tei/cli_migration_write_version.go'
       - 'cmd/tei/cli_migration_write_version_test.go'
       - 'cmd/tei/cli_migration_apply_declared.go'
@@ -266,6 +267,7 @@ on:
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
       - 'cmd/tei/cli_migration_declaration_real_db_test.go'
+      - 'cmd/tei/cli_database_reconcile_history_test.go'
       - 'cmd/tei/cli_migration_write_version.go'
       - 'cmd/tei/cli_migration_write_version_test.go'
       - 'cmd/tei/cli_migration_apply_declared.go'
@@ -659,7 +661,7 @@ jobs:
           # apply is refused, an edited declaration is divergence, and the
           # reconcile report reads the record instead of a history file.
           go test -count=1 -v -timeout 15m \
-            -run 'TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources' \
+            -run 'TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer' \
             ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m \
             -run 'TestDeclaredInvalidCredentialIsPrivate|TestTheDeclaredMigrationIsAppliedFromTheWorkspace|TestADeclaredMigrationThatFailsChangesNothing|TestDeclaredMigrationRefusals' \
