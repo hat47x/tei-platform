@@ -24,6 +24,8 @@ import (
 // The list is shrink-only: a pair that becomes covered is reported as stale so
 // the entry is removed instead of granting the same hole to a renamed package.
 var workflowPathsAllowed = map[string]string{
+	"tei-postgres-unrun-suites-ci.yml internal/operations":                          "runs ./internal/operations with the org-axis -run names; paths list the six org-axis test files. internal/operations/** would start a 30-minute service-container job on nearly every PR",
+	"tei-postgres-unrun-suites-ci.yml tools/reference-first-web-target":             "runs ./tools/reference-first-web-target with three -run names; paths list the three read tests and the reader source. The package glob would also start the job for unrelated page changes",
 	"tei-postgres-unrun-suites-ci.yml cmd/tei":                                      "runs ./cmd/tei with many -run names; paths list the cmd/tei files those tests live in. cmd/tei/** would start a 30-minute service-container job on every CLI change, so the file list is the intended trade-off and not a forgotten entry",
 	"rea-external-candidate-contract.yml cmd/tei":                                   "runs ./cmd/tei filtered to TestREACandidatesCLI; paths list cmd/tei/cli_three_element_rea_candidates*.go, the file those tests live in. cmd/tei/** would start the job on every CLI change for two tests whose compile break repository-health already reports",
 	"rea-external-candidate-contract.yml internal/operations":                       "runs ./internal/operations filtered to the external-candidate tests; the paths entry internal/operations/external_candidates* names the file that changes. internal/operations/** would start the job on every operations change",
