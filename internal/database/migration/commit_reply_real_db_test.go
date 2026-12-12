@@ -103,7 +103,7 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 			if mode == "reconnect" {
 				dsn = "postgres://user:private-marker@127.0.0.1:badport/db"
 			}
-			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, pool, dsn, config.Database, nil)
+			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, pool, dsn, config.Database, migration.DeclaredApplyPolicy{})
 			if !committed {
 				t.Fatalf("server never committed: %v", err)
 			}
@@ -133,13 +133,91 @@ func TestDeclaredWrongDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal("invalid expected DSN")
 	}
-	prepared := false
-	err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, actual, expectedDSN, config.Database, func(context.Context, *sql.Tx, migration.HistorySnapshot) error { prepared = true; return nil })
+	err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, actual, expectedDSN, config.Database, migration.DeclaredApplyPolicy{})
 	var changed bool
 	if e := actual.QueryRow("SELECT to_regclass('public.wrong_target') IS NOT NULL OR to_regclass('public.tei_migration_history') IS NOT NULL").Scan(&changed); e != nil {
 		t.Fatal(e)
 	}
-	if !errors.Is(err, migration.ErrDeclarationRefused) || !strings.Contains(err.Error(), "current_database") || prepared || changed {
-		t.Fatalf("wrong target: refused=%v prepared=%v changed=%v", errors.Is(err, migration.ErrDeclarationRefused), prepared, changed)
+	if !errors.Is(err, migration.ErrDeclarationRefused) || !strings.Contains(err.Error(), "current_database") || changed {
+		t.Fatalf("wrong target: refused=%v changed=%v", errors.Is(err, migration.ErrDeclarationRefused), changed)
 	}
+}
+
+// Generated callers use the transaction boundary directly. Its guards must
+// hold without a CLI callback.
+func TestDeclaredApplyBoundaryEnforcesDriftAndConsent(t *testing.T) {
+	t.Run("drift", func(t *testing.T) {
+		db, dsn := historyTestDBWithDSN(t)
+		definition := migration.Definition{
+			ID: "20261212_602", Database: "sales_core",
+			Recovery:                 migration.RecoveryForwardFix,
+			BasedOnActualFingerprint: "sha256:never-observed",
+			Steps: []migration.Step{{Kind: migration.StepSchema, SQL: &migration.SQLStep{
+				Provider: environment.ProviderPostgres, Source: "CREATE TABLE public.drift_guard_probe (id bigint)",
+			}}},
+		}
+		err := migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), definition, nil, db, dsn, currentDatabaseName(t, db),
+			migration.DeclaredApplyPolicy{AllowDestructive: true})
+		if err == nil || !strings.Contains(err.Error(), "the database changed since version") {
+			t.Fatalf("the direct caller ignored the observation fingerprint: %v", err)
+		}
+		var unchanged bool
+		if err := db.QueryRow(`SELECT to_regclass('public.drift_guard_probe') IS NULL
+			AND to_regclass('public.tei_migration_history') IS NULL`).Scan(&unchanged); err != nil || !unchanged {
+			t.Fatalf("drift refusal changed the database: %v", err)
+		}
+	})
+	t.Run("destructive consent", func(t *testing.T) {
+		db, dsn := historyTestDBWithDSN(t)
+		if _, err := db.Exec("CREATE TABLE public.consent_guard_probe (id bigint); INSERT INTO public.consent_guard_probe VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+		definition := migration.Definition{
+			ID: "20261212_603", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+			Steps: []migration.Step{{Kind: migration.StepData, SQL: &migration.SQLStep{
+				Provider: environment.ProviderPostgres, Source: "DELETE FROM public.consent_guard_probe",
+			}}},
+		}
+		apply := func(policy migration.DeclaredApplyPolicy) error {
+			return migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), definition, nil, db, dsn, currentDatabaseName(t, db), policy)
+		}
+		if err := apply(migration.DeclaredApplyPolicy{}); !errors.Is(err, migration.ErrDeclarationRefused) || !strings.Contains(err.Error(), "-allow-destructive "+definition.ID) {
+			t.Fatalf("expected refusal before a destructive write: %v", err)
+		}
+		var unchanged bool
+		if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM public.consent_guard_probe WHERE id=1)
+			AND to_regclass('public.tei_migration_history') IS NULL`).Scan(&unchanged); err != nil || !unchanged {
+			t.Fatalf("consent refusal changed data or history: %v", err)
+		}
+		if err := apply(migration.DeclaredApplyPolicy{AllowDestructive: true}); err != nil {
+			t.Fatal(err)
+		}
+		var applied bool
+		if err := db.QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM public.consent_guard_probe)
+			AND (SELECT count(*)=1 FROM public.tei_migration_history WHERE id=$1 AND state='applied')`, definition.ID).Scan(&applied); err != nil || !applied {
+			t.Fatalf("the explicitly allowed version did not apply: %v", err)
+		}
+	})
+	t.Run("existing sequence without tables", func(t *testing.T) {
+		db, dsn := historyTestDBWithDSN(t)
+		if _, err := db.Exec("CREATE SEQUENCE public.consent_guard_sequence"); err != nil {
+			t.Fatal(err)
+		}
+		definition := migration.Definition{
+			ID: "20261212_604", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+			Steps: []migration.Step{{Kind: migration.StepSchema, SQL: &migration.SQLStep{
+				Provider: environment.ProviderPostgres, Source: "DROP SEQUENCE public.consent_guard_sequence",
+			}}},
+		}
+		err := migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), definition, nil, db, dsn, currentDatabaseName(t, db), migration.DeclaredApplyPolicy{})
+		if !errors.Is(err, migration.ErrDeclarationRefused) {
+			t.Fatalf("a database with a sequence requires consent: %v", err)
+		}
+		var preserved bool
+		if err := db.QueryRow(`SELECT to_regclass('public.consent_guard_sequence') IS NOT NULL
+			AND to_regclass('public.tei_migration_history') IS NULL`).Scan(&preserved); err != nil || !preserved {
+			t.Fatalf("consent refusal changed the existing sequence or history: %v", err)
+		}
+	})
+
 }

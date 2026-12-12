@@ -1,9 +1,9 @@
 # 規程・例外・承認の規則
 
 期限付き例外が記録として満たすべき形を、TEIの規則として述べる。これらは
-規程の適用判定ではなく、**記録そのものの形**を縛る規則である。判定（適用範囲と
-例外の覆い）は決定表が述べ、こちらは「期間の終わりがあるか」「承認の日時が
-あるか」「承認者は申請者と別人か」を述べる。
+**記録そのものの形**と、明示された評価時点における日付の条件を述べる。
+判定（適用範囲と例外の覆い）は決定表が述べ、こちらは「期間の終わりがあるか」
+「承認の日時があるか」「承認者は申請者と別人か」「評価時点までに承認されたか」を述べる。
 
 ```tei
 namespace governance
@@ -29,6 +29,9 @@ rule governance.exception.valid_from_not_after_valid_to:
 
 rule governance.exception.approved_not_after_valid_from:
   governance.exception.approved_on is not after governance.exception.valid_from
+
+rule governance.exception.approved_not_after_evaluated_on:
+  governance.exception.approved_on is not after governance.exception.evaluated_on
 
 rule governance.exception.revocation_not_before_approval:
   governance.exception.approved_on is not after governance.exception.revoked_on if present
@@ -105,6 +108,21 @@ rule governance.regulation.effective_from_not_after_effective_to:
 | 2026-03-15 | 2026-04-01 | satisfied |
 | 2026-04-01 | 2026-04-01 | satisfied |
 | 2026-04-02 | 2026-04-01 | not-satisfied |
+|  | 2026-04-01 | undecided |
+
+## 承認は評価時点までに成立している
+
+承認日当日から承認の事実を評価に使える。未来の承認を現在の承認として扱わない。
+評価時点または承認日の値が読めなければ、この日付規則の答えは `undecided` である。
+承認日の取得済み空値は、別のpresence規則が不成立とする。
+
+<!-- tei: example of governance.exception -->
+| approvedOn | evaluatedOn | governance.exception.approved_not_after_evaluated_on |
+| --- | --- | --- |
+| 2026-04-01 | 2026-04-02 | satisfied |
+| 2026-04-01 | 2026-04-01 | satisfied |
+| 2026-04-02 | 2026-04-01 | not-satisfied |
+| 2026-04-01 |  | undecided |
 |  | 2026-04-01 | undecided |
 
 ## 失効は承認より前ではない

@@ -45,6 +45,8 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 		"governance.exception.approved_on":  "2026-03-15",
 		"governance.exception.approved_by":  "suzuki",
 		"governance.exception.requested_by": "sato",
+		"governance.exception.valid_from":   "2026-04-01",
+		"governance.exception.evaluated_on": "2026-05-01",
 	}
 	values, derived, err := DeriveInputs(loaded, table, record)
 	if err != nil {
@@ -52,5 +54,35 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 	}
 	if got := values["exception_granted"]; got != "true" {
 		t.Fatalf("exception_granted = %q, want true (%+v)", got, derived)
+	}
+
+	// Check the granted fact itself, independently of the period fact.
+	// A future approval can precede the start date and still be ineffective
+	// on the evaluation date. A late approval can precede the evaluation
+	// date and still violate the condition that approval precedes the start.
+	for _, tt := range []struct {
+		name, approved, start, evaluated, want string
+	}{
+		{"approval-day", "2026-04-01", "2026-04-01", "2026-04-01", "true"},
+		{"future-approval", "2026-04-01", "2026-04-01", "2026-03-31", "false"},
+		{"approval-after-start", "2026-04-02", "2026-04-01", "2026-05-01", "false"},
+		{"empty-evaluation", "2026-03-15", "2026-04-01", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			record := Record{
+				"governance.exception.approved_on":  tt.approved,
+				"governance.exception.approved_by":  "suzuki",
+				"governance.exception.requested_by": "sato",
+				"governance.exception.valid_from":   tt.start,
+				"governance.exception.evaluated_on": tt.evaluated,
+			}
+			values, derived, err := DeriveInputs(loaded, table, record)
+			if err != nil {
+				t.Fatalf("derive: %v", err)
+			}
+			if got := values["exception_granted"]; got != tt.want {
+				t.Fatalf("exception_granted = %q, want %q (%+v)", got, tt.want, derived)
+			}
+		})
 	}
 }
