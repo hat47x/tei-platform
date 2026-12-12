@@ -979,6 +979,7 @@
         "TestPostgresReadRunnerServesBrowseFromTheSameDatabase",
         "TestPostgresReadRunnerServesBrowseWhenTheTableExists",
         "TestPostgresRecorderFailureAfterCommitIsUnknownAndRecoverableByReceipt",
+        "TestPostgresRecordsAConfirmedResult",
         "TestPostgresRefusesAForeignFirstWrite",
         "TestPostgresRefusesANegativeCounter",
         "TestPostgresRefusesAStaleVersion",
