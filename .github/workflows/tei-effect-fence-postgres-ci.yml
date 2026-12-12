@@ -214,8 +214,12 @@ jobs:
           export TEI_TEST_BROWSER=google-chrome
           log="$RUNNER_TEMP/u8-screen-browser-go-test.log"
           go test -count=1 -v -timeout 10m \
-            -run '^TestGeneratedScreenFormSubmitsInARealBrowser$' \
+            -run '^(TestGeneratedScreenFormReachesTheReceiptRoute|TestGeneratedScreenFormSubmitsInARealBrowser)$' \
             ./reference/model-driven-pattern/verification | tee "$log"
+          grep -Eq '^--- PASS: TestGeneratedScreenFormReachesTheReceiptRoute \(' "$log" || {
+            echo 'the operation-ID refusal was not verified against real PostgreSQL' >&2
+            exit 1
+          }
           grep -Eq '^--- PASS: TestGeneratedScreenFormSubmitsInARealBrowser \(' "$log" || {
             echo 'the generated form was not driven in a real browser' >&2
             exit 1
