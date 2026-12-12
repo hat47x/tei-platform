@@ -226,3 +226,13 @@
 
 いずれも判定材料であり、提案の採否・変形の選択はしない。
 
+
+### 14.1 経路を開く材料を宣言側で測った結果（2026-12-12）
+
+P-8095-1 の「残る判断」にあった (ii)「`data` を持つ能力の契約が `DetailSet` を述べる」が、**既存の言語宣言で書けるか**を実測した。
+
+1. **リポジトリ内の全 Workspace（読み込み可能な 17 個・78 操作）に `DetailSet` を持つ操作は 0 件だった。** `operations.DeriveOperationSurface` と `BuildOperationContract` を各 Application で回して数えた（scratch 計測）。つまり**製品の宣言にはまだ一度も現れていない**。
+2. **それでも言語は書ける。** 写しの Workspace に `capability save_order_lines { input order_id std.identifier, input lines sales.order_line, effect update sales.order }` を足すと `tei validate` は受理し、`DETAIL_GUARD_UNDECLARED` の警告文が「saves sales.order **and its detail set sales.order.lines**」と述べる——**Data 型の入力を明細集合として認識している**。関係の ID（`sales.order.lines`）を入力型に書くと `UNKNOWN_SEMANTIC_CAPABILITY_INPUT` で拒否される（入力型は値型か Data に限る）。
+3. **ただし pattern がその入力を束縛できない。** `record` pattern の `interaction` に `item sales.order.lines` を書くと `UNKNOWN_APPLICATION_PATTERN_INTERACTION_ITEM`（item は属性でなければならない）、`input lines sales.order.lines` を書くと `APPLICATION_PATTERN_INTERACTION_COMMAND_INPUT_DATA_MISMATCH` と `UNKNOWN_APPLICATION_PATTERN_INTERACTION_COMMAND_BINDING_ATTRIBUTE` で拒否される。`header-detail` は `command` を拒否する（§12）。したがって **能力宣言側の材料は在るが、pattern 側に束縛の形が無い**。
+
+結論として、`-execute` の入口を開くには **(a) 能力の明細入力を pattern が束縛できる形（新しい interaction 項目か、関係/Data を取る束縛）** か **(b) 計画入口が `header-detail` を受けけること** のどちらかが要る。どちらも**宣言の意味を広げる変更**であり、Owner 判断に属する。本稿は測って記録するだけで、実装していない。
