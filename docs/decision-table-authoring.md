@@ -559,7 +559,8 @@ sales.final_rate	undecided (not read: band)
   "governance.exception.approved_on": "2026-03-15",
   "governance.exception.approved_by": "suzuki",
   "governance.exception.requested_by": "sato",
-  "governance.exception.evaluated_on": "2026-05-01"
+  "governance.exception.evaluated_on": "2026-05-01",
+  "governance.exception.revoked_on": ""
 }
 ```
 
@@ -572,7 +573,9 @@ tei decide -workspace examples/regulation-governance \
 
 現在の導出は `exception_granted` と `exception_in_period` を記録から求めるため、
 `-values` では導出しない範囲一致のみを指定します。この合成記録での期待は
-`exception-covers` です（`cmd/tei/cli_decide_record_test.go`）。承認・取消日や要求roleを
+`exception-covers` です（`cmd/tei/cli_decide_record_test.go`）。取消日は取得済みで値がない場合に
+空文字を明示し、キー欠落（未取得）とは区別します。取消日が承認より前なら不成立です。
+評価時点との厳密な取消日比較や要求roleを
 含むSQL経路との意味一致は #8412 の未完了受入であり、実運用の認可を示す例ではありません。
 
 - `-record <file>` は **canonical属性ID→値** のJSONオブジェクト一つ（例

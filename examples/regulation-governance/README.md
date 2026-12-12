@@ -97,14 +97,16 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 `-records` の入力は**事実**（true/false）です。単一記録からの導出は決定表のmarkの
 `derives` に宣言します。評価時点による期間の内外の導出は
 [#8221](https://github.com/hat47x/tei-platform/issues/8221)（PR #8389）で実装済みです。
-承認・取消日や要求roleを含むSQL経路との意味一致は
+承認日の境界と取消日が承認より前でないことは記録導出に接続しています。
+評価時点との厳密な取消日比較や要求roleを含むSQL経路との意味一致は
 [#8412](https://github.com/hat47x/tei-platform/issues/8412) の未完了受入です。
 実DBの行から事実を導く経路は次の節の `tei view -environment` です。
 
 一つの記録（canonical属性ID→値のJSON）から、決定表のmarkに導出を宣言した
 真偽値入力を導くこともできます: `tei decide -record <file>`。記録が値を持たない属性は
 **未取得**として `undecided` のまま残り（falseに丸めない）、空文字は**null**として
-presence規則を不成立にします。同じ入力を `-record` と `-values` の両方で与えると
+presence規則を不成立にします。取消日がないと確認できた記録は
+`governance.exception.revoked_on` を空文字で渡します。未取得の取消日を未取消とみなしません。同じ入力を `-record` と `-values` の両方で与えると
 拒否されます。詳しくは [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
 の「事実の導出を宣言する」「記録から導いて答える」「評価時点を運ぶ属性」。
 

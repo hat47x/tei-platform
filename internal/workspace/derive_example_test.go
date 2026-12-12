@@ -42,6 +42,7 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 		t.Fatalf("in_period rules = %v, want the two period rules", periodDerivation.Rules)
 	}
 	record := Record{
+		"governance.exception.revoked_on":   "",
 		"governance.exception.approved_on":  "2026-03-15",
 		"governance.exception.approved_by":  "suzuki",
 		"governance.exception.requested_by": "sato",
@@ -70,6 +71,7 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			record := Record{
+				"governance.exception.revoked_on":   "",
 				"governance.exception.approved_on":  tt.approved,
 				"governance.exception.approved_by":  "suzuki",
 				"governance.exception.requested_by": "sato",
@@ -82,6 +84,38 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 			}
 			if got := values["exception_granted"]; got != tt.want {
 				t.Fatalf("exception_granted = %q, want %q (%+v)", got, tt.want, derived)
+			}
+		})
+	}
+	// The existing optional revocation-order rule is part of granted now.
+	// Equality here checks chronology only, not effectiveness at evaluation.
+	// An empty retrieved value is not the same as an unread attribute.
+	for _, tc := range []struct {
+		name, revoked, want string
+		unread              bool
+	}{
+		{"no-revocation", "", "true", false},
+		{"revocation-before-approval", "2026-03-14", "false", false},
+		{"revocation-on-approval", "2026-03-15", "true", false},
+		{"unread-revocation", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := Record{
+				"governance.exception.approved_on":  "2026-03-15",
+				"governance.exception.approved_by":  "suzuki",
+				"governance.exception.requested_by": "sato",
+				"governance.exception.valid_from":   "2026-04-01",
+				"governance.exception.evaluated_on": "2026-05-01",
+			}
+			if !tc.unread {
+				record["governance.exception.revoked_on"] = tc.revoked
+			}
+			values, derived, err := DeriveInputs(loaded, table, record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := values["exception_granted"]; got != tc.want {
+				t.Fatalf("exception_granted = %q, want %q (%+v)", got, tc.want, derived)
 			}
 		})
 	}

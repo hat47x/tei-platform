@@ -336,7 +336,8 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 	// The fixed December read does not prove the approval or revocation
 	// boundary. Read the same seeded records at adjacent evaluation dates.
 	// Compare the record route only where its implemented predicates suffice:
-	// EXC-ACTIVE has a matching role and no revocation. The revocation cases
+	// EXC-ACTIVE has a matching role and no revocation; EXC-REVOKE-EARLY
+	// violates approval/revocation chronology. The strict revocation cases
 	// pin the SQL/view side independently until #8412 connects that predicate
 	// to the record route. Do not copy the SQL's derived booleans into -record.
 	for _, tc := range []struct {
@@ -351,6 +352,7 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		{"EXC-REVOKED", "2026-10-31", 1, "exception-covers", false},
 		{"EXC-REVOKED", "2026-11-01", 5, "control-required", false},
 		{"EXC-REVOKED", "2026-11-02", 5, "control-required", false},
+		{"EXC-REVOKE-EARLY", "2026-12-09", 5, "control-required", true},
 	} {
 		t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
 			want := governanceDecision{Outcome: "matched", Row: tc.row, Answer: `"` + tc.answer + `"`}
