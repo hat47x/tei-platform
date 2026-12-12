@@ -318,8 +318,9 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$",
       "tests": [
+        "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
         "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
         "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
         "TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout",
