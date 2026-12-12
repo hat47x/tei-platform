@@ -75,7 +75,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	// The detail Data is the relation target the pattern's header-detail
 	// contract names; without one, rows have nowhere declared to go.
 	if len(request.Rows) > 0 {
-		rowsTarget, relationID, ok := headerDetailRelation(e.World, request.Application, request.Pattern, capability.Effect.Data)
+		rowsTarget, ok := headerDetailChildData(e.World, request.Application, request.Pattern, capability.Effect.Data)
 		if !ok {
 			return Result{}, fmt.Errorf("%s declares no header-detail relation to a detail Data, so rows have nowhere to be applied", capability.Effect.Data)
 		}
@@ -83,20 +83,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		if err != nil {
 			return Result{}, err
 		}
-		// The rows ride a RelationChange, not EntityChange.Children, so the
-		// declared relation key is filled from the parent before the child is
-		// written.
-		change.Relations = append(change.Relations, saveunit.RelationChange{
-			Relation:             relationID,
-			Target:               rowsTarget,
-			Kind:                 saveunit.ChangeKindUpdate,
-			Children:             children,
-			ExpectedDetailDigest: request.DetailDigest,
-		})
-	} else if request.DetailDigest != "" {
-		// A digest without rows states an expectation about a set the caller is
-		// not changing; that is a caller mistake, not a silent no-op.
-		return Result{}, fmt.Errorf("a detail-set digest was stated but no rows were given")
+		change.Children = append(change.Children, children...)
 	}
 
 	// An update must not change an attribute the meaning declares immutable.
@@ -612,12 +599,12 @@ func postgresRowToChange(data core.CanonicalID, attributes map[core.CanonicalID]
 	return &saveunit.EntityChange{Data: data, Kind: kind, Key: key, Fields: fields}, nil
 }
 
-// headerDetailRelation returns the relation the application's pattern declares
-// and the detail Data that relation targets. The pattern names the relation (for
+// headerDetailChildData returns the detail Data the application's pattern
+// declares for the parent's relation. The pattern names the relation (for
 // example "school.course.enrollments"); the semantic relation's target is the
 // detail Data. A pattern without a relation is refused: which rows go where
 // would be a guess.
-func headerDetailRelation(world ir.World, applicationID, patternID, parentData core.CanonicalID) (core.CanonicalID, core.CanonicalID, bool) {
+func headerDetailChildData(world ir.World, applicationID, patternID, parentData core.CanonicalID) (core.CanonicalID, bool) {
 	var relationID core.CanonicalID
 	for _, app := range world.Applications {
 		if app.ID != applicationID {
@@ -631,7 +618,7 @@ func headerDetailRelation(world ir.World, applicationID, patternID, parentData c
 		}
 	}
 	if relationID == "" {
-		return "", "", false
+		return "", false
 	}
 	for _, namespace := range world.Semantics {
 		for _, entity := range namespace.Data {
@@ -640,10 +627,10 @@ func headerDetailRelation(world ir.World, applicationID, patternID, parentData c
 			}
 			for _, relation := range entity.Relations {
 				if relation.ID == relationID {
-					return relation.Target, relationID, true
+					return relation.Target, true
 				}
 			}
 		}
 	}
-	return "", "", false
+	return "", false
 }
