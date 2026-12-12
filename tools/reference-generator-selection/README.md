@@ -78,6 +78,16 @@ go run ./tools/reference-generator-selection/cmd/tei-generator-build \
   -strategy java-template -out /tmp/line-amount-java
 ```
 
+.NET/C#の参照候補も生成できます。候補は既存の契約とfixtureをそのまま使い、`-deterministic`付きのRoslyn `csc`で2つの異なるdirectoryから同じassembly bytesを得ます。実行には.NET SDKと参照assembly（`Microsoft.NETCore.App.Ref`）が要り、無い環境では`runtime unavailable`として不合格にし、成功へ丸めません。
+
+```text
+go run ./tools/reference-generator-selection/cmd/tei-generator-build \
+  -contract tools/reference-generator-selection/testdata/line-amount/contract.json \
+  -strategy csharp-template -out /tmp/line-amount-csharp
+```
+
+常駐（long-running）のC#候補はこの参照実装にありません。単発のprocess modelだけを持ちます。
+
 WebAssemblyの参照候補も生成できます。
 
 ```text
@@ -339,7 +349,7 @@ reconcileは候補をビルド・実行・選抜しません。再生成した�
 - 深さ2以上のメタ生成、失効に伴う自動再生成・自動選抜・失効の承認。
 - Python/JavaScript/Java/WASM sourceを出力するメタ生成器のlineage検証。
 - WindowsでのWASM long-running候補。
-- Java以外のJVM言語、.NET/WASM等と、実Targetでの処理系固定・依存解決。
+- Java以外のJVM言語、WASMの実Target等と、実Targetでの処理系固定・依存解決。C#は単発候補まで実装し、常駐候補と実Targetでの処理系固定は未実装。
 - 実Provider・実Targetでの比較。
 - 候補のartifact store、別machine・別toolchain・clean cacheでのbuild再現性（#943 / #1370 / #1104）。
 

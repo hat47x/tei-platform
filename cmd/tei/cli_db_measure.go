@@ -182,6 +182,12 @@ func runDBMeasureCommand(
 		if err != nil {
 			return err
 		}
+		measurement.SchemaVersion = operations.DBRealizationRevisionMeasurementSchemaVersion
+		measurement.ContractSignature = realization.ContractSignature(contract)
+		measurement.DeclarationFingerprint = plan.declarationFingerprint
+		if err := operations.ValidateDBRealizationMeasurement(measurement); err != nil {
+			return err
+		}
 		records = append(records, measurement)
 	}
 	if len(records) == 0 {
@@ -227,6 +233,8 @@ func runDBMeasureCommand(
 			"a-measurement-is-an-observation-on-the-named-host-and-dataset-not-a-general-performance-claim",
 			"no-form-is-declared-faster-or-slower-here; the records share dataset/workload/Expected so a later comparison has one basis",
 			"the-independent-Expected-is-supplied-by-the-caller-and-is-not-accepted-semantics",
+			"comparison-basis-matching-does-not-establish-equivalent-execution-environments",
+			"declaration-fingerprints-do-not-observe-live-database-bodies-or-dependencies",
 			"a-read-only-transaction-is-not-evidence-that-the-function-is-semantically-read-only",
 		},
 	}
@@ -244,8 +252,9 @@ func runDBMeasureCommand(
 // dbMeasurePlan is one form to measure, with the callable identity that goes
 // into its measurement record.
 type dbMeasurePlan struct {
-	form     realization.DBExecutionForm
-	callable realization.ContractQueryCallable
+	form                   realization.DBExecutionForm
+	callable               realization.ContractQueryCallable
+	declarationFingerprint string
 }
 
 type dbMeasureFormsResult struct {
@@ -259,14 +268,16 @@ type dbMeasureFormsResult struct {
 func dbMeasureForms(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) dbMeasureFormsResult {
 	var out dbMeasureFormsResult
 	sqlCount := 0
+	var sqlRealization realization.ContractQuerySQLRealization
 	for _, candidate := range world.ContractQuerySQLRealizations {
 		if candidate.Target == target && candidate.Provider == provider {
+			sqlRealization = candidate
 			sqlCount++
 		}
 	}
 	switch {
 	case sqlCount == 1:
-		out.records = append(out.records, dbMeasurePlan{form: realization.DBExecutionFormNativeSQL})
+		out.records = append(out.records, dbMeasurePlan{form: realization.DBExecutionFormNativeSQL, declarationFingerprint: operations.DBSQLDeclarationFingerprint(sqlRealization)})
 	case sqlCount > 1:
 		out.unavailable = append(out.unavailable, dbMeasureUnavailableForm{Form: realization.DBExecutionFormNativeSQL, Reason: "more-than-one-realization-declared"})
 	default:
@@ -290,7 +301,7 @@ func dbMeasureForms(world ir.World, target realization.ContractQueryTarget, prov
 	}
 	switch {
 	case functionCount == 1:
-		out.records = append(out.records, dbMeasurePlan{form: realization.DBExecutionFormDatabaseFunction, callable: function.Callable})
+		out.records = append(out.records, dbMeasurePlan{form: realization.DBExecutionFormDatabaseFunction, callable: function.Callable, declarationFingerprint: operations.DBCallableDeclarationFingerprint(function)})
 	case functionCount > 1:
 		out.unavailable = append(out.unavailable, dbMeasureUnavailableForm{Form: realization.DBExecutionFormDatabaseFunction, Reason: "more-than-one-callable-realization-declared"})
 	default:
