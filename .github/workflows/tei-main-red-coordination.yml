@@ -62,6 +62,16 @@ jobs:
               issue="$(basename "$issue_url")"
           fi
           short="$(printf '%s' "$HEAD_SHA" | cut -c1-8)"
+          # 記録は状態が変わったときだけ行う。main への push は1日に100回を超えることが
+          # あり、成功のたびに書くと窓口が読めなくなる（実測 2026-12-12: 6時間で25件、
+          # すべて main-green）。赤の間は失敗ごとに書き、復帰は1回だけ書く。
+          last_marker="$(gh issue view "$issue" --repo "$REPO" --json comments \
+              --jq '[.comments[] | select(.body | test("main-red:|main-green:")) | .body]
+                    | if length == 0 then "" else .[-1] end' 2>/dev/null || true)"
+          was_red=0
+          case "$last_marker" in
+              main-red*) was_red=1 ;;
+          esac
           if [ "$CONCLUSION" = "failure" ]; then
               jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
                   --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')"
@@ -71,8 +81,10 @@ jobs:
               printf 'main-red: run=%s commit=%s jobs=%s\n\n- run: %s\n- 失敗した仕事: %s\n- 直す担当は `担当: <セッション名> / <branch または PR>` をこの Issue へ1行で書く。\n' \
                   "$RUN_ID" "$short" "$jobs" "$RUN_URL" "$jobs" \
                   | gh issue comment "$issue" --repo "$REPO" --body-file -
-          else
+          elif [ "$was_red" = "1" ]; then
               printf 'main-green: commit=%s conclusion=%s run=%s\n\n- run: %s\n- main は復帰した。「担当」を書いたセッションは、ここへ完了を記録する。\n' \
                   "$short" "$CONCLUSION" "$RUN_ID" "$RUN_URL" \
                   | gh issue comment "$issue" --repo "$REPO" --body-file -
+          else
+              echo "main is green and was already green: no state change, nothing recorded"
           fi
