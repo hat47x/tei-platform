@@ -1,6 +1,6 @@
 # ADR-0050: プラグインと生成器のロックを共有し、発行時に照合した入力を記録する
 
-- 状態: 提案中
+- 状態: 採用（2026-12-12、アーキテクトによるオーナー判断の代行）。#6920 M5 は、ロックについて実際の利用上の不足が観測されてから進める
 - 日付: 2026-12-10
 - 関連Issue: [#7155](https://github.com/hat47x/tei-platform/issues/7155)、[#5774](https://github.com/hat47x/tei-platform/issues/5774)、[#6961](https://github.com/hat47x/tei-platform/issues/6961)
 

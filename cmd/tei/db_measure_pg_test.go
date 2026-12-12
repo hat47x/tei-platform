@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,7 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		"CREATE TABLE " + schema + ".customer (customer_id bigint PRIMARY KEY, name text NOT NULL)",
 		"INSERT INTO " + schema + ".customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace')",
 		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $$",
+		"CREATE PROCEDURE " + schema + ".read_customer(p_customer_id bigint) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'procedure must not execute'; END; $$",
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("cannot prepare the db-measure fixture: %v", err)
@@ -89,6 +91,18 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
     contract master_data.customer
     query find_by_id
     function postgres "%s.find_customer"
+    input id -> p_customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-id-procedure.tei"), fmt.Sprintf(`contract-query-stored-procedure-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_id
+    procedure postgres "%s.read_customer"
     input id -> p_customer_id
     result {
         column customer_id -> customer.customer.customer_id
@@ -151,12 +165,15 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	if surface.Samples != samples || len(surface.Records) != 2 {
 		t.Fatalf("records or samples changed: samples=%d records=%d", surface.Samples, len(surface.Records))
 	}
-	if len(surface.UnavailableForms) != 0 {
-		t.Fatalf("two declared forms were reported unavailable: %#v", surface.UnavailableForms)
+	if len(surface.UnavailableForms) != 1 || surface.UnavailableForms[0].Form != realization.DBExecutionFormStoredProcedure || surface.UnavailableForms[0].Reason != "form-has-no-executor" {
+		t.Fatalf("only the declared procedure should be unavailable: %#v", surface.UnavailableForms)
 	}
 	forms := map[realization.DBExecutionForm]bool{}
 	for _, record := range surface.Records {
 		forms[record.Form] = true
+		if record.SchemaVersion != operations.DBRealizationRevisionMeasurementSchemaVersion || record.ContractSignature == "" || record.DeclarationFingerprint == "" {
+			t.Fatalf("producer lost declaration attribution: %#v", record)
+		}
 		if record.SampleCount != samples {
 			t.Fatalf("record sample count changed: %#v", record)
 		}
@@ -187,6 +204,16 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	comparison := surface.Comparisons[0]
 	if comparison.Status != operations.DBRealizationComparisonComparable || len(comparison.Entries) != 2 {
 		t.Fatalf("the comparable group changed: %#v", comparison)
+	}
+	for _, entry := range comparison.Entries {
+		for _, record := range surface.Records {
+			if entry.Form == record.Form && (record.ProviderVersion == "" || entry.ProviderVersion != record.ProviderVersion || entry.Host != record.Host) {
+				t.Fatalf("comparison lost the observed host or PostgreSQL version: %#v / %#v", entry, record)
+			}
+		}
+	}
+	if !slices.Contains(comparison.Reasons, "recorded-host-and-provider-version-do-not-establish-equivalent-execution-environments") {
+		t.Fatalf("comparison promoted matching recorded facts to environment equivalence: %#v", comparison)
 	}
 	if comparison.DatasetDigest != surface.DatasetDigest || comparison.ExpectedDigest != surface.ExpectedDigest || comparison.WorkloadDigest != surface.WorkloadDigest {
 		t.Fatalf("the comparison conditions differ from the surface: %#v", comparison)
@@ -232,7 +259,8 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 			Candidates []struct {
 				Form        string `json:"form"`
 				Performance *struct {
-					Measured bool `json:"measured"`
+					Measured     bool                                  `json:"measured"`
+					Measurements []operations.DBRealizationMeasuredRun `json:"measurements"`
 				} `json:"performance"`
 			} `json:"candidates"`
 		} `json:"plans"`
@@ -261,9 +289,21 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	if len(plan.Plans) != 1 || plan.Plans[0].Status != "ambiguous" {
 		t.Fatalf("two executable forms were not reported ambiguous: %#v", plan.Plans)
 	}
+	if len(plan.Plans[0].Candidates) != 3 {
+		t.Fatalf("the unexecuted procedure declaration disappeared: %#v", plan.Plans[0].Candidates)
+	}
 	for _, candidate := range plan.Plans[0].Candidates {
-		if candidate.Performance == nil || !candidate.Performance.Measured {
-			t.Fatalf("candidate %s lost its measured performance: %#v", candidate.Form, candidate)
+		wantMeasured := candidate.Form != string(realization.DBExecutionFormStoredProcedure)
+		if candidate.Performance == nil || candidate.Performance.Measured != wantMeasured {
+			t.Fatalf("candidate %s measurement attribution changed: %#v", candidate.Form, candidate)
+		}
+		if wantMeasured && len(candidate.Performance.Measurements) != 2 {
+			t.Fatalf("both measured conditions must retain their runs: %#v", candidate)
+		}
+		for _, run := range candidate.Performance.Measurements {
+			if run.DeclarationMatch != "matched-declaration" {
+				t.Fatalf("producer record did not match its declaration: %#v", run)
+			}
 		}
 	}
 

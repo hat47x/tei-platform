@@ -74,6 +74,11 @@ const (
 	PlanReasonDependentMustBeStopped    = "dependent-must-be-stopped"
 	PlanReasonIrreversibleOperation     = "irreversible-operation"
 	PlanReasonPlanTampered              = "plan-tampered"
+	// PlanReasonIncomingSignatureRefused means the incoming package's signature
+	// was asked about and refused. The bytes are still canonical, so the
+	// refusal reason cannot be folded into a byte-level refusal: what makes the
+	// package unusable is the answer the signature check gave, not the bytes.
+	PlanReasonIncomingSignatureRefused = "incoming-signature-refused"
 )
 
 // planResolverCodeByReason is the single table mapping a plan reason code to
@@ -149,7 +154,28 @@ type PlanSnapshot struct {
 	PluginLockFingerprint  string  `json:"pluginLockFingerprint,omitempty"`
 	// Permission is "unknown": a plan reads declarations, not a live grant.
 	Permission string `json:"permission"`
+	// Incoming is present only when the plan was made from an incoming package
+	// (install). It carries what the plan was made from and what trust material
+	// was asked about, so an applier can recheck both. The trust facts are
+	// facts about the question and its answer, never a permission.
+	Incoming *PlanIncoming `json:"incoming,omitempty"`
 }
+
+// PlanIncoming is the incoming-package half of the snapshot.
+type PlanIncoming struct {
+	// DefinitionFingerprint is the definition fingerprint the package declares.
+	DefinitionFingerprint string `json:"definitionFingerprint,omitempty"`
+	// ArtifactDigest is the digest of the bytes actually read (the same value
+	// package verification reports as bytesDigest), so a recheck can tell the
+	// exact bytes apart from a different package with the same definition.
+	ArtifactDigest string            `json:"artifactDigest,omitempty"`
+	Trust          PlanIncomingTrust `json:"trust"`
+}
+
+// PlanIncomingTrust is the trust facts the plan recorded. It is the shared
+// projection every entry that reports trust facts uses, so the words are
+// learned once.
+type PlanIncomingTrust = plugin.PackageTrustFacts
 
 // PlanUpdateDiff is the before/after separation an update plan returns. Each
 // field is a separate fact so a caller can tell a contract change from a mere
@@ -429,6 +455,13 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		SourceFingerprint:      in.SourceFingerprint,
 		Permission:             "unknown",
 	}
+	// The incoming package is not part of the declarations, so its fingerprint
+	// and byte digest must ride in the snapshot or an applier cannot tell that
+	// the bytes changed after the plan. The trust facts are recorded the same
+	// way: what was asked, and what it answered.
+	if in.Action == PlanActionInstall && in.Incoming != nil {
+		plan.Snapshot.Incoming = planIncomingFacts(in.Incoming)
+	}
 
 	catalog := plugin.Catalog{Plugins: plugins, Bundles: in.Bundles}
 	g := buildGraph(plugins)
@@ -548,6 +581,16 @@ func planInstall(plan *Plan, active map[string]bool, catalog plugin.Catalog, env
 	tid := string(incoming.Definition.ID)
 	refuse := func(reason PlanReason) {
 		plan.Reasons = append(plan.Reasons, reason)
+	}
+	// A signature that was asked about and refused is not a byte-level refusal:
+	// the bytes are canonical, and what makes the package unusable is the answer
+	// the signature check gave. A signature nobody asked about is not a refusal
+	// either — the plan is made as before and publisher-signature stays in the
+	// ceiling, so skipping the question never reads as passing or failing it.
+	if incoming.Signature != nil && incoming.Signature.Status != plugin.SignatureVerified {
+		refuse(planReason(PlanReasonIncomingSignatureRefused, tid,
+			"the incoming package's signature was checked and refused; the plan is not built under a refused signature"))
+		return nil
 	}
 	for _, p := range catalog.Plugins {
 		if string(p.ID) == tid {
@@ -860,15 +903,30 @@ func planDigest(plan Plan) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// planIncomingFacts builds the snapshot's record of the incoming package. It
+// records what the plan was made from (definition fingerprint and the digest of
+// the bytes actually read) and the trust questions that were asked.
+//
+// The trust record separates the question from the answer on purpose:
+// "not-asked" is a record of a question nobody asked, so an applier cannot read
+// a plan made without trust material as one made under a verified signature.
+func planIncomingFacts(incoming *plugin.PackageVerification) *PlanIncoming {
+	return &PlanIncoming{
+		DefinitionFingerprint: incoming.DefinitionFingerprint,
+		ArtifactDigest:        incoming.BytesDigest,
+		Trust:                 plugin.ProjectPackageTrustFacts(incoming.Signature),
+	}
+}
+
 func planAuthorityLimits() []string {
 	return []string{
 		"plugin-plan is read-only; it applies nothing and grants no permission",
 		"a restart is required to load an updated plugin; hot-apply is not claimed",
 		"confirmation does not apply the plan; applying is a separate qualified operation",
 		"optional dependencies are not modelled; optional feature loss is not captured",
+		"a verified signature is not a permission to install; it records that the signature question was answered, and publisher trust stays the caller's",
 	}
 }
-
 func planNotModelled(action string) []string {
 	base := []string{
 		"install", "enable", "settings-version", "invocation", "effect", "optional-dependency",

@@ -117,8 +117,13 @@ type SignatureEvidence struct {
 	// KeyBinding carries the key binding projection when the caller supplied
 	// trusted keys. Nil means no binding was attempted: the caller asked no
 	// binding question, so none is answered.
-	KeyBinding     *PublisherKeyBindingReport `json:"keyBinding,omitempty"`
-	NotEstablished []string                   `json:"notEstablished"`
+	KeyBinding *PublisherKeyBindingReport `json:"keyBinding,omitempty"`
+	// RevocationAsked records whether the caller supplied a revocation list.
+	// It is the record of the question, not the answer: the answer is the
+	// status and the findings, and the ceiling keeps naming revocation because
+	// a supplied list is still no claim about the world's current state.
+	RevocationAsked bool     `json:"revocationAsked,omitempty"`
+	NotEstablished  []string `json:"notEstablished"`
 }
 
 // signatureNotEstablished is the fixed ceiling of the signature check. It is

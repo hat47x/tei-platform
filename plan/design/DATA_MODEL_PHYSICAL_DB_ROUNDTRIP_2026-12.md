@@ -82,11 +82,29 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **適用は履歴に記録され、再実行は宣言と履歴で判定される。** `ApplyDataStepsWithHistory` は、main が独自に実装した宣言移行の履歴表（`tei_migration_history`、`RecordAppliedMigration`）を読んでから data 手順を実行し、verify 手順の照合が全部通った後に適用を記録する。履歴が「適用済み」を述べるとき、**data 手順がすべて idempotent を宣言していれば再実行は報告付きでスキップ**され、一つでも宣言の無い手順があれば再実行は拒否される。checksum が違う記録（diverged）と failed の記録は、宣言にかかわらず拒否する — idempotent の主張は一つの内容を cover するのであって、すべての内容を cover するのではない。記録は呼び出し側のトランザクションを通して書かれ、この境界が自らトランザクションを開くことはない。この経路が埋める隙間: main の宣言適用は期待件数を照合せず、自分の従来の `ApplyDataSteps` は履歴を記録しなかった。
 
-**verify手順は期待件数を宣言する。** DSLでは`verify sql postgres expect 0 { ... }`と書く。測定値を0と比較するのは、0を期待したと宣言した場合だけである。`expect`句は任意なので、句より前に書かれたSourceはそのまま読める。
+**適用を記録するとき、接続したサーバーの同一性も残す。** 履歴の行は `server_identity`（`inet_server_addr()` と `inet_server_port()` が示す接続先）を持つ。次の適用は、履歴が述べるサーバーと今の接続先が同じかを確かめ、違えば拒否する。Workspace の `database-instance` は定義と provider を宣言するだけでホストを宣言しないため、「同じ名前のDBを持つ別サーバー」を宣言から照合することはできない。記録した値との比較で検知できるのは、**資格情報の値が後から別サーバーを指すようになった**場合である（東西の変数を最初から入れ替えた状態は、記録が無いので検知できない）。Unix socket 接続では接続先のアドレスが無いため記録せず、比較もしない — この限界は黙って通すことではなく、記録が無いことを明示する。履歴の既存行は列の追加前に書かれていることがあるので、空の `server_identity` は比較から外す。
 
-**宣言が無い`verify`は二箇所で扱いが違う。** 適用境界（`ApplyDataSteps`）は拒否する。実行しても比較する相手が無いためで、これは手順の実行を止める強い拒否である。`tei validate`は警告（`MIGRATION_VERIFY_EXPECTATION_UNDECLARED`）にする。**警告に留めるのは、句より前に書かれたSourceが検証を通り続ける必要があるからである** — 参照Workspaceの移行がまさにその形で、errorにすると製品の入口の`tei validate`が自分の受理済みSourceで落ちる。Sourceの互換性と適用の安全を同じ強さで扱わない。
+**履歴を比べる側も、その履歴がどこで書かれたかを見る。** `database-reconcile` が `-history-dsn` で履歴を読むとき、行の `server_identity` と今の接続先を比べ、違えば結果の finding に `history-from-another-server` を足して両方のサーバーを名指す。比較そのものは止めない — 復元したコピーの履歴をこの Workspace と比べるのは正当な読みであり、拒否すると利用者が求めた状態の一覧を隠すことになる。finding は「その状態一覧は別のデータベースの過去を述べている」と言う事実であり、どちらを正とするかは人が決める。履歴が複数のサーバーを名指す場合も一つに畳まず全部を出す。履歴ファイル（`-history`）には接続の session が無いため、この比較はしない。Unix socket の接続では接続先のアドレスが無く、記録も比較もできない — 記録が無いことを黙って通すのではなく、比較しないと明示する。
+
+**verify手順は、二つの宣言のどちらかで検査を決める。** 一つは期待件数 `verify sql postgres expect 0 { ... }` で、測定値を0と比較するのは0を期待したと宣言した場合だけである。もう一つは違反行 `verify sql postgres violations { SELECT ... }` で、SQLが返した行そのものを違反として扱う（1行でも返れば不成立）。同じSQLでも二つの宣言は反対の答えを出し得る（違反0件の `COUNT(*)` は値0の1行を返す）ため、片方から他方を推測しない。両方を同時に書くのは文法エラーである。`expect`句と`violations`句は任意なので、句より前に書かれたSourceはそのまま読める。
+
+**両方の宣言を、宣言適用と段階適用の両境界が同じように扱う。** 宣言適用（`ApplyDeclaredStepsInLockedTransaction`）は、件数宣言なら1行1列の数値クエリを要求して測定値と比べ、`violations`なら単一の SELECT/WITH を行の有無だけ読む形に包んで判定する。段階適用（`ApplyDataSteps` / `ApplyDataStepsWithHistory`）も同じ判定を持ち、`violations`は `SELECT count(*) FROM (<sql>) AS tei_violation` に包んで、その境界が持つ整数を読む query 関数で違反行数を測る（呼び出し側の関数を増やさない）。単一の SELECT/WITH でない SQL はどちらの境界でも包む前に拒否する — 任意の文を数に包むのは推測になる。失敗した検査は履歴行を書かない。
+
+**宣言が無い`verify`の扱いは、Source の互換性と適用の安全で強さが違う。** 適用境界（`ApplyDataSteps` と宣言適用）は拒否する。実行しても比較する相手が無いためで、これは手順の実行を止める強い拒否である。`tei validate`は警告（`MIGRATION_VERIFY_EXPECTATION_UNDECLARED`）にする。**警告に留めるのは、句より前に書かれたSourceが検証を通り続ける必要があるからである** — 参照Workspaceの移行がまさにその形で、errorにすると製品の入口の`tei validate`が自分の受理済みSourceで落ちる。Sourceの互換性と適用の安全を同じ強さで扱わない。
 
 **データ手順は取り消さない。** 適用境界はデータを書いた後に巻き戻さない。戻すのはDefinitionが宣言した回復方針（`forward-fix`/`explicit-rollback`/`not-reversible`）の仕事であり、境界が推測する仕事ではない。
+
+### 5.1. 生成アプリの `migrate`（#7154 L5）
+
+**生成バイナリは明示の `migrate` サブコマンドを持つ。** `query`・`command`・`validate` は既存のDBに対してだけ動き、暗黙に移行しない（未存在のDBは作らず、「database not initialized」で止まる）。`migrate` が唯一、DBを作ってよい経路である。
+
+**履歴は生成物自身が持つ。** バイナリは `tei_migration_history`（version・checksum・applied_at・tool）を持ち、checksum は宣言の steps（dialect と各SQL、`expect`の件数）を正規化したハッシュである。同じ版IDでも steps が変われば別の定義として扱う。
+
+**適用の規則。** 未適用の版だけを宣言順に適用する。1版を1トランザクションで実行し、schema step・data step・verify step（`expect <count>` を測って照合）の後、宣言した表と宣言した列が実スキーマにあることを同じトランザクションで確かめてから履歴行を書く。失敗した版は履歴行を残さない。適用済みの版の checksum が違えば再適用せず拒否し、step 間で dialect が混在する版・この binary が適用できない dialect の版は**何も実行する前に**拒否する。
+
+**未適用がある DB への通常操作。** `query` と `command` は「未適用の版がある。`<app> migrate` を先に実行せよ」と返して止まる。ただし案内はこの binary が適用できる dialect の版に限る: 参照Workspaceの移行は PostgreSQL 宣言なので、SQLite の生成バイナリでは案内せず、`migrate` 自体が dialect 不一致で拒否する（案内と実行が食い違わない）。
+
+**生成物は TEI を import しない。** 履歴と判定はテンプレートに埋め込まれたコードで閉じる。L5 の検収（生成バイナリが独立に適用すること）と verify の検収は別々に記録する。
 
 ## 6. 逆解析：候補モデルと、引き継げなかったものの報告
 
@@ -126,6 +144,9 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 - **PostgreSQL以外。** 分類の規則は提供元に依存しないが、SQL化・適用・観測はPostgreSQLの実装だけを持つ。
 - **本番CDC、異種DB、Ownerによる意味受理。** [#4125](https://github.com/hat47x/tei-platform/issues/4125)のG3〜G5は未実施である。
 - **移行の完了。** データ手順が通りverifyが合格したことは、業務上の移行完了の証明ではない。移行後の独立した再読取とOwnerの判断が別に要る。
+- **同名DBを持つ2台での検収。** サーバー同一性の記録（§5）は、同じクラスタ上で記録値を書き換えて「別サーバーの履歴」を作る実DB試験で確かめた。**実2台の同名DBへの適用**は、CIに2台目のサーバーが無いため未実施である（試験環境で2台を用意した検収は別途、実施した担当の記録に従う）。
+- **生成アプリの方言。** 生成バイナリの `migrate` は SQLite 宣言の版だけを適用する（§5.1）。PostgreSQL 宣言を生成アプリでどう扱うか（どこで方言を判断するか）は Owner 未決である。
+- **生成アプリの desired schema 比較。** 宣言した**表と列の存在**までを比べる。型・制約・並び順の一致は見ていない。
 
 ## 8.1. internal/adoption との境界（2026-12-09に洗い出した隙間）
 

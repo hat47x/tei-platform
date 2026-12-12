@@ -78,6 +78,16 @@ go run ./tools/reference-generator-selection/cmd/tei-generator-build \
   -strategy java-template -out /tmp/line-amount-java
 ```
 
+.NET/C#の参照候補も生成できます。候補は既存の契約とfixtureをそのまま使い、`-deterministic`付きのRoslyn `csc`で2つの異なるdirectoryから同じassembly bytesを得ます。実行には.NET SDKと参照assembly（`Microsoft.NETCore.App.Ref`）が要り、無い環境では`runtime unavailable`として不合格にし、成功へ丸めません。
+
+```text
+go run ./tools/reference-generator-selection/cmd/tei-generator-build \
+  -contract tools/reference-generator-selection/testdata/line-amount/contract.json \
+  -strategy csharp-template -out /tmp/line-amount-csharp
+```
+
+常駐（long-running）のC#候補はこの参照実装にありません。単発のprocess modelだけを持ちます。
+
 WebAssemblyの参照候補も生成できます。
 
 ```text
@@ -339,7 +349,7 @@ reconcileは候補をビルド・実行・選抜しません。再生成した�
 - 深さ2以上のメタ生成、失効に伴う自動再生成・自動選抜・失効の承認。
 - Python/JavaScript/Java/WASM sourceを出力するメタ生成器のlineage検証。
 - WindowsでのWASM long-running候補。
-- Java以外のJVM言語、.NET/WASM等と、実Targetでの処理系固定・依存解決。
+- Java以外のJVM言語、WASMの実Target等と、実Targetでの処理系固定・依存解決。C#は単発候補まで実装し、常駐候補と実Targetでの処理系固定は未実装。
 - 実Provider・実Targetでの比較。
 - 候補のartifact store、別machine・別toolchain・clean cacheでのbuild再現性（#943 / #1370 / #1104）。
 
@@ -378,7 +388,7 @@ Generator Sourceのdigestは、v0の候補では`Generation`の`promptDigest`に
 
 候補ディレクトリの `input-record.json` に生成器と解決済みの入力指定、評価Profile、同じWorkspace読取りで得た規則の原文位置と指紋を記録する。[Referenceの入力記録 v2 のJSON Schema](schema/transform-input-v2.schema.json)で形を確認できる。指紋が実際のファイルと一致するかは、生成時の照合とManifestで確認する。`codegen-manifest.json` は入力記録のバイトと生成した `main.go` を既存のManifest形式で結ぶ。生成器の固定にはPlugin Lockを使い、入力と出力のJSONはReferenceの付随記録として書く。ロック指定のない既存呼出しは従来どおり動く。確認には `go test -run ^TestLockedTransform ./tools/reference-generator-selection` を使う。
 
-**既存ロックと生成先の扱い。** `tei plugin-lock -plugin-lock <既存ロック>` は、同じ環境範囲を指定して再解決したRuntimeの固定内容が既存ロックと一致する場合、既存のロックを返す。Build Plan指紋と未知の最上位の任意欄を保持する。生成指定（`generators`・`generationInputs`）は、再発行に渡した実際のSourceで指紋を照合できた場合だけ保持する。CLIは生成器のSourceも生成入力も読まないため、生成指定を持つロックはエラーとし、何も出力しない。Runtimeの固定内容や環境範囲が変わる場合はエラーを返す。CLIは結果を標準出力に書くため、結果は入力と異なるパスへ受け取り、終了状態を確認してから利用する。
+**既存ロックと生成先の扱い。** **CLI の `plugin-lock` は既存ロックを指定する `-plugin-lock` を受け付けません**（**引数検査で `INVALID_ARGUMENT: plugin-lock does not accept -plugin-lock`。ADR-0050 が「再発行するライブラリ関数があっても、この入口からは呼ばれません」と述べています**）。**CLI で既存のロックを更新する唯一の入口は、既定位置 `<workspace>/.tei/plugin-lock.json` を `-out` で名指す経路です**: `formatVersion 4` のロックは `generators`・`generationInputs` と未知の最上位の任意欄を保ったまま再発行され、`formatVersion 2`・`3` に生成指定が在る場合は `plugin lock format N cannot contain generation pins` で拒否され、既存ファイルは無変更で残ります（**実測**）。**ライブラリの `ReissueLock`・`ReissueLockScoped` は、`Sources` を渡さない場合に生成指定を持つロックを拒否します**（`plugin lock has N generator and M generation input pins that cannot be verified without their Sources`。**`GenerationPinSource` を実装する型は本番コードに無く、この経路はテスト専用です**）。Runtime の固定内容や環境範囲が変わる場合はエラーを返します。
 
 生成結果は出力先と同じ親ディレクトリに一式を準備し、書込みが完了した時点で未使用のパスへ移す。選抜は予約接頭辞を持つ一時領域を候補一覧から除外する。書込みに失敗したときは出力先を作らず、既存の出力先があるときはそのまま残して終了する。稼働中の生成先を更新する場合は、利用側の参照まで含めた切替手順が必要になる。
 
