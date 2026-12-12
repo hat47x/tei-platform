@@ -8,13 +8,14 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
+    # The job runs `go test ./cmd/tei`, so the package's directory must be in
+    # the filter: a change to the CLI alone must start this job too.
     paths:
       - '.github/workflows/tei-browse-read-postgres-ci.yml'
       - 'testdata/destination-order-change/**'
-      # The job runs `go test ./cmd/tei`, so the package's directory must be in
-      # the filter: a change to the CLI alone must start this job too.
       - 'cmd/tei/**'
       - 'internal/applicationview/**'
+      - 'internal/reportmedia/**'
       - 'internal/targetgen/**'
       - 'internal/driver/**'
       - 'internal/environment/**'
