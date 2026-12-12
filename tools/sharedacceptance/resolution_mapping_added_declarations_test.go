@@ -12,7 +12,7 @@ func TestResolutionMappingRefusesUnexpressibleAddedDataDeclarations(t *testing.T
 	base := mappingModel(mappingData("sales.order", "Order"))
 	for _, tc := range []struct {
 		name, reason string
-		mutate func(*threeelement.DataElement)
+		mutate       func(*threeelement.DataElement)
 	}{
 		{"explicit-integer", "", nil},
 		{"number", InexpressibleReasonNumberTypeUnresolved, func(d *threeelement.DataElement) { d.Attributes[0].Type = "number" }},
