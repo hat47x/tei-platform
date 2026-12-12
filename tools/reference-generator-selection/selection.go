@@ -970,9 +970,15 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 			return CandidateReceipt{}, err
 		}
 		defer os.RemoveAll(javaClassesDir)
+		// Compile the verified bytes, not a re-read of the candidate directory.
+		javaBuildDir, javaInputs, err := stageVerifiedCompiledSources(dir, manifest.Source, source, ".java")
+		if err != nil {
+			return reject("verified java sources could not be staged for the build: " + err.Error())
+		}
+		defer os.RemoveAll(javaBuildDir)
 		compileCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		reproduced, err := buildJavaTwice(compileCtx, javacPath, dir, javaClassesDir)
+		reproduced, err := buildJavaTwice(compileCtx, javacPath, javaBuildDir, javaClassesDir)
 		if err != nil {
 			return reject("java compile is not reproducible: " + err.Error())
 		}
@@ -983,7 +989,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		receipt.BuildEvidence = &BuildEvidence{
 			Language: LanguageJava, Command: "javac", Toolchain: version,
 			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(classBytes),
-			ReproducedDigest: reproduced, BuildInputDigest: javaBuildInputDigest(source, version),
+			ReproducedDigest: reproduced, BuildInputDigest: javaBuildInputDigest(source, version, javaInputs),
 			Reproducibility: "path-independent-twice",
 		}
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
@@ -1010,9 +1016,15 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 			return CandidateReceipt{}, err
 		}
 		defer os.RemoveAll(csharpProjectDir)
+		// Compile the verified bytes, not a re-read of the candidate directory.
+		csharpBuildDir, csharpInputs, err := stageVerifiedCompiledSources(dir, manifest.Source, source, ".cs")
+		if err != nil {
+			return reject("verified csharp sources could not be staged for the build: " + err.Error())
+		}
+		defer os.RemoveAll(csharpBuildDir)
 		buildCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 		defer cancel()
-		csharpReproduced, csharpTfm, csharpRefPack, err := buildDotNetTwice(buildCtx, dotnetPath, dir, csharpProjectDir)
+		csharpReproduced, csharpTfm, csharpRefPack, err := buildDotNetTwice(buildCtx, dotnetPath, csharpBuildDir, csharpProjectDir)
 		if err != nil {
 			return reject("csharp build is not reproducible: " + err.Error())
 		}
@@ -1024,7 +1036,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		receipt.BuildEvidence = &BuildEvidence{
 			Language: LanguageCSharp, Command: "csc -deterministic", Toolchain: version,
 			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(assemblyBytes),
-			ReproducedDigest: csharpReproduced, BuildInputDigest: csharpBuildInputDigest(source, version, csharpTfm, csharpRefPack),
+			ReproducedDigest: csharpReproduced, BuildInputDigest: csharpBuildInputDigest(source, version, csharpTfm, csharpRefPack, csharpInputs),
 			Reproducibility: "path-independent-twice",
 		}
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
@@ -1349,9 +1361,9 @@ func withGoBuildSources(base string, files []GoBuildSource) string {
 	return digest([]byte(strings.Join(fields, "\x00")))
 }
 
-func javaBuildInputDigest(source []byte, toolchain string) string {
+func javaBuildInputDigest(source []byte, toolchain string, inputs []GoBuildSource) string {
 	return digest([]byte(strings.Join([]string{
-		"javac", LanguageJava, digest(source), toolchain,
+		"javac", LanguageJava, digest(source), toolchain, compiledInputsDigest(inputs),
 	}, "\x00")))
 }
 
@@ -1609,9 +1621,9 @@ func buildDotNetTwice(ctx context.Context, dotnetPath, sourceDir, projectRoot st
 // command, the language, the source, the toolchain version, and the reference
 // generation the compile resolved against. Two builds that share this digest
 // compiled the same bytes against the same contract of the runtime.
-func csharpBuildInputDigest(source []byte, toolchainVersion, tfm, refPackVersion string) string {
+func csharpBuildInputDigest(source []byte, toolchainVersion, tfm, refPackVersion string, inputs []GoBuildSource) string {
 	return digest([]byte(strings.Join([]string{
-		"csc -deterministic", LanguageCSharp, digest(source), toolchainVersion, tfm, refPackVersion,
+		"csc -deterministic", LanguageCSharp, digest(source), toolchainVersion, tfm, refPackVersion, compiledInputsDigest(inputs),
 	}, "\x00")))
 }
 
@@ -2023,6 +2035,85 @@ func stageVerifiedGoSources(dir, declared string, verified []byte, files []strin
 		inputs = append(inputs, GoBuildSource{Path: file, Digest: digest(content)})
 	}
 	return staged, inputs, nil
+}
+
+// stageVerifiedCompiledSources stages the compiled targets' sources the same
+// way Go's staging does: the declared source comes from the bytes checked
+// against the candidate manifest, and the remaining files of the same
+// extension are copied from the candidate directory with their digests
+// recorded. The compile then reads only this directory, so a write to the
+// candidate directory between verification and build cannot reach the
+// compiler (design section 12.5 rule 3: "a case whose Source changes during
+// execution is refused").
+//
+// Java and C# both compile every *.java / *.cs file in the build directory,
+// so the auxiliary files matter: omitting them would make the staging change
+// the candidate's meaning, and copying them without a digest would make the
+// build evidence claim less than it proves.
+func stageVerifiedCompiledSources(dir, declared string, verified []byte, extension string) (string, []GoBuildSource, error) {
+	staged, err := os.MkdirTemp("", "tei-generator-verified-*")
+	if err != nil {
+		return "", nil, err
+	}
+	name := filepath.Clean(filepath.FromSlash(declared))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		os.RemoveAll(staged)
+		return "", nil, err
+	}
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), extension) {
+			continue
+		}
+		files = append(files, entry.Name())
+	}
+	if len(files) == 0 {
+		os.RemoveAll(staged)
+		return "", nil, fmt.Errorf("no %s sources in %s", extension, dir)
+	}
+	declaredStaged := false
+	inputs := make([]GoBuildSource, 0, len(files)+1)
+	for _, file := range files {
+		content := verified
+		if file != name {
+			path, err := candidateSourcePath(dir, file)
+			if err != nil {
+				os.RemoveAll(staged)
+				return "", nil, err
+			}
+			content, err = os.ReadFile(path)
+			if err != nil {
+				os.RemoveAll(staged)
+				return "", nil, err
+			}
+		} else {
+			declaredStaged = true
+		}
+		if err := os.WriteFile(filepath.Join(staged, file), content, 0o644); err != nil {
+			os.RemoveAll(staged)
+			return "", nil, err
+		}
+		inputs = append(inputs, GoBuildSource{Path: file, Digest: digest(content)})
+	}
+	if !declaredStaged {
+		// The declared source was not among the files the compiler would read.
+		// Staging a build that never sees the declared source would report
+		// evidence for a different candidate.
+		os.RemoveAll(staged)
+		return "", nil, fmt.Errorf("declared source %q is not among the %s sources in %s", declared, extension, dir)
+	}
+	return staged, inputs, nil
+}
+
+// compiledInputsDigest folds the staged source digests into the build input
+// identity, so two builds that share this digest compiled the same files.
+func compiledInputsDigest(inputs []GoBuildSource) string {
+	fields := make([]string, 0, len(inputs))
+	for _, input := range inputs {
+		fields = append(fields, input.Path, input.Digest)
+	}
+	return digest([]byte(strings.Join(fields, "\x00")))
 }
 
 // snapshotState is what the selector can observe about the execution snapshot
