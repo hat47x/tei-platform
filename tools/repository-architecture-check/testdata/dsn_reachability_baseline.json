@@ -30,26 +30,6 @@
     {
       "package": "internal/targetgen",
       "test": "TestTheGeneratedApplicationReadsWhenNoDatabaseNameIsGiven"
-    },
-    {
-      "package": "internal/threeelementpersist",
-      "test": "TestReadDeclaredReferenceAgainstRealPostgres"
-    },
-    {
-      "package": "internal/threeelementpersist",
-      "test": "TestReadRelationStorageAgainstRealPostgres"
-    },
-    {
-      "package": "internal/threeelementpersist",
-      "test": "TestReadTEIDeclaredTableAgainstRealPostgres"
-    },
-    {
-      "package": "internal/threeelementpg",
-      "test": "TestReadRowsAgainstRealPostgres"
-    },
-    {
-      "package": "internal/threeelementpg",
-      "test": "TestReadRowsStatesWhetherItSawEveryRow"
     }
   ]
 }

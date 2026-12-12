@@ -12,6 +12,8 @@ on:
       - 'internal/database/providers/postgres/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
+      - 'internal/threeelementpersist/**'
+      - 'internal/threeelementpg/**'
       - 'internal/driver/**'
       - 'internal/saveunit/**'
       - 'internal/concern/**'
@@ -201,6 +203,8 @@ on:
       - 'internal/targetgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
+      - 'internal/threeelementpersist/**'
+      - 'internal/threeelementpg/**'
       - 'internal/driver/**'
       - 'internal/saveunit/**'
       - 'internal/numbering/**'
@@ -399,6 +403,11 @@ jobs:
       # tables, so it refuses to run unless this names that database.
       TEI_ON_DELETE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_three_element_e2e?sslmode=disable
       TEI_ON_DELETE_PG_CONFIRM_ISOLATED: tei_three_element_e2e
+      # The three-element readers name their own variable and expect the same
+      # disposable database; nothing set it before, so the readers skipped in
+      # every job (#8494).
+      TEI_THREE_ELEMENT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_three_element_e2e?sslmode=disable
+      TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED: tei_three_element_e2e
       # The shipped example's demonstrations create and drop their own tables in
       # a database of their own, and refuse to run unless it is named here.
       TEI_XTEA_EXAMPLE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_three_element_e2e?sslmode=disable
@@ -731,6 +740,13 @@ jobs:
           # recorded them as unreachable (#8494).
           go test -count=1 -v -timeout 10m -run '^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$' \
             ./internal/command | tee -a "$log"
+          # The three-element readers answer rows that really came from
+          # PostgreSQL: a declared reference, relation storage, and a declared
+          # table, plus the row reader and its whole-row statement.
+          go test -count=1 -v -timeout 10m -run '^TestReadDeclaredReferenceAgainstRealPostgres$|^TestReadRelationStorageAgainstRealPostgres$|^TestReadTEIDeclaredTableAgainstRealPostgres$' \
+            ./internal/threeelementpersist | tee -a "$log"
+          go test -count=1 -v -timeout 10m -run '^TestReadRowsAgainstRealPostgres$|^TestReadRowsStatesWhetherItSawEveryRow$' \
+            ./internal/threeelementpg | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
