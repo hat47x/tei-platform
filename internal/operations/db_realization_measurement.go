@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -174,9 +175,25 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
 		decoder.DisallowUnknownFields()
 		var measurement DBRealizationMeasurement
-		if err := decoder.Decode(&measurement); err != nil {
+		// A missing or null percentile is not a measured zero. Preserve
+		// the existing value fields for typed producers and consumers, and
+		// check presence at the JSON intake shared by both schema versions.
+		wire := struct {
+			*DBRealizationMeasurement
+			P50 *int64 `json:"p50Microseconds"`
+			P95 *int64 `json:"p95Microseconds"`
+		}{DBRealizationMeasurement: &measurement}
+		if err := decoder.Decode(&wire); err != nil {
 			return nil, fmt.Errorf("measurement %s is not a valid measurement record: %w", source, err)
 		}
+		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+			return nil, fmt.Errorf("measurement %s must contain exactly one JSON record", source)
+		}
+		if wire.P50 == nil || wire.P95 == nil {
+			return nil, fmt.Errorf("measurement %s requires non-null p50Microseconds and p95Microseconds", source)
+		}
+		measurement.P50Microseconds = *wire.P50
+		measurement.P95Microseconds = *wire.P95
 		if err := ValidateDBRealizationMeasurement(measurement); err != nil {
 			return nil, fmt.Errorf("measurement %s: %w", source, err)
 		}
