@@ -171,6 +171,9 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	forms := map[realization.DBExecutionForm]bool{}
 	for _, record := range surface.Records {
 		forms[record.Form] = true
+		if record.SchemaVersion != operations.DBRealizationRevisionMeasurementSchemaVersion || record.ContractSignature == "" || record.DeclarationFingerprint == "" {
+			t.Fatalf("producer lost declaration attribution: %#v", record)
+		}
 		if record.SampleCount != samples {
 			t.Fatalf("record sample count changed: %#v", record)
 		}
@@ -256,7 +259,8 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 			Candidates []struct {
 				Form        string `json:"form"`
 				Performance *struct {
-					Measured bool `json:"measured"`
+					Measured     bool                                 `json:"measured"`
+					Measurements []operations.DBRealizationMeasuredRun `json:"measurements"`
 				} `json:"performance"`
 			} `json:"candidates"`
 		} `json:"plans"`
@@ -292,6 +296,11 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		wantMeasured := candidate.Form != string(realization.DBExecutionFormStoredProcedure)
 		if candidate.Performance == nil || candidate.Performance.Measured != wantMeasured {
 			t.Fatalf("candidate %s measurement attribution changed: %#v", candidate.Form, candidate)
+		}
+		for _, run := range candidate.Performance.Measurements {
+			if run.DeclarationMatch != "matched-declaration" {
+				t.Fatalf("producer record did not match its declaration: %#v", run)
+			}
 		}
 	}
 

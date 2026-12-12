@@ -2,6 +2,7 @@ package operations
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,10 @@ import (
 // DBRealizationMeasurementSchemaVersion identifies the declared observation
 // record that a caller may supply to the realization plan.
 const DBRealizationMeasurementSchemaVersion = "tei.db-realization.measurement/v0"
+
+// DBRealizationRevisionMeasurementSchemaVersion adds declaration attribution.
+// v0 remains readable; an old observation is never treated as version-matched.
+const DBRealizationRevisionMeasurementSchemaVersion = "tei.db-realization.measurement/v1"
 
 // DBRealizationMeasurementEffect states what such a record is: an observation
 // made elsewhere and declared here. This projection reads and attaches it; it
@@ -47,6 +52,11 @@ type DBRealizationMeasurement struct {
 	// ExpectedDigest identifies the independent Expected the measured run was
 	// compared with. A measurement without it is refused.
 	ExpectedDigest string `json:"expectedDigest"`
+
+	// These v1 fields identify the declarations used, not the observed body of
+	// an external routine or its dependencies.
+	ContractSignature      string `json:"contractSignature,omitempty"`
+	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
 
 	SampleCount     int    `json:"sampleCount"`
 	P50Microseconds int64  `json:"p50Microseconds"`
@@ -103,6 +113,10 @@ type DBRealizationPerformanceState struct {
 // DBRealizationMeasuredRun is one attached measurement without its identity
 // fields (the candidate carries the identity).
 type DBRealizationMeasuredRun struct {
+	ContractSignature      string `json:"contractSignature,omitempty"`
+	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
+	DeclarationMatch       string `json:"declarationMatch"`
+
 	DatasetDigest   string `json:"datasetDigest"`
 	WorkloadDigest  string `json:"workloadDigest"`
 	ExpectedDigest  string `json:"expectedDigest"`
@@ -184,8 +198,17 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 // needs. It does not check the numbers against anything: a measurement is an
 // observation declared by the caller, and this projection cannot re-run it.
 func ValidateDBRealizationMeasurement(m DBRealizationMeasurement) error {
-	if m.SchemaVersion != DBRealizationMeasurementSchemaVersion {
-		return fmt.Errorf("schemaVersion must be %s, not %q", DBRealizationMeasurementSchemaVersion, m.SchemaVersion)
+	switch m.SchemaVersion {
+	case DBRealizationMeasurementSchemaVersion:
+		if m.ContractSignature != "" || m.DeclarationFingerprint != "" {
+			return fmt.Errorf("v0 measurement cannot carry declaration attribution")
+		}
+	case DBRealizationRevisionMeasurementSchemaVersion:
+		if !validMeasurementFingerprint(m.ContractSignature) || !validMeasurementFingerprint(m.DeclarationFingerprint) {
+			return fmt.Errorf("v1 measurement requires sha256 contractSignature and declarationFingerprint")
+		}
+	default:
+		return fmt.Errorf("unsupported measurement schemaVersion %q", m.SchemaVersion)
 	}
 	if m.Effect != DBRealizationMeasurementEffect {
 		return fmt.Errorf("effect must be %s, not %q", DBRealizationMeasurementEffect, m.Effect)
@@ -233,4 +256,13 @@ func ValidateDBRealizationMeasurement(m DBRealizationMeasurement) error {
 		return fmt.Errorf("host is required: where the measurement was taken is part of its qualification")
 	}
 	return nil
+}
+
+// validMeasurementFingerprint checks the representation, not its provenance.
+func validMeasurementFingerprint(value string) bool {
+	if !strings.HasPrefix(value, "sha256:") || len(value) != len("sha256:")+64 {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
+	return err == nil && value == strings.ToLower(value)
 }

@@ -28,6 +28,8 @@ type DBRealizationComparisonEntry struct {
 	MeasuredAt      string                      `json:"measuredAt"`
 	Host            string                      `json:"host"`
 	ProviderVersion string                      `json:"providerVersion,omitempty"`
+	ContractSignature      string `json:"contractSignature,omitempty"`
+	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
 }
 
 // DBRealizationComparison groups measurements that share the comparison
@@ -104,6 +106,8 @@ func CompareDBRealizationMeasurements(measurements []DBRealizationMeasurement) [
 			MeasuredAt:      measurement.MeasuredAt,
 			Host:            measurement.Host,
 			ProviderVersion: measurement.ProviderVersion,
+			ContractSignature:      measurement.ContractSignature,
+			DeclarationFingerprint: measurement.DeclarationFingerprint,
 		})
 	}
 	sort.Slice(order, func(i, j int) bool { return order[i].identity() < order[j].identity() })
