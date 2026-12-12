@@ -22,6 +22,7 @@ package settingseed
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"tei/internal/settingsop"
 )
@@ -102,7 +103,15 @@ func Generate(provider string, sheet settingsop.Sheet) (Statement, error) {
 
 	var values []string
 	for _, row := range rows {
-		values = append(values, fmt.Sprintf("(%s, %s)", quoteString(row.Name), quoteString(row.Initial)))
+		name, err := seedText(provider, row.Name)
+		if err != nil {
+			return Statement{}, fmt.Errorf("sheet %s has an unrepresentable setting name: %w", sheet.Sheet, err)
+		}
+		value, err := seedText(provider, row.Initial)
+		if err != nil {
+			return Statement{}, fmt.Errorf("sheet %s has an unrepresentable initial value: %w", sheet.Sheet, err)
+		}
+		values = append(values, fmt.Sprintf("(%s, %s)", name, value))
 	}
 	var sql string
 	switch provider {
@@ -131,4 +140,45 @@ func quoteIdentifier(name string) string {
 // it is data, not syntax.
 func quoteString(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+// seedText keeps ordinary values readable and represents line breaks and
+// backslashes as SQL character expressions. Raw line breaks would gain
+// indentation in RenderSource; backslashes can alter the raw-block reader's
+// quote handling. Neither should change the value written by a migration.
+func seedText(provider, value string) (string, error) {
+	if !utf8.ValidString(value) {
+		return "", fmt.Errorf("invalid UTF-8 text")
+	}
+	var charFunction string
+	switch provider {
+	case "postgres":
+		charFunction = "pg_catalog.chr"
+		if strings.ContainsRune(value, 0) {
+			return "", fmt.Errorf("PostgreSQL text cannot contain NUL")
+		}
+	case "sqlite":
+		charFunction = "char"
+	default:
+		return "", fmt.Errorf("the provider %q has no seed-row dialect; refusing to guess", provider)
+	}
+	var parts []string
+	start := 0
+	for i, r := range value {
+		switch r {
+		case '\r', '\n', '\\', 0:
+			if i > start {
+				parts = append(parts, quoteString(value[start:i]))
+			}
+			parts = append(parts, fmt.Sprintf("%s(%d)", charFunction, r))
+			start = i + 1 // these characters are all single-byte UTF-8
+		}
+	}
+	if len(parts) == 0 {
+		return quoteString(value), nil
+	}
+	if start < len(value) {
+		parts = append(parts, quoteString(value[start:]))
+	}
+	return strings.Join(parts, " || "), nil
 }
