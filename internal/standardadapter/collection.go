@@ -182,6 +182,34 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	}
 	defer tx.Rollback()
 
+	// The parent row is locked FOR UPDATE before the digest is read, so two
+	// concurrent saves of the same parent serialise: the second one reads the
+	// digest AFTER the first committed and sees the moved set, instead of both
+	// reading the same old digest and both replacing the set (#8359 review
+	// addendum: matching canonicalizations alone do not remove that race). A
+	// parent that does not exist is refused here, because a digest does not
+	// represent an absent parent (#8362).
+	parentColumn, ok := columnForAttribute(parentMapping, parentMapping.PrimaryKey[0])
+	if !ok {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+			"the parent mapping %s has no column for its primary key %s, so the parent row cannot be locked", parentMapping.ID, parentMapping.PrimaryKey[0])
+	}
+	parentPlaceholder, err := placeholderAt(c.Dialect, 1)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	var lockedParent int
+	err = tx.QueryRowContext(ctx,
+		fmt.Sprintf(`SELECT 1 FROM %s WHERE %s = %s FOR UPDATE`, parentMapping.Table, parentColumn, parentPlaceholder),
+		parentKey).Scan(&lockedParent)
+	if err == sql.ErrNoRows {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+			"the parent row %v does not exist in %s, so the detail set has no parent to belong to", parentKey, parentMapping.Table)
+	}
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("lock the parent row: %w", err)
+	}
+
 	// The operation identity and the request digest make a retry identifiable:
 	// the record written in this same transaction carries both, so a replay
 	// with the same request answers the stored result instead of applying the

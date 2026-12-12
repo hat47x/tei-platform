@@ -189,12 +189,85 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		}
 	})
 
+	t.Run("two connections with the same old digest cannot both replace the set", func(t *testing.T) {
+		// The review addendum to #8359: matching canonicalizations do not by
+		// themselves remove the race where two callers read the same digest and
+		// both replace the set. The parent row is locked FOR UPDATE before the
+		// digest is read, so the loser reads the moved set and is refused.
+		stale := readDigest("9101")
+		firstRows := []map[string]any{
+			{"sales.order_line.order_line_id": int64(7401), "sales.order_line.quantity": "5", "sales.order_line.amount": "1"},
+		}
+		secondRows := []map[string]any{
+			{"sales.order_line.order_line_id": int64(7402), "sales.order_line.quantity": "6", "sales.order_line.amount": "2"},
+		}
+		type answer struct {
+			ok      bool
+			outcome string
+			out     string
+		}
+		answers := make(chan answer, 2)
+		start := make(chan struct{})
+		for _, rows := range [][]map[string]any{firstRows, secondRows} {
+			rows := rows
+			go func() {
+				<-start
+				code, out := run(t, "collection-save",
+					"-workspace", workspacePath,
+					"-operation", operationID,
+					"-record", recordOf(stale, rows...))
+				answer := answer{out: out}
+				if code == 0 {
+					answer.ok = true
+					var report struct {
+						Result struct {
+							Outcome string `json:"outcome"`
+						} `json:"result"`
+					}
+					_ = json.Unmarshal([]byte(out), &report)
+					answer.outcome = report.Result.Outcome
+				}
+				answers <- answer
+			}()
+		}
+		close(start)
+		successes, conflicts := 0, 0
+		for i := 0; i < 2; i++ {
+			a := <-answers
+			switch {
+			case a.ok && a.outcome == "updated":
+				successes++
+			case a.ok && a.outcome == "conflict":
+				conflicts++
+			default:
+				t.Fatalf("one concurrent caller did not answer a business result: ok=%t outcome=%q out=%s", a.ok, a.outcome, a.out)
+			}
+		}
+		if successes != 1 || conflicts != 1 {
+			t.Fatalf("concurrent same-digest callers answered successes=%d conflicts=%d, want exactly one each", successes, conflicts)
+		}
+		var winningLine int
+		if err := db.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_id = 9101`).Scan(&winningLine); err != nil {
+			t.Fatalf("independent read of the set: %v", err)
+		}
+		if winningLine != 1 {
+			t.Fatalf("the final set has %d lines, want only the winner's single line", winningLine)
+		}
+		var winnerKey int64
+		if err := db.QueryRowContext(ctx, `select order_line_id from public.xtea_order_lines where order_id = 9101`).Scan(&winnerKey); err != nil {
+			t.Fatalf("independent read of the winner's key: %v", err)
+		}
+		if winnerKey != 7401 && winnerKey != 7402 {
+			t.Fatalf("the final set holds unknown line %d", winnerKey)
+		}
+	})
 	t.Run("a stale digest is refused and writes nothing", func(t *testing.T) {
 		stale := readDigest("9101")
 		// Move the set so the digest the caller holds is stale.
 		if _, err := db.ExecContext(ctx, `insert into public.xtea_order_lines values (7103, 9101, 4, 20)`); err != nil {
 			t.Fatalf("move the set: %v", err)
 		}
+		before := lineCountOf(t, db)
 		code, out := run(t, "collection-save",
 			"-workspace", workspacePath,
 			"-operation", operationID,
@@ -223,9 +296,8 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		if report.Result.Payload.Digest != now {
 			t.Fatalf("the refusal stated digest %q but the stored set's digest is %q", report.Result.Payload.Digest, now)
 		}
-		var lines int
-		if err := db.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_id = 9101`).Scan(&lines); err != nil || lines != 3 {
-			t.Fatalf("a refused stale-digest save changed the set: count=%d err=%v", lines, err)
+		if after := lineCountOf(t, db); after != before {
+			t.Fatalf("a refused stale-digest save changed the set: %d -> %d", before, after)
 		}
 	})
 
@@ -264,6 +336,19 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			t.Fatalf("refusal envelope = %+v", refusal)
 		}
 	})
+}
+
+// lineCountOf reads the stored line count for the fixture parent, from the
+// test's own connection: the CLI writes in a separate process, so this read is
+// independent of the transaction that wrote.
+func lineCountOf(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var count int
+	if err := db.QueryRowContext(context.Background(),
+		`select count(*) from public.xtea_order_lines where order_id = 9101`).Scan(&count); err != nil {
+		t.Fatalf("independent read of the lines: %v", err)
+	}
+	return count
 }
 
 func toAny(rows []map[string]any) []any {

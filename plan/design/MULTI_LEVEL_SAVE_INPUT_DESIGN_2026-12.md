@@ -292,6 +292,6 @@ P-8095-1 の「残る判断」にあった (ii)「`data` を持つ能力の契�
 
 CLI は `-receipts <表名>` で起動時設定を受け取る（`tei collection-save`）。Studio 側の起動時設定への配線は次の作業。
 
-## 16.1 Studio 側の起動時設定（#8096 判断③の残り）
+### 16.1 Studio 側の起動時設定（#8096 判断③の残り）
 
 `tei-studio -write-receipts <表名>` を起動時設定として足した。`write_composition.go` はその値を `writeentry.WithReceiptTable` へ渡し、両方の入口（Studio の画面入口と CLI の `collection-save -receipts`）が同じ組み立てで同じ受領表を使う。`-write-dsn` 無しで `-write-receipts` だけを指定すると拒否する（書けない記録は記録ではない）。表の DDL は配備側が実行し、Studio はスキーマを作らない。
