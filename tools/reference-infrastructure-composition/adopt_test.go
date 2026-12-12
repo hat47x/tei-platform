@@ -226,10 +226,7 @@ func TestAdoptRefusesConflictingSourcePin(t *testing.T) {
 	conflicting.Assets = append(conflicting.Assets, Asset{ID: "extra", Type: "extra"})
 	_, err := Adopt([]Observation{observation, conflicting}, "aws")
 	refusal, ok := err.(*Refusal)
-	// The content check runs first: a different asset set under one pin is
-	// both a count conflict and a content conflict, and the content refusal
-	// names the same fact without implying a first-wins choice.
-	if !ok || (refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" && refusal.Code != "ADOPT_OBSERVATION_CONTENT_CONFLICT") {
+	if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
 		t.Fatalf("refusal = %#v", err)
 	}
 }
