@@ -92,6 +92,15 @@ func ReissueLock(c Catalog, envs []environment.Environment, previous Lock, sourc
 	if err != nil {
 		return Lock{}, err
 	}
+	return keepReissuedLock(rebuilt, previous, sources)
+}
+
+// keepReissuedLock carries the checks both reissue paths share: the rebuilt
+// scope must still match the previous lock's scope, every environment's
+// Runtime pins must be unchanged, and generation pins must be verified against
+// the bytes that sources returns. It returns the previous lock unchanged on
+// success, so a caller never re-emits pins nobody verified.
+func keepReissuedLock(rebuilt Lock, previous Lock, sources GenerationPinSource) (Lock, error) {
 	if len(rebuilt.Environments) != len(previous.Environments) {
 		return Lock{}, lockMismatch("regeneration would change the Plugin Lock environment scope")
 	}

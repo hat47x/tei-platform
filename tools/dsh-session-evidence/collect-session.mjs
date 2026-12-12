@@ -529,15 +529,6 @@ export function collectSession(logText, options = {}) {
     return row;
   });
 
-  // Duplicate-avoidance runs, grouped by mode. A session that checks main
-  // before starting work reports here; a session that does not reports an empty
-  // object, which is now a real zero instead of a blind spot.
-  const duplicateScanUses = {};
-  for (const row of calls) {
-    if (!row.duplicateScanUse) continue;
-    duplicateScanUses[row.duplicateScanUse.mode] = (duplicateScanUses[row.duplicateScanUse.mode] || 0) + 1;
-  }
-
   // --- truncation ---------------------------------------------------------
   // DSH's tool-result pruner (default thresholdChars 8192, head 4096, tail 1024)
   // can replace long results before the model sees them. A result whose stdout
@@ -658,6 +649,20 @@ export function collectSession(logText, options = {}) {
     if (!match) continue;
     const key = `${row.tool || "unknown"}: ${match[1]}`;
     missingArgs[key] = (missingArgs[key] || 0) + 1;
+  }
+
+  // Duplicate-avoidance runs, grouped by mode. A session that checks main before
+  // starting work reports here; one that does not reports an empty object, which
+  // is a real zero instead of a blind spot.
+  //
+  // This is computed AFTER the `--since` filter on purpose. The first version ran
+  // before it, so a period-scoped cycle still reported the session's whole
+  // history: measured 2026-12-12, `--since` set in the future (0 calls) still
+  // reported 38 duplicate-scan runs.
+  const duplicateScanUses = {};
+  for (const row of calls) {
+    if (!row.duplicateScanUse) continue;
+    duplicateScanUses[row.duplicateScanUse.mode] = (duplicateScanUses[row.duplicateScanUse.mode] || 0) + 1;
   }
 
   // --- TEI invocation summary --------------------------------------------

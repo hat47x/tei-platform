@@ -10,7 +10,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"tei/internal/application"
@@ -595,6 +594,7 @@ func main() {
 	runPath := fs.String("run", "", "durable deployment run JSON")
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
 	pluginLockPath := fs.String("plugin-lock", "", "resolved TEI plugin lock JSON")
+	pluginLockPinTarget := fs.String("pin-generator", "", "plugin-lock: pin this running executable for the go or c generator (requires -out)")
 	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin")
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
@@ -606,11 +606,11 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
-	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
+	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
 	var pluginTrustedKeys pathList
-	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
-	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
-	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
+	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
+	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
+	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
@@ -710,7 +710,7 @@ func main() {
 
 	if command == "plugin-package-adoption" {
 		code, err := pluginPackageAdoptionJSON(os.Stdout, *pluginPackageVerifyPath,
-			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, fs.NArg())
+			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -831,6 +831,18 @@ func main() {
 		case observedSnapshot != "":
 			if len(adoptionObservedPaths) > 1 {
 				fmt.Fprintln(os.Stderr, "db-introspect -observed reads one saved schema snapshot")
+				os.Exit(2)
+			}
+			// The saved path answers on stdout only: -snapshot-out and
+			// -database belong to the live-read path, so naming them here
+			// would make a caller believe a file was written or the
+			// provenance re-attributed when neither happened (#6961).
+			if *dbIntrospectOutPath != "" {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed writes to stdout only; -snapshot-out belongs to the live database read")
+				os.Exit(2)
+			}
+			if *databaseID != "" {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed keeps the saved snapshot's provenance; -database belongs to the live database read")
 				os.Exit(2)
 			}
 			if err := runDBIntrospectSnapshot(observedSnapshot, os.Stdout,
@@ -1100,7 +1112,7 @@ func main() {
 		return
 	}
 	if command == "plugin-plan" {
-		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, fs.NArg())
+		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1360,12 +1372,22 @@ func main() {
 		// `unsupported command adoption-plan` from the router's default case,
 		// which made the command unreachable from the real binary while the
 		// unit tests, which call adoptionPlanJSON directly, stayed green.
-		environmentSpecified := false
+		environmentSpecified, outputSpecified := false, false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "environment" {
 				environmentSpecified = true
 			}
+			if f.Name == "out" {
+				outputSpecified = true
+			}
 		})
+		if command == "plugin-lock" && (outputSpecified || *pluginLockPinTarget != "") {
+			code, err := writePluginLockCommand(os.Stdout, *workspacePath, *worldPath, *artifactOutDir, *pluginLockPinTarget, environmentSpecified, fs.NArg())
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		code, err := resultCommandJSON(os.Stdout, command, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginDiagnostic, environmentSpecified, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1800,10 +1822,8 @@ func main() {
 				fmt.Fprintf(os.Stderr, "the Workspace does not say where database %s is declared; cannot place the version\n", dbid)
 				os.Exit(2)
 			}
-			versionDir := filepath.Join(*workspacePath, filepath.Dir(dbSource.File), "migrations", *migrationVersion)
-			versionPath := filepath.Join(versionDir, "migration.tei")
-			if _, err := os.Stat(versionPath); err == nil {
-				fmt.Fprintf(os.Stderr, "version %s already exists at %s; plan-migration never overwrites a version a person may have edited\n", *migrationVersion, versionPath)
+			if existing, ok := loaded.Sources["migration:"+string(dbid)+"/"+*migrationVersion]; ok {
+				fmt.Fprintf(os.Stderr, "version %s already exists at %s; plan-migration never overwrites a version a person may have edited\n", *migrationVersion, existing.File)
 				os.Exit(2)
 			}
 			declaration, err := migration.RenderSource(m)
@@ -1811,11 +1831,8 @@ func main() {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
-			if err := os.MkdirAll(versionDir, 0o755); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
-			}
-			if err := os.WriteFile(versionPath, []byte(declaration), 0o644); err != nil {
+			versionPath, err := writeMigrationVersion(*workspacePath, dbSource.File, *migrationVersion, declaration)
+			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}

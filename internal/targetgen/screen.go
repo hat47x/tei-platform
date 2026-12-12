@@ -8,7 +8,7 @@ import (
 // screenHTML is the page the generated application serves at GET /.
 //
 // It follows the same DOM contract the product's own browse page uses — the
-// columns in the header, a key cell, answer cells carrying `answer-<state>`,
+// columns in the header, a row number cell, answer cells carrying `answer-<state>`,
 // a `.coverage` statement — so one browser adapter can observe both screens
 // and the claim "the same answers are visible" is structural rather than a
 // comparison of two unrelated renderers.
@@ -50,9 +50,9 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 <div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
 {{if .Rows}}<div class="scroll">
 <table>
-<thead><tr><th>key</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
+<thead><tr><th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
 <tbody>
-{{range .Rows}}<tr><td>{{.Key}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
+{{range .Rows}}<tr><td>{{.Position}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -107,10 +107,10 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tRules       []string\n")
 	b.WriteString("\tRows        []screenRow\n")
 	b.WriteString("}\n\n")
-	b.WriteString("// screenRow is one row the declared SQL returned: its key, the values the\n")
+	b.WriteString("// screenRow is one row the declared SQL returned: its position, the values the\n")
 	b.WriteString("// Rules read, and one answer per Rule.\n")
 	b.WriteString("type screenRow struct {\n")
-	b.WriteString("\tKey     string\n")
+	b.WriteString("\tPosition string\n")
 	b.WriteString("\tValues  []string\n")
 	b.WriteString("\tAnswers []screenAnswer\n")
 	b.WriteString("}\n\n")
@@ -139,7 +139,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 
 	b.WriteString("// screenTemplateSource is the page itself. It follows the DOM contract the\n")
 	b.WriteString("// product's own browse page uses, so a browser adapter observes both the\n")
-	b.WriteString("// same way: a header row of columns, a key cell, answer cells carrying\n")
+	b.WriteString("// same way: a header row of columns, a row number cell, answer cells carrying\n")
 	b.WriteString("// answer-<state>, and a coverage statement.\n")
 	b.WriteString("const screenTemplateSource = " + delim + screenHTML + delim + "\n\n")
 	b.WriteString("// screenTemplate is the parsed page. It is parsed once at start so a\n")
@@ -204,7 +204,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tdata := screenData{\n")
 	b.WriteString("\t\tTitle:       " + quote(reader.ID) + ",\n")
 	b.WriteString("\t\tCoverage:    \"partial\",\n")
-	b.WriteString("\t\tCoverageWhy: \"this page prints the rows the declared query returned and the Rules this build carries; it does not claim the list is complete, that the rows are current, or that anyone accepted the answers\",\n")
+	b.WriteString("\t\tCoverageWhy: \"Row numbers restart at 1 for each query result. This page prints the rows the declared query returned and the Rules this build carries; it does not claim the list is complete, that the rows are current, or that anyone accepted the answers\",\n")
 	b.WriteString("\t\tColumns:     screenAttributes,\n")
 	b.WriteString("\t\tRules:       screenRules,\n")
 	fmt.Fprintf(b, "\t\tMeta: []string{\n")
@@ -215,7 +215,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t},\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tfor index, row := range rows {\n")
-	b.WriteString("\t\tpageRow := screenRow{Key: strconv.Itoa(index + 1)}\n")
+	b.WriteString("\t\tpageRow := screenRow{Position: strconv.Itoa(index + 1)}\n")
 	b.WriteString("\t\tfor _, attribute := range screenAttributes {\n")
 	b.WriteString("\t\t\tvalue := \"NULL\"\n")
 	b.WriteString("\t\t\tif cell := row[attribute]; cell != nil {\n")

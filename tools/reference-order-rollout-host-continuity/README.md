@@ -76,6 +76,8 @@ DBは一つのコンテナーの中に、シナリオごとに二つ作ります
 go test ./tools/reference-order-rollout-host-continuity/ -count=1
 ```
 
+[ホスト引き継ぎのCI](../../.github/workflows/tei-order-rollout-host-continuity.yml) は、ホストやリースの変更時に下記の競合検査付き試験を実行します。受領記録の件数には子試験も含めます。貸与の更新と所有者のハートビートは両方の子試験の成功を要求します。過去の記録が混ざらないよう、出力先は毎回空のディレクトリを指定するか、`--out` を省略してください。
+
 実DBの試験は、`TEI_ORHC_ADMIN_DSN`がなければskipします。skipは合格の証拠になりません。WSL2などGoとDockerがあるUnix環境で、リポジトリのルートから次を実行します。
 
 ```sh

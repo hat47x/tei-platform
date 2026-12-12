@@ -120,6 +120,16 @@ jobs:
             'TestPostgresConcurrentRevokeAndCommitLinearize'
             'TestPostgresSchemaConfigurationRejectsUnsafeNames'
             'TestPostgresCommitErrorRemainsUncertain'
+            # #8350 の最小反例6軸のうち、テストは在るが名指しされていなかった軸。
+            # 名指しが無いと、既存試験が改名・削除されても件数だけで緑になり得る。
+            # (a) 呼出前の形状拒否が Provider へ到達しないこと（無変更の独立観測）
+            'TestRealRunnerRefusesScopeDisagreeingWithGrantBeforeProvider'
+            'TestNilEpochsGrantNeverChecksAuthority'
+            # (b) 認可拒否（Authority版の不一致）で Receipt も効果も残らないこと
+            'TestAuthorityVersionChangeBlocksCommit'
+            # (e) 確定後の記録・観測の失敗で commit と Receipt が維持されること
+            'TestPostgresRecorderFailureAfterCommitIsUnknownAndRecoverableByReceipt'
+            'TestPostgresLifecycleObserveFailureAfterCommitStaysInDoubt'
             'TestTrustedOwnerRoutineConcurrentSharedInventory'
             'TestTrustedOwnerRoutineReceiptFailureRollsBackAndMissingRoutineFailsClosed'
             'TestTrustedOwnerRoutineDistinguishesVersionConflictOwnerDenialAndInvalidInput'
@@ -176,6 +186,37 @@ jobs:
           grep -Eq '^--- PASS: TestParallelRosterOccurrencesReadByKey \(' "$log"
           if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo 'unexpected SKIP or FAIL in occurrence move test' >&2
+            exit 1
+          fi
+
+      - name: 生成画面のフォーム投稿を実ブラウザで観測（U8）
+        if: ${{ !cancelled() && steps.source_check.outcome == 'success' && steps.setup_go.outcome == 'success' }}
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          TEI_MDP_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_mdp_e2e?sslmode=disable
+          TEI_MDP_PG_CONFIRM_ISOLATED: tei_mdp_e2e
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          command -v google-chrome
+          export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/u8-screen-playwright"
+          node --check tools/reference-browse-read-dom/screen_command_dom.mjs
+          npm install --prefix "$TEI_PLAYWRIGHT_ROOT" \
+            --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
+            playwright-core@1.56.1
+          test -f "$TEI_PLAYWRIGHT_ROOT/node_modules/playwright-core/index.mjs"
+          export TEI_TEST_BROWSER=google-chrome
+          log="$RUNNER_TEMP/u8-screen-browser-go-test.log"
+          go test -count=1 -v -timeout 10m \
+            -run '^TestGeneratedScreenFormSubmitsInARealBrowser$' \
+            ./reference/model-driven-pattern/verification | tee "$log"
+          grep -Eq '^--- PASS: TestGeneratedScreenFormSubmitsInARealBrowser \(' "$log" || {
+            echo 'the generated form was not driven in a real browser' >&2
+            exit 1
+          }
+          if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo 'unexpected SKIP or FAIL in the U8 screen browser test' >&2
             exit 1
           fi
 

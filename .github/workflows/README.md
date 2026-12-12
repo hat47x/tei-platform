@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 116 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 120 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -28,7 +28,7 @@
 | [`tei-api-only-isolation-ci.yml`](tei-api-only-isolation-ci.yml) | TEI API専用Go成果物の画面依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-auth-security-postgres-ci.yml`](tei-auth-security-postgres-ci.yml) | TEI 認証・認可の実PostgreSQLスイート | `schedule`, `pull_request` | はい |
 | [`tei-binding-execution-reference-ci.yml`](tei-binding-execution-reference-ci.yml) | TEI C-1/C-2 bounded invocation evidence | `pull_request`, `push` | はい |
-| [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | (no name field) | `pull_request` | はい |
+| [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | TEI 一覧（browse）の実PostgreSQL受入 | `pull_request` | はい |
 | [`tei-browser-json-api-e1-ci.yml`](tei-browser-json-api-e1-ci.yml) | TEI BrowserからJSON API専用バイナリへの実経路検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-browser-real-e1-ci.yml`](tei-browser-real-e1-ci.yml) | TEI 第一Web Targetの実Chrome操作と画面証跡（E1） | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-cache-full-vs-incremental-verification.yml`](tei-cache-full-vs-incremental-verification.yml) | TEI Cache Full vs Incremental Verification | `pull_request`, `push` | はい |
@@ -51,10 +51,12 @@
 | [`tei-first-web-two-unit-e1-ci.yml`](tei-first-web-two-unit-e1-ci.yml) | TEI Browser・API二成果物の局所E1検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-frozen-world-api-e1-ci.yml`](tei-frozen-world-api-e1-ci.yml) | TEI 固定Worldを使うBrowser/APIの設計時依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-go-builder-windows-qualification.yml`](tei-go-builder-windows-qualification.yml) | TEI Go builder Windows 実機検証 | `pull_request`, `push`, `workflow_dispatch` | はい |
+| [`tei-graphview-renderer-bridge-ci.yml`](tei-graphview-renderer-bridge-ci.yml) | TEI 図法・配置の実レンダラ受入 | `pull_request` | はい |
 | [`tei-http-decision-characterization.yml`](tei-http-decision-characterization.yml) | HTTP Decision Graph 限定Node/Go Characterization | `pull_request`, `push` | はい |
 | [`tei-identity-link-postgres-ci.yml`](tei-identity-link-postgres-ci.yml) | TEI Identity Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-issue-design-dogfood.yml`](tei-issue-design-dogfood.yml) | TEI Issue-to-Design read-only dogfood | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-local-cpu-reuse-real-inspect-e2e.yml`](tei-local-cpu-reuse-real-inspect-e2e.yml) | TEI local CPU reuse real inspect E2E | `pull_request` | はい |
+| [`tei-main-red-coordination.yml`](tei-main-red-coordination.yml) | TEI main 赤の調整窓口 | `workflow_run` | いいえ |
 | [`tei-md-parser-unbound-ci.yml`](tei-md-parser-unbound-ci.yml) | TEI Markdown parser-boundary fail-closed probe | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-multilingual-business-data-ci.yml`](tei-multilingual-business-data-ci.yml) | TEI 多言語業務データの参照契約 | `pull_request`, `push` | はい |
 | [`tei-multilingual-format-ci.yml`](tei-multilingual-format-ci.yml) | TEI 多言語の数量表現（Go・Web照合） | `pull_request`, `push` | はい |
@@ -64,6 +66,7 @@
 | [`tei-operations-manual-postgres-ci.yml`](tei-operations-manual-postgres-ci.yml) | TEI 運用手順書の期待と実PostgreSQL挙動の照合 | `pull_request` | はい |
 | [`tei-order-confirm-slice-postgres-ci.yml`](tei-order-confirm-slice-postgres-ci.yml) | TEI 受注確定の縦の検証（実PostgreSQL・検証専用） | `pull_request` | はい |
 | [`tei-order-entry-postgres-ci.yml`](tei-order-entry-postgres-ci.yml) | TEI order_entry実PostgreSQL保存と別process読取（検証専用） | `pull_request` | はい |
+| [`tei-order-rollout-host-continuity.yml`](tei-order-rollout-host-continuity.yml) | TEI ホスト引き継ぎとリース失効の実PostgreSQL検証 | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-org-case-mapping-bridge-ci.yml`](tei-org-case-mapping-bridge-ci.yml) | TEI native organization CaseRecord persistence bridge | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-org-case-runplan-boundary.yml`](tei-org-case-runplan-boundary.yml) | TEI org-case RunPlan boundary | `pull_request` | はい |
 | [`tei-org-headless-native-ci.yml`](tei-org-headless-native-ci.yml) | TEI organization native authoring / operations reference | `pull_request`, `push`, `workflow_dispatch` | はい |
@@ -108,6 +111,7 @@
 | [`tei-studio-host-asset-negative-ci.yml`](tei-studio-host-asset-negative-ci.yml) | TEI Studio #10 fixed Host HTTP negative | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-independent-consumer-main-source-ci.yml`](tei-studio-independent-consumer-main-source-ci.yml) | "TEI Studio #8 - independent consumer against exact source snapshots" | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-journal-evidence-8-ci.yml`](tei-studio-journal-evidence-8-ci.yml) | "TEI Studio #8 - independent Reading Journal fixed-component evidence" | `push`, `pull_request`, `workflow_dispatch` | はい |
+| [`tei-studio-snapshot-ci.yml`](tei-studio-snapshot-ci.yml) | Studio snapshot regression | `push`, `pull_request` | はい |
 | [`tei-studio-stage-reader-bundle-ci.yml`](tei-studio-stage-reader-bundle-ci.yml) | TEI Studio Reader Bundle stage reentry | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-wails-desktop-webview-smoke.yml`](tei-studio-wails-desktop-webview-smoke.yml) | TEI Studio Wails Desktop WebView smoke | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-wails-poc-a-ci.yml`](tei-studio-wails-poc-a-ci.yml) | TEI Studio PoC A Wails Host | `push`, `pull_request`, `workflow_dispatch` | はい |

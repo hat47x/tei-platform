@@ -2417,7 +2417,7 @@ sales.final_rate	unique	semantic/sales/decisions.tei.md
 - ページと一覧は**表の記述を写す**だけである。順序が実際に守られたことを確かめたわけではない。
 - 一覧の JSON に `after` を足したことは、`tei decisions` の仕様を広げたことである。既存の欄は変えていない（足すだけ）。
 - Studio の射影（第68節）は `RenderDecisionReport` を呼ぶのでページの変更は届くが、**一覧の `after` は Studio には届かない**（別の経路である）。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- 実PostgreSQL の行にこの経路を通すことは、~~まだ確かめていない~~ **2026-12-11 実走で確かめた**（`TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows`、PASS 58.11s。同じWorkspaceで `tei decisions` のページが順序と束縛（`- 順序:`、`の後に当て、その答えを`、`に入れる`）を載せること、同じ表が実PostgreSQLの行で順序どおりに当たること（§89のExpectedどおり、10/10/undecided）を一つの試験で確かめた。PR #8354系と同じ Seed・DDL）。
 
 ## 80. 順序を述べる表を、生成器が黙って下げない（2026-12-07、試験だけ）
 
@@ -2467,7 +2467,7 @@ decision sales.final_rate is applied after sales.rate, and a generated function 
 - 生成Goで順序つきの決定を使えるようにしたわけではない。**使えないことを明示した**だけである。
 - 順序つきの決定は、`tei decide` と `tei view`（第69・70・78節）では使える。**生成物だけが使えない**、という非対称が残る。
 - 第79節のページと一覧は順序を表示するが、生成Goの非対称は表示していない。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- **この経路は実DBの行を読まない。** 判定は `DecisionCodegenVerdictFor(table)` が表宣言だけを見て述べ、生成器は `decisiongen.Generate(table, packageName)` が表とパッケージ名だけを受け取る（`internal/workspace/decision_codegen_verdict.go`、`internal/codegen/decisiongen/decisiongen.go`）。**実PostgreSQL の行を通すことは、この経路には無い**（対象外であって、未検証の穴ではない）。実DBの行を読む側の経路は第89節の試験が担う。
 
 ## 81. 生成Goに出せない理由を、読者が読む場所に書く（2026-12-08、試験だけ）
 
@@ -2576,7 +2576,7 @@ verdict says lowerable=true but the generator lowered=false
 
 - 二つの実装を**一つに統合していない**。判定と生成器は今も別のコードで、同じ条件を並べている。**試験が保つのは「今一致していること」であって「これからも一致すること」ではない。**
 - 五つの形しか通していない。入力種別・方針のすべての組み合わせではない。
-- 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
+- **この経路は実DBの行を読まない。** 判定と生成器は表宣言だけを入力に取り（第80.5節）、行も Workspace の読取り結果も渡らない。実PostgreSQL の行を通すことは、この経路には無い（対象外）。二つの実装の一致は、表宣言を入力にする適合試験（`verdict_conformance_test.go`）が保つ。
 
 
 ## 83. 業務専門家が読む「決定表の書き方」を一冊にする（2026-12-08、実測つき）
@@ -2657,7 +2657,7 @@ verdict says lowerable=true but the generator lowered=false
 | --- | --- |
 | JSON | `decisionNotApplied[]`（`operator`・`file`・`input`・`reason`） |
 | テキスト | `decision <演算子> not-applied (<理由>)` |
-| HTML | 未接続 |
+| HTML | 「当てなかった決定」の節（第85節で接続、§86.5で実PostgreSQLの行で実走） |
 
 テキストでは演算子の順に並べる（一覧の他の節と同じ規律）。
 
