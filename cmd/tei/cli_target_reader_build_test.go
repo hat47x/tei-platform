@@ -93,16 +93,70 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 			if !found || envelope.Result.BinaryDigest != "sha256:"+wantDigest {
 				t.Fatal("manifest or CLI result does not identify the published executable")
 			}
-			info, err := buildinfo.ReadFile(binaryPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, dep := range info.Deps {
-				if dep.Path == "github.com/jackc/pgx/v5" && dep.Version == "v5.9.2" && dep.Replace == nil {
-					return
+			for _, name := range []string{"go.mod", "go.sum"} {
+				content, err := os.ReadFile(filepath.Join(dest, name))
+				if err != nil || len(content) == 0 {
+					t.Fatalf("published %s: %v", name, err)
+				}
+				digest := sha256.Sum256(content)
+				found := false
+				for _, file := range manifest.Files {
+					if file.Path == name && file.SHA256 == hex.EncodeToString(digest[:]) {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("manifest does not identify %s", name)
 				}
 			}
-			t.Fatal("generated reader does not use the expected PostgreSQL driver")
+			// Hand off only the published members, preserving their relative
+			// paths and checking their bytes independently. The receiving
+			// project is outside both the checkout and the publication.
+			received := t.TempDir()
+			for _, file := range manifest.Files {
+				content := readGenerationFile(t, dest, file.Path)
+				digest := sha256.Sum256(content)
+				if hex.EncodeToString(digest[:]) != file.SHA256 {
+					t.Fatalf("published member %s differs from its manifest", file.Path)
+				}
+				path := filepath.Join(received, filepath.FromSlash(file.Path))
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Rebuild without editing the module, using the prepared cache.
+			rebuilt := filepath.Join(t.TempDir(), "reader-rebuilt")
+			build := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-o", rebuilt, ".")
+			build.Dir = received
+			build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+			if output, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("rebuild the published Reader: %v\n%s", err, output)
+			}
+			for _, file := range manifest.Files {
+				content := readGenerationFile(t, received, file.Path)
+				digest := sha256.Sum256(content)
+				if hex.EncodeToString(digest[:]) != file.SHA256 {
+					t.Fatalf("rebuild changed the received member %s", file.Path)
+				}
+			}
+			for _, executable := range []string{binaryPath, rebuilt} {
+				info, err := buildinfo.ReadFile(executable)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, dep := range info.Deps {
+					if dep.Path == "github.com/jackc/pgx/v5" && dep.Version == "v5.9.2" && dep.Replace == nil {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("%s does not use the expected PostgreSQL driver", executable)
+				}
+			}
 		})
 	}
 }

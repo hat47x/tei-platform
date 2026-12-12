@@ -209,6 +209,47 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// OUT parameters carry result names even when the result text is SETOF
+	// record. The declaration remains fixed while a raw output is renamed.
+	for _, tc := range []struct {
+		output string
+		want   string
+	}{
+		{"name", "current"},
+		{"other_name", "result-column-missing"},
+	} {
+		statement := "CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint, OUT customer_id bigint, OUT " + tc.output + " text) RETURNS SETOF record LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$"
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+		// Use the unfiltered product path too, which must preserve the
+		// original public declaration-check entry point.
+		if err := runDBCallablesCommand("", root, true, outPath); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(encoded, &surface); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, check := range surface.DeclarationChecks {
+			if check.CatalogObject == schema+".find_customer" {
+				found = true
+				if check.Status != tc.want {
+					t.Fatalf("output %q: got %#v, want %s", tc.output, check, tc.want)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("OUT parameter routine disappeared")
+		}
+		if _, err := db.Exec("DROP FUNCTION " + schema + ".find_customer(bigint)"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A filter outside the declarations' schema cannot prove absence, even
 	// though the catalog returns no matching rows.
 	if err := runDBCallablesCommand(schema+"_outside", root, true, outPath); err != nil {
