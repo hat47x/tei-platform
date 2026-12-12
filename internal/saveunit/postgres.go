@@ -2,9 +2,7 @@ package saveunit
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -16,6 +14,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -602,39 +601,119 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 		args = append(args, value)
 	}
 
-	// The row set is rendered in the child key's column order, so the digest
-	// depends on the rows' contents and not on the order the database returns
-	// them in.
-	orderColumns, err := s.keyColumns(ref.Target)
+	// A digest does not represent a parent that is absent: the save is refused
+	// before it can ask for one (#8362).
+	parentMapping, err := s.mappingFor(ref.Parent)
 	if err != nil {
 		return "", err
 	}
-	if len(orderColumns) == 0 {
-		return "", &ConfigError{
-			Code:    "SAVE_PG_KEY_EMPTY",
-			Message: fmt.Sprintf("%s declares no key, so the rows have no canonical order", ref.Target),
+	parentWhere := make([]string, 0, len(keys))
+	parentArgs := make([]any, 0, len(keys))
+	for _, key := range keys {
+		column, ok := columnForAttribute(parentMapping.Mapping, key.SourceAttribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a column", ref.Parent, key.SourceAttribute),
+			}
 		}
+		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
+		if !ok {
+			return "", &SaveError{
+				Code:    "SAVE_PG_KEY_MISMATCH",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
+			}
+		}
+		parentWhere = append(parentWhere, fmt.Sprintf("p.%s = $%d", column.Column, len(parentArgs)+1))
+		parentArgs = append(parentArgs, value)
 	}
-	order := make([]string, 0, len(orderColumns))
-	for _, column := range orderColumns {
-		order = append(order, "t."+column.mapped.Column)
-	}
-
-	query := fmt.Sprintf(
-		`SELECT COALESCE(string_agg(t::text, '|' ORDER BY %s), '') FROM %s t WHERE %s`,
-		strings.Join(order, ", "), entry.Mapping.Table, strings.Join(where, " AND "))
-
-	var rows string
-	if err := pgTx.tx.QueryRowContext(ctx, query, args...).Scan(&rows); err != nil {
+	var parentPresent int
+	if err := pgTx.tx.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT 1 FROM %s p WHERE %s", parentMapping.Mapping.Table, strings.Join(parentWhere, " AND ")),
+		parentArgs...).Scan(&parentPresent); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", &SaveError{
+				Code:    "SAVE_PG_PARENT_MISSING",
+				Message: fmt.Sprintf("%s has no row for %q, so the detail set has no parent to belong to", ref.Parent, ref.ParentKey),
+			}
+		}
 		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
-	if rows == "" {
-		// An empty detail set has its own digest, distinct from "one row whose
-		// text is empty".
-		return "empty", nil
+
+	// The canonical digest is one definition shared with the collection adapter
+	// (#8359): declared attributes only, explicit expressions (never SELECT * or
+	// the database's row text), and the declared identifier key for the order.
+	columns := make([]detaildigest.Column, 0, len(entry.Mapping.Columns))
+	selects := make([]string, 0, len(entry.Mapping.Columns))
+	for _, column := range entry.Mapping.Columns {
+		columns = append(columns, detaildigest.Column{
+			Attribute: string(column.Attribute),
+			Storage:   column.Storage,
+			Precision: column.Precision,
+			Scale:     column.Scale,
+		})
+		if column.Storage == persistence.StorageDecimal {
+			// The exact text of a decimal, so the provider cannot round it on
+			// the way into the digest.
+			selects = append(selects, "t."+column.Column+"::text")
+			continue
+		}
+		selects = append(selects, "t."+column.Column)
 	}
-	sum := sha256.Sum256([]byte(rows))
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
+	order := make([]string, 0, len(entry.Mapping.PrimaryKey))
+	for _, attribute := range entry.Mapping.PrimaryKey {
+		column, ok := columnForAttribute(entry.Mapping, attribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s primary key attribute %s does not resolve to a column, so the rows have no declared order", ref.Target, attribute),
+			}
+		}
+		order = append(order, "t."+column.Column)
+	}
+	if len(order) == 0 {
+		return "", &ConfigError{
+			Code:    "SAVE_PG_KEY_EMPTY",
+			Message: fmt.Sprintf("%s declares no key, so the rows have no declared order", ref.Target),
+		}
+	}
+
+	query := fmt.Sprintf(`SELECT %s FROM %s t WHERE %s ORDER BY %s`,
+		strings.Join(selects, ", "), entry.Mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
+	sqlRows, err := pgTx.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	defer sqlRows.Close()
+
+	var digestRows []detaildigest.Row
+	for sqlRows.Next() {
+		raw := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range raw {
+			pointers[i] = &raw[i]
+		}
+		if err := sqlRows.Scan(pointers...); err != nil {
+			return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		row := make(detaildigest.Row, len(columns))
+		for i, column := range columns {
+			canonical, err := detaildigest.CanonicalValue(column, raw[i])
+			if err != nil {
+				return "", &SaveError{Code: "SAVE_PG_DIGEST_VALUE", Message: err.Error(), Cause: err}
+			}
+			row[i] = canonical
+		}
+		digestRows = append(digestRows, row)
+	}
+	if err := sqlRows.Err(); err != nil {
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	digest, err := detaildigest.Of(columns, digestRows)
+	if err != nil {
+		return "", &SaveError{Code: "SAVE_PG_DIGEST_VALUE", Message: err.Error(), Cause: err}
+	}
+	return digest, nil
 }
 
 // ReadDetailDigest reads the digest in its own read-only transaction. A caller
