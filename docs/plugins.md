@@ -183,7 +183,7 @@ tei self-build \
 - **生成器ID** は Go が `tei.targetgen/go-application/v0`、C が `tei/target-generator-c`（版はいずれも `1.0.0`）
 - **`digest`** は起動中の生成器の実行物イメージの `sha256:<hex>`（Linux procfs から読む）
 
-通常の `tei target -target go|c -workspace …` は既定の共有ロックから対象生成器・OS・CPUに対応する実行物ピンを探し、存在すれば生成前に照合します。照合したピンは発行時の `input-record.json` の `externalInputs` に記録されます。`-generator-lock <path>` は旧C99専用の入口であり、対象の共有ピンとは併用できません。移行は [Getting Started](getting-started.md) の手順に従います。
+通常の `tei target -target go|c -workspace …` は既定の共有ロックから対象生成器・OS・CPUに対応する実行物ピンを探し、存在すれば生成前に照合します。照合したピンは発行時の `input-record.json` の `externalInputs` に記録されます。`-generator-lock <path>` は旧C99専用の入口であり、対象の共有ピンとは併用できません。移行は [Getting Started](getting-started.md) の手順に従います。 **併用は引数の検査で拒否されます**（**実装 `cmd/tei/cli_target.go:183-184`**）: **`INVALID_ARGUMENT`: `Workspace generator pin and -generator-lock cannot be used together`・終了コード 2 で、出力の発行物は作られません**。**この拒否は Linux 専用の試験 `TestTargetUsesTheSharedGeneratorExecutablePin`（`cmd/tei/cli_target_shared_lock_test.go:191-201`）が固定しています**（**Linux 以外では procfs を要するため skip**）。**Windows では、この拒否より先に `generator executable verification requires Linux procfs` で止まることを私は実測しました**（**共有 pin のある Workspace に `-generator-lock` を付けて実行**）。**つまり Windows では併用拒否の文言は観測できません。**
 **ただし、CLI が書ける生成pinは `generator-executable` の1件だけです。** **私は本番コードを全数検索して確認しました**
 （**テストを除く全パッケージで、Lock の生成pinへ代入する箇所は `cmd/tei/cli_plugin_lock_write.go:144` の
 `updated.GenerationInputs = pins` の1箇所だけでした**）:
