@@ -130,6 +130,27 @@ func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
 		}
 	}
 
+	// Ordinary source-only publication deliberately retains retired files.
+	// Once the module is no longer listed, a build must not take it back
+	// implicitly, even if the earlier generation wrote those same bytes.
+	if _, err := app.PublishWithOptions(outDir, targetgen.PublicationOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := read(manifestPath)
+	if !bytes.Equal(read(publishedModule), observed) {
+		t.Fatal("ordinary source-only publication removed the retired module")
+	}
+	opts.Atomic = false
+	opts.Replace = true
+	if _, err := app.PublishWithOptions(outDir, opts); err == nil ||
+		!strings.Contains(err.Error(), "unmanaged go.mod") {
+		t.Fatalf("retired module was silently taken back: %v", err)
+	}
+	if !bytes.Equal(read(publishedModule), observed) ||
+		!bytes.Equal(read(manifestPath), before) {
+		t.Fatal("refusal changed the previous publication")
+	}
+
 	// The executable answers from the Rules it was generated from.
 	binaryPath := filepath.Join(t.TempDir(), "app")
 	if runtime.GOOS == "windows" {
