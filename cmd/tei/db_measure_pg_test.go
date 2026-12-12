@@ -297,6 +297,9 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		if candidate.Performance == nil || candidate.Performance.Measured != wantMeasured {
 			t.Fatalf("candidate %s measurement attribution changed: %#v", candidate.Form, candidate)
 		}
+		if wantMeasured && len(candidate.Performance.Measurements) != 2 {
+			t.Fatalf("both measured conditions must retain their runs: %#v", candidate)
+		}
 		for _, run := range candidate.Performance.Measurements {
 			if run.DeclarationMatch != "matched-declaration" {
 				t.Fatalf("producer record did not match its declaration: %#v", run)
