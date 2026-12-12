@@ -361,6 +361,16 @@
       ]
     },
     {
+      "workflow": "tei-mysql-suites-ci.yml",
+      "pattern": "^TestD1TheSameRequirementAnswersTheSameOnMySQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL$|^TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL$|^TestD1TheAmountOrderDiffersBetweenProviders$",
+      "tests": [
+        "TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL",
+        "TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL",
+        "TestD1TheAmountOrderDiffersBetweenProviders",
+        "TestD1TheSameRequirementAnswersTheSameOnMySQL"
+      ]
+    },
+    {
       "workflow": "tei-one-revision-capability.yml",
       "pattern": "^TestValidManifestPublication",
       "tests": [
@@ -659,12 +669,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$",
+      "pattern": "^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheAmountOrderDiffersBetweenProviders$",
       "tests": [
         "TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead",
         "TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead",
         "TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders",
         "TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders",
+        "TestD1TheAmountOrderDiffersBetweenProviders",
         "TestD1TheSameRequirementAnswersTheSameOnPostgreSQL"
       ]
     },
