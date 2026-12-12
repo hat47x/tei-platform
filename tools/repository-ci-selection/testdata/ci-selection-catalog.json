@@ -429,31 +429,6 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction|TestDBMeasureCommandMeasuresBothFormsOnRealPostgres|TestDBCallablesListsExistingRoutinesOnRealPostgres|TestDBCallablesChecksDeclarationsAgainstRealPostgres|TestDBCallBindsTypedDateInputOnRealPostgres|TestDBCallBindsTypedDecimalInputOnRealPostgres|TestCallableRealizationReadsThroughTheProductViewPath|TestTheCollisionIsRefusedFromARealPostgresCatalog",
-      "tests": [
-        "TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement",
-        "TestCLIAppliesADeclaredEffectToRealPostgres",
-        "TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor",
-        "TestCallableRealizationReadsThroughTheProductViewPath",
-        "TestCheckRowsJudgesARelationsOwnRowsFromTheCli",
-        "TestCheckRowsStatesTheDatabaseBoundItApplied",
-        "TestDBCallBindsTypedDateInputOnRealPostgres",
-        "TestDBCallBindsTypedDecimalInputOnRealPostgres",
-        "TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction",
-        "TestDBCallablesChecksDeclarationsAgainstRealPostgres",
-        "TestDBCallablesListsExistingRoutinesOnRealPostgres",
-        "TestDBMeasureCommandMeasuresBothFormsOnRealPostgres",
-        "TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint",
-        "TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings",
-        "TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads",
-        "TestTheCollisionIsRefusedFromARealPostgresCatalog",
-        "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
-        "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
-        "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck"
-      ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
       "tests": [
         "TestADeclarationEditedAfterItRanIsRefusedAsDivergence",
@@ -666,6 +641,31 @@
         "TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders",
         "TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders",
         "TestD1TheSameRequirementAnswersTheSameOnPostgreSQL"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement$|^TestCLIAppliesADeclaredEffectToRealPostgres$|^TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor$|^TestCallableRealizationReadsThroughTheProductViewPath$|^TestCheckRowsJudgesARelationsOwnRowsFromTheCli$|^TestCheckRowsStatesTheDatabaseBoundItApplied$|^TestDBCallBindsTypedDateInputOnRealPostgres$|^TestDBCallBindsTypedDecimalInputOnRealPostgres$|^TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction$|^TestDBCallablesChecksDeclarationsAgainstRealPostgres$|^TestDBCallablesListsExistingRoutinesOnRealPostgres$|^TestDBMeasureCommandMeasuresBothFormsOnRealPostgres$|^TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint$|^TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings$|^TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads$|^TestTheCollisionIsRefusedFromARealPostgresCatalog$|^TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows$|^TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase$|^TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck$",
+      "tests": [
+        "TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement",
+        "TestCLIAppliesADeclaredEffectToRealPostgres",
+        "TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor",
+        "TestCallableRealizationReadsThroughTheProductViewPath",
+        "TestCheckRowsJudgesARelationsOwnRowsFromTheCli",
+        "TestCheckRowsStatesTheDatabaseBoundItApplied",
+        "TestDBCallBindsTypedDateInputOnRealPostgres",
+        "TestDBCallBindsTypedDecimalInputOnRealPostgres",
+        "TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction",
+        "TestDBCallablesChecksDeclarationsAgainstRealPostgres",
+        "TestDBCallablesListsExistingRoutinesOnRealPostgres",
+        "TestDBMeasureCommandMeasuresBothFormsOnRealPostgres",
+        "TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint",
+        "TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings",
+        "TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads",
+        "TestTheCollisionIsRefusedFromARealPostgresCatalog",
+        "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
+        "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
+        "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck"
       ]
     },
     {
