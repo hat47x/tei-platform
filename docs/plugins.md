@@ -231,16 +231,16 @@ tei self-build \
 
 `plugin-lock-status` は、以前に発行した Plugin Lock と、現在の宣言が解く選択を読み取り専用で比べます。現在の側は Lock の発行と同じ scoped 解決（`ResolveEnvironmentScoped`）を使うので、比較と発行が同じ宣言を別々に解釈することはありません。
 
-| 差 | 意味 |
-| --- | --- |
-| `plugin-version-moved` | Lock が固定した版と、現在の宣言が解く版が違う |
-| `plugin-not-selected` | Lock が固定したプラグインを、現在の宣言が選ばない |
-| `plugin-not-locked` | 現在の宣言が選ぶプラグインを、Lock が固定していない |
-| `plugin-fingerprint-moved` | 同じ ID・版のプラグイン定義（fingerprint）が変わった |
-| `plugin-artifact-digest-moved` | 同じ ID・版の artifact digest が変わった |
-| `locked-plugin-not-in-catalog` | Lock が固定した同一性が Catalog に無い |
-| `lock-environment-missing` | Lock に比較対象の環境の項目が無い |
-| `current-selection-unresolved` | 現在の宣言が選択を解決できない（現在の側が無い） |
+| 差 | 意味 | 私が実測した条件と文言 |
+| --- | --- | --- |
+| `plugin-version-moved` | Lock が固定した版と、現在の宣言が解く版が違う | 同一 ID の 2 版を宣言し、選択を `^1` から `^2` へ変えた → **`status: stale`**・`lockedVersion: 1.0.0`・`reason: "the current declaration resolves this plugin to another version"` |
+| `plugin-not-selected` | Lock が固定したプラグインを、現在の宣言が選ばない | 環境から `plugin tei.editor.intelligence.sql ^1` を外した → **`status: stale`**・`lockedVersion: 1.0.0`・`reason: "the current declaration no longer selects this plugin"`（**修復候補が1件出る**） |
+| `plugin-not-locked` | 現在の宣言が選ぶプラグインを、Lock が固定していない | `development` の Lock を `production` で比べた → **`status: stale`**・`reason: "the current declaration selects this plugin and the lock does not pin it"`（**7件並んだ**） |
+| `plugin-fingerprint-moved` | 同じ ID・版のプラグイン定義（fingerprint）が変わった | `tei.health.reference` の定義本体を書き換えた → **`status: stale`**・`reason: "the definition behind the same plugin identity changed"` |
+| `plugin-artifact-digest-moved` | 同じ ID・版の artifact digest が変わった | `tei.editor.intelligence.sql` の `artifact { digest ... }` を書き換えた → **`status: stale`**・`reason: "the artifact behind the same plugin identity changed"`（**artifact digest を変えると定義の指紋も変わり、`plugin-fingerprint-moved` と2件並ぶ**） |
+| `locked-plugin-not-in-catalog` | Lock が固定した同一性が Catalog に無い | `tei.database.postgres` の宣言を 1.0.0 から 2.0.0 へ置き換えた（bundle は `^1` のまま） → **`status: unresolved`**・`lockedVersion: 1.0.0`・`reason: "the locked plugin identity is not in the catalogue"`（**`current-selection-unresolved` と2件並ぶ**） |
+| `lock-environment-missing` | Lock に比較対象の環境の項目が無い | `development` の Lock を `production` で比べた → **`status: stale`**・`reason: "the lock has no entry for environment production"` |
+| `current-selection-unresolved` | 現在の宣言が選択を解決できない（現在の側が無い） | 上と同じ（bundle が `^1` を要求し 1.0.0 が消えた） → **`status: unresolved`**・`current.resolved: false`・`reason: "no plugin tei.database.postgres compatible with major 1"`（**このとき修復候補は0件**） |
 
 **修正候補は `issue-new-plugin-lock` だけです。** 現在の宣言が解決できるとき、差ごとに「新しい Lock を発行して現在の固定を記録する」候補を返します。解決できないときは、Lock を発行しても現在の固定が存在しないため、差ごとに理由を返します。**`plugin-lock` では既存 Lock を渡す `-plugin-lock` が引数の検査で拒否され**（**実測: `plugin-lock does not accept -plugin-lock`**）、**ライブラリの再発行（`ReissueLock`・`ReissueLockScoped`）は Runtime の固定内容が変わると拒否する**ので、候補は前の Lock を渡さずに発行する経路を指します。
 
