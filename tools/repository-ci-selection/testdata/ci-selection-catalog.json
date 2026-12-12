@@ -528,6 +528,7 @@
       "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "TestPostgresSaveUnitAgainstIsolatedPostgres",
       "tests": [
+        "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
         "TestPostgresSaveUnitAgainstIsolatedPostgres"
       ]
     },
@@ -883,6 +884,7 @@
       "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestPostgres",
       "tests": [
+        "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
         "TestPostgresAuthorityLockFunctionMissingFailsClosed",
         "TestPostgresBeginTransaction",
         "TestPostgresBrowseFailureDoesNotLeakConnectionDetail",
@@ -1477,6 +1479,7 @@
   "requiredByWorkflow": {
     "tei-postgres-unrun-suites-ci.yml": [
       "TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead",
+      "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
       "TestACoverageClaimIsWithheldForATableWithInheritedRows",
       "TestACoverageClaimIsWithheldForAView",
       "TestACoverageClaimNeedsTheDeclaredColumnsInTheTable",
