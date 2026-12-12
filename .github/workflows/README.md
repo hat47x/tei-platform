@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 119 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 120 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -56,6 +56,7 @@
 | [`tei-identity-link-postgres-ci.yml`](tei-identity-link-postgres-ci.yml) | TEI Identity Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-issue-design-dogfood.yml`](tei-issue-design-dogfood.yml) | TEI Issue-to-Design read-only dogfood | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-local-cpu-reuse-real-inspect-e2e.yml`](tei-local-cpu-reuse-real-inspect-e2e.yml) | TEI local CPU reuse real inspect E2E | `pull_request` | はい |
+| [`tei-main-red-coordination.yml`](tei-main-red-coordination.yml) | TEI main 赤の調整窓口 | `workflow_run` | いいえ |
 | [`tei-md-parser-unbound-ci.yml`](tei-md-parser-unbound-ci.yml) | TEI Markdown parser-boundary fail-closed probe | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-multilingual-business-data-ci.yml`](tei-multilingual-business-data-ci.yml) | TEI 多言語業務データの参照契約 | `pull_request`, `push` | はい |
 | [`tei-multilingual-format-ci.yml`](tei-multilingual-format-ci.yml) | TEI 多言語の数量表現（Go・Web照合） | `pull_request`, `push` | はい |
