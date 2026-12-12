@@ -2,87 +2,76 @@ package settingseed
 
 import (
 	"fmt"
-	"strings"
 
 	"tei/internal/database/migration"
 	"tei/internal/environment"
 	"tei/internal/settingsop"
 )
 
-// This file joins the table creation and the seed statements to the migration
-// definition.
+// AppendToDefinition prepares the schema and data blocks of a migration
+// declaration. The existing schema realization carries CREATE TABLE; data
+// steps carry the actual INSERT SQL, not a description or a second copy in
+// the schema realization. RenderSource can therefore write one version for
+// the existing migration executor (#8284, ADR-0049).
 //
-// The schema part of a migration plans from a diff; the seed part is not a
-// diff at all: it is the design's initial values for a table an operator
-// maintains. The store table itself is also not in the diff — the settings
-// sheet is not a persisted relation the schema reader knows — so this file
-// generates its CREATE TABLE from the declaration and lands it as a schema
-// step, before the rows.
+// This is preparation of a new version, not an apply operation. IF NOT EXISTS
+// does not prove an existing table has the required schema. The version's
+// normal observation and apply boundary still owns that check.
 //
-// The dependency direction is one-way: this package reads migration's
-// Definition and environment's provider names; migration never reads back.
-// That keeps the seed vocabulary out of the schema-diff vocabulary, and a
-// caller that plans a schema-only migration pays nothing for it.
-
-// AppendToDefinition appends, per operation-owned sheet, the CREATE TABLE the
-// store needs (schema step) and the seed INSERTs (data step), and extends the
-// definition's realizations with both statements in order.
-//
-// The order is the rule: the table is created first, the rows are inserted
-// after. A re-apply cannot clobber either — the table is IF NOT EXISTS and the
-// rows are ON CONFLICT DO NOTHING, so a deploy cannot erase what an operator
-// has changed.
-//
-// An empty declaration list appends nothing and returns the definition
-// unchanged — a design with no operation-owned settings plans exactly the
-// migration it planned before this package existed. A sheet with no initial
-// values still creates its table: the maintenance screen needs the store to
-// exist even before the operator fills anything.
+// A sheet without initial values still needs its table. A design with no
+// operation-owned sheets leaves the definition unchanged.
 func AppendToDefinition(definition migration.Definition, provider environment.DatabaseProvider, sheets []settingsop.Sheet) (migration.Definition, error) {
 	if len(sheets) == 0 {
 		return definition, nil
 	}
+	if len(definition.Realizations) > 1 {
+		return definition, fmt.Errorf("settings require a migration for one provider")
+	}
+	if len(definition.Realizations) == 1 && definition.Realizations[0].Provider != provider {
+		return definition, fmt.Errorf("settings provider %q differs from migration provider %q", provider, definition.Realizations[0].Provider)
+	}
+	for _, step := range definition.Steps {
+		if step.SQL != nil && step.SQL.Provider != provider {
+			return definition, fmt.Errorf("settings provider %q differs from migration step provider %q", provider, step.SQL.Provider)
+		}
+	}
+
 	providerName := string(provider)
 	var schemaStatements []string
-	var dataStatements []string
-	var touched []string
+	var dataSteps []migration.Step
 	for _, sheet := range sheets {
 		ddl, err := GenerateTable(providerName, sheet)
 		if err != nil {
 			return definition, fmt.Errorf("create the table for %s: %w", sheet.Sheet, err)
 		}
 		schemaStatements = append(schemaStatements, ddl.SQL)
+		if len(RowsFromDeclarations([]settingsop.Sheet{sheet})) == 0 {
+			continue
+		}
 		statement, err := Generate(providerName, sheet)
 		if err != nil {
-			// A sheet with no initial value has nothing to seed; its table is
-			// still created, because the maintenance screen needs the store to
-			// exist even before the operator fills anything.
-			if strings.Contains(err.Error(), "states no initial value") {
-				continue
-			}
 			return definition, fmt.Errorf("seed the sheet %s: %w", sheet.Sheet, err)
 		}
-		dataStatements = append(dataStatements, statement.SQL)
-		touched = append(touched, string(sheet.Sheet))
-	}
-	if len(schemaStatements) == 0 {
-		return definition, nil
-	}
-	// The statements land in one realization per append, in order: the table
-	// is created before the rows are inserted.
-	definition.Realizations = append(definition.Realizations, migration.Realization{
-		Provider:   provider,
-		Statements: append(schemaStatements, dataStatements...),
-	})
-	if len(touched) > 0 {
-		definition.Steps = append(definition.Steps, migration.Step{
+		dataSteps = append(dataSteps, migration.Step{
 			Kind: migration.StepData,
 			SQL: &migration.SQLStep{
 				Provider: provider,
-				Source:   "seed initial rows for " + strings.Join(touched, ", "),
+				Source:   statement.SQL,
 			},
-			Description: "insert the design's initial values for the operation-owned settings, skipping rows the store already has",
+			Description: "insert initial rows for " + string(sheet.Sheet) + ", skipping rows the store already has",
 		})
 	}
+
+	// Do not mutate the input plan's slices, and keep existing schema
+	// statements before the newly generated tables.
+	var existing []string
+	if len(definition.Realizations) == 1 {
+		existing = definition.Realizations[0].Statements
+	}
+	definition.Realizations = []migration.Realization{{
+		Provider:   provider,
+		Statements: append(append([]string(nil), existing...), schemaStatements...),
+	}}
+	definition.Steps = append(append([]migration.Step(nil), definition.Steps...), dataSteps...)
 	return definition, nil
 }
