@@ -335,24 +335,21 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 
 	// The fixed December read does not prove the approval or revocation
 	// boundary. Read the same seeded records at adjacent evaluation dates.
-	// Compare the record route only where its implemented predicates suffice:
-	// EXC-ACTIVE has a matching role and no revocation; EXC-REVOKE-EARLY
-	// violates approval/revocation chronology. The strict revocation cases
-	// pin the SQL/view side independently until #8412 connects that predicate
-	// to the record route. Do not copy the SQL's derived booleans into -record.
+	// Compare both routes on the same seeded records. These records have a
+	// matching approval role; role resolution itself is still outside the
+	// record derivation. Do not copy SQL's derived booleans into -record.
 	for _, tc := range []struct {
-		key, asOf     string
-		row           int
-		answer        string
-		compareRecord bool
+		key, asOf string
+		row       int
+		answer    string
 	}{
-		{"EXC-ACTIVE", "2026-09-19", 7, "control-required", true},
-		{"EXC-ACTIVE", "2026-09-20", 3, "control-required", true},
-		{"EXC-ACTIVE", "2026-10-01", 1, "exception-covers", true},
-		{"EXC-REVOKED", "2026-10-31", 1, "exception-covers", false},
-		{"EXC-REVOKED", "2026-11-01", 5, "control-required", false},
-		{"EXC-REVOKED", "2026-11-02", 5, "control-required", false},
-		{"EXC-REVOKE-EARLY", "2026-12-09", 5, "control-required", true},
+		{"EXC-ACTIVE", "2026-09-19", 7, "control-required"},
+		{"EXC-ACTIVE", "2026-09-20", 3, "control-required"},
+		{"EXC-ACTIVE", "2026-10-01", 1, "exception-covers"},
+		{"EXC-REVOKED", "2026-10-31", 1, "exception-covers"},
+		{"EXC-REVOKED", "2026-11-01", 5, "control-required"},
+		{"EXC-REVOKED", "2026-11-02", 5, "control-required"},
+		{"EXC-REVOKE-EARLY", "2026-12-09", 5, "control-required"},
 	} {
 		t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
 			want := governanceDecision{Outcome: "matched", Row: tc.row, Answer: `"` + tc.answer + `"`}
@@ -382,9 +379,6 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 			if got := boundaryReport.Result.DecisionPerRow[tc.key]["governance.exception_coverage"]; got != want {
 				t.Fatalf("view %s at %s = %+v, want %+v", tc.key, tc.asOf, got, want)
-			}
-			if !tc.compareRecord {
-				return
 			}
 			// Read only raw persisted attributes. A retrieved SQL NULL becomes
 			// an explicit empty value in the existing record contract, not an
