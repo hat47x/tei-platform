@@ -1787,7 +1787,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		diff, err := schemadiff.Compare(desired.Normalize(), actual.Normalize())
+		diff, err := migration.CompareApplicationSchema(desired, actual, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1921,7 +1921,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		diff, err := schemadiff.Compare(desired.Normalize(), actual.Normalize())
+		diff, err := migration.CompareApplicationSchema(desired, actual, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
