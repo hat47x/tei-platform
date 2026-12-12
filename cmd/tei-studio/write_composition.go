@@ -7,8 +7,8 @@ import (
 	"fmt"
 
 	"tei/internal/studiohost"
-	"tei/internal/writeentry"
 	"tei/internal/workspace"
+	"tei/internal/writeentry"
 )
 
 // This file composes the Studio's write execution service.
@@ -40,8 +40,11 @@ import (
 // serves several roots with writes needs a per-root service.
 //
 // An empty DSN returns (nil, nil, nil): the caller leaves the Studio read-only.
-func composeWriteService(ctx context.Context, dsn string, roots []string) (studiohost.ExecutionService, func() error, error) {
+func composeWriteService(ctx context.Context, dsn, receiptTable string, roots []string) (studiohost.ExecutionService, func() error, error) {
 	if dsn == "" {
+		if receiptTable != "" {
+			return nil, nil, fmt.Errorf("-write-receipts names a confirmed-result table but -write-dsn is empty: a record the deployment cannot write is not a record")
+		}
 		return nil, nil, nil
 	}
 	if len(roots) != 1 {
@@ -55,7 +58,7 @@ func composeWriteService(ctx context.Context, dsn string, roots []string) (studi
 	if err != nil {
 		return nil, nil, fmt.Errorf("load %s for write execution: %w", roots[0], err)
 	}
-	entry, err := writeentry.Compose(ctx, dsn, loaded.World)
+	entry, err := writeentry.Compose(ctx, dsn, loaded.World, writeentry.WithReceiptTable(receiptTable))
 	if err != nil {
 		return nil, nil, err
 	}
