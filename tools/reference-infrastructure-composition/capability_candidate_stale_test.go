@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"tei/internal/workspace"
 )
 
 // M-01/M-03残余: the projection pins its declaration inputs. This permits
@@ -72,7 +74,30 @@ func TestCapabilityCandidateProjectionSourceChangesWithDeclarations(t *testing.T
 		}
 		return set
 	}
+	// Prove the changed source actually reached Workspace.Load; an unchanged
+	// projection alone would also pass if an unselected file were ignored.
+	assertLoadedArg := func(id, want string) {
+		t.Helper()
+		loaded, err := workspace.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, definition := range loaded.World.Plugins {
+			if string(definition.ID) != id {
+				continue
+			}
+			count++
+			if !slices.Contains(definition.Runtime.Args, want) {
+				t.Fatalf("loaded plugin %s args = %v, want %q", id, definition.Runtime.Args, want)
+			}
+		}
+		if count != 1 {
+			t.Fatalf("loaded plugin %s count = %d, want 1", id, count)
+		}
+	}
 	base := project()
+	assertLoadedArg("tei.infra.composition.targets", "serve")
 	original := projectExampleCandidates(t)
 	if !reflect.DeepEqual(base.ProjectionSource, original.ProjectionSource) {
 		t.Fatal("relocating the workspace changed its projection source pin")
@@ -89,6 +114,7 @@ func TestCapabilityCandidateProjectionSourceChangesWithDeclarations(t *testing.T
 	if err := os.WriteFile(path, []byte(modified), 0644); err != nil {
 		t.Fatal(err)
 	}
+	assertLoadedArg("tei.infra.composition.targets", "serve-alt")
 	changed := project()
 	if changed.ProjectionSource.EnvironmentFingerprint != base.ProjectionSource.EnvironmentFingerprint {
 		t.Fatal("plugin-only change changed environment fingerprint")
@@ -114,6 +140,7 @@ func TestCapabilityCandidateProjectionSourceChangesWithDeclarations(t *testing.T
 	if err := os.WriteFile(filepath.Join(unselected, "plugin.tei"), []byte(other), 0644); err != nil {
 		t.Fatal(err)
 	}
+	assertLoadedArg("tei.infra.composition.unselected", "serve")
 	if got := project(); !reflect.DeepEqual(got.ProjectionSource, changed.ProjectionSource) {
 		t.Fatal("adding an unselected plugin changed selected declaration pins")
 	}
@@ -124,6 +151,7 @@ func TestCapabilityCandidateProjectionSourceChangesWithDeclarations(t *testing.T
 	if err := os.WriteFile(filepath.Join(unselected, "plugin.tei"), []byte(otherModified), 0644); err != nil {
 		t.Fatal(err)
 	}
+	assertLoadedArg("tei.infra.composition.unselected", "serve-other")
 	if got := project(); !reflect.DeepEqual(got.ProjectionSource, changed.ProjectionSource) {
 		t.Fatal("editing an unselected plugin changed selected declaration pins")
 	}
