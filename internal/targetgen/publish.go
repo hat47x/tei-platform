@@ -113,13 +113,10 @@ func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (
 	if len(opts.GoSum) != 0 && len(opts.GoMod) == 0 {
 		return publish.Outcome{}, fmt.Errorf("cannot publish module checksums without go.mod")
 	}
-	if len(opts.GoMod) != 0 {
-		if opts.Closure != nil && opts.Closure.Module.Digest != record.Fingerprint(opts.GoMod) {
-			return publish.Outcome{}, fmt.Errorf("published go.mod does not match the build closure")
-		}
+	if len(opts.GoMod) != 0 || opts.Atomic {
 		// Older generations did not manage module files. Never take over a
-		// receiving project's module or remove its unmanaged go.sum during an
-		// atomic replacement, even when -replace was given.
+		// receiving project's module, or remove its unmanaged module files
+		// during atomic replacement, even for source-only generation or -replace.
 		previous, _, _, err := publish.ReadPrevious(dir)
 		if err != nil {
 			return publish.Outcome{}, err
@@ -136,6 +133,11 @@ func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (
 			} else if !os.IsNotExist(err) {
 				return publish.Outcome{}, err
 			}
+		}
+	}
+	if len(opts.GoMod) != 0 {
+		if opts.Closure != nil && opts.Closure.Module.Digest != record.Fingerprint(opts.GoMod) {
+			return publish.Outcome{}, fmt.Errorf("published go.mod does not match the build closure")
 		}
 		files = append(slices.Clone(files), record.FileContent{Path: "go.mod", Content: opts.GoMod})
 		if len(opts.GoSum) != 0 {
