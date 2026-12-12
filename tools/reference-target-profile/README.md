@@ -91,7 +91,7 @@ memory limitは`GOMEMLIMIT`としてselectionのサブプロセスへ渡しま�
 
 Goは選抜と同じ `go build -trimpath -buildvcs=false -o ... main.go` でbuildし、binary digestも選抜receiptと一致した場合だけ実行します。同じsourceでもtoolchainやbuild環境の違いでbinaryが変われば拒否します。Javaは`javac -d <classes> Main.java`でcompileし、`Main.class`のdigestが選抜receiptと一致した場合だけ実行します。WASMは`GOOS=js`、WASIは`GOOS=wasip1`で`.wasm`へbuildし、wasm binaryのdigestを選抜receiptと照合します。`processModel`には `candidateId`、`sourceDigest`、`binaryDigest`、`binding=source-and-binary-digest`を記録します。Python/JavaScriptは `binding=source-digest`を記録し、interpreterや依存ライブラリの同一性までは保証しません。
 
-対象は単一の通常ファイルです。Go/WASM/WASIは `main.go`、Pythonは `.py`、JavaScriptは `.js`、Javaは `Main.java`を対象とし、sourceのdirectory参照・symlink（C#の常駐候補はこの参照実装に無いため、常駐probeの対象にも含めていません。単発のprocess modelではC#候補を実行できます。）・複数ファイル構成は対応しません。これは参照probeの実行対象を選抜証拠と結び付ける確認であり、署名済み来歴や実Targetへの配備受理ではありません。ローカル配備のGo buildも同じ単一 `main.go` のbuild方法を共有しますが、配備へ選抜receiptとの照合を追加したものではありません。
+対象は単一の通常ファイルです。Go/WASM/WASIは `main.go`、Pythonは `.py`、JavaScriptは `.js`、Javaは `Main.java`、C#は `Program.cs`を対象とし、sourceのdirectory参照・symlink・複数ファイル構成は対応しません。これは参照probeの実行対象を選抜証拠と結び付ける確認であり、署名済み来歴や実Targetへの配備受理ではありません。ローカル配備のGo buildも同じ単一 `main.go` のbuild方法を共有しますが、配備へ選抜receiptとの照合を追加したものではありません。
 
 ## 実行時間とCPU時間の観測
 
@@ -131,9 +131,9 @@ go run ./tools/reference-target-profile/cmd/tei-target-profile \
 
 実動試験は、同じ合成workloadが制限なしでCPU時間2秒に到達し、1秒の上限を適用すると親の経過時間によるtimeoutより先にsignalで終了することを対照で確認します。同じ業務fixtureをoneshot・long-running・batchで比較し、network wrapperとの併用も確認します。ローカル参照実行器の検証であり、正式なHost権限、特権processへの制約、実Targetのsupervisor、リアルタイム保証や本番配備の証拠ではありません。利用できないOS・utility・namespaceの実動試験はskipし、環境不足を実動成功として数えません。CI全体のsuccessだけでは実動試験の実行とskipを区別できません。
 
-## Python/JavaScript/Java/WASIの常駐候補
+## Python/JavaScript/Java/WASI/C#の常駐候補
 
-`python-long-running-template`、`javascript-long-running-template`、`java-long-running-template`、`wasi-long-running-template`は、既存の単発候補と同じ計算・拒否をnewline-delimited JSONで繰り返す候補です。既存の単発テンプレートのsourceとtemplate digestは変えていません。
+`python-long-running-template`、`javascript-long-running-template`、`java-long-running-template`、`wasi-long-running-template`、`csharp-long-running-template`は、既存の単発候補と同じ計算・拒否をnewline-delimited JSONで繰り返す候補です。既存の単発テンプレートのsourceとtemplate digestは変えていません。
 
 ```bash
 go run ./tools/reference-generator-selection/cmd/tei-generator-build \

@@ -183,7 +183,7 @@ tei self-build \
 - **生成器ID** は Go が `tei.targetgen/go-application/v0`、C が `tei/target-generator-c`（版はいずれも `1.0.0`）
 - **`digest`** は起動中の生成器の実行物イメージの `sha256:<hex>`（Linux procfs から読む）
 
-通常の `tei target -target go|c -workspace …` は既定の共有ロックから対象生成器・OS・CPUに対応する実行物ピンを探し、存在すれば生成前に照合します。照合したピンは発行時の `input-record.json` の `externalInputs` に記録されます。`-generator-lock <path>` は旧C99専用の入口であり、対象の共有ピンとは併用できません。移行は [Getting Started](getting-started.md) の手順に従います。
+通常の `tei target -target go|c -workspace …` は既定の共有ロックから対象生成器・OS・CPUに対応する実行物ピンを探し、存在すれば生成前に照合します。照合したピンは発行時の `input-record.json` の `externalInputs` に記録されます。`-generator-lock <path>` は旧C99専用の入口であり、対象の共有ピンとは併用できません。移行は [Getting Started](getting-started.md) の手順に従います。 **併用は引数の検査で拒否されます**（**実装 `cmd/tei/cli_target.go:183-184`**）: **`INVALID_ARGUMENT`: `Workspace generator pin and -generator-lock cannot be used together`・終了コード 2 で、出力の発行物は作られません**。**この拒否は Linux 専用の試験 `TestTargetUsesTheSharedGeneratorExecutablePin`（`cmd/tei/cli_target_shared_lock_test.go:191-201`）が固定しています**（**Linux 以外では procfs を要するため skip**）。**Windows では、この拒否より先に `generator executable verification requires Linux procfs` で止まることを私は実測しました**（**共有 pin のある Workspace に `-generator-lock` を付けて実行**）。**つまり Windows では併用拒否の文言は観測できません。**
 **ただし、CLI が書ける生成pinは `generator-executable` の1件だけです。** **私は本番コードを全数検索して確認しました**
 （**テストを除く全パッケージで、Lock の生成pinへ代入する箇所は `cmd/tei/cli_plugin_lock_write.go:144` の
 `updated.GenerationInputs = pins` の1箇所だけでした**）:
@@ -194,7 +194,7 @@ tei self-build \
 | `generationInputs[]` の `authoring`・`target-contract`・`go-target` | **書く本番経路がありません**（**代入箇所は上の1つのみ**） | `tools/reference-generator-selection/`（`transform_generator_lock.go`・`transform_target_build.go`） |
 | `generators[]`（`sourceDigest`） | **書く本番経路がありません** | `tools/reference-generator-selection/transform_generator_lock.go`（`plugin.ResolveLockedGenerator`） |
 
-ロックを保存・更新する際の `generationInputs[]` の一意キーは `(kind, id, version)` です。[実測記録](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7643652756) では、異なる版の候補を保持した更新は成功し、同一版の重複は `INVALID_PLUGIN_LOCK` で拒否されています。これは一回の発行で複数版を利用できることを示すものではありません。[2026-12-12の判断](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7642621312) は一回の発行で同じ `kind`・`id` の複数版を使うことを当面拒否する方針です。現行の実行物照合では、対象生成器・プラットフォームの複数版がロックにある場合も拒否します。その他の生成入力の製品経路は #7155 / #8454 の実装対象です。
+ロックを保存・更新する際の `generationInputs[]` の一意キーは `(kind, id, version)` です。[実測記録](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7643652756) では、異なる版の候補を保持した更新は成功し、同一版の重複は `INVALID_PLUGIN_LOCK` で拒否されています。これは一回の発行で複数版を利用できることを示すものではありません。[2026-12-12の判断](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7642621312) は一回の発行で同じ `kind`・`id` の複数版を使うことを当面拒否する方針です。現行の実行物照合では、対象生成器・プラットフォームの複数版がロックにある場合も拒否します。その他の生成入力の製品経路は #7155 / #8454 の実装対象です。**私はこの拒否を main で実測しました**（**`reference/workspace` の複製の `<ws>/.tei/plugin-lock.json` に、同じ `generator-executable` ID `tei.targetgen/go-application/v0/windows/amd64` の `1.0.0` と `2.0.0` を置き、`tei target -workspace <複製> -target go -out <出力先>` を実行**）: **`INVALID_PLUGIN_LOCK`: `multiple generator executable versions for tei.targetgen/go-application/v0/windows/amd64`** で止まり、**出力先のディレクトリは作られませんでした**（**拒否は書き込みより前に起きます**）。**対象生成器・OS・CPU に対応する pin が1件だけなら、照合の段まで進みます**（**Windows では `generator executable verification requires Linux procfs` で止まります**）。
 
 **つまり、Lock に `authoring`・`target-contract`・`go-target`・`generators[]` の pin が在る場合、
 それらはこの CLI ではなく別の手順（または手書きの固定）が作ったものです。**

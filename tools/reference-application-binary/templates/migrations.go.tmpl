@@ -28,6 +28,7 @@ type generatedMigration struct {
 	HasVerify     bool
 	ExpectCount   int64
 	HasExpect     bool
+	HasViolations bool
 	Checksum      string
 	Tables        []string
 	// TableColumns is the declared column list of each table the schema step
@@ -57,6 +58,7 @@ var generatedMigrations = []generatedMigration{
 		HasVerify:     {{.HasVerify}},
 		ExpectCount:   {{.ExpectCount}},
 		HasExpect:     {{.HasExpect}},
+		HasViolations: {{.HasViolations}},
 		Checksum:      {{printf "%q" .Checksum}},
 		Tables:        []string{ {{- range .Tables }}{{printf "%q" .}}, {{- end }} },
 		TableColumns: []generatedTableColumns{
@@ -192,21 +194,28 @@ func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration) er
 			return fmt.Errorf("migration %s data step: %w", m.ID, err)
 		}
 	}
-	// The verify step is the declaration's own expectation check. It runs the
-	// SQL, reads the one number the declaration's `expect <count>` names, and
-	// refuses the version when the two differ. A verify step with no declared
-	// count is refused: comparing an unstated expectation against zero is a
-	// guess the declaration did not make.
+	// The verify step is the declaration's own check. It declares one of two
+	// forms: an expected row count (`expect <count>`) or the violation-rows form,
+	// where the SQL returns the offending rows themselves and a returned row is
+	// the failure. The two ask different questions, so the declaration chooses
+	// the check; a step that declares neither is refused instead of compared
+	// against zero.
 	if m.HasVerify {
-		if !m.HasExpect {
-			return fmt.Errorf("migration %s verify step declares no `expect <count>`; write the number the check compare against", m.ID)
-		}
-		var measured int64
-		if err := tx.QueryRowContext(ctx, m.VerifySQL).Scan(&measured); err != nil {
-			return fmt.Errorf("migration %s verify step: %w", m.ID, err)
-		}
-		if measured != m.ExpectCount {
-			return fmt.Errorf("migration %s verify step measured %d, the declaration expects %d", m.ID, measured, m.ExpectCount)
+		switch {
+		case m.HasExpect:
+			var measured int64
+			if err := tx.QueryRowContext(ctx, m.VerifySQL).Scan(&measured); err != nil {
+				return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+			}
+			if measured != m.ExpectCount {
+				return fmt.Errorf("migration %s verify step measured %d, the declaration expects %d", m.ID, measured, m.ExpectCount)
+			}
+		case m.HasViolations:
+			if err := checkViolationRowsT(ctx, tx, m); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("migration %s verify step declares no check; write `expect <count>` for a counted check or `violations` when a returned row is the violation", m.ID)
 		}
 	}
 	// Compare the schema the steps just made with the tables the declaration
@@ -281,6 +290,24 @@ func declaredTableColumns(ctx context.Context, tx *sql.Tx, table string) (map[st
 		columns[name] = true
 	}
 	return columns, rows.Err()
+}
+
+// checkViolationRowsT runs a violations declaration's query and fails the
+// version when it returns a row. Only the existence of a row is read: how many
+// offending rows there are does not change the answer.
+func checkViolationRowsT(ctx context.Context, tx *sql.Tx, m generatedMigration) error {
+	rows, err := tx.QueryContext(ctx, m.VerifySQL)
+	if err != nil {
+		return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return fmt.Errorf("migration %s verify step returned a row, which the declaration treats as a violation", m.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+	}
+	return nil
 }
 
 // migrateHint reports whether normal operations must refuse to run because a
