@@ -381,3 +381,53 @@ func TestL5MissingDesiredColumnRecordsNothing(t *testing.T) {
 		t.Fatalf("history rows after the corrected version = %d, want 1", rows)
 	}
 }
+
+// The violation-rows declaration is the other check the grammar keeps apart
+// from `expect <count>`. A row returned by the query is the failure, so the
+// version must not get a history row; once the offending row is fixed the same
+// version passes and is recorded.
+func TestL5ViolationRowsVerifyStepGatesTheHistoryRow(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	migrationsDir := filepath.Join(ws, "databases", "sales-core", "migrations")
+	l5WriteViolationMigration(t, migrationsDir, `INSERT INTO orders (id, note) VALUES ('o1', NULL);`)
+	binary := l5Build(t, ws)
+	dsn := filepath.Join(t.TempDir(), "violations.db")
+
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err == nil {
+		t.Fatalf("a violations step that returned a row succeeded: %s", out)
+	}
+	if !strings.Contains(out, "violation") {
+		t.Fatalf("the refusal does not say a violation row came back: %s", out)
+	}
+	if rows := l5HistoryRowsAfterFailedQuery(t, dsn); rows != 0 {
+		t.Fatalf("history rows after a failed violations check = %d, want 0", rows)
+	}
+
+	// The same version ID with a data step that fills the NULL now holds.
+	l5WriteViolationMigration(t, migrationsDir, `UPDATE orders SET note = 'filled' WHERE note IS NULL;`)
+	fixed := l5Build(t, ws)
+	out, err = l5Run(t, fixed, dsn, "migrate")
+	if err != nil {
+		t.Fatalf("the corrected version failed: %v, %s", err, out)
+	}
+	if rows := l5HistoryRowsAfterFailedQuery(t, dsn); rows != 1 {
+		t.Fatalf("history rows after the passing version = %d, want 1", rows)
+	}
+}
+
+// l5WriteViolationMigration writes a version with schema, data and a
+// violation-rows verify step over the same table.
+func l5WriteViolationMigration(t *testing.T, migrationsDir, dataSQL string) {
+	t.Helper()
+	body := "migration " + l5MigrationID + " {\n    database sales_core\n    recovery forward-fix\n\n" +
+		"    schema sql sqlite {\n        CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, note TEXT);\n    }\n\n" +
+		"    data sql sqlite {\n        " + dataSQL + "\n    }\n\n" +
+		"    verify sql sqlite violations {\n        SELECT id FROM orders WHERE note IS NULL;\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(migrationsDir, l5MigrationID, "migration.tei"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write violation migration: %v", err)
+	}
+}

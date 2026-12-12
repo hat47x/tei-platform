@@ -20,23 +20,26 @@ const (
 	MigrationLockTimeoutDuration = 5 * time.Second
 )
 
-// PrepareFunc evaluates the version against the history observed under the lock.
-type PrepareFunc func(ctx context.Context, tx *sql.Tx, history HistorySnapshot) error
+// DeclaredApplyPolicy carries consent for this invocation's one version.
+// Schema and history checks always run inside the lock.
+type DeclaredApplyPolicy struct {
+	AllowDestructive bool
+}
 
 // ApplyDeclaredStepsInLockedTransaction applies a declared migration in one
 // transaction that also takes the history table's advisory lock and re-reads
 // the history inside the lock (ADR-0049, decision 4).
 //
 // The order inside the transaction is the order the ADR fixes: the lock
-// timeout, then the lock, then the history re-read, then the caller's
-// preparation — the drift check a based-on carries — then the statements and
+// timeout, then the lock, then the history re-read, then the destructive-operation and drift checks,
+// then the statements and
 // the history record, then the commit. A concurrent apply of the same database
 // holds the lock until its transaction ends; this one waits up to the lock
 // timeout, and inside the lock it sees the history that apply wrote.
 //
 // When Commit fails, reconcile the version through a new connection.
 // A healthy connection in the pool says nothing about the original commit.
-func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, declarations []Definition, conn *sql.DB, dsn, expectedDatabase string, prepare PrepareFunc) error {
+func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, declarations []Definition, conn *sql.DB, dsn, expectedDatabase string, policy DeclaredApplyPolicy) error {
 	if strings.TrimSpace(definition.ID) == "" {
 		return fmt.Errorf("declared migration apply needs a migration ID")
 	}
@@ -60,7 +63,8 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 	}
 
 	// A direct caller must not be able to end the transaction through authored SQL.
-	if _, err := DestructiveStatements(environment.ProviderPostgres, definition.ID, steps); err != nil {
+	offending, err := DestructiveStatements(environment.ProviderPostgres, definition.ID, steps)
+	if err != nil {
 		return err
 	}
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -104,11 +108,9 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
-	if prepare != nil {
-		if err := prepare(ctx, tx, history); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
+	if err := checkDeclaredApplyPolicy(ctx, tx, definition, history, offending, policy); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	for i, step := range definition.Steps {
 		if step.SQL == nil {

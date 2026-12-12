@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"tei/internal/database/migration"
-	"tei/internal/database/providers/postgres"
 	"tei/internal/environment"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -106,53 +104,12 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	if err := conn.PingContext(context.Background()); err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, errors.New("connect: cannot reach the configured migration database")), 1)
 	}
-	// One transaction carries everything the ADR orders before the statements:
-	// the advisory lock serializes concurrent applies, the history re-read
-	// inside the lock is the authoritative record, the observation the based-on
-	// is checked against is taken inside the same transaction after the lock, and the statements plus the history record land with it
-	// (ADR-0049, decisions 3-4).
-	//
-	// The observation inside the transaction sees the database through the
-	// same introspection the plan's based-on came from.
-	instance := target.Instance
-	scopeRefused := errors.New("migration requires destructive consent")
 	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, loaded.World.Migrations, conn, target.DSN, config.Database,
-		func(ctx context.Context, tx *sql.Tx, historyInTx migration.HistorySnapshot) error {
-			// A preceding migration may have populated the database while we waited.
-			if len(offending) != 0 && !destructiveAllowedFor(cli.allowDestructive, definition.ID) {
-				empty, err := emptyTargetDatabase(ctx, tx, historyInTx)
-				if err != nil {
-					return err
-				}
-				if !empty {
-					return fmt.Errorf("%w: name this version with -allow-destructive %s:\n%s", scopeRefused, definition.ID, migration.DescribeDestructive(offending))
-				}
-			}
-			// The drift check: the observation is taken inside the transaction,
-			// after other cooperating applies have finished. A version
-			// that carries based-on is checked against it; one a person wrote by
-			// hand carries no observation, and every other check still applies
-			// (ADR-0049, decisions 3 and 6(a)).
-			if definition.BasedOnActualFingerprint != "" {
-				probe := postgres.Provider{Catalog: postgres.SQLCatalogReader{DB: tx}}
-				observed, err := probe.ObserveSchema(ctx, instance)
-				if err != nil {
-					return fmt.Errorf("observe the database before applying: %w", err)
-				}
-				fingerprint, err := migration.ObservationFingerprint(observed.Snapshot)
-				if err != nil {
-					return err
-				}
-				if fingerprint != definition.BasedOnActualFingerprint {
-					return fmt.Errorf("the database changed since version %s was planned: the version is based on %s and the database now is %s; refusing to run against a schema the plan did not see",
-						definition.ID, definition.BasedOnActualFingerprint, fingerprint)
-				}
-			}
-			return nil
-		})
-	if errors.Is(err, scopeRefused) || errors.Is(err, migration.ErrDeclarationRefused) {
+		migration.DeclaredApplyPolicy{AllowDestructive: destructiveAllowedFor(cli.allowDestructive, definition.ID)})
+	if errors.Is(err, migration.ErrDeclarationRefused) {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
 	}
+
 	if err != nil {
 		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, false, len(result.Statements)), 1)
 	}
