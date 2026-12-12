@@ -67,7 +67,7 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 		{"future-approval", "2026-04-01", "2026-04-01", "2026-03-31", "false"},
 		{"approval-after-start", "2026-04-02", "2026-04-01", "2026-05-01", "false"},
 		{"empty-evaluation", "2026-03-15", "2026-04-01", "", ""},
-	}{
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			record := Record{
 				"governance.exception.approved_on":  tt.approved,
