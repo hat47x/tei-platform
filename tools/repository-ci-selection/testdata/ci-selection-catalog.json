@@ -1,0 +1,1445 @@
+{
+  "schema": "tei.ci-selection-catalog/v0",
+  "testCount": 17507,
+  "selections": [
+    {
+      "workflow": "action-surface-real-cli.yml",
+      "pattern": "^TestActionSurfaceToBoundRequestWrongTarget$",
+      "tests": [
+        "TestActionSurfaceToBoundRequestWrongTarget"
+      ]
+    },
+    {
+      "workflow": "action-surface-real-cli.yml",
+      "pattern": "^TestProductInspectCLISelectedMarkdownRuleIsNotCapability$",
+      "tests": [
+        "TestProductInspectCLISelectedMarkdownRuleIsNotCapability"
+      ]
+    },
+    {
+      "workflow": "developer-context-coverage-characterization.yml",
+      "pattern": "Test(Discovery|Rerank|CollectionComparison|CollectionFactorial|QuestionRelative|ActualProbe|ActualRead|BlindProbe)",
+      "tests": [
+        "TestActualProbeD0VersusBoundedD1AndUnsupported",
+        "TestActualProbeWitnessMustBeReacquiredAfterSourceRevision",
+        "TestActualReadCC14IndividualDigestsDoNotProveJointCohort",
+        "TestActualReadCC14StableCohortIsOnlyFixtureQualified",
+        "TestActualReadCC15PathCheckIsNotFileOpenIdentity",
+        "TestActualReadCC15StableInRootFileRemainsReadable",
+        "TestBlindProbeAdditionalReadResolvesMissAtHigherCost",
+        "TestBlindProbeSameReportCompetingScopesOneReadBound",
+        "TestCollectionComparisonExhaustedReadBudgetCannotClaimAbsence",
+        "TestCollectionComparisonExtraReadBudgetPreservesDirectEvidence",
+        "TestCollectionComparisonIndependentDocBudgetRescuesExactMention",
+        "TestCollectionFactorialBudgetVersusSelectionPolicy",
+        "TestCollectionFactorialSelectionWithoutDocumentCannotCreateEvidence",
+        "TestDiscoveryAddingWeakCandidateCanEvictDirectEvidence",
+        "TestDiscoveryAdvertisesEveryModeAResponseCanCarry",
+        "TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion",
+        "TestDiscoveryArgumentValuesMatchImplementation",
+        "TestDiscoveryDocumentDirectoryMentionSharesCoarseBasis",
+        "TestDiscoveryModesAreAClosedAdvertisedSet",
+        "TestDiscoveryPositionIsAttemptLocalNotCandidateIdentity",
+        "TestDiscoveryProfileCC12GOOSSelection",
+        "TestDiscoveryProfileCC13BuildTagSelection",
+        "TestDiscoveryProfileCC16SelectionIsNotTestExecutionOrPass",
+        "TestDiscoveryProfileCC17CandidateChangeInvalidatesOldPass",
+        "TestDiscoveryProfileCC18UnreportedSourceDependencyChangesTestOutcome",
+        "TestDiscoveryProfileCC30RunFilterDoesNotQualifyRequiredNamedTest",
+        "TestDiscoverySameBytesSourceRenameChangesLexicalEvidence",
+        "TestDiscoveryScanBudgetMayHideRelatedDocument",
+        "TestDiscoverySchemaVersionMatchesTheActualResponse",
+        "TestDiscoverySchemaVersionMismatchIsDetected",
+        "TestDiscoverySchemaVersionsMatchActualResponses",
+        "TestDiscoverySuccessShapeMatchesTheResponseBody",
+        "TestDiscoveryTwelveTestsHideDocumentEvenIfDocumentIsAdded",
+        "TestDiscoveryUnreadableDocumentIsNotNoDocument",
+        "TestDiscoveryWriteFlagsMatchObservedFileEffects",
+        "TestQuestionRelativeSameCollectedCandidatesDifferentQuestions",
+        "TestQuestionRelativeSameReportDifferentHiddenWorlds",
+        "TestRerankAssignmentAccountingRetainsFailures",
+        "TestRerankChoicePriorityDiffersFromLargestProbability",
+        "TestRerankFailedRetryLeavesPriorModelChoiceOnReusedReport",
+        "TestRerankModelFailureDoesNotUndoLocalRequestDelivery",
+        "TestRerankQuestionC0BindsDifferentCandidatesAcrossAttempts",
+        "TestRerankQuestionContainsUntrustedCandidatePath",
+        "TestRerankReusedReportCarriesPreviousModelOutputIntoNextRequest"
+      ]
+    },
+    {
+      "workflow": "developer-context-coverage-characterization.yml",
+      "pattern": "^TestH3A0ActualTEIToSEIRecommendationResume$",
+      "tests": [
+        "TestH3A0ActualTEIToSEIRecommendationResume"
+      ]
+    },
+    {
+      "workflow": "plugin-registry-e1-local-handoff.yml",
+      "pattern": "^(TestRegistryE1ConsumerSubprocess|TestRegistryE1PublisherAndConsumerDifferentProcesses|TestRegistryE1HTTPConsumerChild|TestRegistryE1HTTPTransportToSeparateProcess|TestRegistryE1SignedHTTPNodeConsumer)$",
+      "tests": [
+        "TestRegistryE1ConsumerSubprocess",
+        "TestRegistryE1HTTPConsumerChild",
+        "TestRegistryE1HTTPTransportToSeparateProcess",
+        "TestRegistryE1PublisherAndConsumerDifferentProcesses",
+        "TestRegistryE1SignedHTTPNodeConsumer"
+      ]
+    },
+    {
+      "workflow": "rea-external-candidate-contract.yml",
+      "pattern": "^(TestRelationQuestion|TestREACandidatesCLI)",
+      "tests": [
+        "TestREACandidatesCLIDoesNotOverwriteSourceOrPreviousOutput",
+        "TestREACandidatesCLIRefusesInvalidEvidenceWithoutOutput",
+        "TestREACandidatesCLIRefusesUnobservedRelationBeforeWritingOutput",
+        "TestREACandidatesCLISelectsOneRelationWithoutInventingFunctionRead",
+        "TestREACandidatesCLIToTypedComparisonKeepsParallelRelationsUnpaired",
+        "TestRelationQuestionCannotPairUnselectedOrDuplicateEdgeIDs",
+        "TestRelationQuestionDoesNotInventMissingEndpointsOrUnknownCoverage",
+        "TestRelationQuestionPreservesProducerIdentityAndAllEndpointObservations",
+        "TestRelationQuestionRetainsAttemptAndSourceRevisionAcrossReusedEdgeID"
+      ]
+    },
+    {
+      "workflow": "rea-external-evidence-intake.yml",
+      "pattern": "TestReaEvidence|TestDiscoveryModes|TestCommandCatalogFlags|TestContractDocument",
+      "tests": [
+        "TestCommandCatalogFlagsMatchAcceptedFlags",
+        "TestContractDocumentCoversEveryAdvertisedCommand",
+        "TestContractDocumentNamesEveryCommandExecutionCode",
+        "TestContractDocumentNamesTheEffectUnknownOverride",
+        "TestDiscoveryModesAreAClosedAdvertisedSet",
+        "TestReaEvidenceCapturedReceiptDoesNotInventCandidates",
+        "TestReaEvidenceChecksTheRecordedPins",
+        "TestReaEvidenceDerivesARequestWithItsOwnDigest",
+        "TestReaEvidenceInspectsTheSavedView",
+        "TestReaEvidenceReceivesOneSavedEvidence",
+        "TestReaEvidenceRecordsTheToolAbsence",
+        "TestReaEvidenceRefusesASourceKindTheVersionDoesNotAccept",
+        "TestReaEvidenceRefusesTheEnvelopeAsTheEvidenceBody",
+        "TestReaEvidenceReportsAVersionMismatch",
+        "TestReaEvidenceReportsAnInterruptedView",
+        "TestReaEvidenceReportsMissingAndUnusableInput",
+        "TestReaEvidenceRequiresADeclaredVersion"
+      ]
+    },
+    {
+      "workflow": "tei-auth-security-postgres-ci.yml",
+      "pattern": "TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresDG12|TestPostgresDG13|TestPostgresDG14|TestPostgresPWF01|TestPostgresC5",
+      "tests": [
+        "TestPostgresC5ThroughOfflineToCredit",
+        "TestPostgresDG01DelegationRefusesAmplification",
+        "TestPostgresDG01bDelegationRefusesAnUnknownDelegator",
+        "TestPostgresDG02DelegationRefusesSelfDelegation",
+        "TestPostgresDG03DelegationRefusesAChain",
+        "TestPostgresDG04RevocationEndsTheDelegationAndKeepsItsHistory",
+        "TestPostgresDG05ARevokedDelegationFreesTheSlot",
+        "TestPostgresDG06RefusalsAreRecorded",
+        "TestPostgresDG07SelfApprovalIsRefusedEvenWithADelegation",
+        "TestPostgresDG07bOpenCaseRefusesAnUnknownApplicant",
+        "TestPostgresDG08DelegationTermIsAClosedIntervalOnFourBoundaries",
+        "TestPostgresDG09DelegationAmountCapBoundsTheDelegate",
+        "TestPostgresDG10DelegationCaseScopeDoesNotTravel",
+        "TestPostgresDG11SoDExcludesADecidedStagePerPolicy",
+        "TestPostgresDG11bWithoutSoDDeclarationTheSameActorMayDecideTwoStages",
+        "TestPostgresDG12TenantScopedDelegationDoesNotTravel",
+        "TestPostgresDG12bTenantScopedDelegationWorksInItsOwnTenant",
+        "TestPostgresDG12cRefusesAnEmptyTenantId",
+        "TestPostgresDG13RefusalAuditCarriesTheDeclaredScopes",
+        "TestPostgresDG13bRefusalAuditDistinguishesEmptyFromMissing",
+        "TestPostgresDG14DelegationAuditReadsThePrincipalTrail",
+        "TestPostgresDG14bRefusesAnEmptyPrincipal",
+        "TestPostgresPWF01ApprovalPinnedToQuoteDigest"
+      ]
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "pattern": "^TestBrowseListPageShowsTheRealRowsInARealBrowser$",
+      "tests": [
+        "TestBrowseListPageShowsTheRealRowsInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "pattern": "^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow$|^TestOrderedChainFiveDeepFeedsThroughOnRealRows$|^TestOrderedRingInsideAChainIsUndecidedOnRealRows$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestOrderedDecideOnValuesReadFromRealPostgres$|^TestFirstPolicyAnswersItsEarliestRowOnRealPostgres$|^TestNotAppliedDecisionIsReportedOnRealPostgresRows$|^TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$",
+      "tests": [
+        "TestABrowseReadDeclinesARuleAboutAnotherRelation",
+        "TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept",
+        "TestBrowseListReadIsNotNarrowedToOneCustomer",
+        "TestBrowsePatternReadsRealPostgresThroughTheProductCLI",
+        "TestBrowsePrintedCapacityNeverReservesMoreThanWasRead",
+        "TestBrowseReadDoesNotClaimAReader",
+        "TestBrowseReadHTMLIsReadableAtNarrowWidths",
+        "TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash",
+        "TestBrowseReadHTMLStatesTheCut",
+        "TestBrowseReadHTMLStaysQuietWhenNothingWasCut",
+        "TestBrowseReadTextStatesTheCut",
+        "TestBrowseReadTextStaysQuietWhenNothingWasCut",
+        "TestDecisionTableAnswersRealPostgresRows",
+        "TestFirstPolicyAnswersItsEarliestRowOnRealPostgres",
+        "TestHeaderDetailReadHTMLIsReadableAtNarrowWidths",
+        "TestNotAppliedDecisionIsReportedOnRealPostgresRows",
+        "TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows",
+        "TestOrderedChainFeedsThroughItsOwnOrderOnRealRows",
+        "TestOrderedChainFiveDeepFeedsThroughOnRealRows",
+        "TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow",
+        "TestOrderedDecideOnValuesReadFromRealPostgres",
+        "TestOrderedDecisionInACycleIsUndecidedOnRealRows",
+        "TestOrderedDecisionIsAppliedToSerializedRows",
+        "TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied",
+        "TestOrderedRingInsideAChainIsUndecidedOnRealRows",
+        "TestReadValuesReachTheMediaFromRealPostgres",
+        "TestTheDeclaredTemplateReceivesTheRealRows"
+      ]
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "pattern": "^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$",
+      "tests": [
+        "TestAGeneratedApplicationWithoutAReaderCarriesNoScreen",
+        "TestTheGeneratedScreenShowsItsAnswersInARealBrowser",
+        "TestTheGeneratedScreenShowsRealRowsAndAnswers"
+      ]
+    },
+    {
+      "workflow": "tei-composition-go-node-integration.yml",
+      "pattern": "^TestE(22|24|26|33|37)",
+      "tests": [
+        "TestE22NativeApplicationCandidateResolvesWithoutDomainCopy",
+        "TestE22NativeCandidateMissingOrDuplicateDeclarationsFailClosed",
+        "TestE22ResolvedCandidateCannotAuthorizeNativeCommit",
+        "TestE24MissingDeclaredInputTypeNeedsExplicitValidation",
+        "TestE24TypedDeclarationDoesNotReplaceApplicationPayloadDecoder",
+        "TestE24TypedNativeCandidateRetainsSourceAndShape",
+        "TestE26ExistingOrderWebSourceBaseline",
+        "TestE26NativeOverlayAuthoringBaseline",
+        "TestE26TypedNativeOverlayAddsStructureWithoutReplacingReceiver",
+        "TestE33AmbiguousAndCrossScopeProviderCannotBeSilentlyChosen",
+        "TestE33ChangedDeclarationInvalidatesOldReviewWithoutAcceptingPlugin",
+        "TestE33RealProjectGoLitPRDoesNotDeclareAcceptedProvider",
+        "TestE33SyntheticProviderStillNeedsIndependentContractEvidence",
+        "TestE33UntrustedLocatorCannotBecomeConformanceOrAuthority",
+        "TestE37AmbiguousProvidersRequireAnExplicitProjectDecision",
+        "TestE37CannotAccidentallyCrossProjectOrConflateScopedBatches",
+        "TestE37OneProjectOwnedGoLogicCanServeTwoIsolatedSelections",
+        "TestE37ProviderChangeInvalidatesOnlyAffectedProject",
+        "TestE37RealProjectGoAdviceDoesNotBecomeBusinessRejection"
+      ]
+    },
+    {
+      "workflow": "tei-composition-go-node-integration.yml",
+      "pattern": "^TestE15ActualGoImpactToE12ReadOnlyReview$",
+      "tests": [
+        "TestE15ActualGoImpactToE12ReadOnlyReview"
+      ]
+    },
+    {
+      "workflow": "tei-effect-fence-postgres-ci.yml",
+      "pattern": "^(TestOccurrenceMoveWithBothSetGuardsAndReceipt|TestParallelRosterOccurrencesReadByKey)$",
+      "tests": [
+        "TestOccurrenceMoveWithBothSetGuardsAndReceipt",
+        "TestParallelRosterOccurrencesReadByKey"
+      ]
+    },
+    {
+      "workflow": "tei-effect-fence-postgres-ci.yml",
+      "pattern": "^TestGeneratedScreenFormSubmitsInARealBrowser$",
+      "tests": [
+        "TestGeneratedScreenFormSubmitsInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-etl-quality-postgres-ci.yml",
+      "pattern": "^TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths$",
+      "tests": [
+        "TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths"
+      ]
+    },
+    {
+      "workflow": "tei-first-web-e1-ci.yml",
+      "pattern": "^TestActualFirstWebTargetCaptureAcrossApplications$",
+      "tests": [
+        "TestActualFirstWebTargetCaptureAcrossApplications"
+      ]
+    },
+    {
+      "workflow": "tei-go-builder-windows-qualification.yml",
+      "pattern": "^TestHistoricalProcessPluginRunnerEvidenceParity$",
+      "tests": [
+        "TestHistoricalProcessPluginRunnerEvidenceParity"
+      ]
+    },
+    {
+      "workflow": "tei-go-builder-windows-qualification.yml",
+      "pattern": "^TestHistoricalRuntimeEngineRunnerParity$",
+      "tests": [
+        "TestHistoricalRuntimeEngineRunnerParity"
+      ]
+    },
+    {
+      "workflow": "tei-go-builder-windows-qualification.yml",
+      "pattern": "^TestRealGoBuildPreExtractionRecipeParity$",
+      "tests": [
+        "TestRealGoBuildPreExtractionRecipeParity"
+      ]
+    },
+    {
+      "workflow": "tei-graphview-renderer-bridge-ci.yml",
+      "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$",
+      "tests": [
+        "TestTheRealBrowserDrawsEveryLayoutsPlacedPoints"
+      ]
+    },
+    {
+      "workflow": "tei-graphview-renderer-bridge-ci.yml",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$",
+      "tests": [
+        "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
+        "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
+        "TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout",
+        "TestTheTwoDeclarationShapesCarryTheSameFields",
+        "TestTheTwoDeclarationShapesReadTheSameDocument"
+      ]
+    },
+    {
+      "workflow": "tei-graphview-renderer-bridge-ci.yml",
+      "pattern": "^TestTheRendererKeepsEveryLayoutsCoordinates$|^TestTheRendererKeepsTheDeclaredGeoPoints$|^TestTheRendererKeepsTheDeclaredInstants$",
+      "tests": [
+        "TestTheRendererKeepsEveryLayoutsCoordinates",
+        "TestTheRendererKeepsTheDeclaredGeoPoints",
+        "TestTheRendererKeepsTheDeclaredInstants"
+      ]
+    },
+    {
+      "workflow": "tei-graphview-renderer-bridge-ci.yml",
+      "pattern": "^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$",
+      "tests": [
+        "TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer",
+        "TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder",
+        "TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer",
+        "TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement",
+        "TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput"
+      ]
+    },
+    {
+      "workflow": "tei-issue-design-dogfood.yml",
+      "pattern": "^TestRegenerateScenarioArgvAndStdinPlan$",
+      "tests": [
+        "TestRegenerateScenarioArgvAndStdinPlan"
+      ]
+    },
+    {
+      "workflow": "tei-local-cpu-reuse-real-inspect-e2e.yml",
+      "pattern": "^TestGoReference",
+      "tests": [
+        "TestGoReferenceActualCatalogBindingCannotSelectWrongCapability",
+        "TestGoReferenceActualCatalogHonorsRealDevelopmentBindingAndProductionGap",
+        "TestGoReferenceActualCatalogWithTestOnlyExplicitBindingResolves",
+        "TestGoReferenceCustomerQueryRoutesRemainApplicationLocal",
+        "TestGoReferenceExecutorNegativeBoundaries",
+        "TestGoReferenceExplicitExecutorBindingIsOnlySyntheticResolution",
+        "TestGoReferenceProductionDoesNotFallbackToDevelopmentExecutor",
+        "TestGoReferenceRealWorkspaceRejectsBadFakeBeforeOrAfterCall",
+        "TestGoReferenceRealWorkspaceRequiresExactRuntimeRegistry",
+        "TestGoReferenceRealWorkspaceTwoAppsExecuteOnlyInjectedFake"
+      ]
+    },
+    {
+      "workflow": "tei-md-parser-unbound-ci.yml",
+      "pattern": "^Test(RuleDeclarationIsNamedWhenMisplaced|UnknownSemanticMemberIsStillATypo)$",
+      "tests": [
+        "TestRuleDeclarationIsNamedWhenMisplaced",
+        "TestUnknownSemanticMemberIsStillATypo"
+      ]
+    },
+    {
+      "workflow": "tei-md-parser-unbound-ci.yml",
+      "pattern": "^TestWorkspace(TEIMarkdown|LegacyTEI)",
+      "tests": [
+        "TestWorkspaceLegacyTEIAndOrdinaryMarkdownRemainReadable",
+        "TestWorkspaceTEIMarkdownAndLegacyDuplicateCannotChooseSilently",
+        "TestWorkspaceTEIMarkdownOutsideDeclaredSourceRootIsNotAdmitted",
+        "TestWorkspaceTEIMarkdownUnboundIsExplicitlyRejected"
+      ]
+    },
+    {
+      "workflow": "tei-one-revision-capability.yml",
+      "pattern": "^TestValidManifestPublication",
+      "tests": [
+        "TestValidManifestPublicationFreshTwoMembersReadable",
+        "TestValidManifestPublicationMidwayR2FailureInvalidatesR1Reader",
+        "TestValidManifestPublicationR2SuccessDoesNotRetainPinnedR1Members"
+      ]
+    },
+    {
+      "workflow": "tei-operations-manual-postgres-ci.yml",
+      "pattern": "^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$",
+      "tests": [
+        "TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved"
+      ]
+    },
+    {
+      "workflow": "tei-org-case-mapping-bridge-ci.yml",
+      "pattern": "^TestOrgCaseExplicitPersistenceEnablesReadCandidateOnly$",
+      "tests": [
+        "TestOrgCaseExplicitPersistenceEnablesReadCandidateOnly"
+      ]
+    },
+    {
+      "workflow": "tei-org-case-mapping-bridge-ci.yml",
+      "pattern": "^TestOrgHeadless",
+      "tests": [
+        "TestOrgHeadlessAuthoringToOperations",
+        "TestOrgHeadlessCaseRelationDoesNotAuthorizeReadOrWrite",
+        "TestOrgHeadlessSemanticRelationChangeIsInvisibleToCurrentOperations",
+        "TestOrgHeadlessSeparateMembershipFromOccupancy",
+        "TestOrgHeadlessSourceABAReturnsToOriginalStateButNotHistory",
+        "TestOrgHeadlessSourceByteEditPreservesWorldButChangesModelRevision",
+        "TestOrgHeadlessSourcePathMoveChangesModelRevision",
+        "TestOrgHeadlessUndeclaredPluginRootDoesNotChangeSemanticOrOperations"
+      ]
+    },
+    {
+      "workflow": "tei-org-case-runplan-boundary.yml",
+      "pattern": "^TestOrgCaseRunPlan",
+      "tests": [
+        "TestOrgCaseRunPlanBlockedLaterStepRetainsEarlierToySideEffect",
+        "TestOrgCaseRunPlanDoesNotInferMissingHostGrantCheck",
+        "TestOrgCaseRunPlanObserverPresenceDoesNotProveAfterCommitEffect"
+      ]
+    },
+    {
+      "workflow": "tei-org-headless-native-ci.yml",
+      "pattern": "^TestOrgHeadless",
+      "tests": [
+        "TestOrgHeadlessAuthoringToOperations",
+        "TestOrgHeadlessCaseRelationDoesNotAuthorizeReadOrWrite",
+        "TestOrgHeadlessSemanticRelationChangeIsInvisibleToCurrentOperations",
+        "TestOrgHeadlessSeparateMembershipFromOccupancy",
+        "TestOrgHeadlessSourceABAReturnsToOriginalStateButNotHistory",
+        "TestOrgHeadlessSourceByteEditPreservesWorldButChangesModelRevision",
+        "TestOrgHeadlessSourcePathMoveChangesModelRevision",
+        "TestOrgHeadlessUndeclaredPluginRootDoesNotChangeSemanticOrOperations"
+      ]
+    },
+    {
+      "workflow": "tei-plugin-signature-real-pg-ci.yml",
+      "pattern": "^TestPluginSignaturePathHoldsAlongsideARealPostgresRead$",
+      "tests": [
+        "TestPluginSignaturePathHoldsAlongsideARealPostgresRead"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestCLIAppliesADeclaredEffectToRealPostgres|TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads|TestCheckRowsStatesTheDatabaseBoundItApplied|TestCheckRowsJudgesARelationsOwnRowsFromTheCli|TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck|TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase|TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows|TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings|TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint|TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor|TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement|TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction|TestDBMeasureCommandMeasuresBothFormsOnRealPostgres|TestDBCallablesListsExistingRoutinesOnRealPostgres|TestDBCallablesChecksDeclarationsAgainstRealPostgres|TestDBCallBindsTypedDateInputOnRealPostgres|TestDBCallBindsTypedDecimalInputOnRealPostgres|TestCallableRealizationReadsThroughTheProductViewPath|TestTheCollisionIsRefusedFromARealPostgresCatalog",
+      "tests": [
+        "TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement",
+        "TestCLIAppliesADeclaredEffectToRealPostgres",
+        "TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor",
+        "TestCallableRealizationReadsThroughTheProductViewPath",
+        "TestCheckRowsJudgesARelationsOwnRowsFromTheCli",
+        "TestCheckRowsStatesTheDatabaseBoundItApplied",
+        "TestDBCallBindsTypedDateInputOnRealPostgres",
+        "TestDBCallBindsTypedDecimalInputOnRealPostgres",
+        "TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction",
+        "TestDBCallablesChecksDeclarationsAgainstRealPostgres",
+        "TestDBCallablesListsExistingRoutinesOnRealPostgres",
+        "TestDBMeasureCommandMeasuresBothFormsOnRealPostgres",
+        "TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint",
+        "TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings",
+        "TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads",
+        "TestTheCollisionIsRefusedFromARealPostgresCatalog",
+        "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
+        "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
+        "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
+      "tests": [
+        "TestADeclarationEditedAfterItRanIsRefusedAsDivergence",
+        "TestAFailedDeclarationRecordsNothing",
+        "TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice",
+        "TestConnectionTargetSelectsBeforeReadingSecrets",
+        "TestConnectionTargetSiblingInstances",
+        "TestDatabaseReconcileReadsTheRecordFromTheDatabase",
+        "TestDatabaseReconcileRefusesBothHistorySources",
+        "TestDatabaseReconcileReportsAHistoryFromAnotherServer",
+        "TestDeclaredMigrationTransactionBoundary",
+        "TestDeclaredVerifyBeforeRecording",
+        "TestDeclaredVerifyLegacyHistory",
+        "TestMigrationStatementBoundaries"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestDeclaredInvalidCredentialIsPrivate|TestTheDeclaredMigrationIsAppliedFromTheWorkspace|TestADeclaredMigrationThatFailsChangesNothing|TestDeclaredMigrationRefusals",
+      "tests": [
+        "TestADeclaredMigrationThatFailsChangesNothing",
+        "TestDeclaredInvalidCredentialIsPrivate",
+        "TestDeclaredMigrationRefusals",
+        "TestTheDeclaredMigrationIsAppliedFromTheWorkspace"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON|TestTheMigrationRoleFromObservationToAppliedDeclaration|TestOnDeletePolicyIsEnforcedByRealPostgres",
+      "tests": [
+        "TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres",
+        "TestMigrationApplyRefusesAStalePlanAgainstRealPostgres",
+        "TestMigrationApplyRunsAPlanAgainstRealPostgres",
+        "TestOnDeletePolicyIsEnforcedByRealPostgres",
+        "TestTheMigrationRoleFromObservationToAppliedDeclaration",
+        "TestThePlanFileRoundTripsThroughJSON"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestOnDeletePolicyIsEnforcedByRealPostgres|TestTheObservedDeleteActionIsComparedAndChangedByARealPlan|TestTheObservedUpdateActionIsReportedAsUndeclared|TestTheObservedUpdateCascadeIsEnforced|TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres",
+      "tests": [
+        "TestOnDeletePolicyIsEnforcedByRealPostgres",
+        "TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres",
+        "TestTheObservedDeleteActionIsComparedAndChangedByARealPlan",
+        "TestTheObservedUpdateActionIsReportedAsUndeclared",
+        "TestTheObservedUpdateCascadeIsEnforced"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestPostgresDataExecutorAgainstIsolatedPostgres",
+      "tests": [
+        "TestPostgresDataExecutorAgainstIsolatedPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestPostgresReadRunnerAnswersTheRowsPostgreSQLReturned",
+      "tests": [
+        "TestPostgresReadRunnerAnswersTheRowsPostgreSQLReturned"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestPostgresSaveUnitAgainstIsolatedPostgres",
+      "tests": [
+        "TestPostgresSaveUnitAgainstIsolatedPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestScopedPostgres|TestScopedTenantPostgres",
+      "tests": [
+        "TestScopedPostgresAgainstIsolatedDatabase",
+        "TestScopedPostgresBindsTenantAsDataEvenWhenItLooksLikeSQL",
+        "TestScopedPostgresBindsTenantInsideSQLBeforeFilterOrderLimit",
+        "TestScopedPostgresBridgePreservesAuthorizationFailureClassification",
+        "TestScopedPostgresDefaultOrderRevealsUnpublishedOrderedAt",
+        "TestScopedPostgresDefaultOrderingHasStableTieBreaker",
+        "TestScopedPostgresPinsCanonicalColumnMappingBeforeSQL",
+        "TestScopedPostgresPreservesCanonicalDefaultOrder",
+        "TestScopedPostgresRefusesStaleAuthorityOrOutageWithoutSQL",
+        "TestScopedPostgresRefusesTypedNilTenantAuthority",
+        "TestScopedPostgresRejectsInvalidPlansBeforeDatabaseAccess",
+        "TestScopedPostgresRejectsModifiedNativeSQL",
+        "TestScopedTenantPostgresAgainstIsolatedDatabase",
+        "TestScopedTenantPostgresDefaultOrderRevealsUnpublishedOrderedAt"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestStandardCRUDUpdateAgainstIsolatedPostgres",
+      "tests": [
+        "TestStandardCRUDUpdateAgainstIsolatedPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestStorePersistsStagesAcrossReconnect|TestRowLockBlocksASecondWriter|TestTwoProcessesCannotBothDispatch|TestTwoProcessesCannotBothTakeOver",
+      "tests": [
+        "TestRowLockBlocksASecondWriter",
+        "TestStorePersistsStagesAcrossReconnect",
+        "TestTwoProcessesCannotBothDispatch",
+        "TestTwoProcessesCannotBothTakeOver"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase",
+      "tests": [
+        "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
+        "TestTheGeneratedApplicationReadsRealRows",
+        "TestTheGeneratedApplicationRefusesAMissingRequiredInput",
+        "TestTheGeneratedApplicationRefusesAnotherDatabase",
+        "TestTheGeneratedApplicationRefusesWithoutAConnectionString",
+        "TestTheGeneratedServerReadsRealRowsOverHTTP",
+        "TestTheGeneratedServerWithoutAReaderOffersNoRead"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths",
+      "tests": [
+        "TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "TestTheReaderLoopFromListingToRealHTTP",
+      "tests": [
+        "TestTheReaderLoopFromListingToRealHTTP"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^(TestOrgAxisAsOf(ActualPostgres|RevisionKeyCandidate|BitemporalRectangleCandidate|ExclusionConstraintCandidate|TwoWriterExclusionCandidate)OptIn|TestOrgC1AbstractUnitReadPathUsesStableSemanticIDs)$",
+      "tests": [
+        "TestOrgAxisAsOfActualPostgresOptIn",
+        "TestOrgAxisAsOfBitemporalRectangleCandidateOptIn",
+        "TestOrgAxisAsOfExclusionConstraintCandidateOptIn",
+        "TestOrgAxisAsOfRevisionKeyCandidateOptIn",
+        "TestOrgAxisAsOfTwoWriterExclusionCandidateOptIn",
+        "TestOrgC1AbstractUnitReadPathUsesStableSemanticIDs"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^Test(R[1-6]|B[1-3]|F[3-4])",
+      "tests": [
+        "TestB1ADirectEngineCallReturnsTheRecordsWithATypedNilSink",
+        "TestB1AgainstRealPostgres",
+        "TestB1AnOrdinaryNilSinkIsStillRefusedAndAValidSinkStillStores",
+        "TestB1BinaryRejectsBeforeDatabaseAndDetectsStale",
+        "TestB1ComposeRefusesATypedNilSink",
+        "TestB1DeclaredInputTypeIsTheAuthority",
+        "TestB1Deterministic",
+        "TestB1ExecutorRefusesATypedNilSink",
+        "TestB1HookwrapRefusesATypedNilSink",
+        "TestB1MatchesHandWiredReference",
+        "TestB1MissingIsNotZero",
+        "TestB1NoForeignCode",
+        "TestB1OmissionsListed",
+        "TestB1SourceSensitivity",
+        "TestB1TargetCapability",
+        "TestB1WrapInvokerRefusesATypedNilSink",
+        "TestB2ADirectlyConstructedHookWrapCannotBypassTheChecks",
+        "TestB2ATransactionThatReturnsANilContextIsNotReportedAsBound",
+        "TestB2AValidDirectlyConstructedHookWrapStillRuns",
+        "TestB2AValidWrappedTransactionStillRuns",
+        "TestB2HoldoutIndependence",
+        "TestB2TheEngineRefusesATransactionHidByTheWrapper",
+        "TestB2UnitOfWorkBeginRefusesMissingAndNilTransactions",
+        "TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard",
+        "TestF3AGuardRefusalBeforeBeginObservesZeroBeginCommitAndRollback",
+        "TestF3TheWrapperDefenseReturnsAnErrorInsteadOfPanickingOnANilTransaction",
+        "TestF4ARequiredRecordPlanWithAUsableSinkRunsTheCallingBodyOnce",
+        "TestF4RunWithCallerRefusesADirectlyConstructedAdapterWithATypedNilBody",
+        "TestF4RunWithCallerRefusesAPlanWithAnAuthorizationContribution",
+        "TestF4RunWithCallerRefusesARequiredRecordWithATypedNilSink",
+        "TestR1ComposeRefusesAPlanWithAnAuthorizationContribution",
+        "TestR2ARequiredRecordWithASinkStillRuns",
+        "TestR2ARequiredRecordWithoutASinkIsRefusedByEveryCommandComposition",
+        "TestR2B1CLIRejectsAbsentAndNullDeclaredFields",
+        "TestR2B1DecodeRejectsAbsentAndNullDeclaredFields",
+        "TestR2B3ConcernIdentityRequiresAllFourFields",
+        "TestR3AnAdapterFailureKeepsItsEffectUncertainty",
+        "TestR3AnAdapterFailureThatIsClassifiedStillKeepsLookupFirst",
+        "TestR3AnOptionalObserverWithUnclassifiedFailureAndUnknownDeliveryStops",
+        "TestR4ATypedNilWrappedExecutorIsRefused",
+        "TestR4BeginThatReturnsATypedNilTransactionIsRefused",
+        "TestR4BeginThatReturnsNoTransactionIsRefusedBeforeTheOperation",
+        "TestR4GuardRefusesATypedNilAdapter",
+        "TestR4NewRefusesATypedNilHookBody",
+        "TestR4ResolveRefusesATypedNilHandler",
+        "TestR4TheCallingHookBodyAlsoReceivesTheTransactionContext",
+        "TestR4TheHookBodyReceivesTheDeclaredTransactionContext",
+        "TestR5ANonEmptyPlanWithNoOperationReturnsEveryNotReachedRecord",
+        "TestR6AnUncertainBusinessRejectionFromARequiredObserverIsStillTechnical",
+        "TestR6AnUncertainBusinessRejectionFromAnOptionalObserverIsStillTechnical",
+        "TestR6TheEngineRecordsHandlerSuppliedMessagesWithoutRedaction"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$",
+      "tests": [
+        "TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead",
+        "TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead",
+        "TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders",
+        "TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders",
+        "TestD1TheSameRequirementAnswersTheSameOnPostgreSQL"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestCrossDBConstraintClassificationAgrees$",
+      "tests": [
+        "TestCrossDBConstraintClassificationAgrees"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$",
+      "tests": [
+        "TestApplyDataStepsBackfillsAndVerifiesRealRows",
+        "TestApplyDataStepsStopsOnRealExecutionError",
+        "TestApplyDataStepsVerifyFailureOnRealRows",
+        "TestDeclaredApplyBoundaryEnforcesDriftAndConsent",
+        "TestDeclaredCommitReplyLost",
+        "TestDeclaredWrongDatabase",
+        "TestReverseEngineeringReadsRealPostgresColumns"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestTheDayNotAfterImplementationsDecideRealPostgresRows$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestTextExistentialDualsDecideRealPostgresRows$|^TestAnExistentialRuleDecidesAPartlyReadRelation$|^TestTruthExistentialDualsDecidePartialReadsFromPostgres$|^TestTextExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecidePartialReadsFromPostgres$|^TestDayExistentialDualsDecidePartialReadsFromPostgres$|^TestNumberSomeNegativeDecidesPartialReadsFromPostgres$|^TestANoOverlapRuleIsDecidedFromRealPostgresRows$|^TestANoOverlapRuleOnAPartlyReadRelation$|^TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows$|^TestAPeriodRuleWithGroupByComparesWithinOneGroup$|^TestANoOverlapRuleReportsAnUnknownGroupKey$|^TestANoOverlapRuleReportsARowThatStatesNoPeriod$|^TestANoOverlapRuleReportsAnUnreadGroupKey$|^TestANoOverlapRuleReportsAnUnreadPeriodEnd$|^TestARequiredIfRuleIsDecidedFromRealPostgresRows$|^TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead$|^TestACoversSomeBindingIsReportedPartialAndDecidesRows$|^TestALimitedQueryIsPartialAndKeepsFewerRows$|^TestALimitThatKeepsBothRowsStillReadsPartly$|^TestQueryShapesThatMayDropARowArePartialOnRealRows$|^TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey$|^TestNoAuthoringSpellingDeclaresANullableInput$|^TestAQueryReadingAnotherTableIsAPartialRead$|^TestNumberExistentialDualsDecideRealPostgresRows$|^TestNumberExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecideRealPostgresRows$|^TestTruthExistentialDualsDecideRealPostgresRows$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows$|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$|^TestEnvironmentDateInputReadsRealPostgresRows$|^TestACoverageClaimNeedsTheDeclaredColumnsInTheTable$|^TestPresenceAbsencePredicatesReadRealPostgres$|^TestTypedValuePredicatesReadRealPostgres$|^TestTheReferenceTypedPredicatesDecideRealPostgresRows$|^TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres$|^TestTheReferenceTruthPredicateDecidesRealPostgresRows$|^TestTheReferenceRowSetTruthAndAnyPredicatesDecideRealPostgres$|^TestTheAtLeastImplementationsDecideRealPostgresRows$|^TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres$|^TestATruthStoredAsABooleanColumnDecidesRealPostgresRows$|^TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres$|^TestAPlainTableCanBeCalledComplete$|^TestACoverageClaimIsWithheldForAView$|^TestACoverageClaimIsWithheldForATableWithInheritedRows$|^TestExistentialPresenceRulesDecidePartialReadsFromPostgres$|^TestAnInvertedRangeIsAnEvaluationErrorFromPostgres$|^TestAMissingSQLRealizationStopsTheReadAtExecution$|^TestADuplicateSQLRealizationIsRefusedAtLoad$|^TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead$|^TestAQueryThatComparesAnotherColumnIsAPartialRead$|^TestACoversStatementAboutAnotherRelationIsRefusedAtValidate$|^TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified$|^TestARequiredIfRuleIsUndecidedWhenTheRequiredAttributeWasNotRead$|^TestAQueryThatComparesTooManyColumnsIsAPartialRead$|^TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage$|^TestASecondRelationStorageBlockIsRefusedAtLoad$|^TestAStorageEntryWithNoComponentsIsRefusedAtParse$|^TestAMissingStorageDeclarationIsAPartialRead$|^TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule$|^TestATextAtMostLengthRuleIsAnsweredFromRealPostgresRows$|^TestTheFixedCandidateFixtureAnswersRealPostgresRows$",
+      "tests": [
+        "TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead",
+        "TestACoverageClaimIsWithheldForATableWithInheritedRows",
+        "TestACoverageClaimIsWithheldForAView",
+        "TestACoverageClaimNeedsTheDeclaredColumnsInTheTable",
+        "TestACoversSomeBindingIsReportedPartialAndDecidesRows",
+        "TestACoversStatementAboutAnotherRelationIsRefusedAtValidate",
+        "TestACrossSourceAssignmentIsReadByTheEvaluator",
+        "TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn",
+        "TestADayRuleDecidesRealPostgresRows",
+        "TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
+        "TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage",
+        "TestADuplicateSQLRealizationIsRefusedAtLoad",
+        "TestALimitThatKeepsBothRowsStillReadsPartly",
+        "TestALimitedQueryIsPartialAndKeepsFewerRows",
+        "TestAMissingSQLRealizationStopsTheReadAtExecution",
+        "TestAMissingStorageDeclarationIsAPartialRead",
+        "TestANoOverlapRuleIsDecidedFromRealPostgresRows",
+        "TestANoOverlapRuleOnAPartlyReadRelation",
+        "TestANoOverlapRuleReportsARowThatStatesNoPeriod",
+        "TestANoOverlapRuleReportsAnUnknownGroupKey",
+        "TestANoOverlapRuleReportsAnUnreadGroupKey",
+        "TestANoOverlapRuleReportsAnUnreadPeriodEnd",
+        "TestAPeriodRuleWithGroupByComparesWithinOneGroup",
+        "TestAPlainTableCanBeCalledComplete",
+        "TestAPresenceRuleIsAnsweredPerRowFromPostgres",
+        "TestAQueryReadingAnotherTableIsAPartialRead",
+        "TestAQueryThatComparesAnotherColumnIsAPartialRead",
+        "TestAQueryThatComparesTooManyColumnsIsAPartialRead",
+        "TestAReferenceCalendarDayColumnDecidesRealPostgresRows",
+        "TestARequiredIfRuleIsDecidedFromRealPostgresRows",
+        "TestARequiredIfRuleIsUndecidedWhenTheRequiredAttributeWasNotRead",
+        "TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead",
+        "TestARowScopedDateAbsentMappingDecidesRealPostgresRows",
+        "TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows",
+        "TestARowScopedPresenceRuleDecidesRealPostgresRows",
+        "TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows",
+        "TestARowScopedRuleOverAnEmptyRelationIsSatisfied",
+        "TestARowScopedTruthRuleDecidesRealPostgresRows",
+        "TestARowScopedTypedAbsentMappingDecidesRealPostgresRows",
+        "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
+        "TestASecondRelationStorageBlockIsRefusedAtLoad",
+        "TestAStorageEntryWithNoComponentsIsRefusedAtParse",
+        "TestATextAndTruthAbsentMappingDecidesRealPostgresRows",
+        "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
+        "TestATextAtMostLengthRuleIsAnsweredFromRealPostgresRows",
+        "TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows",
+        "TestATruthStoredAsABooleanColumnDecidesRealPostgresRows",
+        "TestATypedAbsentMappingDecidesRealPostgresRows",
+        "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
+        "TestATypedRowRuleIsAnsweredPerRelationFromPostgres",
+        "TestATypedRowRuleOverAnEmptyOrAbsentRelation",
+        "TestATypedRuleDecidesRealPostgresRows",
+        "TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey",
+        "TestAbsentPriceIsReadAsZeroOnTheProductPath",
+        "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
+        "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
+        "TestAnEveryWithinRowRuleIsAnsweredFromPostgres",
+        "TestAnExistentialRuleDecidesAPartlyReadRelation",
+        "TestAnInvertedRangeIsAnEvaluationErrorFromPostgres",
+        "TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows",
+        "TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows",
+        "TestAnyExistentialDualsDecidePartialReadsFromPostgres",
+        "TestAnyExistentialDualsDecideRealPostgresRows",
+        "TestDayExistentialDualsDecidePartialReadsFromPostgres",
+        "TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack",
+        "TestDesiredSchemaSQLCreatesTheTableTheReadNeeds",
+        "TestDestinationOrderChangeReadViaCLIFromPostgres",
+        "TestEnvironmentDateInputReadsRealPostgresRows",
+        "TestEnvironmentReportsWhetherTheDeclarationWasChecked",
+        "TestExistentialPresenceRulesDecidePartialReadsFromPostgres",
+        "TestIndependentWarehouseDataFormThroughProductView",
+        "TestNoAuthoringSpellingDeclaresANullableInput",
+        "TestNumberExistentialDualsDecidePartialReadsFromPostgres",
+        "TestNumberExistentialDualsDecideRealPostgresRows",
+        "TestNumberSomeNegativeDecidesPartialReadsFromPostgres",
+        "TestPresenceAbsencePredicatesReadRealPostgres",
+        "TestQueryShapesThatMayDropARowArePartialOnRealRows",
+        "TestRowScopedRuleDecidedFromPostgresRows",
+        "TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres",
+        "TestTextExistentialDualsDecidePartialReadsFromPostgres",
+        "TestTextExistentialDualsDecideRealPostgresRows",
+        "TestTheAtLeastImplementationsDecideRealPostgresRows",
+        "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
+        "TestTheFixedCandidateFixtureAnswersRealPostgresRows",
+        "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
+        "TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres",
+        "TestTheReferenceRowSetTruthAndAnyPredicatesDecideRealPostgres",
+        "TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres",
+        "TestTheReferenceTruthPredicateDecidesRealPostgresRows",
+        "TestTheReferenceTypedPredicatesDecideRealPostgresRows",
+        "TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule",
+        "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
+        "TestTruthExistentialDualsDecidePartialReadsFromPostgres",
+        "TestTruthExistentialDualsDecideRealPostgresRows",
+        "TestTypedValuePredicatesReadRealPostgres",
+        "TestWithinOperatorDecidesRealPostgresRows"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestFirstChangeWalkthroughWebUsesEditedWorkspace$|^TestFirstChangeGuideExecutesLiteralRuleEdit$|^TestFirstChangeGuideSetupFailsClosed$|^TestFirstChangeGuideSQLSetupIsAtomicInPostgres$",
+      "tests": [
+        "TestFirstChangeGuideExecutesLiteralRuleEdit",
+        "TestFirstChangeGuideSQLSetupIsAtomicInPostgres",
+        "TestFirstChangeGuideSetupFailsClosed",
+        "TestFirstChangeWalkthroughWebUsesEditedWorkspace"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$",
+      "tests": [
+        "TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead",
+        "TestMultipleInputOperatorDataRangeIsAnEvaluationError",
+        "TestMultipleInputOperatorDecidesRealPostgresRows",
+        "TestMultipleInputOperatorWithoutASelectionIsRefused",
+        "TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestObserveAcquisitionLocksBeforeObserving$",
+      "tests": [
+        "TestObserveAcquisitionLocksBeforeObserving"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestObservedDecimalWidthMatchesTheDeclaredWidth$",
+      "tests": [
+        "TestObservedDecimalWidthMatchesTheDeclaredWidth"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestPG",
+      "tests": [
+        "TestPGAbaReapplyAfterRestoreWithNewIdempotencyKey",
+        "TestPGCommitAcknowledgementLossOverSocket",
+        "TestPGConflictIsABusinessResultAndKeepsTheFirstUpdate",
+        "TestPGDeniedAndInvalidDoNotClaimTheIdempotencyKey",
+        "TestPGDigestComparisonIsRefused",
+        "TestPGHelperProcess",
+        "TestPGIdempotencyKeyWithAnotherExpectationIsRejectedNotReplayed",
+        "TestPGIdempotentReplayDoesNotApplyTwice",
+        "TestPGMissingRecordIsDistinctFromConflict",
+        "TestPGOV01ResolutionStopsAndRevocationRefusesUse",
+        "TestPGReadCommittedCASNeedsNoRetry",
+        "TestPGRepeatableReadReadThenWriteFailsSerialization",
+        "TestPGRestartLosesStageButReceiptStopsSameKeyReapply",
+        "TestPGRunIsRecordedAndReproducedWithoutRawValues",
+        "TestPGRuntimeStageUnknownTakeoverEndToEnd",
+        "TestPGTwoConnectionsApplyExactlyOneUpdate"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestPostgres",
+      "tests": [
+        "TestPostgresAuthorityLockFunctionMissingFailsClosed",
+        "TestPostgresBeginTransaction",
+        "TestPostgresBrowseFailureDoesNotLeakConnectionDetail",
+        "TestPostgresBrowseSelectsTheOrderThatTheCommandSubmits",
+        "TestPostgresC5ThroughOfflineToCredit",
+        "TestPostgresCanStore",
+        "TestPostgresCommandLifecycleEndToEnd",
+        "TestPostgresCommandObservesACommittedReceiptByLookup",
+        "TestPostgresCommandObservesTheStoredResource",
+        "TestPostgresCommandOperationIdentityRejectsDifferentPayload",
+        "TestPostgresCommitErrorRemainsUncertain",
+        "TestPostgresCommitReplayAndRestartLookup",
+        "TestPostgresConcurrentRevokeAndCommitLinearize",
+        "TestPostgresConnectionErrorDoesNotExposeCredentialBearingDriverError",
+        "TestPostgresConstraintDetection",
+        "TestPostgresConstraintDetectionIntegration",
+        "TestPostgresDG01DelegationRefusesAmplification",
+        "TestPostgresDG01bDelegationRefusesAnUnknownDelegator",
+        "TestPostgresDG02DelegationRefusesSelfDelegation",
+        "TestPostgresDG03DelegationRefusesAChain",
+        "TestPostgresDG04RevocationEndsTheDelegationAndKeepsItsHistory",
+        "TestPostgresDG05ARevokedDelegationFreesTheSlot",
+        "TestPostgresDG06RefusalsAreRecorded",
+        "TestPostgresDG07SelfApprovalIsRefusedEvenWithADelegation",
+        "TestPostgresDG07bOpenCaseRefusesAnUnknownApplicant",
+        "TestPostgresDG08DelegationTermIsAClosedIntervalOnFourBoundaries",
+        "TestPostgresDG09DelegationAmountCapBoundsTheDelegate",
+        "TestPostgresDG10DelegationCaseScopeDoesNotTravel",
+        "TestPostgresDG11SoDExcludesADecidedStagePerPolicy",
+        "TestPostgresDG11bWithoutSoDDeclarationTheSameActorMayDecideTwoStages",
+        "TestPostgresDG12TenantScopedDelegationDoesNotTravel",
+        "TestPostgresDG12bTenantScopedDelegationWorksInItsOwnTenant",
+        "TestPostgresDG12cRefusesAnEmptyTenantId",
+        "TestPostgresDG13RefusalAuditCarriesTheDeclaredScopes",
+        "TestPostgresDG13bRefusalAuditDistinguishesEmptyFromMissing",
+        "TestPostgresDG14DelegationAuditReadsThePrincipalTrail",
+        "TestPostgresDG14bRefusesAnEmptyPrincipal",
+        "TestPostgresDataExecutorAgainstIsolatedPostgres",
+        "TestPostgresDelete",
+        "TestPostgresEvidenceAgainstEphemeralDatabase",
+        "TestPostgresExpressionCarriesProviderNormalizedProvenance",
+        "TestPostgresInsert",
+        "TestPostgresIntegration",
+        "TestPostgresKeepsItsDeclaredNamespace",
+        "TestPostgresLifecycleObserveFailureAfterCommitStaysInDoubt",
+        "TestPostgresLoadRequiresARuleID",
+        "TestPostgresOrderDataRealizationChain",
+        "TestPostgresOrderSubmitDeniedBeforeEffectLeavesRowUntouched",
+        "TestPostgresOrderSubmitDoesNotReportObservedWhenReadFailsAfterCommit",
+        "TestPostgresOrderSubmitRejectsAlreadySubmittedOrderWithoutChangingState",
+        "TestPostgresOrderSubmitWritesRealRowAndIsReadByAnotherProcess",
+        "TestPostgresPB2C01MemberProjectionAndOwnership",
+        "TestPostgresPB2C02SurgeIsolation",
+        "TestPostgresPCALC01TaxPathsAndReissue",
+        "TestPostgresPDB01StockCacheReorderedUpdate",
+        "TestPostgresPDB02InventoryStopBoundedAndResolved",
+        "TestPostgresPINT01FixedLengthImportAndRejections",
+        "TestPostgresPINT02FileAndMessageOneEvent",
+        "TestPostgresPINT03FieldOwnersAndCodeMap",
+        "TestPostgresPJOB01KillRestartDoubleAndAfterComplete",
+        "TestPostgresPMIG01ResumeAfterKillsAndDetectOneYen",
+        "TestPostgresPMIG02ChangeFeedNoLossNoDuplicate",
+        "TestPostgresPMIG03ContractUsesObservedWrites",
+        "TestPostgresPMIG03ExpandWithOldWritersContractRefused",
+        "TestPostgresPMIX02OfflineSyncConflictAndReprice",
+        "TestPostgresPMIX03OldGenerationTerminal",
+        "TestPostgresPOPS01FencingAfterTakeoverWithClockSkew",
+        "TestPostgresPOPS02RevocationAcrossUnits",
+        "TestPostgresPTIME01OnlineWritesDuringCloseAndBoundary",
+        "TestPostgresPTIME02PTIME03RedBlackAndBitemporalPrice",
+        "TestPostgresPTIME04LateAndReorderedEvents",
+        "TestPostgresPTIME05CalendarRevisionImpact",
+        "TestPostgresPTX01KillAroundDelivery",
+        "TestPostgresPTX02BillingTimeoutResendAppliedOnce",
+        "TestPostgresPTX02CreditUnknownOutcome",
+        "TestPostgresPTX02RuntimeLostArrivalUnconfirmed",
+        "TestPostgresPTX02RuntimeUnknownStaysUnresolved",
+        "TestPostgresPTX03CompensationConverges",
+        "TestPostgresPTX03ShortageConvergesBothOrCompensated",
+        "TestPostgresPWF01ApprovalPinnedToQuoteDigest",
+        "TestPostgresPWF02PolicyRevisionAndMigration",
+        "TestPostgresPhysicalCoverageRejectsUnqualifiedMappings",
+        "TestPostgresPhysicalType",
+        "TestPostgresPlaceholderStyle",
+        "TestPostgresPlanChangedRejectedBeforeObservation",
+        "TestPostgresProviderAdvertisesWorkbenchCapabilities",
+        "TestPostgresProviderIntrospectsPhysicalSchema",
+        "TestPostgresProviderPreservesAdvancedIndexMetadata",
+        "TestPostgresReadRunnerAnswersTheRowsPostgreSQLReturned",
+        "TestPostgresReadRunnerFailsClosedWhenTheDatabaseIsUnreachable",
+        "TestPostgresReadRunnerRefusesUnrelatedExecutorBindingBeforeBrowse",
+        "TestPostgresReadRunnerRequiresADeclaredExecutorBinding",
+        "TestPostgresReadRunnerRequiresAnExplicitConnection",
+        "TestPostgresReadRunnerServesBrowseFromTheSameDatabase",
+        "TestPostgresReadRunnerServesBrowseWhenTheTableExists",
+        "TestPostgresRecorderFailureAfterCommitIsUnknownAndRecoverableByReceipt",
+        "TestPostgresRefusesAForeignFirstWrite",
+        "TestPostgresRefusesANegativeCounter",
+        "TestPostgresRefusesAStaleVersion",
+        "TestPostgresRelationalRoundTrip",
+        "TestPostgresReservesAcrossReopen",
+        "TestPostgresResourceCASAndReceiptRollback",
+        "TestPostgresRevocationAfterCommitHidesReceipt",
+        "TestPostgresRoleRevocationPreventsCommitAndReceipt",
+        "TestPostgresSameOperationDifferentRequestIsConflict",
+        "TestPostgresSaveUnitAgainstIsolatedPostgres",
+        "TestPostgresSchemaConfigurationRejectsUnsafeNames",
+        "TestPostgresSecretEnvironmentHelper",
+        "TestPostgresSecretFileEnvironmentIsolatedInActualChildProcess",
+        "TestPostgresSelect",
+        "TestPostgresStage2LeaseFailureFailsCall",
+        "TestPostgresStoreAcceptsTheFixtureMapping",
+        "TestPostgresStoreClassifiesALocalisedMessageWithoutSQLSTATE",
+        "TestPostgresStoreClassifiesALocalisedUniqueViolationBySQLSTATE",
+        "TestPostgresStoreClassifiesAWriteRefusal",
+        "TestPostgresStoreKeepsANonUniqueSQLSTATEAsATechnicalFailure",
+        "TestPostgresStoreNamesTheMissingConstructorArgument",
+        "TestPostgresStoreRefusesAChangeItCannotApply",
+        "TestPostgresStoreRefusesAChangeWithNoKey",
+        "TestPostgresStoreRefusesAConflictingKeyValue",
+        "TestPostgresStoreRefusesADuplicateKeyLabel",
+        "TestPostgresStoreRefusesADuplicateMapping",
+        "TestPostgresStoreRefusesAForeignTransaction",
+        "TestPostgresStoreRefusesAKeyPartThatIsNotAStoredColumn",
+        "TestPostgresStoreRefusesAMalformedKey",
+        "TestPostgresStoreRefusesAMappingWithNoColumns",
+        "TestPostgresStoreRefusesAMappingWithNoData",
+        "TestPostgresStoreRefusesAValueTheColumnCannotCarry",
+        "TestPostgresStoreRefusesAnEmptyChange",
+        "TestPostgresStoreRefusesAnEmptyKeyLabel",
+        "TestPostgresStoreRefusesAnUnresolvableField",
+        "TestPostgresStoreRefusesAnUnsafeColumnName",
+        "TestPostgresStoreRefusesAnUnsafeTableName",
+        "TestPostgresStoreRefusesAnUnusableKeyBinding",
+        "TestPostgresStoreRefusesAnUnusableMapping",
+        "TestPostgresStoreRefusesMissingDatabase",
+        "TestPostgresStoreRefusesMissingWorld",
+        "TestPostgresStoreRefusesNoMapping",
+        "TestPostgresStoreRefusesTwoMappingsForOneData",
+        "TestPostgresStoreReportsAFailedRead",
+        "TestPostgresStoreStartsAtZero",
+        "TestPostgresStoreStateRefusals",
+        "TestPostgresThroughHostTakeover",
+        "TestPostgresThroughSlice1",
+        "TestPostgresThroughSlice2",
+        "TestPostgresThroughStep6",
+        "TestPostgresThroughSteps1To6",
+        "TestPostgresTypeMapping",
+        "TestPostgresUpdate",
+        "TestPostgresUpdateNamesADriverThatCannotCountRows",
+        "TestPostgresWriterCannotMutateAuthority"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestReadDeclaredReferenceAgainstRealPostgres$|^TestReadRelationStorageAgainstRealPostgres$|^TestReadTEIDeclaredTableAgainstRealPostgres$",
+      "tests": [
+        "TestReadDeclaredReferenceAgainstRealPostgres",
+        "TestReadRelationStorageAgainstRealPostgres",
+        "TestReadTEIDeclaredTableAgainstRealPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestReadRowsAgainstRealPostgres$|^TestReadRowsStatesWhetherItSawEveryRow$",
+      "tests": [
+        "TestReadRowsAgainstRealPostgres",
+        "TestReadRowsStatesWhetherItSawEveryRow"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestSecondChangeGuideRewritesTheRuleEndToEnd$",
+      "tests": [
+        "TestSecondChangeGuideRewritesTheRuleEndToEnd"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestServeReadFromDB",
+      "tests": [
+        "TestServeReadFromDBRefusesAHostSuppliedDatabase",
+        "TestServeReadFromDBRequiresTheEnvironmentDSN",
+        "TestServeReadFromDBUnusableDoesNotLeakTheDSN"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestShippedWebPageShowsRealPostgresRowAnswers$|^TestFirstWebAcceptsARuleChangeEndToEnd$|^TestFirstChangeGuideRunsEndToEnd$",
+      "tests": [
+        "TestFirstChangeGuideRunsEndToEnd",
+        "TestFirstWebAcceptsARuleChangeEndToEnd",
+        "TestShippedWebPageShowsRealPostgresRowAnswers"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$",
+      "tests": [
+        "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
+        "TestTheAdapterWritesAgainstRealPostgres",
+        "TestTheReferenceCreatePathRunsAgainstRealPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestTheCapstoneCommitsAllConcernsOnARealTransaction$|^TestTheCapstoneWritesNoRowWhenAuthenticationRefuses$|^TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored$",
+      "tests": [
+        "TestTheCapstoneCommitsAllConcernsOnARealTransaction",
+        "TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored",
+        "TestTheCapstoneWritesNoRowWhenAuthenticationRefuses"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestTheConcernChainCommitsOnRealPostgreSQL$|^TestTheConcernChainRollsBackWhenTheOperationFails$|^TestAGuardRefusalNeverOpensTheTransaction$|^TestARequiredObserverFailureKeepsTheCommittedRow$|^TestWithoutADeclaredBoundaryTheOperationIsRefused$",
+      "tests": [
+        "TestAGuardRefusalNeverOpensTheTransaction",
+        "TestARequiredObserverFailureKeepsTheCommittedRow",
+        "TestTheConcernChainCommitsOnRealPostgreSQL",
+        "TestTheConcernChainRollsBackWhenTheOperationFails",
+        "TestWithoutADeclaredBoundaryTheOperationIsRefused"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$",
+      "tests": [
+        "TestThePostgresExecutorRefusesADuplicateCandidateKey",
+        "TestThePostgresExecutorRefusesAnImmutableChange",
+        "TestThePostgresExecutorRefusesAnOutOfDomainValue"
+      ]
+    },
+    {
+      "workflow": "tei-ra2-browse-disposable-postgres.yml",
+      "pattern": "^TestBrowseReadAgainstDisposablePostgreSQL$",
+      "tests": [
+        "TestBrowseReadAgainstDisposablePostgreSQL"
+      ]
+    },
+    {
+      "workflow": "tei-recipes-real-cli-node-ci.yml",
+      "pattern": "^TestStandardRecipes",
+      "tests": [
+        "TestStandardRecipesApplicationFilter",
+        "TestStandardRecipesApplyingTheProposalClearsTheGap",
+        "TestStandardRecipesAreRepeatableAndStateTheirLimits",
+        "TestStandardRecipesDoNotAttachAnEffectlessCommandToAData",
+        "TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces",
+        "TestStandardRecipesDoNotProposeForUndecidableDeclarations",
+        "TestStandardRecipesEveryShippedCompositionDerivesAnOperation",
+        "TestStandardRecipesGroupTheSameDeclarationAcrossApplications",
+        "TestStandardRecipesNextProposalNamesOnlyExistingElements",
+        "TestStandardRecipesNextStepUsesTheKindOrderNotTheReportOrder",
+        "TestStandardRecipesOneDeclarationBuysOneFunction",
+        "TestStandardRecipesPartialIsReachableView",
+        "TestStandardRecipesProposalRankTieBreaksAreStable",
+        "TestStandardRecipesProposalsAreRankedByCoverageNotBusinessPriority",
+        "TestStandardRecipesProposeTheNextDeclaration",
+        "TestStandardRecipesRankBasisStatesTheReportScope",
+        "TestStandardRecipesReadsTheJourneyWorkspaceWhole",
+        "TestStandardRecipesRelationProposalDoesNotInventATarget",
+        "TestStandardRecipesRelationUnresolvedIsReachableView",
+        "TestStandardRecipesReportAnUnsupportedKind",
+        "TestStandardRecipesReportConflictsAndDoNotChoose",
+        "TestStandardRecipesReportDeclarationsBesideTheDerivation",
+        "TestStandardRecipesReportDeclarationsThatReachNoData",
+        "TestStandardRecipesReportEachDataWithItsDerivedKinds",
+        "TestStandardRecipesReportReplacementsBesideTheDerivation",
+        "TestStandardRecipesStateAnEmptyProposalList",
+        "TestStandardRecipesStateAnEmptyUnreachedList",
+        "TestStandardRecipesStateFollowsTheDerivedKinds",
+        "TestStandardRecipesStateVocabulary",
+        "TestStandardRecipesTheJourneyProposalBuysTheNextFunction",
+        "TestStandardRecipesWorkspaceReference"
+      ]
+    },
+    {
+      "workflow": "tei-regulation-governance-postgres-ci.yml",
+      "pattern": "^TestRegulationGovernance(EffectAgainstRealPostgres|ConcernAuditAfterEffect)$",
+      "tests": [
+        "TestRegulationGovernanceConcernAuditAfterEffect",
+        "TestRegulationGovernanceEffectAgainstRealPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-regulation-governance-postgres-ci.yml",
+      "pattern": "^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$",
+      "tests": [
+        "TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI"
+      ]
+    },
+    {
+      "workflow": "tei-run-plan-output-postgres-ci.yml",
+      "pattern": "^TestRunPlanOutputReportCarriesTheCountTheDatabaseHas$",
+      "tests": [
+        "TestRunPlanOutputReportCarriesTheCountTheDatabaseHas"
+      ]
+    },
+    {
+      "workflow": "tei-runner-order-submit-postgres-ci.yml",
+      "pattern": "^TestRunnerOrderSubmit",
+      "tests": [
+        "TestRunnerOrderSubmitCLIDriverLinePerDisposition",
+        "TestRunnerOrderSubmitCommitsThroughRunner",
+        "TestRunnerOrderSubmitDeniedBeforeEffectWritesNothing",
+        "TestRunnerOrderSubmitHostGrantDeniedNeverCallsRunner",
+        "TestRunnerOrderSubmitMapsEveryOutcome",
+        "TestRunnerOrderSubmitMissingGrantSourceFailsClosed",
+        "TestRunnerOrderSubmitObservationFailureAfterCommit",
+        "TestRunnerOrderSubmitRealPostgresAT1CallersKeepPayloadTargetConsistentWithOperation",
+        "TestRunnerOrderSubmitRealPostgresAT1TargetRefusesPayloadNotReconciledWithOperationBeforeExecution",
+        "TestRunnerOrderSubmitRealPostgresAT2ResultTypeAndAuditAcrossFailureCells",
+        "TestRunnerOrderSubmitRealPostgresAT2StaleExpectedVersionIsConflictNotFailure",
+        "TestRunnerOrderSubmitRealPostgresAlreadyNonDraftIsRefusedWithoutReceipt",
+        "TestRunnerOrderSubmitRealPostgresAuthorityBumpOrRevokeLeavesDraft",
+        "TestRunnerOrderSubmitRealPostgresBarrierAuthorityChangeVersusHeldTransaction",
+        "TestRunnerOrderSubmitRealPostgresCommitsWithOneReceipt",
+        "TestRunnerOrderSubmitRealPostgresEvidenceDeniedHasNoReceipt",
+        "TestRunnerOrderSubmitRealPostgresEvidenceHappyReplayAndObservation",
+        "TestRunnerOrderSubmitRealPostgresEvidenceIsOptIn",
+        "TestRunnerOrderSubmitRealPostgresEvidenceUnknownCommitThenLookupSameOperationID",
+        "TestRunnerOrderSubmitRealPostgresHostGrantDeniedLeavesDraft",
+        "TestRunnerOrderSubmitRealPostgresSchemaNotReadyRefusesBeforeWrite",
+        "TestRunnerOrderSubmitRealPostgresSharedConstraintAckLossThenLookup",
+        "TestRunnerOrderSubmitRealPostgresSharedConstraintEpochBumpAndRevoke",
+        "TestRunnerOrderSubmitRealPostgresSharedConstraintHappyPathAndRepeat",
+        "TestRunnerOrderSubmitRealPostgresStartupSchemaGate",
+        "TestRunnerOrderSubmitRealPostgresUnknownCommitThenLookupReplayed",
+        "TestRunnerOrderSubmitReplayAndHashConflict",
+        "TestRunnerOrderSubmitSchemaNotReadyRefusesBeforeRunner",
+        "TestRunnerOrderSubmitStartupSchemaGateLeavesUnwiredStoreAlone",
+        "TestRunnerOrderSubmitUnknownCommitKeepsCategoryAndDoesNotRetry"
+      ]
+    },
+    {
+      "workflow": "tei-runtime-engine-evidence-replay.yml",
+      "pattern": "^TestActualEngineLockReceiptReplaysWithExactFiles$",
+      "tests": [
+        "TestActualEngineLockReceiptReplaysWithExactFiles"
+      ]
+    },
+    {
+      "workflow": "tei-scenario-selection-pin-qualification.yml",
+      "pattern": "^(TestGeneratedScenarioCommandInvalidatesOperatorSelectionChange|TestScenarioOperatorSelectionFingerprintIgnoresManifestOrder|TestScenarioCLIRejectsWrongGeneratedEnvironmentFingerprint|TestScenarioCLIRejectsPartialPinsAndDistinguishesUnpinnedExecution)$",
+      "tests": [
+        "TestGeneratedScenarioCommandInvalidatesOperatorSelectionChange",
+        "TestScenarioCLIRejectsPartialPinsAndDistinguishesUnpinnedExecution",
+        "TestScenarioCLIRejectsWrongGeneratedEnvironmentFingerprint",
+        "TestScenarioOperatorSelectionFingerprintIgnoresManifestOrder"
+      ]
+    },
+    {
+      "workflow": "tei-scenario-selection-pin-qualification.yml",
+      "pattern": "^TestScenarioBindingConsumesActualCLIGeneratedPlan$",
+      "tests": [
+        "TestScenarioBindingConsumesActualCLIGeneratedPlan"
+      ]
+    },
+    {
+      "workflow": "tei-self-build-qualification.yml",
+      "pattern": "^TestSelectedRuleGoThroughRealCLISelfBuild$",
+      "tests": [
+        "TestSelectedRuleGoThroughRealCLISelfBuild"
+      ]
+    },
+    {
+      "workflow": "tei-self-build-qualification.yml",
+      "pattern": "^TestSelectedRuleGoThroughRealCLISelfBuild$",
+      "tests": [
+        "TestSelectedRuleGoThroughRealCLISelfBuild"
+      ]
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "pattern": "^TestShopCatalogListPageShowsEveryListedProductInARealBrowser$",
+      "tests": [
+        "TestShopCatalogListPageShowsEveryListedProductInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "pattern": "^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$|^TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres$|^TestShopProductDetailReadsRealPostgresThroughTheProductCLI$|^TestShopCatalogPagesThroughTheListedProducts$|^TestShopCatalogTellsTheVisitorWhatCanBeOrdered$|^TestShopCatalogSearchesByNameThroughTheProductCLI$|^TestShopCatalogWorkbookCarriesTheListedProductsFromRealPostgres$|^TestShopCategoryListReadsRealPostgresThroughTheProductCLI$",
+      "tests": [
+        "TestShopCatalogPagesThroughTheListedProducts",
+        "TestShopCatalogReadsRealPostgresThroughTheProductCLI",
+        "TestShopCatalogSearchesByNameThroughTheProductCLI",
+        "TestShopCatalogTellsTheVisitorWhatCanBeOrdered",
+        "TestShopCatalogWorkbookCarriesTheListedProductsFromRealPostgres",
+        "TestShopCategoryListReadsRealPostgresThroughTheProductCLI",
+        "TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI",
+        "TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres",
+        "TestShopOrderRecordReadsRealPostgresThroughTheProductCLI",
+        "TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres",
+        "TestShopProductDetailReadsRealPostgresThroughTheProductCLI"
+      ]
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "pattern": "^TestShopCatalogSearchPageShowsTheFoundProductsInARealBrowser$",
+      "tests": [
+        "TestShopCatalogSearchPageShowsTheFoundProductsInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "pattern": "^TestShopCategoryListPageShowsTheChoicesInARealBrowser$",
+      "tests": [
+        "TestShopCategoryListPageShowsTheChoicesInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "pattern": "^TestShopOrderHistoryPageShowsTheReceiptInARealBrowser$",
+      "tests": [
+        "TestShopOrderHistoryPageShowsTheReceiptInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "pattern": "^TestShopProductDetailPageShowsTheProductInARealBrowser$",
+      "tests": [
+        "TestShopProductDetailPageShowsTheProductInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-shop-catalog-postgres-ci.yml",
+      "pattern": "^TestShopProductPageCarriesTheRuleAnswersInARealBrowser$",
+      "tests": [
+        "TestShopProductPageCarriesTheRuleAnswersInARealBrowser"
+      ]
+    },
+    {
+      "workflow": "tei-sqlgen-ci.yml",
+      "pattern": "^TestGeneratedSelectNullOrderWithLimitAcrossProviders$",
+      "tests": [
+        "TestGeneratedSelectNullOrderWithLimitAcrossProviders"
+      ]
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "pattern": "^TestStockCountListReadsRealPostgresThroughTheProductCLI$",
+      "tests": [
+        "TestStockCountListReadsRealPostgresThroughTheProductCLI"
+      ]
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "pattern": "^TestStockLedgerReadsRealPostgresThroughTheProductCLI$",
+      "tests": [
+        "TestStockLedgerReadsRealPostgresThroughTheProductCLI"
+      ]
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "pattern": "^TestStockListReadsRealPostgresThroughTheProductCLI$",
+      "tests": [
+        "TestStockListReadsRealPostgresThroughTheProductCLI"
+      ]
+    },
+    {
+      "workflow": "tei-stock-movement-postgres-ci.yml",
+      "pattern": "^TestAfterCommitProjectionAgainstRealPostgres$",
+      "tests": [
+        "TestAfterCommitProjectionAgainstRealPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-stock-movement-postgres-ci.yml",
+      "pattern": "^TestReservationAgainstRealPostgres$",
+      "tests": [
+        "TestReservationAgainstRealPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-stock-movement-postgres-ci.yml",
+      "pattern": "^TestStockCountRecordAgainstRealPostgres$",
+      "tests": [
+        "TestStockCountRecordAgainstRealPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-stock-movement-postgres-ci.yml",
+      "pattern": "^TestStockLedger(DeclaresTheCapabilityTheSliceInvokes|AppliesTheOnHandEffectRule)$",
+      "tests": [
+        "TestStockLedgerAppliesTheOnHandEffectRule",
+        "TestStockLedgerDeclaresTheCapabilityTheSliceInvokes"
+      ]
+    },
+    {
+      "workflow": "tei-stock-movement-postgres-ci.yml",
+      "pattern": "^TestStockMovementRecordAgainstRealPostgres$",
+      "tests": [
+        "TestStockMovementRecordAgainstRealPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-studio-authoring-ci.yml",
+      "pattern": "^(TestCatalogWorldEnumeratesTypedSemanticAndApplicationSubjects|TestCatalogWorldDoesNotDiscardDuplicateIdentities|TestCatalogNamespaceFilterPreservesGlobalIdentityAmbiguity)$",
+      "tests": [
+        "TestCatalogNamespaceFilterPreservesGlobalIdentityAmbiguity",
+        "TestCatalogWorldDoesNotDiscardDuplicateIdentities",
+        "TestCatalogWorldEnumeratesTypedSemanticAndApplicationSubjects"
+      ]
+    },
+    {
+      "workflow": "tei-studio-authoring-ci.yml",
+      "pattern": "^(TestStudioCatalogMatchesCLI(ResultSemantics|DuplicateIdentitySemantics)|TestStudioCatalogMatchesCLILoadFailureClassification)$",
+      "tests": [
+        "TestStudioCatalogMatchesCLIDuplicateIdentitySemantics",
+        "TestStudioCatalogMatchesCLILoadFailureClassification",
+        "TestStudioCatalogMatchesCLIResultSemantics"
+      ]
+    },
+    {
+      "workflow": "tei-studio-authoring-ci.yml",
+      "pattern": "^TestTraceWorkspace",
+      "tests": [
+        "TestTraceWorkspaceConcurrentCallsReturnIdenticalResults",
+        "TestTraceWorkspaceFingerprintsMatchSequentialComputation",
+        "TestTraceWorkspaceInvalidSubjectFailsBeforeWorkspaceLoad",
+        "TestTraceWorkspaceJSONArgumentErrors",
+        "TestTraceWorkspaceJSONSuccessAndContinuation",
+        "TestTraceWorkspaceLeavesNoGoroutinesWhenTheTraceFails",
+        "TestTraceWorkspaceLoadFailureStage",
+        "TestTraceWorkspaceMissingAndStaleFingerprint",
+        "TestTraceWorkspaceReadOnlyCrossViewAndSource",
+        "TestTraceWorkspaceRejectsDuplicateCanonicalDeclarations",
+        "TestTraceWorkspaceRejectsMovedAndEditedSourceOnContinuation",
+        "TestTraceWorkspaceReportsTraceErrorBeforeSourceIndexFailure",
+        "TestTraceWorkspaceStepsAfterIndexBuildDoNotMutateTheLoadedWorld",
+        "TestTraceWorkspaceStillLocatesSourceThroughPinnedReader"
+      ]
+    },
+    {
+      "workflow": "tei-studio-composition-evidence-7-ci.yml",
+      "pattern": "^TestGeneratedGoServicesRunThroughRealHost$",
+      "tests": [
+        "TestGeneratedGoServicesRunThroughRealHost"
+      ]
+    },
+    {
+      "workflow": "tei-studio-composition-evidence-7-ci.yml",
+      "pattern": "^TestWails(TwoGeneratedServicesRetainBothMethodsAndRejectDuplicate|IdenticallyNamedMethodsOfDifferentServiceTypesDoNotConflict|BindingIDCollisionRejectsWithoutClobbering)$",
+      "tests": [
+        "TestWailsBindingIDCollisionRejectsWithoutClobbering",
+        "TestWailsIdenticallyNamedMethodsOfDifferentServiceTypesDoNotConflict",
+        "TestWailsTwoGeneratedServicesRetainBothMethodsAndRejectDuplicate"
+      ]
+    },
+    {
+      "workflow": "tei-studio-host-asset-negative-ci.yml",
+      "pattern": "^TestStudioHost(ConfiguredAliasReplacementKeepsPinnedRealRoot|ResolvedRootReplacementNeverReadsOutsideWorkspace)$",
+      "tests": [
+        "TestStudioHostConfiguredAliasReplacementKeepsPinnedRealRoot",
+        "TestStudioHostResolvedRootReplacementNeverReadsOutsideWorkspace"
+      ]
+    },
+    {
+      "workflow": "tei-tea-real-cli-node-ci.yml",
+      "pattern": "^TestUnsoundWorkspaceCatalogInspectAndTraceKeepValidationDistinct$",
+      "tests": [
+        "TestUnsoundWorkspaceCatalogInspectAndTraceKeepValidationDistinct"
+      ]
+    },
+    {
+      "workflow": "tei-workspace-source-root-platform.yml",
+      "pattern": "^(TestRootedSourceRejectsOutsideSymlinksAndNestedAliases|TestRootedSourceBasicPathBoundaryOnNativeTargets|TestManagedInventoryStaysWithPinnedRootAfterWorkspaceAliasRetarget|TestManagedInventoryRejectsAliasesWithSamePhysicalIdentity|TestManagedInventoryAllowsMissingRootAndRejectsEscapingEntries|TestManagedInventoryRejectsAbsoluteSymlinkWithinWorkspace|TestPinnedWorkspaceRootSurvivesSymlinkAliasRetarget|TestLoadRejectsManifestSymlinkLeavingWorkspace|TestLoadAcceptsInternalManifestLinkAndReleasesRootHandle|TestReadSourceForLoadFallsBackToCheckedRootForDirectLoader|TestCheckedReaderRejectsExternalSymlink|TestCheckedReaderAllowsLocalSymlinkToRegularFile|TestCheckedReaderPreservesMissingPathError|TestSourceIndexRejectsExternalSymlinkFromForgedResult|TestSourceIndexRejectsExternalSymlinkViaNestedDirectory|TestSourceIndexAllowsLocalSymlinkToRegularFile|TestSourceIndexRejectsBrokenSymlink|TestSourceIndexRejectsNonregularSource)$",
+      "tests": [
+        "TestCheckedReaderAllowsLocalSymlinkToRegularFile",
+        "TestCheckedReaderPreservesMissingPathError",
+        "TestCheckedReaderRejectsExternalSymlink",
+        "TestLoadAcceptsInternalManifestLinkAndReleasesRootHandle",
+        "TestLoadRejectsManifestSymlinkLeavingWorkspace",
+        "TestManagedInventoryAllowsMissingRootAndRejectsEscapingEntries",
+        "TestManagedInventoryRejectsAbsoluteSymlinkWithinWorkspace",
+        "TestManagedInventoryRejectsAliasesWithSamePhysicalIdentity",
+        "TestManagedInventoryStaysWithPinnedRootAfterWorkspaceAliasRetarget",
+        "TestPinnedWorkspaceRootSurvivesSymlinkAliasRetarget",
+        "TestReadSourceForLoadFallsBackToCheckedRootForDirectLoader",
+        "TestRootedSourceBasicPathBoundaryOnNativeTargets",
+        "TestRootedSourceRejectsOutsideSymlinksAndNestedAliases",
+        "TestSourceIndexAllowsLocalSymlinkToRegularFile",
+        "TestSourceIndexRejectsBrokenSymlink",
+        "TestSourceIndexRejectsExternalSymlinkFromForgedResult",
+        "TestSourceIndexRejectsExternalSymlinkViaNestedDirectory",
+        "TestSourceIndexRejectsNonregularSource"
+      ]
+    }
+  ]
+}
