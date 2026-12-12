@@ -166,6 +166,11 @@ func resolveCandidate(s snapshot, c Candidate) []Diagnostic {
 			seenNamespaces[ns] = true
 			out = append(out, checkNewFile(s, fingerprints, planned, key, op.Placement, layerSemantic, semanticFilePattern, "semantic/<...>/<file>.tei")...)
 
+		case opAddMigrationCredential:
+			if err := checkMigrationCredential(s, idx, op); err != nil {
+				diag("MIGRATION_CREDENTIAL_INVALID", "%v", err)
+			}
+
 		case opAddEnvironmentBinding:
 			// 層をまたぐ正しさ（unknown application / alias / instance、target mismatch、duplicate）は
 			// 共有Validationが見る。ここではEnvironmentの存在とplacementの所有関係だけを確認する。

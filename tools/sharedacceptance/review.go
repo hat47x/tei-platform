@@ -198,13 +198,19 @@ func buildReviewProjection(ev evaluation) ReviewProjection {
 		a5.Coverage = reviewCoveragePartial
 		a5.Summary = "runtime authority grant 0件 / effective authority impact 未評価"
 		a5.Items = append(a5.Items,
-			"candidateがauthorするruntime authority grant: 0件（現行operationはPermission grant / Resource binding / lease / execution principalをauthorしません）",
+			"candidateがauthorするruntime authority grant: 0件（現行operationはPermission grant / lease / execution principalをauthorしません）",
 		)
 		var applicationCount, bindingCount int
 		for _, op := range ev.candidate.Delta {
 			switch op.Op {
 			case opAddApplication:
 				applicationCount++
+			case opAddMigrationCredential:
+				c := op.MigrationCredential
+				a5.Items = append(a5.Items, fmt.Sprintf(
+					"移行用資格情報 %s/%s: scope %s、resource %s、注入先 %s。接続先と実効権限は未評価",
+					c.Environment, c.Instance, c.Scope, c.ResourceID, c.Variable,
+				))
 			case opAddEnvironmentBinding:
 				bindingCount++
 			}

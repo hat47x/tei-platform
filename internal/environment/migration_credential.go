@@ -83,3 +83,41 @@ func ResolveMigrationCredential(e Environment, inst DatabaseInstance) (ResourceB
 func (e Environment) isImplicitMigrationBinding(inst DatabaseInstance, b ResourceBinding) bool {
 	return inst.MigrationCredentialScope == "" && b.Scope == "database-credential" && string(b.ResourceID) == fmt.Sprintf("%s.%s.migration_credential", e.ID, inst.Definition)
 }
+
+// ResolveMigrationCredentialForWorkspace rejects declaration-level conflicts
+// before the caller reads credentials or initializes the PostgreSQL driver.
+func ResolveMigrationCredentialForWorkspace(environments []Environment, selected Environment, instance DatabaseInstance) (ResourceBinding, error) {
+	credential, err := ResolveMigrationCredential(selected, instance)
+	if err != nil {
+		return ResourceBinding{}, err
+	}
+	for _, candidate := range environments {
+		for _, binding := range candidate.ResourceBindings {
+			if binding.Kind != permission.KindSecret || binding.SecretDelivery != resource.SecretDeliveryEnvironment {
+				continue
+			}
+			if postgresImplicitInput(binding.SecretTarget) {
+				return ResourceBinding{}, fmt.Errorf("secret scope %s in %s injects %s, an implicit PostgreSQL input; use a dedicated variable", binding.Scope, candidate.ID, binding.SecretTarget)
+			}
+			if candidate.ID != selected.ID && strings.EqualFold(credential.SecretTarget, binding.SecretTarget) {
+				return ResourceBinding{}, fmt.Errorf("ambiguous migration credential: environments %s and %s both inject %s; use separate variables or load only the selected environment", selected.ID, candidate.ID, credential.SecretTarget)
+			}
+		}
+	}
+	return credential, nil
+}
+
+// pgx v5.9.2 pgconn/config.go parseEnvSettings and defaults_windows.go.
+// Update with the driver. This checks declared injection targets only; it
+// neither clears unrelated process variables nor mutates global state.
+func postgresImplicitInput(name string) bool {
+	switch strings.ToUpper(name) {
+	case "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE",
+		"PGAPPNAME", "PGCONNECT_TIMEOUT", "PGSSLMODE", "PGSSLKEY", "PGSSLCERT",
+		"PGSSLSNI", "PGSSLROOTCERT", "PGSSLPASSWORD", "PGSSLNEGOTIATION",
+		"PGTARGETSESSIONATTRS", "PGSERVICE", "PGSERVICEFILE", "PGTZ", "PGOPTIONS",
+		"PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION", "APPDATA":
+		return true
+	}
+	return false
+}

@@ -37,7 +37,7 @@ func layerOf(op Operation) string {
 	switch op.Op {
 	case opAddApplication, opAddReferencePattern, opAddApplicationValidationUse:
 		return layerApplication
-	case opAddEnvironmentBinding:
+	case opAddEnvironmentBinding, opAddMigrationCredential:
 		return layerEnvironment
 	default:
 		return layerSemantic
@@ -63,6 +63,12 @@ func renderEnvironmentBinding(spec EnvironmentBindingSpec, newline string) strin
 // insertIntoEnvironmentBlockは、`environment <id> { ... }`の閉じ括弧の直前へbinding一行を挿入する。
 // data blockへのRelation挿入と同じく、閉じ括弧が行頭にない書き方は扱わない。
 func insertIntoEnvironmentBlock(content []byte, environmentID string, spec EnvironmentBindingSpec) ([]byte, string, error) {
+	return insertIntoNamedBlock(content, "environment", environmentID, func(newline string) string {
+		return renderEnvironmentBinding(spec, newline)
+	})
+}
+
+func insertIntoNamedBlock(content []byte, kind, id string, render func(string) string) ([]byte, string, error) {
 	src := string(content)
 	lx := syntax.NewLexer(src)
 	var previous, beforePrevious syntax.Token
@@ -78,7 +84,7 @@ func insertIntoEnvironmentBlock(content []byte, environmentID string, spec Envir
 			break
 		}
 		switch {
-		case !inBlock && t.Kind == syntax.TokenLBrace && previous.Text == environmentID && beforePrevious.Text == "environment":
+		case !inBlock && t.Kind == syntax.TokenLBrace && previous.Text == id && beforePrevious.Text == kind && previous.Kind == syntax.TokenIdent && beforePrevious.Kind == syntax.TokenIdent:
 			inBlock = true
 			depth = 1
 		case inBlock && t.Kind == syntax.TokenLBrace:
@@ -92,17 +98,17 @@ func insertIntoEnvironmentBlock(content []byte, environmentID string, spec Envir
 		beforePrevious, previous = previous, t
 	}
 	if closing < 0 {
-		return nil, "", fmt.Errorf("environment %s のblockをsource上で特定できません", environmentID)
+		return nil, "", fmt.Errorf("%s %s のblockをsource上で特定できません", kind, id)
 	}
 	lineStart := strings.LastIndex(src[:closing], "\n") + 1
 	if strings.TrimLeft(src[lineStart:closing], " \t") != "" {
-		return nil, "", fmt.Errorf("environment %s の閉じ括弧が行頭にないため、挿入位置を決められません", environmentID)
+		return nil, "", fmt.Errorf("%s %s の閉じ括弧が行頭にないため、挿入位置を決められません", kind, id)
 	}
 	newline := "\n"
 	if strings.Contains(src, "\r\n") {
 		newline = "\r\n"
 	}
-	text := renderEnvironmentBinding(spec, newline)
+	text := render(newline)
 	return []byte(src[:lineStart] + text + src[lineStart:]), text, nil
 }
 
@@ -460,6 +466,15 @@ func planEdits(s snapshot, ops []Operation) ([]SourceEdit, []Diagnostic) {
 					inserted.WriteString("no")
 				}
 				removed.WriteString(removedText)
+				continue
+			}
+			if op.Op == opAddMigrationCredential {
+				var text string
+				content, text, err = insertMigrationCredential(content, *op.MigrationCredential)
+				if err != nil {
+					return nil, []Diagnostic{{Code: "MIGRATION_CREDENTIAL_INSERTION_FAILED", Message: err.Error(), Subject: operationKey(op)}}
+				}
+				inserted.WriteString(text)
 				continue
 			}
 			if op.Op == opAddEnvironmentBinding {
