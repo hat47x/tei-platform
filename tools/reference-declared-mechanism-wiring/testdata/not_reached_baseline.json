@@ -150,6 +150,7 @@
   "internal/settingsenv": 1,
   "internal/settingsop": 11,
   "internal/settingstartup": 2,
+  "internal/settingtype": 2,
   "internal/sourceacceptance": 2,
   "internal/sourceacceptance/hoststore": 14,
   "internal/sourceedit": 5,
