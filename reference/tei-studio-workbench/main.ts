@@ -50,6 +50,7 @@ type Client = {
   inspectSubject(id: string, kind: string, subject: string): Promise<Reply>;
   observeXead(id: string, relativePath: string): Promise<Reply>;
   viewRecipes(id: string, applicationID: string): Promise<Reply>;
+  viewRecipesWorkspace(id: string): Promise<Reply>;
   settingsDesignView(id: string): Promise<Reply>;
 };
 const element = <T extends HTMLElement>(id: string) =>
@@ -372,12 +373,13 @@ async function viewRecipes() {
     element("recipes-status").textContent = "作業領域を選択してから読み込んでください。";
     return;
   }
-  if (!application) {
-    element("recipes-status").textContent = "Application ID を入力してください。";
-    return;
-  }
-  element("recipes-status").textContent = "読み込み中…";
-  await responses.run("recipes", () => client!.viewRecipes(id, application), (reply) => {
+  // An empty application asks for the whole Workspace: the CLI's reading when
+  // `-application` is omitted. The two reads are different contracts, and the
+  // report states which scope it answered.
+  const scope = application ? `Application ${application}` : "Workspace 全体";
+  element("recipes-status").textContent = `${scope}を読み込み中…`;
+  await responses.run("recipes", () =>
+    application ? client!.viewRecipes(id, application) : client!.viewRecipesWorkspace(id), (reply) => {
     renderRecipes(unwrap(reply));
   }, (error) => {
     result.replaceChildren();
@@ -391,7 +393,10 @@ function renderRecipes(raw: unknown) {
   result.replaceChildren();
   const summaryLine = document.createElement("p");
   summaryLine.className = "hint";
-  summaryLine.textContent = `規則 ${view.rule} · 構成 ${view.compositions.length} 件（usable ${view.summary.usable} 件） · 未解決 ${view.unreached.length} 件 · 書くべき宣言 ${view.proposals.length} 件`;
+  const scopeLine = view.application
+    ? `範囲 Application ${view.application}`
+    : `範囲 Workspace 全体（${view.summary.applications} Application）`;
+  summaryLine.textContent = `${scopeLine} · 規則 ${view.rule} · 構成 ${view.compositions.length} 件（usable ${view.summary.usable} 件） · 未解決 ${view.unreached.length} 件 · 書くべき宣言 ${view.proposals.length} 件`;
   const boundary = document.createElement("p");
   boundary.className = "hint";
   boundary.textContent = "state は導出の読みであって実行許可ではありません。rank は被覆順であって業務優先ではありません。順位の数はこの報告の範囲内の数です。";
@@ -437,9 +442,12 @@ function renderRecipes(raw: unknown) {
   proposalList.className = "recipes-proposals";
   for (const proposal of view.proposals) {
     const item = document.createElement("li");
+    const reaches = proposal.applications.length > 1
+      ? `（${proposal.applications.join(", ")}）`
+      : "";
     item.textContent = `rank ${proposal.rank} · ${proposal.kind} ${proposal.subject}` +
       (proposal.where ? `（${proposal.where}）` : "") +
-      ` · 解消 ${proposal.clears.length} 件 · ${proposal.basis}`;
+      ` · 解消 ${proposal.clears.length} 件${reaches} · ${proposal.basis}`;
     proposalList.append(item);
   }
   result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
