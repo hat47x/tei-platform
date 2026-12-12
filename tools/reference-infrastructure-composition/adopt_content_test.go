@@ -37,9 +37,8 @@ func TestAdoptAcceptsContentMatchingObservations(t *testing.T) {
 	}
 }
 
-// observationContentDigest is the normalization the draft compares: canonical
-// JSON of the asset list. A reordered observation with the same assets is the
-// same content; a different asset set is not.
+// observationContentDigest compares canonical JSON of assets and diagnostics.
+// Reordered content agrees; a different asset set does not.
 func TestObservationContentDigestNormalization(t *testing.T) {
 	observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
 	digest, err := observationContentDigest(observation)

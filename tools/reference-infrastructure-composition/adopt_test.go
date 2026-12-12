@@ -223,11 +223,14 @@ func TestAdoptDedupesCandidatesAndIsOrderIndependent(t *testing.T) {
 func TestAdoptRefusesConflictingSourcePin(t *testing.T) {
 	observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
 	conflicting := observation
+	conflicting.Assets = append([]Asset{}, observation.Assets...)
 	conflicting.Assets = append(conflicting.Assets, Asset{ID: "extra", Type: "extra"})
-	_, err := Adopt([]Observation{observation, conflicting}, "aws")
-	refusal, ok := err.(*Refusal)
-	if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
-		t.Fatalf("refusal = %#v", err)
+	for _, inputs := range [][]Observation{{observation, conflicting}, {conflicting, observation}} {
+		_, err := Adopt(inputs, "aws")
+		refusal, ok := err.(*Refusal)
+		if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
+			t.Fatalf("refusal = %#v", err)
+		}
 	}
 }
 

@@ -370,17 +370,20 @@ func TestReconcileAgainstOnPremPlanAndInventory(t *testing.T) {
 
 func TestReconcilePreservesSameLocalIDInDifferentCategories(t *testing.T) {
 	plan := composeFixture(t, "order-entry.sheet.json")
-	first := Observation{
-		Schema: ObservationSchema,
-		Format: "cloudformation",
-		Source: SourcePin{Path: "a", SHA256: digestBytes([]byte("a"))},
-		Assets: []Asset{{ID: "Shared", Type: "AWS::S3::Bucket", Category: "object"}},
+	read := func(path, source string) Observation {
+		t.Helper()
+		raw := []byte(source)
+		observation, err := importCloudFormation(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation.Source = SourcePin{Path: path, SHA256: digestBytes(raw)}
+		return observation
 	}
-	second := Observation{
-		Schema: ObservationSchema,
-		Format: "cloudformation",
-		Source: SourcePin{Path: "b", SHA256: digestBytes([]byte("b"))},
-		Assets: []Asset{{ID: "Shared", Type: "AWS::RDS::DBInstance", Category: "relational"}},
+	first := read("a", `{"Resources":{"Shared":{"Type":"AWS::S3::Bucket"}}}`)
+	second := read("b", `{"Resources":{"Shared":{"Type":"AWS::RDS::DBInstance"}}}`)
+	if first.Source.SHA256 == second.Source.SHA256 {
+		t.Fatal("expected distinct source pins")
 	}
 	var previous string
 	for _, observations := range [][]Observation{{first, second}, {second, first}} {
