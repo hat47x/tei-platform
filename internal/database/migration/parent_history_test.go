@@ -43,7 +43,7 @@ func TestPendingRequiresAppliedAncestors(t *testing.T) {
 			if tc.change != nil {
 				tc.change(ds, &h)
 			}
-			err := checkPendingDeclaration(child, ds, h)
+			err := checkPendingDeclaration(child, ds, h, "")
 			if tc.change == nil && err != nil || tc.change != nil && !errors.Is(err, ErrDeclarationRefused) {
 				t.Fatalf("unexpected decision: %v", err)
 			}

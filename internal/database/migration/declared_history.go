@@ -5,10 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"hash/fnv"
-	"strings"
 	"time"
-
-	"tei/internal/core"
 )
 
 // MigrationHistoryTable is the table TEI writes its own applied-migration
@@ -17,8 +14,7 @@ import (
 // the database's past.
 const MigrationHistoryTable = "tei_migration_history"
 
-// historyTableColumns are the columns the record carries. They mirror
-// AppliedMigration so a row can be read back without a second vocabulary.
+// The table and lock are shared by the CLI and standalone PostgreSQL migrations.
 const historyTableDDL = `CREATE TABLE IF NOT EXISTS public.` + MigrationHistoryTable + ` (
 	"database" text NOT NULL,
 	"id" text NOT NULL,
@@ -46,47 +42,15 @@ type historyQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// ReadHistoryFromDatabase reads the applied-migration record TEI wrote for
-// this database.
-//
-// A database TEI has never applied a migration to has no record table yet. That
-// is an empty history, not an error: the first apply creates the table. The
-// absence is tested with to_regclass so "no table" and "unreadable table" stay
-// different answers — a permission failure must not be mistaken for a fresh
-// database, because a fresh database is exactly what an apply proceeds on.
-func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database core.CanonicalID) (HistorySnapshot, error) {
-	var present *string
-	if err := db.QueryRowContext(ctx,
-		`SELECT to_regclass($1)::text`, "public."+MigrationHistoryTable).Scan(&present); err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read whether the migration history table exists: %w", err)
-	}
-	if present == nil {
-		return HistorySnapshot{Database: database, Tool: ToolNative}, nil
-	}
-	rows, err := db.QueryContext(ctx,
-		`SELECT "database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity"
-		 FROM public.`+MigrationHistoryTable+` WHERE "database" = $1 ORDER BY "id"`, string(database))
-	if err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
-	}
-	defer rows.Close()
-	snapshot := HistorySnapshot{Database: database, Tool: ToolNative}
-	for rows.Next() {
-		var entry AppliedMigration
-		var state, tool string
-		if err := rows.Scan(&entry.Database, &entry.ID, &state, &entry.Checksum,
-			&entry.AppliedAt, &tool, &entry.Description, &entry.ServerIdentity); err != nil {
-			return HistorySnapshot{}, fmt.Errorf("read a migration history row: %w", err)
-		}
-		entry.State = AppliedState(state)
-		entry.Tool = Tool(tool)
-		snapshot.Entries = append(snapshot.Entries, entry)
-	}
-	if err := rows.Err(); err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
-	}
-	return snapshot, nil
-}
+// Reading old history must work before the first successful write adds the
+// server_identity column. Only this historical field is optional.
+const readHistorySQL = `SELECT "database", "id", "state", "checksum", "applied_at", "tool", "description",
+		COALESCE(pg_catalog.to_jsonb(h) ->> 'server_identity', '')
+	FROM public.` + MigrationHistoryTable + ` AS h WHERE "database" = $1 ORDER BY "id"`
+
+const insertHistorySQL = `INSERT INTO public.` + MigrationHistoryTable + `
+	("database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity")
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
 
 // EnsureHistoryTable creates the record table when it is absent, inside the
 // transaction the caller owns. A failed apply therefore leaves no table
@@ -101,69 +65,41 @@ func EnsureHistoryTable(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// RecordAppliedMigration writes one applied-migration row in the caller's
-// transaction, so the row and the statements it describes land together.
-func RecordAppliedMigration(ctx context.Context, tx *sql.Tx, entry AppliedMigration) error {
-	if strings.TrimSpace(entry.ID) == "" {
-		return fmt.Errorf("migration history entry has no ID")
-	}
-	if entry.Database == "" {
-		return fmt.Errorf("migration history entry %s names no database", entry.ID)
-	}
-	if !entry.Tool.Valid() {
-		return fmt.Errorf("migration history entry %s names tool %q, which is not a known tool",
-			entry.ID, entry.Tool)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO public.`+MigrationHistoryTable+`
-			("database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity")
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		string(entry.Database), entry.ID, string(entry.State), entry.Checksum,
-		entry.AppliedAt, string(entry.Tool), entry.Description, entry.ServerIdentity); err != nil {
-		return fmt.Errorf("record migration %s as applied: %w", entry.ID, err)
-	}
-	return nil
-}
-
-// NewAppliedEntry builds the record for a declaration that has just run.
+// ConnectionServerIdentity names the server a connection actually reached, as
+// the address the client connected to. It answers a question the Workspace's
+// declarations cannot: a database-instance names a definition and a provider,
+// not a host, so nothing in the Workspace says which server a credential
+// should reach. Recording what a connection reached lets a later apply notice
+// that the same logical database is now served from somewhere else, which is
+// what a swapped credential value looks like from the client's side.
 //
-// The checksum is the declaration's Fingerprint, so editing a declaration after
-// it ran shows up as divergence rather than as a second migration that looks
-// unrelated to the first.
-func NewAppliedEntry(database core.CanonicalID, definition Definition, now time.Time) (AppliedMigration, error) {
-	if definition.Database != database {
-		return AppliedMigration{}, fmt.Errorf("migration %s belongs to database %s, not %s",
-			definition.ID, definition.Database, database)
+// The address is read from the session rather than from the DSN: a DSN can be
+// redirected, and the recorded value must describe the server that answered.
+//
+// A connection over a Unix socket has no address to report; the returned
+// identity is then empty, and callers record nothing. That is a stated limit,
+// not a silent pass: the check only refuses when both sides name a server.
+func ConnectionServerIdentity(ctx context.Context, db historyQueryer) (string, error) {
+	var address, port string
+	if err := db.QueryRowContext(ctx,
+		`SELECT coalesce(inet_server_addr()::text, ''), coalesce(inet_server_port()::text, '')`).
+		Scan(&address, &port); err != nil {
+		return "", fmt.Errorf("read the connected server's address: %w", err)
 	}
-	checksum, err := Fingerprint(definition)
-	if err != nil {
-		return AppliedMigration{}, fmt.Errorf("fingerprint migration %s: %w", definition.ID, err)
+	if address == "" || port == "" {
+		return "", nil
 	}
-	return AppliedMigration{
-		Database:  database,
-		ID:        definition.ID,
-		State:     AppliedSucceeded,
-		Checksum:  checksum,
-		AppliedAt: now.UTC().Format(time.RFC3339),
-		Tool:      ToolNative,
-	}, nil
+	return address + ":" + port, nil
 }
 
-// DeclaredMigrationState returns what the record says about this one migration,
-// using CompareHistory so the state words are the ones the reconcile path
-// already reports. An empty state means the migration is pending.
-func DeclaredMigrationState(database core.CanonicalID, defs []Definition, history HistorySnapshot, id string) (HistoryComparisonEntry, error) {
-	comparison, err := CompareHistory(database, defs, history)
-	if err != nil {
-		return HistoryComparisonEntry{}, err
-	}
-	for _, entry := range comparison.Entries {
-		if entry.ID == id {
-			return entry, nil
-		}
-	}
-	return HistoryComparisonEntry{Database: database, ID: id, State: RepoPending}, nil
-}
+// MigrationLockTimeout bounds how long an apply waits for the history lock
+// before it stops without running anything. A concurrent apply of the same
+// database holds the lock until its transaction ends; this bound keeps a
+// second migrate from waiting forever behind it (ADR-0049, decision 4).
+const (
+	MigrationLockTimeout         = "5s"
+	MigrationLockTimeoutDuration = 5 * time.Second
+)
 
 // HistoryLockKey derives the advisory-lock key the apply takes on the history
 // table. Every migrate of one database takes this key, so two concurrent
@@ -173,4 +109,28 @@ func HistoryLockKey() int64 {
 	hasher := fnv.New64a()
 	fmt.Fprint(hasher, "public."+MigrationHistoryTable)
 	return int64(hasher.Sum64())
+}
+
+// takeHistoryLock takes the history table's advisory lock inside the
+// transaction, waiting at most the lock timeout. The try form is used in a
+// loop because an advisory lock does not honor lock_timeout.
+func takeHistoryLock(ctx context.Context, tx *sql.Tx) error {
+	deadline := time.Now().Add(MigrationLockTimeoutDuration)
+	for {
+		var taken bool
+		if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", HistoryLockKey()).Scan(&taken); err != nil {
+			return fmt.Errorf("take the history lock: %w", err)
+		}
+		if taken {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the history lock did not free within %s; another apply of this database is still running", MigrationLockTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("take the history lock: %w", ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
