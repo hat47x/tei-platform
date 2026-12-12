@@ -10,7 +10,7 @@
 
 この階層の全ディレクトリと直下の実行用ファイルを、分野ごとに分けて載せています。各行の固有の使い方や判定条件は、そのディレクトリ内のREADME・実装・Issueを正とします。
 
-- [リポジトリ検査と共通部品](readme-sections/repository-checks.md): リポジトリ全体の構成・依存・索引を検査する道具と、複数ツールが共有する部品（66件）
+- [リポジトリ検査と共通部品](readme-sections/repository-checks.md): リポジトリ全体の構成・依存・索引を検査する道具と、複数ツールが共有する部品（67件）
 - [設計、業務知識、受入れ](readme-sections/design-and-acceptance.md): 設計・業務手順・受入れ根拠を読む/照合する参照ツール（54件）
 - [ビルド、配布、実行](readme-sections/build-and-run.md): 生成物のビルド・配布・実行と、その再現性を確かめる参照ツール（38件）
 - [ウェブ実行先と判定根拠](readme-sections/web-targets.md): Web実行先の構成と、その判定根拠を集める参照ツール（24件）
