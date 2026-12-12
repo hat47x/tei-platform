@@ -82,6 +82,14 @@ func TestReadDBMeasureExpectedRowsRequiresOneCompleteDocument(t *testing.T) {
 			if err != nil || len(rows) != 1 || digest != digestOfText(tc.body) {
 				t.Fatalf("valid Expected changed: %#v, %s, %v", rows, digest, err)
 			}
+			value, exists := rows[0]["id"]
+			var want any
+			if tc.name == "trailing whitespace" {
+				want = int64(42)
+			}
+			if !exists || len(rows[0]) != 1 || value != want {
+				t.Fatalf("Expected attribute changed: %#v, want id=%v", rows[0], want)
+			}
 		})
 	}
 }
