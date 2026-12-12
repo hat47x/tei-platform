@@ -5,10 +5,40 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/physical"
 	"tei/internal/database/providers/postgres"
 	"tei/internal/database/schemadiff"
 	"tei/internal/environment"
 )
+
+// CompareApplicationSchema compares schemas for migration planning and
+// reconciliation. The native PostgreSQL history table has its own lifecycle.
+// Keep it in the original observation, including the drift fingerprint.
+func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider environment.DatabaseProvider) (schemadiff.Diff, error) {
+	if provider != environment.ProviderPostgres {
+		return schemadiff.Compare(desired.Normalize(), actual.Normalize())
+	}
+	isHistory := func(table physical.Table) bool {
+		return table.Name == MigrationHistoryTable && (table.Schema == "" || table.Schema == "public")
+	}
+	for _, table := range desired.Tables {
+		if isHistory(table) {
+			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for migration history", MigrationHistoryTable)
+		}
+	}
+	tables := make([]physical.Table, 0, len(actual.Tables))
+	for _, table := range actual.Tables {
+		if !isHistory(table) {
+			tables = append(tables, table)
+			continue
+		}
+		if table.Kind != "" && table.Kind != physical.TableKindTable {
+			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for the migration history table", MigrationHistoryTable)
+		}
+	}
+	actual.Tables = tables
+	return schemadiff.Compare(desired.Normalize(), actual.Normalize())
+}
 
 func Plan(id string, database core.CanonicalID, actualFingerprint string, diff schemadiff.Diff, provider environment.DatabaseProvider) (Definition, error) {
 	return planWithRenderer(id, database, actualFingerprint, diff, provider, func() ([]string, error) {

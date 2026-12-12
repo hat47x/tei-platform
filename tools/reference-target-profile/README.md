@@ -91,7 +91,7 @@ memory limitは`GOMEMLIMIT`としてselectionのサブプロセスへ渡しま�
 
 Goは選抜と同じ `go build -trimpath -buildvcs=false -o ... main.go` でbuildし、binary digestも選抜receiptと一致した場合だけ実行します。同じsourceでもtoolchainやbuild環境の違いでbinaryが変われば拒否します。Javaは`javac -d <classes> Main.java`でcompileし、`Main.class`のdigestが選抜receiptと一致した場合だけ実行します。WASMは`GOOS=js`、WASIは`GOOS=wasip1`で`.wasm`へbuildし、wasm binaryのdigestを選抜receiptと照合します。`processModel`には `candidateId`、`sourceDigest`、`binaryDigest`、`binding=source-and-binary-digest`を記録します。Python/JavaScriptは `binding=source-digest`を記録し、interpreterや依存ライブラリの同一性までは保証しません。
 
-対象は単一の通常ファイルです。Go/WASM/WASIは `main.go`、Pythonは `.py`、JavaScriptは `.js`、Javaは `Main.java`を対象とし、sourceのdirectory参照・symlink・複数ファイル構成は対応しません。これは参照probeの実行対象を選抜証拠と結び付ける確認であり、署名済み来歴や実Targetへの配備受理ではありません。ローカル配備のGo buildも同じ単一 `main.go` のbuild方法を共有しますが、配備へ選抜receiptとの照合を追加したものではありません。
+対象は単一の通常ファイルです。Go/WASM/WASIは `main.go`、Pythonは `.py`、JavaScriptは `.js`、Javaは `Main.java`を対象とし、sourceのdirectory参照・symlink（C#の常駐候補はこの参照実装に無いため、常駐probeの対象にも含めていません。単発のprocess modelではC#候補を実行できます。）・複数ファイル構成は対応しません。これは参照probeの実行対象を選抜証拠と結び付ける確認であり、署名済み来歴や実Targetへの配備受理ではありません。ローカル配備のGo buildも同じ単一 `main.go` のbuild方法を共有しますが、配備へ選抜receiptとの照合を追加したものではありません。
 
 ## 実行時間とCPU時間の観測
 
