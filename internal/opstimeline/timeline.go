@@ -127,6 +127,17 @@ type Journal struct {
 	// this package does not recompute it, because the reader skips blank lines
 	// and a recomputed number would disagree with the message beside it.
 	Detail string `json:"detail,omitempty"`
+	// ReadThrough is the position of the last record this journal contributed:
+	// the physical line for JSON Lines journals, the array index for the
+	// operation log. It is 0 when no record was read.
+	//
+	// The range a caller can rely on is "positions 1..ReadThrough"; anything
+	// after that is not in this timeline. Detail names the exact line the reader
+	// stopped at when that differs from ReadThrough + 1 (blank lines are skipped).
+	// This exists so a caller does not have to parse the gap sentence to learn
+	// where the read ended (#8157, the Owner's decision that a partial read shows
+	// the range it read and the range it did not).
+	ReadThrough int `json:"readThrough,omitempty"`
 }
 
 // Ordering says what the event order means. It is written into the output so a
@@ -251,6 +262,9 @@ func readOne(source Source, path string) (Journal, []Event, error) {
 				Correlations: line.correlations,
 				Raw:          append(json.RawMessage(nil), line.raw...),
 			})
+			if line.line > journal.ReadThrough {
+				journal.ReadThrough = line.line
+			}
 		}
 		return journal, events, nil
 	}
@@ -267,6 +281,9 @@ func readOne(source Source, path string) (Journal, []Event, error) {
 			Correlations: line.correlations,
 			Raw:          append(json.RawMessage(nil), line.raw...),
 		})
+		if line.line > journal.ReadThrough {
+			journal.ReadThrough = line.line
+		}
 	}
 	return journal, events, nil
 }
