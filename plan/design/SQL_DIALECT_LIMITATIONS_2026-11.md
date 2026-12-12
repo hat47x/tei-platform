@@ -53,8 +53,9 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | 日時型 | `timestamptz` | `TEXT` | `DATETIME(6)` |
 | 小数型 | `numeric(18,2)` | `TEXT` | `DECIMAL(18,2)` |
 | JSON 型 | `jsonb` | `TEXT` | `JSON` |
-| 制約違反の判定 | SQLSTATE（`pgconn.PgError`） | 結果コード | メッセージ一致（コード未公開） |
+| 制約違反の判定 | SQLSTATE（`pgconn.PgError`） | **拡張結果コード**（実測: 主キー重複 1555・UNIQUE 2067・FK 787・NOT NULL 1299・CHECK 275。`*sqlite.Error.Code()` が返す。コードを持たないエラーだけ各違反の固有句で判定する） | メッセージ一致（コード未公開） |
 
+**制約違反の分類を拡張結果コードへ直した（2026-12-12 実測）**: SQLite の4分類器（`IsUniqueViolation`/`IsForeignKeyViolation`/`IsNullViolation`/`IsCheckViolation`）は、コードではなく**メッセージの部分一致**で判定しており、しかも4つとも汎用句 `constraint failed` に一致していた。実測（modernc.org/sqlite 3.46.0）では、FOREIGN KEY 違反・NOT NULL 違反・CHECK 違反も**「一意違反」と判定**され、呼出し側 `internal/standardadapter` がそれを業務の重複結末語（`duplicate`）へ写していた——壊れた参照や欠けた値が「重複キー」として返る、誤った業務結果である。拡張結果コードで判別する形へ変えた（主キー重複 1555・UNIQUE 2067・FK 787・NOT NULL 1299・CHECK 275。重複は主キーと UNIQUE の2コードを同じ答えとして受ける）。コードを持たないエラーだけ、各違反の**固有句**（"unique constraint failed" 等）で判定し、汎用句は認めない。**PostgreSQL（SQLSTATE）と SQLite（拡張コード）が同じ4種の違反を同じ1種だけと判定することを実測で固定**した（`TestCrossDBConstraintClassificationAgrees`）。**外部キー強制は接続ごとの設定**であることも実測した——`PRAGMA foreign_keys` は既定で 0 で、`?_pragma=foreign_keys(1)` を付けない接続では参照違反が起きない（`TestAForeignKeyViolationIsNotTheDuplicateOutcome` が前提として確認する）。
 `RETURNING` は adapter が版を判定せずに生成する。SQLite 3.35.0 未満を扱う場合は、呼出し側が版を確認するか native SQL realization を使う。
 
 ## 4b. SQLite の Desired 物理実現（`persistence.RealizeDesired`）
@@ -160,4 +161,4 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 ## 6. 失敗の分類
 
-データベースエラーは `sqlgen.ToDatabaseFailure` が `failure.Failure` へ変換する。ドライバーがコードを公開する場合（PostgreSQL の SQLSTATE、SQLite の結果コード）はコードを優先し、公開しない場合はメッセージ一致を fallback とする。未知のエラーは技術障害として扱い、効果不明のときは `lookup_first` に昇格する（同一 identity で照和してから再送）。
+データベースエラーは `sqlgen.ToDatabaseFailure` が `failure.Failure` へ変換する。ドライバーがコードを公開する場合（PostgreSQL の SQLSTATE、SQLite の**拡張**結果コード＝違反種別まで名指す）はコードを優先し、公開しない場合はメッセージ一致を fallback とする。**違反種別（一意・外部キー・NOT NULL・CHECK）の判別も同じ規律である**: コードがあるときはコードで決め、無いときだけ違反の固有句を使う（2026-12-12 実測、§4 の表と下の段落）。未知のエラーは技術障害として扱い、効果不明のときは `lookup_first` に昇格する（同一 identity で照和してから再送）。

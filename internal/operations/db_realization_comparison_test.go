@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"slices"
 	"testing"
 
 	"tei/internal/environment"
@@ -59,6 +60,51 @@ func TestThreeSidedComparisonGroupsOnlySharedConditions(t *testing.T) {
 	}
 	if comparison.DatasetDigest != "sha256:dataset" || comparison.ExpectedDigest != "sha256:expected" {
 		t.Fatalf("comparison conditions changed: %#v", comparison)
+	}
+}
+
+func TestComparisonReportsRecordedEnvironmentDifferencesWithoutRanking(t *testing.T) {
+	native := comparisonMeasurement(realization.DBExecutionFormNativeSQL, "", 850, func(m *DBRealizationMeasurement) {
+		m.Host = "host-a"
+		m.ProviderVersion = "16.14"
+	})
+	function := comparisonMeasurement(realization.DBExecutionFormDatabaseFunction, "customer_api.find_customer", 900, func(m *DBRealizationMeasurement) {
+		m.Host = "host-b"
+		m.ProviderVersion = "17.8"
+	})
+	cases := []struct {
+		name    string
+		host    string
+		version string
+		want    []string
+	}{
+		{"different", "host-b", "17.8", []string{"recorded-hosts-differ", "recorded-provider-versions-differ"}},
+		{"same recorded facts", "host-a", "16.14", nil},
+		{"unknown facts", "unknown-host", "", []string{"recorded-host-is-unknown", "recorded-provider-version-is-unknown"}},
+		{"missing version only", "host-a", "", []string{"recorded-provider-version-is-unknown"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			other := function
+			other.Host, other.ProviderVersion = tc.host, tc.version
+			got := CompareDBRealizationMeasurements([]DBRealizationMeasurement{native, other})
+			if len(got) != 1 || got[0].Status != DBRealizationComparisonComparable || len(got[0].Entries) != 2 {
+				t.Fatalf("same comparison basis was lost: %#v", got)
+			}
+			want := append(append([]string(nil), tc.want...), "recorded-host-and-provider-version-do-not-establish-equivalent-execution-environments")
+			if !slices.Equal(got[0].Reasons, want) {
+				t.Fatalf("environment reasons = %v, want %v", got[0].Reasons, want)
+			}
+			for _, entry := range got[0].Entries {
+				if entry.Form == realization.DBExecutionFormDatabaseFunction && (entry.Host != tc.host || entry.ProviderVersion != tc.version || entry.P50Microseconds != 900) {
+					t.Fatalf("observed facts changed: %#v", entry)
+				}
+			}
+			reversed := CompareDBRealizationMeasurements([]DBRealizationMeasurement{other, native})
+			if !slices.Equal(reversed[0].Reasons, want) {
+				t.Fatalf("environment reasons depend on input order: %#v", reversed)
+			}
+		})
 	}
 }
 
