@@ -57,7 +57,7 @@ func (tx lostReplyTx) Commit() error {
 }
 
 func TestDeclaredCommitReplyLost(t *testing.T) {
-	for _, mode := range []string{"applied", "failed", "checksum", "locked", "reconnect", "other-database"} {
+	for _, mode := range []string{"applied", "failed", "checksum", "missing-server", "other-server", "locked", "reconnect", "other-database"} {
 		t.Run(mode, func(t *testing.T) {
 			db, dsn := historyTestDBWithDSN(t)
 			config, err := pgx.ParseConfig(dsn)
@@ -68,6 +68,14 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 			pool := sql.OpenDB(lostReplyConnector{stdlib.GetConnector(*config), func() {
 				committed = true
 				switch mode {
+				case "missing-server", "other-server":
+					server := ""
+					if mode == "other-server" {
+						server = "different-server"
+					}
+					if _, err := db.Exec("UPDATE public.tei_migration_history SET server_identity=$1", server); err != nil {
+						t.Fatal(err)
+					}
 				case "failed", "checksum":
 					column := "state"
 					if mode == "checksum" {
