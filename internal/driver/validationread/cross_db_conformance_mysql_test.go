@@ -13,6 +13,7 @@ import (
 	sqlquery "tei/internal/driver/queryruntime/sql"
 	"tei/internal/environment"
 	"tei/internal/ir"
+	"tei/internal/query"
 	"tei/internal/realization"
 	"tei/internal/workspace"
 )
@@ -239,4 +240,156 @@ func mysqlVariantWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// d1MySQLCountRealization is the MySQL reading of the CTE+COUNT requirement:
+// the lines of one order shipped on or after one day, counted per item code.
+//
+// The CTE and the count are the same shapes the SQLite and PostgreSQL halves
+// write. The one place MySQL differs is the day comparison: measured on
+// 8.4.11, a DATE column compared with the string the Contract input carries
+// (`shipped_on >= '2026-04-01'`) answers the same rows as the explicit
+// `CAST(... AS DATE)` form, so the realization carries no cast and the
+// comparison is the database's own.
+func d1MySQLCountRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order_line",
+			Query:    "find_by_order_from_day",
+		},
+		Provider: environment.ProviderMySQL,
+		Source: `WITH shipped AS (
+    SELECT item_code, quantity
+    FROM tei_mysql_e2e.order_lines
+    WHERE order_id = :order_id AND shipped_on >= :ordered_on
+)
+SELECT item_code, count(*) AS line_count
+FROM shipped
+GROUP BY item_code
+ORDER BY item_code;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "order_id", Parameter: "order_id"},
+			{Input: "ordered_on", Parameter: "ordered_on"},
+		},
+		ResultColumns: []query.ResultColumnMapping{
+			{Column: "item_code", Attribute: "sales.order_line.item_code"},
+			{Column: "line_count", Attribute: "sales.order_line.line_count"},
+		},
+	}
+}
+
+// d1MySQLJoinRealization is the MySQL reading of the JOIN fanout requirement:
+// one customer's orders, each with its counted lines.
+//
+// MySQL runs with ONLY_FULL_GROUP_BY in its default sql_mode (measured on
+// 8.4.11: the mode list includes it), so every selected column that is not
+// aggregated must be named in GROUP BY. The realization groups by the order's
+// key and its status — the two header columns it selects — and counts the joined
+// lines, which satisfies the rule; the same statement under an incomplete GROUP
+// BY would be refused by MySQL rather than answered.
+func d1MySQLJoinRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order",
+			Query:    "find_by_customer",
+		},
+		Provider: environment.ProviderMySQL,
+		Source: `SELECT
+    o.order_id,
+    o.status,
+    count(*) AS line_total
+FROM tei_mysql_e2e.customers AS c
+JOIN tei_mysql_e2e.orders AS o ON o.customer_id = c.customer_id
+JOIN tei_mysql_e2e.order_lines AS l ON l.order_id = o.order_id
+WHERE c.customer_id = :customer_id
+GROUP BY o.order_id, o.status
+ORDER BY o.order_id;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "customer_id", Parameter: "customer_id"},
+		},
+		ResultColumns: []query.ResultColumnMapping{
+			{Column: "order_id", Attribute: "sales.order.order_id"},
+			{Column: "status", Attribute: "sales.order.status"},
+			{Column: "line_total", Attribute: "sales.order.line_total"},
+		},
+	}
+}
+
+// TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL is the CTE+COUNT extension on
+// the third engine. The expected answer is the one the SQLite and PostgreSQL
+// halves pin by hand from the seed — ITEM-A once, ITEM-C once, ITEM-B absent
+// because it shipped without a date — and the counted answer must match it.
+func TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL(t *testing.T) {
+	want := map[string]int64{"ITEM-A": 1, "ITEM-C": 1}
+	world := d1MySQLWorld(t)
+	db := d1MySQLOpen(t)
+	executor := sqlquery.Executor{
+		Provider: environment.ProviderMySQL,
+		Runner:   mysqlquery.Runner{DB: db},
+		Realizations: []realization.ContractQuerySQLRealization{
+			d1MySQLCountRealization(),
+		},
+	}
+	result, err := executor.ExecuteContractQuery(
+		context.Background(), d1CountTarget(), d1CountContract(),
+		map[string]any{"order_id": int64(1001), "ordered_on": "2026-04-01"},
+	)
+	if err != nil {
+		t.Fatalf("the CTE+COUNT read failed on MySQL: %v", err)
+	}
+	d1CompareCountRows(t, world, result, want)
+}
+
+// TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL is the JOIN fanout extension on
+// the third engine: customer 1's two orders, each with its counted lines, where
+// order 1001 has three lines and order 1002 has one.
+func TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL(t *testing.T) {
+	want := map[string]int64{"submitted": 3, "draft": 1}
+	db := d1MySQLOpen(t)
+	executor := sqlquery.Executor{
+		Provider: environment.ProviderMySQL,
+		Runner:   mysqlquery.Runner{DB: db},
+		Realizations: []realization.ContractQuerySQLRealization{
+			d1MySQLJoinRealization(),
+		},
+	}
+	result, err := executor.ExecuteContractQuery(
+		context.Background(), d1JoinTarget(), d1JoinContract(),
+		map[string]any{"customer_id": int64(1)},
+	)
+	if err != nil {
+		t.Fatalf("the JOIN fanout read failed on MySQL: %v", err)
+	}
+	d1CompareJoinRows(t, result, want)
+}
+
+// d1MySQLOrderRealization reads the same lines of one order ordered by the
+// amount (unit_price) instead of by line number. It names the same query the
+// direct read targets, so the Workspace's binding and result mapping apply
+// unchanged; only the ORDER BY differs.
+func d1MySQLOrderRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order_line",
+			Query:    "find_by_order",
+		},
+		Provider: environment.ProviderMySQL,
+		Source: `SELECT
+    order_line_id,
+    line_number,
+    item_code,
+    quantity,
+    unit_price,
+    shipped_on
+FROM tei_mysql_e2e.order_lines
+WHERE order_id = :order_id
+ORDER BY unit_price;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "order_id", Parameter: "order_id"},
+		},
+		ResultColumns: d1ResultColumns(),
+	}
 }

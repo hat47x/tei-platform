@@ -31,8 +31,14 @@ var testFuncStartRe = regexp.MustCompile(`^func (Test[A-Za-z0-9_]+)\(`)
 // otherFuncStartRe finds any other top-level function: the end of a body.
 var otherFuncStartRe = regexp.MustCompile(`^func `)
 
-// dsnGateRe matches a read of a PostgreSQL DSN environment variable.
-var dsnGateRe = regexp.MustCompile(`TEI[A-Za-z0-9_]*_PG_DSN|POSTGRES_DSN`)
+// dsnGateRe matches a read of a DSN environment variable.
+//
+// The list grows with the providers that gain real-database tests: a MySQL
+// DSN-gated test is skipped exactly the way a PostgreSQL one is, so the guard
+// has to see it or a new test could silently never run. (Measured need:
+// 2026-12-11, the MySQL slice added TEI_VALIDATION_READ_MYSQL_DSN-gated tests
+// and this pattern did not match them.)
+var dsnGateRe = regexp.MustCompile(`TEI[A-Za-z0-9_]*(_PG|_MYSQL)_DSN|POSTGRES_DSN|MYSQL_DSN`)
 
 // skipRe matches a t.Skip call.
 var skipRe = regexp.MustCompile(`\bt\.Skipf?\(`)
@@ -44,7 +50,7 @@ var runListRe = regexp.MustCompile(`-run '([^']*)'`)
 var testNameWordRe = regexp.MustCompile(`\b(Test[A-Za-z0-9_]+)\b`)
 
 // gatedTestsIn returns the test functions directly in dir whose body reads a
-// PostgreSQL DSN and skips when it is unset.
+// database DSN and skips when it is unset.
 func gatedTestsIn(dir string) (map[string]bool, error) {
 	gated := map[string]bool{}
 	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
@@ -127,7 +133,7 @@ func TestDSNGatedTestsAreNamedByAWorkflow(t *testing.T) {
 			checked++
 			if !allNamed[name] {
 				violations = append(violations, fmt.Sprintf(
-					"%s skips itself unless a PostgreSQL DSN is set, but no workflow selects it with -run, so it never runs where the DSN is set",
+					"%s skips itself unless a database DSN is set, but no workflow selects it with -run, so it never runs where the DSN is set",
 					filepath.ToSlash(filepath.Join(rel, name))))
 			}
 		}

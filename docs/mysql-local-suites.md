@@ -6,7 +6,7 @@ MySQL provider の実MySQL試験を、CI と同じ条件で手元で再現する
 
 - `internal/database/providers/mysql` — MySQL 8.4.11 での物理実現・DDL 描画・introspection・収束の往復（`TestMySQLGeneratedDDLAppliesAndConverges`、`TestMySQLForeignKeyOnDeletePolicyRoundTrips`、`TestMySQLPolicyRefusalReachesTheDesiredPath`）、named parameter の束縛（`TestBindNamedParameters*`）
 - `internal/driver/queryruntime/mysql` — Contract Query Runner の実MySQL実行と値の形（`TestRunnerHandsTheBoundaryTheTextTheDriverMeant`）
-- `internal/driver/validationread` — D1 の第三のエンジン（`TestD1TheSameRequirementAnswersTheSameOnMySQL`）。同じ業務要件を実 MySQL で読み、SQLite・PostgreSQL と同じ独立 Expected（Rule 三値）と照合する
+- `internal/driver/validationread` — D1 の第三のエンジン。直接読み（`TestD1TheSameRequirementAnswersTheSameOnMySQL`）、CTE+COUNT（`TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL`）、JOIN fanout（`TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL`）、金額の並び（`TestD1TheAmountOrderDiffersBetweenProviders` の mysql 半分）。同じ業務要件を実 MySQL で読み、SQLite・PostgreSQL と同じ独立 Expected（Rule 三値）と照合する
 
 ## 安全に使う前提
 
@@ -46,8 +46,8 @@ go test -count=1 -v ./internal/driver/queryruntime/mysql/
 # D1 の第三のエンジン（同じ業務要件を実MySQLで読み、独立Expectedと照合）
 export TEI_VALIDATION_READ_MYSQL_DSN="$TEI_MYSQL_DSN"
 export TEI_VALIDATION_READ_MYSQL_CONFIRM_ISOLATED=tei_mysql_e2e
-go test -count=1 -v -timeout 25m \
-  -run '^TestD1TheSameRequirementAnswersTheSameOnMySQL$' \
+go test -count=1 -v -timeout 25m \\
+  -run '^TestD1TheSameRequirementAnswersTheSameOnMySQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL$|^TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL$|^TestD1TheAmountOrderDiffersBetweenProviders$' \\
   ./internal/driver/validationread
 ```
 

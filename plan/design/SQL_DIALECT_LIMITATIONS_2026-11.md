@@ -183,7 +183,14 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 - **parameter として扱わない字句**: 単一引用符文字列（`'it''s'` と `'it\'s'` の両方がリテラルを開いたままにする。MySQL は逆斜線エスケープと重複引用符の両方を解釈する）、二重引用符文字列、バックティック識別子、`#` 行コメント、`-- ` 行コメント（8.4.11 実測で `--1` は構文誤りなので、`--` の直後が空白・制御文字・入力末のときだけコメント）、`/* */` ブロックコメント。**ソース中の `?` との混在は名指しで拒否する**。
 - **値の形**: 整数以外はすべて `[]uint8` で届く——`DECIMAL(12,3)` は `"2.500"`（**宣言スケールを保つ**。PostgreSQL の numeric(12,3) と同じで、SQLite の TEXT が `"2.5"` になるのと違う）、VARCHAR/TEXT は本文、`DATE` は `"2026-04-01"`、`DATETIME(6)` は `"2026-04-01 12:34:56.789000"`、JSON は正規化後の本文。`BIGINT` と `TINYINT(1)` は `int64`、NULL は `nil`。Runner は `[]uint8` を**テキストとして**意味境界へ渡す（保存語彙に binary 型が無いので、バイト列として保つ列は宣言されたデータベースに存在しない）。
 
-**D1 の第三のエンジン（2026-12-11 実測）**: 同じ業務要件（参照 Workspace の `find_by_order`）を MySQL で実現し、実 MySQL の使い捨てDBへ DDL を適用して読んだ答えを、SQLite・PostgreSQL と同じ独立 Expected（Rule 三値）と照合する（`TestD1TheSameRequirementAnswersTheSameOnMySQL`）。**答えは3 provider で一致し、値の綴りは方言差として残る**（quantity は MySQL・PostgreSQL が `"2.500"`、SQLite が `"2.5"`）。
+**D1 の第三のエンジン（2026-12-11/12 実測）**: 同じ業務要件（参照 Workspace の `find_by_order`）を MySQL で実現し、実 MySQL の使い捨てDBへ DDL を適用して読んだ答えを、SQLite・PostgreSQL と同じ独立 Expected（Rule 三値）と照合する（`TestD1TheSameRequirementAnswersTheSameOnMySQL`）。**答えは3 provider で一致し、値の綴りは方言差として残る**（quantity は MySQL・PostgreSQL が `"2.500"`、SQLite が `"2.5"`）。
+
+**D1 の拡張も第三のエンジンで実測（2026-12-12）**: 2エンジンだけで固定していた CTE+COUNT（`TestD1ExtensionCountViaCTEAnswersTheSameOnMySQL`、ITEM-A 1・ITEM-C 1）と JOIN fanout（`TestD1ExtensionJoinFanoutAnswersTheSameOnMySQL`、submitted 3・draft 1）を MySQL でも読んだ。MySQL で現れた差:
+
+- **COUNT の型**: `count(*)` は `int64` で届く（PostgreSQL の `int8` と同じ扱い。driver は整数を int64 で返す）。
+- **DATE と文字列の比較**: `WHERE shipped_on >= :ordered_on` に `"2026-04-01"` を渡すと、MySQL は DATE と文字列を比較して同じ行を返す（`CAST(... AS DATE)` 形でも同じ）。realization に cast は要らない。
+- **ONLY_FULL_GROUP_BY**: 既定の sql_mode にこれが入るので、`SELECT o.order_id, o.status, count(*) ... GROUP BY o.order_id, o.status` のように**集約しない選択列をすべて GROUP BY に名指す**必要がある。同じ文が GROUP BY を欠くと MySQL は答えずに拒否する（PostgreSQL・SQLite は通す）。
+- **金額の並び（ORDER の比較）**: `TestD1TheAmountOrderDiffersBetweenProviders` が3エンジンで同じ明細集合を `ORDER BY unit_price` で読む。**集合は同じ、並びは違う**——PostgreSQL `numeric(12,2)` と MySQL `DECIMAL(12,2)` は数値順（10.00, 500.50, 1000.00 → 明細 13, 12, 11）、SQLite の TEXT は辞書順（"10" < "1000" < "500.5" → 明細 13, 11, 12）。**D1 はこの差を平滑化せず、名指しで表明する**（金額の並びが要る呼出し側は SQLite で明示的な数値順を宣言しなければならない）。
 **主張しないこと**: 関係クエリ実行・行の書き込み・`tei view` への MySQL store 合成は未実装（capability 表は relation-query-execution を理由つき unsupported と返す）。Contract Query の読みは runner で可能だが、製品の `tei view -environment` 経路はまだ PostgreSQL 固定である。`FOR UPDATE`/`RETURNING` は非対応（§4 の表のとおり）。実業務DBでの適用、使い捨て DB 以外での適用。
 
 ## 5. 既知の制限（呼出し側の契約）
