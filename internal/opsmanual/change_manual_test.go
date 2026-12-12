@@ -161,8 +161,32 @@ func TestTheSecondChangeManualNamesTheRuleItsRewriteCreates(t *testing.T) {
 	if len(manual.Diagnostics) != 0 {
 		t.Fatalf("the manual was not read cleanly: %+v", manual.Diagnostics)
 	}
-	if len(manual.Steps) != 10 {
-		t.Fatalf("steps=%d, want the ten the manual documents", len(manual.Steps))
+	if len(manual.Steps) != 16 {
+		t.Fatalf("steps=%d, want the sixteen the manual documents", len(manual.Steps))
+	}
+	// The published guide's generated screen is the main procedure; the
+	// reference form is only a supplement. Check identity, order and heading
+	// independently, not just the number of rows.
+	const mainProcedure = "Webの画面で同じ答えを見る"
+	const supplement = "補足　書き換え後の参照フォームを試す"
+	wantWebSteps := []struct {
+		id, action, procedure string
+	}{
+		{"build-generated-web", "manual:build-generated-web", mainProcedure},
+		{"verify-generated-binary", "manual:verify-generated-binary", mainProcedure},
+		{"start-generated-web", "manual:start-generated-web", mainProcedure},
+		{"check-generated-1001", "screen:generated-order-reader", mainProcedure},
+		{"check-generated-1002", "screen:generated-order-reader", mainProcedure},
+		{"check-generated-1003", "screen:generated-order-reader", mainProcedure},
+		{"open-form", "screen:custom-submit", supplement},
+		{"submit-row", "ui:selected-row", supplement},
+	}
+	webSteps := manual.Steps[8:]
+	for i, want := range wantWebSteps {
+		step := webSteps[i]
+		if step.ID != want.id || step.Action.String() != want.action || step.Procedure != want.procedure || step.Line <= 0 {
+			t.Fatalf("web step %d=%+v, want %s %s in %s with source line", i, step, want.id, want.action, want.procedure)
+		}
 	}
 
 	// State 1: the first change is applied, the second is not. The rule the
@@ -197,6 +221,31 @@ func TestTheSecondChangeManualNamesTheRuleItsRewriteCreates(t *testing.T) {
 	}
 	if got := len(afterUnresolved); got != 1 {
 		t.Fatalf("unresolved rules after the rewrite=%v, want exactly the replaced rule", afterUnresolved)
+	}
+
+	// A manual/screen action is not a resolved TEI subject. Both Workspace
+	// states must expose the six main steps as discovery candidates, with their
+	// source positions, rather than unresolved-subject checks.
+	for _, report := range []Report{beforeReport, afterReport} {
+		for _, step := range webSteps[:6] {
+			count := 0
+			for _, candidate := range report.Candidates {
+				if candidate.ManualID == manual.ID && candidate.StepID == step.ID {
+					count++
+					if candidate.Kind != CandidateUndesignedAction || candidate.Subject != step.Action.String() || candidate.Procedure != step.Procedure || candidate.Line != step.Line {
+						t.Fatalf("candidate for %s=%+v, want undesigned-action with source", step.ID, candidate)
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("step %s: %d candidates, want exactly one", step.ID, count)
+			}
+			for _, check := range report.Checks {
+				if check.ManualID == manual.ID && check.StepID == step.ID && strings.HasPrefix(check.Code, "unresolved-") {
+					t.Fatalf("step %s unexpectedly resolved as a TEI subject: %+v", step.ID, check)
+				}
+			}
+		}
 	}
 
 	// An unresolved rule is a candidate, not a defect: the report states the

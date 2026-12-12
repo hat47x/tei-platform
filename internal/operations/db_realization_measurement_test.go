@@ -81,6 +81,111 @@ func TestAttachMeasurementToTheExactIdentity(t *testing.T) {
 	}
 }
 
+func TestMeasurementDeclarationAttribution(t *testing.T) {
+	if DBRealizationRevisionMeasurementSchemaVersion != "tei.db-realization.measurement/v1" {
+		t.Fatal("versioned measurement schema changed")
+	}
+	world := dbRealizationPlanFixture()
+	contract := world.Databases[0].Contracts[0].Queries[0]
+	record := measurementFixture(func(m *DBRealizationMeasurement) {
+		m.SchemaVersion = DBRealizationRevisionMeasurementSchemaVersion
+		m.ContractSignature = realization.ContractSignature(contract)
+		m.DeclarationFingerprint = DBSQLDeclarationFingerprint(world.ContractQuerySQLRealizations[0])
+	})
+	if _, err := ReadDBRealizationMeasurementsFromBytes([][]byte{mustMeasurementJSON(t, record)}); err != nil {
+		t.Fatalf("v1 record was refused: %v", err)
+	}
+	for _, name := range []string{"same", "source", "mapping", "signature", "legacy"} {
+		t.Run(name, func(t *testing.T) {
+			w := dbRealizationPlanFixture()
+			m := record
+			want := "matched-declaration"
+			switch name {
+			case "source":
+				w.ContractQuerySQLRealizations[0].Source += " /* changed */"
+				want = "declaration-fingerprint-mismatch"
+			case "mapping":
+				w.ContractQuerySQLRealizations[0].Inputs[0].Parameter = "another_parameter"
+				want = "declaration-fingerprint-mismatch"
+			case "signature":
+				w.Databases[0].Contracts[0].Queries[0].Inputs[0].Nullable = true
+				want = "contract-signature-mismatch"
+			case "legacy":
+				m = measurementFixture(nil)
+				want = "unverified-declaration"
+			}
+			surface := DeriveDBRealizationPlansWithMeasurements(w, "", "", "", []DBRealizationMeasurement{m})
+			found := false
+			for _, candidate := range surface.Plans[0].Candidates {
+				if candidate.Form != realization.DBExecutionFormNativeSQL {
+					continue
+				}
+				found = true
+				if candidate.Performance == nil || !candidate.Performance.Measured || len(candidate.Performance.Measurements) != 1 {
+					t.Fatalf("historical observation was lost: %#v", candidate)
+				}
+				run := candidate.Performance.Measurements[0]
+				if run.DeclarationMatch != want || run.P50Microseconds != m.P50Microseconds {
+					t.Fatalf("attribution = %#v, want %s", run, want)
+				}
+			}
+			if !found {
+				t.Fatal("native candidate was lost")
+			}
+		})
+	}
+	invalid := record
+	invalid.DeclarationFingerprint = ""
+	if err := ValidateDBRealizationMeasurement(invalid); err == nil {
+		t.Fatal("v1 without fingerprint was accepted")
+	}
+	invalid = record
+	invalid.SchemaVersion = DBRealizationMeasurementSchemaVersion
+	if err := ValidateDBRealizationMeasurement(invalid); err == nil {
+		t.Fatal("v0 carrying v1 attribution was accepted")
+	}
+}
+
+func TestCallableMeasurementDeclarationIsNotLiveBodyEvidence(t *testing.T) {
+	world := dbRealizationPlanFixture()
+	decl := world.ContractQueryCallableRealizations[0]
+	decl.AssetRevision = "declared-v1"
+	world.ContractQueryCallableRealizations[0] = decl
+	record := measurementFixture(func(m *DBRealizationMeasurement) {
+		m.SchemaVersion = DBRealizationRevisionMeasurementSchemaVersion
+		m.Form = decl.Form
+		m.Callable = decl.Callable.Identity()
+		m.ContractSignature = realization.ContractSignature(world.Databases[0].Contracts[0].Queries[0])
+		m.DeclarationFingerprint = DBCallableDeclarationFingerprint(decl)
+	})
+	for _, changed := range []bool{false, true} {
+		w := dbRealizationPlanFixture()
+		w.ContractQueryCallableRealizations[0].AssetRevision = "declared-v1"
+		want := "matched-declaration"
+		if changed {
+			w.ContractQueryCallableRealizations[0].Inputs[0].Parameter = "other_parameter"
+			want = "declaration-fingerprint-mismatch"
+		}
+		surface := DeriveDBRealizationPlansWithMeasurements(w, "", "", "", []DBRealizationMeasurement{record})
+		found := false
+		for _, candidate := range surface.Plans[0].Candidates {
+			if candidate.Form != realization.DBExecutionFormDatabaseFunction {
+				continue
+			}
+			found = true
+			if candidate.Performance == nil || len(candidate.Performance.Measurements) != 1 || candidate.Performance.Measurements[0].DeclarationMatch != want {
+				t.Fatalf("callable attribution changed: %#v", candidate)
+			}
+		}
+		if !found {
+			t.Fatal("callable candidate missing")
+		}
+		if !strings.Contains(strings.Join(surface.AuthorityLimits, " "), "declaration-match-does-not-establish-live-database-body-or-dependency-revision") {
+			t.Fatal("declaration match lacks its observation limit")
+		}
+	}
+}
+
 func TestAnUnmeasuredCandidateSaysWhy(t *testing.T) {
 	surface := DeriveDBRealizationPlans(dbRealizationPlanFixture(), "", "", "")
 	for _, candidate := range surface.Plans[0].Candidates {
