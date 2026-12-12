@@ -295,3 +295,6 @@ CLI は `-receipts <表名>` で起動時設定を受け取る（`tei collection
 ### 16.1 Studio 側の起動時設定（#8096 判断③の残り）
 
 `tei-studio -write-receipts <表名>` を起動時設定として足した。`write_composition.go` はその値を `writeentry.WithReceiptTable` へ渡し、両方の入口（Studio の画面入口と CLI の `collection-save -receipts`）が同じ組み立てで同じ受領表を使う。`-write-dsn` 無しで `-write-receipts` だけを指定すると拒否する（書けない記録は記録ではない）。表の DDL は配備側が実行し、Studio はスキーマを作らない。
+### 16.2 並行受入の対照（空集合・非空集合・別親）
+
+`TestTheCLIRunsACollectionSaveThroughTheStudioComposition` に追補の対照を足した。**空集合 vs 非空集合**（両方が集合を動かす場合）は成功1・conflict 1 になり、最終集合は勝者のものだけ。**別親**はロックが親行単位なので両方成功する（過剰な直列化をしていないことの対照）。なお「空集合を空集合で置き換える」場合は digest が動かず、ダイジェストの限界（§11）どおり両者が成功し得る — これは既知の性質であり、履歴/版の要求（ABA）で別に扱う。
