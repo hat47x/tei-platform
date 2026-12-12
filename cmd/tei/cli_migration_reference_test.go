@@ -5,11 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"tei/internal/plugin"
 	pruntime "tei/internal/plugin/runtime"
+	"tei/tools/sharedacceptance"
 )
 
 // Only modify a disposable copy. The shared environment files have accepted
@@ -21,24 +21,49 @@ func referenceMigrationCopy(t *testing.T) string {
 	if err := os.CopyFS(root, os.DirFS(src)); err != nil {
 		t.Fatal(err)
 	}
-	for name, variable := range map[string]string{"development": "TEI_DEV_MIGRATION_DSN", "production": "TEI_PROD_MIGRATION_DSN"} {
-		file := filepath.Join(root, "environments", name, "environment.tei")
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		data := string(raw)
-		host := `resource secret database-credential -> ` + name + `.sales_core.migration_credential inject environment "TEI_DATABASE_CREDENTIAL" refresh live`
-		if strings.Count(data, host) != 1 || strings.Count(data, "provider postgres") != 1 {
-			t.Fatal("reference binding changed; review the proposed migration scope")
-		}
-		cli := strings.NewReplacer("database-credential", "cli-migration", "TEI_DATABASE_CREDENTIAL", variable).Replace(host)
-		data = strings.Replace(data, "provider postgres", "provider postgres\n        migration-credential cli-migration", 1)
-		data = strings.Replace(data, host, host+"\n    "+cli, 1)
-		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
+	revision, err := sharedacceptance.ModelRevision(root)
+	if err != nil {
+		t.Fatal(err)
 	}
+	candidate := sharedacceptance.Candidate{
+		Schema: "tei.reference.change-candidate/v0", ID: "test-reference-migration-credentials",
+		BaseModelRevision: revision,
+		Origin:            sharedacceptance.Origin{Kind: "cli", Actor: "test"},
+		Intent:            "separate development and production migration credentials",
+	}
+	for _, target := range []struct {
+		environment, instance, variable string
+	}{
+		{"development", "sales_core.dev", "TEI_DEV_MIGRATION_DSN"},
+		{"production", "sales_core.prod", "TEI_PROD_MIGRATION_DSN"},
+	} {
+		path := "environments/" + target.environment + "/environment.tei"
+		candidate.Evidence = append(candidate.Evidence, sharedacceptance.Evidence{Source: path, Note: "the shipped database instance and host credential"})
+		candidate.Delta = append(candidate.Delta, sharedacceptance.Operation{
+			Op: "add-migration-credential", Placement: path,
+			MigrationCredential: &sharedacceptance.MigrationCredentialSpec{
+				Environment: target.environment, Instance: target.instance,
+				Scope: "cli-migration", ResourceID: target.environment + ".sales_core.migration_credential",
+				Variable: target.variable,
+			},
+		})
+	}
+	data, err := json.Marshal(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := sharedacceptance.Review(root, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !review.Preview.Acceptable {
+		t.Fatalf("credential preview refused: %s", review.Text)
+	}
+	decision, err := sharedacceptance.Accept(root, data, review.Projection.ReviewFingerprint)
+	if err != nil || decision.Decision != "accepted" || decision.RecordPath == "" {
+		t.Fatalf("reference credential acceptance: %v %+v", err, decision)
+	}
+
 	return root
 }
 
