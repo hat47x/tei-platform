@@ -97,8 +97,9 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 `-records` の入力は**事実**（true/false）です。単一記録からの導出は決定表のmarkの
 `derives` に宣言します。評価時点による期間の内外の導出は
 [#8221](https://github.com/hat47x/tei-platform/issues/8221)（PR #8389）で実装済みです。
-承認日の境界と取消日が承認より前でないことは記録導出に接続しています。
-評価時点との厳密な取消日比較や要求roleを含むSQL経路との意味一致は
+承認日の境界、取消日と承認日の順序、評価時点が取消日より厳密に前であることを
+記録導出で検査します。取消日当日から承認は無効です。
+要求role等を含むSQL経路との全述語の意味一致は
 [#8412](https://github.com/hat47x/tei-platform/issues/8412) の未完了受入です。
 実DBの行から事実を導く経路は次の節の `tei view -environment` です。
 
