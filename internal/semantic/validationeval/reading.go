@@ -553,6 +553,9 @@ func readNumber(rule semantic.Validation, source StatefulSource) (*big.Rat, *Und
 }
 
 func decide(rule semantic.Validation, source StatefulSource, operators Operators, withOperators bool) (Decision, error) {
+	if rule.HasConditionalInput() && rule.Kind != semantic.ValidationOperator {
+		return Decision{}, fmt.Errorf("semantic validation %s: input-level if present requires an operator rule", rule.ID)
+	}
 	switch {
 	case rule.Kind == semantic.ValidationPositive:
 		value, stopped, err := readNumber(rule, source)

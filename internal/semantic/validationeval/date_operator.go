@@ -44,9 +44,8 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			return Decision{}, fmt.Errorf("semantic validation %s assigns operator %s input %q, which the rule subject already supplies", rule.ID, rule.Operator, assignment.Name)
 		}
 	}
-	// Every input is read before the operator is asked, so an unread part is
-	// never turned into a settled answer and a value the caller supplied is
-	// never left unread.
+	// Ordinary bindings keep their existing early undecided result. A
+	// conditional binding needs both readings before deciding applicability.
 	values := make(map[string]semantic.OperatorValue, len(inputs))
 	conditional := rule.HasConditionalInput()
 	var missing, unread *Undecided
