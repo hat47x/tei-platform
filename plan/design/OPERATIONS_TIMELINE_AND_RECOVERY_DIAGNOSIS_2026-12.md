@@ -76,6 +76,30 @@ JSON Linesの4記録では、各イベントの行番号は**ファイル上の�
 
 各イベントは元の行を`raw`にそのまま保持する。この機構が解釈しない項目も、記録に後から足された項目も、読み手は`raw`から読める。
 
+#### 部分読取りを、答えから読める形にする
+
+読み取りが途中で止まったとき、呼び手は「どこまで読めたか」を**答えから**読める必要がある。
+`gaps` の文だけを解析させると、範囲は文の言い回しに依存する。そこで journal ごとに位置を持つ:
+
+| 欄 | 内容 |
+| --- | --- |
+| `journals[].status` | `not-supplied`（呼び手がパスを名指していない）／`missing`（名指されたがファイルが無い）／`read`（読んだ） |
+| `journals[].records` | 読んだ記録の件数 |
+| `journals[].readThrough` | **読めた最後の位置**。JSON Lines の4記録はファイル上の物理行、操作ログは配列の位置。**何も読めなかった場合は 0**（「行0」と読まない） |
+| `journals[].detail` | 読み取り器が止まった位置を名指す文（空行を飛ばすため `readThrough+1` と一致しないことがある） |
+| `gaps` | 完全に読めなかった journal を1文ずつ（`missing`／途中停止） |
+
+呼び手が依拠できる範囲は **位置 1..`readThrough`** であり、それ以降はこの timeline に無い。
+`gaps` が空でないときコマンドは終了コード 1 を返す（不完全な答えを完全として読ませない）。
+
+**部分読取りの結果をどの語で報告するかは未決**である。既存の`internal/semantic.Coverage`の
+`unestablished`は「測っていない」を意味し、`partial`は「一部を観測したが完全ではない」を
+意味するため、部分読取りは後者に一致する。どの語を使うか、また`internal/opstimeline`から
+`internal/semantic`へ依存してよいかは[#8157](https://github.com/hat47x/tei-platform/issues/8157)で
+判断を仰いでいる。決まるまで`coverage`欄は出さない。**`gaps`が空でない答えを「全部読めた」と
+読まない**ことは、語が決まる前でも成立する。
+
+
 ### 配備と環境構成の読み取り（`internal/deploystatus`）
 
 上の記録は、業務操作の記録である。配備そのものの状態は別の場所にある。TEIは耐久的な配備実行（`internal/deployment/durable`）と環境宣言（`internal/environment`）、その間の対応付け（`internal/deployment/routing`）を既に持っているが、これを一つの問いとして読む入口が無かった。
