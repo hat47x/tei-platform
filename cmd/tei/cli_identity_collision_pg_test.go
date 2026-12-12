@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/adoption"
 	"tei/internal/database/schematosemantic"
 )
 
@@ -28,6 +29,7 @@ import (
 const (
 	collisionSchema       = "tei_b1"
 	collisionSecondSchema = "tei_b1_collision"
+	collisionThirdSchema  = "tei_b1_collision_case"
 	collisionDatabaseName = "tei_three_element_e2e"
 )
 
@@ -62,12 +64,15 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	for _, statement := range []string{
 		"DROP SCHEMA IF EXISTS " + collisionSchema + " CASCADE",
 		"DROP SCHEMA IF EXISTS " + collisionSecondSchema + " CASCADE",
+		"DROP SCHEMA IF EXISTS " + collisionThirdSchema + " CASCADE",
 		"CREATE SCHEMA " + collisionSchema,
 		"CREATE SCHEMA " + collisionSecondSchema,
+		"CREATE SCHEMA " + collisionThirdSchema,
 		"CREATE TABLE " + collisionSchema + ".collision_case (id bigint PRIMARY KEY, amount bigint NOT NULL)",
-		"CREATE TABLE " + collisionSecondSchema + ".case (id bigint PRIMARY KEY, customer_name text NOT NULL)",
+		"CREATE TABLE " + collisionSecondSchema + ".case (id bigint PRIMARY KEY, customer_name text NOT NULL, d_e bigint NOT NULL)",
+		"CREATE TABLE " + collisionThirdSchema + ".d (e bigint PRIMARY KEY)",
 		"CREATE TABLE " + collisionSchema + ".customers (customer_id bigint PRIMARY KEY, customer_name text NOT NULL)",
-		"CREATE TABLE " + collisionSchema + ".orders (order_id bigint PRIMARY KEY, case_id bigint NOT NULL REFERENCES " + collisionSecondSchema + ".case (id))",
+		"CREATE TABLE " + collisionSchema + ".orders (order_id bigint PRIMARY KEY, case_id bigint NOT NULL REFERENCES " + collisionSecondSchema + ".case (id), d_id bigint NOT NULL REFERENCES " + collisionThirdSchema + ".d (e))",
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("cannot prepare the collision fixture: %v", err)
@@ -77,6 +82,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		for _, statement := range []string{
 			"DROP SCHEMA IF EXISTS " + collisionSchema + " CASCADE",
 			"DROP SCHEMA IF EXISTS " + collisionSecondSchema + " CASCADE",
+			"DROP SCHEMA IF EXISTS " + collisionThirdSchema + " CASCADE",
 		} {
 			if _, err := db.ExecContext(context.Background(), statement); err != nil {
 				t.Logf("could not drop the collision fixture: %v", err)
@@ -97,6 +103,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	for _, want := range []string{
 		collisionSchema + ".collision_case",
 		collisionSecondSchema + ".case",
+		collisionThirdSchema + ".d",
 		collisionSchema + ".customers",
 		collisionSchema + ".orders",
 	} {
@@ -144,7 +151,8 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		} `json:"provenance"`
 		Namespace struct {
 			Data []struct {
-				ID         string `json:"id"`
+				ID         string            `json:"id"`
+				Relations  []json.RawMessage `json:"relations"`
 				Attributes []struct {
 					Symbol string `json:"symbol"`
 				} `json:"attributes"`
@@ -153,6 +161,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		Diagnostics []struct {
 			Code    string `json:"code"`
 			Table   string `json:"table"`
+			Column  string `json:"column"`
 			Message string `json:"message"`
 		} `json:"diagnostics"`
 	}
@@ -168,6 +177,9 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	// name, not by count).
 	kept := map[string][]string{}
 	for _, data := range savedResult.Namespace.Data {
+		if data.ID == "tei_b1_orders" && len(data.Relations) != 0 {
+			t.Fatalf("orders contains a relation to a refused target: %v", data.Relations)
+		}
 		columns := make([]string, 0, len(data.Attributes))
 		for _, attribute := range data.Attributes {
 			columns = append(columns, attribute.Symbol)
@@ -182,6 +194,9 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	}
 	if columns, ok := kept["tei_b1_collision_case"]; ok {
 		t.Fatalf("the colliding identity was kept with columns %v; one table's candidate would answer for the other", columns)
+	}
+	if _, ok := kept["tei_b1_collision_case_d"]; ok {
+		t.Fatal("the attribute-only collision participant was projected")
 	}
 	if columns := kept["tei_b1_customers"]; !containsAll(columns, "customer_id", "customer_name") {
 		t.Fatalf("tei_b1.customers columns=%v, want customer_id and customer_name", columns)
@@ -201,6 +216,61 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		}
 		if !strings.Contains(message, collisionSchema+".collision_case") || !strings.Contains(message, collisionSecondSchema+".case") {
 			t.Fatalf("the reason does not name both physical tables: %q", message)
+		}
+	}
+
+	// A Data-refused table can still collide by attribute with another table.
+	attributeRefusals := map[string]string{}
+	targetRefusals := map[string]bool{}
+	for _, d := range savedResult.Diagnostics {
+		if d.Code == schematosemantic.CandidateAttributeIDCollides && (d.Column == "d_e" || d.Column == "e") {
+			attributeRefusals[d.Table] = d.Message
+		}
+		if d.Code == schematosemantic.RelationTargetNotProjected && d.Table == collisionSchema+".orders" {
+			for _, target := range []string{collisionSecondSchema + ".case", collisionThirdSchema + ".d"} {
+				if strings.Contains(d.Message, target) {
+					targetRefusals[target] = true
+				}
+			}
+		}
+	}
+	for _, target := range []string{collisionSecondSchema + ".case", collisionThirdSchema + ".d"} {
+		if !strings.Contains(attributeRefusals[target], collisionSecondSchema+".case") ||
+			!strings.Contains(attributeRefusals[target], collisionThirdSchema+".d") ||
+			!targetRefusals[target] {
+			t.Fatalf("missing attribute or FK refusal for %s: %v / %v", target, attributeRefusals, targetRefusals)
+		}
+	}
+
+	// The adoption reader consumes the very same saved catalogue, not a
+	// second hand-built observation.
+	var plan bytes.Buffer
+	code, err := adoptionPlanJSON(&plan, writeCollisionWorkspace(t), pathList{snapshotPath}, "", string(adoptionAspectModel), "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("adoption plan: code=%d err=%v body=%s", code, err, plan.String())
+	}
+	var envelope struct {
+		Result struct {
+			Tables []adoption.TableCandidate `json:"tables"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(plan.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]adoption.TableCandidate{}
+	for _, row := range envelope.Result.Tables {
+		rows[row.Table] = row
+	}
+	for _, target := range []string{collisionSchema + ".collision_case", collisionSecondSchema + ".case", collisionThirdSchema + ".d"} {
+		row, found := rows[target]
+		if !found || row.Data != nil {
+			t.Fatalf("adoption must retain the observation without a candidate for %s: %+v", target, row)
+		}
+	}
+	for _, target := range []string{collisionSchema + ".customers", collisionSchema + ".orders"} {
+		row, found := rows[target]
+		if !found || row.Data == nil {
+			t.Fatalf("adoption lost the unrelated candidate for %s: %+v", target, row)
 		}
 	}
 
