@@ -5,7 +5,7 @@
   "firstChange": {
     "guide": "docs/first-change.md",
     "headings": ["0", "1", "2", "3", "4", "5", "6"],
-    "shellBlocks": 10,
+    "shellBlocks": 9,
     "teiInvocations": 8,
     "editedFiles": [
       { "path": "semantic/sales/unit-price.tei.md", "kind": "add-document" },
@@ -44,7 +44,7 @@
   "comparison": {
     "filesEdited": [2, 3],
     "filesEditedDiffer": true,
-    "shellBlocks": [10, 5],
+    "shellBlocks": [9, 5],
     "teiInvocations": [8, 3],
     "note": "両手順が確認するSourceは同じ3パス。reference/workspaceには言語宣言があるため初回の変更対象は2パス、二回目は実装選択を含む3パス。言語宣言がない別の作業領域では初回も3パスになる。作業量をファイル数だけで比べない。 二回目のdeltaは旧規則unit_price_positiveと新規則unit_price_non_negativeを同じ受注・明細に対して対応付けた後の値の差である（値の変更1件）。完全一致キーで比較すると旧キー5件が消え、新キー5件が加わる。外部Consumerのキー互換性を示すものではない。delta自体は既存Go試験の照合対象外。"
   }
