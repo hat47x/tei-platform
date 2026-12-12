@@ -213,6 +213,8 @@ func DeriveDBRealizationPlansWithMeasurements(w ir.World, databaseFilter, queryF
 			"rendering-the-call-text-is-not-executing-it",
 			"a-measurement-record-is-a-declared-observation-not-a-verification-by-this-projection",
 			"measurements-are-not-aggregated-or-averaged-across-datasets-or-workloads",
+			"comparison-basis-matching-does-not-establish-equivalent-execution-environments",
+			"measurement-identity-matching-does-not-establish-current-implementation-revision",
 		},
 	}
 	out.Declarations.Databases = len(w.Databases)

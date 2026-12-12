@@ -2,6 +2,7 @@ package operations
 
 import (
 	"sort"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/environment"
@@ -26,6 +27,7 @@ type DBRealizationComparisonEntry struct {
 	P95Microseconds int64                       `json:"p95Microseconds"`
 	MeasuredAt      string                      `json:"measuredAt"`
 	Host            string                      `json:"host"`
+	ProviderVersion string                      `json:"providerVersion,omitempty"`
 }
 
 // DBRealizationComparison groups measurements that share the comparison
@@ -101,6 +103,7 @@ func CompareDBRealizationMeasurements(measurements []DBRealizationMeasurement) [
 			P95Microseconds: measurement.P95Microseconds,
 			MeasuredAt:      measurement.MeasuredAt,
 			Host:            measurement.Host,
+			ProviderVersion: measurement.ProviderVersion,
 		})
 	}
 	sort.Slice(order, func(i, j int) bool { return order[i].identity() < order[j].identity() })
@@ -129,14 +132,51 @@ func CompareDBRealizationMeasurements(measurements []DBRealizationMeasurement) [
 		if len(duplicates[key]) > 0 {
 			comparison.Status = DBRealizationComparisonAmbiguousIdentity
 			comparison.Reasons = []string{"the same form and callable object were measured more than once under the same conditions; these records are not two alternatives"}
-			out = append(out, comparison)
-			continue
-		}
-		if len(entries) == 1 {
+		} else if len(entries) == 1 {
 			comparison.Status = DBRealizationComparisonSingleForm
 			comparison.Reasons = []string{"only one form was measured under these conditions; no alternative is compared"}
+		}
+		if len(entries) > 1 {
+			comparison.Reasons = append(comparison.Reasons, dbComparisonEnvironmentReasons(entries)...)
 		}
 		out = append(out, comparison)
 	}
 	return out
+}
+
+// dbComparisonEnvironmentReasons reports observed differences and missing facts
+// without changing the comparison basis or claiming environmental equivalence.
+// Host is the measurement producer's host, not the database instance identity.
+func dbComparisonEnvironmentReasons(entries []DBRealizationComparisonEntry) []string {
+	hosts := map[string]struct{}{}
+	versions := map[string]struct{}{}
+	unknownHost, unknownVersion := false, false
+	for _, entry := range entries {
+		host := strings.TrimSpace(entry.Host)
+		if host == "" || host == "unknown-host" {
+			unknownHost = true
+		} else {
+			hosts[host] = struct{}{}
+		}
+		version := strings.TrimSpace(entry.ProviderVersion)
+		if version == "" {
+			unknownVersion = true
+		} else {
+			versions[version] = struct{}{}
+		}
+	}
+	var reasons []string
+	if len(hosts) > 1 {
+		reasons = append(reasons, "recorded-hosts-differ")
+	}
+	if unknownHost {
+		reasons = append(reasons, "recorded-host-is-unknown")
+	}
+	if len(versions) > 1 {
+		reasons = append(reasons, "recorded-provider-versions-differ")
+	}
+	if unknownVersion {
+		reasons = append(reasons, "recorded-provider-version-is-unknown")
+	}
+	return append(reasons, "recorded-host-and-provider-version-do-not-establish-equivalent-execution-environments")
 }
