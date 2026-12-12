@@ -328,6 +328,10 @@ func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedD
 	if err := takeHistoryLock(ctx, tx); err != nil {
 		return unknown("cannot acquire history lock")
 	}
+	server, err := ConnectionServerIdentity(ctx, tx)
+	if err != nil || server == "" || server != entry.ServerIdentity {
+		return unknown("cannot confirm that the history connection reached the original server")
+	}
 	history, err := ReadHistoryFromDatabase(ctx, tx, entry.Database)
 	if err != nil {
 		return unknown("cannot read history")
@@ -336,7 +340,8 @@ func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedD
 		if recorded.ID != entry.ID {
 			continue
 		}
-		if recorded.State == AppliedSucceeded && recorded.Checksum == entry.Checksum && recorded.Tool == entry.Tool {
+		if recorded.State == AppliedSucceeded && recorded.Checksum == entry.Checksum &&
+			recorded.Tool == entry.Tool && recorded.ServerIdentity == server {
 			return nil
 		}
 		return unknown("history does not match the expected successful version")
