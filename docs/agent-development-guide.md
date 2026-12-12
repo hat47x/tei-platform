@@ -109,6 +109,7 @@ $ go test ./...    → ok  (exit 0)
 - Source、候補、Ownerが受理したMeaning、World/Model/Artifactの版、Build Evidence、実Providerの呼出し・Effect・Receipt、Consumerの観測と現在Grant/Disclosureを別資格で管理する。byte一致・テスト成功・UI表示から上位の資格を推測しない。
 - 新しい診断コード、契約値、Result分類には**その値を実際に発生させる独立Expected/負例**を付ける。合成・Mock・参照MemoryStoreと、実CLI/DB/Windows WebView2での製品動作を区別する。
 - 出荷するOperator実装を一つ足すときは、宣言・`BuiltinImplementations()` への登録・例の表・試験・CI の4か所（`paths:`・整形・実行・`required=`）・状態の言葉の更新を一続きで行います。手順は[Operator実装の追加手順](adding-an-operator.md)にあります。
+- **マーカーで囲んだ `-run` は、カタログ（[repository-ci-selection](../tools/repository-ci-selection/README.md)）から生成します**。領域内の `go test` とマーカーは `-generate` が書き換えるので、手で編集すると `TestCommittedWorkflowsMatchTheGeneratedSelections` が落ちます。タイムアウト・パッケージ・`required=` は手書きのままです。
 - 実PostgreSQLの試験をローカルで実行するときは、**使い捨てDBだけ**を使い、CIと同じDB名・環境変数・試験名を設定します。DSNが空の試験はSKIPされ、SKIPは成功と同じ終了コードになります。手順は[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)にあります。
 - 現行`reference/workspace`とGate B/Cの固定版（R=`e5231839a5dcc62cce1181a2731fcb7c70d16736`、T=`0ba87a4e0a96f70a198b03ff7652fb00e3826abe`）を混同しない。固定版は履歴から参照。現行Workspaceを変更する場合はIssue・理由を記録し、必要な`reference-shared-acceptance`経路を使う。受理対象の`.tei`は直接手編集せず、`.tei/decisions/*.json`のDecisionを確認する。
 - 変更の目的、反証可能なExpected、撤回条件を明確にする。PoCでは狭い実験を進めてよいが、未確認の意味や外部効果を「成功」としない。

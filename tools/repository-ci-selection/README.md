@@ -37,3 +37,25 @@ go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection
 
 - `-run` は**単一引用符・単一行**の形だけを読む。折り返した `-run` や変数経由の `-run` は読まない。
 - `go test ./pkg/...` のように**パッケージ全体**を走らせるジョブは、`-run` を持たないので、このカタログには「選択」として現れない。到達性の判定は `tools/repository-architecture-check` の DSN 到達性ガードが受け持つ（[#8494](https://github.com/hat47x/tei-platform/issues/8494)）。
+
+## 生成（#8515 の後半）
+
+カタログは「各 `-run` が何を選ぶか」の正本であり、**マーカーで囲んだ領域はカタログから生成**できます。
+
+```yaml
+          # BEGIN generated: ci-selection run "<いま書かれている -run 式>"
+          go test -count=1 -v -timeout 15m -run '<式>' \
+            ./cmd/tei | tee -a "$log"
+          # END generated: ci-selection run "<いま書かれている -run 式>"
+```
+
+```bash
+go run ./tools/repository-ci-selection -generate -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json
+```
+
+- 生成するのは**領域内の `go test` とマーカーだけ**。タイムアウト・パッケージ・ログ整形・`required=` は手書きのまま（step の設計であり、カタログは選択を記録するもの）。
+- 式はカタログの `tests` から**決定的**に組み立てる：名前順・各名前を `^Name$` でアンカー。アンカーの無い式は `TestFoo` が `TestFooBar` にも一致するため、展開された試験名を明示する形へ変える。
+- マーカーの名前は**生成後の式**へ書き換えるので、次の実行は新しい名前で領域を見つけ、同じ本文を作る（**1回で不動点**）。
+- `-generate` は最後にカタログも書き直す（式が変わるため）。`TestCommittedWorkflowsMatchTheGeneratedSelections` が、コミット済みワークフロー＝生成物をCIで検査する。**領域内を手で書き換えると落ちる。**
+- マーカーが対になっていない、カタログに無い式を名指す、領域のコマンドがタイムアウトやパッケージを述べていない、はエラー。
+- 移行は領域を1つずつ足すだけ。マーカーの無いワークフローは触らない。
