@@ -135,13 +135,13 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		asset.InputSignature = signature
 		assets = append(assets, asset)
 		routines = append(routines, operations.DBCatalogRoutine{
-			Schema:        schema,
-			Name:          name,
-			Kind:          callableKindName(kind),
-			Arguments:     arguments,
-			Result:        result,
-			Volatility:    volatilityName(volatility),
-			ReturnsRowset: returnsSet,
+			Schema:         schema,
+			Name:           name,
+			Kind:           callableKindName(kind),
+			Arguments:      arguments,
+			Result:         result,
+			Volatility:     volatilityName(volatility),
+			ReturnsRowset:  returnsSet,
 			InputSignature: signature,
 		})
 	}

@@ -15,13 +15,13 @@ import (
 // realization with the facts the database catalog reports; it never executes
 // the object and never accepts its body semantics.
 const (
-	DBCatalogCheckCurrent         = "current"
-	DBCatalogCheckObjectMissing   = "object-missing"
-	DBCatalogCheckObjectAmbiguous = "object-ambiguous"
-	DBCatalogCheckArgumentMissing = "argument-missing"
+	DBCatalogCheckCurrent                 = "current"
+	DBCatalogCheckObjectMissing           = "object-missing"
+	DBCatalogCheckObjectAmbiguous         = "object-ambiguous"
+	DBCatalogCheckArgumentMissing         = "argument-missing"
 	DBCatalogCheckArgumentShapeUnverified = "argument-shape-unverified"
-	DBCatalogCheckKindMismatch    = "kind-mismatch"
-	DBCatalogCheckNotRowset       = "not-a-rowset"
+	DBCatalogCheckKindMismatch            = "kind-mismatch"
+	DBCatalogCheckNotRowset               = "not-a-rowset"
 	// DBCatalogCheckResultColumnMissing means the catalog's TABLE result text
 	// does not name a declared raw result column.
 	DBCatalogCheckResultColumnMissing   = "result-column-missing"
