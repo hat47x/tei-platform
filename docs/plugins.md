@@ -953,7 +953,7 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 - **コマンドが読んだバイト列を検証し**、その計画を返します。検証を通らないパッケージからは計画を作りません
 - 対象は**パッケージ自身から決まります**。`-plugin` は既に宣言されたプラグインを名指す欄であり、installでは書きません
 - `additional[]` に、解決に新しく加わるプラグイン（パッケージ自身＋その依存と能力要求の答え）が出ます。`optionalFeaturesGained[]` に、環境が**得る**能力が出ます
-- パッケージと同じIDがWorkspaceに既に宣言されていれば拒否します。**計画は重複宣言のどちらかを選ばない**からです
+- パッケージと同じIDがWorkspaceに既に宣言されていれば拒否します。**計画は重複宣言のどちらかを選ばない**からです。**私は main で両方を実測しました**: **宣言していない Workspace（`reference/workspace`）では `additional: ["tei.memo.store"]`・`candidates: ["tei.memo.store"]`・`reasons: []`・`confirmationRequired: true`**、**既に宣言している Workspace（`examples/first-plugin`）では `additional: []`・`candidates: []`・`reasons: [{code: "plan-tampered", message: "plugin tei.memo.store is already declared at 1.0.0; install would repeat the declaration"}]`・`confirmationRequired: false` で、`ok` は true のままです**（**拒否は理由コードで表され、コマンドの失敗にはなりません。enable の `env-not-selected` と同じ形です**）。
 
 #### enable——選択から外れているプラグインを戻す
 
