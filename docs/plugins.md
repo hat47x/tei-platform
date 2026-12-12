@@ -246,6 +246,14 @@ tei self-build \
 
 **候補は提案であり、実行ではありません。** この読み取りは Lock を発行せず、ホストが何を導入・有効化・読込したかも観測しません。`status: current` は Lock と現在の選択が一致したことであり、実行許可・ホスト状態・意味の受理ではありません。
 
+**私は main で「一致する」場合の応答を実測しました**（**`reference/workspace` の `development` で `plugin-lock` の出力を `-plugin-lock` に渡し、同じ環境を比べました**）:
+`result` は **`comparison`・`remediation` の2つ**で、**`comparison.status: "current"`・`comparison.drifts: null`**・
+**`comparison.locked` は `{formatVersion: 2, environments: 1, plugins: 8}`**・
+**`comparison.current` は `{resolved: true, plugins: 8}`** でした。
+**`remediation` は `candidates: []`・`notDerived: []`・`unchecked[]`**（**Lock を発行・読込み・ホスト観測しないことを述べる注記つき**）です。
+**差が無いとき `drifts` は `null` であり、空配列ではありません。**
+**`comparison` と `remediation` はどちらも「候補は提案であり実行ではない」ことを注記で述べています。**
+
 ### 配布されたパッケージを受け取る前に確かめる
 
 `plugin-package-verify`は、**手元にある実バイト列が正規のSB-1パッケージか**だけを観測します。受け取ったJSONをMaterializePluginPackageが同じ定義から作るのと同じ正規バイト列か、manifestが宣言する指紋が同梱の定義と一致するか、呼び手が既に持っている期待値と一致するかを、次の順で確かめます。
@@ -736,7 +744,7 @@ conflicts: 1
    message:  capability editor-intelligence editor.sqlglot is provided by more than one plugin
 ```
 
-**`ok: true` のまま計画は返り、競合は `conflicts[]` に並びます。** **私は main で再現しました**（**`examples/first-plugin` を複製し、`editor-intelligence editor.sqlglot` を提供する2つのプラグインを足し、`-action disable -plugin tei.memo.store` を実行**）。**再現条件は「2つの提供元が環境で選択されていること」です**: **足すだけで環境が選んでいない場合、`conflicts` は `[]` のままでした**（**`conflicts[]` の各行は `kind`・`subject`・`ids`・`code`・`message` を持ち、`code` は `contract-incompatible` でした**）。**`plugin-plan` は曖昧を止めずに並べる入口です。****`conflicts[]` は `-action install` でも同じ形で出ます**（**私は、環境が2つの提供元を選択している Workspace に、その能力を要求するパッケージを `-action install` で渡して実測し、`disable` と同じ1件（`ids` に両方・`code: contract-incompatible`）を得ました**）。**両 action の `result` の鍵は同じ25個です**（`schemaVersion`・`action`・`environment`・`requested`・`candidates`・`additional`・`unchanged`・`optionalFeaturesLost`・`optionalFeaturesGained`・`optionalDependencyNotModelled`・`unresolved`・`cycles`・`conflicts`・`reasons`・`confirmationRequired`・`restartRequired`・`regenerationRequired`・`sourcesPreserved`・`dataPreserved`・`selectionChanged`・`standardEditorAvailable`・`snapshot`・`digest`・`authorityLimits`・`notModelled`）。
+**`ok: true` のまま計画は返り、競合は `conflicts[]` に並びます。** **私は main で再現しました**（**`examples/first-plugin` を複製し、`editor-intelligence editor.sqlglot` を提供する2つのプラグインを足し、`-action disable -plugin tei.memo.store` を実行**）。**再現条件は「2つの提供元が環境で選択されていること」です**: **足すだけで環境が選んでいない場合、`conflicts` は `[]` のままでした**（**`conflicts[]` の各行は `kind`・`subject`・`ids`・`code`・`message` を持ち、`code` は `contract-incompatible` でした**）。**`plugin-plan` は曖昧を止めずに並べる入口です。****`conflicts[]` は `-action install` でも同じ形で出ます**（**私は、環境が2つの提供元を選択している Workspace に、その能力を要求するパッケージを `-action install` で渡して実測し、`disable` と同じ1件（`ids` に両方・`code: contract-incompatible`）を得ました**）。**両 action の `result` の鍵は同じ25個です**（`schemaVersion`・`action`・`environment`・`requested`・`candidates`・`additional`・`unchanged`・`optionalFeaturesLost`・`optionalFeaturesGained`・`optionalDependencyNotModelled`・`unresolved`・`cycles`・`conflicts`・`reasons`・`confirmationRequired`・`restartRequired`・`regenerationRequired`・`sourcesPreserved`・`dataPreserved`・`selectionChanged`・`standardEditorAvailable`・`snapshot`・`digest`・`authorityLimits`・`notModelled`）。**同じ曖昧でも、提供元が環境で選択されているかで現れる欄が変わります**（**私は同じ構成の2通りで実測しました**）: **提供元が環境で選択されている場合は `conflicts[]` に1件（`ids` に両方）・`reasons: []`**、**選択されていない場合は `conflicts: []`・`reasons[]` に `dependency-unresolved` が2件**（**`resolverCode: PLUGIN_RESOLVE_INVALID_REQUIREMENT`、`subject` は要求元のプラグインと候補の片方で、`message` は `... version 1.0.0 is declared more than once`**）。**つまり「曖昧が計画に影響するか」は選択状態で決まり、影響するときは `conflicts[]`、影響が解決の失敗として現れるときは `reasons[]` に出ます。**
 
 **同じ「2つが同じ能力を提供する」状態が、入口ごとに違う形で現れます:**
 
