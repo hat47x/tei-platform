@@ -192,7 +192,6 @@ tei self-build \
 | --- | --- | --- |
 | `generationInputs[]` の `generator-executable` | **`plugin-lock -out -pin-generator go\|c`（Linux のみ）** | Go・C99共通の `cmd/tei/cli_target_shared_lock.go`（旧C99専用入口は `cmd/tei/cli_target_c.go`） |
 | `generationInputs[]` の `authoring`・`target-contract`・`go-target` | **書く本番経路がありません**（**代入箇所は上の1つのみ**） | `tools/reference-generator-selection/`（`transform_generator_lock.go`・`transform_target_build.go`） |
-
 | `generators[]`（`sourceDigest`） | **書く本番経路がありません** | `tools/reference-generator-selection/transform_generator_lock.go`（`plugin.ResolveLockedGenerator`） |
 
 ロックを保存・更新する際の `generationInputs[]` の一意キーは `(kind, id, version)` です。[実測記録](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7643652756) では、異なる版の候補を保持した更新は成功し、同一版の重複は `INVALID_PLUGIN_LOCK` で拒否されています。これは一回の発行で複数版を利用できることを示すものではありません。[2026-12-12の判断](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7642621312) は一回の発行で同じ `kind`・`id` の複数版を使うことを当面拒否する方針です。現行の実行物照合では、対象生成器・プラットフォームの複数版がロックにある場合も拒否します。その他の生成入力の製品経路は #7155 / #8454 の実装対象です。
