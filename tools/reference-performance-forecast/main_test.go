@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	spec "tei/tools/reference-performance-forecast/workloadspec"
@@ -227,6 +228,75 @@ func TestCLIJoinConcernRefusesAmbiguousIdentity(t *testing.T) {
 	var out bytes.Buffer
 	if code := run([]string{"join-concern", "-receipts", receiptsPath, "-concern", filepath.Join("testdata", "concern", "read.json"), "-identity", identityPath, "-out", filepath.Join(dir, "out.jsonl")}, &out, &out); code == 0 {
 		t.Fatal("one identity was attached to multiple receipts")
+	}
+}
+
+// mutateReceiptOutcome edits one raw receipt document's outcome using
+// json.RawMessage so the workload seed keeps its exact integer value.
+func mutateReceiptOutcome(t *testing.T, raw []byte, field string, null bool) []byte {
+	t.Helper()
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode receipt: %v", err)
+	}
+	var outcome map[string]json.RawMessage
+	if err := json.Unmarshal(doc["outcome"], &outcome); err != nil {
+		t.Fatalf("decode outcome: %v", err)
+	}
+	if null {
+		outcome[field] = json.RawMessage("null")
+	} else {
+		delete(outcome, field)
+	}
+	outcomeRaw, err := json.Marshal(outcome)
+	if err != nil {
+		t.Fatalf("encode outcome: %v", err)
+	}
+	doc["outcome"] = outcomeRaw
+	raw, err = json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("encode receipt: %v", err)
+	}
+	return raw
+}
+
+// R2-B1 (#8340): the JSONL entry point must go through the same declared-field
+// presence check as LoadJSON. Absent and null fields are refused, not read as a
+// measured zero, before calibration starts.
+func TestR2B1CLIRejectsAbsentAndNullDeclaredFields(t *testing.T) {
+	dir := t.TempDir()
+	path, _ := writeReceiptSet(t, dir, "r2b1", 0, 1, nil)
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(string(original), "\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("fixture has %d receipt lines, want at least 2", len(lines))
+	}
+	for _, testCase := range []struct {
+		name string
+		null bool
+	}{
+		{name: "absent", null: false},
+		{name: "null", null: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			broken := filepath.Join(dir, "broken-"+testCase.name+".jsonl")
+			mutated := mutateReceiptOutcome(t, []byte(lines[0]), "cpu_ms", testCase.null)
+			contents := string(mutated) + "\n" + strings.Join(lines[1:], "\n") + "\n"
+			if err := os.WriteFile(broken, []byte(contents), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			code := run([]string{"calibrate", "-receipts", broken, "-out", filepath.Join(dir, "artifact.json")}, &out, &out)
+			if code == 0 {
+				t.Fatalf("calibrate accepted declared cpu_ms with %s JSON field: %s", testCase.name, out.String())
+			}
+			if !bytes.Contains(out.Bytes(), []byte("cpu_ms")) {
+				t.Fatalf("refusal did not name cpu_ms: %s", out.String())
+			}
+		})
 	}
 }
 
