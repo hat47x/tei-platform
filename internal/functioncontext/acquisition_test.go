@@ -185,3 +185,23 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestDeclaredKeyWithNullIsNotCheckable(t *testing.T) {
+	c := assessed(t, declaredOrders, cleanObservation(), [][]any{{nil, "1.00"}})
+	if c.Grain.DeclaredKey != functioncontext.KeyNotCheckable {
+		t.Fatalf("NULL key: %s", c.Grain.DeclaredKey)
+	}
+}
+
+func TestDeclaredCompositeKeyDoesNotCollideAtSeparators(t *testing.T) {
+	declared := declaredOrders
+	declared.PrimaryKey = []core.CanonicalID{"sales.order.order_id", "sales.order.total"}
+	rows := [][]any{{"a\x1fvalue:b", "c"}, {"a", "b\x1fvalue:c"}}
+	if c := assessed(t, declared, cleanObservation(), rows); c.Grain.DeclaredKey != functioncontext.KeyUnique {
+		t.Fatalf("distinct tuples: %s", c.Grain.DeclaredKey)
+	}
+	rows = append(rows, rows[0])
+	if c := assessed(t, declared, cleanObservation(), rows); c.Grain.DeclaredKey != functioncontext.KeyDuplicate {
+		t.Fatalf("duplicate tuple: %s", c.Grain.DeclaredKey)
+	}
+}
