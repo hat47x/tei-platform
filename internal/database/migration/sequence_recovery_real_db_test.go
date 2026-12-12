@@ -3,9 +3,14 @@ package migration_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/database/migration"
 	"tei/internal/database/physical"
@@ -130,27 +135,117 @@ func runDeclaredSequence(ctx context.Context, db *sql.DB, dsn, physicalName stri
 	if err != nil {
 		return run, err
 	}
-	applied := map[string]bool{}
 	for _, entry := range comparison.Entries {
 		switch {
 		case entry.State == migration.RepoPending:
 		case entry.State == migration.RepoApplied && entry.AppliedChecksum != "" && entry.AppliedChecksum == entry.RepositoryChecksum:
-			applied[entry.ID] = true
 		default:
 			return run, fmt.Errorf("cannot proceed with history for %s in state %s", entry.ID, entry.State)
 		}
 	}
 	for _, version := range versions {
-		if applied[version.ID] {
-			run.skipped = append(run.skipped, version.ID)
-			continue
-		}
 		policy := migration.DeclaredApplyPolicy{AllowDestructive: version.ID == "20261212_703"}
 		if err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, version, versions, db, dsn, physicalName, policy); err != nil {
+			var already *migration.DeclarationAlreadyAppliedError
+			if errors.As(err, &already) {
+				run.skipped = append(run.skipped, version.ID)
+				continue
+			}
 			run.failed = version.ID
 			return run, err
 		}
 		run.applied = append(run.applied, version.ID)
 	}
 	return run, nil
+}
+
+func TestDeclaredConcurrentApplyObservesCommittedVersionUnderLock(t *testing.T) {
+	db, dsn := historyTestDBWithDSN(t)
+	physicalName := currentDatabaseName(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	const gate int64 = 71548572
+	holder, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+	if _, err := holder.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", gate); err != nil {
+		t.Fatal(err)
+	}
+	definition := migration.Definition{
+		ID: "20261212_704", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+		Steps: []migration.Step{{Kind: migration.StepSchema, SQL: &migration.SQLStep{
+			Provider: environment.ProviderPostgres,
+			Source:   fmt.Sprintf("SELECT pg_advisory_xact_lock(%d); CREATE TABLE public.concurrent_probe(id bigint); INSERT INTO public.concurrent_probe VALUES (1)", gate),
+		}}},
+	}
+	apply := func(pool *sql.DB, version migration.Definition) error {
+		return migration.ApplyDeclaredStepsInLockedTransaction(ctx, version, []migration.Definition{version}, pool, dsn, physicalName, migration.DeclaredApplyPolicy{})
+	}
+	start := func(name string) <-chan error {
+		t.Helper()
+		config, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal("parse the disposable connection")
+		}
+		config.RuntimeParams["application_name"] = name
+		pool := stdlib.OpenDB(*config)
+		t.Cleanup(func() { pool.Close() })
+		result := make(chan error, 1)
+		go func() { result <- apply(pool, definition) }()
+		return result
+	}
+	waitForQuery := func(name, prefix string) {
+		t.Helper()
+		deadline := time.NewTimer(3 * time.Second)
+		defer deadline.Stop()
+		for {
+			var seen bool
+			err := db.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity
+				WHERE datname=current_database() AND application_name=$1 AND strpos(query,$2)=1
+			)`, name, prefix).Scan(&seen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if seen {
+				return
+			}
+			select {
+			case <-deadline.C:
+				t.Fatalf("%s never attempted %s", name, prefix)
+			case <-time.After(15 * time.Millisecond):
+			}
+		}
+	}
+
+	first := start("tei-sequence-first")
+	waitForQuery("tei-sequence-first", "SELECT pg_advisory_xact_lock(")
+	second := start("tei-sequence-second")
+	waitForQuery("tei-sequence-second", "SELECT pg_try_advisory_xact_lock(")
+	if err := holder.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	var already *migration.DeclarationAlreadyAppliedError
+	if err := <-second; !errors.As(err, &already) || !errors.Is(err, migration.ErrDeclarationRefused) || already.Entry.ID != definition.ID || already.Entry.AppliedChecksum == "" {
+		t.Fatalf("the second apply did not see a matching committed version: %v", err)
+	}
+	var once bool
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*)=1 FROM public.concurrent_probe)
+		AND (SELECT count(*)=1 FROM public.tei_migration_history WHERE id=$1 AND state='applied')`, definition.ID).Scan(&once); err != nil || !once {
+		t.Fatalf("expected one execution and one successful history entry: %v", err)
+	}
+
+	for _, identity := range []string{"", "different-server"} {
+		if _, err := db.ExecContext(ctx, "UPDATE public.tei_migration_history SET server_identity=$1", identity); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(db, definition); err == nil || errors.As(err, &already) {
+			t.Fatalf("an unconfirmed server was treated as a skip: %v", err)
+		}
+	}
 }
