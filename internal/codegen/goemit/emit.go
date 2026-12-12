@@ -214,6 +214,9 @@ func Emit(input Input) Output {
 		var presence *presenceRule
 		var ok bool
 		switch {
+		case v.HasConditionalInput():
+			report(CodeUnsupportedKind, v.ID, "semantic validation %s: conditional operator inputs are not supported by Go generation", v.ID)
+			continue
 		case rule.NonNegative && (v.Kind != semantic.ValidationOperator || v.Operator == "" || rule.Within != nil || rule.Presence != nil || len(v.Inputs) != 0 || v.Compared != "" || v.GroupBy != "" || v.IfPresent || v.OpenEnded):
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: non-negative requires a single-attribute operator rule without other bindings", v.ID)
 			continue
