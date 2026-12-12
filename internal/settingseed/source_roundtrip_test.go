@@ -20,7 +20,7 @@ func TestSettingsMigrationSourceRoundTrip(t *testing.T) {
 		Database: "shop_core",
 		Recovery: migration.RecoveryForwardFix,
 		Realizations: []migration.Realization{{
-			Provider: environment.ProviderPostgres,
+			Provider:   environment.ProviderPostgres,
 			Statements: []string{`CREATE TABLE "orders" ("id" text PRIMARY KEY);`},
 		}},
 	}
