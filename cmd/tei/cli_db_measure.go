@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -402,11 +403,17 @@ func readDBMeasureExpectedRows(path string) ([]map[string]any, string, error) {
 	if err := decoder.Decode(&rows); err != nil {
 		return nil, "", fmt.Errorf("Expected rows are not a JSON array of objects: %w", err)
 	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return nil, "", fmt.Errorf("Expected rows file must contain exactly one JSON array")
+	}
 	if len(rows) == 0 {
 		return nil, "", fmt.Errorf("Expected rows are empty: an empty answer is not a measurement basis")
 	}
 	normalized := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
+	for i, row := range rows {
+		if row == nil {
+			return nil, "", fmt.Errorf("Expected row %d is null, not an object", i+1)
+		}
 		out := make(map[string]any, len(row))
 		for attribute, value := range row {
 			out[attribute] = jsonInputValue(value)
