@@ -115,7 +115,7 @@ func runRuleGenerator(t *testing.T, root, contract string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	binary := filepath.Join(t.TempDir(), "generated")
+	binary := filepath.Join(t.TempDir(), "generated"+exeSuffix())
 	if output, err := exec.Command("go", "build", "-trimpath", "-o", binary, filepath.Join(out, "main.go")).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("separate Go build failed: %v: %s", err, output)
 	}
