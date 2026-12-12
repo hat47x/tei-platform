@@ -67,6 +67,34 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 		}
 	})
 
+	t.Run("approval on the first day of the period covers", func(t *testing.T) {
+		report := decide(t, writeRecord("approvalday.json", map[string]string{
+			"governance.exception.valid_from":   "2026-04-01",
+			"governance.exception.valid_to":     "2026-06-30",
+			"governance.exception.approved_on":  "2026-04-01",
+			"governance.exception.approved_by":  "suzuki",
+			"governance.exception.requested_by": "sato",
+			"governance.exception.evaluated_on": "2026-04-01",
+		}))
+		if got := unquoteDecisionText(report.Answer); got != "exception-covers" {
+			t.Fatalf("answer = %q, want exception-covers", got)
+		}
+	})
+
+	t.Run("approval after the period start requires the control", func(t *testing.T) {
+		report := decide(t, writeRecord("lateapproval.json", map[string]string{
+			"governance.exception.valid_from":   "2026-04-01",
+			"governance.exception.valid_to":     "2026-06-30",
+			"governance.exception.approved_on":  "2026-04-02",
+			"governance.exception.approved_by":  "suzuki",
+			"governance.exception.requested_by": "sato",
+			"governance.exception.evaluated_on": "2026-05-01",
+		}))
+		if got := unquoteDecisionText(report.Answer); got != "control-required" {
+			t.Fatalf("answer = %q, want control-required", got)
+		}
+	})
+
 	t.Run("the last day of the period still covers", func(t *testing.T) {
 		report := decide(t, writeRecord("lastday.json", map[string]string{
 			"governance.exception.valid_from":   "2026-04-01",
