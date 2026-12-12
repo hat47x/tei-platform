@@ -507,6 +507,20 @@ tei plugin-package-conformance \
 
 `codes[]`は既存の語彙をそのまま持ちます。**第五の拒否語彙を作らないこと**が、入口を増やしても語彙が増えない境界です。`notEstablished[]`は合成した投影の天井の和集合で、公開・署名・意味適合・採用・実行権限・導入を含みます。
 
+**`plugin-package-conformance` は署名の検証をしません。trust 材料の旗を渡しても無視されます**
+（**私は main で実測しました**: `-signature`・`-trusted-key`・`-revocations` を付けた応答は、
+付けない応答と**バイト単位で同一**で、`ok: true` のままです。
+**これらの旗は CLI の共通の旗集合に定義されているため解析は通り、この入口では読まれません**）。
+**したがって合成レポートに署名の答えを求めるなら、`plugin-package-verify` を別に呼ぶ必要があります。**
+
+**私は `examples/first-plugin` から作った SB-1 パッケージを `reference/workspace` の `development` で実測しました:**
+`conformant: false`・`firstFailure: "environment"`・**`stages[]` は `bytes: passed`・`declaration: passed`・
+`environment: failed`・`comparison: not-applicable`**・`checked[]` は `bytes`・`declaration`・`environment`・
+`notChecked[]` は `comparison` です。**`notEstablished[]` は12語**で、`publisher-signature` を含みます
+（`applied-data-migration-reversal`・`build-execution`・`consumer-adoption`・`contract-conformance`・
+`in-progress-invocation-version`・`install-or-enable`・`provider-binding-coverage`・`publication-or-origin`・
+`publisher-signature`・`runtime-authority`・`source-to-build-binding`・`workspace-declaration`）。
+
 
 ### 依存の閉包を、導入前に全部見る
 
