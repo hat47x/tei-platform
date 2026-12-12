@@ -36,9 +36,15 @@ plan/design/MULTI_LEVEL_SAVE_INPUT_DESIGN_2026-12.md の §10 である。
 保存の Commit 後に記録だけが失敗した場合、返る語は `SAVE_RECEIPT_FAILED` であり、
 意味は「行は保存済みで記録が欠けた」である。このとき再送せず、照会で確定を確かめる。
 
+**照会の `found` が偽でも「適用されなかった」ではない。** 記録が欠けたときは、行が確定済みでも
+照会は「その操作の記録が無い」と答える。この答えは `unknown`（まだ分からない）であり、
+`not-applied`（適用されなかった）ではない。`found` 偽を「未適用」と読んで再送すると、
+同じ操作をもう一度適用してしまう。適用済みと読めるのは記録が実在するときだけである。
+
 ```tei-ops-step
 | step id | action | expect | note |
 | --- | --- | --- | --- |
 | read-effect-unknown | manual:receipt-effect-unknown | - | `EffectUnknown` を「効果なし」と読み替えない |
 | confirm-by-lookup | manual:receipt-confirm | ok | 照会で記録の有無を確かめてから次の判断をする |
+| found-false-is-unknown | manual:receipt-found-false | - | `found` 偽は `unknown`。現在の開示資格・業務キーによる独立照会・安全な再送条件が成立するまで保留する |
 ```
