@@ -332,4 +332,102 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 				key, coverage, wantDecisions[key]["governance.exception_coverage"])
 		}
 	}
+
+	// The fixed December read does not prove the approval or revocation
+	// boundary. Read the same seeded records at adjacent evaluation dates.
+	// Compare the record route only where its implemented predicates suffice:
+	// EXC-ACTIVE has a matching role and no revocation. The revocation cases
+	// pin the SQL/view side independently until #8412 connects that predicate
+	// to the record route. Do not copy the SQL's derived booleans into -record.
+	for _, tc := range []struct {
+		key, asOf     string
+		row           int
+		answer        string
+		compareRecord bool
+	}{
+		{"EXC-ACTIVE", "2026-09-19", 7, "control-required", true},
+		{"EXC-ACTIVE", "2026-09-20", 3, "control-required", true},
+		{"EXC-ACTIVE", "2026-10-01", 1, "exception-covers", true},
+		{"EXC-REVOKED", "2026-10-31", 1, "exception-covers", false},
+		{"EXC-REVOKED", "2026-11-01", 5, "control-required", false},
+		{"EXC-REVOKED", "2026-11-02", 5, "control-required", false},
+	} {
+		t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
+			want := governanceDecision{Outcome: "matched", Row: tc.row, Answer: `"` + tc.answer + `"`}
+			view := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "exception_register",
+				"-pattern", "exception_register.exceptions",
+				"-environment", "development",
+				"-input", "regulation_id=REG-SALES-01",
+				"-input", "as_of="+tc.asOf,
+				"-input", "scope_ref=sales.order.submit",
+				"-input", "subject_kind=operation",
+				"-input", "org_unit=sales",
+				"-format", "json",
+			)
+			var boundaryReport struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					DecisionPerRow map[string]map[string]governanceDecision `json:"decisionPerRow"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(view.stdout), &boundaryReport); err != nil {
+				t.Fatalf("boundary view JSON: %v", err)
+			}
+			if view.code != 0 || !boundaryReport.OK {
+				t.Fatalf("boundary view failed: code=%d stderr=%s", view.code, view.stderr)
+			}
+			if got := boundaryReport.Result.DecisionPerRow[tc.key]["governance.exception_coverage"]; got != want {
+				t.Fatalf("view %s at %s = %+v, want %+v", tc.key, tc.asOf, got, want)
+			}
+			if !tc.compareRecord {
+				return
+			}
+			// Read only raw persisted attributes. A retrieved SQL NULL becomes
+			// an explicit empty value in the existing record contract, not an
+			// omitted (unread) key. The evaluation date is the same caller input.
+			attributes := []string{"valid_from", "valid_to", "approved_on", "revoked_on", "requested_by", "approved_by"}
+			var raw [6]sql.NullString
+			if err := db.QueryRow(`
+				SELECT valid_from::text, valid_to::text, approved_on::text,
+				       revoked_on::text, requested_by, approved_by
+				FROM public.governance_exceptions WHERE exception_id = $1
+			`, tc.key).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4], &raw[5]); err != nil {
+				t.Fatalf("read raw exception attributes: %v", err)
+			}
+			record := map[string]string{"governance.exception.evaluated_on": tc.asOf}
+			for i, attr := range attributes {
+				record["governance.exception."+attr] = raw[i].String
+			}
+			encoded, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordPath := filepath.Join(t.TempDir(), "exception.json")
+			if err := os.WriteFile(recordPath, encoded, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			decision := runCLIProcessWithStreams(t, binary,
+				"decide", "-workspace", workspace,
+				"-operator", "governance.exception_coverage",
+				"-record", recordPath,
+				"-values", "exception_scope_matches=true",
+				"-format", "json",
+			)
+			var derived struct {
+				OK     bool               `json:"ok"`
+				Result governanceDecision `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(decision.stdout), &derived); err != nil {
+				t.Fatalf("boundary decide JSON: %v", err)
+			}
+			if decision.code != 0 || !derived.OK {
+				t.Fatalf("boundary decide failed: code=%d stderr=%s", decision.code, decision.stderr)
+			}
+			if derived.Result != want {
+				t.Fatalf("record %s at %s = %+v, want %+v", tc.key, tc.asOf, derived.Result, want)
+			}
+		})
+	}
 }
