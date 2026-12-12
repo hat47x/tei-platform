@@ -187,7 +187,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 
 ### 計画と既存資産を突き合わせる
 
-`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。`-observation`は繰り返せ、複数の保存元（CloudFormationとTerraform状態など）を一度に比べられます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。候補のIDは観測の和集合で、同じIDは一度だけ載りますが、**どのファイル由来かは比較しません**（`candidate-asset-to-observation-provenance`）。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
+`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。`-observation`は繰り返せ、複数の保存元（CloudFormationとTerraform状態など）を一度に比べられます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。候補のIDは区分ごとの観測の和集合で、同一区分の同名IDは表示上の一候補にまとめます。別区分の同名IDは消しません。資産の同一性や件数は確定せず、**どのファイル由来かは比較しません**（`candidate-asset-to-observation-provenance`）。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
 
 `absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではありません。`reconcile`は計画も観測も変更しません。
 

@@ -4,14 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// M-01/M-03残余: the projection pins what it was derived from. A consumer that
-// saved an earlier candidate set can compare this pin and see a stale
-// projection when the plugin declarations or the environment declaration
-// changed. The tool itself does not persist anything.
+// M-01/M-03残余: the projection pins its declaration inputs. This permits
+// comparison of saved pins, not consumer-side stale rejection or authority.
 func TestCapabilityCandidatePinsProjectionSource(t *testing.T) {
 	set := projectExampleCandidates(t)
 	if len(set.ProjectionSource.PluginFingerprints) != 3 {
@@ -74,6 +73,10 @@ func TestCapabilityCandidateProjectionSourceChangesWithDeclarations(t *testing.T
 		return set
 	}
 	base := project()
+	original := projectExampleCandidates(t)
+	if !reflect.DeepEqual(base.ProjectionSource, original.ProjectionSource) {
+		t.Fatal("relocating the workspace changed its projection source pin")
+	}
 	path := filepath.Join(root, "plugins", "tei-infra-composition-targets", "1.0.0", "plugin.tei")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -112,18 +115,28 @@ func TestCapabilityCandidateProjectionSourceChangesWithDeclarations(t *testing.T
 		t.Fatal(err)
 	}
 	if got := project(); !reflect.DeepEqual(got.ProjectionSource, changed.ProjectionSource) {
-		t.Fatal("unselected plugin changed selected declaration pins")
+		t.Fatal("adding an unselected plugin changed selected declaration pins")
+	}
+	otherModified := strings.Replace(other, "\"serve\"", "\"serve-other\"", 1)
+	if otherModified == other {
+		t.Fatal("unselected declaration was not changed")
+	}
+	if err := os.WriteFile(filepath.Join(unselected, "plugin.tei"), []byte(otherModified), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := project(); !reflect.DeepEqual(got.ProjectionSource, changed.ProjectionSource) {
+		t.Fatal("editing an unselected plugin changed selected declaration pins")
 	}
 }
 
 func TestCapabilityCandidateRetainsStaleRejectionCeiling(t *testing.T) {
 	set := projectExampleCandidates(t)
 	for _, marker := range []string{"projection-source-stale-detection-not-established", "contract-meaning-fingerprint-not-established"} {
-		if !strings.Contains(strings.Join(set.NotEstablished, ","), marker) {
+		if !slices.Contains(set.NotEstablished, marker) {
 			t.Fatalf("missing set ceiling %s", marker)
 		}
 		for _, candidate := range set.Candidates {
-			if !strings.Contains(strings.Join(candidate.NotEstablished, ","), marker) {
+			if !slices.Contains(candidate.NotEstablished, marker) {
 				t.Fatalf("missing candidate ceiling %s", marker)
 			}
 		}
