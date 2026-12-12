@@ -127,6 +127,34 @@ Studio には**グラフを描く面が二つあり、まだ繋がっていな�
 
 **未実装（Studio/UI 側の受入）**：UI が `GraphProjection` を呼び、figure と layout を選択し、返る `RendererInput` を `mountReadonlyGraph` へ渡す経路。受入は実 Wails／WebView2 の画面で、図法の Loss と配置の Loss が画面に出ることを独立した期待と照合する。判断の主体は Studio／UI（Host 呼び出しと UI 状態の設計）であり、この文書と検収は**契約とレンダラ境界まで**を対象とする。
 
+### 6.4 宣言をどの scope で名指すか（実測・2026-12-12）
+
+宣言（位置・瞬間）は subject を `scope/kind/id` で名指すので、**consumer が読む scope を知らないと宣言が全部 unmatched になる**。二つの入口で scope の扱いが違うことを実測で確かめた。
+
+| 入口 | scope の決め方 | 実測 |
+| --- | --- | --- |
+| CLI `tei graph -declarations` | `-scope` で指定でき、既定は `default` | `-scope default` → projection の `scope` は `default` |
+| Studio Host `GraphProjection`／`GraphProjectionDeclared` | **scope 引数を持たない**。内部で `""` を渡す | `""` → projection の `scope` は **`reference-observation`**（同名 kind/id でも qualified key が変わる） |
+
+**帰結（両入口を同じ文書で使う条件）**：宣言文書の `scope` は、**その consumer の projection が報告する scope と一致させる**。Host は応答の `Projection.Scope` で自分の scope を返すので、宣言を作る側はそれを読んで名指せばよい（CLI は `-scope` で同じ値へ揃える）。この条件を満たすと、同じ文書が CLI と Host で**同じ点を同じ座標に置く**ことを検収した（`cmd/tei/graph_declarations_pair_test.go`、#8597）。
+
+**未実装（Host API の判断）**：Host に scope を渡す口は無い。scope を選べるようにするか（API 追加）、Host の scope を固定のままにするかは **Studio／Host API の Owner** が決める。本検収は「scope を揃えれば同じ絵になる」ことと「Host の scope は応答から読める」ことまでを固定し、API の形は決めていない。
+
+### 6.5 生成 Web にグラフの面は無い（実測・2026-12-12）
+
+図法・配置の成果がどの面に出ているかを、参照の有無で実測した。
+
+| 面 | パッケージ | グラフ参照 | 意味 |
+| --- | --- | --- | --- |
+| Studio Host | `internal/studiohost` | **あり**（`GraphProjection`／`GraphProjectionDeclared`／`RendererInput`） | 図法・配置・宣言を返す唯一の面 |
+| デスクトップ Host | `internal/desktophost` | **0 件** | 図を運ばない |
+| サービス Host | `internal/servicehost` | **0 件** | 図を運ばない |
+| **生成 Web（`tei target` の画面）** | `internal/targetgen` | **0 件** | 画面は行・Rule・値の表示だけ。図法・配置・Loss を運ばない |
+
+**帰結**：図法・配置の成果は**Studio Host の 1 面だけ**に存在する。生成 Web の画面に図を出す経路は無く、そこには図法の Loss も配置の Loss も現れない。
+
+**未実装（生成側の受入・主体は targetgen／生成 Web の Owner）**：生成 Web に図を出すには、生成時に「どの figure・layout か」「宣言（位置・瞬間・CRS・時計）をどこから読むか」「Loss をどこに表示するか」を決めて、`rendererInput` を画面へ埋め込む必要がある。本検収は**現状の不在**を測っただけで、生成の形は決めていない。決めた時点でこの節を更新する。
+
 
 ## 7. この文書が主張しないこと
 
