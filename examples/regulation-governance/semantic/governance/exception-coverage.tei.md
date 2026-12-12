@@ -20,7 +20,11 @@
 として扱い、免除しない。「わからない」はこの表に書かない。三つの事実のどれかが
 読めないときは、表を当てずに判定不能として返す。
 
-<!-- tei: decision of governance.exception_coverage unique answers text derives exception_granted from governance.exception.approved_on_is_stated governance.exception.approved_by_is_stated governance.exception.requester_differs_from_approver derives exception_in_period from governance.exception.valid_from_not_after_evaluated_on governance.exception.evaluated_on_not_after_valid_to -->
+記録からの導出は、承認が免除開始日および評価時点より後でないことも検査する。
+取消日の厳密比較・要求承認roleを含む実DB経路との意味一致は #8412 の後続受入であり、
+この導出だけで承認の全条件を確認したとはいえない。
+
+<!-- tei: decision of governance.exception_coverage unique answers text derives exception_granted from governance.exception.approved_on_is_stated governance.exception.approved_by_is_stated governance.exception.requester_differs_from_approver governance.exception.approved_not_after_valid_from governance.exception.approved_not_after_evaluated_on derives exception_in_period from governance.exception.valid_from_not_after_evaluated_on governance.exception.evaluated_on_not_after_valid_to -->
 | exception_granted | exception_in_period | exception_scope_matches | answer |
 | --- | --- | --- | --- |
 | true | true | true | "exception-covers" |
