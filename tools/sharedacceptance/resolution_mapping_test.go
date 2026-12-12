@@ -85,7 +85,7 @@ func TestResolutionMappingBuildsAddDataAndArtifactEvidence(t *testing.T) {
 		mappingData("sales.order_line",
 			"OrderLine",
 			mappingAttribute("sales.order_line.order_id", "OrderID", "std.identifier"),
-			mappingAttribute("sales.order_line.quantity", "Quantity", "std.number"),
+			mappingAttribute("sales.order_line.quantity", "Quantity", "std.integer"),
 		),
 	)
 	theirs := base
