@@ -196,6 +196,6 @@ go run ./cmd/tei plugin-inventory -workspace reference/workspace -environment pr
 
 **規則を第二実装しない。** 現在の側はLock発行と同じ`ResolveEnvironmentScoped`を通す。`ResolveEnvironmentWithLock`が最初の不一致で止まるのに対し、この読み取りは差を列挙するために現在の選択とLockの項目を別々に比べる。どちらもLockを書かない。
 
-**候補は一つだけ。** 現在の宣言が解決できるとき、差ごとに`issue-new-plugin-lock`（前のLockを渡さずに発行する）を返す。`plugin-lock -plugin-lock`は再発行であり、固定が変われば拒否するため候補にしない。解決できないときは、発行しても現在の固定が無いので理由を返す。
+**候補は一つだけ。** 現在の宣言が解決できるとき、差ごとに`issue-new-plugin-lock`（前のLockを渡さずに発行する）を返す。**`plugin-lock`は既存Lockを渡す`-plugin-lock`を引数の検査で拒否し**（実測: `plugin-lock does not accept -plugin-lock`）、**ライブラリの再発行はRuntimeの固定内容が変われば拒否する**ため、候補にしない。解決できないときは、発行しても現在の固定が無いので理由を返す。
 
 **主張しないこと。** Lockの発行・ホストへの導入・有効化・実読込・実行許可・意味の受理は確かめない。`status: current`はLockと現在の選択の一致だけを言う。Lockのbuild-plan fingerprintとgeneration inputsは比較しない（`unchecked`に明記する）。**差は障害と決めない。** 環境ごとの対象は`-environment`で限定し、Lockの他の環境項目は比較しない。

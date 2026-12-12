@@ -88,6 +88,18 @@ func TestDBCallResolvesOneDeclaredTargetAndForm(t *testing.T) {
 	if _, err := callableRealizationForDBCall(world, target, environment.ProviderSQLite); err == nil {
 		t.Fatalf("a provider with no callable realization was accepted")
 	}
+	procedure := world.ContractQueryCallableRealizations[0]
+	procedure.Form = realization.DBExecutionFormStoredProcedure
+	procedure.Callable.Name = "read_customer"
+	world.ContractQueryCallableRealizations = append(world.ContractQueryCallableRealizations, procedure)
+	selected, err := callableRealizationForDBCall(world, target, environment.ProviderPostgres)
+	if err != nil || selected.Callable.Name != "find_customer" {
+		t.Fatalf("db-call must select the function despite a procedure declaration: %#v %v", selected, err)
+	}
+	world.ContractQueryCallableRealizations = []realization.ContractQueryCallableRealization{procedure}
+	if _, err := callableRealizationForDBCall(world, target, environment.ProviderPostgres); err == nil || !strings.Contains(err.Error(), "database-function") {
+		t.Fatalf("procedure-only declaration was not refused before connecting: %v", err)
+	}
 	ambiguousCallable := dbCallWorldFixture()
 	ambiguousCallable.ContractQueryCallableRealizations = append(
 		ambiguousCallable.ContractQueryCallableRealizations,
@@ -181,6 +193,7 @@ func TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction(t *testing.T) {
 		"CREATE TABLE " + schema + ".customer (customer_id bigint PRIMARY KEY, name text NOT NULL)",
 		"INSERT INTO " + schema + ".customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace')",
 		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $$",
+		"CREATE PROCEDURE " + schema + ".read_customer(p_customer_id bigint) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'procedure must not execute'; END; $$",
 		"CREATE FUNCTION " + schema + ".write_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE plpgsql VOLATILE AS $$ BEGIN INSERT INTO " + schema + ".customer (customer_id, name) VALUES (900, 'Writer'); RETURN QUERY SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = 42; END $$",
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
@@ -224,6 +237,18 @@ func TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction(t *testing.T) {
     contract master_data.customer
     query attempt_write
     function postgres "%s.write_customer"
+    input id -> p_customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-id-procedure.tei"), fmt.Sprintf(`contract-query-stored-procedure-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_id
+    procedure postgres "%s.read_customer"
     input id -> p_customer_id
     result {
         column customer_id -> customer.customer.customer_id

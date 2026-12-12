@@ -172,8 +172,19 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if cli.generatorLock != "" && cli.language != "c" {
 		return resultInvalidArgument(out, targetCommand, "-generator-lock requires -target c")
 	}
+	language := cli.language
+	if language == "" {
+		language = "go"
+	}
+	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
+	if err != nil {
+		return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
+	}
+	if executable != nil && cli.generatorLock != "" {
+		return resultInvalidArgument(out, targetCommand, "Workspace generator pin and -generator-lock cannot be used together")
+	}
 	if cli.language == "c" {
-		return runTargetCommandC(cli, out)
+		return runTargetCommandC(cli, out, executable)
 	}
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:  cli.workspace,
@@ -187,6 +198,9 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
+	}
+	if executable != nil {
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
 	}
 	var closure *buildclosure.Closure
 	var binaryDigest string
@@ -213,7 +227,11 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		closure = &built.Closure
+		if app.Reader != nil && built.Closure.Schema == "" {
+			app.Warnings = append(app.Warnings, "build closure not recorded for the generated reader; external module closure is not verified")
+		} else {
+			closure = &built.Closure
+		}
 		binaryDigest = built.BinaryDigest
 		binary = built.Binary
 	}

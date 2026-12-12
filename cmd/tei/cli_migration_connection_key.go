@@ -113,3 +113,53 @@ func postgresImplicitInput(name string) bool {
 	}
 	return false
 }
+
+// resolveConnectionTargetFromBinding resolves the connection through the
+// application binding the caller named, instead of making them name an
+// instance directly. A binding says which instance one application's alias
+// reaches, so the alias is the key a person already knows from the
+// application's declaration; the instance ID behind it is an implementation
+// detail of the environment.
+//
+// The binding does not decide the credential: once the instance is known, the
+// same migration credential rules as -instance apply. A binding that names an
+// instance of a different database definition is refused, because applying a
+// migration to a database the application's alias does not reach is the same
+// mistake as typing the wrong instance.
+func resolveConnectionTargetFromBinding(environments []environment.Environment, versionDatabase core.CanonicalID, application, alias string) (ConnectionTarget, error) {
+	application = strings.TrimSpace(application)
+	alias = strings.TrimSpace(alias)
+	if application == "" || alias == "" {
+		return ConnectionTarget{}, fmt.Errorf("-alias needs both the application and the alias it belongs to: pass -application <application> and -alias <alias>")
+	}
+	matched := 0
+	var env environment.Environment
+	var instanceID core.CanonicalID
+	for _, candidate := range environments {
+		for _, binding := range candidate.Bindings {
+			if string(binding.Application) != application || string(binding.Alias) != alias {
+				continue
+			}
+			matched++
+			env, instanceID = candidate, binding.Instance
+		}
+	}
+	switch matched {
+	case 0:
+		return ConnectionTarget{}, fmt.Errorf("no environment binds %s.%s to a database-instance", application, alias)
+	case 1:
+	default:
+		return ConnectionTarget{}, fmt.Errorf("%s.%s is bound in more than one environment; name the instance with -instance instead", application, alias)
+	}
+	instance, found := env.InstanceByID(instanceID)
+	if !found {
+		return ConnectionTarget{}, fmt.Errorf("%s.%s is bound to %s, which the environment %s does not declare", application, alias, instanceID, env.ID)
+	}
+	if instance.Definition != versionDatabase {
+		return ConnectionTarget{}, fmt.Errorf("%s.%s reaches %s, whose definition is %s; the migration names %s", application, alias, instance.ID, instance.Definition, versionDatabase)
+	}
+	if instance.Provider != environment.ProviderPostgres {
+		return ConnectionTarget{}, fmt.Errorf("database-instance %s requires provider postgres for declared migration apply", instance.ID)
+	}
+	return connectionTargetFor(environments, env, instance)
+}

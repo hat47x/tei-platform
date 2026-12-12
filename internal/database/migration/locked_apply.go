@@ -36,7 +36,7 @@ type PrepareFunc func(ctx context.Context, tx *sql.Tx, history HistorySnapshot) 
 //
 // When Commit fails, reconcile the version through a new connection.
 // A healthy connection in the pool says nothing about the original commit.
-func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, conn *sql.DB, dsn, expectedDatabase string, prepare PrepareFunc) error {
+func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, declarations []Definition, conn *sql.DB, dsn, expectedDatabase string, prepare PrepareFunc) error {
 	if strings.TrimSpace(definition.ID) == "" {
 		return fmt.Errorf("declared migration apply needs a migration ID")
 	}
@@ -87,7 +87,20 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return fmt.Errorf("declared migration %s re-read the history inside the lock: %w", definition.ID, err)
 	}
-	if err := checkPendingDeclaration(definition, history); err != nil {
+	if err := checkPendingDeclaration(definition, declarations, history); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	// The server this connection reached is recorded with the version and
+	// compared with what the history recorded before. A credential whose value
+	// now points at a different server is refused here instead of writing the
+	// version against the wrong database.
+	observedServer, err := ConnectionServerIdentity(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
+	}
+	if err := checkServerIdentity(history, observedServer); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -102,6 +115,16 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 			continue
 		}
 		if step.Kind == StepVerify {
+			// A verify step declares what it compares: an expected row count,
+			// or the violation-rows form where a returned row is the failure.
+			// The two run different checks; neither is inferred from the other.
+			if IsViolationRowsDeclaration(step.Description) {
+				if err := readVerifyViolation(ctx, tx, step.SQL.Source); err != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("migration %s verify step %d: %w", definition.ID, i+1, err)
+				}
+				continue
+			}
 			outcome, err := checkVerifyStep(ctx, i+1, step, environment.ProviderPostgres, func(ctx context.Context, query string) (int64, error) {
 				return readVerifyCount(ctx, tx, query)
 			})
@@ -129,6 +152,7 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
+	entry.ServerIdentity = observedServer
 	if err := RecordAppliedMigration(ctx, tx, entry); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
@@ -144,13 +168,16 @@ var ErrDeclarationRefused = errors.New("declaration refused")
 
 // Compare the target version under the lock before enforcing today's verify
 // rules. Editing a released declaration to add an expectation changes its checksum.
-func checkPendingDeclaration(def Definition, history HistorySnapshot) error {
+func checkPendingDeclaration(def Definition, declarations []Definition, history HistorySnapshot) error {
 	state, err := DeclaredMigrationState(def.Database, []Definition{def}, history, def.ID)
 	if err != nil {
 		return err
 	}
 	switch state.State {
 	case RepoPending:
+		if err := checkAppliedParents(def, declarations, history); err != nil {
+			return fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
+		}
 		if err := ValidatePostgresVerifySteps(def); err != nil {
 			return fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
 		}
@@ -165,6 +192,63 @@ func checkPendingDeclaration(def Definition, history HistorySnapshot) error {
 	default:
 		return fmt.Errorf("%w: migration %s has history state %s; reconcile its history before proceeding", ErrDeclarationRefused, def.ID, state.State)
 	}
+}
+
+// checkAppliedParents follows only explicit dependencies. A parent's successful
+// history and matching fingerprint suffice even if its old verify syntax could
+// no longer be applied today. Never infer a dependency from the version name.
+func checkAppliedParents(def Definition, declarations []Definition, history HistorySnapshot) error {
+	if len(def.Parents) == 0 {
+		return nil
+	}
+	comparison, err := CompareHistory(def.Database, declarations, history)
+	if err != nil {
+		return err
+	}
+	states := make(map[string]HistoryComparisonEntry)
+	for _, entry := range comparison.Entries {
+		states[entry.ID] = entry
+	}
+	parents := make(map[string][]string)
+	for _, d := range declarations {
+		if d.Database == def.Database {
+			parents[d.ID] = d.Parents
+		}
+	}
+	visiting := map[string]bool{def.ID: true}
+	checked := map[string]bool{}
+	var visit func(string) error
+	visit = func(id string) error {
+		if visiting[id] {
+			return fmt.Errorf("migration %s has a dependency cycle at %s", def.ID, id)
+		}
+		if checked[id] {
+			return nil
+		}
+		ancestors, found := parents[id]
+		if !found {
+			return fmt.Errorf("migration %s requires parent %s in database %s", def.ID, id, def.Database)
+		}
+		state := states[id]
+		if state.State != RepoApplied || state.AppliedChecksum == "" || state.AppliedChecksum != state.RepositoryChecksum {
+			return fmt.Errorf("migration %s requires parent %s with successful history and a matching checksum (state %s)", def.ID, id, state.State)
+		}
+		visiting[id] = true
+		for _, ancestor := range ancestors {
+			if err := visit(ancestor); err != nil {
+				return err
+			}
+		}
+		delete(visiting, id)
+		checked[id] = true
+		return nil
+	}
+	for _, id := range def.Parents {
+		if err := visit(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ErrCommitOutcomeUnknown means that the CLI must not report a rollback.

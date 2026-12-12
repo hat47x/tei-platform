@@ -30,6 +30,12 @@ type AppliedMigration struct {
 	Rank        int              `json:"rank,omitempty"`
 	Tool        Tool             `json:"tool"`
 	Description string           `json:"description,omitempty"`
+	// ServerIdentity is what the connection actually reached when the version
+	// was recorded: the server address the client connected to. It is read
+	// back on the next apply so a database whose credential now points at a
+	// different server is refused instead of silently recording a version
+	// against the wrong one.
+	ServerIdentity string `json:"serverIdentity,omitempty"`
 }
 
 type HistorySnapshot struct {

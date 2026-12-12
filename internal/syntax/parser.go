@@ -981,10 +981,12 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 				return m, p.errAt(t, err.Error())
 			}
 			// A verify step may declare the row count it compares against with
-			// `expect <count>`. The clause is optional so every Source that
-			// parsed before still parses; a verify step without it is refused
-			// when it would be checked (migration.ValidateVerifySteps and the
-			// apply boundary), rather than being compared against zero.
+			// `expect <count>`, or declare the violation-rows form with
+			// `violations` (a returned row is the violation). The clause is
+			// optional so every Source that parsed before still parses; a
+			// verify step without any declaration is refused when it would be
+			// checked (migration.ValidateVerifySteps and the apply boundary),
+			// rather than being compared against zero.
 			description := ""
 			if kindTok == "verify" {
 				next, err := p.peek()
@@ -1001,6 +1003,11 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 					if err != nil {
 						return m, p.errAt(countTok, err.Error())
 					}
+				} else if next.Text == migration.ViolationRowsDeclaration {
+					// The two declarations are exclusive: one compares a
+					// number, the other asks whether anything came back.
+					_, _ = p.next()
+					description = migration.ViolationRowsDeclaration
 				}
 			}
 			if _, err := p.expect(TokenLBrace); err != nil {

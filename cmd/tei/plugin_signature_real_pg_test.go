@@ -277,6 +277,115 @@ func TestPluginSignaturePathHoldsAlongsideARealPostgresRead(t *testing.T) {
 		t.Fatalf("the incoming plugin must join the install resolution: %+v", resolved.Plugins)
 	}
 
+	// The decision entry, in the same workspace: an install plan made under the
+	// verified signature and the directory-vouched key records the trust facts,
+	// and the same plan made under a withdrawal of that key is refused. The
+	// package and the material are written to disk so the CLI reads what the
+	// test signed.
+	materialDir := t.TempDir()
+	packagePath := filepath.Join(materialDir, "realpg.sb1")
+	if err := os.WriteFile(packagePath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sidecarPath := filepath.Join(materialDir, "realpg.sig.json")
+	if err := os.WriteFile(sidecarPath, sidecar, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	directoryPath := filepath.Join(materialDir, "trust-directory.json")
+	directoryBytes, err := plugin.EncodePluginTrustDirectory(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(directoryPath, directoryBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	revocationPath := filepath.Join(materialDir, "revocations.json")
+	revocationList := plugin.PluginRevocationList{
+		SchemaVersion: plugin.RevocationListSchemaVersion,
+		FormatVersion: plugin.RevocationListFormatVersion,
+		Entries:       []plugin.RevocationEntry{{PublicKey: hexKeyOfPub(pub), Publisher: "publisher.realpg"}},
+	}
+	revocationBytes, err := plugin.EncodePluginRevocationList(revocationList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(revocationPath, revocationBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type planResult struct {
+		Action  string `json:"action"`
+		Reasons []struct {
+			Code string `json:"code"`
+		} `json:"reasons"`
+		Additional []string `json:"additional"`
+		Snapshot   struct {
+			Incoming *struct {
+				ArtifactDigest string `json:"artifactDigest"`
+				Trust          struct {
+					Signature            string `json:"signature"`
+					Publisher            string `json:"publisher"`
+					PublicKeyFingerprint string `json:"publicKeyFingerprint"`
+					KeyBinding           string `json:"keyBinding"`
+					RevocationAsked      bool   `json:"revocationAsked"`
+				} `json:"trust"`
+			} `json:"incoming"`
+		} `json:"snapshot"`
+	}
+	runPlan := func(t *testing.T, args ...string) planResult {
+		t.Helper()
+		got := runCLIProcessWithStreams(t, binary, append([]string{"plugin-plan", "-workspace", workspacePath}, args...)...)
+		if got.code != 0 {
+			// A refused signature is a completed observation with a reason, not
+			// a process failure.
+			if got.code != 2 {
+				t.Fatalf("install plan: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+			}
+		}
+		var envelope struct {
+			OK     bool       `json:"ok"`
+			Result planResult `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &envelope); err != nil {
+			t.Fatalf("plan envelope: %v: %s", err, got.stdout)
+		}
+		return envelope.Result
+	}
+
+	// The verified, bound plan records what it was made from and that the
+	// signature question was answered.
+	signed := runPlan(t, "-environment", "development", "-action", "install",
+		"-package", packagePath, "-signature", sidecarPath, "-trusted-keys", directoryPath)
+	if signed.Snapshot.Incoming == nil {
+		t.Fatalf("the snapshot must record the incoming package: %+v", signed)
+	}
+	if signed.Snapshot.Incoming.Trust.Signature != "verified" {
+		t.Fatalf("the verified signature must be recorded: %+v", signed.Snapshot.Incoming.Trust)
+	}
+	if signed.Snapshot.Incoming.Trust.KeyBinding != "bound" {
+		t.Fatalf("the bound key must be recorded: %+v", signed.Snapshot.Incoming.Trust)
+	}
+	if signed.Snapshot.Incoming.ArtifactDigest == "" {
+		t.Fatal("the byte digest must be recorded")
+	}
+
+	// The same plan under a withdrawal of the signing key is refused, and the
+	// package contributes nothing to the join.
+	refused := runPlan(t, "-environment", "development", "-action", "install",
+		"-package", packagePath, "-signature", sidecarPath, "-revocations", revocationPath)
+	refusedCode := false
+	for _, reason := range refused.Reasons {
+		if reason.Code == "incoming-signature-refused" {
+			refusedCode = true
+		}
+	}
+	if !refusedCode {
+		t.Fatalf("a withdrawn key must stop the plan: %+v", refused.Reasons)
+	}
+	if len(refused.Additional) != 0 {
+		t.Fatalf("a refused signature must not contribute to the join: %+v", refused.Additional)
+	}
+
 	// The real DB read AFTER the plugin observations: the same three orders.
 	// The plugin path is read-only and did not disturb the DB read.
 	after := readRows(t)

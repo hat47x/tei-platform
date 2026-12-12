@@ -17,16 +17,16 @@ Usage:
 PG_DSN is the DSN the Host was started with (-write-dsn). CONFIRM must repeat
 the database name inside that DSN, so a script handed the wrong DSN refuses to
 continue. READER_EXE is a small Go helper (test/derived_execute_reader) that
-reads one row through its own connection; the Host and this script never share
+reads a complete snapshot through its own connection; the Host and this script never share
 a pool with it.
 """
 
+from decimal import Decimal
 import json
 import subprocess
 import sys
 from urllib.parse import urlparse
 
-from playwright.sync_api import sync_playwright
 
 OPERATION = "roster.create.school.student"
 
@@ -99,11 +99,34 @@ def fill_execute(page, values):
     return page.locator(f'[data-execute-result="{OPERATION}"]').inner_text()
 
 
-def read_row(reader_exe, dsn):
-    """Read student 1 through the independent reader process."""
-    out = subprocess.run([reader_exe, "-dsn", dsn], capture_output=True, text=True)
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+def read_snapshot(reader_exe, dsn):
+    """Read the complete fixture through a fresh independent process."""
+    out = subprocess.run([reader_exe, "-dsn", dsn, "-all"],
+                         capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
+    rows = json.loads(out.stdout, object_pairs_hook=unique_object)
+    assert isinstance(rows, list), rows
+    snapshot = {}
+    for row in rows:
+        assert isinstance(row, dict), row
+        assert set(row) == {"student_id", "class_id", "full_name", "score", "status"}, row
+        key = row["student_id"]
+        assert isinstance(key, str) and key and key not in snapshot, row
+        assert all(value is None or isinstance(value, str) for value in row.values()), row
+        if row["score"] is not None:
+            row["score"] = Decimal(row["score"])
+            assert row["score"].is_finite(), row
+        snapshot[key] = row
+    return snapshot
 
 
 def main() -> None:
@@ -119,6 +142,14 @@ def main() -> None:
     assert f"/{confirm}?" in dsn or dsn.endswith(f"/{confirm}"), (
         "the confirmation must name the database inside the DSN"
     )
+
+    initial = read_snapshot(reader_exe, dsn)
+    assert "1" not in initial, "fixture requires student 1 to be absent"
+    expected = dict(initial)
+    expected["1"] = dict(student_id="1", class_id="3", full_name="Ada Lovelace",
+                         score=Decimal("91.5"), status="enrolled")
+
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -150,6 +181,7 @@ def main() -> None:
             assert "created" in result, result
             assert "school.student.register" in result, result
             print(f"Execute result DOM: {result!r}")
+            assert read_snapshot(reader_exe, dsn) == expected, "create snapshot mismatch"
 
             # -3- The same key again: the declared refusal, shown as an answer.
             result = fill_execute(page, {
@@ -161,16 +193,12 @@ def main() -> None:
             })
             assert "duplicate" in result, result
             print(f"Duplicate result DOM: {result!r}")
+            assert read_snapshot(reader_exe, dsn) == expected, "duplicate changed snapshot"
             page.close()
         finally:
             browser.close()
 
-    # -4- The independent read is the measurement: a connection the Host never
-    # used sees the row the button wrote, and the refused duplicate did not
-    # overwrite the first value.
-    seen = read_row(reader_exe, dsn)
-    assert seen == {"full_name": "Ada Lovelace", "status": "enrolled"}, seen
-    print(f"Independent read: {seen}")
+    print("Independent snapshots: create and duplicate boundaries verified")
 
 
 if __name__ == "__main__":

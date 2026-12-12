@@ -1113,3 +1113,45 @@ test("duplicateScan is a fail-on key over the merged counters", async () => {
   assert.deepEqual(evaluateCycleFailOn(cycle, "duplicateScan=5").exceeded, []);
   assert.ok(evaluateCycleFailOn(cycle, "duplicateScan=1").exceeded[0].startsWith("duplicateScan:"));
 });
+
+// `--since` must scope EVERY aggregate, not only the ones computed late. The
+// duplicate-scan aggregate originally ran before the filter, so a period-scoped
+// cycle still reported the session's whole history: measured 2026-12-12, a
+// `--since` in the future (0 calls) still reported 38 duplicate-scan runs.
+test("sinceMs also scopes duplicateScanUses", () => {
+  const day1 = 1794000000000;
+  const day2 = day1 + 24 * 60 * 60 * 1000;
+  const scan = (seq, at, callId, mode) =>
+    ev({ type: "tool/call", seq, time: at,
+      data: { turn: 1, step: 1, callId, name: "pwsh",
+        arguments: JSON.stringify({
+          command: `python -B tools/reference-pr-duplicate-scan/scan.py ${mode} cmd/tei` }) } })
+    + ev({ type: "tool/result", seq: seq + 1, time: at,
+      data: { turn: 1, step: 1,
+        message: { role: "tool", source: { kind: "tool", callId }, toolCallId: callId,
+          content: [{ type: "text", text: "paths checked: 1" }], isError: false,
+          id: `r-${callId}` },
+        meta: { cwd: "D:\\exp\\slot" } } });
+
+  // Day 1: three scans. Day 2: one scan.
+  let log = SESSION_HEADER
+    + scan(10, day1, "s1", "--recent")
+    + scan(20, day1, "s2", "--touching")
+    + scan(30, day1, "s3", "")
+    + scan(40, day2, "s4", "--recent")
+    + ev({ type: "turn/end", seq: 50, time: day2 + 1, data: { turn: 1, reason: { kind: "completed" } } });
+
+  const whole = collectSession(log);
+  assert.equal(whole.duplicateScanUses["--recent"], 2);
+  assert.equal(whole.duplicateScanUses["--touching"], 1);
+  assert.equal(whole.duplicateScanUses["(default scan)"], 1);
+
+  // Scoped to day 2: only the one scan that happened in the period.
+  const scoped = collectSession(log, { sinceMs: day2 });
+  assert.deepEqual(scoped.duplicateScanUses, { "--recent": 1 });
+
+  // Scoped past everything: no calls, so no scan runs either.
+  const empty = collectSession(log, { sinceMs: day2 + 24 * 60 * 60 * 1000 });
+  assert.equal(empty.calls.length, 0);
+  assert.deepEqual(empty.duplicateScanUses, {});
+});

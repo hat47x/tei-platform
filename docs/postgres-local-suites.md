@@ -170,13 +170,7 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 ### 4.3.1 二回目の変更（既存規則の書換え）を手元で通す
 
-使い捨てサーバーの用意からE2Eの実行までの手順は、[二回目の変更のローカル再実行](postgres-local-second-change.md)に分けて書いた。要点:
-
-- ポートは、別のセッションが使っていないものを選ぶ（55433はWSL2のポート転送が握っていることがあり、その状態では外のサーバーに届かない）。
-- `tei_destination_order_e2e` と `tei_three_element_e2e` の2つのDBを作る。
-- `TEI_WEB_READ_PG_DSN`・`TEI_WEB_READ_PG_CONFIRM_ISOLATED`・`TEI_VIEW_PG_DSN` と、xtea採用試験の `TEI_ADOPTION_EXAMPLE_PG_DSN`・`TEI_ADOPTION_EXAMPLE_PG_CONFIRM_ISOLATED` を揃える。
-- `TEI_VIEW_PG_DSN` を忘れると、手順書 step 2 の `./tei view` が `TEI_VIEW_PG_DSN must be set outside the Workspace` で止まる。
-- **SKIP は合格ではない。** `--run` に名指した試験の `--- PASS` を必ず確認する。
+[Linux／WSLでの再実行手順](postgres-local-second-change.md)では使い捨ての `tei_destination_order_e2e` を用意し、初回の規則追加後と書換え後にアプリを生成する。親試験に加え、実Chromeで検査した `generated-before` と `generated-after` の合格を確認する。Windows版のGoでは手順全体がスキップされる。
 
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
 
@@ -279,3 +273,14 @@ unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_I
 - **WindowsのWSL（Ubuntu 22.04）で全節を試した（2026-12-01）。** 使ったPostgreSQLはCIと同じ **16.14**（ローカルの `postgres:16-alpine` コンテナ）で、7つのデータベース名は本文のとおりに作成した。実行した範囲と結果: 「コマンドのライフサイクル」ok（2.9秒）、「標準CRUD」`TestStandardCRUDUpdateAgainstIsolatedPostgres` PASS、「番号ストア」6件 PASS、「期待状態の更新」`TestPG*` PASS、「Webのスコープ」`TestScopedPostgres*` PASS、「組織軸の as-of」`TestOrgAxisAsOf*` 5件 PASS、「到達点」`TestACrossSourceAssignmentIsReadByTheEvaluator` PASS（11.8秒）・`TestADayRuleDecidesRealPostgresRows` PASS（4.3秒）。**SKIPは0件**。**Chromeを使う節（4.4）は、WSLから Windows の Chrome を `/mnt/c` 経由で試した（2026-12-01）。** `TestShippedWebPageShowsRealPostgresRowAnswers` は **PASS**（Chrome DOM の subtest も PASS。この試験は node を使わない）。`TestFirstChangeGuideRunsEndToEnd` は **FAIL** した: Adapter は PATH の `node` を使い、WSL の node は 12 で `playwright-core` の要件（18以上）を満たさない。Windows の node 24 を interop で差しても、Windows 側が `TEI_GUIDE_PLAYWRIGHT_ROOT` を Windows のパスとして解決する一方 Adapter には `/mnt/c` のパスを渡すため import に失敗した。**WSL では node 18以上を用意する必要がある**。
 - Chromeの実行ファイル名は環境によって異なります（`google-chrome`／`chromium`／Edge）。`TEI_VIEW_BROWSER_BINARY` で指定してください。
 - ここに書いた試験名はworkflowの内容を参照していますが、**試験の追加・改名時はworkflow側も更新してください**。正本はあくまでCIのworkflowです。
+
+## 空のDBで受注の初版を確かめる
+
+`TestTheMigrationRoleFromObservationToAppliedDeclaration` は、接続先に一時的な空のDBを別途作り、終了時に削除します。接続ユーザーにはDBの作成権限が必要です。参照ワークスペースは一時ディレクトリにコピーし、開発環境の接続変数を試験用に分けます。
+
+1. `db-introspect -snapshot-out` の観測結果を、そのまま `plan-migration -actual` に渡します。
+2. `-write-version` で作った版を `-plan-source` の出力と照合します。同じ版を再度書く場合は、既存の宣言が別名のディレクトリにあっても拒否します。
+3. `migration-apply -instance sales_core.dev -version 20261208_001 -apply` でその版だけを適用します。履歴に成功が1件あり、版の指紋が一致することを確認します。
+4. [受注と明細の試験データ](../testdata/destination-order-change/README.md)を投入し、受注1001、1002、1003の明細件数が順に3件、2件、0件であることを実DBから読み取ります。
+
+この試験は、既存の `20260826_001` を変更せず、空のDBに選択した版を適用できることを確認します。全版を順に適用する配布方式や、既存DBから新しい初版への切り替えは検証していません。
