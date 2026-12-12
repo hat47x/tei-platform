@@ -45,6 +45,7 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 
 - `report-issue:`・`report-reissue:`・`report-correct:` は、Workspace が宣言する pattern と print-template を名指す。
 - `report-without-template`（手順はあるが媒体が無い）と `report-issue-procedure-gap`（媒体はあるが発行手順が無い）を分けて読む。gap の単位は発行だけで、再発行・訂正の欠落は任意の被覆（`consistency.reports`）。
+- Application が未指定または未知の場合、帳票stepの検査とcitationは `comparisonCoverage:unestablished` になり、citationは `declared:false`。比較対象外であって媒体不存在の確認ではない。
 - 比較対象 Workspace が print-template を宣言しない場合は `notEvaluated` の `report-media-not-declared` を読む。発行の実行結果は扱わない。
 
 ## 復旧・失敗時との突き合わせ
