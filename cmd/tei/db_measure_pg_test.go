@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,9 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	forms := map[realization.DBExecutionForm]bool{}
 	for _, record := range surface.Records {
 		forms[record.Form] = true
+		if record.SchemaVersion != operations.DBRealizationRevisionMeasurementSchemaVersion || record.ContractSignature == "" || record.DeclarationFingerprint == "" {
+			t.Fatalf("producer lost declaration attribution: %#v", record)
+		}
 		if record.SampleCount != samples {
 			t.Fatalf("record sample count changed: %#v", record)
 		}
@@ -200,6 +204,16 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	comparison := surface.Comparisons[0]
 	if comparison.Status != operations.DBRealizationComparisonComparable || len(comparison.Entries) != 2 {
 		t.Fatalf("the comparable group changed: %#v", comparison)
+	}
+	for _, entry := range comparison.Entries {
+		for _, record := range surface.Records {
+			if entry.Form == record.Form && (record.ProviderVersion == "" || entry.ProviderVersion != record.ProviderVersion || entry.Host != record.Host) {
+				t.Fatalf("comparison lost the observed host or PostgreSQL version: %#v / %#v", entry, record)
+			}
+		}
+	}
+	if !slices.Contains(comparison.Reasons, "recorded-host-and-provider-version-do-not-establish-equivalent-execution-environments") {
+		t.Fatalf("comparison promoted matching recorded facts to environment equivalence: %#v", comparison)
 	}
 	if comparison.DatasetDigest != surface.DatasetDigest || comparison.ExpectedDigest != surface.ExpectedDigest || comparison.WorkloadDigest != surface.WorkloadDigest {
 		t.Fatalf("the comparison conditions differ from the surface: %#v", comparison)
@@ -245,7 +259,8 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 			Candidates []struct {
 				Form        string `json:"form"`
 				Performance *struct {
-					Measured bool `json:"measured"`
+					Measured     bool                                  `json:"measured"`
+					Measurements []operations.DBRealizationMeasuredRun `json:"measurements"`
 				} `json:"performance"`
 			} `json:"candidates"`
 		} `json:"plans"`
@@ -281,6 +296,14 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		wantMeasured := candidate.Form != string(realization.DBExecutionFormStoredProcedure)
 		if candidate.Performance == nil || candidate.Performance.Measured != wantMeasured {
 			t.Fatalf("candidate %s measurement attribution changed: %#v", candidate.Form, candidate)
+		}
+		if wantMeasured && len(candidate.Performance.Measurements) != 2 {
+			t.Fatalf("both measured conditions must retain their runs: %#v", candidate)
+		}
+		for _, run := range candidate.Performance.Measurements {
+			if run.DeclarationMatch != "matched-declaration" {
+				t.Fatalf("producer record did not match its declaration: %#v", run)
+			}
 		}
 	}
 

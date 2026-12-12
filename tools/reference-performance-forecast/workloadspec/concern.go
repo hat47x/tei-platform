@@ -38,6 +38,18 @@ func (j JoinContext) Validate() error {
 	return nil
 }
 
+// SameIdentity reports whether both values name the same operation attempt in
+// all four identity fields. Empty fields are not wildcards: a binding that
+// omits a field does not match a receipt that declares it. This is the one
+// comparison used by Receipt.Validate and AttachConcern, so a directly
+// embedded binding cannot be verified by run_id alone.
+func (j JoinContext) SameIdentity(other JoinContext) bool {
+	return j.OperationName == other.OperationName &&
+		j.RequestID == other.RequestID &&
+		j.Attempt == other.Attempt &&
+		j.RunID == other.RunID
+}
+
 // Key returns a stable identity string for grouping receipts. It never
 // contains values derived from concern measurements.
 func (j JoinContext) Key() string {
