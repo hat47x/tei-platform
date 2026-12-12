@@ -15,6 +15,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/environment"
 	"tei/internal/ir"
+	"tei/internal/permission"
 	"tei/internal/semantic"
 )
 
@@ -240,6 +241,22 @@ func EnvironmentBindingSubjectID(env core.CanonicalID, application core.Canonica
 func flattenEnvironments(envs []environment.Environment) (subjectSet, error) {
 	out := subjectSet{}
 	for _, env := range envs {
+		for _, instance := range env.Instances {
+			if instance.MigrationCredentialScope != "" {
+				id := core.CanonicalID(string(env.ID) + "/" + string(instance.ID))
+				if err := out.add("migration-credential", id, instance.MigrationCredentialScope); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for _, binding := range env.ResourceBindings {
+			if binding.Kind == permission.KindSecret {
+				id := core.CanonicalID(string(env.ID) + "/" + binding.Scope)
+				if err := out.add("environment-secret-binding", id, binding); err != nil {
+					return nil, err
+				}
+			}
+		}
 		for _, binding := range env.Bindings {
 			id := EnvironmentBindingSubjectID(env.ID, binding.Application, binding.Alias)
 			if err := out.add("environment-binding", id, binding); err != nil {
