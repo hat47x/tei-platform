@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -95,6 +98,48 @@ func TestSettingScreenStoresAnAcceptedSave(t *testing.T) {
 	}
 }
 
+// An absent or ambiguous POST field must not be treated as an explicit
+// request to store empty text. Query parameters cannot supply write inputs.
+func TestSettingScreenRequiresExplicitPostFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, body string
+	}{
+		{name: "missing-value", body: "name=short"},
+		{name: "missing-name", body: "value=new"},
+		{name: "empty-name", body: "name=&value=new"},
+		{name: "duplicate-name", body: "name=short&name=short&value=new"},
+		{name: "duplicate-value", body: "name=short&value=&value=new"},
+		{name: "query-only", query: "?name=short&value=new"},
+		{name: "query-supplies-value", query: "?value=new", body: "name=short"},
+		{name: "query-supplies-name", query: "?name=short", body: "value=new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &screenMemoryStore{values: map[string]string{"short": "old"}}
+			server := screenServer(t, store)
+			request := httptest.NewRequest(http.MethodPost, "/settings/maintenance"+tc.query, strings.NewReader(tc.body))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, request)
+			if recorder.Code != http.StatusBadRequest || store.saves != 0 || store.values["short"] != "old" {
+				t.Fatalf("invalid form changed store or returned wrong status: status=%d saves=%d", recorder.Code, store.saves)
+			}
+		})
+	}
+	// The actual form may explicitly submit an empty optional value. A
+	// conflicting query parameter must not override that submitted value.
+	store := &screenMemoryStore{values: map[string]string{"short": "old"}}
+	server := screenServer(t, store)
+	request := httptest.NewRequest(http.MethodPost, "/settings/maintenance?value=ignored", strings.NewReader("name=short&value="))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, request)
+	value, found := store.values["short"]
+	if recorder.Code != http.StatusOK || store.saves != 1 || !found || value != "" ||
+		!strings.Contains(recorder.Body.String(), "保存しました") {
+		t.Fatalf("explicit empty value was not saved: status=%d saves=%d found=%v", recorder.Code, store.saves, found)
+	}
+}
+
 // A save that breaks a rule never reaches the store, and the page states the
 // rule without echoing the value.
 func TestSettingScreenRefusesWithoutEchoingTheValue(t *testing.T) {
@@ -145,6 +190,164 @@ func TestSettingScreenNeverStoresASecret(t *testing.T) {
 	}
 }
 
+// A previously supplied secret must not be rendered in a GET or a POST response.
+func TestSettingScreenNeverDisclosesAStoredSecret(t *testing.T) {
+	const secret = "synthetic-stored-secret"
+	store := &screenMemoryStore{values: map[string]string{"api_key": secret}}
+	server := screenServer(t, store)
+	form := url.Values{"name": {"short"}, "value": {"updated"}}
+	post := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil),
+		post,
+	} {
+		recorder := httptest.NewRecorder()
+		server.handleSettingMaintenance(recorder, request)
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusOK || strings.Contains(body, secret) || !strings.Contains(body, "設定済み・非開示") {
+			t.Fatalf("%s: secret presence or non-disclosure contract failed (status=%d)", request.Method, recorder.Code)
+		}
+	}
+	if store.values["api_key"] != secret {
+		t.Fatal("the unrelated save changed the stored secret")
+	}
+}
+
+// A failed read is neither a missing row nor a successful read of empty text.
+func TestSettingScreenReportsReadFailuresWithoutStoreDetails(t *testing.T) {
+	const marker = "synthetic-private-store-detail"
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(oldWriter) })
+	store := settingmaint.StoreFunc{
+		CurrentFunc: func(_ core.CanonicalID, name string) (string, bool, error) {
+			if name == "threshold" || name == "api_key" {
+				return marker, true, errors.New(marker)
+			}
+			return "", true, nil
+		},
+	}
+	server := screenServer(t, store)
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+	body := recorder.Body.String()
+	if recorder.Code != http.StatusServiceUnavailable || strings.Count(body, "（読取り失敗）") != 2 || strings.Contains(body, "（未設定）") {
+		t.Fatalf("failed read response: status=%d", recorder.Code)
+	}
+	if strings.Contains(body, marker) || strings.Contains(logs.String(), marker) || !strings.Contains(logs.String(), "2 current value read(s) failed") {
+		t.Fatal("read failure details were disclosed or the failure was not logged")
+	}
+	if !strings.Contains(body, `name="name" value="short"`) || strings.Contains(body, `name="name" value="threshold"`) {
+		t.Fatal("the unreadable row was not distinguished from the editable row")
+	}
+}
+
+// An error from Save does not establish whether the store applied the write.
+func TestSettingScreenReportsUnconfirmedSaveOutcome(t *testing.T) {
+	const marker = "synthetic-private-save-detail"
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(oldWriter) })
+	for _, applied := range []bool{false, true} {
+		name := "before-write"
+		if applied {
+			name = "after-write"
+		}
+		t.Run(name, func(t *testing.T) {
+			current := "old"
+			writes := 0
+			store := settingmaint.StoreFunc{
+				SaveFunc: func(_ core.CanonicalID, _ string, value string) error {
+					writes++
+					if applied {
+						current = value
+					}
+					return errors.New(marker)
+				},
+				CurrentFunc: func(_ core.CanonicalID, name string) (string, bool, error) {
+					if name == "short" {
+						return current, true, nil
+					}
+					return "", false, nil
+				},
+			}
+			server := screenServer(t, store)
+			form := url.Values{"name": {"short"}, "value": {"new"}}
+			request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, request)
+			body := recorder.Body.String()
+			if recorder.Code != http.StatusInternalServerError || !strings.Contains(body, "保存結果を確認できませんでした") || strings.Contains(body, "保存されていません") || strings.Contains(body, "保存しました") {
+				t.Fatalf("unconfirmed save response: status=%d", recorder.Code)
+			}
+			want := "old"
+			if applied {
+				want = "new"
+			}
+			if writes != 1 || current != want || !strings.Contains(body, `value="`+want+`"`) {
+				t.Fatal("current value or write count differs from independent expectation")
+			}
+			if strings.Contains(body, marker) || strings.Contains(logs.String(), marker) {
+				t.Fatal("save failure details were disclosed")
+			}
+		})
+	}
+}
+
+// A failure to refresh the page after a known save outcome must not turn
+// that outcome into an HTTP failure that might trigger another save.
+func TestSettingScreenKeepsKnownSaveOutcomeOnReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, field, value, message string
+		writes                      int
+	}{
+		{name: "accepted", field: "short", value: "new", message: "保存しました", writes: 1},
+		{name: "refused", field: "threshold", value: "", message: "保存できませんでした", writes: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := "old"
+			writes := 0
+			store := settingmaint.StoreFunc{
+				SaveFunc: func(_ core.CanonicalID, _ string, value string) error {
+					writes++
+					current = value
+					return nil
+				},
+				CurrentFunc: func(_ core.CanonicalID, _ string) (string, bool, error) {
+					return "", false, errors.New("synthetic-refresh-failure")
+				},
+			}
+			server := screenServer(t, store)
+			form := url.Values{"name": {tc.field}, "value": {tc.value}}
+			request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, request)
+			body := recorder.Body.String()
+			if recorder.Code != http.StatusOK || !strings.Contains(body, tc.message) || strings.Count(body, "（読取り失敗）") != 3 {
+				t.Fatalf("known save outcome lost: status=%d", recorder.Code)
+			}
+			want := "old"
+			if tc.writes != 0 {
+				want = tc.value
+			}
+			if writes != tc.writes || current != want || strings.Contains(body, "<form") || !strings.Contains(body, "現在値を再取得") {
+				t.Fatal("write count, independent value, or refresh affordance differs from expectation")
+			}
+			// Following the existing GET link must not issue another save.
+			recorder = httptest.NewRecorder()
+			server.handleSettingMaintenance(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+			if recorder.Code != http.StatusServiceUnavailable || writes != tc.writes {
+				t.Fatal("refresh concealed the read failure or issued another save")
+			}
+		})
+	}
+}
+
 // A store-less deployment renders the screen read-only: the rows are visible,
 // the forms are gone, and a POST states that nothing was saved.
 func TestSettingScreenWithoutAStoreIsReadOnly(t *testing.T) {
@@ -157,6 +360,14 @@ func TestSettingScreenWithoutAStoreIsReadOnly(t *testing.T) {
 	body := recorder.Body.String()
 	if !strings.Contains(body, "閲覧のみ") {
 		t.Fatalf("body=%q does not state the read-only mode", body)
+	}
+	for _, fragment := range []string{"short", "threshold", "api_key", "在庫が足りません", "（未取得）"} {
+		if !strings.Contains(body, fragment) {
+			t.Fatalf("read-only screen lacks %q", fragment)
+		}
+	}
+	if strings.Contains(body, "（未設定）") {
+		t.Fatal("the screen treated an unobserved store as a missing row")
 	}
 	// No form is rendered, because saving would be a lie.
 	if strings.Contains(body, "<form") {
