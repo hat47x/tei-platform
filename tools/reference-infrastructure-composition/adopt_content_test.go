@@ -78,3 +78,76 @@ func TestObservationContentDigestNormalization(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAdoptRejectsAmbiguousTupleAndDiagnosticChanges(t *testing.T) {
+	first := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
+	first.Assets = []Asset{{ID: "a\x1fb", Type: "c", Category: "object", Origin: "native"}}
+	first.Unresolved = []Unresolved{{Code: "code", Subject: "subject", Reason: "reason"}}
+	cases := []struct {
+		name   string
+		change func(*Observation)
+	}{
+		{"delimiter", func(o *Observation) { o.Assets[0].ID, o.Assets[0].Type = "a", "b\x1fc" }},
+		{"origin", func(o *Observation) { o.Assets[0].Origin = "other" }},
+		{"diagnostic code", func(o *Observation) { o.Unresolved[0].Code = "other" }},
+		{"diagnostic subject", func(o *Observation) { o.Unresolved[0].Subject = "other" }},
+		{"diagnostic reason", func(o *Observation) { o.Unresolved[0].Reason = "other" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			second := first
+			second.Assets = append([]Asset{}, first.Assets...)
+			second.Unresolved = append([]Unresolved{}, first.Unresolved...)
+			tc.change(&second)
+			for _, inputs := range [][]Observation{{first, second}, {second, first}} {
+				_, err := Adopt(inputs, "aws")
+				refusal, ok := err.(*Refusal)
+				if !ok || refusal.Code != "ADOPT_OBSERVATION_CONTENT_CONFLICT" {
+					t.Fatalf("refusal = %#v, want content conflict", err)
+				}
+			}
+		})
+	}
+}
+
+func TestAdoptRejectsMissingAndMalformedSourceDigest(t *testing.T) {
+	for _, pin := range []string{"", "sha256:short", "sha256:" + strings.Repeat("z", 64)} {
+		observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
+		observation.Source.SHA256 = pin
+		_, err := Adopt([]Observation{observation}, "aws")
+		refusal, ok := err.(*Refusal)
+		if !ok || refusal.Code != "ADOPT_OBSERVATION_UNREADABLE" {
+			t.Fatalf("pin %q refusal = %#v", pin, err)
+		}
+	}
+}
+
+func TestAdoptAcceptsReorderedDiagnosticsAndMovedSource(t *testing.T) {
+	first := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
+	first.Unresolved = []Unresolved{
+		{Code: "A", Subject: "one", Reason: "one"},
+		{Code: "B", Subject: "two", Reason: "two"},
+	}
+	second := first
+	second.Source.Path = "moved.template.json"
+	second.Unresolved = []Unresolved{first.Unresolved[1], first.Unresolved[0]}
+	one, err := Adopt([]Observation{first}, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := Adopt([]Observation{second, first}, "aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := canonicalJSON(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := canonicalJSON(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a) != string(b) {
+		t.Fatal("moving a source or reordering its diagnostics changed the draft")
+	}
+}
