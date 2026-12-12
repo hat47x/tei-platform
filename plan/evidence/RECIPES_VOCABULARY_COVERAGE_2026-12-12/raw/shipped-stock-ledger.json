@@ -1,0 +1,246 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.operations.standard-recipes/v0",
+    "effect": "read-only",
+    "worldFingerprint": "sha256:111488b801c44ebc38a2c636d62113f44f1a76d4dbd303e472b9f88b39f9ace7",
+    "modelRevision": "sha256:3ae747dc41ea2937b2072006c56e0d06966bc53aefcc1184d6602a551bf2cc5e",
+    "rule": {
+      "id": "tei.operations.standard-recipes",
+      "version": "v7",
+      "fingerprint": "sha256:0dd81b63f6c9efe4bdea4d0a1b78145ba3a97252ca2cb95b2dd720f3b1f62ef3"
+    },
+    "compositions": [
+      {
+        "application": "stock_ledger",
+        "data": "stock.movement",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "stock_ledger.list.stock.movement",
+          "stock_ledger.read.stock.movement",
+          "stock_ledger.create.stock.movement",
+          "stock_ledger.update.stock.movement"
+        ],
+        "declarations": [
+          {
+            "pattern": "stock_ledger.warehouse_movements_list",
+            "kind": "browse",
+            "via": "data",
+            "subject": "stock.movement"
+          },
+          {
+            "pattern": "stock_ledger.record_movement",
+            "kind": "command",
+            "via": "capability",
+            "subject": "stock.movement"
+          },
+          {
+            "pattern": "stock_ledger.warehouse_movements",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "stock.movement"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "read",
+            "pattern": "stock_ledger.warehouse_movements"
+          },
+          {
+            "kind": "create",
+            "pattern": "stock_ledger.record_movement"
+          }
+        ],
+        "conflicts": [
+          {
+            "kind": "list",
+            "detail": "patterns stock_ledger.warehouse_movements and stock_ledger.warehouse_movements_list both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias stock and mapping stock_core.movement"
+      },
+      {
+        "application": "stock_ledger",
+        "data": "stock.reservation",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "stock_ledger.list.stock.reservation",
+          "stock_ledger.read.stock.reservation",
+          "stock_ledger.create.stock.reservation",
+          "stock_ledger.update.stock.reservation"
+        ],
+        "declarations": [],
+        "replacements": [],
+        "conflicts": [],
+        "gaps": [
+          {
+            "target": "stock.reservation",
+            "kind": "retire",
+            "reason": "missing-input",
+            "detail": "no lifecycle or state declaration exists for this data"
+          }
+        ],
+        "state": "usable",
+        "nextStep": {
+          "target": "stock.reservation",
+          "kind": "retire",
+          "reason": "missing-input",
+          "detail": "no lifecycle or state declaration exists for this data"
+        },
+        "basis": "derived by the operation surface from alias stock and mapping stock_core.reservation"
+      },
+      {
+        "application": "stock_ledger",
+        "data": "stock.stock_count",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "stock_ledger.list.stock.stock_count",
+          "stock_ledger.read.stock.stock_count",
+          "stock_ledger.create.stock.stock_count",
+          "stock_ledger.update.stock.stock_count"
+        ],
+        "declarations": [
+          {
+            "pattern": "stock_ledger.stock_counts_list",
+            "kind": "browse",
+            "via": "data",
+            "subject": "stock.stock_count"
+          },
+          {
+            "pattern": "stock_ledger.record_stock_count",
+            "kind": "command",
+            "via": "capability",
+            "subject": "stock.stock_count"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "list",
+            "pattern": "stock_ledger.stock_counts_list"
+          },
+          {
+            "kind": "create",
+            "pattern": "stock_ledger.record_stock_count"
+          }
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias stock and mapping stock_core.stock_count"
+      },
+      {
+        "application": "stock_ledger",
+        "data": "stock.stock_item",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "stock_ledger.list.stock.stock_item",
+          "stock_ledger.read.stock.stock_item",
+          "stock_ledger.create.stock.stock_item",
+          "stock_ledger.update.stock.stock_item"
+        ],
+        "declarations": [
+          {
+            "pattern": "stock_ledger.low_stock",
+            "kind": "browse",
+            "via": "data",
+            "subject": "stock.stock_item"
+          },
+          {
+            "pattern": "stock_ledger.warehouse_stock",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "stock.stock_item"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "read",
+            "pattern": "stock_ledger.warehouse_stock"
+          }
+        ],
+        "conflicts": [
+          {
+            "kind": "list",
+            "detail": "patterns stock_ledger.low_stock and stock_ledger.warehouse_stock both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias stock and mapping stock_core.stock_item"
+      },
+      {
+        "application": "stock_ledger",
+        "data": "stock.warehouse",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "stock_ledger.list.stock.warehouse",
+          "stock_ledger.read.stock.warehouse",
+          "stock_ledger.create.stock.warehouse",
+          "stock_ledger.update.stock.warehouse"
+        ],
+        "declarations": [],
+        "replacements": [],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias stock and mapping stock_core.warehouse"
+      }
+    ],
+    "unreached": [],
+    "proposals": [],
+    "summary": {
+      "applications": 1,
+      "compositions": 5,
+      "usable": 5,
+      "partial": 0,
+      "blocked": 0,
+      "unreached": 0,
+      "proposals": 0,
+      "undeclared": 2,
+      "declared": 3,
+      "operations": 20,
+      "gaps": 1,
+      "replacements": 5,
+      "conflicts": 2,
+      "maxOperationsPerData": 4
+    },
+    "authorityLimits": [
+      "composition-status-is-a-derived-read-only-projection",
+      "composition-status-is-not-execution-authority",
+      "declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+      "a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+      "a-conflict-is-reported-and-never-resolved-by-this-projection",
+      "a-missing-declaration-is-reported-and-never-invented",
+      "next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+      "an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong"
+    ]
+  }
+}
