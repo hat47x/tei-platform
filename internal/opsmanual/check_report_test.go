@@ -347,13 +347,34 @@ func TestReportSeamComparableManualKeepsWorkspaceWideResolution(t *testing.T) {
 			t.Fatalf("comparable manual was not compared: %+v", check)
 		}
 	}
-	for _, media := range report.Reports {
-		if media.Pattern == "order_entry.lines" && (!media.IssueCovered || !media.ReissueCovered) {
-			t.Fatalf("cross-application media was not covered: %+v", media)
-		}
+	wantMedia := map[string]struct {
+		issue, reissue, correct bool
+	}{
+		"order_entry.lines":      {true, true, false},
+		"order_entry.record":     {true, false, true},
+		"order_entry.record_gap": {false, false, false},
 	}
+	if len(report.Reports) != len(wantMedia) {
+		t.Fatalf("reports = %+v, want three media", report.Reports)
+	}
+	for _, media := range report.Reports {
+		want, ok := wantMedia[media.Pattern]
+		if !ok || media.Application != "order_entry" || media.Template != "order-lines" ||
+			media.IssueCovered != want.issue || media.ReissueCovered != want.reissue || media.CorrectCovered != want.correct {
+			t.Fatalf("cross-application media = %+v, want %+v", media, want)
+		}
+		delete(wantMedia, media.Pattern)
+	}
+	if len(wantMedia) != 0 {
+		t.Fatalf("missing cross-application media: %+v", wantMedia)
+	}
+	if len(context.Manuals) != 1 {
+		t.Fatalf("manuals = %+v", context.Manuals)
+	}
+	count := 0
 	for _, procedure := range context.Manuals[0].Procedures {
 		for _, step := range procedure.Steps {
+			count++
 			switch step.StepID {
 			case "issue-lines", "reissue-lines", "issue-record", "correct-record":
 				if !step.Citation.Declared || step.Citation.MediaTemplate != "order-lines" || step.Citation.ComparisonCoverage != "" {
@@ -363,7 +384,86 @@ func TestReportSeamComparableManualKeepsWorkspaceWideResolution(t *testing.T) {
 				if step.Citation.Declared || step.Citation.ComparisonCoverage != "" {
 					t.Fatalf("negative lookup is not an unestablished scope: %+v", step.Citation)
 				}
+			default:
+				t.Fatalf("unexpected step: %+v", step)
 			}
 		}
+	}
+	if count != 6 {
+		t.Fatalf("context steps = %d, want six", count)
+	}
+}
+
+// An unchecked manual must not erase or borrow coverage from a comparable
+// manual that names the same report. The two manual IDs keep their citations
+// separate even when the step IDs and targets are identical.
+func TestReportSeamMixedManualScopesKeepTheirOwnEvidence(t *testing.T) {
+	reading, design := loadReportFixture(t)
+	unknown := reading.Manuals[0]
+	unknown.ID = "unknown-report-operations"
+	unknown.Application = "no_such_application"
+	reading.Manuals = append(reading.Manuals, unknown)
+	report := Compare(reading, design)
+	context := BuildContext(reading, design)
+
+	want := map[string]struct {
+		issue, reissue, correct bool
+	}{
+		"order_entry.lines":      {true, true, false},
+		"order_entry.record":     {true, false, true},
+		"order_entry.record_gap": {false, false, false},
+	}
+	if len(report.Reports) != len(want) {
+		t.Fatalf("reports = %+v", report.Reports)
+	}
+	for _, media := range report.Reports {
+		expected, ok := want[media.Pattern]
+		if !ok || media.IssueCovered != expected.issue || media.ReissueCovered != expected.reissue || media.CorrectCovered != expected.correct {
+			t.Fatalf("mixed-scope media = %+v, want %+v", media, expected)
+		}
+		delete(want, media.Pattern)
+	}
+
+	count := 0
+	for _, check := range report.Checks {
+		if check.Code == CheckReportComparisonUnestablished {
+			if check.ManualID != unknown.ID || check.ComparisonCoverage != semantic.CoverageUnestablished {
+				t.Fatalf("mixed-scope check = %+v", check)
+			}
+			count++
+		}
+	}
+	if count != 6 {
+		t.Fatalf("unestablished checks = %d, want six", count)
+	}
+
+	seen := map[string]bool{}
+	for _, manual := range context.Manuals {
+		for _, procedure := range manual.Procedures {
+			for _, step := range procedure.Steps {
+				if step.StepID != "issue-lines" {
+					continue
+				}
+				if seen[manual.ManualID] || step.Citation.Subject != "order_entry.lines" {
+					t.Fatalf("unexpected citation: %s %+v", manual.ManualID, step)
+				}
+				seen[manual.ManualID] = true
+				switch manual.ManualID {
+				case "order-report-operations":
+					if !step.Citation.Declared || step.Citation.MediaTemplate != "order-lines" || step.Citation.ComparisonCoverage != "" {
+						t.Fatalf("comparable citation = %+v", step.Citation)
+					}
+				case "unknown-report-operations":
+					if step.Citation.Declared || step.Citation.MediaTemplate != "" || step.Citation.ComparisonCoverage != semantic.CoverageUnestablished {
+						t.Fatalf("unestablished citation = %+v", step.Citation)
+					}
+				default:
+					t.Fatalf("unexpected manual = %s", manual.ManualID)
+				}
+			}
+		}
+	}
+	if len(seen) != 2 || !seen["order-report-operations"] || !seen["unknown-report-operations"] {
+		t.Fatalf("missing mixed-scope citations: %+v", seen)
 	}
 }
