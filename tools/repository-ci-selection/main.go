@@ -172,6 +172,7 @@ func main() {
 	catalogOut := flag.String("catalog-out", "", "write the catalog here instead of overwriting anything")
 	printSummary := flag.Bool("print", false, "print a summary of the selections")
 	check := flag.Bool("check", false, "compare a freshly built catalog with the committed one at -catalog-out")
+	generate := flag.Bool("generate", false, "rewrite the marked -run regions of every workflow from the catalog, then rewrite the catalog")
 	root := flag.String("root", ".", "module root to read")
 	flag.Parse()
 
@@ -182,6 +183,34 @@ func main() {
 	}
 
 	switch {
+	case *generate:
+		// Generation changes the `-run` expressions, so the catalog is rebuilt
+		// from the generated workflows and written afterwards: one pass leaves
+		// both the workflows and the catalog at a fixed point.
+		if *catalogOut == "" {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: -generate needs -catalog-out\n")
+			os.Exit(2)
+		}
+		written, genErr := generateWorkflows(*root, built)
+		if genErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", genErr)
+			os.Exit(1)
+		}
+		regenerated, _, buildErr := build(*root)
+		if buildErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", buildErr)
+			os.Exit(1)
+		}
+		raw, marshalErr := json.MarshalIndent(regenerated, "", "  ")
+		if marshalErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", marshalErr)
+			os.Exit(1)
+		}
+		if writeErr := os.WriteFile(*catalogOut, append(raw, '\n'), 0o644); writeErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", writeErr)
+			os.Exit(1)
+		}
+		fmt.Printf("generated %d workflow(s); wrote %s (%d selections)\n", len(written), *catalogOut, len(regenerated.Selections))
 	case *check:
 		if *catalogOut == "" {
 			fmt.Fprintf(os.Stderr, "repository-ci-selection: -check needs -catalog-out\n")
