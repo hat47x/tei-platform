@@ -254,3 +254,70 @@ func TestANumberImplementationCannotImplementADayOperator(t *testing.T) {
 		t.Fatal("a number implementation was accepted for a day operator")
 	}
 }
+
+// The selected strict comparison must not answer from a date that was absent
+// or not read. The boundary day is not an artificial open cutoff.
+func TestSelectedStrictDayComparisonPreservesReadingStates(t *testing.T) {
+	contract := notBeforeContract()
+	contract.ID, contract.Symbol = "sales.before", "before"
+	contract.Inputs[1].Name = "cutoff"
+	rule := notBeforeRule()
+	rule.Operator = contract.ID
+	rule.Inputs[0].Name = "cutoff"
+	for _, tc := range []struct {
+		name, value, cutoff string
+		want                validationeval.Result
+		reason              validationeval.UndecidedReason
+		about               core.CanonicalID
+	}{
+		{"before", "2026-03-31", "2026-04-01", validationeval.ResultSatisfied, "", ""},
+		{"equal", "2026-04-01", "2026-04-01", validationeval.ResultNotSatisfied, "", ""},
+		{"after", "2026-04-02", "2026-04-01", validationeval.ResultNotSatisfied, "", ""},
+		{"last calendar day", "9999-12-31", "9999-12-31", validationeval.ResultNotSatisfied, "", ""},
+		{"null subject", none, early, "", validationeval.UndecidedValueNull, rule.Attribute},
+		{"unread subject", unread, early, "", validationeval.UndecidedValueNotFetched, rule.Attribute},
+		{"null cutoff", early, none, "", validationeval.UndecidedValueNull, "sales.order_line.deadline_at"},
+		{"unread cutoff", early, unread, "", validationeval.UndecidedValueNotFetched, "sales.order_line.deadline_at"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			implementations, err := validationeval.ResolveImplementations(
+				[]validationeval.ImplementationSelection{{Operator: contract.ID, Implementation: "tei.day.before"}},
+				validationeval.BuiltinImplementations(),
+				func(validationeval.ImplementationCall) { calls++ },
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := &dayOperatorSource{
+				readings: map[string]validationeval.DateReading{
+					"sales.order_line.shipped_at":  dateReading(tc.value),
+					"sales.order_line.deadline_at": dateReading(tc.cutoff),
+				},
+				attempts: map[string]string{
+					"sales.order_line.shipped_at":  "read-1",
+					"sales.order_line.deadline_at": "read-1",
+				},
+			}
+			got, err := validationeval.Decide(rule, source, validationeval.Operators{
+				Declared:        []semantic.Operator{contract},
+				Implementations: implementations,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Result != tc.want {
+				t.Fatalf("result=%q, want %q", got.Result, tc.want)
+			}
+			if tc.reason == "" {
+				if got.Undecided != nil || calls != 1 {
+					t.Fatalf("decision=%+v calls=%d, want one comparison", got, calls)
+				}
+				return
+			}
+			if got.Undecided == nil || got.Undecided.Reason != tc.reason || got.Undecided.Attribute != tc.about || calls != 0 {
+				t.Fatalf("decision=%+v calls=%d, want %s at %s without comparison", got, calls, tc.reason, tc.about)
+			}
+		})
+	}
+}
