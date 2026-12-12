@@ -316,10 +316,13 @@ func mapAddedData(decl ResolutionDeclaration, resolved threeelement.ThreeElement
 	spec := DataSpec{Namespace: decl.Namespace, ID: element.ID, Symbol: element.Name}
 	for _, attr := range element.Attributes {
 		attrSegment, err := segmentOf(attr.Name)
-		if err != nil || attr.Type == "" || attr.ID != element.ID+"."+attrSegment {
+		// Match the whitespace handling of the acceptance boundary's
+		// canonical ID parser before deciding whether a type is expressible.
+		attributeType := strings.TrimSpace(attr.Type)
+		if err != nil || attributeType == "" || attr.ID != element.ID+"."+attrSegment {
 			return Operation{}, InexpressibleReasonAttributeNotCanonical
 		}
-		if attr.Type == "number" || attr.Type == "std.number" {
+		if attributeType == "number" || attributeType == "std.number" {
 			return Operation{}, InexpressibleReasonNumberTypeUnresolved
 		}
 		// The current operation has no representation for these declarations.
@@ -327,7 +330,7 @@ func mapAddedData(decl ResolutionDeclaration, resolved threeelement.ThreeElement
 		if attr.Key || attr.Column != "" || attr.Nullable {
 			return Operation{}, InexpressibleReasonAttributeDiff
 		}
-		spec.Attributes = append(spec.Attributes, AttributeSpec{ID: attr.ID, Symbol: attr.Name, Type: attr.Type})
+		spec.Attributes = append(spec.Attributes, AttributeSpec{ID: attr.ID, Symbol: attr.Name, Type: attributeType})
 	}
 	if len(spec.Attributes) == 0 {
 		return Operation{}, InexpressibleReasonAttributeNotCanonical
