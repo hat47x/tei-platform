@@ -542,11 +542,15 @@ func (s *Shell) show(what string) (ShellExit, error) {
 		}
 		return ShellOK, nil
 	case "mappings":
-		aliases := make([]string, 0, len(s.Workspace.Aliases))
-		for alias := range s.Workspace.Aliases {
-			aliases = append(aliases, alias)
+		aliases := append([]string{}, s.Workspace.AliasOrder...)
+		if len(aliases) == 0 {
+			// A Workspace built without declaration order (a manually assembled
+			// value) still lists its aliases deterministically.
+			for alias := range s.Workspace.Aliases {
+				aliases = append(aliases, alias)
+			}
+			sort.Strings(aliases)
 		}
-		sort.Strings(aliases)
 		if len(aliases) == 0 {
 			fmt.Fprintln(s.Out, "no mappings")
 			return ShellOK, nil
