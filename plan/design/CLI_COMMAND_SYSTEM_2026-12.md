@@ -26,6 +26,8 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 語を足す実装者は `acceptedCommands` と dispatch を直せば台帳へ自動で載る。分類（名前空間・動詞）だけを宣言する。台帳が dispatch からずれたら `TestCommandSystemCoversTheDispatchSurface` と既存の `TestAcceptedCommandsMatchDispatch` が落ちる。
 
+台帳の問い合わせは `-namespace`・`-verb`・`-advertised` で `commands[]` だけを絞れる。`namespaces`・`exitCodes`・`completion` は絞らず全体を残し、`filters` に絞った条件を返す。DSL Shell・外部AIが全件を読まずに名前空間だけを引けるようにするためで、未知の名前空間は exit 2 で閉じた集合を名指す。
+
 ### 2.2 名前空間と共通動詞
 
 名前空間は16。コマンド語を**改名しない**。既存利用者のargvを壊さないため、名前空間は台帳上の分類であり、argvの階層化ではない（§5）。
@@ -132,6 +134,8 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | `TestGeneratedCompletionScriptsParse` | 実shellの構文検査（bash/zsh/fishは`-n`、PowerShellはParser）を通す（未インストールはskip） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
 | `TestCommandSystemAtTheProcessBoundary` | 実バイナリで JSON・script・引数エラーの exit 0/2 と stdout/stderr の分離 |
+| `TestCommandCatalogFilters` | `-namespace`・`-verb`・`-advertised` が `commands[]` だけを絞り、政策節を残し、filters を返す |
+| `TestCommandCatalogFiltersAtTheProcessBoundary` | 実バイナリで絞り込みのJSON・未知名前空間/未知flag/位置引数のexit 2・`-h` |
 | `TestNamespaceHelpListsExactlyItsCommands` | `tei help <namespace>` がその名前空間の全語を出し、他の名前空間の語を混ぜない |
 | `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |
 | `TestNamespaceHelpAtTheProcessBoundary` | 実バイナリで `help plugin` の exit 0、`help nope` の exit 2、裸の `help` の非回帰 |
