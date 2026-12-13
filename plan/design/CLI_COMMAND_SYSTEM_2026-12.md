@@ -69,7 +69,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 `tei completion bash|zsh|fish|powershell` は台帳から補完スクリプトを生成する。
 
 - 第1語は `acceptedCommands`、`model`・`three-element` の第2語は台帳の `subcommands`。**補完候補はバイナリが受け付ける語と一致する**。
-- flag名は、そのコマンドの advertisement 記録の `requiredFlags`・`optionalFlags` から生成する（別の一覧を持たない）。閉じた値集合（`argumentValues`）は、直前の語がそのflagのときだけそのコマンドの値として提案する。ファイル引数と、複数値を一度に並べる形の補完は未実装。
+- flag名は、そのコマンドの advertisement 記録の `requiredFlags`・`optionalFlags` から生成する（別の一覧を持たない）。閉じた値集合（`argumentValues`）は、直前の語がそのflagのときだけそのコマンドの値として提案する。`model`・`three-element` の副コマンド配下も同じ規則で、第2語が副コマンドのときはその副コマンドのflag・値を提案する（親の第2語の補完と取り違えない）。ファイル引数と、複数値を一度に並べる形の補完は未実装。
 - 生成は決定的（同じ入力から同じバイト列）。未知の shell は exit 2。
 - bash は `complete -F`、zsh は `#compdef`、fish は `complete -c`、PowerShell は `Register-ArgumentCompleter -Native`。
 - 生成したscriptは、インストールされているshellの構文検査（`bash -n`・`zsh -n`・`fish -n`）と、PowerShellの`Parser::ParseFile`に通す。無いshellはskipする。
@@ -128,6 +128,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | `TestCompletionScriptsComeFromTheCatalogue` | 4 shell が全語・全副コマンドを含み、決定的で、未知shellを拒む |
 | `TestCompletionScriptsSuggestFlagsFromTheCatalogue` | 4 shell が advertisement 記録の flag をそのコマンドの行で提案する（他コマンドの flag を混ぜない） |
 | `TestCompletionScriptsSuggestClosedValues` | 4 shell が `argumentValues` の値を、そのコマンド・そのflagのときだけ提案する |
+| `TestCompletionScriptsSuggestSubcommandGrammar` | `model`/`three-element` の副コマンド配下で、その副コマンドのflag・値を提案する（親と取り違えない） |
 | `TestGeneratedCompletionScriptsParse` | 実shellの構文検査（bash/zsh/fishは`-n`、PowerShellはParser）を通す（未インストールはskip） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
 | `TestCommandSystemAtTheProcessBoundary` | 実バイナリで JSON・script・引数エラーの exit 0/2 と stdout/stderr の分離 |
@@ -141,7 +142,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 1. **語は平坦なまま。** `tei validate` のような既存語を `tei rule validate` へ改名しない。名前空間は台帳の分類であり、argvの階層化・別名解決は未実装。改名するなら封筒と同じく版と移行期間が要る。
 2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
-3. **補完は語・flag名・閉じた値集合まで。** ファイル引数、複数値を一度に並べる引数、`model`/`three-element` 副コマンド配下のflag補完は未実装。
+3. **補完は語・flag名・閉じた値集合・副コマンド配下まで。** ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ読んでいない。** `command-catalog` は読める形で出るが、各入口の実Adapter接続と一致試験は未実施。台帳を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
