@@ -1,0 +1,342 @@
+package main
+
+// #8096 A5: the confirmed request identity names the WHOLE target (Application,
+// Capability, detail Relation, typed parent key, verified rows and the stated
+// digest). The cases below are measured on a real PostgreSQL (postgres-suites):
+//
+//	A5a: parent A and parent B both empty, same capability/operation_id/old digest/rows
+//	     -> A succeeds; B conflicts (NOT replayed); A's rows and receipt and B's rows stay.
+//	A5b: same request under a different Application -> conflict, not replay.
+//	A5d: the same Go input called twice -> the second is replayed (the input is
+//	     not rewritten), and the effect ran once (A4/A6: trigger count).
+//
+// TEI_COMMAND_STORE_PG_DSN / TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED gate this, like
+// the existing receipt test. A missing DSN skips; SKIP is not a pass.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"tei/internal/core"
+	"tei/internal/receiptjournal"
+	"tei/internal/semantic/capabilityinvoke"
+	"tei/internal/standardadapter"
+	"tei/internal/workspace"
+	"tei/internal/writeentry"
+)
+
+func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
+	const databaseName = "tei_command_pg_e2e"
+	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_COMMAND_STORE_PG_DSN unset")
+	}
+	if os.Getenv("TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to rewrite the receipt fixture without the explicit disposable database confirmation")
+	}
+	ctx := context.Background()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	reader, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open the independent reader: %v", err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	var actual string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil || actual != databaseName {
+		t.Fatalf("isolated database check failed: actual=%q err=%v", actual, err)
+	}
+
+	receiptsTable := "public.xtea_a5_receipts"
+	receipts, err := receiptjournal.New(receiptsTable)
+	if err != nil {
+		t.Fatalf("receipt table name: %v", err)
+	}
+	for _, statement := range []string{
+		`drop table if exists public.xtea_a5_order_lines cascade`,
+		`drop table if exists public.xtea_a5_orders cascade`,
+		`drop table if exists public.xtea_a5_receipts cascade`,
+		`drop table if exists public.xtea_a5_writes cascade`,
+		`create table public.xtea_a5_orders (order_id bigint primary key, status varchar(32) not null, order_date date not null)`,
+		`create table public.xtea_a5_order_lines (order_line_id bigint primary key, order_id bigint not null, quantity numeric not null, amount numeric)`,
+		receipts.DDL(),
+		`create table public.xtea_a5_writes (id int primary key, inserts int not null)`,
+		`insert into public.xtea_a5_writes values (1, 0)`,
+		`create function public.xtea_a5_count() returns trigger language plpgsql as $$ begin update public.xtea_a5_writes set inserts = inserts + 1 where id = 1; return new; end $$`,
+		`create trigger xtea_a5_insert after insert on public.xtea_a5_order_lines for each row execute function public.xtea_a5_count()`,
+		`insert into public.xtea_a5_orders values (9101, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_orders values (9102, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_orders values (9201, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_orders values (9202, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_orders values (9401, 'open', '2026-12-10')`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("fixture: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range []string{
+			`drop table if exists public.xtea_a5_order_lines cascade`,
+			`drop table if exists public.xtea_a5_orders cascade`,
+			`drop table if exists public.xtea_a5_receipts cascade`,
+			`drop table if exists public.xtea_a5_writes cascade`,
+			`drop function if exists public.xtea_a5_count() cascade`,
+		} {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+
+	workspacePath := xteaReceiptWorkspace(t)
+	loaded, err := workspace.Load(workspacePath)
+	if err != nil {
+		t.Fatalf("load the copied workspace: %v", err)
+	}
+	entry, err := writeentry.Compose(ctx, dsn, loaded.World, writeentry.WithReceiptTable(string(receipts)))
+	if err != nil {
+		t.Fatalf("compose the write entry: %v", err)
+	}
+	t.Cleanup(func() { entry.Close() })
+	const capabilityID = "sales.save_order_lines"
+	const operation = "order_entry.save_collection.sales.order"
+	readDigest := func(parent string) string {
+		t.Helper()
+		digest, err := entry.Digests().StoredDigest(ctx, capabilityID, parent)
+		if err != nil {
+			t.Fatalf("read the detail-set digest for %s: %v", parent, err)
+		}
+		return digest
+	}
+	record := func(operationID string, parent any, digest string, rows ...map[string]any) string {
+		t.Helper()
+		encoded, err := json.Marshal(map[string]any{
+			"sales.order.order_id": parent,
+			"detail_digest":        digest,
+			"operation_id":         operationID,
+			"sales.order.lines":    toAny(rows),
+		})
+		if err != nil {
+			t.Fatalf("encode the record: %v", err)
+		}
+		return string(encoded)
+	}
+	inserts := func() int {
+		t.Helper()
+		var n int
+		if err := reader.QueryRowContext(ctx, `select inserts from public.xtea_a5_writes where id = 1`).Scan(&n); err != nil {
+			t.Fatalf("read the trigger count: %v", err)
+		}
+		return n
+	}
+	binary := buildCLIForLifecycle(t)
+	run := func(t *testing.T, args ...string) (int, string) {
+		t.Helper()
+		command := exec.Command(binary, args...)
+		command.Env = append(os.Environ(), "TEI_COMMAND_STORE_PG_DSN="+dsn)
+		var stdout, stderr strings.Builder
+		command.Stdout, command.Stderr = &stdout, &stderr
+		runErr := command.Run()
+		code := 0
+		if runErr != nil {
+			exit, ok := runErr.(*exec.ExitError)
+			if !ok {
+				t.Fatalf("run the CLI: %v", runErr)
+			}
+			code = exit.ExitCode()
+		}
+		if stderr.Len() > 0 {
+			t.Fatalf("argv=%q emitted stderr: %q", args, stderr.String())
+		}
+		return code, stdout.String()
+	}
+	collectionSave := func(t *testing.T, record string) (int, string) {
+		t.Helper()
+		return run(t, "collection-save",
+			"-workspace", workspacePath,
+			"-operation", operation,
+			"-record", record,
+			"-receipts", receiptsTable)
+	}
+	linesOf := func(parent int64) int {
+		t.Helper()
+		var count int
+		if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_order_lines where order_id = $1`, parent).Scan(&count); err != nil {
+			t.Fatalf("read lines of %d: %v", parent, err)
+		}
+		return count
+	}
+	receiptCount := func() int {
+		t.Helper()
+		var count int
+		if err := reader.QueryRowContext(ctx, `select count(*) from `+receiptsTable).Scan(&count); err != nil {
+			t.Fatalf("read receipts: %v", err)
+		}
+		return count
+	}
+	outcomeOf := func(t *testing.T, out string) (string, bool) {
+		t.Helper()
+		var report struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Outcome string         `json:"outcome"`
+				Payload map[string]any `json:"payload"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(out), &report); err != nil {
+			t.Fatalf("invalid CLI JSON: %v (%s)", err, out)
+		}
+		replayed, _ := report.Result.Payload["replayed"].(bool)
+		return report.Result.Outcome, replayed
+	}
+
+	// A5a-1: two empty parents, the same operation identity, the same empty set
+	// and the same (empty-set) stated digest. A succeeds; B must NOT read A's
+	// receipt as a replay of its own request.
+	emptyDigestA, emptyDigestB := readDigest("9101"), readDigest("9102")
+	if emptyDigestA != emptyDigestB {
+		t.Fatalf("two empty detail sets must share their digest: %q vs %q", emptyDigestA, emptyDigestB)
+	}
+	recordA := record("op-a5a-empty", int64(9101), emptyDigestA)
+	if code, out := collectionSave(t, recordA); code != 0 {
+		t.Fatalf("A save exit=%d out=%s", code, out)
+	}
+	if lines := linesOf(9101); lines != 0 {
+		t.Fatalf("A stored %d lines although it replaced with the empty set", lines)
+	}
+	recordB := record("op-a5a-empty", int64(9102), emptyDigestB)
+	code, out := collectionSave(t, recordB)
+	outcome, replayed := outcomeOf(t, out)
+	if code != 0 || outcome != "conflict" || replayed {
+		t.Fatalf("B reused A's operation identity: code=%d outcome=%q replayed=%v out=%s", code, outcome, replayed, out)
+	}
+	if linesOf(9101) != 0 || linesOf(9102) != 0 {
+		t.Fatalf("B's conflict changed rows: A=%d B=%d", linesOf(9101), linesOf(9102))
+	}
+	if receipts := receiptCount(); receipts != 1 {
+		t.Fatalf("A/B recorded %d receipts; one confirmed result is expected", receipts)
+	}
+
+	// A5a-2: the same rows for parent A and parent B (both start empty) must
+	// also conflict for B, not replay.
+	row := map[string]any{
+		"sales.order_line.order_line_id": int64(7201),
+		"sales.order_line.quantity":      "2",
+		"sales.order_line.amount":        "10.0",
+	}
+	recordA2 := record("op-a5a-rows", int64(9201), readDigest("9201"), row)
+	if code, out := collectionSave(t, recordA2); code != 0 {
+		t.Fatalf("A save (rows) exit=%d out=%s", code, out)
+	}
+	recordB2 := record("op-a5a-rows", int64(9202), readDigest("9202"), row)
+	code, out = collectionSave(t, recordB2)
+	outcome, replayed = outcomeOf(t, out)
+	if code != 0 || outcome != "conflict" || replayed {
+		t.Fatalf("B reused A's existed identity with different parent: code=%d outcome=%q replayed=%v out=%s", code, outcome, replayed, out)
+	}
+	if linesOf(9201) != 1 || linesOf(9202) != 0 {
+		t.Fatalf("B's conflict changed rows: A=%d B=%d", linesOf(9201), linesOf(9202))
+	}
+
+	// A5b + A5d + A4/A6: the same Go input called twice through the adapter
+	// itself. The second call is a replay (same Application), so the effect ran
+	// exactly once; a different Application with otherwise identical material
+	// conflicts instead of replaying.
+	newAdapter := func(application core.CanonicalID) *standardadapter.CollectionAdapter {
+		t.Helper()
+		adapter, err := standardadapter.NewCollection(loaded.World, db, standardadapter.PostgresDialect(), "")
+		if err != nil {
+			t.Fatalf("compose collection adapter: %v", err)
+		}
+		withReceipts, err := adapter.WithReceipts(receiptsTable)
+		if err != nil {
+			t.Fatalf("adapter receipts: %v", err)
+		}
+		withReceipts.Application = application
+		withReceipts.OutcomeWords = standardadapter.Outcomes{Updated: "updated", Conflict: "conflict"}
+		return withReceipts
+	}
+	input := func(operationID, digest string, rows []any) map[string]any {
+		return map[string]any{
+			"sales.order.order_id": int64(9401),
+			"detail_digest":        digest,
+			"operation_id":         operationID,
+			"sales.order.lines":    rows,
+		}
+	}
+	savedRow := map[string]any{
+		"sales.order_line.order_line_id": int64(7301),
+		"sales.order_line.quantity":      "1",
+		"sales.order_line.amount":        "5.0",
+	}
+	payloadOf := func(result capabilityinvoke.BusinessResult) map[string]any {
+		t.Helper()
+		m, _ := result.Payload.(map[string]any)
+		return m
+	}
+	first := input("op-a5d", readDigest("9401"), []any{savedRow})
+	roster := newAdapter("roster")
+	before := linesOf(9401)
+	insertsBefore := inserts()
+	result, err := roster.Invoke(ctx, capabilityID, first)
+	if err != nil {
+		t.Fatalf("first adapter save: %v", err)
+	}
+	if result.Outcome != "updated" {
+		t.Fatalf("first outcome=%q", result.Outcome)
+	}
+	// The caller's input map and its row maps are not rewritten: the parent key
+	// is bound from the adapter, not added to the input (A5d).
+	if _, present := first["sales.order.order_id"]; !present {
+		t.Fatalf("the input map lost the key it carried: %v", first)
+	}
+	second, err := roster.Invoke(ctx, capabilityID, first)
+	if err != nil {
+		t.Fatalf("second adapter save: %v", err)
+	}
+	if second.Outcome != "updated" || payloadOf(second)["replayed"] != true {
+		t.Fatalf("second outcome=%q payload=%v, want the stored result replayed", second.Outcome, second.Payload)
+	}
+	if after := linesOf(9401); after != before+1 {
+		t.Fatalf("first save changed rows to %d, want one row", after)
+	}
+	if n := inserts(); n != insertsBefore+1 {
+		t.Fatalf("the effect ran %d times (trigger count %d -> %d), want once", n-insertsBefore, insertsBefore, n)
+	}
+	afterReplay := inserts()
+	if afterReplay != insertsBefore+1 {
+		t.Fatalf("replay inserted rows (trigger count %d), the effect ran twice", afterReplay)
+	}
+	other := newAdapter("another_application")
+	conflict, err := other.Invoke(ctx, capabilityID, first)
+	if err != nil {
+		t.Fatalf("different-Application save: %v", err)
+	}
+	if conflict.Outcome != "conflict" || payloadOf(conflict)["replayed"] == true {
+		t.Fatalf("a different Application got outcome=%q payload=%v, want the conflict word", conflict.Outcome, conflict.Payload)
+	}
+	// A different Application must conflict, not replay: the same operation identity
+	// under another owner is a different request (A5b).
+	var storedDigest string
+	if err := reader.QueryRowContext(ctx, `select request_digest from `+receiptsTable+` where operation_id = 'op-a5d'`).Scan(&storedDigest); err != nil {
+		t.Fatalf("read the stored digest: %v", err)
+	}
+	// The second adapter found the receipt; its outcome must be the conflict word.
+	// Invoke above returns a business result, so read the receipt outcome instead.
+	var storedOutcome string
+	if err := reader.QueryRowContext(ctx, `select outcome from `+receiptsTable+` where operation_id = 'op-a5d'`).Scan(&storedOutcome); err != nil {
+		t.Fatalf("read the stored outcome: %v", err)
+	}
+	if storedOutcome != "updated" {
+		t.Fatalf("a different Application rewrote the stored result: outcome=%q", storedOutcome)
+	}
+	if n := linesOf(9401); n != before {
+		t.Fatalf("a different Application changed rows: before=%d after=%d", before, n)
+	}
+}
