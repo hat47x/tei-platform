@@ -280,6 +280,8 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 空セルは「値を持たない」。CSVでは空textと空セルが同じ表記になるため、`""`の区別は
 例示表（`tei: example`）の担当である。
 
+- ヘッダは**canonical属性IDそのもの**で、前後の空白・大文字を正規化しない
+  （` sales.order_line.quantity`や`Sales.Order_Line.Quantity`は`E_ROW_CSV`）。
 - Shellの`:rows-csv <data> <file> [coverage]`が行集合を読み、`:check-rows`で宣言と照合できる。
 - `TestLoadRowsCSVFileReadsDeclaredTypes`／`...RefusesAnUnknownHeader`／`...RefusesANonNumber`／
   `TestShellRowsCSV`。
