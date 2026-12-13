@@ -76,6 +76,12 @@ type Rule struct {
 	// Presence supplies the resolved operator and built-in presence
 	// implementation of an operator rule that reads whether a value exists.
 	Presence *PresenceBinding
+	// Relation supplies the resolved relation and key Attribute of a
+	// relation-unique rule.
+	Relation *RelationBinding
+	// Overlap supplies the resolved relation, period and grouping of a
+	// no-overlap rule.
+	Overlap *OverlapBinding
 	// DisplayName is the business name of the rule, when the caller has one.
 	// It appears only in doc comments.
 	DisplayName string
@@ -118,6 +124,9 @@ type Trace struct {
 	// RequiredIfTrigger names the Attribute whose presence makes a required-if
 	// rule's Attribute required.
 	RequiredIfTrigger core.CanonicalID
+	// Relation names the relation a relation-unique rule reads; Attribute is
+	// its key.
+	Relation core.CanonicalID
 }
 
 // String renders the trace as one line.
@@ -181,7 +190,7 @@ func isNumericType(id core.CanonicalID) bool {
 // tool may add, such as an editor's backup or a "_test" variant.
 const maxFileNameBytes = 200
 
-//go:embed internal/stdpart/result.go internal/stdpart/decimal.go internal/stdpart/integer.go internal/stdpart/within_read.go internal/stdpart/presence_read.go
+//go:embed internal/stdpart/result.go internal/stdpart/decimal.go internal/stdpart/integer.go internal/stdpart/within_read.go internal/stdpart/presence_read.go internal/stdpart/relation_unique_read.go internal/stdpart/period_read.go
 var standardParts embed.FS
 
 // Emit produces the Go package for the given rules. The same input gives the
@@ -218,6 +227,8 @@ func Emit(input Input) Output {
 		atMost     *atMostRule
 		atLeast    *atLeastRule
 		requiredIf *requiredIfRule
+		relation   *relationRule
+		overlap    *overlapRule
 		presence   *presenceRule
 	}
 	var accepted []named
@@ -229,6 +240,8 @@ func Emit(input Input) Output {
 		var atMost *atMostRule
 		var atLeast *atLeastRule
 		var requiredIf *requiredIfRule
+		var relation *relationRule
+		var overlap *overlapRule
 		var presence *presenceRule
 		var ok bool
 		switch {
@@ -269,6 +282,22 @@ func Emit(input Input) Output {
 		case rule.Within != nil && rule.Presence != nil:
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a rule binds either within or presence, not both", v.ID)
 			continue
+		case v.Kind == semantic.ValidationNoOverlap:
+			resolved, err := resolveNoOverlapRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			overlap = &resolved
+			names, ok = nameRule(string(v.ID), "", "_no_overlap.go")
+		case v.Kind == semantic.ValidationRelationUnique:
+			resolved, err := resolveRelationUniqueRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			relation = &resolved
+			names, ok = nameRule(string(v.ID), "", "_relation_unique.go")
 		case v.Kind == semantic.ValidationRequiredIf:
 			resolved, err := resolveRequiredIfRule(rule)
 			if err != nil {
@@ -321,7 +350,7 @@ func Emit(input Input) Output {
 		default:
 			names, ok = namePositive(string(v.Attribute))
 		}
-		byReader := within != nil || presence != nil || atMost != nil || atLeast != nil || requiredIf != nil
+		byReader := within != nil || presence != nil || atMost != nil || atLeast != nil || requiredIf != nil || relation != nil || overlap != nil
 		if !ok {
 			if byReader {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: rule ID does not give a Go name", v.ID)
@@ -363,14 +392,14 @@ func Emit(input Input) Output {
 		}
 		owner[names.Decision] = v.ID
 		owner[names.Check] = v.ID
-		accepted = append(accepted, named{rule: rule, names: names, within: within, atMost: atMost, atLeast: atLeast, requiredIf: requiredIf, presence: presence})
+		accepted = append(accepted, named{rule: rule, names: names, within: within, atMost: atMost, atLeast: atLeast, requiredIf: requiredIf, relation: relation, overlap: overlap, presence: presence})
 	}
 	if len(diagnostics) > 0 {
 		return Output{Diagnostics: diagnostics}
 	}
 
 	var out Output
-	var hasWithin, hasPresence, hasInteger bool
+	var hasWithin, hasPresence, hasInteger, hasRelationUnique, hasNoOverlap bool
 	for _, item := range accepted {
 		v := item.rule.Validation
 		var content []byte
@@ -404,6 +433,16 @@ func Emit(input Input) Output {
 			trace.RequiredIfTrigger = item.requiredIf.trigger
 			trace.Parameter = "read"
 			content, err = requiredIfFile(input.PackageName, item.rule, item.names, *item.requiredIf)
+		} else if item.overlap != nil {
+			hasNoOverlap = true
+			trace.Relation = item.overlap.binding.Relation
+			trace.Parameter = "read"
+			content, err = noOverlapFile(input.PackageName, item.rule, item.names, *item.overlap)
+		} else if item.relation != nil {
+			hasRelationUnique = true
+			trace.Relation = item.relation.relation
+			trace.Parameter = "read"
+			content, err = relationUniqueFile(input.PackageName, item.rule, item.names, *item.relation)
 		} else if item.presence != nil {
 			hasPresence = true
 			trace.Parameter = "read"
@@ -439,6 +478,12 @@ func Emit(input Input) Output {
 	}
 	if hasPresence {
 		parts = append(parts, struct{ name, header string }{"presence_read.go", "// Code generated by TEI; DO NOT EDIT."})
+	}
+	if hasNoOverlap {
+		parts = append(parts, struct{ name, header string }{"period_read.go", "// Code generated by TEI; DO NOT EDIT."})
+	}
+	if hasRelationUnique || hasNoOverlap {
+		parts = append(parts, struct{ name, header string }{"relation_unique_read.go", "// Code generated by TEI; DO NOT EDIT."})
 	}
 	for _, part := range parts {
 		content, err := standardPart(part.name, input.PackageName, part.header)

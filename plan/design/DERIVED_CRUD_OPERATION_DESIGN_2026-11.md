@@ -318,24 +318,13 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 - 削除を、依存関係の検査なしに提供した場合は停止する。
 - 画面の項目・配置を、操作面の外（実行先の設定）へ意味として持ち込んだ場合は停止する。
 
-### 7.1 責務境界: Surface は識別と表示にだけ使う（#8365 の記録）
+### 7.1 操作面と実行可否の境界（2026-12-13・#8365）
 
-操作面（Operation Surface）は実行の可否を判定しない。使うのは**識別と表示**のためだけである:
+操作面（`operations.DeriveOperationSurface`）は、**表示と識別**にだけ使う。具体的には、呼び手が名指した operation ID から、その操作の種別・binding・origin を解決するために読む。これは「この画面に何が出ていたか」を実行側でも同じ identity にするための読みであり、権限判断ではない。
 
-- 操作ID → 操作・binding・種別（書込み/読取）の解決
-- 入口の適用範囲の分類（この入口は書込みだけを実行し、読取は投影なので拒否する）
+実行可否は操作面以外が決める。順に、Workspace allowlist、実行サービスの合成（未合成なら `EXECUTION_UNSERVICEABLE`）、derived operation の binding 解決（未解決なら `OPERATION_UNBOUND`）、効果・ガード（digest 照合など）、Grant が判断する。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
 
-実行の可否を判断するのは Surface ではなく、次の順序で別々に判定される:
-
-1. Workspace allowlist（Host が許した root か）
-2. 実行サービスの合成（Host が書込みサービスを合成したか。合成が無ければ `EXECUTION_UNSERVICEABLE`）
-3. binding の解決（能力 → 実行器。binding が無ければ `OPERATION_UNBOUND`）
-4. ガード（`detailGuard digest` の照合・受領の同一Tx・親行ロック）
-5. Grant（認可。※ 本項では新設しない）
-
-**digest 取得の成功を権限としない。** 照会が成功したことは、書込みの権限・Grant・契約適合のいずれも意味しない。照会と実行は別の入口で、それぞれのゲートを通って別々に判定される。
-
-入口の試験で境界を固定する（`internal/studiohost`）: 実行入口の拒否理由を未導出（`OPERATION_NOT_DERIVED`）・未binding（`OPERATION_UNBOUND`）・非書込み（`OPERATION_NOT_WRITE`）で区別し、照会入口も同じ導出ゲートを通り、照会が成功しても別の操作の拒否理由が変わらないことを固定する。refactor の要否はこの記録の上で再判断する（本項では行わない）。
+この境界は、入口の試験 `internal/studiohost/derived_operation_run_test.go` が固定する。Surface が出さなかった operation は `OPERATION_NOT_DERIVED`、read は `OPERATION_NOT_WRITE`、binding 未解決の write は `OPERATION_UNBOUND` として理由を区別し、いずれも実行サービスへ到達しないことを確かめる。refactor はこの記録の上で再判断し、本Issueでは行わない。
 
 ## 8. 効果と撤回
 
