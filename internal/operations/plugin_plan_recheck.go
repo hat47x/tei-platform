@@ -19,10 +19,20 @@ const PlanSnapshotRecheckSchemaVersion = "tei.operations.plugin-plan-recheck/v0"
 // The closed vocabulary of fields a recheck compares. One word per fact, so a
 // caller that learns the words once reads every recheck.
 const (
-	SnapshotFieldSettingsVersion         = "settings-version"
-	SnapshotFieldDeclarationFingerprint  = "declaration-fingerprint"
-	SnapshotFieldSourceFingerprint       = "source-fingerprint"
-	SnapshotFieldPluginLockFingerprint   = "plugin-lock-fingerprint"
+	SnapshotFieldSettingsVersion        = "settings-version"
+	SnapshotFieldDeclarationFingerprint = "declaration-fingerprint"
+	SnapshotFieldSourceFingerprint      = "source-fingerprint"
+	// SnapshotFieldSourceProvenance names where the source fingerprint came
+	// from. The same field carries two different digests, so a recheck compares
+	// the provenance too: otherwise omitting -source-index would compare the
+	// manifest's digest against an index's digest and report a movement that
+	// did not happen.
+	SnapshotFieldSourceProvenance      = "source-fingerprint-provenance"
+	SnapshotFieldPluginLockFingerprint = "plugin-lock-fingerprint"
+	// SnapshotFieldTargetLockFingerprint compares the lock an update plan was
+	// made from. Without it a recheck would vouch for a diff built from a
+	// different target lock.
+	SnapshotFieldTargetLockFingerprint   = "target-lock-fingerprint"
 	SnapshotFieldPermission              = "permission"
 	SnapshotFieldIncomingDefinition      = "incoming-definition-fingerprint"
 	SnapshotFieldIncomingArtifactDigest  = "incoming-artifact-digest"
@@ -50,6 +60,8 @@ var snapshotFieldOrder = func() []string {
 		SnapshotFieldPluginLockFingerprint,
 		SnapshotFieldSettingsVersion,
 		SnapshotFieldSourceFingerprint,
+		SnapshotFieldSourceProvenance,
+		SnapshotFieldTargetLockFingerprint,
 	}
 	sort.Strings(names)
 	return names
@@ -110,7 +122,9 @@ func RecheckPlanSnapshot(recorded, current PlanSnapshot) PlanSnapshotRecheck {
 	fields := []snapshotField{
 		{SnapshotFieldDeclarationFingerprint, recorded.DeclarationFingerprint, current.DeclarationFingerprint},
 		{SnapshotFieldSourceFingerprint, recorded.SourceFingerprint, current.SourceFingerprint},
+		{SnapshotFieldSourceProvenance, recorded.SourceFingerprintProvenance, current.SourceFingerprintProvenance},
 		{SnapshotFieldPluginLockFingerprint, recorded.PluginLockFingerprint, current.PluginLockFingerprint},
+		{SnapshotFieldTargetLockFingerprint, recorded.TargetLockFingerprint, current.TargetLockFingerprint},
 		{SnapshotFieldPermission, recorded.Permission, current.Permission},
 		{SnapshotFieldSettingsVersion, settingsVersionText(recorded.SettingsVersion), settingsVersionText(current.SettingsVersion)},
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -291,4 +292,146 @@ func recheckMovedFields(t *testing.T, recheck map[string]any) []string {
 		}
 	}
 	return out
+}
+
+// The source fingerprint carries two different digests. A recheck that substituted
+// the other provenance would report a movement that did not happen, so the
+// recorded provenance decides which input the caller must supply.
+func TestRecheckCLIRefusesASubstitutedSourceProvenance(t *testing.T) {
+	binary, repo, root := buildSignatureProbe(t)
+	reference := filepath.Join(repo, "reference", "workspace")
+	sourceIndex := filepath.Join(repo, "plan", "NOW.md")
+
+	// A plan made from the manifest, rechecked against a Source Index: that is a
+	// different fact, so it is an input problem rather than a movement.
+	planPath := filepath.Join(root, "plan.json")
+	writePlanFromCLI(t, binary, repo, root, reference, planPath,
+		"plugin-plan", "-workspace", reference, "-environment", "development",
+		"-action", "disable", "-plugin", "tei.database.oracle")
+	raw, code := runRecheck(t, binary, repo, root,
+		"-workspace", reference, "-plan", planPath, "-source-index", sourceIndex)
+	if code != 2 {
+		t.Fatalf("a substituted provenance must be an input problem: code=%d %s", code, raw)
+	}
+	if !containsRecheckText(t, raw, "do not pass -source-index") {
+		t.Fatalf("the refusal must name the substitution: %s", raw)
+	}
+
+	// A plan made from a Source Index, rechecked without one: the fact cannot be
+	// rebuilt, so it is an input problem as well.
+	indexedPlan := filepath.Join(root, "indexed-plan.json")
+	writePlanFromCLI(t, binary, repo, root, reference, indexedPlan,
+		"plugin-plan", "-workspace", reference, "-environment", "development",
+		"-action", "disable", "-plugin", "tei.database.oracle",
+		"-source-index", sourceIndex)
+	raw, code = runRecheck(t, binary, repo, root, "-workspace", reference, "-plan", indexedPlan)
+	if code != 2 {
+		t.Fatalf("a missing recorded input must be an input problem: code=%d %s", code, raw)
+	}
+	if !containsRecheckText(t, raw, "recheck requires -source-index") {
+		t.Fatalf("the refusal must name the missing input: %s", raw)
+	}
+
+	// Supplying the recorded provenance rebuilds the fact and matches.
+	raw, code = runRecheck(t, binary, repo, root,
+		"-workspace", reference, "-plan", indexedPlan, "-source-index", sourceIndex)
+	if code != 0 {
+		t.Fatalf("the recorded provenance must recheck: code=%d %s", code, raw)
+	}
+	result := decodeVerifyEnvelope(t, raw)
+	recheck := result["recheck"].(map[string]any)
+	if recheck["matches"] != true {
+		t.Fatalf("the same provenance and the same index must match: %s", raw)
+	}
+	for _, name := range recheckChecked(t, recheck) {
+		if name == "source-fingerprint-provenance" {
+			return
+		}
+	}
+	t.Fatalf("the provenance must be among the compared words: %s", raw)
+}
+
+// An update plan is made from two locks. Without the recorded target lock a
+// recheck would vouch for a diff built from a different one, so it is an input
+// problem rather than a movement.
+func TestRecheckCLIRequiresTheRecordedTargetLock(t *testing.T) {
+	binary, repo, root := buildSignatureProbe(t)
+	reference := filepath.Join(repo, "reference", "workspace")
+
+	lockPath := filepath.Join(root, "lock.json")
+	lockRaw, code := runRecheckCommand(t, binary, repo, "plugin-lock", "-workspace", reference, "-environment", "development")
+	if code != 0 {
+		t.Fatalf("lock: code=%d %s", code, lockRaw)
+	}
+	if err := os.WriteFile(lockPath, []byte(lockRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(root, "update-plan.json")
+	writePlanFromCLI(t, binary, repo, root, reference, planPath,
+		"plugin-plan", "-workspace", reference, "-environment", "development",
+		"-action", "update", "-plugin", "tei.database.postgres",
+		"-plugin-lock", lockPath, "-target-lock", lockPath)
+
+	raw, code := runRecheck(t, binary, repo, root, "-workspace", reference, "-plan", planPath, "-plugin-lock", lockPath)
+	if code != 2 {
+		t.Fatalf("a missing recorded target lock must be an input problem: code=%d %s", code, raw)
+	}
+	if !containsRecheckText(t, raw, "recheck requires -target-lock") {
+		t.Fatalf("the refusal must name the missing input: %s", raw)
+	}
+	// With both locks the record is rebuilt and matches.
+	raw, code = runRecheck(t, binary, repo, root, "-workspace", reference, "-plan", planPath,
+		"-plugin-lock", lockPath, "-target-lock", lockPath)
+	if code != 0 {
+		t.Fatalf("both recorded locks must recheck: code=%d %s", code, raw)
+	}
+	result := decodeVerifyEnvelope(t, raw)
+	recheck := result["recheck"].(map[string]any)
+	if recheck["matches"] != true {
+		t.Fatalf("the same two locks must match: %s", raw)
+	}
+	for _, name := range recheckChecked(t, recheck) {
+		if name == "target-lock-fingerprint" {
+			return
+		}
+	}
+	t.Fatalf("the target lock must be among the compared words: %s", raw)
+}
+
+// recheckChecked reads the compared word list out of a recheck result.
+func recheckChecked(t *testing.T, recheck map[string]any) []string {
+	t.Helper()
+	list, ok := recheck["checked"].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, entry := range list {
+		if name, ok := entry.(string); ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// runRecheckCommand runs any tei command and returns its raw output and code.
+func runRecheckCommand(t *testing.T, binary, repo string, args ...string) (string, int) {
+	t.Helper()
+	cmd := exec.Command(binary, args...)
+	cmd.Dir = repo
+	raw, err := cmd.CombinedOutput()
+	code := 0
+	if err != nil {
+		var exit *exec.ExitError
+		if !asExitError(err, &exit) {
+			t.Fatalf("run: %v: %s", err, raw)
+		}
+		code = exit.ExitCode()
+	}
+	return string(raw), code
+}
+
+func containsRecheckText(t *testing.T, raw, needle string) bool {
+	t.Helper()
+	return strings.Contains(raw, needle)
 }
