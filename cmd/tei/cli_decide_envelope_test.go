@@ -216,7 +216,7 @@ func TestDecideJSONRequestDetection(t *testing.T) {
 		{name: "last format wins", args: []string{"-format", "json", "-format", "text"}},
 		{name: "json wins last", args: []string{"-format", "text", "-format", "json"}, want: true},
 		{name: "missing value", args: []string{"-format"}},
-		{name: "other value", args: []string{"-format", "markdown"}},
+		{name: "markdown requests no JSON envelope", args: []string{"-format", "markdown"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := argvRequestsDecideJSON(tc.args); got != tc.want {

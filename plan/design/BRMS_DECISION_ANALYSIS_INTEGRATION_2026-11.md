@@ -115,6 +115,7 @@
 - [101. 判定と生成器の一致を、入力種別×方針×順序の全30通りで照合する（2026-12-12、試験）](#101-判定と生成器の一致を入力種別方針順序の全30通りで照合する2026-12-12試験)
 - [102. 導出の未決理由と実評価範囲を、評価器から消費側へ失わずに渡す（2026-12-13、検収中の実装・試験）](#102-導出の未決理由と実評価範囲を評価器から消費側へ失わずに渡す2026-12-13検収中の実装試験)
 - [103. 条件付き暦日入力（`if present`）を、既存の規則評価と実DBの規程例へ接続する（2026-12-13、実装・試験・実DB）](#103-条件付き暦日入力if-presentを既存の規則評価と実dbの規程例へ接続する2026-12-13実装試験実db)
+- [104. 一枚の記録の答えを、業務の関係者へ渡せるページにする（2026-12-13、実装・試験・実測）](#104-一枚の記録の答えを業務の関係者へ渡せるページにする2026-12-13実装試験実測)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -3471,3 +3472,91 @@ Go 生成と C 生成は、条件付き入力を持つ規則を**未対応とし
 - role 解決の一般形は確かめていない（要求 role が一致する fixture での検証である）。
 - 実PostgreSQLは手元のローカル環境（使い捨てDB）の実走で、CI の `regulation-governance` suite の結果はこの節を書いた時点で未確認である。
 - 生成標的の非対応境界は**実装され、独立試験で固定された**（§103.6 の追記）。
+
+## 104. 一枚の記録の答えを、業務の関係者へ渡せるページにする（2026-12-13、実装・試験・実測）
+
+§13.5 の表は「なぜその行か」を `-format json` の `reasons` に、「関係者へ渡せる形」を `tei decisions -format markdown` に置いていた。**この二つは別のものを指していた。** 前者は一枚の記録の答えの根拠、後者は決定表そのもののページであり、**一枚の記録の答えを、根拠つきで、業務の関係者へ渡せる形が無かった**。`tei decide` の `-format` は `text` と `json` だけだった。本節はそこへ `markdown` を足す。
+
+### 104.1 足した形
+
+`tei decide` に `-format markdown` を足した。同じ一つの推論（`ApplyOrderedDecision` の戻り）から、text・json・markdown の三つを作る。**答えの意味は三つのうちの一つに書かない**：`makeDecisionReport` が一度だけ `decisionReport` を組み、json と markdown はその同じ記録を描く。先行判定の記録も同様に `makeDecisionPredecessor` が一度だけ組む。
+
+| 変更 | 内容 |
+| --- | --- |
+| `cmd/tei/cli_decide.go` | `-format` の許容集合へ `markdown` を足し、`makeDecisionReport`・`makeDecisionPredecessor` を切り出した。`-records` と `markdown` の同時指定は `INVALID_ARGUMENT`・終了コード2で拒否する（一枚のページは一枚の記録の答えである） |
+| `cmd/tei/cli_decide_markdown.go`（新規） | ページを描く。判定・根拠・先行判定・非主張の四つの節 |
+| `internal/workspace/decision_report.go` | 表のページと答えのページが**同じ見出しと語彙**を使うよう `DecisionReportHeader` を切り出した。`MarkdownReportText`・`MarkdownReportCode` を公開した |
+
+**語彙を二度書きしない。** 見出しの `# <operator>`・`定義`・`一致方針`（`unique`／`first` を読み手の言葉で説明する既存の文言）は、表のページと答えのページで同じ関数から出る。`markdown` 形の `first` の試験は、この文言が答えのページにも出ることを確かめる（`TestDecideMarkdownOutcomes/first`）。
+
+### 104.2 測った出力
+
+§13.1 の作業領域（`tei validate` が `ok`）で、実物の `tei` を走らせた出力である。
+
+```
+$ tei decide -workspace <workspace> -operator sales.band -values purchase_amount=5000 -format markdown
+# sales.band
+
+- 定義: `semantic/band.tei.md`
+- 一致方針: `unique`（一つの記録に当たる行はちょうど一つ。二つ当たれば競合として報告する）
+
+## この記録の判定
+
+- 結果: 一致（`matched`）
+- 答えた行: 1
+- 答え: `"small"`
+
+## 読む値
+
+| 行 | この行が当たるか | 入力 | 表の条件 | 記録の値 | 条件が成り立つか |
+| --- | --- | --- | --- | --- | --- |
+| 1 | はい | purchase\_amount | \[0, 10000) | 5000 | はい |
+| 2 | いいえ | purchase\_amount | \[10000, +inf) | 5000 | いいえ |
+
+## この判定の範囲
+
+- the answer is a judgement, not permission to execute (isApproval=false)
+- approval authority, signature and host authorization belong to their owners
+- a record the inference could not read stays undecided; undecided is not no-obligation
+```
+
+同じ記録の text は `sales.band	row 1	answer "small"`、json の `result` は `"outcome":"matched"`・`"row":1`・`"answer":"\"small\""` である。**三つの形は同じ行と同じ答えを述べる**（この一致は試験でも固定した）。
+
+判定できなかったときは、原因ごとに別の行になる（`-values purchase_amount=null` の実測）。
+
+```
+## この記録の判定
+
+- 結果: この記録では判定できません（`undecided`）。
+- 記録に値がない入力（no value）: purchase\_amount
+```
+
+`## この判定の範囲` は json の `authorityLimits` と同じ一覧をそのまま出す。**日本語のページに英語のまま出るのは、同じ一つの非主張を二か所に書き分けないためである。** 文言を訳して別の一覧を持つと、二つの正本ができる。
+
+### 104.3 独立Expected
+
+`cmd/tei/cli_decide_markdown_test.go`（新規）が、text・json・markdown を同じ `runDecideCommandLine` で走らせ、期待は表と例から先に手で決めた。
+
+| 場合 | 独立Expected |
+| --- | --- |
+| 境界 | `member_class=standard,purchase_amount=10000` → 行2・答え`5` |
+| 境界の内側 | `…,purchase_amount=9999` → 行1・答え`0` |
+| 当たらない | `member_class=gold,purchase_amount=5000` → `no-match`、当たった行も答えも無い |
+| 競合 | `unique` の表に `"standard" | 0 .. | 99` を足す → `conflict`、当たった行 `1, 4`、答えを選ばない |
+| 順序が優先（`first`） | 同じ表の `unique` を `first` に変える → 行1・答え`0`、`一致方針` に順序の文言が出る |
+| 未取得 | `member_class=standard` のみ → `undecided`、`not read: purchase_amount` |
+| 明示NULL | `…,purchase_amount=null` → `undecided`、`no value: purchase_amount` |
+| 両方 | `purchase_amount=null` のみ → `undecided`、`not read: member_class` と `no value: purchase_amount` が別の行で出る |
+| 規程例の記録 | `examples/regulation-governance` の `EXC-EXPIRED` 相当を `-record` で与える（評価日`2026-07-01`、承認`2026-03-15`、要求者と承認者が異なる、取消日は取得済みで空、`exception_scope_matches=true`） → **行3・答え`"control-required"`**。表の三行目（期間外）が義務を残す行であり、`(true, false, true)` がその行に当たることは表から読める |
+| 先行判定 | `sales.final_rate` に `-feed sales.rate=band` → 見出しは一つ、先行の行1が`1`と答え`band`へ渡し、対象の行1が`10`と答える |
+
+**試験の試験**：未決の二つのラベル（`not read` と `no value`）を入れ替えると `TestDecideMarkdownOutcomes/unread`・`/missing`・`/both` が落ち、戻すと通る（実測）。競合の先頭行を勝ち行として描くと `TestDecideMarkdownOutcomes/conflict` が落ちる（実測）。
+
+### 104.4 主張しないこと
+
+- **ページは、返した答えと、その根拠として返した条件を示す。** 実行の許可・署名・Hostの認可・Ownerの意味受理は示さない（`## この判定の範囲` が同じ一覧を述べるだけである）。
+- **表全体が評価されたことを示さない。** 描くのは返ってきた `reasons` だけであり、短絡して評価しなかった行は根拠の節に出ない。
+- **DBの全行を覆ったことを示さない。** 一枚の記録のページである。
+- 未取得と明示NULLの区別は**表の入力についての区別**である。導出（`derives`）の未決理由と実際に評価した規則の一覧は、draft PR #8618 が扱っており、本節を書いた時点で**mainに入っていない**。その理由をこのページへ投影することは本節の範囲外である。
+- `-records`（記録の集まり）の markdown 形は実装していない。引数として拒否するだけで、集まりのページは無い。
+
