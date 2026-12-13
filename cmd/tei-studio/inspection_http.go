@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"tei/internal/studiohost"
@@ -60,19 +61,37 @@ func (s *inspectionHTTPService) ServeHTTP(w http.ResponseWriter, r *http.Request
 		http.Error(w, "authorization required", http.StatusUnauthorized)
 		return
 	}
-	q := r.URL.Query()
-	if len(q) != 3 || len(q["workspace"]) != 1 || len(q["kind"]) != 1 || len(q["subject"]) != 1 ||
-		q.Get("workspace") == "" || q.Get("kind") == "" || q.Get("subject") == "" {
-		http.Error(w, "workspace, kind and subject are required exactly once", http.StatusBadRequest)
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	valid := func(key string) bool { return len(q[key]) == 1 && q.Get(key) != "" }
+	if err != nil || !valid("workspace") {
+		http.Error(w, "workspace is required exactly once", http.StatusBadRequest)
 		return
 	}
-
-	result := s.host.InspectSubject(q.Get("workspace"), q.Get("kind"), q.Get("subject"))
+	var result any
 	status := http.StatusOK
-	if !result.OK {
+	if len(q) == 2 && valid("projection") && q.Get("projection") == "decisions" {
+		response := s.host.InspectDecisions(q.Get("workspace"))
+		status, response.Failure = inspectionHTTPFailure(response.OK, response.Failure)
+		result = response
+	} else if len(q) == 3 && valid("kind") && valid("subject") {
+		response := s.host.InspectSubject(q.Get("workspace"), q.Get("kind"), q.Get("subject"))
+		status, response.Failure = inspectionHTTPFailure(response.OK, response.Failure)
+		result = response
+	} else {
+		http.Error(w, "one inspection is named: either projection=decisions, or kind and subject", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func inspectionHTTPFailure(ok bool, failure *studiohost.Failure) (int, *studiohost.Failure) {
+	status := http.StatusOK
+	if !ok {
 		status = http.StatusInternalServerError
-		if result.Failure != nil {
-			switch result.Failure.Code {
+		if failure != nil {
+			switch failure.Code {
 			case "WORKSPACE_NOT_ALLOWED", "WORKSPACE_ROOT_CHANGED":
 				status = http.StatusForbidden
 			case "SUBJECT_NOT_FOUND":
@@ -82,12 +101,10 @@ func (s *inspectionHTTPService) ServeHTTP(w http.ResponseWriter, r *http.Request
 			}
 			// Do not leak local absolute paths, provider messages or other
 			// details from the Studio error into a new HTTP audience.
-			copy := *result.Failure
+			copy := *failure
 			copy.Message = "inspection rejected"
-			result.Failure = &copy
+			failure = &copy
 		}
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(result)
+	return status, failure
 }

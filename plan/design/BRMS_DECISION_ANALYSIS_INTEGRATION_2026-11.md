@@ -116,6 +116,7 @@
 - [102. 導出の未決理由と実評価範囲を、評価器から消費側へ失わずに渡す（2026-12-13、検収中の実装・試験）](#102-導出の未決理由と実評価範囲を評価器から消費側へ失わずに渡す2026-12-13検収中の実装試験)
 - [103. 条件付き暦日入力（`if present`）を、既存の規則評価と実DBの規程例へ接続する（2026-12-13、実装・試験・実DB）](#103-条件付き暦日入力if-presentを既存の規則評価と実dbの規程例へ接続する2026-12-13実装試験実db)
 - [104. 一枚の記録の答えを、業務の関係者へ渡せるページにする（2026-12-13、実装・試験・実測）](#104-一枚の記録の答えを業務の関係者へ渡せるページにする2026-12-13実装試験実測)
+- [105. 決定表の読み取り専用投影を局所の目撃口から取得できるようにし、拒否を「空」と区別する（2026-12-13、実装・試験）](#105-決定表の読み取り専用投影を局所の目撃口から取得できるようにし拒否を空と区別する2026-12-13実装試験)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -3559,4 +3560,64 @@ $ tei decide -workspace <workspace> -operator sales.band -values purchase_amount
 - **DBの全行を覆ったことを示さない。** 一枚の記録のページである。
 - 未取得と明示NULLの区別は**表の入力についての区別**である。導出（`derives`）の未決理由と実際に評価した規則の一覧は、draft PR #8618 が扱っており、本節を書いた時点で**mainに入っていない**。その理由をこのページへ投影することは本節の範囲外である。
 - `-records`（記録の集まり）の markdown 形は実装していない。引数として拒否するだけで、集まりのページは無い。
+
+## 105. 決定表の読み取り専用投影を局所の目撃口から取得できるようにし、拒否を「空」と区別する（2026-12-13、実装・試験）
+
+`internal/studiohost/decisions.go` の投影は、実装され単体試験も持っていたが、**どの製品入口からも届いていなかった**（`cmd/tei-studio/host_generated.go` にも `StudioBridge` にも無い）。§104 の残件は「Studioの画面への描画とセルの局所Patchが未接続」だったが、その手前に**読める入口そのものが無かった**。本節は、既存の局所・loopback限定・bearerトークンの読取専用HTTP目撃口から取得できるようにする。
+
+### 105.1 静かな失敗を先に直した
+
+変更前は、許可外のWorkspaceでも読み込み失敗でも `DecisionProjectionDocument{}` を返していた。**空の文書は「このWorkspaceは決定表を述べていない」と読める。** 見えないだけの状態を「無い」と答えるのは、業務の関係者に誤った結論を与える。そこで戻り値を `DecisionProjectionResponse{OK, Value, Failure}` にし、既存の `Failure` 型をそのまま使う。
+
+| 状態 | 返り値 |
+| --- | --- |
+| 許可済み・読み込み成功 | `OK:true`、`Value` に文書（表が0枚でも空配列とグラフを返す） |
+| 許可外のWorkspace（未登録・未知ID） | `OK:false`、`WORKSPACE_NOT_ALLOWED` |
+| 登録Rootの同一性が変わった | `OK:false`、`WORKSPACE_ROOT_CHANGED` |
+| 読み込み失敗 | `OK:false`、`WORKSPACE_LOAD_FAILED`（stage `load`） |
+
+許可の判定もメッセージも、既存の `h.workspace(id)` と `technicalFailureAt` を再利用する。**HTTP側で同じ検査を二度しない。**
+
+### 105.2 目撃口の契約
+
+新しい経路も新しい聴衆も作らない。既存の `/tei/read-only/v0/inspect` に、問い合わせの形で二つの投影を載せる。
+
+| 問い合わせ | 投影 |
+| --- | --- |
+| `?workspace=<id>&projection=decisions` | 決定表の文書（`ok`/`value`） |
+| `?workspace=<id>&kind=<kind>&subject=<id>` | 既存のSubject Inspect（変更なし） |
+
+- `workspace` はちょうど一度・空でないことを要求する。**`workspace` 単独の要求は400**（既存のSubject要求と取り違えて黙ってdecisionsを選ばない）。
+- キーの数が形と一致しない場合（余分・重複・混在・未知の`projection`）も400。`url.ParseQuery` で解析し、解析の誤りも400にする。
+- 順序は既存のまま: 経路で404 → メソッドで405（`Allow: GET`）→ `Origin` があれば403 → 資格情報で401。
+- 許可外は403で、**`value` を出さない**。メッセージは `inspection rejected` に伏せる（局所絶対パスやProvider文言を新しい聴衆へ漏らさない既存の扱いを共有する）。
+- `Cache-Control: no-store`・`X-Content-Type-Options: nosniff`・`Vary: Authorization` は、成功・失敗のどちらでも付く。
+
+### 105.3 独立Expected
+
+`cmd/tei-studio/inspection_http_test.go` の `TestInspectionHTTPDecisions` と、`internal/studiohost/decisions_test.go` の失敗系。期待は `examples/decision-table` の**書かれた表から**先に決めた（実装から採らない）。
+
+| 場合 | 独立Expected |
+| --- | --- |
+| 表がある | 演算子 `sales.shipping_band`、定義 `semantic/sales/shipping-band.tei.md`、一致方針 `unique`、入力 `purchase_amount: number`、行1 `0 ..< 10000`→`500`、行2 `10000 ..< 50000`→`300`、行3 `50000 ..`→`0`、ページの見出し `# sales.shipping_band`、グラフの辺 `d0 --> i0` |
+| 表が無い | 200、`"decisions":[]`、グラフは空の図（`flowchart LR`）。**空でも成功である** |
+| 許可外 | 未知IDも未登録も同じ403 `WORKSPACE_NOT_ALLOWED`、`value` キー無し、`inspection rejected` |
+| Root差し替え | `WORKSPACE_ROOT_CHANGED` |
+| 読み込み失敗 | `WORKSPACE_LOAD_FAILED` |
+| 形の誤り | `workspace` 単独・空・重複・余分・混在・未知のselector・不正なエスケープはすべて400 |
+| 資格・由来・メソッド | token無し・誤りは401、`Origin` 非空は403、`POST` は405（`Allow: GET`）、未知経路は404 |
+| 転送の等価 | HTTP文書と `host.InspectDecisions` の直接呼出しが深い比較で一致する |
+
+### 105.4 試験の試験
+
+拒否を「空の成功」に書き換えると、`TestStudioDecisionProjectionRefusesAnUnknownWorkspace`・`TestStudioDecisionProjectionFailures/root_replaced`・`TestInspectionHTTPDecisions/unlisted` が落ち、**許可済みの空（`empty`）は通り続ける**（実測）。戻すと全部通る。
+
+### 105.5 主張しないこと
+
+- 目撃口は**局所のPoC境界**であり、本番の識別・認可ではない（`cmd/tei-studio/inspection_http.go` の注記のとおり）。
+- 外部公開・CORS・ブラウザセッションは無い。`Origin` が非空なら拒否する。
+- 返る文書は**宣言された表とその指摘**である。**ある記録の答えではない**（答えは §104 の `decide` 経路）。
+- **Wails画面への描画、セルの局所Patch、生成Web画面は未接続のまま**である。本節はJSONを読める入口を一つ開いただけである。
+- 表が正しいこと、実DBの行を覆ったこと、Ownerが意味を受理したことは示さない。
+
 
