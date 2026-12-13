@@ -159,7 +159,7 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
-      "pattern": "^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow$|^TestOrderedChainFiveDeepFeedsThroughOnRealRows$|^TestOrderedRingInsideAChainIsUndecidedOnRealRows$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestOrderedDecideOnValuesReadFromRealPostgres$|^TestFirstPolicyAnswersItsEarliestRowOnRealPostgres$|^TestNotAppliedDecisionIsReportedOnRealPostgresRows$|^TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$",
+      "pattern": "^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestTheRealRowsReachTheFontSuppliedBook$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow$|^TestOrderedChainFiveDeepFeedsThroughOnRealRows$|^TestOrderedRingInsideAChainIsUndecidedOnRealRows$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestOrderedDecideOnValuesReadFromRealPostgres$|^TestFirstPolicyAnswersItsEarliestRowOnRealPostgres$|^TestNotAppliedDecisionIsReportedOnRealPostgresRows$|^TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$",
       "tests": [
         "TestABrowseReadDeclinesARuleAboutAnotherRelation",
         "TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept",
@@ -187,7 +187,8 @@
         "TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied",
         "TestOrderedRingInsideAChainIsUndecidedOnRealRows",
         "TestReadValuesReachTheMediaFromRealPostgres",
-        "TestTheDeclaredTemplateReceivesTheRealRows"
+        "TestTheDeclaredTemplateReceivesTheRealRows",
+        "TestTheRealRowsReachTheFontSuppliedBook"
       ]
     },
     {
