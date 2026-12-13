@@ -345,6 +345,8 @@ Studio の画面入口は**呼出ごとに `workspace.Load`** して操作を導
 - branch: `feat/multi-level-save-rows`（main 追従済み）。42→43コミット、45ファイル、+5,130/−299 行（2026-13-13 時点の main との差分）。
 - **採用経路の実装**: `internal/detaildigest`（正準化一本化）、`internal/receiptjournal`（同一Tx受領）、`internal/writeentry`（共有の組み立て）、`cmd/tei/cli_collection_save.go`（`tei collection-save`）、`internal/standardadapter/collection.go`（親行ロック・受領・正準化）、`cmd/tei-studio/write_composition.go`（薄いラッパ）。
 - **不採用の経路の除去**: `cmd/tei/cli_view.go` の `-rows`/`-detail-digest`、`internal/command` の `Request.DetailDigest`、未使用の入力導出ファイル（branch の履歴に残る削除済みのもの）を branch から除いた。`Request.Rows`/`PostgresRowsToChanges`/`_kind` は main に既存のもので、branch は変更を足していない。
+- **要求同一性（#8096 A5）と差分（#8095 判断3）**: `internal/standardadapter/collection.go` が、明細の単一PrimaryKeyによるINSERT/UPDATE/DELETEの差分（UPDATEは全列・省略列は拒否・同じ集合は書込み0回・RESTRICT失敗は全体rollback）を行い、行のキーの不在/複合/欠落/null/重複を書込み前に拒否する。受領の要求同一性は `writeentry` が渡す Application を含む固定構造
+  （Application・Capability・Relation・型付き親キー・述語digest・検証済み明細）を JSON で直列化して決め、直列化不能は効果前に拒否する。
 - **手順と文書**: 設計文書 §10（受領表の運用手順・同一Tx・起動時設定・保持の下限）、§15（判断の記録）、§16（実装と実測）、testdata の運用手順書（7ステップ、ID は D13 記録が引用するため不変）。
 
 ### 17.2 証拠（実行した試験）
@@ -359,6 +361,7 @@ Studio の画面入口は**呼出ごとに `workspace.Load`** して操作を導
 | 受領 A1〜A8（同一Tx・記録失敗で効果も落ちる・再送 replay・同一ID別要求 conflict・並行・記録喪失=unknown・表名未供給拒否） | `TestTheCLIConfirmsTheResultInTheSameTransaction`（`cmd/tei`） | **PASS** |
 | 正準化の一致（Studio READ と saveunit WRITE）、複合PK順、余剰列、親不在、未対応型 | `internal/saveunit` の PG 試験群、`internal/detaildigest` の独立Expected | **PASS** |
 | Studio 入口の受領手順の文面が実装と一致（同一Tx・起動時設定・unknown） | `internal/opsmanual` の `TestTheReceiptJournalProcedureStatesTheImplementedRoute` | 文面検査 |
+| **要求同一性 A5a/A5b/A5d と A4/A6（トリガ観測）**、**差分 (a)〜(f)** | `TestTheReceiptIdentityNamesTheWholeTarget`（`cmd/tei`、`postgres-suites` の required） | CI の実DBで実行（ローカルNOT RUN。SKIPは成功としない） |
 
 再現（ローカル）:
 
@@ -378,4 +381,5 @@ go test ./cmd/tei -run 'TestTheCLIRunsACollectionSaveThroughTheStudioComposition
 
 - **ダイジェストの限界（ABA）**: 「空集合を空集合で置き換える」など集合が動かない保存は digest で区別できない（§11・§16.2）。行バージョン／履歴の要求で別に扱う。
 - **SQLite**: 行ロックが無いため親行は存在確認のみ（並行性は provider の書込みロックに従う）。PostgreSQL では `FOR UPDATE` で直列化する。
+- **差分の未検収**: (a) の CASCADE 孫行の残存と (b) の RESTRICT rollback は CI の実DB試験で固定したが、 明細のキーがDB生成される新しい行（キーを欠く行）は本Unitでは扱わない（必要が示されたときに子Issueで決める）。 UPDATEで省いた任意列は「INSERTと同じ最終値を保証できない」ため拒否する。
 - **汎用保存機構 `saveunit` の受領**: 採用経路とは別契約（commit 後の記録・`SAVE_RECEIPT_FAILED`）で、この branch は変更していない（§10.1）。
