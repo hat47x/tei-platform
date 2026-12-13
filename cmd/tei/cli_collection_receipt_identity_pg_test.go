@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
 	"tei/internal/semantic/capabilityinvoke"
@@ -531,13 +532,20 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	// Acceptance (e): a detail mapping without a primary key, and one with a
 	// composite primary key, are refused before the write. The World copy changes
 	// only the detail mapping's key declaration; the stored table is untouched.
-	worldWithoutKey := loaded.World
+	// The World struct holds the persistence slice by reference; copy it before
+	// changing one mapping's key declaration, or the two variants would share
+	// the same backing array and the second edit would leak into the first.
+	copyPersistence := func(world ir.World) ir.World {
+		world.Persistence = append([]persistence.Mapping(nil), world.Persistence...)
+		return world
+	}
+	worldWithoutKey := copyPersistence(loaded.World)
 	for i := range worldWithoutKey.Persistence {
 		if worldWithoutKey.Persistence[i].SemanticData == "sales.order_line" {
 			worldWithoutKey.Persistence[i].PrimaryKey = nil
 		}
 	}
-	worldWithCompositeKey := loaded.World
+	worldWithCompositeKey := copyPersistence(loaded.World)
 	for i := range worldWithCompositeKey.Persistence {
 		if worldWithCompositeKey.Persistence[i].SemanticData == "sales.order_line" {
 			worldWithCompositeKey.Persistence[i].PrimaryKey = []core.CanonicalID{"sales.order_line.order_line_id", "sales.order_line.order_id"}
