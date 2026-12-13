@@ -1611,6 +1611,33 @@ data Order
 	}
 }
 
+// Relations are shown in declaration order, not relation-id order.
+func TestShellRelationsKeepDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  relation ZetaLines to sales.item many
+    key order_id -> item_id
+  relation AlphaLines to sales.item many
+    key order_id -> item_id
+data Item
+  attribute item_id std.identifier
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	zeta := strings.Index(out.String(), "relation sales.order.zeta_lines")
+	alpha := strings.Index(out.String(), "relation sales.order.alpha_lines")
+	if zeta < 0 || alpha < 0 || zeta > alpha {
+		t.Fatalf("relations were reordered:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
