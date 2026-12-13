@@ -282,6 +282,7 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 - ヘッダは**canonical属性IDそのもの**で、前後の空白・大文字を正規化しない
   （` sales.order_line.quantity`や`Sales.Order_Line.Quantity`は`E_ROW_CSV`）。
+- truth列の`1`は`E_ROW_TYPE`、number列の`true`も`E_ROW_TYPE`。
 - Shellの`:rows-csv <data> <file> [coverage]`が行集合を読み、`:check-rows`で宣言と照合できる。
 - `TestLoadRowsCSVFileReadsDeclaredTypes`／`...RefusesAnUnknownHeader`／`...RefusesANonNumber`／
   `TestShellRowsCSV`。
@@ -293,7 +294,8 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - 行集合のdata IDが未宣言 → `E_ROW_DATA`。
 - 行の属性IDがそのDataに無い → `E_ROW_ATTRIBUTE`。
 - 値の型が属性の宣言と違う → `E_ROW_TYPE`（dateはtextとして届いてもよい、
-  `std.any`は書き方が型を決めるため任意）。
+  `std.any`は書き方が型を決めるため任意。ただし**未知のValueKind**は拒否）。
+- truth列にnumberを書いた場合も`E_ROW_TYPE`。
 - 欠落セルは許す（規則が読み方を決める）。検査は行の受理・判定・記録ではない。
 - Shellの`:check-rows`が `ok rows`（exit 0）または違反一覧（exit 1）を出す。
 
