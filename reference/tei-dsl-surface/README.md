@@ -578,7 +578,8 @@ go run ./cmd/tei-dsl-shell \
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
 その後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する
-（`TestShellShowsRolesInSortedOrder`）。
+（`TestShellShowsRolesInSortedOrder`・`TestShellRoleCountsMatchIndependentExpected`が全role-count表を
+独立Expectedで照合）。
 `:show namespace`はlowering済み`semantic.Namespace`の**canonical JSON**をそのまま出す
 （要約へ再描画しない。`TestShellShowsNamespaceAsCanonicalJSON`・
 `TestShellNamespaceOutputMatchesCanonicalJSON`が`CanonicalJSON()`と同一bytes、
