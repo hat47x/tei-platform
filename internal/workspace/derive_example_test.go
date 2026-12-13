@@ -120,4 +120,32 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 			}
 		})
 	}
+	// Missing participant and unread participant have different meanings.
+	for _, tc := range []struct {
+		name, want string
+		unread     bool
+	}{
+		{"no-requester", "false", false},
+		{"unread-requester", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := Record{
+				"governance.exception.revoked_on":   "",
+				"governance.exception.approved_on":  "2026-03-15",
+				"governance.exception.approved_by":  "suzuki",
+				"governance.exception.valid_from":   "2026-04-01",
+				"governance.exception.evaluated_on": "2026-05-01",
+			}
+			if !tc.unread {
+				record["governance.exception.requested_by"] = ""
+			}
+			values, derived, err := DeriveInputs(loaded, table, record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := values["exception_granted"]; got != tc.want {
+				t.Fatalf("exception_granted = %q, want %q (%+v)", got, tc.want, derived)
+			}
+		})
+	}
 }

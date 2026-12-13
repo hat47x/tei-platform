@@ -447,3 +447,45 @@ func TestLoadModelRefusesAWorkspaceWithoutTheGovernanceTables(t *testing.T) {
 		t.Fatalf("error %v; want a model-contract refusal", err)
 	}
 }
+
+// A named approver alone cannot establish segregation of duties.
+func TestEvaluateAndPreflightRefuseAnUnstatedRequester(t *testing.T) {
+	model := loadModel(t)
+	packet := cleanCandidatePacket(t)
+	found := false
+	for i := range packet.Exceptions {
+		if packet.Exceptions[i].ID == "EXC-2026-030" {
+			packet.Exceptions[i].RequestedBy = ""
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing active exception fixture")
+	}
+	report, err := Evaluate(model, packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, result := range report.Cases {
+		if result.CaseID == "CASE-002" {
+			found = true
+			if result.Status != StatusControlRequired || result.Coverage == nil || result.Coverage.Row != 5 {
+				t.Fatalf("unstated requester: %+v", result)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing active case")
+	}
+	preflight, err := Preflight(model, packet, *packet.Change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range preflight.Checks {
+		if check.Code == "EXCEPTION_REQUESTER_UNNAMED" && check.Severity == SeverityDeny {
+			return
+		}
+	}
+	t.Fatalf("unstated requester was not refused: %+v", preflight.Checks)
+}

@@ -5,6 +5,7 @@
 -- 決めない。判断は Workspace の決定表が行う。
 --
 -- 読めない事実は NULL として返し、決定表には undecided を渡す。
+-- 申請者・承認者の取得済みNULL/空文字は、当該業務の存在条件を満たさない。
 SELECT
     e.exception_id,
     e.clause_id,
@@ -17,8 +18,8 @@ SELECT
     e.approved_by,
     e.approver_role,
     (e.approved_on IS NOT NULL
-     AND e.approved_by IS NOT NULL
-     AND e.requested_by IS NOT NULL
+     AND NULLIF(e.approved_by, '') IS NOT NULL
+     AND NULLIF(e.requested_by, '') IS NOT NULL
      AND e.approved_by <> e.requested_by
      AND e.approver_role IS NOT NULL
      AND ctl.approval_role = e.approver_role

@@ -212,6 +212,7 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		"governance.exception.valid_to_is_stated",
 		"governance.exception.approved_on_is_stated",
 		"governance.exception.approved_by_is_stated",
+		"governance.exception.requested_by_is_stated",
 		"governance.exception.valid_from_not_after_valid_to",
 		"governance.exception.approved_not_after_valid_from",
 		"governance.exception.revocation_not_before_approval",
@@ -333,6 +334,27 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		}
 	}
 
+	// Extend only this disposable database after the original seed assertions.
+	// Each new row differs from EXC-ACTIVE only in its identity and one
+	// participant value. PostgreSQL distinguishes SQL NULL from empty text;
+	// neither is a stated participant of this business record.
+	if _, err := db.Exec(`
+		INSERT INTO public.governance_exceptions
+		    (exception_id, clause_id, regulation_id, scope_ref, valid_from, valid_to,
+		     approved_on, revoked_on, requested_by, approved_by, approver_role)
+		SELECT v.id, e.clause_id, e.regulation_id, e.scope_ref, e.valid_from, e.valid_to,
+		       e.approved_on, e.revoked_on, v.requester, v.approver, e.approver_role
+		FROM public.governance_exceptions e
+		CROSS JOIN (VALUES
+		    ('EXC-NO-REQUESTER', NULL::text, 'tanaka'),
+		    ('EXC-EMPTY-REQUESTER', '', 'tanaka'),
+		    ('EXC-EMPTY-APPROVER', 'sato', '')
+		) AS v(id, requester, approver)
+		WHERE e.exception_id = 'EXC-ACTIVE'
+	`); err != nil {
+		t.Fatalf("cannot seed participant boundary rows: %v", err)
+	}
+
 	// The fixed December read does not prove the approval or revocation
 	// boundary. Read the same seeded records at adjacent evaluation dates.
 	// Compare both routes on the same seeded records. These records have a
@@ -350,6 +372,9 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		{"EXC-REVOKED", "2026-11-01", 5, "control-required"},
 		{"EXC-REVOKED", "2026-11-02", 5, "control-required"},
 		{"EXC-REVOKE-EARLY", "2026-12-09", 5, "control-required"},
+		{"EXC-NO-REQUESTER", "2026-12-09", 5, "control-required"},
+		{"EXC-EMPTY-REQUESTER", "2026-12-09", 5, "control-required"},
+		{"EXC-EMPTY-APPROVER", "2026-12-09", 5, "control-required"},
 	} {
 		t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
 			want := governanceDecision{Outcome: "matched", Row: tc.row, Answer: `"` + tc.answer + `"`}
@@ -391,6 +416,22 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 				FROM public.governance_exceptions WHERE exception_id = $1
 			`, tc.key).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4], &raw[5]); err != nil {
 				t.Fatalf("read raw exception attributes: %v", err)
+			}
+			// Pin the physical value before the record contract maps both
+			// SQL NULL and empty text to an explicit empty record value.
+			switch tc.key {
+			case "EXC-NO-REQUESTER":
+				if raw[4].Valid {
+					t.Fatal("expected SQL NULL requester")
+				}
+			case "EXC-EMPTY-REQUESTER":
+				if !raw[4].Valid || raw[4].String != "" {
+					t.Fatalf("expected empty SQL requester, got %+v", raw[4])
+				}
+			case "EXC-EMPTY-APPROVER":
+				if !raw[5].Valid || raw[5].String != "" {
+					t.Fatalf("expected empty SQL approver, got %+v", raw[5])
+				}
 			}
 			record := map[string]string{"governance.exception.evaluated_on": tc.asOf}
 			for i, attr := range attributes {
