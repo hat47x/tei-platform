@@ -166,6 +166,27 @@ DSNを設定しない場合、試験は `TEI_VIEW_PG_DSN is unset; the stock led
 
 DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `psql` へ渡します。CLIの使い方は[TEIを動かす](../../docs/getting-started.md)の「PostgreSQLで期待状態と実際の状態を比較する」を参照してください。
 
+### CLIだけで一巡する
+
+この例を題材に、業務アプリの変更を `tei` のコマンドだけで最後まで通す受入が [`cmd/tei/stock_ledger_cli_cycle_real_db_test.go`](../../cmd/tei/stock_ledger_cli_cycle_real_db_test.go) にある。`TestStockLedgerSixStageCycleThroughTheProductCLI` は、[#7154](https://github.com/hat47x/tei-platform/issues/7154) が挙げた活動（モデル、検査、DB移行、生成、実行、確認）に加えて、変更と再生成までを同じ試行で確かめる。
+
+1. 例の作業領域を一時ディレクトリへ写し、移行用の秘密を環境から受け取る宣言を足す（リポジトリの例は変更しない）。
+2. `tei validate` が通る。
+3. `tei db-introspect` と `tei plan-migration -version -write-version` が空のDBへの移行宣言を書き、`tei migration-apply` がそれを適用する。適用後に五つの表と履歴行を、コマンドの報告ではなく `information_schema` と履歴の表から独立に確かめる。
+4. `tei view -environment` が実DBから明細を読み、Seedから手で決めた三値と一致する。
+5. `tei target -build` が生成したバイナリの `-serve` が、同じ実DBの行に `/read` と画面で答える。画面の列・行・答えは1セルずつ独立した期待と照合する。
+6. 規則を一つ足して Application に登録し、`tei validate` と `tei view` がそれを受け、再生成したバイナリが新しい規則にも答える。新しい規則に反例が要るため、二回目の試行だけ在庫行の引当を負の値にして渡す。これは試験入力のデータ変更であり、設計の変更ではない。続けて、宣言した2入力 Operator の規則を上限と下限の両方で足す（「引当は手持ちを超えない」= `at-most`、「手持ちは引当以上」= `at-least`）。比較する二つの値と答えが生成画面の同じ行に出ることを裏表で確かめる。
+7. 読取りQueryの並び順を一つ変えて再生成し、生成された reader が変わって、返る行の順も変わることを確かめる。規則だけでなく Query の Source が生成物に効いていることの確認である。
+
+同じデータベースで実行する。`TEI_DATABASE_CREDENTIAL` へは同じ接続文字列を渡し、宣言された秘密の注入先として使う。
+
+```bash
+export TEI_DATABASE_CREDENTIAL="$TEI_VIEW_PG_DSN"
+go test ./cmd/tei -run TestStockLedgerSixStageCycleThroughTheProductCLI -count=1 -v
+```
+
+この受入が示すのは、出荷CLIだけでこれらの段が順に通ることである。Ownerによる業務意味の受理、本番配備、生成物の運用、実Chromeでの表示は示さない。Seedの投入は試験入力であり、開発手順の一部ではない。
+
 ## 使っていない標準機構（発見した不足）
 
 - ~~**一覧（browse Pattern）の実DB読み取り**~~ **解消。** `tei view -environment` が browse Pattern も読むようになった（PR #6817）。`stock_ledger.warehouse_movements_list` がその実例である。一覧の被覆は常に `partial` で、関係全体の規則は尋ねない。

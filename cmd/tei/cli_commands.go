@@ -129,6 +129,7 @@ var helperDispatchedCommands = []string{
 	"plugin-runtime-plan",
 	"plugin-inventory",
 	"plugin-plan",
+	"plugin-plan-recheck",
 	"plugin-package-verify",
 	"plugin-package-adoption",
 	"plugin-package-switch",

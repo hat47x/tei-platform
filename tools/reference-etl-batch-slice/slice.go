@@ -268,9 +268,9 @@ func StartDecision() runlog.Decision {
 // the recorded attempt's fencing (design §9.2; shared-host fencing is #4194
 // W8), so a resume of a recorded attempt is refused naming attempt-fence until
 // that proof exists. The refusal is the honest answer, not a wiring gap.
-func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputRevision string) (runlog.Decision, error) {
+func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputRevision string) (runlog.Decision, resumeNoteValue, error) {
 	if strings.TrimSpace(request.ResumeJournal) == "" || !request.Resume {
-		return StartDecision(), nil
+		return StartDecision(), resumeNoteValue{}, nil
 	}
 	req := ResumeRequest{
 		// The batch slice is a deterministic transformation with no external
@@ -281,27 +281,63 @@ func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputR
 		Class:   ClassPureConversion,
 		Version: Version{Plan: meaningRevision, Source: inputDigest},
 	}
-	decision, err := DecideResumeFromJournal(
-		runlog.File{Path: request.ResumeJournal},
-		RunKey(PlanID, inputRevision),
-		req,
-	)
+	// Read the journal once so the resume decision can take the lookup path
+	// when the checkpoint's record carries unresolved steps (#4411 W7's
+	// receipt lookup). The two entries must keep answering the same question:
+	// DecideResumeFromJournal is the plain path and DecideResumeWithLookup is
+	// the one that consults the caller's observations, both over this same
+	// record.
+	last, found, err := runlog.File{Path: request.ResumeJournal}.Last(RunKey(PlanID, inputRevision))
 	if err != nil {
-		return runlog.Decision{}, err
+		return runlog.Decision{}, resumeNoteValue{}, err
+	}
+	runKey := RunKey(PlanID, inputRevision)
+	req.RunKey = runKey
+	req.Found = found
+	req.RecordedRunKey = last.RunKey
+	req.RecordedStatus = last.Status
+	req.RecordedAttempt = last.Attempt
+	req.RecordedFenceEpoch = last.FenceEpoch
+	req.RecordedUnresolved = last.Unresolved
+	req.RecordedVersion = JournalVersion(last)
+
+	var decision ResumeDecision
+	if len(req.RecordedUnresolved) > 0 {
+		decision = DecideResumeWithLookup(req, request.EffectLookup)
+	} else {
+		decision = DecideResume(req)
 	}
 	if decision.Action == runlog.Refuse {
-		return runlog.Decision{}, fmt.Errorf("resume refused: %s (failed: %v)",
+		return runlog.Decision{}, resumeNoteValue{}, fmt.Errorf("resume refused: %s (failed: %v)",
 			decision.Reason, decision.FailedConditions)
 	}
-	// Run consumes only the attempt identity the record carries; the richer
-	// answer (class, failed conditions, not-compared conditions) reached the
-	// caller through the error above or stays in the decision.
+	// Run consumes the attempt identity from the record and the decision's
+	// own claim (effect state and lookup requirement) from the note, so the
+	// published run says both "which attempt" and "how safe is a resume".
 	return runlog.Decision{
-		Action:     decision.Action,
-		Attempt:    decision.Attempt,
-		FenceEpoch: decision.FenceEpoch,
-		Reason:     decision.Reason,
-	}, nil
+			Action:     decision.Action,
+			Attempt:    decision.Attempt,
+			FenceEpoch: decision.FenceEpoch,
+			Reason:     decision.Reason,
+		}, resumeNoteValue{
+			EffectState:    decision.EffectState,
+			LookupRequired: decision.LookupRequired,
+			Unchecked:      notComparedEntries(decision.NotCompared),
+		}, nil
+}
+
+// notComparedEntries renders the decision's not-compared conditions as the
+// record's unchecked entries, so "the decision could not compare this" survives
+// into the published run instead of only in memory.
+func notComparedEntries(conditions []string) []string {
+	if len(conditions) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(conditions))
+	for _, condition := range conditions {
+		out = append(out, "resume-not-compared:"+condition)
+	}
+	return out
 }
 
 // DigestOf is the one digest function the slice uses for file bytes. Keeping it
