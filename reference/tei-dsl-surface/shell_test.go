@@ -1824,6 +1824,22 @@ func TestShellOneConceptCSVRowsCommand(t *testing.T) {
 	}
 }
 
+// A CSV \N cell is unread, so the rule cannot settle.
+func TestOneConceptUnreadCSVIsUndecided(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+	set, err := LoadRowsCSVFile(w, "demo.pair", filepath.Join("fixtures", "one-concept.unread.csv"), "")
+	if err != nil {
+		t.Fatalf("csv: %v", err)
+	}
+	got, err := w.Decide("demo.pair.qty_positive", Rows{"demo.pair": set})
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateUndecided || !strings.Contains(got.Reason, "value-not-read-at-row-1") {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
