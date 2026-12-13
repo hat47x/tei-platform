@@ -17,12 +17,12 @@ import (
 // region yields no forms; whether that is an error is the caller's decision
 // (Lower refuses a source without a namespace).
 func ReadMarkdown(src string) ([]Form, error) {
-	regions, err := syntax.ScanTEIMarkdown(src)
+	doc, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
 		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_MARKDOWN_SCAN", Message: err.Error()}}}
 	}
 	var forms []Form
-	for _, region := range regions {
+	for _, region := range doc.Regions {
 		masked := syntax.MaskMarkdownRegion(src, region)
 		parsed, err := Read([]byte(masked))
 		if err != nil {
