@@ -360,9 +360,9 @@ func (w *Workspace) lowerImplementation(d decl) *Diagnostic {
 		dg := errAt(d.args[0], "E_IMPLEMENT_SHAPE", "operator %q is not a canonical id", d.args[0].Text)
 		return &dg
 	}
-	impl, ok := parseCanonical(d.args[2].Text)
+	impl, ok := parseImplementationName(d.args[2].Text)
 	if !ok {
-		dg := errAt(d.args[2], "E_IMPLEMENT_SHAPE", "implementation %q is not a canonical id", d.args[2].Text)
+		dg := errAt(d.args[2], "E_IMPLEMENT_SHAPE", "implementation %q is not an implementation name", d.args[2].Text)
 		return &dg
 	}
 	if _, exists := w.Implementations[op]; exists {

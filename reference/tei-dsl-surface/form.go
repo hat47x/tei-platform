@@ -180,3 +180,36 @@ func parseCanonical(s string) (string, bool) {
 	}
 	return s, true
 }
+
+// parseImplementationName parses a selected implementation's name. Unlike a
+// canonical ID it may contain hyphens, because the product's shipped
+// implementation names do (`tei.number.non-negative`). The name is still
+// opaque here: whether a running program carries it is decided at evaluation.
+func parseImplementationName(s string) (string, bool) {
+	if s == "" {
+		return "", false
+	}
+	segmentStart := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			segmentStart = false
+		case c == '.':
+			if segmentStart {
+				return "", false
+			}
+			segmentStart = true
+		case c >= '0' && c <= '9', c == '_', c == '-':
+			if segmentStart {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	if segmentStart {
+		return "", false
+	}
+	return s, true
+}
