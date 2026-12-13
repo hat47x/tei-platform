@@ -1,4 +1,4 @@
-﻿# P0-4 DSL Surface Reference — 実行記録（2026-12-13）
+# P0-4 DSL Surface Reference — 実行記録（2026-12-13）
 
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
@@ -37,6 +37,9 @@ go test ./reference/tei-dsl-surface/... -count=1
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
 - Lowering: **製品Parser照合**（order.teiのtypes/data、order＋validationのvalidationsが
   同じJSON）、宣言順非依存、Role投影。
+- 選択境界: `reference/dsl-language-plugin` の `Provider[semantic.Namespace]` と
+  `ParseSelected` に本Surfaceのparserを渡し、直接loweringと同じ候補・pin不一致・
+  二重Provider拒否を確認。pin発行・依存解決・受理ではない。
 - Macro: 呼び出し位置の継承、パラメータ置換、引数個数の拒否、マクロ内マクロの拒否、
   重複マクロの拒否。
 - Ops: 独立Expectedとの一致（not-satisfied / not-satisfied / undecided）、rows未読、
