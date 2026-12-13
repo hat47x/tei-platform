@@ -618,8 +618,8 @@ coverage／csv）を表示する（`TestShellRowsSummaryMatchesIndependentExpect
 JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。
 未読はJSONセル`{"unread": true}`で明示でき、その列は`unread`として数え、判定では
 `value-not-read-at-row-N`のundecidedになる（`TestRowScopedExplicitUnreadIsUndecided`）。`:rows-absent <data>` は行ごとの欠落属性IDと未読属性IDを
-`row <n> absent=<ids> unread=<ids>`で示す
-（`TestShellRowsAbsentMatchesIndependentExpected`が全行を手書き表と照合）。
+`row <n> absent=<ids> unread=<ids>`で示す（`TestShellRowsAbsentMatchesIndependentExpected`・
+`TestShellRowsAbsentSeparatesAbsentAndUnread`が両者を別fieldとして照合）。
 `:digest [namespace|roles|examples|rows|all|session]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、rowsは読み込み済み行集合、allは
 namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッション全体。対象省略時はnamespace。
