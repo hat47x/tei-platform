@@ -103,6 +103,28 @@ func (s *Shell) Run(in io.Reader) (ShellExit, error) {
 }
 
 // Execute runs one shell line and writes its deterministic output.
+// shellHelpCommands is the command list :help prints. Keeping it beside the
+// dispatcher makes a new command's help a one-line change; TestShellHelpLists
+// checks the line against the commands the Shell actually has.
+var shellHelpCommands = []string{
+	":show rules|roles|operators|implementations|data|types|mappings|namespace|examples",
+	":why <rule>",
+	":check-roles",
+	":check-references",
+	":check-rows [data]",
+	":rows [file]",
+	":rows-csv <data> <file> [coverage]",
+	":load <file>",
+	":decide <rule> [rows-file]",
+	":decide-many <rule>...",
+	":check <examples.md>",
+	":check-examples",
+	":digest [namespace|roles|examples|rows|all|session]",
+	":quit",
+}
+
+func shellHelpText() string { return "commands: " + strings.Join(shellHelpCommands, ", ") }
+
 func (s *Shell) Execute(line string) (ShellExit, error) {
 	fields := strings.Fields(line)
 	if len(fields) == 0 {
@@ -113,7 +135,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace|examples, :why <rule>, :check-roles, :check-references, :check-rows, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, shellHelpText())
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -231,9 +253,9 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":digest takes at most one target (namespace, roles, examples, all)")
 		}
 		switch target {
-		case "namespace", "roles", "examples", "rows", "all":
+		case "namespace", "roles", "examples", "rows", "all", "session":
 		default:
-			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples, rows or all, got %q", target)
+			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples, rows, all or session, got %q", target)
 		}
 		digest, err := s.digest(target)
 		if err != nil {
@@ -243,6 +265,29 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return ShellOK, nil
 	default:
 		return ShellError, fmt.Errorf("unknown shell command %q", fields[0])
+	}
+}
+
+// operatorRowsReason states why an operator's rule reads every row: the
+// input declaration (of each row) plus the answer it settles on a counterexample
+// or witness.
+func operatorRowsReason(op semantic.Operator) string {
+	each := false
+	for _, in := range op.Inputs {
+		if in.OfEachRow {
+			each = true
+			break
+		}
+	}
+	switch {
+	case !each:
+		return "per-record"
+	case op.RefutesOnSomeRows:
+		return "refutes-on-some-rows"
+	case op.ConfirmsOnSomeRows:
+		return "confirms-on-some-rows"
+	default:
+		return "every-row"
 	}
 }
 
@@ -300,7 +345,7 @@ func (s *Shell) rows(fields []string) (ShellExit, error) {
 					}
 				}
 			}
-			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d\n", id, len(set.Rows), set.Coverage, absent)
+			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d form=%s\n", id, len(set.Rows), set.Coverage, absent, set.Form)
 		}
 		return ShellOK, nil
 	case 2:
@@ -367,7 +412,7 @@ func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
 		s.Rows = Rows{}
 	}
 	s.Rows[fields[1]] = set
-	fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s\n", fields[1], len(set.Rows), set.Coverage)
+	fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s form=%s\n", fields[1], len(set.Rows), set.Coverage, set.Form)
 	return ShellOK, nil
 }
 
@@ -378,6 +423,19 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s\n",
 				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID)
 		}
+		counts := map[string]int{}
+		for _, r := range s.Workspace.Rules {
+			counts[string(r.Rule.Kind)]++
+		}
+		names := make([]string, 0, len(counts))
+		for name := range counts {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fmt.Fprintf(s.Out, "rule-kind %s %d\n", name, counts[name])
+		}
+		fmt.Fprintf(s.Out, "rule-kind total %d\n", len(s.Workspace.Rules))
 		return ShellOK, nil
 	case "roles":
 		rows := make([]RoleBinding, len(s.Workspace.Roles))
@@ -391,6 +449,19 @@ func (s *Shell) show(what string) (ShellExit, error) {
 		for _, r := range rows {
 			fmt.Fprintf(s.Out, "%s\t%s\t%s\n", r.Subject, r.Role, strings.Join(r.Keys, ","))
 		}
+		counts := map[string]int{}
+		for _, r := range rows {
+			counts[r.Role]++
+		}
+		names := make([]string, 0, len(counts))
+		for name := range counts {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fmt.Fprintf(s.Out, "role-count %s %d\n", name, counts[name])
+		}
+		fmt.Fprintf(s.Out, "role-count total %d\n", len(rows))
 		return ShellOK, nil
 	case "operators":
 		for _, op := range s.Workspace.Namespace.Operators {
@@ -411,6 +482,7 @@ func (s *Shell) show(what string) (ShellExit, error) {
 				fmt.Fprintf(s.Out, "  input %d name=%s type=%s of-each-row=%t absent-as=%s\n",
 					i+1, in.Name, in.Type, in.OfEachRow, in.AbsentAs)
 			}
+			fmt.Fprintf(s.Out, "  rows-reason %s\n", operatorRowsReason(op))
 		}
 		return ShellOK, nil
 	case "implementations":
@@ -591,6 +663,13 @@ func (s *Shell) digest(target string) (string, error) {
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
 		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples}
+	case "session":
+		v = struct {
+			Namespace any `json:"namespace"`
+			Roles     any `json:"roles"`
+			Examples  any `json:"examples"`
+			Rows      any `json:"rows"`
+		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples, s.Rows}
 	default:
 		return "", fmt.Errorf("unknown digest target %q", target)
 	}

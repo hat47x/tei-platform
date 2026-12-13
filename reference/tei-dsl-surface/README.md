@@ -303,7 +303,8 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 ## CSV行集合（`:rows-csv`）
 
 `LoadRowsCSVFile(w, data, path, coverage)` はCSVの1行を1record、ヘッダを**canonical属性ID**として読む。
-`coverage`は`""`／`complete`／`partial`のみ受理し、`partial`の行集合は部分読みとして
+`coverage`は`""`／`complete`／`partial`のみ受理し、省略時は**complete**として記録する
+（JSONの配列形式・coverage省略オブジェクトもcomplete）。`partial`の行集合は部分読みとして
 `:check-rows`・判定のCoverage合成へ渡る。セルは宣言型で読み、数値・`true`/`false`・日付・textを区別する。数値列の`three`は
 `E_ROW_TYPE`、未知のヘッダは`E_ROW_ATTRIBUTE`、ヘッダの重複・セル数不一致は`E_ROW_CSV`。
 空セルは「値を持たない」。CSVでは空textと空セルが同じ表記になるため、`""`の区別は
@@ -599,19 +600,25 @@ go run ./cmd/tei-dsl-shell \
 ```
 
 コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:load <file>`、
-`:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all]`、`:quit`。
+`:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
+`:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
+（`TestShellHelpListsEveryCommand`が欠落を検査）。
+`:show roles`はbinding一覧の後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する。
+`:show rules`はrule一覧の後に`rule-kind`（positive/relation-unique/operator）別の件数とtotalを表示する。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、属性ごとの**型連鎖**（`attribute <id> type=... chain=...`）、
-`:show operators`は入力ごとの位置・型・`of each row`・`absent as`、
+`:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
+（`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言のkind/underlyingと**underlying連鎖**
 （`sales.alias->sales.base->std.text`）を表示する。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
-`:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**を表示する。JSONの
-`null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。
-`:digest [namespace|roles|examples|rows|all]` は対象を明示して`sha256:<hex> target=<target>`を出す。
+`:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**form**（array／
+coverage／csv）を表示する。JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）
+とは区別する。
+`:digest [namespace|roles|examples|rows|all|session]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、rowsは読み込み済み行集合、allは
-namespace・roles・examplesの三つ（rowsはセッション入力なのでallに含めない）。対象省略時はnamespace。
+namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッション全体。対象省略時はnamespace。
 `:decide` は一件の判定JSONを出す。`:decide-many <rule>...` は読み込み済み行に対して複数ruleの
 判定を1行ずつ出し、**最も重い終了コード**（3拒否 > 2 undecided > 1 not-satisfied > 0 satisfied）を返す。
 `:check` は例示表の期待を再計算し、一致なら `ok N checks`、

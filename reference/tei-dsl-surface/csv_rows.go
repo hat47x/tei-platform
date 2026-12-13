@@ -20,7 +20,9 @@ import (
 // examples' `""` distinction is left to the product example table.
 func LoadRowsCSVFile(w *Workspace, dataID, path, coverage string) (RowSet, error) {
 	switch coverage {
-	case "", "complete", "partial":
+	case "":
+		coverage = CoverageComplete
+	case "complete", "partial":
 	default:
 		return RowSet{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROW_CSV", Message: fmt.Sprintf("CSV coverage must be complete or partial, got %q", coverage)}}}
 	}
@@ -77,7 +79,7 @@ func LoadRowsCSVFile(w *Workspace, dataID, path, coverage string) (RowSet, error
 		}
 		rows = append(rows, row)
 	}
-	return RowSet{Rows: rows, Coverage: coverage}, nil
+	return RowSet{Rows: rows, Coverage: coverage, Form: "csv"}, nil
 }
 
 func (w *Workspace) csvCellValue(attr *semantic.Attribute, cell string) (TypedValue, *Diagnostic) {

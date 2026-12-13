@@ -152,6 +152,57 @@ func TestShellShowsOperatorInputPositions(t *testing.T) {
 	}
 }
 
+func TestShellShowsRoleCounts(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show roles"); err != nil {
+		t.Fatalf("show roles: %v", err)
+	}
+	if !strings.Contains(out.String(), "role-count data 2") {
+		t.Fatalf("data count missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "role-count operator 1") {
+		t.Fatalf("operator count missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "role-count total ") {
+		t.Fatalf("total count missing:\n%s", out.String())
+	}
+}
+
+func TestShellShowsRuleKindCounts(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	if !strings.Contains(out.String(), "rule-kind positive 1") {
+		t.Fatalf("positive count missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "rule-kind operator 1") {
+		t.Fatalf("operator count missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "rule-kind total 3") {
+		t.Fatalf("total missing:\n%s", out.String())
+	}
+}
+
+func TestShellShowsOperatorRowsReason(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	if !strings.Contains(out.String(), "rows-reason refutes-on-some-rows") {
+		t.Fatalf("refutes reason missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "rows-reason confirms-on-some-rows") {
+		t.Fatalf("confirms reason missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
@@ -381,6 +432,40 @@ func TestShellDigestRowsTracksLoadedRows(t *testing.T) {
 	}
 }
 
+// all covers the Workspace projection; session adds the rows the caller loaded.
+func TestShellDigestSessionAddsRows(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":digest session"); err != nil {
+		t.Fatalf("digest session: %v", err)
+	}
+	empty := out.String()
+	if !strings.Contains(empty, "target=session") {
+		t.Fatalf("out = %s", empty)
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	sh.Rows = rows
+	out.Reset()
+	if _, err := sh.Execute(":digest session"); err != nil {
+		t.Fatalf("digest session: %v", err)
+	}
+	if out.String() == empty {
+		t.Fatalf("session digest did not move with rows: %q", empty)
+	}
+	out.Reset()
+	if _, err := sh.Execute(":digest all"); err != nil {
+		t.Fatalf("digest all: %v", err)
+	}
+	all := out.String()
+	if strings.Contains(all, "target=session") {
+		t.Fatalf("all target mixed with session: %s", all)
+	}
+}
+
 func TestShellDigestRefusesAnUnknownTarget(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
@@ -437,7 +522,23 @@ func TestShellRowsReportsAbsentCells(t *testing.T) {
 	if _, err := sh.Execute(":rows"); err != nil {
 		t.Fatalf("rows: %v", err)
 	}
-	if !strings.Contains(out.String(), "count=3 coverage=complete absent=1") {
+	if !strings.Contains(out.String(), "count=3 coverage=complete absent=1 form=array") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestShellRowsReportsTheJSONForm(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := ParseRows([]byte(`{"sales.order_line":{"rows":[{"sales.order_line.quantity":3}]}}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if !strings.Contains(out.String(), "form=coverage") {
 		t.Fatalf("out = %s", out.String())
 	}
 }
@@ -490,6 +591,20 @@ rule sales.pair.left_positive:
 	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
 	if _, err := sh.Execute(":decide-many sales.pair.left_positive sales.nothing"); err == nil {
 		t.Fatalf("err = nil")
+	}
+}
+
+func TestShellHelpListsEveryCommand(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":help"); err != nil {
+		t.Fatalf("help: %v", err)
+	}
+	for _, want := range []string{":show", ":why", ":check-roles", ":check-references", ":check-rows", ":rows", ":rows-csv", ":load", ":decide", ":decide-many", ":check", ":check-examples", ":digest", ":quit"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("help omits %s:\n%s", want, out.String())
+		}
 	}
 }
 
