@@ -117,8 +117,32 @@ func TestUnadvertisedCommandGrammarIsExposed(t *testing.T) {
 	if !strings.Contains(bash, "            dsl) flags=\"") {
 		t.Fatalf("bash does not complete dsl flags")
 	}
-	if got := cliops.Complete(commandSystemCatalog(), []string{"dsl"}, "-"); !sliceContainsString(got, "-workspace") {
-		t.Fatalf("cliops.Complete flags for dsl = %v", got)
+	// P0-6's new target flags are declared too, even though target is outside
+	// the v0 discovery catalogue.
+	var target cliCommandSystemEntry
+	for _, candidate := range catalog.Commands {
+		if candidate.Name == "target" {
+			target = candidate
+		}
+	}
+	if target.Name == "" || target.Advertised {
+		t.Fatalf("target entry = %+v", target)
+	}
+	for _, want := range []string{"workspace", "out"} {
+		if !sliceContainsString(target.RequiredFlags, want) {
+			t.Errorf("target required flags omit -%s: %v", want, target.RequiredFlags)
+		}
+	}
+	for _, want := range []string{"verify", "verify-examples", "plan", "place", "require-closure"} {
+		if !sliceContainsString(target.OptionalFlags, want) {
+			t.Errorf("target optional flags omit -%s: %v", want, target.OptionalFlags)
+		}
+	}
+	if !strings.Contains(bash, "            target) flags=\"") {
+		t.Fatalf("bash does not complete target flags")
+	}
+	if got := cliops.Complete(commandSystemCatalog(), []string{"target"}, "-"); !sliceContainsString(got, "-verify") {
+		t.Fatalf("cliops.Complete flags for target = %v", got)
 	}
 }
 

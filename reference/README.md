@@ -90,6 +90,7 @@
 | [`sui-adoption/`](sui-adoption/README.md) | SUI Reference Adoption fixtures |
 | [`sui-reference/`](sui-reference/README.md) | SUI参照のCanonical定義（M2） |
 | [`table-lifecycle/`](table-lifecycle/README.md) | Table lifecycle / consequence 最小Reference（#1129） |
+| [`tei-dsl-surface/`](tei-dsl-surface/README.md) | P0-4 DSL Surface reference: lower/read/project a DSL and a read-only DSL shell (candidate, not a product Source) |
 | [`tei-md-graph-reader/`](tei-md-graph-reader/README.md) | Graph表のread-only Reader実証 |
 | [`tei-rule-shape/`](tei-rule-shape/README.md) | 正値判定の規則定義が満たすべき形（TEI定義） |
 | [`tei-studio-command/`](tei-studio-command/README.md) | コマンド・診断表示部品（PoC C / #5） |
