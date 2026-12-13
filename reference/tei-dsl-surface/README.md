@@ -306,6 +306,10 @@ ruleのID・subject・predicate種別・operator参照・scope・入力割当て
 
 `cmd/tei-dsl-shell` は同じReader・同じlowering・同じ評価を使うread-onlyの入口である。
 `-file` に `*.tei.md` を渡すと、Markdown定義regionを既存Scannerで切り出して読む。
+`-script` が無いときは**セッション**（標準入力から1行ずつ）として動く。`:quit`まで継続し、
+拒否されたコマンドは`error: ...`を出して次の行へ進む。`-script`では拒否で停止する。
+`:rows <file>` は行集合をセッションへ読み込み、以降の`:decide`はその行を使う
+（`:rows`単独は読み込み済みのData・件数・Coverageを表示）。
 
 ```bash
 cd reference/tei-dsl-surface
@@ -315,10 +319,10 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|data|types|mappings|namespace`、`:decide <rule> [rows-file]`、
-`:check <examples.md>`、`:digest`、`:quit`。`:show mappings` は`map`で宣言したalias→canonicalを
-表示する（写像は推測せず、明示されたものだけ）。`:show data`はDataと属性の型、
-`:show types`はtype宣言のkind/underlyingを表示する。
+コマンド: `:show rules|roles|operators|data|types|mappings|namespace`、`:rows [file]`、
+`:decide <rule> [rows-file]`、`:check <examples.md>`、`:digest`、`:quit`。`:show mappings` は
+`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
+`:show data`はDataと属性の型、`:show types`はtype宣言のkind/underlyingを表示する。
 `:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
 不一致なら `mismatch ...` を出して終了コード1を返す。終了コードは 0=satisfied／全一致、
 1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
