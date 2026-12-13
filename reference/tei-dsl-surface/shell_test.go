@@ -808,9 +808,10 @@ func TestShellRowsSummaryMatchesIndependentExpected(t *testing.T) {
 		"count=":    "3",
 		"coverage=": "complete",
 		"absent=":   "1",
+		"unread=":   "0",
 		"form=":     "array",
 	}
-	if len(fields) != 6 || fields[0] != "rows" || fields[1] != "sales.order_line" {
+	if len(fields) != 7 || fields[0] != "rows" || fields[1] != "sales.order_line" {
 		t.Fatalf("fields = %v", fields)
 	}
 	seen := map[string]bool{}
@@ -980,6 +981,22 @@ func TestShellRowsAddMergesWithoutReplacing(t *testing.T) {
 	}
 	if _, err := sh.Execute(":rows-add " + path); err == nil {
 		t.Fatalf("duplicate row set was accepted")
+	}
+}
+
+func TestShellRowsSummaryUnreadCount(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := ParseRows([]byte(`{"sales.order_line":[{"sales.order_line.quantity":{"unread":true},"sales.order_line.unit_price":null}]}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if !strings.Contains(out.String(), "absent=1 unread=1 form=array") {
+		t.Fatalf("out = %s", out.String())
 	}
 }
 
@@ -1302,7 +1319,7 @@ func TestShellRowsReportsAbsentCells(t *testing.T) {
 	if _, err := sh.Execute(":rows"); err != nil {
 		t.Fatalf("rows: %v", err)
 	}
-	if !strings.Contains(out.String(), "count=3 coverage=complete absent=1 form=array") {
+	if !strings.Contains(out.String(), "count=3 coverage=complete absent=1 unread=0 form=array") {
 		t.Fatalf("out = %s", out.String())
 	}
 }
