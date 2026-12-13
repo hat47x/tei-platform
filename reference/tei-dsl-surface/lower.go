@@ -159,7 +159,7 @@ type functionalDependencyDecl struct {
 // as a key line, which is what makes the parenthesised surface legal: the
 // parentheses only spell the same carrier that indentation spells.
 var declKeyNames = map[string]map[string]bool{
-	"data":          {"attribute": true, "relation": true, "description": true, "display": true, "candidate-key": true, "functional-dependency": true},
+	"data":          {"attribute": true, "relation": true, "description": true, "display": true, "script": true, "candidate-key": true, "functional-dependency": true},
 	"relation":      {"key": true, "on-delete": true},
 	"operator":      {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
 	"rule":          {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true, "per": true},
@@ -508,6 +508,10 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 		case "display":
 			if len(k.values) == 1 {
 				data.Display = k.values[0].Text
+			}
+		case "script":
+			if len(k.values) == 1 {
+				data.Script = k.values[0].Text
 			}
 		case "attribute":
 			attr, dgs := w.lowerAttribute(k.form, id)

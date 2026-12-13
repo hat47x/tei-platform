@@ -1471,6 +1471,56 @@ data Order
 	t.Fatalf("product loader lost data metadata: %+v", loaded.Namespace.Data)
 }
 
+// Data-level script is declared metadata too; the Shell shows it and the
+// native projection round-trips it through the product loader.
+func TestShellShowsDataScript(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Order
+  script "utf-8"
+  attribute order_id std.identifier
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	if !strings.Contains(out.String(), `script="utf-8"`) {
+		t.Fatalf("data script missing:\n%s", out.String())
+	}
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if !strings.Contains(native, `script "utf-8"`) {
+		t.Fatalf("native projection lost data script:\n%s", native)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_data_script\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "sales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "sales")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, data := range loaded.Namespace.Data {
+		if string(data.ID) == "sales.order" && data.Script == "utf-8" {
+			return
+		}
+	}
+	t.Fatalf("product loader lost data script: %+v", loaded.Namespace.Data)
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
