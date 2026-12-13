@@ -151,6 +151,11 @@ type IncrementalGenerator interface {
 	GenerateIncremental(design []byte, previous Output) (Output, error)
 }
 
+// ExpectedSuffix is appended to every expected file name. The expected tree
+// lives inside the Go module, so an expected file with a .go name would be
+// compiled by go build ./...; the suffix keeps it data.
+const ExpectedSuffix = ".golden"
+
 // CaseFile is one case.json, before its files are read.
 type CaseFile struct {
 	Schema string `json:"schema"`
@@ -248,9 +253,28 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 	if err != nil {
 		return report, err
 	}
-	expected, err := loadExpected(filepath.Join(dir, required.Expected))
-	if err != nil {
-		return report, err
+	// The expected bytes are only loadable when the case asks for the output
+	// check; a refusal case states no generated output and carries no
+	// expected directory. A case that lists output but has no expected
+	// directory is an error, not an empty expectation.
+	var expected []File
+	if listsCheck(file.Checks, CheckOutput) {
+		var err error
+		expected, err = loadExpected(filepath.Join(dir, required.Expected))
+		if err != nil {
+			return report, err
+		}
+	} else if info, statErr := os.Stat(filepath.Join(dir, required.Expected)); statErr == nil {
+		if !info.IsDir() {
+			return report, fmt.Errorf("%s is not a directory", required.Expected)
+		}
+		var err error
+		expected, err = loadExpected(filepath.Join(dir, required.Expected))
+		if err != nil {
+			return report, err
+		}
+	} else if !os.IsNotExist(statErr) {
+		return report, statErr
 	}
 	examplesRaw, err := os.ReadFile(filepath.Join(dir, required.Examples))
 	if err != nil {
@@ -377,11 +401,17 @@ func loadExpected(dir string) ([]File, error) {
 		if err != nil {
 			return err
 		}
+		// The expected file name is the generated path plus ".golden": the
+		// expected tree lives inside the module and must not compile as Go.
+		logical := filepath.ToSlash(rel)
+		if !strings.HasSuffix(logical, ExpectedSuffix) {
+			return fmt.Errorf("expected file %s does not carry %q; an expected tree holds no compilable Go", logical, ExpectedSuffix)
+		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		files = append(files, File{Path: filepath.ToSlash(rel), Content: raw})
+		files = append(files, File{Path: strings.TrimSuffix(logical, ExpectedSuffix), Content: raw})
 		return nil
 	})
 	if err != nil {
@@ -423,6 +453,10 @@ func snapshotInputs(dir string, file CaseFile) (map[string]string, error) {
 	for _, path := range paths {
 		abs := filepath.Join(dir, filepath.FromSlash(path))
 		info, err := os.Stat(abs)
+		if os.IsNotExist(err) {
+			// A case without the output check may carry no expected directory.
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -675,4 +709,14 @@ func filePaths(files []File) string {
 func sha(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// listsCheck reports whether the case asks for one check.
+func listsCheck(checks []string, name string) bool {
+	for _, check := range checks {
+		if check == name {
+			return true
+		}
+	}
+	return false
 }

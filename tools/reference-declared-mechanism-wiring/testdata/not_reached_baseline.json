@@ -9,6 +9,8 @@
   "internal/businesscalendar": 20,
   "internal/codegen/buildclosure": 2,
   "internal/codegen/cemit": 3,
+  "internal/codegen/conformance": 1,
+  "internal/codegen/conformance/validationgenadapter": 4,
   "internal/codegen/dateexpectations": 1,
   "internal/codegen/decisiongen": 2,
   "internal/codegen/diag": 1,
