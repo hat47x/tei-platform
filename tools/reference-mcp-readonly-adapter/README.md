@@ -13,6 +13,13 @@ go build -o /tmp/tei-mcp ./tools/reference-mcp-readonly-adapter
 /tmp/tei-mcp -workspace reference/workspace
 ```
 
+`-command-catalog <path>` を付けると、起動時に `tei command-catalog` の JSON（`tei.cli.command-catalog/v0`）を読み、この Adapter が広告する tool の名前・応答版・入力property・閉じた値集合が台帳と一致するかを検査します。一致しない場合と文書が読めない場合は exit 2 で起動を拒否し、CLI と MCP が異なる契約で動かないようにします（[#1158](https://github.com/hat47x/tei-platform/issues/1158)、P0-2）。
+
+```bash
+tei command-catalog > /tmp/tei-command-catalog.json
+/tmp/tei-mcp -workspace reference/workspace -command-catalog /tmp/tei-command-catalog.json
+```
+
 標準入出力で JSON-RPC（1行1要求）を扱います。
 
 ```text

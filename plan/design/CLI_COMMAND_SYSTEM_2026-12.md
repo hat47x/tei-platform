@@ -116,7 +116,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | CLI | `command-catalog` / `completion` を直接出す | 実装済み |
 | DSL Shell（#6920） | 補完候補・封筒・終了コードをCLIと同じにする | シェル本体は未実装。共有の `cliops.Complete`・`Decode`・終了コード表が利用可能 |
 | Studio | コマンドパレット/補完を台帳から導出する | 未接続。`cliops` の共有入口は利用可能 |
-| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの6操作。toolの入力schema・enumが台帳と一致することを独立試験で固定し、その試験は `internal/cliops` で文書をdecodeする（実行時のtool一覧導出は未実装） |
+| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの6操作。`-command-catalog` 指定時に起動時検査（不一致・読めない文書はexit 2）を実装し、toolの入力schema・enumの一致を独立試験で固定。tool一覧の実行時導出は未実装 |
 | 外部AI | `command-catalog` を読んで語彙と終了コードを得る | 読み取り可能 |
 
 これはADR-0048の「発見と拡張」を、CLIの実装から始めたもの。MCP/Studioが台帳を読むことの実接続と一致試験は次の作業である。
@@ -125,6 +125,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 
 - `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
 - `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`・`ResolveCommandName`・`Complete`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
+- MCP参照Adapterの `-command-catalog <path>`: 起動時に台帳をdecodeし、tool定義との不一致を拒否する（実装）。
 - `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
 - 入口ヘルプに2コマンドを追記。
@@ -161,6 +162,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |
 | `TestNamespaceHelpAtTheProcessBoundary` | 実バイナリで `help plugin` の exit 0、`help nope` の exit 2、裸の `help` の非回帰 |
 | `TestToolInputSchemasAgreeWithTheCommandCatalogue`（MCP参照Adapter側） | 6つのMCP toolの入力property・required・enumが `command-catalog` のflag名・requiredFlags・argumentValuesと一致する。文書は `internal/cliops` でdecodeする |
+| `TestToolSchemaDriftIsDetected`（MCP参照Adapter側） | 台帳から必須flagを落とした負例で検査が拒否する（正例が空振りしない） |
+| `TestAdapterRefusesADisagreeingCommandCatalog`（MCP参照Adapter側） | 実Adapterが `-command-catalog` の一致で起動し、drift・欠落文書はexit 2で起動拒否する |
 | `TestExitRulesAreTheSingleConventionalTable`（cliops） | 共有終了コード表の一意性・0/1/2/3・未分類の既定2、call site実測のcommand-specific code |
 | `TestDecodeRoundTripsTheDocument`（cliops） | 台帳文書のround-tripと未知fieldの拒否 |
 | `TestLookupCommandChecksTopLevelAndNestedNames`（cliops） | `validate` と `model catalog` の lookup、不在名の拒否 |
@@ -173,7 +176,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
 3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱うが、生成scriptは2語まで。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
-5. **MCP/Studio/DSL Shellの実装は台帳をまだ読んでいない。** MCP参照Adapterのtool入力schema・enumと台帳の一致は独立試験で固定したが、Adapterが実行時に台帳からtool一覧を導出する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
+5. **MCP/Studio/DSL Shellは台帳をまだ実行時に導出していない。** MCP参照Adapterは `-command-catalog` 指定時にtool定義の一致を起動時検査するが、tool一覧を台帳から生成する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
 7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（125行）。`DUPLICATE_SEMANTIC_ELEMENT`・`UNVALIDATED_CANDIDATES`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
 
