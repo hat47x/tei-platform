@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:show operators`の`refutes/confirms`理由表示。
-2. 行集合JSONの配列形式とcoverage形式の同時提示（`:rows`表示）。
-3. `:show types`の宣言順ソート。
+2. `:show types`の宣言順ソート。
+3. `:rows`の行ごとの欠落属性一覧。
 
 ## 何を主張しないか
 
