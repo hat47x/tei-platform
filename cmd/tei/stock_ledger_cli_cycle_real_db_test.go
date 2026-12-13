@@ -987,6 +987,43 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the screen does not show the relation answer in its own cell:\n%s", relationPage)
 	}
 	relationServer.stop()
+
+	// The default selection with the same named reader: the relation rule is
+	// now included, not skipped, because the reader is resolved first and its
+	// declared binding covers stock.warehouse.stock. Rules the reader cannot
+	// fill stay in skippedRules with their reasons.
+	readersFirst := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "reader-first"), "example.com/stockcycle")
+	containsRule := func(ids []string, want string) bool {
+		for _, id := range ids {
+			if id == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !containsRule(readersFirst.rules, "stock.warehouse.stock.sku_unique") {
+		t.Fatalf("the reader-first default selection did not lower the relation rule; rules=%v skipped=%v",
+			readersFirst.rules, readersFirst.skipped)
+	}
+	if containsRule(readersFirst.skipped, "stock.warehouse.stock.sku_unique") {
+		t.Fatalf("the reader-first default selection still skipped the relation rule: %v", readersFirst.skipped)
+	}
+	readerFirstServer := startGeneratedServer(t, readersFirst.binary, dsn)
+	var readerFirstBody struct {
+		Coverage string            `json:"coverage"`
+		Answers  map[string]string `json:"answers"`
+		Reasons  map[string]string `json:"reasons"`
+	}
+	rawReaderFirst := readerFirstServer.get(t, "/relations?warehouse_id=1")
+	if err := json.Unmarshal([]byte(rawReaderFirst), &readerFirstBody); err != nil {
+		t.Fatalf("/relations did not answer JSON: %v (%s)", err, rawReaderFirst)
+	}
+	if readerFirstBody.Coverage != "complete" ||
+		readerFirstBody.Answers["stock.warehouse.stock.sku_unique"] != "satisfied" ||
+		len(readerFirstBody.Reasons) != 0 {
+		t.Fatalf("unexpected reader-first relation answer: %s", rawReaderFirst)
+	}
+	readerFirstServer.stop()
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
@@ -1104,9 +1141,10 @@ rule stock.stock_item.on_hand_at_least_reorder_point:
 
 // generatedTarget is what a `tei target -build` produced for this run.
 type generatedTarget struct {
-	binary string
-	dir    string
-	rules  []string
+	binary  string
+	dir     string
+	rules   []string
+	skipped []string
 }
 
 // generateTarget runs the shipped generation and build stage and returns the
@@ -1142,14 +1180,20 @@ func generateTarget(t *testing.T, cli, workspace, out, module string, rules ...s
 	if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
 		t.Fatalf("target did not answer JSON: %v (%s)", err, got.stdout)
 	}
-	if len(report.Result.SkippedRules) != 0 {
-		// Every acceptance generation names its rules. A named rule that cannot
-		// be lowered is an error; a reported skip means the selection did not
-		// honour the naming.
+	if len(rules) != 0 && len(report.Result.SkippedRules) != 0 {
+		// A named rule that cannot be lowered is an error; a reported skip
+		// means the selection did not honour the naming.
 		t.Fatalf("a generation that names its rules reported skipped rules: %+v", report.Result.SkippedRules)
 	}
 	if !report.OK || report.Result.BinaryPath == "" {
 		t.Fatalf("target built no binary: %s", got.stdout)
+	}
+	var lowered, skipped []string
+	for _, rule := range report.Result.Rules {
+		lowered = append(lowered, rule.ID)
+	}
+	for _, rule := range report.Result.SkippedRules {
+		skipped = append(skipped, rule.ID)
 	}
 	binary := filepath.Join(out, report.Result.BinaryPath)
 	info, err := os.Stat(binary)
@@ -1161,11 +1205,8 @@ func generateTarget(t *testing.T, cli, workspace, out, module string, rules ...s
 		// a non-executable file would need a chmod the guide does not mention.
 		t.Fatalf("the published binary is not executable: mode=%v", info.Mode())
 	}
-	generated := generatedTarget{binary: binary, dir: out}
-	for _, rule := range report.Result.Rules {
-		generated.rules = append(generated.rules, rule.ID)
-	}
-	if len(generated.rules) != len(rules) {
+	generated := generatedTarget{binary: binary, dir: out, rules: lowered, skipped: skipped}
+	if len(rules) != 0 && len(generated.rules) != len(rules) {
 		t.Fatalf("target lowered %d rules, the caller named %d", len(generated.rules), len(rules))
 	}
 	return generated
