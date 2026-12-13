@@ -42,6 +42,10 @@ import (
 //     whose two values and answers the screen must carry as well.
 //  7. the Query Source, not just the rules: changing the declared reader SQL
 //     changes the generated reader and the row order the application serves.
+//  8. a change that also changes the database: adding the reorder point is
+//     planned as migration version 2 from the non-empty database, applied,
+//     observed in information_schema, read through the declared Query, and
+//     answered by a new at-least rule whose NULL limit stays undecided.
 //
 // The expected answers are hand-written from testdata/stock-ledger/seed.sql and
 // the rule meanings; they are never copied out of a CLI result. A missing DSN
@@ -56,6 +60,10 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
 		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
 	}
+	// The connection string is handed to the child in the environment where the
+	// provider resolves the password, so it never appears on the command line
+	// or in this test's failure output.
+	argvDSN, passwordEnv := connectionWithoutPassword(t, dsn)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal("cannot initialize the isolated PostgreSQL database")
@@ -128,7 +136,6 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		// The connection string is handed to the child in the environment where
 		// the provider resolves the password, so it never appears on the
 		// command line or in this test's failure output.
-		argvDSN, passwordEnv := connectionWithoutPassword(t, dsn)
 		introspected := runCLIWithEnv(t, cli, passwordEnv,
 			"db-introspect", "-provider", "postgres", "-dsn", argvDSN,
 			"-database", "stock_core", "-snapshot-out", observed,
@@ -672,6 +679,248 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the screen after the Query change shows %v", thirdRows)
 	}
 	thirdServer.stop()
+
+	// A business change that also changes the database: the reorder point is
+	// added to the stock item (migration version 2 on a non-empty database),
+	// the declared reader selects it, and a new at-least rule decides "on hand
+	// is at least the reorder point". Every step below uses only the shipped
+	// `tei` command and the test's own SQL for its input data.
+	if err := writeFile(filepath.Join(workspace, "semantic", "stock", "reorder-rule.tei.md"), reorderRuleDocument); err != nil {
+		t.Fatalf("cannot author the reorder point rule: %v", err)
+	}
+	modelPath := filepath.Join(workspace, "semantic", "stock", "stock.tei")
+	model, err := os.ReadFile(modelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lastMovement = "    attribute lastMovementOn type std.date\n"
+	if strings.Count(string(model), lastMovement) != 1 {
+		t.Fatalf("the model does not carry the one Attribute this change extends:\n%s", model)
+	}
+	modelChange := strings.Replace(string(model), lastMovement,
+		lastMovement+"    // 発注点。値を持たない在庫行は発注点を決めていない。\n    attribute reorderPoint type std.decimal\n", 1)
+	if err := writeFile(modelPath, modelChange); err != nil {
+		t.Fatalf("cannot add the reorder point Attribute: %v", err)
+	}
+	persistencePath := filepath.Join(workspace, "databases", "stock-core", "persistence", "stock-item.tei")
+	persistence, err := os.ReadFile(persistencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lastMovementColumn = "    column stock.stock_item.last_movement_on -> last_movement_on storage date optional\n"
+	if strings.Count(string(persistence), lastMovementColumn) != 1 {
+		t.Fatalf("the persistence mapping does not carry the one column this change extends:\n%s", persistence)
+	}
+	persistenceChange := strings.Replace(string(persistence), lastMovementColumn,
+		lastMovementColumn+"    column stock.stock_item.reorder_point -> reorder_point storage decimal optional\n", 1)
+	if err := writeFile(persistencePath, persistenceChange); err != nil {
+		t.Fatalf("cannot add the reorder point column: %v", err)
+	}
+	queryPath := filepath.Join(workspace, "databases", "stock-core", "query-realizations", "stock-item-find-by-warehouse.sql")
+	queryV2, err := os.ReadFile(queryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const reserveColumn = "    reserved\nFROM public.stock_items"
+	if strings.Count(string(queryV2), reserveColumn) != 1 {
+		t.Fatalf("the declared Query does not carry the one select list this change extends:\n%s", queryV2)
+	}
+	if err := writeFile(queryPath, strings.Replace(string(queryV2), reserveColumn, "    reserved,\n    reorder_point\nFROM public.stock_items", 1)); err != nil {
+		t.Fatalf("cannot select the reorder point: %v", err)
+	}
+	queryRealizationPath := filepath.Join(workspace, "databases", "stock-core", "query-realizations", "stock-item-find-by-warehouse.tei")
+	realization, err := os.ReadFile(queryRealizationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const reserveMapping = "        column reserved -> stock.stock_item.reserved\n"
+	if strings.Count(string(realization), reserveMapping) != 1 {
+		t.Fatalf("the Query realization does not carry the one result mapping this change extends:\n%s", realization)
+	}
+	if err := writeFile(queryRealizationPath, strings.Replace(string(realization), reserveMapping,
+		reserveMapping+"        column reorder_point -> stock.stock_item.reorder_point\n", 1)); err != nil {
+		t.Fatalf("cannot map the reorder point column: %v", err)
+	}
+	reorderManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(reorderManifest), "use: tei.number.at-least") {
+		t.Fatalf("the Workspace manifest does not carry the implementation list this step extends:\n%s", reorderManifest)
+	}
+	if err := writeFile(manifestPath, string(reorderManifest)+"  - operator: stock.at_least_reorder_point\n    use: tei.number.at-least\n"); err != nil {
+		t.Fatalf("cannot select the reorder point implementation: %v", err)
+	}
+	reorderApplication, err := os.ReadFile(applicationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reorderRegistered := strings.Replace(string(reorderApplication),
+		"    uses validation stock.stock_item.on_hand_at_least_reserved\n",
+		"    uses validation stock.stock_item.on_hand_at_least_reserved\n    uses validation stock.stock_item.on_hand_at_least_reorder_point\n", 1)
+	if reorderRegistered == string(reorderApplication) {
+		t.Fatal("the Application did not carry the registration point the reorder point rule adds to")
+	}
+	if err := writeFile(applicationPath, reorderRegistered); err != nil {
+		t.Fatalf("cannot register the reorder point rule: %v", err)
+	}
+
+	validatedReorder := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace)
+	if validatedReorder.code != 0 {
+		t.Fatalf("the Workspace with the reorder point did not validate: code=%d stdout=%s stderr=%s", validatedReorder.code, validatedReorder.stdout, validatedReorder.stderr)
+	}
+
+	// Version 2 is planned from the observed, non-empty database: the
+	// declaration is written to Source, inspected, and applied, and the new
+	// column and the history row are observed independently afterwards.
+	const version2 = "20261213_002"
+	observed2 := filepath.Join(t.TempDir(), "observed-2.json")
+	introspected2 := runCLIWithEnv(t, cli, passwordEnv,
+		"db-introspect", "-provider", "postgres", "-dsn", argvDSN,
+		"-database", "stock_core", "-snapshot-out", observed2,
+	)
+	if introspected2.code != 0 {
+		t.Fatalf("db-introspect for version 2 failed: code=%d stdout=%s stderr=%s", introspected2.code, introspected2.stdout, introspected2.stderr)
+	}
+	planned2 := runCLIWithEnv(t, cli, nil,
+		"plan-migration", "-workspace", workspace,
+		"-database", "stock_core", "-provider", "postgres",
+		"-actual", observed2, "-version", version2, "-write-version",
+	)
+	if planned2.code != 0 {
+		t.Fatalf("plan-migration for version 2 failed: code=%d stdout=%s stderr=%s", planned2.code, planned2.stdout, planned2.stderr)
+	}
+	declaration2 := filepath.Join(workspace, "databases", "stock-core", "migrations", version2, "migration.tei")
+	if _, err := os.Stat(declaration2); err != nil {
+		t.Fatalf("plan-migration -write-version wrote no version 2 declaration: %v", err)
+	}
+	credential2 := []string{"TEI_DATABASE_CREDENTIAL=" + dsn}
+	dryRun2 := runCLIWithEnv(t, cli, credential2,
+		"migration-apply", "-workspace", workspace,
+		"-version", version2, "-instance", "stock_core.dev",
+		"-allow-destructive", version2,
+	)
+	if dryRun2.code != 0 {
+		t.Fatalf("the version 2 dry run failed: code=%d stdout=%s stderr=%s", dryRun2.code, dryRun2.stdout, dryRun2.stderr)
+	}
+	var dryReport2 struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Statements []string `json:"statements"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(dryRun2.stdout), &dryReport2); err != nil {
+		t.Fatalf("the version 2 dry run did not answer JSON: %v (%s)", err, dryRun2.stdout)
+	}
+	if !dryReport2.OK || len(dryReport2.Result.Statements) != 1 ||
+		!strings.Contains(strings.ToUpper(dryReport2.Result.Statements[0]), "ADD COLUMN") ||
+		!strings.Contains(dryReport2.Result.Statements[0], "reorder_point") {
+		t.Fatalf("the version 2 plan is not the one additive statement this change expected: %s", dryRun2.stdout)
+	}
+	if strings.Contains(strings.ToUpper(dryReport2.Result.Statements[0]), "DROP ") {
+		t.Fatalf("the version 2 plan removes data: %s", dryRun2.stdout)
+	}
+	applied2 := runCLIWithEnv(t, cli, credential2,
+		"migration-apply", "-workspace", workspace,
+		"-version", version2, "-instance", "stock_core.dev",
+		"-allow-destructive", version2, "-apply",
+	)
+	if applied2.code != 0 {
+		t.Fatalf("migration-apply for version 2 failed: code=%d stdout=%s stderr=%s", applied2.code, applied2.stdout, applied2.stderr)
+	}
+	var appliedReport2 struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Applied bool `json:"applied"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(applied2.stdout), &appliedReport2); err != nil {
+		t.Fatalf("migration-apply for version 2 did not answer JSON: %v (%s)", err, applied2.stdout)
+	}
+	if !appliedReport2.OK || !appliedReport2.Result.Applied {
+		t.Fatalf("migration-apply did not apply version 2: %s", applied2.stdout)
+	}
+	var nullable, dataType string
+	if err := db.QueryRow("select is_nullable, data_type from information_schema.columns where table_schema='public' and table_name='stock_items' and column_name='reorder_point'").Scan(&nullable, &dataType); err != nil {
+		t.Fatalf("version 2 did not create the reorder_point column: %v", err)
+	}
+	if nullable != "YES" || dataType != "numeric" {
+		t.Fatalf("the reorder_point column is nullable=%q type=%q, expected a nullable numeric", nullable, dataType)
+	}
+	var history2 int
+	if err := db.QueryRow("select count(*) from public.tei_migration_history where id in ('20261213_001','20261213_002')").Scan(&history2); err != nil {
+		t.Fatalf("cannot read the migration history after version 2: %v", err)
+	}
+	if history2 != 2 {
+		t.Fatalf("the migration history holds %d of the two applied versions", history2)
+	}
+
+	// The reorder points are test input, like the reserved value above.
+	if _, err := db.Exec("update public.stock_items set reorder_point = 10 where stock_item_id = 11"); err != nil {
+		t.Fatalf("cannot give stock item 11 a reorder point: %v", err)
+	}
+	if _, err := db.Exec("update public.stock_items set reorder_point = -20 where stock_item_id = 13"); err != nil {
+		t.Fatalf("cannot give stock item 13 a reorder point: %v", err)
+	}
+
+	viewReorder := runCLIWithEnv(t, cli, nil,
+		"view", "-workspace", workspace,
+		"-application", "stock_ledger",
+		"-pattern", "stock_ledger.warehouse_stock",
+		"-environment", "development",
+		"-input", "warehouse_id=1", "-format", "json",
+	)
+	if viewReorder.code != 0 {
+		t.Fatalf("view with the reorder point failed: code=%d stdout=%s stderr=%s", viewReorder.code, viewReorder.stdout, viewReorder.stderr)
+	}
+	reorderReport := decodeView(t, viewReorder.stdout)
+	// 120 >= 10, 0 >= NULL is undecidable, -15 >= -20 holds.
+	wantReorder := map[string]string{"11": "satisfied", "12": "undecided", "13": "satisfied"}
+	for key, answer := range wantReorder {
+		if got := reorderReport.Result.PerRow[key]["stock.stock_item.on_hand_at_least_reorder_point"]; got != answer {
+			t.Fatalf("stock item %s on_hand_at_least_reorder_point=%q, expected %q", key, got, answer)
+		}
+	}
+
+	reorder := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "reorder"), "example.com/stockcycle",
+		"stock.stock_item.on_hand_non_negative", "stock.stock_item.on_hand_at_least_reorder_point")
+	reorderServer := startGeneratedServer(t, reorder.binary, dsn)
+	reorderAnswers := decodeReadAnswers(t, reorderServer.get(t, "/read?warehouse_id=1"))
+	// The Query is still ordered descending by SKU: item 13, then 12, then 11.
+	wantReorderAnswers := []map[string]string{
+		{
+			"stock.stock_item.on_hand_non_negative":           "not-satisfied",
+			"stock.stock_item.on_hand_at_least_reorder_point": "satisfied",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":           "satisfied",
+			"stock.stock_item.on_hand_at_least_reorder_point": "undecided",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":           "satisfied",
+			"stock.stock_item.on_hand_at_least_reorder_point": "satisfied",
+		},
+	}
+	if !reflect.DeepEqual(reorderAnswers, wantReorderAnswers) {
+		t.Fatalf("the reorder point answers are %v, hand-written %v", reorderAnswers, wantReorderAnswers)
+	}
+	reorderHeaders, reorderRows := screenTable(t, reorderServer.get(t, "/?warehouse_id=1"))
+	if !reflect.DeepEqual(reorderHeaders, []string{
+		"row number", "stock.stock_item.on_hand", "stock.stock_item.reorder_point",
+		"stock.stock_item.on_hand_at_least_reorder_point", "stock.stock_item.on_hand_non_negative",
+	}) {
+		t.Fatalf("the reorder point screen's columns are %v", reorderHeaders)
+	}
+	// A value that the database returned as NULL is shown as NULL and makes
+	// the comparison undecided; it is not read as zero.
+	if !reflect.DeepEqual(reorderRows, [][]string{
+		{"1", "-15", "-20", "satisfied", "not-satisfied"},
+		{"2", "0", "NULL", "undecided", "satisfied"},
+		{"3", "120", "10", "satisfied", "satisfied"},
+	}) {
+		t.Fatalf("the reorder point screen's rows are %v", reorderRows)
+	}
+	reorderServer.stop()
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
@@ -760,6 +1009,31 @@ rule stock.stock_item.on_hand_at_least_reserved:
 | --- | --- | --- |
 | 120 | 20 | satisfied |
 | -15 | 0 | not-satisfied |
+`
+
+// reorderRuleDocument is the declared Operator and rule the schema change
+// adds: on hand is at least the reorder point (a value the stock item may not
+// have decided yet, which the evaluator leaves undecided).
+const reorderRuleDocument = `# The on hand quantity is at least the reorder point
+
+## Rule
+
+` + "```tei" + `
+namespace stock
+
+operator stock.at_least_reorder_point:
+  takes value: number
+  takes floor: number
+
+rule stock.stock_item.on_hand_at_least_reorder_point:
+  stock.stock_item.on_hand is stock.at_least_reorder_point floor: stock.stock_item.reorder_point
+` + "```" + `
+
+<!-- tei: example of stock.stock_item -->
+| onHand | reorderPoint | stock.stock_item.on_hand_at_least_reorder_point |
+| --- | --- | --- |
+| 120 | 10 | satisfied |
+| 5 | 10 | not-satisfied |
 `
 
 // generatedTarget is what a `tei target -build` produced for this run.
