@@ -206,15 +206,11 @@ func resultSchemaVersion(command string) string {
 }
 
 // envelopeExitCode maps an error.code to the process exit code for the
-// result envelope. This is the beginning of #6961 C4. Codes outside this
-// table still have call-site exceptions, such as STALE_SNAPSHOT in trace.
+// result envelope. The decision lives in one table, cliExitCodeRules
+// (cli_command_system.go, #6961 C4 / P0-2), so a new failure code is added
+// once and every envelope path and `tei command-catalog` agree about it.
 func envelopeExitCode(code string) int {
-	switch code {
-	case "SUBJECT_NOT_FOUND", "SUBJECT_AMBIGUOUS":
-		return 1
-	default:
-		return 2
-	}
+	return failureExitCode(code)
 }
 
 func resultEnvelope(command, mode string, result any) cliResultEnvelope {

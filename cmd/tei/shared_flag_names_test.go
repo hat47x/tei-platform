@@ -303,6 +303,8 @@ func discoveryCatalogueNames() map[string]bool {
 func ownFlagSetHelpCommands() map[string]bool {
 	return map[string]bool{
 		"commands":                               true, // usage line only; no arguments by contract
+		"command-catalog":                        true, // dedicated branch; prints the command system
+		"completion":                             true, // dedicated branch; prints a completion script
 		"business-procedure":                     true, // businessProcedureFlagSet
 		"db-introspect":                          true, // dedicated branch
 		"decide":                                 true, // catalogued; dedicated branch

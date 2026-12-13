@@ -362,6 +362,31 @@ func main() {
 		writeJSON(commandCatalog())
 		return
 	}
+	if command == "command-catalog" {
+		// P0-2: the whole dispatched command system as JSON, derived from the
+		// same lists dispatch reads. It is not the read-only subset `commands`
+		// advertises; see plan/design/CLI_COMMAND_SYSTEM_2026-12.md.
+		code, err := runCommandCatalogCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "completion" {
+		// P0-2: a completion script generated from `command-catalog`, so a
+		// shell cannot suggest a command the binary refuses.
+		code, err := runCompletionCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	jsonValidationRequested := command == "validate" && wantsJSONValidation(os.Args[2:])
 	// A requested usage listing must reach printHelp, which shows only the flags
 	// this command reads. Under ExitOnError the flag package prints its own

@@ -1,0 +1,354 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// TestCommandSystemCoversTheDispatchSurface is the completeness expectation:
+// every word the binary dispatches, and only those, appears once in the
+// catalogue, with a declared namespace and a verb (a parent that dispatches
+// subcommands may have no verb of its own).
+func TestCommandSystemCoversTheDispatchSurface(t *testing.T) {
+	catalog := commandSystemCatalog()
+	// The literal is named here so tools/repository-plan-check can see that the
+	// wire identifier has a test, not only a constant.
+	if catalog.SchemaVersion != "tei.cli.command-catalog/v0" ||
+		catalog.Scope != cliCommandSystemScope {
+		t.Fatalf("unexpected command-system contract: %+v", catalog)
+	}
+	if len(catalog.Commands) != len(acceptedCommands) {
+		t.Fatalf("catalog commands=%d dispatched=%d", len(catalog.Commands), len(acceptedCommands))
+	}
+	usedNamespaces := map[string]bool{}
+	for _, namespace := range catalog.Namespaces {
+		if namespace.ID == "" || namespace.Summary == "" {
+			t.Fatalf("namespace without id/summary: %+v", namespace)
+		}
+		usedNamespaces[namespace.ID] = false
+	}
+	seen := map[string]bool{}
+	for index, entry := range catalog.Commands {
+		if entry.Name != acceptedCommands[index] {
+			t.Fatalf("command %d is %q, dispatch order has %q", index, entry.Name, acceptedCommands[index])
+		}
+		if seen[entry.Name] {
+			t.Fatalf("duplicate command %q", entry.Name)
+		}
+		seen[entry.Name] = true
+		if entry.Namespace == "" {
+			t.Errorf("%s has no namespace", entry.Name)
+		}
+		if _, declared := usedNamespaces[entry.Namespace]; !declared {
+			t.Errorf("%s names undeclared namespace %q", entry.Name, entry.Namespace)
+		} else {
+			usedNamespaces[entry.Namespace] = true
+		}
+		if entry.Verb == "" && len(entry.Subcommands) == 0 {
+			t.Errorf("%s has no verb and no subcommands", entry.Name)
+		}
+		if entry.Verb != "" && !cliCommonVerbs[entry.Verb] && entry.Namespace != "three-element" {
+			t.Errorf("%s uses verb %q outside the shared vocabulary", entry.Name, entry.Verb)
+		}
+	}
+	for _, name := range acceptedCommands {
+		if !seen[name] {
+			t.Errorf("%q is dispatched but absent from the command system", name)
+		}
+	}
+	for namespace, used := range usedNamespaces {
+		if !used {
+			t.Errorf("namespace %q has no command", namespace)
+		}
+	}
+}
+
+// TestCommandSystemTypedOutputMatchesDiscovery keeps the catalogue's output
+// contract on the discovery records: an advertised command cannot claim one
+// effect or schemaVersion here and another in `tei commands`.
+func TestCommandSystemTypedOutputMatchesDiscovery(t *testing.T) {
+	records := map[string]cliCommandRecord{}
+	for _, record := range commandCatalog().Commands {
+		records[record.Name] = record
+	}
+	entries := map[string]cliCommandSystemEntry{}
+	for _, entry := range commandSystemCatalog().Commands {
+		entries[entry.Name] = entry
+	}
+	for name, record := range records {
+		// A nested record (`model catalog`) is published by tei commands under
+		// its full two-word name while the command system lists it under its
+		// parent's subcommands. TestCommandSystemNestedGrammar compares those
+		// records; comparing them here as top-level entries would report a
+		// correct nesting as a missing command.
+		if strings.Contains(name, " ") {
+			continue
+		}
+		entry, ok := entries[name]
+		if !ok {
+			t.Errorf("%q is advertised by tei commands but absent from the command system", name)
+			continue
+		}
+		if !entry.Advertised {
+			t.Errorf("%q is advertised by tei commands but not marked advertised", name)
+		}
+		if entry.Effect != record.Effect || entry.JSONContract != record.JSONContract ||
+			entry.SchemaVersion != record.SchemaVersion {
+			t.Errorf("%q typed output differs: system=%+v discovery=%+v", name, entry, record)
+		}
+		if !sameStringSlice(entry.RequiredFlags, record.RequiredFlags) ||
+			!sameStringSlice(entry.OptionalFlags, record.OptionalFlags) {
+			t.Errorf("%q flags differ: system=%v/%v discovery=%v/%v", name,
+				entry.RequiredFlags, entry.OptionalFlags, record.RequiredFlags, record.OptionalFlags)
+		}
+	}
+	for name, entry := range entries {
+		if entry.Advertised {
+			continue
+		}
+		if _, ok := records[name]; ok {
+			// A model subcommand is advertised under its own name, not the
+			// parent; the parent entry is not advertised by design.
+			continue
+		}
+		if len(entry.Subcommands) == 0 && entry.Effect != "" {
+			t.Errorf("%q is not advertised but claims effect %q", name, entry.Effect)
+		}
+	}
+}
+
+// TestCommandSystemNestedGrammar pins the two parents that dispatch
+// subcommands to the tables dispatch actually reads.
+func TestCommandSystemNestedGrammar(t *testing.T) {
+	entries := map[string]cliCommandSystemEntry{}
+	for _, entry := range commandSystemCatalog().Commands {
+		entries[entry.Name] = entry
+	}
+
+	model, ok := entries["model"]
+	if !ok {
+		t.Fatal("model is missing from the command system")
+	}
+	wantModel := []string{"catalog", "document-draft", "document-reconcile", "locate", "overview", "search"}
+	gotModel := subcommandNames(model)
+	if !sameStringSlice(gotModel, wantModel) {
+		t.Fatalf("model subcommands=%v want %v", gotModel, wantModel)
+	}
+	for _, sub := range model.Subcommands {
+		record, ok := discoveryRecord("model " + sub.Name)
+		if !ok {
+			t.Fatalf("model %s is not advertised by tei commands", sub.Name)
+		}
+		if !sameStringSlice(sub.RequiredFlags, record.RequiredFlags) ||
+			!sameStringSlice(sub.OptionalFlags, record.OptionalFlags) ||
+			sub.SchemaVersion != record.SchemaVersion {
+			t.Errorf("model %s grammar differs: system=%+v discovery=%+v", sub.Name, sub, record)
+		}
+	}
+
+	threeElement, ok := entries["three-element"]
+	if !ok {
+		t.Fatal("three-element is missing from the command system")
+	}
+	var wantThreeElement []string
+	for _, sub := range threeElementSubcommands {
+		wantThreeElement = append(wantThreeElement, sub.Name)
+	}
+	sort.Strings(wantThreeElement)
+	if !sameStringSlice(subcommandNames(threeElement), wantThreeElement) {
+		t.Fatalf("three-element subcommands drifted: %v want %v", subcommandNames(threeElement), wantThreeElement)
+	}
+	for index, sub := range threeElement.Subcommands {
+		if sub.SchemaVersion != threeElementSubcommands[index].Output {
+			t.Errorf("three-element %s schemaVersion=%q want %q", sub.Name, sub.SchemaVersion, threeElementSubcommands[index].Output)
+		}
+	}
+}
+
+// TestExitCodeTableIsTheSingleLinuxConventionalTable checks the table's shape
+// and the codes this package already relies on. The negative answers (not
+// found, ambiguous, stale, validation failure) are exit 1 so a shell can
+// branch; caller mistakes exit 2; a not-current periodic answer exits 3.
+func TestExitCodeTableIsTheSingleLinuxConventionalTable(t *testing.T) {
+	seen := map[string]bool{}
+	for _, rule := range cliExitCodeRules {
+		if rule.Code == "" || rule.Meaning == "" {
+			t.Fatalf("empty exit rule: %+v", rule)
+		}
+		if seen[rule.Code] {
+			t.Fatalf("duplicate exit rule for %q", rule.Code)
+		}
+		seen[rule.Code] = true
+		switch rule.Exit {
+		case 0, 1, 2, 3:
+		default:
+			t.Errorf("%s exits %d; only 0, 1, 2 and 3 are conventional here", rule.Code, rule.Exit)
+		}
+	}
+	for _, tc := range []struct {
+		code string
+		want int
+	}{
+		{"OK", 0},
+		{"SUBJECT_NOT_FOUND", 1},
+		{"SUBJECT_AMBIGUOUS", 1},
+		{"STALE_SNAPSHOT", 2},
+		{"WORKSPACE_VALIDATION_FAILED", 1},
+		{"INVALID_ARGUMENT", 2},
+		{"INVALID_DIRECTION", 2},
+		{"SUBJECT_REQUIRED", 2},
+		{"WORKSPACE_LOAD_FAILED", 2},
+		{"NOT_CURRENT", 3},
+		{"UNCLASSIFIED_CODE", 2},
+	} {
+		if got := failureExitCode(tc.code); got != tc.want {
+			t.Errorf("failureExitCode(%q)=%d want %d", tc.code, got, tc.want)
+		}
+		if got := envelopeExitCode(tc.code); got != tc.want {
+			t.Errorf("envelopeExitCode(%q)=%d want %d (the two tables disagree)", tc.code, got, tc.want)
+		}
+	}
+}
+
+// TestCompletionScriptsComeFromTheCatalogue checks every generated script
+// names every dispatched command and every nested subcommand, deterministically,
+// and that an unknown shell is refused rather than guessed.
+func TestCompletionScriptsComeFromTheCatalogue(t *testing.T) {
+	catalog := commandSystemCatalog()
+	var subcommands []string
+	for _, entry := range catalog.Commands {
+		subcommands = append(subcommands, subcommandNames(entry)...)
+	}
+	for _, shell := range cliCompletionShells {
+		shell := shell
+		t.Run(shell, func(t *testing.T) {
+			first, err := completionScript(shell)
+			if err != nil {
+				t.Fatalf("completionScript(%q): %v", shell, err)
+			}
+			second, err := completionScript(shell)
+			if err != nil || first != second {
+				t.Fatalf("script is not deterministic: %v", err)
+			}
+			for _, command := range acceptedCommands {
+				if !strings.Contains(first, command) {
+					t.Errorf("%s script omits command %q", shell, command)
+				}
+			}
+			for _, sub := range subcommands {
+				if !strings.Contains(first, sub) {
+					t.Errorf("%s script omits subcommand %q", shell, sub)
+				}
+			}
+			if !strings.HasPrefix(strings.TrimSpace(first), "#") {
+				t.Errorf("%s script does not start with a generated notice", shell)
+			}
+		})
+	}
+	for _, shell := range []string{"", "sh", "cmd", "BASH"} {
+		if _, err := completionScript(shell); err == nil || !strings.Contains(err.Error(), "unknown shell") {
+			t.Errorf("completionScript(%q) accepted an unknown shell: %v", shell, err)
+		}
+	}
+}
+
+// TestBashCompletionScriptParses runs `bash -n` when bash exists. The script is
+// the one a user sources, so a syntax error is a product defect, not a style
+// issue. The test skips where bash is not installed (for example a Windows CI
+// runner without Git Bash).
+func TestBashCompletionScriptParses(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	script, err := completionScript("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(bash, "-n", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("bash -n rejected the script: %v\n%s", err, out)
+	}
+}
+
+// TestCommandSystemAtTheProcessBoundary checks the two new commands through the
+// real binary: JSON on stdout with exit 0, a completion script on stdout, and
+// argument errors on stderr with exit 2.
+func TestCommandSystemAtTheProcessBoundary(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	run := func(args ...string) (string, string, int) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("argv=%q: %v", args, err)
+			}
+			code = exit.ExitCode()
+		}
+		return stdout.String(), stderr.String(), code
+	}
+
+	stdout, stderr, code := run("command-catalog")
+	if code != 0 || stderr != "" {
+		t.Fatalf("command-catalog exit=%d stderr=%q", code, stderr)
+	}
+	var decoded cliCommandSystem
+	if err := json.Unmarshal([]byte(stdout), &decoded); err != nil {
+		t.Fatalf("command-catalog is not JSON: %v\n%s", err, stdout)
+	}
+	if decoded.SchemaVersion != cliCommandSystemSchemaVersion || len(decoded.Commands) != len(acceptedCommands) {
+		t.Fatalf("command-catalog decoded %+v", decoded)
+	}
+
+	stdout, stderr, code = run("completion", "bash")
+	if code != 0 || stderr != "" {
+		t.Fatalf("completion bash exit=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, "complete -F _tei_complete tei") {
+		t.Fatalf("completion bash did not register the function:\n%s", stdout)
+	}
+
+	for _, args := range [][]string{
+		{"completion"},
+		{"completion", "nope"},
+		{"completion", "bash", "extra"},
+		{"command-catalog", "extra"},
+	} {
+		_, stderr, code := run(args...)
+		if code != 2 {
+			t.Fatalf("argv=%q exit=%d want 2", args, code)
+		}
+		if strings.TrimSpace(stderr) == "" {
+			t.Fatalf("argv=%q failed without a diagnostic", args)
+		}
+	}
+}
+
+func subcommandNames(entry cliCommandSystemEntry) []string {
+	names := make([]string, 0, len(entry.Subcommands))
+	for _, sub := range entry.Subcommands {
+		names = append(names, sub.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func sameStringSlice(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
