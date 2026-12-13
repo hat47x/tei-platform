@@ -620,7 +620,7 @@ native＋rule-authoringへ射影し、製品Workspaceとして再読して`satis
 `:show namespace`はlowering済み`semantic.Namespace`の**canonical JSON**をそのまま出す
 （要約へ再描画しない。`TestShellShowsNamespaceAsCanonicalJSON`・
 `TestShellNamespaceOutputMatchesCanonicalJSON`が`CanonicalJSON()`と同一bytes、
-`TestShellNamespaceJSONMatchesIndependentExpected`がData/Validations/Operatorsの独立Expectedを固定）。
+`TestShellNamespaceJSONMatchesIndependentExpected`がData/Validations/Operators、`TestShellNamespaceJSONTypeAndOperatorCounts`がtypes/operatorsの独立Expectedを固定）。
 `:show rules`はrule一覧を**宣言順**で表示し（subject/attribute/relation/operator/**compared**/if-present/**scope**/group-by/**source**）、
 `rule-input`（name/value/absent-as/if-present）と`rule-kind`（positive/relation-unique/operator）別の件数・totalを出す
 （`TestShellShowsRulesInDeclarationOrder`・`TestShellRulesShowScope`・`TestShellRulesShowComparedAndIfPresent`・`TestShellRulesShowInputBindings`・`TestShellRulesShowAttributeInputRef`・`TestShellWhyAndRulesAgreeOnBindings`・
