@@ -52,7 +52,6 @@ func TestSettingsMigrationSourceRoundTrip(t *testing.T) {
 	expected := [][]string{
 		{
 			`CREATE TABLE "orders" ("id" text PRIMARY KEY)`,
-			`CREATE TABLE IF NOT EXISTS "sales.return_reason" ( "setting" text NOT NULL, "value" text NOT NULL, PRIMARY KEY ("setting") )`,
 		},
 		{
 			`INSERT INTO "sales.return_reason" ("setting", "value") VALUES ('note', 'O''Brien'), ('empty', '') ON CONFLICT ("setting") DO NOTHING`,
@@ -111,10 +110,10 @@ func TestSettingsMigrationSourcePreservesSpecialText(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(parsed.Steps) != 2 || parsed.Steps[1].SQL == nil {
-				t.Fatal("missing data step")
+			if len(parsed.Steps) != 1 || parsed.Steps[0].Kind != migration.StepData || parsed.Steps[0].SQL == nil {
+				t.Fatal("expected only the data step")
 			}
-			statements, err := migration.SplitMigrationStatements(parsed.Steps[1].SQL.Source)
+			statements, err := migration.SplitMigrationStatements(parsed.Steps[0].SQL.Source)
 			if err != nil || len(statements) != 1 {
 				t.Fatalf("expected exactly one seed statement: %v", err)
 			}
