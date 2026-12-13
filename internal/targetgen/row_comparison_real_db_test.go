@@ -38,7 +38,19 @@ func installRowComparisonWorkspace(t *testing.T) string {
 		"  takes value: number of each row\n" +
 		"  takes floor: number of each row\n\n" +
 		"rule sales.order_line.quantity_at_least_price:\n" +
-		"  sales.order_line.quantity is sales.at_least floor: sales.order_line.unit_price per sales.order.lines\n" +
+		"  sales.order_line.quantity is sales.at_least floor: sales.order_line.unit_price per sales.order.lines\n\n" +
+		"operator sales.some_above:\n" +
+		"  takes value: number of each row\n" +
+		"  takes limit: number of each row\n" +
+		"  confirms on some rows\n\n" +
+		"operator sales.some_below:\n" +
+		"  takes value: number of each row\n" +
+		"  takes floor: number of each row\n" +
+		"  confirms on some rows\n\n" +
+		"rule sales.order_line.quantity_some_above_price:\n" +
+		"  sales.order_line.quantity is sales.some_above limit: sales.order_line.unit_price per sales.order.lines\n\n" +
+		"rule sales.order_line.quantity_some_below_price:\n" +
+		"  sales.order_line.quantity is sales.some_below floor: sales.order_line.unit_price per sales.order.lines\n" +
 		"```\n"
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-row-comparison.tei.md"), []byte(document), 0o644); err != nil {
 		t.Fatal(err)
@@ -49,7 +61,9 @@ func installRowComparisonWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	addition := "  - operator: sales.at_most\n    use: tei.number.every-at-most\n" +
-		"  - operator: sales.at_least\n    use: tei.number.every-at-least\n"
+		"  - operator: sales.at_least\n    use: tei.number.every-at-least\n" +
+		"  - operator: sales.some_above\n    use: tei.number.some-above\n" +
+		"  - operator: sales.some_below\n    use: tei.number.some-below\n"
 	if err := os.WriteFile(manifest, []byte(string(data)+addition), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +77,9 @@ func installRowComparisonWorkspace(t *testing.T) string {
 		anchor+
 			"    uses validation sales.order_line.quantity_at_most_price\n"+
 			"    uses validation sales.order_line.quantity_at_most_ten\n"+
-			"    uses validation sales.order_line.quantity_at_least_price\n", 1)
+			"    uses validation sales.order_line.quantity_at_least_price\n"+
+			"    uses validation sales.order_line.quantity_some_above_price\n"+
+			"    uses validation sales.order_line.quantity_some_below_price\n", 1)
 	if edited == string(application) {
 		t.Fatalf("%s has no anchored uses validation", applicationPath)
 	}
@@ -127,13 +143,15 @@ func TestTheGeneratedApplicationAnswersRowComparisons(t *testing.T) {
 			"sales.order_line.quantity_at_most_price",
 			"sales.order_line.quantity_at_most_ten",
 			"sales.order_line.quantity_at_least_price",
+			"sales.order_line.quantity_some_above_price",
+			"sales.order_line.quantity_some_below_price",
 		},
 		ReaderID: "sales_core/sales_core.order_line/find_by_order/sql/postgres",
 	})
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	if len(app.Rules) != 3 {
+	if len(app.Rules) != 5 {
 		t.Fatalf("lowered %d rules, expected both row comparisons", len(app.Rules))
 	}
 	for _, rule := range app.Rules {
@@ -186,14 +204,14 @@ func TestTheGeneratedApplicationAnswersRowComparisons(t *testing.T) {
 	}
 
 	for _, c := range []struct {
-		order, columnState, tenState, leastState string
+		order, columnState, tenState, leastState, aboveState, belowState string
 	}{
-		{"2001", "satisfied", "satisfied", "not-satisfied"},
-		{"2002", "not-satisfied", "satisfied", "not-satisfied"},
-		{"2003", "satisfied", "satisfied", "satisfied"},
-		{"2004", "satisfied", "not-satisfied", "not-satisfied"},
-		{"2005", "satisfied", "satisfied", "not-satisfied"},
-		{"2006", "not-satisfied", "not-satisfied", "satisfied"},
+		{"2001", "satisfied", "satisfied", "not-satisfied", "not-satisfied", "satisfied"},
+		{"2002", "not-satisfied", "satisfied", "not-satisfied", "satisfied", "satisfied"},
+		{"2003", "satisfied", "satisfied", "satisfied", "not-satisfied", "not-satisfied"},
+		{"2004", "satisfied", "not-satisfied", "not-satisfied", "not-satisfied", "satisfied"},
+		{"2005", "satisfied", "satisfied", "not-satisfied", "not-satisfied", "satisfied"},
+		{"2006", "not-satisfied", "not-satisfied", "satisfied", "satisfied", "not-satisfied"},
 	} {
 		response, err := http.Get("http://" + addr + "/relations?order_id=" + c.order)
 		if err != nil {
@@ -219,6 +237,14 @@ func TestTheGeneratedApplicationAnswersRowComparisons(t *testing.T) {
 		if body.Answers["sales.order_line.quantity_at_least_price"] != c.leastState {
 			t.Fatalf("order %s at-least rule=%q, expected %s (answers=%v reasons=%v)",
 				c.order, body.Answers["sales.order_line.quantity_at_least_price"], c.leastState, body.Answers, body.Reasons)
+		}
+		if body.Answers["sales.order_line.quantity_some_above_price"] != c.aboveState {
+			t.Fatalf("order %s some-above rule=%q, expected %s (answers=%v reasons=%v)",
+				c.order, body.Answers["sales.order_line.quantity_some_above_price"], c.aboveState, body.Answers, body.Reasons)
+		}
+		if body.Answers["sales.order_line.quantity_some_below_price"] != c.belowState {
+			t.Fatalf("order %s some-below rule=%q, expected %s (answers=%v reasons=%v)",
+				c.order, body.Answers["sales.order_line.quantity_some_below_price"], c.belowState, body.Answers, body.Reasons)
 		}
 		if body.Answers["sales.order_line.quantity_at_most_ten"] != c.tenState {
 			t.Fatalf("order %s constant rule=%q, expected %s (answers=%v reasons=%v)",

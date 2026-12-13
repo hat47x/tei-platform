@@ -164,3 +164,97 @@ func TestEmitAtLeastRowComparison(t *testing.T) {
 		t.Fatalf("at-least did not compare below the floor:\n%s", source)
 	}
 }
+
+func TestEmitExistentialRowComparison(t *testing.T) {
+	rule := rowComparisonInput()
+	rule.Validation.ID = "sales.order.lines.some_line_above"
+	rule.Validation.Operator = "sales.some_above"
+	rule.RowComparison.Kind = "some-above"
+	rule.RowComparison.PartialWrite = "confirms on some rows"
+	out := goemit.Emit(goemit.Input{PackageName: "generated", Rules: []goemit.Rule{rule}})
+	if err := out.Err(); err != nil {
+		t.Fatal(err)
+	}
+	source := out.File("some_line_above_row_comparison.go")
+	if source == nil {
+		t.Fatal("existential row comparison emitted no file")
+	}
+	if !bytes.Contains(source, []byte("value.Value.Cmp(limit.Value) > 0")) {
+		t.Fatalf("some-above did not compare above the limit:\n%s", source)
+	}
+	if !bytes.Contains(source, []byte("every := false")) {
+		t.Fatalf("some-above was written as an every row rule:\n%s", source)
+	}
+	files := goemittest.Files(out)
+	files["existential_states_test.go"] = fmt.Appendf(nil, `package generated
+import (
+	"math/big"
+	"testing"
+)
+func numValue(text string) *big.Rat {
+	value, ok := new(big.Rat).SetString(text)
+	if !ok {
+		panic("bad decimal " + text)
+	}
+	return value
+}
+func number(encoded string) NumberReading {
+	switch encoded {
+	case "?":
+		return NumberReading{State: "not-fetched"}
+	case "NULL":
+		return NumberReading{State: "null"}
+	}
+	return NumberReading{State: "present", Value: numValue(encoded)}
+}
+func TestExistentialStates(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		values   []string
+		limits   []string
+		coverage string
+		policy   string
+		want     Result
+		reason   string
+		about    string
+	}{
+		{"a witness", []string{"6", "2"}, []string{"5", "5"}, "complete", "confirms on some rows", Satisfied, "", ""},
+		{"a witness in a part", []string{"6"}, []string{"5"}, "partial", "confirms on some rows", Satisfied, "", ""},
+		{"a witness beside an unread row", []string{"6", "?"}, []string{"5", "5"}, "complete", "confirms on some rows", Satisfied, "", ""},
+		{"no witness, everyone read", []string{"2", "3"}, []string{"5", "5"}, "complete", "confirms on some rows", NotSatisfied, "", ""},
+		{"no rows", nil, nil, "complete", "confirms on some rows", NotSatisfied, "", ""},
+		{"an unread limit", []string{"2", "2"}, []string{"5", "?"}, "complete", "confirms on some rows", Undecided, "value-not-fetched", "sales.order_line.unit_price"},
+		{"a part without a witness", []string{"2"}, []string{"5"}, "partial", "confirms on some rows", Undecided, "relation-partially-read", %[1]q},
+		{"a part without a policy", []string{"6"}, []string{"5"}, "partial", "", Undecided, "relation-partially-read", %[1]q},
+	} {
+		values := make([]NumberReading, 0, len(c.values))
+		for _, encoded := range c.values {
+			values = append(values, number(encoded))
+		}
+		limits := make([]NumberReading, 0, len(c.limits))
+		for _, encoded := range c.limits {
+			limits = append(limits, number(encoded))
+		}
+		got, reason, about, err := %[2]s(values, limits, c.coverage, c.policy)
+		if err != nil {
+			t.Fatalf("%%s: %%v", c.name, err)
+		}
+		if got != c.want || reason != c.reason || about != c.about {
+			t.Fatalf("%%s: got (%%q, %%q, %%q), want (%%q, %%q, %%q)", c.name, got, reason, about, c.want, c.reason, c.about)
+		}
+	}
+}
+`, "sales.order_line.quantity", out.Trace[0].Check)
+	goemittest.RunGo(t, goemittest.WriteModule(t, files), "test", "-count=1", "./...")
+}
+
+func TestEmitRefusesAnAbsentMappingForAnExistential(t *testing.T) {
+	rule := rowComparisonInput()
+	rule.Validation.Operator = "sales.some_above"
+	rule.RowComparison.Kind = "some-above"
+	rule.RowComparison.ValueAbsentAs = "zero"
+	out := goemit.Emit(goemit.Input{PackageName: "generated", Rules: []goemit.Rule{rule}})
+	if len(out.Diagnostics) != 1 || len(out.Files) != 0 {
+		t.Fatalf("expected one refusal, got %+v", out)
+	}
+}
