@@ -54,6 +54,9 @@ type Row map[string]TypedValue
 type RowSet struct {
 	Rows     []Row
 	Coverage string
+	// Form records how the rows were written: "array", "coverage" or "csv".
+	// It is input provenance, not part of the decision.
+	Form string
 }
 
 // Rows maps canonical data ids to the rows that were read for them.
@@ -125,7 +128,7 @@ func decodeRowSet(raw json.RawMessage) (RowSet, *Diagnostic) {
 		if len(diags) > 0 {
 			return RowSet{}, &diags[0]
 		}
-		return RowSet{Rows: decoded, Coverage: CoverageComplete}, nil
+		return RowSet{Rows: decoded, Coverage: CoverageComplete, Form: "array"}, nil
 	case strings.HasPrefix(trimmed, "{"):
 		var set struct {
 			Coverage string                        `json:"coverage"`
@@ -151,7 +154,7 @@ func decodeRowSet(raw json.RawMessage) (RowSet, *Diagnostic) {
 		if len(diags) > 0 {
 			return RowSet{}, &diags[0]
 		}
-		return RowSet{Rows: decoded, Coverage: set.Coverage}, nil
+		return RowSet{Rows: decoded, Coverage: set.Coverage, Form: "coverage"}, nil
 	default:
 		bad := Diagnostic{Code: "E_ROWS_SHAPE", Message: "a row set is an array of rows or an object with coverage and rows"}
 		return RowSet{}, &bad
