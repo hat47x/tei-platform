@@ -157,6 +157,18 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 	"tei.any.some_different_from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triOr, TriNo, false)
 	},
+	"tei.number.mean_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return meanAtMost(cols, "amount")
+	},
+	"tei.number.min_at_least": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return minAtLeast(cols, "amount")
+	},
+	"tei.number.max_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return maxAtMost(cols, "amount")
+	},
+	"tei.any.distinct_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return distinctAtMost(cols, "value")
+	},
 	"stock.at_most_limit": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return numberEveryFold(cols, "value", "limit", "stock.at_most_limit")
 	},
@@ -175,6 +187,9 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 // read from the same relation, so limits that differ are a declaration error
 // rather than an answer about one of the rows.
 func commonLimit(limits []RowReading) (float64, bool, string, *Diagnostic) {
+	if len(limits) == 0 {
+		return 0, false, "rows-not-read", nil
+	}
 	for i, l := range limits {
 		if l.State != RowPresent {
 			return 0, false, rowReason(l, l, i), nil
@@ -198,6 +213,9 @@ func sumAtMost(cols map[string][]RowReading, amountName, operator string) (Tri, 
 	amounts, limits, dg := pairedColumns(cols, amountName, "limit")
 	if dg != nil {
 		return TriMaybe, "", dg
+	}
+	if len(amounts) == 0 {
+		return TriYes, "", nil
 	}
 	limit, known, reason, dg := commonLimit(limits)
 	if dg != nil {
@@ -232,6 +250,9 @@ func countAtMost(cols map[string][]RowReading, valueName, limitName, operator st
 	if dg != nil {
 		return TriMaybe, "", dg
 	}
+	if len(values) == 0 {
+		return TriYes, "", nil
+	}
 	limit, known, reason, dg := commonLimit(limits)
 	if dg != nil {
 		return TriMaybe, "", dg
@@ -249,6 +270,9 @@ func numberEveryFold(cols map[string][]RowReading, name, limitName, operator str
 	values, limits, dg := pairedColumns(cols, name, limitName)
 	if dg != nil {
 		return TriMaybe, "", dg
+	}
+	if len(values) == 0 {
+		return TriYes, "", nil
 	}
 	var answers []Tri
 	reason := ""
@@ -534,4 +558,128 @@ func sliceColumns(cols map[string][]RowReading, indices []int) map[string][]RowR
 		out[name] = sliced
 	}
 	return out
+}
+
+// meanAtMost reads the amounts of the relation and compares their mean with the
+// limit. An absent amount counts as zero only when the declaration said
+// `absent as zero`; otherwise the mean is not known.
+func meanAtMost(cols map[string][]RowReading, amountName string) (Tri, string, *Diagnostic) {
+	amounts, limits, dg := pairedColumns(cols, amountName, "limit")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(amounts) == 0 {
+		return TriYes, "", nil
+	}
+	limit, known, reason, dg := commonLimit(limits)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if !known {
+		return TriMaybe, reason, nil
+	}
+	sum := 0.0
+	for i, a := range amounts {
+		if a.State != RowPresent {
+			return TriMaybe, rowReason(a, a, i), nil
+		}
+		if a.Value.Kind != ValueNumber {
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.number.mean_at_most reads numbers at row %d", i+1)}
+		}
+		sum += a.Value.Number
+	}
+	if mean := sum / float64(len(amounts)); mean > limit {
+		return TriNo, "", nil
+	}
+	return TriYes, "", nil
+}
+
+func minAtLeast(cols map[string][]RowReading, amountName string) (Tri, string, *Diagnostic) {
+	return numberAggregate(cols, amountName, "tei.number.min_at_least",
+		func(a, b float64) float64 {
+			if a < b {
+				return a
+			}
+			return b
+		},
+		func(aggregate, limit float64) bool { return aggregate >= limit })
+}
+
+func maxAtMost(cols map[string][]RowReading, amountName string) (Tri, string, *Diagnostic) {
+	return numberAggregate(cols, amountName, "tei.number.max_at_most",
+		func(a, b float64) float64 {
+			if a > b {
+				return a
+			}
+			return b
+		},
+		func(aggregate, limit float64) bool { return aggregate <= limit })
+}
+
+// numberAggregate folds one numeric column over the rows and compares the
+// folded value with the relation's limit. An empty relation has no fold value
+// and satisfies the universal form; absent or unread amounts leave it unknown.
+func numberAggregate(cols map[string][]RowReading, amountName, operator string, fold func(a, b float64) float64, holds func(aggregate, limit float64) bool) (Tri, string, *Diagnostic) {
+	amounts, limits, dg := pairedColumns(cols, amountName, "limit")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(amounts) == 0 {
+		return TriYes, "", nil
+	}
+	limit, known, reason, dg := commonLimit(limits)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if !known {
+		return TriMaybe, reason, nil
+	}
+	var aggregate float64
+	for i, a := range amounts {
+		if a.State != RowPresent {
+			return TriMaybe, rowReason(a, a, i), nil
+		}
+		if a.Value.Kind != ValueNumber {
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s reads numbers at row %d", operator, i+1)}
+		}
+		if i == 0 {
+			aggregate = a.Value.Number
+			continue
+		}
+		aggregate = fold(aggregate, a.Value.Number)
+	}
+	if holds(aggregate, limit) {
+		return TriYes, "", nil
+	}
+	return TriNo, "", nil
+}
+
+// distinctAtMost counts the distinct values the rows hold and compares the
+// count with the limit. Values are compared as the kinds they were read as.
+func distinctAtMost(cols map[string][]RowReading, valueName string) (Tri, string, *Diagnostic) {
+	values, limits, dg := pairedColumns(cols, valueName, "limit")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(values) == 0 {
+		return TriYes, "", nil
+	}
+	limit, known, reason, dg := commonLimit(limits)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if !known {
+		return TriMaybe, reason, nil
+	}
+	seen := map[string]bool{}
+	for i, v := range values {
+		if v.State != RowPresent {
+			return TriMaybe, rowReason(v, v, i), nil
+		}
+		seen[groupKey(v.Value)] = true
+	}
+	if float64(len(seen)) > limit {
+		return TriNo, "", nil
+	}
+	return TriYes, "", nil
 }
