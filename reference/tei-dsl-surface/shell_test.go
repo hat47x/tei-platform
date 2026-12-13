@@ -1805,6 +1805,25 @@ func TestOneConceptCSVRowsDecideSatisfied(t *testing.T) {
 	}
 }
 
+// :rows-csv loads the checked-in CSV and the rule decides from it.
+func TestShellOneConceptCSVRowsCommand(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("fixtures", "workspace-one-concept"), "demo")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if code, err := sh.Execute(":rows-csv demo.pair " + filepath.Join("fixtures", "one-concept.rows.csv")); err != nil || code != ShellOK {
+		t.Fatalf("rows-csv: code=%d err=%v", code, err)
+	}
+	if code, err := sh.Execute(":decide demo.pair.qty_positive"); err != nil || code != ShellOK {
+		t.Fatalf("decide: code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "satisfied") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
