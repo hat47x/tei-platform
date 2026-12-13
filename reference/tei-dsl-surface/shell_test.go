@@ -371,6 +371,21 @@ type Alias from sales.base
 	}
 }
 
+func TestShellShowsAttributeTypeChain(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.order.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	if !strings.Contains(out.String(), "attribute sales.order.order_id type=sales.order_id chain=sales.order_id->std.identifier") {
+		t.Fatalf("alias chain missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "attribute sales.order_line.line_number type=std.integer chain=std.integer") {
+		t.Fatalf("standard chain missing:\n%s", out.String())
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
