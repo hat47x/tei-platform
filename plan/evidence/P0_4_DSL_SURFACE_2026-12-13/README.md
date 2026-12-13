@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `86b81b28ff`（2026-12-13にrebase）。
+- **base**: `origin/main` `c9b69bffa9`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -34,7 +34,7 @@
 | 製品CLI `tei dsl` | read-only観測路。`cmd/tei`から同一コードを公開 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
-| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:why`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
 
 ## 2. PASS（同一worktreeで実行）
 
@@ -46,7 +46,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は129件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は131件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -84,7 +84,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
   反例確定・部分読み・キー未読。
 - Shell: `:show mappings`、`data`／`types`（標準データ構造の表示）、`:rows`（セッションへの
-  行集合読み込み）、セッション（`Run`）とscript（`RunScript`）の差（拒否時の継続／停止）。
+  行集合読み込み）、`:why`（規則subject/operator/選択実装/scope/入力束縛）、セッション（`Run`）
+  とscript（`RunScript`）の差（拒否時の継続／停止）。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
 - 射影: Type/Data/Relation/Operator/Ruleを製品の2文法へ書き戻し、製品Loaderで読み戻した
@@ -397,6 +398,8 @@ cd reference/tei-dsl-surface
 # => ok 4 checks / exit 0
 # ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/sales.order.dsl -project-native
 # => namespace sales ... / exit 0
+# ':why sales.order_line.quantities_at_most' | ./.scratch/tei.exe dsl -file .../scopes.demo.dsl
+# => operator=tei.number.every_at_most implementation=tei.number.every-at-most scope=sales.order.lines / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
@@ -414,9 +417,10 @@ go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSha
 go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
 
-`cmd/tei`の**全件**は`go test ./cmd/tei -count=1`が10分の既定timeoutで終わらず
-**NOT COMPLETED**（既存suiteの重さによる。今回追加した`TestDslCommand*`と契約試験は上記でPASS）。
-`tei/reference/tei-dsl-surface`は約1.7s。
+`cmd/tei`の**全件**は既定10分timeoutで終わらず（NOT COMPLETED）、`-short`でも791秒後に
+環境依存の失敗（例: 外部ツールの`FileNotFoundError`、grant宣言の警告）を含んでFAILした。
+今回追加した`TestDslCommand*`と契約試験は上記コマンドでPASSしており、全件FAILとの因果は
+未確認（UNVERIFIED）。`tei/reference/tei-dsl-surface`は約1.9s。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
