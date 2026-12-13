@@ -779,6 +779,22 @@ var (
 		ResultEnvelope: true,
 	}
 
+	pluginPackageSignCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-sign",
+		Effect:        "read-only",
+		Required:      []string{"-package", "-publisher", "-key", "-out"},
+		Optional:      []string{"-signed-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:        "json; the sidecar this command wrote and what a consumer needs to check it (the public key fingerprint, never the private key); the sidecar itself is written to -out and an existing file is never overwritten",
+		SchemaVersion: "tei.cli.plugin-package-sign/v0",
+		JSONContract:  "enveloped",
+		WriteFlags:    []string{"-out"},
+		// The convergence adds the P0-2 declaration fields to the command main
+		// gained before they existed: one accepted set drives the parser,
+		// catalogue and completion, and the envelope answer is declared here.
+		AcceptedFlags:  []string{"package", "publisher", "key", "out", "signed-at"},
+		ResultEnvelope: true,
+	}
+
 	pluginPackageVerifyCommandDecl = cliCommandDecl{
 		Name:            "plugin-package-verify",
 		Effect:          "read-only",
@@ -1015,6 +1031,7 @@ func declaredCommandDecls() []cliCommandDecl {
 		pluginPackageMaterializeCommandDecl,
 		pluginPackageSwitchCommandDecl,
 		pluginPackageVerifyCommandDecl,
+		pluginPackageSignCommandDecl,
 		pluginPlanCommandDecl,
 		pluginPlanRecheckCommandDecl,
 		pluginResolveCommandDecl,
