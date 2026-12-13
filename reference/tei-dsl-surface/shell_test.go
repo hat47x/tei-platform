@@ -1729,6 +1729,42 @@ func TestOneConceptFixtureDecidesSatisfied(t *testing.T) {
 	}
 }
 
+// The one-concept fixture answers the Shell's descriptive commands and the
+// typed decision from the same lowered Workspace.
+func TestOneConceptFixtureTour(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "one-concept.rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	run := func(command string) string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+		if code, err := sh.Execute(command); err != nil || code == ShellError {
+			t.Fatalf("%s: code=%d err=%v", command, code, err)
+		}
+		return out.String()
+	}
+	if out := run(":show types"); !strings.Contains(out, "values=A,B") {
+		t.Fatalf("types = %s", out)
+	}
+	if out := run(":show data"); !strings.Contains(out, "relation demo.line.pair target=demo.pair") {
+		t.Fatalf("data = %s", out)
+	}
+	if out := run(":show rules"); !strings.Contains(out, "rule demo.pair.qty_positive operator") {
+		t.Fatalf("rules = %s", out)
+	}
+	if out := run(":show roles"); !strings.Contains(out, "role-count implementation 1") {
+		t.Fatalf("roles = %s", out)
+	}
+	if out := run(":decide demo.pair.qty_positive"); !strings.Contains(out, "satisfied") {
+		t.Fatalf("decide = %s", out)
+	}
+	if out := run(":digest all"); !strings.HasPrefix(out, "sha256:") {
+		t.Fatalf("digest = %s", out)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
