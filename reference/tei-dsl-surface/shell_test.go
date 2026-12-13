@@ -507,7 +507,23 @@ func TestShellRowsReportsAbsentCells(t *testing.T) {
 	if _, err := sh.Execute(":rows"); err != nil {
 		t.Fatalf("rows: %v", err)
 	}
-	if !strings.Contains(out.String(), "count=3 coverage=complete absent=1") {
+	if !strings.Contains(out.String(), "count=3 coverage=complete absent=1 form=array") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestShellRowsReportsTheJSONForm(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := ParseRows([]byte(`{"sales.order_line":{"rows":[{"sales.order_line.quantity":3}]}}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if !strings.Contains(out.String(), "form=coverage") {
 		t.Fatalf("out = %s", out.String())
 	}
 }
