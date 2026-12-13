@@ -396,6 +396,8 @@ tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 
   引用文字列）から復元する。
 - 例示表は製品の`RuleExample`（型付きitemと行）をそのまま`TypedRows`にし、`:check-examples`で
   同じ評価器が期待を再計算する。
+- Roleは製品意味から名指せる最小形（rule kind・rule-subject・example）だけを作り、
+  data/type/attribute roleを推測しない（`TestLoadWorkspaceRolesAreMinimalByDesign`）。
 - `example-agreement`（native kindの規則）: **ok 4 checks**。`example-unchecked`（実装未選択の
   operator規則）: `E_NO_IMPLEMENTATION`で拒否（製品の`RULE_EXAMPLE_NOT_CHECKED`と同じ事実）。
 - `TestProjectedWorkspaceExamplesAreCheckedByTheShell` は、DSL→射影→製品Workspace→
