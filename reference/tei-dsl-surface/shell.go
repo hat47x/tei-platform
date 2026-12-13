@@ -400,6 +400,19 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s\n",
 				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID)
 		}
+		counts := map[string]int{}
+		for _, r := range s.Workspace.Rules {
+			counts[string(r.Rule.Kind)]++
+		}
+		names := make([]string, 0, len(counts))
+		for name := range counts {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fmt.Fprintf(s.Out, "rule-kind %s %d\n", name, counts[name])
+		}
+		fmt.Fprintf(s.Out, "rule-kind total %d\n", len(s.Workspace.Rules))
 		return ShellOK, nil
 	case "roles":
 		rows := make([]RoleBinding, len(s.Workspace.Roles))
