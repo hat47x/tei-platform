@@ -94,6 +94,7 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	signOut := filepath.Join(tmp, "package.sig.json")
+	trustKey := hex.EncodeToString(signPrivate.Public().(ed25519.PublicKey))
 
 	cases := map[string][]string{
 		"plugin-lock":                  {"-workspace", workspace, "-environment", "development"},
@@ -103,6 +104,8 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		"plugin-inventory":             {"-workspace", workspace, "-environment", "development"},
 		"plugin-plan":                  {"-workspace", workspace, "-environment", "development", "-action", "disable", "-plugin", "tei.database.postgres"},
 		"plugin-package-sign":          {"-package", pkg, "-publisher", "publisher.sign-probe", "-key", signKey, "-out", signOut},
+		"plugin-trust-directory":       {"-entry", "publisher.run-probe=" + trustKey, "-out", filepath.Join(tmp, "trust-directory.json")},
+		"plugin-revocation-list":       {"-revoked-key", trustKey, "-out", filepath.Join(tmp, "revocations.json")},
 		"plugin-package-verify":        {"-package", pkg},
 		"plugin-catalog-search":        {"-workspace", workspace},
 		"plugin-dependency-closure":    {"-package", pkg, "-workspace", workspace},
