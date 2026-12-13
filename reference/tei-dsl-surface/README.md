@@ -465,7 +465,7 @@ Types／Data（属性・Relation・key含む）／Validationsが本Surfaceの候
 - 書き戻せない宣言は拒否する: 名前から導出されるIDが変わるType/Data/Attribute/Relation、
   `on-delete` Relation。属性のdescription/display/value/max-length/immutable/roleは
   native射影が書き、`TestAttributeModifiersRoundTripThroughTheProductLoader`で製品Loaderと一致する。
-- CLI: `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`
+- CLI（製品`tei dsl`とstandalone）: `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`
   （例示表）が本文を標準出力へ出す。
 - `TestProjectedExamplesAreCheckedByTheProductLoader`: 例示表を書き戻し、製品Workspaceへ置いて
   `workspace.Load`→`LoadWorkspace`→`:check-examples`（3 checks一致、mismatch fixtureは不一致）。
