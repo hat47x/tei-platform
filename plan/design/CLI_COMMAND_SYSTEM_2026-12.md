@@ -132,6 +132,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - MCP参照Adapterの `-command-catalog <path>`: 起動時に台帳をdecodeし、tool定義との不一致を拒否する（実装）。
 - Studio の `-command-catalog <path>`: 起動時に台帳をdecodeし、読み取り専用surfaceがmirrorする4コマンドの一致を拒否条件にする（実装、`internal/studiohost.VerifyCommandCatalog`）。
 - `tei shell`: #6920のbatch reference。`-script`／stdinの各行を `tei <canonical> ...` として同一バイナリで実行し、`-workspace`／`-application` を宣言が受理するコマンドにだけ補い、実行した行を `-history` へ再生可能なscriptとして書く。childの封筒・終了コードを再解釈しない。stdinは1行ずつ実行し、端末に接続されたときだけpromptを出す（行編集・readline・session cacheは未実装）。
+- **P0-4/P0-6横断（並行セッション）**: `tei dsl`（P0-4 DSL Surface）を未広告commandとして `command-catalog`・`commands -all` に載せ、宣言したflagを補完へ返す。`tei dsl` のadapterはreference Shellの結果をP0-2規約へ写す（0=満足、1=否定、2=引数・入力・source error）。`target`・`target-readers`・`migration-apply` の完全grammarを宣言し、P0-6の `-verify`・`-verify-examples`・`-plan`・`-place`・`-require-closure` を台帳・補完へ露出する。`tei shell` はDSL `:` 行を解釈しない（境界試験）。
 - `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。`tei completion -complete <word> [-- <typed...>]` は共有 `cliops.Complete` の1行1候補の問い合わせ。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
 - 入口ヘルプに2コマンドを追記。
@@ -162,6 +163,10 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestShellBatchFromScript` / `TestShellContextAndHistory` / `TestShellContinuesAfterFailureAndKeepsTheExitCode` / `TestShellErrorPaths`（cmd/tei） | 実バイナリでscript実行、child stdoutの一致、文脈補完と履歴、最初の非0終了コードの集約、引数error |
 | `TestShellHistoryReplaysIdentically`（cmd/tei） | 書き出した履歴を `tei shell` で再生したstdoutが元セッションと一致する（#6920 B3） |
 | `TestShellStdinRunsEachLine`（cmd/tei） | stdinの各行を1行ずつ実行し、child stdoutと直接実行が一致する（対話時の逐次実行） |
+| `TestUnadvertisedCommandGrammarIsExposed`（cmd/tei） | `tei dsl` と `target` の未広告grammarがcommand-catalog・commands -all・bash補完・cliops.Completeで一致する |
+| `TestEveryEmittedErrorCodeHasAnExitRule`（cmd/tei） | CLIがemitする `Code:` literalがすべて `cliops.ExitRules` に分類される（D5-5） |
+| `TestShellDoesNotInterpretDSLCommands`（cmd/tei） | `tei shell` がDSL `:` 行をunknown commandとして拒否し、CLI行を継続する |
+| `TestDslExitMappingUsesTheP0TwoConvention`（cmd/tei） | reference Shellの結果が0/1/2へ写り、errorは2になる |
 | `TestSelectedFlagsComeFromDeclarations`（cmd/tei） | shared parserの許可flagが宣言されたflag集合と一致する（C5の方向） |
 | `TestEmptyStringGuardsAreDeclaredFlags`（cmd/tei） | 空文字guardが宣言された受理flagに属し、導出表が代表flagをguardする（C5の方向） |
 | `TestCompletionScriptsSuggestSubcommandGrammar` | `model`/`three-element` の副コマンド配下で、その副コマンドのflag・値を提案する（親と取り違えない） |
@@ -194,15 +199,17 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱い、bash scriptは答えのない位置をquery APIへfallbackする。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ実行時に導出していない。** MCP参照Adapter と Studio は `-command-catalog` 指定時にtool/surfaceの一致を起動時検査するが、tool一覧やコマンドパレットを台帳から生成する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
-6. **C5の進行。** 台帳が公開する58コマンドはすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed`・`isResultEnvelopeCommand` は宣言の field から導出する。残る作業は、unadvertised 3コマンド（target・target-readers・migration-apply）の**envelope宣言のみ**を完全なgrammar宣言へ広げることと、`argumentValueSets` の値源を各所有パッケージから宣言側へ寄せるかの検討。
-7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（125行）。`DUPLICATE_SEMANTIC_ELEMENT`・`UNVALIDATED_CANDIDATES`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
+6. **C5の進行。** 台帳が公開する58コマンドはすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed`・`isResultEnvelopeCommand` は宣言の field から導出する。unadvertised 3コマンド（target・target-readers・migration-apply）と `tei dsl` も完全なgrammar宣言を持ち、台帳・`commands -all`・補完へ投影する。残る作業は `argumentValueSets` の値源を各所有パッケージから宣言側へ寄せるかの検討。
+7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（126行）。`UNVALIDATED_CANDIDATES` は診断候補の否定の答えとして exit 1 の規則に含める（`TestEveryEmittedErrorCodeHasAnExitRule` がcmd/teiのliteralをソース走査で照合）。`DUPLICATE_SEMANTIC_ELEMENT`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
 8. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
-9. **DSL Shellはbatch reference。** `tei shell` は各行を子プロセスで実行する参照実装で、#6920が求めるsession server（読込みキャッシュと指紋失効B4）、対話client、セッション出力とCLI出力のbyte一致は未実装。シェル固有の記法は追加していない（B1）。
+9. **DSL Shellはbatch reference。** `tei shell` は各行を子プロセスで実行する参照実装で、#6920が求めるsession server（読込みキャッシュと指紋失効B4）、対話client、セッション出力とCLI出力のbyte一致は未実装。シェル固有の記法は追加していない（B1）。DSL `:` 行は `tei dsl`/`tei-dsl-shell` の領分であり、`tei shell` はunknown commandとして拒否する。
+10. **`tei dsl` は未広告の観測路。** v0 `commands` には載せず、`command-catalog` と `commands -all` にflags付きで載る。出力はテキストで、`-json` 応答契約（`tei.cli.dsl/v0`）・envelope化・`.dsl` Sourceの製品入力化は未決（P0-4設計D1/D2）。CLIの終了コードはP0-2規約へadapterで写す。
 
 ## 6. 次の作業
 
-1. #6961 C3/C5: `tei commands` を全コマンドへ広げ、`cliCommandRecord` を唯一の文法宣言にする（本台帳の分類はそこへ吸収する）。
+1. #6961 C3/C5: `commands` 既定のv1切替（`commands -all` は実装済み）と、`cliCommandRecord` を唯一の文法宣言にする吸収（C5の宣言化は完了）。
 2. 補完のファイル引数・複数値形・副コマンド配下flag対応（語・flag名・閉じた値集合は実装済み）。
 3. `tei help <namespace>` の Studio/MCP 投影と、名前空間ごとの一行説明の台帳化。
 4. MCP参照Adapterのtool一覧を `command-catalog` から導出し、CLIとの結果・失敗符号・終了コードの一致試験（#3420）。
-5. DSL Shell（#6920 S2/S3）が補完と封筒を台帳から得る実装、および履歴再生の一致試験。
+5. DSL Shell（#6920 S2/S3）のsession server・読込みキャッシュ/指紋失効と、履歴再生の一致試験（履歴再生は実装済み）。
+6. 収束設計 `CROSS_SESSION_CLI_CONVERGENCE_2026-12-13.md` の統合worktreeで、P0-4 `tei dsl` のcatalogue/envelope方針とP0-6のtarget flagを、各セッションのPR統合後に本branchへ反映する。
