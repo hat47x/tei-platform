@@ -25,7 +25,11 @@ func Read(src []byte) ([]Form, error) {
 		src = src[3:]
 	}
 	lines := splitLines(src)
-	forms, diags := readLines(lines)
+	unfolded, unfoldDiags := unfoldMultiLineGroups(lines)
+	if len(unfoldDiags) > 0 {
+		return nil, &Diagnostics{Items: unfoldDiags}
+	}
+	forms, diags := readLines(unfolded)
 	if len(diags) > 0 {
 		return nil, &Diagnostics{Items: diags}
 	}
