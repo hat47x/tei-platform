@@ -45,10 +45,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. 演算子inputの型語彙（number/text/any等）の検査（`E_OPERATOR_INPUT_TYPE`は実装済み、
-   網羅性の独立Expected追加）。
-2. 行集合CSVのcoverage列（partialの明示）。
-3. `:show types`のunderlying連鎖表示。
+1. 演算子inputの型語彙の網羅Expected（`E_OPERATOR_INPUT_TYPE`は実装済み）。
+2. `:show types`のunderlying連鎖表示。
+3. CSVヘッダの大文字・空白正規化の拒否診断。
 
 ## 何を主張しないか
 

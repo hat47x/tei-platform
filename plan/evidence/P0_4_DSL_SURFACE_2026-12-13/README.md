@@ -36,7 +36,7 @@
 | Role形状検査 | `ValidateRoles`でroleごとの最小形（example含む）、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 | 参照検査 | `ValidateReferences`で同namespaceのrelation target、`:check-references` | `references.go`, `references_test.go` |
 | 行集合検査 | `ValidateRows`でdata/属性/値型、`:check-rows` | `rows_validate.go`, `rows_validate_test.go` |
-| CSV行集合 | `LoadRowsCSVFile`（宣言型セル）、`:rows-csv` | `csv_rows.go`, `csv_rows_test.go` |
+| CSV行集合 | `LoadRowsCSVFile`（宣言型セル・coverage）、`:rows-csv` | `csv_rows.go`, `csv_rows_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`, `:why`, `:check-roles`, `:check-references`, `:check-rows`, `:rows`, `:rows-csv`, `:load`, `:decide`, `:check`, `:check-examples`, `:digest [namespace|roles|examples|all]`, `:quit`。セッション／script／`-workspace` |
@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は184件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は186件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -132,6 +132,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 行集合検査: `ValidateRows`がdata/属性IDの存在と値型（number/text/truth/date/any）を検査し、
   `:check-rows`が診断する。CSVは`LoadRowsCSVFile`がヘッダのcanonical属性IDと宣言型でセルを読み、
   `:rows-csv`で読み込む（空セルは欠落、`three`は`E_ROW_TYPE`、未知ヘッダは`E_ROW_ATTRIBUTE`）。
+  `coverage`はcomplete/partialを受理し、partialは判定のCoverage合成へ渡る。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
