@@ -50,7 +50,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は171件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は172件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -64,7 +64,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
   `ParseSelected` に本Surfaceのparserを渡し、直接loweringと同じ候補・pin不一致・
   二重Provider拒否を確認。pin発行・依存解決・受理ではない。
 - Macro: 呼び出し位置の継承、パラメータ置換、引数個数の拒否、テンプレート内の別マクロの
-  再帰展開、直接・相互循環の`E_MACRO_RECURSION`、重複マクロの拒否。
+  再帰展開、直接・相互循環の`E_MACRO_RECURSION`、生成Form 4096超の
+  `E_MACRO_EXPLOSION`、重複マクロの拒否。
 - Ops: 独立Expectedとの一致（not-satisfied / not-satisfied / undecided）、rows未読、
   0行、実装なしoperatorの拒否、型不一致の拒否、非canonicalキー・構造セルの拒否。
 - 範囲読み取り: `coverage: partial` の明示、`refutes on some rows` の反例確定、
