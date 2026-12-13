@@ -1249,6 +1249,54 @@ func TestShellExamplesListCoveredRules(t *testing.T) {
 	}
 }
 
+// A type alias can carry its allowed values; the Shell and the native
+// projection both keep them.
+func TestShellShowsTypeValuesAndNativeProjection(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+type Code from std.text values "A" "B"
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	if !strings.Contains(out.String(), "values=A,B") {
+		t.Fatalf("type values missing:\n%s", out.String())
+	}
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project native: %v", err)
+	}
+	if !strings.Contains(native, "type Code from std.text") || !strings.Contains(native, `values {"A" "B"}`) {
+		t.Fatalf("native projection lost type values:\n%s", native)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_type_values\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "sales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "sales")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, typ := range loaded.Namespace.Types {
+		if string(typ.ID) == "sales.code" && strings.Join(typ.Values, ",") == "A,B" {
+			return
+		}
+	}
+	t.Fatalf("product loader lost type values: %+v", loaded.Namespace.Types)
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
