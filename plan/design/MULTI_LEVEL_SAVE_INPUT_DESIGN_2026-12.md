@@ -23,6 +23,7 @@
 - [14. #8095 の Owner 代行提案（P-8095-1）に対する実測の追随](#14-8095-の-owner-代行提案p-8095-1に対する実測の追随)
 - [15. 2026-12-12 の Owner 判断と、本ブランチの実装の向き](#15-2026-12-12-の-owner-判断と本ブランチの実装の向き)
 - [16. #8096 判断の実装（受領を効果と同じトランザクションで書く）](#16-8096-判断の実装受領を効果と同じトランザクションで書く)
+- [17. 統合準備の状態（2026-12-13）](#17-統合準備の状態2026-12-13)
 
 ## 1. 現在できないこと（2026-12-07 時点の main で確認）
 
@@ -300,3 +301,47 @@ CLI は `-receipts <表名>` で起動時設定を受け取る（`tei collection
 ### 16.2 並行受入の対照（空集合・非空集合・別親）
 
 `TestTheCLIRunsACollectionSaveThroughTheStudioComposition` に追補の対照を足した。**空集合 vs 非空集合**（両方が集合を動かす場合）は成功1・conflict 1 になり、最終集合は勝者のものだけ。**別親**はロックが親行単位なので両方成功する（過剰な直列化をしていないことの対照）。なお「空集合を空集合で置き換える」場合は digest が動かず、ダイジェストの限界（§11）どおり両者が成功し得る — これは既知の性質であり、履歴/版の要求（ABA）で別に扱う。
+
+## 17. 統合準備の状態（2026-12-13）
+
+この節は、branch の成果を**統合する側**が最初に読む場所である。判断（#8095・#8096・#8359）の実装と検収は branch `feat/multi-level-save-rows` 上で完了しており、ここに差分・証拠・未決を1か所へまとめる。
+
+### 17.1 差分
+
+- branch: `feat/multi-level-save-rows`（main 追従済み）。42→43コミット、45ファイル、+5,130/−299 行（2026-13-13 時点の main との差分）。
+- **採用経路の実装**: `internal/detaildigest`（正準化一本化）、`internal/receiptjournal`（同一Tx受領）、`internal/writeentry`（共有の組み立て）、`cmd/tei/cli_collection_save.go`（`tei collection-save`）、`internal/standardadapter/collection.go`（親行ロック・受領・正準化）、`cmd/tei-studio/write_composition.go`（薄いラッパ）。
+- **不採用の経路の除去**: `cmd/tei/cli_view.go` の `-rows`/`-detail-digest`、`internal/command` の `Request.DetailDigest`、未使用の入力導出ファイル（branch の履歴に残る削除済みのもの）を branch から除いた。`Request.Rows`/`PostgresRowsToChanges`/`_kind` は main に既存のもので、branch は変更を足していない。
+- **手順と文書**: 設計文書 §10（受領表の運用手順・同一Tx・起動時設定・保持の下限）、§15（判断の記録）、§16（実装と実測）、testdata の運用手順書（7ステップ、ID は D13 記録が引用するため不変）。
+
+### 17.2 証拠（実行した試験）
+
+実DBはローカル 127.0.0.1:55481 の使い捨てDB。DSN 無しは SKIP で、SKIP を成功と読まない。
+
+| 受入 | 試験 | 実DB |
+| --- | --- | --- |
+| CLI が集合を置換・Studio と digest 一致・古い digest 拒否・DetailSet 無し/曖昧の拒否 | `TestTheCLIRunsACollectionSaveThroughTheStudioComposition`（`cmd/tei`） | **PASS** |
+| **Studio 画面入口**（`StoredDerivedDigest` → `ExecuteDerivedOperation`）が同じ組み立てで集合を置換し、CLI 半分と digest が一致 | 同上の sub-test `the Studio screen entrance saves the same set` | **PASS** |
+| 同一親・同一旧 digest の2接続 → 成功1・conflict 1、空集合との競合、別親の対照（#8362） | 同上の concurrency sub-tests | **PASS** |
+| 受領 A1〜A8（同一Tx・記録失敗で効果も落ちる・再送 replay・同一ID別要求 conflict・並行・記録喪失=unknown・表名未供給拒否） | `TestTheCLIConfirmsTheResultInTheSameTransaction`（`cmd/tei`） | **PASS** |
+| 正準化の一致（Studio READ と saveunit WRITE）、複合PK順、余剰列、親不在、未対応型 | `internal/saveunit` の PG 試験群、`internal/detaildigest` の独立Expected | **PASS** |
+| Studio 入口の受領手順の文面が実装と一致（同一Tx・起動時設定・unknown） | `internal/opsmanual` の `TestTheReceiptJournalProcedureStatesTheImplementedRoute` | 文面検査 |
+
+再現（ローカル）:
+
+```text
+TEI_COMMAND_STORE_PG_DSN='postgres://postgres@127.0.0.1:55481/tei_command_pg_e2e?sslmode=disable'
+TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e
+go test ./cmd/tei -run 'TestTheCLIRunsACollectionSaveThroughTheStudioComposition|TestTheCLIConfirmsTheResultInTheSameTransaction' -v
+```
+
+### 17.3 未決（統合の前に Owner が決めること）
+
+- **統合**: branch を main へどう入れるか（指示待ち）。PR #7847 は closed のため**作り直さない**。差分は上記のとおり「採用経路の実装＋手順・試験」だけで、二つ目の実行器と不採用の入力型は含まない。
+- **#7761（生成アプリの起動時設定）**: 受領表名は起動時設定から受け取る形にしたが、生成アプリ側の設定部品（`settingsenv`/`settingstartup`/`settingsop` の依存移行）はこの branch の外。生成アプリへ受領表名を届ける配線は、その移行と同じ場所で決める。
+- **開示資格（#8096 A9）**: 受領の照会が結果を開示する資格は Host の認可の領域で、アダプタは答えだけを返す。統合時に Host 側の入口へ認可を付けるかは未決。
+
+### 17.4 既知の限界（設計上の事実として残す）
+
+- **ダイジェストの限界（ABA）**: 「空集合を空集合で置き換える」など集合が動かない保存は digest で区別できない（§11・§16.2）。行バージョン／履歴の要求で別に扱う。
+- **SQLite**: 行ロックが無いため親行は存在確認のみ（並行性は provider の書込みロックに従う）。PostgreSQL では `FOR UPDATE` で直列化する。
+- **汎用保存機構 `saveunit` の受領**: 採用経路とは別契約（commit 後の記録・`SAVE_RECEIPT_FAILED`）で、この branch は変更していない（§10.1）。
