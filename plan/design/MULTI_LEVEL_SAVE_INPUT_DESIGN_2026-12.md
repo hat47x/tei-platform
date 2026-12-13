@@ -384,3 +384,15 @@ go test ./cmd/tei -run 'TestTheCLIRunsACollectionSaveThroughTheStudioComposition
 - **差分の未検収**: (a) の CASCADE 孫行の残存と (b) の RESTRICT rollback は CI の実DB試験で固定したが、 明細のキーがDB生成される新しい行（キーを欠く行）は本Unitでは扱わない（必要が示されたときに子Issueで決める）。 UPDATEで省いた任意列は「INSERTと同じ最終値を保証できない」ため拒否する。
 - **汎用保存機構 `saveunit` の受領**: 採用経路とは別契約（commit 後の記録・`SAVE_RECEIPT_FAILED`）で、この branch は変更していない（§10.1）。
 
+- 行順序は物理順やdriverの返却順に依存しない。WHERE と同値な親キー列を ORDER BY に使うと全行同値で順序が決まらないため、`internal/standardadapter` は **明細mappingのPrimary Key全列**で並べる。
+- Primary Keyが宣言されていない、またはキー属性の列がmappingに無い場合は、**並べないままハッシュせず明示拒否**する（fail-closed）。
+- ハッシュ対象列は `SELECT *` の物理列ではなく、**mappingのColumnsの宣言順**の明示列リストである。
+- 独立Expected: 同一集合を物理順だけ変えて保存し直してもdigestは同一、行の追加・削除・属性変更ではdigestが変化する。キー未宣言の拒否も独立に固定する。
+- 未検証: 格納型差（bigint/numeric）によるdigest変動は未検証。これは #1127 のD2調査材料として残す。
+
+### stale digest の観測範囲（2026-12-14・#8364 D5）
+
+stale digest の実観測は二つを区別する。
+
+- **生成画面の実ブラウザ観測**（`reference/model-driven-pattern/verification/case19_screen_command_browser_test.go`、`tei-effect-fence-postgres-ci`）: 実Chromium＋実PostgreSQLで、第2のwriterが明細集合を変更した後の送信が宣言された `conflict` を返し、独立第2接続で明細行数とreceiptが変わらないことを観測する。これは生成画面のフォームの観測であり、Studio の renderer ではない。
+- **Studio renderer の実ブラウザ観測（引き続き NOT RUN）**: `cmd/tei-studio/assets/main.js` を実ブラウザで駆動し、snapshot固定・世代破棄・conflict表示をDOMで測る Harness は別途必要。sandbox Node 試験（`digest-snapshot.test.mjs`）はあるが、実ブラウザでの代替とはしない。F3（#8362）の原子化統合後に、Studio renderer 側の実測を追加する。

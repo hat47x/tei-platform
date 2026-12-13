@@ -311,7 +311,7 @@ function renderOperationForm(plan, output = operationsOutput) {
 
   const table = document.createElement("table");
   const head = document.createElement("tr");
-  for (const label of ["項目", "定義ID", "表示名", "契約の記述", "必須", "参照のみ", "値域", "初期値", "最大長", "検査", "編集不可の理由", "関連更新"]) text(head, "th", label);
+  for (const label of ["項目", "定義ID", "表示名", "契約の記述", "必須", "参照のみ", "値域", "初期値", "最大長", "検査", "編集不可の理由", "関連削除"]) text(head, "th", label);
   table.appendChild(head);
   for (const field of plan.fields) {
     const row = document.createElement("tr");
@@ -331,7 +331,7 @@ function renderOperationForm(plan, output = operationsOutput) {
     text(row, "td", field.maxLength ? String(field.maxLength) : "");
     text(row, "td", field.checkIds.join(", "));
     text(row, "td", field.readOnly ? field.editableReasons.join(" / ") : "");
-    text(row, "td", field.facet ? field.relatedUpdatesState : "");
+    text(row, "td", field.facet ? field.onDeleteState : "");
     if (field.key) row.setAttribute("data-business-key", "true");
     table.appendChild(row);
   }
