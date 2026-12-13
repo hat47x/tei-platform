@@ -45,9 +45,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. `:show operators`の`refutes/confirms`理由表示。
-2. `:show types`の宣言順ソート。
-3. `:rows`の行ごとの欠落属性一覧。
+1. `:show types`の宣言順ソート（安定順の明示テスト）。
+2. `:rows`の行ごとの欠落属性一覧。
+3. `:show operators`の理由を判定結果のreasonと対応づける表示。
 
 ## 何を主張しないか
 
