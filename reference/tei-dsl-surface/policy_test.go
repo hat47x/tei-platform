@@ -119,7 +119,7 @@ operator sales.within
   takes value: number
   takes low: number
   takes high: number
-implement sales.within use sales.within
+implement sales.within use tei.number.within
 rule sales.order_line.inverted
   sales.order_line.quantity is sales.within low: 100 high: 0
 `
