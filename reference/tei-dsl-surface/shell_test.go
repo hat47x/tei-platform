@@ -605,6 +605,62 @@ func TestShellNamespaceOutputMatchesCanonicalJSON(t *testing.T) {
 	}
 }
 
+// The namespace JSON is parsed against a hand-written expectation, independent
+// of how the Shell formats it: data, validations and operators are all checked.
+func TestShellNamespaceJSONMatchesIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show namespace"); err != nil {
+		t.Fatalf("show namespace: %v", err)
+	}
+	var ns struct {
+		ID   string `json:"id"`
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Operators []struct {
+			ID string `json:"id"`
+		} `json:"operators"`
+		Validations []struct {
+			ID        string `json:"id"`
+			Kind      string `json:"kind"`
+			Attribute string `json:"attribute"`
+			Operator  string `json:"operator,omitempty"`
+			Relation  string `json:"relation,omitempty"`
+		} `json:"validations"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &ns); err != nil {
+		t.Fatalf("parse: %v\n%s", err, out.String())
+	}
+	if ns.ID != "sales" {
+		t.Fatalf("id = %q", ns.ID)
+	}
+	if len(ns.Data) != 2 || ns.Data[0].ID != "sales.order_line" || ns.Data[1].ID != "sales.order" {
+		t.Fatalf("data = %+v", ns.Data)
+	}
+	if len(ns.Operators) != 1 || ns.Operators[0].ID != "sales.non_negative" {
+		t.Fatalf("operators = %+v", ns.Operators)
+	}
+	if len(ns.Validations) != 3 {
+		t.Fatalf("validations = %+v", ns.Validations)
+	}
+	want := map[string]string{
+		"sales.order_line.quantity_positive":       "positive:sales.order_line.quantity:",
+		"sales.order.lines.line_number_unique":     "relation-unique:sales.order_line.line_number:sales.order.lines",
+		"sales.order_line.unit_price_non_negative": "operator:sales.order_line.unit_price:sales.non_negative",
+	}
+	for _, v := range ns.Validations {
+		got := v.Kind + ":" + v.Attribute + ":" + v.Operator
+		if v.Kind == "relation-unique" {
+			got = v.Kind + ":" + v.Attribute + ":" + v.Relation
+		}
+		if want[v.ID] != got {
+			t.Fatalf("%s = %q, want %q", v.ID, got, want[v.ID])
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
