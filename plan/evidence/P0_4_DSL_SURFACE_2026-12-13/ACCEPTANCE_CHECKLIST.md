@@ -24,6 +24,7 @@
 | 構造マクロ | PASS | params／template、再帰展開、循環拒否 | `TestRecursiveMacroIsRefused` |
 | Role投影・形状検査 | PASS | role最小形、`:check-roles` | `TestValidateRolesRefusesAHalfShape` |
 | 参照検査 | PASS | 同namespaceのrelation target・型参照 | `TestValidateReferencesFindsUnknownType` |
+| 行集合の型検査 | PASS | data/属性ID・値型、`:check-rows` | `TestValidateRowsFindsAWrongValueType` |
 | 製品Workspace直接読取 | PASS | `workspace.Load`のNamespace/選択/例示 | `TestLoadWorkspaceReconstructsTheProductDeclarations` |
 | 製品CLI `tei dsl` | PASS | read-only観測路、exit code、契約試験 | `TestDslCommandDecidesWithTheShellExitCodes` |
 
@@ -46,7 +47,7 @@
 
 1. 複数行の括弧グループ（Readerの物理行処理）。
 2. Shellの`:show operators`詳細（入力宣言の型・of each row）。
-3. 行集合JSONのスキーマ検査（型・欠落・未知属性の拒否）。
+3. 行集合のCSV読取（本ReferenceはJSONのみ）。
 
 ## 何を主張しないか
 
