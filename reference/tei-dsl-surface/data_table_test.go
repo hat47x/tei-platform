@@ -1,0 +1,120 @@
+package dslsurface
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tei/internal/semantic"
+)
+
+// The product's Data item table is another authoring surface for the same
+// semantic.Data. This source lowers it through the same `data` form the rest
+// of the surface uses, so the candidate and the product Loader agree.
+func TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader(t *testing.T) {
+	sourcePath := filepath.Join("fixtures", "data-table.tei.md")
+	b, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	w, err := LowerMarkdown(sourcePath, string(b))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+
+	temp := t.TempDir()
+	manifest := "workspace: p04_data_table\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "sales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "source.tei.md"), b, 0o644); err != nil {
+		t.Fatalf("source: %v", err)
+	}
+	product := loadProductNamespace(t, temp, "sales")
+
+	a, _ := json.Marshal(struct {
+		Data        []semantic.Data       `json:"data"`
+		Validations []semantic.Validation `json:"validations"`
+	}{w.Namespace.Data, w.Namespace.Validations})
+	c, _ := json.Marshal(struct {
+		Data        []semantic.Data       `json:"data"`
+		Validations []semantic.Validation `json:"validations"`
+	}{product.Data, product.Validations})
+	if string(a) != string(c) {
+		t.Fatalf("data table namespace differs:\n surface: %s\n product: %s", a, c)
+	}
+}
+
+// The display and description columns are carried by the attribute form.
+func TestDataTableDisplayAndDescriptionAreLowered(t *testing.T) {
+	src := "# table\n\n<!-- tei: data OrderLine in sales -->\n| attribute | type | required | display | description |\n| --- | --- | --- | --- | --- |\n| quantity | std.integer | yes | 数量 | 明細の数量 |\n"
+	w, err := LowerMarkdown("inline", src)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(w.Namespace.Data) != 1 || len(w.Namespace.Data[0].Attributes) != 1 {
+		t.Fatalf("data = %+v", w.Namespace.Data)
+	}
+	attr := w.Namespace.Data[0].Attributes[0]
+	if attr.Display != "数量" || attr.Description != "明細の数量" || !attr.Required {
+		t.Fatalf("attribute = %+v", attr)
+	}
+}
+
+func TestAttributeUnknownModifierIsRefused(t *testing.T) {
+	src := `namespace sales
+data OrderLine
+  attribute quantity std.integer mystery
+`
+	_, err := lowerSource(t, src)
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_ATTRIBUTE_MODIFIER" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The same Data declared twice in one source is refused, whichever surface
+// declared it.
+func TestDataTableAndRegionDataDuplicateIsRefused(t *testing.T) {
+	src := "# table\n\n<!-- tei: data OrderLine in sales -->\n| attribute | type | required |\n| --- | --- | --- |\n| quantity | std.integer | yes |\n\n```tei\nnamespace sales\ndata OrderLine\n  attribute quantity std.integer\n```\n"
+	forms, err := ReadMarkdown(src)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	_, err = Lower(forms)
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_DUPLICATE_ID" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A Data table with no `required` column is still read; the attributes are
+// optional because the table did not state otherwise.
+func TestDataTableWithoutRequiredColumn(t *testing.T) {
+	src := "# table\n\n<!-- tei: data OrderLine in sales -->\n| attribute | type |\n| --- | --- |\n| quantity | std.integer |\n"
+	forms, err := ReadMarkdown(src)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	w, err := Lower(forms)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(w.Namespace.Data) != 1 || string(w.Namespace.Data[0].ID) != "sales.order_line" {
+		t.Fatalf("data = %+v", w.Namespace.Data)
+	}
+	if strings.Contains(debugData(w), "required") {
+		t.Fatalf("required was invented: %s", debugData(w))
+	}
+}
+
+func debugData(w *Workspace) string {
+	b, _ := json.Marshal(w.Namespace.Data)
+	return string(b)
+}
