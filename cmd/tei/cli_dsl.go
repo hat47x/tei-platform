@@ -20,10 +20,11 @@ func (f *dslFilesFlag) Set(value string) error {
 
 // runDslCommand exposes the read-only DSL surface reference through the product
 // CLI. It parses no plugin, provider or acceptance state: it lowers a source or
-// reads a Workspace with the product's own loader, and answers with the
-// reference Shell's exit codes (0 satisfied/all matched, 1 not-satisfied/
-// mismatch, 2 undecided, 3 refused). The reference package is a candidate, so
-// this command is an observation path, not an admission path.
+// reads a Workspace with the product's own loader, and answers with the P0-2
+// exit-code convention (0 satisfied/all matched, 1 not-satisfied/mismatch/
+// undecided/refused, 2 an argument/input/source error). The reference Shell's
+// own numeric outcomes are translated here and only here. The reference package
+// is a candidate, so this command is an observation path, not an admission path.
 func runDslCommand(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("dsl", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -85,14 +86,14 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err != nil {
-		return 3, err
+		return 2, err
 	}
 
 	sh := &dsl.Shell{Workspace: ws, Out: out, Rows: dsl.Rows{}}
 	if *projectNative {
 		text, err := dsl.ProjectNativeTEI(ws)
 		if err != nil {
-			return 3, err
+			return 2, err
 		}
 		fmt.Fprint(out, text)
 		return 0, nil
@@ -109,7 +110,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			}
 			parsed, err := dsl.ReadExamples(string(b))
 			if err != nil {
-				return 3, err
+				return 2, err
 			}
 			tables = append(tables, parsed...)
 		}
@@ -118,7 +119,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 		}
 		text, err := dsl.ProjectExamples(ws, tables)
 		if err != nil {
-			return 3, err
+			return 2, err
 		}
 		fmt.Fprint(out, text)
 		return 0, nil
@@ -126,7 +127,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	if *project {
 		text, err := dsl.ProjectMarkdown(ws)
 		if err != nil {
-			return 3, err
+			return 2, err
 		}
 		fmt.Fprint(out, text)
 		return 0, nil
@@ -141,7 +142,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	if *decide != "" {
 		decision, err := ws.Decide(*decide, sh.Rows)
 		if err != nil {
-			return 3, err
+			return 2, err
 		}
 		fmt.Fprintf(out, "%s %s %s %s\n", decision.Rule, decision.State, decision.Reason, decision.Coverage)
 		switch decision.State {
@@ -150,19 +151,38 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 		case dsl.StateNotSatisfied:
 			return 1, nil
 		default:
-			return 2, nil
+			// P0-2規約: undecided は「実行できたが答えが否定」なのでexit 1。
+			return 1, nil
 		}
 	}
 	if *scriptPath == "" {
 		code, err := sh.Run(os.Stdin)
-		return int(code), err
+		return dslExit(int(code), err), err
 	}
 	b, err := os.ReadFile(*scriptPath)
 	if err != nil {
 		return 2, err
 	}
 	code, err := sh.RunScript(string(b))
-	return int(code), err
+	return dslExit(int(code), err), err
+}
+
+// dslExit maps the reference Shell's outcome to the P0-2 CLI convention:
+// 0 satisfied; 1 not-satisfied, mismatch, undecided or a refused command;
+// 2 an argument/input/source error (the Shell returns 3 with a non-nil error
+// for those). It is the one adapter translation; the reference package keeps
+// its own numeric ShellExit.
+func dslExit(code int, err error) int {
+	if err != nil {
+		return 2
+	}
+	switch code {
+	case 0:
+		return 0
+	case 1, 2, 3:
+		return 1
+	}
+	return 2
 }
 
 func dslUsageText() string {

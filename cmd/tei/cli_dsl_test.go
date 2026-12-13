@@ -2,15 +2,37 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+// TestDslExitMappingUsesTheP0TwoConvention pins the adapter translation: a
+// negative answer (false, undecided, refused) is exit 1, and a source/usage error
+// is exit 2. The reference Shell keeps its own numeric outcomes.
+func TestDslExitMappingUsesTheP0TwoConvention(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		err  error
+		want int
+	}{
+		{0, nil, 0},
+		{1, nil, 1},
+		{2, nil, 1},
+		{3, nil, 1},
+		{3, errors.New("unknown :command"), 2},
+		{9, nil, 2},
+	} {
+		if got := dslExit(tc.code, tc.err); got != tc.want {
+			t.Errorf("dslExit(%d,%v)=%d want %d", tc.code, tc.err, got, tc.want)
+		}
+	}
+}
+
 // The product CLI exposes the read-only DSL reference through `tei dsl`. The
-// command's exit codes are the Shell's: 0 satisfied/all matched, 1
-// not-satisfied, 2 undecided, 3 refused.
+// command reports a not-satisfied answer as exit 1 under the P0-2 convention.
 func TestDslCommandDecidesWithTheShellExitCodes(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
 	var out bytes.Buffer
