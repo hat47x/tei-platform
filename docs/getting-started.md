@@ -440,6 +440,82 @@ C99では両方のコマンドで `go` の代わりに `c` を指定します。
 
 共有Workspaceでピンを登録する前に、Runtime計画を読むCLIと、生成前にピンを照合するCLIの両方を更新してください。C99で試作用の `-generator-lock` を利用している場合は、信頼済みの実行物を共有ロックに登録し、共有ロックによる生成と記録を確認してから、定常手順を共有ロックへ切り替えます。
 
+### 依存閉包の記録を必須にする
+
+`-build` は、生成したアプリが実際に読んだ依存の閉包（`build-closure.json`）を記録します。結果の `closureStatus` は、記録できたかを機械可読に返します。
+
+- `recorded`：依存閉包を観測して記録した
+- `not-recorded`：ビルドはできたが閉包は記録できない（生成した reader が外部 module に依存する場合など。この場合 `warnings` にも理由が出ます）
+- `not-built`：ここではビルドしていない（`-plan` や C 束縛）
+
+依存の不明な成果物を置かない運用では `-require-closure` を付けます。閉包を記録できないビルドは、公開の前に `TARGET_CLOSURE_UNVERIFIED`（終了コード1）で止まり、出力先へは何も書きません。標準ライブラリだけで閉じるアプリは `-require-closure` でも通ります。
+### 公開する前に、何が書かれ何が変わるかを見る
+
+`-plan` は公開先へ書かず、ビルドもしません。計画した部材、前回公開した世代からの差分、走らなかった段階を返します。
+
+```bash
+tei target -workspace ./workspace -out ./generated-go -plan
+```
+
+初回は `plan.previous` が false で、全部材が最初の公開になります。二回目以降は `diff` の `added`・`removed`・`changed`・`kept` に全パスが一度ずつ並びます。`plan.stages` は `workspace-read`・`rule-lowering`・`record-and-manifest`・`publication-diff` が `done`、`build` と `execution-verification` が `not-run` です。公開済みの部材を人が編集していれば、`-replace` を付けない公開と同じ理由で止まります（`TARGET_PUBLISH_FAILED`）。**計画は予約ではなく、計画と公開の間に別の書き手がディレクトリを変えられます。**
+
+### Workspaceの例で実行結果を検証する
+
+`-verify-examples` は、`-build` で作った実行物に **Workspace 自身の例の表**（`*.tei.md` の例）が述べる記録を問い、表が期待する答えと比べます。期待は生成物から読み返さず、設計文書に先に書いたものです。
+
+```bash
+tei target -workspace ./workspace -out ./generated-go \
+  -module example.com/app -build -verify-examples
+```
+
+- 1ケース = 例の表の1行。行のセルの値が記録になり、その行について表が期待する答えと照合します。
+- 表に列の無い属性は「読んでいない値」、空のセルは「値を持たない記録」、`not-fetched` の語は「読んでいない値」として扱います（規則例を読む既存の意味と同じ）。
+- この実行が下げていない規則（例: 関係全体の規則）や、全行について述べる期待は `notChecked` に理由付きで並びます。**notChecked は一致ではありません。**
+- 一つでも不一致なら終了コード1・`TARGET_EXAMPLES_FAILED` で止まり、その生成物は公開しません。結果の `examples` にケースごとの期待・実際・一致を残します。
+- 例の表は生成後に同じパスから読み直します。生成と検証の間に別の書き手が Workspace を変えた場合、その差は検証結果に現れます（同一スナップショットの証明ではありません）。
+### 既存ホストのディレクトリへ配置する
+
+生成物を、既に自分のファイルを持つホスト（既存プロジェクト）のディレクトリへ置くときは `-place` を使います。
+
+```bash
+tei target -workspace ./workspace -out ./host/internal/generated -place
+```
+
+`-place` がない場合、公開は出力先ディレクトリを生成物だけのものとして扱い、TEI の manifest を持たないディレクトリは採用しません。`-place` がある場合、出力先はホストのファイルを持ってよいディレクトリとして扱われます。
+
+- 生成物の部材だけを書き、ホストのほかのファイルは読み取りも変更もしません。
+- 部材のパスにホストのファイルが既にある場合（TEI の manifest が記録していないパス）は、**何も書く前に** `TARGET_PLACEMENT_REFUSED` で拒否します。生成物でホストの手書きファイルを上書きしません（`-replace` でも上書きしません）。
+- 前回の配置が書いた部材は、`-replace` なしでは編集されていれば拒否し、`-replace` で置き換えます。
+- ホストの `go.mod`・`go.sum` は引き継ぎません（生成物のモジュールが必要なら別ディレクトリへ）。
+- 生成物の部材だけでなく、配置が書く `input-record.json`・`codegen-manifest.json` も、ホストの管理外ファイルと衝突すれば書き込み前に拒否します。
+- 配置先・部材パス・親ディレクトリが symbolic link や通常ファイルでない場合も、書き込み前に拒否します。hard link、および計画と書き込みの間の並行変更は、内容の digest だけでは所有境界を保証しません。
+- `-plan -place` は、書き込みなしで同じ衝突判定と配置予定を返します。
+- C target も同じ `-place`／`-plan` を使えます（C 束縛は対象のクロスコンパイラでビルドするため、`-build`・`-verify` は対象外）。
+- `-place` は `-atomic`（ディレクトリ全体の置換）と併用できません。ホストを丸ごと入れ替えないためです。
+### 生成した実行物に、記録と期待する答えを問う
+
+`-build` で作った実行物は、呼び手が書いた記録と期待する答えで確かめられます。期待する答えを生成物から読み返さず、独立したファイルとして先に書くのが要点です。
+
+```bash
+cat > /tmp/verify.json <<'JSON'
+{
+  "schemaVersion": "tei.cli.target-verification/v0",
+  "cases": [
+    {"name": "5 is positive",
+     "record": {"sales.order_line.quantity": "5"},
+     "expect": {"sales.order_line.quantity_positive": "satisfied"}},
+    {"name": "no fetched value",
+     "record": {},
+     "expect": {"sales.order_line.quantity_positive": "undecided"}}
+  ]
+}
+JSON
+tei target -workspace ./workspace -out ./generated-go \
+  -module example.com/app -build -verify /tmp/verify.json
+```
+
+答えは `satisfied`・`not-satisfied`・`undecided` の三つです。記録に書かなかった属性は「読んでいない値」であり、`undecided` になります（空文字やnullとは別です）。一つのケースでも期待と違えば終了コード1・`TARGET_VERIFICATION_FAILED` で止まり、その生成物は出力先へ公開しません。全ケースが一致したときだけ公開し、結果の `verification` にケースごとの期待と実際の答えを残します。**この検証が述べるのは「この試行でビルドした実行物が呼び手の記録に期待どおり答えた」ことだけであり、意味の受理・適合・実行許可ではありません。**
+
 ## 6. 配備の参照経路
 
 参照用作業領域と観測試験用データを使い、保存済みの配備実行記録を再生成できます。
@@ -672,7 +748,7 @@ void loop(void)
 }
 ```
 
-`tei_presence_reading`・`tei_presence_read_fn`・`tei_rules_*_check`は生成したヘッダが宣言します。`adapter.h`は数値の規則を `tei_adapter_evaluate` で呼ぶときに要ります。日付の規則は`ros2_date_adapter.h`（`tei_date_read_fn`）、関係の規則は`ros2_relation_adapter.h`（行をreadersへ）を使います。
+`tei_presence_reading`・`tei_presence_read_fn`・`tei_rules_*_check`は生成したヘッダが宣言します。`adapter.h`は数値の規則を `tei_adapter_evaluate` で呼ぶときに要ります。日付の規則は`ros2_date_adapter.h`（`tei_date_read_fn`）、期間の重なり（no-overlap）は`ros2_overlap_adapter.h`、一意（relation-unique）は`ros2_unique_adapter.h`（どちらも行を一つずつreaderへ渡す）を使います。**ArduinoはスケッチをC++としてコンパイルします**: readerの`void *ctx`を構造体へ戻すときは `(struct *)ctx` と明示的に鋳造してください（Cでは暗黙に通りますがC++では拒否されます——ESP32コアで実際に踏みました）。
 
 ### 記憶域の上限を宣言する
 
