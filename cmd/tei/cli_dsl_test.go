@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	dsl "tei/reference/tei-dsl-surface"
 )
 
 // The product CLI exposes the read-only DSL reference through `tei dsl`. The
@@ -62,6 +65,30 @@ func TestDslCommandChecksAProductWorkspaceExample(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "ok 4 checks") {
 		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestDslCommandDecideJSON(t *testing.T) {
+	out := &bytes.Buffer{}
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "sales.demo.dsl"),
+		"-rows", filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "rows.json"),
+		"-decide", "sales.order_line.quantity_positive",
+		"-json",
+	}, out)
+	if err != nil || code != 1 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	var decision struct {
+		Rule     string `json:"rule"`
+		State    string `json:"state"`
+		Coverage string `json:"coverage"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &decision); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	if decision.Rule != "sales.order_line.quantity_positive" || decision.State != dsl.StateNotSatisfied || decision.Coverage != dsl.CoverageComplete {
+		t.Fatalf("decision = %+v", decision)
 	}
 }
 
