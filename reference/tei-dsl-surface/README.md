@@ -570,7 +570,7 @@ go run ./cmd/tei-dsl-shell \
 ```
 
 コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:load <file>`、
-`:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|all]`、`:quit`。
+`:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|all]`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、属性ごとの**型連鎖**（`attribute <id> type=... chain=...`）、
@@ -582,7 +582,9 @@ go run ./cmd/tei-dsl-shell \
 `null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。
 `:digest [namespace|roles|examples|all]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、allは三つを含む。対象を省略するとnamespace。
-`:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
+`:decide` は一件の判定JSONを出す。`:decide-many <rule>...` は読み込み済み行に対して複数ruleの
+判定を1行ずつ出し、**最も重い終了コード**（3拒否 > 2 undecided > 1 not-satisfied > 0 satisfied）を返す。
+`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
 不一致なら `mismatch ...` を出して終了コード1を返す。終了コードは 0=satisfied／全一致、
 1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
 3で停止する。宣言行そのもの（`:command` 以外）は受け付けない。ShellはSourceの第二の入力元にならない。
