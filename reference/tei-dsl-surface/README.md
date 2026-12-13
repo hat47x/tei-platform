@@ -36,6 +36,23 @@
 
 これ以外の語彙（条件式の自由文法、汎用Rule Engine、第二Parser Registry、Host）は追加しない。
 
+### 広範な要求と使う概念（このReferenceで実際に通した要求）
+
+| 要求 | 使う概念 | 証拠 |
+| --- | --- | --- |
+| 数量が正である | rule（positive） | `sales.order_line.quantity_positive` |
+| 明細番号が明細の中で一意 | rule＋relation（relation-unique） | `sales.order.lines.line_number_unique` |
+| 単価が負でない（宣言した演算） | operator＋takes＋rule | `sales.order_line.unit_price_non_negative` |
+| 会員IDが重複しない | 同じrule＋relationを別Domainで | `club.group.members.member_id_unique` |
+| 名前が空でない（text型） | 同じoperator形をtextで | `club.member.name_non_empty` |
+| 別名で同じ対象を指す | map | `TestAliasMappingLowersToTheSameCanonicalAttribute` |
+| 同じDataを規則の対象にも使う | Role（rule-subject） | `TestLowerRecordsRolesFromOneCarrier` |
+| 表層の違いを吸収する | 同じCarrier＋macro | `TestThreeSurfacesLowerToSameCandidate` |
+| 判定を対話的に再現する | Shell＋同じ評価 | `fixtures/shell.script` |
+
+三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
+一つのShellが、追加の意味型を要求していない。
+
 ## 表層（同じCarrierの三つの綴り）
 
 ```
