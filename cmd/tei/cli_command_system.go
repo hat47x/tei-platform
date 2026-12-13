@@ -933,8 +933,38 @@ func filterCommandSystem(catalog cliCommandSystem, filter cliCommandSystemFilter
 		return catalog
 	}
 	full := catalog
+	canonical := ""
+	parent, sub := "", ""
+	if filter.Command != "" {
+		var ok bool
+		canonical, ok = cliops.ResolveCommandName(full, filter.Command)
+		if !ok {
+			// The runner validates the name before filtering; an unresolved
+			// name here leaves the document whole rather than inventing an
+			// empty success.
+			return catalog
+		}
+		if words := strings.SplitN(canonical, " ", 2); len(words) == 2 {
+			parent, sub = words[0], words[1]
+		}
+	}
 	filtered := make([]cliCommandSystemEntry, 0, len(catalog.Commands))
 	for _, entry := range catalog.Commands {
+		if canonical != "" {
+			if parent == "" {
+				if entry.Name != canonical {
+					continue
+				}
+			} else {
+				if entry.Name != parent {
+					continue
+				}
+				entry = entryWithOnlySubcommand(entry, sub)
+				if len(entry.Subcommands) == 0 {
+					continue
+				}
+			}
+		}
 		if filter.Namespace != "" && entry.Namespace != filter.Namespace {
 			continue
 		}
@@ -947,13 +977,16 @@ func filterCommandSystem(catalog cliCommandSystem, filter cliCommandSystemFilter
 		filtered = append(filtered, entry)
 	}
 	catalog.Commands = filtered
-	if filter.Namespace != "" || filter.AdvertisedOnly {
+	if filter.Namespace != "" || filter.AdvertisedOnly || canonical != "" {
 		keptAliases := make([]cliops.Alias, 0, len(catalog.Aliases))
 		for _, alias := range catalog.Aliases {
 			if filter.Namespace != "" && alias.Words[0] != filter.Namespace {
 				continue
 			}
 			if filter.AdvertisedOnly && !commandSystemAdvertised(full, alias.Command) {
+				continue
+			}
+			if canonical != "" && alias.Command != canonical {
 				continue
 			}
 			keptAliases = append(keptAliases, alias)
@@ -963,6 +996,20 @@ func filterCommandSystem(catalog cliCommandSystem, filter cliCommandSystemFilter
 	echo := filter
 	catalog.Filters = &echo
 	return catalog
+}
+
+// entryWithOnlySubcommand returns a parent entry that keeps only the named
+// subcommand, so `-command "model catalog"` answers that command's grammar
+// under the parent it dispatches from.
+func entryWithOnlySubcommand(entry cliCommandSystemEntry, name string) cliCommandSystemEntry {
+	subcommands := make([]cliCommandSystemSubcommand, 0, 1)
+	for _, sub := range entry.Subcommands {
+		if sub.Name == name {
+			subcommands = append(subcommands, sub)
+		}
+	}
+	entry.Subcommands = subcommands
+	return entry
 }
 
 // commandSystemAdvertised reports whether a display name is an advertised
@@ -1006,6 +1053,7 @@ func runCommandCatalogCommand(args []string, out io.Writer, errOut io.Writer) (i
 	namespace := fs.String("namespace", "", "only commands of this namespace; `tei help <namespace>` lists them")
 	verb := fs.String("verb", "", "only commands with this verb (subcommand verbs count)")
 	advertisedOnly := fs.Bool("advertised", false, "only commands the read-only discovery catalogue advertises (parents kept)")
+	commandName := fs.String("command", "", "exactly one command by canonical or namespaced name (validate, model catalog, plugin lock)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(out, commandCatalogHelpText())
@@ -1024,7 +1072,18 @@ func runCommandCatalogCommand(args []string, out io.Writer, errOut io.Writer) (i
 			return 2, nil
 		}
 	}
-	filter := cliCommandSystemFilter{Namespace: *namespace, Verb: *verb, AdvertisedOnly: *advertisedOnly}
+	if *commandName != "" {
+		if _, ok := cliops.ResolveCommandName(commandSystemCatalog(), *commandName); !ok {
+			fmt.Fprintf(errOut, "unknown command %q; `tei command-catalog` lists the commands and namespaced spellings\n", *commandName)
+			return 2, nil
+		}
+	}
+	filter := cliCommandSystemFilter{
+		Namespace:      *namespace,
+		Verb:           *verb,
+		AdvertisedOnly: *advertisedOnly,
+		Command:        *commandName,
+	}
 	catalog := filterCommandSystem(commandSystemCatalog(), filter)
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
@@ -1056,12 +1115,14 @@ func runCompletionCommand(args []string, out io.Writer, errOut io.Writer) (int, 
 }
 
 func commandCatalogHelpText() string {
-	return "usage: tei command-catalog [-namespace <id>] [-verb <verb>] [-advertised]\n" +
+	return "usage: tei command-catalog [-namespace <id>] [-verb <verb>] [-advertised] [-command <name>]\n" +
 		"\tprint the whole dispatched command system as JSON: namespaces, verbs,\n" +
 		"\tthe typed output contract of advertised commands, the exit-code table and\n" +
 		"\tthe nested subcommand grammar.\n" +
-		"\t-namespace, -verb and -advertised narrow commands[] only; namespaces,\n" +
-		"\texitCodes and completion stay whole. An unknown namespace exits 2.\n"
+		"\t-namespace, -verb, -advertised and -command narrow commands[] (and aliases)\n" +
+		"\tonly; namespaces, exitCodes and completion stay whole. -command accepts a\n" +
+		"\tcanonical name (validate, model catalog) or its namespaced spelling\n" +
+		"\t(plugin lock). An unknown namespace or command exits 2.\n"
 }
 
 func completionHelpText() string {

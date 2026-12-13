@@ -74,16 +74,18 @@ type Command struct {
 }
 
 // Filter names the subset a caller asked for. It narrows Commands only:
-// namespaces, exit codes and completion stay whole.
+// namespaces, exit codes and completion stay whole. Command selects exactly
+// one canonical command (or the namespaced spelling that resolves to it).
 type Filter struct {
 	Namespace      string `json:"namespace,omitempty"`
 	Verb           string `json:"verb,omitempty"`
 	AdvertisedOnly bool   `json:"advertisedOnly,omitempty"`
+	Command        string `json:"command,omitempty"`
 }
 
 // Active reports whether the filter narrows anything.
 func (f Filter) Active() bool {
-	return f.Namespace != "" || f.Verb != "" || f.AdvertisedOnly
+	return f.Namespace != "" || f.Verb != "" || f.AdvertisedOnly || f.Command != ""
 }
 
 // ExitRule is one row of the single failure-code -> exit-code table. Exit codes
@@ -258,4 +260,22 @@ func LookupCommand(catalog Catalog, displayName string) (Command, bool) {
 		}
 	}
 	return Command{}, false
+}
+
+// ResolveCommandName accepts a canonical display name (`validate`,
+// `model catalog`) or an advertised namespaced spelling (`plugin lock`) and
+// returns the canonical display name the catalogue lists.
+func ResolveCommandName(catalog Catalog, name string) (string, bool) {
+	if _, ok := LookupCommand(catalog, name); ok {
+		return name, true
+	}
+	for _, alias := range catalog.Aliases {
+		if strings.Join(alias.Words, " ") != name {
+			continue
+		}
+		if _, ok := LookupCommand(catalog, alias.Command); ok {
+			return alias.Command, true
+		}
+	}
+	return "", false
 }

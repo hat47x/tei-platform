@@ -830,6 +830,22 @@ func TestCommandCatalogFilters(t *testing.T) {
 			t.Errorf("combined filter kept %q", entry.Name)
 		}
 	}
+	// -command narrows to exactly one command, by canonical or namespaced name.
+	one := filterCommandSystem(full, cliCommandSystemFilter{Command: "plugin lock"})
+	if len(one.Commands) != 1 || one.Commands[0].Name != "plugin-lock" {
+		t.Fatalf("-command plugin lock = %+v", one.Commands)
+	}
+	if len(one.Aliases) != 1 || one.Aliases[0].Command != "plugin-lock" {
+		t.Fatalf("-command aliases = %+v", one.Aliases)
+	}
+	nested := filterCommandSystem(full, cliCommandSystemFilter{Command: "model catalog"})
+	if len(nested.Commands) != 1 || nested.Commands[0].Name != "model" ||
+		len(nested.Commands[0].Subcommands) != 1 || nested.Commands[0].Subcommands[0].Name != "catalog" {
+		t.Fatalf("-command model catalog = %+v", nested.Commands)
+	}
+	if one.Filters == nil || one.Filters.Command != "plugin lock" {
+		t.Errorf("-command filter is not echoed: %+v", one.Filters)
+	}
 	if filterCommandSystem(full, cliCommandSystemFilter{}).Filters != nil {
 		t.Error("an empty filter was echoed")
 	}
@@ -889,11 +905,32 @@ func TestCommandCatalogFiltersAtTheProcessBoundary(t *testing.T) {
 		t.Fatalf("advertised filter exit=%d", code)
 	}
 
+	stdout, stderr, code = run("command-catalog", "-command", "plugin lock")
+	if code != 0 || stderr != "" {
+		t.Fatalf("command filter exit=%d stderr=%q", code, stderr)
+	}
+	catalog = decode(t, stdout)
+	if catalog.Filters == nil || catalog.Filters.Command != "plugin lock" ||
+		len(catalog.Commands) != 1 || catalog.Commands[0].Name != "plugin-lock" {
+		t.Fatalf("command filter document = %+v", catalog)
+	}
+	stdout, stderr, code = run("command-catalog", "-command", "model catalog")
+	if code != 0 || stderr != "" {
+		t.Fatalf("nested command filter exit=%d stderr=%q", code, stderr)
+	}
+	catalog = decode(t, stdout)
+	if len(catalog.Commands) != 1 || len(catalog.Commands[0].Subcommands) != 1 ||
+		catalog.Commands[0].Subcommands[0].Name != "catalog" {
+		t.Fatalf("nested command filter document = %+v", catalog.Commands)
+	}
+
 	for _, args := range [][]string{
 		{"command-catalog", "-namespace", "nope"},
 		{"command-catalog", "-namespace"},
 		{"command-catalog", "-not-a-flag"},
 		{"command-catalog", "extra"},
+		{"command-catalog", "-command", "nope"},
+		{"command-catalog", "-command", "plugin nope"},
 	} {
 		_, stderr, code := run(args...)
 		if code != 2 {
