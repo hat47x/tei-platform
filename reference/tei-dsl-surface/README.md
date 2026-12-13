@@ -639,7 +639,8 @@ Relation表示は`TestShellShowsRelations`が固定する。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、rowsは読み込み済み行集合、allは
 namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッション全体。対象省略時はnamespace。
 行集合を読み込んでもallのdigestは変わらず、sessionのdigestだけが変わる
-（`TestShellDigestAllExcludesRows`）。
+（`TestShellDigestAllExcludesRows`）。namespaceは宣言のみを答え、例示のAttachや行集合の読込では
+変化しない（`TestShellDigestNamespaceIgnoresExamplesAndRows`）。
 対象が違えば同じWorkspaceでもdigestは異なる（`TestShellDigestTargetsAreDistinct`）。例示表をAttachするとexamplesのdigestが変わり、例示のRoleが加わるためrolesのdigestも変わる（`TestShellExamplesDigestTracksAttachedExamples`）。セルだけを変えるとexamplesのdigestは変わるが、Roleがセルを名指さないためrolesとnamespaceのdigestは変わらない（`TestShellExamplesDigestSeparatesCellChanges`）。
 `:decide` は一件の判定JSONを出す。`:decide-many <rule>...` は読み込み済み行に対して複数ruleの
 判定を1行ずつ出し、**最も重い終了コード**（3拒否 > 2 undecided > 1 not-satisfied > 0 satisfied）を返す。
