@@ -1553,6 +1553,26 @@ data Order
 	}
 }
 
+// The attribute list keeps declaration order, not attribute-id order.
+func TestShellDataAttributesKeepDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Pair
+  attribute zeta std.integer
+  attribute alpha std.integer
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	if !strings.Contains(out.String(), "attributes=sales.pair.zeta:std.integer,sales.pair.alpha:std.integer") {
+		t.Fatalf("attributes were reordered:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

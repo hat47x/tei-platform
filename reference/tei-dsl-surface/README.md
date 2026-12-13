@@ -621,7 +621,7 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 max-length/immutable/role）を示す。連鎖の独立Expectedは
 `TestShellDataTypeChainsMatchIndependentExpected`、修飾は`TestShellShowsAttributeOptions`が固定する。
 Data行は`data <id> symbol=<Symbol> attributes=<id:type,...>`で属性一覧を示し
-（`TestShellDataLineMatchesIndependentExpected`）、Dataレベルのdescription/display/scriptは
+（`TestShellDataLineMatchesIndependentExpected`・`TestShellDataAttributesKeepDeclarationOrder`）、Dataレベルのdescription/display/scriptは
 `TestShellShowsDataDescriptionAndProjection`・`TestShellShowsDataScript`が表示・native射影・
 製品Loader往復を固定する。
 Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate key
