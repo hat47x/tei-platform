@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -237,6 +240,74 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 		}
 	})
 
+	t.Run("plugin-package-sign -out", func(t *testing.T) {
+		// A signature sidecar is the artifact the author hands to a consumer, so
+		// the file effect is the point: -out is announced because the run creates
+		// a file, and a second run must not replace it.
+		dir := t.TempDir()
+		pkgPath := filepath.Join(dir, "package.json")
+		example := filepath.Join("..", "..", "examples", "first-plugin")
+		materialize := exec.Command(binary, "plugin-package-materialize",
+			"-build-intent", filepath.Join(example, "build-intent.json"),
+			"-build-catalog", filepath.Join(example, "build-catalog.json"),
+			"-out", pkgPath)
+		if out, code := func() (string, int) {
+			var stdout, stderr bytes.Buffer
+			materialize.Stdout, materialize.Stderr = &stdout, &stderr
+			err := materialize.Run()
+			code := 0
+			if err != nil {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) {
+					t.Fatal(err)
+				}
+				code = exit.ExitCode()
+			}
+			return stdout.String(), code
+		}(); code != 0 {
+			t.Fatalf("materialize the package to sign: exit=%d %s", code, out)
+		}
+		keyPath := filepath.Join(dir, "signing-key.txt")
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(private.Seed())), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sidecarPath := filepath.Join(dir, "package.sig.json")
+		cmd := exec.Command(binary, "plugin-package-sign",
+			"-package", pkgPath, "-publisher", "publisher.write-probe",
+			"-key", keyPath, "-out", sidecarPath)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("run: %v", err)
+			}
+			t.Fatalf("exit=%d stdout=%q stderr=%q", exit.ExitCode(), stdout.String(), stderr.String())
+		}
+		info, statErr := os.Stat(sidecarPath)
+		if statErr != nil {
+			t.Fatalf("-out was announced as a write but the run created nothing: %v", statErr)
+		}
+		if info.Size() == 0 {
+			t.Fatal("-out created an empty sidecar")
+		}
+		if !containsString(writeFlags["plugin-package-sign"], "-out") {
+			t.Fatalf("plugin-package-sign writes %s but discovery does not announce it", sidecarPath)
+		}
+		// The second run must refuse rather than replace what a consumer holds.
+		second := exec.Command(binary, "plugin-package-sign",
+			"-package", pkgPath, "-publisher", "publisher.write-probe",
+			"-key", keyPath, "-out", sidecarPath)
+		secondOut, secondErr := second.CombinedOutput()
+		if secondErr == nil {
+			t.Fatalf("a second run replaced an existing sidecar: %s", secondOut)
+		}
+	})
+
 	t.Run("plugin-lock -out", func(t *testing.T) {
 		workspace := filepath.Join(t.TempDir(), "workspace")
 		if err := os.CopyFS(workspace, os.DirFS(referenceWorkspacePath())); err != nil {
@@ -270,7 +341,7 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 
 	// A writer qualifies only after the cases above observe its file effects.
 	// rea-evidence is counted only while the command is registered.
-	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-lock": true}
+	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-package-sign": true, "plugin-lock": true}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}
