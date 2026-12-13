@@ -33,6 +33,13 @@ func ProjectNativeTEI(w *Workspace) (string, error) {
 			return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_TYPE", Message: fmt.Sprintf("type %s would be written as %s; its identity would change", typ.ID, want)}}}
 		}
 		fmt.Fprintf(&b, "\ntype %s from %s\n", typ.Symbol, typ.Underlying)
+		if len(typ.Values) > 0 {
+			quoted := make([]string, 0, len(typ.Values))
+			for _, value := range typ.Values {
+				quoted = append(quoted, fmt.Sprintf("%q", value))
+			}
+			fmt.Fprintf(&b, "  values {%s}\n", strings.Join(quoted, " "))
+		}
 	}
 
 	for _, data := range w.Namespace.Data {
