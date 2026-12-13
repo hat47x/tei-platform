@@ -343,13 +343,14 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$",
       "tests": [
         "TestEveryFigureAndLayoutPlacesTheRealWorkspace",
         "TestTheCheckNamesTheAxisOrderThatDiffers",
         "TestTheCheckNamesTheFieldThatDiffers",
         "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
         "TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen",
+        "TestTheFaithfulPairsAreDrawnOnTheRealScreen",
         "TestTheInstantRowsInRealPostgresReachTheRealScreen",
         "TestTheLossCensusOverTheRealWorkspace",
         "TestTheNotReachedCodesNameWhereTheyAreExercised",

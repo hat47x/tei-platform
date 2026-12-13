@@ -147,6 +147,8 @@ go test -race -count=5 ./reference/table-lifecycle
 
 ## 6. 作業分解
 
+**注（2026-12-13 実測）**: 下の表の「変更する場所」は**計画時の名前**で、現在のファイル名と一致しないものがある。`internal/syntax/effect_rule.go`・`internal/validation/effect_rule.go` は main に存在せず、対応する実装は `internal/syntax/rule_authoring.go`（構文）と `internal/validation/effectrule.go`（検証、アンダースコア無し）、試験は `internal/syntax/effectrule_test.go` にある。計画の記録は残し、現在の名前をここに併記する。
+
 | # | 作業 | 変更する場所 | 完了条件 | 規模 |
 | --- | --- | --- | --- | --- |
 | W1 | 構文（`effect-rule` と `derived by`／`persisted`） | `internal/syntax/effect_rule.go`（新規）、`parser.go`、`semantic/model.go` | 正負の構文試験。並び順・重複・未知トークンの拒否 | M |
