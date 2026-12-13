@@ -28,7 +28,6 @@
   "internal/codegen/workspaceinput": 9,
   "internal/command": 48,
   "internal/command/lifecyclepg": 8,
-  "internal/coverage": 1,
   "internal/command/lifecyclesqlite": 6,
   "internal/composition": 25,
   "internal/concern": 24,

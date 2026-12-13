@@ -1,8 +1,8 @@
-// Package coverage holds the one authority that decides whether a
+// The driver package holds the one authority that decides whether a
 // header-detail Contract Query returns every row of its Relation.
 // The product CLI and the target generator read it, so a generated application
 // and `tei view` cannot disagree about what "complete" means.
-package coverage
+package driver
 
 import (
 	"fmt"
