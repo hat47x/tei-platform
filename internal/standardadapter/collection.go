@@ -174,6 +174,16 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	}
 	defer tx.Rollback()
 
+	// Serialize the digest compare and replacement on the parent row. Without
+	// this, two writers stating the same digest can both read the same old set
+	// under READ COMMITTED and both answer saved, because the DELETE/INSERT
+	// only locks the detail rows after the comparison (#8362). The lock is
+	// provider-specific: a dialect that can lock the row supplies the statement;
+	// one that cannot is named in the type assertion rather than assumed.
+	if err := c.lockParentRow(ctx, tx, parentMapping, parentKey); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	storedDigest, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -552,6 +562,40 @@ func parentKeyValue(mapping persistence.Mapping, values map[string]any) (any, er
 		return nil, fmt.Errorf("the caller must carry the parent key %s", attribute)
 	}
 	return value, nil
+}
+
+// rowLockingDialect is the optional dialect capability the collection adapter
+// uses to lock a parent row: a SELECT that takes the row lock and a statement
+// that is valid for that provider's placeholder style. A dialect without this
+// capability (SQLite has no row lock) is not silently treated as serialized.
+type rowLockingDialect interface {
+	ParentRowLockStatement(table, column string, placeholder int) (string, bool)
+}
+
+func (c *CollectionAdapter) lockParentRow(ctx context.Context, tx *sql.Tx, parent persistence.Mapping, parentKey any) error {
+	if len(parent.PrimaryKey) != 1 {
+		return fmt.Errorf("persistence mapping %s declares %d primary-key attributes; the parent row lock needs exactly one", parent.ID, len(parent.PrimaryKey))
+	}
+	if _, ok := c.Dialect.(rowLockingDialect); !ok {
+		// SQLite has no row lock. Its writers are serialized by the database's
+		// write lock at the first write; the digest compare is not made atomic
+		// by this adapter there, so that limitation is named in the design
+		// record rather than hidden behind a false claim of serialization.
+		return nil
+	}
+	locker := c.Dialect.(rowLockingDialect)
+	column, ok := columnForAttribute(parent, parent.PrimaryKey[0])
+	if !ok {
+		return fmt.Errorf("the parent mapping %s has no column for its primary key %s", parent.ID, parent.PrimaryKey[0])
+	}
+	statement, ok := locker.ParentRowLockStatement(parent.Table, column, 1)
+	if !ok {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, statement, parentKey); err != nil {
+		return fmt.Errorf("lock the parent row %s: %w", parent.PrimaryKey[0], err)
+	}
+	return nil
 }
 
 // storedDigest computes the SHA-256 over the stored detail rows' canonical

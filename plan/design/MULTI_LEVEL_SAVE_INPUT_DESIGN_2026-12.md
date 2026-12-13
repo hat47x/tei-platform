@@ -103,3 +103,11 @@
 - ハッシュ対象列は `SELECT *` の物理列ではなく、**mappingのColumnsの宣言順**の明示列リストである。
 - 独立Expected: 同一集合を物理順だけ変えて保存し直してもdigestは同一、行の追加・削除・属性変更ではdigestが変化する。キー未宣言の拒否も独立に固定する。
 - 未検証: 格納型差（bigint/numeric）によるdigest変動は未検証。これは #1127 のD2調査材料として残す。
+
+### 親行ロックによる直列化（2026-12-13・#8362）
+
+`save_collection` の digest 照合→DELETE→INSERT は、**親行を `SELECT ... FOR UPDATE` で排他ロックしてから**行う。同じ親キーに対する2つの書込みはこの行ロックで直列化され、後から入った書込みは置換後の集合を読んで digest 不一致となり、宣言された `conflict` を業務の答えとして返す。先行書込みが成功した後も同じ digest を述べた2つ目が `saved` を返すことはない。
+
+- PostgreSQL と MySQL(InnoDB) の dialect が親行ロック文を提供する。ロック文は adapter が型で確認する optional capability であり、無い dialect を「直列化済み」とみなさない。
+- SQLite は行ロックを持たない。この adapter では親行ロックを省略し、SQLite の書き込みロックに依存する。したがって **SQLite では digest 照合と置換の原子性をこの adapter が保証しない**（実PostgreSQLの並行Expectedで検証する対象はこの経路）。
+- 並行Expectedは `TEI_CONCURRENT_PG_DSN` と明示確認の下だけ実行し、未設定なら SKIP。2 writer が同一 digest を述べ、`saved` 1件・`conflict` 1件、独立接続で最終集合がどちらか一方の置換と一致することを確かめる。
