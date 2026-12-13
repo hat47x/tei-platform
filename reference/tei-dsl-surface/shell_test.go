@@ -1113,6 +1113,49 @@ func TestShellExampleRoleCountMatchesTables(t *testing.T) {
 	}
 }
 
+// A changed cell in one example table changes the examples digest even though
+// the example Role names only the data and rule, not the cells.
+func TestShellExamplesDigestSeparatesCellChanges(t *testing.T) {
+	source := `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+rule sales.order_line.quantity_positive:
+  sales.order_line.quantity is positive
+`
+	build := func(table string) *Workspace {
+		w, err := lowerSource(t, source)
+		if err != nil {
+			t.Fatalf("lower: %v", err)
+		}
+		tables, err := ReadExamples(table)
+		if err != nil {
+			t.Fatalf("examples: %v", err)
+		}
+		w.AttachExamples(tables)
+		return w
+	}
+	digest := func(w *Workspace, target string) string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+		if _, err := sh.Execute(":digest " + target); err != nil {
+			t.Fatalf("digest %s: %v", target, err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	header := "<!-- tei: example of sales.order_line -->\n| quantity | sales.order_line.quantity_positive |\n| --- | --- |\n"
+	a := build(header + "| 3 | satisfied |\n")
+	b := build(header + "| 5 | not-satisfied |\n")
+	if digest(a, "examples") == digest(b, "examples") {
+		t.Fatalf("examples digest ignored the changed cell")
+	}
+	if digest(a, "roles") != digest(b, "roles") {
+		t.Fatalf("roles digest changed with cells that the role does not name:\n%s\n%s", digest(a, "roles"), digest(b, "roles"))
+	}
+	if digest(a, "namespace") != digest(b, "namespace") {
+		t.Fatalf("namespace digest changed with examples")
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
