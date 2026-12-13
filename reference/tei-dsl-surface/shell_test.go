@@ -831,6 +831,37 @@ func TestShellRowsSummaryMatchesIndependentExpected(t *testing.T) {
 	}
 }
 
+// The per-row absent lists are checked against a hand-written table.
+func TestShellRowsAbsentMatchesIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows-absent sales.order_line"); err != nil {
+		t.Fatalf("rows-absent: %v", err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[0] != "row" || !strings.HasPrefix(fields[2], "absent=") {
+			t.Fatalf("line = %q", line)
+		}
+		got[fields[1]] = strings.TrimPrefix(fields[2], "absent=")
+	}
+	want := map[string]string{"1": "", "2": "", "3": "sales.order_line.unit_price"}
+	if len(got) != len(want) {
+		t.Fatalf("rows = %v, want %v", got, want)
+	}
+	for row, absent := range want {
+		if got[row] != absent {
+			t.Fatalf("row %s absent = %q, want %q", row, got[row], absent)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
