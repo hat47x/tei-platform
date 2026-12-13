@@ -190,7 +190,8 @@ defline OrderLine
 `TestMacroInsideMacroExpands`）。直接・相互の循環は32巡後に`E_MACRO_RECURSION`で拒否する
 （`TestRecursiveMacroIsRefused`）。循環が無くても各段が複数呼び出しを生成する鎖は
 指数的に増えるため、生成Formが4096を超えた時点で`E_MACRO_EXPLOSION`で拒否する
-（`TestMacroExpansionFormLimitIsRefused`）。
+（`TestMacroExpansionFormLimitIsRefused`）。2回のマクロ呼び出しが同じ宣言を生成した場合は
+`E_DUPLICATE_ID`で拒否する（`TestMacroGeneratedDuplicateIsRefused`）。
 
 ## 既存製品Parserとの照合（限定）
 
