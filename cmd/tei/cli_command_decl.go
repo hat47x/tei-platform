@@ -30,6 +30,10 @@ type cliCommandDecl struct {
 	ArgumentDefaults map[string]string
 	RepeatableFlags  []string
 	WriteFlags       []string
+	// ResultEnvelope marks the commands that wrap their output in the shared
+	// result envelope (#2354). It replaces the hand-written switch in cli_result.go
+	// (C5).
+	ResultEnvelope bool
 	// SelfParsedRequiredFlags/SelfParsedOptionalFlags are the grammar of a command
 	// that parses its own FlagSet. They feed the published record and
 	// selfParsedFlagNames (C5).
@@ -115,6 +119,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace"},
 		AcceptedFlags:     []string{"workspace"},
+
+		ResultEnvelope: true,
 	}
 
 	settingsSheetsCommandDecl = cliCommandDecl{
@@ -127,6 +133,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace"},
 		AcceptedFlags:     []string{"workspace"},
+
+		ResultEnvelope: true,
 	}
 
 	messagesCommandDecl = cliCommandDecl{
@@ -139,6 +147,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace"},
 		AcceptedFlags:     []string{"workspace"},
+
+		ResultEnvelope: true,
 	}
 )
 
@@ -189,6 +199,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"},
 		AcceptedFlags:     []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"},
+
+		ResultEnvelope: true,
 	}
 
 	validateCommandDecl = cliCommandDecl{
@@ -216,6 +228,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "application"},
 		AcceptedFlags:     []string{"workspace", "application"},
+
+		ResultEnvelope: true,
 	}
 
 	externalCandidatesCommandDecl = cliCommandDecl{
@@ -244,6 +258,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"},
 		AcceptedFlags:     []string{"workspace", "world", "environment", "plugin-lock"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginPackageAdoptionCommandDecl = cliCommandDecl{
@@ -257,6 +273,8 @@ var (
 		JSONContract:    "enveloped",
 
 		AcceptedFlags: []string{"package", "workspace", "world", "environment", "expected-build-plan-fingerprint", "signature", "trusted-key", "trusted-keys", "revocations"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginPackageSwitchCommandDecl = cliCommandDecl{
@@ -270,6 +288,8 @@ var (
 		JSONContract:    "enveloped",
 
 		AcceptedFlags: []string{"current", "target", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginCatalogSearchCommandDecl = cliCommandDecl{
@@ -282,6 +302,8 @@ var (
 		JSONContract:  "enveloped",
 
 		AcceptedFlags: []string{"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginPackageConformanceCommandDecl = cliCommandDecl{
@@ -295,6 +317,8 @@ var (
 		JSONContract:    "enveloped",
 
 		AcceptedFlags: []string{"package", "current", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginDependencyClosureCommandDecl = cliCommandDecl{
@@ -306,6 +330,8 @@ var (
 		JSONContract:  "enveloped",
 
 		AcceptedFlags: []string{"package", "workspace", "world"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginVersionCompatibilityCommandDecl = cliCommandDecl{
@@ -317,6 +343,8 @@ var (
 		JSONContract:  "enveloped",
 
 		AcceptedFlags: []string{"package"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginDependencyCouplingCommandDecl = cliCommandDecl{
@@ -328,6 +356,8 @@ var (
 		JSONContract:  "enveloped",
 
 		AcceptedFlags: []string{"package", "workspace", "world"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginCandidateSetCommandDecl = cliCommandDecl{
@@ -340,6 +370,8 @@ var (
 		JSONContract:  "enveloped",
 
 		AcceptedFlags: []string{"package", "workspace", "world", "capability-kind", "capability-id"},
+
+		ResultEnvelope: true,
 	}
 )
 
@@ -493,6 +525,8 @@ var (
 
 		EmptyStringGuards: []string{"root", "concept", "workspace", "expected-bundle-revision"},
 		AcceptedFlags:     []string{"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
+
+		ResultEnvelope: true,
 	}
 
 	sourceIndexCommandDecl = cliCommandDecl{
@@ -507,6 +541,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id"},
 		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id"},
+
+		ResultEnvelope: true,
 	}
 
 	knowledgeContextCommandDecl = cliCommandDecl{
@@ -523,6 +559,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "disclose", "expected-data-design-fingerprint", "expected-disclosure-fingerprint"},
 		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "disclose", "expected-data-design-fingerprint", "expected-disclosure-fingerprint"},
+
+		ResultEnvelope: true,
 	}
 
 	knowledgeQualifyCommandDecl = cliCommandDecl{
@@ -536,6 +574,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements"},
 		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "qualification-requirements"},
+
+		ResultEnvelope: true,
 	}
 
 	knowledgeReviewPlanCommandDecl = cliCommandDecl{
@@ -550,6 +590,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-review-plan-fingerprint"},
 		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "expected-review-plan-fingerprint"},
+
+		ResultEnvelope: true,
 	}
 
 	knowledgeReviewHandoffCommandDecl = cliCommandDecl{
@@ -564,6 +606,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements", "expected-review-handoff-fingerprint"},
 		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "qualification-requirements", "expected-review-handoff-fingerprint"},
+
+		ResultEnvelope: true,
 	}
 
 	knowledgeReviewDiscloseCommandDecl = cliCommandDecl{
@@ -578,6 +622,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"},
 		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"},
+
+		ResultEnvelope: true,
 	}
 
 	knowledgeDataDesignCandidateReviewCommandDecl = cliCommandDecl{
@@ -594,6 +640,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "data-design-candidate-kind", "data-design-candidate-fingerprint", "expected-data-design-fingerprint", "expected-data-design-candidate-evidence-requirement-fingerprint", "expected-data-design-candidate-review-fingerprint"},
 		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "data-design-candidate-kind", "data-design-candidate-fingerprint", "expected-data-design-fingerprint", "expected-data-design-candidate-evidence-requirement-fingerprint", "expected-data-design-candidate-review-fingerprint"},
+
+		ResultEnvelope: true,
 	}
 
 	operationsTimelineCommandDecl = cliCommandDecl{
@@ -645,6 +693,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace"},
 		AcceptedFlags:     []string{"workspace", "world"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginLockCommandDecl = cliCommandDecl{
@@ -661,6 +711,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "environment", "out", "pin-generator"},
 		AcceptedFlags:     []string{"workspace", "world", "environment", "out", "pin-generator"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginResolveCommandDecl = cliCommandDecl{
@@ -675,6 +727,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"},
 		AcceptedFlags:     []string{"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginInventoryCommandDecl = cliCommandDecl{
@@ -688,6 +742,8 @@ var (
 		Modes:         []string{"", "detail", "diagnose"},
 
 		AcceptedFlags: []string{"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginPlanCommandDecl = cliCommandDecl{
@@ -703,6 +759,8 @@ var (
 		ArgumentType:    valueTypes("plugin-plan"),
 
 		AcceptedFlags: []string{"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginPackageVerifyCommandDecl = cliCommandDecl{
@@ -716,6 +774,8 @@ var (
 		RepeatableFlags: []string{"-trusted-key"},
 
 		AcceptedFlags: []string{"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys", "revocations"},
+
+		ResultEnvelope: true,
 	}
 
 	pluginPackageMaterializeCommandDecl = cliCommandDecl{
@@ -729,6 +789,8 @@ var (
 		WriteFlags:    []string{"-out"},
 
 		AcceptedFlags: []string{"build-intent", "build-catalog", "out", "write"},
+
+		ResultEnvelope: true,
 	}
 
 	reaEvidenceCommandDecl = cliCommandDecl{
@@ -743,6 +805,8 @@ var (
 		WriteFlags:    []string{"-request-out"},
 
 		AcceptedFlags: []string{"analysis-output", "view", "request", "provider-version", "expected-evidence-id", "expected-evidence-fingerprint", "expected-source-revision", "request-out", "tool-path"},
+
+		ResultEnvelope: true,
 	}
 
 	adoptionPlanCommandDecl = cliCommandDecl{
@@ -760,6 +824,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "observed", "aspect", "previous", "candidate-set"},
 		AcceptedFlags:     []string{"workspace", "observed", "aspect", "previous", "candidate-set"},
+
+		ResultEnvelope: true,
 	}
 )
 
@@ -812,6 +878,8 @@ var (
 
 		EmptyStringGuards: []string{"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 		AcceptedFlags:     []string{"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
+
+		ResultEnvelope: true,
 	}
 )
 
@@ -827,6 +895,8 @@ var (
 
 		EmptyStringGuards: []string{"root", "workspace", "governance-workspace"},
 		AcceptedFlags:     []string{"root", "workspace", "governance-workspace"},
+
+		ResultEnvelope: true,
 	}
 
 	artifactStatusCommandDecl = cliCommandDecl{
@@ -882,6 +952,21 @@ var (
 		JSONContract:            "enveloped",
 		SelfParsedRequiredFlags: []string{"workspace"},
 		SelfParsedOptionalFlags: []string{"environment", "run", "current", "application", "published", "plugin-lock", "values", "secret-delivery", "recorded", "fail-on-stale"},
+	}
+
+	TargetEnvelopeDecl = cliCommandDecl{
+		Name:           "target",
+		ResultEnvelope: true,
+	}
+
+	TargetReadersEnvelopeDecl = cliCommandDecl{
+		Name:           "target-readers",
+		ResultEnvelope: true,
+	}
+
+	MigrationApplyEnvelopeDecl = cliCommandDecl{
+		Name:           "migration-apply",
+		ResultEnvelope: true,
 	}
 )
 
@@ -948,5 +1033,15 @@ func declaredCommandDecls() []cliCommandDecl {
 		viewCommandDecl,
 		workspaceFilesCommandDecl,
 		worldCommandDecl,
+	}
+}
+
+// envelopeAuxiliaryCommandDecls names the unadvertised commands whose envelope
+// answer is declared here; their full grammar migration is separate.
+func envelopeAuxiliaryCommandDecls() []cliCommandDecl {
+	return []cliCommandDecl{
+		TargetEnvelopeDecl,
+		TargetReadersEnvelopeDecl,
+		MigrationApplyEnvelopeDecl,
 	}
 }
