@@ -63,6 +63,7 @@ var cliCommandNamespaces = []cliNamespace{
 	{ID: "cli", Summary: "the CLI explaining itself: catalog, completion, version"},
 	{ID: "database", Summary: "database introspection, migration and desired schema"},
 	{ID: "deployment", Summary: "deployment runs, status and lifecycle"},
+	{ID: "dsl", Summary: "DSL surface reference: lower or read a DSL, decide and project"},
 	{ID: "external", Summary: "external contracts and candidates"},
 	{ID: "governance", Summary: "grants, change classification and consumer impact"},
 	{ID: "knowledge", Summary: "knowledge context, qualification and review"},
@@ -113,6 +114,7 @@ var cliCommandPlacements = map[string]cliCommandPlacement{
 	"dbcheck":                                {"database", "", "check"},
 	"decide":                                 {"rule", "", "decide"},
 	"decisions":                              {"rule", "", "list"},
+	"dsl":                                    {"dsl", "", "surface"},
 	"deployment-abort":                       {"deployment", "", "abort"},
 	"deployment-pause":                       {"deployment", "", "pause"},
 	"deployment-provider-plan":               {"deployment", "provider", "plan"},
@@ -228,7 +230,7 @@ var cliCommonVerbs = map[string]bool{
 	"query": true, "record": true, "reconcile": true, "recover": true,
 	"resolve": true, "resume": true, "retry": true, "review": true, "recheck": true,
 	"run": true, "search": true, "shell": true, "show": true, "simulate": true,
-	"start": true, "status": true, "suggest": true, "switch": true,
+	"start": true, "status": true, "suggest": true, "surface": true, "switch": true,
 	"trace": true, "validate": true, "verify": true, "version": true,
 	"view": true,
 }
@@ -279,6 +281,10 @@ func commandSystemCatalog() cliCommandSystem {
 	for _, record := range commandCatalog().Commands {
 		records[record.Name] = record
 	}
+	declarations := map[string]cliCommandDecl{}
+	for _, declaration := range allCommandDecls() {
+		declarations[declaration.Name] = declaration
+	}
 	entries := make([]cliCommandSystemEntry, 0, len(acceptedCommands))
 	for _, name := range acceptedCommands {
 		placement := cliCommandPlacements[name]
@@ -302,6 +308,17 @@ func commandSystemCatalog() cliCommandSystem {
 			entry.ArgumentDefaults = cloneStringMap(record.ArgumentDefaults)
 			entry.RepeatableFlags = append([]string(nil), record.RepeatableFlags...)
 			entry.WriteFlags = append([]string(nil), record.WriteFlags...)
+		} else if declaration, ok := declarations[name]; ok {
+			// An unadvertised command still has a declared grammar: its flags
+			// are part of the command system even though its output is not part
+			// of the v0 JSON contract.
+			entry.Effect = declaration.Effect
+			entry.RequiredFlags = append([]string(nil), declaration.SelfParsedRequiredFlags...)
+			entry.OptionalFlags = append([]string(nil), declaration.SelfParsedOptionalFlags...)
+			entry.RepeatableFlags = append([]string(nil), declaration.RepeatableFlags...)
+			entry.ArgumentValues = cloneStringSetMap(declaration.ArgumentValues)
+			entry.ArgumentType = cloneStringMap(declaration.ArgumentType)
+			entry.ArgumentDefaults = cloneStringMap(declaration.ArgumentDefaults)
 		}
 		entry.Subcommands = commandSystemSubcommands(name, records)
 		entries = append(entries, entry)
@@ -453,9 +470,6 @@ func completionWords() completionCandidates {
 			if len(entryValues) > 0 {
 				subValues[entry.Name] = entryValues
 			}
-			continue
-		}
-		if !entry.Advertised {
 			continue
 		}
 		var tokens []string

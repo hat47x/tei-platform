@@ -73,6 +73,55 @@ func TestCommandSystemCoversTheDispatchSurface(t *testing.T) {
 	}
 }
 
+// TestUnadvertisedCommandGrammarIsExposed fixes the P0-4 adoption: `tei dsl`
+// stays outside the v0 JSON contract but its declared grammar is in the command
+// catalogue, `commands -all` and the completion answer, so a consumer can
+// discover its flags without a second list.
+func TestUnadvertisedCommandGrammarIsExposed(t *testing.T) {
+	catalog := commandSystemCatalog()
+	var entry cliCommandSystemEntry
+	for _, candidate := range catalog.Commands {
+		if candidate.Name == "dsl" {
+			entry = candidate
+		}
+	}
+	if entry.Name == "" {
+		t.Fatal("dsl is absent from the command system")
+	}
+	if entry.Advertised {
+		t.Fatal("dsl must stay outside the read-only discovery catalogue")
+	}
+	if entry.Namespace != "dsl" || entry.Verb != "surface" {
+		t.Fatalf("dsl placement = %s/%s", entry.Namespace, entry.Verb)
+	}
+	for _, want := range []string{"file", "workspace", "script", "decide"} {
+		if !sliceContainsString(entry.RequiredFlags, want) && !sliceContainsString(entry.OptionalFlags, want) {
+			t.Errorf("dsl grammar omits -%s", want)
+		}
+	}
+	if !sliceContainsString(entry.RepeatableFlags, "-file") {
+		t.Errorf("dsl does not declare -file repeatable: %v", entry.RepeatableFlags)
+	}
+	// The v1 all-commands document carries the same flags.
+	var all cliAllCommandRecord
+	for _, record := range commandCatalogAll().Commands {
+		if record.Name == "dsl" {
+			all = record
+		}
+	}
+	if all.Name == "" || !sliceContainsString(all.OptionalFlags, "workspace") {
+		t.Fatalf("commands -all dsl record = %+v", all)
+	}
+	// The shell completion tables include the unadvertised grammar's flags.
+	bash := bashCompletion(completionWords())
+	if !strings.Contains(bash, "            dsl) flags=\"") {
+		t.Fatalf("bash does not complete dsl flags")
+	}
+	if got := cliops.Complete(commandSystemCatalog(), []string{"dsl"}, "-"); !sliceContainsString(got, "-workspace") {
+		t.Fatalf("cliops.Complete flags for dsl = %v", got)
+	}
+}
+
 // TestCommandSystemTypedOutputMatchesDiscovery keeps the catalogue's output
 // contract on the discovery records: an advertised command cannot claim one
 // effect or schemaVersion here and another in `tei commands`.
@@ -129,8 +178,8 @@ func TestCommandSystemTypedOutputMatchesDiscovery(t *testing.T) {
 			// parent; the parent entry is not advertised by design.
 			continue
 		}
-		if len(entry.Subcommands) == 0 && entry.Effect != "" {
-			t.Errorf("%q is not advertised but claims effect %q", name, entry.Effect)
+		if len(entry.Subcommands) == 0 && (entry.JSONContract != "" || entry.SchemaVersion != "") {
+			t.Errorf("%q is not advertised but claims a JSON contract (%q/%q)", name, entry.JSONContract, entry.SchemaVersion)
 		}
 	}
 }
