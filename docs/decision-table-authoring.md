@@ -486,10 +486,13 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 
 `undecided`・`no-match` は失敗ではなく判断の答えであり、`ok:true` の `result` に
 入ります。値を既定値で埋めないこと、答えを実行許可へ昇格させないことは、
-この表示とREADMEの両方で述べます。記録の日付・承認・範囲から事実を導く宣言は
-まだ無く、その入口の設計判断は
-[#8020](https://github.com/hat47x/tei-platform/issues/8020) と
-[PR #8114](https://github.com/hat47x/tei-platform/pull/8114) が持ちます。
+この表示とREADMEの両方で述べます。
+
+記録の日付・承認・範囲から事実を導く宣言は、次の §13.7 の `derives` として
+**実装されています**。宣言した真偽値の入力は既存規則の三値評価から導かれ、
+`tei decide -record` が記録から答えます。ただし **宣言が実際に評価した規則の範囲まで
+返すこと**は残件で、[#8141](https://github.com/hat47x/tei-platform/issues/8141) が
+扱います（このページの答えは、宣言された導出がどの規則まで評価したかを述べません）。
 実DBの行から事実を導く経路は `tei view -environment` です。
 
 ### 13.7 事実の導出を宣言する（`derives`）
@@ -515,7 +518,7 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
   実DBの行から導く経路は `tei view -environment` です。
 
-### 13.7 順序つきの決定を試す
+### 13.8 順序つきの決定を試す
 
 決定どうしに順序がある形も、同じ通しで試せます。**先の決定が答えた値を、後の決定が入力として受け取る**形です。二枚の表と、二つの演算子を用意します。
 
@@ -583,7 +586,7 @@ sales.final_rate	undecided (not read: band)
 
 **下の出力は実物の `tei` で走らせた結果です。**
 
-### 13.8 順序つきの通しで分かること
+### 13.9 順序つきの通しで分かること
 
 | 確かめたこと | どこで分かるか |
 | --- | --- |
@@ -594,7 +597,7 @@ sales.final_rate	undecided (not read: band)
 
 **下の出力は実物の `tei` で走らせた結果です。** 順序の意味（表の `after ... takes`）・実DBの行への適用・環になったときの指摘は、§6・§8.6・§10 に載っています。
 
-### 13.9 記録から導いて答える（`tei decide -record`）
+### 13.10 記録から導いて答える（`tei decide -record`）
 
 決定表のmarkに `derives`（§13.7）で導出を宣言した真偽値入力は、`-values` の代わりに
 **一つの記録**から導けます。例えば `record.json` に次の合成記録を用意します。
@@ -644,7 +647,7 @@ tei decide -workspace examples/regulation-governance \
 - 答えは判断であり実行許可ではない（`authorityLimits`、§13.6）。呼出し側から渡された
   記録の真正性・最新性・完全性は保証しません。
 
-### 13.10 評価時点を運ぶ属性（#8221・Owner判断D）
+### 13.11 評価時点を運ぶ属性（#8221・Owner判断D）
 
 期間の内外のように「いま」を要する事実は、**評価時点を運ぶ非永続の属性**を Data に
 宣言し（persistence の列を持たない）、記録の属性として渡します。新しいフラグ・
