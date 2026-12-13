@@ -171,10 +171,15 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	case ":rows-absent":
 		return s.rowsAbsent(fields)
 	case ":load":
-		if len(fields) != 2 {
-			return ShellError, fmt.Errorf(":load takes one source file")
+		if len(fields) < 2 {
+			return ShellError, fmt.Errorf(":load takes one or more source files")
 		}
-		return s.load(fields[1])
+		for _, path := range fields[1:] {
+			if code, err := s.load(path); err != nil || code != ShellOK {
+				return code, err
+			}
+		}
+		return ShellOK, nil
 	case ":show":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace, examples")
