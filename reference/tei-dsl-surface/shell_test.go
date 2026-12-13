@@ -2309,6 +2309,38 @@ func TestShellExamplesShowTypedRows(t *testing.T) {
 	}
 }
 
+// For product-loaded examples rows= and typed= count the same table, so the
+// displayed row count is not inflated by carrying both forms.
+func TestShellExamplesTypedRowsCount(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	lines := 0
+	for _, line := range strings.Split(out.String(), "\n") {
+		if !strings.HasPrefix(line, "example data=") {
+			continue
+		}
+		lines++
+		for _, want := range []string{"rows=2", "expectations=2", "typed=2"} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("line %q missing %q", line, want)
+			}
+		}
+	}
+	if lines != 2 {
+		t.Fatalf("tables = %d", lines)
+	}
+	if !strings.Contains(out.String(), "example-total tables=2 rows=4 expectations=4") {
+		t.Fatalf("total missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
