@@ -383,10 +383,21 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s selects implementation %s, which this reference does not provide", d.OperatorID, implID)}}}
 	}
 	cols := map[string][]RowReading{}
-	for _, in := range d.Inputs {
+	for index, in := range d.Inputs {
 		decl := operatorInputByName(op, in.Name)
 		if in.Constant != nil {
-			return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_SCOPE_BINDING", Message: fmt.Sprintf("rule %s binds input %s to a constant; a constant belongs to no record, so a row-scoped input cannot be asked of it", d.Rule.ID, in.Name)}}}
+			// A constant states one value for the whole relation. It is written
+			// into every row, so every input of one rule is one row long.
+			value := *in.Constant
+			if dg := checkValueKind(decl.Type, value, in.Name); dg != nil {
+				return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+			}
+			readings := make([]RowReading, 0, len(rows))
+			for i := range rows {
+				readings = append(readings, RowReading{State: RowPresent, Value: value, Index: i})
+			}
+			cols[in.Name] = readings
+			continue
 		}
 		readings := make([]RowReading, 0, len(rows))
 		for i, row := range rows {
@@ -395,8 +406,12 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 			case !present:
 				readings = append(readings, RowReading{State: RowUnread, Index: i})
 			case read.IsAbsent():
+				// The subject (first input) may state its mapping on the
+				// declaration; every later input must state it on its own
+				// assignment. A mapping is a name the rule may ask for, not a
+				// default every rule of the operator reads.
 				mapping := in.AbsentAs
-				if mapping == "" {
+				if index == 0 && mapping == "" {
 					mapping = decl.AbsentAs
 				}
 				if mapped, ok := mapAbsent(mapping); ok {
