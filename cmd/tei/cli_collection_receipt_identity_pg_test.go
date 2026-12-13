@@ -417,6 +417,32 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	if linesOf(9501) != 3 {
 		t.Fatalf("after the diff parent 9501 has %d lines, want 3 (A, B and D)", linesOf(9501))
 	}
+	// The rows themselves: A carries the changed values, B is unchanged, C is
+	// gone and D is present. Counting rows alone does not say which write path
+	// produced them.
+	for _, changed := range []struct {
+		lineID   int64
+		quantity string
+	}{
+		{7501, "9"},
+		{7502, "2"},
+	} {
+		var quantity string
+		if err := reader.QueryRowContext(ctx, `select quantity::text from public.xtea_a5_order_lines where order_line_id = $1`, changed.lineID).Scan(&quantity); err != nil {
+			t.Fatalf("read line %d: %v", changed.lineID, err)
+		}
+		if quantity != changed.quantity {
+			t.Fatalf("line %d quantity=%q, want %q", changed.lineID, quantity, changed.quantity)
+		}
+	}
+	var gone int
+	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_order_lines where order_line_id = 7503`).Scan(&gone); err != nil || gone != 0 {
+		t.Fatalf("C (7503) survived the replacement: count=%d err=%v", gone, err)
+	}
+	var added int
+	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_order_lines where order_line_id = 7504`).Scan(&added); err != nil || added != 1 {
+		t.Fatalf("D (7504) is absent after the replacement: count=%d err=%v", added, err)
+	}
 	var grandchild int
 	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_grandchild where order_line_id = 7501`).Scan(&grandchild); err != nil {
 		t.Fatalf("read A's grandchild: %v", err)
