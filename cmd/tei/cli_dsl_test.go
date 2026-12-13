@@ -74,6 +74,31 @@ func TestDslUsageListsJSONFlag(t *testing.T) {
 	}
 }
 
+// D1's envelope (tei.cli.dsl/v0) is a proposal, not an implementation: the
+// existing -json decision stays a bare object until the Owner chooses D1-B.
+func TestDslDecideJSONStaysBareUntilD1(t *testing.T) {
+	out := &bytes.Buffer{}
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "sales.demo.dsl"),
+		"-rows", filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "rows.json"),
+		"-decide", "sales.order_line.quantity_positive",
+		"-json",
+	}, out)
+	if err != nil || code != 1 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	var decision map[string]any
+	if err := json.Unmarshal(out.Bytes(), &decision); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	if _, enveloped := decision["schema"]; enveloped {
+		t.Fatalf("the D1 envelope was implemented without the Owner decision: %s", out.String())
+	}
+	if decision["rule"] != "sales.order_line.quantity_positive" || decision["state"] != "not-satisfied" {
+		t.Fatalf("decision = %v", decision)
+	}
+}
+
 func TestDslCommandDecideJSON(t *testing.T) {
 	out := &bytes.Buffer{}
 	code, err := runDslCommand([]string{
