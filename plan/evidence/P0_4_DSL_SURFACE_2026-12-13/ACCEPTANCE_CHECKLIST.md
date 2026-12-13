@@ -47,7 +47,7 @@
 
 1. `:show operators`の`refutes/confirms`理由表示。
 2. 行集合JSONの`coverage`省略時の既定明示（loaderのComplete表示）。
-3. `:decide`の複数rule同時指定。
+3. `:digest rows`（読み込み済み行集合のdigest）。
 
 ## 何を主張しないか
 
