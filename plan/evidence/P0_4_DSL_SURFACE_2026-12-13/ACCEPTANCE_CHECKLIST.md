@@ -45,7 +45,7 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. `:digest examples`の表ごとのdigest分離テスト。
+1. `:digest examples`の複数表構成の独立Expected。
 2. `:digest examples`の表ごとのdigest分離テスト。
 3. `ReadDataTables`がrelation付きDataを拒否する診断（現状は表parserがrelationを作らないため到達不能）。
 
