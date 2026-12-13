@@ -38,10 +38,13 @@ func TestEmptyStringGuardsAreDeclaredFlags(t *testing.T) {
 		t.Fatal("no empty-string guards were compared; the check would be vacuous")
 	}
 	for command, want := range map[string][]string{
-		"trace":    {"mode", "direction", "expected-fingerprint", "scope", "subject-kind", "subject-id"},
-		"inspect":  {"subject-kind", "subject-id", "expected-fingerprint"},
-		"graph":    {"figure", "graph-op", "direction", "subject-kind", "subject-id"},
-		"validate": {},
+		"trace":                {"mode", "direction", "expected-fingerprint", "scope", "subject-kind", "subject-id"},
+		"inspect":              {"subject-kind", "subject-id", "expected-fingerprint"},
+		"graph":                {"figure", "graph-op", "direction", "subject-kind", "subject-id"},
+		"model catalog":        {"namespace"},
+		"model locate":         {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
+		"model document-draft": {"workspace", "subject-kind", "subject-id", "relation-id", "document-kind", "application"},
+		"validate":             {},
 	} {
 		for _, flag := range want {
 			if !emptyStringGuardedFlags[command][flag] {

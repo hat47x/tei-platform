@@ -339,6 +339,8 @@ var (
 		Output:        "json",
 		SchemaVersion: "tei.cli.model/v0",
 		JSONContract:  "enveloped",
+
+		EmptyStringGuards: []string{"namespace"},
 	}
 
 	modelOverviewCommandDecl = cliCommandDecl{
@@ -349,6 +351,8 @@ var (
 		Output:        "json",
 		SchemaVersion: "tei.cli.model-overview/v0",
 		JSONContract:  "enveloped",
+
+		EmptyStringGuards: []string{"workspace", "expected-fingerprint"},
 	}
 
 	modelLocateCommandDecl = cliCommandDecl{
@@ -359,6 +363,8 @@ var (
 		Output:        "json",
 		SchemaVersion: "tei.cli.model-locate/v0",
 		JSONContract:  "enveloped",
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	}
 
 	modelSearchCommandDecl = cliCommandDecl{
@@ -371,6 +377,8 @@ var (
 		JSONContract:   "enveloped",
 		ArgumentValues: valueSets("model search"),
 		ArgumentType:   valueTypes("model search"),
+
+		EmptyStringGuards: []string{"workspace", "term", "kind"},
 	}
 
 	modelDocumentDraftCommandDecl = cliCommandDecl{
@@ -382,6 +390,8 @@ var (
 		SchemaVersion:   "tei.cli.model-document-draft/v0",
 		JSONContract:    "enveloped",
 		RepeatableFlags: []string{"-section"},
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "relation-id", "document-kind", "application"},
 	}
 
 	modelDocumentReconcileCommandDecl = cliCommandDecl{
@@ -391,6 +401,8 @@ var (
 		Output:        "json",
 		SchemaVersion: "tei.cli.model-document-reconcile/v0",
 		JSONContract:  "enveloped",
+
+		EmptyStringGuards: []string{"workspace", "draft"},
 	}
 
 	inspectCommandDecl = cliCommandDecl{
