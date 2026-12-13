@@ -259,5 +259,6 @@ func TestGeneratedScreenFormSubmitsInARealBrowser(t *testing.T) {
 	}
 
 	t.Logf("U8 observed in a real browser: the generated form was filled and submitted, the answer " +
-		"the page showed was committed then replayed, and the receipt count did not move")
+		"the page showed was committed then replayed; after a concurrent writer changed the set, a stale " +
+		"digest was refused as the declared conflict without changing rows or receipts")
 }
