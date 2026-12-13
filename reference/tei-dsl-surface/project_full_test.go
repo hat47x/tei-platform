@@ -58,6 +58,23 @@ func TestOneConceptFixtureProjectsIntoAProductWorkspace(t *testing.T) {
 	}
 }
 
+// The checked-in workspace fixture is the projection the CLI reads; this test
+// keeps it loadable and decidable without regenerating it on the fly.
+func TestOneConceptWorkspaceFixtureDecidesSatisfied(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("fixtures", "workspace-one-concept"), "demo")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "one-concept.rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	got, err := w.Decide("demo.pair.qty_positive", rows)
+	if err != nil || got.State != StateSatisfied {
+		t.Fatalf("decide: %+v %v", got, err)
+	}
+}
+
 func TestFullDslSourceProjectsIntoAProductWorkspace(t *testing.T) {
 	w := lowerFiles(t,
 		filepath.Join("fixtures", "sales.order.dsl"),

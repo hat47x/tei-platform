@@ -1,0 +1,15 @@
+namespace demo
+
+type Code from std.text
+  values {"A" "B"}
+
+data Pair {
+  attribute id type demo.code
+  attribute qty type std.decimal
+}
+
+data Line {
+  attribute line_id type std.integer
+  relation pair to demo.pair one
+    key line_id -> id
+}
