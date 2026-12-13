@@ -328,11 +328,23 @@ func TestAVerifiedModuleGraphIsRecorded(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.sum"), repoGoSum(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("the go command is not available")
+	}
+	binaryPath := filepath.Join(dir, "app")
+	build := exec.Command(goExe, "build", "-trimpath", "-o", binaryPath, ".")
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Skipf("this checkout's module cache cannot build the test application: %v\n%s", err, out)
+	}
 	closure, err := buildclosure.Observe(buildclosure.Options{
 		Dir:           dir,
 		Target:        record.TargetPin{Language: "go", Package: "main"},
 		Sources:       []record.FileContent{{Path: "main.go", Content: []byte(reader)}},
 		Toolchain:     toolchain(t),
+		Binary:        binaryPath,
 		VerifyModules: true,
 	})
 	if err != nil {
@@ -350,8 +362,17 @@ func TestAVerifiedModuleGraphIsRecorded(t *testing.T) {
 	if len(closure.Modules) == 0 {
 		t.Fatal("the closure names no verified module")
 	}
-	if closure.ModuleVerification == "" {
-		t.Fatal("the closure does not say how the graph was verified")
+	if !strings.Contains(closure.ModuleVerification, "executable build info") {
+		t.Fatalf("the closure does not say the executable's build info was verified: %q", closure.ModuleVerification)
+	}
+	foundPGX := false
+	for _, module := range closure.Modules {
+		if module.Path == "github.com/jackc/pgx/v5" {
+			foundPGX = true
+		}
+	}
+	if !foundPGX {
+		t.Fatalf("the verified modules do not name pgx: %+v", closure.Modules)
 	}
 	for _, module := range closure.Modules {
 		if module.Path == "" || module.Version == "" || (module.Sum == "" && module.GoMod == "") {
