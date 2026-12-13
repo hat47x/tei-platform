@@ -528,6 +528,33 @@ tei plugin-plan -workspace <作業領域> -environment development \
 
 入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)に定めています。
 
+### 自分の信頼集合と失効一覧を、正準文書として作る（2026-12-14）
+
+`-trusted-keys`／`-revocations` に渡す文書は**正準形**（コンパクトJSON＋末尾1改行）であることが要求されます。**人がエディタで書いた整形式JSONは拒否されます**——同じ中身でも形が違えば使えない、というのが正準性の規約です（私は main で実測しました: 同じ1組を整形式で渡すと `TRUST_DIRECTORY_NOT_CANONICAL`、正準形で渡すと `keyBinding.status:"bound"`）。
+
+そのため、**道具が正準形を作ります**。
+
+```bash
+# 鍵台帳: 既存の正準台帳（-from は任意）に、Publisher と鍵の組を足す
+tei plugin-trust-directory \
+  -entry publisher.example=<64桁のhex公開鍵> \
+  -out <台帳JSONの書き先>
+# 既にある台帳を育てる
+tei plugin-trust-directory -from <既存の台帳> -entry <組> -out <新しい台帳>
+
+# 失効一覧: 既存の正準一覧（-from は任意）に、失効した鍵を足す
+tei plugin-revocation-list -revoked-key <64桁のhex公開鍵> -out <一覧JSONの書き先>
+tei plugin-revocation-list -revoked-key publisher.example=<hex公開鍵> -out <一覧>
+```
+
+- **書く前に、製品の読みで受理されることを確かめます。** 製品の読みが拒否する文書を製品が作りません
+- **既にある組・鍵は拒否されます。** 黙って重複を解消すると、呼び手が「一つ足した」のか「二つ足した」のか読めなくなります
+- **既存のファイルは置き換えません。** 台帳・一覧は利用者が他の入口へ渡す配布物であり、黙って替えると、その写しを根拠にした記録が指す中身が変わります
+- `-added-at`／`-revoked-at`（RFC3339）は任意で、省略時は現在UTCです。**記録であり、検査ではありません**
+- **道具は信頼を決めません。** 記録するのは呼び手の主張であり、`notEstablished[]` に `publisher-key-binding`・`revocation`／`revocation-freshness`・`trust-directory`・`install-or-enable` が並びます
+
+**私は main で実測しました**: 道具が作った台帳を `-trusted-keys` に渡すと `bound`、道具が作った失効一覧を `-revocations` に渡すと `signature.status:"refused"` になりました——**作った文書がそのまま下流で効きます**。
+
 
 ### 段を一度に確かめる（適合性レポート）
 
