@@ -578,6 +578,8 @@ go run ./cmd/tei-dsl-shell \
 `:show types`はtype宣言のkind/underlyingと**underlying連鎖**
 （`sales.alias->sales.base->std.text`）を表示する。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
+`:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**を表示する。JSONの
+`null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。
 `:digest [namespace|roles|examples|all]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、allは三つを含む。対象を省略するとnamespace。
 `:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
