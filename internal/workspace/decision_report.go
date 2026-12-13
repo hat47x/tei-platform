@@ -62,7 +62,10 @@ func decisionHitPolicyWords(policy syntax.DecisionHitPolicy) string {
 // a ring whose answer cannot be decided from the tables alone.
 func DecisionReportHeader(table DecisionTable) string {
 	var page strings.Builder
-	fmt.Fprintf(&page, "# %s\n\n", MarkdownReportText(string(table.Operator)))
+	// The operator name is a canonical id (namespace.name): it is written as the
+	// table states it. Escaping it would change the page a reader already
+	// shares, for a value that cannot carry Markdown metacharacters.
+	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
 	fmt.Fprintf(&page, "- 定義: %s\n", MarkdownReportCode(table.File))
 	// The policy is described in the reader's words, and the words must match
 	// the policy the table states (§71). A page that said "exactly one row
