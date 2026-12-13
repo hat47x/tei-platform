@@ -2136,6 +2136,28 @@ func TestShellRulesShowSource(t *testing.T) {
 	}
 }
 
+// Every PASS row in the checklist names the test that supports it; an empty
+// PASS claim would otherwise look like progress.
+func TestAcceptanceChecklistPassRowsNameATest(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "plan", "evidence", "P0_4_DSL_SURFACE_2026-12-13", "ACCEPTANCE_CHECKLIST.md"))
+	if err != nil {
+		t.Fatalf("read checklist: %v", err)
+	}
+	pass := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.Contains(line, "| PASS |") {
+			continue
+		}
+		pass++
+		if !strings.Contains(line, "Test") {
+			t.Fatalf("PASS row names no test: %s", line)
+		}
+	}
+	if pass < 15 {
+		t.Fatalf("PASS rows = %d; the checklist is thinner than the verified claims", pass)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

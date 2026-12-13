@@ -8,6 +8,8 @@
 
 ## 統合面
 
+記録時点のreference testは**302 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
 | Semantic Namespace候補へのlowering | PASS | 型・Data・Relation・Operator・Rule・Mapping・Role | `TestLoweredRulesMatchTheProductWorkspaceLoader` |
@@ -45,9 +47,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. `:digest examples`の複数表構成の独立Expected。
-2. `:digest examples`の表ごとのdigest分離テスト。
-3. `ReadDataTables`がrelation付きDataを拒否する診断（現状は表parserがrelationを作らないため到達不能）。
+1. `:digest namespace`のtypes/operators件数の独立Expected。
+2. `:show implementations`の選択済み/未選択の全表Expected。
+3. `:show types`のvalues複数型の全表Expected。
 
 ## 何を主張しないか
 
