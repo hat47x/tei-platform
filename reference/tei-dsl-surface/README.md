@@ -56,7 +56,7 @@
 | グループごとの集約 | `for each <attribute>`／`group-by` | `expected.groups.json` |
 | 平均・最小・最大・distinct | `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most` | `expected.aggregates2.json` |
 | 製品grammarへの射影 | `ProjectNativeTEI`（Type/Data/Relation）＋`ProjectMarkdown`（Operator/Rule）。製品Loaderでnamespace全体が一致 | `project_test.go`, `project_full_test.go` |
-| 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go` |
+| 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、製品manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -243,6 +243,12 @@ implement sales.amount_limit use tei.number.every_at_most
   で確認する。参照実装の集合はReference内で固定であり、選択は受理・実行権限・Provider選択ではない。
 - 本Reference固有の集約実装（`tei.number.sum-at-most`等）は製品builtinに存在しないため、
   選択しても製品側では`UNAVAILABLE`になる（同じ境界の反対側の事実）。
+- 製品Workspace manifestの選択（`Result.OperatorImplementations`）は`implement`宣言として
+  そのまま表せる。`TestManifestSelectionsAreRepresentableInTheDSL` が、manifestの6組と
+  DSLへ書き込んだ選択のmapが一致することを確認する。
+- 選択された実装をプログラムが持たない場合は、行が0件でも`E_NO_IMPLEMENTATION`で拒否する
+  （実装の欠落はプログラムの性質であり、関係の性質ではない）。未宣言operatorへの選択は
+  `E_IMPLEMENT_OPERATOR`。
 
 ## 製品grammarへの射影（round-trip）
 
@@ -406,6 +412,8 @@ go run ./cmd/tei-dsl-shell \
   無く、Markdown射影を拒否する。
 - 参照実装の集合は固定（`rowReferenceOperators`／`referenceOperators`）であり、製品Providerの
   選択・実装登録・実行権限へは接続しない。`implement`は選択の宣言面だけを示す。
+- 製品manifestの選択は**読み込まない**。manifest→DSLの表現可能性と語彙の照合までであり、
+  Workspace manifestを本Surfaceが解釈する経路はない。
 - 製品Workspace Loaderとの同値は `testdata/model-test-cases` の3 fixtureに限定される。
   他Workspace・他Language・native `.tei` の全宣言へ一般化した同値は示していない。
 - 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）
