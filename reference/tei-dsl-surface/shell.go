@@ -10,6 +10,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"tei/internal/semantic"
 )
 
 // Shell is a read-only command surface over one lowered Workspace. It accepts
@@ -111,7 +113,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|data|types|mappings|namespace, :rows [file], :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :rows [file], :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -121,7 +123,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return s.rows(fields)
 	case ":show":
 		if len(fields) != 2 {
-			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, data, types, mappings, namespace")
+			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace")
 		}
 		return s.show(fields[1])
 	case ":decide":
@@ -212,6 +214,18 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			}
 			fmt.Fprintf(s.Out, "operator %s inputs=%s refutes=%t confirms=%t\n",
 				op.ID, strings.Join(parts, ","), op.RefutesOnSomeRows, op.ConfirmsOnSomeRows)
+		}
+		return ShellOK, nil
+	case "implementations":
+		ops := make([]semantic.Operator, len(s.Workspace.Namespace.Operators))
+		copy(ops, s.Workspace.Namespace.Operators)
+		sort.SliceStable(ops, func(i, j int) bool { return ops[i].ID < ops[j].ID })
+		for _, op := range ops {
+			if impl, ok := s.Workspace.Implementations[string(op.ID)]; ok {
+				fmt.Fprintf(s.Out, "implement %s use %s\n", op.ID, impl)
+				continue
+			}
+			fmt.Fprintf(s.Out, "operator %s unselected\n", op.ID)
 		}
 		return ShellOK, nil
 	case "data":
