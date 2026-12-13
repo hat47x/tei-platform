@@ -49,7 +49,11 @@ func runShellCommand(args []string, out io.Writer, errOut io.Writer) (int, error
 	}
 	context := shellContext{workspace: *workspace, application: *application}
 
-	var lines []shellLine
+	executed := make([]string, 0, 64)
+	firstFailure := 0
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	source := "stdin"
 	if *script != "" {
 		file, err := os.Open(*script)
 		if err != nil {
@@ -57,26 +61,43 @@ func runShellCommand(args []string, out io.Writer, errOut io.Writer) (int, error
 			return 2, nil
 		}
 		defer file.Close()
-		lines, err = readShellLines(file)
-		if err != nil {
-			fmt.Fprintf(errOut, "shell: %v\n", err)
-			return 2, nil
-		}
-	} else {
-		var err error
-		lines, err = readShellLines(os.Stdin)
-		if err != nil {
-			fmt.Fprintf(errOut, "shell: %v\n", err)
-			return 2, nil
-		}
+		scanner = bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		source = *script
 	}
-
-	executed := make([]string, 0, len(lines))
-	firstFailure := 0
-	for _, line := range lines {
-		canonical, rest, err := shellResolveLine(line.args)
+	// An interactive terminal gets a prompt; piped input and -script do not, so
+	// a batch run has no shell-specific noise on stdout.
+	interactive := *script == "" && isTerminalInput(os.Stdin)
+	number := 0
+	for {
+		if interactive {
+			fmt.Fprint(errOut, "tei> ")
+		}
+		if !scanner.Scan() {
+			break
+		}
+		number++
+		raw := strings.TrimSpace(scanner.Text())
+		if raw == "" {
+			continue
+		}
+		args, err := shellSplit(raw)
 		if err != nil {
-			fmt.Fprintf(errOut, "%s:%d: %v\n", line.source, line.number, err)
+			fmt.Fprintf(errOut, "%s:%d: %v\n", source, number, err)
+			if firstFailure == 0 {
+				firstFailure = 2
+			}
+			continue
+		}
+		if len(args) > 0 && args[0] == "tei" {
+			args = args[1:]
+		}
+		if len(args) == 0 {
+			continue
+		}
+		canonical, rest, err := shellResolveLine(args)
+		if err != nil {
+			fmt.Fprintf(errOut, "%s:%d: %v\n", source, number, err)
 			if firstFailure == 0 {
 				firstFailure = 2
 			}
@@ -97,6 +118,10 @@ func runShellCommand(args []string, out io.Writer, errOut io.Writer) (int, error
 			}
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(errOut, "shell: %v\n", err)
+		return 2, nil
+	}
 	if *history != "" {
 		if err := writeShellHistory(*history, executed); err != nil {
 			fmt.Fprintf(errOut, "shell: write history: %v\n", err)
@@ -104,6 +129,13 @@ func runShellCommand(args []string, out io.Writer, errOut io.Writer) (int, error
 		}
 	}
 	return firstFailure, nil
+}
+
+// isTerminalInput reports whether the shell is attached to a terminal, so the
+// prompt is shown to a person and not to a pipeline.
+func isTerminalInput(file *os.File) bool {
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // shellFlagSet isolates the shell's own flags from the shared FlagSet; the
@@ -226,41 +258,6 @@ func runShellChild(canonical string, args []string, out io.Writer, errOut io.Wri
 		return 2, err
 	}
 	return 0, nil
-}
-
-type shellLine struct {
-	source string
-	number int
-	args   []string
-}
-
-func readShellLines(reader io.Reader) ([]shellLine, error) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	var lines []shellLine
-	number := 0
-	for scanner.Scan() {
-		number++
-		raw := strings.TrimSpace(scanner.Text())
-		if raw == "" {
-			continue
-		}
-		args, err := shellSplit(raw)
-		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", number, err)
-		}
-		if len(args) > 0 && args[0] == "tei" {
-			args = args[1:]
-		}
-		if len(args) == 0 {
-			continue
-		}
-		lines = append(lines, shellLine{source: "shell", number: number, args: args})
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	return lines, nil
 }
 
 // shellSplit tokenises one line without inventing syntax of its own: spaces
