@@ -160,6 +160,89 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 	"stock.at_most_limit": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return numberEveryFold(cols, "value", "limit", "stock.at_most_limit")
 	},
+	"tei.number.sum_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return sumAtMost(cols, "amount", "tei.number.sum_at_most")
+	},
+	"sales.sum_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return sumAtMost(cols, "amount", "sales.sum_at_most")
+	},
+	"tei.number.count_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return countAtMost(cols, "value", "limit", "tei.number.count_at_most")
+	},
+}
+
+// commonLimit reads the one limit the relation states. Each row's limit is
+// read from the same relation, so limits that differ are a declaration error
+// rather than an answer about one of the rows.
+func commonLimit(limits []RowReading) (float64, bool, string, *Diagnostic) {
+	for i, l := range limits {
+		if l.State != RowPresent {
+			return 0, false, rowReason(l, l, i), nil
+		}
+		if l.Value.Kind != ValueNumber {
+			bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("the limit at row %d is not a number", i+1)}
+			return 0, false, "", &bad
+		}
+		if i > 0 && l.Value.Number != limits[0].Value.Number {
+			bad := Diagnostic{Code: "E_OPERATION", Message: fmt.Sprintf("the rows state different limits (%g and %g); a row-scoped aggregate compares against one limit", limits[0].Value.Number, l.Value.Number)}
+			return 0, false, "", &bad
+		}
+	}
+	return limits[0].Value.Number, true, "", nil
+}
+
+// sumAtMost sums the amounts of the rows and compares the total with the
+// relation's limit. An absent amount with an explicit `absent as zero` mapping
+// is a zero in the sum; without a mapping the total is not known.
+func sumAtMost(cols map[string][]RowReading, amountName, operator string) (Tri, string, *Diagnostic) {
+	amounts, limits, dg := pairedColumns(cols, amountName, "limit")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	limit, known, reason, dg := commonLimit(limits)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if !known {
+		return TriMaybe, reason, nil
+	}
+	sum := 0.0
+	for i, a := range amounts {
+		if a.State != RowPresent {
+			// An amount nobody could read leaves the total unknown. It is not
+			// zero: zero is a value the record stated or the mapping declared.
+			return TriMaybe, rowReason(a, a, i), nil
+		}
+		if a.Value.Kind != ValueNumber {
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s reads numbers at row %d", operator, i+1)}
+		}
+		sum += a.Value.Number
+	}
+	if sum > limit {
+		return TriNo, "", nil
+	}
+	return TriYes, "", nil
+}
+
+// countAtMost counts the rows that were read. A count over a partly read
+// relation is a lower bound: exceeding the limit refutes, but staying under it
+// is settled only by Coverage or by the declaration's policy.
+func countAtMost(cols map[string][]RowReading, valueName, limitName, operator string) (Tri, string, *Diagnostic) {
+	values, limits, dg := pairedColumns(cols, valueName, limitName)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	limit, known, reason, dg := commonLimit(limits)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if !known {
+		return TriMaybe, reason, nil
+	}
+	if float64(len(values)) > limit {
+		return TriNo, "", nil
+	}
+	return TriYes, "", nil
 }
 
 func numberEveryFold(cols map[string][]RowReading, name, limitName, operator string) (Tri, string, *Diagnostic) {
