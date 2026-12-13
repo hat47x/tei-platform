@@ -617,9 +617,9 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 （`TestShellShowsTypesInDeclarationOrder`・`TestShellTypeChainsMatchIndependentExpected`が
 全typeのchain表を独立Expectedで照合）。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
-`:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**form**（array／
-coverage／csv）を表示する（`TestShellRowsSummaryMatchesIndependentExpected`が独立Expected）。
-JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。
+`:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**unreadセル数**・
+**form**（array／coverage／csv）を表示する（`TestShellRowsSummaryMatchesIndependentExpected`・
+`TestShellRowsSummaryUnreadCount`）。JSONの`null`は欠落、`{"unread": true}`は未読として区別する。
 未読はJSONセル`{"unread": true}`で明示でき、その列は`unread`として数え、判定では
 `value-not-read-at-row-N`のundecidedになる（`TestRowScopedExplicitUnreadIsUndecided`）。`:rows-add <file>` は行集合を既存の`Rows`へ**追加**する。既に読み込み済みのDataを含む場合は
 置き換えず拒否する（`TestShellRowsAddMergesWithoutReplacing`）。

@@ -362,15 +362,18 @@ func (s *Shell) rows(fields []string) (ShellExit, error) {
 		sort.Strings(ids)
 		for _, id := range ids {
 			set := s.Rows[id]
-			absent := 0
+			absent, unread := 0, 0
 			for _, row := range set.Rows {
 				for _, value := range row {
-					if value.IsAbsent() {
+					switch {
+					case value.IsAbsent():
 						absent++
+					case value.IsUnread():
+						unread++
 					}
 				}
 			}
-			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d form=%s\n", id, len(set.Rows), set.Coverage, absent, set.Form)
+			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d unread=%d form=%s\n", id, len(set.Rows), set.Coverage, absent, unread, set.Form)
 		}
 		return ShellOK, nil
 	case 2:
