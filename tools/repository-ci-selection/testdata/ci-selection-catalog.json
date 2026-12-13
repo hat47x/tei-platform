@@ -342,11 +342,14 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$",
       "tests": [
+        "TestEveryFigureAndLayoutPlacesTheRealWorkspace",
         "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
         "TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen",
         "TestTheInstantRowsInRealPostgresReachTheRealScreen",
+        "TestTheLossCensusOverTheRealWorkspace",
+        "TestTheNotReachedCodesNameWhereTheyAreExercised",
         "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
         "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
         "TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout",
@@ -486,11 +489,12 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
+      "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestAnInstructionOnlyEditIsADifferentVersion|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
       "tests": [
         "TestADeclarationEditedAfterItRanIsRefusedAsDivergence",
         "TestAFailedDeclarationRecordsNothing",
         "TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice",
+        "TestAnInstructionOnlyEditIsADifferentVersion",
         "TestConnectionTargetSelectsBeforeReadingSecrets",
         "TestConnectionTargetSiblingInstances",
         "TestDatabaseReconcileReadsTheRecordFromTheDatabase",
@@ -734,8 +738,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$",
+      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestAnInstructionStepAppliesAlongsideSchema$",
       "tests": [
+        "TestAnInstructionStepAppliesAlongsideSchema",
         "TestApplyDataStepsBackfillsAndVerifiesRealRows",
         "TestApplyDataStepsStopsOnRealExecutionError",
         "TestApplyDataStepsVerifyFailureOnRealRows",

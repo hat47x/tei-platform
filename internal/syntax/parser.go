@@ -1020,8 +1020,23 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 				stepDeclarations = &declared
 			}
 			m.Steps = append(m.Steps, migration.Step{Kind: kind, SQL: &migration.SQLStep{Provider: provider, Source: strings.TrimSpace(body)}, Description: description, Declarations: stepDeclarations})
+		case "instruction":
+			// An instruction is prose a caller must act on, not SQL this
+			// boundary runs. The declaration carries it in a raw block so a
+			// plan's trailing "re-introspect and compare" step survives the
+			// round trip instead of being dropped on the way out.
+			_, _ = p.next()
+			if _, err := p.expect(TokenLBrace); err != nil {
+				return m, err
+			}
+			body, _, err := p.lx.ReadRawBlock()
+			if err != nil {
+				return m, err
+			}
+			p.peeked = nil
+			m.Steps = append(m.Steps, migration.Step{Kind: migration.StepInstruction, Description: strings.TrimSpace(body)})
 		default:
-			return m, p.errAt(t, "expected database, parent, recovery, schema, data, or verify")
+			return m, p.errAt(t, "expected database, parent, recovery, schema, data, verify, or instruction")
 		}
 	}
 	return m, p.expectEOF()

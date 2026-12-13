@@ -62,8 +62,9 @@ extern "C" {
  *
  * A no-overlap rule reads the row's period: start_day and end_day are its day
  * index (days since the epoch, the convention tei_overlap_date.day uses), with
- * the states saying whether the message carried the value at all. The rule in
- * this bundle does not group, so no group value is carried.
+ * the states saying whether the message carried the value at all. A rule that
+ * groups its rows also reads the row's group value, so the group fields are
+ * carried always and ignored by a rule that does not group.
  */
 typedef struct {
     tei_value_state key_state;
@@ -73,6 +74,11 @@ typedef struct {
     int32_t start_day;
     tei_value_state end_state;
     int32_t end_day;
+    /* The group value, read only by a rule that groups its rows. The standard
+       part ignores it when the rule does not group, so a node that carries
+       both kinds of rule fills it always and is never wrong. */
+    tei_value_state group_state;
+    const char *group_text;
 } tei_ros2_relation_row;
 
 /* The accumulated relation, plus what the node says about its completeness.
