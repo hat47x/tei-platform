@@ -92,8 +92,10 @@ func prepare(dir string, gen Generation, hostAware bool) (prepared, error) {
 		out.Previous = false
 	}
 	if !exists {
-		if err := conflictsWithHost(dir, gen.Files, previous, false); err != nil {
-			return prepared{}, err
+		if hostAware {
+			if err := conflictsWithHost(dir, gen.Files, previous, false); err != nil {
+				return prepared{}, err
+			}
 		}
 		out.HostAware = hostAware
 		return out, nil
@@ -105,8 +107,13 @@ func prepare(dir string, gen Generation, hostAware bool) (prepared, error) {
 		}
 		out.ReplacedEdited = true
 	}
-	if err := conflictsWithHost(dir, gen.Files, previous, true); err != nil {
-		return prepared{}, err
+	if hostAware {
+		// Publish owns a directory with a manifest and leaves its member
+		// conflicts to its own rules; the physical and record-path checks
+		// belong to a placement, which writes into a Host's directory.
+		if err := conflictsWithHost(dir, gen.Files, previous, true); err != nil {
+			return prepared{}, err
+		}
 	}
 	diff, err := record.CompareManifests(previous, current)
 	if err != nil {
