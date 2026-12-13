@@ -7,6 +7,55 @@ import (
 	"testing"
 )
 
+// A product example table is a use of the Data as records; the binding records
+// that use beside the rules it expects, and the whole loaded Workspace passes
+// the shape check.
+func TestWorkspaceExamplesGetAnExampleRole(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	found := 0
+	for _, binding := range w.Roles {
+		if binding.Role == RoleExample && binding.Subject == "cases.order_line" {
+			found++
+			if !hasKeyPrefix(binding.Keys, "rule:") {
+				t.Fatalf("example binding = %+v", binding)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("example bindings = %d, want 2 (two tables)", found)
+	}
+	if diags := ValidateRoles(w); len(diags) > 0 {
+		t.Fatalf("loaded Workspace roles: %v", diags)
+	}
+}
+
+func TestValidateRolesRefusesAnExampleWithoutExpectations(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	w.Roles = append(w.Roles, RoleBinding{Subject: "sales.order_line", Role: RoleExample})
+	diags := ValidateRoles(w)
+	if len(diags) != 1 || diags[0].Code != "E_ROLE_SHAPE" || !strings.Contains(diags[0].Message, "rule:<rule>") {
+		t.Fatalf("diags = %v", diags)
+	}
+}
+
+func TestShellShowsLoadedWorkspaceExampleRole(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show roles"); err != nil {
+		t.Fatalf("show roles: %v", err)
+	}
+	if !strings.Contains(out.String(), "cases.order_line\texample\trule:") {
+		t.Fatalf("example role line missing:\n%s", out.String())
+	}
+}
+
 func TestValidateRolesAcceptsEveryFixture(t *testing.T) {
 	for _, fixture := range []string{
 		filepath.Join("fixtures", "sales.demo.dsl"),
