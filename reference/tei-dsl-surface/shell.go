@@ -509,8 +509,8 @@ func (s *Shell) show(what string) (ShellExit, error) {
 	switch what {
 	case "rules":
 		for _, r := range s.Workspace.Rules {
-			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s compared=%s if-present=%t scope=%s group-by=%s\n",
-				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID, r.Compared, r.IfPresent, r.ScopeRelation, r.GroupBy)
+			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s compared=%s if-present=%t scope=%s group-by=%s source=%d:%d\n",
+				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID, r.Compared, r.IfPresent, r.ScopeRelation, r.GroupBy, r.Source.Line, r.Source.Col)
 			for _, in := range r.Inputs {
 				value := in.Ref
 				if in.Constant != nil {
