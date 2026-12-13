@@ -597,7 +597,9 @@ go run ./cmd/tei-dsl-shell \
 同じtyped rowsで判定できることを`TestOneSourceDemonstratesTheBasicConcepts`が確認する。同じ内容の
 `fixtures/one-concept.dsl`と`fixtures/one-concept.rows.json`をCLIから読み、`satisfied`を実測できる
 （`TestOneConceptFixtureDecidesSatisfied`）。同じfixtureが`:show types/data/rules/roles`・`:decide`・`:digest all`にも答え、
-記述と判定が同じloweringから来ることを`TestOneConceptFixtureTour`が確認する。
+記述と判定が同じloweringから来ることを`TestOneConceptFixtureTour`が確認する。同じfixtureは
+native＋rule-authoringへ射影し、製品Workspaceとして再読して`satisfied`を返す
+（`TestOneConceptFixtureProjectsIntoAProductWorkspace`）。
 1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
 すべて答えることを`TestShellTourUsesTheCommonFoundation`が確認する（共通基盤の一巡）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
