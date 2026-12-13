@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `853c0a6380`（2026-12-13にrebase）。
+- **base**: `origin/main` `d4441993cb`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -27,9 +27,10 @@
 | グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
 | 製品Loaderとの同値 | `workspace.Load`の`semantic.Namespace`とOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
 | 射影（write path） | `ProjectNativeTEI`＋`ProjectMarkdown`。製品Loaderでnamespace全体が一致 | `project.go`, `project_native.go`, `project_test.go`, `project_full_test.go` |
+| 契約と実装の選択 | `implement <operator> use <implementation>`。未選択は拒否、別名operator→汎用実装 | `select_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
-| Shell | `:show rules|roles|operators|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:digest`, `:quit`。セッション／script | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:digest`, `:quit`。セッション／script | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
 
 ## 2. PASS（同一worktreeで実行）
 
@@ -41,7 +42,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は103件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は109件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -82,6 +83,8 @@ go test ./reference/tei-dsl-surface/... -count=1
 - 射影: Type/Data/Relation/Operator/Ruleを製品の2文法へ書き戻し、製品Loaderで読み戻した
   namespace全体（Data・属性・Relation含む）が元と一致する。`for each`規則は
   `E_PROJECT_GROUPED`で拒否。
+- 契約/実装分離: `implement`の選択が無いoperatorは評価せず、別名operator→汎用実装、
+  unprovided実装・未宣言operator・二重選択を拒否する。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -175,7 +178,20 @@ Attribute・Relationをnative `.tei`、`ProjectMarkdown` はOperator・Ruleを
 - 書き戻せない宣言は拒否する（IDが変わる名前、`immutable`／`role`属性、`on-delete` Relation）。
 CLIは `-project`（Markdown）と `-project-native`（native `.tei`）で本文を出す。
 
-### 2.8 別Domainでの表現
+### 2.8 契約と実装の選択（implement）
+
+Operatorの契約と実装の選択を別宣言にした。`implement <operator> use <implementation>` を
+宣言し、評価器は選択された実装だけを呼ぶ。
+
+- 選択が無いoperatorは`E_NO_IMPLEMENTATION`（同じ名前の参照実装が存在しても問えない）。
+- 別名operatorが汎用実装を選べる（`TestSelectionMapsACustomOperatorToAGenericImplementation`）。
+- 選択先が参照実装に無い場合`E_NO_IMPLEMENTATION`、未宣言operatorを指す場合
+  `E_IMPLEMENT_OPERATOR`、二重選択は`E_DUPLICATE_IMPLEMENTATION`。
+- `:show implementations`が選択と未選択operatorを表示する（`TestShellShowsImplementations`）。
+- fixtureの評価対象operatorには`implement`を追加し、選択なしでは評価しないことを固定した。
+- 参照実装の集合はReference内で固定であり、選択は受理・実行権限・Provider選択ではない。
+
+### 2.9 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
 Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
@@ -183,13 +199,13 @@ Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を�
 （member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
 counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
 
-### 2.9 独立Expected
+### 2.10 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.10 CLI（read-only）
+### 2.11 CLI（read-only）
 
 ```bash
 go build -o .scratch/dslshell.exe ./reference/tei-dsl-surface/cmd/tei-dsl-shell
@@ -282,13 +298,16 @@ cd reference/tei-dsl-surface
 
 ../../.scratch/dslshell.exe -file fixtures/sales.order.dsl -project-native
 # => namespace sales + 3 type + data Order/OrderLineのnative .tei / exit 0
+
+# PowerShell: ':show implementations' | ..\..\.scratch\dslshell.exe -file fixtures/sales.demo.dsl
+# => implement sales.non_negative use sales.non_negative / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
 終了コードの証拠はBuild済みBinaryで取得した。`-script` 内のrowsパスはカレントディレクトリ
 基準であり、この実行は `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.11 静的検査と参照パッケージ全体
+### 2.12 静的検査と参照パッケージ全体
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
@@ -322,6 +341,9 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
 - **NOT RUN**: 射影の一般化。本記録はType/Data/Relation/Operator/Ruleの射影と
   `workspace.Load`の往復2件を示す。`immutable`／`role`属性、`on-delete` Relation、
   `for each`グループ規則、他Languageへの射影は未実施（拒否として記録）。
+- **NOT RUN**: 実装選択の製品Provider接続・登録・現在Grant。本記録の選択は
+  Reference内の固定実装表への名前であり、製品manifestの`implementations:`や
+  validationevalの選択に接続していない。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
