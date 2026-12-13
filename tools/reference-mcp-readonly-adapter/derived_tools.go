@@ -128,10 +128,35 @@ func deriveToolInputSchema(toolName string, catalog cliops.Catalog) (map[string]
 	return schema, nil
 }
 
+// deriveToolDescription builds the tool description from the command
+// catalogue. The name mapping is declared because the two surfaces name an
+// operation differently; the response version and the accepted flags are not
+// repeated here (ADR-0048 §2.6, #3420).
+func deriveToolDescription(toolName string, entry cliops.Command) string {
+	command := entry.Name
+	if command == "" {
+		command = mcpToolCLICommand[toolName]
+	}
+	response := entry.SchemaVersion
+	if response == "" {
+		response = "unpublished"
+	}
+	required := "none"
+	if len(entry.RequiredFlags) > 0 {
+		required = strings.Join(entry.RequiredFlags, " ")
+	}
+	optional := "none"
+	if len(entry.OptionalFlags) > 0 {
+		optional = strings.Join(entry.OptionalFlags, " ")
+	}
+	return fmt.Sprintf("Run `tei %s` (read-only CLI command; response schemaVersion %s). Required flags: %s. Optional flags: %s.",
+		command, response, required, optional)
+}
+
 // toolListFromCatalog replaces the hand-written template schemas with schemas
-// derived from the catalogue. The description and name stay declared; the
-// contract a client reads (properties, required, enums, bounds) comes from the
-// CLI's single declaration.
+// derived from the catalogue. The description and input contract a client
+// reads come from the CLI's single declaration; only the tool name mapping
+// stays declared.
 func toolListFromCatalog(catalog cliops.Catalog) ([]tool, error) {
 	templates := toolList()
 	out := make([]tool, 0, len(templates))
@@ -140,7 +165,12 @@ func toolListFromCatalog(catalog cliops.Catalog) ([]tool, error) {
 		if err != nil {
 			return nil, err
 		}
+		entry, found := cliops.LookupCommand(catalog, mcpToolCLICommand[template.Name])
+		if !found {
+			return nil, fmt.Errorf("tool %q maps to a command the catalogue does not list", template.Name)
+		}
 		template.InputSchema = schema
+		template.Description = deriveToolDescription(template.Name, entry)
 		out = append(out, template)
 	}
 	return out, nil

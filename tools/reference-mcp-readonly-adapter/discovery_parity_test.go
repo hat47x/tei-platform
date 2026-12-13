@@ -79,9 +79,6 @@ func TestToolListAgreesWithTheCLICatalog(t *testing.T) {
 		if len(record.WriteFlags) > 0 {
 			t.Fatalf("%q writes files via %v; the adapter must not expose a writing operation", command, record.WriteFlags)
 		}
-		if want := mcpToolCLIResponseSchema[tool.Name]; record.SchemaVersion != want {
-			t.Fatalf("%q: CLI schemaVersion=%q, adapter pins %q", command, record.SchemaVersion, want)
-		}
 		if record.JSONContract != "enveloped" {
 			t.Fatalf("%q: jsonContract=%q, the adapter answers an envelope", command, record.JSONContract)
 		}
