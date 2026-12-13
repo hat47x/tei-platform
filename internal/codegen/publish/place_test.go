@@ -1,0 +1,199 @@
+package publish_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"tei/internal/codegen/publish"
+)
+
+// writeHostFile writes one file of a Host directory that the generation does
+// not manage.
+func writeHostFile(t *testing.T, root, path, body string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Placement writes its members beside the Host's own files and leaves those
+// files alone. The manifest claims only what the generation wrote.
+func TestPlaceWritesMembersBesideHostFiles(t *testing.T) {
+	host := t.TempDir()
+	writeHostFile(t, host, "README.md", "the Host's own readme\n")
+	writeHostFile(t, host, "internal/handwritten/handler.go", "package handwritten\n")
+	gen := generation(t, map[string]string{
+		"generated/app.go":    "package generated\n",
+		"generated/result.go": "package generated\n\ntype Result string\n",
+	}, "sales.order_line.quantity_positive")
+
+	outcome, err := publish.Place(host, gen)
+	if err != nil {
+		t.Fatalf("place: %v", err)
+	}
+	if !outcome.HostAware {
+		t.Fatal("the placement does not report the Host directory")
+	}
+	if _, err := os.Stat(filepath.Join(host, "generated", "app.go")); err != nil {
+		t.Fatalf("the placement wrote no member: %v", err)
+	}
+	// The Host's own files are exactly as the Host wrote them.
+	readme, err := os.ReadFile(filepath.Join(host, "README.md"))
+	if err != nil || string(readme) != "the Host's own readme\n" {
+		t.Fatalf("the placement changed the Host's readme: %q %v", readme, err)
+	}
+	handler, err := os.ReadFile(filepath.Join(host, "internal", "handwritten", "handler.go"))
+	if err != nil || string(handler) != "package handwritten\n" {
+		t.Fatalf("the placement changed a handwritten file: %q %v", handler, err)
+	}
+	// The manifest claims only the members this generation wrote.
+	previous, _, exists, err := publish.ReadPrevious(host)
+	if err != nil || !exists {
+		t.Fatalf("the placement wrote no manifest: %v %v", exists, err)
+	}
+	for _, member := range previous.Files {
+		switch member.Path {
+		case "generated/app.go", "generated/result.go":
+		default:
+			t.Fatalf("the manifest claims a file the generation did not write: %s", member.Path)
+		}
+	}
+}
+
+// A member path the Host already holds outside a generation is refused before
+// anything is written: no generated file and no record appears.
+func TestPlaceRefusesAMemberPathTheHostOwns(t *testing.T) {
+	host := t.TempDir()
+	writeHostFile(t, host, "generated/app.go", "package handwritten\n")
+	gen := generation(t, map[string]string{
+		"generated/app.go":    "package generated\n",
+		"generated/result.go": "package generated\n",
+	}, "sales.order_line.quantity_positive")
+
+	_, err := publish.Place(host, gen)
+	if !errors.Is(err, publish.ErrConflict) {
+		t.Fatalf("place error=%v, want ErrConflict", err)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(host, "generated", "app.go")); readErr != nil || string(body) != "package handwritten\n" {
+		t.Fatalf("the refused placement changed the Host's file: %q %v", body, readErr)
+	}
+	for _, name := range []string{publish.ManifestName, publish.InputRecordName, "generated/result.go"} {
+		if _, statErr := os.Stat(filepath.Join(host, filepath.FromSlash(name))); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("the refused placement wrote %s", name)
+		}
+	}
+}
+
+// A previous placement's members are replaceable; the Host's other files are
+// still left alone, and the diff names the change.
+func TestPlaceReplacesItsOwnMembersOnASecondPlacement(t *testing.T) {
+	host := t.TempDir()
+	writeHostFile(t, host, "README.md", "host\n")
+	first := generation(t, map[string]string{
+		"generated/app.go": "package generated\n",
+	}, "sales.order_line.quantity_positive")
+	if _, err := publish.Place(host, first); err != nil {
+		t.Fatalf("first place: %v", err)
+	}
+	second := generation(t, map[string]string{
+		"generated/app.go":    "package generated\n// v2\n",
+		"generated/result.go": "package generated\n",
+	}, "sales.order_line.quantity_positive")
+	outcome, err := publish.Place(host, second)
+	if err != nil {
+		t.Fatalf("second place: %v", err)
+	}
+	if !outcome.Previous {
+		t.Fatal("the second placement does not report the previous generation")
+	}
+	if !hasMember(outcome.Diff.Added, "generated/result.go") || !hasMember(outcome.Diff.Changed, "generated/app.go") {
+		t.Fatalf("diff=%+v", outcome.Diff)
+	}
+	if body, _ := os.ReadFile(filepath.Join(host, "README.md")); string(body) != "host\n" {
+		t.Fatalf("the second placement changed the Host's readme: %q", body)
+	}
+}
+
+// An edited member of a previous placement is refused without Replace, and
+// replaced with it.
+func TestPlaceRefusesAnEditedMemberUnlessReplaced(t *testing.T) {
+	host := t.TempDir()
+	gen := generation(t, map[string]string{"generated/app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+	if _, err := publish.Place(host, gen); err != nil {
+		t.Fatalf("place: %v", err)
+	}
+	const edited = "package generated\n// a person edited this\n"
+	if err := os.WriteFile(filepath.Join(host, "generated", "app.go"), []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publish.Place(host, gen); !errors.Is(err, publish.ErrEdited) {
+		t.Fatalf("place error=%v, want ErrEdited", err)
+	}
+	gen.Replace = true
+	if _, err := publish.Place(host, gen); err != nil {
+		t.Fatalf("place with replace: %v", err)
+	}
+}
+
+// A plan of a placement writes nothing and reports the same refusal a Place
+// would make.
+func TestPlanPlaceWritesNothingAndReportsAConflict(t *testing.T) {
+	host := t.TempDir()
+	writeHostFile(t, host, "generated/app.go", "package handwritten\n")
+	gen := generation(t, map[string]string{"generated/app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+	_, err := publish.PlanPlace(host, gen)
+	if !errors.Is(err, publish.ErrConflict) {
+		t.Fatalf("plan place error=%v, want ErrConflict", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(host, publish.ManifestName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the plan placed a manifest: %v", statErr)
+	}
+
+	// The same Host with the conflicting file out of the way plans clean.
+	clean := t.TempDir()
+	writeHostFile(t, clean, "README.md", "host\n")
+	planned, err := publish.PlanPlace(clean, gen)
+	if err != nil {
+		t.Fatalf("plan place: %v", err)
+	}
+	if !planned.HostAware {
+		t.Fatal("the placement plan does not report the Host directory")
+	}
+	if _, statErr := os.Stat(filepath.Join(clean, "generated", "app.go")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the plan wrote a member: %v", statErr)
+	}
+}
+
+// The members a placement would write are the members the manifest names, so a
+// caller can read the plan and the placement as the same set.
+func TestPlanPlaceNamesTheMembersPlaceWrites(t *testing.T) {
+	host := t.TempDir()
+	writeHostFile(t, host, "README.md", "host\n")
+	gen := generation(t, map[string]string{
+		"generated/app.go":    "package generated\n",
+		"generated/result.go": "package generated\n",
+	}, "sales.order_line.quantity_positive")
+	planned, err := publish.PlanPlace(host, gen)
+	if err != nil {
+		t.Fatalf("plan place: %v", err)
+	}
+	placed, err := publish.Place(host, gen)
+	if err != nil {
+		t.Fatalf("place: %v", err)
+	}
+	if planned.ManifestDigest != placed.ManifestDigest {
+		t.Fatalf("plan digest %q, place digest %q", planned.ManifestDigest, placed.ManifestDigest)
+	}
+	for i, member := range planned.Manifest.Files {
+		if placed.Manifest.Files[i].Path != member.Path || placed.Manifest.Files[i].SHA256 != member.SHA256 {
+			t.Fatalf("plan member %+v, place member %+v", member, placed.Manifest.Files[i])
+		}
+	}
+
+}

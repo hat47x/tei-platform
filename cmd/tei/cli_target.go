@@ -47,6 +47,9 @@ type targetCLIArgs struct {
 	// plan reports what this generation would write and how the published
 	// generation would change, without writing or building anything.
 	plan bool
+	// place writes into a Host directory that may already hold files this
+	// generation does not manage. Only the member paths are considered.
+	place bool
 }
 
 // stringList collects a repeatable flag.
@@ -75,6 +78,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
 	fs.BoolVar(&args.plan, "plan", false, "report what this generation would write and how the published generation would change; writes and builds nothing")
+	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
 	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
@@ -122,6 +126,8 @@ type targetResult struct {
 	// members this generation would write, the change from the published
 	// generation, and the stages this command did not run.
 	Plan *targetPlanResult `json:"plan,omitempty"`
+	// Placement is the Host-directory placement, when -place was given.
+	Placement *targetPlacementReport `json:"placement,omitempty"`
 	// A warning is not a refusal: the generation succeeded.
 	Warnings []string `json:"warnings,omitempty"`
 	Boundary string   `json:"boundary"`
@@ -201,6 +207,14 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		if !cli.build {
 			return resultInvalidArgument(out, targetCommand, "-verify requires -build")
+		}
+	}
+	if cli.place {
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-place is available for -target go only")
+		}
+		if cli.atomic {
+			return resultInvalidArgument(out, targetCommand, "-place cannot be combined with -atomic: replacing the whole Host directory would throw the Host away")
 		}
 	}
 	if cli.plan {
@@ -339,11 +353,19 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 	}
 	outcome, err := app.PublishWithOptions(cli.out, targetgen.PublicationOptions{
-		Replace: cli.replace, Atomic: cli.atomic, Closure: closure, Binary: binary,
-		GoMod: goMod, GoSum: goSum,
+		Replace: cli.replace, Atomic: cli.atomic, Place: cli.place,
+		Closure: closure, Binary: binary, GoMod: goMod, GoSum: goSum,
 	})
 	if err != nil {
-		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
+		return emitResult(out, resultFailure(targetCommand, targetPlacementFailureCode(err), err), 1)
+	}
+	var placement *targetPlacementReport
+	if cli.place {
+		placement = &targetPlacementReport{
+			HostAware: outcome.HostAware,
+			Previous:  outcome.Previous,
+			Boundary:  targetPlacementBoundary,
+		}
 	}
 	result := targetResult{
 		Workspace:         cli.workspace,
@@ -360,9 +382,10 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		BinaryDigest: binaryDigest,
 		BinaryPath:   targetBinaryPath(len(binary) != 0),
 		Reader:       targetReaderID(app.Reader),
+		Placement:    placement,
 		Warnings:     app.Warnings,
 		Verification: verification,
-		Boundary:     targetBoundary,
+		Boundary:     targetPlacementResultBoundary(cli.place),
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
 }

@@ -66,6 +66,9 @@ type Outcome struct {
 	// generation. A plan reports it so a caller can tell a first publication
 	// from a change to one.
 	Previous bool
+	// HostAware is true when the generation was placed into a Host directory
+	// that may hold files the generation does not manage.
+	HostAware bool
 }
 
 // ErrEdited marks a refusal to replace a generation whose files were changed
@@ -91,16 +94,23 @@ var ErrUnowned = errors.New("output directory holds no generation manifest")
 // generation that must not keep a stale member publishes into a new directory
 // instead (#5774).
 func Publish(dir string, gen Generation) (Outcome, error) {
-	prepared, err := prepare(dir, gen)
+	prepared, err := prepare(dir, gen, false)
 	if err != nil {
 		return Outcome{}, err
 	}
+	return writeGeneration(dir, prepared)
+}
 
+// writeGeneration writes the checked generation and its two records.
+//
+// It is the write half Publish and Place share; the difference between them is
+// the decision prepare made, not how the files are written.
+func writeGeneration(dir string, prepared prepared) (Outcome, error) {
 	// The manifest goes last, so a directory interrupted mid-publish still
 	// carries the previous manifest and the next publish reports the half
 	// written files as changed.
-	writes := make([]record.FileContent, 0, len(gen.Files)+2)
-	writes = append(writes, gen.Files...)
+	writes := make([]record.FileContent, 0, len(prepared.Files)+2)
+	writes = append(writes, prepared.Files...)
 	writes = append(writes,
 		record.FileContent{Path: InputRecordName, Content: prepared.InputJSON},
 		record.FileContent{Path: ManifestName, Content: prepared.ManifestJSON},
@@ -113,13 +123,7 @@ func Publish(dir string, gen Generation) (Outcome, error) {
 	if err := writeAll(filepath.Clean(dir), writes); err != nil {
 		return Outcome{}, err
 	}
-	return Outcome{
-		Diff:           prepared.Diff,
-		Manifest:       prepared.Current,
-		ManifestDigest: record.Fingerprint(prepared.ManifestJSON),
-		ReplacedEdited: prepared.ReplacedEdited,
-		Previous:       prepared.Previous,
-	}, nil
+	return outcomeOf(prepared), nil
 }
 
 // ReadPrevious returns the records of a directory published earlier. exists is

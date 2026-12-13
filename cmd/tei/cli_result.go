@@ -92,6 +92,10 @@ const (
 	// caller expected. Nothing was published: an unconfirmed executable is not
 	// placed into the output directory.
 	resultCodeTargetVerificationFailed = "TARGET_VERIFICATION_FAILED"
+	// resultCodeTargetPlacementRefused is for a placement that would write a
+	// member path the Host directory already holds outside a generation. The
+	// caller decides what to do with its own file; nothing was written.
+	resultCodeTargetPlacementRefused = "TARGET_PLACEMENT_REFUSED"
 	// resultCodeMigrationScopeRefused is for a plan this command will not
 	// apply: the database it names is not the one the caller confirmed, its
 	// provider is not PostgreSQL, or it drops something without the caller

@@ -20,9 +20,11 @@ type targetPlanResult struct {
 	// Previous is true when the output directory already holds a published
 	// generation, so a caller can tell a first publication from a change.
 	Previous bool `json:"previous"`
-	// Replace and Atomic state the publish options the plan describes.
+	// Replace, Atomic and Place state the publication options the plan
+	// describes.
 	Replace bool `json:"replace"`
 	Atomic  bool `json:"atomic"`
+	Place   bool `json:"place"`
 	// Stages names what this command did, and what it did not do. A stage that
 	// was not run says so rather than being omitted, so a caller does not read
 	// the plan as a completed generation.
@@ -47,10 +49,11 @@ func runTargetPlanCommand(cli targetCLIArgs, app targetgen.Application, out io.W
 	planned, err := app.PlanWithOptions(cli.out, targetgen.PublicationOptions{
 		Replace: cli.replace,
 		Atomic:  cli.atomic,
+		Place:   cli.place,
 	})
 	if err != nil {
-		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed,
-			fmt.Errorf("the generation would not be published: %w", err)), 1)
+		return emitResult(out, resultFailure(targetCommand, targetPlacementFailureCode(err),
+			fmt.Errorf("%s: %w", targetPlanRefusalMessage(cli.place), err)), 1)
 	}
 	// The stage list states the generation's own order: the rules were read and
 	// lowered, the publication was planned, and the two steps a plan does not
@@ -60,6 +63,7 @@ func runTargetPlanCommand(cli targetCLIArgs, app targetgen.Application, out io.W
 		{Name: "rule-lowering", Status: "done", Detail: fmt.Sprintf("%d rules lowered", len(app.Rules))},
 		{Name: "record-and-manifest", Status: "done", Detail: fmt.Sprintf("%d members planned", len(planned.Manifest.Files))},
 		{Name: "publication-diff", Status: "done", Detail: diffDetail(planned.Diff)},
+		{Name: "placement", Status: placementStageStatus(cli.place), Detail: placementStageDetail(cli.place)},
 		{Name: "build", Status: "not-run", Detail: "a plan does not build; -build produces the executable"},
 		{Name: "execution-verification", Status: "not-run", Detail: "a plan does not ask the application; -verify does"},
 	}
@@ -68,6 +72,7 @@ func runTargetPlanCommand(cli targetCLIArgs, app targetgen.Application, out io.W
 		Previous: planned.Previous,
 		Replace:  cli.replace,
 		Atomic:   cli.atomic,
+		Place:    cli.place,
 		Stages:   stages,
 	}
 	result := targetResult{
@@ -84,7 +89,7 @@ func runTargetPlanCommand(cli targetCLIArgs, app targetgen.Application, out io.W
 		Reader:   targetReaderID(app.Reader),
 		Warnings: app.Warnings,
 		Plan:     &plan,
-		Boundary: targetPlanBoundary,
+		Boundary: targetPlanBoundaryFor(cli.place),
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "plan", result), 0)
 }

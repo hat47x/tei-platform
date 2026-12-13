@@ -37,13 +37,13 @@ func PublishAtomically(dir string, gen Generation) (Outcome, error) {
 	if dir == "" || dir == "." {
 		return Outcome{}, fmt.Errorf("publish needs an output directory")
 	}
-	prepared, err := prepare(dir, gen)
+	prepared, err := prepare(dir, gen, false)
 	if err != nil {
 		return Outcome{}, err
 	}
 
-	writes := make([]record.FileContent, 0, len(gen.Files)+2)
-	writes = append(writes, gen.Files...)
+	writes := make([]record.FileContent, 0, len(prepared.Files)+2)
+	writes = append(writes, prepared.Files...)
 	writes = append(writes,
 		record.FileContent{Path: InputRecordName, Content: prepared.InputJSON},
 		record.FileContent{Path: ManifestName, Content: prepared.ManifestJSON},

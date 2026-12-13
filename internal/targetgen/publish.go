@@ -2,6 +2,7 @@ package targetgen
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,11 @@ func (app Application) Publish(dir string, replace bool) (publish.Outcome, error
 type PublicationOptions struct {
 	Replace bool
 	Atomic  bool
+	// Place writes into a Host directory that may already hold files the
+	// generation does not manage. Only the member paths are considered; an
+	// unrelated Host file is left alone. It cannot be combined with Atomic:
+	// replacing the whole Host directory would throw away the Host.
+	Place   bool
 	Closure *buildclosure.Closure
 	// Binary is the built executable. When it is not nil it is published
 	// beside the sources, so a caller that built the application receives a
@@ -47,7 +53,13 @@ func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (
 		return publish.Outcome{}, err
 	}
 	if opts.Atomic {
+		if opts.Place {
+			return publish.Outcome{}, fmt.Errorf("a placement cannot replace the whole Host directory")
+		}
 		return publish.PublishAtomically(dir, gen)
+	}
+	if opts.Place {
+		return publish.Place(dir, gen)
 	}
 	return publish.Publish(dir, gen)
 }
@@ -64,6 +76,9 @@ func (app Application) PlanWithOptions(dir string, opts PublicationOptions) (pub
 	gen, err := app.publication(dir, opts)
 	if err != nil {
 		return publish.Outcome{}, err
+	}
+	if opts.Place {
+		return publish.PlanPlace(dir, gen)
 	}
 	return publish.Plan(dir, gen)
 }
@@ -149,7 +164,13 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 		// during atomic replacement, even for source-only generation or -replace.
 		previous, _, _, err := publish.ReadPrevious(dir)
 		if err != nil {
-			return publish.Generation{}, err
+			// A Host directory this generation has not placed into before
+			// holds no generation manifest, which is the normal state for a
+			// first placement. Any other refusal stands.
+			if !opts.Place || !errors.Is(err, publish.ErrUnowned) {
+				return publish.Generation{}, err
+			}
+			previous = record.Manifest{}
 		}
 		for _, name := range []string{"go.mod", "go.sum"} {
 			owned := slices.ContainsFunc(previous.Files, func(file record.ManifestFile) bool {
@@ -159,7 +180,7 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 				continue
 			}
 			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
-				return publish.Generation{}, fmt.Errorf("output contains an unmanaged %s; publish to a new directory", name)
+				return publish.Generation{}, fmt.Errorf("destination contains an unmanaged %s; a placement does not take over a Host's module files", name)
 			} else if !os.IsNotExist(err) {
 				return publish.Generation{}, err
 			}
