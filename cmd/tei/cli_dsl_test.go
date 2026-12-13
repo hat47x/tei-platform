@@ -80,6 +80,25 @@ func TestDslCommandProjectsExamples(t *testing.T) {
 	}
 }
 
+// dsl is dispatched and advertised in the usage line, but it is deliberately
+// outside the selected read-only discovery catalogue: the catalogue promises
+// JSON contracts, and dsl is a text observation path. This test fixes the
+// boundary so adding it to the catalogue is a deliberate change with its own
+// contract.
+func TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue(t *testing.T) {
+	if !isAcceptedCommand("dsl") {
+		t.Fatalf("dsl is not an accepted command")
+	}
+	if !strings.Contains(usageText(), "dsl") {
+		t.Fatalf("usage line does not advertise dsl: %s", usageText())
+	}
+	for _, command := range commandCatalog().Commands {
+		if command.Name == "dsl" {
+			t.Fatalf("dsl is in the read-only discovery catalogue; its text output has no JSON contract")
+		}
+	}
+}
+
 func TestDslCommandRefusesBadArguments(t *testing.T) {
 	var out bytes.Buffer
 	if code, err := runDslCommand([]string{"-nope"}, &out); err == nil || code != 2 {
