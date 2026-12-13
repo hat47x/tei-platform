@@ -12,7 +12,7 @@ data Order
 operator sales.non_negative
   takes value number
 
-implement sales.non_negative use sales.non_negative
+implement sales.non_negative use tei.number.non-negative
 
 rule sales.order_line.quantity_positive
   attribute sales.order_line.quantity

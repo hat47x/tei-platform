@@ -56,7 +56,7 @@
 | グループごとの集約 | `for each <attribute>`／`group-by` | `expected.groups.json` |
 | 平均・最小・最大・distinct | `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most` | `expected.aggregates2.json` |
 | 製品grammarへの射影 | `ProjectNativeTEI`（Type/Data/Relation）＋`ProjectMarkdown`（Operator/Rule）。製品Loaderでnamespace全体が一致 | `project_test.go`, `project_full_test.go` |
-| 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、別名operator→汎用実装 | `select_test.go` |
+| 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -234,7 +234,15 @@ implement sales.amount_limit use tei.number.every_at_most
   `E_IMPLEMENT_OPERATOR`、二重選択は`E_DUPLICATE_IMPLEMENTATION`。
 - 選択はRole `implementation`として`roles`に投影される。**:show implementations** が
   選択と未選択operatorを表示する。
-- 参照実装の集合はReference内で固定であり、選択は受理・実行権限・Provider選択ではない。
+- 実装名はcanonical IDと違い**ハイフンを含められる**（製品の`tei.number.non-negative`等）。
+  `TestReferenceImplementationNamesMatchProductBuiltins` が、本Referenceが使う製品由来の
+  実装名（`tei.number.non-negative`／`tei.number.within`／`tei.number.every-at-most`／
+  `tei.text.non-empty`等）を `validationeval.BuiltinImplementations()` と照合する。
+- 製品の選択Resolverの語彙（`TEI_OPERATOR_IMPLEMENTATION_UNAVAILABLE`／
+  `..._AMBIGUOUS`）と同じ3事実（未提供・重複・正常）を`TestProductSelectionVocabularyMatchesTheReference`
+  で確認する。参照実装の集合はReference内で固定であり、選択は受理・実行権限・Provider選択ではない。
+- 本Reference固有の集約実装（`tei.number.sum-at-most`等）は製品builtinに存在しないため、
+  選択しても製品側では`UNAVAILABLE`になる（同じ境界の反対側の事実）。
 
 ## 製品grammarへの射影（round-trip）
 

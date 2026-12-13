@@ -217,7 +217,7 @@ func decodeCell(raw json.RawMessage) (TypedValue, *Diagnostic) {
 type operatorImpl func(args []TypedValue) (bool, error)
 
 var referenceOperators = map[string]operatorImpl{
-	"sales.non_negative": func(args []TypedValue) (bool, error) {
+	"tei.number.non-negative": func(args []TypedValue) (bool, error) {
 		if len(args) != 1 {
 			return false, fmt.Errorf("sales.non_negative takes one value, got %d", len(args))
 		}
@@ -226,7 +226,7 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return args[0].Number >= 0, nil
 	},
-	"sales.within": func(args []TypedValue) (bool, error) {
+	"tei.number.within": func(args []TypedValue) (bool, error) {
 		if len(args) != 3 {
 			return false, fmt.Errorf("sales.within takes value, low and high")
 		}
@@ -240,7 +240,7 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return args[0].Number >= args[1].Number && args[0].Number <= args[2].Number, nil
 	},
-	"club.non_empty": func(args []TypedValue) (bool, error) {
+	"tei.text.non-empty": func(args []TypedValue) (bool, error) {
 		if len(args) != 1 {
 			return false, fmt.Errorf("club.non_empty takes one value, got %d", len(args))
 		}
@@ -251,13 +251,13 @@ var referenceOperators = map[string]operatorImpl{
 		// this implementation. The two states stay distinct.
 		return len(args[0].Text) > 0, nil
 	},
-	"tei.number.every_at_most": func(args []TypedValue) (bool, error) {
+	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {
-			return false, fmt.Errorf("tei.number.every_at_most takes value and limit")
+			return false, fmt.Errorf("tei.number.every-at-most takes value and limit")
 		}
 		for i, a := range args {
 			if a.Kind != ValueNumber {
-				return false, fmt.Errorf("tei.number.every_at_most input %d is not a number", i+1)
+				return false, fmt.Errorf("tei.number.every-at-most input %d is not a number", i+1)
 			}
 		}
 		return args[0].Number <= args[1].Number, nil

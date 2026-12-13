@@ -17,7 +17,7 @@ operator sales.amount_limit
   takes value: number of each row
   takes limit: number
   refutes on some rows
-implement sales.amount_limit use tei.number.every_at_most
+implement sales.amount_limit use tei.number.every-at-most
 rule sales.order_line.amount_at_most
   sales.order_line.quantity is sales.amount_limit limit: sales.order_line.limit
 `
@@ -36,7 +36,7 @@ rule sales.order_line.amount_at_most
 	if got.State != StateNotSatisfied || got.Reason != "counterexample-in-rows" {
 		t.Fatalf("got = %+v", got)
 	}
-	if w.Implementations["sales.amount_limit"] != "tei.number.every_at_most" {
+	if w.Implementations["sales.amount_limit"] != "tei.number.every-at-most" {
 		t.Fatalf("selection = %q", w.Implementations["sales.amount_limit"])
 	}
 }
@@ -92,7 +92,7 @@ func TestSelectionMustNameADeclaredOperator(t *testing.T) {
 	src := `namespace sales
 data OrderLine
   attribute quantity std.integer
-implement sales.unknown use tei.number.every_at_most
+implement sales.unknown use tei.number.every-at-most
 `
 	_, err := lowerSource(t, src)
 	ds, ok := err.(*Diagnostics)
@@ -119,7 +119,7 @@ func TestShellShowsImplementations(t *testing.T) {
 	w, err := lowerSource(t, `namespace sales
 operator sales.selected
   takes value: number
-implement sales.selected use tei.number.non_negative
+implement sales.selected use tei.number.non-negative
 operator sales.unselected
   takes value: number
 `)
@@ -132,7 +132,7 @@ operator sales.unselected
 		t.Fatalf("show implementations: %v", err)
 	}
 	got := out.String()
-	if !strings.Contains(got, "implement sales.selected use tei.number.non_negative") {
+	if !strings.Contains(got, "implement sales.selected use tei.number.non-negative") {
 		t.Fatalf("selection missing:\n%s", got)
 	}
 	if !strings.Contains(got, "operator sales.unselected unselected") {
