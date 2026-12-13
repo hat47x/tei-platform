@@ -82,7 +82,7 @@ func screenAttributesFor(rules []Rule) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, rule := range rules {
-		if rule.RelationUnique {
+		if rule.RelationUnique || rule.NoOverlap {
 			continue
 		}
 		for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
@@ -151,7 +151,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	fmt.Fprintf(b, "var screenRules = []string{")
 	first := true
 	for _, rule := range rules {
-		if rule.RelationUnique {
+		if rule.RelationUnique || rule.NoOverlap {
 			continue
 		}
 		if !first {
@@ -165,7 +165,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	fmt.Fprintf(b, "var screenRelationRules = []string{")
 	first = true
 	for _, rule := range rules {
-		if !rule.RelationUnique {
+		if !rule.RelationUnique && !rule.NoOverlap {
 			continue
 		}
 		if !first {
@@ -275,14 +275,14 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t}\n")
 	hasRelationRules := false
 	for _, rule := range rules {
-		if rule.RelationUnique {
+		if rule.RelationUnique || rule.NoOverlap {
 			hasRelationRules = true
 		}
 	}
 	if hasRelationRules {
 		// The relation answers are decided from the same read as the rows, and
 		// their reasons stay visible beside the answer.
-		b.WriteString("\trelationAnswers, relationReasons := evaluateRelations(rows, reading.Coverage)\n")
+		b.WriteString("\trelationAnswers, relationReasons, _ := evaluateRelations(rows, reading.Coverage)\n")
 		b.WriteString("\tfor _, rule := range screenRelationRules {\n")
 		b.WriteString("\t\tdata.Relations = append(data.Relations, screenRelation{Rule: rule, Answer: relationAnswers[rule], Reason: relationReasons[rule]})\n")
 		b.WriteString("\t}\n")
