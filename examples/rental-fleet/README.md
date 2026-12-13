@@ -4,8 +4,10 @@
 **no-overlap（期間の重なり）規則一本**で表した最小の作業領域です。データベースも
 外部接続も要りません。
 
-この例は**関係規則**を運ぶ最初の出荷例です。規則は一件の記録ではなく、関係
-（`rentals.vehicle.bookings`）の**全行**を読み、同じ車の予約どうしを比べます。
+この例は**関係規則**を運ぶ最初の出荷例です。一件の記録ではなく、関係
+（`rentals.vehicle.bookings`）の**全行**を読みます。**二つの規則**——期間の重なり
+（no-overlap）と予約番号の一意（relation-unique）——を運び、同じ関係を別の問いで
+判定します。
 
 ## 何を確かめられるか
 
@@ -43,7 +45,33 @@ rule rentals.booking.periods_do_not_overlap_per_vehicle:
 **読み足りない関係は「満たす」と言いません。** 関係の行をすべて読み切ったと reader が
 報告したときだけ判定します。
 
+## 二つ目の規則: 予約番号は一意
+
+同じ関係に対して、**別の問い**を述べる規則も置けます。`booking_code_unique` は
+同じ車の予約が同じ番号を持たないことを述べます（`semantic/rentals/unique-rules.tei.md`）。
+
+```tei
+rule rentals.vehicle.bookings.booking_code_unique:
+	rentals.booking.booking_code is unique per rentals.vehicle.bookings
+```
+
+| 場面 | 期待 |
+| --- | --- |
+| 同じ車の二つの予約が別の番号を持つ | 満たす |
+| 同じ車の二つの予約が同じ番号を持つ | 満たさない |
+| 同じ車の二つの予約のうち一つが番号を持たない | 満たす（重複は無い） |
+| 同じ車の二つ目が番号を読んでいない | 判定できない（読めば重複かもしれない） |
+| 関係の一部しか読んでいない | 判定できない |
+| 覚える鍵の数が宣言した上限を超える | 判定せずに拒否（`TEI_RANGE_INVALID`） |
+
+**期間が重ならないことは、番号が重複しないことを意味しません。** 二つの規則は
+同じ関係を読みますが、答えは別です。どちらも「関係を読み足りないまま満たす」とは
+言いません。
+
+鍵の数は manifest の `limits: uniqueMaxKeys: 8` が固定配列の大きさにします。
+
 ## 拘束環境向けのC生成
+
 
 この例の規則は `tei target -target c` と同じ経路（`workspaceinput.PrepareC` →
 `cemit.Emit`）で C へ下がります。manifest の
