@@ -7,6 +7,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -28,6 +29,7 @@ func main() {
 	flag.Var(&files, "file", "surface source to load (repeatable)")
 	rowsPath := flag.String("rows", "", "row-set JSON file")
 	decide := flag.String("decide", "", "canonical rule id to decide")
+	jsonOut := flag.Bool("json", false, "write the decision as JSON")
 	scriptPath := flag.String("script", "", "script file of :commands; '-' reads standard input")
 	project := flag.Bool("project", false, "write the lowered operators and rules as tei.authoring/v1 Markdown and exit")
 	projectNative := flag.Bool("project-native", false, "write types and data as the native .tei grammar and exit")
@@ -113,7 +115,16 @@ func main() {
 			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
 			os.Exit(3)
 		}
-		fmt.Printf("%s %s %s %s\n", d.Rule, d.State, d.Reason, d.Coverage)
+		if *jsonOut {
+			b, err := json.Marshal(d)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+				os.Exit(3)
+			}
+			fmt.Println(string(b))
+		} else {
+			fmt.Printf("%s %s %s %s\n", d.Rule, d.State, d.Reason, d.Coverage)
+		}
 		switch d.State {
 		case dsl.StateSatisfied:
 			os.Exit(0)
