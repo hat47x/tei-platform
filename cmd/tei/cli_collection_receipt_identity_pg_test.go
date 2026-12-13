@@ -77,6 +77,18 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		`insert into public.xtea_a5_orders values (9201, 'open', '2026-12-10')`,
 		`insert into public.xtea_a5_orders values (9202, 'open', '2026-12-10')`,
 		`insert into public.xtea_a5_orders values (9401, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_orders values (9501, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_orders values (9601, 'open', '2026-12-10')`,
+		`create table public.xtea_a5_grandchild (id bigint primary key, order_line_id bigint references public.xtea_a5_order_lines(order_line_id) on delete cascade)`,
+		`create table public.xtea_a5_restrict (id bigint primary key, order_line_id bigint references public.xtea_a5_order_lines(order_line_id) on delete restrict)`,
+		`insert into public.xtea_a5_order_lines values (7501, 9501, 1, 1)`,
+		`insert into public.xtea_a5_order_lines values (7502, 9501, 2, 2)`,
+		`insert into public.xtea_a5_order_lines values (7503, 9501, 3, 3)`,
+		`insert into public.xtea_a5_grandchild values (1, 7501)`,
+		`insert into public.xtea_a5_order_lines values (7601, 9601, 1, 1)`,
+		`insert into public.xtea_a5_order_lines values (7602, 9601, 2, 2)`,
+		`insert into public.xtea_a5_order_lines values (7603, 9601, 3, 3)`,
+		`insert into public.xtea_a5_restrict values (1, 7603)`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("fixture: %v", err)
@@ -84,6 +96,8 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, statement := range []string{
+			`drop table if exists public.xtea_a5_grandchild cascade`,
+			`drop table if exists public.xtea_a5_restrict cascade`,
 			`drop table if exists public.xtea_a5_order_lines cascade`,
 			`drop table if exists public.xtea_a5_orders cascade`,
 			`drop table if exists public.xtea_a5_receipts cascade`,
@@ -262,9 +276,9 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		withReceipts.OutcomeWords = standardadapter.Outcomes{Updated: "updated", Conflict: "conflict"}
 		return withReceipts
 	}
-	input := func(operationID, digest string, rows []any) map[string]any {
+	input := func(parent int64, operationID, digest string, rows []any) map[string]any {
 		return map[string]any{
-			"sales.order.order_id": int64(9401),
+			"sales.order.order_id": parent,
 			"detail_digest":        digest,
 			"operation_id":         operationID,
 			"sales.order.lines":    rows,
@@ -280,7 +294,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		m, _ := result.Payload.(map[string]any)
 		return m
 	}
-	first := input("op-a5d", readDigest("9401"), []any{savedRow})
+	first := input(int64(9401), "op-a5d", readDigest("9401"), []any{savedRow})
 	roster := newAdapter("roster")
 	before := linesOf(9401)
 	insertsBefore := inserts()
@@ -338,5 +352,106 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	if n := linesOf(9401); n != before {
 		t.Fatalf("a different Application changed rows: before=%d after=%d", before, n)
+	}
+	// #8095 acceptance (a) and (b) on the real database: a replacement keeps the
+	// rows whose values are unchanged (A's grandchild survives), writes only the
+	// changed A and the new D, and a DELETE refused by RESTRICT fails the whole
+	// transaction, leaving every row and the digest unchanged.
+	diffAdapter := newAdapter("roster")
+	diffInput := func(parent int64, operationID, digest string, rows []any) map[string]any {
+		return input(parent, operationID, digest, rows)
+	}
+	lines := func(ids ...int64) []any {
+		out := make([]any, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, map[string]any{
+				"sales.order_line.order_line_id": id,
+				"sales.order_line.quantity":      "1",
+				"sales.order_line.amount":        "1.0",
+			})
+		}
+		return out
+	}
+	digest9501 := readDigest("9501")
+	insertsBeforeDiff := inserts()
+	resultOne, err := diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-a", digest9501,
+		append([]any{map[string]any{
+			"sales.order_line.order_line_id": int64(7502),
+			"sales.order_line.quantity":      "2",
+			"sales.order_line.amount":        "2.0",
+		}}, map[string]any{
+			"sales.order_line.order_line_id": int64(7501),
+			"sales.order_line.quantity":      "9",
+			"sales.order_line.amount":        "9.0",
+		}, map[string]any{
+			"sales.order_line.order_line_id": int64(7504),
+			"sales.order_line.quantity":      "4",
+			"sales.order_line.amount":        "4.0",
+		})))
+	if err != nil {
+		t.Fatalf("the diff save: %v", err)
+	}
+	if resultOne.Outcome != "updated" {
+		t.Fatalf("diff outcome=%q", resultOne.Outcome)
+	}
+	if n := inserts(); n != insertsBeforeDiff+1 {
+		t.Fatalf("the diff inserted %d rows, want only the new key (trigger %d -> %d)", n-insertsBeforeDiff, insertsBeforeDiff, n)
+	}
+	if linesOf(9501) != 3 {
+		t.Fatalf("after the diff parent 9501 has %d lines, want 3 (A, B and D)", linesOf(9501))
+	}
+	var grandchild int
+	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_grandchild where order_line_id = 7501`).Scan(&grandchild); err != nil {
+		t.Fatalf("read A's grandchild: %v", err)
+	}
+	if grandchild != 1 {
+		t.Fatalf("A's grandchild was removed by the replacement: count=%d", grandchild)
+	}
+	// The same replacement again writes nothing (owner test c).
+	digestAfterDiff := readDigest("9501")
+	insertsBeforeReplay := inserts()
+	if _, err := diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-a2", digestAfterDiff,
+		append([]any{map[string]any{
+			"sales.order_line.order_line_id": int64(7502),
+			"sales.order_line.quantity":      "2",
+			"sales.order_line.amount":        "2.0",
+		}}, map[string]any{
+			"sales.order_line.order_line_id": int64(7501),
+			"sales.order_line.quantity":      "9",
+			"sales.order_line.amount":        "9.0",
+		}, map[string]any{
+			"sales.order_line.order_line_id": int64(7504),
+			"sales.order_line.quantity":      "4",
+			"sales.order_line.amount":        "4.0",
+		}))); err != nil {
+		t.Fatalf("the same-set diff: %v", err)
+	}
+	if n := inserts(); n != insertsBeforeReplay {
+		t.Fatalf("the same set wrote %d insert(s)", n-insertsBeforeReplay)
+	}
+
+	// (b) RESTRICT: C is referenced, so deleting it must fail and roll back
+	// every change of this request.
+	digest9601 := readDigest("9601")
+	// 7601 and 7602 stay as they are, and 7603 is dropped: dropping it is the
+	// DELETE the RESTRICT row refuses.
+	_, err = diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9601), "op-diff-restrict", digest9601,
+		[]any{map[string]any{
+			"sales.order_line.order_line_id": int64(7601),
+			"sales.order_line.quantity":      "1",
+			"sales.order_line.amount":        "1.0",
+		}, map[string]any{
+			"sales.order_line.order_line_id": int64(7602),
+			"sales.order_line.quantity":      "2",
+			"sales.order_line.amount":        "2.0",
+		}}))
+	if err == nil {
+		t.Fatalf("a replacement that must delete a RESTRICT-referenced row succeeded")
+	}
+	if linesOf(9601) != 3 {
+		t.Fatalf("the RESTRICT refusal left %d rows, want the 3 stored rows", linesOf(9601))
+	}
+	if readDigest("9601") != digest9601 {
+		t.Fatal("the RESTRICT refusal changed the digest")
 	}
 }
