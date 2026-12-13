@@ -482,6 +482,10 @@ ruleのID・subject・predicate種別・operator参照・scope・入力割当て
 `is positive`、`is unique per <relation>`、`is not after <attribute> [if present]`、
 `is <operator> low: 0 high: 100`（定数束縛）。受理・解決は行わない。
 
+operator宣言は少なくとも1つのinputを必要とし、複数inputは全て名前付き、同名inputの重複は
+`E_OPERATOR_SHAPE`で拒否する（`TestOperatorWithoutInputIsRefused`・
+`TestOperatorDuplicateInputNameIsRefused`）。
+
 ## 既存Language provider境界への接続
 
 `provider_test.go` は、本Surfaceのparserを `reference/dsl-language-plugin` の
