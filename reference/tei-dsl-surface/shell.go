@@ -231,9 +231,9 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":digest takes at most one target (namespace, roles, examples, all)")
 		}
 		switch target {
-		case "namespace", "roles", "examples", "all":
+		case "namespace", "roles", "examples", "rows", "all":
 		default:
-			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples or all, got %q", target)
+			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples, rows or all, got %q", target)
 		}
 		digest, err := s.digest(target)
 		if err != nil {
@@ -583,6 +583,8 @@ func (s *Shell) digest(target string) (string, error) {
 		v = s.Workspace.Roles
 	case "examples":
 		v = s.Workspace.Examples
+	case "rows":
+		v = s.Rows
 	case "all":
 		v = struct {
 			Namespace any `json:"namespace"`
