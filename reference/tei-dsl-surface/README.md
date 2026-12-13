@@ -631,7 +631,7 @@ functional-dependencyも`determinant`/`dependent`をloweringし、
 `functional-dependency <id> determinants=... dependents=...`として表示・native射影し、
 製品Loaderで保持される（`TestShellShowsFunctionalDependency`）。determinantがdependentより後に
 来る順序、未宣言のdeterminant/dependentは`E_FUNCTIONAL_DEPENDENCY_SHAPE`で拒否する
-（`TestFunctionalDependencyDeterminantsPrecedeDependents`・`TestFunctionalDependencyAttributeMustBeDeclared`）。
+（`TestFunctionalDependencyDeterminantsPrecedeDependents`・`TestFunctionalDependencyAttributeMustBeDeclared`・`TestFunctionalDependencyDeterminantMustBeUnique`）。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
