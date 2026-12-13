@@ -113,7 +113,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace|examples, :why <rule>, :check-roles, :check-references, :check-rows, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace|examples, :why <rule>, :check-roles, :check-references, :check-rows [data], :rows [file], :rows-csv <data> <file> [coverage], :load <file>, :decide <rule> [rows-file], :decide-many <rule>..., :check <examples.md>, :check-examples, :digest [namespace|roles|examples|rows|all|session], :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -231,9 +231,9 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":digest takes at most one target (namespace, roles, examples, all)")
 		}
 		switch target {
-		case "namespace", "roles", "examples", "rows", "all":
+		case "namespace", "roles", "examples", "rows", "all", "session":
 		default:
-			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples, rows or all, got %q", target)
+			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples, rows, all or session, got %q", target)
 		}
 		digest, err := s.digest(target)
 		if err != nil {
@@ -591,6 +591,13 @@ func (s *Shell) digest(target string) (string, error) {
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
 		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples}
+	case "session":
+		v = struct {
+			Namespace any `json:"namespace"`
+			Roles     any `json:"roles"`
+			Examples  any `json:"examples"`
+			Rows      any `json:"rows"`
+		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples, s.Rows}
 	default:
 		return "", fmt.Errorf("unknown digest target %q", target)
 	}
