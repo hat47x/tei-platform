@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `4c8fd0e1f9`（2026-12-13にrebase）。
+- **base**: `origin/main` `c9c5ba6598`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は192件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は195件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -134,7 +134,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
   `:check-rows`が診断する。CSVは`LoadRowsCSVFile`がヘッダのcanonical属性IDと宣言型でセルを読み、
   `:rows-csv`で読み込む（空セルは欠落、`three`は`E_ROW_TYPE`、未知ヘッダは`E_ROW_ATTRIBUTE`）。
   `coverage`はcomplete/partialを受理し、partialは判定のCoverage合成へ渡る。ヘッダはcanonical
-  属性IDそのもの（前後空白・大文字の正規化は`E_ROW_CSV`）。number列の`true`は`E_ROW_TYPE`。
+  属性IDそのもの（前後空白・大文字の正規化は`E_ROW_CSV`）。number列の`true`とtruth列の`1`は
+  `E_ROW_TYPE`。未知のValueKind（合成値）も`E_ROW_TYPE`。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
