@@ -57,17 +57,18 @@ type RuleInput struct {
 // RuleDecl is a lowered rule plus the facts the typed evaluator needs. It is a
 // projection of the semantic.Validation, not a second rule model.
 type RuleDecl struct {
-	Rule       semantic.Validation
-	Subject    string
-	Attribute  string
-	OperatorID string
-	RelationID string
-	Target     string
-	Compared   string
-	IfPresent  bool
-	GroupBy    string
-	Inputs     []RuleInput
-	Source     SourceRef
+	Rule          semantic.Validation
+	Subject       string
+	Attribute     string
+	OperatorID    string
+	RelationID    string
+	Target        string
+	Compared      string
+	IfPresent     bool
+	GroupBy       string
+	ScopeRelation string
+	Inputs        []RuleInput
+	Source        SourceRef
 }
 
 // Workspace is the lowered form of one source. Namespace is the existing
@@ -128,7 +129,7 @@ var declKeyNames = map[string]map[string]bool{
 	"data":     {"attribute": true, "relation": true, "description": true, "display": true},
 	"relation": {"key": true, "on-delete": true},
 	"operator": {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
-	"rule":     {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true},
+	"rule":     {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true, "per": true},
 	"macro":    {"params": true, "template": true},
 }
 
@@ -807,6 +808,10 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 		_, hasAttr := d.key("attribute")
 		return !hasAttr
 	}()
+	scopeRelation, sd := w.ruleScope(&d, productStyle)
+	if sd != nil {
+		return []Diagnostic{*sd}
+	}
 	groupBy, gd := w.ruleGroupBy(&d, productStyle)
 	if gd != nil {
 		return []Diagnostic{*gd}
@@ -839,22 +844,40 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 			target = ""
 		}
 	}
+	if scopeRelation != "" {
+		if val.Kind == semantic.ValidationRelationUnique && string(val.Relation) != scopeRelation {
+			return []Diagnostic{errAt(d.form, "E_RULE_SCOPE", "rule %s states relation %s but reads rows per %s", id, val.Relation, scopeRelation)}
+		}
+		if rel := w.relationByID(scopeRelation); rel != nil {
+			scoped := string(rel.Target)
+			if !strings.HasPrefix(attr, scoped+".") {
+				return []Diagnostic{errAt(attrForm, "E_RULE_SUBJECT", "attribute %s does not belong to relation %s's target %s", attr, scopeRelation, scoped)}
+			}
+			target = scoped
+			subject = scoped
+		} else {
+			// A scope the source does not declare is not guessed; the evaluator
+			// refuses a scoped rule whose target is unknown.
+			target = ""
+		}
+	}
 	if dg := w.claim(id, RoleRule, d.form); dg != nil {
 		return []Diagnostic{*dg}
 	}
 	w.Namespace.Validations = append(w.Namespace.Validations, val)
 	w.Rules = append(w.Rules, RuleDecl{
-		Rule:       val,
-		Subject:    subject,
-		Attribute:  attr,
-		OperatorID: string(val.Operator),
-		RelationID: string(val.Relation),
-		Target:     target,
-		Compared:   compared,
-		IfPresent:  ifPresent,
-		GroupBy:    groupBy,
-		Inputs:     inputs,
-		Source:     SourceRef{Line: d.form.Line, Col: d.form.Col, Span: d.form.Span},
+		Rule:          val,
+		Subject:       subject,
+		Attribute:     attr,
+		OperatorID:    string(val.Operator),
+		RelationID:    string(val.Relation),
+		Target:        target,
+		Compared:      compared,
+		IfPresent:     ifPresent,
+		GroupBy:       groupBy,
+		ScopeRelation: scopeRelation,
+		Inputs:        inputs,
+		Source:        SourceRef{Line: d.form.Line, Col: d.form.Col, Span: d.form.Span},
 	})
 	w.addRole(id, RoleRule, d.keyNames(), d.form)
 	// The subject data is the same carrier read by a second purpose. The
@@ -872,6 +895,54 @@ func mustKey(d decl, name string) keyEntry {
 // the same meaning: the structured `group-by <attribute>` line and the
 // product rule-authoring suffix `for each <attribute>`. The suffix is removed
 // from the predicate words before the inputs are parsed.
+// ruleScope reads the relation the rule reads its rows from. The product
+// rule-authoring surface writes it as the suffix `per <relation>`; the
+// structured form writes a `per <relation>` line. The suffix is removed from
+// the predicate words before the inputs are parsed.
+func (w *Workspace) ruleScope(d *decl, productStyle bool) (string, *Diagnostic) {
+	if k, ok := d.key("per"); ok {
+		if len(k.values) != 1 {
+			bad := errAt(k.form, "E_RULE_SCOPE", "per takes exactly one relation")
+			return "", &bad
+		}
+		ref, ok := w.ResolveRef(k.values[0].Text)
+		if !ok {
+			bad := errAt(k.values[0], "E_UNMAPPED", "scope relation %q is neither a canonical id nor a declared alias", k.values[0].Text)
+			return "", &bad
+		}
+		return ref, nil
+	}
+	if !productStyle {
+		return "", nil
+	}
+	for idx := range d.keys {
+		k := d.keys[idx]
+		if len(k.values) < 2 || k.values[0].Text != "is" {
+			continue
+		}
+		for i := len(k.values) - 2; i >= 1; i-- {
+			if k.values[i].Text != "per" {
+				continue
+			}
+			// `unique per <relation>` and `not overlapping per <relation>`
+			// already name a relation in their predicate; a second `per` there
+			// is not the scope suffix.
+			prev := k.values[i-1].Text
+			if prev == "unique" || prev == "overlapping" || prev == "for" {
+				continue
+			}
+			ref, ok := w.ResolveRef(k.values[i+1].Text)
+			if !ok {
+				bad := errAt(k.values[i+1], "E_UNMAPPED", "scope relation %q is neither a canonical id nor a declared alias", k.values[i+1].Text)
+				return "", &bad
+			}
+			d.keys[idx].values = k.values[:i]
+			return ref, nil
+		}
+	}
+	return "", nil
+}
+
 func (w *Workspace) ruleGroupBy(d *decl, productStyle bool) (string, *Diagnostic) {
 	if k, ok := d.key("group-by"); ok {
 		if len(k.values) != 1 {
