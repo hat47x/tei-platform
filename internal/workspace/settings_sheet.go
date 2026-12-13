@@ -30,6 +30,8 @@ type SettingsSheet struct {
 	// Refresh is the stated read time of a delegated value. It is empty for a
 	// design-owned sheet, whose values travel with the application.
 	Refresh syntax.SettingRefresh
+	// DatabaseAlias is the optional Application-local placement of an operation sheet.
+	DatabaseAlias core.LocalName
 	// Settings is the declared structure, in the order the table wrote it.
 	Settings []SettingDefinition
 }
@@ -103,10 +105,11 @@ func resolveSettingsSheets(r *Result) error {
 		}
 
 		sheet := SettingsSheet{
-			File:    pending.relative,
-			Sheet:   table.Sheet,
-			Owner:   table.Owner,
-			Refresh: table.Refresh,
+			File:          pending.relative,
+			Sheet:         table.Sheet,
+			Owner:         table.Owner,
+			Refresh:       table.Refresh,
+			DatabaseAlias: table.DatabaseAlias,
 		}
 		for _, row := range table.Rows {
 			typ, known := types[row.Type]
