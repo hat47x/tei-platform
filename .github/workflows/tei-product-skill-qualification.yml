@@ -27,6 +27,7 @@ on:
       - "reference/workspace"
       - "docs/operations-manual.md"
       - "internal/opsmanual/**"
+      - "cmd/tei/operations_manual_change_pair_test.go"
       - "plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md"
       - "testdata/operations-manual/**"
       - "examples/regulation-governance/**"
