@@ -217,6 +217,66 @@ rule sales.order_line.quantity_positive
 	}
 }
 
+func TestShellRowsCommandLoadsSessionRows(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	code, err := sh.Execute(":rows " + filepath.Join("fixtures", "rows.json"))
+	if err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "loaded 1 row set(s)") {
+		t.Fatalf("out = %s", out.String())
+	}
+	out.Reset()
+	if _, err := sh.Execute(":rows"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if !strings.Contains(out.String(), "rows sales.order_line count=3 coverage=complete") {
+		t.Fatalf("rows summary = %s", out.String())
+	}
+	// The loaded rows are used by :decide without repeating the file.
+	out.Reset()
+	code, err = sh.Execute(":decide sales.order_line.quantity_positive")
+	if err != nil || code != ShellFalse {
+		t.Fatalf("decide code=%d err=%v out=%s", code, err, out.String())
+	}
+}
+
+func TestShellRunStopsAtQuit(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	input := strings.NewReader(":show data\n:quit\n:show types\n")
+	code, err := sh.Run(input)
+	if err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "data sales.order_line") {
+		t.Fatalf("data missing:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "type sales.") {
+		t.Fatalf("a command after :quit was executed:\n%s", out.String())
+	}
+}
+
+func TestShellRunReportsErrorAndContinues(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	input := strings.NewReader(":explode\n:show data\n")
+	code, err := sh.Run(input)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if code != ShellError {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(out.String(), "error:") || !strings.Contains(out.String(), "data sales.order_line") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
