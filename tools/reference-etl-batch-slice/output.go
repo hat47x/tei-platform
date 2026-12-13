@@ -97,6 +97,15 @@ type RunRecord struct {
 	// in Unchecked rather than inventing a declaration.
 	DeclaredPlanID       string `json:"declaredPlanId,omitempty"`
 	DeclaredPlanRevision string `json:"declaredPlanRevision,omitempty"`
+	// ResumeEffectState and ResumeLookupRequired carry the resume decision's
+	// own claim into the record (#4411 W7's receipt lookup). They are set only
+	// when a journal was consulted: a fresh run has no resume decision to
+	// report, and an empty state says exactly that rather than "no effect".
+	// ResumeEffectState is the decision's EffectNoEffect / EffectReported /
+	// EffectNotObservable; ResumeLookupRequired is true when the decision still
+	// asks for a lookup before continuing.
+	ResumeEffectState    string `json:"resumeEffectState,omitempty"`
+	ResumeLookupRequired bool   `json:"resumeLookupRequired,omitempty"`
 	// Identity is the build identity of the process that ran the slice. It
 	// describes the executable, not the checkout.
 	Identity artifact.CLIBuildIdentity `json:"identity"`
