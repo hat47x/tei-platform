@@ -233,7 +233,8 @@ Workspaceは何も出さず、totalも出さない（`TestShellExamplesWithoutTa
 
 セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
 （`""`は「空のtextを持つ」、空セルは「値を持たない」）。製品Workspaceの例示表も引用textを
-unquoteし、`""`と空セルを区別する（`TestProjectExamplesKeepEmptyTextAndAbsentApart`）。
+unquoteし、`""`と空セルを区別する（`TestProjectExamplesKeepEmptyTextAndAbsentApart`・
+`TestProjectExamplesFromProductWorkspace`）。
 `ProjectExamples`は同じ型で書き戻し、`TestProjectExamplesFormatsTypedCells`が製品Loaderの
 再読・2 checks一致まで確認する。
 0=全一致、1=不一致、3=拒否を返す。
