@@ -456,6 +456,68 @@ func TestCompletionScriptsSuggestFlagsFromTheCatalogue(t *testing.T) {
 	}
 }
 
+// TestCompletionScriptsSuggestNamespaceAliases checks that the namespaced
+// spellings the dispatcher accepts are also completable: the namespace word is
+// suggested at the first position, its second word next, and a two-word
+// spelling carries the canonical command's flags.
+func TestCompletionScriptsSuggestNamespaceAliases(t *testing.T) {
+	words := completionWords()
+	bash := bashCompletion(words)
+	zsh := zshCompletion(words)
+	fish := fishCompletion(words)
+	powershell := powershellCompletion(words)
+	if len(cliNamespaceAliases) == 0 {
+		t.Fatal("no namespace aliases; the check would be vacuous")
+	}
+	for _, alias := range cliNamespaceAliases {
+		first, second := alias.Words[0], alias.Words[1]
+		if !sliceContainsString(words.Commands, first) {
+			t.Errorf("first word %q of alias %q is not suggested at position 1", first, strings.Join(alias.Words, " "))
+		}
+		if !sliceContainsString(words.Subcommands[first], second) {
+			t.Errorf("second word %q of alias %q is not suggested", second, strings.Join(alias.Words, " "))
+		}
+		if !strings.Contains(bash, "        "+first+")") || !strings.Contains(zsh, "        "+first+")") {
+			t.Errorf("bash/zsh have no parent case for alias namespace %q", first)
+		}
+		if !strings.Contains(fish, "\"__fish_seen_subcommand_from "+first+"\" -a \""+second+"\"") {
+			t.Errorf("fish does not suggest %q after %q", second, first)
+		}
+		if !strings.Contains(powershell, "'"+first+"' {") {
+			t.Errorf("PowerShell has no parent case for alias namespace %q", first)
+		}
+	}
+	// A two-word spelling carries flags: `plugin lock -<TAB>` must offer the
+	// plugin-lock flags, derived from the canonical command.
+	catalog := commandSystemCatalog()
+	var tokens []string
+	for _, entry := range catalog.Commands {
+		if entry.Name != "plugin-lock" {
+			continue
+		}
+		for _, name := range entry.RequiredFlags {
+			tokens = append(tokens, "-"+name)
+		}
+		for _, name := range entry.OptionalFlags {
+			tokens = append(tokens, "-"+name)
+		}
+	}
+	if len(tokens) == 0 {
+		t.Fatal("plugin-lock has no flags")
+	}
+	if !lineHasAllTokens(bash, "                        lock) flags=", tokens) {
+		t.Errorf("bash does not offer plugin-lock flags after `plugin lock`: %v", tokens)
+	}
+	if !lineHasAllTokens(zsh, "                        lock) subflags+=(", tokens) {
+		t.Errorf("zsh does not offer plugin-lock flags after `plugin lock`: %v", tokens)
+	}
+	for _, token := range tokens {
+		if !strings.Contains(fish, "\"__fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from lock\" -a \""+token+"\"") {
+			t.Errorf("fish does not offer %s after `plugin lock`", token)
+		}
+	}
+}
+
 // TestCompletionScriptsSuggestClosedValues checks the value half of completion:
 // when the previous word is a flag with an advertised closed value set, the
 // script must offer exactly those values for that command.
@@ -570,22 +632,26 @@ func TestCompletionScriptsSuggestSubcommandGrammar(t *testing.T) {
 	}
 }
 
-// lineHasAllTokens finds the one generated line that names the command's flags
-// and checks every token appears on it. The prefix is anchored at the line
-// start: the same command word appears at two indentation levels (a top-level
-// command and a subcommand of the same name), and an unanchored match would
-// read the subcommand's line for the top-level command.
+// lineHasAllTokens finds a generated line that names the command's flags and
+// checks every token appears on it. The prefix is anchored at the line start.
+// Several parents can carry a subcommand with the same name (three-element
+// validate, rule validate), so any line matching the prefix with all tokens is
+// accepted: the caller checks the parent association separately.
 func lineHasAllTokens(script, prefix string, tokens []string) bool {
 	for _, line := range strings.Split(script, "\n") {
 		if !strings.HasPrefix(line, prefix) {
 			continue
 		}
+		all := true
 		for _, token := range tokens {
 			if !strings.Contains(line, token) {
-				return false
+				all = false
+				break
 			}
 		}
-		return true
+		if all {
+			return true
+		}
 	}
 	return false
 }
