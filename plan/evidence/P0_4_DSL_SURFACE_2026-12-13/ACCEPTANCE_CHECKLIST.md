@@ -37,7 +37,7 @@
 | `tei dsl`のcatalogue掲載 | OWNER | JSON契約が必要（D1）。`TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`で現状固定 |
 | 意味受理・Grant・Provider選択 | NOT RUN | `tei dsl`はread-only観測路。`LoadWorkspace`は意味受理ではない |
 | 実Provider・実DB・`targetgen`・Stage1→Stage2 | NOT RUN | 本Referenceの範囲外 |
-| 複数行に跨る括弧グループ | PASS（1レベル） | Readerがdata/ruleの子ブロックへ展開 | `TestMultiLineBracketGroupLowersLikeIndentation` |
+| 複数行に跨る括弧グループ | PASS | Readerがdata/ruleの子ブロックへ展開、入れ子も展開 | `TestMultiLineBracketGroupLowersLikeIndentation` |
 | スカラScope・複数関係join | NOT RUN | 1 relationのtargetに限る |
 | Data表のRelation／data-level description | NOT RUN | Data表に列が無くnative `data`宣言の担当 |
 | 属性型参照の別namespace解決 | UNVERIFIED | 製品Loaderの担当。本Surfaceは同namespaceのみ検査 |
@@ -45,9 +45,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. 入れ子の複数行括弧グループ。
-2. Shellの`:show operators`詳細（入力宣言の型・of each row）。
-3. 行集合のCSV読取（本ReferenceはJSONのみ）。
+1. 行集合のCSV読取（本ReferenceはJSONのみ）。
+2. マクロ展開の生成Form数上限の診断。
+3. `:digest`の対象（宣言のみ／Role・例示を含む）の明示。
 
 ## 何を主張しないか
 
