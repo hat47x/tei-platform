@@ -55,6 +55,8 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 共通動詞は `cliCommonVerbs` に列挙する（`list`・`show`・`status`・`plan`・`apply`・`run`・`build`・`validate`・`inspect`・`search`・`verify`・`resolve`・`export` など）。副コマンド名は最後の語が共通動詞なら「対象＋動詞」に分ける（`plugin-package-verify` は `plugin` / `package` / `verify`）。親コマンド（`model`・`three-element`）だけは動詞を持たず、副コマンドを持つ。
 
+argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` は `tei plugin-lock`、`tei database introspect` は `tei db-introspect`）。別名は台帳の placement から導出し、正本の平坦名を台帳・help・補完・履歴の正本のまま残す。二つのコマンドが同じ綴りになる場合は別名を落として平坦名に戻す。名前空間だけの `tei plugin -h` は `tei help plugin` と同じ一覧を返し、別名の解決に失敗した診断は打った綴り全体（`unknown command "plugin no-such"`）を名指す。正本の平坦名を改名・削除しない。
+
 ### 2.3 型付き入出力
 
 - 成功は `ok:true` と `result`、失敗は `ok:false` と `error.code`。封筒の版は `schemaVersion`。
@@ -72,7 +74,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 `tei completion bash|zsh|fish|powershell` は台帳から補完スクリプトを生成する。
 
-- 第1語は `acceptedCommands`、`model`・`three-element` の第2語は台帳の `subcommands`。**補完候補はバイナリが受け付ける語と一致する**。
+- 第1語は `acceptedCommands`、`model`・`three-element` の第2語は台帳の `subcommands`。**補完候補はバイナリが受け付ける語と一致する**。名前空間の綴り（`plugin`・`database`・`rule` など）とその第2語も候補に出し、2語で解決する綴りは canonical の flag・値集合を引き継ぐ。
 - flag名は、そのコマンドの advertisement 記録の `requiredFlags`・`optionalFlags` から生成する（別の一覧を持たない）。閉じた値集合（`argumentValues`）は、直前の語がそのflagのときだけそのコマンドの値として提案する。`model`・`three-element` の副コマンド配下も同じ規則で、第2語が副コマンドのときはその副コマンドのflag・値を提案する（親の第2語の補完と取り違えない）。ファイル引数と、複数値を一度に並べる形の補完は未実装。
 - 生成は決定的（同じ入力から同じバイト列）。未知の shell は exit 2。
 - bash は `complete -F`、zsh は `#compdef`、fish は `complete -c`、PowerShell は `Register-ArgumentCompleter -Native`。
@@ -133,6 +135,11 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | `TestCompletionScriptsComeFromTheCatalogue` | 4 shell が全語・全副コマンドを含み、決定的で、未知shellを拒む |
 | `TestCompletionScriptsSuggestFlagsFromTheCatalogue` | 4 shell が advertisement 記録の flag をそのコマンドの行で提案する（他コマンドの flag を混ぜない） |
 | `TestCompletionScriptsSuggestClosedValues` | 4 shell が `argumentValues` の値を、そのコマンド・そのflagのときだけ提案する |
+| `TestNamespaceAliasTableIsUnambiguous` | 別名の語が一意で、第1語はdispatch済みコマンドと衝突しない |
+| `TestNamespaceAliasResolution` | 別名→canonicalの解決（最長一致）と、平坦名を別名として扱わないこと |
+| `TestNamespaceAliasAtTheProcessBoundary` | 実バイナリで別名と平坦名の help・exit が一致し、flagが通る。未知verbはexit 2で綴り全体を名指す |
+| `TestNamespaceAliasAppearsInNamespaceHelp` | `tei help <namespace>` が受理する綴りを示す |
+| `TestCompletionScriptsSuggestNamespaceAliases` | 4 shell が名前空間の綴りと第2語を候補に出し、2語の綴りはcanonicalのflagを引き継ぐ |
 | `TestCompletionScriptsSuggestSubcommandGrammar` | `model`/`three-element` の副コマンド配下で、その副コマンドのflag・値を提案する（親と取り違えない） |
 | `TestGeneratedCompletionScriptsParse` | 実shellの構文検査（bash/zsh/fishは`-n`、PowerShellはParser）を通す（未インストールはskip） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
@@ -151,7 +158,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 ## 5. 未実装・制約
 
-1. **語は平坦なまま。** `tei validate` のような既存語を `tei rule validate` へ改名しない。名前空間は台帳の分類であり、argvの階層化・別名解決は未実装。改名するなら封筒と同じく版と移行期間が要る。
+1. **正本のargvは平坦なまま。** 既存語を改名・削除しない。名前空間＋動詞の綴り（`tei plugin lock`）は追加の受理形として実装し、正本の平坦名（`tei plugin-lock`）を台帳・help・補完・履歴の正本にする。3語以上の深い綴りの補完、平坦名の非推奨化と版付き移行は未実装。
 2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
 3. **補完は語・flag名・閉じた値集合・副コマンド配下まで。** ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。

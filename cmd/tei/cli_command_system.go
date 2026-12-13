@@ -462,6 +462,54 @@ func completionWords() completionCandidates {
 			values[entry.Name] = cloneStringSetMap(entry.ArgumentValues)
 		}
 	}
+	// Namespaced spellings accepted by cli_namespace_alias are completable too:
+	// the namespace word behaves like a parent command, its second word like a
+	// subcommand, and a two-word spelling carries the canonical command's flags
+	// and value sets. A longer spelling completes its first two words only.
+	catalogEntries := map[string]cliCommandSystemEntry{}
+	for _, entry := range catalog.Commands {
+		catalogEntries[entry.Name] = entry
+	}
+	aliasSeconds := map[string][]string{}
+	for _, alias := range cliNamespaceAliases {
+		aliasSeconds[alias.Words[0]] = append(aliasSeconds[alias.Words[0]], alias.Words[1])
+		if len(alias.Words) != 2 {
+			continue
+		}
+		entry, ok := catalogEntries[alias.Command]
+		if !ok {
+			continue
+		}
+		var tokens []string
+		for _, name := range entry.RequiredFlags {
+			tokens = append(tokens, "-"+name)
+		}
+		for _, name := range entry.OptionalFlags {
+			tokens = append(tokens, "-"+name)
+		}
+		if len(tokens) > 0 {
+			if subFlags[alias.Words[0]] == nil {
+				subFlags[alias.Words[0]] = map[string][]string{}
+			}
+			subFlags[alias.Words[0]][alias.Words[1]] = tokens
+		}
+		if len(entry.ArgumentValues) > 0 {
+			if subValues[alias.Words[0]] == nil {
+				subValues[alias.Words[0]] = map[string]map[string][]string{}
+			}
+			subValues[alias.Words[0]][alias.Words[1]] = cloneStringSetMap(entry.ArgumentValues)
+		}
+	}
+	for first, seconds := range aliasSeconds {
+		unique := dedupeStrings(seconds)
+		if existing, ok := subcommands[first]; ok {
+			subcommands[first] = dedupeStrings(append(existing, unique...))
+		} else {
+			subcommands[first] = unique
+		}
+		commands = append(commands, first)
+	}
+	sort.Strings(commands)
 	return completionCandidates{
 		Commands:    commands,
 		Subcommands: subcommands,
@@ -470,6 +518,20 @@ func completionWords() completionCandidates {
 		SubFlags:    subFlags,
 		SubValues:   subValues,
 	}
+}
+
+func dedupeStrings(values []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // completionScript returns the completion script for one shell.
@@ -1013,6 +1075,9 @@ func namespaceHelpText(namespace cliNamespace) string {
 			line += "; " + entry.SchemaVersion
 		}
 		line += ")"
+		if words, ok := namespaceAliasForCommand(entry.Name); ok {
+			line += " alias: " + strings.Join(words, " ")
+		}
 		if len(entry.Subcommands) > 0 {
 			var names []string
 			for _, sub := range entry.Subcommands {

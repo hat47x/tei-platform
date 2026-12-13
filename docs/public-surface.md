@@ -31,6 +31,8 @@ go build -o tei ./cmd/tei
 
 補完は `tei completion bash|zsh|fish|powershell` が `tei command-catalog` から生成します。コマンド語・flag名・広告された閉じた値集合（`argumentValues`）を提案し、バイナリが受け付けない語は提案しません。
 
+台帳の名前空間＋動詞の綴りもargvで受け付けます。`tei plugin lock` は `tei plugin-lock`、`tei database introspect` は `tei db-introspect` と同じコマンドです。台帳・help・補完・履歴の正本は平坦な名前のままで、名前空間だけを打って `-h` を付けると（`tei plugin -h`）その名前空間の一覧になります。
+
 終了コードはLinuxの慣行に合わせます。0は成功、1は実行できたが答えが否定（不成立・対象なし・staleなど）または実行時失敗、2は呼出し側のargv・入力・workspaceが使えない、3は定期検査がnot currentです。失敗時の `error.code` と終了コードの対応は `tei command-catalog` の `exitCodes` に一覧があります。
 
 `tei -h` と `tei help` は全体のヘルプを標準出力へ出して終了コード0を返します（[#6612](https://github.com/hat47x/tei-platform/issues/6612)）。新しい作業領域を作る場合は `tei init -h` を参照してください。

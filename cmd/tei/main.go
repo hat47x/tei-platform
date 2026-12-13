@@ -103,11 +103,35 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
+	// P0-2: the bare namespace is the namespace's help, and a failed
+	// namespaced spelling names the whole attempt in its diagnostic instead of
+	// truncating it to the namespace word.
+	if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") && isDeclaredNamespaceWord(os.Args[1]) {
+		code, err := runNamespaceHelpCommand(os.Args[1], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	// P0-2: accept the namespaced spelling from the catalogue (`tei plugin
+	// lock`) as an alias of the canonical flat command (`tei plugin-lock`).
+	// The rewrite happens before dispatch so every argument path (flags,
+	// -h, envelopes, exit codes) sees exactly the canonical command.
+	if canonical, rest, ok := resolveNamespaceAlias(os.Args[1:]); ok {
+		os.Args = append([]string{os.Args[0], canonical}, rest...)
+	}
 	command := os.Args[1]
 	// Reject an unknown name before any flag requirement. A caller that typed
 	// the wrong command must not be told that -workspace is missing, and the
 	// answer must not depend on which flags were attached.
 	if !isAcceptedCommand(command) {
+		if attempt, ok := failedNamespaceAliasAttempt(os.Args[1:]); ok {
+			rejectUnknownCommand(attempt, os.Stderr)
+			os.Exit(2)
+		}
 		rejectUnknownCommand(command, os.Stderr)
 		os.Exit(2)
 	}
