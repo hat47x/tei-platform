@@ -180,3 +180,29 @@ test("a digest read for another parent key is refused before the Host is called"
   assert.equal(h.calls.length, 2, "the stale screen must not call the Host");
   assert.match(h.element("operations-output").children.at(-1).textContent, /再取得/);
 });
+
+test("editing the detail set does not refetch or move the pinned digest", async () => {
+  const {h, form, key, digest, refresh} = await saveForm();
+  key.value = "17";
+  const refreshPromise = refresh.emit("click")[0];
+  h.calls[1].resolve(success({digest: "sha256:one"}));
+  await refreshPromise;
+  const area = form.querySelector('textarea[data-attribute="school.course.enrollments"]');
+  assert.ok(area, "the detail set textarea is rendered");
+  area.value = '[{"school.enrollment.student_id":1}]';
+  area.emit("input");
+  assert.equal(h.calls.length, 2, "editing the detail set must not call the Host");
+  assert.equal(digest.value, "sha256:one");
+  assert.equal(digest.getAttribute("data-digest-snapshot-key"), "17");
+});
+
+test("a failed digest read clears the snapshot so an old claim is not reused", async () => {
+  const {h, form, key, digest, refresh} = await saveForm();
+  key.value = "17";
+  const refreshPromise = refresh.emit("click")[0];
+  h.calls[1].resolve({ok: false, failure: {code: "DIGEST_UNSERVICEABLE", kind: "business_rejection", retryable: "not_retryable"}});
+  await refreshPromise;
+  assert.equal(digest.value, "");
+  assert.match(digest.placeholder, /DIGEST_UNSERVICEABLE/);
+  assert.equal(digest.getAttribute("data-digest-snapshot-key"), "");
+});
