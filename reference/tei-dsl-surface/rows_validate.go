@@ -22,6 +22,11 @@ func ValidateRows(w *Workspace, rows Rows) []Diagnostic {
 			diags = append(diags, Diagnostic{Code: "E_ROW_DATA", Message: fmt.Sprintf("rows name data %s, which this source does not declare", dataID)})
 			continue
 		}
+		switch set.Coverage {
+		case "", CoverageComplete, CoveragePartial:
+		default:
+			diags = append(diags, Diagnostic{Code: "E_ROWS_COVERAGE", Message: fmt.Sprintf("rows of %s state unknown coverage %q", dataID, set.Coverage)})
+		}
 		for i, row := range set.Rows {
 			for attrID, value := range row {
 				attr := attributeByID(data, attrID)

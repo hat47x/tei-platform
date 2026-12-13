@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は249件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は250件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -136,7 +136,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 参照検査: `ValidateReferences`が同namespaceのrelation targetと属性の型参照を検査し、
   `:check-references`が診断する。`std.*`は標準型として許可。別namespace参照とrules-onlyの
   部分Sourceは推測しない（製品Loaderの担当）。loweringは部分Sourceを許すため自動では走らせない。
-- 行集合検査: `ValidateRows`がdata/属性IDの存在と値型（number/text/truth/date/any）を検査し、
+- 行集合検査: `ValidateRows`がdata/属性IDの存在・coverage・値型（number/text/truth/date/any）を検査し、
   `:check-rows [data]`が診断する（省略時は全Set、指定時はそのDataのみ・全Set検査の独立Expected付き）。CSVは`LoadRowsCSVFile`がヘッダのcanonical属性IDと宣言型でセルを読み、
   `:rows-csv`で読み込む（空セルは欠落、`three`は`E_ROW_TYPE`、未知ヘッダは`E_ROW_ATTRIBUTE`）。
   `coverage`はcomplete/partialを受理し、省略時はcompleteとして記録する（partialは判定の

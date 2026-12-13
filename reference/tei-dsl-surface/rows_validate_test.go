@@ -131,6 +131,15 @@ func TestShellCheckRowsChecksEveryLoadedSet(t *testing.T) {
 	}
 }
 
+func TestValidateRowsRefusesUnknownCoverage(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}}}, Coverage: "some"}}
+	diags := ValidateRows(w, rows)
+	if len(diags) != 1 || diags[0].Code != "E_ROWS_COVERAGE" || !strings.Contains(diags[0].Message, "some") {
+		t.Fatalf("diags = %v", diags)
+	}
+}
+
 func TestShellCheckRows(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows := demoRows(t)
