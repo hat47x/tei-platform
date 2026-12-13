@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は217件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は218件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -105,7 +105,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
   operator/選択実装/scope/入力束縛/行読み理由）、`:decide-many`（複数ruleと最も重い終了コード）、
   `:digest`の対象（namespace／roles／examples／rows／all／session）の明示、`:load`
   （file-lowered Workspaceへの追加Source）、セッション（`Run`）とscript（`RunScript`）の差
-  （拒否時の継続／停止）。`:show operators`と`:why`の`rows-reason`は同じ分類である。
+  （拒否時の継続／停止）。`:show roles`はsubject→role順で安定。`:show operators`と`:why`の`rows-reason`は同じ分類である。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
 - 射影: Type/Data/Relation/Operator/Ruleを製品の2文法へ書き戻し、製品Loaderで読み戻した
