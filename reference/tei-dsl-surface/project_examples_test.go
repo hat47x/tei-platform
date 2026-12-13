@@ -239,6 +239,80 @@ rule sales.order_line.quantities_bounded:
 	}
 }
 
+// Cells are written in the type the Data declares: text quoted, truth as a
+// word, date as YYYY-MM-DD, number as an authored decimal, an absent cell empty.
+func TestProjectExamplesFormatsTypedCells(t *testing.T) {
+	source := `namespace sales
+data OrderLine
+  attribute code std.text
+  attribute active std.boolean
+  attribute plannedOn std.date
+  attribute quantity std.integer
+rule sales.order_line.quantity_positive:
+  sales.order_line.quantity is positive
+`
+	w, err := lowerSource(t, source)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	example := "<!-- tei: example of sales.order_line -->\n" +
+		"| code | active | plannedOn | quantity | sales.order_line.quantity_positive |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| \"A-1\" | true | 2026-12-13 | 3 | satisfied |\n" +
+		"|  | false | 2026-12-14 | 0 | not-satisfied |\n"
+	tables, err := ReadExamples(example)
+	if err != nil {
+		t.Fatalf("examples: %v", err)
+	}
+	projected, err := ProjectExamples(w, tables)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if !strings.Contains(projected, `| "A-1" | true | 2026-12-13 | 3 | satisfied |`) {
+		t.Fatalf("first row not formatted as declared types:\n%s", projected)
+	}
+	if !strings.Contains(projected, `|  | false | 2026-12-14 | 0 | not-satisfied |`) {
+		t.Fatalf("absent text cell is not empty:\n%s", projected)
+	}
+
+	// The product reader must read the projected table back, and the two
+	// expectations must still hold through the Shell.
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project native: %v", err)
+	}
+	authoring, err := ProjectMarkdown(w)
+	if err != nil {
+		t.Fatalf("project rules: %v", err)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_cells\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "sales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.tei.md"), []byte("# rules\n\n```tei\n"+authoring+"```\n\n"+projected), 0o644); err != nil {
+		t.Fatalf("authoring: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "sales")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	checks, mismatches, err := loaded.CheckExamples(loaded.Examples)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if checks != 2 || len(mismatches) != 0 {
+		t.Fatalf("checks=%d mismatches=%+v", checks, mismatches)
+	}
+}
+
 func TestProjectedExampleMismatchIsFoundByTheProductLoader(t *testing.T) {
 	_, loaded := projectedExampleWorkspace(t, filepath.Join("fixtures", "examples", "order-examples-wrong.tei.md"))
 	checks, mismatches, err := loaded.CheckExamples(loaded.Examples)
