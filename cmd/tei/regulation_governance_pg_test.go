@@ -467,4 +467,57 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 	}
+
+	// A clause can name several controls. Until the model defines which
+	// control(s) an exception covers, neither picking the first row nor
+	// deduplicating identical answers is valid. Pin the existing read
+	// boundary's refusal, even when both controls require the same role.
+	for _, tc := range []struct {
+		name, role string
+	}{
+		{"same-role-controls", "sales-manager"},
+		{"different-role-controls", "sales-auditor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const controlID = "CTRL-APPROVAL-EXTRA"
+			if _, err := db.Exec(`
+				INSERT INTO public.governance_controls
+				    (control_id, policy_id, control_kind, evidence_class, approval_role)
+				VALUES ($1, 'POL-SALES-APPROVAL', 'preventive', 'blocking-approval', $2)
+			`, controlID, tc.role); err != nil {
+				t.Fatalf("insert second control: %v", err)
+			}
+			t.Cleanup(func() {
+				if _, err := db.Exec("DELETE FROM public.governance_controls WHERE control_id = $1", controlID); err != nil {
+					t.Errorf("remove second control: %v", err)
+				}
+			})
+
+			view := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "exception_register",
+				"-pattern", "exception_register.exceptions",
+				"-environment", "development",
+				"-input", "regulation_id=REG-SALES-01",
+				"-input", "as_of=2026-12-09",
+				"-input", "scope_ref=sales.order.submit",
+				"-input", "subject_kind=operation",
+				"-input", "org_unit=sales",
+				"-format", "json",
+			)
+			var refused struct {
+				OK bool `json:"ok"`
+			}
+			if err := json.Unmarshal([]byte(view.stdout), &refused); err != nil {
+				t.Fatalf("duplicate-control refusal is not JSON: %v (%s)", err, view.stdout)
+			}
+			if view.code != 1 || refused.OK ||
+				!strings.Contains(view.stdout, "VIEW_EXECUTION_FAILED") ||
+				!strings.Contains(view.stdout, "two rows with the key EXC-ACTIVE") ||
+				strings.Contains(view.stdout, "decisionPerRow") {
+				t.Fatalf("duplicate controls must refuse the read without decisions: code=%d stdout=%s stderr=%s",
+					view.code, view.stdout, view.stderr)
+			}
+		})
+	}
 }
