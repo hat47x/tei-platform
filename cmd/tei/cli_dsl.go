@@ -20,11 +20,11 @@ func (f *dslFilesFlag) Set(value string) error {
 
 // runDslCommand exposes the read-only DSL surface reference through the product
 // CLI. It parses no plugin, provider or acceptance state: it lowers a source or
-// reads a Workspace with the product's own loader, and answers with the P0-2
-// exit-code convention (0 satisfied/all matched, 1 not-satisfied/mismatch/
-// undecided/refused, 2 an argument/input/source error). The reference Shell's
-// own numeric outcomes are translated here and only here. The reference package
-// is a candidate, so this command is an observation path, not an admission path.
+// reads a Workspace with the product's own loader, and answers with the
+// P0-2 exit-code convention (0 satisfied/all matched, 1 not-satisfied/
+// mismatch/undecided/refused, 2 an argument/input/source error). The reference
+// Shell's own numeric outcomes are translated here and only here. The reference package is a candidate, so
+// this command is an observation path, not an admission path.
 func runDslCommand(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("dsl", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -157,7 +157,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	}
 	if *scriptPath == "" {
 		code, err := sh.Run(os.Stdin)
-		return dslExit(int(code), err), err
+		return int(code), err
 	}
 	b, err := os.ReadFile(*scriptPath)
 	if err != nil {
