@@ -1096,6 +1096,23 @@ func TestShellExamplesDigestTracksAttachedExamples(t *testing.T) {
 	}
 }
 
+// Each example table is one example Role, so the role count answers how many
+// tables the Workspace carries.
+func TestShellExampleRoleCountMatchesTables(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show roles"); err != nil {
+		t.Fatalf("show roles: %v", err)
+	}
+	if !strings.Contains(out.String(), "role-count example 2") {
+		t.Fatalf("example role count missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
