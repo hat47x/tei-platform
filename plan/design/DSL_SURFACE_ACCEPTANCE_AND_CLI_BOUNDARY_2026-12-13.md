@@ -3,14 +3,26 @@
 - 位置づけ: **判断材料（提案）**。本Surface・`tei dsl`の採用、受理、catalogue掲載、
   `.dsl` Sourceの製品入力化を決めるものではない。Owner判断（#1251 / #6105 / #4359 / #988）へ渡す。
 - 根拠: `reference/tei-dsl-surface/README.md` と
-  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（135 PASS、clean baseでの
-  `cmd/tei`環境依存FAILの切り分けを含む）。
+  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（305 PASS、clean baseでの
+  `cmd/tei`環境依存FAILの切り分けを含む。
 - 現状の確認（PASSとして記録済み）:
   - `semantic.Namespace`候補へのlowering、製品Parser/製品Loaderとの同値（3 fixture）。
   - 2文法への射影（native `.tei`＋authoring Markdown）と例示表射影の製品Loader往復。
   - 製品`workspace.Load`のNamespace/実装選択/例示表を読む読み取り専用ビューと`:check-examples`。
   - `implement`と製品`BuiltinImplementations`／`ResolveImplementations`語彙の照合。
   - 製品CLI `tei dsl` のread-only観測路（受理・Grant・Provider選択へ未接続）。
+
+## 現在地（2026-12-14、Round 162）
+
+- reference testは**305 PASS**（base `47d3586c26`）。`go test ./reference/... -timeout 20m`はexit 0。
+- 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
+  `cmd/tei`のbuild failureは解消した。`go build ./cmd/tei`・`TestDsl*`・契約試験はPASS。
+- `tei dsl`の観測路は、`-decide -json`（判定JSON）、`-script`（`:show`群・`:decide`・`:digest`）、
+  `-workspace`（`workspace.Load`）と、投影済みWorkspace fixtureで実測済み。
+- `cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（build不能ではない）。
+- D1のBを選ぶ場合も、`:show`群・`:project`のJSON契約は未固定のままである。`-decide -json`だけが
+  固定済みのJSON形である。
+- D2・D3・D4の状態は下記から変わらない（製品側のSource選択・scope運搬・Data表拡張は未実施）。
 
 ## D1. `tei dsl` を `tei commands` のdiscovery catalogueへ載せるか
 
