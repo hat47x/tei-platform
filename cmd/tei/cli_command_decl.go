@@ -30,6 +30,10 @@ type cliCommandDecl struct {
 	ArgumentDefaults map[string]string
 	RepeatableFlags  []string
 	WriteFlags       []string
+	// AcceptedFlags is the whole flag set the shared FlagSet accepts for this command.
+	// RequiredFlags/OptionalFlags in the published record and the runtime
+	// allowlist are derived from it (C5).
+	AcceptedFlags []string
 	// EmptyStringGuards names the flags for which an explicit empty string is a
 	// different claim than an omitted flag (a closed value set, an exact selector
 	// or a fingerprint). The runtime guard is derived from this field (C5).
@@ -92,6 +96,8 @@ var (
 		SchemaVersion: versionResponseSchemaVersion,
 		JSONContract:  "enveloped",
 		SuccessShape:  "envelope",
+
+		AcceptedFlags: []string{"json"},
 	}
 
 	workspaceFilesCommandDecl = cliCommandDecl{
@@ -102,7 +108,9 @@ var (
 		SchemaVersion: "tei.cli.workspace-files/v0",
 		JSONContract:  "enveloped",
 
-		EmptyStringGuards: []string{"workspace"}}
+		EmptyStringGuards: []string{"workspace"},
+		AcceptedFlags:     []string{"workspace"},
+	}
 
 	settingsSheetsCommandDecl = cliCommandDecl{
 		Name:          "settings-sheets",
@@ -112,7 +120,9 @@ var (
 		SchemaVersion: "tei.cli.settings-sheets/v0",
 		JSONContract:  "enveloped",
 
-		EmptyStringGuards: []string{"workspace"}}
+		EmptyStringGuards: []string{"workspace"},
+		AcceptedFlags:     []string{"workspace"},
+	}
 
 	messagesCommandDecl = cliCommandDecl{
 		Name:          "messages",
@@ -122,7 +132,9 @@ var (
 		SchemaVersion: "tei.cli.messages/v0",
 		JSONContract:  "enveloped",
 
-		EmptyStringGuards: []string{"workspace"}}
+		EmptyStringGuards: []string{"workspace"},
+		AcceptedFlags:     []string{"workspace"},
+	}
 )
 
 var (
@@ -165,7 +177,9 @@ var (
 		JSONContract:    "enveloped",
 		RepeatableFlags: []string{"-input", "-operation-input"},
 
-		EmptyStringGuards: []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"}}
+		EmptyStringGuards: []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"},
+		AcceptedFlags:     []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"},
+	}
 
 	validateCommandDecl = cliCommandDecl{
 		Name:          "validate",
@@ -175,6 +189,8 @@ var (
 		Output:        "text; json when -workspace -json",
 		SchemaVersion: "tei.cli.validate/v0",
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"workspace", "world", "json"},
 	}
 )
 
@@ -188,7 +204,9 @@ var (
 		SchemaVersion: "tei.cli.recipes/v0",
 		JSONContract:  "enveloped",
 
-		EmptyStringGuards: []string{"workspace", "application"}}
+		EmptyStringGuards: []string{"workspace", "application"},
+		AcceptedFlags:     []string{"workspace", "application"},
+	}
 
 	externalCandidatesCommandDecl = cliCommandDecl{
 		Name:          "external-candidates",
@@ -199,7 +217,9 @@ var (
 		SchemaVersion: "tei.cli.external-candidates/v0",
 		JSONContract:  "enveloped",
 
-		EmptyStringGuards: []string{"expected-evidence-id", "expected-received-digest", "expected-source-revision"}}
+		EmptyStringGuards: []string{"expected-evidence-id", "expected-received-digest", "expected-source-revision"},
+		AcceptedFlags:     []string{"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
+	}
 
 	pluginRuntimePlanCommandDecl = cliCommandDecl{
 		Name:          "plugin-runtime-plan",
@@ -209,7 +229,9 @@ var (
 		SchemaVersion: "tei.cli.plugin-runtime-plan/v0",
 		JSONContract:  "enveloped",
 
-		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"}}
+		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"},
+		AcceptedFlags:     []string{"workspace", "world", "environment", "plugin-lock"},
+	}
 
 	pluginPackageAdoptionCommandDecl = cliCommandDecl{
 		Name:            "plugin-package-adoption",
@@ -220,6 +242,8 @@ var (
 		SchemaVersion:   "tei.cli.plugin-package-adoption/v0",
 		RepeatableFlags: []string{"-trusted-key"},
 		JSONContract:    "enveloped",
+
+		AcceptedFlags: []string{"package", "workspace", "world", "environment", "expected-build-plan-fingerprint", "signature", "trusted-key", "trusted-keys", "revocations"},
 	}
 
 	pluginPackageSwitchCommandDecl = cliCommandDecl{
@@ -231,6 +255,8 @@ var (
 		SchemaVersion:   "tei.cli.plugin-package-switch/v0",
 		RepeatableFlags: []string{"-trusted-key"},
 		JSONContract:    "enveloped",
+
+		AcceptedFlags: []string{"current", "target", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
 	}
 
 	pluginCatalogSearchCommandDecl = cliCommandDecl{
@@ -241,6 +267,8 @@ var (
 		Output:        "json; which declared plugins declare these capabilities, providers, features or dependencies; not a selection, resolution or acceptance",
 		SchemaVersion: "tei.cli.plugin-catalog-search/v0",
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
 	}
 
 	pluginPackageConformanceCommandDecl = cliCommandDecl{
@@ -252,6 +280,8 @@ var (
 		SchemaVersion:   "tei.cli.plugin-package-conformance/v0",
 		RepeatableFlags: []string{"-trusted-key"},
 		JSONContract:    "enveloped",
+
+		AcceptedFlags: []string{"package", "current", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
 	}
 
 	pluginDependencyClosureCommandDecl = cliCommandDecl{
@@ -261,6 +291,8 @@ var (
 		Output:        "json; the declared dependency closure of the package with every unsatisfied requirement and the path that reached it; uses the resolver's own version choice and adds no second selection",
 		SchemaVersion: "tei.cli.plugin-dependency-closure/v0",
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"package", "workspace", "world"},
 	}
 
 	pluginVersionCompatibilityCommandDecl = cliCommandDecl{
@@ -270,6 +302,8 @@ var (
 		Output:        "json; one row per version axis (package format, payload, builder contract, build plan format, runtime kind, environment major) with what was compared and what was not; not a compatibility judgement about a running plugin",
 		SchemaVersion: "tei.cli.plugin-version-compatibility/v0",
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"package"},
 	}
 
 	pluginDependencyCouplingCommandDecl = cliCommandDecl{
@@ -279,6 +313,8 @@ var (
 		Output:        "json; for each resolved dependency, the capability keys it provides and the external requirements it drags in, so an author can see the vendor surface one plugin id binds them to; proposes no declaration change",
 		SchemaVersion: "tei.cli.plugin-dependency-coupling/v0",
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"package", "workspace", "world"},
 	}
 
 	pluginCandidateSetCommandDecl = cliCommandDecl{
@@ -289,6 +325,8 @@ var (
 		Output:        "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; makes no choice and changes no existing resolution",
 		SchemaVersion: "tei.cli.plugin-candidate-set/v0",
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"package", "workspace", "world", "capability-kind", "capability-id"},
 	}
 )
 
@@ -366,7 +404,9 @@ var (
 		ArgumentValues: valueSets("inspect"),
 		ArgumentType:   valueTypes("inspect"),
 
-		EmptyStringGuards: []string{"subject-kind", "subject-id", "workspace", "expected-fingerprint"}}
+		EmptyStringGuards: []string{"subject-kind", "subject-id", "workspace", "expected-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
+	}
 
 	inspectRuleDependenciesCommandDecl = cliCommandDecl{
 		Name:           "inspect-rule-dependencies",
@@ -379,7 +419,9 @@ var (
 		ArgumentValues: valueSets("inspect-rule-dependencies"),
 		ArgumentType:   valueTypes("inspect-rule-dependencies"),
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-fingerprint"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
+	}
 
 	traceCommandDecl = cliCommandDecl{
 		Name:             "trace",
@@ -393,7 +435,9 @@ var (
 		ArgumentType:     valueTypes("trace"),
 		ArgumentDefaults: valueDefaults("trace"),
 
-		EmptyStringGuards: []string{"workspace", "scope", "subject-kind", "subject-id", "direction", "mode", "expected-fingerprint"}}
+		EmptyStringGuards: []string{"workspace", "scope", "subject-kind", "subject-id", "direction", "mode", "expected-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "scope", "subject-kind", "subject-id", "direction", "mode", "offset", "limit", "expected-fingerprint"},
+	}
 
 	okfBundleCommandDecl = cliCommandDecl{
 		Name:          "okf-bundle",
@@ -405,7 +449,9 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"bundle", "concept"},
 
-		EmptyStringGuards: []string{"root", "concept", "workspace", "expected-bundle-revision"}}
+		EmptyStringGuards: []string{"root", "concept", "workspace", "expected-bundle-revision"},
+		AcceptedFlags:     []string{"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
+	}
 
 	sourceIndexCommandDecl = cliCommandDecl{
 		Name:          "source-index",
@@ -417,7 +463,9 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"index", "subject"},
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id"},
+	}
 
 	knowledgeContextCommandDecl = cliCommandDecl{
 		Name:           "knowledge-context",
@@ -431,7 +479,9 @@ var (
 		ArgumentValues: valueSets("knowledge-context"),
 		ArgumentType:   valueTypes("knowledge-context"),
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "disclose", "expected-data-design-fingerprint", "expected-disclosure-fingerprint"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "disclose", "expected-data-design-fingerprint", "expected-disclosure-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "disclose", "expected-data-design-fingerprint", "expected-disclosure-fingerprint"},
+	}
 
 	knowledgeQualifyCommandDecl = cliCommandDecl{
 		Name:          "knowledge-qualify",
@@ -442,7 +492,9 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"qualification"},
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "qualification-requirements"},
+	}
 
 	knowledgeReviewPlanCommandDecl = cliCommandDecl{
 		Name:          "knowledge-review-plan",
@@ -454,7 +506,9 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"plan"},
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-review-plan-fingerprint"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-review-plan-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "expected-review-plan-fingerprint"},
+	}
 
 	knowledgeReviewHandoffCommandDecl = cliCommandDecl{
 		Name:          "knowledge-review-handoff",
@@ -466,7 +520,9 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"handoff"},
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements", "expected-review-handoff-fingerprint"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements", "expected-review-handoff-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "qualification-requirements", "expected-review-handoff-fingerprint"},
+	}
 
 	knowledgeReviewDiscloseCommandDecl = cliCommandDecl{
 		Name:          "knowledge-review-disclose",
@@ -478,7 +534,9 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"disclosure"},
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"},
+	}
 
 	knowledgeDataDesignCandidateReviewCommandDecl = cliCommandDecl{
 		Name:           "knowledge-data-design-candidate-review",
@@ -492,7 +550,9 @@ var (
 		ArgumentValues: valueSets("knowledge-data-design-candidate-review"),
 		ArgumentType:   valueTypes("knowledge-data-design-candidate-review"),
 
-		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "data-design-candidate-kind", "data-design-candidate-fingerprint", "expected-data-design-fingerprint", "expected-data-design-candidate-evidence-requirement-fingerprint", "expected-data-design-candidate-review-fingerprint"}}
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "data-design-candidate-kind", "data-design-candidate-fingerprint", "expected-data-design-fingerprint", "expected-data-design-candidate-evidence-requirement-fingerprint", "expected-data-design-candidate-review-fingerprint"},
+		AcceptedFlags:     []string{"workspace", "subject-kind", "subject-id", "data-design-candidate-kind", "data-design-candidate-fingerprint", "expected-data-design-fingerprint", "expected-data-design-candidate-evidence-requirement-fingerprint", "expected-data-design-candidate-review-fingerprint"},
+	}
 
 	operationsTimelineCommandDecl = cliCommandDecl{
 		Name:           "operations-timeline",
@@ -514,6 +574,8 @@ var (
 		Output:        "text; json when -format json",
 		SchemaVersion: decideResponseSchemaVersion,
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"workspace", "operator", "values", "records", "format"},
 	}
 
 	decisionsCommandDecl = cliCommandDecl{
@@ -524,6 +586,8 @@ var (
 		Output:        "text; json when -format json; a Markdown page when -format markdown; a Mermaid diagram when -format mermaid",
 		SchemaVersion: decisionsResponseSchemaVersion,
 		JSONContract:  "enveloped",
+
+		AcceptedFlags: []string{"workspace", "operator", "format"},
 	}
 
 	requirementsCommandDecl = cliCommandDecl{
@@ -535,7 +599,9 @@ var (
 		JSONContract:  "enveloped",
 		ResultShape:   "array",
 
-		EmptyStringGuards: []string{"workspace"}}
+		EmptyStringGuards: []string{"workspace"},
+		AcceptedFlags:     []string{"workspace", "world"},
+	}
 
 	pluginLockCommandDecl = cliCommandDecl{
 		Name:           "plugin-lock",
@@ -549,7 +615,9 @@ var (
 		WriteFlags:     []string{"-out"},
 		ArgumentValues: valueSets("plugin-lock"),
 
-		EmptyStringGuards: []string{"workspace", "environment", "out", "pin-generator"}}
+		EmptyStringGuards: []string{"workspace", "environment", "out", "pin-generator"},
+		AcceptedFlags:     []string{"workspace", "world", "environment", "out", "pin-generator"},
+	}
 
 	pluginResolveCommandDecl = cliCommandDecl{
 		Name:          "plugin-resolve",
@@ -561,7 +629,9 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"", "unvalidated-candidates"},
 
-		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"}}
+		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"},
+		AcceptedFlags:     []string{"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
+	}
 
 	pluginInventoryCommandDecl = cliCommandDecl{
 		Name:          "plugin-inventory",
@@ -572,6 +642,8 @@ var (
 		SchemaVersion: "tei.cli.plugin-inventory/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"", "detail", "diagnose"},
+
+		AcceptedFlags: []string{"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	}
 
 	pluginPlanCommandDecl = cliCommandDecl{
@@ -585,6 +657,8 @@ var (
 		RepeatableFlags: []string{"-trusted-key"},
 		ArgumentValues:  valueSets("plugin-plan"),
 		ArgumentType:    valueTypes("plugin-plan"),
+
+		AcceptedFlags: []string{"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
 	}
 
 	pluginPackageVerifyCommandDecl = cliCommandDecl{
@@ -596,6 +670,8 @@ var (
 		SchemaVersion:   "tei.cli.plugin-package-verify/v0",
 		JSONContract:    "enveloped",
 		RepeatableFlags: []string{"-trusted-key"},
+
+		AcceptedFlags: []string{"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys", "revocations"},
 	}
 
 	pluginPackageMaterializeCommandDecl = cliCommandDecl{
@@ -607,6 +683,8 @@ var (
 		SchemaVersion: "tei.cli.plugin-package-materialize/v0",
 		JSONContract:  "enveloped",
 		WriteFlags:    []string{"-out"},
+
+		AcceptedFlags: []string{"build-intent", "build-catalog", "out", "write"},
 	}
 
 	reaEvidenceCommandDecl = cliCommandDecl{
@@ -619,6 +697,8 @@ var (
 		JSONContract:  "enveloped",
 		Modes:         []string{"evidence", "request", "view", "request-view"},
 		WriteFlags:    []string{"-request-out"},
+
+		AcceptedFlags: []string{"analysis-output", "view", "request", "provider-version", "expected-evidence-id", "expected-evidence-fingerprint", "expected-source-revision", "request-out", "tool-path"},
 	}
 
 	adoptionPlanCommandDecl = cliCommandDecl{
@@ -634,7 +714,9 @@ var (
 		ArgumentType:    valueTypes("adoption-plan"),
 		RepeatableFlags: []string{"-observed"},
 
-		EmptyStringGuards: []string{"workspace", "observed", "aspect", "previous", "candidate-set"}}
+		EmptyStringGuards: []string{"workspace", "observed", "aspect", "previous", "candidate-set"},
+		AcceptedFlags:     []string{"workspace", "observed", "aspect", "previous", "candidate-set"},
+	}
 )
 
 var (
@@ -651,6 +733,8 @@ var (
 		ArgumentDefaults: valueDefaults("view"),
 		RepeatableFlags:  []string{"-input", "-allow-capability"},
 		WriteFlags:       []string{"-operation-log", "-lifecycle-state"},
+
+		AcceptedFlags: []string{"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-template-place", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
 	}
 
 	worldCommandDecl = cliCommandDecl{
@@ -659,6 +743,8 @@ var (
 		Required:     []string{"exactly one of -workspace or -world"},
 		Output:       "json",
 		JSONContract: "raw",
+
+		AcceptedFlags: []string{"workspace", "world"},
 	}
 
 	graphCommandDecl = cliCommandDecl{
@@ -680,7 +766,9 @@ var (
 		ArgumentType:    valueTypes("graph"),
 		RepeatableFlags: []string{"-nodes"},
 
-		EmptyStringGuards: []string{"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"}}
+		EmptyStringGuards: []string{"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
+		AcceptedFlags:     []string{"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
+	}
 )
 
 var (
@@ -693,7 +781,9 @@ var (
 		SchemaVersion: "tei.cli.operations-manual/v0",
 		JSONContract:  "enveloped",
 
-		EmptyStringGuards: []string{"root", "workspace", "governance-workspace"}}
+		EmptyStringGuards: []string{"root", "workspace", "governance-workspace"},
+		AcceptedFlags:     []string{"root", "workspace", "governance-workspace"},
+	}
 )
 
 // declaredCommandDecls returns the declarations the catalogue currently builds

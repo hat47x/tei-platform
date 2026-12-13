@@ -33,80 +33,22 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 	}
 }
 
-// selectedReadOnlyFlagAllowlist lists, per command, every flag the command
-// reads. commandCatalog advertises the same flags, and a table-driven test
-// keeps the two in agreement. `model catalog` is not listed here because it
-// parses its own arguments instead of the shared FlagSet.
-var selectedReadOnlyFlagAllowlist = map[string][]string{
-	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-catalog-search":        {"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
-	"plugin-package-conformance":   {"package", "current", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-dependency-closure":    {"package", "workspace", "world"},
-	"plugin-package-materialize":   {"build-intent", "build-catalog", "out", "write"},
-	"plugin-version-compatibility": {"package"},
-	"plugin-dependency-coupling":   {"package", "workspace", "world"},
-	"plugin-candidate-set":         {"package", "workspace", "world", "capability-kind", "capability-id"},
-	"external-candidates":          {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
-	"inspect":                      {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"inspect-rule-dependencies":    {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-template-place", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
-	"trace": {
-		"workspace", "scope", "subject-kind", "subject-id",
-		"direction", "mode", "offset", "limit", "expected-fingerprint",
-	},
-	"workspace-files":   {"workspace"},
-	"recipes":           {"workspace", "application"},
-	"settings-sheets":   {"workspace"},
-	"messages":          {"workspace"},
-	"source-index":      {"workspace", "subject-kind", "subject-id"},
-	"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
-	"operations-manual": {"root", "workspace", "governance-workspace"},
-	"knowledge-context": {
-		"workspace", "subject-kind", "subject-id", "disclose",
-		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",
-	},
-	"knowledge-qualify": {"workspace", "subject-kind", "subject-id", "qualification-requirements"},
-	"knowledge-review-plan": {"workspace", "subject-kind", "subject-id",
-		"expected-review-plan-fingerprint"},
-	"knowledge-review-handoff": {"workspace", "subject-kind", "subject-id",
-		"qualification-requirements", "expected-review-handoff-fingerprint"},
-	"knowledge-review-disclose": {"workspace", "subject-kind", "subject-id",
-		"review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"},
-	"knowledge-data-design-candidate-review": {"workspace", "subject-kind", "subject-id",
-		"data-design-candidate-kind", "data-design-candidate-fingerprint",
-		"expected-data-design-fingerprint",
-		"expected-data-design-candidate-evidence-requirement-fingerprint",
-		"expected-data-design-candidate-review-fingerprint"},
-	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
-	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
-	"version":       {"json"},
-	"validate":      {"workspace", "world", "json"},
-	"decide":        {"workspace", "operator", "values", "records", "format"},
-	"decisions":     {"workspace", "operator", "format"},
-	"world":         {"workspace", "world"},
-	"requirements":  {"workspace", "world"},
-	"run-plan": {
-		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
-		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env",
-	},
-	"plugin-lock":         {"workspace", "world", "environment", "out", "pin-generator"},
-	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
-	"plugin-runtime-plan": {"workspace", "world", "environment", "plugin-lock"},
-	// `three-element` is deliberately absent. Its subcommands parse their own
-	// FlagSets, and `runThreeElementCommand` returns from main() before the
-	// shared FlagSet is built, so no shared allowlist governs its flags. An
-	// entry here advertised a flag set that nothing enforced and that `tei
-	// commands` did not list (#2332 checked the two tables against each other
-	// and failed on exactly that).
-	"rea-evidence": {
-		"analysis-output", "view", "request", "provider-version",
-		"expected-evidence-id", "expected-evidence-fingerprint", "expected-source-revision",
-		"request-out", "tool-path",
-	},
+// selectedReadOnlyFlagAllowlist is derived from the single command declarations
+// (C5): AcceptedFlags is the whole accepted flag set, written once per command.
+// Commands that parse their own FlagSet have no entry; their grammar is named
+// by selfParsedFlagNames. `model catalog` is not listed here because it parses
+// its own arguments instead of the shared FlagSet.
+var selectedReadOnlyFlagAllowlist = declaredAcceptedFlags()
+
+func declaredAcceptedFlags() map[string][]string {
+	out := map[string][]string{}
+	for _, declaration := range declaredCommandDecls() {
+		if len(declaration.AcceptedFlags) == 0 {
+			continue
+		}
+		out[declaration.Name] = append([]string(nil), declaration.AcceptedFlags...)
+	}
+	return out
 }
 
 // repeatableFlags is derived from the single command declarations (C5): a
