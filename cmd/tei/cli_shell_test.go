@@ -195,6 +195,49 @@ func TestShellContextAndHistory(t *testing.T) {
 	}
 }
 
+// TestShellHistoryReplaysIdentically is #6920 B3: the history is an ordinary
+// shell script of tei commands, and replaying it through the shell produces the
+// same stdout as the session that wrote it.
+func TestShellHistoryReplaysIdentically(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	workspace, err := filepath.Abs(filepath.Join("..", "..", "reference", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "script.txt")
+	history := filepath.Join(dir, "history.txt")
+	if err := os.WriteFile(script, []byte("model catalog\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, string, int) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("argv=%q: %v", args, err)
+			}
+			code = exit.ExitCode()
+		}
+		return stdout.String(), stderr.String(), code
+	}
+	sessionOut, stderr, code := run("shell", "-script", script, "-workspace", workspace, "-history", history)
+	if code != 0 {
+		t.Fatalf("session shell exit=%d stderr=%q", code, stderr)
+	}
+	replayOut, replayErr, replayCode := run("shell", "-script", history)
+	if replayCode != 0 {
+		t.Fatalf("replayed history exit=%d stderr=%q", replayCode, replayErr)
+	}
+	if sessionOut != replayOut {
+		t.Fatalf("history replay differs from the session:\nsession=%q\nreplay =%q", sessionOut, replayOut)
+	}
+}
+
 // TestShellContinuesAfterFailureAndKeepsTheExitCode checks B2: the shell does
 // not reinterpret the child's answer; it reports the first nonzero exit after
 // finishing the script.
