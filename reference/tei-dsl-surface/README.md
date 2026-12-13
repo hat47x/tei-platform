@@ -581,7 +581,8 @@ go run ./cmd/tei-dsl-shell \
 （`TestShellShowsRolesInSortedOrder`）。
 `:show namespace`はlowering済み`semantic.Namespace`の**canonical JSON**をそのまま出す
 （要約へ再描画しない。`TestShellShowsNamespaceAsCanonicalJSON`・
-`TestShellNamespaceOutputMatchesCanonicalJSON`が`CanonicalJSON()`と同一bytesであることを固定）。
+`TestShellNamespaceOutputMatchesCanonicalJSON`が`CanonicalJSON()`と同一bytes、
+`TestShellNamespaceJSONMatchesIndependentExpected`がData/Validations/Operatorsの独立Expectedを固定）。
 `:show rules`はrule一覧を**宣言順**で表示し、`rule-kind`（positive/relation-unique/operator）別の
 件数とtotalを出す（`TestShellShowsRulesInDeclarationOrder`）。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
