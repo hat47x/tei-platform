@@ -216,14 +216,22 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 	}
 	// OUT parameters carry result names even when the result text is SETOF
 	// record. The declaration remains fixed while a raw output is renamed.
+	inputPath := filepath.Join(root, "input.json")
+	writeDBRealizationFixture(t, inputPath, `{"id":42}`)
 	for _, tc := range []struct {
 		output string
+		extra  bool
 		want   string
 	}{
-		{"name", "current"},
-		{"other_name", "result-column-missing"},
+		{"name", false, "current"},
+		{"other_name", false, "result-column-missing"},
+		{"name", true, "result-column-unmapped"},
 	} {
-		statement := "CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint, OUT customer_id bigint, OUT " + tc.output + " text) RETURNS SETOF record LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text $$"
+		extraArgument, extraValue := "", ""
+		if tc.extra {
+			extraArgument, extraValue = ", OUT audit text", ", 'audit'::text"
+		}
+		statement := "CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint, OUT customer_id bigint, OUT " + tc.output + " text" + extraArgument + ") RETURNS SETOF record LANGUAGE sql STABLE AS $$ SELECT 42::bigint, 'Ada'::text" + extraValue + " $$"
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
 		}
@@ -251,6 +259,41 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 		if !found {
 			t.Fatal("OUT parameter routine disappeared")
 		}
+		// Independently execute the existing CLI path with the same declaration
+		// and valid SQL bodies. Only the extra physical column changes.
+		if tc.output == "name" {
+			callOut := filepath.Join(t.TempDir(), "call.json")
+			err := runDBCallCommand(root, "master_data", "find_by_id", "postgres", inputPath, callOut)
+			if tc.extra {
+				if err == nil || !strings.Contains(err.Error(), "did not produce a readable result") {
+					t.Fatalf("unmapped OUT column was not rejected at runtime: %v", err)
+				}
+				if _, err := os.Stat(callOut); !os.IsNotExist(err) {
+					t.Fatalf("unmapped result produced an answer or unexpected file error: %v", err)
+				}
+				for _, check := range surface.DeclarationChecks {
+					if check.CatalogObject == schema+".find_customer" && !strings.Contains(strings.Join(check.Reasons, " "), "audit") {
+						t.Fatalf("catalog did not name the unmapped column: %#v", check)
+					}
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("the exact mapped OUT result failed: %v", err)
+				}
+				encoded, err := os.ReadFile(callOut)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var answer struct {
+					Rows []map[string]any `json:"rows"`
+				}
+				if err := json.Unmarshal(encoded, &answer); err != nil || len(answer.Rows) != 1 ||
+					len(answer.Rows[0]) != 2 || answer.Rows[0]["customer.customer.customer_id"] != float64(42) ||
+					answer.Rows[0]["customer.customer.name"] != "Ada" {
+					t.Fatalf("exact OUT answer = %#v, %v", answer, err)
+				}
+			}
+		}
 		if _, err := db.Exec("DROP FUNCTION " + schema + ".find_customer(bigint)"); err != nil {
 			t.Fatal(err)
 		}
@@ -273,11 +316,20 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 		want    string
 	}{
 		{"original", []string{"customer_id", "name"}, "current"},
+		{"extra", []string{"customer_id", "name", "audit"}, "result-column-unmapped"},
 		{"renamed", []string{"customer_id", "other_name"}, "result-column-missing"},
 		{"dynamic-record", nil, "current"},
 	} {
 		t.Run("composite/"+tc.name, func(t *testing.T) {
+			if tc.name == "extra" {
+				if _, err := db.Exec("ALTER TYPE " + schema + ".customer_row ADD ATTRIBUTE audit text"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.name == "renamed" {
+				if _, err := db.Exec("ALTER TYPE " + schema + ".customer_row DROP ATTRIBUTE audit"); err != nil {
+					t.Fatal(err)
+				}
 				if _, err := db.Exec("ALTER TYPE " + schema + ".customer_row RENAME ATTRIBUTE name TO other_name"); err != nil {
 					t.Fatal(err)
 				}
@@ -314,6 +366,9 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 					foundCheck = true
 					if check.Status != tc.want {
 						t.Fatalf("composite check = %#v, want %s", check, tc.want)
+					}
+					if tc.name == "extra" && !strings.Contains(strings.Join(check.Reasons, " "), "audit") {
+						t.Fatalf("catalog did not name the unmapped composite column: %#v", check)
 					}
 					if tc.name == "dynamic-record" && !strings.Contains(strings.Join(check.Reasons, " "), "was not checked") {
 						t.Fatalf("dynamic record was presented as checked: %#v", check)
