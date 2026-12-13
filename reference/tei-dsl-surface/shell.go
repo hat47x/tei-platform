@@ -410,14 +410,18 @@ func (s *Shell) rowsAbsent(fields []string) (ShellExit, error) {
 		return ShellError, fmt.Errorf("no rows are loaded for %s", fields[1])
 	}
 	for i, row := range set.Rows {
-		var absent []string
+		var absent, unread []string
 		for attr, value := range row {
-			if value.IsAbsent() {
+			switch {
+			case value.IsAbsent():
 				absent = append(absent, attr)
+			case value.IsUnread():
+				unread = append(unread, attr)
 			}
 		}
 		sort.Strings(absent)
-		fmt.Fprintf(s.Out, "row %d absent=%s\n", i+1, strings.Join(absent, ","))
+		sort.Strings(unread)
+		fmt.Fprintf(s.Out, "row %d absent=%s unread=%s\n", i+1, strings.Join(absent, ","), strings.Join(unread, ","))
 	}
 	return ShellOK, nil
 }
