@@ -22,7 +22,7 @@
 - `cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（build不能ではない）。
 - D1のBを選ぶ場合も、`:show`群・`:project`のJSON契約は未固定のままである。`-decide -json`だけが
   固定済みのJSON形である。
-- D2・D3・D4の状態は下記から変わらない（製品側のSource選択・scope運搬・Data表拡張は未実施）。
+- D2・D3・D4の状態は下記から変わらない（製品側のSource選択・scope運搬・Data表拡張は未実施）。\n- Role投影は同じではない: file loweringはdata/type/attribute/operator/rule/exampleを、`LoadWorkspace`は\n  製品意味から名指せるrule/rule-subject/exampleの最小形だけを作る。`roles` digestを両者で同一と\n  みなさない（Sourceとkeysが異なる。`TestLoadWorkspaceRolesAreMinimalByDesign`）。
 
 ## D1. `tei dsl` を `tei commands` のdiscovery catalogueへ載せるか
 
