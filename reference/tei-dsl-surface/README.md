@@ -208,6 +208,12 @@ defline OrderLine
 `fixtures/examples/order-examples.tei.md`（3 checks一致）、
 `order-examples-wrong.tei.md`（1件不一致）、`order-examples-allrows.tei.md`（全行期待）で
 `TestExamplesMatchTheTypedEvaluator` 等が固定する。Shellの`:check <examples.md>`は
+明示ファイルを、`:check-examples`は読み込み済みの例示表（file source／Workspace）を再計算する。
+`:show examples`は表ごとのdata・行数・期待数・行番号を表示する。
+
+セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
+（`""`は「空のtextを持つ」、空セルは「値を持たない」）。`ProjectExamples`は同じ型で書き戻し、
+`TestProjectExamplesFormatsTypedCells`が製品Loaderの再読・2 checks一致まで確認する。
 0=全一致、1=不一致、3=拒否を返す。
 
 ## Markdown定義regionの読み取り（既存Scannerの再利用）
@@ -511,12 +517,12 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:why <rule>`、`:check-roles`、`:check-references`、`:rows [file]`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:rows [file]`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、`:show types`はtype宣言のkind/underlyingを表示する。
-`:check-examples`は`-workspace`で読み込んだ製品例示表を再計算する。
+`:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
 `:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
 不一致なら `mismatch ...` を出して終了コード1を返す。終了コードは 0=satisfied／全一致、
 1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
