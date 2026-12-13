@@ -144,6 +144,11 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":decide takes a rule id and an optional rows file")
 		}
 		return s.decide(fields[1], fields)
+	case ":decide-many":
+		if len(fields) < 2 {
+			return ShellError, fmt.Errorf(":decide-many takes one or more rule ids")
+		}
+		return s.decideMany(fields[1:])
 	case ":check-examples":
 		if s.Workspace == nil || len(s.Workspace.Examples) == 0 {
 			return ShellError, fmt.Errorf("this source carries no example tables")
@@ -490,6 +495,37 @@ func (s *Shell) decide(ruleID string, fields []string) (ShellExit, error) {
 	default:
 		return ShellUndecided, nil
 	}
+}
+
+// decideMany reports one decision per rule and returns the heaviest exit code,
+// so a script stops on refusal, otherwise on undecided, otherwise on
+// not-satisfied, and is satisfied only when every rule is.
+func (s *Shell) decideMany(ruleIDs []string) (ShellExit, error) {
+	worst := ShellOK
+	for _, ruleID := range ruleIDs {
+		d, err := s.Workspace.Decide(ruleID, s.Rows)
+		if err != nil {
+			return ShellError, err
+		}
+		b, err := json.Marshal(d)
+		if err != nil {
+			return ShellError, err
+		}
+		fmt.Fprintln(s.Out, string(b))
+		var code ShellExit
+		switch d.State {
+		case StateSatisfied:
+			code = ShellOK
+		case StateNotSatisfied:
+			code = ShellFalse
+		default:
+			code = ShellUndecided
+		}
+		if code > worst {
+			worst = code
+		}
+	}
+	return worst, nil
 }
 
 func (s *Shell) check(path string) (ShellExit, error) {
