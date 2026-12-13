@@ -479,8 +479,14 @@ func generateTarget(t *testing.T, cli, workspace, out, module string, rules ...s
 		t.Fatalf("target built no binary: %s", got.stdout)
 	}
 	binary := filepath.Join(out, report.Result.BinaryPath)
-	if _, err := os.Stat(binary); err != nil {
+	info, err := os.Stat(binary)
+	if err != nil {
 		t.Fatalf("the built binary the command named is absent: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		// A user who follows the guide starts the published binary as it is;
+		// a non-executable file would need a chmod the guide does not mention.
+		t.Fatalf("the published binary is not executable: mode=%v", info.Mode())
 	}
 	generated := generatedTarget{binary: binary}
 	for _, rule := range report.Result.Rules {
