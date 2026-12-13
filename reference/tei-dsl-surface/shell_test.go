@@ -188,6 +188,21 @@ func TestShellShowsRuleKindCounts(t *testing.T) {
 	}
 }
 
+func TestShellShowsOperatorRowsReason(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	if !strings.Contains(out.String(), "rows-reason refutes-on-some-rows") {
+		t.Fatalf("refutes reason missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "rows-reason confirms-on-some-rows") {
+		t.Fatalf("confirms reason missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
