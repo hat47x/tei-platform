@@ -15,9 +15,12 @@ import (
 // and the answers the author expects for them. It is not a second meaning
 // source, and reading it grants nothing.
 type ExampleTable struct {
-	Data         string
-	Headers      []string
-	Rows         [][]string
+	Data    string
+	Headers []string
+	Rows    [][]string
+	// TypedRows carries rows a product Workspace already resolved to typed
+	// values. When set, CheckExamples uses it instead of reading Rows cells.
+	TypedRows    []Row
 	Expectations []ExampleExpectation
 	Line         int
 }
@@ -145,6 +148,9 @@ func (w *Workspace) CheckExamples(tables []ExampleTable) (int, []Mismatch, error
 // the declared attribute, never from the cell's spelling: a text column stays
 // text even when its value looks like a number.
 func (w *Workspace) exampleRows(table ExampleTable) ([]Row, []Diagnostic) {
+	if table.TypedRows != nil {
+		return table.TypedRows, nil
+	}
 	var diags []Diagnostic
 	data := w.dataByID(table.Data)
 	if data == nil {
