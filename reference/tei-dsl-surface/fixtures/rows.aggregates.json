@@ -1,0 +1,19 @@
+{
+  "sales.order_line": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "sales.order_line.amount": 3,
+        "sales.order_line.limit": 8
+      },
+      {
+        "sales.order_line.amount": 5,
+        "sales.order_line.limit": 8
+      },
+      {
+        "sales.order_line.amount": null,
+        "sales.order_line.limit": 8
+      }
+    ]
+  }
+}
