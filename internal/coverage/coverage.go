@@ -46,6 +46,13 @@ type HeaderDetailCoverage struct {
 	// against. Reason says, when not, the first condition that failed.
 	Basis  string `json:"basis,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Coverage is the three-value answer the reader reports: "complete",
+	// "partial", or "unestablished". It is not implied by Complete: a declaration
+	// that says "some" is partial (a part was read), while a missing SQL
+	// realization, persistence mapping or storage declaration is unestablished
+	// (no read could be qualified at all). The distinction is kept here rather
+	// than derived by each consumer, because the reason it rests on lives here.
+	Coverage string `json:"coverage"`
 }
 
 // QualifyHeaderDetailCoverage matches the Query a header-detail Pattern runs
@@ -59,6 +66,15 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 	target := relationTargetData
 	partial := func(format string, args ...any) HeaderDetailCoverage {
 		out.Reason = fmt.Sprintf(format, args...)
+		out.Coverage = "partial"
+		return out
+	}
+	// unestablished is a different fact from partial: nothing could be qualified
+	// (no realization, no mapping, no storage declaration), so no read was
+	// judged. It keeps its own word.
+	unestablished := func(format string, args ...any) HeaderDetailCoverage {
+		out.Reason = fmt.Sprintf(format, args...)
+		out.Coverage = "unestablished"
 		return out
 	}
 
@@ -83,7 +99,7 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 		sqlRealization = candidate
 	}
 	if sqlRealization == nil {
-		return partial("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
+		return unestablished("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
 	}
 
 	var mapping *persistence.Mapping
@@ -97,7 +113,7 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 		}
 	}
 	if mapping == nil {
-		return partial("database %s has no persistence mapping of %s", binding.Target.Database, target)
+		return unestablished("database %s has no persistence mapping of %s", binding.Target.Database, target)
 	}
 	var storage *persistence.RelationStorageMapping
 	for i := range mapping.RelationStorage {
@@ -109,7 +125,7 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 		}
 	}
 	if storage == nil || len(storage.Components) == 0 {
-		return partial("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
+		return unestablished("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
 	}
 
 	shape, err := parseRelationRead(sqlRealization.Source)
