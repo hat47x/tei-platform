@@ -484,6 +484,19 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 
 表・入力・行・指摘・順序・生成Goの可否が、一枚の Markdown ページになります。そのまま業務の関係者へ渡せます。
 
+**導出を宣言した表は、その宣言も同じページに出ます。** `derives`（§13.7）を書いた表のページには、`読む値` の後・`判定表` の前に `## 導出する入力` の節が加わります。`examples/regulation-governance` の `governance.exception_coverage` を実物の `tei` で走らせた出力です。
+
+```
+## 導出する入力
+
+この表の mark が規則から導出すると宣言した入力です。規則は mark に書いた順です。値は記録ごとに決まるので、このページには出ません（`tei decide` の答えのページに出ます）。
+
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（7規則）…
+- `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
+```
+
+**このページは値を持ちません。** 表のページは記録を持たないので導出の値は出せず、記録を当てたときの値は `tei decide` の答えのページ（§13.10）に出ます。並ぶ規則は **mark が宣言した一覧**（書いた順）であり、**評価した規則の全量ではありません**（短絡した規則は宣言されていても読まれない。評価済みの一覧は #8141 の残件）。
+
 **指摘は同じページに、節として出ます。** 環になっている二つの決定（A が B の後、B が A の後）があるとき、決定 A のページに次の節が加わります。
 
 ```

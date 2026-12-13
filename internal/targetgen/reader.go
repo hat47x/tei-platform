@@ -54,6 +54,8 @@ type Reader struct {
 // same authority the product CLI uses; the physical facts are what the
 // generated program re-checks in the read transaction.
 type ReaderCoverage struct {
+	// Relation is the Relation whose rows this qualification is about.
+	Relation core.CanonicalID
 	// Declared is what the header-detail binding states.
 	Declared string
 	// Complete is true only when the declared SQL was matched to the relation's
@@ -231,12 +233,13 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 		}
 	}
 	if !relationFound {
-		return &ReaderCoverage{Declared: string(binding.CoversRelation),
+		return &ReaderCoverage{Relation: relation, Declared: string(binding.CoversRelation),
 			Reason: fmt.Sprintf("the Relation %s is not declared by any Data", relation)}
 	}
 	qualification := coverage.Qualify(*binding, relation, targetData, sqlReading.Provider,
 		loaded.World.ContractQuerySQLRealizations, loaded.World.Persistence)
 	out := &ReaderCoverage{
+		Relation: relation,
 		Declared: qualification.Declared,
 		Complete: qualification.Complete,
 		Basis:    qualification.Basis,
