@@ -79,8 +79,10 @@ type RuleDecl struct {
 // semantic candidate type; the rest is surface metadata used by the roles view
 // and the typed evaluator.
 type Workspace struct {
-	Namespace       semantic.Namespace
-	Aliases         map[string]string
+	Namespace semantic.Namespace
+	Aliases   map[string]string
+	// AliasOrder is the order the map lines declared their aliases.
+	AliasOrder      []string
 	Operators       map[string]semantic.Operator
 	Implementations map[string]string
 	Rules           []RuleDecl
@@ -373,6 +375,7 @@ func (w *Workspace) lowerMapping(d decl) *Diagnostic {
 		return &dg
 	}
 	w.Aliases[alias] = id
+	w.AliasOrder = append(w.AliasOrder, alias)
 	w.addRole(id, RoleMapping, []string{"alias:" + alias}, d.form)
 	return nil
 }
