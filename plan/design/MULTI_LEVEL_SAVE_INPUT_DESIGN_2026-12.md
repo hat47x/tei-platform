@@ -103,3 +103,10 @@
 - ハッシュ対象列は `SELECT *` の物理列ではなく、**mappingのColumnsの宣言順**の明示列リストである。
 - 独立Expected: 同一集合を物理順だけ変えて保存し直してもdigestは同一、行の追加・削除・属性変更ではdigestが変化する。キー未宣言の拒否も独立に固定する。
 - 未検証: 格納型差（bigint/numeric）によるdigest変動は未検証。これは #1127 のD2調査材料として残す。
+
+### stale digest の観測範囲（2026-12-14・#8364 D5）
+
+stale digest の実観測は二つを区別する。
+
+- **生成画面の実ブラウザ観測**（`reference/model-driven-pattern/verification/case19_screen_command_browser_test.go`、`tei-effect-fence-postgres-ci`）: 実Chromium＋実PostgreSQLで、第2のwriterが明細集合を変更した後の送信が宣言された `conflict` を返し、独立第2接続で明細行数とreceiptが変わらないことを観測する。これは生成画面のフォームの観測であり、Studio の renderer ではない。
+- **Studio renderer の実ブラウザ観測（引き続き NOT RUN）**: `cmd/tei-studio/assets/main.js` を実ブラウザで駆動し、snapshot固定・世代破棄・conflict表示をDOMで測る Harness は別途必要。sandbox Node 試験（`digest-snapshot.test.mjs`）はあるが、実ブラウザでの代替とはしない。F3（#8362）の原子化統合後に、Studio renderer 側の実測を追加する。
