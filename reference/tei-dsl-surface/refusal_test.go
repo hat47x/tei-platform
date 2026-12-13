@@ -36,6 +36,16 @@ rule sales.r
 	expectCode(t, err, "E_UNMAPPED")
 }
 
+// An alias that no map line declared is not guessed from the attribute's
+// symbol or suffix.
+func TestUndeclaredAliasIsRefused(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity Qty
+`)
+	expectCode(t, err, "E_UNMAPPED")
+}
+
 func TestAliasMappingLowersToTheSameCanonicalAttribute(t *testing.T) {
 	canonicalSrc := `namespace sales
 data OrderLine
