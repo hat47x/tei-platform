@@ -115,6 +115,7 @@ var shellHelpCommands = []string{
 	":rows [file]",
 	":rows-csv <data> <file> [coverage]",
 	":rows-absent <data>",
+	":rows-add <file>",
 	":load <file>",
 	":decide <rule> [rows-file]",
 	":decide-many <rule>...",
@@ -146,6 +147,27 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return s.rows(fields)
 	case ":rows-csv":
 		return s.rowsCSV(fields)
+	case ":rows-add":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":rows-add takes one rows file")
+		}
+		loaded, err := LoadRowsFile(fields[1])
+		if err != nil {
+			return ShellError, err
+		}
+		for id := range loaded {
+			if _, exists := s.Rows[id]; exists {
+				return ShellError, fmt.Errorf("rows for %s are already loaded", id)
+			}
+		}
+		if s.Rows == nil {
+			s.Rows = Rows{}
+		}
+		for id, set := range loaded {
+			s.Rows[id] = set
+		}
+		fmt.Fprintf(s.Out, "added %d row set(s)\n", len(loaded))
+		return ShellOK, nil
 	case ":rows-absent":
 		return s.rowsAbsent(fields)
 	case ":load":

@@ -581,7 +581,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:rows-absent <data>`、`:load <file>`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:rows-absent <data>`、`:rows-add <file>`、`:load <file>`、
 `:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
@@ -621,7 +621,9 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 coverage／csv）を表示する（`TestShellRowsSummaryMatchesIndependentExpected`が独立Expected）。
 JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。
 未読はJSONセル`{"unread": true}`で明示でき、その列は`unread`として数え、判定では
-`value-not-read-at-row-N`のundecidedになる（`TestRowScopedExplicitUnreadIsUndecided`）。`:rows-absent <data>` は行ごとの欠落属性IDと未読属性IDを
+`value-not-read-at-row-N`のundecidedになる（`TestRowScopedExplicitUnreadIsUndecided`）。`:rows-add <file>` は行集合を既存の`Rows`へ**追加**する。既に読み込み済みのDataを含む場合は
+置き換えず拒否する（`TestShellRowsAddMergesWithoutReplacing`）。
+`:rows-absent <data>` は行ごとの欠落属性IDと未読属性IDを
 `row <n> absent=<ids> unread=<ids>`で示す（`TestShellRowsAbsentMatchesIndependentExpected`・
 `TestShellRowsAbsentSeparatesAbsentAndUnread`が両者を別fieldとして照合）。
 `:digest [namespace|roles|examples|rows|all|session]` は対象を明示して`sha256:<hex> target=<target>`を出す。
