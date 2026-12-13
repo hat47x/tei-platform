@@ -130,7 +130,7 @@ jobs:
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
           go test ./cmd/tei/ -count=1 -v -timeout 30m \
-            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$' \
+            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$|^TestTheCommandAnswersEveryFigureAndLayout$' \
             | tee -a "$log"
 
       - name: SKIP と FAIL の検証、名指しした試験の PASS 要求
@@ -204,6 +204,7 @@ jobs:
             'TestTheCheckNamesTheFieldThatDiffers'
             'TestTheCheckNamesTheAxisOrderThatDiffers'
             'TestTheFaithfulPairsAreDrawnOnTheRealScreen'
+            'TestTheCommandAnswersEveryFigureAndLayout'
             'TestEveryDeclaredLossCodeIsReachableByConstruction'
             'TestTheDeclarationDrivenLossCodesAreReachableByConstruction'
             'TestTheLossClosedSetIsAccountedFor'
