@@ -332,6 +332,81 @@ func TestCommandSystemAtTheProcessBoundary(t *testing.T) {
 	}
 }
 
+// TestCompletionScriptsSuggestFlagsFromTheCatalogue checks the flag half of
+// completion: the script must suggest the flags the advertised command record
+// names, on the command's own line, so a flag of another verb is not offered.
+func TestCompletionScriptsSuggestFlagsFromTheCatalogue(t *testing.T) {
+	var flags = map[string][]string{}
+	for _, entry := range commandSystemCatalog().Commands {
+		if !entry.Advertised {
+			continue
+		}
+		var tokens []string
+		for _, name := range entry.RequiredFlags {
+			tokens = append(tokens, "-"+name)
+		}
+		for _, name := range entry.OptionalFlags {
+			tokens = append(tokens, "-"+name)
+		}
+		if len(tokens) > 0 {
+			flags[entry.Name] = tokens
+		}
+	}
+	if len(flags) == 0 {
+		t.Fatal("no advertised command carries flags; the check would be vacuous")
+	}
+	shells := map[string]func(command string, tokens []string) bool{
+		"bash": func(command string, tokens []string) bool {
+			line := "            " + command + ") flags=\""
+			return lineHasAllTokens(bashCompletion(completionWords()), line, tokens)
+		},
+		"zsh": func(command string, tokens []string) bool {
+			line := "            " + command + ") flags+=("
+			return lineHasAllTokens(zshCompletion(completionWords()), line, tokens)
+		},
+	}
+	for shell, associated := range shells {
+		shell, associated := shell, associated
+		t.Run(shell, func(t *testing.T) {
+			for command, tokens := range flags {
+				if !associated(command, tokens) {
+					t.Errorf("%s completion does not associate %v with %q", shell, tokens, command)
+				}
+			}
+		})
+	}
+	for command, tokens := range flags {
+		fish := fishCompletion(completionWords())
+		powershell := powershellCompletion(completionWords())
+		for _, token := range tokens {
+			if !strings.Contains(fish, "\"__fish_seen_subcommand_from "+command+"\" -a \""+token+"\"") {
+				t.Errorf("fish completion does not suggest %s for %q", token, command)
+			}
+			if !strings.Contains(powershell, "'"+command+"' { $flags += @(") ||
+				!strings.Contains(powershell, "'"+token+"'") {
+				t.Errorf("PowerShell completion does not suggest %s for %q", token, command)
+			}
+		}
+	}
+}
+
+// lineHasAllTokens finds the one generated line that names the command's flags
+// and checks every token appears on it.
+func lineHasAllTokens(script, prefix string, tokens []string) bool {
+	for _, line := range strings.Split(script, "\n") {
+		if !strings.Contains(line, prefix) {
+			continue
+		}
+		for _, token := range tokens {
+			if !strings.Contains(line, token) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func subcommandNames(entry cliCommandSystemEntry) []string {
 	names := make([]string, 0, len(entry.Subcommands))
 	for _, sub := range entry.Subcommands {
