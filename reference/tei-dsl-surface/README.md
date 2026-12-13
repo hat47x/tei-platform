@@ -620,7 +620,15 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 （`attribute <id> type=... chain=...`）と宣言された修飾（description/display/value/
 max-length/immutable/role）を示す。連鎖の独立Expectedは
 `TestShellDataTypeChainsMatchIndependentExpected`、修飾は`TestShellShowsAttributeOptions`が固定する。
-Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate key\n（`key <id> attributes=...`）も同じDataの下に示す。candidate-keyは`field`行を受け、未宣言または重複したfieldは`E_CANDIDATE_KEY_FIELD`で拒否する（`TestCandidateKeyFieldMustBeDeclared`・`TestCandidateKeyFieldMustBeUnique`）。native射影では\ncanonical attribute IDとして書き、製品Loaderで保持される（`TestShellShowsCandidateKey`・\n`TestProjectNativeTEIWritesCandidateKey`）。
+Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate key
+（`key <id> attributes=...`）も同じDataの下に示す。candidate-keyは`field`行を受け、未宣言または
+重複したfieldは`E_CANDIDATE_KEY_FIELD`で拒否する（`TestCandidateKeyFieldMustBeDeclared`・
+`TestCandidateKeyFieldMustBeUnique`）。native射影ではcanonical attribute IDとして書き、
+製品Loaderで保持される（`TestShellShowsCandidateKey`・`TestProjectNativeTEIWritesCandidateKey`）。
+functional-dependencyも`determinant`/`dependent`をloweringし、
+`functional-dependency <id> determinants=... dependents=...`として表示・native射影し、
+製品Loaderで保持される（`TestShellShowsFunctionalDependency`）。determinantがdependentより後に
+来ると`E_FUNCTIONAL_DEPENDENCY_SHAPE`で拒否する（`TestFunctionalDependencyDeterminantsPrecedeDependents`）。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと

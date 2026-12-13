@@ -74,6 +74,16 @@ func ProjectNativeTEI(w *Workspace) (string, error) {
 			}
 			fmt.Fprintf(&b, "  }\n")
 		}
+		for _, fd := range data.FunctionalDependencies {
+			fmt.Fprintf(&b, "  functional-dependency %s {\n", fd.Symbol)
+			for _, attr := range fd.Determinants {
+				fmt.Fprintf(&b, "    determinant %s\n", attr)
+			}
+			for _, attr := range fd.Dependents {
+				fmt.Fprintf(&b, "    dependent %s\n", attr)
+			}
+			fmt.Fprintf(&b, "  }\n")
+		}
 		b.WriteString("}\n")
 	}
 	return b.String(), nil
