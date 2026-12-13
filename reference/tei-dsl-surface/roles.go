@@ -57,6 +57,10 @@ func roleMissing(binding RoleBinding) string {
 		if countKeyPrefix(binding.Keys, "by:") != 1 {
 			return "exactly one by:<rule>"
 		}
+	case RoleExample:
+		if !hasKeyPrefix(binding.Keys, "rule:") {
+			return "at least one rule:<rule> expectation"
+		}
 	}
 	return ""
 }

@@ -56,7 +56,12 @@ func LoadWorkspace(root, namespace string) (*Workspace, error) {
 			return nil, &Diagnostics{Items: []Diagnostic{*dg}}
 		}
 		w.Rules = append(w.Rules, rd)
-		w.addRole(string(v.ID), RoleRule, nil, Form{})
+		// A loaded validation states no surface key names, so the role records
+		// the kind it was declared with and the rule-subject use beside it.
+		w.addRole(string(v.ID), RoleRule, []string{"kind:" + string(v.Kind)}, Form{})
+		if rd.Subject != "" {
+			w.addRole(rd.Subject, "rule-subject", []string{"by:" + string(v.ID)}, Form{})
+		}
 	}
 
 	for _, ex := range result.RuleExamples {
@@ -65,6 +70,13 @@ func LoadWorkspace(root, namespace string) (*Workspace, error) {
 			return nil, &Diagnostics{Items: dgs}
 		}
 		w.Examples = append(w.Examples, table)
+		keys := make([]string, 0, len(table.Expectations))
+		for _, e := range table.Expectations {
+			keys = append(keys, "rule:"+e.Rule)
+		}
+		// The example table uses the Data as records. The binding records that
+		// use; it does not make the rows a definition or a checked result.
+		w.addRole(table.Data, RoleExample, keys, Form{})
 	}
 	return w, nil
 }

@@ -23,6 +23,10 @@ const (
 	// operator. The contract and the implementation are separate declarations;
 	// a selection is not an acceptance or an execution grant.
 	RoleImplementation = "implementation"
+	// RoleExample is the use of one Data by an example table: the rows are
+	// records of that Data and the expectations name rules. The rows are data,
+	// not a definition.
+	RoleExample = "example"
 )
 
 // SourceRef locates one declaration in the decoded source.

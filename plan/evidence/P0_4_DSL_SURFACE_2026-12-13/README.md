@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `58e0818f53`（2026-12-13にrebase）。
+- **base**: `origin/main` `4fd4f0068d`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -33,7 +33,7 @@
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品Loaderと一致 | `data_table.go`, `data_table_test.go` |
 | 製品CLI `tei dsl` | read-only観測路。`cmd/tei`から同一コードを公開 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 | 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering、別Sourceも解決 | `order_test.go` |
-| Role形状検査 | `ValidateRoles`でroleごとの最小形、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
+| Role形状検査 | `ValidateRoles`でroleごとの最小形（example含む）、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:why`, `:check-roles`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -48,7 +48,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は144件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は147件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -107,8 +107,10 @@ DslCommand）も成功。試験名（`-v`で確認）:
   または別Sourceのoperator/relationを名指しても同じ候補になる（Two-phase lowering）。
   別Sourceを先に読んだmergeも1 Sourceと同じ結果・同じ判定。
 - Role形状: `ValidateRoles`がroleごとの最小形（data=attribute、operator=takes、
-  rule=predicate/attribute+is、implementation=use:1つ等）を検査し、`:check-roles`が診断する。
-  半形・非canonical subjectを拒否する合成試験つき。権限・受理の検査ではない。
+  rule=predicate/attribute+is、implementation=use:1つ、example=rule:1つ以上）を検査し、
+  `:check-roles`が診断する。半形・非canonical subjectを拒否する合成試験つき。
+  `LoadWorkspace`は製品例示表からexample roleとrule/rule-subject roleを付ける。
+  権限・受理の検査ではない。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -263,6 +265,7 @@ manifestの実装選択・`RuleExamples`から読み取り専用ビューを作�
 第1入力として復元する。
 
 - `example-agreement`（native kindの規則）: `:check-examples`が**ok 4 checks**（CLI実測）。
+  `LoadWorkspace`は例示表から`example` roleを、validationから`rule`／`rule-subject` roleを付ける。
 - `example-unchecked`（operator実装未選択）: `E_NO_IMPLEMENTATION`で拒否（製品の
   `RULE_EXAMPLE_NOT_CHECKED`と同じ事実）。
 - `TestProjectedWorkspaceExamplesAreCheckedByTheShell`: DSL→射影→製品Workspace→
@@ -487,7 +490,7 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
   宣言順非依存のみ。Workspace manifestのSource選択、読んでいないSourceの解決、
   `.dsl`の製品Language Plugin化は未実施。
 - **UNVERIFIED**: Role形状検査は投影の最小形の検査であり、Grant・権限・受理の確認ではない。
-  `example` roleはShell/例示表の投影に含めていない。
+  file-basedの例示表（`:check <file>`）はroleを付与しない（`LoadWorkspace`のみ）。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 

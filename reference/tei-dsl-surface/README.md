@@ -62,7 +62,7 @@
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品LoaderとData/Validations一致 | `data_table.go`, `data_table_test.go` |
 | 製品CLI `tei dsl` | read-only観測路。lowering／Workspace／Shell／射影を同一コードで実行 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 | 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering。別Sourceのoperator/relationも解決 | `order_test.go` |
-| Role形状検査 | `ValidateRoles`でroleごとの最小形を検査、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
+| Role形状検査 | `ValidateRoles`でroleごとの最小形（example含む）、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -233,6 +233,9 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 - data: attributeを持つ。operator: takesを持つ。rule: predicate行またはattribute＋isを持つ。
 - implementation: `use:<impl>`が1つ。mapping: `alias:<name>`が1つ。rule-subject: `by:<rule>`が1つ。
+- example: `rule:<rule>`の期待を1つ以上持つ。例示表はDataを記録として使う**用途**であり、
+  行は定義でも検証済みの結果でもない。`LoadWorkspace` が製品の例示表から
+  `example` roleと、validationごとの`rule`／`rule-subject` roleを付ける。
 - subjectがcanonical IDでない場合は`E_ROLE_SUBJECT`、形が欠ける場合は`E_ROLE_SHAPE`。
 - Shellの`:check-roles`が `ok N role binding(s)`（exit 0）または違反一覧（exit 1）を出す。
   形状検査は**権限・受理の検査ではない**。
