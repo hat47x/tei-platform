@@ -213,7 +213,9 @@ func readRecord(input io.Reader) (record, error) {
 	fmt.Fprintf(&b, "%d)\n", len(entries))
 	for _, e := range entries {
 		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
-		if e.Within {
+		if e.Rule.LimitAttribute != "" {
+			fmt.Fprintf(&b, "readAtMost(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.LimitAttributeType, e.Rule.LimitAttribute, e.Check)
+		} else if e.Within {
 			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
 		} else {
 			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
@@ -373,6 +375,16 @@ func (r record) number(attribute, attributeType string) (*big.Rat, string) {
 	return value, "present"
 }
 `)
+	if hasAtMost(entries) {
+		b.WriteString(`
+// readAtMost reads the value and limit using their declared types.
+func readAtMost(valueAttribute, valueType, limitType, limitAttribute string, row record, check func(*big.Rat, *big.Rat) Result) string {
+	value, _ := row.number(valueAttribute, valueType)
+	limit, _ := row.number(limitAttribute, limitType)
+	return string(check(value, limit))
+}
+`)
+	}
 	// The within helper names a type the generated within rules declare. Only
 	// an application that lowered one can compile it, so it is written only
 	// then: a positive-only application must not refer to an absent type.
@@ -398,9 +410,16 @@ func readWithin(valueType, highType, highAttribute string, row record, check fun
 }
 `)
 	}
-	// The caller names big.Rat for every rule. Nothing else is conditional:
-	// the within helper only adds a function, not an import.
 	return format.Source([]byte(b.String()))
+}
+
+func hasAtMost(entries []callerEntry) bool {
+	for _, entry := range entries {
+		if entry.Rule.LimitAttribute != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // hasWithin reports whether an emitted check takes a WithinReading reader.
@@ -418,7 +437,8 @@ func hasWithin(entries []callerEntry) bool {
 // only then.
 func hasInteger(entries []callerEntry) bool {
 	for _, entry := range entries {
-		if entry.Rule.AttributeType == "std.integer" || entry.Rule.HighAttributeType == "std.integer" {
+		if entry.Rule.AttributeType == "std.integer" || entry.Rule.HighAttributeType == "std.integer" ||
+			entry.Rule.LimitAttributeType == "std.integer" {
 			return true
 		}
 	}
