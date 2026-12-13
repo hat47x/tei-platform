@@ -607,6 +607,13 @@ func main() {
 	packageSignKeyPath := fs.String("key", "", "plugin-package-sign: file of hex ed25519 signing key (32-byte seed or 64-byte private key); the key is read, never echoed")
 	packageSignPublisher := fs.String("publisher", "", "plugin-package-sign: the publisher name the signature declares")
 	packageSignSignedAt := fs.String("signed-at", "", "plugin-package-sign: RFC3339 time to record; omitted means now (UTC). It is a record, never a check")
+	trustDirectoryFromPath := fs.String("from", "", "plugin-trust-directory / plugin-revocation-list: an existing canonical document to carry forward")
+	trustDirectoryAddedAt := fs.String("added-at", "", "plugin-trust-directory: RFC3339 time to record for the added entries; omitted means now (UTC). It is a record, never a check")
+	revocationListRevokedAt := fs.String("revoked-at", "", "plugin-revocation-list: RFC3339 time to record for the added keys; omitted means now (UTC). It is a record, never a check")
+	var trustDirectoryEntries pathList
+	fs.Var(&trustDirectoryEntries, "entry", "plugin-trust-directory: publisher=hexkey pairs the caller vouches for; repeatable")
+	var revocationListKeys pathList
+	fs.Var(&revocationListKeys, "revoked-key", "plugin-revocation-list: hex or publisher=hex keys the caller withdraws; repeatable")
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
@@ -697,6 +704,22 @@ func main() {
 			requestOut:          *reaRequestOut,
 			toolPath:            *reaToolPath,
 		}, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-trust-directory" {
+		code, err := pluginTrustDirectoryJSON(os.Stdout, *trustDirectoryFromPath, trustDirectoryEntries, *artifactOutDir, *trustDirectoryAddedAt, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-revocation-list" {
+		code, err := pluginRevocationListJSON(os.Stdout, *trustDirectoryFromPath, revocationListKeys, *artifactOutDir, *revocationListRevokedAt, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
