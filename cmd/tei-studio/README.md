@@ -47,7 +47,13 @@ WAILS_SERVER_HOST=0.0.0.0 ./tei-studio-server -workspace ../../reference/workspa
 # Desktop版（OS固有のWebView開発依存が必要）
 go build -mod=readonly -o tei-studio .
 ./tei-studio -workspace ../../reference/workspace
+
+# 台帳との一致を起動時に検査（P0-2 / #1158）
+tei command-catalog > /tmp/tei-command-catalog.json
+./tei-studio -workspace ../../reference/workspace -command-catalog /tmp/tei-command-catalog.json
 ```
+
+`-command-catalog <path>` を付けると、起動時に `tei command-catalog` の JSON（`tei.cli.command-catalog/v0`）を読み、Studioの読み取り専用surfaceがmirrorする4コマンド（`ValidateWorkspace`→`validate`、`CatalogWorkspace`→`model catalog`、`InspectSubject`→`inspect`、`GraphProjection`→`graph`）が台帳で広告されたread-only commandで、型付き出力契約を持つかを検査します。不一致や読めない文書は **exit 2** で起動を拒否します。Studioの応答はCLIの封筒そのものではないため、この検査は**command面の一致**であり、値の同値性は`internal/studiohost`とCLIの既存の比較試験が担います。
 
 Go検査はリポジトリrootで`go test -count=1 ./internal/workspace ./internal/operations ./internal/studiohost`、JS検査は`node --test cmd/tei-studio/test/*.test.mjs`を実行します。`cmd/tei-studio`はnested Go moduleのため、rootのGoテストはrootへ戻してから実行してください。Wails CLIと版を一致させる場合の指定は `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.29`。PoCだけをnested Go moduleに隔離し、rootの全体CIでCGO/OS WebView依存を無条件に増やしません（ADR-0033の恒久的なsubproject構成決定ではありません）。最初の表示は生成bindingを使用せず、公式の`Call.ByName`を直接呼ぶbootstrapです。#3のTypeScript UIが整い次第、`client.mjs`が公開する14操作から公式生成bindingへ移します（`bridge_parity_test.go`が`assets/client.mjs`の呼出名と登録メソッドの一致を検査します）。
 StudioのGo検査は`cmd/tei-studio`内で`go test -mod=readonly -count=1 -tags server .`を実行します。
