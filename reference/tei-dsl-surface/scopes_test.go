@@ -166,6 +166,24 @@ rule sales.order_line.both_mapped
 
 // A column the reader did not return is not "no value": it is unread, and a
 // universal row-scoped answer cannot settle on it.
+// An explicitly unread cell is unread, not absent: the fold cannot settle.
+func TestRowScopedExplicitUnreadIsUndecided(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{
+		{
+			"sales.order_line.quantity": {Kind: ValueUnread},
+			"sales.order_line.limit":    {Kind: ValueNumber, Number: 10},
+		},
+	}, Coverage: CoverageComplete}}
+	got, err := w.Decide("sales.order_line.quantities_at_most", rows)
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateUndecided || !strings.Contains(got.Reason, "value-not-read-at-row-1") {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
 func TestRowScopedUnreadColumnIsUndecided(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
 	rows := Rows{"sales.order_line": RowSet{Rows: []Row{

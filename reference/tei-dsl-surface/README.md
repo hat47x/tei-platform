@@ -610,7 +610,10 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
 `:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**form**（array／
 coverage／csv）を表示する（`TestShellRowsSummaryMatchesIndependentExpected`が独立Expected）。
-JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。`:rows-absent <data>` は行ごとの欠落属性IDを`row <n> absent=<ids>`で示す
+JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）とは区別する。
+未読はJSONセル`{"unread": true}`で明示でき、その列は`unread`として数え、判定では
+`value-not-read-at-row-N`のundecidedになる（`TestRowScopedExplicitUnreadIsUndecided`）。`:rows-absent <data>` は行ごとの欠落属性IDと未読属性IDを
+`row <n> absent=<ids> unread=<ids>`で示す
 （`TestShellRowsAbsentMatchesIndependentExpected`が全行を手書き表と照合）。
 `:digest [namespace|roles|examples|rows|all|session]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、rowsは読み込み済み行集合、allは

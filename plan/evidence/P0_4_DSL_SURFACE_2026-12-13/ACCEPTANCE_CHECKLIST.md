@@ -45,9 +45,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. `:rows-absent`の未読列（column未返却）との区別表示。
+1. `:rows-absent`の未読列の独立Expected拡張。
 2. `:show mappings`の未宣言alias拒否テスト（既存E_UNMAPPEDの拡張）。
-3. 未読列を明示できる行集合入力形式（JSON/CSV以外）。
+3. 未読セルをCSVでも表現できる形式。
 
 ## 何を主張しないか
 

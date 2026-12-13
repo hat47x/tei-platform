@@ -405,6 +405,8 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 			switch {
 			case !present:
 				readings = append(readings, RowReading{State: RowUnread, Index: i})
+			case read.IsUnread():
+				readings = append(readings, RowReading{State: RowUnread, Index: i})
 			case read.IsAbsent():
 				// The subject (first input) may state its mapping on the
 				// declaration; every later input must state it on its own
