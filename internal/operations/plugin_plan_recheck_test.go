@@ -9,18 +9,18 @@ import (
 // varies whichever fields the test is about.
 func snapshotFixture() (PlanSnapshot, PlanSnapshot) {
 	return PlanSnapshot{
-		DeclarationFingerprint: "decl-1",
-		SourceFingerprint:      "src-1",
-		PluginLockFingerprint:  "lock-1",
-		Permission:             "unknown",
-		SettingsVersion:        nil,
-	}, PlanSnapshot{
-		DeclarationFingerprint: "decl-1",
-		SourceFingerprint:      "src-1",
-		PluginLockFingerprint:  "lock-1",
-		Permission:             "unknown",
-		SettingsVersion:        nil,
-	}
+			DeclarationFingerprint: "decl-1",
+			SourceFingerprint:      "src-1",
+			PluginLockFingerprint:  "lock-1",
+			Permission:             "unknown",
+			SettingsVersion:        nil,
+		}, PlanSnapshot{
+			DeclarationFingerprint: "decl-1",
+			SourceFingerprint:      "src-1",
+			PluginLockFingerprint:  "lock-1",
+			Permission:             "unknown",
+			SettingsVersion:        nil,
+		}
 }
 
 // The projection answers the question the plan's own contract asks: are the

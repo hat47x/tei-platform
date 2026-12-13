@@ -305,12 +305,16 @@ func TestPlaceRefusesASymlinkedHostDirectory(t *testing.T) {
 func TestPublishStillAcceptsASymlinkedOutputDirectory(t *testing.T) {
 	parent := t.TempDir()
 	real := filepath.Join(parent, "real")
-	if err := os.MkdirAll(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	link := filepath.Join(parent, "linked")
-	makeSymlink(t, link, real)
 	gen := generation(t, map[string]string{"app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+	// A first publish through the real path creates the generation; a
+	// directory without a manifest is refused whether or not its path is a
+	// link, so the linked form is exercised on a generation this publish may
+	// replace.
+	if _, err := publish.Publish(real, gen); err != nil {
+		t.Fatalf("first publish: %v", err)
+	}
+	makeSymlink(t, link, real)
 	outcome, err := publish.Publish(link, gen)
 	if err != nil {
 		t.Fatalf("publish through a symbolic output directory: %v", err)
