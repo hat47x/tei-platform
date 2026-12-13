@@ -17,12 +17,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/ir"
 	"tei/internal/receiptjournal"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/standardadapter"
@@ -80,6 +82,8 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		`insert into public.xtea_a5_orders values (9202, 'open', '2026-12-10')`,
 		`insert into public.xtea_a5_orders values (9401, 'open', '2026-12-10')`,
 		`insert into public.xtea_a5_orders values (9501, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_orders values (9701, 'open', '2026-12-10')`,
+		`insert into public.xtea_a5_order_lines values (7701, 9701, 1, NULL)`,
 		`insert into public.xtea_a5_orders values (9601, 'open', '2026-12-10')`,
 		`create table public.xtea_a5_grandchild (id bigint primary key, order_line_id bigint references public.xtea_a5_order_lines(order_line_id) on delete cascade)`,
 		`create table public.xtea_a5_restrict (id bigint primary key, order_line_id bigint references public.xtea_a5_order_lines(order_line_id) on delete restrict)`,
@@ -368,6 +372,15 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	// rows whose values are unchanged (A's grandchild survives), writes only the
 	// changed A and the new D, and a DELETE refused by RESTRICT fails the whole
 	// transaction, leaving every row and the digest unchanged.
+
+	collectionCode := func(err error) string {
+		t.Helper()
+		var refusal *standardadapter.CollectionInputError
+		if !errors.As(err, &refusal) {
+			return ""
+		}
+		return refusal.Code
+	}
 	diffAdapter := newAdapter("roster")
 	diffInput := func(parent int64, operationID, digest string, rows []any) map[string]any {
 		return input(parent, operationID, digest, rows)
@@ -465,5 +478,83 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	if updates() != updatesBeforeRestrict {
 		t.Fatal("the RESTRICT refusal left an update behind (the transaction did not roll back)")
+	}
+	// Acceptance (d): a repeated key and a row without a key are refused before
+	// any effect, and the stored set does not move.
+	duplicateRows := []any{
+		map[string]any{"sales.order_line.order_line_id": int64(7501), "sales.order_line.quantity": "1", "sales.order_line.amount": "1"},
+		map[string]any{"sales.order_line.order_line_id": int64(7501), "sales.order_line.quantity": "2", "sales.order_line.amount": "2"},
+	}
+	linesBeforeInvalid := linesOf(9501)
+	if _, err := diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-dup", readDigest("9501"), duplicateRows)); collectionCode(err) != "COLLECTION_INPUT_KEY_DUPLICATE" {
+		t.Fatalf("duplicate key code=%q err=%v", collectionCode(err), err)
+	}
+	if linesOf(9501) != linesBeforeInvalid {
+		t.Fatal("a duplicate-key refusal changed rows")
+	}
+	missingKeyRows := []any{
+		map[string]any{"sales.order_line.quantity": "1", "sales.order_line.amount": "1"},
+	}
+	if _, err := diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-nokey", readDigest("9501"), missingKeyRows)); collectionCode(err) != "COLLECTION_INPUT_KEY_MISSING" {
+		t.Fatalf("missing key code=%q err=%v", collectionCode(err), err)
+	}
+	if linesOf(9501) != linesBeforeInvalid {
+		t.Fatal("a missing-key refusal changed rows")
+	}
+
+	// Acceptance (e): a detail mapping without a primary key, and one with a
+	// composite primary key, are refused before the write. The World copy changes
+	// only the detail mapping's key declaration; the stored table is untouched.
+	worldWithoutKey := loaded.World
+	for i := range worldWithoutKey.Persistence {
+		if worldWithoutKey.Persistence[i].SemanticData == "sales.order_line" {
+			worldWithoutKey.Persistence[i].PrimaryKey = nil
+		}
+	}
+	worldWithCompositeKey := loaded.World
+	for i := range worldWithCompositeKey.Persistence {
+		if worldWithCompositeKey.Persistence[i].SemanticData == "sales.order_line" {
+			worldWithCompositeKey.Persistence[i].PrimaryKey = []core.CanonicalID{"sales.order_line.order_line_id", "sales.order_line.order_id"}
+		}
+	}
+	for name, world := range map[string]ir.World{"no primary key": worldWithoutKey, "composite primary key": worldWithCompositeKey} {
+		adapterFor, err := standardadapter.NewCollection(world, db, standardadapter.PostgresDialect(), "")
+		if err != nil {
+			t.Fatalf("%s: compose adapter: %v", name, err)
+		}
+		withReceipts, err := adapterFor.WithReceipts(receiptsTable)
+		if err != nil {
+			t.Fatalf("%s: adapter receipts: %v", name, err)
+		}
+		withReceipts.Application = "roster"
+		withReceipts.OutcomeWords = standardadapter.Outcomes{Updated: "updated", Conflict: "conflict"}
+		_, err = withReceipts.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-key-"+name, readDigest("9501"),
+			[]any{map[string]any{"sales.order_line.order_line_id": int64(7501), "sales.order_line.quantity": "1", "sales.order_line.amount": "1"}}))
+		wantCode := "COLLECTION_INPUT_KEY_NOT_DECLARED"
+		if name == "composite primary key" {
+			wantCode = "COLLECTION_INPUT_KEY_COMPOSITE"
+		}
+		if collectionCode(err) != wantCode {
+			t.Fatalf("%s: code=%q err=%v, want %q", name, collectionCode(err), err, wantCode)
+		}
+	}
+
+	// Acceptance (f): an UPDATE row that omits the optional amount column is
+	// refused rather than silently writing NULL or the stored value.
+	_, err = diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9701), "op-diff-omit", readDigest("9701"),
+		[]any{map[string]any{
+			"sales.order_line.order_line_id": int64(7701),
+			"sales.order_line.quantity":      "9",
+		}}))
+	if collectionCode(err) != "COLLECTION_INPUT_UPDATE_OMITS_COLUMN" {
+		t.Fatalf("omitted optional column code=%q err=%v", collectionCode(err), err)
+	}
+	var quantity string
+	var amount sql.NullString
+	if err := reader.QueryRowContext(ctx, `select quantity::text, amount::text from public.xtea_a5_order_lines where order_line_id = 7701`).Scan(&quantity, &amount); err != nil {
+		t.Fatalf("read the unchanged row: %v", err)
+	}
+	if quantity != "1" || amount.Valid {
+		t.Fatalf("the omitted-column refusal changed the row: quantity=%q amount=%v", quantity, amount)
 	}
 }
