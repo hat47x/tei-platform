@@ -60,6 +60,10 @@ type CollectionAdapter struct {
 	// startup (#8096). Unset means a capability that declares `receipt required`
 	// cannot be honoured, and Invoke refuses it BEFORE any write.
 	Receipts receiptjournal.Table
+	// Application is the Application the resolved binding names. It is part of
+	// the confirmed request identity: the same operation identity used under a
+	// different Application is a different request, not a replay.
+	Application core.CanonicalID
 	// Database narrows a Data to one Database when the same semantic Data is
 	// stored more than once, exactly as the single-row Adapter does.
 	Database core.CanonicalID
@@ -186,6 +190,32 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		return capabilityinvoke.BusinessResult{}, err
 	}
 
+	// The operation identity and the request digest make a retry identifiable.
+	// They are computed BEFORE the write transaction opens: a request that
+	// cannot be stated (no operation_id, or rows that cannot be serialized)
+	// is refused before any effect, so no unconfirmed result can be recorded
+	// (#8096 A5c).
+	operationID := ""
+	requestDigest := ""
+	if receiptRequired {
+		operationID, _ = values["operation_id"].(string)
+		if operationID == "" {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+				"capability %s declares receipt %q and needs an operation_id; a result cannot be confirmed without an identity", declaration.ID, declaration.Receipt)
+		}
+		requestDigest, err = c.requestDigest(collectionRequest{
+			Application:  c.Application,
+			Capability:   declaration.ID,
+			Relation:     detailRelation,
+			ParentKey:    collectionParentKey{Attribute: parentMapping.PrimaryKey[0], Value: parentKey},
+			StatedDigest: statedDigest,
+			Rows:         rows,
+		})
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+	}
+
 	tx, err := c.Writer.BeginTx(ctx, nil)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("begin the save transaction: %w", err)
@@ -234,15 +264,7 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	// with the same request answers the stored result instead of applying the
 	// effect twice, and the same identity with a different request is refused
 	// instead of overwriting the first result.
-	operationID := ""
-	requestDigest := ""
 	if receiptRequired {
-		operationID, _ = values["operation_id"].(string)
-		if operationID == "" {
-			return capabilityinvoke.BusinessResult{}, fmt.Errorf(
-				"capability %s declares receipt %q and needs an operation_id; a result cannot be confirmed without an identity", declaration.ID, declaration.Receipt)
-		}
-		requestDigest = c.requestDigest(declaration.ID, operationID, statedDigest, rows)
 		stored, found, err := c.Receipts.Find(ctx, tx, operationID)
 		if err != nil {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("read the confirmed result: %w", err)
@@ -840,21 +862,45 @@ func (c *CollectionAdapter) WithReceipts(table string) (*CollectionAdapter, erro
 	return &copied, nil
 }
 
-// requestDigest identifies one request: the capability, the operation identity,
-// the detail-set digest the caller stated, and the replacement rows. It is not
-// the guard's digest (that compares the stored set); it is what tells a retry of
-// the same request from a different request that reuses the identity.
-func (c *CollectionAdapter) requestDigest(capability core.CanonicalID, operationID, statedDigest string, rows []any) string {
-	encoded, err := json.Marshal(rows)
+// collectionRequest is the fixed structure a confirmed request is identified
+// by. It holds the operation's owner (Application), the Capability, the detail
+// Relation, the typed parent key, the digest the caller stated, and the verified
+// detail set (#8096 A5). A retry of the SAME request has the same structure; the
+// same operation identity with a different structure is a different request.
+//
+// The structure is serialized with encoding/json (the effectcommit style), not
+// by joining strings: a field added here changes the identity, and a value that
+// cannot be serialized is an error, never "{}".
+type collectionRequest struct {
+	Application  core.CanonicalID    `json:"application,omitempty"`
+	Capability   core.CanonicalID    `json:"capability"`
+	Relation     core.CanonicalID    `json:"relation"`
+	ParentKey    collectionParentKey `json:"parentKey"`
+	StatedDigest string              `json:"statedDigest"`
+	Rows         []any               `json:"rows"`
+}
+
+// collectionParentKey names the parent key attribute and its typed value. Two
+// parent rows that differ only in the value (including 9101 vs "9101") are
+// different targets of the confirmed result.
+type collectionParentKey struct {
+	Attribute core.CanonicalID `json:"attribute"`
+	Value     any              `json:"value"`
+}
+
+// requestDigest identifies one confirmed request. It is not the guard's digest
+// (that compares the stored set); it is what tells a retry of the same request
+// from a different request that reuses the operation identity.
+func (c *CollectionAdapter) requestDigest(request collectionRequest) (string, error) {
+	encoded, err := json.Marshal(request)
 	if err != nil {
-		// Rows are the caller's JSON values; a value this package cannot encode
-		// is not something it can confirm. The empty encoding keeps the digest
-		// well-defined and the record still names the request by its other parts.
-		encoded = []byte("{}")
+		// A request this package cannot state cannot be confirmed: refuse it
+		// BEFORE the effect, rather than recording a result under a digest that
+		// does not describe the request (#8096 A5c).
+		return "", fmt.Errorf("the confirmed request cannot be serialized (%v); it is refused before the save runs", err)
 	}
-	text := strings.Join([]string{string(capability), operationID, statedDigest, string(encoded)}, "\n")
-	sum := sha256.Sum256([]byte(text))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	sum := sha256.Sum256(encoded)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
 // LookupReceipt answers the READ half of the confirmed result: found says whether

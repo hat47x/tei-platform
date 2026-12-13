@@ -171,6 +171,7 @@ func (r Resolver) ResolveAdapter(_ context.Context, binding realization.CustomGo
 		if declaration != nil && declaration.DetailGuard != "" {
 			c := *r.collection
 			c.Database = ""
+			c.Application = binding.Application
 			collection := &c
 			words, err := DeriveOutcomeWords(r.world, binding.Capability)
 			if err != nil {
