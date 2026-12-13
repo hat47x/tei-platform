@@ -13,13 +13,16 @@ func TestSelectionMapsACustomOperatorToAGenericImplementation(t *testing.T) {
 data OrderLine
   attribute quantity std.integer
   attribute limit std.integer
+data Order
+  attribute orderId std.identifier
+  relation lines to sales.order_line many
 operator sales.amount_limit
   takes value: number of each row
   takes limit: number
   refutes on some rows
 implement sales.amount_limit use tei.number.every-at-most
 rule sales.order_line.amount_at_most
-  sales.order_line.quantity is sales.amount_limit limit: sales.order_line.limit
+  sales.order_line.quantity is sales.amount_limit limit: sales.order_line.limit per sales.order.lines
 `
 	w, err := lowerSource(t, src)
 	if err != nil {
