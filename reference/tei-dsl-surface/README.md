@@ -63,6 +63,7 @@
 | 製品CLI `tei dsl` | read-only観測路。lowering／Workspace／Shell／射影を同一コードで実行 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 | 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering。別Sourceのoperator/relationも解決 | `order_test.go` |
 | Role形状検査 | `ValidateRoles`でroleごとの最小形（example含む）、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
+| 参照検査 | `ValidateReferences`で同namespaceのrelation targetを検査、`:check-references` | `references.go`, `references_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -242,6 +243,18 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - subjectがcanonical IDでない場合は`E_ROLE_SUBJECT`、形が欠ける場合は`E_ROLE_SHAPE`。
 - Shellの`:check-roles`が `ok N role binding(s)`（exit 0）または違反一覧（exit 1）を出す。
   形状検査は**権限・受理の検査ではない**。
+
+## 参照検査（`:check-references`）
+
+`ValidateReferences(w)` はRelationのtargetを検査する。同じnamespaceのtargetが宣言済みDataで
+なければ`E_RELATION_TARGET`。**別namespaceへのtargetは検査しない**（宣言が呼び出し側の
+渡していないSourceにあり得る）。規則のsubject検査は製品Loaderに委ねる — rules-onlyの
+Sourceは正当な部分ビューであり、Dataの欠落を本Surfaceが捏造しない。
+
+- loweringは部分Sourceを許すため、この検査を自動では走らせない。完成したWorkspaceに対して
+  Shellの`:check-references`で実行する（正常は `ok references`、違反は一覧＋exit 1）。
+- `TestValidateReferencesAcceptsFullFixtures`／`...FindsUnknownRelationTarget`／
+  `...LeavesRulesToTheProductLoader`／`TestShellCheckReferences`。
 
 ## 宣言順と複数Source
 
@@ -494,7 +507,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:why <rule>`、`:check-roles`、`:rows [file]`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:why <rule>`、`:check-roles`、`:check-references`、`:rows [file]`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
