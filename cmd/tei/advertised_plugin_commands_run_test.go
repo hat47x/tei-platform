@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -80,6 +83,19 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A signing key and a package, because plugin-package-sign needs both to
+	// produce the sidecar a consumer would check.
+	signKey := filepath.Join(tmp, "signing-key.txt")
+	_, signPrivate, signErr := ed25519.GenerateKey(rand.Reader)
+	if signErr != nil {
+		t.Fatal(signErr)
+	}
+	if err := os.WriteFile(signKey, []byte(hex.EncodeToString(signPrivate.Seed())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signOut := filepath.Join(tmp, "package.sig.json")
+	trustKey := hex.EncodeToString(signPrivate.Public().(ed25519.PublicKey))
+
 	cases := map[string][]string{
 		"plugin-lock":                  {"-workspace", workspace, "-environment", "development"},
 		"plugin-lock-status":           {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
@@ -87,6 +103,9 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		"plugin-runtime-plan":          {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
 		"plugin-inventory":             {"-workspace", workspace, "-environment", "development"},
 		"plugin-plan":                  {"-workspace", workspace, "-environment", "development", "-action", "disable", "-plugin", "tei.database.postgres"},
+		"plugin-package-sign":          {"-package", pkg, "-publisher", "publisher.sign-probe", "-key", signKey, "-out", signOut},
+		"plugin-trust-directory":       {"-entry", "publisher.run-probe=" + trustKey, "-out", filepath.Join(tmp, "trust-directory.json")},
+		"plugin-revocation-list":       {"-revoked-key", trustKey, "-out", filepath.Join(tmp, "revocations.json")},
 		"plugin-package-verify":        {"-package", pkg},
 		"plugin-catalog-search":        {"-workspace", workspace},
 		"plugin-dependency-closure":    {"-package", pkg, "-workspace", workspace},

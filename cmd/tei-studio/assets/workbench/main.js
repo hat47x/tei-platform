@@ -19022,6 +19022,7 @@ function readRecipesReport(raw) {
     if (nextStep !== null && (typeof nextStep.kind !== "string" || !nextStep.kind || typeof nextStep.reason !== "string"))
       throw Error("INVALID_RECIPES_RESPONSE");
     return {
+      application: typeof composition.application === "string" ? composition.application : "",
       data: typeof composition.data === "string" ? composition.data : "",
       state,
       operations,
@@ -19035,6 +19036,17 @@ function readRecipesReport(raw) {
       }
     };
   });
+  const problems = [];
+  {
+    const seen = /* @__PURE__ */ new Map();
+    for (const composition of compositions) {
+      const key2 = composition.application + "|" + composition.data;
+      seen.set(key2, (seen.get(key2) ?? 0) + 1);
+    }
+    for (const [key2, count] of seen) {
+      if (count > 1) problems.push("DUPLICATE_COMPOSITION:" + key2);
+    }
+  }
   const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw2) => {
     const entry = record3(raw2);
     const reason = typeof entry.reason === "string" ? entry.reason : "";
@@ -19082,7 +19094,8 @@ function readRecipesReport(raw) {
     summary: {
       applications: typeof summary.applications === "number" ? summary.applications : 0,
       usable: typeof summary.usable === "number" ? summary.usable : 0
-    }
+    },
+    problems
   };
 }
 function readXeadObservation(raw) {
@@ -19871,7 +19884,8 @@ function renderRecipes(raw) {
   compositionList.className = "recipes-compositions";
   for (const composition of view.compositions) {
     const item = document.createElement("li");
-    item.textContent = `${composition.data} \xB7 ${composition.state} \xB7 \u64CD\u4F5C ${composition.operations.join(",")}`;
+    const owner = composition.application ? composition.application + " / " : "";
+    item.textContent = `${owner}${composition.data} \xB7 ${composition.state} \xB7 \u64CD\u4F5C ${composition.operations.join(",")}`;
     const details = [];
     for (const replacement of composition.replacements) {
       details.push(`\u7F6E\u63DB: ${replacement.kind} \u2190 ${replacement.pattern}\uFF08\u5C0E\u51FA\u884C\u306F\u6B8B\u308B\uFF09`);
@@ -19908,7 +19922,14 @@ function renderRecipes(raw) {
     item.textContent = `rank ${proposal.rank} \xB7 ${proposal.kind} ${proposal.subject}` + (proposal.where ? `\uFF08${proposal.where}\uFF09` : "") + ` \xB7 \u89E3\u6D88 ${proposal.clears.length} \u4EF6${reaches} \xB7 ${proposal.basis}`;
     proposalList.append(item);
   }
-  result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  if (view.problems.length) {
+    const problemLine = document.createElement("p");
+    problemLine.className = "hint";
+    problemLine.textContent = "\u5831\u544A\u306E\u554F\u984C: " + view.problems.join(" \xB7 ");
+    result.append(summaryLine, boundary, problemLine, compositionList, unreachedList, proposalList);
+  } else {
+    result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  }
 }
 async function observeXead() {
   if (disposed) return;
