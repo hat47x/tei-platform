@@ -14,6 +14,50 @@ import (
 // product Workspace as two files: the native `.tei` grammar carries Type and
 // Data, the authoring Markdown carries nothing but operators and rules. The
 // product Loader then returns the same candidate slices this surface lowered.
+// The one-concept fixture also projects into a product Workspace and decides
+// there from the same typed rows.
+func TestOneConceptFixtureProjectsIntoAProductWorkspace(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	rules, err := ProjectMarkdown(w)
+	if err != nil {
+		t.Fatalf("rules: %v", err)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_one_concept\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n\nimplementations:\n  - operator: demo.qty_positive\n    use: tei.number.non-negative\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.tei.md"), []byte("# rules\n\n```tei\n"+rules+"```\n"), 0o644); err != nil {
+		t.Fatalf("rules: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "demo")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded.Namespace.Types) != 1 || len(loaded.Namespace.Data) != 2 || len(loaded.Rules) != 1 {
+		t.Fatalf("loaded types=%d data=%d rules=%d", len(loaded.Namespace.Types), len(loaded.Namespace.Data), len(loaded.Rules))
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "one-concept.rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	got, err := loaded.Decide("demo.pair.qty_positive", rows)
+	if err != nil || got.State != StateSatisfied {
+		t.Fatalf("decide: %+v %v", got, err)
+	}
+}
+
 func TestFullDslSourceProjectsIntoAProductWorkspace(t *testing.T) {
 	w := lowerFiles(t,
 		filepath.Join("fixtures", "sales.order.dsl"),
