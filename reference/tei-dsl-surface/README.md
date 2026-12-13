@@ -222,7 +222,8 @@ defline OrderLine
 `TestExamplesMatchTheTypedEvaluator` 等が固定する。Shellの`:check <examples.md>`は
 明示ファイルを、`:check-examples`は読み込み済みの例示表（file source／Workspace）を再計算する。
 `:show examples`は読み込み順（製品Workspaceでは文書の宣言順）に表を並べ、表ごとの
-`data`・行数・期待数・**Source行**を表示する（`TestShellShowsExamplesInSourceOrder`）。
+`data`・行数・期待数・**Source行**を表示する（`TestShellShowsExamplesInSourceOrder`・
+`TestShellExampleCountsMatchIndependentExpected`が件数を手書き表と照合）。
 
 セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
 （`""`は「空のtextを持つ」、空セルは「値を持たない」）。`ProjectExamples`は同じ型で書き戻し、

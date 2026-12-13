@@ -734,6 +734,62 @@ func TestShellRoleCountsMatchIndependentExpected(t *testing.T) {
 	}
 }
 
+// The rows and expectations counts are checked against a hand-written table.
+func TestShellExampleCountsMatchIndependentExpected(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	type table struct {
+		data               string
+		rows, expectations int
+	}
+	var got []table
+	for _, line := range strings.Split(out.String(), "\n") {
+		if !strings.HasPrefix(line, "example data=") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			t.Fatalf("line = %q", line)
+		}
+		var tb table
+		tb.data = strings.TrimPrefix(fields[1], "data=")
+		tb.rows = countOf(t, fields[2], "rows=")
+		tb.expectations = countOf(t, fields[3], "expectations=")
+		got = append(got, tb)
+	}
+	want := []table{
+		{"cases.order_line", 2, 2},
+		{"cases.order_line", 2, 2},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("tables = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("table %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func countOf(t *testing.T, field, prefix string) int {
+	t.Helper()
+	if !strings.HasPrefix(field, prefix) {
+		t.Fatalf("field %q does not start with %q", field, prefix)
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(field, prefix))
+	if err != nil {
+		t.Fatalf("count in %q: %v", field, err)
+	}
+	return n
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
