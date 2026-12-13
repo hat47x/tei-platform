@@ -1966,6 +1966,42 @@ rule sales.pair.b_in_range:
 	}
 }
 
+// :why and :show rules answer the same input assignments for one rule.
+func TestShellWhyAndRulesAgreeOnBindings(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.within.dsl"))
+	run := func(command string) []string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+		if _, err := sh.Execute(command); err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		var lines []string
+		for _, line := range strings.Split(out.String(), "\n") {
+			if strings.HasPrefix(line, "binding ") || strings.HasPrefix(line, "rule-input ") {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+	why := run(":why sales.order_line.quantity_in_range")
+	var rules []string
+	for _, line := range run(":show rules") {
+		if strings.Contains(line, "sales.order_line.quantity_in_range") {
+			rules = append(rules, line)
+		}
+	}
+	if len(why) != len(rules) || len(why) == 0 {
+		t.Fatalf("why=%v rules=%v", why, rules)
+	}
+	for i := range why {
+		whyBinding := strings.Replace(why[i], "binding ", "", 1)
+		rulesBinding := strings.Replace(rules[i], "rule-input sales.order_line.quantity_in_range ", "", 1)
+		if whyBinding != rulesBinding {
+			t.Fatalf("%q != %q", why[i], rules[i])
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
