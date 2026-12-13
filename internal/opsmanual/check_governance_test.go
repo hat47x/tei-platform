@@ -345,3 +345,99 @@ func TestGovernanceMissingVersionDoesNotEstablishCitationsOrGaps(t *testing.T) {
 		})
 	}
 }
+
+func TestGovernanceVersionRefusalAlsoAppliesToProse(t *testing.T) {
+	reading, design, governance := loadGovernanceFixture(t)
+	// Two governance-only subjects, a primary rule, and a missing subject.
+	// Use a synthetic primary rule to keep the contrast independent of changes
+	// to the reference Workspace's business examples.
+	design.validations["test.primary_rule"] = true
+	manual := &reading.Manuals[0]
+	manual.ProseMentions = []ProseMention{
+		{Reference: "governance.exception.valid_to_is_stated", Kind: "rule", Line: 101},
+		{Reference: "governance.exception_coverage", Line: 102},
+		{Reference: "test.primary_rule", Kind: "rule", Line: 103},
+		{Reference: "test.no_such_rule", Kind: "rule", Line: 104},
+	}
+	full := BuildContext(reading, design.WithGovernance(governance))
+	if len(full.Manuals[0].ProseMentions) != 4 {
+		t.Fatal("prose mentions were lost")
+	}
+	for i, mention := range full.Manuals[0].ProseMentions {
+		if mention.Declared != (i < 3) || mention.ComparisonCoverage != "" {
+			t.Fatalf("complete version identity, mention %d: %+v", i, mention)
+		}
+	}
+
+	governance.ModelRevision = ""
+	design = design.WithGovernance(governance)
+	report := Compare(reading, design)
+	context := BuildContext(reading, design)
+	checks := map[int]Check{}
+	for _, check := range report.Checks {
+		if check.StepID == "" && check.Line >= 101 && check.Line <= 104 {
+			if _, duplicate := checks[check.Line]; duplicate {
+				t.Fatalf("duplicate prose check: %+v", check)
+			}
+			checks[check.Line] = check
+		}
+	}
+	if len(context.Manuals[0].ProseMentions) != 4 || len(checks) != 3 {
+		t.Fatalf("unexpected prose inventory: %+v", checks)
+	}
+	for i, mention := range context.Manuals[0].ProseMentions {
+		check := checks[mention.Line]
+		switch i {
+		case 0, 1:
+			if mention.Declared || mention.ComparisonCoverage != semantic.CoverageUnestablished ||
+				check.Code != CheckGovernanceComparisonUnestablished || check.ComparisonCoverage != mention.ComparisonCoverage ||
+				check.Subject != mention.Reference || check.Detail != mention.Detail {
+				t.Fatalf("unestablished prose comparison differs: %+v / %+v", check, mention)
+			}
+		case 2:
+			if !mention.Declared || mention.ComparisonCoverage != "" || check.Code != "" {
+				t.Fatalf("primary rule should not depend on governance identity: %+v / %+v", check, mention)
+			}
+		case 3:
+			if mention.Declared || mention.ComparisonCoverage != "" || check.Code != CheckUnresolvedProseReference {
+				t.Fatalf("ordinary missing rule changed meaning: %+v / %+v", check, mention)
+			}
+		}
+	}
+}
+
+func TestGovernanceUnreadDecisionRefusalAgreesWithContext(t *testing.T) {
+	reading, design, _ := loadGovernanceFixture(t)
+	report := Compare(reading, design)
+	context := BuildContext(reading, design)
+	if report.GovernanceVersionCoverage != semantic.CoverageUnestablished || context.GovernanceVersionCoverage != semantic.CoverageUnestablished {
+		t.Fatal("unread governance identity was established")
+	}
+	checks := map[string]Check{}
+	for _, check := range report.Checks {
+		if check.Code == CheckUnresolvedDecision {
+			checks[check.StepID] = check
+		}
+	}
+	if len(checks) != 3 {
+		t.Fatalf("unread decision checks = %+v", checks)
+	}
+	for _, procedure := range context.Manuals[0].Procedures {
+		for _, step := range procedure.Steps {
+			check, ok := checks[step.StepID]
+			if !ok {
+				continue
+			}
+			c := step.Citation
+			if c.Declared || c.ComparisonCoverage != semantic.CoverageUnestablished ||
+				c.Subject != check.Subject || c.Detail != check.Detail ||
+				c.ComparisonCoverage != check.ComparisonCoverage {
+				t.Fatalf("unread decision comparison differs: %+v / %+v", check, c)
+			}
+			delete(checks, step.StepID)
+		}
+	}
+	if len(checks) != 0 {
+		t.Fatalf("unread decision citations missing: %+v", checks)
+	}
+}
