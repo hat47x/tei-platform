@@ -58,6 +58,7 @@
 | 製品grammarへの射影 | `ProjectNativeTEI`（Type/Data/Relation）＋`ProjectMarkdown`（Operator/Rule）。製品Loaderでnamespace全体が一致 | `project_test.go`, `project_full_test.go` |
 | 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、製品manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
 | Scope（`per`） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
+| 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples`で製品例を再計算 | `workspace.go`, `workspace_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -220,6 +221,23 @@ defline OrderLine
 境界: Workspace ManifestのSource選択、regionの採用判断、例示表（`tei: example`）の
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
+
+## 製品Workspaceを直接読む（`LoadWorkspace`）
+
+`LoadWorkspace(root, namespace)` は製品の `workspace.Load` をそのまま呼び、読み込まれた
+`semantic.Namespace`・manifestの実装選択・例示表（`RuleExamples`）から本Surfaceの
+読み取り専用ビューを作る。2つ目のParserもSource読取も追加しない。
+
+- 規則は製品の`semantic.Validation`から再構成し、subject束縛（製品はcandidateに含めない）を
+  operator署名の第1入力として復元する。named入力は`Validation.Inputs`の値（参照・数値・
+  引用文字列）から復元する。
+- 例示表は製品の`RuleExample`（型付きitemと行）をそのまま`TypedRows`にし、`:check-examples`で
+  同じ評価器が期待を再計算する。
+- `example-agreement`（native kindの規則）: **ok 4 checks**。`example-unchecked`（実装未選択の
+  operator規則）: `E_NO_IMPLEMENTATION`で拒否（製品の`RULE_EXAMPLE_NOT_CHECKED`と同じ事実）。
+- `TestProjectedWorkspaceExamplesAreCheckedByTheShell` は、DSL→射影→製品Workspace→
+  `LoadWorkspace`→`:check-examples`（ok 2 checks）の**完全な往復**を固定する。
+- CLIは `-workspace <dir> [-namespace <id>]` で製品Workspaceを読み、`:check-examples`を実行できる。
 
 ## Scope（`per <relation>`）
 
@@ -398,9 +416,10 @@ go run ./cmd/tei-dsl-shell \
 ```
 
 コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:rows [file]`、
-`:decide <rule> [rows-file]`、`:check <examples.md>`、`:digest`、`:quit`。`:show mappings` は
-`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
+`:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest`、`:quit`。
+`:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、`:show types`はtype宣言のkind/underlyingを表示する。
+`:check-examples`は`-workspace`で読み込んだ製品例示表を再計算する。
 `:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
 不一致なら `mismatch ...` を出して終了コード1を返す。終了コードは 0=satisfied／全一致、
 1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
@@ -436,8 +455,13 @@ go run ./cmd/tei-dsl-shell \
   未実装（属性がtargetに属さない場合は拒否する）。
 - 製品manifestの選択は**読み込まない**。manifest→DSLの表現可能性と語彙の照合までであり、
   Workspace manifestを本Surfaceが解釈する経路はない。
+- 製品Workspaceの直接読取は、製品Loaderが読み込んだ範囲に限る。row-scope規則の`per`scopeは
+  製品`semantic.Validation`側にまだ運ばれていないため、そのままでは再構成できない
+  （未宣言scopeとして`E_RULE_SCOPE`になる）。Data item table等の他Languageは製品Loaderの担当。
 - 製品Workspace Loaderとの同値は `testdata/model-test-cases` の3 fixtureに限定される。
   他Workspace・他Language・native `.tei` の全宣言へ一般化した同値は示していない。
+- **今回扱わないこと**（詳細）: 製品`tei` CLIへのサブコマンド接続は未実施。Shellはreferenceの
+  独立entryであり、製品入口への統合はOwner判断（#1251/#6105）に残す。
 - 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）
 
 ## 担当への引渡し
