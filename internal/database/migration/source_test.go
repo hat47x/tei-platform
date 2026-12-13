@@ -434,3 +434,57 @@ func TestAnEmptyInstructionIsRefused(t *testing.T) {
 		t.Fatalf("the refusal does not name the empty instruction: %v", err)
 	}
 }
+
+// Prose with an unpaired quote cannot be carried by the block reader, so the
+// renderer refuses it by name instead of writing a declaration that does not
+// read back.
+func TestInstructionProseTheReaderCannotCarryIsRefused(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_005",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`SELECT 1`},
+		}},
+		Steps: []migration.Step{{
+			Kind:        migration.StepInstruction,
+			Description: "record the owner's decision",
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err == nil {
+		t.Fatalf("prose with an unpaired quote was declared:\n%s", source)
+	}
+	if !strings.Contains(err.Error(), "quote") {
+		t.Fatalf("the refusal does not name the open quote: %v", err)
+	}
+}
+
+// A quoted phrase the reader can carry round-trips unchanged.
+func TestInstructionProseWithBalancedQuotesRoundTrips(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_006",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`SELECT 1`},
+		}},
+		Steps: []migration.Step{{
+			Kind:        migration.StepInstruction,
+			Description: `record the "owner decision" and compare "public"."orders"`,
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("balanced quotes were refused: %v", err)
+	}
+	roundTripped, err := syntax.NewParser(source).ParseMigration()
+	if err != nil {
+		t.Fatalf("the declaration does not parse back: %v\n%s", err, source)
+	}
+	if got := roundTripped.Steps[len(roundTripped.Steps)-1].Description; got != definition.Steps[0].Description {
+		t.Fatalf("the prose reads back as %q, the plan holds %q", got, definition.Steps[0].Description)
+	}
+}

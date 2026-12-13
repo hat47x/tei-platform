@@ -106,4 +106,58 @@ func TestAPlannedDeclarationKeepsTheInstructionStep(t *testing.T) {
 			t.Fatalf("the report carries an empty statement: %#v", envelope.Result.Statements)
 		}
 	}
+
+	// The JSON plan carries the same definition, instruction step included, and
+	// the plan path must not execute the prose either.
+	planPath := filepath.Join(dir, "plan.json")
+	runCLI(t, cli,
+		"plan-migration",
+		"-workspace", workspaceRoot,
+		"-database", "sales_core",
+		"-provider", "postgres",
+		"-actual", snapshotPath,
+		"-version", "20261213_030",
+		"-plan-out", planPath)
+	planRaw, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatalf("the plan was not written: %v", err)
+	}
+	var plan struct {
+		Steps []struct {
+			Kind        string `json:"kind"`
+			Description string `json:"description,omitempty"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(planRaw, &plan); err != nil {
+		t.Fatalf("the plan is not JSON: %v", err)
+	}
+	var instructionSteps int
+	for _, step := range plan.Steps {
+		if step.Kind == "instruction" {
+			instructionSteps++
+		}
+	}
+	if instructionSteps != 1 {
+		t.Fatalf("the plan carries %d instruction step(s), want 1: %s", instructionSteps, planRaw)
+	}
+
+	planReport := runCLI(t, cli,
+		"migration-apply",
+		"-plan", planPath,
+		"-confirm", "sales_core")
+	if strings.Contains(planReport, "re-introspect database and compare") {
+		t.Fatalf("the plan-path apply report presents the instruction as something it runs:\n%s", planReport)
+	}
+	var planEnvelope struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Statements []string `json:"statements"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(planReport), &planEnvelope); err != nil {
+		t.Fatalf("the plan-path report is not JSON: %v\n%s", err, planReport)
+	}
+	if !planEnvelope.OK || len(planEnvelope.Result.Statements) == 0 {
+		t.Fatalf("the plan path does not report the statements it would run:\n%s", planReport)
+	}
 }

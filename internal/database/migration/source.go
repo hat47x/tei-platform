@@ -156,10 +156,17 @@ func checkRenderable(definition Definition) error {
 		if step.SQL == nil {
 			// An instruction is the only step without SQL. Declaring it empty
 			// would render a block that says nothing, so the refusal names it
-			// instead of emitting a blank instruction.
-			if step.Kind == StepInstruction && strings.TrimSpace(step.Description) == "" {
-				return fmt.Errorf("migration %s has an instruction step with no prose to declare",
-					definition.ID)
+			// instead of emitting a blank instruction. Prose the block reader
+			// cannot carry is refused too, because a rendered declaration must
+			// read back.
+			if step.Kind == StepInstruction {
+				if strings.TrimSpace(step.Description) == "" {
+					return fmt.Errorf("migration %s has an instruction step with no prose to declare",
+						definition.ID)
+				}
+				if err := instructionProseIsCarried(step.Description); err != nil {
+					return fmt.Errorf("migration %s instruction step: %w", definition.ID, err)
+				}
 			}
 			continue
 		}

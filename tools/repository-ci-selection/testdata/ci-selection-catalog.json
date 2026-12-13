@@ -486,11 +486,12 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
+      "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestAnInstructionOnlyEditIsADifferentVersion|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
       "tests": [
         "TestADeclarationEditedAfterItRanIsRefusedAsDivergence",
         "TestAFailedDeclarationRecordsNothing",
         "TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice",
+        "TestAnInstructionOnlyEditIsADifferentVersion",
         "TestConnectionTargetSelectsBeforeReadingSecrets",
         "TestConnectionTargetSiblingInstances",
         "TestDatabaseReconcileReadsTheRecordFromTheDatabase",
