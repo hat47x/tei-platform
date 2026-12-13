@@ -31,22 +31,33 @@ func main() {
 	scriptPath := flag.String("script", "", "script file of :commands; '-' reads standard input")
 	project := flag.Bool("project", false, "write the lowered operators and rules as tei.authoring/v1 Markdown and exit")
 	projectNative := flag.Bool("project-native", false, "write types and data as the native .tei grammar and exit")
+	workspaceRoot := flag.String("workspace", "", "read a product Workspace with workspace.Load instead of -file")
+	namespace := flag.String("namespace", "", "semantic namespace to project when -workspace is used")
 	flag.Parse()
 
-	if len(files) == 0 {
-		fmt.Fprintln(os.Stderr, "dsl-shell: -file is required")
-		os.Exit(2)
-	}
-
-	forms, err := readAll(files)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
-		os.Exit(2)
-	}
-	ws, err := dsl.Lower(forms)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
-		os.Exit(2)
+	var ws *dsl.Workspace
+	var err error
+	if *workspaceRoot != "" {
+		ws, err = dsl.LoadWorkspace(*workspaceRoot, *namespace)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(2)
+		}
+	} else {
+		if len(files) == 0 {
+			fmt.Fprintln(os.Stderr, "dsl-shell: -file or -workspace is required")
+			os.Exit(2)
+		}
+		forms, readErr := readAll(files)
+		if readErr != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", readErr)
+			os.Exit(2)
+		}
+		ws, err = dsl.Lower(forms)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(2)
+		}
 	}
 
 	sh := &dsl.Shell{Workspace: ws, Out: os.Stdout}
