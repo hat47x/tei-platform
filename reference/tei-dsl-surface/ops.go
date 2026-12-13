@@ -321,16 +321,20 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 	if coverage != CoverageComplete && coverage != CoveragePartial {
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROWS_COVERAGE", Message: fmt.Sprintf("rule %s read rows with unknown coverage %q", ruleID, coverage)}}}
 	}
-	if len(set.Rows) == 0 {
-		// Reading zero rows is not the same as reading none: an empty set holds
-		// no witness for a universal rule and no counterexample either.
-		return Decision{Rule: ruleID, State: StateUndecided, Reason: "no-rows", Coverage: coverage}, nil
-	}
-
 	refutes, confirms := false, false
+	rowScoped := false
 	if d.Rule.Kind == semantic.ValidationOperator {
 		op := w.Operators[d.OperatorID]
 		refutes, confirms = op.RefutesOnSomeRows, op.ConfirmsOnSomeRows
+		rowScoped = operatorHasEachRowInput(op)
+	}
+	if len(set.Rows) == 0 {
+		// A row-scoped fold has an identity: "every row holds" over no rows
+		// holds, and "some row holds" over no rows fails. A rule that is not
+		// row-scoped holds no witness and no counterexample, so it stays undecided.
+		if !rowScoped {
+			return Decision{Rule: ruleID, State: StateUndecided, Reason: "no-rows", Coverage: coverage}, nil
+		}
 	}
 
 	switch d.Rule.Kind {
@@ -351,7 +355,11 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 	case semantic.ValidationNotAfter:
 		return decideNotAfter(set.Rows, coverage, refutes, confirms, d)
 	case semantic.ValidationOperator:
-		return decideOperator(set.Rows, coverage, refutes, confirms, d, w.Operators[d.OperatorID])
+		op := w.Operators[d.OperatorID]
+		if rowScoped {
+			return decideRowScopedOperator(set.Rows, coverage, refutes, confirms, d, op)
+		}
+		return decideOperator(set.Rows, coverage, refutes, confirms, d, op)
 	default:
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_KIND", Message: fmt.Sprintf("rule %s has no reference operation for kind %q", ruleID, d.Rule.Kind)}}}
 	}

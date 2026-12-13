@@ -1,0 +1,102 @@
+package dslsurface
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A row-scoped operator is asked once for the relation, not once per row. The
+// expected answers cover every/any quantifiers, a refutation in a partly read
+// relation, and the two identities over an empty relation.
+func TestRowScopedOperatorsMatchIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	b, err := os.ReadFile(filepath.Join("fixtures", "expected.scopes.json"))
+	if err != nil {
+		t.Fatalf("expected: %v", err)
+	}
+	var expected map[string]map[string]expectedDecision
+	if err := json.Unmarshal(b, &expected); err != nil {
+		t.Fatalf("expected json: %v", err)
+	}
+	for rowsFile, rules := range expected {
+		rows, err := LoadRowsFile(filepath.Join("fixtures", rowsFile))
+		if err != nil {
+			t.Fatalf("load %s: %v", rowsFile, err)
+		}
+		for ruleID, want := range rules {
+			got, err := w.Decide(ruleID, rows)
+			if err != nil {
+				t.Fatalf("decide %s over %s: %v", ruleID, rowsFile, err)
+			}
+			if got.State != want.State || got.Reason != want.Reason || got.Coverage != want.Coverage {
+				t.Fatalf("%s over %s = %+v, want %+v", ruleID, rowsFile, got, want)
+			}
+		}
+	}
+}
+
+// The folds have identities: "every row holds" over no rows holds, while
+// "some row holds" over no rows fails. That is not the same as "no rows read".
+func TestRowScopedEmptyRelationUsesTheFoldIdentity(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	rows := Rows{"sales.order_line": RowSet{Rows: nil, Coverage: CoverageComplete}}
+
+	got, err := w.Decide("sales.order_line.quantities_at_most", rows)
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateSatisfied {
+		t.Fatalf("every-at-most over no rows = %+v", got)
+	}
+
+	got, err = w.Decide("sales.order_line.keys_some_same", rows)
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateNotSatisfied {
+		t.Fatalf("some-same-as over no rows = %+v", got)
+	}
+}
+
+// A row-scoped operator is asked of records; a constant belongs to no record,
+// so it is refused rather than expanded to every row.
+func TestRowScopedOperatorRefusesAConstantBinding(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.integer
+operator tei.number.every_at_most
+  takes value: number of each row
+  takes limit: number
+rule sales.order_line.quantities_at_most
+  sales.order_line.quantity is tei.number.every_at_most limit: 10
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}}}, Coverage: CoverageComplete}}
+	_, err = w.Decide("sales.order_line.quantities_at_most", rows)
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_SCOPE_BINDING" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A column the reader did not return is not "no value": it is unread, and a
+// universal row-scoped answer cannot settle on it.
+func TestRowScopedUnreadColumnIsUndecided(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{
+		{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}, "sales.order_line.limit": {Kind: ValueNumber, Number: 10}},
+		{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}},
+	}, Coverage: CoverageComplete}}
+	got, err := w.Decide("sales.order_line.quantities_at_most", rows)
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateUndecided || !strings.Contains(got.Reason, "value-not-read-at-row-2") {
+		t.Fatalf("got = %+v", got)
+	}
+}

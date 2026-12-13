@@ -2,14 +2,14 @@
   "rows.stock.json": {
     "stock.stock_item.on_hand_at_most": {
       "state": "not-satisfied",
-      "reason": "counterexample-at-row-3",
+      "reason": "counterexample-in-rows",
       "coverage": "complete"
     }
   },
   "rows.stock.satisfied.json": {
     "stock.stock_item.on_hand_at_most": {
       "state": "satisfied",
-      "reason": "all-rows-hold",
+      "reason": "rows-hold",
       "coverage": "complete"
     }
   }
