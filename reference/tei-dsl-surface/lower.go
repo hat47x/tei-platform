@@ -61,6 +61,7 @@ type RuleDecl struct {
 	Target     string
 	Compared   string
 	IfPresent  bool
+	GroupBy    string
 	Inputs     []RuleInput
 	Source     SourceRef
 }
@@ -122,7 +123,7 @@ var declKeyNames = map[string]map[string]bool{
 	"data":     {"attribute": true, "relation": true, "description": true, "display": true},
 	"relation": {"key": true, "on-delete": true},
 	"operator": {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
-	"rule":     {"attribute": true, "relation": true, "is": true, "input": true},
+	"rule":     {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true},
 	"macro":    {"params": true, "template": true},
 }
 
@@ -751,10 +752,18 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 		ifPresent   bool
 		diagnostics []Diagnostic
 	)
-	if attrEntry, hasAttr := d.key("attribute"); hasAttr {
-		val, attr, attrForm, inputs, compared, ifPresent, diagnostics = w.lowerStructuredRule(d, id, attrEntry)
-	} else {
+	productStyle := func() bool {
+		_, hasAttr := d.key("attribute")
+		return !hasAttr
+	}()
+	groupBy, gd := w.ruleGroupBy(&d, productStyle)
+	if gd != nil {
+		return []Diagnostic{*gd}
+	}
+	if productStyle {
 		val, attr, attrForm, inputs, compared, ifPresent, diagnostics = w.lowerProductRule(d, id)
+	} else {
+		val, attr, attrForm, inputs, compared, ifPresent, diagnostics = w.lowerStructuredRule(d, id, mustKey(d, "attribute"))
 	}
 	if len(diagnostics) > 0 {
 		return diagnostics
@@ -792,6 +801,7 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 		Target:     target,
 		Compared:   compared,
 		IfPresent:  ifPresent,
+		GroupBy:    groupBy,
 		Inputs:     inputs,
 		Source:     SourceRef{Line: d.form.Line, Col: d.form.Col, Span: d.form.Span},
 	})
@@ -800,6 +810,56 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 	// binding records the use; it is not an authorization for that purpose.
 	w.addRole(subject, "rule-subject", []string{"by:" + id}, d.form)
 	return nil
+}
+
+func mustKey(d decl, name string) keyEntry {
+	k, _ := d.key(name)
+	return k
+}
+
+// ruleGroupBy reads the scope the rows are grouped by. Both spellings carry
+// the same meaning: the structured `group-by <attribute>` line and the
+// product rule-authoring suffix `for each <attribute>`. The suffix is removed
+// from the predicate words before the inputs are parsed.
+func (w *Workspace) ruleGroupBy(d *decl, productStyle bool) (string, *Diagnostic) {
+	if k, ok := d.key("group-by"); ok {
+		if len(k.values) != 1 {
+			bad := errAt(k.form, "E_RULE_SHAPE", "group-by takes exactly one attribute")
+			return "", &bad
+		}
+		ref, ok := w.ResolveRef(k.values[0].Text)
+		if !ok {
+			bad := errAt(k.values[0], "E_UNMAPPED", "group-by attribute %q is neither a canonical id nor a declared alias", k.values[0].Text)
+			return "", &bad
+		}
+		if ref == "" {
+			bad := errAt(k.form, "E_RULE_SHAPE", "group-by states no attribute")
+			return "", &bad
+		}
+		return ref, nil
+	}
+	if !productStyle {
+		return "", nil
+	}
+	for idx := range d.keys {
+		k := d.keys[idx]
+		if len(k.values) < 2 || k.values[0].Text != "is" {
+			continue
+		}
+		for i := 1; i+2 < len(k.values); i++ {
+			if k.values[i].Text != "for" || k.values[i+1].Text != "each" {
+				continue
+			}
+			ref, ok := w.ResolveRef(k.values[i+2].Text)
+			if !ok {
+				bad := errAt(k.values[i+2], "E_UNMAPPED", "for each attribute %q is neither a canonical id nor a declared alias", k.values[i+2].Text)
+				return "", &bad
+			}
+			d.keys[idx].values = k.values[:i]
+			return ref, nil
+		}
+	}
+	return "", nil
 }
 
 func (w *Workspace) lowerStructuredRule(d decl, id string, attrEntry keyEntry) (semantic.Validation, string, Form, []RuleInput, string, bool, []Diagnostic) {

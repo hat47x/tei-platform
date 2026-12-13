@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `01d696bc47`（2026-12-13にrebase）。
+- **base**: `origin/main` `3e46de0334`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -23,6 +23,7 @@
 | 例示表をデータとして | 製品Table parser＋同じ評価器で期待を再計算。空セルは欠落、型は宣言から | `examples.go`, `examples_test.go` |
 | 行スコープ（`of each row`） | 関係全体を一度に問う三値＋Coverage合成。空関係のidentity、定数束縛拒否 | `scopes.go`, `scopes_test.go` |
 | 集約（sum/count） | `absent as zero`の明示Policy、件数の下限、全行同一limitの要求 | `aggregates_test.go`, `expected.aggregates.json` |
+| グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|namespace`, `:decide`, `:digest`, `:quit` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -37,7 +38,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は85件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は90件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -67,6 +68,9 @@ go test ./reference/tei-dsl-surface/... -count=1
   空関係のfold identity、定数束縛拒否。
 - 集約: `sum_at_most`の`absent as zero`（写像なしはundecided）と`count_at_most`の
   下限としての部分読み、全行同一limitの要求（`E_OPERATION`）。
+- グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
+  反例確定・部分読み・キー未読。
+- Shell: `:show mappings`。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -118,6 +122,13 @@ Fence外の例示表が宣言へ漏れないこと、`tei` regionの無いMarkdo
 が固定する。行スコープ入力への定数束縛は `E_SCOPE_BINDING` で拒否する
 （`TestRowScopedOperatorRefusesAConstantBinding`）。ReaderはUTF-8 BOMを無視する
 （`TestReadIgnoresUTF8BOM`）。
+
+集約とグループ化: `sum_at_most`／`count_at_most` は `absent as zero` の明示写像だけを0として数え、
+写像のない欠落はundecided。`for each <attribute>` と `group-by` の2表記は同じ宣言へloweringされ
+（`TestStructuredGroupByLowersTheSame`）、`expected.groups.json` の4行集合でグループ単位の
+反例確定・部分読み・グループキー未読を照合する。全行同一limitの要求は `E_OPERATION`。
+Shellの`:show mappings`は明示`map`のalias→canonicalだけを表示する（`TestShellShowsMappings`）。
+
 ### 2.6 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
@@ -192,6 +203,14 @@ cd reference/tei-dsl-surface
 ../../.scratch/dslshell.exe -file fixtures/aggregates.demo.dsl \
   -rows fixtures/rows.aggregates.partial.json -decide sales.order_line.count_at_most
 # => undecided rows-partially-read partial / exit 2
+
+../../.scratch/dslshell.exe -file fixtures/groups.demo.dsl \
+  -rows fixtures/rows.groups.over.json -decide sales.order_line.total_at_most
+# => not-satisfied counterexample-in-rows complete / exit 1
+
+../../.scratch/dslshell.exe -file fixtures/groups.demo.dsl \
+  -rows fixtures/rows.groups.partial.json -decide sales.order_line.count_at_most
+# => undecided rows-partially-read partial / exit 2
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
@@ -224,9 +243,9 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
   `required-if` / `not overlapping` / `or open` のpredicate、文字列定数の引用符綴り。
 - **NOT RUN**: 製品のWorkspace LoaderがRuleAuthoringFileから`semantic.Validation`を
   構築する経路との同値。本記録の照合はParser構造の同値である。
-- **NOT RUN**: 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`／`group by`／
-  スカラScope）。本記録は参照operator集合の範囲で、関係全体の三値とCoverage合成、
-  `sum_at_most`／`count_at_most`の参照実装を照合した。製品で検証済みの集約operatorは
+- **NOT RUN**: 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`）とスカラScope。
+  本記録は参照operator集合の範囲で、関係全体の三値とCoverage合成、`sum_at_most`／
+  `count_at_most`、`for each`グループ化を照合した。製品で検証済みの集約operatorは
   確認できていないため、名前・意味の製品採用を主張しない。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
