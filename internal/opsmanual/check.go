@@ -742,7 +742,7 @@ func Compare(reading Reading, design Design) Report {
 		}
 		report.Governance = design.Governance
 		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
-			Code: "governance-clause-records-not-read",
+			Code:   "governance-clause-records-not-read",
 			Detail: "Workspace declarations do not identify the version and clause of an actual regulation record; those records and bindings were not read",
 		})
 	} else {
