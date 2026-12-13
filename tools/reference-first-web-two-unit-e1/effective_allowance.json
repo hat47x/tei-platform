@@ -194,6 +194,10 @@
       "code",
       "type-descriptor"
     ],
+    "tei/internal/coverage": [
+      "code",
+      "type-descriptor"
+    ],
     "tei/internal/database": [
       "code",
       "type-descriptor"
