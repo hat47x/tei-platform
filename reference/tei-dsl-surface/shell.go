@@ -623,6 +623,18 @@ func (s *Shell) show(what string) (ShellExit, error) {
 				}
 				fmt.Fprintf(s.Out, "key %s attributes=%s\n", key.ID, strings.Join(attrs, ","))
 			}
+			for _, fd := range data.FunctionalDependencies {
+				det := make([]string, 0, len(fd.Determinants))
+				for _, attr := range fd.Determinants {
+					det = append(det, string(attr))
+				}
+				dep := make([]string, 0, len(fd.Dependents))
+				for _, attr := range fd.Dependents {
+					dep = append(dep, string(attr))
+				}
+				fmt.Fprintf(s.Out, "functional-dependency %s determinants=%s dependents=%s\n",
+					fd.ID, strings.Join(det, ","), strings.Join(dep, ","))
+			}
 		}
 		return ShellOK, nil
 	case "types":

@@ -1366,6 +1366,60 @@ data Order
 	t.Fatalf("product loader lost the candidate key: %+v", loaded.Namespace.Data)
 }
 
+// A functional dependency is part of the Data's declared identity rules; the
+// Shell, the native projection and the product loader all keep it.
+func TestShellShowsFunctionalDependency(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+  functional-dependency CustomerOfOrder
+    determinant order_id
+    dependent customer_id
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	if !strings.Contains(out.String(), "functional-dependency sales.order.customer_of_order determinants=sales.order.order_id dependents=sales.order.customer_id") {
+		t.Fatalf("functional dependency missing:\n%s", out.String())
+	}
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if !strings.Contains(native, "functional-dependency CustomerOfOrder") || !strings.Contains(native, "determinant sales.order.order_id") {
+		t.Fatalf("native projection lost the functional dependency:\n%s", native)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_fd\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "sales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "sales")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, data := range loaded.Namespace.Data {
+		if string(data.ID) == "sales.order" && len(data.FunctionalDependencies) == 1 &&
+			len(data.FunctionalDependencies[0].Determinants) == 1 && len(data.FunctionalDependencies[0].Dependents) == 1 {
+			return
+		}
+	}
+	t.Fatalf("product loader lost the functional dependency: %+v", loaded.Namespace.Data)
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
