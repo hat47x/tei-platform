@@ -608,6 +608,8 @@ go run ./cmd/tei-dsl-shell \
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
 その後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する
 （`TestShellShowsRolesInSortedOrder`）。
+`:show namespace`はlowering済み`semantic.Namespace`の**canonical JSON**をそのまま出す
+（要約へ再描画しない。`TestShellShowsNamespaceAsCanonicalJSON`）。
 `:show rules`はrule一覧を**宣言順**で表示し、`rule-kind`（positive/relation-unique/operator）別の
 件数とtotalを出す（`TestShellShowsRulesInDeclarationOrder`）。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
@@ -617,7 +619,8 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 `:show mappings` は`map`で宣言したalias→canonicalを**宣言順**で表示する（写像は推測せず、
 明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`）。
 `:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
-（`attribute <id> type=... chain=...`）も示す（`TestShellShowsDataInDeclarationOrder`）。
+（`attribute <id> type=... chain=...`）も示す。連鎖の独立Expectedは
+`TestShellDataTypeChainsMatchIndependentExpected`が固定する。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
@@ -630,6 +633,7 @@ coverage／csv）を表示する。JSONの`null`は欠落（absent）として�
 `:digest [namespace|roles|examples|rows|all|session]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、rowsは読み込み済み行集合、allは
 namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッション全体。対象省略時はnamespace。
+対象が違えば同じWorkspaceでもdigestは異なる（`TestShellDigestTargetsAreDistinct`）。
 `:decide` は一件の判定JSONを出す。`:decide-many <rule>...` は読み込み済み行に対して複数ruleの
 判定を1行ずつ出し、**最も重い終了コード**（3拒否 > 2 undecided > 1 not-satisfied > 0 satisfied）を返す。
 `:check` は例示表の期待を再計算し、一致なら `ok N checks`、
