@@ -237,6 +237,31 @@ func TestShellWhyShowsRowsReason(t *testing.T) {
 	}
 }
 
+// Types are listed in declaration order, not sorted by id: the order is part
+// of what the source says, and a display that reordered it would hide it.
+func TestShellShowsTypesInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+type Zebra from std.text
+type Alpha from std.integer
+type Middle from std.boolean
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "type sales.zebra")
+	alpha := strings.Index(text, "type sales.alpha")
+	middle := strings.Index(text, "type sales.middle")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(zebra < alpha && alpha < middle) {
+		t.Fatalf("type order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
