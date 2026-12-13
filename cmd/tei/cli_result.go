@@ -88,6 +88,9 @@ const (
 	// generated reader's external module graph is not one this command can
 	// verify.
 	resultCodeTargetClosureUnverified = "TARGET_CLOSURE_UNVERIFIED"
+	// resultCodeTargetConformanceFailed is for a conformance run whose checks
+	// did not all pass. The report names each check that did not.
+	resultCodeTargetConformanceFailed = "TARGET_CONFORMANCE_FAILED"
 	// resultCodeTargetExamplesFailed is for a generation that was lowered and
 	// built but whose executable did not answer the Workspace's own example
 	// tables. Nothing was published.
