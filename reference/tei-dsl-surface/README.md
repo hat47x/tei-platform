@@ -72,12 +72,16 @@ Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を�
 - `confirms on some rows`は部分読みでもwitnessでsatisfiedを確定する（`TestRowScoped...`参照）。
 - どちらも無い場合、部分読みではundecided（`rows-partially-read`）。
 - 空関係はfoldのidentityに従う（every＝satisfied、some＝not-satisfied）。「未読」と区別する。
-- 行スコープoperatorへの**定数束縛は拒否**する（定数はrecordを持たない）。列の未返却は
+- 行スコープ規則は**`per <relation>`で関係を明示**する。scopeが無い場合は`E_RULE_SCOPE`
+  （属性の接頭辞から読む関係を推測しない）。
+- 定数束縛は**全行に同じ値を書く**（製品row-scopeと同じ）。列の未返却は
   `value-not-read-at-row-N`、nullは`value-absent-at-row-N`として区別する。
+- `absent as`はsubject（第1入力）では宣言に、後続入力では規則の割当てに書く
+  （`TestRowScopedAbsentMappingBelongsToTheInput`）。
 
-実装済みの参照operator: `tei.number.every_at_most`・`tei.number.every_within`・
-`tei.text.every_non_empty`・`tei.any.every_same_as`・`tei.any.every_different_from`・
-`tei.any.some_same_as`・`tei.any.some_different_from`・`stock.at_most_limit`。
+実装済みの参照実装名（製品名）: `tei.number.every-at-most`・`tei.number.every-within`・
+`tei.text.every-non-empty`・`tei.any.every-same-as`・`tei.any.every-different-from`・
+`tei.any.some-same-as`・`tei.any.some-different-from`（＋Reference固有の集約名）。
 `fixtures/scopes.demo.dsl` と `expected.scopes.json` の3行集合（complete／complete-ok／partial）が
 独立Expectedである。
 
