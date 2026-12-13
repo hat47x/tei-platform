@@ -176,14 +176,26 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		if s.Rows == nil {
 			return ShellError, fmt.Errorf("no rows are loaded")
 		}
-		diags := ValidateRows(s.Workspace, s.Rows)
+		rows := s.Rows
+		label := fmt.Sprintf("sets=%d", len(s.Rows))
+		if len(fields) == 2 {
+			set, ok := s.Rows[fields[1]]
+			if !ok {
+				return ShellError, fmt.Errorf("no rows are loaded for %s", fields[1])
+			}
+			rows = Rows{fields[1]: set}
+			label = "data=" + fields[1]
+		} else if len(fields) > 2 {
+			return ShellError, fmt.Errorf(":check-rows takes at most one data id")
+		}
+		diags := ValidateRows(s.Workspace, rows)
 		if len(diags) > 0 {
 			for _, d := range diags {
 				fmt.Fprintf(s.Out, "row violation %s: %s\n", d.Code, d.Message)
 			}
 			return ShellFalse, nil
 		}
-		fmt.Fprintf(s.Out, "ok rows\n")
+		fmt.Fprintf(s.Out, "ok rows %s\n", label)
 		return ShellOK, nil
 	case ":check-references":
 		diags := ValidateReferences(s.Workspace)
