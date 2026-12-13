@@ -19,13 +19,13 @@ import (
 // and the table is what a reader uses to decide whether a reason is reachable.
 //
 // This check compares the reason format strings in
-// internal/driver/header_detail_coverage.go with the rows of the classification
+// internal/coverage/coverage.go with the rows of the classification
 // table in the design record. It reads text on both sides: it cannot tell whether
 // a row's claim ("reached" or "not reached") is true — earlier work measured that
 // for each row — only that every reason has a row and every row names a reason.
 
 const (
-	coverageSourcePath = "../../internal/driver/header_detail_coverage.go"
+	coverageSourcePath = "../../internal/coverage/coverage.go"
 	designRecordPath   = "../../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md"
 	// classificationTableHeading marks the table of reasons.
 	classificationTableHeading = "### 15.5.1 partial・unestablished の理由17の分類"
