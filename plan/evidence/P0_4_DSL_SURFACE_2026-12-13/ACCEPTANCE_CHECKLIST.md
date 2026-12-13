@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:show operators`の`refutes/confirms`理由表示。
-2. `:digest all`へrowsを加えるかの明示（現状は宣言・Role・例示のみ）。
-3. 行集合JSONの配列形式とcoverage形式の同時提示（`:rows`表示）。
+2. 行集合JSONの配列形式とcoverage形式の同時提示（`:rows`表示）。
+3. `:help`のコマンド一覧を生成して`Execute`と drift しないようにする。
 
 ## 何を主張しないか
 
