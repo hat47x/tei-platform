@@ -120,6 +120,15 @@ type Rule struct {
 	Relation       string
 	RelationKey    string
 	RelationUnique bool
+	// OverlapStart, OverlapEnd and OverlapGroup name the period and grouping
+	// of a no-overlap Rule. NoOverlap is true when this Rule reads the periods
+	// of the relation as a whole.
+	OverlapStart string
+	OverlapEnd   string
+	OverlapGroup string
+	OpenEnded    bool
+	Grouped      bool
+	NoOverlap    bool
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -279,13 +288,13 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
 			continue
 		}
-		if loweredRule.Relation != nil && len(opts.Rules) == 0 {
+		if (loweredRule.Relation != nil || loweredRule.Overlap != nil) && len(opts.Rules) == 0 {
 			// A relation rule is answered from every row of one relation, and
 			// the reader that covers that relation is chosen after the
 			// selection. The default selection therefore leaves it out and
 			// says so; naming it with the reader is the supported path.
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID),
-				Reason: "relation-unique rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
+				Reason: "relation-unique and no-overlap rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
 			continue
 		}
 		selected := newSelectedRule(rule, loweredRule)
@@ -326,6 +335,15 @@ func newSelectedRule(rule semantic.Validation, loweredRule goemit.Rule) Rule {
 		selected.Relation = string(rule.Relation)
 		selected.RelationKey = string(rule.Attribute)
 	}
+	selected.NoOverlap = rule.Kind == semantic.ValidationNoOverlap
+	if selected.NoOverlap {
+		selected.Relation = string(rule.Relation)
+		selected.OverlapStart = string(rule.Attribute)
+		selected.OverlapEnd = string(rule.Compared)
+		selected.OverlapGroup = string(rule.GroupBy)
+		selected.OpenEnded = rule.OpenEnded
+		selected.Grouped = rule.GroupBy != ""
+	}
 	if selected.RequiredIf {
 		selected.ComparedAttribute = string(rule.Compared)
 		selected.ComparedAttributeType = string(loweredRule.ComparedType)
@@ -336,7 +354,7 @@ func newSelectedRule(rule semantic.Validation, loweredRule goemit.Rule) Rule {
 // selectedAttributes are the Attributes a selected Rule reads.
 func selectedAttributes(rule Rule) map[core.CanonicalID]bool {
 	needed := map[core.CanonicalID]bool{}
-	for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
+	for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute, rule.OverlapStart, rule.OverlapEnd, rule.OverlapGroup} {
 		if attribute != "" {
 			needed[core.MustCanonicalID(attribute)] = true
 		}
@@ -370,7 +388,7 @@ func (r Resources) SelectForReader(reader Reader) ([]Rule, []goemit.Rule, []Skip
 			continue
 		}
 		selected := newSelectedRule(rule, loweredRule)
-		if selected.RelationUnique {
+		if selected.RelationUnique || selected.NoOverlap {
 			if reader.Coverage == nil || string(reader.Coverage.Relation) != selected.Relation {
 				skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: fmt.Sprintf(
 					"reader %s does not carry a header-detail coverage of %s, so it cannot answer the relation as a whole", reader.ID, selected.Relation)})
@@ -510,6 +528,34 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 			return goemit.Rule{}, err
 		}
 		return goemit.Rule{Validation: rule, AttributeType: attributeType, Within: binding}, nil
+	case semantic.ValidationNoOverlap:
+		if rule.Relation == "" || rule.Attribute == "" || rule.Compared == "" || len(rule.Inputs) != 0 || rule.Operator != "" {
+			return goemit.Rule{}, fmt.Errorf("Rule %s is a no-overlap rule without one Relation and the two dates of its period", rule.ID)
+		}
+		startType, startDeclared := r.types[rule.Attribute]
+		endType, endDeclared := r.types[rule.Compared]
+		if !startDeclared || !endDeclared {
+			return goemit.Rule{}, fmt.Errorf("Rule %s names a period Attribute the Workspace does not declare", rule.ID)
+		}
+		if r.rootType(startType) != "std.date" || r.rootType(endType) != "std.date" {
+			return goemit.Rule{}, fmt.Errorf("Rule %s requires resolved std.date attributes on both ends of the period", rule.ID)
+		}
+		if rule.GroupBy != "" {
+			if _, declared := r.types[rule.GroupBy]; !declared {
+				return goemit.Rule{}, fmt.Errorf("Rule %s groups by Attribute %s, which the Workspace does not declare", rule.ID, rule.GroupBy)
+			}
+		}
+		return goemit.Rule{
+			Validation:    rule,
+			AttributeType: attributeType,
+			Overlap: &goemit.OverlapBinding{
+				Relation:  rule.Relation,
+				Start:     rule.Attribute,
+				End:       rule.Compared,
+				GroupBy:   rule.GroupBy,
+				OpenEnded: rule.OpenEnded,
+			},
+		}, nil
 	case semantic.ValidationRelationUnique:
 		if rule.Relation == "" || rule.Attribute == "" || rule.Compared != "" || len(rule.Inputs) != 0 {
 			return goemit.Rule{}, fmt.Errorf("Rule %s is a relation-unique rule without one Relation and key Attribute", rule.ID)
@@ -740,7 +786,7 @@ func Generate(opts Options) (Application, error) {
 	// relation. Without one the generated application could only answer
 	// "undecided" and would not say why, so the generation stops instead.
 	for _, rule := range chosen {
-		if !rule.RelationUnique {
+		if !rule.RelationUnique && !rule.NoOverlap {
 			continue
 		}
 		if reader == nil {
