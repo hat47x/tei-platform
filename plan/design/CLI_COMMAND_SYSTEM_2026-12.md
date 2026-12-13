@@ -82,6 +82,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - bash は `complete -F`、zsh は `#compdef`、fish は `complete -c`、PowerShell は `Register-ArgumentCompleter -Native`。
 - 生成したscriptは、インストールされているshellの構文検査（`bash -n`・`zsh -n`・`fish -n`）と、PowerShellの`Parser::ParseFile`に通す。無いshellはskipする。
 - 同じ候補をプロセス内で返す `cliops.Complete(catalog, typed, current)` を持つ。静的scriptのデータとこの関数が同じ候補を返すことを試験で固定し、DSL Shell・Studioのコマンドパレットがshell scriptを解析せずに同じ補完を得られるようにする。深い名前空間綴りはこのAPIでは任意長を扱う（静的scriptは2語まで）。
+- プロセス境界しかないConsumerのために、`tei completion -complete <word> [-- <typed words...>]` が1行1候補で同じ答えを出す。`-complete` のみが絞り込み問い合わせで、引数なしの `tei completion <shell>` は従来どおり静的scriptを返す。
 
 ### 2.6 診断
 
@@ -126,7 +127,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
 - `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`・`ResolveCommandName`・`Complete`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
 - MCP参照Adapterの `-command-catalog <path>`: 起動時に台帳をdecodeし、tool定義との不一致を拒否する（実装）。
-- `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。
+- `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。`tei completion -complete <word> [-- <typed...>]` は共有 `cliops.Complete` の1行1候補の問い合わせ。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
 - 入口ヘルプに2コマンドを追記。
 - 実装から独立した Expected: dispatch 表面・discovery 記録・副コマンド表・終了コード・補完の網羅と決定性・`bash -n`・実バイナリ境界。
@@ -140,6 +141,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestCommandSystemNestedGrammar` | `model`・`three-element` の副コマンド grammar が既存表と一致する |
 | `TestExitCodeTableIsTheSingleLinuxConventionalTable` | 表の一意性・0/1/2/3 の範囲・代表符号と `envelopeExitCode` の一致 |
 | `TestCompletionScriptsComeFromTheCatalogue` | 4 shell が全語・全副コマンドを含み、決定的で、未知shellを拒む |
+| `TestCompletionQueryMode`（cmd/tei） | `tei completion -complete` がroot・第2語・深い綴り・flag・値・prefix絞り込みを1行1候補で返し、script modeと異常系を維持する |
 | `TestCompletionScriptsSuggestFlagsFromTheCatalogue` | 4 shell が advertisement 記録の flag をそのコマンドの行で提案する（他コマンドの flag を混ぜない） |
 | `TestCompletionScriptsSuggestClosedValues` | 4 shell が `argumentValues` の値を、そのコマンド・そのflagのときだけ提案する |
 | `TestCommandSystemExposesAcceptedAliases` | 台帳の `aliases` が別名表と一致し、対象commandが掲載済みで、filterが別名も絞る |

@@ -1094,10 +1094,20 @@ func runCommandCatalogCommand(args []string, out io.Writer, errOut io.Writer) (i
 }
 
 // runCompletionCommand implements `tei completion <shell>`.
+// runCompletionCommand implements both completion modes:
+//
+//	tei completion <shell>                     a static script
+//	tei completion -complete <word> [-- <typed words...>]   one candidate per line
+//
+// The query mode is the same `cliops.Complete` answer a DSL Shell or Studio
+// calls in process, exposed for consumers that only have a process boundary.
 func runCompletionCommand(args []string, out io.Writer, errOut io.Writer) (int, error) {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "-help") {
 		fmt.Fprint(out, completionHelpText())
 		return 0, nil
+	}
+	if len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		return runCompletionQuery(args, out, errOut)
 	}
 	if len(args) != 1 {
 		fmt.Fprintf(errOut, "completion requires exactly one shell: %s\n", strings.Join(cliCompletionShells, "|"))
@@ -1114,6 +1124,38 @@ func runCompletionCommand(args []string, out io.Writer, errOut io.Writer) (int, 
 	return 0, nil
 }
 
+// runCompletionQuery answers one partial word with the shared completion API.
+// The typed words follow `--`, so a typed flag such as `-format` is not parsed
+// as one of this command's own flags.
+func runCompletionQuery(args []string, out io.Writer, errOut io.Writer) (int, error) {
+	fs := flag.NewFlagSet("completion", flag.ContinueOnError)
+	output := io.Discard
+	fs.SetOutput(output)
+	current := fs.String("complete", "", "the partial word to complete; empty completes the next word")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(out, completionHelpText())
+			return 0, nil
+		}
+		fmt.Fprintf(errOut, "completion: %v\n", err)
+		return 2, nil
+	}
+	requested := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "complete" {
+			requested = true
+		}
+	})
+	if !requested {
+		fmt.Fprintln(errOut, "completion query requires -complete <word>; the typed words follow --")
+		return 2, nil
+	}
+	for _, candidate := range cliops.Complete(commandSystemCatalog(), fs.Args(), *current) {
+		fmt.Fprintln(out, candidate)
+	}
+	return 0, nil
+}
+
 func commandCatalogHelpText() string {
 	return "usage: tei command-catalog [-namespace <id>] [-verb <verb>] [-advertised] [-command <name>]\n" +
 		"\tprint the whole dispatched command system as JSON: namespaces, verbs,\n" +
@@ -1126,7 +1168,11 @@ func commandCatalogHelpText() string {
 }
 
 func completionHelpText() string {
-	return "usage: tei completion <bash|zsh|fish|powershell>\n\tprint a completion script generated from `tei command-catalog`; the words\n\tmatch the commands this binary dispatches. No other arguments\n"
+	return "usage: tei completion <bash|zsh|fish|powershell>\n" +
+		"       tei completion -complete <word> [-- <typed words...>]\n" +
+		"\tscript mode prints a completion script generated from `tei command-catalog`.\n" +
+		"\tquery mode prints one candidate per line from the shared completion API\n" +
+		"\t(the typed words follow -- so a typed flag is not taken as this command's).\n"
 }
 
 // namespaceID returns the declared namespace with the given id.

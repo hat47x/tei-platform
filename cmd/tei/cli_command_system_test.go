@@ -1012,6 +1012,107 @@ func TestCommandCatalogFiltersAtTheProcessBoundary(t *testing.T) {
 	}
 }
 
+// TestCompletionQueryMode checks the process-boundary completion a DSL Shell or
+// an external tool can call: one candidate per line, from the same shared API
+// the static scripts are generated from.
+func TestCompletionQueryMode(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	run := func(args ...string) (string, string, int) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("argv=%q: %v", args, err)
+			}
+			code = exit.ExitCode()
+		}
+		return stdout.String(), stderr.String(), code
+	}
+	lines := func(stdout string) []string {
+		var out []string
+		for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+			if strings.TrimSpace(line) != "" {
+				out = append(out, strings.TrimSpace(line))
+			}
+		}
+		return out
+	}
+
+	stdout, stderr, code := run("completion", "-complete", "pl")
+	if code != 0 || stderr != "" {
+		t.Fatalf("root query exit=%d stderr=%q", code, stderr)
+	}
+	candidates := lines(stdout)
+	if !sliceContainsString(candidates, "plugin") || sliceContainsString(candidates, "validate") {
+		t.Fatalf("root query = %v", candidates)
+	}
+	for _, candidate := range candidates {
+		if !strings.HasPrefix(candidate, "pl") {
+			t.Fatalf("root query returned %q which does not extend pl", candidate)
+		}
+	}
+
+	stdout, stderr, code = run("completion", "-complete", "", "--", "plugin")
+	if code != 0 || stderr != "" {
+		t.Fatalf("second word query exit=%d stderr=%q", code, stderr)
+	}
+	if !sliceContainsString(lines(stdout), "lock") {
+		t.Fatalf("after plugin = %v", lines(stdout))
+	}
+
+	// A deep namespaced spelling completes past its second word.
+	stdout, stderr, code = run("completion", "-complete", "", "--", "knowledge", "data", "design")
+	if code != 0 || stderr != "" {
+		t.Fatalf("deep alias query exit=%d stderr=%q", code, stderr)
+	}
+	if !sliceContainsString(lines(stdout), "candidate") {
+		t.Fatalf("deep alias query = %v", lines(stdout))
+	}
+
+	// A dash asks for the resolved command's flags, aliases included.
+	stdout, stderr, code = run("completion", "-complete", "-", "--", "plugin", "lock")
+	if code != 0 || stderr != "" {
+		t.Fatalf("flag query exit=%d stderr=%q", code, stderr)
+	}
+	if !sliceContainsString(lines(stdout), "-environment") {
+		t.Fatalf("flags after plugin lock = %v", lines(stdout))
+	}
+
+	// A preceding flag asks for its advertised values.
+	stdout, stderr, code = run("completion", "-complete", "j", "--", "view", "-format")
+	if code != 0 || stderr != "" {
+		t.Fatalf("value query exit=%d stderr=%q", code, stderr)
+	}
+	if !sliceContainsString(lines(stdout), "json") {
+		t.Fatalf("values after view -format = %v", lines(stdout))
+	}
+
+	for _, args := range [][]string{
+		{"completion", "-complete"},
+		{"completion", "-not-a-flag"},
+		{"completion", "nope"},
+		{"completion", "bash", "extra"},
+	} {
+		_, stderr, code := run(args...)
+		if code != 2 || strings.TrimSpace(stderr) == "" {
+			t.Fatalf("argv=%q exit=%d stderr=%q", args, code, stderr)
+		}
+	}
+	stdout, stderr, code = run("completion", "-h")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "-complete <word>") {
+		t.Fatalf("completion -h exit=%d stderr=%q stdout=%.80s", code, stderr, stdout)
+	}
+	// Script mode still answers a known shell.
+	stdout, stderr, code = run("completion", "bash")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "complete -F _tei_complete tei") {
+		t.Fatalf("script mode changed: exit=%d stderr=%q", code, stderr)
+	}
+}
+
 func subcommandNames(entry cliCommandSystemEntry) []string {
 	names := make([]string, 0, len(entry.Subcommands))
 	for _, sub := range entry.Subcommands {

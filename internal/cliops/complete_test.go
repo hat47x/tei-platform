@@ -115,6 +115,28 @@ func TestCompleteFlagsAndValues(t *testing.T) {
 	}
 }
 
+// TestCompleteFiltersByThePartialWord checks that `current` is a prefix, not
+// just a signal: the caller gets the candidates that extend what was typed.
+func TestCompleteFiltersByThePartialWord(t *testing.T) {
+	catalog := completionFixture()
+	got := Complete(catalog, nil, "plug")
+	if !contains(got, "plugin") || contains(got, "validate") {
+		t.Fatalf("root prefix plug = %v", got)
+	}
+	if got := Complete(catalog, nil, "zz"); len(got) != 0 {
+		t.Fatalf("unknown prefix completed %v", got)
+	}
+	if got := Complete(catalog, []string{"view"}, "-f"); len(got) != 1 || got[0] != "-format" {
+		t.Fatalf("flag prefix -f = %v", got)
+	}
+	if got := Complete(catalog, []string{"view", "-format"}, "j"); len(got) != 1 || got[0] != "json" {
+		t.Fatalf("value prefix j = %v", got)
+	}
+	if got := Complete(catalog, []string{"plugin"}, "lo"); len(got) != 1 || got[0] != "lock" {
+		t.Fatalf("alias prefix lo = %v", got)
+	}
+}
+
 func contains(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
