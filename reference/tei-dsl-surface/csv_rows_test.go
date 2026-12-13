@@ -10,7 +10,7 @@ import (
 
 func TestLoadRowsCSVFileReadsDeclaredTypes(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
-	set, err := LoadRowsCSVFile(w, "sales.order_line", filepath.Join("fixtures", "rows.csv"))
+	set, err := LoadRowsCSVFile(w, "sales.order_line", filepath.Join("fixtures", "rows.csv"), "")
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestLoadRowsCSVFileRefusesAnUnknownHeader(t *testing.T) {
 	if err := os.WriteFile(path, []byte("sales.order_line.nothing\n1\n"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	_, err := LoadRowsCSVFile(w, "sales.order_line", path)
+	_, err := LoadRowsCSVFile(w, "sales.order_line", path, "")
 	ds, ok := err.(*Diagnostics)
 	if !ok || ds.Items[0].Code != "E_ROW_ATTRIBUTE" {
 		t.Fatalf("err = %v", err)
@@ -47,9 +47,37 @@ func TestLoadRowsCSVFileRefusesANonNumber(t *testing.T) {
 	if err := os.WriteFile(path, []byte("sales.order_line.quantity\nthree\n"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	_, err := LoadRowsCSVFile(w, "sales.order_line", path)
+	_, err := LoadRowsCSVFile(w, "sales.order_line", path, "")
 	ds, ok := err.(*Diagnostics)
 	if !ok || ds.Items[0].Code != "E_ROW_TYPE" || !strings.Contains(ds.Items[0].Message, "line 2") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadRowsCSVFileCarriesCoverage(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	set, err := LoadRowsCSVFile(w, "sales.order_line", filepath.Join("fixtures", "rows.csv"), "partial")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if set.Coverage != "partial" {
+		t.Fatalf("coverage = %q", set.Coverage)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if code, err := sh.Execute(":rows-csv sales.order_line fixtures/rows.csv partial"); err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "coverage=partial") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestLoadRowsCSVFileRefusesAnUnknownCoverage(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	_, err := LoadRowsCSVFile(w, "sales.order_line", filepath.Join("fixtures", "rows.csv"), "some")
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_ROW_CSV" {
 		t.Fatalf("err = %v", err)
 	}
 }
