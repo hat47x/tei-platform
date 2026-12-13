@@ -31,6 +31,10 @@ type targetEnvelope struct {
 			Type      string `json:"type"`
 			File      string `json:"file"`
 		} `json:"rules"`
+		SkippedRules []struct {
+			ID     string `json:"id"`
+			Reason string `json:"reason"`
+		} `json:"skippedRules"`
 		Files []struct {
 			Path   string `json:"path"`
 			SHA256 string `json:"sha256"`
