@@ -1124,16 +1124,22 @@ func bindOperatorInputs(op semantic.Operator, subjectAttr string, named map[stri
 	var inputs []RuleInput
 	var assignments []semantic.ValidationInputAssignment
 	for i, in := range op.Inputs {
-		binding, ok := named[in.Name]
-		if !ok && i == 0 {
+		binding, explicit := named[in.Name]
+		if !explicit && i == 0 {
+			// The subject is the operator's first input. The product loader
+			// also omits it from Validation.Inputs because it is not repeated
+			// in the rule text; the evaluator still needs it, so it lives in
+			// RuleDecl.Inputs.
 			binding = RuleInput{Name: in.Name, Ref: subjectAttr}
-			ok = true
 		}
-		if !ok {
+		if !explicit && i > 0 {
 			diags = append(diags, Diagnostic{Code: "E_INPUT_UNBOUND", Message: "operator input " + in.Name + " of " + string(op.ID) + " is not bound"})
 			continue
 		}
 		inputs = append(inputs, binding)
+		if !explicit {
+			continue
+		}
 		a := semantic.ValidationInputAssignment{Name: in.Name, AbsentAs: binding.AbsentAs, IfPresent: binding.IfPresent}
 		if binding.Constant != nil {
 			a.Value = authoredValue(*binding.Constant)
