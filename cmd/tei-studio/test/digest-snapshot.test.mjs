@@ -9,7 +9,7 @@ import {runInNewContext} from "node:vm";
 import {createReadOnlyClient} from "../assets/client.mjs";
 import {createPreviewScope} from "../assets/preview-scope.mjs";
 import {summarizeView} from "../assets/view-format.mjs";
-import {describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "../assets/operation-form.mjs";
+import {describeField, initialValueText, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "../assets/operation-form.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -97,7 +97,7 @@ async function boot() {
     .replace(/^import .*;\r?\n/gm, "");
   await runInNewContext("(async () => {\n" + src + "\n})()", {
     document, Call, createReadOnlyClient, createPreviewScope, summarizeView,
-    describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS,
+    describeField, initialValueText, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS,
   });
   return {
     calls,
