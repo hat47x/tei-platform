@@ -15,20 +15,24 @@ on:
       - '.github/workflows/tei-graphview-renderer-bridge-ci.yml'
       - 'internal/graphview/**'
       - 'internal/operations/graph_projection.go'
-      # The job runs go test ./cmd/tei, so the package's directory must be in the
-      # filter: a change to the CLI alone must start this job too.
       - 'cmd/tei/**'
       - 'reference/tei-studio-graph/graph.ts'
       - 'reference/tei-studio-graph/placement-browser.py'
       - 'reference/tei-studio-graph/placement-coordinates.mjs'
       - 'reference/tei-studio-graph/renderer-bridge.mjs'
       - 'reference/tei-studio-graph/renderer-input-coordinates.mjs'
-      # The job runs go test ./internal/studiohost, so the package's directory
-      # must be in the filter: a change to the host alone must start this job too.
       - 'internal/studiohost/**'
+      - 'tools/reference-graph-declarations/**'
+      - 'tools/internal/postgresdb/**'
       - 'reference/workspace/**'
       - 'go.mod'
       - 'go.sum'
+
+# The paths list above must name every package this job runs tests for (the
+# repository's DSN-reachability check reads it): cmd/tei for the CLI tests,
+# internal/studiohost for the host, and the declarations reader plus its
+# PostgreSQL helper for the rows-to-screen check. Comments inside the list are
+# not entries, so the explanation lives here instead.
 
 permissions:
   contents: read
@@ -42,6 +46,23 @@ jobs:
     name: layout が決めた座標を実レンダラが同じ値で描く
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # The rows-to-screen check needs a database and a browser in the same job:
+    # the reader's real-database test and the screen test each need one, and
+    # only together do they answer whether a row reaches the screen.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_graph_screen
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_graph_screen -d postgres"
+          --health-interval 3s
+          --health-timeout 4s
+          --health-retries 20
     steps:
       - name: Checkout the exact PR merge HEAD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -86,6 +107,7 @@ jobs:
 
       - name: Run the renderer bridge checks into one log
         env:
+          TEI_GRAPH_DECLARATIONS_PG_DSN: postgres://tei_graph_screen:local_fixture_only@127.0.0.1:5432/postgres?sslmode=disable
           TEI_PYTHON: ${{ runner.temp }}/tei-placement-pw/bin/python
           TEI_TSC: ${{ runner.temp }}/tei-placement-ts/node_modules/.bin/tsc
         run: |
@@ -108,7 +130,7 @@ jobs:
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
           go test ./cmd/tei/ -count=1 -v -timeout 30m \
-            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$' \
+            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$' \
             | tee -a "$log"
 
       - name: SKIP と FAIL の検証、名指しした試験の PASS 要求
@@ -171,6 +193,11 @@ jobs:
             'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints'
             'TestTheTwoDeclarationShapesCarryTheSameFields'
             'TestTheTwoDeclarationShapesReadTheSameDocument'
+            'TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost'
+            'TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen'
+            'TestTheRowsInRealPostgresReachTheRealScreen'
+            'TestTheInstantRowsInRealPostgresReachTheRealScreen'
+            'TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen'
             'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/map+geo'
             'TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints/time-series+timeline'
           )

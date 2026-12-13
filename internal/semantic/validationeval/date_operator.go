@@ -44,17 +44,19 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			return Decision{}, fmt.Errorf("semantic validation %s assigns operator %s input %q, which the rule subject already supplies", rule.ID, rule.Operator, assignment.Name)
 		}
 	}
-	// Every input is read before the operator is asked, so an unread part is
-	// never turned into a settled answer and a value the caller supplied is
-	// never left unread.
+	// Ordinary bindings keep their existing early undecided result. A
+	// conditional binding needs both readings before deciding applicability.
 	values := make(map[string]semantic.OperatorValue, len(inputs))
+	conditional := rule.HasConditionalInput()
+	var missing, unread *Undecided
+	conditionAbsent := false
 	for index, input := range inputs {
 		attribute := rule.Attribute
 		// The subject never carries an assignment, so its mapping is the
-		// declaration's; a named input's mapping is the one the rule assigned,
-		// or the declaration's when the rule states none (decision sections 5
-		// and 8.7).
+		// declaration's; a named input's mapping is only the one the rule assigned
+		// (decision sections 5 and 8.7).
 		mapping := ""
+		ifPresent := false
 		if index == 0 {
 			mapping = input.AbsentAs
 		}
@@ -63,6 +65,7 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			if assignment == nil {
 				return Decision{}, fmt.Errorf("semantic validation %s does not assign operator %s input %q; every input after the first must be assigned", rule.ID, rule.Operator, input.Name)
 			}
+			ifPresent = assignment.IfPresent
 			if !isAttributeReference(assignment.Value) {
 				// A constant day is written YYYY-MM-DD. It is read as a day
 				// rather than through the reader, and it belongs to no record,
@@ -94,6 +97,10 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			day := reading.Value
 			values[input.Name] = semantic.OperatorValue{Date: &day}
 		case ValueNull:
+			if ifPresent {
+				conditionAbsent = true
+				continue
+			}
 			// A record that holds no day for this attribute has no value to ask
 			// the operator about, unless the declaration stated a mapping for
 			// this input and the implementation reads that name as a day
@@ -107,12 +114,33 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 				values[input.Name] = mapped
 				continue
 			}
-			return Decision{Undecided: &Undecided{Reason: UndecidedValueNull, Attribute: attribute}}, nil
+			if !conditional {
+				return Decision{Undecided: &Undecided{Reason: UndecidedValueNull, Attribute: attribute}}, nil
+			}
+			if missing == nil {
+				missing = &Undecided{Reason: UndecidedValueNull, Attribute: attribute}
+			}
 		case ValueNotFetched:
-			return Decision{Undecided: &Undecided{Reason: UndecidedValueNotFetched, Attribute: attribute}}, nil
+			if !conditional {
+				return Decision{Undecided: &Undecided{Reason: UndecidedValueNotFetched, Attribute: attribute}}, nil
+			}
+			if unread == nil {
+				unread = &Undecided{Reason: UndecidedValueNotFetched, Attribute: attribute}
+			}
 		default:
 			return Decision{}, fmt.Errorf("semantic validation %s: the reader reports attribute %s in the unknown state %q", rule.ID, attribute, reading.State)
 		}
+	}
+	// Conditional bindings read both attributes before settling the result.
+	// A reader error is never hidden by an absent conditional input.
+	if conditionAbsent {
+		return decided(ResultSatisfied)
+	}
+	if unread != nil {
+		return Decision{Undecided: unread}, nil
+	}
+	if missing != nil {
+		return Decision{Undecided: missing}, nil
 	}
 	// Every input came from this one record, so no two-attempt check is needed:
 	// the reader states the record it read.

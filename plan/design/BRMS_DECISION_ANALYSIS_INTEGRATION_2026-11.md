@@ -1,4 +1,4 @@
-﻿# TEIのビジネスルール分析・決定表統合（設計候補）
+# TEIのビジネスルール分析・決定表統合（設計候補）
 
 - 状態：**一般Decision Analysisは未採用の横断設計**。限定的な製品実装として、内蔵Markdown Rule Reader→型付きValidation→Go判断処理生成→通常`tei self-build`による実Binary生成・実行まで進展した。ただし正式な生成元束縛、一般Unique決定表、公開Function→実Provider、Studio Stage1→Stage2は別資格。現在の実装・優先順位は§47〜49を参照。
 - 役割：BRMSの有用な機能を、TEI既存のData Script／Validation／Derivation／Operator／Function／Graph／コード生成へ重ねる横断案。新しい製品要件、Gate、Runtime、権限、Canonical schemaを採用する文書ではない。
@@ -110,6 +110,11 @@
 - [96. 鎖の途中に環が埋め込まれた形が、閉包と循環検出の協調を実DBで確かめる（2026-12-09、実DBで実測）](#96-鎖の途中に環が埋め込まれた形が閉包と循環検出の協調を実dbで確かめる2026-12-09実dbで実測)
 - [97. 二つの評価器を一つの意味へ束ねる — workspace は委譲する（2026-12-10、実装・全試験）](#97-二つの評価器を一つの意味へ束ねる--workspace-は委譲する2026-12-10実装全試験)
 - [98. 記録と答えの型を共有型の alias にし、変換の層を消す（2026-12-10、実装・全試験）](#98-記録と答えの型を共有型の-alias-にし変換の層を消す2026-12-10実装全試験)
+- [99. 決定表が、事実の導出を宣言し、記録から導いて答える（2026-12-10、実装・試験）](#99-決定表が事実の導出を宣言し記録から導いて答える2026-12-10実装試験)
+- [100. 五段の鎖が、実DBの行で答えを渡す（2026-12-11、実DBで実測）](#100-五段の鎖が実dbの行で答えを渡す2026-12-11実dbで実測)
+- [101. 判定と生成器の一致を、入力種別×方針×順序の全30通りで照合する（2026-12-12、試験）](#101-判定と生成器の一致を入力種別方針順序の全30通りで照合する2026-12-12試験)
+- [102. 導出の未決理由と実評価範囲を、評価器から消費側へ失わずに渡す（2026-12-13、検収中の実装・試験）](#102-導出の未決理由と実評価範囲を評価器から消費側へ失わずに渡す2026-12-13検収中の実装試験)
+- [103. 条件付き暦日入力（`if present`）を、既存の規則評価と実DBの規程例へ接続する（2026-12-13、実装・試験・実DB）](#103-条件付き暦日入力if-presentを既存の規則評価と実dbの規程例へ接続する2026-12-13実装試験実db)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -3274,3 +3279,195 @@ alias 型にはメソッドを定義できないため、`DecisionOrderedBatch.C
 
 - **表の型の統合はしない。** workspace の `DecisionTable`・`DecisionInput`・`DecisionCellValue` は Source 位置と Domains を運ぶ解析側の型であり、意味だけを運ぶ共有型とは意図的に別である（第65節以来の原則）。
 - 実DB試験・適合試験・CLI の全試験は PASS したが、振る舞いは変わっていない（alias は名前の別名であり、値の解釈は変わらない）。
+
+## 99. 決定表が、事実の導出を宣言し、記録から導いて答える（2026-12-10、実装・試験）
+
+決定表の入力のうち**真偽値**は、記録の値をそのまま読むのではなく、**Workspace が宣言した規則から導く**ことができるようにした。新しい演算子も推論器も作らず、既存の rule 三値評価（`validationeval.Decide`）を再利用する。状態は「**実装・試験**」。
+
+### 99.1 宣言の形
+
+表の印に `derives <input> from <rule>[, <rule>...]` と書く。解決時に「入力が表の入力であること・入力が `truth` であること・規則が Workspace に宣言済みであること」を検査する。**書かれていない導出は解析から読み返さない**（第83節の原則と同じ）。
+
+### 99.2 記録からの導出
+
+`internal/workspace/derive.go` の `DeriveInputs(loaded, table, record)` が、導出を **AND** で評価する。
+
+| 状況 | 導出した値 |
+| --- | --- |
+| 全規則が `satisfied` | `true` |
+| 一つでも `not-satisfied` | `false` |
+| 記録の値が空文字（null） | `false`（導出は false） |
+| 記録にそのキーが無い（not-fetched） | **`undecided` のまま**（false へ丸めない） |
+| 判定不能 | `undecided`＋理由（評価した規則を報告） |
+
+**「読めなかった」と「偽だった」を区別する**のが要点である。区別しないと、未取得の入力を偽と読み、決定が当たったように見える。
+
+### 99.3 製品CLIの入口
+
+`tei decide -record <file>` を足した。canonical 属性 ID を鍵にした JSON の一つの記録を受け、表の宣言済み導出だけを評価する。**同じ入力を `-record` と `-values` の両方で与えると拒否**する（入力の出所は一つ）。`-records`（記録の集まり）との併用も拒否する。追加のコード名も評価器も作らず、既存の `INVALID_ARGUMENT`・終了2 の経路を使う。
+
+### 99.4 独立Expected
+
+`internal/workspace/derive_test.go`・`derive_example_test.go`（5試験）と、CLI の契約試験。期待値は表と例から手で書いた。出荷例（`examples/regulation-governance`）の実データでも、承認済み＝`exception-covers`、空文字＝`control-required`、未読＝`undecided`、同一人物＝`control-required` を確かめた。
+
+### 99.5 主張しないこと
+
+- **導出の宣言と実際の評価範囲は、まだ説明し尽くしていない。** どの規則が評価されたかは報告するが、「宣言した導出のうち実際に効いたもの」を読者向けに整理する表示は別である（#8141 の残件）。
+- 正常な `undecided` の原因（未取得／NULL）を CLI で区別して投影することは、この節の範囲外である。**Workspace 側は §102 で検収中（PR #8618）、CLI への投影は残件。**
+- 導出した値が業務として正しいことの受理ではない。規則の AND が false を述べたことを、決定の入力として使うだけである。
+
+## 100. 五段の鎖が、実DBの行で答えを渡す（2026-12-11、実DBで実測）
+
+§95.3 は「閉包は**任意の深さ**で動くはずだが、実測は四段までである」と残していた。**五段で実測した。** 状態は「**実DBで実測**」。
+
+### 100.1 形
+
+`apex → top → upper → mid → rate` の五段。遠い端（`apex`）から当て、`rate` は数量だけを読む。閉包（`collectViewPredecessors`）は再帰なので、深さは原理的に上限が無い。この試験は**その再帰の深さを、実DBの行で一段だけ先へ延ばして可視にする**（§95 の四段の先）。
+
+### 100.2 未決の二つの形も同時に置く
+
+同じ行に、それまでの鎖が測った未決の二形を置く。行3の数量 5 は `rate` の行が覆わない（no-match）。その行の数量を NULL にすると missing になる。どちらでも、下の fed 入力は未読のままで、その上の鎖は全体が `undecided` になる。
+
+### 100.3 独立Expected
+
+`cmd/tei/decision_five_chain_view_pg_test.go` の `TestOrderedChainFiveDeepFeedsThroughOnRealRows`。期待値は表と Seed から手で書いた。手元の実PostgreSQL 17.12（契約のDB名 `tei_browse_read_e2e`）で **PASS 107.40s**。既存の三段・四段・環入り鎖の回帰も PASS（14.22s）。
+
+### 100.4 主張しないこと
+
+- 六段以上は実測していない。**五段までである。**
+- 「任意の深さで動く」ことを証明したわけではない。再帰の閉包が一段深く動くことを、実DBの行で確かめただけである。
+- 実PostgreSQL は使い捨てDBの実走であり、CI では browse-read-postgres が名指しで走らせる（PR #8408 のCIで緑）。
+
+## 101. 判定と生成器の一致を、入力種別×方針×順序の全30通りで照合する（2026-12-12、試験）
+
+§82.6 は「五つの形しか通していない。入力種別・方針のすべての組み合わせではない」と残していた。**30通りで照合した。** 状態は「**試験**」。実装は変えていない。
+
+### 101.1 三つの次元
+
+| 次元 | 値 |
+| --- | --- |
+| 入力種別 | `number`・`text`・`truth`・`date`・`any`（意味模型が名指す5種） |
+| 一致方針 | `unique`・`first`（構文が読む2種）・`collect`（構文が読まない1種） |
+| 順序 | なし・あり（`after ... takes value`） |
+
+5 × 3 × 2 = **30通り**。各組み合わせで、判定（`workspace.DecisionCodegenVerdictFor`）と生成器（`decisiongen.Generate`）の受理/拒否が一致することを確かめる。
+
+### 101.2 結果
+
+**30/30 PASS。不一致は無かった。** 判定と生成器は、入力種別・方針・順序のすべての組み合わせで同じ答えを述べる。
+
+**試験の試験**：判定側をわざと広げて `date` を受け付けるようにすると、matrix は `date/unique` と `date/first` で落ちる。戻すと通る。この照合が実際に食い違いを捕まえることを実測した。
+
+### 101.3 表の範囲の限界
+
+`TestTheMatrixNamesEveryKindAndPolicy` が、意味模型の入力種別・構文の方針のうち表に載っていないものを報告する。意味模型に新しい種別や方針が増えたら、この表は自動では広がらない。**この表は「決まった組み合わせを並べたもの」であって「すべての証明」ではない**ことを、試験自身が守る。
+
+### 101.4 独立Expected
+
+`internal/codegen/decisiongen/verdict_conformance_matrix_test.go`（`TestCodegenVerdictAndGeneratorAgreeOnTheWholeMatrix`・`TestTheMatrixNamesEveryKindAndPolicy`）。期待はコードの受理条件から手で書き、出力を読み返していない。
+
+### 101.5 主張しないこと
+
+- 30通りを並べただけで、**起こりうるすべての表**を証明したわけではない。
+- 生成器の受理条件（`unique`/`first`・行あり・順序なし・`number`/`text`/`truth`）は変えていない。
+- 二つの実装を一つに統合していない（§82.6 の既存の主張のまま）。判定は生成器を呼ばずに条件を並べている。
+
+## 102. 導出の未決理由と実評価範囲を、評価器から消費側へ失わずに渡す（2026-12-13、検収中の実装・試験）
+
+§99.2 は「読めなかった」と「偽だった」を区別することを要点にしたが、**正常な未決の理由（未取得と NULL）を消費側へ伝えることと、実際に評価した規則だけを保持すること**を §99.5 の残件に残していた。その Workspace 側を PR #8618 が実装する。状態は「**Workspace 実装・試験（検収中）。CLI への投影は残件**」。
+
+### 102.1 足した欄
+
+`internal/workspace/derive.go` の `DerivedInput` に欄を足した。新しい理由 enum も評価器も作らず、既存の `validationeval.Undecided` を規則 ID と組にして運ぶ。
+
+| 欄 | 意味 |
+| --- | --- |
+| `Rules` | 宣言された規則参照（従来の格納内容を維持） |
+| `EvaluatedRules` | **実際に評価した**規則（評価順） |
+| `UndecidedReasons` | 未決になったときに観測した原因（`DerivedUndecidedReason{Rule, Cause}`） |
+
+`Rules` の意味を変えず、実際に評価した規則を別欄に足しているので、既存の消費側の意味を壊さない。
+
+### 102.2 三つの規律
+
+| 規律 | 検査 |
+| --- | --- |
+| 短絡（false が確定）で未評価の規則を評価済みにしない | `short_circuit_leaves_invalid_end_unvisited` |
+| 既知 false で確定した fact に未決理由を付けない | `unread_followed_by_false`（`UndecidedReasons` を nil に戻す） |
+| 未取得と NULL の原因を区別して保持する | `evaluation_day_not_fetched`・`evaluation_day_read_as_null` |
+
+§8578（実際に生じた評価エラーを判定不能に丸めない）の error 即時返却は維持する。
+
+### 102.3 独立Expected
+
+PR #8618 が追加する試験（`derive_reason_test.go`、未マージ）の `TestDerivationPreservesObservedUndecidedCauses`（6ケース）。手元の worktree（`35bd3077f7`）で **6/6 PASS**、`internal/workspace` の全試験 **PASS（121.85s）**。
+
+**試験の試験**：コードを壊して実効性を実測した。短絡後に未評価の規則も `EvaluatedRules` へ記録すると `unread_followed_by_false`・`short_circuit_leaves_invalid_end_unvisited` が落ちる。false 確定後も `UndecidedReasons` を残すと `unread_followed_by_false` が落ちる。どちらも戻すと通る。
+
+### 102.4 主張しないこと
+
+- **CLI（text/JSON）への投影は残件である。** この節は Workspace 層で原因を失わずに保持するまでで、消費側の表示は別の作業である。
+- PR #8618 は検収中であり、この節を書いた時点で**マージされていない**。CI の全 suite も未実施である。
+- `#8412`・`#7157` の契約は変わらない。
+- 追加6ケースの PASS は `internal/workspace` の実走であり、製品の `-record` 経路から理由が投影されることは、まだ確認していない。
+
+## 103. 条件付き暦日入力（`if present`）を、既存の規則評価と実DBの規程例へ接続する（2026-12-13、実装・試験・実DB）
+
+§99 で導出を扱ったが、**規則が読む入力そのものに「値があるときだけ読む」条件を付ける**形は扱っていなかった。`if present` を構文・意味モデル・World 検証・読取投影・既存の暦日評価へ接続し、規程例の取消日境界を実DBの両経路で確かめた。状態は「**実装・試験・実DB（PR #8617 で統合）**」。
+
+### 103.1 正規形
+
+`operator` kind のまま、名前付き割当てで条件を書く。
+
+```
+cutoff: sales.order_line.deadline_at if present
+```
+
+今回の対応は**一件の二暦日入力**に限る。条件と値の写像の二重指定（`or` との併用）・定数・行集合・他型は拒否する。新しい評価器も新しい Operator も作らず、既存の暦日評価（`tei.day.before` の選択済み実装）へ運ぶ。
+
+### 103.2 三つの値の扱い
+
+| 条件付き入力の状態 | 比較の扱い |
+| --- | --- |
+| 条件付き NULL（値が無い） | 比較実装を呼ばず、規則は成立する |
+| 未取得（not-fetched） | 未決（比較しない） |
+| 読取エラー | **隠さない**（未決へ丸めない） |
+
+§99.2 と同じ区別である。「値が無い」と「読めなかった」を混ぜると、条件付きの意味が変わる。
+
+### 103.3 既存の意味を変えない
+
+- 通常の比較（条件なき比較）
+- `absent as` と `or` による欠損の写像
+- 旧 `not-after` の意味
+
+これらは変えない。規則の冗長性署名は**条件の有無を区別**し、既存の指定なし署名は維持する。`RuleDirectReads` に条件を投影するが、**実読取・権限の根拠にはしない**（宣言の投影と、実際に読むことの根拠を混同しない）。
+
+### 103.4 生成標的の非対応境界
+
+Go 生成と C 生成は、条件付き入力を持つ規則を**未対応として拒否する**（`UNSUPPORTED_KIND` 診断、生成ファイル0）。黙って条件を落として生成しない。
+
+### 103.5 独立Expectedと実走
+
+| 確かめたこと | 結果 |
+| --- | --- |
+| 選択済み `tei.day.before` に対する暦日3値×（NULL・未取得）の **25組** | `TestConditionalStrictDayComparison` **25サブテスト PASS**（手元 worktree `ad2ebf3793`） |
+| 既存の暦日比較の読取り状態保持（before/equal/after/最後の暦日/null 主/null 境界/未読 主/未読 境界） | `TestSelectedStrictDayComparisonPreservesReadingStates` **8ケース PASS** |
+| 構文から読取投影への条件の保持 | `TestNamedConditionalInputSurvivesConversion` **PASS** |
+| World 検証の拒否（定数・写像との両立） | `TestConditionalDateInputWorldValidation` **2ケース PASS** |
+| 演算子入力割当ての診断（未対応の数値署名・未割当て・主体が供給する入力への割当て） | `TestSemanticOperatorInputAssignmentCodesAreProduced` **4ケース PASS** |
+| **実PostgreSQLの規程例**（使い捨てDB `tei_regulation_governance_e2e`、ローカル17.12） | `TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI` **PASS 12.11s**（`EXC-ACTIVE` 3日・`EXC-REVOKED` 3日・`EXC-REVOKE-EARLY` 1日） |
+| 既存の回帰 | `internal/semantic/...`・`internal/syntax/...`・`internal/validation/...`・`internal/workspace` **全 PASS** |
+
+取消日の**前日・当日・翌日**が、規程例の承認事実の導出として両経路で通ることを確かめた（当日から不成立、明示NULLは条件付き規則成立、未取得は未決）。
+
+### 103.6 この節で見つけた隙間
+
+**Go/C 生成の「条件付き入力は未対応」という拒否は、独立試験で固定した**（2026-12-13）。`TestGoGenerationRefusesAConditionalInput` と `TestCGenerationRefusesAConditionalInput` が、条件付き入力を含む規則を Emit へ渡すと `UNSUPPORTED_KIND`（C は `cemit/UNSUPPORTED_KIND`）の診断が出て生成物が0になることを固定する。**試験の試験**：拒否の分岐を一時的に外すと、goemit は `NAME_INVALID`、cemit は `UNSUPPORTED_TYPE` に変わり両試験が落ちる。戻すと通る。§103 を書いた時点では固定が無かった（当時の実測で `UNSUPPORTED_KIND` と生成ファイル0を確認しつつ、分岐を外しても試験は落ちなかった）。
+
+### 103.7 主張しないこと
+
+- `is before` の糖衣、他型・行集合への拡張、Go/C 生成の対応は未完了である。
+- role 解決の一般形は確かめていない（要求 role が一致する fixture での検証である）。
+- 実PostgreSQLは手元のローカル環境（使い捨てDB）の実走で、CI の `regulation-governance` suite の結果はこの節を書いた時点で未確認である。
+- 生成標的の非対応境界は**実装され、独立試験で固定された**（§103.6 の追記）。
