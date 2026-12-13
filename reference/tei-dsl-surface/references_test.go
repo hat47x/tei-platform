@@ -35,6 +35,20 @@ data OrderLine
 	}
 }
 
+func TestValidateReferencesFindsUnknownType(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity type sales.missing_type
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	diags := ValidateReferences(w)
+	if len(diags) != 1 || diags[0].Code != "E_TYPE_UNKNOWN" || !strings.Contains(diags[0].Message, "sales.missing_type") {
+		t.Fatalf("diags = %v", diags)
+	}
+}
+
 func TestValidateReferencesLeavesRulesToTheProductLoader(t *testing.T) {
 	// A rules-only source is a partial view: its Data may be declared in a
 	// source this caller did not pass, so the surface does not invent the

@@ -49,7 +49,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は154件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は155件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -115,9 +115,9 @@ DslCommand）も成功。試験名（`-v`で確認）:
   `:check-examples`と`:show roles`が同じように働く。`ProjectExamples`→製品Loader→
   `LoadWorkspace`の再読でexample roleのsubject/期待が保たれる
   （`TestProjectedExamplesKeepTheExampleRole`）。権限・受理の検査ではない。
-- 参照検査: `ValidateReferences`が同namespaceのrelation targetを検査し、`:check-references`
-  が診断する。別namespace targetとrules-onlyの部分Sourceは推測しない（製品Loaderの担当）。
-  loweringは部分Sourceを許すため自動では走らせない。
+- 参照検査: `ValidateReferences`が同namespaceのrelation targetと属性の型参照を検査し、
+  `:check-references`が診断する。`std.*`は標準型として許可。別namespace参照とrules-onlyの
+  部分Sourceは推測しない（製品Loaderの担当）。loweringは部分Sourceを許すため自動では走らせない。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -506,8 +506,8 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
   `.dsl`の製品Language Plugin化は未実施。
 - **UNVERIFIED**: Role形状検査は投影の最小形の検査であり、Grant・権限・受理の確認ではない。
   file-basedの例示表も`LowerMarkdown`／CLIのMarkdown読取でroleが付く。
-- **UNVERIFIED**: 参照検査は同namespaceのrelation targetに限る。別namespace target、
-  rules-only部分SourceのData欠落、属性の型参照の存在は製品Loaderの担当。
+- **UNVERIFIED**: 参照検査は同namespaceのrelation targetと属性型参照に限る。別namespace参照、
+  rules-only部分SourceのData欠落は製品Loaderの担当。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
