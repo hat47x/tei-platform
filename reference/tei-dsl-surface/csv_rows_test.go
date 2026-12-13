@@ -100,6 +100,19 @@ func TestLoadRowsCSVFileRefusesANormalizableHeader(t *testing.T) {
 	}
 }
 
+func TestLoadRowsCSVFileRefusesAWrongKindInANumberColumn(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	path := filepath.Join(t.TempDir(), "bad.csv")
+	if err := os.WriteFile(path, []byte("sales.order_line.quantity\ntrue\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_, err := LoadRowsCSVFile(w, "sales.order_line", path, "")
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_ROW_TYPE" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestShellRowsCSV(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
