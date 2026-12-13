@@ -47,7 +47,7 @@
 
 1. `:rows-absent`の未読列（column未返却）との区別表示。
 2. `:show mappings`の未宣言alias拒否テスト。
-3. `:show rules`のkind別件数の独立Expected。
+3. `:show roles`のrole-countの独立Expected。
 
 ## 何を主張しないか
 

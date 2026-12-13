@@ -661,6 +661,41 @@ func TestShellNamespaceJSONMatchesIndependentExpected(t *testing.T) {
 	}
 }
 
+// The whole kind table is checked, so an unexpected extra kind cannot hide
+// behind the three counts the earlier test checks.
+func TestShellRuleKindCountsMatchIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	got := map[string]int{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if !strings.HasPrefix(line, "rule-kind ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			t.Fatalf("line = %q", line)
+		}
+		n, err := strconv.Atoi(fields[2])
+		if err != nil {
+			t.Fatalf("count in %q: %v", line, err)
+		}
+		got[fields[1]] = n
+	}
+	want := map[string]int{"positive": 1, "relation-unique": 1, "operator": 1, "total": 3}
+	if len(got) != len(want) {
+		t.Fatalf("kinds = %v, want %v", got, want)
+	}
+	for kind, n := range want {
+		if got[kind] != n {
+			t.Fatalf("%s = %d, want %d (all %v)", kind, got[kind], n, got)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

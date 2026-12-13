@@ -584,7 +584,8 @@ go run ./cmd/tei-dsl-shell \
 `TestShellNamespaceOutputMatchesCanonicalJSON`が`CanonicalJSON()`と同一bytes、
 `TestShellNamespaceJSONMatchesIndependentExpected`がData/Validations/Operatorsの独立Expectedを固定）。
 `:show rules`はrule一覧を**宣言順**で表示し、`rule-kind`（positive/relation-unique/operator）別の
-件数とtotalを出す（`TestShellShowsRulesInDeclarationOrder`）。
+件数とtotalを出す（`TestShellShowsRulesInDeclarationOrder`・
+`TestShellRuleKindCountsMatchIndependentExpected`が全kind表を独立Expectedで照合）。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-rows／confirms-on-some-rows）も示す。
 分類は`:show operators`の`rows-reason`と同じで、両者の一致を
