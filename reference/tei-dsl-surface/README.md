@@ -594,6 +594,9 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 `TestShellOperatorReasonMatchesWhyReason`が検査する。
 `:show mappings` は`map`で宣言したalias→canonicalを**宣言順**で表示する（写像は推測せず、
 明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`）。
+参照はcanonical IDか宣言済みaliasのみ受理する。canonicalの形をした語（例`qty`）はcanonical参照と
+して扱い、宣言されていないalias（例`Qty`）は`E_UNMAPPED`で拒否する
+（`TestUndeclaredAliasIsRefused`）。
 `:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
 （`attribute <id> type=... chain=...`）も示す。連鎖の独立Expectedは
 `TestShellDataTypeChainsMatchIndependentExpected`が固定する。
