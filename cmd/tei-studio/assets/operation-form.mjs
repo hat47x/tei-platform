@@ -204,9 +204,9 @@ function fieldFacet(raw, name, problems) {
   if (!checks || !isFacetState(checks.state)) {
     problems.push(`FACET_STATE_UNKNOWN:${name}:checks`);
   }
-  const relatedUpdates = facet.relatedUpdates && typeof facet.relatedUpdates === "object" ? facet.relatedUpdates : null;
-  if (!relatedUpdates || !isFacetState(relatedUpdates.state)) {
-    problems.push(`FACET_STATE_UNKNOWN:${name}:relatedUpdates`);
+  const onDelete = facet.onDelete && typeof facet.onDelete === "object" ? facet.onDelete : null;
+  if (!onDelete || !isFacetState(onDelete.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:onDelete`);
   }
   const editable = facet.editable && typeof facet.editable === "object" ? facet.editable : null;
   if (!editable || typeof editable.editable !== "boolean") {
@@ -231,7 +231,7 @@ function fieldFacet(raw, name, problems) {
     checkRules.push({id: valueOf(rule.id), kind: valueOf(rule.kind), role});
   }
   const relations = [];
-  for (const relation of Array.isArray(relatedUpdates?.relations) ? relatedUpdates.relations : []) {
+  for (const relation of Array.isArray(onDelete?.relations) ? onDelete.relations : []) {
     if (!relation || typeof relation !== "object" || !valueOf(relation.relation)) {
       problems.push(`FACET_RELATION_INVALID:${name}`);
       continue;
@@ -279,9 +279,9 @@ function fieldFacet(raw, name, problems) {
       reasonCodes: facetReasonCodes(checks?.reasonCode),
       rules: checkRules,
     },
-    relatedUpdates: {
-      state: isFacetState(relatedUpdates?.state) ? valueOf(relatedUpdates.state) : "",
-      reasonCodes: strings(relatedUpdates?.reasonCodes),
+    onDelete: {
+      state: isFacetState(onDelete?.state) ? valueOf(onDelete.state) : "",
+      reasonCodes: strings(onDelete?.reasonCodes),
       relations,
     },
   };
@@ -538,7 +538,7 @@ export function planOperationForm(form) {
       checkIds: facet ? facet.checks.rules.map((rule) => rule.id) : [],
       editableReasons: facet ? facet.editable.reasons : [],
       editableReasonCodes: facet ? facet.editable.reasonCodes : [],
-      relatedUpdatesState: facet ? facet.relatedUpdates.state : "",
+      onDeleteState: facet ? facet.onDelete.state : "",
     });
   }
 
