@@ -83,6 +83,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - 生成したscriptは、インストールされているshellの構文検査（`bash -n`・`zsh -n`・`fish -n`）と、PowerShellの`Parser::ParseFile`に通す。無いshellはskipする。
 - 同じ候補をプロセス内で返す `cliops.Complete(catalog, typed, current)` を持つ。静的scriptのデータとこの関数が同じ候補を返すことを試験で固定し、DSL Shell・Studioのコマンドパレットがshell scriptを解析せずに同じ補完を得られるようにする。深い名前空間綴りはこのAPIでは任意長を扱う（静的scriptは2語まで）。
 - プロセス境界しかないConsumerのために、`tei completion -complete <word> [-- <typed words...>]` が1行1候補で同じ答えを出す。`-complete` のみが絞り込み問い合わせで、引数なしの `tei completion <shell>` は従来どおり静的scriptを返す。
+- bash scriptは、静的caseが答えない位置（名前空間綴りのflag位置や3語以上の深い綴り）を `tei completion -complete` の問い合わせへfallbackする。生成script自体は候補を静的に並べるが、答えを空にせず同じ `cliops.Complete` に委ねる。
 
 ### 2.6 診断
 
@@ -145,6 +146,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestCommandSystemNestedGrammar` | `model`・`three-element` の副コマンド grammar が既存表と一致する |
 | `TestExitCodeTableIsTheSingleLinuxConventionalTable` | 表の一意性・0/1/2/3 の範囲・代表符号と `envelopeExitCode` の一致 |
 | `TestCompletionScriptsComeFromTheCatalogue` | 4 shell が全語・全副コマンドを含み、決定的で、未知shellを拒む |
+| `TestBashCompletionFallsBackToTheSharedAPI`（cmd/tei） | 静的bash scriptが名前空間flag位置・深い綴りで `completion -complete` へfallbackする |
 | `TestCompletionQueryMode`（cmd/tei） | `tei completion -complete` がroot・第2語・深い綴り・flag・値・prefix絞り込みを1行1候補で返し、script modeと異常系を維持する |
 | `TestCompletionScriptsSuggestFlagsFromTheCatalogue` | 4 shell が advertisement 記録の flag をそのコマンドの行で提案する（他コマンドの flag を混ぜない） |
 | `TestCompletionScriptsSuggestClosedValues` | 4 shell が `argumentValues` の値を、そのコマンド・そのflagのときだけ提案する |
@@ -187,7 +189,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 
 1. **正本のargvは平坦なまま。** 既存語を改名・削除しない。名前空間＋動詞の綴り（`tei plugin lock`）は追加の受理形として実装し、正本の平坦名（`tei plugin-lock`）を台帳・help・補完・履歴の正本にする。3語以上の深い綴りの補完、平坦名の非推奨化と版付き移行は未実装。
 2. **`tei commands` の既定は読取り専用の部分集合のまま。** 全dispatch語は `commands -all`（`tei.cli.discovery/v1`）と `command-catalog` の両方で読める。#6961 C3はversionedな移行として実装し、既定v0の出力はbyte単位で変えない。既定をv1へ切り替えるかは、既存consumerの移行後に判断する。
-3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱うが、生成scriptは2語まで。ファイル引数と、複数値を一度に並べる引数は未実装。
+3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱い、bash scriptは答えのない位置をquery APIへfallbackする。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ実行時に導出していない。** MCP参照Adapter と Studio は `-command-catalog` 指定時にtool/surfaceの一致を起動時検査するが、tool一覧やコマンドパレットを台帳から生成する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **C5の進行。** 台帳が公開する58コマンドはすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed`・`isResultEnvelopeCommand` は宣言の field から導出する。残る作業は、unadvertised 3コマンド（target・target-readers・migration-apply）の**envelope宣言のみ**を完全なgrammar宣言へ広げることと、`argumentValueSets` の値源を各所有パッケージから宣言側へ寄せるかの検討。

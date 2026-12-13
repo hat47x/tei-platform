@@ -1012,6 +1012,29 @@ func TestCommandCatalogFiltersAtTheProcessBoundary(t *testing.T) {
 	}
 }
 
+// TestBashCompletionFallsBackToTheSharedAPI checks that the static bash script
+// does not silently stop at two words: namespace flag positions and positions
+// the static cases do not answer ask `tei completion -complete`, which serves
+// the same cliops.Complete answer as the query API.
+func TestBashCompletionFallsBackToTheSharedAPI(t *testing.T) {
+	script := bashCompletion(completionWords())
+	if !strings.Contains(script, "_tei_complete_dynamic") {
+		t.Fatal("bash script has no dynamic fallback helper")
+	}
+	if !strings.Contains(script, "completion -complete \"$cur\" --") {
+		t.Fatal("dynamic fallback does not call the query API")
+	}
+	// Every namespace spelling is routed to the dynamic helper at flag
+	// positions, where the static per-command table has no entry.
+	branch := "            adoption|application|build|cli|database|deployment|external|governance|knowledge|operation|plugin|rule|workspace)"
+	if !strings.Contains(script, branch) {
+		t.Fatalf("alias namespace flag branch is missing")
+	}
+	if !strings.Contains(script, "if _tei_complete_dynamic \"$cur\"; then return 0; fi") {
+		t.Fatal("script does not fall back before an empty completion")
+	}
+}
+
 // TestCompletionQueryMode checks the process-boundary completion a DSL Shell or
 // an external tool can call: one candidate per line, from the same shared API
 // the static scripts are generated from.
