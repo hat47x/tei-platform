@@ -174,9 +174,10 @@ defline OrderLine
 
 `fixtures/surfaces/{indented,parenthesized,macro}.dsl` は
 `TestThreeSurfacesLowerToSameCandidate` で**byte一致のcanonical候補**になる。
-マクロは1回だけ展開し、生成された全Formは呼び出し位置のspanを継承する
-（`TestMacroExpansionInheritsCallSitePosition`）。マクロの中でマクロを呼ぶ形は
-再帰展開せず、未知宣言として拒否する。
+マクロは再帰展開し、テンプレート内の別マクロ呼び出しも展開する。生成された全Formは
+最初の呼び出し位置のspanを継承する（`TestMacroExpansionInheritsCallSitePosition`・
+`TestMacroInsideMacroExpands`）。直接・相互の循環は32巡後に`E_MACRO_RECURSION`で拒否する
+（`TestRecursiveMacroIsRefused`）。
 
 ## 既存製品Parserとの照合（限定）
 
@@ -530,14 +531,17 @@ go run ./cmd/tei-dsl-shell \
 ## 今回扱わないこと
 
 - 意味の受理、Owner判断、Shared Acceptance、`adoption` / `modelcases` への接続
-- Workspace ManifestのSource選択、`internal/workspace.Load`、Source Index、byte spanの逆写像
+- Workspace ManifestのSource選択、Source Index、byte spanの逆写像（`workspace.Load`は
+  read-onlyビューで使用）
 - 実Provider・実DB・実Target生成・`targetgen`、セルフビルド、Stage1→Stage2
-- 製品`tei` CLIのサブコマンド化、MCP/Web/Studioへの公開
+- 製品`tei` CLIのdiscovery catalogue掲載・受理・Grant・Provider選択への接続、
+  MCP/Web/Studioへの公開（`tei dsl`はread-only観測路）
 - Node実装（Musubi試作）の移植完了・恒久runtime化。本Referenceは文法と操作の写像を
   Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
-- マクロの再帰展開、複数行に跨る括弧グループ、ReaderのMarkdown fence対応
+- 複数行に跨る括弧グループ
 - 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
-- 行スコープ集約のスカラScope（複数関係にまたがる参照・集約の外側）は未実装。
+- 行スコープ規則の`per`運搬（製品`semantic.Validation`が未運搬。`E_RULE_SCOPE`を明示）、
+  行スコープ集約のスカラScope（複数関係にまたがる参照・集約の外側）は未実装。
   数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
   `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は実装済み。
 - `required-if` / `not overlapping` / `or open` のpredicate

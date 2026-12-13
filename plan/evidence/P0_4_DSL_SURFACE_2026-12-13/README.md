@@ -15,7 +15,7 @@
 | 括弧省略Clojure系Reader | 行＝Form、インデント＝子、`()`/`[]`/`{}`は任意、`:`は語区切り、byte span/行/列 | `reader.go`, `reader_test.go` |
 | 宣言Carrier | head＋同一行引数＋key/value行。data/type/relation/operator/rule/mapが同じ形 | `lower.go` |
 | 候補Lowering | 既存`internal/semantic.Namespace`（Data/Attribute/Relation/Operator/Validation/Type）へ | `lower_test.go` の製品Parser照合 |
-| 構造マクロ | params＋template。1回展開、全生成Formが呼び出し位置のspanを継承 | `macro.go`, `macro_test.go` |
+| 構造マクロ | params＋template。再帰展開（テンプレート内の別マクロも）、生成Formが呼び出し位置spanを継承、循環は32巡で拒否 | `macro.go`, `macro_test.go` |
 | 型付きデータ操作 | positive / relation-unique / not-after（date）/ 宣言operator（定数束縛含む）。三値＋coverage | `ops.go`, `policy_test.go` |
 | 範囲読み取りPolicy | rowsの`coverage: partial/complete`。`refutes on some rows`のみ反例で確定、`confirms`はwitnessで確定 | `ops.go`, `policy_test.go` |
 | 製品Rule-authoring互換 | `takes ... of each row absent as ...`、`refutes/confirms on some rows`、`is positive|unique per|not after ... if present|<op> low: 0 high: 100` | `product_parity_test.go` |
@@ -49,7 +49,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は155件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は156件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -60,8 +60,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 選択境界: `reference/dsl-language-plugin` の `Provider[semantic.Namespace]` と
   `ParseSelected` に本Surfaceのparserを渡し、直接loweringと同じ候補・pin不一致・
   二重Provider拒否を確認。pin発行・依存解決・受理ではない。
-- Macro: 呼び出し位置の継承、パラメータ置換、引数個数の拒否、マクロ内マクロの拒否、
-  重複マクロの拒否。
+- Macro: 呼び出し位置の継承、パラメータ置換、引数個数の拒否、テンプレート内の別マクロの
+  再帰展開、直接・相互循環の`E_MACRO_RECURSION`、重複マクロの拒否。
 - Ops: 独立Expectedとの一致（not-satisfied / not-satisfied / undecided）、rows未読、
   0行、実装なしoperatorの拒否、型不一致の拒否、非canonicalキー・構造セルの拒否。
 - 範囲読み取り: `coverage: partial` の明示、`refutes on some rows` の反例確定、
