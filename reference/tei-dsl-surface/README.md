@@ -49,6 +49,7 @@
 | 同じDataを規則の対象にも使う | Role（rule-subject） | `TestLowerRecordsRolesFromOneCarrier` |
 | 表層の違いを吸収する | 同じCarrier＋macro | `TestThreeSurfacesLowerToSameCandidate` |
 | 判定を対話的に再現する | Shell＋同じ評価 | `fixtures/shell.script` |
+| Markdown定義regionから読む | 既存Scanner＋同じReader | `markdown_test.go`（製品fixture 2件） |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -110,6 +111,25 @@ defline OrderLine
   一つのnamespaceへmergeしたときの `validations` が製品Parserの結果と同じになることを確認する。
 
 これは**候補生成の同値**であり、受理・Workspace Load・Provider Read・生成Targetの合格ではない。
+
+## Markdown定義regionの読み取り（既存Scannerの再利用）
+
+`ReadMarkdown` は `syntax.ScanTEIMarkdown` と `syntax.MaskMarkdownRegion`（製品の既存実装）で
+`*.tei.md` の定義regionだけを取り出し、同じReaderへ渡す。Markdown走査器・Source選択は
+新設しない。Fence外の文章・表はマスクされ、宣言として読まれない。
+
+`markdown_test.go` は、製品 `syntax.ParseRuleAuthoringMarkdown` と同じfixture
+
+- `testdata/model-test-cases/workspace/semantic/cases/rules.tei.md`（6 rule／6 operator、
+  date/text/presence/truthの入力と参照束縛 `cutoff: cases.order_line.ordered_on`）
+- `testdata/model-test-cases/contradiction/semantic/probe/rules.tei.md`（2 rule／2 operator）
+
+を本Surfaceでも読み、operatorのID・入力名/型、ruleのID・subject・operator・入力割当てが
+一致することを確認する。CLIは `-file` に `.md` を渡すと同じ経路を使う。
+
+境界: Workspace ManifestのSource選択、regionの採用判断、例示表（`tei: example`）の
+読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
+`E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
 
 ## 既存製品Rule-authoring Surfaceとの同一Source照合
 
@@ -180,6 +200,7 @@ ruleのID・subject・predicate種別・operator参照・scope・入力割当て
 ## Shell
 
 `cmd/tei-dsl-shell` は同じReader・同じlowering・同じ評価を使うread-onlyの入口である。
+`-file` に `*.tei.md` を渡すと、Markdown定義regionを既存Scannerで切り出して読む。
 
 ```bash
 cd reference/tei-dsl-surface
