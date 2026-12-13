@@ -760,8 +760,20 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 	return detaildigest.Of(columns, digestRows)
 }
 
-// replaceDetailSet deletes the stored detail rows and inserts the caller's
-// replacement, inside the caller's transaction.
+// replaceDetailSet replaces the stored detail set with the caller's
+// replacement, matching each row by the detail mapping's single primary key
+// (#8095 decision 3, #1129 2026-12-13): a new key is INSERTed, a key that is
+// gone is DELETEd, a key whose values changed is UPDATEd, and a key whose
+// values are equal is not written at all. The rows are never all deleted and
+// reinserted, so the identity, the creation time, the grandchildren and the
+// triggers of rows that are kept are not disturbed.
+//
+// An UPDATE states every non-key column because the adapter cannot prove that
+// an omitted column would end with the same value as an INSERT (the database's
+// default is not in the declaration), so an omitted optional column is refused
+// rather than silently written as NULL or the old value (owner decision,
+// #8363). A DELETE that a RESTRICT refuses fails the whole transaction: the
+// caller's defer rolls it back, so nothing is applied.
 func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
 	var parentColumn persistence.ColumnMapping
 	parentDeclared := false
@@ -774,30 +786,127 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	if !parentDeclared {
 		return fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
 	}
-	placeholder, err := placeholderAt(c.Dialect, 1)
-	if err != nil {
-		return err
-	}
 	parentValue, err := bindDeclaredValue(parentColumn, parentKey)
 	if err != nil {
 		return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the parent key: " + err.Error()}
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = %s`, detail.Table, parentColumn.Column, placeholder), parentValue); err != nil {
-		return fmt.Errorf("delete the stored detail set: %w", err)
+	parentCanonical, err := detaildigest.CanonicalValue(digestColumnOf(parentColumn), parentKey)
+	if err != nil || parentCanonical == nil {
+		return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the parent key has no canonical form for " + string(parentColumn.Storage)}
 	}
+
+	keyColumn, ok := columnMappingForAttribute(detail, detail.PrimaryKey[0])
+	if !ok {
+		return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
+			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(detail.PrimaryKey[0])}
+	}
+
+	stored, err := c.readStoredDetailRows(ctx, tx, detail, detailFK, parentValue, parentCanonical)
+	if err != nil {
+		return err
+	}
+
+	seen := map[string]bool{}
 	for i, raw := range rows {
-		row, ok := raw.(map[string]any)
-		if !ok {
-			return &CollectionInputError{Code: "COLLECTION_INPUT_ROW_SHAPE", Message: fmt.Sprintf("detail row %d is not an object; got %T", i+1, raw)}
+		row := raw.(map[string]any)
+		keyRaw := row[string(detail.PrimaryKey[0])]
+		keyCanonical, keyErr := detaildigest.CanonicalValue(digestColumnOf(keyColumn), keyRaw)
+		if keyErr != nil || keyCanonical == nil {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NULL", Message: fmt.Sprintf("detail row %d has no canonical key", i+1)}
 		}
+		seen[*keyCanonical] = true
+
+		if old, exists := stored[*keyCanonical]; exists {
+			// The row is being kept: every non-key, non-parent column must be
+			// stated so the UPDATE means the same final value as an INSERT.
+			for _, column := range detail.Columns {
+				if column.Attribute == detailFK || column.Attribute == detail.PrimaryKey[0] {
+					continue
+				}
+				if _, present := row[string(column.Attribute)]; !present {
+					return &CollectionInputError{Code: "COLLECTION_INPUT_UPDATE_OMITS_COLUMN",
+						Message: fmt.Sprintf("detail row %d keeps the key %s but omits column %s; an UPDATE is not silently NULL or the stored value", i+1, detail.PrimaryKey[0], column.Attribute)}
+				}
+			}
+			changed := false
+			for _, column := range detail.Columns {
+				expected := old.values[column.Attribute]
+				var actual *string
+				if column.Attribute == detailFK {
+					actual = parentCanonical
+				} else if column.Attribute == detail.PrimaryKey[0] {
+					actual = keyCanonical
+				} else {
+					actual, err = detaildigest.CanonicalValue(digestColumnOf(column), row[string(column.Attribute)])
+					if err != nil {
+						return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, err)}
+					}
+				}
+				if !equalCanonical(expected, actual) {
+					changed = true
+					break
+				}
+			}
+			if !changed {
+				continue
+			}
+			// UPDATE the whole row: every mapping column except the key (the
+			// key stays equal by construction). The parent column is bound from
+			// the adapter's resolved parent, never from the caller.
+			assignments := make([]string, 0, len(detail.Columns)-1)
+			args := make([]any, 0, len(detail.Columns)+2)
+			position := 0
+			for _, column := range detail.Columns {
+				if column.Attribute == detail.PrimaryKey[0] {
+					continue
+				}
+				position++
+				updatePlaceholder, phErr := placeholderAt(c.Dialect, position)
+				if phErr != nil {
+					return fmt.Errorf("bind the detail update: %w", phErr)
+				}
+				assignments = append(assignments, column.Column+" = "+updatePlaceholder)
+				if column.Attribute == detailFK {
+					args = append(args, parentValue)
+					continue
+				}
+				bound, bindErr := bindDeclaredValue(column, row[string(column.Attribute)])
+				if bindErr != nil {
+					return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, bindErr)}
+				}
+				args = append(args, bound)
+			}
+			position++
+			whereKey, keyPhErr := placeholderAt(c.Dialect, position)
+			if keyPhErr != nil {
+				return fmt.Errorf("bind the detail update: %w", keyPhErr)
+			}
+			position++
+			whereParent, parentPhErr := placeholderAt(c.Dialect, position)
+			if parentPhErr != nil {
+				return fmt.Errorf("bind the detail update: %w", parentPhErr)
+			}
+			boundKey, bindErr := bindDeclaredValue(keyColumn, keyRaw)
+			if bindErr != nil {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d key: %v", i+1, bindErr)}
+			}
+			args = append(args, boundKey, parentValue)
+			statement := fmt.Sprintf(`UPDATE %s SET %s WHERE %s = %s AND %s = %s`,
+				detail.Table, strings.Join(assignments, ", "), keyColumn.Column, whereKey, parentColumn.Column, whereParent)
+			if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
+				return fmt.Errorf("update detail row %d: %w", i+1, err)
+			}
+			continue
+		}
+
+		// A new key: INSERT the columns the row states, and the parent key from
+		// the adapter. Omitted optional columns keep the database's default, as
+		// the INSERT always did.
 		columns := make([]string, 0, len(detail.Columns))
 		placeholders := make([]string, 0, len(detail.Columns))
 		args := make([]any, 0, len(detail.Columns))
 		for _, column := range detail.Columns {
 			if column.Attribute == detailFK {
-				// The parent key is the adapter's, never the caller's: the row
-				// cannot name a different parent (validation refused a
-				// contradiction), so it is bound from the resolved parent.
 				columns = append(columns, column.Column)
 				placeholder, phErr := placeholderAt(c.Dialect, len(placeholders)+1)
 				if phErr != nil {
@@ -809,7 +918,6 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			}
 			value, present := row[string(column.Attribute)]
 			if !present {
-				// Validation proved a missing optional attribute is allowed.
 				continue
 			}
 			bound, bindErr := bindDeclaredValue(column, value)
@@ -830,7 +938,117 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			return fmt.Errorf("insert detail row %d: %w", i+1, err)
 		}
 	}
+
+	// The keys the caller no longer states are DELETEd. A RESTRICT by another
+	// row fails this statement; the whole transaction is rolled back by the
+	// caller, so no A-D row changes (owner decision 5, #6058).
+	for key := range stored {
+		if seen[key] {
+			continue
+		}
+		boundKey, bindErr := bindDeclaredValue(keyColumn, key)
+		if bindErr != nil {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the stored key " + key + ": " + bindErr.Error()}
+		}
+		keyPlaceholder, keyPhErr := placeholderAt(c.Dialect, 1)
+		if keyPhErr != nil {
+			return fmt.Errorf("bind the detail delete: %w", keyPhErr)
+		}
+		parentPlaceholder, parentPhErr := placeholderAt(c.Dialect, 2)
+		if parentPhErr != nil {
+			return fmt.Errorf("bind the detail delete: %w", parentPhErr)
+		}
+		if _, err := tx.ExecContext(ctx,
+			fmt.Sprintf(`DELETE FROM %s WHERE %s = %s AND %s = %s`, detail.Table, keyColumn.Column, keyPlaceholder, parentColumn.Column, parentPlaceholder),
+			boundKey, parentValue); err != nil {
+			return fmt.Errorf("delete detail row %s: %w", key, err)
+		}
+	}
 	return nil
+}
+
+// storedDetailRow is one stored detail row: its canonical value per mapping
+// column, with nil meaning SQL NULL.
+type storedDetailRow struct {
+	values map[core.CanonicalID]*string
+}
+
+// readStoredDetailRows reads the detail set of one parent inside the caller's
+// transaction, in mapping order, and canonicalizes every column. It is the
+// read half the diff compares the caller's rows with; the digest read half
+// keeps its own function.
+func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, error) {
+	selects := make([]string, 0, len(detail.Columns))
+	for _, column := range detail.Columns {
+		selects = append(selects, column.Column)
+	}
+	parentColumn, ok := columnMappingForAttribute(detail, detailFK)
+	if !ok {
+		return nil, fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
+	}
+	keyColumn, ok := columnMappingForAttribute(detail, detail.PrimaryKey[0])
+	if !ok {
+		return nil, &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
+			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(detail.PrimaryKey[0])}
+	}
+	parentPlaceholder, phErr := placeholderAt(c.Dialect, 1)
+	if phErr != nil {
+		return nil, phErr
+	}
+	query := fmt.Sprintf(`SELECT %s FROM %s WHERE %s = %s ORDER BY %s`,
+		strings.Join(selects, ", "), detail.Table, parentColumn.Column, parentPlaceholder, keyColumn.Column)
+	dbRows, err := tx.QueryContext(ctx, query, parentValue)
+	if err != nil {
+		return nil, fmt.Errorf("read the stored detail set: %w", err)
+	}
+	defer dbRows.Close()
+	out := map[string]storedDetailRow{}
+	for dbRows.Next() {
+		raw := make([]any, len(detail.Columns))
+		pointers := make([]any, len(detail.Columns))
+		for i := range raw {
+			pointers[i] = &raw[i]
+		}
+		if err := dbRows.Scan(pointers...); err != nil {
+			return nil, fmt.Errorf("read a detail row: %w", err)
+		}
+		values := make(map[core.CanonicalID]*string, len(detail.Columns))
+		var key *string
+		for i, column := range detail.Columns {
+			canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw[i])
+			if err != nil {
+				return nil, err
+			}
+			values[column.Attribute] = canonical
+			if column.Attribute == detail.PrimaryKey[0] {
+				key = canonical
+			}
+		}
+		if key == nil {
+			// A primary key cannot be NULL in the database, so this is a
+			// contradiction between the declaration and the stored schema.
+			return nil, fmt.Errorf("a stored detail row of %s has a null primary key %s; the declaration and the stored rows disagree", detail.ID, detail.PrimaryKey[0])
+		}
+		// The parent column is not compared from the stored row: the adapter
+		// binds its own resolved parent, and the WHERE already selected that
+		// parent. Store it as the bound canonical so comparison is consistent.
+		if _, ok := values[detailFK]; ok {
+			values[detailFK] = parentCanonical
+		}
+		out[*key] = storedDetailRow{values: values}
+	}
+	if err := dbRows.Err(); err != nil {
+		return nil, fmt.Errorf("read the detail rows: %w", err)
+	}
+	return out, nil
+}
+
+// equalCanonical compares two canonical values, where nil means NULL.
+func equalCanonical(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // placeholderAt renders the n-th runtime parameter placeholder in the style the

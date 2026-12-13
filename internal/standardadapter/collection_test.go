@@ -3,6 +3,7 @@ package standardadapter_test
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -280,5 +281,85 @@ func TestACapabilityDeclaringReceiptIsRefusedByTheCollectionAdapter(t *testing.T
 	_, err = adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", detailInput("deadbeef", nil))
 	if err == nil {
 		t.Fatal("a capability declaring receipt must be refused until its record storage is decided")
+	}
+}
+
+// TestAReplacementChangesOnlyTheRowsThatDiffer fixes the key-based diff of
+// #8095 decision 3 on SQLite: old A, B, C; new A' (status changed), B (same),
+// D (new) -> A is UPDATEd, B is not written at all, C is DELETEd, D is
+// INSERTed. A second replace of the identical set writes nothing.
+func TestAReplacementChangesOnlyTheRowsThatDiffer(t *testing.T) {
+	writer, reader := openCollectionDatabase(t)
+	adapter := newCollection(t, writer)
+
+	for _, statement := range []string{
+		`INSERT INTO enrollments VALUES (20, 1, 500, 'enrolled')`,
+		`INSERT INTO enrollments VALUES (21, 1, 501, 'enrolled')`,
+		`INSERT INTO enrollments VALUES (22, 1, 502, 'enrolled')`,
+		`CREATE TABLE write_log (op TEXT NOT NULL, enrollment_id INTEGER NOT NULL)`,
+		`CREATE TRIGGER log_insert AFTER INSERT ON enrollments BEGIN INSERT INTO write_log VALUES ('insert', NEW.enrollment_id); END`,
+		`CREATE TRIGGER log_update AFTER UPDATE ON enrollments BEGIN INSERT INTO write_log VALUES ('update', NEW.enrollment_id); END`,
+		`CREATE TRIGGER log_delete AFTER DELETE ON enrollments BEGIN INSERT INTO write_log VALUES ('delete', OLD.enrollment_id); END`,
+	} {
+		if _, err := writer.Exec(statement); err != nil {
+			t.Fatalf("fixture: %v", err)
+		}
+	}
+
+	digest, err := adapter.StoredDigest(context.Background(), "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the stored digest: %v", err)
+	}
+	replacement := []map[string]any{
+		{"school.enrollment.enrollment_id": int64(20), "school.enrollment.student_id": int64(500), "school.enrollment.status": "active"},
+		{"school.enrollment.enrollment_id": int64(21), "school.enrollment.student_id": int64(501), "school.enrollment.status": "enrolled"},
+		{"school.enrollment.enrollment_id": int64(23), "school.enrollment.student_id": int64(503), "school.enrollment.status": "enrolled"},
+	}
+	result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", detailInput(digest, replacement))
+	if err != nil {
+		t.Fatalf("the diff save: %v", err)
+	}
+	if result.Outcome != "saved" {
+		t.Fatalf("outcome=%q", result.Outcome)
+	}
+
+	// The stored set is the replacement, so C is gone and D exists; the row
+	// count alone does not prove the write, the write log does.
+	log := func() []string {
+		t.Helper()
+		rows, err := reader.Query(`SELECT op, enrollment_id FROM write_log ORDER BY rowid`)
+		if err != nil {
+			t.Fatalf("read write log: %v", err)
+		}
+		defer rows.Close()
+		out := make([]string, 0)
+		for rows.Next() {
+			var op string
+			var id int64
+			if err := rows.Scan(&op, &id); err != nil {
+				t.Fatalf("scan write log: %v", err)
+			}
+			out = append(out, op+":"+strconv.FormatInt(id, 10))
+		}
+		return out
+	}
+	writes := map[string]int{}
+	for _, entry := range log() {
+		writes[entry]++
+	}
+	if len(writes) != 3 || writes["update:20"] != 1 || writes["insert:23"] != 1 || writes["delete:22"] != 1 {
+		t.Fatalf("writes=%v, want exactly update:20, insert:23, delete:22: B (21) and unchanged rows must not be written", writes)
+	}
+
+	// A second replacement of the identical set writes nothing (owner test c).
+	digest2, err := adapter.StoredDigest(context.Background(), "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the digest of the stored replacement: %v", err)
+	}
+	if _, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", detailInput(digest2, replacement)); err != nil {
+		t.Fatalf("the same-set save: %v", err)
+	}
+	if got := log(); len(got) != 3 {
+		t.Fatalf("an identical set added %v; a same set must write nothing", got[3:])
 	}
 }
