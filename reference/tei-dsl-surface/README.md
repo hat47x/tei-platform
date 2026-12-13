@@ -60,6 +60,7 @@
 | Scope（`per`） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples`で製品例を再計算 | `workspace.go`, `workspace_test.go` |
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品LoaderとData/Validations一致 | `data_table.go`, `data_table_test.go` |
+| 製品CLI `tei dsl` | read-only観測路。lowering／Workspace／Shell／射影を同一コードで実行 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -222,6 +223,25 @@ defline OrderLine
 境界: Workspace ManifestのSource選択、regionの採用判断、例示表（`tei: example`）の
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
+
+## 製品CLI `tei dsl`（read-only観測路）
+
+`cmd/tei/cli_dsl.go` が本Surfaceを **`tei dsl`** として公開する。製品の入力・受理・
+Provider選択を追加する経路ではなく、Sourceのlowering／Workspaceの読取／Shellの実行を
+そのまま観測するread-onlyコマンドである。
+
+```
+tei dsl -file <source> [-rows <json>] -decide <rule>          # 0/1/2/3 はShellと同じ
+tei dsl -file <source> -project | -project-native             # grammarへの射影
+tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 等
+```
+
+- `TestDslCommand*` が `-decide`のnot-satisfied=1、射影=0、製品Workspace例の
+  `ok 4 checks`=0、不正引数=2を固定する。製品Binaryの実測でも同結果（`Build済みtei.exe`）。
+- `tei commands`のread-only discovery catalogueには**含めない**（selected read-only
+  コマンドの台帳とは別）。`tei dsl -h` はコマンド自身のusageを出す。
+- 受理・Grant・Provider・Artifact・Stage1→Stage2へは接続しない。Referenceの候補を
+  観測する入口であり、Owner判断（#1251/#6105）を先取りしない。
 
 ## Data item table（`tei: data`）の読取
 
@@ -477,8 +497,9 @@ go run ./cmd/tei-dsl-shell \
   （未宣言scopeとして`E_RULE_SCOPE`になる）。Data item table等の他Languageは製品Loaderの担当。
 - 製品Workspace Loaderとの同値は `testdata/model-test-cases` の3 fixtureに限定される。
   他Workspace・他Language・native `.tei` の全宣言へ一般化した同値は示していない。
-- **今回扱わないこと**（詳細）: 製品`tei` CLIへのサブコマンド接続は未実施。Shellはreferenceの
-  独立entryであり、製品入口への統合はOwner判断（#1251/#6105）に残す。
+- **今回扱わないこと**（詳細）: 製品`tei dsl`はread-only観測路であり、`tei commands`の
+  discovery catalogue・受理・Grant・Provider選択・Artifact・Stage1→Stage2へは接続しない。
+  製品入口への正式統合・採用はOwner判断（#1251/#6105）に残す。
 - 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）
 
 ## 担当への引渡し
