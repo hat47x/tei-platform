@@ -47,7 +47,7 @@
 
 1. `:show operators`の`refutes/confirms`理由表示。
 2. 行集合JSONの配列形式とcoverage形式の同時提示（`:rows`表示）。
-3. `:show rules`のKind別集計。
+3. `:show types`の宣言順ソート。
 
 ## 何を主張しないか
 
