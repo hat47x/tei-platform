@@ -999,6 +999,27 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
   **`additional[]` は、install で解決に新しく加わるプラグイン（パッケージ自身と、
   その依存・能力要求の答え）を名指します。** **`candidates[]` は、計画が比較した
   候補の集合です。** **いずれも `id` の並びであり、Resolver が返す語彙と同じです。**
+### 計画の事実集合を、適用の前に照合する（2026-12-13）
+
+`plugin-plan` の計画は `snapshot` に「その計画を作った事実」を持ちます。適用側は、**適用する前にその事実が今も同じか**を `plugin-plan-recheck` で確かめます。
+
+```bash
+# 1. 計画を作り、保存する
+tei plugin-plan -workspace <作業領域> -environment development \
+  -action disable -plugin <プラグインID> > plan.json
+
+# 2. 適用の前に、記録した事実が今も同じかを照合する
+tei plugin-plan-recheck -workspace <作業領域> -plan plan.json
+```
+
+- **答えは `matches` と `moved[]` です。** `moved[]` の各行は `field`・`recorded`・`current` を持ち、**どの事実が・何から何へ動いたか**を読めます
+- **比べる語は閉じた集合**です（`settings-version`・`declaration-fingerprint`・`source-fingerprint`・`plugin-lock-fingerprint`・`permission`、そして install の計画なら `incoming-definition-fingerprint`・`incoming-artifact-digest`・`incoming-trust-signature`・`incoming-trust-publisher`・`incoming-trust-key-fingerprint`・`incoming-trust-key-binding`・`incoming-trust-revocation-asked`）。並びは決まっているので、同じ記録と同じ現在の事実からは毎回同じ答えが出ます
+- **移動は拒否ではありません。** 事実が動いても応答は `ok:true` のまま返り、`matches:false` と `moved[]` で「適用すると危うい理由」を示します
+- **計画自身の `digest` が一致しない記録は拒否されます**（`INVALID_PLAN_DIGEST`）。計画として作られたものではないものを照合すると、事実を比べる対象が別物になるためです
+- **install の計画を照合するときは、同じ `-package` と信頼材料を渡します。** 渡さなければ `INVALID_ARGUMENT` であり、**入力の問題です**（「動いていない」ではありません）
+- **`matches:true` は適用の許可ではありません。** `notEstablished[]` に `apply`・`permission-grant`・`runtime-authority`・`consumer-adoption`・`install-or-enable` が並びます。**適用は別の資格ある操作**です
+
+**私は main で実測しました**: 同じ事実では `matches:true`・`moved:[]`、Workspaceのmanifestが動いた後は `matches:false` で `moved[]` に `source-fingerprint`（`recorded` と `current` の両方つき）、`digest` を書き換えた記録は `INVALID_PLAN_DIGEST`、`-package` を省いた install の照合は `INVALID_ARGUMENT` でした。
 ### 製品経路の現在地（2026-12-08）
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。

@@ -68,6 +68,18 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A recorded plan, because plugin-plan-recheck reads the plan the planner
+	// produced.
+	recordedPlan := filepath.Join(tmp, "recorded-plan.json")
+	code, out = run("plugin-plan", "-workspace", workspace, "-environment", "development",
+		"-action", "disable", "-plugin", "tei.database.postgres")
+	if code != 0 {
+		t.Fatalf("record a plan: exit=%d\n%s", code, out)
+	}
+	if err := os.WriteFile(recordedPlan, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	cases := map[string][]string{
 		"plugin-lock":                  {"-workspace", workspace, "-environment", "development"},
 		"plugin-lock-status":           {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
@@ -84,6 +96,7 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		"plugin-version-compatibility": {"-package", pkg},
 		"plugin-dependency-coupling":   {"-package", pkg, "-workspace", workspace},
 		"plugin-candidate-set":         {"-package", pkg, "-workspace", workspace},
+		"plugin-plan-recheck":          {"-workspace", workspace, "-plan", recordedPlan},
 		"plugin-package-materialize": {"-build-intent", filepath.Join(example, "build-intent.json"),
 			"-build-catalog", filepath.Join(example, "build-catalog.json"),
 			"-out", filepath.Join(tmp, "dry.json"), "-write=false"},
