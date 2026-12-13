@@ -112,9 +112,26 @@ defline OrderLine
 
 これは**候補生成の同値**であり、受理・Workspace Load・Provider Read・生成Targetの合格ではない。
 
+## 例示表をデータとして照合する（Everything is Data の一例）
+
+`ReadExamples` は `syntax.ScanTEIMarkdownDocument` と `syntax.ParseRuleExampleTable`（製品の
+既存実装）で `<!-- tei: example of <data> -->` の表を読み、`CheckExamples` が同じ型付き
+評価器で期待を再計算する。表は**データ**であり、権限でも受理でもない。
+
+- 列名は宣言済みDataのattributeへ対応付ける。型は宣言から決め、セルの見た目では推測しない
+  （`std.text`の列は`001`でもtextのまま）。
+- 空セルは「値が無い」であり、0でも空文字でもない。
+- 行ごとの期待はその1レコードに対して、`expecting <rule> <answer>`は表全体に対して問う。
+- 不一致は`mismatch`としてrule・行・expected・got・reasonを出す。
+
+`fixtures/examples/order-examples.tei.md`（3 checks一致）、
+`order-examples-wrong.tei.md`（1件不一致）、`order-examples-allrows.tei.md`（全行期待）で
+`TestExamplesMatchTheTypedEvaluator` 等が固定する。Shellの`:check <examples.md>`は
+0=全一致、1=不一致、3=拒否を返す。
+
 ## Markdown定義regionの読み取り（既存Scannerの再利用）
 
-`ReadMarkdown` は `syntax.ScanTEIMarkdown` と `syntax.MaskMarkdownRegion`（製品の既存実装）で
+`ReadMarkdown` は `syntax.ScanTEIMarkdownDocument` と `syntax.MaskMarkdownRegion`（製品の既存実装）で
 `*.tei.md` の定義regionだけを取り出し、同じReaderへ渡す。Markdown走査器・Source選択は
 新設しない。Fence外の文章・表はマスクされ、宣言として読まれない。
 
@@ -210,10 +227,12 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|namespace`、`:decide <rule> [rows-file]`、`:digest`、`:quit`。
-`:decide` は一件の判定JSONを出す。終了コードは 0=satisfied、1=not-satisfied、
-2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、3で停止する。
-宣言行そのもの（`:command` 以外）は受け付けない。ShellはSourceの第二の入力元にならない。
+コマンド: `:show rules|roles|operators|namespace`、`:decide <rule> [rows-file]`、
+`:check <examples.md>`、`:digest`、`:quit`。
+`:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
+不一致なら `mismatch ...` を出して終了コード1を返す。終了コードは 0=satisfied／全一致、
+1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
+3で停止する。宣言行そのもの（`:command` 以外）は受け付けない。ShellはSourceの第二の入力元にならない。
 
 ## 実行結果（2026-12-13、このworktree）
 
