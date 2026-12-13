@@ -22,6 +22,38 @@ func TestStudioSurfaceAgreesWithTheCommandCatalogue(t *testing.T) {
 	}
 }
 
+// TestReadOnlyCommandSurfacesDeriveFromTheCatalogue checks that the Studio
+// command surface is the catalogue's advertised read-only typed commands, with
+// the four declared Studio method names attached and no second command list.
+func TestReadOnlyCommandSurfacesDeriveFromTheCatalogue(t *testing.T) {
+	catalog := realCommandCatalog(t)
+	surfaces := ReadOnlyCommandSurfaces(catalog)
+	if len(surfaces) == 0 {
+		t.Fatal("the catalogue produced no read-only command surface")
+	}
+	byCommand := map[string]CommandSurface{}
+	for _, surface := range surfaces {
+		byCommand[surface.Command] = surface
+		entry, ok := cliops.LookupCommand(catalog, surface.Command)
+		if !ok || !entry.Advertised || entry.Effect != "read-only" || entry.SchemaVersion == "" {
+			t.Errorf("surface %q is not an advertised read-only typed command", surface.Command)
+		}
+		if surface.Namespace == "" || surface.SchemaVersion != entry.SchemaVersion || surface.JSONContract != entry.JSONContract {
+			t.Errorf("surface %q does not carry the catalogue's placement/output: %+v", surface.Command, surface)
+		}
+	}
+	for command, surfaceName := range studioCommandSurfaces {
+		surface, ok := byCommand[command]
+		if !ok {
+			t.Errorf("declared Studio surface %s is absent from the palette", surfaceName)
+			continue
+		}
+		if surface.Surface != surfaceName {
+			t.Errorf("Studio surface for %q = %q, want %q", command, surface.Surface, surfaceName)
+		}
+	}
+}
+
 // TestStudioSurfaceDriftIsDetected is the negative control: a catalogue that
 // no longer advertises one of the mirrored commands must be refused.
 func TestStudioSurfaceDriftIsDetected(t *testing.T) {

@@ -31,46 +31,58 @@ type Namespace struct {
 	Summary string `json:"summary"`
 }
 
+// ArgumentConstraint is the typed bound a downstream entrance applies when it
+// turns a command flag into an input-schema property (the MCP adapter, #3420).
+// It is additive to the closed value set (ArgumentValues): a flag may have a
+// type and a range without a closed set, a closed set without a range, or both.
+type ArgumentConstraint struct {
+	Type    string `json:"type,omitempty"`
+	Minimum *int   `json:"minimum,omitempty"`
+	Maximum *int   `json:"maximum,omitempty"`
+}
+
 // Subcommand is one nested command of a parent command word.
 type Subcommand struct {
-	Name             string              `json:"name"`
-	Namespace        string              `json:"namespace"`
-	Object           string              `json:"object,omitempty"`
-	Verb             string              `json:"verb,omitempty"`
-	RequiredFlags    []string            `json:"requiredFlags,omitempty"`
-	OptionalFlags    []string            `json:"optionalFlags,omitempty"`
-	SchemaVersion    string              `json:"schemaVersion,omitempty"`
-	Effect           string              `json:"effect,omitempty"`
-	JSONContract     string              `json:"jsonContract,omitempty"`
-	ResultShape      string              `json:"resultShape,omitempty"`
-	Modes            []string            `json:"modes,omitempty"`
-	ArgumentValues   map[string][]string `json:"argumentValues,omitempty"`
-	ArgumentType     map[string]string   `json:"argumentType,omitempty"`
-	ArgumentDefaults map[string]string   `json:"argumentDefaults,omitempty"`
-	RepeatableFlags  []string            `json:"repeatableFlags,omitempty"`
-	WriteFlags       []string            `json:"writeFlags,omitempty"`
+	Name                string                        `json:"name"`
+	Namespace           string                        `json:"namespace"`
+	Object              string                        `json:"object,omitempty"`
+	Verb                string                        `json:"verb,omitempty"`
+	RequiredFlags       []string                      `json:"requiredFlags,omitempty"`
+	OptionalFlags       []string                      `json:"optionalFlags,omitempty"`
+	SchemaVersion       string                        `json:"schemaVersion,omitempty"`
+	Effect              string                        `json:"effect,omitempty"`
+	JSONContract        string                        `json:"jsonContract,omitempty"`
+	ResultShape         string                        `json:"resultShape,omitempty"`
+	Modes               []string                      `json:"modes,omitempty"`
+	ArgumentValues      map[string][]string           `json:"argumentValues,omitempty"`
+	ArgumentType        map[string]string             `json:"argumentType,omitempty"`
+	ArgumentDefaults    map[string]string             `json:"argumentDefaults,omitempty"`
+	ArgumentConstraints map[string]ArgumentConstraint `json:"argumentConstraints,omitempty"`
+	RepeatableFlags     []string                      `json:"repeatableFlags,omitempty"`
+	WriteFlags          []string                      `json:"writeFlags,omitempty"`
 }
 
 // Command is one top-level command word.
 type Command struct {
-	Name             string              `json:"name"`
-	Namespace        string              `json:"namespace"`
-	Object           string              `json:"object,omitempty"`
-	Verb             string              `json:"verb,omitempty"`
-	Advertised       bool                `json:"advertised"`
-	Effect           string              `json:"effect,omitempty"`
-	JSONContract     string              `json:"jsonContract,omitempty"`
-	SchemaVersion    string              `json:"schemaVersion,omitempty"`
-	RequiredFlags    []string            `json:"requiredFlags,omitempty"`
-	OptionalFlags    []string            `json:"optionalFlags,omitempty"`
-	ResultShape      string              `json:"resultShape,omitempty"`
-	Modes            []string            `json:"modes,omitempty"`
-	ArgumentValues   map[string][]string `json:"argumentValues,omitempty"`
-	ArgumentType     map[string]string   `json:"argumentType,omitempty"`
-	ArgumentDefaults map[string]string   `json:"argumentDefaults,omitempty"`
-	RepeatableFlags  []string            `json:"repeatableFlags,omitempty"`
-	WriteFlags       []string            `json:"writeFlags,omitempty"`
-	Subcommands      []Subcommand        `json:"subcommands,omitempty"`
+	Name                string                        `json:"name"`
+	Namespace           string                        `json:"namespace"`
+	Object              string                        `json:"object,omitempty"`
+	Verb                string                        `json:"verb,omitempty"`
+	Advertised          bool                          `json:"advertised"`
+	Effect              string                        `json:"effect,omitempty"`
+	JSONContract        string                        `json:"jsonContract,omitempty"`
+	SchemaVersion       string                        `json:"schemaVersion,omitempty"`
+	RequiredFlags       []string                      `json:"requiredFlags,omitempty"`
+	OptionalFlags       []string                      `json:"optionalFlags,omitempty"`
+	ResultShape         string                        `json:"resultShape,omitempty"`
+	Modes               []string                      `json:"modes,omitempty"`
+	ArgumentValues      map[string][]string           `json:"argumentValues,omitempty"`
+	ArgumentType        map[string]string             `json:"argumentType,omitempty"`
+	ArgumentDefaults    map[string]string             `json:"argumentDefaults,omitempty"`
+	ArgumentConstraints map[string]ArgumentConstraint `json:"argumentConstraints,omitempty"`
+	RepeatableFlags     []string                      `json:"repeatableFlags,omitempty"`
+	WriteFlags          []string                      `json:"writeFlags,omitempty"`
+	Subcommands         []Subcommand                  `json:"subcommands,omitempty"`
 }
 
 // Filter names the subset a caller asked for. It narrows Commands only:
@@ -322,23 +334,24 @@ func LookupCommand(catalog Catalog, displayName string) (Command, bool) {
 				continue
 			}
 			return Command{
-				Name:             displayName,
-				Namespace:        sub.Namespace,
-				Object:           sub.Object,
-				Verb:             sub.Verb,
-				Advertised:       true,
-				Effect:           sub.Effect,
-				JSONContract:     sub.JSONContract,
-				SchemaVersion:    sub.SchemaVersion,
-				RequiredFlags:    sub.RequiredFlags,
-				OptionalFlags:    sub.OptionalFlags,
-				ResultShape:      sub.ResultShape,
-				Modes:            sub.Modes,
-				ArgumentValues:   sub.ArgumentValues,
-				ArgumentType:     sub.ArgumentType,
-				ArgumentDefaults: sub.ArgumentDefaults,
-				RepeatableFlags:  sub.RepeatableFlags,
-				WriteFlags:       sub.WriteFlags,
+				Name:                displayName,
+				Namespace:           sub.Namespace,
+				Object:              sub.Object,
+				Verb:                sub.Verb,
+				Advertised:          true,
+				Effect:              sub.Effect,
+				JSONContract:        sub.JSONContract,
+				SchemaVersion:       sub.SchemaVersion,
+				RequiredFlags:       sub.RequiredFlags,
+				OptionalFlags:       sub.OptionalFlags,
+				ResultShape:         sub.ResultShape,
+				Modes:               sub.Modes,
+				ArgumentValues:      sub.ArgumentValues,
+				ArgumentType:        sub.ArgumentType,
+				ArgumentDefaults:    sub.ArgumentDefaults,
+				ArgumentConstraints: sub.ArgumentConstraints,
+				RepeatableFlags:     sub.RepeatableFlags,
+				WriteFlags:          sub.WriteFlags,
 			}, true
 		}
 	}

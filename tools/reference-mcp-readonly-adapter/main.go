@@ -154,6 +154,20 @@ var mcpToolCLIResponseSchema = map[string]string{
 	"tei_validate":       "tei.cli.validate/v0",
 }
 
+// servedTools is the tool list the running server advertises. It is nil until
+// -command-catalog supplies the catalogue; then main replaces the static
+// templates with schemas derived from it (#3420). currentTools keeps tools/list
+// and tools/call reading one list, so the advertised contract and the accepted
+// arguments cannot disagree.
+var servedTools []tool
+
+func currentTools() []tool {
+	if servedTools != nil {
+		return servedTools
+	}
+	return toolList()
+}
+
 // verifyToolsAgainstCatalog checks the adapter's hand-written tool definitions
 // against the CLI's machine-readable command system: the command exists, is
 // advertised read-only, has the response version the tool claims, and accepts
@@ -292,10 +306,15 @@ func main() {
 		os.Exit(2)
 	}
 	if *commandCatalog != "" {
-		if err := checkCommandCatalog(*commandCatalog); err != nil {
+		// Derive the advertised schemas from the catalogue instead of trusting
+		// the hand-written templates (#3420); a disagreement in either direction
+		// stops startup.
+		derived, err := loadServedTools(*commandCatalog)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "command-catalog disagrees with this adapter: %v\n", err)
 			os.Exit(2)
 		}
+		servedTools = derived
 	}
 	if err := serve(os.Stdin, os.Stdout, *workspace); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -484,7 +503,7 @@ func handle(request rpcRequest, workspace string) rpcResponse {
 	case "ping":
 		response.Result = map[string]any{}
 	case "tools/list":
-		response.Result = map[string]any{"tools": toolList()}
+		response.Result = map[string]any{"tools": currentTools()}
 	case "tools/call":
 		result, err := callTool(request.Params, workspace)
 		if err != nil {
@@ -648,7 +667,7 @@ func declaredArguments(tool tool) []string {
 
 // toolByName finds an advertised tool.
 func toolByName(name string) (tool, bool) {
-	for _, candidate := range toolList() {
+	for _, candidate := range currentTools() {
 		if candidate.Name == name {
 			return candidate, true
 		}
