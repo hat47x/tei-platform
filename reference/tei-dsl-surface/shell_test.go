@@ -1235,6 +1235,20 @@ func TestShellDigestNamespaceIgnoresExamplesAndRows(t *testing.T) {
 	}
 }
 
+// The examples line names the rules the table carries, so a reader sees what
+// each table is evidence for.
+func TestShellExamplesListCoveredRules(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	if !strings.Contains(out.String(), "rules=sales.order_line.quantity_positive") {
+		t.Fatalf("covered rules missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
