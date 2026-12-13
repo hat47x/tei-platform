@@ -172,7 +172,7 @@ func ReaderForRules(root string, ruleIDs []string) (Reader, error) {
 	if err != nil {
 		return Reader{}, err
 	}
-	chosen, _, err := resources.Select(Options{Rules: ruleIDs})
+	chosen, _, _, err := resources.Select(Options{Rules: ruleIDs})
 	if err != nil {
 		return Reader{}, err
 	}
@@ -261,7 +261,7 @@ func ReaderByID(root string, ruleIDs []string, readerID string) (Reader, error) 
 	if err != nil {
 		return Reader{}, err
 	}
-	chosen, _, err := resources.Select(Options{Rules: ruleIDs})
+	chosen, _, _, err := resources.Select(Options{Rules: ruleIDs})
 	if err != nil {
 		return Reader{}, err
 	}
