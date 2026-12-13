@@ -381,6 +381,40 @@ func TestShellDigestRowsTracksLoadedRows(t *testing.T) {
 	}
 }
 
+// all covers the Workspace projection; session adds the rows the caller loaded.
+func TestShellDigestSessionAddsRows(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":digest session"); err != nil {
+		t.Fatalf("digest session: %v", err)
+	}
+	empty := out.String()
+	if !strings.Contains(empty, "target=session") {
+		t.Fatalf("out = %s", empty)
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	sh.Rows = rows
+	out.Reset()
+	if _, err := sh.Execute(":digest session"); err != nil {
+		t.Fatalf("digest session: %v", err)
+	}
+	if out.String() == empty {
+		t.Fatalf("session digest did not move with rows: %q", empty)
+	}
+	out.Reset()
+	if _, err := sh.Execute(":digest all"); err != nil {
+		t.Fatalf("digest all: %v", err)
+	}
+	all := out.String()
+	if strings.Contains(all, "target=session") {
+		t.Fatalf("all target mixed with session: %s", all)
+	}
+}
+
 func TestShellDigestRefusesAnUnknownTarget(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
