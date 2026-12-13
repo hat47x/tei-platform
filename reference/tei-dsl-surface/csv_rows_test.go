@@ -132,6 +132,27 @@ data Profile
 	}
 }
 
+func TestLoadRowsCSVFileDefaultsCoverageToComplete(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	set, err := LoadRowsCSVFile(w, "sales.order_line", filepath.Join("fixtures", "rows.csv"), "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if set.Coverage != CoverageComplete {
+		t.Fatalf("coverage = %q", set.Coverage)
+	}
+}
+
+func TestParseRowsDefaultsCoverageToComplete(t *testing.T) {
+	rows, err := ParseRows([]byte(`{"sales.order_line":{"rows":[{"sales.order_line.quantity":3}]}}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if rows["sales.order_line"].Coverage != CoverageComplete {
+		t.Fatalf("coverage = %q", rows["sales.order_line"].Coverage)
+	}
+}
+
 func TestShellRowsCSV(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
