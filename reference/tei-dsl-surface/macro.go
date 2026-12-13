@@ -26,6 +26,12 @@ type macroDef struct {
 // not expand forever: after maxMacroRounds the remaining calls are refused.
 const maxMacroRounds = 32
 
+// maxMacroForms bounds the forms a macro expansion may generate. A chain of
+// macros that each expand to several calls grows exponentially without a
+// cycle; the round bound alone would reach it only after the expansion has
+// already consumed the memory.
+const maxMacroForms = 4096
+
 func expandMacros(forms []Form) ([]Form, []Diagnostic) {
 	defs := map[string]macroDef{}
 	var diags []Diagnostic
@@ -50,12 +56,18 @@ func expandMacros(forms []Form) ([]Form, []Diagnostic) {
 	}
 
 	work := forms
+	if !callsMacro(work, defs) {
+		return work, nil
+	}
 	for round := 0; round < maxMacroRounds; round++ {
 		out, roundDiags := expandOnce(work, defs)
 		if len(roundDiags) > 0 {
 			return nil, roundDiags
 		}
 		work = out
+		if len(work) > maxMacroForms {
+			return nil, []Diagnostic{{Code: "E_MACRO_EXPLOSION", Message: "macro expansion generated " + strconv.Itoa(len(work)) + " forms, more than the limit " + strconv.Itoa(maxMacroForms) + "; a template cannot multiply its calls without bound"}}
+		}
 		if !callsMacro(work, defs) {
 			return work, nil
 		}
