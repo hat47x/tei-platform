@@ -206,6 +206,16 @@ data Order
 	expectCode(t, err, "E_DUPLICATE_ID")
 }
 
+func TestDuplicateAliasIsRefused(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map qty as sales.order_line.quantity
+map qty as sales.order_line.quantity
+`)
+	expectCode(t, err, "E_DUPLICATE_ALIAS")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
