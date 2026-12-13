@@ -478,7 +478,7 @@ go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSha
 go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
 
-**上流build failureの修復**: base `49d4e5f27`では#8693のcoverage型移行で`HeaderDetailCoverage.Coverage`が消え、`cmd/tei`・`internal/driver`・`internal/targetgen`の参照が壊れてbuild不能だった。本branchで`internal/coverage`に`Coverage` fieldと分類（Complete→complete、realization/mappingの欠落・重複定義・storage未宣言→unestablished、その他→partial）を復元した（`cea5f7ac7`）。`go test ./internal/coverage ./internal/driver ./internal/targetgen` PASS、`go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery'` PASS、製品binaryの`tei dsl`実測もPASS。`cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（`-short`の環境依存FAILは既知）。
+**上流build failureの修復**: base `49d4e5f27`では#8693のcoverage型移行で`HeaderDetailCoverage.Coverage`が消え、`cmd/tei`・`internal/driver`・`internal/targetgen`の参照が壊れてbuild不能だった。本branchで`internal/coverage`に`Coverage` fieldと分類（Complete→complete、realization/mappingの欠落・重複定義・storage未宣言→unestablished、その他→partial）を復元した（`cea5f7ac7`）。`go test ./internal/coverage ./internal/driver ./internal/targetgen` PASS、`go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery'` PASS、製品binaryの`tei dsl`実測もPASS。`cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（`-short`は1200秒でtimeout、環境依存FAILは既知）。
 `go test ./reference/...` の既定timeout（パッケージ10分）では、負荷時に既存
 `tei/reference/tei-md-graph-reader`が**10分timeoutでFAIL**した。同package単独では35秒でPASSし、
 `-timeout 20m`の全体実行もexit 0だった。これは本Surfaceの変更に起因しない既存packageの
