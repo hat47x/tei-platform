@@ -599,6 +599,7 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
+	pluginPlanRecheckPath := fs.String("recheck-plan", "", "plugin-plan-recheck: the recorded plan JSON (the CLI output or its result) to recheck against the facts that hold now; -plan is the same path for this command")
 	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify; plugin-plan -action install: the verified package the plan would add")
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
@@ -1103,6 +1104,23 @@ func main() {
 	}
 	if command == "plugin-inventory" {
 		code, err := pluginInventoryJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginInventoryID, *pluginInventoryDiagnose, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "plugin-plan-recheck" {
+		// The recorded plan is what `plugin-plan` and `observed-index` already
+		// read as -plan. The recheck reads the same flag through the same shared
+		// list rather than a second name, so one word means one path (#2332).
+		recordedPlanPath := *pluginPlanRecheckPath
+		if recordedPlanPath == "" && len(planPaths) > 0 {
+			recordedPlanPath = planPaths[0]
+		}
+		code, err := pluginPlanRecheckJSON(os.Stdout, recordedPlanPath, *workspacePath, *worldPath, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
