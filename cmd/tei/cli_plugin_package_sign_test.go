@@ -75,6 +75,16 @@ func TestSignCLIProducesASidecarTheVerifierReads(t *testing.T) {
 		t.Fatalf("sign: code=%d %s", code, raw)
 	}
 	result := decodeVerifyEnvelope(t, raw)
+	// The command advertises a schemaVersion, so a test asserts the one it emits.
+	var envelope struct {
+		SchemaVersion string `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		t.Fatalf("the response is not one envelope: %v: %s", err, raw)
+	}
+	if envelope.SchemaVersion != "tei.cli.plugin-package-sign/v0" {
+		t.Fatalf("the response advertises %q, want tei.cli.plugin-package-sign/v0", envelope.SchemaVersion)
+	}
 	if result["publisher"] != "publisher.author" {
 		t.Fatalf("the publisher must be reported: %s", raw)
 	}
