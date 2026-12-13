@@ -1521,6 +1521,38 @@ data Order
 	t.Fatalf("product loader lost data script: %+v", loaded.Namespace.Data)
 }
 
+// The data line states the Data id, symbol, attribute list and declared
+// metadata in one place.
+func TestShellDataLineMatchesIndependentExpected(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Order
+  description "an order with spaces"
+  display "Order"
+  script "utf-8"
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	line := out.String()
+	for _, want := range []string{
+		"data sales.order symbol=Order attributes=sales.order.order_id:std.identifier,sales.order.customer_id:std.identifier",
+		`description="an order with spaces"`,
+		`display="Order"`,
+		`script="utf-8"`,
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("missing %q:\n%s", want, line)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
