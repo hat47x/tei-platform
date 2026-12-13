@@ -72,11 +72,18 @@ tei_overlap_read_state tei_ros2_relation_overlap_read(void *context, uint32_t re
     out->start.day = row->start_day;
     out->end.state = row->end_state;
     out->end.day = row->end_day;
-    /* This bundle's rule does not group; the standard part reads the group
-       only when the rule declares one. */
-    out->group_state = TEI_NOT_FETCHED;
-    out->group_text = NULL;
-    out->group_length = 0u;
+    /* The group value is carried always: a rule that does not group ignores
+       it, and a rule that groups reads it. Filling it unconditionally is what
+       lets one node carry both kinds of no-overlap rule. */
+    out->group_state = row->group_state;
+    out->group_text = row->group_text;
+    {
+        size_t length = 0u;
+        while (row->group_text != NULL && row->group_text[length] != '\0') {
+            ++length;
+        }
+        out->group_length = length;
+    }
     return TEI_OVERLAP_MORE_ROWS;
 }
 
