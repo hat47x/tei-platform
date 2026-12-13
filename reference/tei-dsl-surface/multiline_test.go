@@ -53,18 +53,43 @@ rule sales.order_line.quantity_positive [
 	}
 }
 
-func TestMultiLineBracketNestedGroupIsRefused(t *testing.T) {
-	_, err := Read([]byte(`namespace sales
+func TestMultiLineBracketNestedGroupExpands(t *testing.T) {
+	forms, err := Read([]byte(`namespace sales
 data OrderLine [
   data Inner [
     attribute quantity std.integer
   ]
 ]
 `))
-	ds, ok := err.(*Diagnostics)
-	if !ok || ds.Items[0].Code != "E_MULTILINE_NESTED" {
-		t.Fatalf("err = %v", err)
+	if err != nil {
+		t.Fatalf("read: %v", err)
 	}
+	if len(forms) != 2 {
+		t.Fatalf("forms = %d (namespace and outer data expected)", len(forms))
+	}
+	outer := forms[1]
+	for _, child := range outer.Children {
+		if !hasChildSymbol(child, "Inner") {
+			continue
+		}
+		if hasChildSymbol(child, "attribute") {
+			return
+		}
+		t.Fatalf("nested data has no attribute child: %+v", child.Children)
+	}
+	t.Fatalf("nested data was not unfolded as a child: %+v", outer.Children)
+}
+
+func hasChildSymbol(form Form, symbol string) bool {
+	for _, child := range form.Children {
+		if child.Kind == FormSymbol && child.Text == symbol {
+			return true
+		}
+		if hasChildSymbol(child, symbol) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestMultiLineBracketUnclosedIsRefused(t *testing.T) {
