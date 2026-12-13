@@ -387,7 +387,7 @@ func TestRuleExpectedFixtureEvaluationCases(t *testing.T) {
 			newSource := func() *ruleExpectedObservation {
 				return &ruleExpectedObservation{
 					stubSource: stubSource{number: big.NewRat(2, 1), keys: []string{"1", "2"}},
-					attribute: b.Attribute, relation: b.Relation,
+					attribute:  b.Attribute, relation: b.Relation,
 				}
 			}
 			correct := newSource()
