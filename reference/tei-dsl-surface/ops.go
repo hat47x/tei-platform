@@ -364,6 +364,11 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 			return Decision{Rule: ruleID, State: StateUndecided, Reason: "no-rows", Coverage: coverage}, nil
 		}
 	}
+	if d.ScopeRelation != "" && d.Target == "" {
+		// A scope the source does not declare is not guessed: the evaluator
+		// refuses rather than reading rows from an invented data.
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_RELATION", Message: fmt.Sprintf("rule %s reads rows per %s, whose target this source does not declare", d.Rule.ID, d.ScopeRelation)}}}
+	}
 
 	switch d.Rule.Kind {
 	case semantic.ValidationPositive:
