@@ -257,3 +257,12 @@ test("two reads of the same key keep the last read even when the first answers l
   await first;
   assert.equal(digest.value, "sha256:second", "a late answer for the same key must not replace the newest read");
 });
+
+test("changing the business key no longer fetches the digest automatically", async () => {
+  const {h, key, digest} = await saveForm();
+  key.value = "17";
+  key.emit("change");
+  key.emit("blur");
+  assert.equal(h.calls.length, 1, "no Host digest call is made from change/blur");
+  assert.equal(digest.value, "", "the digest stays unset until the caller asks");
+});
