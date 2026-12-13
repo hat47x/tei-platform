@@ -119,7 +119,7 @@ jobs:
             | tee -a "$log"
           # The mount keeps them: real Chromium reads back the SVG coordinates.
           go test ./internal/graphview/ -count=1 -v -timeout 20m \
-            -run '^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$' \
+            -run '^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$|^TestEveryDeclaredLossCodeIsReachableByConstruction$|^TestTheDeclarationDrivenLossCodesAreReachableByConstruction$|^TestTheLossClosedSetIsAccountedFor$' \
             | tee -a "$log"
           # The Studio host ships a JSON document; a consumer reads
           # rendererInput out of it. The struct-level test cannot see a JSON tag
@@ -130,7 +130,7 @@ jobs:
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
           go test ./cmd/tei/ -count=1 -v -timeout 30m \
-            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$|^TestEveryDeclaredLossCodeIsReachableByConstruction$|^TestTheDeclarationDrivenLossCodesAreReachableByConstruction$|^TestTheLossClosedSetIsAccountedFor$' \
+            -run '^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$' \
             | tee -a "$log"
 
       - name: SKIP と FAIL の検証、名指しした試験の PASS 要求

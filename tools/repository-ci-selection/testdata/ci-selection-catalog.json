@@ -336,26 +336,26 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$",
+      "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$|^TestEveryDeclaredLossCodeIsReachableByConstruction$|^TestTheDeclarationDrivenLossCodesAreReachableByConstruction$|^TestTheLossClosedSetIsAccountedFor$",
       "tests": [
+        "TestEveryDeclaredLossCodeIsReachableByConstruction",
+        "TestTheDeclarationDrivenLossCodesAreReachableByConstruction",
+        "TestTheLossClosedSetIsAccountedFor",
         "TestTheRealBrowserDrawsEveryLayoutsPlacedPoints"
       ]
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$|^TestEveryDeclaredLossCodeIsReachableByConstruction$|^TestTheDeclarationDrivenLossCodesAreReachableByConstruction$|^TestTheLossClosedSetIsAccountedFor$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$",
       "tests": [
-        "TestEveryDeclaredLossCodeIsReachableByConstruction",
         "TestEveryFigureAndLayoutPlacesTheRealWorkspace",
         "TestTheCheckNamesTheAxisOrderThatDiffers",
         "TestTheCheckNamesTheFieldThatDiffers",
-        "TestTheDeclarationDrivenLossCodesAreReachableByConstruction",
         "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
         "TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen",
         "TestTheFaithfulPairsAreDrawnOnTheRealScreen",
         "TestTheInstantRowsInRealPostgresReachTheRealScreen",
         "TestTheLossCensusOverTheRealWorkspace",
-        "TestTheLossClosedSetIsAccountedFor",
         "TestTheNotReachedCodesNameWhereTheyAreExercised",
         "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
         "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
