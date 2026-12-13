@@ -51,13 +51,30 @@ func TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader(t *testing.T)
 	}
 }
 
-// A column the data form cannot carry is refused instead of dropped, because a
-// dropped constraint would state less than the table does.
-func TestDataTableUnsupportedColumnIsRefused(t *testing.T) {
-	src := "# table\n\n<!-- tei: data OrderLine in sales -->\n| attribute | type | required | display |\n| --- | --- | --- | --- |\n| quantity | std.integer | yes | 数量 |\n"
-	_, err := ReadMarkdown(src)
+// The display and description columns are carried by the attribute form.
+func TestDataTableDisplayAndDescriptionAreLowered(t *testing.T) {
+	src := "# table\n\n<!-- tei: data OrderLine in sales -->\n| attribute | type | required | display | description |\n| --- | --- | --- | --- | --- |\n| quantity | std.integer | yes | 数量 | 明細の数量 |\n"
+	w, err := LowerMarkdown("inline", src)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(w.Namespace.Data) != 1 || len(w.Namespace.Data[0].Attributes) != 1 {
+		t.Fatalf("data = %+v", w.Namespace.Data)
+	}
+	attr := w.Namespace.Data[0].Attributes[0]
+	if attr.Display != "数量" || attr.Description != "明細の数量" || !attr.Required {
+		t.Fatalf("attribute = %+v", attr)
+	}
+}
+
+func TestAttributeUnknownModifierIsRefused(t *testing.T) {
+	src := `namespace sales
+data OrderLine
+  attribute quantity std.integer mystery
+`
+	_, err := lowerSource(t, src)
 	ds, ok := err.(*Diagnostics)
-	if !ok || ds.Items[0].Code != "E_DATA_TABLE_ATTRIBUTE" {
+	if !ok || ds.Items[0].Code != "E_ATTRIBUTE_MODIFIER" {
 		t.Fatalf("err = %v", err)
 	}
 }

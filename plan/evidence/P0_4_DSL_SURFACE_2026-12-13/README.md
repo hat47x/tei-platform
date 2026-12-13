@@ -46,7 +46,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は135件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は137件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -98,7 +98,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
   射影を製品ReaderがScopeとして読む。
 - 製品Workspace直接読取: 製品LoaderのNamespace/選択/例示表からビューを作り、
   `:check-examples`が製品例を再計算。DSL→射影→製品Workspace→Shellの往復を含む。
-- Data item table: 製品表→data形式→製品LoaderとData/Validations一致、運べない列は拒否。
+- Data item table: 製品表の5列→data形式→製品LoaderとData/Validations一致、属性の全optionは
+  native射影で往復。
 - 製品CLI: `tei dsl`としてread-only観測路を公開し、Shellの終了コードと射影を製品Binaryで実測。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
@@ -191,7 +192,9 @@ Attribute・Relationをnative `.tei`、`ProjectMarkdown` はOperator・Ruleを
   共に読み、`cases` namespace（native `quantity_positive`を含む全体）が元の製品Loader結果と一致。
 - `TestProjectionRoundTripsThroughOurReader` は読み戻し、`TestProjectionRefusesGroupedRule` は
   `for each`規則の`E_PROJECT_GROUPED`拒否を固定する。
-- 書き戻せない宣言は拒否する（IDが変わる名前、`immutable`／`role`属性、`on-delete` Relation）。
+- 書き戻せない宣言は拒否する（IDが変わる名前、`on-delete` Relation）。属性のdescription/
+  display/value/max-length/immutable/roleはnative射影が書き、
+  `TestAttributeModifiersRoundTripThroughTheProductLoader`が製品LoaderとData JSON一致を固定。
 - 例示表: `ProjectExamples`で`tei: example`へ書き戻し、製品Workspace→`LoadWorkspace`→
   `:check-examples`で3 checks一致（mismatch fixtureは1件不一致）。全行`expecting`は全行operator
   の規則に限り、1 record規則へ書くと`E_PROJECT_EXAMPLE_EXPECTING`で拒否。
@@ -235,12 +238,13 @@ Scopeとして読むことを確認する。行スコープ演算・`for each`�
 
 製品の`<!-- tei: data <Name> in <namespace> -->`表を`syntax.ParseDataTable`で読み、
 `data`形式へ書き直して同じloweringへ通す。新しい表Parserは作らない。
-`type`/`required`列を反映し、`description`/`display`/`value`/`max-length`/`immutable`/`role`
-などdata形式が運べない列は拒否する。
+`attribute`/`type`/`required`/`display`/`description`の**5列すべて**を反映し、
+`TestDataTableDisplayAndDescriptionAreLowered`がdisplay/descriptionを固定する。
+`value`/`max-length`/`immutable`/`role`はData表の列に無くnative `data`宣言の担当。
 
 `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`は同一Sourceを製品
 `workspace.Load`でも読み、Data/ValidationsのJSON一致を確認する。同じDataの二重宣言は
-`E_DUPLICATE_ID`。Data表はRelationを持たない（native `data`宣言の担当）。
+`E_DUPLICATE_ID`。Data表はRelationを持たない。
 CLI実測: `:show data`が`sales.order_line`の2属性を表示（exit 0）。
 
 ### 2.11 製品Workspaceの直接読取（LoadWorkspace）
@@ -469,9 +473,8 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
   に運ばれていないため再構成できない（`E_RULE_SCOPE`）。他Language（Data item table等）は
   製品Loaderの担当のまま。`tei dsl`はread-only観測路として実装したが、discovery catalogue・
   受理・Grant・Provider選択・Artifact・Stage1→Stage2へは接続していない（Owner判断待ち）。
-- **NOT RUN**: Data item tableの一般化。本記録はattribute/type/required列の表のみ。
-  description/display/value/max-length/immutable/role列、Data表からのRelation、
-  複数namespaceの混在は未対応（拒否として記録）。
+- **NOT RUN**: Data item tableのRelation・data-level description/display/script
+  （Data表の列に無いためnative `data`宣言の担当）。複数namespaceの混在は拒否。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
