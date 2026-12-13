@@ -58,6 +58,11 @@ type targetCLIArgs struct {
 	// records and compares the answers with the expectations those tables
 	// state. It requires -build.
 	verifyExamples bool
+	// conformance runs the generator checks in one pass: determinism,
+	// formatting, the Workspace's examples, incremental publication and
+	// isolation. It requires -build and -module, and writes only temporary
+	// directories beside the output directory.
+	conformance bool
 }
 
 // stringList collects a repeatable flag.
@@ -89,6 +94,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
 	fs.BoolVar(&args.requireClosure, "require-closure", false, "refuse the build unless its dependency closure is recorded; requires -build")
 	fs.BoolVar(&args.verifyExamples, "verify-examples", false, "ask the built application the Workspace's example records and compare with the answers the examples state; requires -build")
+	fs.BoolVar(&args.conformance, "conformance", false, "run the generator checks (determinism, formatting, examples, incremental, isolation) in one pass; requires -build and -module")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
 	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
@@ -143,6 +149,9 @@ type targetResult struct {
 	// cases are the caller's records and their expected answers, asked of the
 	// executable this run built.
 	Verification *targetVerificationReport `json:"verification,omitempty"`
+	// Conformance is the one-pass generator check report, when -conformance
+	// was given. Each check states its own outcome.
+	Conformance *targetConformanceReport `json:"conformance,omitempty"`
 	// Plan is the pre-publication plan, when -plan was given. It reports the
 	// members this generation would write, the change from the published
 	// generation, and the stages this command did not run.
@@ -258,6 +267,26 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			return resultInvalidArgument(out, targetCommand, "-verify-examples cannot be combined with -verify: both ask the executable, from different expectations")
 		}
 	}
+	if cli.conformance {
+		// The conformance run performs each check itself and writes only
+		// temporary directories, so it cannot be combined with the flags that
+		// ask a different question about the same generation.
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-conformance is available for -target go only")
+		}
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-conformance requires -build")
+		}
+		if strings.TrimSpace(cli.module) == "" {
+			return resultInvalidArgument(out, targetCommand, "-conformance requires -module")
+		}
+		if cli.plan || cli.place || cli.atomic {
+			return resultInvalidArgument(out, targetCommand, "-conformance cannot be combined with -plan, -place or -atomic")
+		}
+		if strings.TrimSpace(cli.verify) != "" || cli.verifyExamples {
+			return resultInvalidArgument(out, targetCommand, "-conformance performs the example check itself; it cannot be combined with -verify or -verify-examples")
+		}
+	}
 	if cli.plan {
 		// A plan is the read-only half of the generation: it must not be
 		// combined with the steps that produce or ask an executable, because
@@ -308,6 +337,9 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			return resultInvalidArgument(out, targetCommand, err.Error())
 		}
 	}
+	if cli.conformance {
+		return runTargetConformanceCommand(cli, app, out)
+	}
 	if cli.plan {
 		// The plan stops here: it reports what the publish below would produce,
 		// and nothing in this path writes, builds or runs the application.
@@ -344,12 +376,14 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
 		if built.Closure.Schema == "" {
-			// The build is real but the closure is not: a generated reader needs
-			// an external module and the closure deliberately refuses a module
-			// graph it does not verify. The caller can require a closure and
-			// stop before placing an artifact whose dependencies are unknown.
+			// The build is real but the closure is not: a build that did not
+			// record its closure is reported as such, and a caller that
+			// requires a closure stops before placing an artifact whose
+			// dependencies are unknown. A generated reader's module graph is
+			// verified against go.sum, so this branch is a guard rather than
+			// the reader's usual path.
 			closureStatus = "not-recorded"
-			app.Warnings = append(app.Warnings, "build closure not recorded for the generated reader; external module closure is not verified")
+			app.Warnings = append(app.Warnings, "build closure not recorded; the build report carries no closure")
 			if cli.requireClosure {
 				return emitResult(out, resultFailure(targetCommand, resultCodeTargetClosureUnverified,
 					fmt.Errorf("the built application's dependency closure was not recorded; a generated reader depends on an external module the closure cannot verify")), 1)

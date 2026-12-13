@@ -95,6 +95,16 @@ type targetEnvelope struct {
 				Detail string `json:"detail"`
 			} `json:"stages"`
 		} `json:"plan"`
+		Conformance *struct {
+			Schema string `json:"schema"`
+			Checks []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+				Detail string `json:"detail"`
+			} `json:"checks"`
+			Pass     bool   `json:"pass"`
+			Boundary string `json:"boundary"`
+		} `json:"conformance"`
 		Examples *struct {
 			Cases []struct {
 				Name    string `json:"name"`

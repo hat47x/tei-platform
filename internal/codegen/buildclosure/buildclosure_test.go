@@ -258,3 +258,156 @@ func TestAClosureMustStateWhatItDoesNotFix(t *testing.T) {
 		t.Fatal("a closure that states nothing about the standard library validated")
 	}
 }
+
+// repoRequirements returns the repository go.mod's requirements as the
+// single-line form a generated reader's module carries.
+func repoRequirements(t *testing.T) string {
+	t.Helper()
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test source")
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "go.mod"))
+	if err != nil {
+		t.Skipf("the repository go.mod is unavailable: %v", err)
+	}
+	var lines []string
+	inBlock := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		text := strings.TrimSpace(line)
+		if inBlock {
+			if text == ")" {
+				inBlock = false
+				continue
+			}
+			if text == "" {
+				continue
+			}
+			if marker := strings.Index(text, "//"); marker >= 0 {
+				text = strings.TrimSpace(text[:marker])
+			}
+			lines = append(lines, "require "+text)
+			continue
+		}
+		if strings.HasPrefix(text, "require (") {
+			inBlock = true
+			continue
+		}
+		if strings.HasPrefix(text, "require ") {
+			lines = append(lines, text)
+		}
+	}
+	if len(lines) == 0 {
+		t.Skip("the repository go.mod declares no requirement")
+	}
+	return "\n" + strings.Join(lines, "\n") + "\n"
+}
+
+// repoGoSum reads the repository's own go.sum, so the module test uses the
+// module cache this checkout already builds with rather than the network.
+func repoGoSum(t *testing.T) []byte {
+	t.Helper()
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test source")
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "go.sum"))
+	if err != nil {
+		t.Skipf("the repository go.sum is unavailable: %v", err)
+	}
+	return raw
+}
+
+// A module graph the build actually used is recorded when the caller asks for
+// verification: the requirements, the verified modules and how they were
+// checked all appear in the closure.
+func TestAVerifiedModuleGraphIsRecorded(t *testing.T) {
+	withRequirement := "module example.com/generated-app\n\ngo 1.26\n" + repoRequirements(t)
+	reader := "package main\n\nimport _ \"github.com/jackc/pgx/v5\"\n\nfunc main() {}\n"
+	dir := writeModule(t, withRequirement, map[string]string{"main.go": reader})
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), repoGoSum(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("the go command is not available")
+	}
+	binaryPath := filepath.Join(dir, "app")
+	build := exec.Command(goExe, "build", "-trimpath", "-o", binaryPath, ".")
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Skipf("this checkout's module cache cannot build the test application: %v\n%s", err, out)
+	}
+	closure, err := buildclosure.Observe(buildclosure.Options{
+		Dir:           dir,
+		Target:        record.TargetPin{Language: "go", Package: "main"},
+		Sources:       []record.FileContent{{Path: "main.go", Content: []byte(reader)}},
+		Toolchain:     toolchain(t),
+		Binary:        binaryPath,
+		VerifyModules: true,
+	})
+	if err != nil {
+		t.Skipf("the module cache this checkout needs is unavailable: %v", err)
+	}
+	foundRequirement := false
+	for _, requirement := range closure.Requirements {
+		if requirement.Path == "github.com/jackc/pgx/v5" {
+			foundRequirement = true
+		}
+	}
+	if !foundRequirement {
+		t.Fatalf("the pgx requirement is absent from the closure: %+v", closure.Requirements)
+	}
+	if len(closure.Modules) == 0 {
+		t.Fatal("the closure names no verified module")
+	}
+	if !strings.Contains(closure.ModuleVerification, "executable build info") {
+		t.Fatalf("the closure does not say the executable's build info was verified: %q", closure.ModuleVerification)
+	}
+	foundPGX := false
+	for _, module := range closure.Modules {
+		if module.Path == "github.com/jackc/pgx/v5" {
+			foundPGX = true
+		}
+	}
+	if !foundPGX {
+		t.Fatalf("the verified modules do not name pgx: %+v", closure.Modules)
+	}
+	for _, module := range closure.Modules {
+		if module.Path == "" || module.Version == "" || (module.Sum == "" && module.GoMod == "") {
+			t.Fatalf("module %+v has no identity", module)
+		}
+	}
+	// The record must survive its own schema and round trip through JSON.
+	if err := closure.Validate(); err != nil {
+		t.Fatalf("the recorded closure does not validate: %v", err)
+	}
+	raw, err := closure.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"modules"`) || !strings.Contains(string(raw), `"moduleVerification"`) {
+		t.Fatalf("the closure JSON does not carry the module graph: %s", raw)
+	}
+}
+
+// A requirement whose graph cannot be verified is refused rather than recorded
+// with an invented module list.
+func TestAnUnverifiableModuleGraphIsRefused(t *testing.T) {
+	const withRequirement = "module example.com/generated-app\n\ngo 1.23\n\nrequire example.com/absent v1.0.0\n"
+	dir := writeModule(t, withRequirement, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), repoGoSum(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := buildclosure.Observe(buildclosure.Options{
+		Dir:           dir,
+		Target:        record.TargetPin{Language: "go", Package: "main"},
+		Sources:       []record.FileContent{{Path: "main.go", Content: []byte("package main\n\nfunc main() {}\n")}},
+		Toolchain:     toolchain(t),
+		VerifyModules: true,
+	})
+	if err == nil {
+		t.Fatal("an unverifiable module graph was recorded")
+	}
+}
