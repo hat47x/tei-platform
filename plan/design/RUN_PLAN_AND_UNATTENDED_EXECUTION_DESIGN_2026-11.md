@@ -137,6 +137,8 @@ go test ./tools/reference-run-plan -count=1
 go test ./tools/reference-month-end-close-correction -count=1
 ```
 
+**注（2026-12-13 実測）**: 上の4つのうち `go run ./cmd/tei validate -workspace reference/run-plan/workspace` と `go test ./tools/reference-run-plan -count=1` は**計画時の名前**で、`git log --all -- <path>` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'RunPlan' -count=1`と `tei run-plan`（実装状況の「実行計画（意味の宣言）」の行）。設計文書としての記録は残し、実行できる入口をここに併記する。
+
 ## 8. 作業分解
 
 | # | 作業 | 変更する場所 | 完了条件 | 規模 |

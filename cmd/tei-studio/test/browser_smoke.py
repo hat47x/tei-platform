@@ -517,6 +517,106 @@ def smoke_operation_panels(browser, base_url):
     page.close()
 
 
+def smoke_recipes(browser, base_url):
+    """Drive the standard-recipe composition section through a real browser DOM.
+
+    The section answers two questions, and the CLI answers them with two reads:
+    with an Application ID it reports that one Application (`ViewRecipes`),
+    and with the field empty it reports the whole Workspace
+    (`ViewRecipesWorkspace`). The report itself says which scope it answered:
+    a filtered report names its application and a whole-Workspace report names
+    none and counts the applications it covers. This smoke clicks the real
+    button and reads the rendered DOM, so the assertion is on what a reader
+    sees rather than on the JSON the Host returned.
+
+    The expected values are written from the reference workspace's
+    declarations: order_entry derives list/read/create/update over sales.order
+    and sales.order_line; order_entry and repair_intake each declare a
+    reference through sales.order.customer to customer.customer, and master_data
+    declares no persistence mapping for it, so both entries reach no Data with
+    reason no-persistence; one persistence declaration clears both of them, and
+    that is the rank 1 proposal; the capability behind submit_order names no
+    effect.
+
+    The section grants no execution authority and the rank is a coverage order,
+    not a business priority: the boundary line states both, and this smoke
+    asserts the line is on screen rather than only in the JSON.
+    """
+    calls = []
+    page = browser.new_page()
+
+    def capture_request(request):
+        call = runtime_call(request)
+        if call is not None:
+            calls.append(call)
+
+    page.on("request", capture_request)
+    # The section lives in the Workbench page, not in the bootstrap page.
+    page.goto(
+        urljoin(base_url, "workbench/"), wait_until="load", timeout=10_000
+    )
+    page.wait_for_function(
+        "document.querySelector('#workspace option')?.value === 'workspace-1'",
+        timeout=10_000,
+    )
+
+    # -1- The filtered read: one Application, named in the scope line.
+    page.locator("#recipes-application").fill("order_entry")
+    page.locator("#load-recipes").click()
+    page.wait_for_function(
+        "() => document.querySelector('#recipes-result').textContent"
+        ".includes('範囲 Application order_entry')",
+        timeout=10_000,
+    )
+    assert ("main.StudioBridge.ViewRecipes", ["workspace-1", "order_entry"]) in calls, calls
+    body = page.locator("#recipes-result").inner_text()
+    assert "範囲 Application order_entry" in body, body
+    assert "規則 v8" in body, body
+    # The two mapped Data are usable and the reference that reaches no Data is
+    # reported with its reason, never silently dropped.
+    assert "sales.order · usable" in body, body
+    assert "sales.order_line · usable" in body, body
+    assert "order_entry.customer_reference · no-persistence" in body, body
+    assert "order_entry.submit_order · capability-without-effect" in body, body
+    # The filtered report counts its own scope: one application.
+    assert "構成 2 件（usable 2 件）" in body, body
+
+    # -2- The whole-Workspace read: the field is empty, so every Application is
+    # reported and the scope line says so.
+    page.locator("#recipes-application").fill("")
+    page.locator("#load-recipes").click()
+    page.wait_for_function(
+        "() => document.querySelector('#recipes-result').textContent"
+        ".includes('範囲 Workspace 全体')",
+        timeout=10_000,
+    )
+    assert ("main.StudioBridge.ViewRecipesWorkspace", ["workspace-1"]) in calls, calls
+    wide = page.locator("#recipes-result").inner_text()
+    assert "範囲 Workspace 全体（2 Application）" in wide, wide
+    # One declaration clears the references of two different Applications, and
+    # the whole-Workspace report is the only scope that can show this.
+    assert "rank 1 · persistence customer.customer（master_data）" in wide, wide
+    assert "解消 2 件（order_entry, repair_intake）" in wide, wide
+    assert "order_entry.customer_reference · no-persistence" in wide, wide
+    assert "repair_intake.customer_reference · no-persistence" in wide, wide
+    # These are the two counts the filtered read cannot show.
+    assert "構成 2 件（usable 2 件） · 未解決 3 件 · 書くべき宣言 2 件" in wide, wide
+
+    # -3- The boundary is on screen, not only in the JSON: a reader must not
+    # take `usable` as permission to run nor `rank` as a business priority.
+    assert "state は導出の読みであって実行許可ではありません" in wide, wide
+    assert "rank は被覆順であって業務優先ではありません" in wide, wide
+    assert "順位の数はこの報告の範囲内の数です" in wide, wide
+
+    print(
+        "Recipes: filtered=Application order_entry (ViewRecipes, 2 usable, "
+        "3 unreached in scope); whole=Workspace 全体 (ViewRecipesWorkspace, "
+        "2 Applications, rank 1 persistence clears 2 Applications)"
+    )
+    page.close()
+
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: browser_smoke.py http://127.0.0.1:PORT/")
@@ -532,6 +632,7 @@ def main() -> None:
             smoke_bootstrap(browser, base_url)
             smoke_workbench(browser, base_url)
             smoke_operation_panels(browser, base_url)
+            smoke_recipes(browser, base_url)
         finally:
             browser.close()
 

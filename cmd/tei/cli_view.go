@@ -259,6 +259,27 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		return fail("INVALID_ARGUMENT", fmt.Sprintf("view -report-template-place must be right or below, not %q", *reportTemplatePlace), 2)
 	}
 
+	// Both static and read-backed previews use the same PDF layout options.
+	// Refuse inapplicable options before loading or reading the Workspace.
+	if *reportBook && *format != "pdf" {
+		return fail("INVALID_ARGUMENT", "view -report-book requires -format pdf", 2)
+	}
+	layout := reportmedia.LayoutOptions{Book: *reportBook}
+	if *reportFont != "" {
+		if *format != "pdf" {
+			return fail("INVALID_ARGUMENT", "view -report-font requires -format pdf", 2)
+		}
+		// Use only the file explicitly named by the caller.
+		fontBytes, err := os.ReadFile(*reportFont)
+		if err != nil {
+			return fail("INVALID_ARGUMENT", "view -report-font: "+err.Error(), 2)
+		}
+		if len(fontBytes) == 0 {
+			return fail("INVALID_ARGUMENT", "view -report-font: font file is empty", 2)
+		}
+		layout.Font = fontBytes
+	}
+
 	loaded, err := workspace.Load(*root)
 	if err != nil {
 		return fail("WORKSPACE_LOAD_FAILED", err.Error(), 2)
@@ -572,7 +593,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// media, because the read result is what the medium document needs: the
 		// values, with the three states the read decided. print stays out 驕ｯ・ｶ郢晢ｽｻa
 		// printed page of the same read is a separate decision (#5846).
-		if *format != "text" && *format != "json" && *format != "html" && !isDocumentFormat(*format) {
+		if !slices.Contains(viewFormatsForShape(*patternID, *packageID, *commandID, *environmentID, *execute), *format) {
 			return fail("INVALID_ARGUMENT",
 				fmt.Sprintf("view -environment supports -format text, json, html, xlsx, or pdf, not %q", *format), 2)
 		}
@@ -623,7 +644,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				if err != nil {
 					return fail("VIEW_FAILED", err.Error(), 1)
 				}
-				return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
+				return writeReadMedium(out, document, *root, *format, layout, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 			}
 			return writeBrowseReadText(out, browse)
 		}
@@ -658,7 +679,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
-			return writeReadMedium(out, document, *root, *format, *reportBook, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
+			return writeReadMedium(out, document, *root, *format, layout, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 		}
 		return writeDestinationReadText(out, result)
 	}
@@ -697,11 +718,6 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		result = view
 	default:
 		return fail("VIEW_UNSUPPORTED", fmt.Sprintf("view does not support pattern kind %s", kind), 1)
-	}
-	// -report-book selects a layout of the PDF medium. A workbook has no page
-	// sequence, so accepting the flag there would ignore it without saying so.
-	if *reportBook && *format != "pdf" {
-		return fail("INVALID_ARGUMENT", "view -report-book requires -format pdf", 2)
 	}
 	if isDocumentFormat(*format) {
 		// The medium renderers work from the neutral document the adapters
@@ -745,19 +761,6 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 					}
 				}
 			}
-		}
-		layout := reportmedia.LayoutOptions{Book: *reportBook}
-		if *reportFont != "" {
-			if *format != "pdf" {
-				return fail("INVALID_ARGUMENT", "view -report-font requires -format pdf", 2)
-			}
-			// The font is read as the caller's file. It is not discovered from the
-			// environment, so the bytes embedded are exactly the bytes named here.
-			fontBytes, err := os.ReadFile(*reportFont)
-			if err != nil {
-				return fail("INVALID_ARGUMENT", "view -report-font: "+err.Error(), 2)
-			}
-			layout.Font = fontBytes
 		}
 		var rendered reportmedia.Rendered
 		handled := false
@@ -1035,8 +1038,8 @@ func viewFormatsForShape(patternID, packageID, commandID, environmentID string, 
 	case execute:
 		return narrow
 	case environmentID != "" && patternID != "" && packageID == "" && commandID == "":
-		// -environment with -pattern renders: text, json and html.
-		return []string{"text", "json", "html"}
+		// The read-backed view also renders XLSX and PDF; print is static only.
+		return []string{"text", "json", "html", "xlsx", "pdf"}
 	case patternID == "" && packageID == "" && commandID == "":
 		// -application alone is a text or json projection.
 		return narrow

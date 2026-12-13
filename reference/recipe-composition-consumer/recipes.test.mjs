@@ -12,6 +12,10 @@ const envelope = overrides => {
     worldFingerprint: "sha256:aa",
     modelRevision: "sha256:bb",
     rule: {id: "tei.operations.standard-recipes", version: "v3", fingerprint: "sha256:cc"},
+    // A whole-Workspace read names no application and counts every application.
+    // A fixture that wants the filtered scope overrides both.
+    application: "",
+    summary: {applications: 2},
     compositions: [],
     unreached: [],
     authorityLimits: [
@@ -266,4 +270,27 @@ test("refuses a result that is not the standard-recipes document", () => {
   const bad = envelope();
   bad.result.schemaVersion = "tei.operations.operation-surface/v0";
   assert.throws(() => projectRecipes(bad), /result.schemaVersion/);
+});
+
+test("a compound Application+Data index keeps both Applications of one Data", () => {
+  const projected = projectRecipes(envelope({compositions: [
+    composition(),
+    composition({application: "repair_intake"}),
+  ]}));
+  assert.deepEqual([...projected.byApplicationData.keys()].sort(),
+    ["app|sales.order", "repair_intake|sales.order"]);
+  assert.equal(projected.byApplicationData.get("repair_intake|sales.order").application, "repair_intake");
+  // The legacy Data-only index still exists for existing consumers; it keeps one
+  // of the two and is not the identity the new index uses.
+  assert.equal(projected.byData.size, 1);
+});
+
+test("a duplicate (Application, Data) is a problem; a second Application is not", () => {
+  const duplicate = projectRecipes(envelope({compositions: [composition(), composition()]}));
+  assert.deepEqual(duplicate.problems, ["DUPLICATE_COMPOSITION:app|sales.order"]);
+  const twoApps = projectRecipes(envelope({compositions: [
+    composition(),
+    composition({application: "repair_intake"}),
+  ]}));
+  assert.deepEqual(twoApps.problems, []);
 });

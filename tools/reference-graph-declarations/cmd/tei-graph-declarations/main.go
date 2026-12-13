@@ -35,6 +35,8 @@ func run(stdout, stderr io.Writer, args []string) int {
 	crs := fs.String("crs", "", "coordinate reference system declared for the positions")
 	axisOrder := fs.String("axis-order", "", "axis order declared for the positions (lon-lat or lat-lon)")
 	clock := fs.String("clock", "", "clock declared for the instants")
+	receiptOut := fs.String("receipt-out", "", "write a receipt recording what this document was made from to this path")
+	verifyReceipt := fs.String("verify-receipt", "", "check a receipt against the inputs named by the other flags, instead of writing the document")
 	scope := fs.String("scope", "", "scope to use for a row whose scope cell is empty")
 	kind := fs.String("kind", "", "kind to use for a row whose kind cell is empty")
 	if err := fs.Parse(args); err != nil {
@@ -59,7 +61,25 @@ func run(stdout, stderr io.Writer, args []string) int {
 		Clock:     *clock,
 	}
 
+	// The receipt names where the rows came from. One document may take positions
+	// from one source and instants from another, so the receipt records both and
+	// keeps only one kind when they agree.
+	source := graphdecls.SourceIdentity{}
+	noteSource := func(kind graphdecls.SourceKind, name string) {
+		if source.Kind == "" {
+			source.Kind, source.Name = kind, name
+			return
+		}
+		if source.Kind != kind {
+			// Mixed kinds are recorded as mixed: a receipt that collapsed them
+			// would claim one place for rows that came from two.
+			source.Kind = graphdecls.SourceKind(string(source.Kind) + "+" + string(kind))
+			source.Name = source.Name + "+" + name
+		}
+	}
+
 	if *positionsTSV != "" {
+		noteSource(graphdecls.SourceTSV, *positionsTSV)
 		file, err := os.Open(*positionsTSV)
 		if err != nil {
 			return fail(stderr, fmt.Sprintf("read the positions file: %v", err))
@@ -73,6 +93,7 @@ func run(stdout, stderr io.Writer, args []string) int {
 	}
 
 	if *instantsTSV != "" {
+		noteSource(graphdecls.SourceTSV, *instantsTSV)
 		file, err := os.Open(*instantsTSV)
 		if err != nil {
 			return fail(stderr, fmt.Sprintf("read the instants file: %v", err))
@@ -94,6 +115,7 @@ func run(stdout, stderr io.Writer, args []string) int {
 			return fail(stderr, fmt.Sprintf("environment variable %s is empty; the command does not read a DSN from anywhere else", *dsnEnv))
 		}
 		if *positionsRelation != "" {
+			noteSource(graphdecls.SourcePostgres, *positionsRelation)
 			positions, err := graphdecls.ReadPositionsFromPostgres(dsn, *positionsRelation, *scope, *kind)
 			if err != nil {
 				return fail(stderr, err.Error())
@@ -101,6 +123,7 @@ func run(stdout, stderr io.Writer, args []string) int {
 			document.Positions = positions
 		}
 		if *instantsRelation != "" {
+			noteSource(graphdecls.SourcePostgres, *instantsRelation)
 			instants, err := graphdecls.ReadInstantsFromPostgres(dsn, *instantsRelation, *scope, *kind)
 			if err != nil {
 				return fail(stderr, err.Error())
@@ -111,9 +134,39 @@ func run(stdout, stderr io.Writer, args []string) int {
 
 	// Two runs over the same rows write the same document.
 	document.Sort()
+
+	receipt, err := graphdecls.MakeReceipt(document, source)
+	if err != nil {
+		return fail(stderr, err.Error())
+	}
+	if *verifyReceipt != "" {
+		raw, err := os.ReadFile(*verifyReceipt)
+		if err != nil {
+			return fail(stderr, fmt.Sprintf("read the receipt: %v", err))
+		}
+		var recorded graphdecls.Receipt
+		if err := json.Unmarshal(raw, &recorded); err != nil {
+			return fail(stderr, fmt.Sprintf("parse the receipt: %v", err))
+		}
+		if err := graphdecls.VerifyReceipt(recorded, document, source); err != nil {
+			return fail(stderr, err.Error())
+		}
+		fmt.Fprintln(stdout, "the receipt matches these inputs")
+		return 0
+	}
+
 	raw, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
 		return fail(stderr, fmt.Sprintf("write the document: %v", err))
+	}
+	if *receiptOut != "" {
+		receiptRaw, err := json.MarshalIndent(receipt, "", "  ")
+		if err != nil {
+			return fail(stderr, fmt.Sprintf("write the receipt: %v", err))
+		}
+		if err := os.WriteFile(*receiptOut, append(receiptRaw, '\n'), 0o600); err != nil {
+			return fail(stderr, fmt.Sprintf("write the receipt: %v", err))
+		}
 	}
 	fmt.Fprintln(stdout, string(raw))
 	return 0
