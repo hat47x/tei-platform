@@ -123,6 +123,11 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return s.rows(fields)
 	case ":rows-csv":
 		return s.rowsCSV(fields)
+	case ":load":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":load takes one source file")
+		}
+		return s.load(fields[1])
 	case ":show":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace, examples")
@@ -252,6 +257,41 @@ func (s *Shell) rows(fields []string) (ShellExit, error) {
 	default:
 		return ShellError, fmt.Errorf(":rows takes no argument or one rows file")
 	}
+}
+
+func (s *Shell) load(path string) (ShellExit, error) {
+	if s.Workspace == nil || len(s.Workspace.Forms) == 0 {
+		return ShellError, fmt.Errorf("this Workspace has no source forms to extend; :load works on a file-lowered Workspace")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ShellError, err
+	}
+	var forms []Form
+	var tables []ExampleTable
+	if strings.HasSuffix(path, ".md") {
+		forms, err = ReadMarkdown(string(b))
+		if err == nil {
+			tables, err = ReadExamples(string(b))
+		}
+	} else {
+		forms, err = Read(b)
+	}
+	if err != nil {
+		return ShellError, err
+	}
+	combined := append(append([]Form{}, s.Workspace.Forms...), forms...)
+	next, err := Lower(combined)
+	if err != nil {
+		return ShellError, err
+	}
+	// Examples are data, not forms: the new source's tables join the ones
+	// already attached, and their roles are projected again.
+	all := append(append([]ExampleTable{}, s.Workspace.Examples...), tables...)
+	next.AttachExamples(all)
+	s.Workspace = next
+	fmt.Fprintf(s.Out, "loaded %s; %d data, %d rule(s)\n", path, len(next.Namespace.Data), len(next.Rules))
+	return ShellOK, nil
 }
 
 func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
