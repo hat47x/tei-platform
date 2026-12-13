@@ -478,7 +478,7 @@ go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSha
 go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
 
-**上流build failureの修復（#8748）**: `#8693`のcoverage型移行で消えた`HeaderDetailCoverage.Coverage`を、`origin/main` `50922954a`の#8748が復元した（complete/partial/unestablishedの分類を含む）。本branchはrebase時に同等のローカルfixをskipし、重複を残さない。`go build ./cmd/tei`成功、`go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery'` PASS、`go test ./internal/driver ./internal/targetgen` PASS。`cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（`-short`は1200秒でtimeout、環境依存FAILは既知）。
+**上流build failureの修復（#8748）**: `#8693`のcoverage型移行で消えた`HeaderDetailCoverage.Coverage`を、`origin/main` `50922954a`の#8748が復元した（complete/partial/unestablishedの分類を含む）。本branchはrebase時に同等のローカルfixをskipし、重複を残さない。`go build ./cmd/tei`成功、`go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery'` PASS、`go test ./internal/driver ./internal/targetgen` PASS。`cmd/tei`の`TestDslDecideJSONStaysBareUntilD1`はD1案のenvelopeが未実装であることを固定する。\n`cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（`-short`は1200秒でtimeout、環境依存FAILは既知）。
 `go test ./reference/...` の既定timeout（パッケージ10分）では、負荷時に既存
 `tei/reference/tei-md-graph-reader`が**10分timeoutでFAIL**した。同package単独では35秒でPASSし、
 `-timeout 20m`の全体実行もexit 0だった。これは本Surfaceの変更に起因しない既存packageの
