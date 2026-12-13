@@ -33,7 +33,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は63件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は66件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -53,6 +53,8 @@ go test ./reference/tei-dsl-surface/... -count=1
 - 製品Rule-authoring照合: 同一Sourceを `syntax.ParseRuleAuthoringFile` と本Surfaceへ渡し、
   operator/ruleのID・input名/型/`of each row`/`absent as`/flags・subject・predicate種別・
   operator参照・scope・入力割当てを比較。subject束縛の明示差も固定。
+- Markdown region: 製品fixture 2件を製品Scanner経由で読み、rule/operator構造を比較。
+  fence外の表は宣言へ漏れず、regionの無いMarkdownは拒否。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`。
@@ -71,7 +73,18 @@ predicate・operator・scope・入力割当て）を比較し、`TestSurfaceAdds
 が「本Surfaceはsubjectを第1入力として明示する」差を固定する。受理・解決・Workspace Loaderの
 `semantic.Validation` 変換とは別であり、そこへは接続していない。
 
-### 2.3 別Domainでの表現
+### 2.3 Markdown定義region（既存Scannerの再利用）
+
+`*.tei.md` は製品の `syntax.ScanTEIMarkdown` と `syntax.MaskMarkdownRegion` で
+定義regionだけを取り出し、同じReaderで読む（`markdown.go`）。新しいMarkdown走査器は
+作らない。`TestMarkdownDefinitionRegionIsRead` は
+`testdata/model-test-cases/workspace/semantic/cases/rules.tei.md` を製品
+`syntax.ParseRuleAuthoringMarkdown` と本Surfaceの双方で読み、6 rule／6 operatorのID・
+入力名/型・subject・operator・入力割当て（`cutoff: cases.order_line.ordered_on`）を比較する。
+`TestMarkdownDefinitionRegionReadsTwoOperators` は contradiction fixture（2 rule／2 operator）。
+Fence外の例示表が宣言へ漏れないこと、`tei` regionの無いMarkdownは
+`E_MARKDOWN_SCAN` で拒否することも固定した。CLIは `-file` に `.md` を渡すと同じ経路を使う。
+### 2.4 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
 Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
@@ -79,13 +92,13 @@ Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を�
 （member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
 counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
 
-### 2.4 独立Expected
+### 2.5 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.5 CLI（read-only）
+### 2.6 CLI（read-only）
 
 ```bash
 go build -o .scratch/dslshell.exe ./reference/tei-dsl-surface/cmd/tei-dsl-shell
@@ -109,13 +122,16 @@ cd reference/tei-dsl-surface
 ../../.scratch/dslshell.exe -file fixtures/stock.demo.dsl \
   -rows fixtures/rows.stock.satisfied.json -decide stock.stock_item.on_hand_at_most
 # => satisfied all-rows-hold complete / exit 0（nullはabsent as zeroで0）
+
+# PowerShell: ':show rules' | ..\..\.scratch\dslshell.exe -file ..\..\testdata\model-test-cases\workspace\semantic\cases\rules.tei.md
+# => Markdown定義regionから6 ruleを表示 / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
 終了コードの証拠はBuild済みBinaryで取得した。`-script` 内のrowsパスはカレントディレクトリ
 基準であり、この実行は `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.6 静的検査と参照パッケージ全体
+### 2.7 静的検査と参照パッケージ全体
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
@@ -141,6 +157,8 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
   `required-if` / `not overlapping` / `or open` のpredicate、文字列定数の引用符綴り。
 - **NOT RUN**: 製品のWorkspace LoaderがRuleAuthoringFileから`semantic.Validation`を
   構築する経路との同値。本記録の照合はParser構造の同値である。
+- **NOT RUN**: Markdownの例示表（`tei: example`）をdataとして読み、Shellで照合する経路。
+  製品Scannerが受け付けない旧形式fixture（`<!-- tei: example -->`を含む）は拒否する。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
