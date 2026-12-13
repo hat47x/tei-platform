@@ -65,6 +65,7 @@
 | 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering。別Sourceのoperator/relationも解決 | `order_test.go` |
 | Role形状検査 | `ValidateRoles`でroleごとの最小形（example含む）、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 | 参照検査 | `ValidateReferences`で同namespaceのrelation targetを検査、`:check-references` | `references.go`, `references_test.go` |
+| 行集合の型検査 | `ValidateRows`でdata/属性/値型を検査、`:check-rows` | `rows_validate.go`, `rows_validate_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -251,6 +252,17 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - subjectがcanonical IDでない場合は`E_ROLE_SUBJECT`、形が欠ける場合は`E_ROLE_SHAPE`。
 - Shellの`:check-roles`が `ok N role binding(s)`（exit 0）または違反一覧（exit 1）を出す。
   形状検査は**権限・受理の検査ではない**。
+
+## 行集合の型検査（`:check-rows`）
+
+`ValidateRows(w, rows)` は呼び出し側が渡した行集合を宣言に照らして検査する。
+
+- 行集合のdata IDが未宣言 → `E_ROW_DATA`。
+- 行の属性IDがそのDataに無い → `E_ROW_ATTRIBUTE`。
+- 値の型が属性の宣言と違う → `E_ROW_TYPE`（dateはtextとして届いてもよい、
+  `std.any`は書き方が型を決めるため任意）。
+- 欠落セルは許す（規則が読み方を決める）。検査は行の受理・判定・記録ではない。
+- Shellの`:check-rows`が `ok rows`（exit 0）または違反一覧（exit 1）を出す。
 
 ## 参照検査（`:check-references`）
 
@@ -517,7 +529,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:rows [file]`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
