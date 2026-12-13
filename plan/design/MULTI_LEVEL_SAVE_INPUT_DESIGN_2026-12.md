@@ -351,7 +351,7 @@ Studio の画面入口は**呼出ごとに `workspace.Load`** して操作を導
 
 ### 17.2 証拠（実行した試験）
 
-実DBはローカル 127.0.0.1:55481 の使い捨てDB。DSN 無しは SKIP で、SKIP を成功と読まない。
+実DBはローカル 127.0.0.1:55481 の使い捨てDB、および PR CI の `postgres-suites`（実PostgreSQL service container）。DSN 無しは SKIP で、SKIP を成功と読まない。A5/差分受入の CI 実行は **PASS**（2026-12-13）。
 
 | 受入 | 試験 | 実DB |
 | --- | --- | --- |
@@ -361,7 +361,7 @@ Studio の画面入口は**呼出ごとに `workspace.Load`** して操作を導
 | 受領 A1〜A8（同一Tx・記録失敗で効果も落ちる・再送 replay・同一ID別要求 conflict・並行・記録喪失=unknown・表名未供給拒否） | `TestTheCLIConfirmsTheResultInTheSameTransaction`（`cmd/tei`） | **PASS** |
 | 正準化の一致（Studio READ と saveunit WRITE）、複合PK順、余剰列、親不在、未対応型 | `internal/saveunit` の PG 試験群、`internal/detaildigest` の独立Expected | **PASS** |
 | Studio 入口の受領手順の文面が実装と一致（同一Tx・起動時設定・unknown） | `internal/opsmanual` の `TestTheReceiptJournalProcedureStatesTheImplementedRoute` | 文面検査 |
-| **要求同一性 A5a/A5b/A5d と A4/A6（トリガ観測）**、**差分 (a)〜(f)** | `TestTheReceiptIdentityNamesTheWholeTarget`（`cmd/tei`、`postgres-suites` の required） | CI の実DBで実行（ローカルNOT RUN。SKIPは成功としない） |
+| **要求同一性 A5a/A5b/A5d と A4/A6（トリガ観測）**、**差分 (a)〜(f)** | `TestTheReceiptIdentityNamesTheWholeTarget`（`cmd/tei`、`postgres-suites` の required） | **PASS**（CI `postgres-suites`、実PostgreSQL。ローカル再現は未実行だが SKIP は成功と数えない） |
 
 再現（ローカル）:
 
