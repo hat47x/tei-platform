@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 )
@@ -72,7 +73,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|namespace, :decide <rule> [rows-file], :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|namespace, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -87,6 +88,11 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":decide takes a rule id and an optional rows file")
 		}
 		return s.decide(fields[1], fields)
+	case ":check":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":check takes one example Markdown file")
+		}
+		return s.check(fields[1])
 	case ":digest":
 		digest, err := s.digest()
 		if err != nil {
@@ -175,6 +181,31 @@ func (s *Shell) decide(ruleID string, fields []string) (ShellExit, error) {
 	default:
 		return ShellUndecided, nil
 	}
+}
+
+func (s *Shell) check(path string) (ShellExit, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ShellError, err
+	}
+	tables, err := ReadExamples(string(b))
+	if err != nil {
+		return ShellError, err
+	}
+	checks, mismatches, err := s.Workspace.CheckExamples(tables)
+	if err != nil {
+		return ShellError, err
+	}
+	for _, m := range mismatches {
+		fmt.Fprintf(s.Out, "mismatch rule=%s row=%d expected=%s got=%s reason=%s\n",
+			m.Rule, m.Row, m.Expected, m.Got, m.Reason)
+	}
+	if len(mismatches) > 0 {
+		fmt.Fprintf(s.Out, "mismatch %d of %d checks\n", len(mismatches), checks)
+		return ShellFalse, nil
+	}
+	fmt.Fprintf(s.Out, "ok %d checks\n", checks)
+	return ShellOK, nil
 }
 
 func (s *Shell) digest() (string, error) {
