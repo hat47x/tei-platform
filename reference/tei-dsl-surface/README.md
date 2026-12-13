@@ -599,23 +599,26 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:load <file>`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:rows-absent <data>`、`:load <file>`、
 `:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
 `:show roles`はbinding一覧の後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する。
 `:show rules`はrule一覧の後に`rule-kind`（positive/relation-unique/operator）別の件数とtotalを表示する。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
+operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-rows／confirms-on-some-rows）も示す。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
-`:show data`はDataと属性の型、属性ごとの**型連鎖**（`attribute <id> type=... chain=...`）、
+`:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
+（`attribute <id> type=... chain=...`）も示す（`TestShellShowsDataInDeclarationOrder`）。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
-`:show types`はtype宣言のkind/underlyingと**underlying連鎖**
-（`sales.alias->sales.base->std.text`）を表示する。
+`:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
+**underlying連鎖**（`sales.alias->sales.base->std.text`）を示す
+（`TestShellShowsTypesInDeclarationOrder`）。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
 `:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**form**（array／
 coverage／csv）を表示する。JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）
-とは区別する。
+とは区別する。`:rows-absent <data>` は行ごとの欠落属性IDを`row <n> absent=<ids>`で示す。
 `:digest [namespace|roles|examples|rows|all|session]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、rowsは読み込み済み行集合、allは
 namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッション全体。対象省略時はnamespace。
