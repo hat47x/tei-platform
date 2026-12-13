@@ -1030,6 +1030,44 @@ func TestShellShowsRelations(t *testing.T) {
 	}
 }
 
+// One loaded Workspace answers every read-only question the Shell offers; this
+// is the common-foundation tour, not a second meaning source.
+func TestShellTourUsesTheCommonFoundation(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{
+		{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}, "sales.order_line.limit": {Kind: ValueNumber, Number: 10}},
+		{"sales.order_line.quantity": {Kind: ValueNumber, Number: 7}, "sales.order_line.limit": {Kind: ValueNumber, Number: 10}},
+	}, Coverage: CoverageComplete}}
+	commands := []string{
+		":show namespace",
+		":show data",
+		":show types",
+		":show rules",
+		":show roles",
+		":show operators",
+		":show implementations",
+		":show mappings",
+		":show examples",
+		":why sales.order_line.quantities_at_most",
+		":rows",
+		":rows-absent sales.order_line",
+		":check-rows",
+		":decide sales.order_line.quantities_at_most",
+		":digest session",
+	}
+	for _, command := range commands {
+		out := &bytes.Buffer{}
+		sh := &Shell{Workspace: w, Out: out, Rows: rows}
+		code, err := sh.Execute(command)
+		if err != nil || code == ShellError {
+			t.Fatalf("%s: code=%d err=%v out=%s", command, code, err, out.String())
+		}
+		if out.Len() == 0 && !strings.Contains(command, "types") && !strings.Contains(command, "mappings") && !strings.Contains(command, "examples") {
+			t.Fatalf("%s produced no output", command)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
