@@ -93,6 +93,9 @@ type Rule struct {
 	// It may differ from AttributeType, so the generated caller reads each
 	// with its own parser.
 	HighAttributeType string
+	// LimitAttribute and LimitAttributeType name the typed limit of an at-most Rule.
+	LimitAttribute     string
+	LimitAttributeType string
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -235,7 +238,7 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 			// generator does not lower; naming one is still an error above.
 			continue
 		}
-		chosen = append(chosen, Rule{
+		selected := Rule{
 			ID:                string(rule.ID),
 			Kind:              rule.Kind,
 			Attribute:         string(rule.Attribute),
@@ -243,7 +246,12 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 			HighAttribute:     string(highAttributeOf(rule)),
 			HighAttributeType: string(highTypeOf(loweredRule)),
 			File:              "",
-		})
+		}
+		if binding := loweredRule.AtMost; binding != nil {
+			selected.LimitAttribute = string(binding.LimitAttribute)
+			selected.LimitAttributeType = string(binding.LimitAttributeType)
+		}
+		chosen = append(chosen, selected)
 		lowered = append(lowered, loweredRule)
 	}
 	if len(chosen) == 0 {
@@ -280,7 +288,7 @@ func (r Resources) rootType(id core.CanonicalID) core.CanonicalID {
 }
 
 // lower turns one Rule into a goemit Rule, resolving the type of its
-// Attribute and, for a within Rule, its upper bound.
+// Attribute and any Attribute it reads as a bound.
 func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	declared, ok := r.types[rule.Attribute]
 	if !ok {
@@ -291,7 +299,14 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
-		if r.implementations[rule.Operator] == "tei.number.non-negative" {
+		switch r.implementations[rule.Operator] {
+		case "tei.number.at-most":
+			binding, err := r.atMostBinding(rule, attributeType)
+			if err != nil {
+				return goemit.Rule{}, err
+			}
+			return goemit.Rule{Validation: rule, AttributeType: attributeType, AtMost: binding}, nil
+		case "tei.number.non-negative":
 			operator, ok := r.operators[rule.Operator]
 			if !ok {
 				return goemit.Rule{}, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
@@ -326,6 +341,35 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	}
 }
 
+func (r Resources) atMostBinding(rule semantic.Validation, attributeType core.CanonicalID) (*goemit.AtMostBinding, error) {
+	operator, ok := r.operators[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+	}
+	limit := assignedAttribute(rule, "limit")
+	if limit == "" {
+		return nil, fmt.Errorf("Rule %s is an at-most rule without a named limit Attribute", rule.ID)
+	}
+	declared, ok := r.types[limit]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s limit %s is not a declared Attribute", rule.ID, limit)
+	}
+	limitType := r.rootType(declared)
+	for _, typ := range []core.CanonicalID{attributeType, limitType} {
+		switch typ {
+		case "std.integer", "std.decimal", "std.money":
+		default:
+			return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for at-most", rule.ID, typ)
+		}
+	}
+	return &goemit.AtMostBinding{
+		Operator:           operator,
+		Implementation:     r.implementations[rule.Operator],
+		LimitAttribute:     limit,
+		LimitAttributeType: limitType,
+	}, nil
+}
+
 // withinBinding resolves the operator, implementation and upper bound of a
 // within Rule. It is deliberately strict: it refuses an operator the
 // Workspace gives no implementation, an implementation other than the built-in
@@ -355,13 +399,15 @@ func (r Resources) withinBinding(rule semantic.Validation) (*goemit.WithinBindin
 	}, nil
 }
 
-// highAttributeOf returns the Attribute a within Rule binds as its high input,
-// or the empty name when it binds none. The assignment's Value holds the
-// Attribute ID when the rule reads it from the record, and a decimal constant
-// when it is fixed; only a canonical ID is an Attribute.
 func highAttributeOf(rule semantic.Validation) core.CanonicalID {
+	return assignedAttribute(rule, "high")
+}
+
+// assignedAttribute returns the Attribute bound to a named input, if any.
+// A constant assignment does not name an Attribute.
+func assignedAttribute(rule semantic.Validation, name string) core.CanonicalID {
 	for _, assignment := range rule.Inputs {
-		if assignment.Name != "high" || assignment.Value == "" {
+		if assignment.Name != name || assignment.Value == "" {
 			continue
 		}
 		if _, err := core.ParseCanonicalID(assignment.Value); err != nil {
