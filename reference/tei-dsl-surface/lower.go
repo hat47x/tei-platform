@@ -372,12 +372,30 @@ func (w *Workspace) addRole(subject, role string, keys []string, f Form) {
 	})
 }
 
+func isLocalAlias(name string) bool {
+	if name == "" || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (w *Workspace) lowerMapping(d decl) *Diagnostic {
 	if len(d.args) < 2 || len(d.args) > 3 {
 		dg := errAt(d.form, "E_MAP_SHAPE", "map takes an alias and a canonical id (map <alias> as <canonical>)")
 		return &dg
 	}
 	alias := d.args[0].Text
+	if !isLocalAlias(alias) {
+		dg := errAt(d.args[0], "E_MAP_ALIAS", "alias %q is not a lowercase local name", alias)
+		return &dg
+	}
 	var target Form
 	if len(d.args) == 3 {
 		if d.args[1].Text != "as" || (d.args[1].Kind != FormSymbol && d.args[1].Kind != FormNil) {
