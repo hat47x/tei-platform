@@ -45,9 +45,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. `:check-rows`のData未指定時の全DataSet検査メッセージ。
-2. 行集合JSONの`coverage`省略時の既定明示（completeの表示）。
-3. `:show operators`の`refutes/confirms`理由表示。
+1. `:show operators`の`refutes/confirms`理由表示。
+2. 行集合JSONの`coverage`省略時の既定明示（loaderのComplete表示）。
+3. `:decide`の複数rule同時指定。
 
 ## 何を主張しないか
 
