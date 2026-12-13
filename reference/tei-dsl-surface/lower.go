@@ -498,6 +498,7 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 	var diags []Diagnostic
 	var candidates []candidateKeyDecl
 	var fds []functionalDependencyDecl
+	businessIDs := map[string]bool{}
 
 	for _, k := range d.keys {
 		switch k.name {
@@ -548,6 +549,11 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 			if full, ok := parseCanonical(symbol); ok && strings.Contains(symbol, ".") {
 				keyID = full
 			}
+			if businessIDs[keyID] {
+				diags = append(diags, errAt(k.form, "E_DUPLICATE_ID", "%s is declared twice in %s", keyID, id))
+				continue
+			}
+			businessIDs[keyID] = true
 			var attrs []string
 			for _, field := range cd.keys {
 				if field.name != "field" || len(field.values) != 1 {
@@ -577,6 +583,11 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 			if full, ok := parseCanonical(symbol); ok && strings.Contains(symbol, ".") {
 				fdID = full
 			}
+			if businessIDs[fdID] {
+				diags = append(diags, errAt(k.form, "E_DUPLICATE_ID", "%s is declared twice in %s", fdID, id))
+				continue
+			}
+			businessIDs[fdID] = true
 			fd := functionalDependencyDecl{id: fdID, symbol: symbol, seenDet: map[string]bool{}, seenDep: map[string]bool{}, form: k.form}
 			seenDependent := false
 			for _, field := range cd.keys {
