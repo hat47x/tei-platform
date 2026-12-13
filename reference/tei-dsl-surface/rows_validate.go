@@ -32,6 +32,12 @@ func ValidateRows(w *Workspace, rows Rows) []Diagnostic {
 				if value.IsAbsent() {
 					continue
 				}
+				switch value.Kind {
+				case ValueNumber, ValueText, ValueTruth, ValueDate:
+				default:
+					diags = append(diags, Diagnostic{Code: "E_ROW_TYPE", Message: fmt.Sprintf("row %d of %s: attribute %s has unknown value kind %q", i+1, dataID, attrID, value.Kind)})
+					continue
+				}
 				if lastSegment(string(attr.TypeRef)) == "any" {
 					continue
 				}
