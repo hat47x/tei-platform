@@ -313,6 +313,33 @@ func TestShellOperatorReasonMatchesWhyReason(t *testing.T) {
 	}
 }
 
+// Mappings are listed in the order the map lines declared them, not sorted by
+// alias name.
+func TestShellShowsMappingsInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map zeta as sales.order_line.quantity
+map alpha as sales.order_line.quantity
+map middle as sales.order_line.quantity
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show mappings"); err != nil {
+		t.Fatalf("show mappings: %v", err)
+	}
+	text := out.String()
+	zeta := strings.Index(text, "alias zeta ->")
+	alpha := strings.Index(text, "alias alpha ->")
+	middle := strings.Index(text, "alias middle ->")
+	if zeta < 0 || alpha < 0 || middle < 0 || !(zeta < alpha && alpha < middle) {
+		t.Fatalf("mapping order = zeta:%d alpha:%d middle:%d\n%s", zeta, alpha, middle, text)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
