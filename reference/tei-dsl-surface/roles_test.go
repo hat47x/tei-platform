@@ -96,6 +96,21 @@ func TestLowerMarkdownAttachesExamplesAndRoles(t *testing.T) {
 	}
 }
 
+func TestShellShowExamples(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if code, err := sh.Execute(":show examples"); err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if strings.Count(out.String(), "example data=cases.order_line") != 2 {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestValidateRolesAcceptsEveryFixture(t *testing.T) {
 	for _, fixture := range []string{
 		filepath.Join("fixtures", "sales.demo.dsl"),
