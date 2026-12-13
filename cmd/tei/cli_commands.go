@@ -34,6 +34,7 @@ var acceptedCommands = []string{
 	"db-introspect",
 	"db-measure",
 	"db-realization-plan",
+	"dsl",
 	"dbcheck",
 	"decide",
 	"decisions",
@@ -789,6 +790,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // and fails when the two disagree, so a newly dispatched command or a
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
+	"dsl":                               {},
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"application-screen":                {"application", "command-base", "out", "workspace"},
