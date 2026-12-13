@@ -88,6 +88,36 @@ rule sales.order_line.huge
 	}
 }
 
+// The same five concepts are enough for a second domain: the member rules use
+// relation-unique and a declared text operator, and the expected answers come
+// from fixtures/expected.members.json, written by hand.
+func TestDecideSecondDomainMatchesIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "members.demo.dsl"))
+	b, err := os.ReadFile(filepath.Join("fixtures", "expected.members.json"))
+	if err != nil {
+		t.Fatalf("read expected: %v", err)
+	}
+	var expected map[string]map[string]expectedDecision
+	if err := json.Unmarshal(b, &expected); err != nil {
+		t.Fatalf("expected json: %v", err)
+	}
+	for rowsFile, rules := range expected {
+		rows, err := LoadRowsFile(filepath.Join("fixtures", rowsFile))
+		if err != nil {
+			t.Fatalf("load %s: %v", rowsFile, err)
+		}
+		for ruleID, want := range rules {
+			got, err := w.Decide(ruleID, rows)
+			if err != nil {
+				t.Fatalf("decide %s: %v", ruleID, err)
+			}
+			if got.State != want.State || got.Reason != want.Reason || got.Coverage != want.Coverage {
+				t.Fatalf("%s = %+v, want %+v", ruleID, got, want)
+			}
+		}
+	}
+}
+
 func TestDecideRefusesTypeMismatch(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows := Rows{"sales.order_line": {Row{
