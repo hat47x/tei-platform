@@ -77,6 +77,8 @@ type ProseMentionContext struct {
 	Line      int    `json:"line,omitempty"`
 	Declared  bool   `json:"declared"`
 	Detail    string `json:"detail,omitempty"`
+
+	ComparisonCoverage semantic.Coverage `json:"comparisonCoverage,omitempty"`
 }
 
 // ManualContext is the per-manual half of the grounds.
@@ -148,11 +150,7 @@ func BuildContext(reading Reading, design Design) Context {
 			procedureContext := ProcedureContext{Title: procedure.Title}
 			for _, step := range procedure.Steps {
 				citation := citationFor(design, manual, step)
-				if governanceStepUsesRead(design, step) && context.GovernanceVersionCoverage == semantic.CoverageUnestablished {
-					detail := governanceVersionMissingDetail
-					if design.Governance == nil {
-						detail = citation.Detail
-					}
+				if code, detail := governanceStepRefusal(design, step, context.GovernanceVersionCoverage); code != "" {
 					citation = Citation{Kind: string(step.Action.Kind), Subject: step.Action.Target,
 						Detail: detail, ComparisonCoverage: semantic.CoverageUnestablished}
 				}
@@ -173,13 +171,18 @@ func BuildContext(reading Reading, design Design) Context {
 		for _, mention := range manual.ProseMentions {
 			declared := proseReferenceDeclared(design, mention)
 			detail := ""
-			if !declared {
+			var coverage semantic.Coverage
+			if governanceProseRefused(design, mention, context.GovernanceVersionCoverage) {
+				declared = false
+				detail = governanceVersionMissingDetail
+				coverage = semantic.CoverageUnestablished
+			} else if !declared {
 				detail = "no World source declares this reference"
 			}
 			manualContext.ProseMentions = append(manualContext.ProseMentions, ProseMentionContext{
 				Written: mention.Written, Reference: mention.Reference, Kind: mention.Kind,
 				Procedure: mention.Procedure, Line: mention.Line,
-				Declared: declared, Detail: detail,
+				Declared: declared, Detail: detail, ComparisonCoverage: coverage,
 			})
 		}
 		if manualContext.ProseMentions == nil {
