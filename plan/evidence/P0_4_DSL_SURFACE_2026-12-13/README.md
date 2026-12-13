@@ -85,14 +85,16 @@ go run ./cmd/tei-dsl-shell -file fixtures/sales.demo.dsl -script fixtures/shell.
 `-script` 内のrowsパスはカレントディレクトリ基準であり、この実行は
 `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.5 静的検査
+### 2.5 静的検査と参照パッケージ全体
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
 go vet ./reference/tei-dsl-surface/...
+go test ./reference/... -count=1     # exit 0（既存referenceパッケージを含む）
 ```
 
-両方成功。
+いずれも成功。`tei/reference/tei-dsl-surface` は 1.9s（既存 `tei-md-graph-reader` は69.8s）。
+新しいReferenceの追加で既存referenceの試験は失敗していない。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
