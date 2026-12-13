@@ -175,6 +175,26 @@ func TestShellCheckRequiresAnArgument(t *testing.T) {
 	}
 }
 
+func TestShellShowsDataAndTypes(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.order.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	if !strings.Contains(out.String(), "type sales.order_id symbol=OrderId kind=alias underlying=std.identifier") {
+		t.Fatalf("type line missing:\n%s", out.String())
+	}
+	out.Reset()
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	if !strings.Contains(out.String(), "data sales.order_line symbol=OrderLine") ||
+		!strings.Contains(out.String(), "attributes=") {
+		t.Fatalf("data line missing:\n%s", out.String())
+	}
+}
+
 func TestShellShowsMappings(t *testing.T) {
 	w, err := lowerSource(t, `namespace sales
 data OrderLine
