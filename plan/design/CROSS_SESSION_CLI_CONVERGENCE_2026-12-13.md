@@ -80,8 +80,9 @@ reference package内の `Shell` の数値は変えない（参照実装の試験
 
 - 追加合流（同日2巡目）: P0-4の最新tip `1957324e4b` と `feat/plugin-package-sign`（PR #8712、tip `f3f458eba3`）、および更新後の `origin/main` を読み取り専用refとしてmergeした。add/add衝突はP0-4側のファイルを採用し、P0-2側の終了コード写像・節索引・リンク修正を再適用した。
 - `plugin-package-sign` を `plugin`/`package`/`sign` のplacementと単一宣言へ載せ、`AcceptedFlags`・`ResultEnvelope` を宣言に足した。`commands -all`・`command-catalog`・補完・終了コードゲートが新commandを扱う。
-- MCP参照Adapter: `command-catalog` に `argumentConstraints`（type/minimum/maximum）を足し、`-command-catalog` 指定時にtoolの入力schemaを台帳から導出する（`derived_tools.go`）。静的定義との一致を `TestDerivedToolSchemasMatchTheStaticDeclarations` で固定。
-- Studio: `internal/studiohost.ReadOnlyCommandSurfaces` が広告済みread-only型付きcommandと副コマンドを台帳から導出し、4つのStudio surface名を付ける。`TestReadOnlyCommandSurfacesDeriveFromTheCatalogue` で固定。
+- MCP参照Adapter: `command-catalog` に `argumentConstraints`（type/minimum/maximum）を足し、`-command-catalog` 指定時にtoolの説明・入力schema・応答schemaVersionを台帳から導出する（`derived_tools.go`）。静的定義との一致を `TestDerivedToolSchemasMatchTheStaticDeclarations` と `TestDerivedToolDescriptionsComeFromTheCatalogue` で固定。
+- Studio: `internal/studiohost.ReadOnlyCommandSurfaces` が広告済みread-only型付きcommandと副コマンドを台帳から導出し、4つのStudio surface名を付ける。`StudioBridge.CommandPalette` が起動時に保持した `command-catalog` からsurfaceを返す。`TestCommandPaletteDerivesFromTheLoadedCatalogue` で固定。
+- 追加合流（同日3巡目）: 最新 `origin/main`（#8720 target read coverageを含む）とP0-4最新tip `727e0e7329` をmergeした。P0-4のrebaseに伴うadd/add衝突はP0-4側を採用し、P0-2側の終了コード写像・節索引・リンク修正を再適用した。
 
 残る未決は §6 のまま（dslの `-json` 契約、`.dsl` Sourceの製品入力化、session server/cache、他shellの深い補完、`commands` 既定v1切替、平坦名の版付き移行）。
 

@@ -142,18 +142,6 @@ var mcpToolCLICommand = map[string]string{
 	"tei_validate":       "validate",
 }
 
-// mcpToolCLIResponseSchema pins the response document each tool answers. A
-// caller that reads the tool list learns this name from the CLI command
-// catalogue, so the two must agree (ADR-0048 §2.6).
-var mcpToolCLIResponseSchema = map[string]string{
-	"tei_model_catalog":  "tei.cli.model/v0",
-	"tei_model_locate":   "tei.cli.model-locate/v0",
-	"tei_model_overview": "tei.cli.model-overview/v0",
-	"tei_inspect":        "tei.cli.inspect/v0",
-	"tei_trace":          "tei.cli.trace/v0",
-	"tei_validate":       "tei.cli.validate/v0",
-}
-
 // servedTools is the tool list the running server advertises. It is nil until
 // -command-catalog supplies the catalogue; then main replaces the static
 // templates with schemas derived from it (#3420). currentTools keeps tools/list
@@ -186,9 +174,6 @@ func verifyToolsAgainstCatalog(tools []tool, catalog cliops.Catalog) error {
 		}
 		if !entry.Advertised || entry.Effect != "read-only" {
 			return fmt.Errorf("%q must be advertised read-only, got advertised=%v effect=%q", command, entry.Advertised, entry.Effect)
-		}
-		if want, ok := mcpToolCLIResponseSchema[advertised.Name]; ok && entry.SchemaVersion != want {
-			return fmt.Errorf("tool %q declares response %q, the catalogue advertises %q", advertised.Name, want, entry.SchemaVersion)
 		}
 		if !strings.Contains(advertised.Description, "`tei "+command) {
 			return fmt.Errorf("tool %q description does not name `tei %s`", advertised.Name, command)

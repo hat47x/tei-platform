@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"tei/internal/cliops"
@@ -38,6 +39,42 @@ func TestDerivedToolSchemasMatchTheStaticDeclarations(t *testing.T) {
 		if !reflect.DeepEqual(derived[index].InputSchema, static[index].InputSchema) {
 			t.Errorf("%s derived schema differs from the declared schema:\nderived=%#v\ndeclared=%#v",
 				static[index].Name, derived[index].InputSchema, static[index].InputSchema)
+		}
+	}
+}
+
+// TestDerivedToolDescriptionsComeFromTheCatalogue pins the description
+// derivation: each tool names its CLI command and carries the response
+// schemaVersion the catalogue advertises, so the description is not a second
+// hand-written declaration (#3420).
+func TestDerivedToolDescriptionsComeFromTheCatalogue(t *testing.T) {
+	cliPath := buildCommandCatalogCLI(t)
+	stdout, stderr, err := runCLI(t, cliPath, "command-catalog")
+	if err != nil {
+		t.Fatalf("command-catalog: %v (%s)", err, stderr)
+	}
+	catalog, err := cliops.Decode([]byte(stdout))
+	if err != nil {
+		t.Fatalf("command-catalog is not the shared document: %v", err)
+	}
+	derived, err := toolListFromCatalog(catalog)
+	if err != nil {
+		t.Fatalf("derive tool schemas: %v", err)
+	}
+	for _, tool := range derived {
+		command, ok := mcpToolCLICommand[tool.Name]
+		if !ok {
+			t.Fatalf("tool %q has no command mapping", tool.Name)
+		}
+		entry, found := cliops.LookupCommand(catalog, command)
+		if !found {
+			t.Fatalf("tool %q maps to unknown command %q", tool.Name, command)
+		}
+		if !reflect.DeepEqual(tool.Description, deriveToolDescription(tool.Name, entry)) {
+			t.Errorf("%s description differs from the catalogue derivation", tool.Name)
+		}
+		if entry.SchemaVersion == "" || !strings.Contains(tool.Description, entry.SchemaVersion) {
+			t.Errorf("%s description does not carry the catalogue schemaVersion %q", tool.Name, entry.SchemaVersion)
 		}
 	}
 }
