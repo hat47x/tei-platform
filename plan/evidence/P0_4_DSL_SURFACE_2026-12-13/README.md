@@ -50,12 +50,15 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は164件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は171件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
+  物理行を跨ぐ1レベルの括弧グループ（data/ruleの子ブロックへ展開）、入れ子の
+  `E_MULTILINE_NESTED`、閉じ括弧後のトークン`E_MULTILINE_CLOSE`、未閉`E_UNCLOSED`、
+  文字列/コメント内括弧の無視。
 - Lowering: **製品Parser照合**（order.teiのtypes/data、order＋validationのvalidationsが
   同じJSON）、宣言順非依存、Role投影。
 - 選択境界: `reference/dsl-language-plugin` の `Provider[semantic.Namespace]` と
