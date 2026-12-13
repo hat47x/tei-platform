@@ -87,6 +87,10 @@ type Workspace struct {
 	Roles           []RoleBinding
 	Sources         map[string]SourceRef
 	Examples        []ExampleTable
+	// Forms is the expanded source this Workspace was lowered from. A Shell
+	// can append another source and lower again; a Workspace loaded through
+	// workspace.Load has no forms and cannot be extended this way.
+	Forms []Form
 }
 
 // LowerSource reads and lowers one file and stamps its path into the stored
@@ -318,6 +322,7 @@ func Lower(forms []Form) (*Workspace, error) {
 			return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_IMPLEMENT_OPERATOR", Message: "implementation selects operator " + op + ", which this source does not declare"}}}
 		}
 	}
+	w.Forms = expanded
 	return w, nil
 }
 
