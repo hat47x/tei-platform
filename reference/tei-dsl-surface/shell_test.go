@@ -2293,6 +2293,22 @@ type Beta from sales.alpha
 	}
 }
 
+// Typed rows resolved by the product loader are visible as typed=N.
+func TestShellExamplesShowTypedRows(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	if !strings.Contains(out.String(), "typed=2") {
+		t.Fatalf("typed rows missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
