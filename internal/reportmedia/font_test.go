@@ -95,6 +95,18 @@ func TestTrueTypeFontRefusesNonFontBytes(t *testing.T) {
 	}
 }
 
+// A truncated signature must be refused before inspecting its first four bytes.
+// Use slices with exactly the supplied capacity to exercise the bounds check.
+func TestTrueTypeFontRefusesTruncatedSignature(t *testing.T) {
+	for n := 1; n < 4; n++ {
+		raw := make([]byte, n)
+		copy(raw, "\x00\x01\x00\x00")
+		if font, err := trueTypeFont(raw); font != nil || !errors.Is(err, ErrUnsupportedFont) {
+			t.Errorf("%d bytes: font=%v err=%v, want ErrUnsupportedFont", n, font, err)
+		}
+	}
+}
+
 // The refusal for an unusable font is its own error, so a caller can tell "name
 // another file" from "this face does not carry the character". A caller that
 // received one error where the other was meant would repair the wrong thing.

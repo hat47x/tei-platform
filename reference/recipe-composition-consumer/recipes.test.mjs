@@ -12,6 +12,10 @@ const envelope = overrides => {
     worldFingerprint: "sha256:aa",
     modelRevision: "sha256:bb",
     rule: {id: "tei.operations.standard-recipes", version: "v3", fingerprint: "sha256:cc"},
+    // A whole-Workspace read names no application and counts every application.
+    // A fixture that wants the filtered scope overrides both.
+    application: "",
+    summary: {applications: 2},
     compositions: [],
     unreached: [],
     authorityLimits: [

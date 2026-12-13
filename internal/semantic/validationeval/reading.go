@@ -553,6 +553,9 @@ func readNumber(rule semantic.Validation, source StatefulSource) (*big.Rat, *Und
 }
 
 func decide(rule semantic.Validation, source StatefulSource, operators Operators, withOperators bool) (Decision, error) {
+	if rule.HasConditionalInput() && rule.Kind != semantic.ValidationOperator {
+		return Decision{}, fmt.Errorf("semantic validation %s: input-level if present requires an operator rule", rule.ID)
+	}
 	switch {
 	case rule.Kind == semantic.ValidationPositive:
 		value, stopped, err := readNumber(rule, source)
@@ -593,6 +596,9 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 			return Decision{}, fmt.Errorf("semantic validation %s uses operator %s, which is declared %d times", rule.ID, rule.Operator, len(declared))
 		}
 		contract := declared[0]
+		if err := semantic.CheckConditionalInput(rule, contract); err != nil {
+			return Decision{}, err
+		}
 		inputs := contractInputs(contract)
 		// A rule whose operator declares an input read over every row of a
 		// relation is asked of those rows, not of one record (decision section

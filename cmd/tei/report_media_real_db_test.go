@@ -280,6 +280,198 @@ func TestTheDeclaredTemplateReceivesTheRealRows(t *testing.T) {
 	}
 }
 
+// TestTheRealRowsReachTheFontSuppliedBook completes the acceptance the
+// declared-template fill left open: the same real PostgreSQL read reaches the
+// font-supplied book, not only the declared template's workbook. One
+// continuous scenario issues both media from one seeded table, and every
+// assertion reads the produced bytes at the CLI boundary: the two issuance
+// envelopes, the sheet the rows were appended to, and the book's page count.
+//
+// The layout options the caller names flow into the real-read medium, so the
+// book carries the supplied face in its envelope and the page count the book
+// form reserves, exactly as the synthetic walkthrough's font-supplied book
+// does on its not-fetched document.
+//
+// Like its sibling, it is DSN-gated: a missing DSN skips the test, and a skip
+// is not a pass.
+func TestTheRealRowsReachTheFontSuppliedBook(t *testing.T) {
+	const databaseName = "tei_browse_read_e2e"
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; the real rows' font-supplied book was not run")
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+
+	// Like the sibling test, use a temporary copy of the declared asset.
+	workspace := fillWorkspaceWithTemplate(t, realRowsFillSheet)
+
+	// This read seeds its own rows, different from the sibling's, so the two
+	// tests cannot pass on each other's values. The table is the sibling's
+	// too: the drop in the cleanup restores the world the sibling seeds its
+	// own rows into, whether it runs before or after this test.
+	if _, err := db.Exec("create table if not exists orders (order_no text, item text, quantity numeric)"); err != nil {
+		t.Fatalf("cannot create the orders table: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Exec("drop table if exists public.orders"); err != nil {
+			t.Errorf("cannot clean up the orders table: %v", err)
+		}
+	})
+	for _, seed := range []struct{ orderNo, item, quantity string }{
+		{orderNo: "ORD-5", item: "gear", quantity: "9.25"},
+		{orderNo: "ORD-6", item: "bolt", quantity: "2"},
+	} {
+		if _, err := db.Exec("insert into orders (order_no, item, quantity) values ($1, $2, $3)", seed.orderNo, seed.item, seed.quantity); err != nil {
+			t.Fatalf("cannot seed the orders table: %v", err)
+		}
+	}
+
+	binary := buildCLIForLifecycle(t)
+	workbook := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", workspace,
+		"-application", "order_entry",
+		"-pattern", "order_entry.lines",
+		"-environment", "development",
+		"-format", "xlsx",
+		"-report-issued-at", "2026-12-11T00:00:00Z",
+	)
+	if workbook.code != 0 {
+		t.Fatalf("the workbook render failed: code=%d stdout=%s stderr=%s", workbook.code, workbook.stdout, workbook.stderr)
+	}
+
+	// The workbook's envelope names the report, the medium and the moment of
+	// issue, and no face: the template fill renders the workbook without
+	// passing through the renderer that names one.
+	workEnvelope := walkthroughEnvelope(t, []byte(workbook.stdout))
+	if workEnvelope["report"] != "order_entry.lines" || workEnvelope["media"] != "xlsx" || workEnvelope["issuedAt"] != "2026-12-11T00:00:00Z" {
+		t.Fatalf("the workbook envelope is not the issuance identity: %v", workEnvelope)
+	}
+	if _, hasFace := workEnvelope["face"]; hasFace {
+		t.Fatalf("the fill envelope names a face the fill never carried: %v", workEnvelope)
+	}
+
+	// The rows appended under the asset's header carry the values this read
+	// seeded: ORD-5 gear 9.25, then ORD-6 bolt 2. The key column stands
+	// first, as the read document orders its columns.
+	_, workbookBytes, _ := bytes.Cut([]byte(workbook.stdout), []byte("\n%\n"))
+	sheet := workbookSheetText(t, workbookBytes)
+	for _, want := range []string{
+		`<row r="1"><c r="A1" t="inlineStr"><is><t>Order lines</t></is></c></row>`,
+		`<c r="A4" t="inlineStr"><is><t>受注番号</t></is></c>`,
+		`<c r="B4" t="inlineStr"><is><t>受注番号</t></is></c>`,
+		`<c r="C4" t="inlineStr"><is><t>item</t></is></c>`,
+		`<c r="D4" t="inlineStr"><is><t>quantity</t></is></c>`,
+		`<row r="5"><c r="A5" t="inlineStr"><is><t xml:space="preserve">ORD-5</t></is></c><c r="B5" t="inlineStr"><is><t xml:space="preserve">ORD-5</t></is></c><c r="C5" t="inlineStr"><is><t xml:space="preserve">gear</t></is></c><c r="D5" t="inlineStr"><is><t xml:space="preserve">9.25</t></is></c></row>`,
+		`<row r="6"><c r="A6" t="inlineStr"><is><t xml:space="preserve">ORD-6</t></is></c><c r="B6" t="inlineStr"><is><t xml:space="preserve">ORD-6</t></is></c><c r="C6" t="inlineStr"><is><t xml:space="preserve">bolt</t></is></c><c r="D6" t="inlineStr"><is><t xml:space="preserve">2</t></is></c></row>`,
+	} {
+		if !strings.Contains(sheet, want) {
+			t.Fatalf("the issued workbook does not carry %q:\n%s", want, sheet)
+		}
+	}
+
+	// The book form, with the face the caller supplies, issued through the
+	// real-read path: the rows the database returned reach the book the way
+	// the walkthrough's not-fetched document reaches its own. A machine
+	// without the face skips: the book's steps run where the face the caller
+	// chose exists.
+	font := os.Getenv("TEI_VIEW_TEST_FONT")
+	if font == "" {
+		font = filepath.Join("C:\\Windows\\Fonts", "yumin.ttf")
+		if _, err := os.Stat(font); err != nil {
+			t.Skip("no supplied Japanese TrueType font; set TEI_VIEW_TEST_FONT")
+		}
+	}
+	fontBytes, err := os.ReadFile(font)
+	if err != nil || len(fontBytes) == 0 {
+		t.Fatalf("cannot read the supplied test font: %v", err)
+	}
+	book := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", workspace,
+		"-application", "order_entry",
+		"-pattern", "order_entry.lines",
+		"-environment", "development",
+		"-format", "pdf",
+		"-report-book",
+		"-report-font", font,
+		"-report-issued-at", "2026-12-11T12:00:00Z",
+	)
+	if book.code != 0 {
+		t.Fatalf("the font-supplied book render failed: code=%d stdout=%s stderr=%s", book.code, book.stdout, book.stderr)
+	}
+	bookEnvelope := walkthroughEnvelope(t, []byte(book.stdout))
+	if bookEnvelope["report"] != "order_entry.lines" || bookEnvelope["media"] != "pdf" {
+		t.Fatalf("the book envelope does not name the report and its medium: %v", bookEnvelope)
+	}
+	if bookEnvelope["face"] == "" || bookEnvelope["face"] == "Helvetica" || bookEnvelope["issuedAt"] != "2026-12-11T12:00:00Z" {
+		t.Fatalf("the book envelope does not carry the supplied face and the later issuedAt: %v", bookEnvelope)
+	}
+	// The font-supplied book's drawn text is Identity-H hex, so the page
+	// count is what this run pins for the real read: cover + contents + body
+	// + index + colophon, five pages for the small document (two rows, four
+	// columns). A different count is a finding to stop for review on, not an
+	// expectation to adjust silently.
+	_, pdfBytes, found := bytes.Cut([]byte(book.stdout), []byte("\n%\n"))
+	if !found || !bytes.HasPrefix(pdfBytes, []byte("%PDF-1.7")) {
+		t.Fatal("the book does not carry a PDF")
+	}
+	if !bytes.Contains(pdfBytes, fontBytes) {
+		t.Fatal("the book does not embed the caller's font bytes")
+	}
+	// The font stream is not a page. Check the page tree and the font object
+	// references independently of the count of content streams.
+	for _, want := range []string{
+		"/Type /Pages /Count 5 /Kids [",
+		"/FontFile2 6 0 R",
+		"/FontDescriptor 7 0 R",
+		"/DescendantFonts [8 0 R]",
+		"/F4 9 0 R",
+		"/BaseFont /" + bookEnvelope["face"],
+	} {
+		if !bytes.Contains(pdfBytes, []byte(want)) {
+			t.Errorf("the supplied-font book does not contain %q", want)
+		}
+	}
+
+	// The cross-media facts: both envelopes name the same report, each
+	// carries its own content digest because the two media are two byte
+	// sequences, and the same workbook run again is byte-identical, the fill
+	// being deterministic.
+	if bookEnvelope["report"] != workEnvelope["report"] {
+		t.Fatalf("the two media name different reports: %q vs %q", workEnvelope["report"], bookEnvelope["report"])
+	}
+	if workEnvelope["contentDigest"] == "" || bookEnvelope["contentDigest"] == "" {
+		t.Fatalf("one of the two media carries no content digest: workbook=%q book=%q", workEnvelope["contentDigest"], bookEnvelope["contentDigest"])
+	}
+	if bookEnvelope["contentDigest"] == workEnvelope["contentDigest"] {
+		t.Fatal("the two media carry one content digest although their bytes differ")
+	}
+	rerun := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", workspace,
+		"-application", "order_entry",
+		"-pattern", "order_entry.lines",
+		"-environment", "development",
+		"-format", "xlsx",
+		"-report-issued-at", "2026-12-11T00:00:00Z",
+	)
+	if rerun.code != 0 {
+		t.Fatalf("the workbook rerun failed: code=%d stdout=%s stderr=%s", rerun.code, rerun.stdout, rerun.stderr)
+	}
+	if rerun.stdout != workbook.stdout {
+		t.Fatal("the same fill issued twice produced different bytes; the fill is not deterministic")
+	}
+}
+
 // workbookSheetText reads the sheet part out of a workbook the CLI wrote to
 // stdout. It reads the produced bytes, not the renderer's internals.
 func workbookSheetText(t *testing.T, archive []byte) string {
