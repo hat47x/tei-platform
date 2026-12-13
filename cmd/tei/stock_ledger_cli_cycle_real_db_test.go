@@ -949,6 +949,44 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the reorder point screen's rows are %v", reorderRows)
 	}
 	reorderServer.stop()
+
+	// The relation as a whole: the warehouse's SKU uniqueness is a
+	// relation-unique rule, and the generated application answers it from the
+	// rows of the one declared read. The reader's coverage was qualified at
+	// generation and re-checked in the read transaction, so the answer is not
+	// taken from a page of rows.
+	relation := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "relation"), "example.com/stockcycle",
+		"stock.warehouse.stock.sku_unique", "stock.stock_item.on_hand_non_negative")
+	relationServer := startGeneratedServer(t, relation.binary, dsn)
+	var relationBody struct {
+		Coverage string            `json:"coverage"`
+		Why      string            `json:"why"`
+		Answers  map[string]string `json:"answers"`
+		Reasons  map[string]string `json:"reasons"`
+	}
+	rawRelation := relationServer.get(t, "/relations?warehouse_id=1")
+	if err := json.Unmarshal([]byte(rawRelation), &relationBody); err != nil {
+		t.Fatalf("/relations did not answer JSON: %v (%s)", err, rawRelation)
+	}
+	if relationBody.Coverage != "complete" {
+		t.Fatalf("the relation read is %q, expected complete: %s", relationBody.Coverage, relationBody.Why)
+	}
+	// The Seed holds one SKU per warehouse, so no two rows share the key.
+	if got := relationBody.Answers["stock.warehouse.stock.sku_unique"]; got != "satisfied" {
+		t.Fatalf("sku_unique=%q, expected satisfied", got)
+	}
+	if len(relationBody.Reasons) != 0 {
+		t.Fatalf("a decided relation answer carries reasons: %v", relationBody.Reasons)
+	}
+	// The screen carries the relation answer as its own row and cell.
+	relationPage := relationServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(relationPage, "Rules about the relation as a whole") {
+		t.Fatalf("the screen has no relation section:\n%s", relationPage)
+	}
+	if !strings.Contains(relationPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-satisfied">satisfied</td>`) {
+		t.Fatalf("the screen does not show the relation answer in its own cell:\n%s", relationPage)
+	}
+	relationServer.stop()
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
@@ -1091,14 +1129,24 @@ func generateTarget(t *testing.T, cli, workspace, out, module string, rules ...s
 	var report struct {
 		OK     bool `json:"ok"`
 		Result struct {
-			BinaryPath string `json:"binaryPath"`
-			Rules      []struct {
+			BinaryPath   string `json:"binaryPath"`
+			SkippedRules []struct {
+				ID     string `json:"id"`
+				Reason string `json:"reason"`
+			} `json:"skippedRules"`
+			Rules []struct {
 				ID string `json:"id"`
 			} `json:"rules"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
 		t.Fatalf("target did not answer JSON: %v (%s)", err, got.stdout)
+	}
+	if len(report.Result.SkippedRules) != 0 {
+		// Every acceptance generation names its rules. A named rule that cannot
+		// be lowered is an error; a reported skip means the selection did not
+		// honour the naming.
+		t.Fatalf("a generation that names its rules reported skipped rules: %+v", report.Result.SkippedRules)
 	}
 	if !report.OK || report.Result.BinaryPath == "" {
 		t.Fatalf("target built no binary: %s", got.stdout)
