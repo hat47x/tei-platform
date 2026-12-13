@@ -519,27 +519,71 @@ func (w *Workspace) lowerAttribute(f Form, dataID string) (semantic.Attribute, [
 		id = full
 	}
 	attr := semantic.Attribute{ID: core.CanonicalID(id), Symbol: sym, TypeRef: core.CanonicalID(typeRef)}
-	for _, a := range d.args[2:] {
-		switch a.Text {
+	modStart := 2
+	if len(d.args) >= 3 && d.args[1].Text == "type" {
+		modStart = 3
+	}
+	var diags []Diagnostic
+	for i := modStart; i < len(d.args); i++ {
+		switch d.args[i].Text {
 		case "type":
 			continue
 		case "required":
 			attr.Required = true
-		}
-	}
-	if len(d.args) >= 3 && d.args[1].Text != "type" {
-		for _, a := range d.args[2:] {
-			if a.Text == "required" {
-				attr.Required = true
+		case "immutable":
+			attr.Immutable = true
+		case "description", "display", "value":
+			if i+1 >= len(d.args) || d.args[i+1].Kind != FormString {
+				diags = append(diags, errAt(d.args[i], "E_ATTRIBUTE_MODIFIER", "%s takes a quoted string", d.args[i].Text))
+				i++
+				continue
 			}
+			text := d.args[i+1].Text
+			switch d.args[i].Text {
+			case "description":
+				attr.Description = text
+			case "display":
+				attr.Display = text
+			case "value":
+				v := text
+				attr.Value = &v
+			}
+			i++
+		case "max-length":
+			if i+1 >= len(d.args) {
+				diags = append(diags, errAt(d.args[i], "E_MAX_LENGTH", "max-length takes a whole number"))
+				continue
+			}
+			n, err := atoiStrict(d.args[i+1].Text)
+			if err != nil || n < 1 {
+				diags = append(diags, errAt(d.args[i+1], "E_MAX_LENGTH", "max-length must be a positive whole number, not %q", d.args[i+1].Text))
+				i++
+				continue
+			}
+			attr.MaxLength = &n
+			i++
+		case "role":
+			if i+1 >= len(d.args) || d.args[i+1].Kind != FormSymbol {
+				diags = append(diags, errAt(d.args[i], "E_ATTRIBUTE_MODIFIER", "role takes a name"))
+				i++
+				continue
+			}
+			attr.Role = d.args[i+1].Text
+			i++
+		default:
+			diags = append(diags, errAt(d.args[i], "E_ATTRIBUTE_MODIFIER", "unknown attribute option %q", d.args[i].Text))
 		}
 	}
 	if ml, ok := d.key("max-length"); ok && len(ml.values) == 1 {
 		n, err := atoiStrict(ml.values[0].Text)
-		if err != nil {
-			return semantic.Attribute{}, []Diagnostic{errAt(ml.form, "E_MAX_LENGTH", "max-length takes a whole number")}
+		if err != nil || n < 1 {
+			diags = append(diags, errAt(ml.form, "E_MAX_LENGTH", "max-length takes a positive whole number"))
+		} else {
+			attr.MaxLength = &n
 		}
-		attr.MaxLength = &n
+	}
+	if len(diags) > 0 {
+		return semantic.Attribute{}, diags
 	}
 	return attr, nil
 }

@@ -2,6 +2,7 @@ package dslsurface
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"tei/internal/semantic"
@@ -72,17 +73,26 @@ func projectAttribute(data semantic.Data, attr semantic.Attribute) (string, erro
 		return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_ATTRIBUTE", Message: fmt.Sprintf("attribute %s would be written as %s; its identity would change", attr.ID, want)}}}
 	}
 	line := fmt.Sprintf("attribute %s type %s", attr.Symbol, attr.TypeRef)
+	if attr.Description != "" {
+		line += " description " + strconv.Quote(attr.Description)
+	}
+	if attr.Display != "" {
+		line += " display " + strconv.Quote(attr.Display)
+	}
+	if attr.Value != nil {
+		line += " value " + strconv.Quote(*attr.Value)
+	}
 	if attr.Required {
 		line += " required"
 	}
-	if attr.MaxLength != nil {
-		line += fmt.Sprintf(" max-length %d", *attr.MaxLength)
-	}
 	if attr.Immutable {
-		return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_ATTRIBUTE", Message: fmt.Sprintf("attribute %s is immutable; the native writer does not state it", attr.ID)}}}
+		line += " immutable"
 	}
 	if attr.Role != "" {
-		return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_ATTRIBUTE", Message: fmt.Sprintf("attribute %s has a role the native writer does not state", attr.ID)}}}
+		line += " role " + attr.Role
+	}
+	if attr.MaxLength != nil {
+		line += fmt.Sprintf(" max-length %d", *attr.MaxLength)
 	}
 	return line, nil
 }
