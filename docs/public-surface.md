@@ -33,6 +33,8 @@ go build -o tei ./cmd/tei
 
 台帳の名前空間＋動詞の綴りもargvで受け付けます。`tei plugin lock` は `tei plugin-lock`、`tei database introspect` は `tei db-introspect` と同じコマンドです。台帳・help・補完・履歴の正本は平坦な名前のままで、名前空間だけを打って `-h` を付けると（`tei plugin -h`）その名前空間の一覧になります。
 
+`tei shell -script <file>` は、`tei` のコマンドを並べた各行を同じバイナリで実行し、`-workspace`／`-application` を宣言が受理するコマンドへ補った上で、実行した行を `-history` に再生可能なscriptとして書き出します（#6920のbatch reference。session server・読込みキャッシュ・対話clientは未実装）。
+
 終了コードはLinuxの慣行に合わせます。0は成功、1は実行できたが答えが否定（不成立・対象なし・staleなど）または実行時失敗、2は呼出し側のargv・入力・workspaceが使えない、3は定期検査がnot currentです。失敗時の `error.code` と終了コードの対応は `tei command-catalog` の `exitCodes` に一覧があります。
 
 `tei -h` と `tei help` は全体のヘルプを標準出力へ出して終了コード0を返します（[#6612](https://github.com/hat47x/tei-platform/issues/6612)）。新しい作業領域を作る場合は `tei init -h` を参照してください。

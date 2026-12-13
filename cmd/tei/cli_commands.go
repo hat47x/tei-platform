@@ -98,6 +98,7 @@ var acceptedCommands = []string{
 	"self-build",
 	"settings-sheets",
 	"messages",
+	"shell",
 	"solution-release-graph",
 	"source-index",
 	"three-element",
