@@ -458,6 +458,19 @@ tei target -workspace ./workspace -out ./generated-go -plan
 
 初回は `plan.previous` が false で、全部材が最初の公開になります。二回目以降は `diff` の `added`・`removed`・`changed`・`kept` に全パスが一度ずつ並びます。`plan.stages` は `workspace-read`・`rule-lowering`・`record-and-manifest`・`publication-diff` が `done`、`build` と `execution-verification` が `not-run` です。公開済みの部材を人が編集していれば、`-replace` を付けない公開と同じ理由で止まります（`TARGET_PUBLISH_FAILED`）。**計画は予約ではなく、計画と公開の間に別の書き手がディレクトリを変えられます。**
 
+### Workspaceの例で実行結果を検証する
+
+`-verify-examples` は、`-build` で作った実行物に **Workspace 自身の例の表**（`*.tei.md` の例）が述べる記録を問い、表が期待する答えと比べます。期待は生成物から読み返さず、設計文書に先に書いたものです。
+
+```bash
+tei target -workspace ./workspace -out ./generated-go \
+  -module example.com/app -build -verify-examples
+```
+
+- 1ケース = 例の表の1行。行のセルの値が記録になり、その行について表が期待する答えと照合します。
+- 表に列の無い属性は「読んでいない値」、空のセルは「値を持たない記録」、`not-fetched` の語は「読んでいない値」として扱います（規則例を読む既存の意味と同じ）。
+- この実行が下げていない規則（例: 関係全体の規則）や、全行について述べる期待は `notChecked` に理由付きで並びます。**notChecked は一致ではありません。**
+- 一つでも不一致なら終了コード1・`TARGET_EXAMPLES_FAILED` で止まり、その生成物は公開しません。結果の `examples` にケースごとの期待・実際・一致を残します。
 ### 既存ホストのディレクトリへ配置する
 
 生成物を、既に自分のファイルを持つホスト（既存プロジェクト）のディレクトリへ置くときは `-place` を使います。

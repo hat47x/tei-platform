@@ -12,6 +12,7 @@ import (
 	"tei/internal/codegen/buildclosure"
 	"tei/internal/codegen/record"
 	"tei/internal/targetgen"
+	"tei/internal/workspace"
 )
 
 // targetCommand is the name this CLI dispatches the Target Generator under.
@@ -53,6 +54,10 @@ type targetCLIArgs struct {
 	// requireClosure refuses a build whose dependency closure could not be
 	// recorded. It requires -build: a closure is what a build observed.
 	requireClosure bool
+	// verifyExamples asks the built executable the Workspace's own example
+	// records and compares the answers with the expectations those tables
+	// state. It requires -build.
+	verifyExamples bool
 }
 
 // stringList collects a repeatable flag.
@@ -83,6 +88,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.plan, "plan", false, "report what this generation would write and how the published generation would change; writes and builds nothing")
 	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
 	fs.BoolVar(&args.requireClosure, "require-closure", false, "refuse the build unless its dependency closure is recorded; requires -build")
+	fs.BoolVar(&args.verifyExamples, "verify-examples", false, "ask the built application the Workspace's example records and compare with the answers the examples state; requires -build")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
 	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
@@ -122,6 +128,9 @@ type targetResult struct {
 	// Reader names the declared reader this application reads rows with, when
 	// one was chosen. It is empty when the application reads a record instead.
 	Reader string `json:"reader,omitempty"`
+	// Examples is the example verification, when -verify-examples was given.
+	// Its records and expected answers come from the Workspace's own tables.
+	Examples *targetExampleReport `json:"examples,omitempty"`
 	// ClosureStatus says whether the dependency closure was recorded: "recorded"
 	// when -build observed it, "not-recorded" when the build could not (a
 	// generated reader needs an external module), and "not-built" when nothing
@@ -229,6 +238,17 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			return resultInvalidArgument(out, targetCommand, "-require-closure is available for -target go only: the C bundle is not built here")
 		}
 	}
+	if cli.verifyExamples {
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-verify-examples requires -build")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-verify-examples is available for -target go only")
+		}
+		if strings.TrimSpace(cli.verify) != "" {
+			return resultInvalidArgument(out, targetCommand, "-verify-examples cannot be combined with -verify: both ask the executable, from different expectations")
+		}
+	}
 	if cli.plan {
 		// A plan is the read-only half of the generation: it must not be
 		// combined with the steps that produce or ask an executable, because
@@ -333,6 +353,51 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		binary = built.Binary
 		goMod, goSum = built.GoMod, built.GoSum
 	}
+	var examples *targetExampleReport
+	if cli.verifyExamples {
+		// The example tables are the Workspace's own independent expectations:
+		// the executable is asked the records the tables state, and the answers
+		// are compared with what the tables expect. A generation whose answers
+		// disagree is not published.
+		loaded, err := workspace.Load(cli.workspace)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
+		}
+		parent := filepath.Dir(filepath.Clean(cli.out))
+		verified, notChecked, err := verifyExamplesWithBuiltApplication(parent, binary, loaded, app.Rules)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeTargetExamplesFailed, err), 1)
+		}
+		report := targetExampleReport{
+			Cases:       verified.Cases,
+			Agreeing:    verified.Agreeing,
+			NotAgreeing: verified.NotAgreeing,
+			NotChecked:  notChecked,
+			Boundary:    targetExamplesBoundary,
+		}
+		examples = &report
+		if !verified.Passed() {
+			result := targetResult{
+				Workspace: cli.workspace,
+				Rules:     targetRuleResults(app.Rules),
+				Reader:    targetReaderID(app.Reader),
+				Warnings:  app.Warnings,
+				Examples:  examples,
+				Boundary:  targetExamplesFailedBoundary,
+			}
+			envelope := cliResultEnvelope{
+				SchemaVersion: resultSchemaVersion(targetCommand),
+				Mode:          "generate",
+				Result:        result,
+				Error: &cliFailure{
+					Code: resultCodeTargetExamplesFailed,
+					Message: fmt.Sprintf("the built application did not answer the Workspace's examples: %d of %d example rows did not agree",
+						verified.NotAgreeing, len(verified.Cases)),
+				},
+			}
+			return emitResult(out, envelope, 1)
+		}
+	}
 	var verification *targetVerificationReport
 	if strings.TrimSpace(cli.verify) != "" {
 		// The executable is asked before the generation is published: an
@@ -409,7 +474,8 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		ClosureStatus: closureStatus,
 		Warnings:      app.Warnings,
 		Verification:  verification,
-		Boundary:      targetPlacementResultBoundary(cli.place),
+		Examples:      examples,
+		Boundary:      targetResultBoundary(cli.place, cli.verifyExamples),
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
 }
