@@ -318,6 +318,14 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 - 削除を、依存関係の検査なしに提供した場合は停止する。
 - 画面の項目・配置を、操作面の外（実行先の設定）へ意味として持ち込んだ場合は停止する。
 
+### 7.1 操作面と実行可否の境界（2026-12-13・#8365）
+
+操作面（`operations.DeriveOperationSurface`）は、**表示と識別**にだけ使う。具体的には、呼び手が名指した operation ID から、その操作の種別・binding・origin を解決するために読む。これは「この画面に何が出ていたか」を実行側でも同じ identity にするための読みであり、権限判断ではない。
+
+実行可否は操作面以外が決める。順に、Workspace allowlist、実行サービスの合成（未合成なら `EXECUTION_UNSERVICEABLE`）、derived operation の binding 解決（未解決なら `OPERATION_UNBOUND`）、効果・ガード（digest 照合など）、Grant が判断する。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
+
+この境界は、入口の試験 `internal/studiohost/derived_operation_run_test.go` が固定する。Surface が出さなかった operation は `OPERATION_NOT_DERIVED`、read は `OPERATION_NOT_WRITE`、binding 未解決の write は `OPERATION_UNBOUND` として理由を区別し、いずれも実行サービスへ到達しないことを確かめる。refactor はこの記録の上で再判断し、本Issueでは行わない。
+
 ## 8. 効果と撤回
 
 - 効果: データ定義から、一覧・参照・登録・更新までの最短経路が、画面の実装なしに成立する。初回の業務モデル変更（#1161）と First Value UX（#1168）の測定で使える土台になる。
