@@ -268,6 +268,29 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 }
 
+// operatorRowsReason states why an operator's rule reads every row: the
+// input declaration (of each row) plus the answer it settles on a counterexample
+// or witness.
+func operatorRowsReason(op semantic.Operator) string {
+	each := false
+	for _, in := range op.Inputs {
+		if in.OfEachRow {
+			each = true
+			break
+		}
+	}
+	switch {
+	case !each:
+		return "per-record"
+	case op.RefutesOnSomeRows:
+		return "refutes-on-some-rows"
+	case op.ConfirmsOnSomeRows:
+		return "confirms-on-some-rows"
+	default:
+		return "every-row"
+	}
+}
+
 func (s *Shell) typeChain(typ semantic.Type) string {
 	return s.typeRefChain(string(typ.ID))
 }
@@ -459,6 +482,7 @@ func (s *Shell) show(what string) (ShellExit, error) {
 				fmt.Fprintf(s.Out, "  input %d name=%s type=%s of-each-row=%t absent-as=%s\n",
 					i+1, in.Name, in.Type, in.OfEachRow, in.AbsentAs)
 			}
+			fmt.Fprintf(s.Out, "  rows-reason %s\n", operatorRowsReason(op))
 		}
 		return ShellOK, nil
 	case "implementations":
