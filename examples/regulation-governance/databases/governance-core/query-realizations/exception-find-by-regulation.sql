@@ -28,9 +28,10 @@ SELECT
      AND (e.revoked_on IS NULL
           OR (e.revoked_on >= e.approved_on AND e.revoked_on > CAST(:as_of AS date)))
      AND e.approved_on <= CAST(:as_of AS date)) AS exception_granted,
-    CASE WHEN e.valid_from IS NULL OR e.valid_to IS NULL THEN NULL
-         ELSE CAST(:as_of AS date) BETWEEN e.valid_from AND e.valid_to
-    END AS exception_in_period,
+    -- The two declared date rules form a conjunction. A known false
+    -- boundary refutes the period even when the other boundary is NULL.
+    (e.valid_from <= CAST(:as_of AS date)
+     AND CAST(:as_of AS date) <= e.valid_to) AS exception_in_period,
     (e.scope_ref = :scope_ref) AS exception_scope_matches,
     (c.target_kind = :subject_kind) AS subject_kind_matches,
     (c.org_unit = '*' OR c.org_unit = :org_unit) AS org_unit_matches,

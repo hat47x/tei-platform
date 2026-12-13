@@ -489,3 +489,28 @@ func TestEvaluateAndPreflightRefuseAnUnstatedRequester(t *testing.T) {
 	}
 	t.Fatalf("unstated requester was not refused: %+v", preflight.Checks)
 }
+
+// The two independent period comparisons use conjunction, not a blanket
+// missing-boundary guard. These expectations describe the period fact only.
+func TestExceptionPeriodRetainsAKnownRefutation(t *testing.T) {
+	for _, tc := range []struct {
+		name, from, to, asOf, want string
+	}{
+		{"inside", "2026-04-01", "2026-06-30", "2026-05-01", "true"},
+		{"start", "2026-04-01", "2026-06-30", "2026-04-01", "true"},
+		{"end", "2026-04-01", "2026-06-30", "2026-06-30", "true"},
+		{"before-known-start", "2026-04-01", "", "2026-03-31", "false"},
+		{"after-known-end", "", "2026-06-30", "2026-07-01", "false"},
+		{"missing-end", "2026-04-01", "", "2026-04-01", "unknown"},
+		{"missing-start", "", "2026-06-30", "2026-06-30", "unknown"},
+		{"both-missing", "", "", "2026-05-01", "unknown"},
+		{"missing-evaluation", "2026-04-01", "2026-06-30", "", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := exceptionInPeriod(Exception{ID: "EX-PERIOD", ValidFrom: tc.from, ValidTo: tc.to}, tc.asOf)
+			if got.Value != tc.want || got.Reason == "" {
+				t.Fatalf("period = %+v, want %s and a reason", got, tc.want)
+			}
+		})
+	}
+}
