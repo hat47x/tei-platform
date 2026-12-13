@@ -321,6 +321,9 @@ func commandSystemCatalog() cliCommandSystem {
 			entry.ArgumentType = cloneStringMap(declaration.ArgumentType)
 			entry.ArgumentDefaults = cloneStringMap(declaration.ArgumentDefaults)
 		}
+		if rows, ok := commandArgumentConstraints[name]; ok {
+			entry.ArgumentConstraints = cloneArgumentConstraints(rows)
+		}
 		entry.Subcommands = commandSystemSubcommands(name, records)
 		entries = append(entries, entry)
 	}
@@ -393,6 +396,9 @@ func commandSystemSubcommands(parent string, records map[string]cliCommandRecord
 			sub.ArgumentDefaults = cloneStringMap(record.ArgumentDefaults)
 			sub.RepeatableFlags = append([]string(nil), record.RepeatableFlags...)
 			sub.WriteFlags = append([]string(nil), record.WriteFlags...)
+			if rows, ok := commandArgumentConstraints[parent+" "+name]; ok {
+				sub.ArgumentConstraints = cloneArgumentConstraints(rows)
+			}
 			out = append(out, sub)
 		}
 		return out

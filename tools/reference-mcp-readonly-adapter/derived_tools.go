@@ -1,0 +1,156 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"tei/internal/cliops"
+)
+
+// loadServedTools reads the CLI command catalogue and returns the tool list the
+// server advertises: the static templates with schemas derived from the
+// catalogue. It verifies both the static definitions and the derived ones
+// against the catalogue, so a disagreement stops startup before a client sees
+// either list.
+func loadServedTools(path string) ([]tool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	catalog, err := cliops.DecodeReader(file)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if err := verifyToolsAgainstCatalog(toolList(), catalog); err != nil {
+		return nil, err
+	}
+	derived, err := toolListFromCatalog(catalog)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyToolsAgainstCatalog(derived, catalog); err != nil {
+		return nil, err
+	}
+	return derived, nil
+}
+
+// mcpToolArgumentProjection names the CLI flags each tool exposes as
+// input-schema properties, in the order a reader should see them. The
+// projection is declared because the two surfaces intentionally expose
+// different subsets: the fixed Workspace is never an argument, and `validate`
+// exposes none. Everything else about the schema (type, required, enum,
+// minimum, maximum) is derived from the command catalogue (P0-2/C5, #3420).
+var mcpToolArgumentProjection = map[string][]string{
+	"tei_model_catalog":  {"namespace"},
+	"tei_model_locate":   {"subject-kind", "subject-id", "limit"},
+	"tei_model_overview": {"limit"},
+	"tei_inspect":        {"subject-kind", "subject-id"},
+	"tei_trace": {
+		"scope", "subject-kind", "subject-id", "direction", "mode",
+		"offset", "limit", "expected-fingerprint",
+	},
+	"tei_validate": {},
+}
+
+// mcpArgumentForFlag turns a CLI flag into the camelCase property name the
+// adapter advertises: subject-kind -> subjectKind. It is the inverse of
+// catalogCLIFlagForArgument, which the startup check already applies.
+func mcpArgumentForFlag(flag string) string {
+	parts := strings.Split(flag, "-")
+	var out strings.Builder
+	for index, part := range parts {
+		if part == "" {
+			continue
+		}
+		if index == 0 {
+			out.WriteString(part)
+			continue
+		}
+		out.WriteString(strings.ToUpper(part[:1]))
+		out.WriteString(part[1:])
+	}
+	return out.String()
+}
+
+// deriveToolInputSchema builds one tool's input schema from the command
+// catalogue. It fails closed: a tool it cannot map, or a projected flag the
+// catalogue does not list for that command, is an error rather than a silently
+// narrower or wider schema.
+func deriveToolInputSchema(toolName string, catalog cliops.Catalog) (map[string]any, error) {
+	command, ok := mcpToolCLICommand[toolName]
+	if !ok {
+		return nil, fmt.Errorf("tool %q has no CLI command mapping", toolName)
+	}
+	projection, ok := mcpToolArgumentProjection[toolName]
+	if !ok {
+		return nil, fmt.Errorf("tool %q has no argument projection", toolName)
+	}
+	entry, found := cliops.LookupCommand(catalog, command)
+	if !found {
+		return nil, fmt.Errorf("tool %q maps to %q, which the command catalogue does not list", toolName, command)
+	}
+	properties := map[string]any{}
+	var required []string
+	for _, flag := range projection {
+		if !stringSetContains(entry.RequiredFlags, flag) && !stringSetContains(entry.OptionalFlags, flag) {
+			return nil, fmt.Errorf("tool %q projects -%s, but `tei %s` does not read it", toolName, flag, command)
+		}
+		property := map[string]any{"type": "string"}
+		if constraint, ok := entry.ArgumentConstraints[flag]; ok {
+			if constraint.Type != "" {
+				property["type"] = constraint.Type
+			}
+			if constraint.Minimum != nil {
+				property["minimum"] = *constraint.Minimum
+			}
+			if constraint.Maximum != nil {
+				property["maximum"] = *constraint.Maximum
+			}
+		} else if argumentType := entry.ArgumentType[flag]; argumentType != "" {
+			property["type"] = argumentType
+		}
+		if values := entry.ArgumentValues[flag]; len(values) > 0 {
+			property["enum"] = append([]string(nil), values...)
+		}
+		properties[mcpArgumentForFlag(flag)] = property
+		if stringSetContains(entry.RequiredFlags, flag) {
+			required = append(required, mcpArgumentForFlag(flag))
+		}
+	}
+	schema := map[string]any{"type": "object", "properties": properties}
+	if len(required) > 0 {
+		// Keep the catalogue's required order: it is the order the CLI prose
+		// lists, and a caller that reads the array sees one stable order.
+		schema["required"] = required
+	}
+	return schema, nil
+}
+
+// toolListFromCatalog replaces the hand-written template schemas with schemas
+// derived from the catalogue. The description and name stay declared; the
+// contract a client reads (properties, required, enums, bounds) comes from the
+// CLI's single declaration.
+func toolListFromCatalog(catalog cliops.Catalog) ([]tool, error) {
+	templates := toolList()
+	out := make([]tool, 0, len(templates))
+	for _, template := range templates {
+		schema, err := deriveToolInputSchema(template.Name, catalog)
+		if err != nil {
+			return nil, err
+		}
+		template.InputSchema = schema
+		out = append(out, template)
+	}
+	return out, nil
+}
+
+func stringSetContains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
