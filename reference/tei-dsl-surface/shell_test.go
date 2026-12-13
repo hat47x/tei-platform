@@ -356,6 +356,31 @@ func TestShellDigestNamesItsTarget(t *testing.T) {
 	}
 }
 
+func TestShellDigestRowsTracksLoadedRows(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":digest rows"); err != nil {
+		t.Fatalf("digest rows: %v", err)
+	}
+	empty := out.String()
+	if !strings.Contains(empty, "target=rows") {
+		t.Fatalf("out = %s", empty)
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	sh.Rows = rows
+	out.Reset()
+	if _, err := sh.Execute(":digest rows"); err != nil {
+		t.Fatalf("digest rows: %v", err)
+	}
+	if out.String() == empty {
+		t.Fatalf("rows digest did not move: %q", empty)
+	}
+}
+
 func TestShellDigestRefusesAnUnknownTarget(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
