@@ -1,25 +1,48 @@
 package main
 
-// Envelope-only declarations for the unadvertised commands whose envelope
-// answer is declared before their full grammar migration. They live outside
-// cli_command_decl.go so the catalogue parsers (repository-plan-check's
-// status coverage check reads every Name: in the declaration file) do not treat
-// them as advertised catalogue commands.
+// Declarations for the unadvertised commands whose envelope answer and grammar
+// are declared here. They live outside cli_command_decl.go so the catalogue
+// parsers (repository-plan-check's status coverage check reads every Name: in
+// the declaration file) do not treat them as advertised catalogue commands.
+//
+// The flags are the ones their own FlagSet accepts; P0-6 added the target
+// verification flags and this convergence declares them so the command
+// catalogue, `commands -all` and completion expose the same grammar the
+// command parses.
 
 var (
 	TargetEnvelopeDecl = cliCommandDecl{
-		Name:           "target",
-		ResultEnvelope: true,
+		Name:                    "target",
+		Effect:                  "write",
+		Required:                []string{"-workspace", "-out (and -module with -build)"},
+		SelfParsedRequiredFlags: []string{"workspace", "out"},
+		SelfParsedOptionalFlags: []string{
+			"module", "rule", "build", "replace", "reader", "atomic", "no-checkout",
+			"verify", "plan", "place", "require-closure", "verify-examples",
+			"target", "source-inventory", "generator-lock",
+		},
+		RepeatableFlags: []string{"-rule"},
+		ResultEnvelope:  true,
 	}
 
 	TargetReadersEnvelopeDecl = cliCommandDecl{
-		Name:           "target-readers",
-		ResultEnvelope: true,
+		Name:                    "target-readers",
+		Effect:                  "read-only",
+		Required:                []string{"-workspace"},
+		SelfParsedRequiredFlags: []string{"workspace"},
+		ResultEnvelope:          true,
 	}
 
 	MigrationApplyEnvelopeDecl = cliCommandDecl{
-		Name:           "migration-apply",
-		ResultEnvelope: true,
+		Name:     "migration-apply",
+		Effect:   "write",
+		Required: []string{"-plan, or -workspace with -version; -confirm always names the database"},
+		SelfParsedOptionalFlags: []string{
+			"plan", "dsn", "apply", "allow-destructive", "confirm", "workspace",
+			"instance", "application", "alias", "version",
+		},
+		RepeatableFlags: []string{"-allow-destructive"},
+		ResultEnvelope:  true,
 	}
 
 	// dslCommandDecl is the typed surface of the P0-4 DSL reference command.
@@ -55,7 +78,7 @@ func allCommandDecls() []cliCommandDecl {
 }
 
 // envelopeAuxiliaryCommandDecls names the unadvertised commands whose envelope
-// answer is declared here; their full grammar migration is separate.
+// answer is declared here.
 func envelopeAuxiliaryCommandDecls() []cliCommandDecl {
 	return []cliCommandDecl{
 		TargetEnvelopeDecl,

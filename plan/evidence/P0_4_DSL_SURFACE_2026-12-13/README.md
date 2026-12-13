@@ -320,7 +320,7 @@ read-onlyコマンドである。
   `TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`がusage line掲載とcatalogue不在を固定。
   受理・Grant・Provider・Artifact・Stage1→Stage2へは接続しない。
 - catalogue掲載・`.dsl`の製品Source化・`per`運搬・Data表拡張の選択肢と受入条件は
-  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)
+  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)
   に判断材料として整理した（採用ではない）。
 
 ### 2.13 別Domainでの表現
@@ -539,7 +539,7 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
 - 独立Expected・Scenario: #2514 / #1180。
 - 製品CLI入口・Workspace接続: #1251、#6105、セルフビルド#2831 / #4583。
 - 受入境界・catalogue・Source化・`per`運搬・Data表拡張の判断材料:
-  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)。
+  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)。
 - 統合面の状態一覧: [`ACCEPTANCE_CHECKLIST.md`](ACCEPTANCE_CHECKLIST.md)
   （PASS/UNVERIFIED/NOT RUN/OWNERを分離。名指す`Test...`は`TestEvidenceNamesReferencedTests`が実在検査）。
 
