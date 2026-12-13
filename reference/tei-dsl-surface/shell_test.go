@@ -2358,6 +2358,25 @@ func TestShellExamplesRulesFromTypedExpectations(t *testing.T) {
 	}
 }
 
+// Typed example tables loaded by the product loader also project back to
+// Markdown without losing their rows.
+func TestProjectExamplesFromProductWorkspace(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	md, err := ProjectExamples(w, w.Examples)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if !strings.Contains(md, "<!-- tei: example of cases.order_line -->") || !strings.Contains(md, "satisfied") {
+		t.Fatalf("projected examples lost the table or answers:\n%s", md)
+	}
+	if tables, err := ReadExamples(md); err != nil || len(tables) != 2 {
+		t.Fatalf("re-read tables=%d err=%v", len(tables), err)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
