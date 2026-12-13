@@ -2471,6 +2471,29 @@ func TestShellWorkspaceRoleTableShape(t *testing.T) {
 	}
 }
 
+// The product-loaded role table is also the table :show roles prints.
+func TestShellWorkspaceRolesView(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show roles"); err != nil {
+		t.Fatalf("show roles: %v", err)
+	}
+	for _, want := range []string{
+		"cases.order_line.quantity_positive\trule\tkind:positive",
+		"cases.order_line\trule-subject\tby:cases.order_line.quantity_positive",
+		"cases.order_line\texample\trule:cases.order_line.quantity_positive",
+		"role-count total 4",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
