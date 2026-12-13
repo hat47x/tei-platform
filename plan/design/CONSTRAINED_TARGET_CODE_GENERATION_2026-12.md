@@ -233,7 +233,7 @@ ROS 2のノードは、購読したメッセージから規則を呼ぶ。参照
 
 **required-if の配信も済んだ**（#8327）: required-if の検査は `tei_presence_read_fn`（**三つ目のreader形**）を取るため、**presence wrapper**（`ros2_presence_adapter`）がメッセージの二つのフィールドを在り方の読み取りに適応させる。在り方の読み取りは値を運ばないため、**変換が失敗することはない**——すべての答えは `TEI_OK` に状態を伴うだけ（date wrapperの変換失敗 `TEI_INVALID_READING` との本質的な違い）。共有のpresence表9ケースをノード経由で照合し、未決定の理由が**about で引き金か required かを正しく名指す**ことも確かめた。束縛は合成であり、required-if を運ぶ出荷Workspaceはまだ無い。
 
-**関係規則（relation-unique・no-overlap）の配信も済んだ**（#8650）。関係規則の検査は `tei_unique_relation_read_fn` / `tei_overlap_read_fn`（行を一つずつ渡し、最後に coverage を返すreader）を取る。値規則の配信は「一つのメッセージが一つの完全な読み取り」に立っていたが、**関係は複数のメッセージに跨る**ため、**relation wrapper**（`ros2_relation_adapter`）が別の部品として入る。三つの決定をwrapperの冒頭に書いた:
+**関係規則（relation-unique・no-overlap）の配信も済んだ**（#8650）。関係規則の検査は `tei_unique_relation_read_fn` / `tei_overlap_read_fn`（行を一つずつ渡し、最後に coverage を返すreader）を取る。値規則の配信は「一つのメッセージが一つの完全な読み取り」に立っていたが、**関係は複数のメッセージに跨る**ため、**relation wrapper** が別の部品として入る。**規則の種類ごとに分けた二つのwrapper**（`ros2_overlap_adapter` と `ros2_unique_adapter`）である——単一の種類だけを運ぶ束縛は相手の種類のreader型を宣言しないため、一つにまとめたヘッダは単一種類の束縛に対してコンパイルできない（出荷例 rental-fleet を ESP32 へ通したときに実際に踏んだ）。三つの決定をwrapperの冒頭に書いた:
 
 1. **ノードが関係の完結を決める。** 購読は「この先に行があるか」を知らないので、ノードが `tei_ros2_relation_mark(complete)` で伝え、wrapper は**伝えられた coverage だけを報告する**。不完全な関係は標準部品が `relation-partially-read` の未決定へ落とす。
 2. **ノードが日番号を供給する。** no-overlap 標準部品は暦のテキストではなく day index（エポックからの日数、共有期待表と同じ約束）で動く。メッセージ自身の時刻表現からその index への変換は、メッセージの中身を知っているノードの仕事であり、wrapper は解析しない——**暦の規則の二つ目の正本を持たない**。
