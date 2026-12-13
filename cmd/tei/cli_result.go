@@ -179,7 +179,7 @@ func isResultEnvelopeCommand(command string) bool {
 	switch command {
 	case "workspace-files", "source-index", "requirements", "okf-bundle", "operations-manual",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan", "plugin-plan-recheck", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
+		"plugin-plan", "plugin-plan-recheck", "plugin-package-sign", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
 		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
 		"plugin-candidate-set",
