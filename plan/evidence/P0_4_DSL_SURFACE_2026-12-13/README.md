@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は207件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は208件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -99,11 +99,11 @@ DslCommand）も成功。試験名（`-v`で確認）:
   反例確定・部分読み・キー未読。
 - Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査、`:show mappings`、
   `data`／`types`（標準データ構造・属性型連鎖・underlying連鎖の表示）、`:show roles`の
-  role別`role-count`、`:show operators`（入力ごとの位置・of each row・absent as）、`:rows`
-  （セッションへの行集合読み込みと`count`/`coverage`/`absent`表示）、`:why`（規則subject/
-  operator/選択実装/scope/入力束縛）、`:decide-many`（複数ruleと最も重い終了コード）、
-  `:digest`の対象（namespace／roles／examples／rows／all／session）の明示、`:load`
-  （file-lowered Workspaceへの追加Source）、セッション（`Run`）とscript（`RunScript`）の差
+  role別`role-count`、`:show rules`の`rule-kind`集計、`:show operators`（入力ごとの位置・
+  of each row・absent as）、`:rows`（セッションへの行集合読み込みと`count`/`coverage`/`absent`
+  表示）、`:why`（規則subject/operator/選択実装/scope/入力束縛）、`:decide-many`（複数ruleと
+  最も重い終了コード）、`:digest`の対象（namespace／roles／examples／rows／all／session）の明示、
+  `:load`（file-lowered Workspaceへの追加Source）、セッション（`Run`）とscript（`RunScript`）の差
   （拒否時の継続／停止）。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
