@@ -15,6 +15,10 @@ operator governance.exception.people_differ:
   takes value: any
   takes other: any
 
+operator governance.exception.before_day:
+  takes value: date
+  takes cutoff: date
+
 rule governance.exception.valid_to_is_stated:
   governance.exception.valid_to is governance.exception.stated
 
@@ -35,6 +39,9 @@ rule governance.exception.approved_not_after_evaluated_on:
 
 rule governance.exception.revocation_not_before_approval:
   governance.exception.approved_on is not after governance.exception.revoked_on if present
+
+rule governance.exception.evaluated_before_revocation:
+  governance.exception.evaluated_on is governance.exception.before_day cutoff: governance.exception.revoked_on if present
 
 rule governance.exception.requester_differs_from_approver:
   governance.exception.requested_by is governance.exception.people_differ other: governance.exception.approved_by
@@ -138,6 +145,22 @@ rule governance.regulation.effective_from_not_after_effective_to:
 | 2026-03-15 | 2026-03-15 | satisfied |
 | 2026-03-15 | 2026-03-01 | not-satisfied |
 | 2026-03-15 |  | satisfied |
+
+## 評価時点は取消日より前である
+
+取消日当日から承認は無効となる。取消日がないことを確認できた場合は、
+この規則は成立する。取消日が未取得なら判定不能であり、未取消とはみなさない。
+この規則単体の成立は、他の承認条件や期間の成立を保証しない。
+
+<!-- tei: example of governance.exception -->
+| evaluatedOn | revokedOn | governance.exception.evaluated_before_revocation |
+| --- | --- | --- |
+| 2026-10-31 | 2026-11-01 | satisfied |
+| 2026-11-01 | 2026-11-01 | not-satisfied |
+| 2026-11-02 | 2026-11-01 | not-satisfied |
+| 2026-11-01 |  | satisfied |
+| 2026-11-01 | not-fetched | undecided |
+| not-fetched | 2026-11-01 | undecided |
 
 ## 申請者と承認者は別人である
 

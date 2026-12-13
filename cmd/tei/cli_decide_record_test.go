@@ -212,6 +212,9 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 		unread                         bool
 	}{
 		{"revocation-before-approval", "2026-03-14", "control-required", "matched", false},
+		{"revocation-day", "2026-05-01", "control-required", "matched", false},
+		{"after-revocation", "2026-04-30", "control-required", "matched", false},
+		{"before-revocation", "2026-05-02", "exception-covers", "matched", false},
 		{"unread-revocation", "", "", "undecided", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

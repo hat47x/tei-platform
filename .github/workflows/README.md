@@ -51,7 +51,7 @@
 | [`tei-first-web-two-unit-e1-ci.yml`](tei-first-web-two-unit-e1-ci.yml) | TEI Browser・API二成果物の局所E1検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-frozen-world-api-e1-ci.yml`](tei-frozen-world-api-e1-ci.yml) | TEI 固定Worldを使うBrowser/APIの設計時依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-go-builder-windows-qualification.yml`](tei-go-builder-windows-qualification.yml) | TEI Go builder Windows 実機検証 | `pull_request`, `push`, `workflow_dispatch` | はい |
-| [`tei-graph-declarations-postgres-ci.yml`](tei-graph-declarations-postgres-ci.yml) | TEI 図の宣言を実 PostgreSQL の行から読む | `pull_request` | はい |
+| [`tei-graph-declarations-postgres-ci.yml`](tei-graph-declarations-postgres-ci.yml) | TEI 図の宣言を実 PostgreSQL の行から読む | `pull_request`, `push` | はい |
 | [`tei-graphview-renderer-bridge-ci.yml`](tei-graphview-renderer-bridge-ci.yml) | TEI 図法・配置の実レンダラ受入 | `pull_request` | はい |
 | [`tei-http-decision-characterization.yml`](tei-http-decision-characterization.yml) | HTTP Decision Graph 限定Node/Go Characterization | `pull_request`, `push` | はい |
 | [`tei-identity-link-postgres-ci.yml`](tei-identity-link-postgres-ci.yml) | TEI Identity Link 実PostgreSQL検証 | `pull_request`, `push` | はい |

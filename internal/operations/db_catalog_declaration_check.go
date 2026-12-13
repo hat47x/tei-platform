@@ -24,8 +24,10 @@ const (
 	DBCatalogCheckKindMismatch            = "kind-mismatch"
 	DBCatalogCheckNotRowset               = "not-a-rowset"
 	// DBCatalogCheckResultColumnMissing means the catalog's TABLE result text
-	// does not name a declared raw result column.
-	DBCatalogCheckResultColumnMissing   = "result-column-missing"
+	// or observed structured result names do not name a declared raw result column.
+	DBCatalogCheckResultColumnMissing = "result-column-missing"
+	// DBCatalogCheckResultColumnUnmapped names a known raw column without a mapping.
+	DBCatalogCheckResultColumnUnmapped  = "result-column-unmapped"
 	DBCatalogCheckDeclaredNotExecutable = "declared-not-executable"
 )
 
@@ -41,6 +43,8 @@ type DBCatalogRoutine struct {
 	ReturnsRowset  bool                     `json:"returnsRowset"`
 	InputSignature *DBCatalogInputSignature `json:"inputSignature,omitempty"`
 	OutputNames    []string                 `json:"outputNames,omitempty"`
+	// Nil is unobserved, not a known empty row shape.
+	CompositeResultColumns []string `json:"compositeResultColumns"`
 }
 
 // DBCatalogInputSignature carries names in physical input order (IN, INOUT,
@@ -192,9 +196,18 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 		check.Reasons = []string{"the catalog routine does not return a rowset, so it cannot answer the Query as a function"}
 		return
 	}
-	if len(routine.OutputNames) > 0 {
+	// A direct composite rowset exposes its physical attributes. A single
+	// OUT parameter of composite type may instead name the whole value.
+	outputNames := routine.OutputNames
+	outputSource := "output parameters"
+	compositeObserved := routine.CompositeResultColumns != nil
+	if compositeObserved {
+		outputNames = routine.CompositeResultColumns
+		outputSource = "composite result columns"
+	}
+	if compositeObserved || len(outputNames) > 0 {
 		// Empty output names are not invented from types or aliases.
-		for _, name := range routine.OutputNames {
+		for _, name := range outputNames {
 			if name == "" {
 				check.Status = DBCatalogCheckCurrent
 				check.Reasons = []string{"the catalog has unnamed outputs, so the declared result mapping was not fully checked; this is not a body or type match"}
@@ -204,7 +217,7 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 		var missing []string
 		for _, column := range check.DeclaredResultColumns {
 			found := false
-			for _, name := range routine.OutputNames {
+			for _, name := range outputNames {
 				if name == column {
 					found = true
 					break
@@ -214,9 +227,38 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 				missing = append(missing, column)
 			}
 		}
+		// The executable function renders SELECT * and its existing result
+		// mapper rejects unmapped columns. A complete catalog name list can
+		// reveal that mismatch without executing the routine.
+		var unmapped []string
+		for _, name := range outputNames {
+			found := false
+			for _, column := range check.DeclaredResultColumns {
+				if column == name {
+					found = true
+					break
+				}
+			}
+			if !found {
+				unmapped = append(unmapped, name)
+			}
+		}
 		if len(missing) > 0 {
 			check.Status = DBCatalogCheckResultColumnMissing
-			check.Reasons = []string{"the catalog output parameters do not name the declared raw columns " + strings.Join(missing, ", ")}
+			check.Reasons = []string{"the catalog " + outputSource + " do not name the declared raw columns " + strings.Join(missing, ", ")}
+			if len(unmapped) > 0 {
+				check.Reasons = append(check.Reasons, "observed raw result columns have no declared mapping: "+strings.Join(unmapped, ", "))
+			}
+			return
+		}
+		if len(unmapped) > 0 {
+			check.Status = DBCatalogCheckResultColumnUnmapped
+			check.Reasons = []string{"observed raw result columns have no declared mapping: " + strings.Join(unmapped, ", ")}
+			return
+		}
+		if compositeObserved {
+			check.Status = DBCatalogCheckCurrent
+			check.Reasons = []string{"the catalog names this routine with the declared kind, parameter names and composite result columns; this is not a body or type match"}
 			return
 		}
 	} else if missing, parseable := missingDeclaredResultColumns(check.DeclaredResultColumns, routine.Result); parseable && len(missing) > 0 {

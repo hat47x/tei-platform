@@ -321,3 +321,84 @@ func TestSelectedStrictDayComparisonPreservesReadingStates(t *testing.T) {
 		})
 	}
 }
+
+func TestConditionalStrictDayComparison(t *testing.T) {
+	contract := notBeforeContract()
+	contract.ID, contract.Symbol = "sales.before", "before"
+	contract.Inputs[1].Name = "cutoff"
+	rule := notBeforeRule()
+	rule.Operator = contract.ID
+	rule.Inputs[0].Name = "cutoff"
+	rule.Inputs[0].IfPresent = true
+	states := []string{"0001-01-01", "2026-11-01", "9999-12-31", none, unread}
+	for _, value := range states {
+		for _, cutoff := range states {
+			t.Run(value+"/"+cutoff, func(t *testing.T) {
+				calls := 0
+				impls, err := validationeval.ResolveImplementations(
+					[]validationeval.ImplementationSelection{{Operator: contract.ID, Implementation: "tei.day.before"}},
+					validationeval.BuiltinImplementations(), func(validationeval.ImplementationCall) { calls++ },
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source := &dateSource{dates: map[core.CanonicalID]validationeval.DateReading{
+					rule.Attribute:                 dateReading(value),
+					"sales.order_line.deadline_at": dateReading(cutoff),
+				}}
+				got, err := validationeval.Decide(rule, source, validationeval.Operators{
+					Declared: []semantic.Operator{contract}, Implementations: impls,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var want validationeval.Result
+				var reason validationeval.UndecidedReason
+				var about core.CanonicalID
+				wantCalls := 0
+				switch {
+				case cutoff == none:
+					want = validationeval.ResultSatisfied
+				case value == unread:
+					reason, about = validationeval.UndecidedValueNotFetched, rule.Attribute
+				case cutoff == unread:
+					reason, about = validationeval.UndecidedValueNotFetched, "sales.order_line.deadline_at"
+				case value == none:
+					reason, about = validationeval.UndecidedValueNull, rule.Attribute
+				default:
+					wantCalls = 1
+					want = validationeval.ResultNotSatisfied
+					if value < cutoff {
+						want = validationeval.ResultSatisfied
+					}
+				}
+				if got.Result != want || calls != wantCalls || len(source.calls) != 2 {
+					t.Fatalf("decision=%+v calls=%d reads=%v, want %q calls=%d and two reads", got, calls, source.calls, want, wantCalls)
+				}
+				if reason == "" {
+					if got.Undecided != nil {
+						t.Fatalf("unexpected undecided: %+v", got.Undecided)
+					}
+				} else if got.Undecided == nil || got.Undecided.Reason != reason || got.Undecided.Attribute != about {
+					t.Fatalf("undecided=%+v, want %s at %s", got.Undecided, reason, about)
+				}
+			})
+		}
+	}
+	// An unread subject must not hide a failure reading the conditional cutoff.
+	source := &dateSource{dates: map[core.CanonicalID]validationeval.DateReading{
+		rule.Attribute: dateReading(unread),
+	}}
+	impls, err := validationeval.ResolveImplementations(
+		[]validationeval.ImplementationSelection{{Operator: contract.ID, Implementation: "tei.day.before"}},
+		validationeval.BuiltinImplementations(), nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validationeval.Decide(rule, source, validationeval.Operators{
+		Declared: []semantic.Operator{contract}, Implementations: impls,
+	}); err == nil {
+		t.Fatal("conditional binding hid a cutoff read failure")
+	}
+}
