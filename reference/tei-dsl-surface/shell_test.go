@@ -444,6 +444,37 @@ func lineNumberOf(t *testing.T, line string) int {
 	return n
 }
 
+// Implementations are listed by operator id, so the same Workspace prints the
+// same order regardless of declaration order.
+func TestShellShowsImplementationsSortedByOperator(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+operator sales.zebra
+  takes value: number
+implement sales.zebra use tei.number.non-negative
+operator sales.alpha
+  takes value: number
+implement sales.alpha use tei.number.non-negative
+operator sales.middle
+  takes value: number
+implement sales.middle use tei.number.non-negative
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show implementations"); err != nil {
+		t.Fatalf("show implementations: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "implement sales.zebra use")
+	alpha := strings.Index(text, "implement sales.alpha use")
+	middle := strings.Index(text, "implement sales.middle use")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(alpha < middle && middle < zebra) {
+		t.Fatalf("implementation order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
