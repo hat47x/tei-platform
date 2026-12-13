@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -397,6 +398,50 @@ data Middle
 	if zebra < 0 || alpha < 0 || middle < 0 || !(alpha < middle && middle < zebra) {
 		t.Fatalf("role order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
 	}
+}
+
+// Example tables are listed in source order, which for a product Workspace is
+// the order the document declares them.
+func TestShellShowsExamplesInSourceOrder(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if strings.HasPrefix(line, "example data=") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 2 {
+		t.Fatalf("example lines = %d\n%s", len(lines), out.String())
+	}
+	first := lineNumberOf(t, lines[0])
+	second := lineNumberOf(t, lines[1])
+	if !(first < second) {
+		t.Fatalf("example lines are not in source order: %v", lines)
+	}
+	if !strings.Contains(lines[0], "data=cases.order_line") {
+		t.Fatalf("lines = %v", lines)
+	}
+}
+
+func lineNumberOf(t *testing.T, line string) int {
+	t.Helper()
+	i := strings.Index(line, "line=")
+	if i < 0 {
+		t.Fatalf("no line= in %q", line)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(line[i+len("line="):]))
+	if err != nil {
+		t.Fatalf("line number in %q: %v", line, err)
+	}
+	return n
 }
 
 func TestShellCheckExamples(t *testing.T) {
