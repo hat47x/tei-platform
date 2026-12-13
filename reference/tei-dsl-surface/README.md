@@ -216,10 +216,11 @@ defline OrderLine
 
 ## 製品Workspace Loaderとの同値（限定）
 
-`testdata/model-test-cases/workspace` は `languages: [tei.authoring/v1]` のWorkspaceで、
-`rules.tei.md` と native `.tei` のDataを併用している。`TestLoweredRulesMatchTheProductWorkspaceLoader`
-は、製品 `workspace.Load(root)` が返す `World.Semantics` の `cases` namespaceと、
-本Surfaceが同じ `rules.tei.md` から作る `semantic.Namespace` を比較する。
+`testdata/model-test-cases/` の3つのWorkspace fixture（`workspace`・`contradiction`・
+`example-unchecked`）で、製品 `workspace.Load(root)` が返す `World.Semantics` のnamespaceと、
+本Surfaceが同じrule-authoring Sourceから作る `semantic.Namespace` を比較する
+（`TestLoweredRulesMatchTheProductWorkspaceLoader`・`TestSecondDomainMatchesTheProductWorkspaceLoader`・
+`TestExampleSourceMatchesTheProductWorkspaceLoader`）。
 
 - `Operators`: ID・入力（名前/型/`of each row`/`absent as`）・`refutes/confirms`が一致。
 - `Validations`: 同じIDの候補がJSONで一致（kind・attribute・operator・named input割当て）。
@@ -228,7 +229,9 @@ defline OrderLine
   `RuleDecl.Inputs`にだけ完全な束縛を保持する。`TestSubjectBindingLivesInTheEvaluatorNotTheCandidate`
   が固定する。
 - native `.tei` の`validation`宣言は本SurfaceのSource外なので比較から除き、余分が
-  その1件だけであることを確認する。
+  既知のnative宣言だけであることを確認する（`workspace` の1件が該当し、他2 fixtureは余分なし）。
+- `contradiction` は別namespace `probe` のmoney金額と2つの定数範囲、`example-unchecked` は
+  例示表を伴うSource。3 fixtureともOperators/Validationsが一致する。
 
 これは**同一Sourceに対する候補生成の同値**であり、意味受理・現在Grant・実Provider Read・
 生成Targetの合格ではない。
@@ -312,9 +315,10 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|mappings|namespace`、`:decide <rule> [rows-file]`、
+コマンド: `:show rules|roles|operators|data|types|mappings|namespace`、`:decide <rule> [rows-file]`、
 `:check <examples.md>`、`:digest`、`:quit`。`:show mappings` は`map`で宣言したalias→canonicalを
-表示する（写像は推測せず、明示されたものだけ）。
+表示する（写像は推測せず、明示されたものだけ）。`:show data`はDataと属性の型、
+`:show types`はtype宣言のkind/underlyingを表示する。
 `:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
 不一致なら `mismatch ...` を出して終了コード1を返す。終了コードは 0=satisfied／全一致、
 1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
@@ -341,9 +345,8 @@ go run ./cmd/tei-dsl-shell \
   数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
   `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は実装済み。
 - `required-if` / `not overlapping` / `or open` のpredicate
-- 製品Workspace Loaderとの同値は `testdata/model-test-cases/workspace` の
-  rule-authoring Source 1件に限定される。他Workspace・他Language・native `.tei` の
-  全宣言へ一般化した同値は示していない
+- 製品Workspace Loaderとの同値は `testdata/model-test-cases` の3 fixtureに限定される。
+  他Workspace・他Language・native `.tei` の全宣言へ一般化した同値は示していない。
 - 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）
 
 ## 担当への引渡し
