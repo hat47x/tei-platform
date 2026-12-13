@@ -50,6 +50,9 @@ type targetCLIArgs struct {
 	// place writes into a Host directory that may already hold files this
 	// generation does not manage. Only the member paths are considered.
 	place bool
+	// requireClosure refuses a build whose dependency closure could not be
+	// recorded. It requires -build: a closure is what a build observed.
+	requireClosure bool
 }
 
 // stringList collects a repeatable flag.
@@ -79,6 +82,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
 	fs.BoolVar(&args.plan, "plan", false, "report what this generation would write and how the published generation would change; writes and builds nothing")
 	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
+	fs.BoolVar(&args.requireClosure, "require-closure", false, "refuse the build unless its dependency closure is recorded; requires -build")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
 	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
@@ -118,6 +122,11 @@ type targetResult struct {
 	// Reader names the declared reader this application reads rows with, when
 	// one was chosen. It is empty when the application reads a record instead.
 	Reader string `json:"reader,omitempty"`
+	// ClosureStatus says whether the dependency closure was recorded: "recorded"
+	// when -build observed it, "not-recorded" when the build could not (a
+	// generated reader needs an external module), and "not-built" when nothing
+	// was built here (a plan or a C bundle).
+	ClosureStatus string `json:"closureStatus,omitempty"`
 	// Verification is the execution verification, when -verify was given. Its
 	// cases are the caller's records and their expected answers, asked of the
 	// executable this run built.
@@ -212,6 +221,14 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if cli.place && cli.atomic {
 		return resultInvalidArgument(out, targetCommand, "-place cannot be combined with -atomic: replacing the whole Host directory would throw the Host away")
 	}
+	if cli.requireClosure {
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-require-closure requires -build")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-require-closure is available for -target go only: the C bundle is not built here")
+		}
+	}
 	if cli.plan {
 		// A plan is the read-only half of the generation: it must not be
 		// combined with the steps that produce or ask an executable, because
@@ -268,6 +285,10 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		return runTargetPlanCommand(cli, app, out)
 	}
 	var closure *buildclosure.Closure
+	// closureStatus states whether the dependency closure was recorded. A plan
+	// or a C bundle has no build here, so it starts as not built and only the
+	// Go build path can make it recorded.
+	closureStatus := "not-built"
 	var binaryDigest string
 	var binary []byte
 	var goMod, goSum []byte
@@ -293,10 +314,20 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		if app.Reader != nil && built.Closure.Schema == "" {
+		if built.Closure.Schema == "" {
+			// The build is real but the closure is not: a generated reader needs
+			// an external module and the closure deliberately refuses a module
+			// graph it does not verify. The caller can require a closure and
+			// stop before placing an artifact whose dependencies are unknown.
+			closureStatus = "not-recorded"
 			app.Warnings = append(app.Warnings, "build closure not recorded for the generated reader; external module closure is not verified")
+			if cli.requireClosure {
+				return emitResult(out, resultFailure(targetCommand, resultCodeTargetClosureUnverified,
+					fmt.Errorf("the built application's dependency closure was not recorded; a generated reader depends on an external module the closure cannot verify")), 1)
+			}
 		} else {
 			closure = &built.Closure
+			closureStatus = "recorded"
 		}
 		binaryDigest = built.BinaryDigest
 		binary = built.Binary
@@ -370,14 +401,15 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			Changed: outcome.Diff.Changed,
 			Kept:    outcome.Diff.Kept,
 		},
-		Closure:      closure,
-		BinaryDigest: binaryDigest,
-		BinaryPath:   targetBinaryPath(len(binary) != 0),
-		Reader:       targetReaderID(app.Reader),
-		Placement:    placement,
-		Warnings:     app.Warnings,
-		Verification: verification,
-		Boundary:     targetPlacementResultBoundary(cli.place),
+		Closure:       closure,
+		BinaryDigest:  binaryDigest,
+		BinaryPath:    targetBinaryPath(len(binary) != 0),
+		Reader:        targetReaderID(app.Reader),
+		Placement:     placement,
+		ClosureStatus: closureStatus,
+		Warnings:      app.Warnings,
+		Verification:  verification,
+		Boundary:      targetPlacementResultBoundary(cli.place),
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
 }

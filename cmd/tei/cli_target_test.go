@@ -56,10 +56,11 @@ type targetEnvelope struct {
 			} `json:"sources"`
 			StandardLibrary string `json:"standardLibraryNotFixed"`
 		} `json:"closure"`
-		BinaryDigest string `json:"binaryDigest"`
-		BinaryPath   string `json:"binaryPath"`
-		Reader       string `json:"reader"`
-		Verification *struct {
+		BinaryDigest  string `json:"binaryDigest"`
+		BinaryPath    string `json:"binaryPath"`
+		Reader        string `json:"reader"`
+		ClosureStatus string `json:"closureStatus"`
+		Verification  *struct {
 			File          string `json:"file"`
 			SchemaVersion string `json:"schemaVersion"`
 			Cases         []struct {
