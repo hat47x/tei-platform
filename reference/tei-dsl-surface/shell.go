@@ -230,16 +230,16 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 }
 
 func (s *Shell) typeChain(typ semantic.Type) string {
-	parts := []string{string(typ.ID)}
-	seen := map[string]bool{string(typ.ID): true}
-	cur := string(typ.Underlying)
-	for cur != "" {
-		parts = append(parts, cur)
-		if seen[cur] {
-			parts = append(parts, "cycle")
-			break
-		}
-		seen[cur] = true
+	return s.typeRefChain(string(typ.ID))
+}
+
+// typeRefChain follows a type reference through the declared aliases until it
+// reaches a type this Workspace does not declare (std.* or an external name).
+func (s *Shell) typeRefChain(ref string) string {
+	parts := []string{ref}
+	seen := map[string]bool{ref: true}
+	cur := ref
+	for {
 		var next string
 		for _, declared := range s.Workspace.Namespace.Types {
 			if string(declared.ID) == cur {
@@ -247,6 +247,15 @@ func (s *Shell) typeChain(typ semantic.Type) string {
 				break
 			}
 		}
+		if next == "" {
+			break
+		}
+		parts = append(parts, next)
+		if seen[next] {
+			parts = append(parts, "cycle")
+			break
+		}
+		seen[next] = true
 		cur = next
 	}
 	return strings.Join(parts, "->")
@@ -394,6 +403,9 @@ func (s *Shell) show(what string) (ShellExit, error) {
 				attrs = append(attrs, string(attr.ID)+":"+string(attr.TypeRef))
 			}
 			fmt.Fprintf(s.Out, "data %s symbol=%s attributes=%s\n", data.ID, data.Symbol, strings.Join(attrs, ","))
+			for _, attr := range data.Attributes {
+				fmt.Fprintf(s.Out, "attribute %s type=%s chain=%s\n", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
+			}
 		}
 		return ShellOK, nil
 	case "types":
