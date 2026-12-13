@@ -1156,6 +1156,32 @@ rule sales.order_line.quantity_positive:
 	}
 }
 
+// all is the namespace/roles/examples view and does not observe the row sets;
+// session adds rows, so loading rows changes session but not all.
+func TestShellDigestAllExcludesRows(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	digest := func(target string, rows Rows) string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+		if _, err := sh.Execute(":digest " + target); err != nil {
+			t.Fatalf("digest %s: %v", target, err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	noRows, loaded := Rows{}, Rows{}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	loaded = rows
+	if digest("all", noRows) != digest("all", loaded) {
+		t.Fatalf("all observed the row sets")
+	}
+	if digest("session", noRows) == digest("session", loaded) {
+		t.Fatalf("session ignored the row sets")
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
