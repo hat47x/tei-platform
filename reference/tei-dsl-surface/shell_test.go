@@ -1068,6 +1068,34 @@ func TestShellTourUsesTheCommonFoundation(t *testing.T) {
 	}
 }
 
+// The examples digest answers the example tables only; attaching examples
+// Attaching examples changes both digests: the tables digest answers the
+// example tables, and the roles digest records the example role projection.
+func TestShellExamplesDigestTracksAttachedExamples(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	digest := func(target string) string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+		if _, err := sh.Execute(":digest " + target); err != nil {
+			t.Fatalf("digest %s: %v", target, err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	beforeExamples, beforeRoles := digest("examples"), digest("roles")
+	tables, err := ReadExamples("<!-- tei: example of sales.order_line -->\n| quantity | sales.order_line.quantity_positive |\n| --- | --- |\n| 3 | satisfied |\n")
+	if err != nil {
+		t.Fatalf("examples: %v", err)
+	}
+	w.AttachExamples(tables)
+	afterExamples, afterRoles := digest("examples"), digest("roles")
+	if beforeExamples == afterExamples {
+		t.Fatalf("examples digest did not change: %s", afterExamples)
+	}
+	if beforeRoles == afterRoles {
+		t.Fatalf("roles digest did not record the example role")
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
