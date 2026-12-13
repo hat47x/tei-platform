@@ -65,6 +65,21 @@ func TestDslCommandChecksAProductWorkspaceExample(t *testing.T) {
 	}
 }
 
+func TestDslCommandProjectsExamples(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "examples")
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join(root, "order-examples.tei.md"),
+		"-project-examples",
+	}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "<!-- tei: example of sales.order_line -->") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestDslCommandRefusesBadArguments(t *testing.T) {
 	var out bytes.Buffer
 	if code, err := runDslCommand([]string{"-nope"}, &out); err == nil || code != 2 {

@@ -55,7 +55,7 @@
 | 合計・件数と明示NULL Policy | `sum_at_most`／`count_at_most`＋`absent as zero` | `expected.aggregates.json` |
 | グループごとの集約 | `for each <attribute>`／`group-by` | `expected.groups.json` |
 | 平均・最小・最大・distinct | `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most` | `expected.aggregates2.json` |
-| 製品grammarへの射影 | `ProjectNativeTEI`（Type/Data/Relation）＋`ProjectMarkdown`（Operator/Rule）。製品Loaderでnamespace全体が一致 | `project_test.go`, `project_full_test.go` |
+| 製品grammarへの射影 | `ProjectNativeTEI`（Type/Data/Relation）＋`ProjectMarkdown`（Operator/Rule）＋`ProjectExamples`（例示表）。製品Loaderでnamespace/例が一致 | `project_test.go`, `project_full_test.go`, `project_examples_test.go` |
 | 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、製品manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
 | Scope（`per`） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples`で製品例を再計算 | `workspace.go`, `workspace_test.go` |
@@ -326,10 +326,11 @@ implement sales.amount_limit use tei.number.every_at_most
 
 ## 製品grammarへの射影（round-trip）
 
-DSLの候補は、製品Workspaceが読む**2種類の本文**へ書き戻せる。
+DSLの候補は、製品Workspaceが読む**3種類の本文**へ書き戻せる。
 
 - `ProjectNativeTEI`: Type・Data・Attribute・Relationを native `.tei` 文法で書く。
 - `ProjectMarkdown`: Operator・Ruleを `tei.authoring/v1` のMarkdown本文で書く。
+- `ProjectExamples`: 例示表を `<!-- tei: example of <data> -->` のMarkdownへ書く。
 
 `TestFullDslSourceProjectsIntoAProductWorkspace` は、`sales.order.dsl`＋`sales.validation.dsl`
 をlowerし、2ファイルを一時Workspaceへ置いて `workspace.Load`。得られる`sales` namespaceの
@@ -344,7 +345,12 @@ Types／Data（属性・Relation・key含む）／Validationsが本Surfaceの候
   `E_PROJECT_GROUPED` で拒否する（別の意味で読ませない）。
 - 書き戻せない宣言は拒否する: 名前から導出されるIDが変わるType/Data/Attribute/Relation、
   `immutable`／`role`属性、`on-delete` Relation。
-- CLI: `-project`（Markdown）と `-project-native`（native `.tei`）が本文を標準出力へ出す。
+- CLI: `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`
+  （例示表）が本文を標準出力へ出す。
+- `TestProjectedExamplesAreCheckedByTheProductLoader`: 例示表を書き戻し、製品Workspaceへ置いて
+  `workspace.Load`→`LoadWorkspace`→`:check-examples`（3 checks一致、mismatch fixtureは不一致）。
+  `expecting`の全行期待は、全行を読むoperatorの規則に限る。1 recordの規則に書くと製品Readerが
+  拒否するため、`E_PROJECT_EXAMPLE_EXPECTING`で射影を拒否する。
 
 ## 製品Workspace Loaderとの同値（限定）
 

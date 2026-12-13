@@ -26,7 +26,7 @@
 | 平均・最小・最大・distinct | `mean_at_most`/`min_at_least`/`max_at_most`/`distinct_at_most`。空関係identity | `aggregates2_test.go`, `expected.aggregates2.json` |
 | グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
 | 製品Loaderとの同値 | `workspace.Load`の`semantic.Namespace`とOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
-| 射影（write path） | `ProjectNativeTEI`＋`ProjectMarkdown`。製品Loaderでnamespace全体が一致 | `project.go`, `project_native.go`, `project_test.go`, `project_full_test.go` |
+| 射影（write path） | `ProjectNativeTEI`＋`ProjectMarkdown`＋`ProjectExamples`。製品Loaderでnamespace/例が一致 | `project.go`, `project_native.go`, `project_examples.go`, `project_test.go`, `project_full_test.go`, `project_examples_test.go` |
 | 契約と実装の選択 | `implement <operator> use <implementation>`。未選択は拒否、manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
 | Scope（per） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples` | `workspace.go`, `workspace_test.go` |
@@ -46,7 +46,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は131件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は135件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -179,9 +179,9 @@ subjectを含めない。本Surfaceもcandidateでは含めず、評価器用の
 
 ### 2.7 製品grammarへの射影（round-trip）
 
-DSL候補を製品Workspaceの2種類の本文へ書き戻す: `ProjectNativeTEI` はType・Data・
+DSL候補を製品Workspaceの本文へ書き戻す: `ProjectNativeTEI` はType・Data・
 Attribute・Relationをnative `.tei`、`ProjectMarkdown` はOperator・Ruleを
-`tei.authoring/v1` Markdownで書く。
+`tei.authoring/v1` Markdown、`ProjectExamples` は例示表を`tei: example` Markdownで書く。
 
 - `TestFullDslSourceProjectsIntoAProductWorkspace`: `sales.order.dsl`＋`sales.validation.dsl`
   をlowerし、2ファイルを一時Workspaceへ置いて `workspace.Load`。得られる`sales` namespaceの
@@ -192,7 +192,10 @@ Attribute・Relationをnative `.tei`、`ProjectMarkdown` はOperator・Ruleを
 - `TestProjectionRoundTripsThroughOurReader` は読み戻し、`TestProjectionRefusesGroupedRule` は
   `for each`規則の`E_PROJECT_GROUPED`拒否を固定する。
 - 書き戻せない宣言は拒否する（IDが変わる名前、`immutable`／`role`属性、`on-delete` Relation）。
-CLIは `-project`（Markdown）と `-project-native`（native `.tei`）で本文を出す。
+- 例示表: `ProjectExamples`で`tei: example`へ書き戻し、製品Workspace→`LoadWorkspace`→
+  `:check-examples`で3 checks一致（mismatch fixtureは1件不一致）。全行`expecting`は全行operator
+  の規則に限り、1 record規則へ書くと`E_PROJECT_EXAMPLE_EXPECTING`で拒否。
+CLIは `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`（例示表）で本文を出す。
 
 ### 2.8 契約と実装の選択（implement）
 
@@ -400,6 +403,8 @@ cd reference/tei-dsl-surface
 # => namespace sales ... / exit 0
 # ':why sales.order_line.quantities_at_most' | ./.scratch/tei.exe dsl -file .../scopes.demo.dsl
 # => operator=tei.number.every_at_most implementation=tei.number.every-at-most scope=sales.order.lines / exit 0
+# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples
+# => <!-- tei: example of sales.order_line --> ... / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
