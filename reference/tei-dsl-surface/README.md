@@ -77,6 +77,14 @@ defline OrderLine
 
 これは**候補生成の同値**であり、受理・Workspace Load・Provider Read・生成Targetの合格ではない。
 
+## 既存Language provider境界への接続
+
+`provider_test.go` は、本Surfaceのparserを `reference/dsl-language-plugin` の
+`Provider[semantic.Namespace]` として登録し、既存の exact pin 選択
+（`Resolve` / `ParseSelected`）経由で同じ候補が返ることを確認する。pin不一致は
+`ErrProviderMissing`、同一pinの二重Providerは`ErrProviderAmbiguous`で拒否される。
+これは**選択境界の接続**であり、pinの発行・依存解決・受理・Runtime Lockではない。
+
 ## 型付きデータ操作と判定
 
 `fixtures/sales.demo.dsl` は data・relation・operator・rule を一つのSourceに置く。
