@@ -960,6 +960,29 @@ implement sales.alpha use tei.number.non-negative
 	}
 }
 
+func TestShellRowsAddMergesWithoutReplacing(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "more.json")
+	if err := os.WriteFile(path, []byte(`{"sales.order":[]}`), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows-add " + path); err != nil {
+		t.Fatalf("rows-add: %v", err)
+	}
+	if len(sh.Rows) != 2 {
+		t.Fatalf("row sets = %d", len(sh.Rows))
+	}
+	if _, err := sh.Execute(":rows-add " + path); err == nil {
+		t.Fatalf("duplicate row set was accepted")
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
