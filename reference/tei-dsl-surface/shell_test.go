@@ -2273,6 +2273,26 @@ func TestShellMappingsWithoutAliases(t *testing.T) {
 	}
 }
 
+// A cycle in type underlying declarations does not hang the chain; it is
+// reported as a cycle rather than followed forever.
+func TestShellTypeChainCycleIsBounded(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+type Alpha from sales.beta
+type Beta from sales.alpha
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	if !strings.Contains(out.String(), "cycle") {
+		t.Fatalf("cycle not reported:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
