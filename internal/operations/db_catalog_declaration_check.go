@@ -25,7 +25,7 @@ const (
 	DBCatalogCheckNotRowset               = "not-a-rowset"
 	// DBCatalogCheckResultColumnMissing means the catalog's TABLE result text
 	// or observed structured result names do not name a declared raw result column.
-	DBCatalogCheckResultColumnMissing   = "result-column-missing"
+	DBCatalogCheckResultColumnMissing = "result-column-missing"
 	// DBCatalogCheckResultColumnUnmapped names a known raw column without a mapping.
 	DBCatalogCheckResultColumnUnmapped  = "result-column-unmapped"
 	DBCatalogCheckDeclaredNotExecutable = "declared-not-executable"
