@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/scenariotest"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 )
@@ -59,6 +60,11 @@ func readRuleExpectedFixture(t *testing.T) []byte {
 }
 
 func decodeRuleExpectedFixture(raw []byte) (ruleExpectedFixture, error) {
+	// A repeated input or expected member must not be overwritten before
+	// the independent comparison sees it. Reuse the Scenario JSON check.
+	if err := scenariotest.RejectDuplicateJSONMembers(raw); err != nil {
+		return ruleExpectedFixture{}, fmt.Errorf("S0 fixture: %w", err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var fixture ruleExpectedFixture
@@ -70,6 +76,39 @@ func decodeRuleExpectedFixture(raw []byte) (ruleExpectedFixture, error) {
 		return fixture, fmt.Errorf("S0 fixture must contain exactly one JSON object, trailing decode=%v", err)
 	}
 	return fixture, nil
+}
+
+func TestRuleExpectedFixtureDecoderRejectsDuplicateMembers(t *testing.T) {
+	// Each mutation adds exactly one member, retaining the last value that
+	// encoding/json would otherwise accept. These exercise the decoder,
+	// not a second rule oracle or a mutation run of the evaluator.
+	const valid = `{"status":"INDEPENDENT_EXPECTED_NOT_OWNER_ACCEPTED","caseGroups":[{"group":"evaluation distinction","cases":[{"id":"EX-01","input":{"quantity":"2"},"expected":{"result":"satisfied"}}]}]}`
+	if _, err := decodeRuleExpectedFixture([]byte(valid)); err != nil {
+		t.Fatalf("valid decoder control: %v", err)
+	}
+	for _, tc := range []struct {
+		name        string
+		original    string
+		replacement string
+		member      string
+	}{
+		{"root status", `"status":"INDEPENDENT_EXPECTED_NOT_OWNER_ACCEPTED"`, `"status":"other","status":"INDEPENDENT_EXPECTED_NOT_OWNER_ACCEPTED"`, "status"},
+		{"case identity", `"id":"EX-01"`, `"id":"EX-99","id":"EX-01"`, "id"},
+		{"nested input", `"quantity":"2"`, `"quantity":"0","quantity":"2"`, "quantity"},
+		{"nested expected", `"result":"satisfied"`, `"result":"not-satisfied","result":"satisfied"`, "result"},
+		{"escaped member", `"quantity":"2"`, `"\u0071uantity":"0","quantity":"2"`, "quantity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if strings.Count(valid, tc.original) != 1 {
+				t.Fatal("decoder control must change exactly one location")
+			}
+			mutated := strings.Replace(valid, tc.original, tc.replacement, 1)
+			_, err := decodeRuleExpectedFixture([]byte(mutated))
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("duplicate JSON member %q", tc.member)) {
+				t.Fatalf("duplicate member was not rejected: %v", err)
+			}
+		})
+	}
 }
 
 func loadRuleExpectedFixture(t *testing.T) ruleExpectedFixture {
