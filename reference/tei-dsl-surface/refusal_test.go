@@ -78,6 +78,21 @@ rule sales.r
 	}
 }
 
+// An alias is a reference to a canonical id, not a way to chain aliases. A
+// second alias whose target is another alias is refused rather than resolved
+// through it.
+// A map target is a canonical id, not an alias: a non-canonical alias name is
+// refused rather than resolved through the earlier map.
+func TestAliasCannotTargetANonCanonicalName(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map qty as sales.order_line.quantity
+map qty2 as Qty
+`)
+	expectCode(t, err, "E_MAP_TARGET")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
