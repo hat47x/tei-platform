@@ -203,6 +203,39 @@ tei decide -workspace <workspace> -operator sales.band \
 
 `records.json` は記録の配列です。集まりの中の各記録は**それぞれ独立に**決まります。
 
+**`-format markdown` を付けると、集まりが一枚のページになります。** 件数の要約と、記録ごとの一行（判定・行・答え・補足）を持ちます。`examples/decision-table` の表に3件を当てた実測出力です。
+
+```
+$ tei decide -workspace examples/decision-table -operator sales.shipping_band -records records.json -format markdown
+# sales.shipping_band
+
+- 定義: `semantic/sales/shipping-band.tei.md`
+- 一致方針: `unique`（一つの記録に当たる行はちょうど一つ。二つ当たれば競合として報告する）
+
+## この記録の集まり
+
+3 件を当てました。一致 3 件、当たらない 0 件、競合 0 件、判定できない 0 件。
+
+| 記録 | 判定 | 行 | 答え | 補足 |
+| --- | --- | --- | --- | --- |
+| #0 | 一致（`matched`） | 1 | `500` | |
+| #1 | 一致（`matched`） | 2 | `300` | |
+| #2 | 一致（`matched`） | 3 | `0` | |
+```
+
+**当たらなかった記録・判定できなかった記録・競合した記録は、補足の列に理由が出ます。** 下は同じページの行の形です（当たらない・未決は上の表と同じ `unique` の表、競合は行が重なる表で実測）。
+
+```
+| #2 | 当たらない（`no-match`） | | | この記録に当たる行はありません |
+| #3 | 判定できない（`undecided`） | | | 読み取っていない入力（not read）: purchase\_amount |
+| #4 | 判定できない（`undecided`） | | | 記録に値がない入力（no value）: purchase\_amount |
+| #5 | 競合（`conflict`） | | | 当たった行: 1, 2 |
+```
+
+（`purchase\_amount` は Markdown の表示都合で `_` をエスケープした生の文字列で、読者には `purchase_amount` と見えます。）
+
+**記録ごとの先行判定（`after` の前段が答えた内容）は、このページには出ません。** 集まりのページは「どの記録が答えられたか、どの記録が答えられなかったか」を述べるもので、記録ごとの前段の内訳は JSON 形にあります。
+
 ### 8.5 決定の一覧を見る
 
 ```
@@ -439,7 +472,7 @@ $ tei decide -workspace <workspace> -operator sales.band -values purchase_amount
 
 **読み取っていない入力と、記録に値がない入力は、別の行として出ます。** 前者は「not read」、後者は「no value」です。両方ある記録では両方が出ます。この区別は text と json でも同じです。
 
-`text`・`json`・`markdown` は**同じ一つの推論**から作られます。同じ記録に対して、三つの形の判定状態・行・答えは一致します。`markdown` は `-records`（記録の集まり）には使えません。一枚のページは一枚の記録の答えだからです（`-records` と一緒に指定すると引数不正で終了コード2）。
+`text`・`json`・`markdown` は**同じ一つの推論**から作られます。同じ記録に対して、三つの形の判定状態・行・答えは一致します。**`-records`（記録の集まり）にも `-format markdown` が使えます**（§8.4 に実測出力）。集まりのページは、件数の要約と、記録ごとの一行を持ちます。
 
 **ページが言っていないこと。** `## この判定の範囲` は json の `authorityLimits` と同じ文言をそのまま出しています（日本語ページに英語のまま出るのは、同じ一つの非主張を二か所に書き分けないためです）。このページは、返した答えと、その根拠として返した条件を示すものです。実行の許可・署名・Hostの認可・Ownerの意味受理・表全体の評価完了・DBの全行の被覆は、このページでは示していません。
 
