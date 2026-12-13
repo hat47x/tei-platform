@@ -1012,6 +1012,24 @@ func TestShellRulesShowScope(t *testing.T) {
 	}
 }
 
+func TestShellShowsRelations(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.order.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	if !strings.Contains(out.String(), "relation sales.order.customer target=customer.customer cardinality=one") {
+		t.Fatalf("relation line missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "relation sales.order.lines target=sales.order_line cardinality=many") {
+		t.Fatalf("relation line missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "keys=sales.order.customer_id->customer.customer.customer_id") {
+		t.Fatalf("relation key missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

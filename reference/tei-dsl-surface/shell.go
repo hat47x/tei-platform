@@ -562,6 +562,14 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			for _, attr := range data.Attributes {
 				fmt.Fprintf(s.Out, "attribute %s type=%s chain=%s\n", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
 			}
+			for _, rel := range data.Relations {
+				keys := make([]string, 0, len(rel.Keys))
+				for _, k := range rel.Keys {
+					keys = append(keys, string(k.SourceAttribute)+"->"+string(k.TargetAttribute))
+				}
+				fmt.Fprintf(s.Out, "relation %s target=%s cardinality=%s keys=%s\n",
+					rel.ID, rel.Target, rel.Cardinality, strings.Join(keys, ","))
+			}
 		}
 		return ShellOK, nil
 	case "types":
