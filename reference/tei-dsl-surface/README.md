@@ -346,7 +346,7 @@ Provider選択を追加する経路ではなく、Sourceのlowering／Workspace�
 そのまま観測するread-onlyコマンドである。
 
 ```
-tei dsl -file <source> [-rows <json>] -decide <rule> [-json]   # 0/1/2/3 はShellと同じ
+tei dsl -file <source> [-rows <json>] -decide <rule> [-json]   # 0/1/2/3 はShellと同じ（standaloneも-json対応）
 tei dsl -file <source> -project | -project-native             # grammarへの射影
 tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 等
 ```
