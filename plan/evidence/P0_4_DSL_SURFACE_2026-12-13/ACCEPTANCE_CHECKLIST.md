@@ -46,7 +46,7 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:rows-absent`の混在row（absent+unread）の独立Expected拡張。
-2. `:show mappings`の未宣言alias拒否テスト（既存E_UNMAPPEDの拡張）。
+2. `:show mappings`のtarget非canonical拒否テスト。
 3. CSV `\\N`のread-only Shell表示テスト。
 
 ## 何を主張しないか
