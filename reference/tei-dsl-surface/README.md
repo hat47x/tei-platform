@@ -274,7 +274,8 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 ## CSV行集合（`:rows-csv`）
 
 `LoadRowsCSVFile(w, data, path, coverage)` はCSVの1行を1record、ヘッダを**canonical属性ID**として読む。
-`coverage`は`""`／`complete`／`partial`のみ受理し、`partial`の行集合は部分読みとして
+`coverage`は`""`／`complete`／`partial`のみ受理し、省略時は**complete**として記録する
+（JSONの配列形式・coverage省略オブジェクトもcomplete）。`partial`の行集合は部分読みとして
 `:check-rows`・判定のCoverage合成へ渡る。セルは宣言型で読み、数値・`true`/`false`・日付・textを区別する。数値列の`three`は
 `E_ROW_TYPE`、未知のヘッダは`E_ROW_ATTRIBUTE`、ヘッダの重複・セル数不一致は`E_ROW_CSV`。
 空セルは「値を持たない」。CSVでは空textと空セルが同じ表記になるため、`""`の区別は
