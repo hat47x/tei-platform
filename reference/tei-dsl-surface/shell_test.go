@@ -350,6 +350,27 @@ func TestShellDigestRefusesAnUnknownTarget(t *testing.T) {
 	}
 }
 
+func TestShellShowsTypeUnderlyingChain(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+type Base from std.text
+type Alias from sales.base
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	if !strings.Contains(out.String(), "chain=sales.alias->sales.base->std.text") {
+		t.Fatalf("chain missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "chain=sales.base->std.text") {
+		t.Fatalf("base chain missing:\n%s", out.String())
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))

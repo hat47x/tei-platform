@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. 演算子inputの型語彙の網羅Expected（`E_OPERATOR_INPUT_TYPE`は実装済み）。
-2. `:show types`のunderlying連鎖表示。
-3. CSVヘッダの大文字・空白正規化の拒否診断。
+2. CSVヘッダの大文字・空白正規化の拒否診断。
+3. `:show data`の属性型のunderlying連鎖表示。
 
 ## 何を主張しないか
 

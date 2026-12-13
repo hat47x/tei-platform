@@ -229,6 +229,29 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 }
 
+func (s *Shell) typeChain(typ semantic.Type) string {
+	parts := []string{string(typ.ID)}
+	seen := map[string]bool{string(typ.ID): true}
+	cur := string(typ.Underlying)
+	for cur != "" {
+		parts = append(parts, cur)
+		if seen[cur] {
+			parts = append(parts, "cycle")
+			break
+		}
+		seen[cur] = true
+		var next string
+		for _, declared := range s.Workspace.Namespace.Types {
+			if string(declared.ID) == cur {
+				next = string(declared.Underlying)
+				break
+			}
+		}
+		cur = next
+	}
+	return strings.Join(parts, "->")
+}
+
 func (s *Shell) rows(fields []string) (ShellExit, error) {
 	switch len(fields) {
 	case 1:
@@ -375,7 +398,8 @@ func (s *Shell) show(what string) (ShellExit, error) {
 		return ShellOK, nil
 	case "types":
 		for _, typ := range s.Workspace.Namespace.Types {
-			fmt.Fprintf(s.Out, "type %s symbol=%s kind=%s underlying=%s\n", typ.ID, typ.Symbol, typ.Kind, typ.Underlying)
+			fmt.Fprintf(s.Out, "type %s symbol=%s kind=%s underlying=%s chain=%s\n",
+				typ.ID, typ.Symbol, typ.Kind, typ.Underlying, s.typeChain(typ))
 		}
 		return ShellOK, nil
 	case "mappings":
