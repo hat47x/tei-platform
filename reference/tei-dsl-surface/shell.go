@@ -114,6 +114,7 @@ var shellHelpCommands = []string{
 	":check-rows [data]",
 	":rows [file]",
 	":rows-csv <data> <file> [coverage]",
+	":rows-absent <data>",
 	":load <file>",
 	":decide <rule> [rows-file]",
 	":decide-many <rule>...",
@@ -145,6 +146,8 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return s.rows(fields)
 	case ":rows-csv":
 		return s.rowsCSV(fields)
+	case ":rows-absent":
+		return s.rowsAbsent(fields)
 	case ":load":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":load takes one source file")
@@ -393,6 +396,29 @@ func (s *Shell) load(path string) (ShellExit, error) {
 	next.AttachExamples(all)
 	s.Workspace = next
 	fmt.Fprintf(s.Out, "loaded %s; %d data, %d rule(s)\n", path, len(next.Namespace.Data), len(next.Rules))
+	return ShellOK, nil
+}
+
+// rowsAbsent lists, for one loaded Data, which attributes each row holds no
+// value for. The list is input description: it does not decide a rule.
+func (s *Shell) rowsAbsent(fields []string) (ShellExit, error) {
+	if len(fields) != 2 {
+		return ShellError, fmt.Errorf(":rows-absent takes one data id")
+	}
+	set, ok := s.Rows[fields[1]]
+	if !ok {
+		return ShellError, fmt.Errorf("no rows are loaded for %s", fields[1])
+	}
+	for i, row := range set.Rows {
+		var absent []string
+		for attr, value := range row {
+			if value.IsAbsent() {
+				absent = append(absent, attr)
+			}
+		}
+		sort.Strings(absent)
+		fmt.Fprintf(s.Out, "row %d absent=%s\n", i+1, strings.Join(absent, ","))
+	}
 	return ShellOK, nil
 }
 
