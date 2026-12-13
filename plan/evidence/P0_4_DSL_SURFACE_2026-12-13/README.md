@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は314件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は315件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 

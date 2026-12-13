@@ -821,28 +821,40 @@ func (s *Shell) why(ruleID string) (ShellExit, error) {
 
 func (s *Shell) digest(target string) (string, error) {
 	var v any
+	var err error
 	switch target {
 	case "namespace":
 		v = s.Workspace.Namespace
 	case "roles":
 		v = s.Workspace.Roles
 	case "examples":
-		v = s.Workspace.Examples
+		v, err = s.exampleDigestView()
+		if err != nil {
+			return "", err
+		}
 	case "rows":
 		v = s.Rows
 	case "all":
+		examples, err := s.exampleDigestView()
+		if err != nil {
+			return "", err
+		}
 		v = struct {
 			Namespace any `json:"namespace"`
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
-		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples}
+		}{s.Workspace.Namespace, s.Workspace.Roles, examples}
 	case "session":
+		examples, err := s.exampleDigestView()
+		if err != nil {
+			return "", err
+		}
 		v = struct {
 			Namespace any `json:"namespace"`
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
 			Rows      any `json:"rows"`
-		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples, s.Rows}
+		}{s.Workspace.Namespace, s.Workspace.Roles, examples, s.Rows}
 	default:
 		return "", fmt.Errorf("unknown digest target %q", target)
 	}
@@ -852,6 +864,35 @@ func (s *Shell) digest(target string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(b))
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// exampleDigestView normalizes file-read cells and product-loader TypedRows to
+// the same typed row shape, so the digest answers the example meaning rather
+// than which representation happened to load it.
+func (s *Shell) exampleDigestView() (any, error) {
+	type expectation struct {
+		Rule   string `json:"rule"`
+		Row    int    `json:"row"`
+		Expect string `json:"expect"`
+	}
+	type table struct {
+		Data         string        `json:"data"`
+		Rows         []Row         `json:"rows"`
+		Expectations []expectation `json:"expectations"`
+	}
+	out := make([]table, 0, len(s.Workspace.Examples))
+	for _, example := range s.Workspace.Examples {
+		rows, diags := s.Workspace.exampleRows(example)
+		if len(diags) > 0 {
+			return nil, &Diagnostics{Items: diags}
+		}
+		expectations := make([]expectation, 0, len(example.Expectations))
+		for _, e := range example.Expectations {
+			expectations = append(expectations, expectation{e.Rule, e.Row, e.Expect})
+		}
+		out = append(out, table{example.Data, rows, expectations})
+	}
+	return out, nil
 }
 
 // CanonicalJSON renders the lowered namespace deterministically. It is the
