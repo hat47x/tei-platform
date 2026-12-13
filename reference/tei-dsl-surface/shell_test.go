@@ -1792,6 +1792,19 @@ func TestOneConceptWorkspaceScriptTour(t *testing.T) {
 	}
 }
 
+// The one-concept rows are also readable as CSV with the declared types.
+func TestOneConceptCSVRowsDecideSatisfied(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+	set, err := LoadRowsCSVFile(w, "demo.pair", filepath.Join("fixtures", "one-concept.rows.csv"), "")
+	if err != nil {
+		t.Fatalf("csv: %v", err)
+	}
+	got, err := w.Decide("demo.pair.qty_positive", Rows{"demo.pair": set})
+	if err != nil || got.State != StateSatisfied {
+		t.Fatalf("decide: %+v %v", got, err)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

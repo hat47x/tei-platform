@@ -603,7 +603,8 @@ native＋rule-authoringへ射影し、製品Workspaceとして再読して`satis
 `fixtures/workspace-one-concept`も製品Loaderで読め、CLIの`-workspace`から`satisfied`を実測できる
 （`TestOneConceptWorkspaceFixtureDecidesSatisfied`）。`fixtures/one-concept.script`を
 `:show types/data/rules`・`:decide`・`:digest all`として実行し、CLIの`-script`から同じ結果を得る
-（`TestOneConceptWorkspaceScriptTour`）。
+（`TestOneConceptWorkspaceScriptTour`）。同じtyped rowsは`fixtures/one-concept.rows.csv`としても読め、
+`satisfied`を返す（`TestOneConceptCSVRowsDecideSatisfied`）。
 1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
 すべて答えることを`TestShellTourUsesTheCommonFoundation`が確認する（共通基盤の一巡）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
