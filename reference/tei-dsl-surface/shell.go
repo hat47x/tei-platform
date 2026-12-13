@@ -620,8 +620,12 @@ func (s *Shell) show(what string) (ShellExit, error) {
 		return ShellOK, nil
 	case "types":
 		for _, typ := range s.Workspace.Namespace.Types {
-			fmt.Fprintf(s.Out, "type %s symbol=%s kind=%s underlying=%s chain=%s\n",
+			line := fmt.Sprintf("type %s symbol=%s kind=%s underlying=%s chain=%s",
 				typ.ID, typ.Symbol, typ.Kind, typ.Underlying, s.typeChain(typ))
+			if len(typ.Values) > 0 {
+				line += " values=" + strings.Join(typ.Values, ",")
+			}
+			fmt.Fprintln(s.Out, line)
 		}
 		return ShellOK, nil
 	case "mappings":

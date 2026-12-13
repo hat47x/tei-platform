@@ -624,9 +624,9 @@ Relation（`relation <id> target=... cardinality=... keys=...`）も同じData�
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
-**underlying連鎖**（`sales.alias->sales.base->std.text`）を示す
-（`TestShellShowsTypesInDeclarationOrder`・`TestShellTypeChainsMatchIndependentExpected`が
-全typeのchain表を独立Expectedで照合）。
+**underlying連鎖**（`sales.alias->sales.base->std.text`）、任意の`values=`を示す
+（`TestShellTypeChainsMatchIndependentExpected`が全typeのchain表を独立Expectedで照合、
+`TestShellShowsTypeValuesAndNativeProjection`がvaluesの表示とnative/製品Loader往復を固定）。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
 `:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**unreadセル数**・
 **form**（array／coverage／csv）を表示する（`TestShellRowsSummaryMatchesIndependentExpected`・

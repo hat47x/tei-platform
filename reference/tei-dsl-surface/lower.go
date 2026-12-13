@@ -421,6 +421,18 @@ func (w *Workspace) lowerType(d decl) []Diagnostic {
 	if dg != nil {
 		return []Diagnostic{*dg}
 	}
+	var values []string
+	if len(d.args) > 3 {
+		if d.args[3].Text != "values" {
+			return []Diagnostic{errAt(d.args[3], "E_TYPE_SHAPE", "type takes `values` followed by quoted values or no option")}
+		}
+		for _, value := range d.args[4:] {
+			if value.Kind != FormString {
+				return []Diagnostic{errAt(value, "E_TYPE_VALUE", "type values are quoted strings")}
+			}
+			values = append(values, value.Text)
+		}
+	}
 	if dg := w.claim(id, RoleType, d.form); dg != nil {
 		return []Diagnostic{*dg}
 	}
@@ -429,6 +441,7 @@ func (w *Workspace) lowerType(d decl) []Diagnostic {
 		Symbol:     symbol,
 		Kind:       semantic.TypeAlias,
 		Underlying: core.CanonicalID(under),
+		Values:     values,
 	})
 	w.addRole(id, RoleType, d.keyNames(), d.form)
 	return nil
