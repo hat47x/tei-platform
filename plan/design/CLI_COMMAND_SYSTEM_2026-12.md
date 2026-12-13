@@ -126,6 +126,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 
 - `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
 - `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`・`ResolveCommandName`・`Complete`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
+- `cliCommandDecl`: 台帳が公開する58コマンドすべての単一宣言。`AcceptedFlags`・`SelfParsedRequiredFlags`/`SelfParsedOptionalFlags`・`EmptyStringGuards`・`RepeatableFlags` から、広告record・許可flag・空文字guard・重複拒否・self-parsed grammarの各表を導出する（C5）。
 - MCP参照Adapterの `-command-catalog <path>`: 起動時に台帳をdecodeし、tool定義との不一致を拒否する（実装）。
 - `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。`tei completion -complete <word> [-- <typed...>]` は共有 `cliops.Complete` の1行1候補の問い合わせ。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
@@ -180,7 +181,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱うが、生成scriptは2語まで。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ実行時に導出していない。** MCP参照Adapterは `-command-catalog` 指定時にtool定義の一致を起動時検査するが、tool一覧を台帳から生成する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
-6. **C5の進行。** `declaredCommandDecls()` は53の宣言をすべて返し、`repeatableFlags`（重複拒否）・`emptyStringGuardedFlags`／`emptyStringFlagsNotAllowed`（空文字guard）・`selectedReadOnlyFlagAllowlist`（shared parserの許可flag）は宣言の `RepeatableFlags`・`EmptyStringGuards`・`AcceptedFlags` から導出する。残る手書きは self-parsed command のflag一覧 `selfParsedFlagNames` だけで（うち5コマンドはまだ宣言化されていないliteral record）、これを宣言へ移すのが最後のC5作業。
+6. **C5の進行。** 台帳が公開する58コマンドはすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed` は宣言の field から導出する。残る手書きは `isResultEnvelopeCommand` のswitchと、宣言化していないunadvertised 3コマンド（target・target-readers・migration-apply）で、これを宣言へ移すのが最後のC5作業。
 7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（125行）。`DUPLICATE_SEMANTIC_ELEMENT`・`UNVALIDATED_CANDIDATES`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
 8. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
 

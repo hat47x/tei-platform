@@ -30,6 +30,11 @@ type cliCommandDecl struct {
 	ArgumentDefaults map[string]string
 	RepeatableFlags  []string
 	WriteFlags       []string
+	// SelfParsedRequiredFlags/SelfParsedOptionalFlags are the grammar of a command
+	// that parses its own FlagSet. They feed the published record and
+	// selfParsedFlagNames (C5).
+	SelfParsedRequiredFlags []string
+	SelfParsedOptionalFlags []string
 	// AcceptedFlags is the whole flag set the shared FlagSet accepts for this command.
 	// RequiredFlags/OptionalFlags in the published record and the runtime
 	// allowlist are derived from it (C5).
@@ -146,6 +151,9 @@ var (
 		Output:        "json; with -plugin-lock the status carries pins (checked, both fingerprints, and drifts) and a step may become start-new-run",
 		SchemaVersion: "tei.cli.deployment-status/v0",
 		JSONContract:  "enveloped",
+
+		SelfParsedRequiredFlags: []string{"environment"},
+		SelfParsedOptionalFlags: []string{"run", "current", "plugin-lock", "workspace", "world"},
 	}
 
 	threeElementCommandDecl = cliCommandDecl{
@@ -165,6 +173,8 @@ var (
 		Output:        "json; one-level business procedure projected read-only; every Function reference resolves to one declared target and its Source, or is reported unresolved",
 		SchemaVersion: "tei.cli.business-procedure/v0",
 		JSONContract:  "enveloped",
+
+		SelfParsedRequiredFlags: []string{"workspace", "procedure"},
 	}
 
 	runPlanCommandDecl = cliCommandDecl{
@@ -219,6 +229,9 @@ var (
 
 		EmptyStringGuards: []string{"expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 		AcceptedFlags:     []string{"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
+
+		SelfParsedRequiredFlags: []string{"evidence-path", "tool-version", "observation-id", "relation-id"},
+		SelfParsedOptionalFlags: []string{"expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	}
 
 	pluginRuntimePlanCommandDecl = cliCommandDecl{
@@ -341,6 +354,9 @@ var (
 		JSONContract:  "enveloped",
 
 		EmptyStringGuards: []string{"namespace"},
+
+		SelfParsedRequiredFlags: []string{"workspace"},
+		SelfParsedOptionalFlags: []string{"namespace"},
 	}
 
 	modelOverviewCommandDecl = cliCommandDecl{
@@ -353,6 +369,9 @@ var (
 		JSONContract:  "enveloped",
 
 		EmptyStringGuards: []string{"workspace", "expected-fingerprint"},
+
+		SelfParsedRequiredFlags: []string{"workspace"},
+		SelfParsedOptionalFlags: []string{"limit", "expected-fingerprint"},
 	}
 
 	modelLocateCommandDecl = cliCommandDecl{
@@ -365,6 +384,9 @@ var (
 		JSONContract:  "enveloped",
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
+
+		SelfParsedRequiredFlags: []string{"workspace", "subject-kind", "subject-id"},
+		SelfParsedOptionalFlags: []string{"limit", "expected-fingerprint"},
 	}
 
 	modelSearchCommandDecl = cliCommandDecl{
@@ -379,6 +401,9 @@ var (
 		ArgumentType:   valueTypes("model search"),
 
 		EmptyStringGuards: []string{"workspace", "term", "kind"},
+
+		SelfParsedRequiredFlags: []string{"workspace"},
+		SelfParsedOptionalFlags: []string{"term", "kind", "limit", "offset"},
 	}
 
 	modelDocumentDraftCommandDecl = cliCommandDecl{
@@ -392,6 +417,9 @@ var (
 		RepeatableFlags: []string{"-section"},
 
 		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "relation-id", "document-kind", "application"},
+
+		SelfParsedRequiredFlags: []string{"workspace", "subject-kind", "subject-id"},
+		SelfParsedOptionalFlags: []string{"relation-id", "title", "document-kind", "application", "frozen", "section", "model"},
 	}
 
 	modelDocumentReconcileCommandDecl = cliCommandDecl{
@@ -403,6 +431,8 @@ var (
 		JSONContract:  "enveloped",
 
 		EmptyStringGuards: []string{"workspace", "draft"},
+
+		SelfParsedRequiredFlags: []string{"workspace", "draft"},
 	}
 
 	inspectCommandDecl = cliCommandDecl{
@@ -576,6 +606,8 @@ var (
 		JSONContract:   "enveloped",
 		ArgumentValues: valueSets("operations-timeline"),
 		ArgumentType:   valueTypes("operations-timeline"),
+
+		SelfParsedOptionalFlags: []string{"run-log", "effect-journal", "access-journal", "issue-log", "operation-log", "find-kind", "find"},
 	}
 
 	decideCommandDecl = cliCommandDecl{
@@ -796,6 +828,61 @@ var (
 		EmptyStringGuards: []string{"root", "workspace", "governance-workspace"},
 		AcceptedFlags:     []string{"root", "workspace", "governance-workspace"},
 	}
+
+	artifactStatusCommandDecl = cliCommandDecl{
+		Name:                    "artifact-status",
+		Effect:                  "read-only",
+		Required:                []string{"-workspace", "-application", "-published"},
+		Output:                  "json; the differences between a published artifact set and the set the current declaration derives, and one repair candidate or the current-set fact that leaves each difference without one; not a publication and not a consumer read",
+		SchemaVersion:           "tei.cli.artifact-status/v0",
+		JSONContract:            "enveloped",
+		SelfParsedRequiredFlags: []string{"workspace", "application", "published"},
+	}
+
+	pluginLockStatusCommandDecl = cliCommandDecl{
+		Name:                    "plugin-lock-status",
+		Effect:                  "read-only",
+		Required:                []string{"-environment", "-plugin-lock", "exactly one of -workspace or -world"},
+		Output:                  "json; the differences between a recorded Plugin Lock and the selection the current declaration resolves to, and one new-lock candidate or the current-declaration fact that leaves each difference without one; not a lock issuance and not a host state observation",
+		SchemaVersion:           "tei.cli.plugin-lock-status/v0",
+		JSONContract:            "enveloped",
+		SelfParsedRequiredFlags: []string{"environment", "plugin-lock"},
+		SelfParsedOptionalFlags: []string{"workspace", "world"},
+	}
+
+	settingsStatusCommandDecl = cliCommandDecl{
+		Name:                    "settings-status",
+		Effect:                  "read-only",
+		Required:                []string{"-workspace", "-values"},
+		Optional:                []string{"-secret-delivery: handle|file|environment; omit when the deployment declared no channel"},
+		Output:                  "json; the startup settings check for one deployment configuration observation, the declared rules it breaks, and one candidate action or the declaration fact that leaves each finding without one; not a deployment read and not an application start",
+		SchemaVersion:           "tei.cli.settings-status/v0",
+		JSONContract:            "enveloped",
+		SelfParsedRequiredFlags: []string{"workspace", "values"},
+		SelfParsedOptionalFlags: []string{"secret-delivery"},
+	}
+
+	sourceStatusCommandDecl = cliCommandDecl{
+		Name:                    "source-status",
+		Effect:                  "read-only",
+		Required:                []string{"-workspace", "-recorded"},
+		Output:                  "json; the differences between a recorded Source Index and the current managed Source bytes, and one refresh candidate or the fact that leaves each difference without one; not a re-index and not a consumer read",
+		SchemaVersion:           "tei.cli.source-status/v0",
+		JSONContract:            "enveloped",
+		SelfParsedRequiredFlags: []string{"workspace", "recorded"},
+	}
+
+	lifecycleStatusCommandDecl = cliCommandDecl{
+		Name:                    "lifecycle-status",
+		Effect:                  "read-only",
+		Required:                []string{"-workspace"},
+		Optional:                []string{"-environment", "-run", "-current (requires -run)", "-application with -published", "-plugin-lock (requires -environment)", "-values", "-secret-delivery", "-recorded", "-fail-on-stale: exit 3 when the rolled-up status is not current"},
+		Output:                  "json; the lifecycle domains whose inputs were supplied, each with its own status/detail/counts, and a rolled-up status; domains without inputs are listed as not-checked. Not a periodic runner and not a health claim",
+		SchemaVersion:           "tei.cli.lifecycle-status/v0",
+		JSONContract:            "enveloped",
+		SelfParsedRequiredFlags: []string{"workspace"},
+		SelfParsedOptionalFlags: []string{"environment", "run", "current", "application", "published", "plugin-lock", "values", "secret-delivery", "recorded", "fail-on-stale"},
+	}
 )
 
 // declaredCommandDecls returns the declarations the catalogue currently builds
@@ -804,6 +891,7 @@ var (
 func declaredCommandDecls() []cliCommandDecl {
 	return []cliCommandDecl{
 		adoptionPlanCommandDecl,
+		artifactStatusCommandDecl,
 		businessProcedureCommandDecl,
 		decideCommandDecl,
 		decisionsCommandDecl,
@@ -818,6 +906,7 @@ func declaredCommandDecls() []cliCommandDecl {
 		knowledgeReviewDiscloseCommandDecl,
 		knowledgeReviewHandoffCommandDecl,
 		knowledgeReviewPlanCommandDecl,
+		lifecycleStatusCommandDecl,
 		messagesCommandDecl,
 		modelCatalogCommandDecl,
 		modelDocumentDraftCommandDecl,
@@ -834,6 +923,7 @@ func declaredCommandDecls() []cliCommandDecl {
 		pluginDependencyCouplingCommandDecl,
 		pluginInventoryCommandDecl,
 		pluginLockCommandDecl,
+		pluginLockStatusCommandDecl,
 		pluginPackageAdoptionCommandDecl,
 		pluginPackageConformanceCommandDecl,
 		pluginPackageMaterializeCommandDecl,
@@ -848,7 +938,9 @@ func declaredCommandDecls() []cliCommandDecl {
 		requirementsCommandDecl,
 		runPlanCommandDecl,
 		settingsSheetsCommandDecl,
+		settingsStatusCommandDecl,
 		sourceIndexCommandDecl,
+		sourceStatusCommandDecl,
 		threeElementCommandDecl,
 		traceCommandDecl,
 		validateCommandDecl,
