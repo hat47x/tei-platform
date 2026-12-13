@@ -59,6 +59,7 @@
 | 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、製品manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
 | Scope（`per`） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples`で製品例を再計算 | `workspace.go`, `workspace_test.go` |
+| Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品LoaderとData/Validations一致 | `data_table.go`, `data_table_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -221,6 +222,20 @@ defline OrderLine
 境界: Workspace ManifestのSource選択、regionの採用判断、例示表（`tei: example`）の
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
+
+## Data item table（`tei: data`）の読取
+
+製品の`<!-- tei: data <Name> in <namespace> -->`表を `syntax.ParseDataTable` で読み、
+`data`形式へ書き直して同じloweringへ通す（`ReadDataTables`）。新しい表Parserは作らない。
+
+- 表のnamespace宣言とData/Attributeを同じcandidateへ。`type`/`required`列を反映し、
+  行の`attribute`名からIDを導出する（製品Loaderと同じ導出）。
+- `description`／`display`／`value`／`max-length`／`immutable`／`role`など、`data`形式が
+  運べない列は**拒否**する（黙って制約を落とさない）。
+- `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader` は同一Sourceを製品
+  `workspace.Load`でも読み、Data/ValidationsのJSONが一致することを確認する。
+- 同じDataをregionで二重宣言した場合は`E_DUPLICATE_ID`。
+- Data表はRelationを持たない（Relationはnative `data`宣言の担当）。
 
 ## 製品Workspaceを直接読む（`LoadWorkspace`）
 
@@ -451,6 +466,8 @@ go run ./cmd/tei-dsl-shell \
   無く、Markdown射影を拒否する。
 - 参照実装の集合は固定（`rowReferenceOperators`／`referenceOperators`）であり、製品Providerの
   選択・実装登録・実行権限へは接続しない。`implement`は選択の宣言面だけを示す。
+- Data item tableが運べるのは属性名・型・requiredのみ。description/display/value/
+  max-length/immutable/roleを含む表は拒否する。Relationはnative `data`宣言でしか書かない。
 - Scopeは1つのrelationのtargetに限る。複数関係にまたがるjoin・別targetからの属性参照は
   未実装（属性がtargetに属さない場合は拒否する）。
 - 製品manifestの選択は**読み込まない**。manifest→DSLの表現可能性と語彙の照合までであり、
