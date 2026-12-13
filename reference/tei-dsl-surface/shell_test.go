@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -287,6 +288,190 @@ data Middle
 	middle := strings.Index(text, "data sales.middle")
 	if zebra < 0 || alpha < 0 || middle < 0 || !(zebra < alpha && alpha < middle) {
 		t.Fatalf("data order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
+// The reason :show operators prints and the reason :why prints for a rule must
+// be the same classification; two displays must not invent different words.
+func TestShellOperatorReasonMatchesWhyReason(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	var operators bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &operators, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	var why bytes.Buffer
+	sh = &Shell{Workspace: w, Out: &why, Rows: Rows{}}
+	if _, err := sh.Execute(":why sales.order_line.quantities_at_most"); err != nil {
+		t.Fatalf("why: %v", err)
+	}
+	const want = "refutes-on-some-rows"
+	if !strings.Contains(operators.String(), "rows-reason "+want) {
+		t.Fatalf("show operators = %s", operators.String())
+	}
+	if !strings.Contains(why.String(), "rows-reason="+want) {
+		t.Fatalf("why = %s", why.String())
+	}
+}
+
+// Mappings are listed in the order the map lines declared them, not sorted by
+// alias name.
+func TestShellShowsMappingsInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map zeta as sales.order_line.quantity
+map alpha as sales.order_line.quantity
+map middle as sales.order_line.quantity
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show mappings"); err != nil {
+		t.Fatalf("show mappings: %v", err)
+	}
+	text := out.String()
+	zeta := strings.Index(text, "alias zeta ->")
+	alpha := strings.Index(text, "alias alpha ->")
+	middle := strings.Index(text, "alias middle ->")
+	if zeta < 0 || alpha < 0 || middle < 0 || !(zeta < alpha && alpha < middle) {
+		t.Fatalf("mapping order = zeta:%d alpha:%d middle:%d\n%s", zeta, alpha, middle, text)
+	}
+}
+
+// Rules are listed in declaration order, like Data and Type.
+func TestShellShowsRulesInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Pair
+  attribute left std.decimal
+  attribute right std.decimal
+  attribute other std.decimal
+rule sales.pair.zebra:
+  sales.pair.left is positive
+rule sales.pair.alpha:
+  sales.pair.right is positive
+rule sales.pair.middle:
+  sales.pair.other is positive
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "rule sales.pair.zebra")
+	alpha := strings.Index(text, "rule sales.pair.alpha")
+	middle := strings.Index(text, "rule sales.pair.middle")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(zebra < alpha && alpha < middle) {
+		t.Fatalf("rule order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
+// Role bindings are shown sorted by subject, then role, so the same Workspace
+// always prints the same order even when its declarations interleave.
+func TestShellShowsRolesInSortedOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Zebra
+  attribute z std.text
+data Alpha
+  attribute a std.text
+data Middle
+  attribute m std.text
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show roles"); err != nil {
+		t.Fatalf("show roles: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "sales.zebra\tdata")
+	alpha := strings.Index(text, "sales.alpha\tdata")
+	middle := strings.Index(text, "sales.middle\tdata")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(alpha < middle && middle < zebra) {
+		t.Fatalf("role order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
+// Example tables are listed in source order, which for a product Workspace is
+// the order the document declares them.
+func TestShellShowsExamplesInSourceOrder(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if strings.HasPrefix(line, "example data=") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 2 {
+		t.Fatalf("example lines = %d\n%s", len(lines), out.String())
+	}
+	first := lineNumberOf(t, lines[0])
+	second := lineNumberOf(t, lines[1])
+	if !(first < second) {
+		t.Fatalf("example lines are not in source order: %v", lines)
+	}
+	if !strings.Contains(lines[0], "data=cases.order_line") {
+		t.Fatalf("lines = %v", lines)
+	}
+}
+
+func lineNumberOf(t *testing.T, line string) int {
+	t.Helper()
+	i := strings.Index(line, "line=")
+	if i < 0 {
+		t.Fatalf("no line= in %q", line)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(line[i+len("line="):]))
+	if err != nil {
+		t.Fatalf("line number in %q: %v", line, err)
+	}
+	return n
+}
+
+// Implementations are listed by operator id, so the same Workspace prints the
+// same order regardless of declaration order.
+func TestShellShowsImplementationsSortedByOperator(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+operator sales.zebra
+  takes value: number
+implement sales.zebra use tei.number.non-negative
+operator sales.alpha
+  takes value: number
+implement sales.alpha use tei.number.non-negative
+operator sales.middle
+  takes value: number
+implement sales.middle use tei.number.non-negative
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show implementations"); err != nil {
+		t.Fatalf("show implementations: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "implement sales.zebra use")
+	alpha := strings.Index(text, "implement sales.alpha use")
+	middle := strings.Index(text, "implement sales.middle use")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(alpha < middle && middle < zebra) {
+		t.Fatalf("implementation order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
 	}
 }
 

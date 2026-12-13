@@ -250,7 +250,8 @@ defline OrderLine
 `order-examples-wrong.tei.md`（1件不一致）、`order-examples-allrows.tei.md`（全行期待）で
 `TestExamplesMatchTheTypedEvaluator` 等が固定する。Shellの`:check <examples.md>`は
 明示ファイルを、`:check-examples`は読み込み済みの例示表（file source／Workspace）を再計算する。
-`:show examples`は表ごとのdata・行数・期待数・行番号を表示する。
+`:show examples`は読み込み順（製品Workspaceでは文書の宣言順）に表を並べ、表ごとの
+`data`・行数・期待数・**Source行**を表示する（`TestShellShowsExamplesInSourceOrder`）。
 
 セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
 （`""`は「空のtextを持つ」、空セルは「値を持たない」）。`ProjectExamples`は同じ型で書き戻し、
@@ -439,7 +440,8 @@ implement sales.amount_limit use tei.number.every_at_most
 - 選択先が参照実装に無い場合も`E_NO_IMPLEMENTATION`、選択が未宣言operatorを指す場合は
   `E_IMPLEMENT_OPERATOR`、二重選択は`E_DUPLICATE_IMPLEMENTATION`。
 - 選択はRole `implementation`として`roles`に投影される。**:show implementations** が
-  選択と未選択operatorを表示する。
+  選択と未選択operatorを**operator ID順**で表示する
+  （`TestShellShowsImplementationsSortedByOperator`）。
 - 実装名はcanonical IDと違い**ハイフンを含められる**（製品の`tei.number.non-negative`等）。
   `TestReferenceImplementationNamesMatchProductBuiltins` が、本Referenceが使う製品由来の
   実装名（`tei.number.non-negative`／`tei.number.within`／`tei.number.every-at-most`／
@@ -603,11 +605,17 @@ go run ./cmd/tei-dsl-shell \
 `:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
-`:show roles`はbinding一覧の後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する。
-`:show rules`はrule一覧の後に`rule-kind`（positive/relation-unique/operator）別の件数とtotalを表示する。
+`:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
+その後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する
+（`TestShellShowsRolesInSortedOrder`）。
+`:show rules`はrule一覧を**宣言順**で表示し、`rule-kind`（positive/relation-unique/operator）別の
+件数とtotalを出す（`TestShellShowsRulesInDeclarationOrder`）。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-rows／confirms-on-some-rows）も示す。
-`:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
+分類は`:show operators`の`rows-reason`と同じで、両者の一致を
+`TestShellOperatorReasonMatchesWhyReason`が検査する。
+`:show mappings` は`map`で宣言したalias→canonicalを**宣言順**で表示する（写像は推測せず、
+明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`）。
 `:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
 （`attribute <id> type=... chain=...`）も示す（`TestShellShowsDataInDeclarationOrder`）。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
