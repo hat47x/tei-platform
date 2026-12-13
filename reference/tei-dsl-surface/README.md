@@ -197,6 +197,25 @@ defline OrderLine
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
 
+## 製品Workspace Loaderとの同値（限定）
+
+`testdata/model-test-cases/workspace` は `languages: [tei.authoring/v1]` のWorkspaceで、
+`rules.tei.md` と native `.tei` のDataを併用している。`TestLoweredRulesMatchTheProductWorkspaceLoader`
+は、製品 `workspace.Load(root)` が返す `World.Semantics` の `cases` namespaceと、
+本Surfaceが同じ `rules.tei.md` から作る `semantic.Namespace` を比較する。
+
+- `Operators`: ID・入力（名前/型/`of each row`/`absent as`）・`refutes/confirms`が一致。
+- `Validations`: 同じIDの候補がJSONで一致（kind・attribute・operator・named input割当て）。
+- **subject束縛の所在**: 製品Loaderは`semantic.Validation.Inputs`にsubjectを含めない
+  （rule本文で繰り返していないため）。本Surfaceもcandidateでは含めず、評価器用の
+  `RuleDecl.Inputs`にだけ完全な束縛を保持する。`TestSubjectBindingLivesInTheEvaluatorNotTheCandidate`
+  が固定する。
+- native `.tei` の`validation`宣言は本SurfaceのSource外なので比較から除き、余分が
+  その1件だけであることを確認する。
+
+これは**同一Sourceに対する候補生成の同値**であり、意味受理・現在Grant・実Provider Read・
+生成Targetの合格ではない。
+
 ## 既存製品Rule-authoring Surfaceとの同一Source照合
 
 `fixtures/product.rules.dsl` は、製品 `syntax.ParseRuleAuthoringFile` が読むのと同じ本文である。
@@ -305,8 +324,9 @@ go run ./cmd/tei-dsl-shell \
   `group by`（`for each`）は実装済み。参照operator集合（`every_at_most`・`sum_at_most`・
   `count_at_most`等）の外側は実装・照合していない。
 - `required-if` / `not overlapping` / `or open` のpredicate
-- 製品Rule-authoring Parserの**構造体**との同値であり、製品Workspace Loaderが
-  作る`semantic.Validation`/`semantic.Operator`への変換コードとの同値ではない
+- 製品Workspace Loaderとの同値は `testdata/model-test-cases/workspace` の
+  rule-authoring Source 1件に限定される。他Workspace・他Language・native `.tei` の
+  全宣言へ一般化した同値は示していない
 - 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）
 
 ## 担当への引渡し

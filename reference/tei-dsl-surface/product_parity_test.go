@@ -115,9 +115,12 @@ func TestSameSourceIsReadByTheProductRuleAuthoringSurface(t *testing.T) {
 	}
 }
 
-// The parity test also fixes the direction of the difference: the product omits
-// the subject binding, and the surface reports it explicitly.
-func TestSurfaceAddsTheSubjectBindingTheProductOmits(t *testing.T) {
+// The parity test also fixes where the subject binding lives: the product
+// loader omits it from semantic.Validation.Inputs because the rule text does
+// not repeat it, while the evaluator needs it. The surface keeps both facts:
+// RuleDecl.Inputs carries the complete binding list, the candidate omits the
+// implicit subject.
+func TestSubjectBindingLivesInTheEvaluatorNotTheCandidate(t *testing.T) {
 	src := `namespace sales
 operator sales.non_negative
   takes value: number
@@ -132,8 +135,11 @@ rule sales.order_line.quantity_positive
 	if !ok {
 		t.Fatalf("rule missing")
 	}
-	if len(rd.Rule.Inputs) != 1 || rd.Rule.Inputs[0].Name != "value" || rd.Rule.Inputs[0].Value != "sales.order_line.quantity" {
-		t.Fatalf("subject binding = %v", rd.Rule.Inputs)
+	if len(rd.Rule.Inputs) != 0 {
+		t.Fatalf("candidate inputs = %v, want the implicit subject omitted", rd.Rule.Inputs)
+	}
+	if len(rd.Inputs) != 1 || rd.Inputs[0].Name != "value" || rd.Inputs[0].Ref != "sales.order_line.quantity" {
+		t.Fatalf("evaluator bindings = %v", rd.Inputs)
 	}
 }
 
