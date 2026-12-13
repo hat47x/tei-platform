@@ -10,27 +10,27 @@ import (
 	"tei/internal/workspace"
 )
 
-// The product Workspace loader reads the same `tei.authoring/v1` source and
-// builds semantic.Namespace candidates from it. This test compares that
-// conversion with our lowering, so the parity claim reaches the loader, not
-// only the parser.
-func TestLoweredRulesMatchTheProductWorkspaceLoader(t *testing.T) {
-	root := filepath.Join("..", "..", "testdata", "model-test-cases", "workspace")
+// checkLoaderParity reads one product Workspace fixture, finds its semantic
+// namespace, and compares the product Loader's Operators and Validations with
+// this surface's lowering of the same rule-authoring source. Native `.tei`
+// declarations are outside this source; extras states which ones are expected.
+func checkLoaderParity(t *testing.T, root, namespace, sourceRel string, extras map[string]semantic.ValidationKind) {
+	t.Helper()
 	result, err := workspace.Load(root)
 	if err != nil {
 		t.Fatalf("product loader refused %s: %v", root, err)
 	}
 	var product *semantic.Namespace
 	for i := range result.World.Semantics {
-		if string(result.World.Semantics[i].ID) == "cases" {
+		if string(result.World.Semantics[i].ID) == namespace {
 			product = &result.World.Semantics[i]
 		}
 	}
 	if product == nil {
-		t.Fatalf("product loader produced no cases namespace: %+v", result.World.Semantics)
+		t.Fatalf("product loader produced no %s namespace: %+v", namespace, result.World.Semantics)
 	}
 
-	path := filepath.Join(root, "semantic", "cases", "rules.tei.md")
+	path := filepath.Join(root, sourceRel)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
@@ -40,9 +40,8 @@ func TestLoweredRulesMatchTheProductWorkspaceLoader(t *testing.T) {
 		t.Fatalf("surface: %v", err)
 	}
 
-	// Operators: same ids, inputs, flags.
 	if len(w.Namespace.Operators) != len(product.Operators) {
-		t.Fatalf("operators: surface %d, product %d", len(w.Namespace.Operators), len(product.Operators))
+		t.Fatalf("%s operators: surface %d, product %d", namespace, len(w.Namespace.Operators), len(product.Operators))
 	}
 	productOps := map[string]semantic.Operator{}
 	for _, op := range product.Operators {
@@ -66,9 +65,6 @@ func TestLoweredRulesMatchTheProductWorkspaceLoader(t *testing.T) {
 		}
 	}
 
-	// Validations: same ids, kinds and inputs. The Workspace also declares one
-	// validation in the native .tei grammar (order.tei), which this source does
-	// not read; it is the only expected extra.
 	productVals := map[string]semantic.Validation{}
 	for _, v := range product.Validations {
 		productVals[string(v.ID)] = v
@@ -85,11 +81,34 @@ func TestLoweredRulesMatchTheProductWorkspaceLoader(t *testing.T) {
 		}
 		delete(productVals, string(v.ID))
 	}
-	if len(productVals) != 1 {
+	if len(productVals) != len(extras) {
 		t.Fatalf("unexpected product validations outside this source: %+v", productVals)
 	}
-	native, ok := productVals["cases.order_line.quantity_positive"]
-	if !ok || native.Kind != semantic.ValidationPositive {
-		t.Fatalf("the one extra validation is not the native positive rule: %+v", productVals)
+	for id, kind := range extras {
+		v, ok := productVals[id]
+		if !ok || v.Kind != kind {
+			t.Fatalf("expected native validation %s (%s), got %+v", id, kind, productVals)
+		}
 	}
+}
+
+// The first fixture also declares one validation in the native .tei grammar.
+func TestLoweredRulesMatchTheProductWorkspaceLoader(t *testing.T) {
+	checkLoaderParity(t, filepath.Join("..", "..", "testdata", "model-test-cases", "workspace"),
+		"cases", filepath.Join("semantic", "cases", "rules.tei.md"),
+		map[string]semantic.ValidationKind{"cases.order_line.quantity_positive": semantic.ValidationPositive})
+}
+
+// A second domain (probe, money amounts and two constant ranges) compares with
+// the same product Loader, with no native validation to exclude.
+func TestSecondDomainMatchesTheProductWorkspaceLoader(t *testing.T) {
+	checkLoaderParity(t, filepath.Join("..", "..", "testdata", "model-test-cases", "contradiction"),
+		"probe", filepath.Join("semantic", "probe", "rules.tei.md"), nil)
+}
+
+// The source pairs a rule with an example table. The namespace comparison is
+// about the declarations; whether the example can be asked is a separate check.
+func TestExampleSourceMatchesTheProductWorkspaceLoader(t *testing.T) {
+	checkLoaderParity(t, filepath.Join("..", "..", "testdata", "model-test-cases", "example-unchecked"),
+		"cases", filepath.Join("semantic", "cases", "rules.tei.md"), nil)
 }
