@@ -108,9 +108,19 @@ func readAll(paths []string) ([]dsl.Form, error) {
 		if err != nil {
 			return nil, err
 		}
-		f, err := dsl.Read(b)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+		var f []dsl.Form
+		if strings.HasSuffix(path, ".md") {
+			// A Markdown source is read through the product's own region
+			// scanner; only its definition regions become declarations.
+			f, err = dsl.ReadMarkdown(string(b))
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+		} else {
+			f, err = dsl.Read(b)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
 		}
 		forms = append(forms, f...)
 	}
