@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は187件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は188件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -132,7 +132,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 行集合検査: `ValidateRows`がdata/属性IDの存在と値型（number/text/truth/date/any）を検査し、
   `:check-rows`が診断する。CSVは`LoadRowsCSVFile`がヘッダのcanonical属性IDと宣言型でセルを読み、
   `:rows-csv`で読み込む（空セルは欠落、`three`は`E_ROW_TYPE`、未知ヘッダは`E_ROW_ATTRIBUTE`）。
-  `coverage`はcomplete/partialを受理し、partialは判定のCoverage合成へ渡る。
+  `coverage`はcomplete/partialを受理し、partialは判定のCoverage合成へ渡る。ヘッダはcanonical
+  属性IDそのもの（前後空白・大文字の正規化は`E_ROW_CSV`）。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
