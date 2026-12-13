@@ -577,6 +577,7 @@ go run ./cmd/tei-dsl-shell \
 `:show roles`はbinding一覧の後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する。
 `:show rules`はrule一覧の後に`rule-kind`（positive/relation-unique/operator）別の件数とtotalを表示する。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
+operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-rows／confirms-on-some-rows）も示す。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、属性ごとの**型連鎖**（`attribute <id> type=... chain=...`）、
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**

@@ -225,6 +225,18 @@ func TestShellRowsAbsentListsEachRow(t *testing.T) {
 	}
 }
 
+func TestShellWhyShowsRowsReason(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":why sales.order_line.quantities_at_most"); err != nil {
+		t.Fatalf("why: %v", err)
+	}
+	if !strings.Contains(out.String(), "rows-reason=refutes-on-some-rows") {
+		t.Fatalf("why rows-reason missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
