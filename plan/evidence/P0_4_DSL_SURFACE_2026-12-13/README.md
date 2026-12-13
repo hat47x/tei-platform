@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `266a6673ee`（2026-12-13にrebase）。
+- **base**: `origin/main` `853c0a6380`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -28,7 +28,7 @@
 | 製品Loaderとの同値 | Workspace Loadで`semantic.Namespace`のOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
-| Shell | `:show rules|roles|operators|data|types|mappings|namespace`, `:decide`, `:check`, `:digest`, `:quit` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+| Shell | `:show rules|roles|operators|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:digest`, `:quit`。セッション／script | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
 
 ## 2. PASS（同一worktreeで実行）
 
@@ -40,7 +40,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は96件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は99件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -74,7 +74,8 @@ go test ./reference/tei-dsl-surface/... -count=1
   独立Expectedと空関係identity（`TestMoreAggregatesEmptyRelationIdentities`）。
 - グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
   反例確定・部分読み・キー未読。
-- Shell: `:show mappings`、`data`／`types`（標準データ構造の表示）。
+- Shell: `:show mappings`、`data`／`types`（標準データ構造の表示）、`:rows`（セッションへの
+  行集合読み込み）、セッション（`Run`）とscript（`RunScript`）の差（拒否時の継続／停止）。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
@@ -247,6 +248,13 @@ cd reference/tei-dsl-surface
 ../../.scratch/dslshell.exe -file fixtures/aggregates2.demo.dsl \
   -rows fixtures/rows.aggregates2.json -decide sales.order_line.distinct_at_most
 # => satisfied rows-hold complete / exit 0
+
+# PowerShell session（-scriptなし）:
+# @(':rows fixtures/rows.json',':decide sales.order_line.quantity_positive',':quit') |
+#   ..\..\.scratch\dslshell.exe -file fixtures/sales.demo.dsl
+# => loaded 1 row set(s) / 判定JSON / bye / exit 1
+# @(':explode',':show data') | ..\..\.scratch\dslshell.exe -file fixtures/sales.demo.dsl
+# => error: unknown shell command ":explode" のあと data 行を表示 / exit 3
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
