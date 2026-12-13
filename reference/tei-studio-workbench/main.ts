@@ -451,7 +451,14 @@ function renderRecipes(raw: unknown) {
       ` · 解消 ${proposal.clears.length} 件${reaches} · ${proposal.basis}`;
     proposalList.append(item);
   }
-  result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  if (view.problems.length) {
+    const problemLine = document.createElement("p");
+    problemLine.className = "hint";
+    problemLine.textContent = "報告の問題: " + view.problems.join(" · ");
+    result.append(summaryLine, boundary, problemLine, compositionList, unreachedList, proposalList);
+  } else {
+    result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  }
 }
 async function observeXead() {
   if (disposed) return;

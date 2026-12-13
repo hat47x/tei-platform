@@ -44,3 +44,40 @@ test("reversing the order does not drop either Application", () => {
     assert.deepEqual(report.compositions.map((c) => c.application), order);
   }
 });
+
+test('a repeated (Application, Data) is diagnosed, not silently shown as two readings', () => {
+  const report = readRecipesReport({
+    effect: 'read-only',
+    schemaVersion: 'tei.operations.standard-recipes/v0',
+    authorityLimits: ['composition-status-is-not-execution-authority'],
+    rule: {version: 'v8'},
+    application: '',
+    compositions: [
+      {application: 'order_entry', data: 'sales.order', state: 'usable', operations: ['list', 'read']},
+      {application: 'order_entry', data: 'sales.order', state: 'usable', operations: ['list', 'read']},
+    ],
+    unreached: [],
+    proposals: [],
+    summary: {applications: 1, usable: 2},
+  });
+  assert.deepEqual(report.problems, ['DUPLICATE_COMPOSITION:order_entry|sales.order']);
+  assert.equal(report.compositions.length, 2, 'the rows are kept so the reader sees both claims');
+});
+
+test('the same Data under different Applications is not a duplicate', () => {
+  const report = readRecipesReport({
+    effect: 'read-only',
+    schemaVersion: 'tei.operations.standard-recipes/v0',
+    authorityLimits: ['composition-status-is-not-execution-authority'],
+    rule: {version: 'v8'},
+    application: '',
+    compositions: [
+      {application: 'order_entry', data: 'customer.customer', state: 'usable', operations: ['list', 'read']},
+      {application: 'repair_intake', data: 'customer.customer', state: 'usable', operations: ['list', 'read']},
+    ],
+    unreached: [],
+    proposals: [],
+    summary: {applications: 2, usable: 2},
+  });
+  assert.deepEqual(report.problems, []);
+});
