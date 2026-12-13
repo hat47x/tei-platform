@@ -24,20 +24,36 @@ import (
 // current word.
 func Complete(catalog Catalog, typed []string, current string) []string {
 	if strings.HasPrefix(current, "-") {
-		return commandFlags(catalog, typed)
+		return filterByPrefix(commandFlags(catalog, typed), current)
 	}
 	if len(typed) > 0 {
 		previous := typed[len(typed)-1]
 		if strings.HasPrefix(previous, "-") {
 			if values, ok := commandFlagValues(catalog, typed[:len(typed)-1], previous); ok {
-				return values
+				return filterByPrefix(values, current)
 			}
 			// A flag with no advertised value set completes nothing here; a
 			// path flag is left to the shell's file completion.
 			return nil
 		}
 	}
-	return nextWords(catalog, typed)
+	return filterByPrefix(nextWords(catalog, typed), current)
+}
+
+// filterByPrefix keeps the candidates that extend the partial word. The static
+// shell scripts leave this to compgen; a DSL Shell or Studio calling the
+// function gets the same answer either way.
+func filterByPrefix(candidates []string, prefix string) []string {
+	if prefix == "" {
+		return candidates
+	}
+	out := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if strings.HasPrefix(candidate, prefix) {
+			out = append(out, candidate)
+		}
+	}
+	return out
 }
 
 // commandFlags resolves the command at typed and returns its flags plus help.
