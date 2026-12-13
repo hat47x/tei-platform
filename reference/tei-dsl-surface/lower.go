@@ -142,12 +142,24 @@ type candidateKeyDecl struct {
 	form   Form
 }
 
+// functionalDependencyDecl is a functional-dependency block before its
+// attributes are checked against the Data.
+type functionalDependencyDecl struct {
+	id           string
+	symbol       string
+	determinants []string
+	dependents   []string
+	seenDet      map[string]bool
+	seenDep      map[string]bool
+	form         Form
+}
+
 // declKeyNames lists, for each declaration head, the child heads that are key
 // lines. A group written on the same line whose head is one of them is lowered
 // as a key line, which is what makes the parenthesised surface legal: the
 // parentheses only spell the same carrier that indentation spells.
 var declKeyNames = map[string]map[string]bool{
-	"data":          {"attribute": true, "relation": true, "description": true, "display": true, "candidate-key": true},
+	"data":          {"attribute": true, "relation": true, "description": true, "display": true, "candidate-key": true, "functional-dependency": true},
 	"relation":      {"key": true, "on-delete": true},
 	"operator":      {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
 	"rule":          {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true, "per": true},
@@ -485,6 +497,7 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 	data := semantic.Data{ID: core.CanonicalID(id), Symbol: sym}
 	var diags []Diagnostic
 	var candidates []candidateKeyDecl
+	var fds []functionalDependencyDecl
 
 	for _, k := range d.keys {
 		switch k.name {
@@ -545,6 +558,53 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 				}
 			}
 			candidates = append(candidates, candidateKeyDecl{id: keyID, symbol: symbol, attrs: attrs, seen: map[string]bool{}, form: k.form})
+		case "functional-dependency":
+			cd, dg := newDecl(k.form)
+			if dg != nil {
+				diags = append(diags, *dg)
+				continue
+			}
+			if len(cd.args) != 1 {
+				diags = append(diags, errAt(k.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "functional-dependency takes one symbol"))
+				continue
+			}
+			symbol := cd.args[0].Text
+			fdID := id + "." + mustSegmentOr(symbol)
+			if full, ok := parseCanonical(symbol); ok && strings.Contains(symbol, ".") {
+				fdID = full
+			}
+			fd := functionalDependencyDecl{id: fdID, symbol: symbol, seenDet: map[string]bool{}, seenDep: map[string]bool{}, form: k.form}
+			seenDependent := false
+			for _, field := range cd.keys {
+				switch field.name {
+				case "determinant", "dependent":
+					if field.name == "determinant" && seenDependent {
+						diags = append(diags, errAt(field.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "determinants must precede dependents"))
+						continue
+					}
+					if field.name == "dependent" {
+						seenDependent = true
+					}
+					if len(field.values) != 1 {
+						diags = append(diags, errAt(field.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "%s takes one attribute", field.name))
+						continue
+					}
+					attrID := field.values[0].Text
+					if full, ok := parseCanonical(attrID); ok && strings.Contains(attrID, ".") {
+						attrID = full
+					} else {
+						attrID = id + "." + mustSegmentOr(attrID)
+					}
+					if field.name == "determinant" {
+						fd.determinants = append(fd.determinants, attrID)
+					} else {
+						fd.dependents = append(fd.dependents, attrID)
+					}
+				default:
+					diags = append(diags, errAt(field.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "functional-dependency members are determinant or dependent"))
+				}
+			}
+			fds = append(fds, fd)
 		default:
 			diags = append(diags, errAt(k.form, "E_UNKNOWN_KEY", "unknown data key %q", k.name))
 		}
@@ -579,6 +639,54 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 		}
 		data.CandidateKeys = append(data.CandidateKeys, semantic.CandidateKey{
 			ID: core.CanonicalID(c.id), Symbol: c.symbol, Attributes: attrs,
+		})
+	}
+	for _, fd := range fds {
+		if len(fd.determinants) == 0 || len(fd.dependents) == 0 {
+			diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "functional-dependency %s needs determinants and dependents", fd.id))
+			continue
+		}
+		declared := func(attr string) bool {
+			for _, candidate := range data.Attributes {
+				if string(candidate.ID) == attr {
+					return true
+				}
+			}
+			return false
+		}
+		for _, attr := range fd.determinants {
+			if fd.seenDet[attr] {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "determinant %s is named twice", attr))
+				continue
+			}
+			fd.seenDet[attr] = true
+			if !declared(attr) {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "determinant %s is not an attribute of %s", attr, data.ID))
+			}
+		}
+		for _, attr := range fd.dependents {
+			if fd.seenDep[attr] {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "dependent %s is named twice", attr))
+				continue
+			}
+			fd.seenDep[attr] = true
+			if !declared(attr) {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "dependent %s is not an attribute of %s", attr, data.ID))
+			}
+		}
+		if len(diags) > 0 {
+			continue
+		}
+		det := make([]core.CanonicalID, 0, len(fd.determinants))
+		for _, attr := range fd.determinants {
+			det = append(det, core.CanonicalID(attr))
+		}
+		dep := make([]core.CanonicalID, 0, len(fd.dependents))
+		for _, attr := range fd.dependents {
+			dep = append(dep, core.CanonicalID(attr))
+		}
+		data.FunctionalDependencies = append(data.FunctionalDependencies, semantic.FunctionalDependency{
+			ID: core.CanonicalID(fd.id), Symbol: fd.symbol, Determinants: det, Dependents: dep,
 		})
 	}
 	if len(diags) > 0 {
