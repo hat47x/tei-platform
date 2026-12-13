@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +91,60 @@ func TestReadDBMeasureExpectedRowsRequiresOneCompleteDocument(t *testing.T) {
 			}
 			if !exists || len(rows[0]) != 1 || value != want {
 				t.Fatalf("Expected attribute changed: %#v, want id=%v", rows[0], want)
+			}
+		})
+	}
+}
+
+func TestDBMeasureExpectedPreservesNumericPrecision(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "expected.json")
+	const body = `[{"id":9007199254740992,"fraction":9007199254740992.1,"wide":9223372036854775808}]`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows, digest, err := readDBMeasureExpectedRows(path)
+	if err != nil || len(rows) != 1 || digest != digestOfText(body) {
+		t.Fatalf("Expected input = %#v, %s, %v", rows, digest, err)
+	}
+	if rows[0]["id"] != int64(9007199254740992) ||
+		rows[0]["fraction"] != json.Number("9007199254740992.1") ||
+		rows[0]["wide"] != json.Number("9223372036854775808") {
+		t.Fatalf("Expected lost exact numbers: %#v", rows)
+	}
+}
+
+func TestDBMeasureNumericComparisonDoesNotRound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b any
+		want bool
+	}{
+		{"same large integer", int64(9007199254740993), int64(9007199254740993), true},
+		{"adjacent large integers", int64(9007199254740992), int64(9007199254740993), false},
+		{"max int64", int64(9223372036854775807), int64(9223372036854775806), false},
+		{"min int64", int64(-9223372036854775808), int64(-9223372036854775807), false},
+		{"exact mixed", int64(42), float64(42), true},
+		{"rounded mixed", int64(9007199254740993), float64(9007199254740992), false},
+		{"max int64 and float", int64(9223372036854775807), float64(9223372036854775808), false},
+		{"decimal whole", int64(42), json.Number("42.0"), true},
+		{"exponent whole", int64(42), json.Number("4.2e1"), true},
+		{"fraction lost by float", int64(9007199254740992), json.Number("9007199254740992.1"), false},
+		{"different decimals", json.Number("0.10000000000000001"), json.Number("0.1"), false},
+		{"same decimal", json.Number("0.10"), json.Number("0.1"), true},
+		{"exact binary fraction", float64(0.5), json.Number("0.5"), true},
+		{"approximate binary fraction", float64(0.1), json.Number("0.1"), false},
+		{"numeric text", int64(42), "42", false},
+		{"text bytes", "Ada", []byte("Ada"), true},
+		{"null zero", nil, int64(0), false},
+		{"infinity", math.Inf(1), math.Inf(1), false},
+		{"nan", math.NaN(), math.NaN(), false},
+		{"invalid numeric token", json.Number("1/2"), json.Number("1/2"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, pair := range [][2]any{{tc.a, tc.b}, {tc.b, tc.a}} {
+				if got := equalDBCallValue(pair[0], pair[1]); got != tc.want {
+					t.Fatalf("comparison of %T(%v) and %T(%v) = %v, want %v", pair[0], pair[0], pair[1], pair[1], got, tc.want)
+				}
 			}
 		})
 	}

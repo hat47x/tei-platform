@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -416,7 +417,14 @@ func readDBMeasureExpectedRows(path string) ([]map[string]any, string, error) {
 		}
 		out := make(map[string]any, len(row))
 		for attribute, value := range row {
-			out[attribute] = jsonInputValue(value)
+			// Retain non-int64 JSON numbers as their original spelling. The
+			// input-parameter conversion is not the Expected comparator.
+			if number, ok := value.(json.Number); ok {
+				if integer, err := number.Int64(); err == nil {
+					value = integer
+				}
+			}
+			out[attribute] = value
 		}
 		normalized = append(normalized, out)
 	}
@@ -463,16 +471,24 @@ func attributeRowsEqual(a, b map[string]any) bool {
 	return true
 }
 
-// equalDBCallValue compares the values the same declaration can return: JSON
-// numbers arrive as int64/float64, database numbers as int64/float64/[]byte,
-// and text as string/[]byte. A numeric comparison of a string is not attempted.
+// equalDBCallValue compares represented scalar values, not rounded
+// approximations. JSON decimals retain their spelling; binary floats have
+// their exact represented value, not an inferred decimal meaning. Numeric
+// text is still text. No tolerance or semantic type is inferred here.
 func equalDBCallValue(a, b any) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	if numberA, ok := numericDBCallValue(a); ok {
-		numberB, okB := numericDBCallValue(b)
-		return okB && numberA == numberB
+	// Keep the ordinary integer path allocation-free.
+	if integerA, ok := a.(int64); ok {
+		if integerB, ok := b.(int64); ok {
+			return integerA == integerB
+		}
+	}
+	numberA, numericA := numericDBCallValue(a)
+	numberB, numericB := numericDBCallValue(b)
+	if numericA || numericB {
+		return numericA && numericB && numberA != nil && numberB != nil && numberA.Cmp(numberB) == 0
 	}
 	if textA, ok := textDBCallValue(a); ok {
 		textB, okB := textDBCallValue(b)
@@ -485,26 +501,33 @@ func equalDBCallValue(a, b any) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-func numericDBCallValue(value any) (float64, bool) {
+// numericDBCallValue distinguishes a non-numeric value from a numeric
+// representation that cannot be compared (nil rational). In particular,
+// non-finite floats and unparseable numbers must not fall through to text or
+// reflect equality.
+func numericDBCallValue(value any) (*big.Rat, bool) {
 	switch number := value.(type) {
 	case int:
-		return float64(number), true
+		return new(big.Rat).SetInt64(int64(number)), true
 	case int32:
-		return float64(number), true
+		return new(big.Rat).SetInt64(int64(number)), true
 	case int64:
-		return float64(number), true
+		return new(big.Rat).SetInt64(number), true
 	case float32:
-		return float64(number), true
+		return new(big.Rat).SetFloat64(float64(number)), true
 	case float64:
-		return number, true
+		return new(big.Rat).SetFloat64(number), true
 	case json.Number:
-		parsed, err := number.Float64()
-		if err != nil {
-			return 0, false
+		if !json.Valid([]byte(number)) {
+			return nil, true
+		}
+		parsed, ok := new(big.Rat).SetString(string(number))
+		if !ok {
+			return nil, true
 		}
 		return parsed, true
 	default:
-		return 0, false
+		return nil, false
 	}
 }
 
