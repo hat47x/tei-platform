@@ -1,0 +1,132 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// runRealTarget runs the shared CLI binary for one target command and reads the
+// result envelope back, so the assertions below use the shipped command surface
+// rather than the in-process handler.
+func runRealTarget(t *testing.T, binary, dir string, args ...string) (int, targetEnvelope) {
+	t.Helper()
+	command := exec.Command(binary, append([]string{"target"}, args...)...)
+	command.Dir = dir
+	output, err := command.CombinedOutput()
+	var envelope targetEnvelope
+	decodeErr := json.Unmarshal(output, &envelope)
+	if err != nil && decodeErr != nil {
+		t.Fatalf("the command neither succeeded nor answered an envelope: %v\n%s", err, output)
+	}
+	if decodeErr != nil {
+		t.Fatalf("the command did not write one JSON envelope: %v\n%s", decodeErr, output)
+	}
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			return exit.ExitCode(), envelope
+		}
+		t.Fatalf("run the command: %v", err)
+	}
+	return 0, envelope
+}
+
+// The six capabilities run from one shipped CLI in one loop: the plan says what
+// would be written, the build answers the Workspace's examples and publishes,
+// the placement writes beside a Host's own files, and a second plan explains the
+// difference from the generation the placement made.
+func TestTheTargetFoundationRunsFromOneShippedCLI(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	workspaceRoot := exampleWorkspace(t, exampleRowsPass)
+	work := t.TempDir()
+	host := filepath.Join(work, "host")
+	if err := os.MkdirAll(host, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, "README.md"), []byte("the Host's own file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. staged plan: the members, the dependency status, and the stages this
+	// command does not run, with nothing written.
+	generation := filepath.Join(work, "generation")
+	code, planned := runRealTarget(t, binary, work,
+		"-workspace", workspaceRoot, "-out", generation, "-plan", "-no-checkout")
+	if code != 0 || !planned.OK || planned.Mode != "plan" {
+		t.Fatalf("plan: code=%d mode=%q error=%+v", code, planned.Mode, planned.Error)
+	}
+	if planned.Result.Plan == nil || !planned.Result.Plan.ReadOnly || planned.Result.ClosureStatus != "not-built" {
+		t.Fatalf("plan result=%+v", planned.Result)
+	}
+	if len(planned.Result.Files) == 0 || planned.Result.InputRecordDigest == "" {
+		t.Fatal("the plan names no member or input record")
+	}
+	if _, err := os.Stat(generation); !os.IsNotExist(err) {
+		t.Fatalf("the plan wrote the generation directory: %v", err)
+	}
+
+	// 2. build, verify against the Workspace's own examples, and place into the
+	// Host that already holds a file of its own.
+	code, built := runRealTarget(t, binary, work,
+		"-workspace", workspaceRoot, "-out", host,
+		"-module", "example.com/foundation", "-build", "-no-checkout",
+		"-verify-examples", "-place")
+	if code != 0 || !built.OK {
+		t.Fatalf("build/verify/place: code=%d error=%+v", code, built.Error)
+	}
+	if built.Result.Examples == nil || built.Result.Examples.Agreeing != 2 || built.Result.Examples.NotAgreeing != 0 {
+		t.Fatalf("examples=%+v", built.Result.Examples)
+	}
+	if built.Result.ClosureStatus != "recorded" || built.Result.Closure == nil {
+		t.Fatalf("closureStatus=%q closure=%+v", built.Result.ClosureStatus, built.Result.Closure)
+	}
+	if built.Result.Placement == nil || !built.Result.Placement.HostAware {
+		t.Fatalf("placement=%+v", built.Result.Placement)
+	}
+	if body, err := os.ReadFile(filepath.Join(host, "README.md")); err != nil || string(body) != "the Host's own file\n" {
+		t.Fatalf("the placement changed the Host: %q %v", body, err)
+	}
+	for _, name := range []string{"app.go", "quantity_is_positive.go", "codegen-manifest.json", "target-app"} {
+		if _, err := os.Stat(filepath.Join(host, name)); err != nil {
+			t.Fatalf("the placement wrote no %s: %v", name, err)
+		}
+	}
+
+	// 3. a second plan of the same Host explains the difference from the
+	// generation the placement made, and writes nothing.
+	code, replanned := runRealTarget(t, binary, work,
+		"-workspace", workspaceRoot, "-out", host, "-plan", "-place", "-no-checkout")
+	if code != 0 || !replanned.OK {
+		t.Fatalf("placement plan: code=%d error=%+v", code, replanned.Error)
+	}
+	if replanned.Result.Plan == nil || !replanned.Result.Plan.Previous || !replanned.Result.Plan.Place {
+		t.Fatalf("plan=%+v", replanned.Result.Plan)
+	}
+	// The plan does not build, so the executable and module the placement wrote
+	// are reported as no longer written by this generation: the diff explains
+	// the previous generation rather than being silent about it.
+	removed := replanned.Result.Diff.Removed
+	joined := strings.Join(removed, ",")
+	if !strings.Contains(joined, "target-app") || !strings.Contains(joined, "go.mod") {
+		t.Fatalf("the plan does not explain the built members: removed=%v", removed)
+	}
+	if kept := replanned.Result.Diff.Kept; len(kept) == 0 {
+		t.Fatalf("the plan does not name the members it would keep: %+v", replanned.Result.Diff)
+	}
+	if body, err := os.ReadFile(filepath.Join(host, "README.md")); err != nil || string(body) != "the Host's own file\n" {
+		t.Fatalf("the second plan changed the Host: %q %v", body, err)
+	}
+
+	// 4. dependency management is exposed as a requirement the CLI enforces:
+	// a standard-library application records its closure, so -require-closure
+	// passes.
+	code, closed := runRealTarget(t, binary, work,
+		"-workspace", workspaceRoot, "-out", filepath.Join(work, "strict"),
+		"-module", "example.com/strict", "-build", "-no-checkout", "-require-closure")
+	if code != 0 || !closed.OK || closed.Result.ClosureStatus != "recorded" {
+		t.Fatalf("require-closure: code=%d status=%q error=%+v", code, closed.Result.ClosureStatus, closed.Error)
+	}
+}
