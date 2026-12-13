@@ -73,14 +73,14 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|mappings|namespace, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|data|types|mappings|namespace, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
 		return ShellOK, nil
 	case ":show":
 		if len(fields) != 2 {
-			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, mappings, namespace")
+			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, data, types, mappings, namespace")
 		}
 		return s.show(fields[1])
 	case ":decide":
@@ -141,6 +141,20 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			}
 			fmt.Fprintf(s.Out, "operator %s inputs=%s refutes=%t confirms=%t\n",
 				op.ID, strings.Join(parts, ","), op.RefutesOnSomeRows, op.ConfirmsOnSomeRows)
+		}
+		return ShellOK, nil
+	case "data":
+		for _, data := range s.Workspace.Namespace.Data {
+			attrs := make([]string, 0, len(data.Attributes))
+			for _, attr := range data.Attributes {
+				attrs = append(attrs, string(attr.ID)+":"+string(attr.TypeRef))
+			}
+			fmt.Fprintf(s.Out, "data %s symbol=%s attributes=%s\n", data.ID, data.Symbol, strings.Join(attrs, ","))
+		}
+		return ShellOK, nil
+	case "types":
+		for _, typ := range s.Workspace.Namespace.Types {
+			fmt.Fprintf(s.Out, "type %s symbol=%s kind=%s underlying=%s\n", typ.ID, typ.Symbol, typ.Kind, typ.Underlying)
 		}
 		return ShellOK, nil
 	case "mappings":
