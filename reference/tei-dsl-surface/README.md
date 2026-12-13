@@ -55,6 +55,7 @@
 | 合計・件数と明示NULL Policy | `sum_at_most`／`count_at_most`＋`absent as zero` | `expected.aggregates.json` |
 | グループごとの集約 | `for each <attribute>`／`group-by` | `expected.groups.json` |
 | 平均・最小・最大・distinct | `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most` | `expected.aggregates2.json` |
+| 製品authoring Markdownへの射影 | `ProjectMarkdown`＋製品Loader round-trip | `project_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -214,6 +215,24 @@ defline OrderLine
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
 
+## 製品authoring Markdownへの射影（round-trip）
+
+`ProjectMarkdown` は、lowering済みのType・Operator・Ruleを `tei.authoring/v1` の
+Markdown本文へ書き戻す。製品Workspace Loaderが読む側と同じ文法で書くので、
+`DSL → 候補 → Markdown → 製品Loader` の往復を作れる。
+
+- `TestProjectedSourceIsReadByTheProductLoader`: 製品fixtureの`rules.tei.md`を本Surfaceで
+  lowerし、射影したMarkdownをnative Dataと一緒に一時Workspaceへ置いて `workspace.Load`。
+  得られる`cases` namespaceのOperators/Validationsが**元の製品Loader結果とJSON一致**する
+  （native `quantity_positive`を含むnamespace全体の比較）。
+- `TestProjectionRoundTripsThroughOurReader`: 射影を本SurfaceのReaderで読み戻しても
+  Operators/Validationsが変わらない。
+- `TestProjectionRefusesGroupedRule`: `for each`のグループ規則は製品grammarに対応が無いため、
+  別の意味で読ませるのではなく `E_PROJECT_GROUPED` で拒否する。
+- Data/属性の宣言は射影しない（native `.tei` のDataを併用する）。型は
+  `type <Symbol> from <underlying>` として書き、IDの導出と一致しない型は拒否する。
+- CLI: `tei-dsl-shell -file <source> -project` が射影本文を標準出力へ出す。
+
 ## 製品Workspace Loaderとの同値（限定）
 
 `testdata/model-test-cases/` の3つのWorkspace fixture（`workspace`・`contradiction`・
@@ -349,6 +368,8 @@ go run ./cmd/tei-dsl-shell \
   数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
   `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は実装済み。
 - `required-if` / `not overlapping` / `or open` のpredicate
+- 射影はType・Operator・Ruleを書くが、Data/属性は書かない（native `.tei` が供給する）。
+  `for each`のグループ規則は製品grammarに対応が無く射影を拒否する。
 - 製品Workspace Loaderとの同値は `testdata/model-test-cases` の3 fixtureに限定される。
   他Workspace・他Language・native `.tei` の全宣言へ一般化した同値は示していない。
 - 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）
