@@ -15,6 +15,11 @@
 // caller. Nothing in the emitted code imports TEI; the application builds and
 // runs on its own, which is what makes it a target rather than a reference.
 //
+// verify.go asks a built executable the caller's records and compares the
+// printed answers with the answers the caller expected. That comparison is the
+// caller's own test of an executable this run built; it is not a second
+// evaluator, and it does not decide that the Rule is correct.
+//
 // What it does not do: it does not accept meaning, grant execution authority,
 // select a Provider, or decide that a Rule is correct. A generated answer is
 // the Rule's answer evaluated by generated code, not an owner's approval.
@@ -99,6 +104,22 @@ type Rule struct {
 	// FloorAttribute and FloorAttributeType name the typed floor of an at-least Rule.
 	FloorAttribute     string
 	FloorAttributeType string
+	// Presence states that this Rule's selected implementation is one of the
+	// built-in presence rules (is-present / is-absent). The generated caller
+	// reports whether the Attribute was read and holds a value.
+	Presence bool
+	// ComparedAttribute and ComparedAttributeType name the trigger Attribute of
+	// a required-if Rule: the Attribute whose presence makes Attribute required.
+	ComparedAttribute     string
+	ComparedAttributeType string
+	// RequiredIf states that this Rule has the required-if kind.
+	RequiredIf bool
+	// Relation and RelationKeyName the relation and key Attribute of a
+	// relation-unique Rule. RelationUnique is true when this Rule reads the
+	// relation as a whole instead of one record.
+	Relation       string
+	RelationKey    string
+	RelationUnique bool
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -258,23 +279,16 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
 			continue
 		}
-		selected := Rule{
-			ID:                string(rule.ID),
-			Kind:              rule.Kind,
-			Attribute:         string(rule.Attribute),
-			AttributeType:     string(loweredRule.AttributeType),
-			HighAttribute:     string(highAttributeOf(rule)),
-			HighAttributeType: string(highTypeOf(loweredRule)),
-			File:              "",
+		if loweredRule.Relation != nil && len(opts.Rules) == 0 {
+			// A relation rule is answered from every row of one relation, and
+			// the reader that covers that relation is chosen after the
+			// selection. The default selection therefore leaves it out and
+			// says so; naming it with the reader is the supported path.
+			skipped = append(skipped, SkippedRule{ID: string(rule.ID),
+				Reason: "relation-unique rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
+			continue
 		}
-		if binding := loweredRule.AtMost; binding != nil {
-			selected.LimitAttribute = string(binding.LimitAttribute)
-			selected.LimitAttributeType = string(binding.LimitAttributeType)
-		}
-		if binding := loweredRule.AtLeast; binding != nil {
-			selected.FloorAttribute = string(binding.FloorAttribute)
-			selected.FloorAttributeType = string(binding.FloorAttributeType)
-		}
+		selected := newSelectedRule(rule, loweredRule)
 		chosen = append(chosen, selected)
 		lowered = append(lowered, loweredRule)
 	}
@@ -282,6 +296,123 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 		return nil, nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered to a go target")
 	}
 	return chosen, lowered, skipped, nil
+}
+
+// newSelectedRule records what a lowered Rule needs from the selected reader:
+// the Attributes it reads, the kinds that make the caller choose a reading
+// function, and the relation a relation-unique rule answers.
+func newSelectedRule(rule semantic.Validation, loweredRule goemit.Rule) Rule {
+	selected := Rule{
+		ID:                string(rule.ID),
+		Kind:              rule.Kind,
+		Attribute:         string(rule.Attribute),
+		AttributeType:     string(loweredRule.AttributeType),
+		HighAttribute:     string(highAttributeOf(rule)),
+		HighAttributeType: string(highTypeOf(loweredRule)),
+		File:              "",
+	}
+	if binding := loweredRule.AtMost; binding != nil {
+		selected.LimitAttribute = string(binding.LimitAttribute)
+		selected.LimitAttributeType = string(binding.LimitAttributeType)
+	}
+	if binding := loweredRule.AtLeast; binding != nil {
+		selected.FloorAttribute = string(binding.FloorAttribute)
+		selected.FloorAttributeType = string(binding.FloorAttributeType)
+	}
+	selected.Presence = loweredRule.Presence != nil
+	selected.RequiredIf = rule.Kind == semantic.ValidationRequiredIf
+	selected.RelationUnique = rule.Kind == semantic.ValidationRelationUnique
+	if selected.RelationUnique {
+		selected.Relation = string(rule.Relation)
+		selected.RelationKey = string(rule.Attribute)
+	}
+	if selected.RequiredIf {
+		selected.ComparedAttribute = string(rule.Compared)
+		selected.ComparedAttributeType = string(loweredRule.ComparedType)
+	}
+	return selected
+}
+
+// selectedAttributes are the Attributes a selected Rule reads.
+func selectedAttributes(rule Rule) map[core.CanonicalID]bool {
+	needed := map[core.CanonicalID]bool{}
+	for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
+		if attribute != "" {
+			needed[core.MustCanonicalID(attribute)] = true
+		}
+	}
+	return needed
+}
+
+// SelectForReader chooses the Rules a named reader can serve. It is the
+// default selection used when the caller names the reader: a relation rule is
+// answered from every row of one relation, so the reader has to cover that
+// relation and fill its key, and every other rule needs the Attributes it reads.
+// A rule the reader cannot serve is reported as skipped with the reason instead
+// of failing the generation, because the caller did not name it.
+func (r Resources) SelectForReader(reader Reader) ([]Rule, []goemit.Rule, []SkippedRule, error) {
+	var ids []string
+	for id := range r.rules {
+		ids = append(ids, string(id))
+	}
+	sort.Strings(ids)
+	var chosen []Rule
+	var lowered []goemit.Rule
+	var skipped []SkippedRule
+	for _, id := range ids {
+		rule, ok := r.rules[core.MustCanonicalID(id)]
+		if !ok {
+			continue
+		}
+		loweredRule, err := r.lower(rule)
+		if err != nil {
+			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
+			continue
+		}
+		selected := newSelectedRule(rule, loweredRule)
+		if selected.RelationUnique {
+			if reader.Coverage == nil || string(reader.Coverage.Relation) != selected.Relation {
+				skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: fmt.Sprintf(
+					"reader %s does not carry a header-detail coverage of %s, so it cannot answer the relation as a whole", reader.ID, selected.Relation)})
+				continue
+			}
+		}
+		needed := selectedAttributes(selected)
+		if !reader.fillsAll(needed) {
+			var missing []string
+			filled := map[core.CanonicalID]bool{}
+			for _, attribute := range reader.Attributes() {
+				filled[attribute] = true
+			}
+			for attribute := range needed {
+				if !filled[attribute] {
+					missing = append(missing, string(attribute))
+				}
+			}
+			sort.Strings(missing)
+			skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: fmt.Sprintf(
+				"reader %s does not fill the Attribute(s) %s this rule reads", reader.ID, strings.Join(missing, ", "))})
+			continue
+		}
+		chosen = append(chosen, selected)
+		lowered = append(lowered, loweredRule)
+	}
+	if len(chosen) == 0 {
+		return nil, nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered with reader %s", reader.ID)
+	}
+	return chosen, lowered, skipped, nil
+}
+
+// ReaderByID returns the declared reader with the given identity.
+func (r Resources) ReaderByID(id string) (Reader, error) {
+	for _, readers := range r.readers {
+		for _, reader := range readers {
+			if reader.ID == id {
+				return reader, nil
+			}
+		}
+	}
+	return Reader{}, fmt.Errorf("no declared reader is %s", id)
 }
 
 // highTypeOf returns the resolved type of a within Rule's upper bound, or the
@@ -324,6 +455,19 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
 		switch r.implementations[rule.Operator] {
+		case goemit.PresenceIsPresent, goemit.PresenceIsAbsent:
+			operator, ok := r.operators[rule.Operator]
+			if !ok {
+				return goemit.Rule{}, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+			}
+			return goemit.Rule{
+				Validation:    rule,
+				AttributeType: attributeType,
+				Presence: &goemit.PresenceBinding{
+					Operator:       operator,
+					Implementation: r.implementations[rule.Operator],
+				},
+			}, nil
 		case "tei.number.at-most":
 			binding, err := r.atMostBinding(rule, attributeType)
 			if err != nil {
@@ -366,6 +510,29 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 			return goemit.Rule{}, err
 		}
 		return goemit.Rule{Validation: rule, AttributeType: attributeType, Within: binding}, nil
+	case semantic.ValidationRelationUnique:
+		if rule.Relation == "" || rule.Attribute == "" || rule.Compared != "" || len(rule.Inputs) != 0 {
+			return goemit.Rule{}, fmt.Errorf("Rule %s is a relation-unique rule without one Relation and key Attribute", rule.ID)
+		}
+		return goemit.Rule{
+			Validation:    rule,
+			AttributeType: attributeType,
+			Relation: &goemit.RelationBinding{
+				Relation:     rule.Relation,
+				KeyAttribute: rule.Attribute,
+			},
+		}, nil
+	case semantic.ValidationRequiredIf:
+		compared := rule.Compared
+		declared, ok := r.types[compared]
+		if !ok {
+			return goemit.Rule{}, fmt.Errorf("Rule %s names trigger Attribute %s, which the Workspace does not declare", rule.ID, compared)
+		}
+		return goemit.Rule{
+			Validation:    rule,
+			AttributeType: attributeType,
+			ComparedType:  r.rootType(declared),
+		}, nil
 	default:
 		return goemit.Rule{}, fmt.Errorf("Rule %s has kind %q, which the Go application target does not lower", rule.ID, rule.Kind)
 	}
@@ -509,9 +676,29 @@ func Generate(opts Options) (Application, error) {
 	if err != nil {
 		return Application{}, err
 	}
-	chosen, lowered, skipped, err := resources.Select(opts)
-	if err != nil {
-		return Application{}, err
+	// A caller that names a reader and omits -rule asks for every Rule that
+	// reader can serve. The reader is resolved first, because whether a
+	// relation rule can be answered depends on the relation the reader's
+	// declared binding covers.
+	var chosen []Rule
+	var lowered []goemit.Rule
+	var skipped []SkippedRule
+	var explicitReader *Reader
+	if len(opts.Rules) == 0 && opts.ReaderID != "" {
+		reader, err := resources.ReaderByID(opts.ReaderID)
+		if err != nil {
+			return Application{}, err
+		}
+		explicitReader = &reader
+		chosen, lowered, skipped, err = resources.SelectForReader(reader)
+		if err != nil {
+			return Application{}, err
+		}
+	} else {
+		chosen, lowered, skipped, err = resources.Select(opts)
+		if err != nil {
+			return Application{}, err
+		}
 	}
 	out := goemit.Emit(goemit.Input{PackageName: opts.PackageName, Rules: lowered})
 	if err := out.Err(); err != nil {
@@ -528,7 +715,9 @@ func Generate(opts Options) (Application, error) {
 	// cannot read the values its Rules ask about is refused here rather than
 	// producing an application that answers "undecided" for every row.
 	var reader *Reader
-	if opts.ReaderID != "" {
+	if explicitReader != nil {
+		reader = explicitReader
+	} else if opts.ReaderID != "" {
 		// A caller that named a reader asked for one, so a reader that does
 		// not fit is refused rather than silently dropped.
 		selected, err := resources.ChooseNamedReader(chosen, opts.ReaderID)
@@ -545,6 +734,22 @@ func Generate(opts Options) (Application, error) {
 	// No reader, or more than one: the application reads a record through its
 	// input. Several fitting readers is a choice the caller has to make, not
 	// an error in a generation that never asked for one.
+	//
+	// A relation rule is different: it is answered from every row of one
+	// relation, so it needs a reader whose declared binding covers that very
+	// relation. Without one the generated application could only answer
+	// "undecided" and would not say why, so the generation stops instead.
+	for _, rule := range chosen {
+		if !rule.RelationUnique {
+			continue
+		}
+		if reader == nil {
+			return Application{}, fmt.Errorf("Rule %s reads the rows of %s, but this generation has no reader; name one whose header-detail binding covers that relation", rule.ID, rule.Relation)
+		}
+		if reader.Coverage == nil || string(reader.Coverage.Relation) != rule.Relation {
+			return Application{}, fmt.Errorf("Rule %s reads the rows of %s, but reader %s does not declare a header-detail binding covering that relation with a resolved coverage", rule.ID, rule.Relation, reader.ID)
+		}
+	}
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
 		Root: opts.Root,

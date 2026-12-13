@@ -27,6 +27,9 @@ on:
       - "reference/workspace"
       - "docs/operations-manual.md"
       - "internal/opsmanual/**"
+      # ops-manual-review Skill が名指す、変更手順書の対の封筒試験。
+      - "cmd/tei/operations_manual_change_pair_test.go"
+      - "cmd/tei/operations_manual_skill_facts_test.go"
       - "plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md"
       - "testdata/operations-manual/**"
       - "examples/regulation-governance/**"

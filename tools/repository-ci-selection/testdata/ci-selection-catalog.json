@@ -336,23 +336,29 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$",
+      "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$|^TestEveryDeclaredLossCodeIsReachableByConstruction$|^TestTheDeclarationDrivenLossCodesAreReachableByConstruction$|^TestTheLossClosedSetIsAccountedFor$",
       "tests": [
+        "TestEveryDeclaredLossCodeIsReachableByConstruction",
+        "TestTheDeclarationDrivenLossCodesAreReachableByConstruction",
+        "TestTheLossClosedSetIsAccountedFor",
         "TestTheRealBrowserDrawsEveryLayoutsPlacedPoints"
       ]
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$|^TestTheFaithfulPairsAreDrawnOnTheRealScreen$|^TestTheCommandAnswersEveryFigureAndLayout$|^TestThePartialDeclarationsAreMissingAndNotDrawn$",
       "tests": [
         "TestEveryFigureAndLayoutPlacesTheRealWorkspace",
         "TestTheCheckNamesTheAxisOrderThatDiffers",
         "TestTheCheckNamesTheFieldThatDiffers",
+        "TestTheCommandAnswersEveryFigureAndLayout",
         "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
         "TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen",
+        "TestTheFaithfulPairsAreDrawnOnTheRealScreen",
         "TestTheInstantRowsInRealPostgresReachTheRealScreen",
         "TestTheLossCensusOverTheRealWorkspace",
         "TestTheNotReachedCodesNameWhereTheyAreExercised",
+        "TestThePartialDeclarationsAreMissingAndNotDrawn",
         "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
         "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
         "TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout",
@@ -374,8 +380,11 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$",
+      "pattern": "^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$|^TestTheHostShipsTheLossOfAMismatchedPair$|^TestTheHostShipsNoLossForAFaithfulPair$|^TestTheHostShipsNoLossForTheFiguresEveryLayoutDraws$",
       "tests": [
+        "TestTheHostShipsNoLossForAFaithfulPair",
+        "TestTheHostShipsNoLossForTheFiguresEveryLayoutDraws",
+        "TestTheHostShipsTheLossOfAMismatchedPair",
         "TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer",
         "TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder",
         "TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer",
