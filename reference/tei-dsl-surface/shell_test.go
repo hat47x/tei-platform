@@ -1573,6 +1573,44 @@ data Pair
 	}
 }
 
+// Candidate keys and functional dependencies are shown in declaration order.
+func TestShellDataBusinessRulesKeepDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+  candidate-key Zeta
+    field order_id
+  candidate-key Alpha
+    field customer_id
+  functional-dependency ZetaDep
+    determinant order_id
+    dependent customer_id
+  functional-dependency AlphaDep
+    determinant customer_id
+    dependent order_id
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	lines := out.String()
+	zeta := strings.Index(lines, "key sales.order.zeta ")
+	alpha := strings.Index(lines, "key sales.order.alpha ")
+	fdZeta := strings.Index(lines, "functional-dependency sales.order.zeta_dep ")
+	fdAlpha := strings.Index(lines, "functional-dependency sales.order.alpha_dep ")
+	if zeta < 0 || alpha < 0 || fdZeta < 0 || fdAlpha < 0 {
+		t.Fatalf("business rule lines missing:\n%s", lines)
+	}
+	if zeta > alpha || fdZeta > fdAlpha {
+		t.Fatalf("business rules were reordered:\n%s", lines)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
