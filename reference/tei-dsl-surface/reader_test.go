@@ -154,6 +154,16 @@ func TestReadRefusesIndentedTopLevel(t *testing.T) {
 	}
 }
 
+func TestReadIgnoresUTF8BOM(t *testing.T) {
+	forms := mustRead(t, "\ufeffnamespace sales\ndata OrderLine\n  attribute quantity std.decimal\n")
+	if len(forms) != 2 {
+		t.Fatalf("forms = %d", len(forms))
+	}
+	if head, _ := forms[0].Head(); head != "namespace" {
+		t.Fatalf("head = %q; a BOM is not part of the first symbol", head)
+	}
+}
+
 func TestReadHandlesCRLF(t *testing.T) {
 	forms := mustRead(t, "namespace sales\r\ndata Order\r\n  attribute id std.id\r\n")
 	if len(forms) != 2 {

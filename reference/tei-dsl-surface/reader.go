@@ -18,6 +18,12 @@ import (
 // pair. Strings keep their quotes; numbers, true/false and nil/null are
 // recognised by their text. Everything else is a symbol.
 func Read(src []byte) ([]Form, error) {
+	// A UTF-8 BOM is not part of the first symbol. The product lexer keeps
+	// offsets anchored to the BOM; this reference drops the three bytes, so a
+	// span it reports is relative to the decoded text.
+	if len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
+		src = src[3:]
+	}
 	lines := splitLines(src)
 	forms, diags := readLines(lines)
 	if len(diags) > 0 {

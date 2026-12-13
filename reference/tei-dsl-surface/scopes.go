@@ -1,0 +1,365 @@
+package dslsurface
+
+import (
+	"fmt"
+
+	"tei/internal/semantic"
+)
+
+// This file implements row-scoped operators: an operator whose input is
+// declared `of each row` is asked once for the whole relation, not once per
+// row. The three-valued answer (Tri) and its composition with Coverage mirror
+// the product's row-scope design
+// (internal/semantic/validationeval/row_scope.go), so a partly read relation
+// is never answered more strongly than its declaration allows.
+
+// Tri is an answer that may depend on something that was not read.
+type Tri int
+
+const (
+	TriNo Tri = iota
+	TriYes
+	TriMaybe
+)
+
+func triAnd(a, b Tri) Tri {
+	switch {
+	case a == TriNo || b == TriNo:
+		return TriNo
+	case a == TriYes && b == TriYes:
+		return TriYes
+	default:
+		return TriMaybe
+	}
+}
+
+func triOr(a, b Tri) Tri {
+	switch {
+	case a == TriYes || b == TriYes:
+		return TriYes
+	case a == TriNo && b == TriNo:
+		return TriNo
+	default:
+		return TriMaybe
+	}
+}
+
+func triFold(identity Tri, join func(a, b Tri) Tri, answers []Tri) Tri {
+	out := identity
+	for _, answer := range answers {
+		out = join(out, answer)
+	}
+	return out
+}
+
+// RowState distinguishes a reading of a row from the absence of a reading.
+// Absent is a reading ("the record holds no value"); unread is not a reading
+// ("the column was not returned").
+type RowState uint8
+
+const (
+	RowPresent RowState = iota
+	RowAbsent
+	RowUnread
+)
+
+// RowReading is one input's state in one row.
+type RowReading struct {
+	State RowState
+	Value TypedValue
+	Index int
+}
+
+func operatorHasEachRowInput(op semantic.Operator) bool {
+	for _, in := range op.Inputs {
+		if in.OfEachRow {
+			return true
+		}
+	}
+	return false
+}
+
+type rowOperatorImpl func(cols map[string][]RowReading) (Tri, string, *Diagnostic)
+
+var rowReferenceOperators = map[string]rowOperatorImpl{
+	"tei.number.every_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryFold(cols, "value", "limit", "tei.number.every_at_most")
+	},
+	"tei.number.every_within": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		values, lows, dg := pairedColumns(cols, "value", "low")
+		if dg != nil {
+			return TriMaybe, "", dg
+		}
+		highs, _, dg := pairedColumns(cols, "high", "high")
+		if dg != nil {
+			return TriMaybe, "", dg
+		}
+		var answers []Tri
+		reason := ""
+		for i := range values {
+			v, l, h := values[i], lows[i], highs[i]
+			if v.State != RowPresent || l.State != RowPresent || h.State != RowPresent {
+				answers = append(answers, TriMaybe)
+				if reason == "" {
+					reason = rowReason(v, l, i)
+				}
+				continue
+			}
+			if v.Value.Kind != ValueNumber || l.Value.Kind != ValueNumber || h.Value.Kind != ValueNumber {
+				return TriMaybe, "", numberAtRow("tei.number.every_within", i)
+			}
+			if l.Value.Number > h.Value.Number {
+				return TriMaybe, "", &Diagnostic{Code: "E_OPERATION", Message: fmt.Sprintf("tei.number.every_within low %g is greater than high %g at row %d", l.Value.Number, h.Value.Number, i+1)}
+			}
+			if v.Value.Number < l.Value.Number || v.Value.Number > h.Value.Number {
+				answers = append(answers, TriNo)
+				continue
+			}
+			answers = append(answers, TriYes)
+		}
+		return triFold(TriYes, triAnd, answers), reason, nil
+	},
+	"tei.text.every_non_empty": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		values, _, dg := pairedColumns(cols, "value", "value")
+		if dg != nil {
+			return TriMaybe, "", dg
+		}
+		var answers []Tri
+		reason := ""
+		for i, v := range values {
+			if v.State != RowPresent {
+				answers = append(answers, TriMaybe)
+				if reason == "" {
+					reason = rowReason(v, v, i)
+				}
+				continue
+			}
+			if v.Value.Kind != ValueText {
+				return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.text.every_non_empty reads text at row %d, got %s", i+1, v.Value.Kind)}
+			}
+			if v.Value.Text == "" {
+				answers = append(answers, TriNo)
+				continue
+			}
+			answers = append(answers, TriYes)
+		}
+		return triFold(TriYes, triAnd, answers), reason, nil
+	},
+	"tei.any.every_same_as": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return anyRowFold(cols, triAnd, TriYes, true)
+	},
+	"tei.any.every_different_from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return anyRowFold(cols, triAnd, TriYes, false)
+	},
+	"tei.any.some_same_as": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return anyRowFold(cols, triOr, TriNo, true)
+	},
+	"tei.any.some_different_from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return anyRowFold(cols, triOr, TriNo, false)
+	},
+	"stock.at_most_limit": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryFold(cols, "value", "limit", "stock.at_most_limit")
+	},
+}
+
+func numberEveryFold(cols map[string][]RowReading, name, limitName, operator string) (Tri, string, *Diagnostic) {
+	values, limits, dg := pairedColumns(cols, name, limitName)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v, l := values[i], limits[i]
+		if v.State != RowPresent || l.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, l, i)
+			}
+			continue
+		}
+		if v.Value.Kind != ValueNumber || l.Value.Kind != ValueNumber {
+			return TriMaybe, "", numberAtRow(operator, i)
+		}
+		if v.Value.Number > l.Value.Number {
+			answers = append(answers, TriNo)
+			continue
+		}
+		answers = append(answers, TriYes)
+	}
+	return triFold(TriYes, triAnd, answers), reason, nil
+}
+
+// anyRowFold compares value with other row by row and folds the answers. It
+// never compares values across rows: a column reordering must not pair values
+// that do not belong together.
+func anyRowFold(cols map[string][]RowReading, join func(a, b Tri) Tri, identity Tri, wantSame bool) (Tri, string, *Diagnostic) {
+	values, others, dg := pairedColumns(cols, "value", "other")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v, o := values[i], others[i]
+		if v.State != RowPresent || o.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, o, i)
+			}
+			continue
+		}
+		same := sameTypedValue(v.Value, o.Value)
+		if same == wantSame {
+			answers = append(answers, TriYes)
+		} else {
+			answers = append(answers, TriNo)
+		}
+	}
+	return triFold(identity, join, answers), reason, nil
+}
+
+func pairedColumns(cols map[string][]RowReading, first, second string) ([]RowReading, []RowReading, *Diagnostic) {
+	a, ok := cols[first]
+	if !ok {
+		return nil, nil, &Diagnostic{Code: "E_INPUT_UNBOUND", Message: "operator input " + first + " is not bound"}
+	}
+	if second == first {
+		return a, a, nil
+	}
+	b, ok := cols[second]
+	if !ok {
+		return nil, nil, &Diagnostic{Code: "E_INPUT_UNBOUND", Message: "operator input " + second + " is not bound"}
+	}
+	if len(a) != len(b) {
+		return nil, nil, &Diagnostic{Code: "E_OPERATION", Message: "operator inputs " + first + " and " + second + " have different row counts"}
+	}
+	return a, b, nil
+}
+
+// sameTypedValue compares values as the kinds they were read as: a number and
+// a text spelling the same characters are different values.
+func sameTypedValue(a, b TypedValue) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case ValueNumber:
+		return a.Number == b.Number
+	case ValueText, ValueDate:
+		return a.Text == b.Text
+	case ValueTruth:
+		return a.Truth == b.Truth
+	default:
+		return true
+	}
+}
+
+func rowReason(a, b RowReading, index int) string {
+	if a.State == RowUnread || b.State == RowUnread {
+		return fmt.Sprintf("value-not-read-at-row-%d", index+1)
+	}
+	return fmt.Sprintf("value-absent-at-row-%d", index+1)
+}
+
+func numberAtRow(operator string, index int) *Diagnostic {
+	return &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s reads numbers at row %d", operator, index+1)}
+}
+
+// decideRowScopedOperator builds one reading column per input, asks the
+// implementation once, and composes the answer with Coverage in one place. A
+// constant belongs to no record, so a row-scoped input refuses it rather than
+// expanding it to every row.
+func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl, op semantic.Operator) (Decision, error) {
+	impl, ok := rowReferenceOperators[d.OperatorID]
+	if !ok {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("row-scoped operator %s has no reference implementation", d.OperatorID)}}}
+	}
+	cols := map[string][]RowReading{}
+	for _, in := range d.Inputs {
+		decl := operatorInputByName(op, in.Name)
+		if in.Constant != nil {
+			return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_SCOPE_BINDING", Message: fmt.Sprintf("rule %s binds input %s to a constant; a constant belongs to no record, so a row-scoped input cannot be asked of it", d.Rule.ID, in.Name)}}}
+		}
+		readings := make([]RowReading, 0, len(rows))
+		for i, row := range rows {
+			read, present := row[in.Ref]
+			switch {
+			case !present:
+				readings = append(readings, RowReading{State: RowUnread, Index: i})
+			case read.IsAbsent():
+				mapping := in.AbsentAs
+				if mapping == "" {
+					mapping = decl.AbsentAs
+				}
+				if mapped, ok := mapAbsent(mapping); ok {
+					if dg := checkValueKind(decl.Type, mapped, in.Name); dg != nil {
+						return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+					}
+					readings = append(readings, RowReading{State: RowPresent, Value: mapped, Index: i})
+				} else {
+					readings = append(readings, RowReading{State: RowAbsent, Index: i})
+				}
+			default:
+				if dg := checkValueKind(decl.Type, read, in.Name); dg != nil {
+					return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+				}
+				readings = append(readings, RowReading{State: RowPresent, Value: read, Index: i})
+			}
+		}
+		cols[in.Name] = readings
+	}
+
+	answer, reason, dg := impl(cols)
+	if dg != nil {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+	}
+
+	settling := TriMaybe
+	switch {
+	case refutes:
+		settling = TriNo
+	case confirms:
+		settling = TriYes
+	}
+	out := Decision{Rule: string(d.Rule.ID), Coverage: coverage}
+	if answer == TriMaybe {
+		out.State = StateUndecided
+		out.Reason = reason
+		if out.Reason == "" {
+			out.Reason = "rows-partially-read"
+		}
+		out.Coverage = CoveragePartial
+		return out, nil
+	}
+	if answer == settling {
+		if answer == TriNo {
+			out.State = StateNotSatisfied
+			out.Reason = "counterexample-in-rows"
+		} else {
+			out.State = StateSatisfied
+			out.Reason = "witness-in-rows"
+		}
+		return out, nil
+	}
+	if reason != "" {
+		// Claiming the other outcome needs every row.
+		out.State = StateUndecided
+		out.Reason = reason
+		out.Coverage = CoveragePartial
+		return out, nil
+	}
+	if coverage == CoverageComplete {
+		if answer == TriNo {
+			out.State = StateNotSatisfied
+			out.Reason = "counterexample-in-rows"
+		} else {
+			out.State = StateSatisfied
+			out.Reason = "rows-hold"
+		}
+		return out, nil
+	}
+	out.State = StateUndecided
+	out.Reason = "rows-partially-read"
+	return out, nil
+}
