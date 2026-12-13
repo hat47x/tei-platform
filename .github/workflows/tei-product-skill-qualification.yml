@@ -27,6 +27,10 @@ on:
       - "reference/workspace"
       - "docs/operations-manual.md"
       - "internal/opsmanual/**"
+      # The ops-manual-review Skill names this test as the file that fixes the
+      # change-pair envelope. The reference checker only runs when a path here
+      # changes, so the file the Skill points at must be listed.
+      - "cmd/tei/operations_manual_change_pair_test.go"
       - "plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md"
       - "testdata/operations-manual/**"
       - "examples/regulation-governance/**"
