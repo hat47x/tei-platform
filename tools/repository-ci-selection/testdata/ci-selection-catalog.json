@@ -1163,6 +1163,73 @@
       ]
     },
     {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestCycleIsRejectedAndNamed$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestTheSameInputComputesTheSameBytes$",
+      "tests": [
+        "TestBaseFixtureMatchesTheHandComputedSchedule",
+        "TestCycleIsRejectedAndNamed",
+        "TestResourceBoundariesSingleTaskAndMilestone",
+        "TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM",
+        "TestTheSameInputComputesTheSameBytes",
+        "TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestFullFactorialHasFourConditionsAndEightRuns$|^TestEveryConditionAppearsOncePerReplicate$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$",
+      "tests": [
+        "TestEveryConditionAppearsOncePerReplicate",
+        "TestFullFactorialHasFourConditionsAndEightRuns",
+        "TestRandomizedRunOrderIsDeterministicPerSeed",
+        "TestTheSameInputProducesTheSameBytes"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestMeanAndStdDevMatchTheHandComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$|^TestMissingValuesDoNotAffectTheComputation$|^TestEmptySampleIsRefusedNotZero$|^TestComputeIsDeterministic$",
+      "tests": [
+        "TestComputeIsDeterministic",
+        "TestEmptySampleIsRefusedNotZero",
+        "TestMeanAndStdDevMatchTheHandComputation",
+        "TestMissingValuesDoNotAffectTheComputation",
+        "TestNullValuesAreRefusedNotFoldedIntoZero"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestMillimetreToMetre$|^TestKilometreToMetre$|^TestReverseDirection$|^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestNonFiniteValueIsRefused$|^TestZeroFactorIsRefused$",
+      "tests": [
+        "TestIdentityConversion",
+        "TestIncompatibleUnitsAreRefused",
+        "TestKilometreToMetre",
+        "TestMillimetreToMetre",
+        "TestNonFiniteValueIsRefused",
+        "TestReverseDirection",
+        "TestZeroFactorIsRefused"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestOptimalSolutionMatchesTheHandComputation$|^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$",
+      "tests": [
+        "TestContradictoryConstraintsAreInfeasibleNotZero",
+        "TestOptimalSolutionMatchesTheHandComputation",
+        "TestSingleVariableProgram",
+        "TestTheSameInputProducesTheSameBytes"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$|^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$",
+      "tests": [
+        "TestARejectLoopReturnsToDraft",
+        "TestMixedRefusalsReportEachPosition",
+        "TestTheDeclaredWalkIsAccepted",
+        "TestUndeclaredTransitionDoesNotMoveTheState",
+        "TestUnknownEventIsRefusedNotRouted"
+      ]
+    },
+    {
       "workflow": "tei-regulation-governance-postgres-ci.yml",
       "pattern": "^TestRegulationGovernance(EffectAgainstRealPostgres|ConcernAuditAfterEffect)$",
       "tests": [
