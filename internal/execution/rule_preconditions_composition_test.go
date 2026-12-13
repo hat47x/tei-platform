@@ -69,15 +69,24 @@ func TestComposedRulePreconditionsSaysNothingWhenEveryCheckHolds(t *testing.T) {
 }
 
 // A nil rule source must not make the whole composition nil: the other checks
-// still have to run. CombinePreconditions skips nil entries, and an adapter with
-// no source answers nothing, so the period check is still consulted.
-func TestNilRuleSourceLeavesTheOtherChecksRunning(t *testing.T) {
-	combined := execution.CombinePreconditions(execution.RulePreconditions(nil),
-		func(core.CanonicalID) string { return "the period is closed" })
-	if combined == nil {
+// are still composed. The source-less rule check answers a NON-EMPTY reason
+// ("nobody checked"), so composed first it blocks the step with its own reason;
+// composed after the period check, the period's reason is reported. Either
+// order refuses, and neither swallows the other.
+func TestNilRuleSourceRefusesBesideTheOtherChecks(t *testing.T) {
+	period := func(core.CanonicalID) string { return "the period is closed" }
+
+	ruleFirst := execution.CombinePreconditions(execution.RulePreconditions(nil), period)
+	if ruleFirst == nil {
 		t.Fatal("a nil rule source made the whole composition nil")
 	}
-	if reason := combined("sales.close"); !strings.Contains(reason, "period is closed") {
-		t.Fatalf("reason=%q, want the period check still consulted", reason)
+	reason := ruleFirst("sales.close")
+	if !strings.Contains(reason, "decision source") {
+		t.Fatalf("reason=%q, want the source-less rule check's own reason when composed first", reason)
+	}
+
+	periodFirst := execution.CombinePreconditions(period, execution.RulePreconditions(nil))
+	if reason := periodFirst("sales.close"); !strings.Contains(reason, "period is closed") {
+		t.Fatalf("reason=%q, want the period check consulted when composed first", reason)
 	}
 }
