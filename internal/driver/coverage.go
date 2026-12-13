@@ -9,12 +9,11 @@ import (
 	"strings"
 	"unicode"
 
-	"tei/internal/semantic/validationeval"
-
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/environment"
 	"tei/internal/realization"
+	"tei/internal/semantic/validationeval"
 )
 
 // HeaderDetailCoverage says whether the rows a header-detail Contract Query
@@ -42,19 +41,17 @@ import (
 type HeaderDetailCoverage struct {
 	// Complete is true only when every condition above was matched.
 	Complete bool `json:"complete"`
-	// Coverage is the same three-word axis the rule judge reads: complete when
-	// everything matched, partial when a part of the rows was read or the
-	// declaration states only some, and unestablished when the range cannot be
-	// established at all (no SQL realization, no persistence mapping, or their
-	// storage is missing or ambiguous). The judge treats unestablished as
-	// undetermined, like partial, with its own reason.
-	Coverage validationeval.Coverage `json:"coverage"`
 	// Declared is what the binding states: the Relation, "some", or "".
 	Declared string `json:"declared"`
 	// Basis says, when Complete, which definitions the Query was matched
 	// against. Reason says, when not, the first condition that failed.
 	Basis  string `json:"basis,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Coverage is the three-valued statement the view reports: complete, a part
+	// of the relation was read, or nothing could be established at all (no
+	// realization, no mapping, or more than one candidate). A missing
+	// realization or mapping is unestablished, not partly read.
+	Coverage validationeval.Coverage `json:"coverage,omitempty"`
 }
 
 // QualifyHeaderDetailCoverage matches the Query a header-detail Pattern runs
@@ -70,13 +67,11 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 		out.Reason = fmt.Sprintf(format, args...)
 		return out
 	}
-	// unestablished is the other not-complete answer: no range can be
-	// established because the realized query or the stored relation cannot
-	// even be found (or is ambiguous). "A part was read" and "nothing can be
-	// qualified" are different facts and keep different reasons.
+	// Nothing establishes which storage or which query the rows come from:
+	// that is unestablished, not "a part was read".
 	unestablished := func(format string, args ...any) HeaderDetailCoverage {
-		out.Reason = fmt.Sprintf(format, args...)
 		out.Coverage = validationeval.CoverageUnestablished
+		out.Reason = fmt.Sprintf(format, args...)
 		return out
 	}
 
