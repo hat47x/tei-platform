@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"tei/internal/core"
-	"tei/internal/coverage"
 	"tei/internal/database/persistence"
+	"tei/internal/driver"
 	"tei/internal/environment"
 	"tei/internal/realization"
 	"tei/internal/workspace"
@@ -50,7 +50,7 @@ type Reader struct {
 }
 
 // ReaderCoverage is what generation resolved about whether this reader returns
-// every row of its relation. The decision comes from internal/coverage, the
+// every row of its relation. The decision comes from internal/driver, the
 // same authority the product CLI uses; the physical facts are what the
 // generated program re-checks in the read transaction.
 type ReaderCoverage struct {
@@ -185,7 +185,7 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 
 // resolveReaderCoverage resolves what the Workspace says about whether this
 // reader returns every row of its header-detail relation, using the shared
-// qualifier in internal/coverage. It returns nil when the Workspace declares no
+// qualifier in internal/driver. It returns nil when the Workspace declares no
 // header-detail binding for the reader's Contract Query target: there is then
 // nothing to qualify and the generated program reports partial.
 func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.ContractQuerySQLRealization) *ReaderCoverage {
@@ -236,7 +236,7 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 		return &ReaderCoverage{Relation: relation, Declared: string(binding.CoversRelation),
 			Reason: fmt.Sprintf("the Relation %s is not declared by any Data", relation)}
 	}
-	qualification := coverage.Qualify(*binding, relation, targetData, sqlReading.Provider,
+	qualification := driver.Qualify(*binding, relation, targetData, sqlReading.Provider,
 		loaded.World.ContractQuerySQLRealizations, loaded.World.Persistence)
 	out := &ReaderCoverage{
 		Relation: relation,
@@ -332,6 +332,15 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 		if rule.ComparedAttribute != "" {
 			needed[core.CanonicalID(rule.ComparedAttribute)] = true
 		}
+		if rule.OverlapStart != "" {
+			needed[core.CanonicalID(rule.OverlapStart)] = true
+		}
+		if rule.OverlapEnd != "" {
+			needed[core.CanonicalID(rule.OverlapEnd)] = true
+		}
+		if rule.OverlapGroup != "" {
+			needed[core.CanonicalID(rule.OverlapGroup)] = true
+		}
 	}
 	var candidates []Reader
 	seen := map[string]bool{}
@@ -423,6 +432,15 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 		}
 		if rule.ComparedAttribute != "" {
 			needed[core.CanonicalID(rule.ComparedAttribute)] = true
+		}
+		if rule.OverlapStart != "" {
+			needed[core.CanonicalID(rule.OverlapStart)] = true
+		}
+		if rule.OverlapEnd != "" {
+			needed[core.CanonicalID(rule.OverlapEnd)] = true
+		}
+		if rule.OverlapGroup != "" {
+			needed[core.CanonicalID(rule.OverlapGroup)] = true
 		}
 	}
 	for _, readers := range r.readers {
