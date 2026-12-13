@@ -16,3 +16,5 @@ implementations:
     use: tei.presence.is-present
   - operator: governance.exception.people_differ
     use: tei.any.different-from
+  - operator: governance.exception.before_day
+    use: tei.day.before

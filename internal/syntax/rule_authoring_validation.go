@@ -419,9 +419,10 @@ func ruleToValidationWithInputs(
 		validation.Inputs = make([]semantic.ValidationInputAssignment, len(rule.Inputs))
 		for i, assignment := range rule.Inputs {
 			validation.Inputs[i] = semantic.ValidationInputAssignment{
-				Name:     assignment.Name,
-				Value:    assignment.Value,
-				AbsentAs: assignment.AbsentAs,
+				Name:      assignment.Name,
+				Value:     assignment.Value,
+				AbsentAs:  assignment.AbsentAs,
+				IfPresent: assignment.IfPresent,
 			}
 		}
 		return validation, nil
@@ -490,9 +491,10 @@ func ruleToValidationWithInputs(
 	validation.Inputs = make([]semantic.ValidationInputAssignment, len(rule.Inputs))
 	for i, assignment := range rule.Inputs {
 		validation.Inputs[i] = semantic.ValidationInputAssignment{
-			Name:     assignment.Name,
-			Value:    assignment.Value,
-			AbsentAs: assignment.AbsentAs,
+			Name:      assignment.Name,
+			Value:     assignment.Value,
+			AbsentAs:  assignment.AbsentAs,
+			IfPresent: assignment.IfPresent,
 		}
 	}
 	return validation, nil

@@ -83,6 +83,20 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+
+**変更の手順書を渡す場合。** 初回と二回目の変更は[変更手順書の対](#変更手順書も同じ形で読める)として同じディレクトリにあり、次のコマンドで利用者と同じ入口の事実を渡せる。
+
+```bash
+tei operations-manual \
+  -root testdata/operations-manual/destination-order-change \
+  -workspace reference/workspace
+```
+
+- 手順書は2冊（`destination-order-change-first-change` 21 step、`destination-order-change-second-change` 16 step）。両方とも `application: order_entry` で比較する。
+- `unresolved-rule` は、初回が足す規則 `sales.order_line.unit_price_positive` と、二回目が書き換える規則 `sales.order_line.unit_price_non_negative` に限られる。**これは手順書の誤記ではなく、変更の対象**である。回答では「まだ宣言されていない」と「宣言されていないので変更する」を区別する。
+- 散文に書かれた規則名は `proseReferences` で `declared:false` なので、宣言済みとして答えない。
+- `generatedScenarios` は0件で、`notGenerated` が全37 step について `action-kind-not-pattern-capable` を返す。**変更手順書は操作やQueryを名指さないため、シナリオを生成できたと答えない。**
+- 実行の可否・実DBの状態は `notDerived` にあるので、根拠に無いものとして答える。
 ## 生成シナリオを実行する（pinned CLI plan）
 
 生成した試験案は、既存のCLI経路で実行できる。
@@ -126,7 +140,7 @@ journal の読み取り・復旧・再送・照会はこのコマンドでは行
 | `report-issue:` などの pattern | Workspace 全体（全 application の pattern） |
 | `decision:` | 規程 Workspace 全体（operator ID） |
 
-- application を宣言しない・Workspace が宣言しない手順書の step は、解決も帳票の被覆も行わない（`manual-without-application`・`unknown-application` を報告）。**検査と被覆は同じ契約**に従う。
+- application を宣言しない・Workspace が宣言しない手順書の step は、解決も帳票の被覆も行わない（`manual-without-application`・`unknown-application` を報告）。**検査・被覆・生成AI向け引用は同じ契約**に従う。帳票の各stepは `report-comparison-unestablished` と `comparisonCoverage:unestablished` を返し、対応する `citation` も同じ被覆状態と `declared:false` を返す。対象外を媒体の不存在と読まない。
 - 手順書がゼロ件のときは、棚卸し（どの手順がどの決定表・媒体を名指すか）を実行せず、`notEvaluated` に `governance-inventory-not-run`・`report-inventory-not-run` を出す（`no-manual-read` も併せて出す）。
 - 手順書 1 冊は 1 application を名指す。複数 application にまたがる運用は冊子を分ける。
 
@@ -177,15 +191,23 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 ## 変更手順書も同じ形で読める
 
-[二回目の変更](second-change.md)（既存規則の書換え）を、`tei-ops-step` に写した例が `testdata/operations-manual/destination-order-change/second-change.ops.md` である。`internal/opsmanual/change_manual_test.go` が次を固定している。
+[初回の変更](first-change.md)（規則の追加）と[二回目の変更](second-change.md)（既存規則の書換え）を、`tei-ops-step` に写した例が `testdata/operations-manual/destination-order-change/` の `first-change.ops.md` と `second-change.ops.md` である。二つは一つの資産の対であり、`internal/opsmanual/change_manual_test.go` が次を固定している。
 
-- 手順書は 10 step で読まれ、診断は無い。
-- **初回の変更を終えた状態**では、書換え前の規則 `sales.order_line.unit_price_positive` が解決し、書換え後の規則 `sales.order_line.unit_price_non_negative` だけが `unresolved-rule` になる。
-- **二回目の変更を終えた状態**では逆になり、書換え後の規則が解決し、置き換えられた規則だけが `unresolved-rule` になる。
+- 初回の手順書は 21 step で読まれ、診断は無い。表と初期データの用意、写しの作成、編集前の読取り、三つのSourceの編集、検証と読み直し、生成Webの6 step、参照フォームの2 step、CLIの移行適用を含む。生成Webの6 stepは出典つきの `undesigned-action` の候補であり、解決済みのTEI操作や実行済みの手順ではない。
+- 二回目の手順書は 16 step で読まれ、診断は無い。生成Webの生成・照合・起動・3受注の画面確認を本線の6 stepに置き、参照フォームの2 stepは補足とする。
+- **初回の手順書の procedure の並びは、写した公開手順の番号付きの段と順に一致する。**公開手順の段が増減・改名されれば試験が落ちる（初回は7段）。二回目の手順書の procedure は、二回目の公開手順の段をその読取りに合わせて分けたもので、16 step の並びを試験が明示的に固定している。
 
-**`reference/workspace` そのものと照合すると、両方の規則が `unresolved-rule` になる。** 初回の規則は初回の変更の後だけに存在し、二回目の規則は二回目の変更の後だけに存在するためである。したがってこの例は、**手順書が扱う二つの状態をそれぞれ作って**比較する。片方の状態だけで「手順書が名指す規則が解決した」と読まない。
+三つの状態で、二つの手順書が名指す規則の解決が入れ替わる。
 
-`unresolved-rule` は、ここでは**書換えの対象**を指す更新の候補点である。手順書の誤記でも、設計の漏れでもない。この区別は[結果の読み方](#結果の読み方)のとおりで、手順書を意味の第二正本にしない。
+| 状態 | 初回の手順書が未解決にする規則 | 二回目の手順書が未解決にする規則 |
+| --- | --- | --- |
+| `reference/workspace` の写し（変更なし） | `unit_price_positive` | `unit_price_positive`・`unit_price_non_negative` |
+| 初回の変更を終えた | なし | `unit_price_non_negative` |
+| 二回目の変更も終えた | `unit_price_positive` | `unit_price_positive` |
+
+**`reference/workspace` そのものと照合すると、両方の規則が `unresolved-rule` になる。** 初回の規則は初回の変更の後だけに存在し、二回目の規則は二回目の変更の後だけに存在するためである。したがってこの例は、**手順書が扱う状態をそれぞれ作って**比較する。片方の状態だけで「手順書が名指す規則が解決した」と読まない。
+
+`unresolved-rule` は、ここでは**追加・書換えの対象**を指す更新の候補点である。手順書の誤記でも、設計の漏れでもない。この区別は[結果の読み方](#結果の読み方)のとおりで、手順書を意味の第二正本にしない。
 
 ## 実DB経路で手順の期待を確かめる
 
