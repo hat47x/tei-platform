@@ -110,6 +110,17 @@ data Order
 	expectCode(t, err, "E_CANDIDATE_KEY_FIELD")
 }
 
+func TestCandidateKeyFieldMustBeUnique(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  candidate-key BusinessKey
+    field order_id
+    field order_id
+`)
+	expectCode(t, err, "E_CANDIDATE_KEY_FIELD")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
