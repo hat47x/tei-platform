@@ -1182,6 +1182,33 @@ func TestShellDigestAllExcludesRows(t *testing.T) {
 	}
 }
 
+// namespace answers the lowered declarations only: examples and rows are
+// separate views and must not leak into it.
+func TestShellDigestNamespaceIgnoresExamplesAndRows(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	digest := func(rows Rows) string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+		if _, err := sh.Execute(":digest namespace"); err != nil {
+			t.Fatalf("digest: %v", err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	before := digest(Rows{})
+	tables, err := ReadExamples("<!-- tei: example of sales.order_line -->\n| quantity | sales.order_line.quantity_positive |\n| --- | --- |\n| 3 | satisfied |\n")
+	if err != nil {
+		t.Fatalf("examples: %v", err)
+	}
+	w.AttachExamples(tables)
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if after := digest(rows); after != before {
+		t.Fatalf("namespace digest changed with examples/rows:\n%s\n%s", before, after)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
