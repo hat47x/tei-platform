@@ -8,18 +8,16 @@ import (
 	"tei/internal/settingsop"
 )
 
-// AppendToDefinition prepares the schema and data blocks of a migration
-// declaration. The existing schema realization carries CREATE TABLE; data
-// steps carry the actual INSERT SQL, not a description or a second copy in
-// the schema realization. RenderSource can therefore write one version for
-// the existing migration executor (#8284, ADR-0049).
+// AppendToDefinition adds only explicitly selected seed rows to a migration
+// declaration. The caller must select the sheets and keys for this version
+// from the resolved database placement and the intended data change. It must
+// not pass every current declaration on each schema re-plan: an intentionally
+// deleted row could otherwise be recreated.
 //
-// This is preparation of a new version, not an apply operation. IF NOT EXISTS
-// does not prove an existing table has the required schema. The version's
-// normal observation and apply boundary still owns that check.
-//
-// A sheet without initial values still needs its table. A design with no
-// operation-owned sheets leaves the definition unchanged.
+// Schema creation belongs to desired-schema realization and the ordinary
+// diff plan, not this function (#8284). The only schema-related adjustment
+// here is omitting an empty realization when adding a data-only version.
+// A version with no selected initial values is unchanged.
 func AppendToDefinition(definition migration.Definition, provider environment.DatabaseProvider, sheets []settingsop.Sheet) (migration.Definition, error) {
 	if len(sheets) == 0 {
 		return definition, nil
@@ -37,14 +35,8 @@ func AppendToDefinition(definition migration.Definition, provider environment.Da
 	}
 
 	providerName := string(provider)
-	var schemaStatements []string
 	var dataSteps []migration.Step
 	for _, sheet := range sheets {
-		ddl, err := GenerateTable(providerName, sheet)
-		if err != nil {
-			return definition, fmt.Errorf("create the table for %s: %w", sheet.Sheet, err)
-		}
-		schemaStatements = append(schemaStatements, ddl.SQL)
 		if len(RowsFromDeclarations([]settingsop.Sheet{sheet})) == 0 {
 			continue
 		}
@@ -62,16 +54,14 @@ func AppendToDefinition(definition migration.Definition, provider environment.Da
 		})
 	}
 
-	// Do not mutate the input plan's slices, and keep existing schema
-	// statements before the newly generated tables.
-	var existing []string
-	if len(definition.Realizations) == 1 {
-		existing = definition.Realizations[0].Statements
+	if len(dataSteps) == 0 {
+		return definition, nil
 	}
-	definition.Realizations = []migration.Realization{{
-		Provider:   provider,
-		Statements: append(append([]string(nil), existing...), schemaStatements...),
-	}}
+	// An empty schema realization is not a Source block. Keep a nonempty
+	// realization exactly as the ordinary diff plan generated it.
+	if len(definition.Realizations) == 1 && len(definition.Realizations[0].Statements) == 0 {
+		definition.Realizations = nil
+	}
 	definition.Steps = append(append([]migration.Step(nil), definition.Steps...), dataSteps...)
 	return definition, nil
 }
