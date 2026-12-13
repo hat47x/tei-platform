@@ -32,6 +32,32 @@ func writeDecisionMarkdown(out io.Writer, table workspace.DecisionTable, report 
 			fmt.Fprintf(&page, "- 記録に値がない入力（no value）: %s\n", decisionMarkdownEscape(strings.Join(report.Missing, ", ")))
 		}
 	}
+	if len(report.Derived) > 0 {
+		// The derivation is stated before the rows it fed, so a reader meets the
+		// declared rules before the values those rules produced. The rules are
+		// the mark's declared references in written order: a rule that stopped
+		// the conjunction may have left later declared rules unread, and the
+		// page does not claim which rules were evaluated (#8141).
+		page.WriteString("\n## 導出した入力\n\n")
+		page.WriteString("この表の mark が導出を宣言した入力です。規則は mark に書いた順で、値はその導出が決めた値です。\n\n")
+		for _, derived := range report.Derived {
+			input := workspace.MarkdownReportCode(derived.Input)
+			rules := make([]string, 0, len(derived.Rules))
+			for _, rule := range derived.Rules {
+				rules = append(rules, workspace.MarkdownReportCode(rule))
+			}
+			fmt.Fprintf(&page, "- %s の宣言された規則: %s\n", input, strings.Join(rules, "、"))
+			if derived.Value != "" {
+				fmt.Fprintf(&page, "- %s の導出の値: %s\n", input, workspace.MarkdownReportCode(derived.Value))
+				continue
+			}
+			cause := derived.Undecided
+			if cause == "" {
+				cause = "理由は記録されていません"
+			}
+			fmt.Fprintf(&page, "- %s の導出: 判定できない（%s）\n", input, decisionMarkdownEscape(cause))
+		}
+	}
 	if len(report.Reasons) > 0 {
 		page.WriteString("\n## 読む値\n\n| 行 | この行が当たるか | 入力 | 表の条件 | 記録の値 | 条件が成り立つか |\n| --- | --- | --- | --- | --- | --- |\n")
 		yes := func(b bool) string {

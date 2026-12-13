@@ -50,8 +50,8 @@ func rentalFleetBundle(t *testing.T) cemit.Output {
 	if err != nil {
 		t.Fatalf("PrepareC: %v", err)
 	}
-	if len(input.Rules) != 1 {
-		t.Fatalf("the example carries %d rules; it declares one", len(input.Rules))
+	if len(input.Rules) != 2 {
+		t.Fatalf("the example carries %d rules; it declares two (the overlap rule and the unique rule)", len(input.Rules))
 	}
 	out := cemit.Emit(input)
 	if err := out.Err(); err != nil {
@@ -86,6 +86,9 @@ func TestTheRentalFleetExampleLowersToItsOverlapCheck(t *testing.T) {
 	// the standard part's default of 32.
 	if !strings.Contains(header, "#define TEI_OVERLAP_MAX_ROWS 8") {
 		t.Errorf("the manifest's row limit did not reach the bundle:\n%s", header)
+	}
+	if !strings.Contains(header, "#define TEI_UNIQUE_MAX_KEYS 8") {
+		t.Errorf("the manifest's key limit did not reach the bundle:\n%s", header)
 	}
 }
 

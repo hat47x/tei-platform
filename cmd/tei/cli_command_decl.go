@@ -573,6 +573,17 @@ var (
 		ArgumentType:    valueTypes("plugin-plan"),
 	}
 
+	pluginPackageSignCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-sign",
+		Effect:        "read-only",
+		Required:      []string{"-package", "-publisher", "-key", "-out"},
+		Optional:      []string{"-signed-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:        "json; the sidecar this command wrote and what a consumer needs to check it (the public key fingerprint, never the private key); the sidecar itself is written to -out and an existing file is never overwritten",
+		SchemaVersion: "tei.cli.plugin-package-sign/v0",
+		JSONContract:  "enveloped",
+		WriteFlags:    []string{"-out"},
+	}
+
 	pluginPackageVerifyCommandDecl = cliCommandDecl{
 		Name:            "plugin-package-verify",
 		Effect:          "read-only",
