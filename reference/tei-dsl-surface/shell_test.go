@@ -2211,6 +2211,31 @@ implement sales.beta use tei.number.non-negative
 	}
 }
 
+// Several types carry different value lists; only the types that declare
+// values print values=, and the lists stay as declared.
+func TestShellTypesValuesFullTable(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+type Alpha from std.text values "A" "B"
+type Beta from std.integer
+type Gamma from std.text values "X" "Y" "Z"
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	got := strings.TrimSpace(out.String())
+	want := "type sales.alpha symbol=Alpha kind=alias underlying=std.text chain=sales.alpha->std.text values=A,B\n" +
+		"type sales.beta symbol=Beta kind=alias underlying=std.integer chain=sales.beta->std.integer\n" +
+		"type sales.gamma symbol=Gamma kind=alias underlying=std.text chain=sales.gamma->std.text values=X,Y,Z"
+	if got != want {
+		t.Fatalf("types =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
