@@ -138,6 +138,7 @@ type candidateKeyDecl struct {
 	id     string
 	symbol string
 	attrs  []string
+	seen   map[string]bool
 	form   Form
 }
 
@@ -543,7 +544,7 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 					attrs = append(attrs, id+"."+mustSegmentOr(attrID))
 				}
 			}
-			candidates = append(candidates, candidateKeyDecl{id: keyID, symbol: symbol, attrs: attrs, form: k.form})
+			candidates = append(candidates, candidateKeyDecl{id: keyID, symbol: symbol, attrs: attrs, seen: map[string]bool{}, form: k.form})
 		default:
 			diags = append(diags, errAt(k.form, "E_UNKNOWN_KEY", "unknown data key %q", k.name))
 		}
@@ -554,6 +555,11 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 			continue
 		}
 		for _, attr := range c.attrs {
+			if c.seen[attr] {
+				diags = append(diags, errAt(c.form, "E_CANDIDATE_KEY_FIELD", "candidate-key %s names %s twice", c.id, attr))
+				continue
+			}
+			c.seen[attr] = true
 			found := false
 			for _, declared := range data.Attributes {
 				if string(declared.ID) == attr {
