@@ -386,6 +386,22 @@ func TestShellShowsAttributeTypeChain(t *testing.T) {
 	}
 }
 
+func TestShellRowsReportsAbsentCells(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":rows fixtures/rows.json"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	out.Reset()
+	if _, err := sh.Execute(":rows"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if !strings.Contains(out.String(), "count=3 coverage=complete absent=1") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
