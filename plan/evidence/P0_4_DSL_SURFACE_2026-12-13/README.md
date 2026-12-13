@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `3e46de0334`（2026-12-13にrebase）。
+- **base**: `origin/main` `2b933dab78`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -24,6 +24,7 @@
 | 行スコープ（`of each row`） | 関係全体を一度に問う三値＋Coverage合成。空関係のidentity、定数束縛拒否 | `scopes.go`, `scopes_test.go` |
 | 集約（sum/count） | `absent as zero`の明示Policy、件数の下限、全行同一limitの要求 | `aggregates_test.go`, `expected.aggregates.json` |
 | グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
+| 製品Loaderとの同値 | Workspace Loadで`semantic.Namespace`のOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|namespace`, `:decide`, `:digest`, `:quit` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -38,7 +39,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は90件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は91件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -71,6 +72,8 @@ go test ./reference/tei-dsl-surface/... -count=1
 - グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
   反例確定・部分読み・キー未読。
 - Shell: `:show mappings`。
+- 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが一致し、
+  subject束縛はcandidateに含めず評価器側だけに保持する。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -85,9 +88,10 @@ go test ./reference/tei-dsl-surface/... -count=1
 `fixtures/product.rules.dsl` の本文は、製品 `syntax.ParseRuleAuthoringFile` が読む
 rule-authoring Sourceと同じである。`TestSameSourceIsReadByTheProductRuleAuthoringSurface`
 が両Readerの構造（operatorのinputs・`of each row`・`absent as`・flags、ruleのsubject・
-predicate・operator・scope・入力割当て）を比較し、`TestSurfaceAddsTheSubjectBindingTheProductOmits`
-が「本Surfaceはsubjectを第1入力として明示する」差を固定する。受理・解決・Workspace Loaderの
-`semantic.Validation` 変換とは別であり、そこへは接続していない。
+predicate・operator・scope・入力割当て）を比較し、
+`TestSubjectBindingLivesInTheEvaluatorNotTheCandidate` がsubject束縛の所在を固定する。
+受理・意味解決はこの比較に含めない。Workspace Loaderの`semantic.Validation`変換との比較は
+§2.6に分ける。
 
 ### 2.3 Markdown定義region（既存Scannerの再利用）
 
@@ -129,7 +133,22 @@ Fence外の例示表が宣言へ漏れないこと、`tei` regionの無いMarkdo
 反例確定・部分読み・グループキー未読を照合する。全行同一limitの要求は `E_OPERATION`。
 Shellの`:show mappings`は明示`map`のalias→canonicalだけを表示する（`TestShellShowsMappings`）。
 
-### 2.6 別Domainでの表現
+### 2.6 製品Workspace Loaderとの同値（限定）
+
+`testdata/model-test-cases/workspace` を製品 `workspace.Load(root)` で読み、
+`World.Semantics` の `cases` namespaceと、本Surfaceが同じ `rules.tei.md` から作る
+`semantic.Namespace` を比較する（`TestLoweredRulesMatchTheProductWorkspaceLoader`）。
+6 operatorのID・入力（名前/型/`of each row`/`absent as`）・flagsと、6 validationの
+kind・attribute・operator・named input割当てが一致する。native `.tei` の
+`validation cases.order_line.quantity_positive` はSource外なので余分として除外し、
+それが唯一の余分であることを確認する。
+
+**subject束縛の所在**も実測で確定した: 製品Loaderは`semantic.Validation.Inputs`に
+subjectを含めない。本Surfaceもcandidateでは含めず、評価器用の`RuleDecl.Inputs`にだけ
+完全な束縛を保つ（`TestSubjectBindingLivesInTheEvaluatorNotTheCandidate`）。
+これは同一Source 1件の**候補生成**の同値であり、意味受理・Grant・実Readではない。
+
+### 2.7 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
 Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
@@ -137,13 +156,13 @@ Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を�
 （member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
 counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
 
-### 2.7 独立Expected
+### 2.8 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.8 CLI（read-only）
+### 2.9 CLI（read-only）
 
 ```bash
 go build -o .scratch/dslshell.exe ./reference/tei-dsl-surface/cmd/tei-dsl-shell
@@ -217,7 +236,7 @@ cd reference/tei-dsl-surface
 終了コードの証拠はBuild済みBinaryで取得した。`-script` 内のrowsパスはカレントディレクトリ
 基準であり、この実行は `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.9 静的検査と参照パッケージ全体
+### 2.10 静的検査と参照パッケージ全体
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
@@ -241,8 +260,9 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
 - **NOT RUN**: 行スコープ集約（`of each row`はOperator候補と表示のmetadataとして保持し、
   評価は行ごとの全行判定。スカラScope・集約値・group byは未実装）、
   `required-if` / `not overlapping` / `or open` のpredicate、文字列定数の引用符綴り。
-- **NOT RUN**: 製品のWorkspace LoaderがRuleAuthoringFileから`semantic.Validation`を
-  構築する経路との同値。本記録の照合はParser構造の同値である。
+- **NOT RUN**: 製品Workspace Loaderとの同値の一般化。本記録は
+  `testdata/model-test-cases/workspace` 1件のrule-authoring Sourceで、Operators/Validationsの
+  候補が一致することを示した。他Workspace・他Language・native `.tei` の全宣言との同値ではない。
 - **NOT RUN**: 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`）とスカラScope。
   本記録は参照operator集合の範囲で、関係全体の三値とCoverage合成、`sum_at_most`／
   `count_at_most`、`for each`グループ化を照合した。製品で検証済みの集約operatorは
