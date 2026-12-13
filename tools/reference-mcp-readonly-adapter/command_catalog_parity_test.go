@@ -2,26 +2,23 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"testing"
-	"unicode"
 
 	"tei/internal/cliops"
 )
 
-// TestToolInputSchemasAgreeWithTheCommandCatalogue ties the adapter's tool
-// definitions to the CLI's one machine-readable command system (#1158,
-// ADR-0048 §2.6). The older discovery parity test compares tool names and
-// response schemaVersions against `tei commands`; this one compares the typed
-// input surface — flag names and closed value sets — against
-// `tei command-catalog`, and decodes that document with the shared
-// internal/cliops package, so the consumer path is the same one a Studio host
-// or DSL Shell uses. A tool that accepts an argument the CLI does not read, or
-// that advertises an enum the CLI rejects, is drift between two entrances.
+// TestToolInputSchemasAgreeWithTheCommandCatalogue runs the real CLI command
+// catalogue and the adapter's production verification against it, so the
+// hand-written tool definitions and the shared command system cannot drift
+// (#1158, ADR-0048 §2.6). The document is decoded with internal/cliops, the
+// same consumer path a Studio host or DSL Shell uses.
 func TestToolInputSchemasAgreeWithTheCommandCatalogue(t *testing.T) {
 	cliPath := buildCommandCatalogCLI(t)
 	stdout, stderr, err := runCLI(t, cliPath, "command-catalog")
@@ -35,88 +32,126 @@ func TestToolInputSchemasAgreeWithTheCommandCatalogue(t *testing.T) {
 	if catalog.SchemaVersion != cliops.CatalogSchemaVersion {
 		t.Fatalf("command-catalog schemaVersion = %q", catalog.SchemaVersion)
 	}
-
-	for _, tool := range toolList() {
-		cliCommand, ok := cliCommandNameForTool[tool.Name]
-		if !ok {
-			t.Errorf("tool %q has no CLI command in cliCommandNameForTool", tool.Name)
-			continue
-		}
-		entry, found := cliops.LookupCommand(catalog, cliCommand)
-		if !found {
-			t.Errorf("tool %q maps to %q, which command-catalog does not list", tool.Name, cliCommand)
-			continue
-		}
-		if !entry.Advertised || entry.Effect != "read-only" {
-			t.Errorf("%q must be advertised read-only, got advertised=%v effect=%q",
-				cliCommand, entry.Advertised, entry.Effect)
-		}
-		if entry.Namespace == "" || (entry.Verb == "" && len(entry.Subcommands) == 0) {
-			t.Errorf("%q has no namespace/verb in command-catalog", cliCommand)
-		}
-		if !strings.Contains(tool.Description, "`tei "+cliCommand) {
-			t.Errorf("tool %q description does not name `tei %s`: %q", tool.Name, cliCommand, tool.Description)
-		}
-		assertToolSchemaMatchesEntry(t, tool, cliCommand, entry)
+	if err := verifyToolsAgainstCatalog(toolList(), catalog); err != nil {
+		t.Fatalf("tool schemas disagree with the catalogue: %v", err)
 	}
 }
 
-// assertToolSchemaMatchesEntry checks every declared input against the CLI
-// command's flags and value sets.
-func assertToolSchemaMatchesEntry(t *testing.T, tool tool, cliCommand string, entry cliops.Command) {
-	t.Helper()
-	properties, ok := tool.InputSchema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("tool %q has no properties object", tool.Name)
+// TestToolSchemaDriftIsDetected is the negative control: the same verification
+// must refuse a catalogue that no longer declares one of the tool's required
+// inputs, so the positive test cannot pass vacuously.
+func TestToolSchemaDriftIsDetected(t *testing.T) {
+	cliPath := buildCommandCatalogCLI(t)
+	stdout, _, err := runCLI(t, cliPath, "command-catalog")
+	if err != nil {
+		t.Fatalf("command-catalog: %v", err)
 	}
-	required := stringSet(tool.InputSchema["required"])
-	for propertyName, raw := range properties {
-		flag := camelCaseToCLIFlag(propertyName)
-		if !sliceContains(entry.RequiredFlags, flag) && !sliceContains(entry.OptionalFlags, flag) {
-			t.Errorf("tool %q accepts %q, but `tei %s` does not read -%s (required=%v optional=%v)",
-				tool.Name, propertyName, cliCommand, flag, entry.RequiredFlags, entry.OptionalFlags)
-			continue
-		}
-		if required[propertyName] && !sliceContains(entry.RequiredFlags, flag) {
-			t.Errorf("tool %q requires %q, but `tei %s` does not require -%s",
-				tool.Name, propertyName, cliCommand, flag)
-		}
-		prop, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		enumValues, hasEnum := stringList(prop["enum"])
-		if !hasEnum {
-			continue
-		}
-		catalogValues, ok := entry.ArgumentValues[flag]
-		if !ok {
-			t.Errorf("tool %q advertises an enum for %q, but `tei %s` advertises no value set for -%s",
-				tool.Name, propertyName, cliCommand, flag)
-			continue
-		}
-		if !sameStringSet(enumValues, catalogValues) {
-			t.Errorf("tool %q enum for %q = %v, `tei %s` advertises %v",
-				tool.Name, propertyName, enumValues, cliCommand, catalogValues)
-		}
+	catalog, err := cliops.Decode([]byte(stdout))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-// camelCaseToCLIFlag maps an MCP argument name to the CLI flag it names
-// (subjectKind -> subject-kind).
-func camelCaseToCLIFlag(name string) string {
-	var out strings.Builder
-	for index, r := range name {
-		if unicode.IsUpper(r) {
-			if index > 0 {
-				out.WriteByte('-')
+	dropped := false
+	for index := range catalog.Commands {
+		if catalog.Commands[index].Name != "trace" {
+			continue
+		}
+		required := catalog.Commands[index].RequiredFlags[:0]
+		for _, flag := range catalog.Commands[index].RequiredFlags {
+			if flag == "scope" {
+				dropped = true
+				continue
 			}
-			out.WriteRune(unicode.ToLower(r))
-			continue
+			required = append(required, flag)
 		}
-		out.WriteRune(r)
+		catalog.Commands[index].RequiredFlags = required
 	}
-	return out.String()
+	if !dropped {
+		t.Fatal("trace no longer declares -scope; the fixture predates the tool")
+	}
+	if err := verifyToolsAgainstCatalog(toolList(), catalog); err == nil {
+		t.Fatal("the verification accepted a catalogue missing trace's -scope")
+	} else if !strings.Contains(err.Error(), "-scope") {
+		t.Fatalf("drift diagnostic does not name the flag: %v", err)
+	}
+}
+
+// TestAdapterRefusesADisagreeingCommandCatalog runs the adapter with the opt-in
+// startup check and a mutated catalogue: a disagreement stops startup with exit
+// 2 and a diagnostic, instead of running two entrances with different contracts.
+func TestAdapterRefusesADisagreeingCommandCatalog(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "reference", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cliPath := filepath.Join(dir, "tei")
+	adapterPath := filepath.Join(dir, "tei-mcp")
+	if runtime.GOOS == "windows" {
+		cliPath += ".exe"
+		adapterPath += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", cliPath, "../../cmd/tei").CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("go", "build", "-o", adapterPath, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build adapter: %v\n%s", err, out)
+	}
+	catalogPath := filepath.Join(dir, "command-catalog.json")
+	stdout, stderr, err := runCLI(t, cliPath, "command-catalog")
+	if err != nil {
+		t.Fatalf("command-catalog: %v (%s)", err, stderr)
+	}
+	if err := os.WriteFile(catalogPath, []byte(stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runAdapter := func(path string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(adapterPath, "-workspace", root, "-command-catalog", path)
+		cmd.Stdin = bytes.NewReader(nil)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		code := 0
+		if err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("adapter: %v", err)
+			}
+			code = exit.ExitCode()
+		}
+		return stderr.String(), code
+	}
+	if stderr, code := runAdapter(catalogPath); code != 0 {
+		t.Fatalf("adapter with the current catalogue exit=%d stderr=%q", code, stderr)
+	}
+
+	var catalog cliops.Catalog
+	if err := json.Unmarshal([]byte(stdout), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for index := range catalog.Commands {
+		if catalog.Commands[index].Name == "trace" {
+			catalog.Commands[index].RequiredFlags = nil
+		}
+	}
+	mutated, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutatedPath := filepath.Join(dir, "command-catalog-drift.json")
+	if err := os.WriteFile(mutatedPath, mutated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr, code := runAdapter(mutatedPath)
+	if code != 2 || !strings.Contains(stderr, "command-catalog disagrees") {
+		t.Fatalf("adapter with a drifted catalogue exit=%d stderr=%q", code, stderr)
+	}
+	// A missing document is refused too, not silently ignored.
+	stderr, code = runAdapter(filepath.Join(dir, "missing.json"))
+	if code != 2 || !strings.Contains(stderr, "command-catalog disagrees") {
+		t.Fatalf("adapter with a missing catalogue exit=%d stderr=%q", code, stderr)
+	}
 }
 
 func buildCommandCatalogCLI(t *testing.T) string {
@@ -138,58 +173,4 @@ func runCLI(t *testing.T, cliPath string, args ...string) (string, string, error
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
-}
-
-func stringSet(raw any) map[string]bool {
-	values, _ := stringList(raw)
-	set := map[string]bool{}
-	for _, value := range values {
-		set[value] = true
-	}
-	return set
-}
-
-// stringList accepts either the []string a schema literal carries or the
-// []any a JSON round-trip produces.
-func stringList(raw any) ([]string, bool) {
-	switch typed := raw.(type) {
-	case []string:
-		return typed, true
-	case []any:
-		out := make([]string, 0, len(typed))
-		for _, item := range typed {
-			value, ok := item.(string)
-			if !ok {
-				return nil, false
-			}
-			out = append(out, value)
-		}
-		return out, true
-	}
-	return nil, false
-}
-
-func sliceContains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
-func sameStringSet(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	sortedLeft := append([]string(nil), left...)
-	sortedRight := append([]string(nil), right...)
-	sort.Strings(sortedLeft)
-	sort.Strings(sortedRight)
-	for index := range sortedLeft {
-		if sortedLeft[index] != sortedRight[index] {
-			return false
-		}
-	}
-	return true
 }
