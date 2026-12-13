@@ -176,6 +176,13 @@ defline OrderLine
 
 `fixtures/surfaces/{indented,parenthesized,macro}.dsl` は
 `TestThreeSurfacesLowerToSameCandidate` で**byte一致のcanonical候補**になる。
+
+括弧グループは物理行を跨いでもよい。開き括弧が行末にある場合、閉じ行までの内容を
+子ブロックとして展開する（`TestMultiLineBracketGroupLowersLikeIndentation`）。
+入れ子の複数行グループは`E_MULTILINE_NESTED`、閉じ括弧の後にトークンがある行は
+`E_MULTILINE_CLOSE`、閉じないまま終わるSourceは`E_UNCLOSED`で拒否する。文字列・コメント内の
+括弧は数えない。
+
 マクロは再帰展開し、テンプレート内の別マクロ呼び出しも展開する。生成された全Formは
 最初の呼び出し位置のspanを継承する（`TestMacroExpansionInheritsCallSitePosition`・
 `TestMacroInsideMacroExpands`）。直接・相互の循環は32巡後に`E_MACRO_RECURSION`で拒否する
@@ -557,7 +564,7 @@ go run ./cmd/tei-dsl-shell \
   MCP/Web/Studioへの公開（`tei dsl`はread-only観測路）
 - Node実装（Musubi試作）の移植完了・恒久runtime化。本Referenceは文法と操作の写像を
   Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
-- 複数行に跨る括弧グループ
+- 複数行に跨る括弧グループは1レベルのみ。入れ子の複数行グループは未対応。
 - 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
 - 行スコープ規則の`per`運搬（製品`semantic.Validation`が未運搬。`E_RULE_SCOPE`を明示）、
   行スコープ集約のスカラScope（複数関係にまたがる参照・集約の外側）は未実装。
