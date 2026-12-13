@@ -109,57 +109,26 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	},
 }
 
-// repeatableFlags lists the flags that collect several values by design. They
-// are registered with flag.Var rather than flag.String/Int, so repeating them
-// appends instead of overwriting. Every other advertised flag holds one value:
-// a second occurrence would silently replace the first, so it is refused
-// (#3675).
-var repeatableFlags = map[string]map[string]bool{
-	"view":                                   {"input": true, "allow-capability": true},
-	"validate":                               {},
-	"decide":                                 {},
-	"decisions":                              {},
-	"knowledge-context":                      {},
-	"inspect":                                {},
-	"inspect-rule-dependencies":              {},
-	"trace":                                  {},
-	"source-index":                           {},
-	"okf-bundle":                             {},
-	"operations-manual":                      {},
-	"workspace-files":                        {},
-	"recipes":                                {},
-	"settings-sheets":                        {},
-	"messages":                               {},
-	"requirements":                           {},
-	"plugin-lock":                            {},
-	"plugin-resolve":                         {},
-	"plugin-runtime-plan":                    {},
-	"plugin-inventory":                       {},
-	"plugin-plan":                            {},
-	"plugin-package-verify":                  {"trusted-key": true},
-	"plugin-package-adoption":                {},
-	"plugin-package-switch":                  {},
-	"plugin-catalog-search":                  {},
-	"plugin-package-conformance":             {},
-	"plugin-dependency-closure":              {},
-	"plugin-package-materialize":             {},
-	"plugin-version-compatibility":           {},
-	"plugin-dependency-coupling":             {},
-	"plugin-candidate-set":                   {},
-	"knowledge-qualify":                      {},
-	"knowledge-review-plan":                  {},
-	"knowledge-review-handoff":               {},
-	"knowledge-review-disclose":              {},
-	"knowledge-data-design-candidate-review": {},
-	"model catalog":                          {},
-	"model locate":                           {},
-	"model overview":                         {},
-	"model search":                           {},
-	"model document-draft":                   {"section": true},
-	"business-procedure":                     {},
-	"adoption-plan":                          {"observed": true},
-	"graph":                                  {"nodes": true},
-	"run-plan":                               {"input": true, "operation-input": true},
+// repeatableFlags is derived from the single command declarations (C5): a
+// declaration's RepeatableFlags is the only list of flags that collect several
+// values by design. They are registered with flag.Var rather than
+// flag.String/Int, so repeating them appends instead of overwriting. Every
+// other advertised flag holds one value: a second occurrence would silently
+// replace the first, so it is refused (#3675). A command with no repeatable
+// flag gets an empty set, which `validateRepeatableArguments` reads the same as
+// "holds one value".
+var repeatableFlags = declaredRepeatableFlags()
+
+func declaredRepeatableFlags() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, declaration := range declaredCommandDecls() {
+		set := map[string]bool{}
+		for _, flag := range declaration.RepeatableFlags {
+			set[strings.TrimPrefix(flag, "-")] = true
+		}
+		out[declaration.Name] = set
+	}
+	return out
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
