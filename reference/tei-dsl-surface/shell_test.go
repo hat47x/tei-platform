@@ -175,6 +175,28 @@ func TestShellCheckRequiresAnArgument(t *testing.T) {
 	}
 }
 
+func TestShellShowsMappings(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map qty as sales.order_line.quantity
+rule sales.order_line.quantity_positive
+  attribute qty
+  is positive
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show mappings"); err != nil {
+		t.Fatalf("show mappings: %v", err)
+	}
+	if !strings.Contains(out.String(), "alias qty -> sales.order_line.quantity") {
+		t.Fatalf("mapping line missing:\n%s", out.String())
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))

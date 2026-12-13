@@ -53,6 +53,7 @@
 | マクロが複数種の宣言を生成する | macro template（data＋operator＋rule） | `TestMacroGeneratesMultipleDeclarationKinds` |
 | 関係全体を一度に問う | `of each row`＋Tri＋Coverage合成 | `expected.scopes.json`、`TestRowScopedEmptyRelationUsesTheFoldIdentity` |
 | 合計・件数と明示NULL Policy | `sum_at_most`／`count_at_most`＋`absent as zero` | `expected.aggregates.json` |
+| グループごとの集約 | `for each <attribute>`／`group-by` | `expected.groups.json` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -87,6 +88,20 @@ Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を�
 - これらは**Reference内の参照実装**であり、製品で検証済みのoperatorではない
   （#988のOwner判断前）。製品のshipped operator名・実装選択へ接続した主張はしない。
 - `fixtures/aggregates.demo.dsl` と `expected.aggregates.json` の3行集合が独立Expectedである。
+
+### グループ化（`for each <attribute>`）
+
+同じ行スコープ演算を**グループごと**に問える。製品Rule-authoringの
+`... for each <attribute>` と、構造化表記 `group-by <attribute>` は同じ宣言へloweringされ、
+`TestStructuredGroupByLowersTheSame` がcanonical候補の一致を固定する。
+
+- 行は属性値でグループ分けされ、operatorは各グループに対して一度ずつ評価される。
+- グループの答えは`TriAnd`で結合する。部分読みの確定・未確定はグループ化しない場合と同じ
+  合成規則（`refutes`／`confirms`／Coverage）に従う。
+- グループキーが未読・nullの行はどのグループにも属さず、答えは高々Maybe
+  （`group-key-not-read-at-row-N`／`group-key-absent-at-row-N`）。既知グループの反例が
+  あれば`refutes on some rows`で確定できる。
+- `fixtures/groups.demo.dsl` と `expected.groups.json`（4行集合）が独立Expectedである。
 
 ### 型付き操作の範囲（このReferenceが実行まで示すもの）
 
@@ -261,8 +276,9 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|namespace`、`:decide <rule> [rows-file]`、
-`:check <examples.md>`、`:digest`、`:quit`。
+コマンド: `:show rules|roles|operators|mappings|namespace`、`:decide <rule> [rows-file]`、
+`:check <examples.md>`、`:digest`、`:quit`。`:show mappings` は`map`で宣言したalias→canonicalを
+表示する（写像は推測せず、明示されたものだけ）。
 `:decide` は一件の判定JSONを出す。`:check` は例示表の期待を再計算し、一致なら `ok N checks`、
 不一致なら `mismatch ...` を出して終了コード1を返す。終了コードは 0=satisfied／全一致、
 1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
@@ -285,9 +301,9 @@ go run ./cmd/tei-dsl-shell \
   Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
 - マクロの再帰展開、複数行に跨る括弧グループ、ReaderのMarkdown fence対応
 - 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
-- 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`／`group by`／スカラScope）は
-  未実装。参照operator集合（`every_at_most`・`sum_at_most`・`count_at_most`等）の外側は
-  実装・照合していない。`of each row`の候補metadataと範囲読み取り合成は実装済み。
+- 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`）とスカラScopeは未実装。
+  `group by`（`for each`）は実装済み。参照operator集合（`every_at_most`・`sum_at_most`・
+  `count_at_most`等）の外側は実装・照合していない。
 - `required-if` / `not overlapping` / `or open` のpredicate
 - 製品Rule-authoring Parserの**構造体**との同値であり、製品Workspace Loaderが
   作る`semantic.Validation`/`semantic.Operator`への変換コードとの同値ではない
