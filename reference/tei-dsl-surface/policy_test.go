@@ -112,17 +112,18 @@ func TestWithinOperatorRefusesInvertedRange(t *testing.T) {
 		t.Fatalf("rule missing")
 	}
 	// Bind low above high through a second rule that uses the same operator.
-	src := `namespace sales
+	invertedSource := `namespace sales
 data OrderLine
   attribute quantity std.decimal
 operator sales.within
   takes value: number
   takes low: number
   takes high: number
+implement sales.within use sales.within
 rule sales.order_line.inverted
   sales.order_line.quantity is sales.within low: 100 high: 0
 `
-	w2, err := lowerSource(t, src)
+	w2, err := lowerSource(t, invertedSource)
 	if err != nil {
 		t.Fatalf("lower: %v", err)
 	}
