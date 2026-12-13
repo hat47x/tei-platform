@@ -45,9 +45,10 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. 演算子inputの型語彙（number/text/any等）の検査。
-2. Shellの`:load`（追加Sourceの読み込みと再lowering）。
-3. 行集合CSVのcoverage列（partialの明示）。
+1. 演算子inputの型語彙（number/text/any等）の検査（`E_OPERATOR_INPUT_TYPE`は実装済み、
+   網羅性の独立Expected追加）。
+2. 行集合CSVのcoverage列（partialの明示）。
+3. `:show types`のunderlying連鎖表示。
 
 ## 何を主張しないか
 
