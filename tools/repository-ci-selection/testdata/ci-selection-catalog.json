@@ -300,6 +300,16 @@
     },
     {
       "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestTheCommandWritesAReceiptBesideTheDocument$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandRefusesAMalformedReceipt$",
+      "tests": [
+        "TestTheCommandRefusesAMalformedReceipt",
+        "TestTheCommandRefusesAReceiptAgainstAChangedDeclaration",
+        "TestTheCommandVerifiesTheReceiptItWrote",
+        "TestTheCommandWritesAReceiptBesideTheDocument"
+      ]
+    },
+    {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
       "pattern": "^TestTheCommandWritesTheDeclaredDocument$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesPositionalArguments$",
       "tests": [
         "TestTheCommandRefusesAMalformedRowWithoutAPartialDocument",
@@ -308,6 +318,19 @@
         "TestTheCommandRefusesTwoSourcesOfOneKind",
         "TestTheCommandRefusesWithoutASource",
         "TestTheCommandWritesTheDeclaredDocument"
+      ]
+    },
+    {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheSameInputMakesTheSameReceipt$|^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$",
+      "tests": [
+        "TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers",
+        "TestAnUnknownReceiptVersionIsRefused",
+        "TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes",
+        "TestTheReceiptRecordsTheDeclaredValuesAndTheCounts",
+        "TestTheRowsDigestIgnoresTheSourceKind",
+        "TestTheRowsDigestIsTheDigestOfTheCanonicalRows",
+        "TestTheSameInputMakesTheSameReceipt"
       ]
     },
     {

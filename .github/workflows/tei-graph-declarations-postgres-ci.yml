@@ -117,6 +117,35 @@ jobs:
             grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
           done
 
+      - name: 宣言の出自を記録する receipt（同じ入力から同じ receipt・矛盾の拒否）
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/declarations-receipt.log"
+          go test ./tools/reference-graph-declarations/ -count=1 -v -timeout 10m \
+            -run '^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheSameInputMakesTheSameReceipt$|^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$' \
+            2>&1 | tee -a "$log"
+          go test ./tools/reference-graph-declarations/cmd/tei-graph-declarations/ -count=1 -v -timeout 10m \
+            -run '^TestTheCommandWritesAReceiptBesideTheDocument$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandRefusesAMalformedReceipt$' \
+            2>&1 | tee -a "$log"
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "a required receipt check skipped or failed:" >&2
+            grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes'
+            'TestTheRowsDigestIsTheDigestOfTheCanonicalRows'
+            'TestTheReceiptRecordsTheDeclaredValuesAndTheCounts'
+            'TestTheSameInputMakesTheSameReceipt'
+            'TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers'
+            'TestTheCommandWritesAReceiptBesideTheDocument'
+            'TestTheCommandVerifiesTheReceiptItWrote'
+            'TestTheCommandRefusesAReceiptAgainstAChangedDeclaration'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
       - name: 読み取り専用の参照が書かないことを確かめる
         run: |
           set -euo pipefail
