@@ -527,6 +527,20 @@ rule sales.pair.left_positive:
 	}
 }
 
+func TestShellHelpListsEveryCommand(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":help"); err != nil {
+		t.Fatalf("help: %v", err)
+	}
+	for _, want := range []string{":show", ":why", ":check-roles", ":check-references", ":check-rows", ":rows", ":rows-csv", ":load", ":decide", ":decide-many", ":check", ":check-examples", ":digest", ":quit"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("help omits %s:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))

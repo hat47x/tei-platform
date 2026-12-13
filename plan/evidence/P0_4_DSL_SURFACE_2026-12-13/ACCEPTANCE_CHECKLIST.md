@@ -47,7 +47,7 @@
 
 1. `:show operators`の`refutes/confirms`理由表示。
 2. 行集合JSONの配列形式とcoverage形式の同時提示（`:rows`表示）。
-3. `:help`のコマンド一覧を生成して`Execute`と drift しないようにする。
+3. `:show roles`のrole別集計行。
 
 ## 何を主張しないか
 
