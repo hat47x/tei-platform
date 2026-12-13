@@ -1765,6 +1765,33 @@ func TestOneConceptFixtureTour(t *testing.T) {
 	}
 }
 
+// The checked-in script is the same tour a user can feed to -script.
+func TestOneConceptWorkspaceScriptTour(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("fixtures", "workspace-one-concept"), "demo")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "one-concept.rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	script, err := os.ReadFile(filepath.Join("fixtures", "one-concept.script"))
+	if err != nil {
+		t.Fatalf("script: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	code, err := sh.RunScript(string(script))
+	if err != nil || code != ShellOK {
+		t.Fatalf("script: code=%d err=%v\n%s", code, err, out.String())
+	}
+	for _, want := range []string{"values=A,B", "relation demo.line.pair", "satisfied", "sha256:"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
