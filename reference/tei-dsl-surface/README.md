@@ -238,8 +238,9 @@ tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 
 
 - `TestDslCommand*` が `-decide`のnot-satisfied=1、射影=0、製品Workspace例の
   `ok 4 checks`=0、不正引数=2を固定する。製品Binaryの実測でも同結果（`Build済みtei.exe`）。
-- `tei commands`のread-only discovery catalogueには**含めない**（selected read-only
-  コマンドの台帳とは別）。`tei dsl -h` はコマンド自身のusageを出す。
+- `tei commands`のread-only discovery catalogueには**含めない**。catalogueは
+  `tei.cli.discovery/v0` のJSON契約（enveloped/plain）で発見可能性を約束する台帳であり、
+  `tei dsl`はテキストの観測路である。`tei dsl -h` はコマンド自身のusageを出す。
 - 受理・Grant・Provider・Artifact・Stage1→Stage2へは接続しない。Referenceの候補を
   観測する入口であり、Owner判断（#1251/#6105）を先取りしない。
 
@@ -450,8 +451,9 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:rows [file]`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:why <rule>`、`:rows [file]`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest`、`:quit`。
+`:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、`:show types`はtype宣言のkind/underlyingを表示する。
 `:check-examples`は`-workspace`で読み込んだ製品例示表を再計算する。
