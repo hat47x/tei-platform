@@ -751,6 +751,13 @@ func (w *Workspace) lowerOperator(d decl, namespace string) []Diagnostic {
 	if len(op.Inputs) > 1 && unnamed > 0 {
 		return []Diagnostic{errAt(d.form, "E_OPERATOR_SHAPE", "operator %s has %d unnamed input(s); an operator with more than one input must name them all", id, unnamed)}
 	}
+	seenInput := map[string]bool{}
+	for _, in := range op.Inputs {
+		if seenInput[in.Name] {
+			return []Diagnostic{errAt(d.form, "E_OPERATOR_SHAPE", "operator %s declares input %q twice", id, in.Name)}
+		}
+		seenInput[in.Name] = true
+	}
 	op.Input = op.Inputs[0].Type
 	op.InputName = op.Inputs[0].Name
 	op.AbsentAs = op.Inputs[0].AbsentAs
