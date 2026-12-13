@@ -6,6 +6,20 @@ import (
 	"fmt"
 )
 
+// RoutineFieldMeta describes a physical parameter or a composite attribute.
+// Mode is PostgreSQL's argument mode (i, o, b, v, t); composite attributes
+// have no mode. The type identity is the catalog namespace/name, not a
+// semantic type or an overload binding. TypeModifier is the raw atttypmod
+// for a composite attribute (-1 means no modifier); routine parameters do
+// not expose that attribute-level fact and leave it absent.
+type RoutineFieldMeta struct {
+	Name         string `json:"name"`
+	Mode         string `json:"mode,omitempty"`
+	TypeSchema   string `json:"typeSchema"`
+	TypeName     string `json:"typeName"`
+	TypeModifier *int   `json:"typeModifier,omitempty"`
+}
+
 // RoutineMeta is a physical catalog observation, not a realization or a
 // resolved invocation. Input and output names preserve physical order.
 // Empty names are unnamed parameters; absent output names do not prove an
@@ -25,6 +39,8 @@ type RoutineMeta struct {
 	Variadic               bool
 	OutputNames            []string
 	CompositeResultColumns []string
+	Parameters             []RoutineFieldMeta
+	CompositeResultFields  []RoutineFieldMeta
 }
 
 // ReadRoutines observes functions and procedures using the same Queryer as other
@@ -36,21 +52,27 @@ func ReadRoutines(ctx context.Context, db Queryer, schemaFilter string) ([]Routi
     COALESCE(pg_catalog.pg_get_function_result(p.oid), ''),
     p.provolatile, p.proretset,
     pg_catalog.array_to_json(ARRAY(
-        SELECT COALESCE(p.proargnames[arg.pos], '')
+        SELECT pg_catalog.json_build_object(
+            'name', COALESCE(p.proargnames[arg.pos], ''),
+            'mode', COALESCE(p.proargmodes[arg.pos], 'i'::pg_catalog."char")::text,
+            'typeSchema', tn.nspname,
+            'typeName', pt.typname)
         FROM pg_catalog.generate_series(1, COALESCE(pg_catalog.array_length(p.proallargtypes, 1), p.pronargs::integer)) AS arg(pos)
-        WHERE COALESCE(p.proargmodes[arg.pos], 'i'::pg_catalog."char") IN ('i', 'b', 'v')
+        LEFT JOIN pg_catalog.pg_type pt ON pt.oid = CASE WHEN p.proallargtypes IS NULL
+            THEN p.proargtypes[arg.pos - 1] ELSE p.proallargtypes[arg.pos] END
+        LEFT JOIN pg_catalog.pg_namespace tn ON tn.oid = pt.typnamespace
         ORDER BY arg.pos
     ))::text, p.pronargs::integer, p.pronargdefaults::integer, p.provariadic <> 0,
-    pg_catalog.array_to_json(ARRAY(
-        SELECT COALESCE(p.proargnames[arg.pos], '')
-        FROM pg_catalog.generate_series(1, COALESCE(pg_catalog.array_length(p.proallargtypes, 1), 0)) AS arg(pos)
-        WHERE p.proargmodes[arg.pos] IN ('o', 'b', 't')
-        ORDER BY arg.pos
-    ))::text,
     CASE WHEN p.prokind = 'f' AND p.proretset AND rt.typtype = 'c' AND rt.typrelid <> 0
         THEN pg_catalog.array_to_json(ARRAY(
-            SELECT a.attname::text
+            SELECT pg_catalog.json_build_object(
+                'name', a.attname,
+                'typeSchema', tn.nspname,
+                'typeName', ct.typname,
+                'typeModifier', a.atttypmod)
             FROM pg_catalog.pg_attribute a
+            LEFT JOIN pg_catalog.pg_type ct ON ct.oid = a.atttypid
+            LEFT JOIN pg_catalog.pg_namespace tn ON tn.oid = ct.typnamespace
             WHERE a.attrelid = rt.typrelid AND a.attnum > 0 AND NOT a.attisdropped
             ORDER BY a.attnum
         ))::text
@@ -75,20 +97,49 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 	var out []RoutineMeta
 	for rows.Next() {
 		var row RoutineMeta
-		var inputsJSON, outputsJSON, compositeJSON string
+		var parametersJSON, compositeJSON string
 		var inputCount, defaultCount int
-		if err := rows.Scan(&row.Schema, &row.Name, &row.Kind, &row.Arguments, &row.Result, &row.Volatility, &row.ReturnsRowset, &inputsJSON, &inputCount, &defaultCount, &row.Variadic, &outputsJSON, &compositeJSON); err != nil {
+		if err := rows.Scan(&row.Schema, &row.Name, &row.Kind, &row.Arguments, &row.Result, &row.Volatility, &row.ReturnsRowset, &parametersJSON, &inputCount, &defaultCount, &row.Variadic, &compositeJSON); err != nil {
 			return nil, err
 		}
 		row.RequiredCount = inputCount - defaultCount
-		if err := json.Unmarshal([]byte(inputsJSON), &row.InputNames); err != nil || len(row.InputNames) != inputCount || row.RequiredCount < 0 || row.RequiredCount > inputCount {
+		if err := json.Unmarshal([]byte(parametersJSON), &row.Parameters); err != nil || row.Parameters == nil {
+			return nil, fmt.Errorf("cannot read structured routine parameters")
+		}
+		// Derive the existing name-only projections from the same observation,
+		// rather than reading parallel lists that could disagree in position.
+		row.InputNames = make([]string, 0)
+		row.OutputNames = make([]string, 0)
+		for _, field := range row.Parameters {
+			if field.TypeSchema == "" || field.TypeName == "" || field.TypeModifier != nil {
+				return nil, fmt.Errorf("cannot read physical routine parameter type")
+			}
+			switch field.Mode {
+			case "i", "v":
+				row.InputNames = append(row.InputNames, field.Name)
+			case "o", "t":
+				row.OutputNames = append(row.OutputNames, field.Name)
+			case "b":
+				row.InputNames = append(row.InputNames, field.Name)
+				row.OutputNames = append(row.OutputNames, field.Name)
+			default:
+				return nil, fmt.Errorf("cannot read routine parameter mode")
+			}
+		}
+		if len(row.InputNames) != inputCount || row.RequiredCount < 0 || row.RequiredCount > inputCount {
 			return nil, fmt.Errorf("cannot read structured routine input signature")
 		}
-		if err := json.Unmarshal([]byte(outputsJSON), &row.OutputNames); err != nil {
-			return nil, fmt.Errorf("cannot read structured routine output names")
+		if err := json.Unmarshal([]byte(compositeJSON), &row.CompositeResultFields); err != nil {
+			return nil, fmt.Errorf("cannot read structured composite result fields")
 		}
-		if err := json.Unmarshal([]byte(compositeJSON), &row.CompositeResultColumns); err != nil {
-			return nil, fmt.Errorf("cannot read structured composite result columns")
+		if row.CompositeResultFields != nil {
+			row.CompositeResultColumns = make([]string, 0, len(row.CompositeResultFields))
+			for _, field := range row.CompositeResultFields {
+				if field.Name == "" || field.Mode != "" || field.TypeSchema == "" || field.TypeName == "" || field.TypeModifier == nil {
+					return nil, fmt.Errorf("cannot read physical composite result field")
+				}
+				row.CompositeResultColumns = append(row.CompositeResultColumns, field.Name)
+			}
 		}
 		out = append(out, row)
 	}
