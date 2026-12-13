@@ -377,10 +377,10 @@ func numberAtRow(operator string, index int) *Diagnostic {
 // implementation once, and composes the answer with Coverage in one place. A
 // constant belongs to no record, so a row-scoped input refuses it rather than
 // expanding it to every row.
-func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl, op semantic.Operator) (Decision, error) {
-	impl, ok := rowReferenceOperators[d.OperatorID]
+func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl, op semantic.Operator, implID string) (Decision, error) {
+	impl, ok := rowReferenceOperators[implID]
 	if !ok {
-		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("row-scoped operator %s has no reference implementation", d.OperatorID)}}}
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s selects implementation %s, which this reference does not provide", d.OperatorID, implID)}}}
 	}
 	cols := map[string][]RowReading{}
 	for _, in := range d.Inputs {
