@@ -22,6 +22,14 @@ func ReadMarkdown(src string) ([]Form, error) {
 		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_MARKDOWN_SCAN", Message: err.Error()}}}
 	}
 	var forms []Form
+	// Data item tables are part of the same authoring source. They are written
+	// as `data` forms before the rules so one lowering path builds the
+	// candidate, and a rule can resolve the Data its subject names.
+	dataForms, dataDiags := ReadDataTables(src)
+	if len(dataDiags) > 0 {
+		return nil, &Diagnostics{Items: dataDiags}
+	}
+	forms = append(forms, dataForms...)
 	for _, region := range doc.Regions {
 		masked := syntax.MaskMarkdownRegion(src, region)
 		parsed, err := Read([]byte(masked))
