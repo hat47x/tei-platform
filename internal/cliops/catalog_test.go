@@ -48,6 +48,9 @@ func TestExitRulesAreTheSingleConventionalTable(t *testing.T) {
 		{"TARGET_BUILD_FAILED", 1},
 		{"TARGET_PUBLISH_FAILED", 1},
 		{"TARGET_VERIFICATION_FAILED", 1},
+		// The diagnostic view answers with a negative candidates-are-not-
+		// authorized result, so it stays exit 1 like the other business answers.
+		{"UNVALIDATED_CANDIDATES", 1},
 		// Caller/input problems stay exit 2.
 		{"INVALID_WORLD", 2},
 		{"MIGRATION_PRECONDITION_FAILED", 2},

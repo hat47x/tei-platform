@@ -131,6 +131,7 @@ var ExitRules = []ExitRule{
 	{Code: "SELF_BUILD_CHILD_FAILED", Exit: 1, Meaning: "the self-build child process failed"},
 	{Code: "COMMAND_EXECUTION_FAILED", Exit: 1, Meaning: "the command ran and its execution failed"},
 	{Code: "BATCH_FAILED", Exit: 1, Meaning: "the batch ran and did not finish"},
+	{Code: "UNVALIDATED_CANDIDATES", Exit: 1, Meaning: "diagnostic candidates were reported without validation or authorization; the caller asked for the unvalidated view"},
 	{Code: "INVALID_ARGUMENT", Exit: 2, Meaning: "the argv or an argument value is not usable"},
 	{Code: "INVALID_DIRECTION", Exit: 2, Meaning: "-direction is not one of the advertised values"},
 	{Code: "INVALID_DEPTH", Exit: 2, Meaning: "-depth is outside the advertised range"},

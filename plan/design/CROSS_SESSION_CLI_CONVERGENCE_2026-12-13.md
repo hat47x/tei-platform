@@ -68,7 +68,19 @@ reference package内の `Shell` の数値は変えない（参照実装の試験
 - 統合worktreeで latest main＋P0-4＋P0-6 の `go build ./cmd/tei` と、D5の1〜6を通す。
 - P0-4/P0-6のbranch tip・worktree状態・衝突解消の記録。
 
-## 5. 未決（この文書で決めない）
+## 5. 実施結果（2026-12-13、統合worktree `tei-wt-p0conv` / branch `feat/p0-2-convergence`）
+
+- 合流: `origin/main`（測定開始時 `95b271ec94`、その後更新）をmergeし、P0-4 `feat/p0-4-dsl-surface`（tip `910af911bb`）をmergeした。P0-6のtarget検証はPR #8663としてmainに入り、統合branchに含まれる。他セッションのbranch/worktreeは変更していない。
+- D1: `tei dsl` をv0 `commands` に載せず、`command-catalog`（`advertised:false`、namespace `dsl`/verb `surface`、flags）と `commands -all` に載せた。`commands` のv0出力はbyte不変。
+- D2: `tei dsl` adapterに `dslExit` を足し、0=満足、1=否定（not-satisfied/undecided/refused）、2=引数・入力・source errorへ写した。reference Shellの数値は変えていない。
+- D3: `tei shell` の `:` 行拒否を実バイナリ試験で固定した（`TestShellDoesNotInterpretDSLCommands`）。
+- D4: `target`（P0-6の `-verify`/`-verify-examples`/`-plan`/`-place`/`-require-closure` ほか）、`target-readers`、`migration-apply`、`dsl` のgrammarを宣言し、`command-catalog`/`commands -all`/`cliops.Complete`/bash補完が未広告commandのflagを返す（`TestUnadvertisedCommandGrammarIsExposed`）。
+- D5: 1〜4と6を既存/追加試験で固定。5は `TestEveryEmittedErrorCodeHasAnExitRule`（cmd/teiの `Code:` literal と `cliops.ExitRules` の一致）を追加し、未分類だった `UNVALIDATED_CANDIDATES` をexit 1の規則へ足した。あわせて `dsl` namespaceを alias除外（`model`等と同じ、名前空間語がdispatch済みcommandと衝突）へ追加した。
+- 文書: P0-4のreference READMEへ節の索引を足し、`reference/`・`plan/evidence/`・`plan/design/` の索引と相対リンクを直した。`repository-plan-check` は統合branchでPASS。
+
+残る未決は §6 のまま（dslの `-json` 契約、`.dsl` Sourceの製品入力化、session server/cache、他shellの深い補完、`commands` 既定v1切替、平坦名の版付き移行）。
+
+## 6. 未決（この文書で決めない）
 
 - `tei dsl` の `-json` 応答契約（`tei.cli.dsl/v0`）とenvelope化。P0-4設計D1選択肢B。
 - `.dsl` Sourceの製品入力化（P0-4設計D2選択肢B、Owner判断）。
