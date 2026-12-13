@@ -271,10 +271,11 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 ## 追加Sourceの読み込み（`:load`）
 
-`:load <file>` は、file-lowered Workspaceの**展開済みForm列**に新しいSourceのFormを追加し、
-全Sourceをまとめてloweringし直す。`Workspace.Forms` を持たない `LoadWorkspace` のビューでは
-拒否する（製品Workspaceは変更しない）。同じ宣言を二度読むと`E_DUPLICATE_ID`で拒否され、
-既にAttachした例示表は再lowering後も保持される（`TestShellLoad*`）。
+`:load <file>...` は、file-lowered Workspaceの**展開済みForm列**に新しいSourceのFormを追加し、
+全Sourceをまとめてloweringし直す（複数fileは順に追加）。`Workspace.Forms` を持たない
+`LoadWorkspace` のビューでは拒否する（製品Workspaceは変更しない）。同じ宣言を二度読むと
+`E_DUPLICATE_ID`で拒否され、既にAttachした例示表は再lowering後も保持される
+（`TestShellLoad*`）。
 
 ## CSV行集合（`:rows-csv`）
 
@@ -583,7 +584,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:rows-absent <data>`、`:rows-add <file>`、`:load <file>`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:rows-absent <data>`、`:rows-add <file>`、`:load <file>...`、
 `:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
