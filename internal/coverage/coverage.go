@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 
+	"tei/internal/semantic/validationeval"
+
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/environment"
@@ -40,6 +42,13 @@ import (
 type HeaderDetailCoverage struct {
 	// Complete is true only when every condition above was matched.
 	Complete bool `json:"complete"`
+	// Coverage is the same three-word axis the rule judge reads: complete when
+	// everything matched, partial when a part of the rows was read or the
+	// declaration states only some, and unestablished when the range cannot be
+	// established at all (no SQL realization, no persistence mapping, or their
+	// storage is missing or ambiguous). The judge treats unestablished as
+	// undetermined, like partial, with its own reason.
+	Coverage validationeval.Coverage `json:"coverage"`
 	// Declared is what the binding states: the Relation, "some", or "".
 	Declared string `json:"declared"`
 	// Basis says, when Complete, which definitions the Query was matched
@@ -52,13 +61,22 @@ type HeaderDetailCoverage struct {
 // on provider against the Workspace's relation storage. It never returns an
 // error: a Query that cannot be matched is partial, with the reason.
 func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core.CanonicalID, relationTargetData core.CanonicalID, provider environment.DatabaseProvider, realizations []realization.ContractQuerySQLRealization, mappings []persistence.Mapping) HeaderDetailCoverage {
-	out := HeaderDetailCoverage{Declared: string(binding.CoversRelation)}
+	out := HeaderDetailCoverage{Declared: string(binding.CoversRelation), Coverage: validationeval.CoveragePartial}
 	if binding.CoversSome {
 		out.Declared = "some"
 	}
 	target := relationTargetData
 	partial := func(format string, args ...any) HeaderDetailCoverage {
 		out.Reason = fmt.Sprintf(format, args...)
+		return out
+	}
+	// unestablished is the other not-complete answer: no range can be
+	// established because the realized query or the stored relation cannot
+	// even be found (or is ambiguous). "A part was read" and "nothing can be
+	// qualified" are different facts and keep different reasons.
+	unestablished := func(format string, args ...any) HeaderDetailCoverage {
+		out.Reason = fmt.Sprintf(format, args...)
+		out.Coverage = validationeval.CoverageUnestablished
 		return out
 	}
 
@@ -78,12 +96,12 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 			continue
 		}
 		if sqlRealization != nil {
-			return partial("Contract Query %s has more than one SQL realization for %s", binding.Target.Identity(), provider)
+			return unestablished("Contract Query %s has more than one SQL realization for %s", binding.Target.Identity(), provider)
 		}
 		sqlRealization = candidate
 	}
 	if sqlRealization == nil {
-		return partial("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
+		return unestablished("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
 	}
 
 	var mapping *persistence.Mapping
@@ -91,25 +109,25 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 		candidate := &mappings[i]
 		if candidate.Database == binding.Target.Database && candidate.SemanticData == target {
 			if mapping != nil {
-				return partial("database %s has more than one persistence mapping of %s", binding.Target.Database, target)
+				return unestablished("database %s has more than one persistence mapping of %s", binding.Target.Database, target)
 			}
 			mapping = candidate
 		}
 	}
 	if mapping == nil {
-		return partial("database %s has no persistence mapping of %s", binding.Target.Database, target)
+		return unestablished("database %s has no persistence mapping of %s", binding.Target.Database, target)
 	}
 	var storage *persistence.RelationStorageMapping
 	for i := range mapping.RelationStorage {
 		if mapping.RelationStorage[i].Relation == relation {
 			if storage != nil {
-				return partial("persistence mapping %s declares storage of %s more than once", mapping.ID, relation)
+				return unestablished("persistence mapping %s declares storage of %s more than once", mapping.ID, relation)
 			}
 			storage = &mapping.RelationStorage[i]
 		}
 	}
 	if storage == nil || len(storage.Components) == 0 {
-		return partial("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
+		return unestablished("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
 	}
 
 	shape, err := parseRelationRead(sqlRealization.Source)
@@ -164,6 +182,7 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 	}
 
 	out.Complete = true
+	out.Coverage = validationeval.CoverageComplete
 	out.Basis = fmt.Sprintf("the SQL of %s reads %s where %s, as persistence mapping %s stores %s, with no other condition or limit",
 		sqlRealization.Identity(), mapping.Table, strings.Join(matched, " and "), mapping.ID, relation)
 	return out
