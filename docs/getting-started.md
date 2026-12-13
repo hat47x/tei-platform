@@ -486,6 +486,8 @@ tei target -workspace ./workspace -out ./host/internal/generated -place
 - 部材のパスにホストのファイルが既にある場合（TEI の manifest が記録していないパス）は、**何も書く前に** `TARGET_PLACEMENT_REFUSED` で拒否します。生成物でホストの手書きファイルを上書きしません（`-replace` でも上書きしません）。
 - 前回の配置が書いた部材は、`-replace` なしでは編集されていれば拒否し、`-replace` で置き換えます。
 - ホストの `go.mod`・`go.sum` は引き継ぎません（生成物のモジュールが必要なら別ディレクトリへ）。
+- 生成物の部材だけでなく、配置が書く `input-record.json`・`codegen-manifest.json` も、ホストの管理外ファイルと衝突すれば書き込み前に拒否します。
+- 配置先・部材パス・親ディレクトリが symbolic link や通常ファイルでない場合も、書き込み前に拒否します。hard link、および計画と書き込みの間の並行変更は、内容の digest だけでは所有境界を保証しません。
 - `-plan -place` は、書き込みなしで同じ衝突判定と配置予定を返します。
 - C target も同じ `-place`／`-plan` を使えます（C 束縛は対象のクロスコンパイラでビルドするため、`-build`・`-verify` は対象外）。
 - `-place` は `-atomic`（ディレクトリ全体の置換）と併用できません。ホストを丸ごと入れ替えないためです。
