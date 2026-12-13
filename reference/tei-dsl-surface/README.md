@@ -434,7 +434,7 @@ implement sales.amount_limit use tei.number.every_at_most
   `E_IMPLEMENT_OPERATOR`、二重選択は`E_DUPLICATE_IMPLEMENTATION`。
 - 選択はRole `implementation`として`roles`に投影される。**:show implementations** が
   選択と未選択operatorを**operator ID順**で表示する
-  （`TestShellShowsImplementationsSortedByOperator`・`TestShellShowsUnselectedOperator`）。
+  （`TestShellShowsImplementationsSortedByOperator`・`TestShellShowsUnselectedOperator`・`TestShellImplementationsFullTable`）。
 - 実装名はcanonical IDと違い**ハイフンを含められる**（製品の`tei.number.non-negative`等）。
   `TestReferenceImplementationNamesMatchProductBuiltins` が、本Referenceが使う製品由来の
   実装名（`tei.number.non-negative`／`tei.number.within`／`tei.number.every-at-most`／

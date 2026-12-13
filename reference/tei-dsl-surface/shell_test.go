@@ -2182,6 +2182,35 @@ func TestShellNamespaceJSONTypeAndOperatorCounts(t *testing.T) {
 	}
 }
 
+// The implementations view is a complete, operator-id-sorted table.
+func TestShellImplementationsFullTable(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+operator sales.zulu
+  takes value: number
+operator sales.alpha
+  takes value: number
+implement sales.alpha use tei.number.non-negative
+operator sales.beta
+  takes value: number
+implement sales.beta use tei.number.non-negative
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show implementations"); err != nil {
+		t.Fatalf("show implementations: %v", err)
+	}
+	got := strings.TrimSpace(out.String())
+	want := "implement sales.alpha use tei.number.non-negative\n" +
+		"implement sales.beta use tei.number.non-negative\n" +
+		"operator sales.zulu unselected"
+	if got != want {
+		t.Fatalf("implementations =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
