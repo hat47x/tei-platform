@@ -29,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 
@@ -129,6 +130,16 @@ type Rule struct {
 	OpenEnded    bool
 	Grouped      bool
 	NoOverlap    bool
+	// RowComparison states that this Rule compares one numeric column of the
+	// relation rows with a limit or floor column (or constant). RowKind names
+	// the comparison and the other fields carry its resolved inputs.
+	RowComparison bool
+	RowKind       string
+	LimitColumn   string
+	LimitValue    string
+	ValueAbsentAs string
+	LimitAbsentAs string
+	RowPolicy     string
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -288,13 +299,13 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
 			continue
 		}
-		if (loweredRule.Relation != nil || loweredRule.Overlap != nil) && len(opts.Rules) == 0 {
+		if (loweredRule.Relation != nil || loweredRule.Overlap != nil || loweredRule.RowComparison != nil) && len(opts.Rules) == 0 {
 			// A relation rule is answered from every row of one relation, and
 			// the reader that covers that relation is chosen after the
 			// selection. The default selection therefore leaves it out and
 			// says so; naming it with the reader is the supported path.
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID),
-				Reason: "relation-unique and no-overlap rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
+				Reason: "relation-unique, no-overlap and row-set comparison rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
 			continue
 		}
 		selected := newSelectedRule(rule, loweredRule)
@@ -335,6 +346,18 @@ func newSelectedRule(rule semantic.Validation, loweredRule goemit.Rule) Rule {
 		selected.Relation = string(rule.Relation)
 		selected.RelationKey = string(rule.Attribute)
 	}
+	selected.RowComparison = loweredRule.RowComparison != nil
+	if loweredRule.RowComparison != nil {
+		selected.Relation = string(rule.Relation)
+	}
+	if binding := loweredRule.RowComparison; binding != nil {
+		selected.RowKind = binding.Kind
+		selected.LimitColumn = string(binding.LimitAttribute)
+		selected.LimitValue = binding.LimitConstant
+		selected.ValueAbsentAs = binding.ValueAbsentAs
+		selected.LimitAbsentAs = binding.LimitAbsentAs
+		selected.RowPolicy = binding.PartialWrite
+	}
 	selected.NoOverlap = rule.Kind == semantic.ValidationNoOverlap
 	if selected.NoOverlap {
 		selected.Relation = string(rule.Relation)
@@ -354,7 +377,7 @@ func newSelectedRule(rule semantic.Validation, loweredRule goemit.Rule) Rule {
 // selectedAttributes are the Attributes a selected Rule reads.
 func selectedAttributes(rule Rule) map[core.CanonicalID]bool {
 	needed := map[core.CanonicalID]bool{}
-	for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute, rule.OverlapStart, rule.OverlapEnd, rule.OverlapGroup} {
+	for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute, rule.OverlapStart, rule.OverlapEnd, rule.OverlapGroup, rule.LimitColumn} {
 		if attribute != "" {
 			needed[core.MustCanonicalID(attribute)] = true
 		}
@@ -388,7 +411,7 @@ func (r Resources) SelectForReader(reader Reader) ([]Rule, []goemit.Rule, []Skip
 			continue
 		}
 		selected := newSelectedRule(rule, loweredRule)
-		if selected.RelationUnique || selected.NoOverlap {
+		if selected.RelationUnique || selected.NoOverlap || selected.RowComparison {
 			if reader.Coverage == nil || string(reader.Coverage.Relation) != selected.Relation {
 				skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: fmt.Sprintf(
 					"reader %s does not carry a header-detail coverage of %s, so it cannot answer the relation as a whole", reader.ID, selected.Relation)})
@@ -460,6 +483,103 @@ func (r Resources) rootType(id core.CanonicalID) core.CanonicalID {
 	return id
 }
 
+// rowComparisonBinding resolves the inputs of a row-scoped every-at-most or
+// every-at-least rule: the first input is the subject Attribute the rule
+// constrains, the second is the named limit/floor the rule assigns, either a
+// numeric column of the same rows or one decimal constant. The absent mapping
+// and the operator's partial-read statement travel with the binding, so the
+// generated check reads rows the way the evaluator does.
+func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType core.CanonicalID) (*goemit.RowComparisonBinding, error) {
+	if rule.Relation == "" {
+		return nil, fmt.Errorf("Rule %s reads rows but names no Relation", rule.ID)
+	}
+	operator, ok := r.operators[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+	}
+	implementation := r.implementations[rule.Operator]
+	binding := &goemit.RowComparisonBinding{ValueAttribute: rule.Attribute}
+	switch implementation {
+	case "tei.number.every-at-most":
+		binding.Kind, binding.LimitName = "every-at-most", "limit"
+	case "tei.number.every-at-least":
+		binding.Kind, binding.LimitName = "every-at-least", "floor"
+	default:
+		return nil, fmt.Errorf("Rule %s selects %s, which is not a row-scoped comparison", rule.ID, implementation)
+	}
+	if !isNumericRoot(attributeType) {
+		return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for a row-scoped comparison", rule.ID, attributeType)
+	}
+	if len(operator.Inputs) < 2 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputNumber {
+		return nil, fmt.Errorf("Operator %s does not declare a first numeric input over each row", operator.ID)
+	}
+	limit := operator.Inputs[1]
+	if limit.Type != semantic.OperatorInputNumber || limit.Name != binding.LimitName {
+		return nil, fmt.Errorf("Operator %s does not declare a numeric %s input over each row", operator.ID, binding.LimitName)
+	}
+	assignment := findOperatorInputAssignment(rule, limit.Name)
+	if assignment == nil {
+		return nil, fmt.Errorf("Rule %s does not assign Operator %s input %q", rule.ID, operator.ID, limit.Name)
+	}
+	if parsed, err := core.ParseCanonicalID(assignment.Value); err == nil {
+		if _, declared := r.types[parsed]; !declared {
+			return nil, fmt.Errorf("Rule %s assigns %s input %q the Attribute %s, which the Workspace does not declare", rule.ID, operator.ID, limit.Name, parsed)
+		}
+		if !isNumericRoot(r.rootType(r.types[parsed])) {
+			return nil, fmt.Errorf("Rule %s assigns %s input %q a non-numeric Attribute %s", rule.ID, operator.ID, limit.Name, parsed)
+		}
+		binding.LimitAttribute = parsed
+	} else {
+		if _, ok := new(big.Rat).SetString(assignment.Value); !ok {
+			return nil, fmt.Errorf("Rule %s assigns %s input %q the value %q, which is neither an attribute nor a decimal", rule.ID, operator.ID, limit.Name, assignment.Value)
+		}
+		binding.LimitConstant = assignment.Value
+	}
+	binding.ValueAbsentAs = operator.AbsentAs
+	if len(operator.Inputs) > 0 && operator.Inputs[0].AbsentAs != "" {
+		binding.ValueAbsentAs = operator.Inputs[0].AbsentAs
+	}
+	binding.LimitAbsentAs = limit.AbsentAs
+	if assignment.AbsentAs != "" {
+		binding.LimitAbsentAs = assignment.AbsentAs
+	}
+	for _, mapping := range []string{binding.ValueAbsentAs, binding.LimitAbsentAs} {
+		if mapping != "" && mapping != "zero" {
+			return nil, fmt.Errorf("Rule %s names the absent mapping %q; a row-scoped comparison reads only `zero`", rule.ID, mapping)
+		}
+	}
+	switch {
+	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+	case operator.RefutesOnSomeRows:
+		binding.PartialWrite = "refutes on some rows"
+	case operator.ConfirmsOnSomeRows:
+		binding.PartialWrite = "confirms on some rows"
+	}
+	return binding, nil
+}
+
+// findOperatorInputAssignment finds the assignment a rule makes to one named
+// operator input.
+func findOperatorInputAssignment(rule semantic.Validation, name string) *semantic.ValidationInputAssignment {
+	for i := range rule.Inputs {
+		if rule.Inputs[i].Name == name {
+			return &rule.Inputs[i]
+		}
+	}
+	return nil
+}
+
+// isNumericRoot reports whether a root type is one the comparisons read.
+func isNumericRoot(id core.CanonicalID) bool {
+	switch id {
+	case "std.integer", "std.decimal", "std.money":
+		return true
+	default:
+		return false
+	}
+}
+
 // lower turns one Rule into a goemit Rule, resolving the type of its
 // Attribute and any Attribute it reads as a bound.
 func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
@@ -472,6 +592,13 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
+		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" {
+			binding, err := r.rowComparisonBinding(rule, attributeType)
+			if err != nil {
+				return goemit.Rule{}, err
+			}
+			return goemit.Rule{Validation: rule, AttributeType: attributeType, RowComparison: binding}, nil
+		}
 		switch r.implementations[rule.Operator] {
 		case goemit.PresenceIsPresent, goemit.PresenceIsAbsent:
 			operator, ok := r.operators[rule.Operator]
@@ -786,7 +913,7 @@ func Generate(opts Options) (Application, error) {
 	// relation. Without one the generated application could only answer
 	// "undecided" and would not say why, so the generation stops instead.
 	for _, rule := range chosen {
-		if !rule.RelationUnique && !rule.NoOverlap {
+		if !rule.RelationUnique && !rule.NoOverlap && !rule.RowComparison {
 			continue
 		}
 		if reader == nil {

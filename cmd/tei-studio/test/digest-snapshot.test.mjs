@@ -266,3 +266,28 @@ test("changing the business key no longer fetches the digest automatically", asy
   assert.equal(h.calls.length, 1, "no Host digest call is made from change/blur");
   assert.equal(digest.value, "", "the digest stays unset until the caller asks");
 });
+
+test("a stale-digest conflict is displayed as the declared business answer", async () => {
+  const {h, form, key, refresh} = await saveForm();
+  key.value = "17";
+  const refreshed = refresh.emit("click")[0];
+  h.calls[1].resolve(success({digest: "sha256:one"}));
+  await refreshed;
+
+  const submitted = form.emit("submit", {preventDefault() {}})[0];
+  assert.equal(h.calls[2].method, "main.StudioBridge.ExecuteDerivedOperation");
+  h.calls[2].resolve(success({
+    operation: "roster.save_collection.school.course",
+    binding: "roster.course_roster",
+    outcome: "conflict",
+  }));
+  // The submit listener does not return the async run (a DOM listener has no
+  // return value), so wait for the Host promise and the renderer's continuation.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await submitted;
+
+  const result = h.element("operations-output").children.find(
+    (node) => node.getAttribute && node.getAttribute("data-execute-result") === "roster.save_collection.school.course");
+  assert.ok(result, "the execute result paragraph is rendered");
+  assert.match(result.textContent, /conflict/, "the declared conflict word is shown, not a generic failure");
+});
