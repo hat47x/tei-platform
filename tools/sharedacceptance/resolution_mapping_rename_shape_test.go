@@ -55,7 +55,7 @@ func TestMapChangedDataRefusesRenameWithOtherDeclarations(t *testing.T) {
 }
 
 // An otherwise expressible change must not escape as a partial candidate when
-// a second change combines a rename with a declaration it cannot carry.
+// a second change edits a declaration it cannot carry, with or without a rename.
 func TestResolutionMappingRefusesPartialRenameCandidate(t *testing.T) {
 	base := mappingModel(mappingData("sales.order", "Order"),
 		mappingData("sales.order_line", "OrderLine"),
@@ -67,6 +67,10 @@ func TestResolutionMappingRefusesPartialRenameCandidate(t *testing.T) {
 		{"rename-only", nil},
 		{"description", func(d *threeelement.DataElement) { d.Description = "new description" }},
 		{"authority", func(d *threeelement.DataElement) { d.AuthorityLimits = []string{"read-only"} }},
+		{"authority-only", func(d *threeelement.DataElement) {
+			d.Name = "OrderLine"
+			d.AuthorityLimits = []string{"read-only"}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			line := mappingData("sales.order_line", "Order_Line")
