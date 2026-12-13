@@ -125,7 +125,7 @@ jobs:
           # rendererInput out of it. The struct-level test cannot see a JSON tag
           # or nesting mistake, so the document itself is handed to the renderer.
           go test ./internal/studiohost/ -count=1 -v -timeout 20m \
-            -run '^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$' \
+            -run '^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$|^TestTheHostShipsTheLossOfAMismatchedPair$|^TestTheHostShipsNoLossForAFaithfulPair$|^TestTheHostShipsNoLossForTheFiguresEveryLayoutDraws$' \
             | tee -a "$log"
           # The real reference Workspace carries 81 subjects; the fixture checks
           # cannot see a layout that drops its eightieth node.
@@ -185,6 +185,9 @@ jobs:
             'TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer'
             'TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer'
             'TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder'
+            'TestTheHostShipsTheLossOfAMismatchedPair'
+            'TestTheHostShipsNoLossForAFaithfulPair'
+            'TestTheHostShipsNoLossForTheFiguresEveryLayoutDraws'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/grid'
             'TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout/layered'
