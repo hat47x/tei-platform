@@ -250,6 +250,18 @@ func (w *Workspace) cellValue(data *semantic.Data, attrID, cell string) (TypedVa
 	case "date":
 		return TypedValue{Kind: ValueText, Text: cell}, nil
 	default:
+		// A text cell is written quoted. `""` is an empty text the record
+		// holds, while an empty cell states no value; unquoting keeps the two
+		// apart. A cell that opens a quote but does not close it is refused.
+		if len(cell) > 0 && cell[0] == '"' {
+			if len(cell) >= 2 && cell[len(cell)-1] == '"' {
+				if text, err := strconv.Unquote(cell); err == nil {
+					return TypedValue{Kind: ValueText, Text: text}, nil
+				}
+			}
+			bad := Diagnostic{Code: "E_EXAMPLE_CELL", Message: fmt.Sprintf("attribute %s has an unterminated quoted text %q", attrID, cell)}
+			return TypedValue{}, &bad
+		}
 		return TypedValue{Kind: ValueText, Text: cell}, nil
 	}
 }
