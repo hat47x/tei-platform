@@ -28,11 +28,11 @@ const (
 	coverageSourcePath = "../../internal/coverage/coverage.go"
 	designRecordPath   = "../../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md"
 	// classificationTableHeading marks the table of reasons.
-	classificationTableHeading = "### 15.5.1 partial の理由17の分類"
+	classificationTableHeading = "### 15.5.1 partial・unestablished の理由17の分類"
 )
 
 var (
-	partialReasonRe = regexp.MustCompile(`return partial\("([^"]*)"`)
+	partialReasonRe = regexp.MustCompile(`return (?:partial|unestablished)\("([^"]*)"`)
 	// tableRowRe matches a classification row: | N | reason | status | ... |
 	tableRowRe = regexp.MustCompile(`^\|\s*(\d+)\s*\|`)
 )
