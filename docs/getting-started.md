@@ -748,7 +748,7 @@ void loop(void)
 }
 ```
 
-`tei_presence_reading`・`tei_presence_read_fn`・`tei_rules_*_check`は生成したヘッダが宣言します。`adapter.h`は数値の規則を `tei_adapter_evaluate` で呼ぶときに要ります。日付の規則は`ros2_date_adapter.h`（`tei_date_read_fn`）、関係の規則は`ros2_relation_adapter.h`（行をreadersへ）を使います。
+`tei_presence_reading`・`tei_presence_read_fn`・`tei_rules_*_check`は生成したヘッダが宣言します。`adapter.h`は数値の規則を `tei_adapter_evaluate` で呼ぶときに要ります。日付の規則は`ros2_date_adapter.h`（`tei_date_read_fn`）、期間の重なり（no-overlap）は`ros2_overlap_adapter.h`、一意（relation-unique）は`ros2_unique_adapter.h`（どちらも行を一つずつreaderへ渡す）を使います。**ArduinoはスケッチをC++としてコンパイルします**: readerの`void *ctx`を構造体へ戻すときは `(struct *)ctx` と明示的に鋳造してください（Cでは暗黙に通りますがC++では拒否されます——ESP32コアで実際に踏みました）。
 
 ### 記憶域の上限を宣言する
 

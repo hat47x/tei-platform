@@ -119,6 +119,7 @@
 - [105. 決定表の読み取り専用投影を局所の目撃口から取得できるようにし、拒否を「空」と区別する（2026-12-13、実装・試験）](#105-決定表の読み取り専用投影を局所の目撃口から取得できるようにし拒否を空と区別する2026-12-13実装試験)
 - [106. 業務ガイドの節番号を一意にし、番号の重複を検査で固定する（2026-12-13、実装・試験）](#106-業務ガイドの節番号を一意にし番号の重複を検査で固定する2026-12-13実装試験)
 - [107. 鎖の答えと業務ページの答えが、実DBの同じ行で一致する（2026-12-13、実DBで実測）](#107-鎖の答えと業務ページの答えが実dbの同じ行で一致する2026-12-13実dbで実測)
+- [108. 導出した入力を、業務ページに宣言された規則と値で載せる（2026-12-13、実装・試験・実測）](#108-導出した入力を業務ページに宣言された規則と値で載せる2026-12-13実装試験実測)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -3705,6 +3706,75 @@ Seed（`testdata/destination-order-change/seed.sql`）と鎖の表から先に�
 - この一致は、表の意味が正しいことや、実DBの全行を覆ったことを示さない。
 - `view` と `decide` が同じ評価器を共有していること（§97）の証明ではなく、**同じ行について二つの経路が同じ判定を述べたこと**の測定である。
 - ローカル実走は行っていない。測ったのはCIの使い捨てPostgreSQL一回であり、**再実行で常に同じ**であることは別の主張である。
+
+## 108. 導出した入力を、業務ページに宣言された規則と値で載せる（2026-12-13、実装・試験・実測）
+
+§104 のページは、答え・根拠（行ごとの条件）・先行判定・非主張を出す。しかし `-record` で導出した入力については、**その値が導出から来たことすら述べていなかった**。§13.10 の記録で実測すると、ページは `exception_granted` を「記録の値 `true`」として行の条件に並べるだけで、**`-values` で渡したのか規則から導いたのかを読者は区別できない**。§13.6 は「このページの答えは、宣言された導出がどの規則まで評価したかを述べません」と述べていたが、そもそも*宣言された規則*も述べていなかった。本節はそこを埋める。
+
+### 108.1 足した形
+
+| 変更 | 内容 |
+| --- | --- |
+| `cmd/tei/cli_decide.go` | `decisionReport` に `Derived []decisionDerivedReport`（`input`・`rules`・`value`・`undecided`）を足した。`makeDecisionReport` が `workspace.DerivedInput` から一度だけ組み、JSON とページはその同じ記録を描く |
+| `cmd/tei/cli_decide_markdown.go` | `## 導出した入力` の節を、`読む値` の**前**に置いた。宣言された規則を mark の書いた順で並べ、導出の値または未決の理由を述べる |
+| `internal/workspace/derive.go` | `DerivedInput.Rules` のコメントを実体に合わせた。**宣言された参照**であり、短絡で読まれなかった規則も含み得る。評価済みの一覧は #8141 の残件である |
+
+**語彙を二度書きしない。** 規則名・入力名は既存の `MarkdownReportCode`、理由文は `MarkdownReportText` を通す。節の位置は「その値がどこから来たか」を「行の条件」より先に読ませるためで、`読む値` の後ろに置くと読者は値の出所を後から知ることになる。
+
+### 108.2 測った出力
+
+`examples/regulation-governance` の §13.10 の記録（承認 2026-03-15、期間 2026-04-01..06-30、評価 2026-05-01、取消日は取得済みで空）で、実物の `tei` を走らせた出力。
+
+```
+## 導出した入力
+
+この表の mark が導出を宣言した入力です。規則は mark に書いた順で、値はその導出が決めた値です。
+
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（7規則）…
+- `exception_granted` の導出の値: `true`
+- `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
+- `exception_in_period` の導出の値: `true`
+```
+
+取消日を書かない記録では、値の代わりに理由が出る（実測）。
+
+```
+- `exception_granted` の導出: 判定できない（rule governance.exception.evaluated\_before\_revocation is undecided）
+```
+
+`-record` を付けない `-values` の答えにはこの節は出ない（導出をしていないため）。
+
+### 108.3 独立Expected
+
+`cmd/tei/cli_decide_derived_test.go`（新規）。期待は例の mark と記録から先に決めた。
+
+| 試験 | 独立Expected |
+| --- | --- |
+| 宣言の表示 | `exception_granted` の規則が mark の**書いた順で7つ**、`exception_in_period` が**2つ**。値は `true` と `false`（評価日 2026-07-01 が `valid_to` を超える記録）。ページは「評価した規則」とは呼ばない |
+| 二形式の一致 | JSON の `result.derived` が **2件・mark の宣言順**で、規則列と値がページと同じ |
+| 未決の表示 | 取消日を欠いた記録で `exception_granted` が「判定できない（rule … evaluated_before_revocation is undecided）」、`exception_in_period` は `false`。**未決なのに値を出さない** |
+| 節を出さない | `-values` のみの答えに `## 導出した入力` が無い |
+
+### 108.4 試験の試験
+
+三つ壊して、名指しの試験が落ちることを実測した。
+
+| 壊したところ | 落ちた試験 |
+| --- | --- |
+| 規則を逆順に描く | `TestThePageStatesTheDeclaredDerivation`（書いた順を固定している） |
+| 未決の理由を落とす | `TestThePageStatesAnUndecidedDerivation`（理由の文を固定している） |
+| 節ごと消す | `TestThePageStatesTheDeclaredDerivation` |
+
+戻すと4試験とも通る。`go test ./internal/workspace` と `go test ./cmd/tei -run 'TestDecide|TestDecisionsMarkdown'` も通る。
+
+### 108.5 主張しないこと
+
+- ページが並べるのは**宣言された規則**である。短絡した規則は宣言されていても読まれないことがあり、**評価した規則の全量ではない**（#8141 の残件）。
+- 未決の理由は「どの規則で判定が止まったか」を述べる。**評価済みの集合を述べるものではない**。
+- `-records`（記録の集まり）の経路は導出しないため、この節の対象外である。
+- draft PR #8618 が main に入れば、評価済み規則の一覧を同じ節へ足せる。**この節を書いた時点で #8618 は draft のままで、評価済みの一覧は載せていない。**
+- 導出の値が正しいことは、規則の意味が正しいことや Owner の受理を示さない（§13.6 の非主張と同じ）。
+
 
 
 

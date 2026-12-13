@@ -3,6 +3,8 @@
 
 書き換える題材は、初回で追加した`sales.order_line.unit_price_positive`（単価は正）である。これを「単価は負でない」へ書き換え、単価0の明細の答えを`not-satisfied`から`satisfied`へ変える。
 
+この手順も、運用手順書として読める形に写してある（[second-change.ops.md](../testdata/operations-manual/destination-order-change/second-change.ops.md)）。`tei operations-manual` は初回の変更を終えた状態と二回目の変更を終えた状態をそれぞれ比べ、未解決になる規則が入れ替わることを示す（[読み方](operations-manual.md)）。写しは読取り専用の知識資産であり、**この手順と実行可能な試験が安全な正本**である。
+
 ## この手順が前提とするもの
 
 - [初回の手順](first-change.md)の0〜4を終えた作業領域（`TEI_FIRST_WORKSPACE`に位置を入れておく）。そこには、初回で追加した`semantic/sales/unit-price.tei.md`と、Applicationの登録行がある。
