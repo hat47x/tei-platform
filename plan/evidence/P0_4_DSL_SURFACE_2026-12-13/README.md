@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は211件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は212件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -102,7 +102,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
   role別`role-count`、`:show rules`の`rule-kind`集計、`:show operators`（入力ごとの位置・
   of each row・absent as・行読み理由）、`:rows`（セッションへの行集合読み込みと`count`/
   `coverage`/`absent`/`form`表示）、`:rows-absent`（行ごとの欠落属性ID）、`:why`（規則subject/
-  operator/選択実装/scope/入力束縛）、`:decide-many`（複数ruleと最も重い終了コード）、
+  operator/選択実装/scope/入力束縛/行読み理由）、`:decide-many`（複数ruleと最も重い終了コード）、
   `:digest`の対象（namespace／roles／examples／rows／all／session）の明示、`:load`
   （file-lowered Workspaceへの追加Source）、セッション（`Run`）とscript（`RunScript`）の差
   （拒否時の継続／停止）。
