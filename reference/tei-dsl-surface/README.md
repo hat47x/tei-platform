@@ -287,6 +287,9 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - ヘッダは**canonical属性IDそのもの**で、前後の空白・大文字を正規化しない
   （` sales.order_line.quantity`や`Sales.Order_Line.Quantity`は`E_ROW_CSV`）。
 - truth列の`1`は`E_ROW_TYPE`、number列の`true`も`E_ROW_TYPE`。
+- 空セルは欠落、`\N`は**未読**（readerが列を返さなかった）。未読は`unread`として
+  `:rows-absent`に現れ、判定では`value-not-read-at-row-N`になる
+  （`TestLoadRowsCSVFileReadsUnreadCell`）。
 - Shellの`:rows-csv <data> <file> [coverage]`が行集合を読み、`:check-rows`で宣言と照合できる。
 - `TestLoadRowsCSVFileReadsDeclaredTypes`／`...RefusesAnUnknownHeader`／`...RefusesANonNumber`／
   `TestShellRowsCSV`。

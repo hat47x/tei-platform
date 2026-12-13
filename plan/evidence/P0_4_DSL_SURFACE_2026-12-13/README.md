@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は235件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は236件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -141,7 +141,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
   `:rows-csv`で読み込む（空セルは欠落、`three`は`E_ROW_TYPE`、未知ヘッダは`E_ROW_ATTRIBUTE`）。
   `coverage`はcomplete/partialを受理し、省略時はcompleteとして記録する（partialは判定の
   Coverage合成へ渡る）。ヘッダはcanonical属性IDそのもの（前後空白・大文字の正規化は
-  `E_ROW_CSV`）。number列の`true`とtruth列の`1`は`E_ROW_TYPE`。未知のValueKind（合成値）も
+  `E_ROW_CSV`）。number列の`true`とtruth列の`1`は`E_ROW_TYPE`、`\\N`は未読。未知のValueKind（合成値）も
   `E_ROW_TYPE`。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、

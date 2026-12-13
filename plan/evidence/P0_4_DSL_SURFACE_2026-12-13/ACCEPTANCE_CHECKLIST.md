@@ -47,7 +47,7 @@
 
 1. `:rows-absent`の未読列の独立Expected拡張。
 2. `:show mappings`の未宣言alias拒否テスト（既存E_UNMAPPEDの拡張）。
-3. 未読セルをCSVでも表現できる形式。
+3. CSV `\\N`のread-only Shell表示テスト。
 
 ## 何を主張しないか
 
