@@ -284,3 +284,13 @@ test("a compound Application+Data index keeps both Applications of one Data", ()
   // of the two and is not the identity the new index uses.
   assert.equal(projected.byData.size, 1);
 });
+
+test("a duplicate (Application, Data) is a problem; a second Application is not", () => {
+  const duplicate = projectRecipes(envelope({compositions: [composition(), composition()]}));
+  assert.deepEqual(duplicate.problems, ["DUPLICATE_COMPOSITION:app|sales.order"]);
+  const twoApps = projectRecipes(envelope({compositions: [
+    composition(),
+    composition({application: "repair_intake"}),
+  ]}));
+  assert.deepEqual(twoApps.problems, []);
+});
