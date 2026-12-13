@@ -161,6 +161,9 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if err := validateDetailRows(detailMapping, detailFK, parentKey, rows); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 
 	words := c.OutcomeWords.withDefaults()
 	declaration, updatedWord, conflictWord, err := c.outcomeWords(declaration, words)
@@ -173,6 +176,16 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("begin the save transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	// Serialize the digest compare and replacement on the parent row. Without
+	// this, two writers stating the same digest can both read the same old set
+	// under READ COMMITTED and both answer saved, because the DELETE/INSERT
+	// only locks the detail rows after the comparison (#8362). The lock is
+	// provider-specific: a dialect that can lock the row supplies the statement;
+	// one that cannot is named in the type assertion rather than assumed.
+	if err := c.lockParentRow(ctx, tx, parentMapping, parentKey); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 
 	storedDigest, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
 	if err != nil {
@@ -554,6 +567,40 @@ func parentKeyValue(mapping persistence.Mapping, values map[string]any) (any, er
 	return value, nil
 }
 
+// rowLockingDialect is the optional dialect capability the collection adapter
+// uses to lock a parent row: a SELECT that takes the row lock and a statement
+// that is valid for that provider's placeholder style. A dialect without this
+// capability (SQLite has no row lock) is not silently treated as serialized.
+type rowLockingDialect interface {
+	ParentRowLockStatement(table, column string, placeholder int) (string, bool)
+}
+
+func (c *CollectionAdapter) lockParentRow(ctx context.Context, tx *sql.Tx, parent persistence.Mapping, parentKey any) error {
+	if len(parent.PrimaryKey) != 1 {
+		return fmt.Errorf("persistence mapping %s declares %d primary-key attributes; the parent row lock needs exactly one", parent.ID, len(parent.PrimaryKey))
+	}
+	if _, ok := c.Dialect.(rowLockingDialect); !ok {
+		// SQLite has no row lock. Its writers are serialized by the database's
+		// write lock at the first write; the digest compare is not made atomic
+		// by this adapter there, so that limitation is named in the design
+		// record rather than hidden behind a false claim of serialization.
+		return nil
+	}
+	locker := c.Dialect.(rowLockingDialect)
+	column, ok := columnForAttribute(parent, parent.PrimaryKey[0])
+	if !ok {
+		return fmt.Errorf("the parent mapping %s has no column for its primary key %s", parent.ID, parent.PrimaryKey[0])
+	}
+	statement, ok := locker.ParentRowLockStatement(parent.Table, column, 1)
+	if !ok {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, statement, parentKey); err != nil {
+		return fmt.Errorf("lock the parent row %s: %w", parent.PrimaryKey[0], err)
+	}
+	return nil
+}
+
 // storedDigest computes the SHA-256 over the stored detail rows' canonical
 // JSON, in a stable order, inside the caller's transaction.
 func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any) (string, error) {
@@ -628,6 +675,107 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		return "", fmt.Errorf("read the detail rows: %w", err)
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// validateDetailRows refuses the replacement before any write. The caller's
+// map is a transport form, not an unchecked bag: an undeclared attribute is
+// refused rather than ignored, a parent foreign key that disagrees with the
+// parent this save was addressed to is refused rather than silently overwritten,
+// a missing required value is named, and a non-null value must fit the storage
+// the mapping declares (#8363). A declared Optional attribute may be absent or
+// null.
+func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
+	declared := make(map[string]persistence.ColumnMapping, len(detail.Columns))
+	for _, column := range detail.Columns {
+		declared[string(column.Attribute)] = column
+	}
+	for index, raw := range rows {
+		row, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("detail row %d is not an object; got %T", index, raw)
+		}
+		for attribute, value := range row {
+			column, ok := declared[attribute]
+			if !ok {
+				return fmt.Errorf("detail row %d carries attribute %q, which the detail mapping %s does not declare", index, attribute, detail.ID)
+			}
+			if attribute == string(detailFK) && value != nil && !sameKeyValue(value, parentKey) {
+				return fmt.Errorf("detail row %d states the parent key %s=%v, but this save addresses parent %v; a mismatched key is not overwritten", index, detailFK, value, parentKey)
+			}
+			if value == nil {
+				if column.Nullability == persistence.Required {
+					return fmt.Errorf("detail row %d gives a null %s, which the mapping declares required", index, attribute)
+				}
+				continue
+			}
+			if err := valueFitsStorage(attribute, value, column.Storage); err != nil {
+				return fmt.Errorf("detail row %d: %w", index, err)
+			}
+		}
+		for attribute, column := range declared {
+			if column.Nullability != persistence.Required || attribute == string(detailFK) {
+				continue
+			}
+			if _, present := row[attribute]; !present {
+				return fmt.Errorf("detail row %d lacks required attribute %s, which the mapping declares required", index, attribute)
+			}
+		}
+	}
+	return nil
+}
+
+func sameKeyValue(left, right any) bool {
+	if left == right {
+		return true
+	}
+	switch typed := left.(type) {
+	case int64:
+		switch other := right.(type) {
+		case int:
+			return other == int(typed)
+		}
+	case int:
+		switch other := right.(type) {
+		case int64:
+			return int64(typed) == other
+		}
+	}
+	return false
+}
+
+func valueFitsStorage(attribute string, value any, storage persistence.StorageType) error {
+	accepts := func(ok bool) error {
+		if ok {
+			return nil
+		}
+		return fmt.Errorf("attribute %s carries a %T value, which the mapping declares as storage %s", attribute, value, storage)
+	}
+	switch storage {
+	case persistence.StorageInt64:
+		switch typed := value.(type) {
+		case int64, int:
+			return nil
+		case float64:
+			if typed == float64(int64(typed)) {
+				return nil
+			}
+		}
+		return accepts(false)
+	case persistence.StorageVarchar:
+		_, ok := value.(string)
+		return accepts(ok)
+	case persistence.StorageBoolean:
+		_, ok := value.(bool)
+		return accepts(ok)
+	case persistence.StorageDate, persistence.StorageDateTimeTZ, persistence.StorageDecimal:
+		switch value.(type) {
+		case string, int64, int:
+			return nil
+		}
+		return accepts(false)
+	default:
+		return fmt.Errorf("attribute %s uses storage %q, which this adapter does not know how to validate", attribute, storage)
+	}
 }
 
 // replaceDetailSet deletes the stored detail rows and inserts the caller's
