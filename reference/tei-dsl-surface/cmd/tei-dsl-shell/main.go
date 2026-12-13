@@ -29,6 +29,7 @@ func main() {
 	rowsPath := flag.String("rows", "", "row-set JSON file")
 	decide := flag.String("decide", "", "canonical rule id to decide")
 	scriptPath := flag.String("script", "", "script file of :commands; '-' reads standard input")
+	project := flag.Bool("project", false, "write the lowered declarations as tei.authoring/v1 Markdown and exit")
 	flag.Parse()
 
 	if len(files) == 0 {
@@ -48,6 +49,15 @@ func main() {
 	}
 
 	sh := &dsl.Shell{Workspace: ws, Out: os.Stdout}
+	if *project {
+		md, err := dsl.ProjectMarkdown(ws)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(3)
+		}
+		fmt.Print(md)
+		os.Exit(0)
+	}
 	if *rowsPath != "" {
 		rows, err := dsl.LoadRowsFile(*rowsPath)
 		if err != nil {
