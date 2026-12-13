@@ -36,7 +36,13 @@ type dbCallableAsset struct {
 	InputSignature *operations.DBCatalogInputSignature `json:"inputSignature,omitempty"`
 	OutputNames    []string                            `json:"outputNames,omitempty"`
 	// Nil is unobserved; an empty array is an observed zero-column composite.
-	CompositeResultColumns []string `json:"compositeResultColumns"`
+	CompositeResultColumns []string                    `json:"compositeResultColumns"`
+	Parameters             []postgres.RoutineFieldMeta `json:"parameters"`
+	CompositeResultFields  []postgres.RoutineFieldMeta `json:"compositeResultFields"`
+	// A physical return type is not a row-shape or semantic match.
+	// Procedures expose their parameter modes, not a function return type.
+	ReturnTypeSchema string `json:"returnTypeSchema,omitempty"`
+	ReturnTypeName   string `json:"returnTypeName,omitempty"`
 	// DeclarableForm is the realization form a declaration would use. A
 	// procedure is declarable as the stored-procedure form, which this binary
 	// reports as declared and does not execute.
@@ -108,6 +114,10 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 		asset.InputSignature = signature
 		asset.OutputNames = row.OutputNames
 		asset.CompositeResultColumns = row.CompositeResultColumns
+		asset.Parameters = row.Parameters
+		asset.CompositeResultFields = row.CompositeResultFields
+		asset.ReturnTypeSchema = row.ReturnTypeSchema
+		asset.ReturnTypeName = row.ReturnTypeName
 		assets = append(assets, asset)
 		routines = append(routines, operations.DBCatalogRoutine{
 			Schema:                 row.Schema,
@@ -156,6 +166,8 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 			"structured-input-signatures-check-required-input-coverage-not-type-resolution-or-variadic-invocation",
 			"structured-output-names-describe-catalog-out-inout-and-table-parameters-not-contract-type-compatibility",
 			"composite-result-columns-observe-direct-named-composite-rowsets-not-dynamic-records-or-contract-type-compatibility",
+			"physical-routine-field-types-are-catalog-identities-not-semantic-type-matches-or-overload-bindings; attribute-type-modifiers-are-not-inferred-for-parameters",
+			"function-return-type-is-a-catalog-identity-not-a-complete-row-shape; procedure-outputs-are-parameters",
 			"a-schema-filter-limits-observation-not-name-resolution; excluded-schemas-are-not-proven-absent",
 			"a-current-check-does-not-prove-the-Contract-Query-semantics-or-the-object-revision; execution still goes through db-call/db-measure with their own limits",
 		},
