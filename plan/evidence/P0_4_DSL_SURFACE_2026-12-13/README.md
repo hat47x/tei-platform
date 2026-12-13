@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は300件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は301件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -99,7 +99,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
   反例確定・部分読み・キー未読。
 - Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査。1つのSourceでtype values・マクロ生成Data・Relation・Operator選択・Ruleを表し同じtyped rowsで判定する一概念デモと、1つのWorkspaceで`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が動く共通基盤tour（`TestShellTourUsesTheCommonFoundation`）、`:show mappings`の
   宣言順、`data`／`types`（標準データ構造・属性型連鎖・属性修飾（description/display/value/max-length/immutable/role）・type values・Relation target/cardinality/keys・Candidate key attributes・Functional dependency determinants/dependents・Data description/display/script・宣言順の表示）、`:show roles`の
-  role別`role-count`（独立Expected・example role数は表数）、`:show rules`（宣言順・compared/if-present・入力割当・scope/group-by付き一覧と`rule-kind`集計の独立Expected）、`:show operators`（入力ごとの位置・
+  role別`role-count`（独立Expected・example role数は表数）、`:show rules`（宣言順・compared/if-present・入力割当・scope/group-by・Source位置付き一覧と`rule-kind`集計の独立Expected）、`:show operators`（入力ごとの位置・
   of each row・absent as・行読み理由）、`:show implementations`（operator ID順・未選択表示）、`:show namespace`の
   canonical JSON、`:rows`（セッションへの行集合読み込みと`count`/
   `coverage`/`absent`/`form`表示）、`:rows-absent`（行ごとの欠落/未読属性ID・独立Expected）、`:rows-add`（既存Rowsへの追加）、`:show examples`の
