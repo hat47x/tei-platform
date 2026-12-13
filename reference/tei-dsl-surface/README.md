@@ -621,7 +621,7 @@ native＋rule-authoringへ射影し、製品Workspaceとして再読して`satis
 （要約へ再描画しない。`TestShellShowsNamespaceAsCanonicalJSON`・
 `TestShellNamespaceOutputMatchesCanonicalJSON`が`CanonicalJSON()`と同一bytes、
 `TestShellNamespaceJSONMatchesIndependentExpected`がData/Validations/Operatorsの独立Expectedを固定）。
-`:show rules`はrule一覧を**宣言順**で表示し（subject/attribute/relation/operator/**compared**/if-present/**scope**/group-by）、
+`:show rules`はrule一覧を**宣言順**で表示し（subject/attribute/relation/operator/**compared**/if-present/**scope**/group-by/**source**）、
 `rule-input`（name/value/absent-as/if-present）と`rule-kind`（positive/relation-unique/operator）別の件数・totalを出す
 （`TestShellShowsRulesInDeclarationOrder`・`TestShellRulesShowScope`・`TestShellRulesShowComparedAndIfPresent`・`TestShellRulesShowInputBindings`・`TestShellRulesShowAttributeInputRef`・`TestShellWhyAndRulesAgreeOnBindings`・
 `TestShellRuleKindCountsMatchIndependentExpected`）。
@@ -659,7 +659,7 @@ functional-dependencyも`determinant`/`dependent`をloweringし、
 determinant/dependentのどちらかが無いFDは`E_FUNCTIONAL_DEPENDENCY_SHAPE`で拒否する
 （`TestFunctionalDependencyNeedsDeterminantAndDependent`）。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`を示し
-（`TestShellOperatorsShowInputTypes`・`TestShellOperatorsShowAbsentMapping`・`TestShellOperatorsShowRefutesAndConfirms`・`TestShellOperatorsSummaryAgreesWithInputDetails`・`TestShellOperatorsInputPositions`）、**行読みの理由**
+（`TestShellOperatorsShowInputTypes`・`TestShellOperatorsShowAbsentMapping`・`TestShellOperatorsShowRefutesAndConfirms`・`TestShellOperatorsSummaryAgreesWithInputDetails`・`TestShellOperatorsInputPositions`）、`TestShellRulesShowSource`がSource位置を確認する。**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
 **underlying連鎖**（`sales.alias->sales.base->std.text`）、任意の`values=`を示す

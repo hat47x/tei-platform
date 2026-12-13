@@ -2123,6 +2123,19 @@ func TestShellOperatorsInputPositions(t *testing.T) {
 	}
 }
 
+// :show rules carries the Source line/column the rule was declared at.
+func TestShellRulesShowSource(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	if !strings.Contains(out.String(), "source=") || strings.Contains(out.String(), "source=0:0") {
+		t.Fatalf("rule source missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
