@@ -302,7 +302,17 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// The screen must show the row values and the answers in their own cells,
 	// not merely mention the rule: a swapped answer cell would pass a name-only
 	// check.
-	firstHeaders, firstRows := screenTable(t, firstServer.get(t, "/?warehouse_id=1"))
+	firstPage := firstServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(firstPage, "coverage: complete") {
+		t.Fatalf("the declared, matched reader did not qualify its read as complete:\n%s", firstPage)
+	}
+	if !strings.Contains(firstPage, "public.stock_items") {
+		t.Fatalf("the complete coverage does not say which table the SQL was matched to:\n%s", firstPage)
+	}
+	if !strings.Contains(firstPage, "does not claim") {
+		t.Fatalf("the screen does not leave the open claims open:\n%s", firstPage)
+	}
+	firstHeaders, firstRows := screenTable(t, firstPage)
 	if !reflect.DeepEqual(firstHeaders, []string{
 		"row number", "stock.stock_item.on_hand", "stock.stock_item.on_hand_non_negative",
 	}) {
@@ -314,6 +324,24 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		{"3", "-15", "not-satisfied"},
 	}) {
 		t.Fatalf("the first screen's rows are %v", firstRows)
+	}
+	// The runtime check must keep a row-level-security table partial even when
+	// this session can still read its rows: the generated reader cannot claim
+	// that every relation row was read. The flag is set and cleared around one
+	// request; the owner bypasses RLS, so the rows stay visible, but the
+	// coverage must not.
+	if _, err := db.Exec("alter table public.stock_items enable row level security"); err != nil {
+		t.Fatalf("cannot enable row level security for the runtime coverage check: %v", err)
+	}
+	rlsPage := firstServer.get(t, "/?warehouse_id=1")
+	if _, err := db.Exec("alter table public.stock_items disable row level security"); err != nil {
+		t.Fatalf("cannot disable row level security after the runtime coverage check: %v", err)
+	}
+	if !strings.Contains(rlsPage, "coverage: partial") {
+		t.Fatalf("a row-level-security table was still qualified complete:\n%s", rlsPage)
+	}
+	if !strings.Contains(rlsPage, "row-level security") {
+		t.Fatalf("the partial coverage does not say why:\n%s", rlsPage)
 	}
 	firstServer.stop()
 
