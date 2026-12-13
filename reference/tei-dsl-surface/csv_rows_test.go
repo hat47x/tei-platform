@@ -1,0 +1,74 @@
+package dslsurface
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadRowsCSVFileReadsDeclaredTypes(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	set, err := LoadRowsCSVFile(w, "sales.order_line", filepath.Join("fixtures", "rows.csv"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(set.Rows) != 3 {
+		t.Fatalf("rows = %d", len(set.Rows))
+	}
+	if set.Rows[0]["sales.order_line.quantity"] != (TypedValue{Kind: ValueNumber, Number: 3}) {
+		t.Fatalf("first quantity = %+v", set.Rows[0]["sales.order_line.quantity"])
+	}
+	if !set.Rows[2]["sales.order_line.unit_price"].IsAbsent() {
+		t.Fatalf("empty CSV cell is not absent: %+v", set.Rows[2]["sales.order_line.unit_price"])
+	}
+	if diags := ValidateRows(w, Rows{"sales.order_line": set}); len(diags) > 0 {
+		t.Fatalf("validate: %v", diags)
+	}
+}
+
+func TestLoadRowsCSVFileRefusesAnUnknownHeader(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	path := filepath.Join(t.TempDir(), "bad.csv")
+	if err := os.WriteFile(path, []byte("sales.order_line.nothing\n1\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_, err := LoadRowsCSVFile(w, "sales.order_line", path)
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_ROW_ATTRIBUTE" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadRowsCSVFileRefusesANonNumber(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	path := filepath.Join(t.TempDir(), "bad.csv")
+	if err := os.WriteFile(path, []byte("sales.order_line.quantity\nthree\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_, err := LoadRowsCSVFile(w, "sales.order_line", path)
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_ROW_TYPE" || !strings.Contains(ds.Items[0].Message, "line 2") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestShellRowsCSV(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if code, err := sh.Execute(":rows-csv sales.order_line fixtures/rows.csv"); err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "rows sales.order_line count=3") {
+		t.Fatalf("out = %s", out.String())
+	}
+	out.Reset()
+	if code, err := sh.Execute(":check-rows"); err != nil || code != ShellOK {
+		t.Fatalf("check-rows code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "ok rows") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
