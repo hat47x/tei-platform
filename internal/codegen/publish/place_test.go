@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/codegen/publish"
@@ -196,4 +197,104 @@ func TestPlanPlaceNamesTheMembersPlaceWrites(t *testing.T) {
 		}
 	}
 
+}
+
+// A Host directory that already holds one of the two records a placement writes
+// beside its members is not a directory the placement adopts: the record paths
+// are checked like the members, and nothing is written.
+func TestPlaceRefusesAHostRecordPath(t *testing.T) {
+	host := t.TempDir()
+	writeHostFile(t, host, publish.InputRecordName, "the Host's own record\n")
+	gen := generation(t, map[string]string{"generated/app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+
+	_, err := publish.Place(host, gen)
+	if !errors.Is(err, publish.ErrConflict) {
+		t.Fatalf("place error=%v, want ErrConflict", err)
+	}
+	if !strings.Contains(err.Error(), publish.InputRecordName) {
+		t.Fatalf("the refusal does not name the Host record: %v", err)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(host, publish.InputRecordName)); readErr != nil || string(body) != "the Host's own record\n" {
+		t.Fatalf("the refused placement changed the Host's record: %q %v", body, readErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(host, "generated", "app.go")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the refused placement wrote a member: %v", statErr)
+	}
+	// A plan of the same placement reports the same refusal and writes nothing.
+	planned, planErr := publish.PlanPlace(host, gen)
+	if !errors.Is(planErr, publish.ErrConflict) {
+		t.Fatalf("plan place error=%v, want ErrConflict", planErr)
+	}
+	if planned.ManifestDigest != "" {
+		t.Fatalf("a refused plan reported a publication: %+v", planned)
+	}
+	if body, _ := os.ReadFile(filepath.Join(host, publish.InputRecordName)); string(body) != "the Host's own record\n" {
+		t.Fatalf("the refused plan changed the Host's record: %q", body)
+	}
+}
+
+// makeSymlink creates a symbolic link, or skips the test where the platform
+// does not allow one.
+func makeSymlink(t *testing.T, link, target string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("this platform cannot create a symbolic link: %v", err)
+	}
+}
+
+// A parent directory that is a symbolic link would send the write outside the
+// Host. The placement refuses it before anything is written.
+func TestPlaceRefusesASymlinkedParent(t *testing.T) {
+	host := t.TempDir()
+	outside := t.TempDir()
+	makeSymlink(t, filepath.Join(host, "generated"), outside)
+	gen := generation(t, map[string]string{"generated/app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+	_, err := publish.Place(host, gen)
+	if !errors.Is(err, publish.ErrConflict) {
+		t.Fatalf("place error=%v, want ErrConflict", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(outside, "app.go")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the placement wrote through a parent link: %v", statErr)
+	}
+}
+
+// A member path that is a symbolic link to a file the Host owns is refused:
+// writing it would replace the link and change a file the generation does not
+// own.
+func TestPlaceRefusesASymlinkedMember(t *testing.T) {
+	host := t.TempDir()
+	outside := t.TempDir()
+	writeHostFile(t, outside, "owned.go", "package handwritten\n")
+	if err := os.MkdirAll(filepath.Join(host, "generated"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	makeSymlink(t, filepath.Join(host, "generated", "app.go"), filepath.Join(outside, "owned.go"))
+	gen := generation(t, map[string]string{"generated/app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+	_, err := publish.Place(host, gen)
+	if !errors.Is(err, publish.ErrConflict) {
+		t.Fatalf("place error=%v, want ErrConflict", err)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(outside, "owned.go")); readErr != nil || string(body) != "package handwritten\n" {
+		t.Fatalf("the refused placement changed the linked file: %q %v", body, readErr)
+	}
+}
+
+// The destination itself being a symbolic link is refused: the caller names a
+// Host directory, not a link to one.
+func TestPlaceRefusesASymlinkedHostDirectory(t *testing.T) {
+	parent := t.TempDir()
+	realHost := filepath.Join(parent, "real")
+	if err := os.MkdirAll(realHost, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "linked")
+	makeSymlink(t, link, realHost)
+	gen := generation(t, map[string]string{"app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+	_, err := publish.Place(link, gen)
+	if !errors.Is(err, publish.ErrConflict) {
+		t.Fatalf("place error=%v, want ErrConflict", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(realHost, "app.go")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the placement wrote through a destination link: %v", statErr)
+	}
 }

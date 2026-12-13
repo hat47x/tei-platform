@@ -92,7 +92,7 @@ func prepare(dir string, gen Generation, hostAware bool) (prepared, error) {
 		out.Previous = false
 	}
 	if !exists {
-		if err := conflictsWithHost(dir, gen.Files, previous); err != nil {
+		if err := conflictsWithHost(dir, gen.Files, previous, false); err != nil {
 			return prepared{}, err
 		}
 		out.HostAware = hostAware
@@ -105,7 +105,7 @@ func prepare(dir string, gen Generation, hostAware bool) (prepared, error) {
 		}
 		out.ReplacedEdited = true
 	}
-	if err := conflictsWithHost(dir, gen.Files, previous); err != nil {
+	if err := conflictsWithHost(dir, gen.Files, previous, true); err != nil {
 		return prepared{}, err
 	}
 	diff, err := record.CompareManifests(previous, current)
@@ -117,25 +117,45 @@ func prepare(dir string, gen Generation, hostAware bool) (prepared, error) {
 	return out, nil
 }
 
-// conflictsWithHost refuses a member path that the destination already holds
-// outside the previous generation. The previous manifest lists the paths this
-// generation wrote before, so a path in it is up for replacement; a path the
-// directory holds without that record belongs to someone else.
-func conflictsWithHost(dir string, files []record.FileContent, previous record.Manifest) error {
-	owned := make(map[string]bool, len(previous.Files))
+// conflictsWithHost refuses a path a placement would write that the destination
+// already holds outside a generation, and refuses a path that is not a regular
+// file or whose parent directories are not real directories.
+//
+// The members and the two records written beside them are all checked: a Host
+// that already holds input-record.json or codegen-manifest.json but no
+// generation manifest is not a directory this placement may adopt, and a
+// record path is not exempt because it is not a member.
+//
+// The check is physical as well as lexical: a symbolic link at the destination,
+// at a member path, or at a parent directory is refused, so a placement cannot
+// write through a link into a file the Host owns. A hard link cannot be
+// distinguished from the file it names by content, so this refusal covers the
+// link forms the directory entry states; the ownership it does not prove is not
+// claimed.
+func conflictsWithHost(dir string, files []record.FileContent, previous record.Manifest, previousExists bool) error {
+	owned := make(map[string]bool, len(previous.Files)+2)
 	for _, file := range previous.Files {
-		owned[file.Path] = true
+		owned[filepath.ToSlash(filepath.Clean(file.Path))] = true
 	}
-	var conflicts []string
+	if previousExists {
+		// This placement wrote the two records beside the members before, so
+		// they are this generation's to replace; a first placement has not.
+		owned[InputRecordName] = true
+		owned[ManifestName] = true
+	}
+	paths := make([]string, 0, len(files)+2)
 	for _, file := range files {
-		path := filepath.ToSlash(filepath.Clean(file.Path))
-		if owned[path] {
-			continue
-		}
-		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path))); err == nil {
-			conflicts = append(conflicts, path)
-		} else if !os.IsNotExist(err) {
+		paths = append(paths, filepath.ToSlash(filepath.Clean(file.Path)))
+	}
+	paths = append(paths, InputRecordName, ManifestName)
+	conflicts := make([]string, 0, len(paths))
+	for _, path := range paths {
+		present, err := physicalHostPathConflict(dir, path)
+		if err != nil {
 			return err
+		}
+		if present && !owned[path] {
+			conflicts = append(conflicts, path)
 		}
 	}
 	if len(conflicts) != 0 {
@@ -143,6 +163,63 @@ func conflictsWithHost(dir string, files []record.FileContent, previous record.M
 		return fmt.Errorf("%w: %s", ErrConflict, strings.Join(conflicts, ", "))
 	}
 	return nil
+}
+
+// physicalHostPathConflict reports whether dir already holds a regular file at
+// path, and refuses a destination, a parent directory or the leaf that is not
+// what a placement may write through.
+func physicalHostPathConflict(dir, path string) (bool, error) {
+	if fi, err := os.Lstat(dir); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("%w: the destination %s is a symbolic link", ErrConflict, dir)
+		}
+		if !fi.IsDir() {
+			return false, fmt.Errorf("%w: the destination %s is not a directory", ErrConflict, dir)
+		}
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	// A parent directory that is a link or a non-directory would send the write
+	// somewhere other than the path this generation names.
+	parent := filepath.Dir(filepath.FromSlash(path))
+	components := strings.Split(filepath.ToSlash(parent), "/")
+	prefix := ""
+	for _, component := range components {
+		if component == "" || component == "." {
+			continue
+		}
+		if prefix == "" {
+			prefix = component
+		} else {
+			prefix = prefix + "/" + component
+		}
+		at := filepath.Join(dir, filepath.FromSlash(prefix))
+		fi, err := os.Lstat(at)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("%w: a parent of %s is a symbolic link: %s", ErrConflict, path, prefix)
+		}
+		if !fi.IsDir() {
+			return false, fmt.Errorf("%w: a parent of %s is not a directory: %s", ErrConflict, path, prefix)
+		}
+	}
+	leaf := filepath.Join(dir, filepath.FromSlash(path))
+	fi, err := os.Lstat(leaf)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return false, fmt.Errorf("%w: %s is not a regular file; a placement does not write through it", ErrConflict, path)
+	}
+	return true, nil
 }
 
 // Plan reports what publishing this generation would answer, without writing
