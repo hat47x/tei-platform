@@ -549,6 +549,17 @@ var (
 		Modes:         []string{"", "detail", "diagnose"},
 	}
 
+	pluginPlanRecheckCommandDecl = cliCommandDecl{
+		Name:            "plugin-plan-recheck",
+		Effect:          "read-only",
+		Required:        []string{"-plan", "-workspace or -world"},
+		Optional:        []string{"-package (a recorded install plan needs the same incoming package)", "-plugin-lock (a recorded plan made with a lock needs it)", "-target-lock", "-source-index", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
+		Output:          "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not a refusal, and applying stays a separate qualified operation",
+		SchemaVersion:   "tei.cli.plugin-plan-recheck/v0",
+		JSONContract:    "enveloped",
+		RepeatableFlags: []string{"-trusted-key"},
+	}
+
 	pluginPlanCommandDecl = cliCommandDecl{
 		Name:            "plugin-plan",
 		Effect:          "read-only",
