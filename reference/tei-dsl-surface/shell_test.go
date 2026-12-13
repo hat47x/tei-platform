@@ -277,6 +277,34 @@ func TestShellRunReportsErrorAndContinues(t *testing.T) {
 	}
 }
 
+func TestShellWhyShowsTheRuleFacts(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":why sales.order_line.unit_price_non_negative"); err != nil {
+		t.Fatalf("why: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "operator=sales.non_negative implementation=tei.number.non-negative") {
+		t.Fatalf("operator/implementation line missing:\n%s", got)
+	}
+	if !strings.Contains(got, "binding name=value value=sales.order_line.unit_price") {
+		t.Fatalf("binding line missing:\n%s", got)
+	}
+	if !strings.Contains(got, "scope= group-by=") {
+		t.Fatalf("scope/group line missing:\n%s", got)
+	}
+}
+
+func TestShellWhyRefusesAnUnknownRule(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":why sales.nothing"); err == nil {
+		t.Fatalf("err = nil")
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
