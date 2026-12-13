@@ -96,6 +96,8 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **データ手順は取り消さない。** 適用境界はデータを書いた後に巻き戻さない。戻すのはDefinitionが宣言した回復方針（`forward-fix`/`explicit-rollback`/`not-reversible`）の仕事であり、境界が推測する仕事ではない。
 
+**指示（`instruction`）は散文であり、実行も比較もしない。** モデル由来の計画は末尾に「再観測して目標の物理スキーマと比べる」という指示を必ず積む（`planWithRenderer`）。指示は SQL も宣言された期待値も持たないので、`ExecutableStepKinds` に含めず、適用境界は実行しない。それでも**宣言には残す**: 宣言の文法は `instruction { <散文> }` ブロックを持ち、`RenderSource` は本文ごと描画し、`syntax.ParseMigration` は `StepInstruction` として読み戻す。落とすと、計画が述べた確認を宣言が述べない状態になる（data 宣言や `expect` の件数を落とさないのと同じ理由）。本文は Definition の一部なので指紋に含まれ、**散文だけを変えた版は別の版**として扱われる — 記録した版が述べていた確認と、今の版が述べる確認は違うからである。散文が空の指示は、何も述べないブロックになるので `RenderSource` が名指して拒否する。
+
 ### 5.1. 生成アプリの `migrate`（#7154 L5）
 
 **生成バイナリは明示の `migrate` サブコマンドを持つ。** `query`・`command`・`validate` は既存のDBに対してだけ動き、暗黙に移行しない（未存在のDBは作らず、「database not initialized」で止まる）。`migrate` が唯一、DBを作ってよい経路である。
