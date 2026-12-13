@@ -487,9 +487,6 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		return finishDecideCommandLine("decide", jsonRequested, out, 2,
 			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -format is text, json or markdown, not %q", *format)))
 	}
-	if *recordsPath != "" && *format == "markdown" {
-		return finishDecideCommandLine("decide", jsonRequested, out, 2, decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -format markdown applies to one record, not -records")))
-	}
 	// The bindings are parsed once, before either path: the flag means the
 	// same thing whether the caller offers one record or a file of them.
 	bindings, err := parseDecisionFeeds(*feeds)
@@ -585,6 +582,12 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	}
 	if format == "json" {
 		if err := writeDecideOrderedBatchJSON(out, decision, ordered); err != nil {
+			return decideFailure(resultCodeDecideFailed, 2, err)
+		}
+		return nil
+	}
+	if format == "markdown" {
+		if err := writeDecideRecordsMarkdown(out, decision, ordered); err != nil {
 			return decideFailure(resultCodeDecideFailed, 2, err)
 		}
 		return nil

@@ -383,3 +383,4 @@ go test ./cmd/tei -run 'TestTheCLIRunsACollectionSaveThroughTheStudioComposition
 - **SQLite**: 行ロックが無いため親行は存在確認のみ（並行性は provider の書込みロックに従う）。PostgreSQL では `FOR UPDATE` で直列化する。
 - **差分の未検収**: (a) の CASCADE 孫行の残存と (b) の RESTRICT rollback は CI の実DB試験で固定したが、 明細のキーがDB生成される新しい行（キーを欠く行）は本Unitでは扱わない（必要が示されたときに子Issueで決める）。 UPDATEで省いた任意列は「INSERTと同じ最終値を保証できない」ため拒否する。
 - **汎用保存機構 `saveunit` の受領**: 採用経路とは別契約（commit 後の記録・`SAVE_RECEIPT_FAILED`）で、この branch は変更していない（§10.1）。
+

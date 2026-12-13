@@ -90,7 +90,7 @@ func TestAStorageEntryWithNoComponentsIsRefusedAtParse(t *testing.T) {
 	}
 }
 
-// TestAMissingStorageDeclarationIsAPartialRead fixes the second spelling, which
+// TestAMissingStorageDeclarationIsUnestablished fixes the second spelling, which
 // the first probe of this test mis-forecast: the read is **not** stopped at
 // execution. With no storage declaration the Workspace validates, the Query
 // still runs, and the coverage qualifier reports `does not say how ... is
@@ -99,7 +99,7 @@ func TestAStorageEntryWithNoComponentsIsRefusedAtParse(t *testing.T) {
 // The earlier forecast came from running the CLI by hand, where the environment
 // lacked the resources a read needs and every read failed at execution. Going
 // through noOverlapFixture (which supplies them) showed the qualifier is reached.
-func TestAMissingStorageDeclarationIsAPartialRead(t *testing.T) {
+func TestAMissingStorageDeclarationIsUnestablished(t *testing.T) {
 	binary, dsn := noOverlapFixture(t)
 	root := noOverlapNoStorageWorkspace(t)
 	// Nothing says how the relation is stored, and validate accepts that.
@@ -116,8 +116,8 @@ func TestAMissingStorageDeclarationIsAPartialRead(t *testing.T) {
 	}
 	read := report.Result
 	// The qualifier is reached and names the missing storage as the reason.
-	if read.Coverage != "partial" {
-		t.Fatalf("coverage=%q, want partial: nothing says how the relation is stored", read.Coverage)
+	if read.Coverage != "unestablished" {
+		t.Fatalf("coverage=%q, want unestablished: nothing says how the relation is stored", read.Coverage)
 	}
 	if !strings.Contains(got.stdout, "does not say how") {
 		t.Fatalf("the reason does not name the missing storage:\n%s", got.stdout)
