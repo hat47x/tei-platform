@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. 演算子inputの型語彙の網羅Expected（`E_OPERATOR_INPUT_TYPE`は実装済み）。
-2. `:show data`の属性型のunderlying連鎖表示。
-3. CSVの型付きセル（number列の`true`）拒否の独立Expected追加。
+2. CSVの型付きセル（number列の`true`）拒否の独立Expected追加。
+3. `:show operators`のof each row位置の表示（入力ごと）。
 
 ## 何を主張しないか
 
