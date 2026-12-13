@@ -114,6 +114,12 @@ type Rule struct {
 	ComparedAttributeType string
 	// RequiredIf states that this Rule has the required-if kind.
 	RequiredIf bool
+	// Relation and RelationKeyName the relation and key Attribute of a
+	// relation-unique Rule. RelationUnique is true when this Rule reads the
+	// relation as a whole instead of one record.
+	Relation       string
+	RelationKey    string
+	RelationUnique bool
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -273,6 +279,15 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
 			continue
 		}
+		if loweredRule.Relation != nil && len(opts.Rules) == 0 {
+			// A relation rule is answered from every row of one relation, and
+			// the reader that covers that relation is chosen after the
+			// selection. The default selection therefore leaves it out and
+			// says so; naming it with the reader is the supported path.
+			skipped = append(skipped, SkippedRule{ID: string(rule.ID),
+				Reason: "relation-unique rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
+			continue
+		}
 		selected := Rule{
 			ID:                string(rule.ID),
 			Kind:              rule.Kind,
@@ -292,6 +307,11 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 		}
 		selected.Presence = loweredRule.Presence != nil
 		selected.RequiredIf = rule.Kind == semantic.ValidationRequiredIf
+		selected.RelationUnique = rule.Kind == semantic.ValidationRelationUnique
+		if selected.RelationUnique {
+			selected.Relation = string(rule.Relation)
+			selected.RelationKey = string(rule.Attribute)
+		}
 		if selected.RequiredIf {
 			selected.ComparedAttribute = string(rule.Compared)
 			selected.ComparedAttributeType = string(loweredRule.ComparedType)
@@ -400,6 +420,18 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 			return goemit.Rule{}, err
 		}
 		return goemit.Rule{Validation: rule, AttributeType: attributeType, Within: binding}, nil
+	case semantic.ValidationRelationUnique:
+		if rule.Relation == "" || rule.Attribute == "" || rule.Compared != "" || len(rule.Inputs) != 0 {
+			return goemit.Rule{}, fmt.Errorf("Rule %s is a relation-unique rule without one Relation and key Attribute", rule.ID)
+		}
+		return goemit.Rule{
+			Validation:    rule,
+			AttributeType: attributeType,
+			Relation: &goemit.RelationBinding{
+				Relation:     rule.Relation,
+				KeyAttribute: rule.Attribute,
+			},
+		}, nil
 	case semantic.ValidationRequiredIf:
 		compared := rule.Compared
 		declared, ok := r.types[compared]
@@ -590,6 +622,22 @@ func Generate(opts Options) (Application, error) {
 	// No reader, or more than one: the application reads a record through its
 	// input. Several fitting readers is a choice the caller has to make, not
 	// an error in a generation that never asked for one.
+	//
+	// A relation rule is different: it is answered from every row of one
+	// relation, so it needs a reader whose declared binding covers that very
+	// relation. Without one the generated application could only answer
+	// "undecided" and would not say why, so the generation stops instead.
+	for _, rule := range chosen {
+		if !rule.RelationUnique {
+			continue
+		}
+		if reader == nil {
+			return Application{}, fmt.Errorf("Rule %s reads the rows of %s, but this generation has no reader; name one whose header-detail binding covers that relation", rule.ID, rule.Relation)
+		}
+		if reader.Coverage == nil || string(reader.Coverage.Relation) != rule.Relation {
+			return Application{}, fmt.Errorf("Rule %s reads the rows of %s, but reader %s does not declare a header-detail binding covering that relation with a resolved coverage", rule.ID, rule.Relation, reader.ID)
+		}
+	}
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
 		Root: opts.Root,
