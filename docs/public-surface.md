@@ -27,7 +27,11 @@ go build -o tei ./cmd/tei
 ./tei validate -workspace reference/workspace -json
 ```
 
-`tei commands` は**すべてのコマンドの一覧ではありません**。`scope` が `selected-read-only-commands` の場合は、読み取り専用として公開している操作の一覧です。全体のコマンド名は `tei -h` で、各コマンドの引数は `tei <command> -h` で確認してください。
+`tei commands` は**すべてのコマンドの一覧ではありません**。`scope` が `selected-read-only-commands` の場合は、読み取り専用として公開している操作の一覧です。全dispatch語の名前空間・動詞・型付き出力・終了コード表は `tei command-catalog` がJSON（`tei.cli.command-catalog/v0`）で返します。各コマンドの引数は `tei <command> -h`、名前空間ごとの語の一覧は `tei help <namespace>`（例: `tei help plugin`）で確認してください。
+
+補完は `tei completion bash|zsh|fish|powershell` が `tei command-catalog` から生成します。コマンド語・flag名・広告された閉じた値集合（`argumentValues`）を提案し、バイナリが受け付けない語は提案しません。
+
+終了コードはLinuxの慣行に合わせます。0は成功、1は実行できたが答えが否定（不成立・対象なし・staleなど）または実行時失敗、2は呼出し側のargv・入力・workspaceが使えない、3は定期検査がnot currentです。失敗時の `error.code` と終了コードの対応は `tei command-catalog` の `exitCodes` に一覧があります。
 
 `tei -h` と `tei help` は全体のヘルプを標準出力へ出して終了コード0を返します（[#6612](https://github.com/hat47x/tei-platform/issues/6612)）。新しい作業領域を作る場合は `tei init -h` を参照してください。
 
