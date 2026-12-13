@@ -59,7 +59,7 @@ func TestDecideReportsRowsNotRead(t *testing.T) {
 
 func TestDecideEmptyRowSetIsUndecided(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
-	got, err := w.Decide("sales.order_line.quantity_positive", Rows{"sales.order_line": nil})
+	got, err := w.Decide("sales.order_line.quantity_positive", Rows{"sales.order_line": RowSet{}})
 	if err != nil {
 		t.Fatalf("decide: %v", err)
 	}
@@ -80,7 +80,7 @@ rule sales.order_line.huge
 	if err != nil {
 		t.Fatalf("lower: %v", err)
 	}
-	rows := Rows{"sales.order_line": {Row{"sales.order_line.quantity": {Kind: ValueNumber, Number: 5}}}}
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{{"sales.order_line.quantity": {Kind: ValueNumber, Number: 5}}}}}
 	_, err = w.Decide("sales.order_line.huge", rows)
 	ds, ok := err.(*Diagnostics)
 	if !ok || ds.Items[0].Code != "E_NO_IMPLEMENTATION" {
@@ -120,9 +120,11 @@ func TestDecideSecondDomainMatchesIndependentExpected(t *testing.T) {
 
 func TestDecideRefusesTypeMismatch(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
-	rows := Rows{"sales.order_line": {Row{
-		"sales.order_line.line_number": {Kind: ValueNumber, Number: 1},
-		"sales.order_line.quantity":    {Kind: ValueText, Text: "5"},
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{
+		{
+			"sales.order_line.line_number": {Kind: ValueNumber, Number: 1},
+			"sales.order_line.quantity":    {Kind: ValueText, Text: "5"},
+		},
 	}}}
 	_, err := w.Decide("sales.order_line.quantity_positive", rows)
 	ds, ok := err.(*Diagnostics)
