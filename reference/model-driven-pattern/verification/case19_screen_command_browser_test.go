@@ -16,6 +16,7 @@ import (
 
 	"tei/internal/operations"
 	"tei/internal/screenhtml"
+	"tei/internal/security/effectcommit"
 	"tei/internal/security/effectcommit/submit"
 )
 
@@ -200,6 +201,61 @@ func TestGeneratedScreenFormSubmitsInARealBrowser(t *testing.T) {
 	}
 	if receipts := receiptCount(); receipts != 1 {
 		t.Fatalf("the replay added a receipt: %d", receipts)
+	}
+
+	// A second writer changes the set after the page read its digest. The next
+	// browser submission states the now-stale digest and must see the declared
+	// conflict, with the independent reader observing no write. This is the
+	// stale-digest DOM observation in a real browser (#8364 D5).
+	detailCount := func() int {
+		var n int
+		if err := reader.QueryRow(`SELECT count(*) FROM public.school_enrollments WHERE course_id=1`).Scan(&n); err != nil {
+			t.Fatalf("read detail rows: %v", err)
+		}
+		return n
+	}
+	staleDigest := readDetailDigest(t, reader, 1)
+	if _, err := writer.ExecContext(ctx,
+		`INSERT INTO public.school_enrollments (enrollment_id, course_id, student_id, grade, status)
+		 VALUES (4999, 1, 199, '60.0', 'graded')`); err != nil {
+		t.Fatalf("the concurrent detail change: %v", err)
+	}
+	beforeDetail := detailCount()
+	staleValues := filepath.Join(t.TempDir(), "stale-values.json")
+	if err := os.WriteFile(staleValues, []byte(`{
+		"course_id": "1",
+		"detail_digest": "`+staleDigest+`",
+		"enrollments": "[{\"EnrollmentID\":4002,\"StudentID\":102,\"Grade\":\"70.0\",\"Status\":\"graded\"}]"
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var staleStdout, staleStderr strings.Builder
+	stale := exec.Command("node", adapter, browser, srv.URL+"/", playwrightRoot,
+		strconv.Itoa(1280), strconv.Itoa(800), staleValues, saveID)
+	stale.Stdout = &staleStdout
+	stale.Stderr = &staleStderr
+	if err := stale.Run(); err != nil {
+		t.Fatalf("the stale-digest browser submission failed: %v\nstderr:\n%s", err, staleStderr.String())
+	}
+	var staleObservation struct {
+		BodyText   string            `json:"bodyText"`
+		Answer     map[string]string `json:"answer"`
+		PageErrors []any             `json:"pageErrors"`
+	}
+	if err := json.Unmarshal([]byte(staleStdout.String()), &staleObservation); err != nil {
+		t.Fatalf("the stale-digest adapter did not answer with JSON: %v\n%s", err, staleStdout.String())
+	}
+	if len(staleObservation.PageErrors) != 0 {
+		t.Fatalf("the stale-digest page raised script errors: %v", staleObservation.PageErrors)
+	}
+	if staleObservation.Answer == nil || staleObservation.Answer["status"] != string(effectcommit.StatusConflict) {
+		t.Fatalf("the stale-digest browser answer is %v, want the declared conflict:\n%s", staleObservation.Answer, staleObservation.BodyText)
+	}
+	if after := detailCount(); after != beforeDetail {
+		t.Fatalf("the conflicted browser save changed the detail set: %d -> %d", beforeDetail, after)
+	}
+	if receipts := receiptCount(); receipts != 1 {
+		t.Fatalf("the conflicted browser save added a receipt: %d", receipts)
 	}
 
 	t.Logf("U8 observed in a real browser: the generated form was filled and submitted, the answer " +
