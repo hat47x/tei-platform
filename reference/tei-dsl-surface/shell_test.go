@@ -2449,6 +2449,28 @@ func TestLoadWorkspaceRolesAreMinimalByDesign(t *testing.T) {
 	}
 }
 
+// The loaded Workspace's role table has the minimal shape in a stable order.
+func TestShellWorkspaceRoleTableShape(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(w.Roles) != 4 {
+		t.Fatalf("roles = %+v", w.Roles)
+	}
+	want := []struct{ subject, role string }{
+		{"cases.order_line.quantity_positive", "rule"},
+		{"cases.order_line", "rule-subject"},
+		{"cases.order_line", "example"},
+		{"cases.order_line", "example"},
+	}
+	for i, wantRole := range want {
+		if w.Roles[i].Subject != wantRole.subject || w.Roles[i].Role != wantRole.role {
+			t.Fatalf("role %d = %+v, want %s/%s", i, w.Roles[i], wantRole.subject, wantRole.role)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
