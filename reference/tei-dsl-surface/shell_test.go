@@ -1921,6 +1921,24 @@ func TestShellRulesShowComparedAndIfPresent(t *testing.T) {
 	}
 }
 
+// The named input assignments are stated on their own lines next to the rule.
+func TestShellRulesShowInputBindings(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.within.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	for _, want := range []string{
+		"rule-input sales.order_line.quantity_in_range name=low value=constant:0",
+		"rule-input sales.order_line.quantity_in_range name=high value=constant:100",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

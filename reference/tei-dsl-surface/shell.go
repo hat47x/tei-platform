@@ -511,6 +511,13 @@ func (s *Shell) show(what string) (ShellExit, error) {
 		for _, r := range s.Workspace.Rules {
 			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s compared=%s if-present=%t scope=%s group-by=%s\n",
 				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID, r.Compared, r.IfPresent, r.ScopeRelation, r.GroupBy)
+			for _, in := range r.Inputs {
+				value := in.Ref
+				if in.Constant != nil {
+					value = "constant:" + projectValue(in)
+				}
+				fmt.Fprintf(s.Out, "rule-input %s name=%s value=%s absent-as=%s if-present=%t\n", r.Rule.ID, in.Name, value, in.AbsentAs, in.IfPresent)
+			}
 		}
 		counts := map[string]int{}
 		for _, r := range s.Workspace.Rules {
