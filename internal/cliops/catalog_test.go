@@ -85,6 +85,7 @@ func TestDecodeRoundTripsTheDocument(t *testing.T) {
 			}},
 		}},
 		ExitCodes:  ExitRules,
+		Aliases:    []Alias{{Words: []string{"rule", "validate"}, Command: "validate"}},
 		Completion: Completion{Shells: []string{"bash"}},
 	}
 	raw, err := json.Marshal(catalog)
@@ -102,11 +103,27 @@ func TestDecodeRoundTripsTheDocument(t *testing.T) {
 	if len(decoded.ExitCodes) != len(ExitRules) {
 		t.Fatalf("decoded exit rules = %d", len(decoded.ExitCodes))
 	}
+	if len(decoded.Aliases) != 1 || decoded.Aliases[0].Command != "validate" ||
+		!sameStringList(decoded.Aliases[0].Words, []string{"rule", "validate"}) {
+		t.Fatalf("decoded aliases = %+v", decoded.Aliases)
+	}
 
 	unknown := strings.Replace(string(raw), "\"schemaVersion\"", "\"unexpectedField\":true,\"schemaVersion\"", 1)
 	if _, err := Decode([]byte(unknown)); err == nil {
 		t.Fatal("Decode accepted an unknown field")
 	}
+}
+
+func sameStringList(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 // TestLookupCommandChecksTopLevelAndNestedNames covers the two display forms a

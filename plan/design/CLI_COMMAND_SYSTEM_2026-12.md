@@ -28,6 +28,8 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 台帳の文書型・終了コード表・decode/lookup は `internal/cliops` が持つ。CLIは台帳を組み立てるだけで、二つ目の型定義や二つ目の終了コード表を置かない。MCP参照Adapterの一致試験は `cliops.Decode` と `cliops.LookupCommand` で台帳を読み、Studio/DSL Shellが将来同じ入口を使える。
 
+台帳は受理する名前空間の綴りを `aliases`（`{"words":["plugin","lock"],"command":"plugin-lock"}`）として advertise する。DSL Shell・外部AIは placement から綴りを再導出しなくてよく、補完もこの表から作る。
+
 台帳の問い合わせは `-namespace`・`-verb`・`-advertised` で `commands[]` だけを絞れる。`namespaces`・`exitCodes`・`completion` は絞らず全体を残し、`filters` に絞った条件を返す。DSL Shell・外部AIが全件を読まずに名前空間だけを引けるようにするためで、未知の名前空間は exit 2 で閉じた集合を名指す。
 
 ### 2.2 名前空間と共通動詞
@@ -135,6 +137,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestCompletionScriptsComeFromTheCatalogue` | 4 shell が全語・全副コマンドを含み、決定的で、未知shellを拒む |
 | `TestCompletionScriptsSuggestFlagsFromTheCatalogue` | 4 shell が advertisement 記録の flag をそのコマンドの行で提案する（他コマンドの flag を混ぜない） |
 | `TestCompletionScriptsSuggestClosedValues` | 4 shell が `argumentValues` の値を、そのコマンド・そのflagのときだけ提案する |
+| `TestCommandSystemExposesAcceptedAliases` | 台帳の `aliases` が別名表と一致し、対象commandが掲載済みで、filterが別名も絞る |
 | `TestNamespaceAliasTableIsUnambiguous` | 別名の語が一意で、第1語はdispatch済みコマンドと衝突しない |
 | `TestNamespaceAliasResolution` | 別名→canonicalの解決（最長一致）と、平坦名を別名として扱わないこと |
 | `TestNamespaceAliasAtTheProcessBoundary` | 実バイナリで別名と平坦名の help・exit が一致し、flagが通る。未知verbはexit 2で綴り全体を名指す |

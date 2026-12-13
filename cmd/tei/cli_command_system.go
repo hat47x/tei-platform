@@ -304,11 +304,19 @@ func commandSystemCatalog() cliCommandSystem {
 		entry.Subcommands = commandSystemSubcommands(name, records)
 		entries = append(entries, entry)
 	}
+	aliases := make([]cliops.Alias, 0, len(cliNamespaceAliases))
+	for _, alias := range cliNamespaceAliases {
+		aliases = append(aliases, cliops.Alias{
+			Words:   append([]string(nil), alias.Words...),
+			Command: alias.Command,
+		})
+	}
 	return cliCommandSystem{
 		SchemaVersion: cliCommandSystemSchemaVersion,
 		Scope:         cliCommandSystemScope,
 		Namespaces:    append([]cliNamespace(nil), cliCommandNamespaces...),
 		Commands:      entries,
+		Aliases:       aliases,
 		ExitCodes:     append([]cliExitCodeRule(nil), cliExitCodeRules...),
 		Completion: cliCommandSystemCompletion{
 			Shells: append([]string(nil), cliCompletionShells...),
@@ -924,6 +932,7 @@ func filterCommandSystem(catalog cliCommandSystem, filter cliCommandSystemFilter
 	if !filter.Active() {
 		return catalog
 	}
+	full := catalog
 	filtered := make([]cliCommandSystemEntry, 0, len(catalog.Commands))
 	for _, entry := range catalog.Commands {
 		if filter.Namespace != "" && entry.Namespace != filter.Namespace {
@@ -938,9 +947,45 @@ func filterCommandSystem(catalog cliCommandSystem, filter cliCommandSystemFilter
 		filtered = append(filtered, entry)
 	}
 	catalog.Commands = filtered
+	if filter.Namespace != "" || filter.AdvertisedOnly {
+		keptAliases := make([]cliops.Alias, 0, len(catalog.Aliases))
+		for _, alias := range catalog.Aliases {
+			if filter.Namespace != "" && alias.Words[0] != filter.Namespace {
+				continue
+			}
+			if filter.AdvertisedOnly && !commandSystemAdvertised(full, alias.Command) {
+				continue
+			}
+			keptAliases = append(keptAliases, alias)
+		}
+		catalog.Aliases = keptAliases
+	}
 	echo := filter
 	catalog.Filters = &echo
 	return catalog
+}
+
+// commandSystemAdvertised reports whether a display name is an advertised
+// command of the full catalogue (a top-level word or a parent subcommand).
+func commandSystemAdvertised(catalog cliCommandSystem, displayName string) bool {
+	words := strings.SplitN(displayName, " ", 2)
+	for _, entry := range catalog.Commands {
+		if len(words) == 1 {
+			if entry.Name == displayName && entry.Advertised {
+				return true
+			}
+			continue
+		}
+		if entry.Name != words[0] {
+			continue
+		}
+		for _, sub := range entry.Subcommands {
+			if sub.Name == words[1] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func subcommandHasVerb(entry cliCommandSystemEntry, verb string) bool {

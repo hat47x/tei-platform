@@ -176,12 +176,21 @@ type Completion struct {
 }
 
 // Catalog is the wire document `tei command-catalog` writes.
+// Alias is one accepted namespaced spelling of a canonical command word
+// (`plugin lock` for `plugin-lock`). It is advertised so a DSL Shell or an
+// external AI can propose the spelling without deriving it from placements.
+type Alias struct {
+	Words   []string `json:"words"`
+	Command string   `json:"command"`
+}
+
 type Catalog struct {
 	SchemaVersion string      `json:"schemaVersion"`
 	Scope         string      `json:"scope"`
 	Filters       *Filter     `json:"filters,omitempty"`
 	Namespaces    []Namespace `json:"namespaces"`
 	Commands      []Command   `json:"commands"`
+	Aliases       []Alias     `json:"aliases,omitempty"`
 	ExitCodes     []ExitRule  `json:"exitCodes"`
 	Completion    Completion  `json:"completion"`
 }
