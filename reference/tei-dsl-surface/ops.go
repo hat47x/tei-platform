@@ -364,6 +364,11 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 			return Decision{Rule: ruleID, State: StateUndecided, Reason: "no-rows", Coverage: coverage}, nil
 		}
 	}
+	if d.ScopeRelation == "" && rowScoped {
+		// A row-scoped rule is asked of a relation's rows. Forgetting the scope
+		// would answer from a data this rule never named.
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_SCOPE", Message: fmt.Sprintf("rule %s reads every row but names no relation; write per <relation>", d.Rule.ID)}}}
+	}
 	if d.ScopeRelation != "" && d.Target == "" {
 		// A scope the source does not declare is not guessed: the evaluator
 		// refuses rather than reading rows from an invented data.
