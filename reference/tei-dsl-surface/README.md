@@ -582,8 +582,9 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 `:show data`はDataと属性の型、属性ごとの**型連鎖**（`attribute <id> type=... chain=...`）、
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
-`:show types`はtype宣言のkind/underlyingと**underlying連鎖**
-（`sales.alias->sales.base->std.text`）を表示する。
+`:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
+**underlying連鎖**（`sales.alias->sales.base->std.text`）を示す
+（`TestShellShowsTypesInDeclarationOrder`）。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
 `:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**form**（array／
 coverage／csv）を表示する。JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）
