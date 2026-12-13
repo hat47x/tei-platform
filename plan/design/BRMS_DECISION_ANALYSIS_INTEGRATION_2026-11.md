@@ -3693,9 +3693,10 @@ Seed（`testdata/destination-order-change/seed.sql`）と鎖の表から先に�
 - NULL の前後で `view` を取り直す。**DBの値が変わったのに `view` の判定を取り直さない**試験は、古い判定と新しいページを比べて通り得るので、取り直す。
 - ただし**この試験は手元で走らせていない**（下記）。
 
-### 107.4 未確認（この節を書いた時点）
+### 107.4 実走の場所と、測った結果
 
-- **手元にはDSNが無い。** ローカルのPostgreSQLは`scram-sha-256`で認証を要求し、この作業環境には資格情報が無い。したがって実DBの実走は**CI（`.github/workflows/tei-browse-read-postgres-ci.yml`の使い捨てPostgreSQL）**で行う。試験はDSNが無ければ自分をSKIPし、SKIPは合格ではない。CIの結果はこの節を書いた後に確認する。
+- **手元にはDSNが無い。** ローカルのPostgreSQLは`scram-sha-256`で認証を要求し、この作業環境には資格情報が無い。したがって実DBの実走は**CI（`.github/workflows/tei-browse-read-postgres-ci.yml`の使い捨てPostgreSQL）**で行う。試験はDSNが無ければ自分をSKIPし、SKIPは合格ではない。
+- **CIで実走した（2026-12-13、run 49080301371）。** `--- PASS: TestTheChainPageStatesWhatTheRealRowsDecide (0.08s)`、サブテスト `line_1`・`line_3` とも PASS。手で書いた Expected（行1 `matched` 行1 答え`10000`、行3 `undecided` で「not read: band」、NULL 後に「no value: quantity」）が、実DBの行と `view` の判定と一致した。**手元の実走は無い**（DSNの資格情報が無いため）。
 - ページが鎖の**全段**を列挙することは示さない。ページの `## 先に行った判定` は直接の前段（`sales.top`）を述べ、その前段が答えなかったことを述べる。**鎖の途中の各段の理由まで並べることは、この増分の範囲外**である。
 - ページの判定と `view` の判定の一致は、**この2行と NULL の1行**で測る。鎖の全行・全演算子の一致は示さない。
 
@@ -3703,7 +3704,7 @@ Seed（`testdata/destination-order-change/seed.sql`）と鎖の表から先に�
 
 - この一致は、表の意味が正しいことや、実DBの全行を覆ったことを示さない。
 - `view` と `decide` が同じ評価器を共有していること（§97）の証明ではなく、**同じ行について二つの経路が同じ判定を述べたこと**の測定である。
-- ローカル実走は行っていない。CIの結果を確認するまで「実測済み」とは述べない。
+- ローカル実走は行っていない。測ったのはCIの使い捨てPostgreSQL一回であり、**再実行で常に同じ**であることは別の主張である。
 
 
 
