@@ -22,7 +22,9 @@ var acceptedCommands = []string{
 	"artifacts",
 	"business-procedure",
 	"change-classification",
+	"command-catalog",
 	"commands",
+	"completion",
 	"consumer-impact",
 	"data-linkage",
 	"database-compatibility",
@@ -216,6 +218,12 @@ func entryHelpText() string {
 	out.WriteString("\n")
 	out.WriteString("`tei commands` lists the read-only commands this CLI advertises,\n")
 	out.WriteString("with each one's required flags and output shape.\n")
+	out.WriteString("\n")
+	out.WriteString("`tei command-catalog` lists every command this binary dispatches,\n")
+	out.WriteString("with its namespace, verb, output contract and exit-code table.\n")
+	out.WriteString("\n")
+	out.WriteString("`tei completion bash|zsh|fish|powershell` prints a completion script\n")
+	out.WriteString("generated from that catalogue.\n")
 	out.WriteString("\n")
 	out.WriteString("To start a new workspace from a template, run `tei init -h`.\n")
 	out.WriteString("\n")

@@ -1,0 +1,147 @@
+# CLIコマンド体系・共通操作基盤（P0-2）
+
+- 状態: **一部実装（2026-12-13）**。台帳・補完・終了コード表は実装し、実バイナリで確認した。平坦な語彙の改名、MCP/Studioの実接続、flag値補完は未実装（§5）。
+- 関連: [#6920](https://github.com/hat47x/tei-platform/issues/6920)（CLIシェルとCLI単独の価値）、[#1158](https://github.com/hat47x/tei-platform/issues/1158)（共通アプリケーションAPI、[ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md)）、[#6961](https://github.com/hat47x/tei-platform/issues/6961)（出力の封筒・失敗コードと終了コード・一覧）。
+- 実装: `cmd/tei/cli_command_system.go`、`cmd/tei/cli_command_system_test.go`、`cmd/tei/cli_commands.go`、`cmd/tei/main.go`、`cmd/tei/cli_result.go`。
+
+## 1. 目的
+
+TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Studio・MCP Adapter（ADR-0048）・外部AIが同じ操作を呼ぶには、**語彙・入出力の型・失敗符号・終了コード・補完候補**が一つの台帳から読めなければならない。台帳を入口ごとに複製すると、`tei` が受け付けない語をシェルが補完し、MCPの失敗符号とCLIの終了コードが食い違う。
+
+この設計は、既存の封筒（`tei.cli.*/v0`、`ok`/`result`/`error.code`）を**唯一の型付き契約**として維持し、その上に「どの語がどの名前空間・動詞に属し、どの終了コードで終わるか」を一つの導出台帳として置く。新しい第二のAPI・第二のPlugin Registry・第二のCLIを作らない。
+
+## 2. 決めたこと
+
+### 2.1 台帳は導出する（手書きしない）
+
+`tei command-catalog`（`tei.cli.command-catalog/v0`、`scope: all-dispatched-commands`）が機械可読な台帳である。
+
+| 台帳の欄 | 導出元 |
+| --- | --- |
+| `commands[].name` | `acceptedCommands`（dispatchが実際に受け付ける語） |
+| `commands[].advertised` / `effect` / `jsonContract` / `schemaVersion` / flag名 | `commandCatalog()` の discovery 記録 |
+| `commands[].subcommands`（`model`・`three-element`） | `commandCatalog()` の `model *` 記録と `threeElementSubcommands` |
+| `commands[].namespace` / `object` / `verb` | `cliCommandPlacements`（この設計で宣言。網羅性は試験で固定） |
+| `exitCodes[]` | `cliExitCodeRules`（唯一の終了コード表） |
+
+語を足す実装者は `acceptedCommands` と dispatch を直せば台帳へ自動で載る。分類（名前空間・動詞）だけを宣言する。台帳が dispatch からずれたら `TestCommandSystemCoversTheDispatchSurface` と既存の `TestAcceptedCommandsMatchDispatch` が落ちる。
+
+### 2.2 名前空間と共通動詞
+
+名前空間は16。コマンド語を**改名しない**。既存利用者のargvを壊さないため、名前空間は台帳上の分類であり、argvの階層化ではない（§5）。
+
+| 名前空間 | 対象 |
+| --- | --- |
+| `application` | application-api/screen、release互換 |
+| `adoption` | adoption-plan、rea-evidence |
+| `build` | artifacts、target、self-build、release graph |
+| `cli` | commands、command-catalog、completion、version |
+| `database` | db-*、database-*、migration-*、schema、type-storage |
+| `deployment` | deployment-*、settings/lifecycle status |
+| `external` | external-candidates/contract/utilization |
+| `governance` | grants、issue-grant、change-classification、consumer-impact |
+| `knowledge` | knowledge-*、okf-bundle |
+| `model` | model、inspect、trace、view、graph、recipes、messages、world |
+| `operation` | operation-*、data-linkage、event-envelope、relation-query |
+| `operations` | operations、operations-manual、operations-timeline |
+| `plugin` | plugin-* |
+| `rule` | validate、decide、scenario、test-cases、run-plan、requirements |
+| `three-element` | three-element とその副コマンド |
+| `workspace` | init、workspace-files、source-index、rename-plan |
+
+共通動詞は `cliCommonVerbs` に列挙する（`list`・`show`・`status`・`plan`・`apply`・`run`・`build`・`validate`・`inspect`・`search`・`verify`・`resolve`・`export` など）。副コマンド名は最後の語が共通動詞なら「対象＋動詞」に分ける（`plugin-package-verify` は `plugin` / `package` / `verify`）。親コマンド（`model`・`three-element`）だけは動詞を持たず、副コマンドを持つ。
+
+### 2.3 型付き入出力
+
+- 成功は `ok:true` と `result`、失敗は `ok:false` と `error.code`。封筒の版は `schemaVersion`。
+- 台帳は discovery の `effect`・`jsonContract`・`schemaVersion`・`requiredFlags`・`optionalFlags` を写す。**台帳専用の型・二つ目の封筒を作らない**（#6961 C2、ADR-0048 §2.3）。
+- 未広告コマンドは `advertised:false` で載り、型付き契約を名乗らない。advertised の記録と台帳の記録は `TestCommandSystemTypedOutputMatchesDiscovery` が一致を要求する。
+
+### 2.4 ヘルプ
+
+- 入口: `tei help` は usage と「最初に読むもの」を出す。`command-catalog` と `completion` を名指す。
+- 個別: `tei <command> -h`。人間向けの説明は従来どおり `-h` が持ち、台帳は機械向けの一覧を持つ。両者を同じ文へ混ぜない。
+- 未広告コマンドの `-h` は、`tei commands` に載らないことを名指し、自前の FlagSet から flag を出す（既存の #5494/#6612 の規則を維持）。
+
+### 2.5 補完
+
+`tei completion bash|zsh|fish|powershell` は台帳から補完スクリプトを生成する。
+
+- 第1語は `acceptedCommands`、`model`・`three-element` の第2語は台帳の `subcommands`。**補完候補はバイナリが受け付ける語と一致する**。
+- 生成は決定的（同じ入力から同じバイト列）。未知の shell は exit 2。
+- bash は `complete -F`、zsh は `#compdef`、fish は `complete -c`、PowerShell は `Register-ArgumentCompleter -Native`。
+- flag値の補完は未実装（§5）。
+
+### 2.6 診断
+
+- 検証診断は従来の `validate` の severity/source を維持する。台帳は診断の置き場所ではなく、失敗符号の名前を共有する。
+- `error.code` はコマンドが書き換えない。終了コードだけを表で決める（#6961 C4）。
+
+### 2.7 終了コード（Linuxの慣行）
+
+`cliExitCodeRules` が唯一の表で、`envelopeExitCode` はこれを読む。新しい失敗符号は表へ一行足す。
+
+| 終了コード | 意味 |
+| --- | --- |
+| 0 | 成功。結果を書いた |
+| 1 | 実行でき、答えが否定（不成立・対象なし・曖昧・stale・検証エラー）または実行時失敗 |
+| 2 | 呼出し側の argv・入力・workspace が使えない（引数、未知の環境、読込み失敗） |
+| 3 | 定期検査が not current（`lifecycle-status -fail-on-stale`、three-element の gate） |
+
+表にない符号は 2（呼出し側の問題）に落とす。表と `envelopeExitCode` の一致は `TestExitCodeTableIsTheSingleLinuxConventionalTable` が固定する。
+
+**既知の呼出し側例外**（表の `note` に残す。第二の終了コード表ではない）:
+
+- `STALE_SNAPSHOT` は現在、`inspect`・`model *`・`trace` が呼出し側で exit 2 を決めている。表も 2 と書き、#6961 C4 の exit 1 は版を上げた移行として未実施にする。
+- `KNOWLEDGE_BUILD_FAILED` は、引数・構築の失敗（exit 2）と knowledge-review 系の指紋不一致（exit 1）を一つの符号で運んでいる。表は既定の 2 と書き、#6961 C4 で分類を分けるまで注記する。
+
+### 2.8 共通操作基盤
+
+| 入口 | 台帳の使い方 | 現状 |
+| --- | --- | --- |
+| CLI | `command-catalog` / `completion` を直接出す | 実装済み |
+| DSL Shell（#6920） | 補完候補・封筒・終了コードをCLIと同じにする | 未実装（シェル本体が未着手） |
+| Studio | コマンドパレット/補完を台帳から導出する | 未接続 |
+| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの4操作（未接続） |
+| 外部AI | `command-catalog` を読んで語彙と終了コードを得る | 読み取り可能 |
+
+これはADR-0048の「発見と拡張」を、CLIの実装から始めたもの。MCP/Studioが台帳を読むことの実接続と一致試験は次の作業である。
+
+## 3. 実装（この変更で入ったもの）
+
+- `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。
+- `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。
+- `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
+- 入口ヘルプに2コマンドを追記。
+- 実装から独立した Expected: dispatch 表面・discovery 記録・副コマンド表・終了コード・補完の網羅と決定性・`bash -n`・実バイナリ境界。
+
+## 4. 受入（試験）
+
+| 試験 | 何を固定するか |
+| --- | --- |
+| `TestCommandSystemCoversTheDispatchSurface` | 全 dispatch 語が1回だけ載り、名前空間・動詞が宣言済みである |
+| `TestCommandSystemTypedOutputMatchesDiscovery` | advertised 記録と台帳の型付き欄が一致する |
+| `TestCommandSystemNestedGrammar` | `model`・`three-element` の副コマンド grammar が既存表と一致する |
+| `TestExitCodeTableIsTheSingleLinuxConventionalTable` | 表の一意性・0/1/2/3 の範囲・代表符号と `envelopeExitCode` の一致 |
+| `TestCompletionScriptsComeFromTheCatalogue` | 4 shell が全語・全副コマンドを含み、決定的で、未知shellを拒む |
+| `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
+| `TestCommandSystemAtTheProcessBoundary` | 実バイナリで JSON・script・引数エラーの exit 0/2 と stdout/stderr の分離 |
+
+これらは合成の期待ではなく、`acceptedCommands`・`commandCatalog()`・`threeElementSubcommands`・実バイナリから導出した期待である。
+
+## 5. 未実装・制約
+
+1. **語は平坦なまま。** `tei validate` のような既存語を `tei rule validate` へ改名しない。名前空間は台帳の分類であり、argvの階層化・別名解決は未実装。改名するなら封筒と同じく版と移行期間が要る。
+2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
+3. **補完は語だけ。** flag名・flag値・ファイル引数の補完は未実装。
+4. **ヘルプの名前空間索引は未実装。** `tei help model` のような索引はない。
+5. **MCP/Studio/DSL Shellは台帳をまだ読んでいない。** `command-catalog` は読める形で出るが、各入口の実Adapter接続と一致試験は未実施。台帳を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
+6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
+
+## 6. 次の作業
+
+1. #6961 C3/C5: `tei commands` を全コマンドへ広げ、`cliCommandRecord` を唯一の文法宣言にする（本台帳の分類はそこへ吸収する）。
+2. 補完の flag名・閉じた値集合（`argumentValues`）対応。
+3. `tei help <namespace>` と、台帳からの名前空間索引。
+4. MCP参照Adapterのtool一覧を `command-catalog` から導出し、CLIとの結果・失敗符号・終了コードの一致試験（#3420）。
+5. DSL Shell（#6920 S2/S3）が補完と封筒を台帳から得る実装、および履歴再生の一致試験。
