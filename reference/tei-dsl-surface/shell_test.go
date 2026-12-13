@@ -862,6 +862,41 @@ func TestShellRowsAbsentMatchesIndependentExpected(t *testing.T) {
 	}
 }
 
+// The whole type chain table is checked against a hand-written expectation.
+func TestShellTypeChainsMatchIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.order.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || fields[0] != "type" {
+			t.Fatalf("line = %q", line)
+		}
+		for _, field := range fields {
+			if strings.HasPrefix(field, "chain=") {
+				got[fields[1]] = strings.TrimPrefix(field, "chain=")
+			}
+		}
+	}
+	want := map[string]string{
+		"sales.order_id":      "sales.order_id->std.identifier",
+		"sales.order_line_id": "sales.order_line_id->std.identifier",
+		"sales.order_status":  "sales.order_status->std.code",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("types = %v, want %v", got, want)
+	}
+	for id, chain := range want {
+		if got[id] != chain {
+			t.Fatalf("%s = %q, want %q", id, got[id], chain)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
