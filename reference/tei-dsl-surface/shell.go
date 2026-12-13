@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,6 +23,7 @@ type Shell struct {
 	Workspace *Workspace
 	Rows      Rows
 	Out       io.Writer
+	quit      bool
 }
 
 // ShellExit reports the most severe outcome of a script. 0 is success, 1 a
@@ -58,6 +60,42 @@ func (s *Shell) RunScript(text string) (ShellExit, error) {
 		if code == ShellError {
 			return ShellError, nil
 		}
+		if s.quit {
+			break
+		}
+	}
+	return exit, nil
+}
+
+// Run reads one command per line until EOF or :quit. A refused command is
+// reported as `error: ...` and the session continues, because a person typing
+// commands can correct the next line; RunScript keeps its stop-on-refusal
+// behaviour for scripts. The session keeps the rows it loaded.
+func (s *Shell) Run(in io.Reader) (ShellExit, error) {
+	if s.Out == nil {
+		return ShellError, fmt.Errorf("dsl shell: no output writer")
+	}
+	scanner := bufio.NewScanner(in)
+	exit := ShellOK
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, ";") {
+			continue
+		}
+		code, err := s.Execute(line)
+		if err != nil {
+			fmt.Fprintf(s.Out, "error: %v\n", err)
+			code = ShellError
+		}
+		if code > exit {
+			exit = code
+		}
+		if s.quit {
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return ShellError, err
 	}
 	return exit, nil
 }
@@ -73,11 +111,14 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|data|types|mappings|namespace, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|data|types|mappings|namespace, :rows [file], :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
+		s.quit = true
 		return ShellOK, nil
+	case ":rows":
+		return s.rows(fields)
 	case ":show":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, data, types, mappings, namespace")
@@ -102,6 +143,36 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return ShellOK, nil
 	default:
 		return ShellError, fmt.Errorf("unknown shell command %q", fields[0])
+	}
+}
+
+func (s *Shell) rows(fields []string) (ShellExit, error) {
+	switch len(fields) {
+	case 1:
+		if len(s.Rows) == 0 {
+			fmt.Fprintln(s.Out, "no rows")
+			return ShellOK, nil
+		}
+		ids := make([]string, 0, len(s.Rows))
+		for id := range s.Rows {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			set := s.Rows[id]
+			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s\n", id, len(set.Rows), set.Coverage)
+		}
+		return ShellOK, nil
+	case 2:
+		loaded, err := LoadRowsFile(fields[1])
+		if err != nil {
+			return ShellError, err
+		}
+		s.Rows = loaded
+		fmt.Fprintf(s.Out, "loaded %d row set(s)\n", len(loaded))
+		return ShellOK, nil
+	default:
+		return ShellError, fmt.Errorf(":rows takes no argument or one rows file")
 	}
 }
 
