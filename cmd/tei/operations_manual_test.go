@@ -252,6 +252,15 @@ func TestOperationsManualCommandReadsTheGovernanceWorkspace(t *testing.T) {
 	if envelope.Result.Governance == nil || len(envelope.Result.Governance.Decisions) != 3 {
 		t.Fatalf("governance block = %+v", envelope.Result.Governance)
 	}
+	context := envelope.Result.Context
+	if context.Governance == nil || context.ManualRevision != envelope.Result.Reading.Revision ||
+		context.Governance.WorldFingerprint != envelope.Result.Governance.WorldFingerprint ||
+		context.Governance.SourceIndexFingerprint != envelope.Result.Governance.SourceIndexFingerprint ||
+		context.Governance.ModelRevision != envelope.Result.Governance.ModelRevision ||
+		string(context.GovernanceVersionCoverage) != "complete" ||
+		string(envelope.Result.Consistency.GovernanceVersionCoverage) != "complete" {
+		t.Fatalf("context lost the governance read identity: %+v", context.Governance)
+	}
 	want := map[string]bool{
 		"governance-decision-gap|governance.regulation_applies":      false,
 		"unresolved-decision|governance.exception_covers":            false,
