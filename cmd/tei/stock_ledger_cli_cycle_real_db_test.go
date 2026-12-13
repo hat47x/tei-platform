@@ -37,7 +37,9 @@ import (
 //  4. generate: `target -build` lowers the rules and builds the application.
 //  5. run: the generated binary's `-serve` answers over HTTP from the same DB.
 //  6. change + regenerate: a new rule is authored, `validate` and `view` accept
-//     it, and the regenerated application answers the new rule too.
+//     it, and the regenerated application answers the new rule too. A declared
+//     comparison Operator then adds an at-most rule, whose two values and
+//     answer the screen must carry as well.
 //  7. the Query Source, not just the rules: changing the declared reader SQL
 //     changes the generated reader and the row order the application serves.
 //
@@ -402,6 +404,107 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	secondServer.stop()
 
+	// A business comparison, not only a sign rule: the reserved quantity is at
+	// most the stock on hand. The operator and the implementation selection are
+	// authored in the copy, as a user adds a declared Operator; the generated
+	// screen must then answer the comparison beside the two values it reads.
+	if err := writeFile(filepath.Join(workspace, "semantic", "stock", "at-most-rules.tei.md"), atMostRuleDocument); err != nil {
+		t.Fatalf("cannot author the comparison rule: %v", err)
+	}
+	manifestPath := filepath.Join(workspace, "tei.workspace.yaml")
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("cannot read the Workspace manifest: %v", err)
+	}
+	if !strings.Contains(string(manifest), "use: tei.number.non-negative") {
+		t.Fatalf("the Workspace manifest does not carry the implementation list this step extends:\n%s", manifest)
+	}
+	if err := writeFile(manifestPath, string(manifest)+"  - operator: stock.at_most_on_hand\n    use: tei.number.at-most\n"); err != nil {
+		t.Fatalf("cannot select the at-most implementation: %v", err)
+	}
+	atMostApplication, err := os.ReadFile(applicationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atMostRegistered := strings.Replace(string(atMostApplication),
+		"    uses validation stock.stock_item.reserved_non_negative\n",
+		"    uses validation stock.stock_item.reserved_non_negative\n    uses validation stock.stock_item.reserved_at_most_on_hand\n", 1)
+	if atMostRegistered == string(atMostApplication) {
+		t.Fatal("the Application did not carry the registration point the comparison rule adds to")
+	}
+	if err := writeFile(applicationPath, atMostRegistered); err != nil {
+		t.Fatalf("cannot register the comparison rule: %v", err)
+	}
+
+	validatedAtMost := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace)
+	if validatedAtMost.code != 0 {
+		t.Fatalf("the Workspace with the comparison rule did not validate: code=%d stdout=%s stderr=%s", validatedAtMost.code, validatedAtMost.stdout, validatedAtMost.stderr)
+	}
+	viewAtMost := runCLIWithEnv(t, cli, nil,
+		"view", "-workspace", workspace,
+		"-application", "stock_ledger",
+		"-pattern", "stock_ledger.warehouse_stock",
+		"-environment", "development",
+		"-input", "warehouse_id=1", "-format", "json",
+	)
+	if viewAtMost.code != 0 {
+		t.Fatalf("view with the comparison rule failed: code=%d stdout=%s stderr=%s", viewAtMost.code, viewAtMost.stdout, viewAtMost.stderr)
+	}
+	atMostReport := decodeView(t, viewAtMost.stdout)
+	// reserved <= on_hand, from the Seed and the test-input change: 20<=120,
+	// -5<=0, 0<=-15 (the last one is the counterexample).
+	wantAtMost := map[string]string{"11": "satisfied", "12": "satisfied", "13": "not-satisfied"}
+	for key, answer := range wantAtMost {
+		if got := atMostReport.Result.PerRow[key]["stock.stock_item.reserved_at_most_on_hand"]; got != answer {
+			t.Fatalf("stock item %s reserved_at_most_on_hand=%q, expected %q", key, got, answer)
+		}
+	}
+
+	atMost := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "at-most"), "example.com/stockcycle",
+		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_non_negative",
+		"stock.stock_item.reserved_at_most_on_hand")
+	atMostServer := startGeneratedServer(t, atMost.binary, dsn)
+	atMostAnswers := decodeReadAnswers(t, atMostServer.get(t, "/read?warehouse_id=1"))
+	wantAtMostAnswers := []map[string]string{
+		{
+			"stock.stock_item.on_hand_non_negative":     "satisfied",
+			"stock.stock_item.reserved_non_negative":    "satisfied",
+			"stock.stock_item.reserved_at_most_on_hand": "satisfied",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":     "satisfied",
+			"stock.stock_item.reserved_non_negative":    "not-satisfied",
+			"stock.stock_item.reserved_at_most_on_hand": "satisfied",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":     "not-satisfied",
+			"stock.stock_item.reserved_non_negative":    "satisfied",
+			"stock.stock_item.reserved_at_most_on_hand": "not-satisfied",
+		},
+	}
+	if !reflect.DeepEqual(atMostAnswers, wantAtMostAnswers) {
+		t.Fatalf("the comparison rule's answers are %v, hand-written %v", atMostAnswers, wantAtMostAnswers)
+	}
+	atMostHeaders, atMostRows := screenTable(t, atMostServer.get(t, "/?warehouse_id=1"))
+	if !reflect.DeepEqual(atMostHeaders, []string{
+		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_at_most_on_hand",
+		"stock.stock_item.reserved_non_negative",
+	}) {
+		t.Fatalf("the comparison screen's columns are %v", atMostHeaders)
+	}
+	// Both sides of the comparison are printed as values: row 3 shows the
+	// counterexample (0 is not at most -15) in the comparison rule's own cell.
+	// The rule columns follow the generation's rule order (sorted by ID).
+	if !reflect.DeepEqual(atMostRows, [][]string{
+		{"1", "120", "20", "satisfied", "satisfied", "satisfied"},
+		{"2", "0", "-5", "satisfied", "satisfied", "not-satisfied"},
+		{"3", "-15", "0", "not-satisfied", "not-satisfied", "satisfied"},
+	}) {
+		t.Fatalf("the comparison screen's rows are %v", atMostRows)
+	}
+	atMostServer.stop()
+
 	// The loop's generate stage depends on the Query Source, not only on the
 	// rules: changing one declared Query realization must change the generated
 	// reader and the rows the served application reads.
@@ -506,6 +609,31 @@ rule stock.stock_item.reserved_non_negative:
 | 20 | satisfied |
 | 0 | satisfied |
 | -5 | not-satisfied |
+`
+
+// atMostRuleDocument is the declared Operator and the comparison rule the
+// acceptance adds after the two sign rules. The example uses the attribute
+// item names the record carries, and states the counterexample the Seed has.
+const atMostRuleDocument = `# The reserved quantity is at most the stock on hand
+
+## Rule
+
+` + "```tei" + `
+namespace stock
+
+operator stock.at_most_on_hand:
+  takes value: number
+  takes limit: number
+
+rule stock.stock_item.reserved_at_most_on_hand:
+  stock.stock_item.reserved is stock.at_most_on_hand limit: stock.stock_item.on_hand
+` + "```" + `
+
+<!-- tei: example of stock.stock_item -->
+| reserved | onHand | stock.stock_item.reserved_at_most_on_hand |
+| --- | --- | --- |
+| 20 | 120 | satisfied |
+| 0 | -15 | not-satisfied |
 `
 
 // generatedTarget is what a `tei target -build` produced for this run.
