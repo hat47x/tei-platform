@@ -83,6 +83,34 @@ data Profile
 	}
 }
 
+func TestShellCheckRowsScopesToOneData(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows := demoRows(t)
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if code, err := sh.Execute(":check-rows"); err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "ok rows sets=1") {
+		t.Fatalf("out = %s", out.String())
+	}
+	out.Reset()
+	if code, err := sh.Execute(":check-rows sales.order_line"); err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "ok rows data=sales.order_line") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestShellCheckRowsRefusesAnUnloadedData(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	sh := &Shell{Workspace: w, Out: &bytes.Buffer{}, Rows: Rows{}}
+	if _, err := sh.Execute(":check-rows sales.order_line"); err == nil {
+		t.Fatalf("err = nil")
+	}
+}
+
 func TestShellCheckRows(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows := demoRows(t)
