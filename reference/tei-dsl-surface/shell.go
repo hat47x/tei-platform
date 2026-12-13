@@ -114,6 +114,7 @@ var shellHelpCommands = []string{
 	":check-rows [data]",
 	":rows [file]",
 	":rows-csv <data> <file> [coverage]",
+	":rows-absent <data>",
 	":load <file>",
 	":decide <rule> [rows-file]",
 	":decide-many <rule>...",
@@ -145,6 +146,8 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return s.rows(fields)
 	case ":rows-csv":
 		return s.rowsCSV(fields)
+	case ":rows-absent":
+		return s.rowsAbsent(fields)
 	case ":load":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":load takes one source file")
@@ -396,6 +399,29 @@ func (s *Shell) load(path string) (ShellExit, error) {
 	return ShellOK, nil
 }
 
+// rowsAbsent lists, for one loaded Data, which attributes each row holds no
+// value for. The list is input description: it does not decide a rule.
+func (s *Shell) rowsAbsent(fields []string) (ShellExit, error) {
+	if len(fields) != 2 {
+		return ShellError, fmt.Errorf(":rows-absent takes one data id")
+	}
+	set, ok := s.Rows[fields[1]]
+	if !ok {
+		return ShellError, fmt.Errorf("no rows are loaded for %s", fields[1])
+	}
+	for i, row := range set.Rows {
+		var absent []string
+		for attr, value := range row {
+			if value.IsAbsent() {
+				absent = append(absent, attr)
+			}
+		}
+		sort.Strings(absent)
+		fmt.Fprintf(s.Out, "row %d absent=%s\n", i+1, strings.Join(absent, ","))
+	}
+	return ShellOK, nil
+}
+
 func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
 	if len(fields) != 3 && len(fields) != 4 {
 		return ShellError, fmt.Errorf(":rows-csv takes a data id, a CSV file and an optional coverage")
@@ -634,8 +660,18 @@ func (s *Shell) why(ruleID string) (ShellExit, error) {
 	if selected, exists := s.Workspace.Implementations[rd.OperatorID]; exists && rd.OperatorID != "" {
 		impl = selected
 	}
-	fmt.Fprintf(s.Out, "rule %s kind=%s subject=%s attribute=%s operator=%s implementation=%s relation=%s scope=%s group-by=%s compared=%s if-present=%t\n",
-		rd.Rule.ID, rd.Rule.Kind, rd.Subject, rd.Attribute, rd.OperatorID, impl, rd.RelationID, rd.ScopeRelation, rd.GroupBy, rd.Compared, rd.IfPresent)
+	reason := ""
+	if rd.OperatorID != "" {
+		if op, ok := s.Workspace.Operators[rd.OperatorID]; ok {
+			reason = operatorRowsReason(op)
+		}
+	}
+	extra := ""
+	if reason != "" {
+		extra = " rows-reason=" + reason
+	}
+	fmt.Fprintf(s.Out, "rule %s kind=%s subject=%s attribute=%s operator=%s implementation=%s relation=%s scope=%s group-by=%s compared=%s if-present=%t%s\n",
+		rd.Rule.ID, rd.Rule.Kind, rd.Subject, rd.Attribute, rd.OperatorID, impl, rd.RelationID, rd.ScopeRelation, rd.GroupBy, rd.Compared, rd.IfPresent, extra)
 	for _, in := range rd.Inputs {
 		value := in.Ref
 		if in.Constant != nil {

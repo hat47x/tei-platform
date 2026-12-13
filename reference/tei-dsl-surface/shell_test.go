@@ -203,6 +203,93 @@ func TestShellShowsOperatorRowsReason(t *testing.T) {
 	}
 }
 
+func TestShellRowsAbsentListsEachRow(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows-absent sales.order_line"); err != nil {
+		t.Fatalf("rows-absent: %v", err)
+	}
+	if !strings.Contains(out.String(), "row 3 absent=sales.order_line.unit_price") {
+		t.Fatalf("absent row missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "row 1 absent=") {
+		t.Fatalf("empty absent row missing:\n%s", out.String())
+	}
+	if _, err := sh.Execute(":rows-absent sales.nothing"); err == nil {
+		t.Fatalf("unknown data accepted")
+	}
+}
+
+func TestShellWhyShowsRowsReason(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":why sales.order_line.quantities_at_most"); err != nil {
+		t.Fatalf("why: %v", err)
+	}
+	if !strings.Contains(out.String(), "rows-reason=refutes-on-some-rows") {
+		t.Fatalf("why rows-reason missing:\n%s", out.String())
+	}
+}
+
+// Types are listed in declaration order, not sorted by id: the order is part
+// of what the source says, and a display that reordered it would hide it.
+func TestShellShowsTypesInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+type Zebra from std.text
+type Alpha from std.integer
+type Middle from std.boolean
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show types"); err != nil {
+		t.Fatalf("show types: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "type sales.zebra")
+	alpha := strings.Index(text, "type sales.alpha")
+	middle := strings.Index(text, "type sales.middle")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(zebra < alpha && alpha < middle) {
+		t.Fatalf("type order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
+// Data are listed in declaration order, like Type. The order is part of what
+// the source says.
+func TestShellShowsDataInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Zebra
+  attribute z std.text
+data Alpha
+  attribute a std.text
+data Middle
+  attribute m std.text
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "data sales.zebra")
+	alpha := strings.Index(text, "data sales.alpha")
+	middle := strings.Index(text, "data sales.middle")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(zebra < alpha && alpha < middle) {
+		t.Fatalf("data order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
