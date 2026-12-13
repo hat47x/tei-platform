@@ -243,6 +243,8 @@ tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 
   `tei dsl`はテキストの観測路である。`tei dsl -h` はコマンド自身のusageを出す。
 - 受理・Grant・Provider・Artifact・Stage1→Stage2へは接続しない。Referenceの候補を
   観測する入口であり、Owner判断（#1251/#6105）を先取りしない。
+- catalogue掲載可否・`.dsl`の製品Source化・`per`運搬・Data表拡張の選択肢と受入条件は
+  [判断材料](../../plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)に整理した。
 
 ## Data item table（`tei: data`）の読取
 
