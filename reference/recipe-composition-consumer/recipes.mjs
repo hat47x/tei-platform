@@ -207,6 +207,17 @@ export function projectRecipes(envelope) {
   // grouped them; this reads and checks the grouping rather than forming a
   // second one.
   const envelopeApplication = result.application ?? "";
+  // The report names the scope it answered: an empty application means the whole
+  // Workspace and a named application means the filtered read. The report also
+  // counts the Applications it covers, so a consumer that shows one number per
+  // application cannot read the count out of a different scope. The summary block
+  // is optional in the wire format (the consumer recomputes the counts), so the
+  // scope is read from the report's own fields and refused when it is absent.
+  if (!Number.isInteger(result.summary?.applications) || result.summary.applications < 0) {
+    fail("result.summary.applications must be a non-negative integer; " +
+      "a report that hides its scope cannot be read as a scope");
+  }
+  const summaryApplications = result.summary.applications;
   const proposals = requireArray(result.proposals ?? [], "result.proposals").map((entry, i) => {
     const where = "result.proposals[" + i + "]";
     if (!isObject(entry)) fail(where + " must be an object");
@@ -298,6 +309,8 @@ export function projectRecipes(envelope) {
     // What a designer acts on: the distinct declarations to write.
     proposals,
     summary: {
+      // The scope the report answered: how many Applications it covers.
+      applications: summaryApplications,
       compositions: compositions.length,
       usable: compositions.filter(c => c.state === "usable").length,
       unreached: unreached.length,

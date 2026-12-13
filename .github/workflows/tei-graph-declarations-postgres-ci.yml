@@ -14,6 +14,17 @@ on:
       - 'tools/internal/postgresdb/**'
       - 'go.mod'
       - 'go.sum'
+  # main への直接 push からもこの job を走らせる。実 DB の宣言読みは repository-health
+  # の go test ./... には載せず（DSN が要るため）、別 job で確認する。push では
+  # Pull Request の head.sha が無いため checkout は github.sha を使う。
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tei-graph-declarations-postgres-ci.yml'
+      - 'tools/reference-graph-declarations/**'
+      - 'tools/internal/postgresdb/**'
+      - 'go.mod'
+      - 'go.sum'
 
 permissions:
   contents: read

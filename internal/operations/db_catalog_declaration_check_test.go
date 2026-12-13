@@ -150,6 +150,9 @@ func TestStructuredCatalogOutputNames(t *testing.T) {
 		reason  string
 	}{
 		{"named outputs", []string{"customer_id", "customer name"}, DBCatalogCheckCurrent, "not a body or type match"},
+		{"reordered outputs", []string{"customer name", "customer_id"}, DBCatalogCheckCurrent, "not a body or type match"},
+		{"unmapped outputs", []string{"customer_id", "customer name", "audit"}, DBCatalogCheckResultColumnUnmapped, "audit"},
+		{"unnamed and extra outputs", []string{"customer_id", "customer name", "", "audit"}, DBCatalogCheckCurrent, "not fully checked"},
 		{"renamed output", []string{"customer_id", "other_name"}, DBCatalogCheckResultColumnMissing, "customer name"},
 		{"unnamed output", []string{"customer_id", ""}, DBCatalogCheckCurrent, "not fully checked"},
 	} {
@@ -161,6 +164,50 @@ func TestStructuredCatalogOutputNames(t *testing.T) {
 				t.Fatalf("output check = %#v, want %s / %s", check, tc.want, tc.reason)
 			}
 		})
+	}
+}
+
+func TestCatalogCompositeResultColumns(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		columns []string
+		outputs []string
+		want    string
+		reason  string
+	}{
+		{"direct named composite", []string{"customer_id", "customer name"}, nil, DBCatalogCheckCurrent, "composite result columns"},
+		{"reordered composite", []string{"customer name", "customer_id"}, nil, DBCatalogCheckCurrent, "composite result columns"},
+		{"unmapped composite column", []string{"customer_id", "customer name", "audit"}, nil, DBCatalogCheckResultColumnUnmapped, "audit"},
+		{"composite takes precedence over OUT wrapper", []string{"customer_id", "customer name"}, []string{"wrapper"}, DBCatalogCheckCurrent, "composite result columns"},
+		{"renamed column", []string{"customer_id", "other_name"}, nil, DBCatalogCheckResultColumnMissing, "customer name"},
+		{"case sensitive", []string{"customer_id", "Customer name"}, nil, DBCatalogCheckResultColumnMissing, "customer name"},
+		{"observed empty composite", []string{}, nil, DBCatalogCheckResultColumnMissing, "customer_id"},
+		{"unknown dynamic record", nil, nil, DBCatalogCheckCurrent, "was not checked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := DBCatalogDeclarationCheck{DeclaredResultColumns: []string{"customer_id", "customer name"}}
+			routine := DBCatalogRoutine{
+				Kind:                   "function",
+				ReturnsRowset:          true,
+				Result:                 "SETOF record",
+				OutputNames:            tc.outputs,
+				CompositeResultColumns: tc.columns,
+			}
+			setDBCatalogDeclarationStatus(&check, routine, realization.DBExecutionFormDatabaseFunction)
+			if check.Status != tc.want || !strings.Contains(strings.Join(check.Reasons, " "), tc.reason) {
+				t.Fatalf("composite output check = %#v, want %s / %s", check, tc.want, tc.reason)
+			}
+		})
+	}
+}
+
+func TestCatalogStructuredResultRenameReportsBothDirections(t *testing.T) {
+	check := DBCatalogDeclarationCheck{DeclaredResultColumns: []string{"customer_id", "name"}}
+	routine := DBCatalogRoutine{Kind: "function", ReturnsRowset: true, OutputNames: []string{"customer_id", "renamed"}}
+	setDBCatalogDeclarationStatus(&check, routine, realization.DBExecutionFormDatabaseFunction)
+	if check.Status != DBCatalogCheckResultColumnMissing || len(check.Reasons) != 2 ||
+		!strings.Contains(check.Reasons[0], "name") || !strings.Contains(check.Reasons[1], "renamed") {
+		t.Fatalf("rename did not expose both directions: %#v", check)
 	}
 }
 

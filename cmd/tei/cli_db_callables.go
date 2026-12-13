@@ -35,6 +35,8 @@ type dbCallableAsset struct {
 	ReturnsRowset  bool                                `json:"returnsRowset"`
 	InputSignature *operations.DBCatalogInputSignature `json:"inputSignature,omitempty"`
 	OutputNames    []string                            `json:"outputNames,omitempty"`
+	// Nil is unobserved; an empty array is an observed zero-column composite.
+	CompositeResultColumns []string `json:"compositeResultColumns"`
 	// DeclarableForm is the realization form a declaration would use. A
 	// procedure is declarable as the stored-procedure form, which this binary
 	// reports as declared and does not execute.
@@ -105,17 +107,19 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 		asset := newDBCallableAsset(row.Schema, row.Name, row.Kind, row.Arguments, row.Result, row.Volatility, row.ReturnsRowset)
 		asset.InputSignature = signature
 		asset.OutputNames = row.OutputNames
+		asset.CompositeResultColumns = row.CompositeResultColumns
 		assets = append(assets, asset)
 		routines = append(routines, operations.DBCatalogRoutine{
-			Schema:         row.Schema,
-			Name:           row.Name,
-			Kind:           callableKindName(row.Kind),
-			Arguments:      row.Arguments,
-			Result:         row.Result,
-			Volatility:     volatilityName(row.Volatility),
-			ReturnsRowset:  row.ReturnsRowset,
-			InputSignature: signature,
-			OutputNames:    row.OutputNames,
+			Schema:                 row.Schema,
+			Name:                   row.Name,
+			Kind:                   callableKindName(row.Kind),
+			Arguments:              row.Arguments,
+			Result:                 row.Result,
+			Volatility:             volatilityName(row.Volatility),
+			ReturnsRowset:          row.ReturnsRowset,
+			InputSignature:         signature,
+			OutputNames:            row.OutputNames,
+			CompositeResultColumns: row.CompositeResultColumns,
 		})
 	}
 
@@ -151,6 +155,7 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 			"declaration-checks-compare-catalog-facts-with-the-declared-names-and-parameter-names; they are not a body, type or semantics match",
 			"structured-input-signatures-check-required-input-coverage-not-type-resolution-or-variadic-invocation",
 			"structured-output-names-describe-catalog-out-inout-and-table-parameters-not-contract-type-compatibility",
+			"composite-result-columns-observe-direct-named-composite-rowsets-not-dynamic-records-or-contract-type-compatibility",
 			"a-schema-filter-limits-observation-not-name-resolution; excluded-schemas-are-not-proven-absent",
 			"a-current-check-does-not-prove-the-Contract-Query-semantics-or-the-object-revision; execution still goes through db-call/db-measure with their own limits",
 		},
