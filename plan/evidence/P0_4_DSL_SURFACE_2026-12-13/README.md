@@ -43,7 +43,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は119件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は121件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -70,7 +70,8 @@ go test ./reference/tei-dsl-surface/... -count=1
 - 構造マクロ: data＋operator＋ruleを一つのマクロから生成し、明示宣言と同じcanonical候補・
   呼び出し位置継承を確認（`TestMacroGeneratesMultipleDeclarationKinds`）。
 - 行スコープ: every/anyの量化、部分読みの反例・witness確定、未読列のUndecided、
-  空関係のfold identity、定数束縛拒否。
+  空関係のfold identity、定数束縛（全行へ同じ値）、`per <relation>`の必須化、
+  subject宣言/後続割当ての`absent as`の区別。
 - 集約: `sum_at_most`の`absent as zero`（写像なしはundecided）と`count_at_most`の
   下限としての部分読み、全行同一limitの要求（`E_OPERATION`）。
 - 追加集約: `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most`の
@@ -138,9 +139,10 @@ Fence外の例示表が宣言へ漏れないこと、`tei` regionの無いMarkdo
 `expected.scopes.json` の3行集合（complete／complete-ok／partial）で、every/anyの量化、
 部分読みの反例確定・witness確定、未読列のUndecidedを照合する。空関係はfoldのidentity
 （every＝satisfied、some＝not-satisfied）に従い、`TestRowScopedEmptyRelationUsesTheFoldIdentity`
-が固定する。行スコープ入力への定数束縛は `E_SCOPE_BINDING` で拒否する
-（`TestRowScopedOperatorRefusesAConstantBinding`）。ReaderはUTF-8 BOMを無視する
-（`TestReadIgnoresUTF8BOM`）。
+が固定する。行スコープ規則は`per <relation>`を必須とし（`TestRowScopedRuleWithoutScopeIsRefused`）、
+定数束縛は全行に同じ値を書く（`TestRowScopedOperatorAcceptsAConstantBinding`）。`absent as`は
+subjectでは宣言、後続入力では規則の割当てに書く（`TestRowScopedAbsentMappingBelongsToTheInput`）。
+ReaderはUTF-8 BOMを無視する（`TestReadIgnoresUTF8BOM`）。
 
 集約とグループ化: `sum_at_most`／`count_at_most` は `absent as zero` の明示写像だけを0として数え、
 写像のない欠落はundecided。`for each <attribute>` と `group-by` の2表記は同じ宣言へloweringされ
