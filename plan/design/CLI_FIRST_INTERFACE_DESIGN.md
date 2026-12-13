@@ -81,9 +81,9 @@ go run ./cmd/tei validate -workspace reference/workspace -json
 | C1 | `inspect`／`trace`／`diff` を整理 | Canonical、Source Index、三視点の既存Projection | LLMが対象を絞り、根拠へ戻れる |
 | C2 | 変更候補と`preview` | 既存Shared Acceptance／設計Workspace | 仮説、候補、受理済みの区別 |
 | C3 | 制約付き変更と安全な業務Action | Application Driver、Permission、Runtime Authority | stale revision拒否、権限拒否、外部作用の再実行防止 |
-| C4（生成） | `target` でWorkspaceの規則をGoのアプリへ下げ、`-build` で依存閉包を記録する | Target Generator、goemit、inputrecord、buildclosure、publish（[#7260](https://github.com/hat47x/tei-platform/pull/7260)、[#7241](https://github.com/hat47x/tei-platform/pull/7241)） | 入力記録が読んだものを名指す、差分が前回世代を説明する、人手編集を置換の同意なしに上書きしない |
+| C4（生成） | `target` でWorkspaceの規則をGoのアプリへ下げ、選んだ Contract Query の SQL reader と規則の答えを出す画面を埋め込み、`-build` で依存閉包を記録する | Target Generator、goemit、inputrecord、buildclosure、publish（[#7260](https://github.com/hat47x/tei-platform/pull/7260)、[#7241](https://github.com/hat47x/tei-platform/pull/7241)） | 入力記録が読んだものを名指す、差分が前回世代を説明する、人手編集を置換の同意なしに上書きしない、生成物がTEIをimportしない |
 | C5（移行） | `plan-migration` の計画を `migration-apply` で実PostgreSQLへ適用する | `migration.Plan`／`ApplyPostgresWithFreshObservation`、postgres.Provider（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | -confirm と計画の database が一致する、適用直前の再観測が計画の文と一致しなければ一文も実行しない、DROPを含む計画は明示同意が要る |
-| C6（実行） | 生成アプリを `-serve` で開発サーバとして起動し、1レコードずつHTTPで問い合わせる | targetgenの呼出側、`net/http`（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | コマンドラインと同じ `evaluate` が答える、値なしはundecidedに留まる、公開interfaceへ出す想定でないことを結果が言う |
+| C6（実行） | 生成アプリを `-serve` で開発サーバとして起動し、埋め込んだ宣言SQLで実DBの行を読み、`/read` と画面で1行ずつ答える | targetgenの呼出側、`net/http`（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | コマンドラインと同じ `evaluate` が答える、値なしはundecidedに留まる、画面の列・行・答えが生成時の規則と一致する、公開interfaceへ出す想定でないことを結果が言う |
 | W0（設計） | Web APIと画面のAdapter契約 | Web構成キット、Authentication、Driver | CLI固有のargv／exitを持ち込まない |
 | D0（設計） | デスクトップIPC／ローカルWorkspace入口 | Wails/WebView候補、Go service | Host権限と業務権限を混同しない |
 
@@ -309,9 +309,18 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 実ビルドと実HTTP（`-serve`）で別途通しており、`reference/workspace` の
 小数規則と整数規則がそれぞれの型で下がることを確認している。
 
-**この実測が示さないこと。** 実PostgreSQLの行を**生成アプリが直接読む**
-経路はまだ無い。`view` が読むのは既存の Application Driver 経路であり、
-生成アプリは HTTP の本文で1レコードずつ受け取る。両者を繋ぐのは別の変更で
-ある。また、実Chromeでの表示はこの実測に含まない。
+**この実測が示さないこと（2026-12-07時点）。** 実PostgreSQLの行を**生成アプリが直接読む**
+経路は当時まだ無かった。`view` が読むのは既存の Application Driver 経路であり、
+生成アプリは HTTP の本文で1レコードずつ受け取っていた。実Chromeでの表示も含まない。
+
+**C4・C6の実装後の現在地。** 生成アプリは、選んだ Contract Query の SQL readerを
+埋め込み、`-serve` の `/read` と画面の両方で同じ `openReader`・`readRows`・`evaluate`
+を通して実DBの行に答える。C6の表の「確認すること」はこの動作を対象にする。
+第二の業務アプリ（`examples/stock-ledger`）で、設計、`validate`、`db-introspect`＋
+`plan-migration`＋`migration-apply`、`view`、`target -build`、生成バイナリの `-serve`
+をCLIだけで順に通し、その後規則を一つ足して再生成する受入が
+`TestStockLedgerSixStageCycleThroughTheProductCLI`（[`cmd/tei/stock_ledger_cli_cycle_real_db_test.go`](../../cmd/tei/stock_ledger_cli_cycle_real_db_test.go)）
+にあり、実PostgreSQLで毎回走る。実Chromeでの表示、本番配備、Ownerの業務意味受理は
+この受入にも含まない。
 
 2026-12-05 の #7153 判断2 で、第一Web Target の起動時の受理照合（`SOURCE_ACCEPTANCE_READER_REQUIRED`）と `-host-acceptance-store`・`-diagnostic-unaccepted-source` は撤去した。実Chromeの経路はこの境界で止まらない。実DBへの書込みフラグ（判断2の4点目。環境変数名は #7160 判断3 待ち）と、Evidenceの既存欄で開発サーバーの実行と見分ける仕組みは未実装で、出荷CLIの受注確定は合成状態にだけ書く。この経路を実Chromeで確かめることは、まだしていない。

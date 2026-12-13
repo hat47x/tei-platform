@@ -1,0 +1,804 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// TestStockLedgerSixStageCycleThroughTheProductCLI runs the six stages of the
+// SIer loop from issue #7154 on a second, independent business application
+// (examples/stock-ledger), using only the shipped `tei` command and a real,
+// disposable PostgreSQL database:
+//
+//  1. design: the Workspace copy is authored for this run (the model already
+//     declares the business; this run adds a rule and a migration declaration).
+//  2. inspect: `validate` accepts the copy and `view` reads the declared rows.
+//  3. migrate: `db-introspect` + `plan-migration -write-version` write the
+//     migration declaration, and `migration-apply` applies it to an empty DB.
+//  4. generate: `target -build` lowers the rules and builds the application.
+//  5. run: the generated binary's `-serve` answers over HTTP from the same DB.
+//  6. change + regenerate: a new rule is authored, `validate` and `view` accept
+//     it, and the regenerated application answers the new rule too.
+//
+// The expected answers are hand-written from testdata/stock-ledger/seed.sql and
+// the rule meanings; they are never copied out of a CLI result. A missing DSN
+// skips the test and the skip is not a pass. The database name must be
+// confirmed as disposable before any statement runs.
+func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
+	const databaseName = "tei_stock_ledger_e2e"
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; the stock ledger CLI cycle was not run")
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+
+	reset := func() error {
+		for _, object := range []string{
+			"public.stock_reservations", "public.stock_counts",
+			"public.stock_movements", "public.stock_items", "public.stock_warehouses",
+			"public.tei_migration_history",
+		} {
+			if _, err := db.Exec("drop table if exists " + object + " cascade"); err != nil {
+				return fmt.Errorf("reset %s: %w", object, err)
+			}
+		}
+		// The migration plan is built from the observed database. Any remaining
+		// user table would enter the plan and could turn a statement into a
+		// DROP, so the empty starting schema is required before plan-migration.
+		var tables int
+		if err := db.QueryRow("select count(*) from information_schema.tables where table_schema = 'public'").Scan(&tables); err != nil {
+			return fmt.Errorf("confirm the empty starting schema: %w", err)
+		}
+		if tables != 0 {
+			return fmt.Errorf("the disposable database is not empty: %d tables remain in public", tables)
+		}
+		return nil
+	}
+	if err := reset(); err != nil {
+		t.Fatalf("cannot prepare the disposable database: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := reset(); err != nil {
+			t.Errorf("cannot clean the disposable database: %v", err)
+		}
+	})
+
+	repository := filepath.Join("..", "..")
+	fixtures := filepath.Join(repository, "testdata", "stock-ledger")
+	cli := buildCLIForLifecycle(t)
+
+	// Stage 1 (design): only the copy may be edited. The repository's example
+	// Workspace is never modified, so the CI worktree stays clean.
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := copyTree(filepath.Join(repository, "examples", "stock-ledger"), workspace); err != nil {
+		t.Fatalf("cannot copy the stock ledger Workspace: %v", err)
+	}
+	if err := writeFile(filepath.Join(workspace, "environments", "development", "environment.tei"),
+		environmentWithMigrationCredential); err != nil {
+		t.Fatalf("cannot declare the migration credential resource: %v", err)
+	}
+
+	t.Run("inspect accepts the authored Workspace", func(t *testing.T) {
+		validated := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace)
+		if validated.code != 0 {
+			t.Fatalf("validate failed: code=%d stdout=%s stderr=%s", validated.code, validated.stdout, validated.stderr)
+		}
+		if !strings.Contains(validated.stdout, "ok") {
+			t.Fatalf("validate did not report ok: %s%s", validated.stdout, validated.stderr)
+		}
+	})
+
+	t.Run("migrate creates the schema from the declared migration", func(t *testing.T) {
+		version := "20261213_001"
+		observed := filepath.Join(t.TempDir(), "observed.json")
+		// The connection string is handed to the child in the environment where
+		// the provider resolves the password, so it never appears on the
+		// command line or in this test's failure output.
+		argvDSN, passwordEnv := connectionWithoutPassword(t, dsn)
+		introspected := runCLIWithEnv(t, cli, passwordEnv,
+			"db-introspect", "-provider", "postgres", "-dsn", argvDSN,
+			"-database", "stock_core", "-snapshot-out", observed,
+		)
+		if introspected.code != 0 {
+			t.Fatalf("db-introspect failed: code=%d stdout=%s stderr=%s", introspected.code, introspected.stdout, introspected.stderr)
+		}
+		planned := runCLIWithEnv(t, cli, nil,
+			"plan-migration", "-workspace", workspace,
+			"-database", "stock_core", "-provider", "postgres",
+			"-actual", observed, "-version", version, "-write-version",
+		)
+		if planned.code != 0 {
+			t.Fatalf("plan-migration failed: code=%d stdout=%s stderr=%s", planned.code, planned.stdout, planned.stderr)
+		}
+		declaration := filepath.Join(workspace, "databases", "stock-core", "migrations", version, "migration.tei")
+		if _, err := os.Stat(declaration); err != nil {
+			t.Fatalf("plan-migration -write-version wrote no migration declaration: %v", err)
+		}
+		// The plan from an empty observation is additive, but the provider
+		// classifies ALTER statements as destructive; the statement list is
+		// inspected before the ID is allowed, exactly as the command requires.
+		credential := []string{"TEI_DATABASE_CREDENTIAL=" + dsn}
+		dryRun := runCLIWithEnv(t, cli, credential,
+			"migration-apply", "-workspace", workspace,
+			"-version", version, "-instance", "stock_core.dev",
+			"-allow-destructive", version,
+		)
+		if dryRun.code != 0 {
+			t.Fatalf("the migration dry run failed: code=%d stdout=%s stderr=%s", dryRun.code, dryRun.stdout, dryRun.stderr)
+		}
+		var dryReport struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Statements []string `json:"statements"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(dryRun.stdout), &dryReport); err != nil {
+			t.Fatalf("the migration dry run did not answer JSON: %v (%s)", err, dryRun.stdout)
+		}
+		if !dryReport.OK || len(dryReport.Result.Statements) == 0 {
+			t.Fatalf("the migration dry run planned no statements: %s", dryRun.stdout)
+		}
+		// The test authorizes the statements before the ID is allowed: every
+		// planned statement must create or alter one of the five declared
+		// tables, and none may remove or overwrite data. The provider's own
+		// classification is coarser (it flags every ALTER), which is why the
+		// statement text is read here instead of trusted.
+		for _, statement := range dryReport.Result.Statements {
+			upper := strings.ToUpper(statement)
+			for _, forbidden := range []string{"DROP ", "TRUNCATE ", "DELETE ", "UPDATE "} {
+				if strings.Contains(upper, forbidden) {
+					t.Fatalf("the planned migration carries a statement that removes or overwrites data (%s):\n%s", strings.TrimSpace(forbidden), statement)
+				}
+			}
+			if !strings.Contains(upper, "CREATE TABLE") && !strings.Contains(upper, "ADD COLUMN") &&
+				!strings.Contains(upper, "ADD PRIMARY KEY") && !strings.Contains(upper, "ADD CONSTRAINT") {
+				t.Fatalf("the planned migration carries a statement outside the declared additive set:\n%s", statement)
+			}
+		}
+		// The dry run must not create anything: the tables the plan names are
+		// still absent when the apply has not run yet.
+		var created int
+		if err := db.QueryRow("select count(*) from information_schema.tables where table_schema = 'public' and table_name in ('stock_items','stock_warehouses','stock_movements','stock_counts','stock_reservations')").Scan(&created); err != nil {
+			t.Fatalf("cannot observe the database after the dry run: %v", err)
+		}
+		if created != 0 {
+			t.Fatalf("the dry run created %d of the five declared tables", created)
+		}
+		applied := runCLIWithEnv(t, cli, credential,
+			"migration-apply", "-workspace", workspace,
+			"-version", version, "-instance", "stock_core.dev",
+			"-allow-destructive", version, "-apply",
+		)
+		if applied.code != 0 {
+			t.Fatalf("migration-apply failed: code=%d stdout=%s stderr=%s", applied.code, applied.stdout, applied.stderr)
+		}
+		var appliedReport struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Applied bool `json:"applied"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(applied.stdout), &appliedReport); err != nil {
+			t.Fatalf("migration-apply did not answer JSON: %v (%s)", err, applied.stdout)
+		}
+		if !appliedReport.OK || !appliedReport.Result.Applied {
+			t.Fatalf("migration-apply did not apply the declaration: %s", applied.stdout)
+		}
+		// An independent observation of the database, not the command's report:
+		// the five declared tables exist and the history records the version.
+		var tables int
+		if err := db.QueryRow("select count(*) from information_schema.tables where table_schema = 'public' and table_name in ('stock_items','stock_warehouses','stock_movements','stock_counts','stock_reservations')").Scan(&tables); err != nil {
+			t.Fatalf("cannot observe the migrated schema: %v", err)
+		}
+		if tables != 5 {
+			t.Fatalf("the migrated schema has %d of the five declared tables", tables)
+		}
+		var history int
+		if err := db.QueryRow("select count(*) from public.tei_migration_history where id = $1", version).Scan(&history); err != nil {
+			t.Fatalf("cannot read the migration history: %v", err)
+		}
+		if history != 1 {
+			t.Fatalf("the migration history holds %d rows for %s", history, version)
+		}
+	})
+
+	// The Seed is the test's input, not the development path: it is inserted
+	// directly so the rows the rules read are the independently known ones.
+	seed, err := os.ReadFile(filepath.Join(fixtures, "seed.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(seed)); err != nil {
+		t.Fatalf("cannot seed the stock ledger: %v", err)
+	}
+
+	t.Run("inspect reads the declared rows from the migrated database", func(t *testing.T) {
+		view := runCLIWithEnv(t, cli, nil,
+			"view", "-workspace", workspace,
+			"-application", "stock_ledger",
+			"-pattern", "stock_ledger.warehouse_stock",
+			"-environment", "development",
+			"-input", "warehouse_id=1", "-format", "json",
+		)
+		if view.code != 0 {
+			t.Fatalf("view failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
+		}
+		report := decodeView(t, view.stdout)
+		if !report.OK || report.Result.Coverage != "complete" {
+			t.Fatalf("the read was not complete: %s", view.stdout)
+		}
+		if len(report.Result.Rows) != 3 {
+			t.Fatalf("warehouse 1 returned %d rows, the Seed holds 3", len(report.Result.Rows))
+		}
+		// Hand-written from the Seed: SKU-A 120, SKU-B 0, SKU-C -15 (ORDER BY sku).
+		want := map[string]string{"11": "satisfied", "12": "satisfied", "13": "not-satisfied"}
+		for key, answer := range want {
+			if got := report.Result.PerRow[key]["stock.stock_item.on_hand_non_negative"]; got != answer {
+				t.Fatalf("stock item %s on_hand_non_negative=%q, expected %q", key, got, answer)
+			}
+		}
+		// The Seed has one SKU per warehouse, so the relation-wide claim holds.
+		if got := report.Result.PerRelation["stock.warehouse.stock.sku_unique"]; got != "satisfied" {
+			t.Fatalf("sku_unique=%q, expected satisfied", got)
+		}
+	})
+
+	// Stage 4 (generate) and stage 5 (run): the generated binary, not a tools/
+	// executable, serves the same rows and answers.
+	first := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "first"), "example.com/stockcycle",
+		"stock.stock_item.on_hand_non_negative")
+	firstServer := startGeneratedServer(t, first.binary, dsn)
+	firstAnswers := decodeReadAnswers(t, firstServer.get(t, "/read?warehouse_id=1"))
+	// The hand-written expectation of the one lowered rule, in SKU order.
+	wantFirst := []map[string]string{
+		{"stock.stock_item.on_hand_non_negative": "satisfied"},
+		{"stock.stock_item.on_hand_non_negative": "satisfied"},
+		{"stock.stock_item.on_hand_non_negative": "not-satisfied"},
+	}
+	if !reflect.DeepEqual(firstAnswers, wantFirst) {
+		t.Fatalf("the generated answers are %v, hand-written %v", firstAnswers, wantFirst)
+	}
+	// The screen must show the row values and the answers in their own cells,
+	// not merely mention the rule: a swapped answer cell would pass a name-only
+	// check.
+	firstHeaders, firstRows := screenTable(t, firstServer.get(t, "/?warehouse_id=1"))
+	if !reflect.DeepEqual(firstHeaders, []string{
+		"row number", "stock.stock_item.on_hand", "stock.stock_item.on_hand_non_negative",
+	}) {
+		t.Fatalf("the first screen's columns are %v", firstHeaders)
+	}
+	if !reflect.DeepEqual(firstRows, [][]string{
+		{"1", "120", "satisfied"},
+		{"2", "0", "satisfied"},
+		{"3", "-15", "not-satisfied"},
+	}) {
+		t.Fatalf("the first screen's rows are %v", firstRows)
+	}
+	firstServer.stop()
+
+	// Stage 6 (change + regenerate): one rule is added to the copy, the
+	// Application registers it, and both `validate` and `view` accept it before
+	// the application is generated again.
+	if err := writeFile(filepath.Join(workspace, "semantic", "stock", "reserved-rules.tei.md"), reservedRuleDocument); err != nil {
+		t.Fatalf("cannot author the new rule: %v", err)
+	}
+	applicationPath := filepath.Join(workspace, "applications", "stock-ledger", "application.tei")
+	application, err := os.ReadFile(applicationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(application),
+		"    uses validation stock.stock_item.on_hand_non_negative\n",
+		"    uses validation stock.stock_item.on_hand_non_negative\n    uses validation stock.stock_item.reserved_non_negative\n", 1)
+	if updated == string(application) {
+		t.Fatal("the Application did not carry the registration point the change adds to")
+	}
+	if err := writeFile(applicationPath, updated); err != nil {
+		t.Fatalf("cannot register the new rule: %v", err)
+	}
+	// The added rule needs a counterexample: the Seed's reserved values are all
+	// non-negative. This is a test-input data change, separate from the design
+	// change above, so a rule implementation that always answers satisfied is
+	// caught at runtime.
+	if _, err := db.Exec("update public.stock_items set reserved = -5 where stock_item_id = 12"); err != nil {
+		t.Fatalf("cannot give the added rule a counterexample: %v", err)
+	}
+
+	validatedAfter := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace)
+	if validatedAfter.code != 0 {
+		t.Fatalf("the changed Workspace did not validate: code=%d stdout=%s stderr=%s", validatedAfter.code, validatedAfter.stdout, validatedAfter.stderr)
+	}
+	viewAfter := runCLIWithEnv(t, cli, nil,
+		"view", "-workspace", workspace,
+		"-application", "stock_ledger",
+		"-pattern", "stock_ledger.warehouse_stock",
+		"-environment", "development",
+		"-input", "warehouse_id=1", "-format", "json",
+	)
+	if viewAfter.code != 0 {
+		t.Fatalf("view after the change failed: code=%d stdout=%s stderr=%s", viewAfter.code, viewAfter.stdout, viewAfter.stderr)
+	}
+	afterReport := decodeView(t, viewAfter.stdout)
+	// Stock item 12 now holds reserved = -5, so the added rule is the only one
+	// whose answer changes for it; on_hand_non_negative keeps the first answer.
+	wantAfterReserved := map[string]string{"11": "satisfied", "12": "not-satisfied", "13": "satisfied"}
+	for key, answer := range wantAfterReserved {
+		if got := afterReport.Result.PerRow[key]["stock.stock_item.reserved_non_negative"]; got != answer {
+			t.Fatalf("stock item %s reserved_non_negative=%q, expected %q", key, got, answer)
+		}
+		if got := afterReport.Result.PerRow[key]["stock.stock_item.on_hand_non_negative"]; got != map[string]string{"11": "satisfied", "12": "satisfied", "13": "not-satisfied"}[key] {
+			t.Fatalf("stock item %s on_hand_non_negative changed with the added rule: %q", key, got)
+		}
+	}
+
+	second := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "second"), "example.com/stockcycle",
+		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_non_negative")
+	secondServer := startGeneratedServer(t, second.binary, dsn)
+	secondAnswers := decodeReadAnswers(t, secondServer.get(t, "/read?warehouse_id=1"))
+	wantSecond := []map[string]string{
+		{
+			"stock.stock_item.on_hand_non_negative":  "satisfied",
+			"stock.stock_item.reserved_non_negative": "satisfied",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":  "satisfied",
+			"stock.stock_item.reserved_non_negative": "not-satisfied",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":  "not-satisfied",
+			"stock.stock_item.reserved_non_negative": "satisfied",
+		},
+	}
+	if !reflect.DeepEqual(secondAnswers, wantSecond) {
+		t.Fatalf("the regenerated answers are %v, hand-written %v", secondAnswers, wantSecond)
+	}
+	secondHeaders, secondRows := screenTable(t, secondServer.get(t, "/?warehouse_id=1"))
+	if !reflect.DeepEqual(secondHeaders, []string{
+		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_non_negative",
+	}) {
+		t.Fatalf("the regenerated screen's columns are %v", secondHeaders)
+	}
+	// The regenerated screen must show every answer in its own rule's cell:
+	// row 2 carries the only not-satisfied answer, and it is the added rule's.
+	if !reflect.DeepEqual(secondRows, [][]string{
+		{"1", "120", "20", "satisfied", "satisfied"},
+		{"2", "0", "-5", "satisfied", "not-satisfied"},
+		{"3", "-15", "0", "not-satisfied", "satisfied"},
+	}) {
+		t.Fatalf("the regenerated screen's rows are %v", secondRows)
+	}
+	secondServer.stop()
+}
+
+// environmentWithMigrationCredential is the example environment plus the secret
+// the declared migration path resolves. The value is injected from the
+// environment the caller sets; it is never written into the Workspace copy.
+const environmentWithMigrationCredential = `environment development {
+    bundle tei.reference.providers ^1
+
+    database-instance stock_core.dev {
+        definition stock_core
+        provider postgres
+    }
+
+    bind stock_ledger.stock -> stock_core.dev
+
+    resource secret database-credential -> development.stock_core.migration_credential inject environment "TEI_DATABASE_CREDENTIAL" refresh live
+}
+`
+
+// reservedRuleDocument is the rule the change adds, with the example the
+// validator checks against the rule's meaning: the reserved quantity is not
+// negative. The reserved values in the Seed are 20, 0 and 0.
+const reservedRuleDocument = `# The reserved quantity is not negative
+
+## Rule
+
+` + "```tei" + `
+namespace stock
+
+rule stock.stock_item.reserved_non_negative:
+  stock.stock_item.reserved is stock.non_negative
+` + "```" + `
+
+<!-- tei: example of stock.stock_item -->
+| reserved | stock.stock_item.reserved_non_negative |
+| --- | --- |
+| 20 | satisfied |
+| 0 | satisfied |
+| -5 | not-satisfied |
+`
+
+// generatedTarget is what a `tei target -build` produced for this run.
+type generatedTarget struct {
+	binary string
+	rules  []string
+}
+
+// generateTarget runs the shipped generation and build stage and returns the
+// built binary. It is chosen by the reader the test hands the command and by
+// the rules the caller names; the command is asked to lower exactly those.
+func generateTarget(t *testing.T, cli, workspace, out, module string, rules ...string) generatedTarget {
+	t.Helper()
+	args := []string{
+		"target", "-workspace", workspace, "-out", out,
+		"-module", module, "-build", "-no-checkout",
+		"-reader", "stock_core/stock_core.stock_item/find_by_warehouse/sql/postgres",
+	}
+	for _, rule := range rules {
+		args = append(args, "-rule", rule)
+	}
+	got := runCLIWithEnv(t, cli, nil, args...)
+	if got.code != 0 {
+		t.Fatalf("target failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+	}
+	var report struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			BinaryPath string `json:"binaryPath"`
+			Rules      []struct {
+				ID string `json:"id"`
+			} `json:"rules"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
+		t.Fatalf("target did not answer JSON: %v (%s)", err, got.stdout)
+	}
+	if !report.OK || report.Result.BinaryPath == "" {
+		t.Fatalf("target built no binary: %s", got.stdout)
+	}
+	binary := filepath.Join(out, report.Result.BinaryPath)
+	if _, err := os.Stat(binary); err != nil {
+		t.Fatalf("the built binary the command named is absent: %v", err)
+	}
+	generated := generatedTarget{binary: binary}
+	for _, rule := range report.Result.Rules {
+		generated.rules = append(generated.rules, rule.ID)
+	}
+	if len(generated.rules) != len(rules) {
+		t.Fatalf("target lowered %d rules, the caller named %d", len(generated.rules), len(rules))
+	}
+	return generated
+}
+
+// generatedServer is the generated application running as a development server.
+// Exactly one owner waits for the process: the goroutine that called Wait closes
+// done, and stop kills the process and waits for that goroutine.
+type generatedServer struct {
+	process  *exec.Cmd
+	url      string
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+func startGeneratedServer(t *testing.T, binary, dsn string) *generatedServer {
+	t.Helper()
+	binary = runnableCopy(t, binary)
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		addr := freeLoopbackAddr(t)
+		errFile := filepath.Join(t.TempDir(), fmt.Sprintf("server-%d.err", attempt))
+		errOut, err := os.Create(errFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		command := exec.Command(binary, "-serve")
+		command.Env = append(os.Environ(),
+			"TEI_TARGET_ADDR="+addr,
+			"TEI_TARGET_PG_DSN="+dsn,
+		)
+		command.Stderr = errOut
+		if err := command.Start(); err != nil {
+			_ = errOut.Close()
+			t.Fatalf("cannot start the generated server: %v", err)
+		}
+		// The child holds its own handle; the parent closes its copy so the test
+		// directory can be removed after the process is killed.
+		_ = errOut.Close()
+		server := &generatedServer{process: command, url: "http://" + addr, done: make(chan struct{})}
+		go func() {
+			_ = command.Wait()
+			close(server.done)
+		}()
+		t.Cleanup(server.stop)
+		readiness := checkGeneratedServerReady(t, server, errFile)
+		if readiness == nil {
+			return server
+		}
+		lastErr = readiness
+		server.stop()
+		// The child exited before answering. If it exited because the ephemeral
+		// port was taken between reserving and binding, another address can work;
+		// any other failure is reported with the child's own log.
+		if !strings.Contains(readiness.Error(), "address already in use") &&
+			!strings.Contains(readiness.Error(), "bind") {
+			break
+		}
+	}
+	t.Fatalf("the generated server did not answer /healthz: %v", lastErr)
+	return nil
+}
+
+// checkGeneratedServerReady polls /healthz until the server answers, and also
+// notices a child that exited early so a bind failure does not wait for the
+// whole timeout. It returns nil when the server is ready.
+func checkGeneratedServerReady(t *testing.T, server *generatedServer, errFile string) error {
+	t.Helper()
+	client := &http.Client{Timeout: 3 * time.Second}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-server.done:
+			message, _ := os.ReadFile(errFile)
+			return fmt.Errorf("the generated server exited before answering /healthz: %s", message)
+		default:
+		}
+		response, err := client.Get(server.url + "/healthz")
+		if err == nil {
+			body, readErr := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if readErr == nil && response.StatusCode == http.StatusOK && strings.TrimSpace(string(body)) == "ok" {
+				return nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	message, _ := os.ReadFile(errFile)
+	return fmt.Errorf("the generated server did not answer /healthz: %s", message)
+}
+
+func (s *generatedServer) stop() {
+	if s == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		if s.process != nil && s.process.Process != nil {
+			_ = s.process.Process.Kill()
+		}
+		<-s.done
+	})
+}
+
+func (s *generatedServer) get(t *testing.T, path string) string {
+	t.Helper()
+	client := &http.Client{Timeout: 20 * time.Second}
+	response, err := client.Get(s.url + path)
+	if err != nil {
+		t.Fatalf("GET %s failed: %v", path, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s answered %d", path, response.StatusCode)
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("GET %s body: %v", path, err)
+	}
+	return string(body)
+}
+
+// decodeReadAnswers reads the /read JSON: one map of Rule answers per row, in
+// the order the declared SQL returns the rows (ORDER BY sku).
+func decodeReadAnswers(t *testing.T, body string) []map[string]string {
+	t.Helper()
+	var answers []map[string]string
+	if err := json.Unmarshal([]byte(body), &answers); err != nil {
+		t.Fatalf("the generated /read did not answer a JSON answer list: %v (%s)", err, body)
+	}
+	return answers
+}
+
+// screenTable reads the screen's header and body cells. A cell keeps only its
+// text, so a swapped answer cell shows here as a wrong row value; checking the
+// rule names somewhere on the page would not catch that.
+func screenTable(t *testing.T, screen string) ([]string, [][]string) {
+	t.Helper()
+	rowExpression := regexp.MustCompile(`(?s)<tr>(.*?)</tr>`)
+	cellExpression := regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
+	rows := rowExpression.FindAllStringSubmatch(screen, -1)
+	if len(rows) < 2 {
+		t.Fatalf("the screen has no table: %s", screen)
+	}
+	var headers []string
+	for _, match := range regexp.MustCompile(`(?s)<th>(.*?)</th>`).FindAllStringSubmatch(rows[0][1], -1) {
+		headers = append(headers, cellText(match[1]))
+	}
+	var body [][]string
+	for _, row := range rows[1:] {
+		var cells []string
+		for _, match := range cellExpression.FindAllStringSubmatch(row[1], -1) {
+			cells = append(cells, cellText(match[1]))
+		}
+		if len(cells) == 0 {
+			continue
+		}
+		body = append(body, cells)
+	}
+	return headers, body
+}
+
+func cellText(raw string) string {
+	expression := regexp.MustCompile(`<[^>]+>`)
+	return strings.TrimSpace(html.UnescapeString(expression.ReplaceAllString(raw, "")))
+}
+
+// connectionWithoutPassword hands the provider a URL without the password and
+// the password in PGPASSWORD. The connection string never appears on the
+// generated command line or in a failure message.
+func connectionWithoutPassword(t *testing.T, dsn string) (string, []string) {
+	t.Helper()
+	parsed, err := url.Parse(dsn)
+	if err != nil || parsed.User == nil {
+		t.Fatalf("cannot split the connection string into a password-free URL: %v", err)
+	}
+	password, ok := parsed.User.Password()
+	if !ok {
+		return dsn, nil
+	}
+	parsed.User = url.User(parsed.User.Username())
+	return parsed.String(), []string{"PGPASSWORD=" + password}
+}
+
+// redactDSNs replaces a password inside a URL argument before a failure message
+// prints the argv it ran.
+func redactDSNs(args []string) []string {
+	redacted := make([]string, len(args))
+	copy(redacted, args)
+	for index, argument := range redacted {
+		if !strings.Contains(argument, "://") {
+			continue
+		}
+		parsed, err := url.Parse(argument)
+		if err != nil || parsed.User == nil {
+			continue
+		}
+		if _, ok := parsed.User.Password(); !ok {
+			continue
+		}
+		parsed.User = url.User(parsed.User.Username())
+		redacted[index] = parsed.String()
+	}
+	return redacted
+}
+
+// viewReport is the subset of `tei view -format json` the cycle checks.
+type viewReport struct {
+	OK     bool `json:"ok"`
+	Result struct {
+		Coverage    string                       `json:"coverage"`
+		Rows        []json.RawMessage            `json:"rows"`
+		PerRow      map[string]map[string]string `json:"perRow"`
+		PerRelation map[string]string            `json:"perRelation"`
+	} `json:"result"`
+}
+
+func decodeView(t *testing.T, body string) viewReport {
+	t.Helper()
+	var report viewReport
+	if err := json.Unmarshal([]byte(body), &report); err != nil {
+		t.Fatalf("view did not answer JSON: %v (%s)", err, body)
+	}
+	return report
+}
+
+// runCLIWithEnv runs the built CLI with extra environment entries and keeps
+// stdout and stderr apart.
+func runCLIWithEnv(t *testing.T, binary string, env []string, args ...string) cliProcessStreams {
+	t.Helper()
+	command := exec.Command(binary, args...)
+	if len(env) != 0 {
+		command.Env = append(os.Environ(), env...)
+	}
+	var stdout, stderr strings.Builder
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	code := 0
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("argv=%q: CLI execution: %v", redactDSNs(args), err)
+		}
+		code = exit.ExitCode()
+	}
+	return cliProcessStreams{stdout: stdout.String(), stderr: stderr.String(), code: code}
+}
+
+// runnableCopy returns a path os/exec can start. The Go application target
+// writes a file named target-app without a platform suffix; Windows CreateProcess
+// needs the .exe suffix, and PowerShell resolves it while os/exec does not. The
+// copy is written beside the generated file and leaves it unchanged.
+func runnableCopy(t *testing.T, binary string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" || filepath.Ext(binary) == ".exe" {
+		return binary
+	}
+	executable := binary + ".exe"
+	content, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatalf("cannot read the generated binary: %v", err)
+	}
+	if err := os.WriteFile(executable, content, 0o755); err != nil {
+		t.Fatalf("cannot write the executable copy: %v", err)
+	}
+	return executable
+}
+
+// freeLoopbackAddr takes an ephemeral loopback port the test then hands to the
+// generated server. The server binds it; a late collision shows up as a failed
+// /healthz poll rather than a silently wrong port.
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("cannot reserve a loopback port: %v", err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatalf("cannot release the loopback port: %v", err)
+	}
+	return addr
+}
+
+// copyTree copies a Workspace tree without following symbolic links. The
+// repository's example Workspace is the source and is never touched.
+func copyTree(source, destination string) error {
+	return filepath.Walk(source, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(destination, relative)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, content, info.Mode().Perm())
+	})
+}
+
+func writeFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
