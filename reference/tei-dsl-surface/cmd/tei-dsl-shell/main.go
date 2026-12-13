@@ -48,12 +48,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "dsl-shell: -file or -workspace is required")
 			os.Exit(2)
 		}
-		forms, readErr := readAll(files)
+		forms, examples, readErr := readAll(files)
 		if readErr != nil {
 			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", readErr)
 			os.Exit(2)
 		}
 		ws, err = dsl.Lower(forms)
+		if err == nil {
+			ws.AttachExamples(examples)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
 			os.Exit(2)
@@ -124,28 +127,34 @@ func main() {
 	os.Exit(int(exit))
 }
 
-func readAll(paths []string) ([]dsl.Form, error) {
+func readAll(paths []string) ([]dsl.Form, []dsl.ExampleTable, error) {
 	var forms []dsl.Form
+	var tables []dsl.ExampleTable
 	for _, path := range paths {
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var f []dsl.Form
 		if strings.HasSuffix(path, ".md") {
 			// A Markdown source is read through the product's own region
-			// scanner; only its definition regions become declarations.
+			// scanner; its example tables travel with it as data.
 			f, err = dsl.ReadMarkdown(string(b))
+			if err == nil {
+				var ex []dsl.ExampleTable
+				ex, err = dsl.ReadExamples(string(b))
+				tables = append(tables, ex...)
+			}
 			if err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
+				return nil, nil, fmt.Errorf("%s: %w", path, err)
 			}
 		} else {
 			f, err = dsl.Read(b)
 			if err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
+				return nil, nil, fmt.Errorf("%s: %w", path, err)
 			}
 		}
 		forms = append(forms, f...)
 	}
-	return forms, nil
+	return forms, tables, nil
 }

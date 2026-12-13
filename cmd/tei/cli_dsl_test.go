@@ -99,6 +99,44 @@ func TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue(t *testing.T) {
 	}
 }
 
+// A Markdown source carries its example tables; the CLI attaches them as data
+// and roles, and :check-examples checks them without a product Workspace.
+func TestDslCommandChecksFileSourceExamples(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "script.txt")
+	if err := os.WriteFile(script, []byte(":check-examples\n:quit\n"), 0o644); err != nil {
+		t.Fatalf("script: %v", err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "examples", "order-examples.tei.md"),
+		"-script", script,
+	}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "ok 3 checks") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestDslCommandShowsExampleRoleFromFile(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "script.txt")
+	if err := os.WriteFile(script, []byte(":show roles\n:quit\n"), 0o644); err != nil {
+		t.Fatalf("script: %v", err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "examples", "order-examples.tei.md"),
+		"-script", script,
+	}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "sales.order_line\texample\trule:") {
+		t.Fatalf("example role line missing:\n%s", out.String())
+	}
+}
+
 func TestDslCommandRefusesBadArguments(t *testing.T) {
 	var out bytes.Buffer
 	if code, err := runDslCommand([]string{"-nope"}, &out); err == nil || code != 2 {
