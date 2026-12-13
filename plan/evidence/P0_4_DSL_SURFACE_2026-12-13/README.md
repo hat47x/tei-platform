@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は189件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は192件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -86,7 +86,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 構造マクロ: data＋operator＋ruleを一つのマクロから生成し、明示宣言と同じcanonical候補・
   呼び出し位置継承を確認（`TestMacroGeneratesMultipleDeclarationKinds`）。
 - 演算宣言: 1つ以上のinput、複数inputは全員named、同名inputの重複拒否、
-  `refutes`と`confirms`の同時宣言拒否（`TestOperatorDuplicateInputNameIsRefused`等）。
+  `refutes`と`confirms`の同時宣言拒否。input種別number/date/text/truth/any/presenceの受理と
+  未知語の`E_OPERATOR_INPUT_TYPE`（`TestOperatorInputKindsAreAccepted`等）。
 - 行スコープ: every/anyの量化、部分読みの反例・witness確定、未読列のUndecided、
   空関係のfold identity、定数束縛（全行へ同じ値）、`per <relation>`の必須化、
   subject宣言/後続割当ての`absent as`の区別。
@@ -133,7 +134,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
   `:check-rows`が診断する。CSVは`LoadRowsCSVFile`がヘッダのcanonical属性IDと宣言型でセルを読み、
   `:rows-csv`で読み込む（空セルは欠落、`three`は`E_ROW_TYPE`、未知ヘッダは`E_ROW_ATTRIBUTE`）。
   `coverage`はcomplete/partialを受理し、partialは判定のCoverage合成へ渡る。ヘッダはcanonical
-  属性IDそのもの（前後空白・大文字の正規化は`E_ROW_CSV`）。
+  属性IDそのもの（前後空白・大文字の正規化は`E_ROW_CSV`）。number列の`true`は`E_ROW_TYPE`。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
