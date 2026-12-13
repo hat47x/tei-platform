@@ -390,6 +390,10 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			}
 			fmt.Fprintf(s.Out, "operator %s inputs=%s refutes=%t confirms=%t\n",
 				op.ID, strings.Join(parts, ","), op.RefutesOnSomeRows, op.ConfirmsOnSomeRows)
+			for i, in := range op.Inputs {
+				fmt.Fprintf(s.Out, "  input %d name=%s type=%s of-each-row=%t absent-as=%s\n",
+					i+1, in.Name, in.Type, in.OfEachRow, in.AbsentAs)
+			}
 		}
 		return ShellOK, nil
 	case "implementations":

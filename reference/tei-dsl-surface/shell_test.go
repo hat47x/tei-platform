@@ -137,6 +137,21 @@ func TestShellShowsOperators(t *testing.T) {
 	}
 }
 
+func TestShellShowsOperatorInputPositions(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "stock.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	if !strings.Contains(out.String(), "input 1 name=value type=number of-each-row=true absent-as=zero") {
+		t.Fatalf("input 1 line missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "input 2 name=limit type=number of-each-row=false absent-as=") {
+		t.Fatalf("input 2 line missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
