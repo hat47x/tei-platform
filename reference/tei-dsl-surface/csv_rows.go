@@ -18,7 +18,12 @@ import (
 // An empty CSV cell is a record that holds no value; a text column's empty text
 // cannot be written in CSV because the encoding gives it the same cell, and the
 // examples' `""` distinction is left to the product example table.
-func LoadRowsCSVFile(w *Workspace, dataID, path string) (RowSet, error) {
+func LoadRowsCSVFile(w *Workspace, dataID, path, coverage string) (RowSet, error) {
+	switch coverage {
+	case "", "complete", "partial":
+	default:
+		return RowSet{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROW_CSV", Message: fmt.Sprintf("CSV coverage must be complete or partial, got %q", coverage)}}}
+	}
 	data := w.dataByID(dataID)
 	if data == nil {
 		return RowSet{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROW_DATA", Message: fmt.Sprintf("CSV names data %s, which this source does not declare", dataID)}}}
@@ -35,7 +40,7 @@ func LoadRowsCSVFile(w *Workspace, dataID, path string) (RowSet, error) {
 		return RowSet{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROW_CSV", Message: err.Error()}}}
 	}
 	if len(records) == 0 {
-		return RowSet{Coverage: ""}, nil
+		return RowSet{Coverage: coverage}, nil
 	}
 	header := records[0]
 	attrs := make([]*semantic.Attribute, 0, len(header))
@@ -66,7 +71,7 @@ func LoadRowsCSVFile(w *Workspace, dataID, path string) (RowSet, error) {
 		}
 		rows = append(rows, row)
 	}
-	return RowSet{Rows: rows, Coverage: ""}, nil
+	return RowSet{Rows: rows, Coverage: coverage}, nil
 }
 
 func (w *Workspace) csvCellValue(attr *semantic.Attribute, cell string) (TypedValue, *Diagnostic) {
