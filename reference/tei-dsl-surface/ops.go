@@ -33,6 +33,9 @@ const (
 	ValueTruth  ValueKind = "truth"
 	ValueDate   ValueKind = "date"
 	ValueAbsent ValueKind = "absent"
+	// ValueUnread is a cell the reader did not return. It is not an absent
+	// value: nobody read the cell, so a rule cannot settle on it.
+	ValueUnread ValueKind = "unread"
 )
 
 // TypedValue is one cell read from a row set.
@@ -44,6 +47,8 @@ type TypedValue struct {
 }
 
 func (v TypedValue) IsAbsent() bool { return v.Kind == ValueAbsent }
+
+func (v TypedValue) IsUnread() bool { return v.Kind == ValueUnread }
 
 // Row maps canonical attribute ids to typed values. Reading a local symbol
 // here would be a second, guessed identity; the loader refuses it.
@@ -78,9 +83,9 @@ type Decision struct {
 //
 //	{"<data id>": {"coverage": "partial", "rows": [...]}}
 //
-// where value is a JSON number, string, boolean or null. Arrays and objects
-// are refused: a cell is one value, and a cell holding a structure would need a
-// declared shape rather than an inferred one.
+// where value is a JSON number, string, boolean, null or the object
+// {"unread": true}. Arrays and other objects are refused: a cell is one value,
+// except that an unread column is stated as a reader fact rather than a value.
 func LoadRowsFile(path string) (Rows, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -197,7 +202,17 @@ func decodeCell(raw json.RawMessage) (TypedValue, *Diagnostic) {
 			return TypedValue{}, &bad
 		}
 		return TypedValue{Kind: ValueText, Text: s}, nil
-	case strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{"):
+	case strings.HasPrefix(trimmed, "{"):
+		// { "unread": true } is the only object a cell accepts. It states that
+		// the reader did not return this column, which is not the same as a
+		// value the record does not hold (null).
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil || len(obj) != 1 || strings.TrimSpace(string(obj["unread"])) != "true" {
+			bad := Diagnostic{Code: "E_ROWS_CELL", Message: "a cell holds one value; only {\"unread\": true} marks an unread cell"}
+			return TypedValue{}, &bad
+		}
+		return TypedValue{Kind: ValueUnread}, nil
+	case strings.HasPrefix(trimmed, "["):
 		bad := Diagnostic{Code: "E_ROWS_CELL", Message: "a cell holds one value; arrays and objects are refused"}
 		return TypedValue{}, &bad
 	default:

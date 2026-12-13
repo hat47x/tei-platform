@@ -32,6 +32,11 @@ func ValidateRows(w *Workspace, rows Rows) []Diagnostic {
 				if value.IsAbsent() {
 					continue
 				}
+				if value.IsUnread() {
+					// The reader did not return this column; there is no value
+					// whose type could be checked.
+					continue
+				}
 				switch value.Kind {
 				case ValueNumber, ValueText, ValueTruth, ValueDate:
 				default:

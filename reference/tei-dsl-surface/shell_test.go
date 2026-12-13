@@ -846,7 +846,7 @@ func TestShellRowsAbsentMatchesIndependentExpected(t *testing.T) {
 	got := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 3 || fields[0] != "row" || !strings.HasPrefix(fields[2], "absent=") {
+		if len(fields) != 4 || fields[0] != "row" || !strings.HasPrefix(fields[2], "absent=") {
 			t.Fatalf("line = %q", line)
 		}
 		got[fields[1]] = strings.TrimPrefix(fields[2], "absent=")
@@ -894,6 +894,26 @@ func TestShellTypeChainsMatchIndependentExpected(t *testing.T) {
 		if got[id] != chain {
 			t.Fatalf("%s = %q, want %q", id, got[id], chain)
 		}
+	}
+}
+
+// A cell whose reader did not return the column is unread, not absent.
+func TestShellRowsAbsentDistinguishesUnread(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := ParseRows([]byte(`{"sales.order_line":[{"sales.order_line.quantity":3,"sales.order_line.unit_price":{"unread":true}}]}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows-absent sales.order_line"); err != nil {
+		t.Fatalf("rows-absent: %v", err)
+	}
+	if !strings.Contains(out.String(), "row 1 absent= unread=sales.order_line.unit_price") {
+		t.Fatalf("out = %s", out.String())
+	}
+	if diags := ValidateRows(w, rows); len(diags) > 0 {
+		t.Fatalf("unread cell rejected by ValidateRows: %v", diags)
 	}
 }
 
