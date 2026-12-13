@@ -241,7 +241,7 @@ ROS 2のノードは、購読したメッセージから規則を呼ぶ。参照
 
 rclcスタブで13ケースを照合した: 日を共有しない2期間→satisfied・**1日を共有→not-satisfied**・開始日が無い→`value-null`・未読→`value-not-fetched`・**完結未伝達→`relation-partially-read`**、異なる鍵→satisfied・**同一鍵→not-satisfied**・未読の鍵が他行と並ぶ→`relation-key-not-fetched`・NULL の鍵2つ→`relation-key-null`・完結未伝達→`relation-partially-read`、**宣言上限を超える33行目→`TEI_RANGE_INVALID` で拒否**。
 
-**required-if を運ぶ出荷例も足した**（#8659）: `examples/dispatch-reasons`（出荷デスク）は `Data` 一つと required-if 規則一本だけの最小の作業領域で、`validate` が ok（例の表の期待と評価器の答えが一致）。**引き金を真偽値の旗ではなく在り方（日付の有無）で書く**という著者の判断を README に記した（旗を引き金にすると `false` も「値がある」ので、保留していない出荷にも理由を要求してしまう）。この出荷例は `PrepareC`→C生成→Cortex-M0+の命令列まで、例の表の4行どおりに答える。
+**required-if を運ぶ出荷例も足した**（#8659）: `examples/dispatch-reasons`（出荷デスク）は `Data` 一つと required-if 規則一本だけの最小の作業領域で、`validate` が ok（例の表の期待と評価器の答えが一致）。**引き金を真偽値の旗ではなく在り方（日付の有無）で書く**という著者の判断を README に記した（旗を引き金にすると `false` も「値がある」ので、保留していない出荷にも理由を要求してしまう）。この出荷例は `PrepareC`→C生成→Cortex-M0+の命令列まで、例の表の4行どおりに答える。**同じ出荷例の束縛は、Arduino AVRコアとESP32コア（Xtensa）でもプログラムイメージまでビルドでき、ROS 2ノード（rclcスタブ、presence wrapper経由）でも例の表の4行どおりに答える**（#8669）——出荷例が四つの経路すべてを通った最初の例である。
 
 ## 10. 次に確かめること
 
