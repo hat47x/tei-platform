@@ -395,16 +395,22 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 
 	switch d.Rule.Kind {
 	case semantic.ValidationPositive:
-		return decideEach(set.Rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, *Diagnostic) {
+		return decideEach(set.Rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
 			v, ok := row[d.Attribute]
-			if !ok || v.IsAbsent() {
-				return false, true, nil
+			if !ok {
+				return false, true, false, nil
+			}
+			if v.IsUnread() {
+				return false, false, true, nil
+			}
+			if v.IsAbsent() {
+				return false, true, false, nil
 			}
 			if v.Kind != ValueNumber {
 				bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("rule %s reads a number at row %d, got %s", d.Rule.ID, i+1, v.Kind)}
-				return false, false, &bad
+				return false, false, false, &bad
 			}
-			return v.Number > 0, false, nil
+			return v.Number > 0, false, false, nil
 		})
 	case semantic.ValidationRelationUnique:
 		return decideUnique(set.Rows, coverage, d)
@@ -421,7 +427,7 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 	}
 }
 
-type rowCheck func(row Row, index int) (holds bool, absent bool, diag *Diagnostic)
+type rowCheck func(row Row, index int) (holds bool, absent bool, unread bool, diag *Diagnostic)
 
 // decideEach applies a universal check with the declared coverage policy.
 // A refutation settles a partial read only when the operator declares
@@ -429,9 +435,15 @@ type rowCheck func(row Row, index int) (holds bool, absent bool, diag *Diagnosti
 func decideEach(rows []Row, coverage string, refutes, confirms bool, ruleID string, check rowCheck) (Decision, error) {
 	out := Decision{Rule: ruleID, Coverage: coverage}
 	for i, row := range rows {
-		holds, absent, dg := check(row, i)
+		holds, absent, unread, dg := check(row, i)
 		if dg != nil {
 			return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+		}
+		if unread {
+			out.State = StateUndecided
+			out.Reason = fmt.Sprintf("value-not-read-at-row-%d", i+1)
+			out.Coverage = CoveragePartial
+			return out, nil
 		}
 		if absent {
 			out.State = StateUndecided
@@ -503,29 +515,44 @@ func decideUnique(rows []Row, coverage string, d *RuleDecl) (Decision, error) {
 }
 
 func decideNotAfter(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl) (Decision, error) {
-	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, *Diagnostic) {
+	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
 		start, ok := row[d.Attribute]
-		if !ok || start.IsAbsent() {
-			return false, true, nil
+		if !ok {
+			return false, true, false, nil
+		}
+		if start.IsUnread() {
+			return false, false, true, nil
+		}
+		if start.IsAbsent() {
+			return false, true, false, nil
 		}
 		end, ok := row[d.Compared]
-		if !ok || end.IsAbsent() {
+		if !ok {
+			if d.IfPresent {
+				return true, false, false, nil
+			}
+			return false, true, false, nil
+		}
+		if end.IsUnread() {
+			return false, false, true, nil
+		}
+		if end.IsAbsent() {
 			if d.IfPresent {
 				// `if present` states that a record without the second date
 				// satisfies the rule. It is never assumed.
-				return true, false, nil
+				return true, false, false, nil
 			}
-			return false, true, nil
+			return false, true, false, nil
 		}
 		if _, err := parseCalendarDay(start.Text); err != nil {
 			bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("row %d: subject date: %v", i+1, err)}
-			return false, false, &bad
+			return false, false, false, &bad
 		}
 		if _, err := parseCalendarDay(end.Text); err != nil {
 			bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("row %d: compared date: %v", i+1, err)}
-			return false, false, &bad
+			return false, false, false, &bad
 		}
-		return start.Text <= end.Text, false, nil
+		return start.Text <= end.Text, false, false, nil
 	})
 }
 
@@ -537,7 +564,7 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 	if len(d.Inputs) == 0 {
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_INPUT_UNBOUND", Message: fmt.Sprintf("rule %s binds no input", d.Rule.ID)}}}
 	}
-	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, *Diagnostic) {
+	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
 		args := make([]TypedValue, 0, len(d.Inputs))
 		for _, in := range d.Inputs {
 			decl := operatorInputByName(op, in.Name)
@@ -546,9 +573,12 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 				v = *in.Constant
 			} else {
 				read, ok := row[in.Ref]
+				if ok && read.IsUnread() {
+					return false, false, true, nil
+				}
 				if !ok || read.IsAbsent() {
 					if in.IfPresent {
-						return true, false, nil
+						return true, false, false, nil
 					}
 					mapping := in.AbsentAs
 					if mapping == "" {
@@ -556,23 +586,23 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 					}
 					mapped, ok := mapAbsent(mapping)
 					if !ok {
-						return false, true, nil
+						return false, true, false, nil
 					}
 					read = mapped
 				}
 				v = read
 			}
 			if dg := checkValueKind(decl.Type, v, in.Name); dg != nil {
-				return false, false, dg
+				return false, false, false, dg
 			}
 			args = append(args, v)
 		}
 		got, err := impl(args)
 		if err != nil {
 			bad := Diagnostic{Code: "E_OPERATION", Message: err.Error()}
-			return false, false, &bad
+			return false, false, false, &bad
 		}
-		return got, false, nil
+		return got, false, false, nil
 	})
 }
 
