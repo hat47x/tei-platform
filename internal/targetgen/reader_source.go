@@ -36,6 +36,7 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\"database/sql\"\n")
 	b.WriteString("\t\"fmt\"\n")
 	b.WriteString("\t\"os\"\n")
+	b.WriteString("\t\"strings\"\n")
 	b.WriteString("\t\"time\"\n")
 	b.WriteString("\n")
 	b.WriteString("\t_ \"github.com/jackc/pgx/v5/stdlib\"\n")
@@ -107,6 +108,54 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	}
 	b.WriteString("}\n\n")
 
+	// The coverage qualification the generator resolved. The generated
+	// program cannot import TEI, so the decision travels as constants and the
+	// physical checks below repeat the same conditions in the read
+	// transaction. A reader with no qualification reports partial and says why.
+	coverageComplete := false
+	coverageBasis, coverageReason := "", "the generated reader carries no coverage qualification"
+	if reader.Coverage != nil {
+		coverageComplete = reader.Coverage.Complete
+		coverageBasis = reader.Coverage.Basis
+		coverageReason = reader.Coverage.Reason
+		if coverageComplete {
+			coverageReason = ""
+		}
+	}
+	b.WriteString("// readerCoverageComplete is the coverage qualification the generator\n")
+	b.WriteString("// resolved: true only when the declared SQL was matched to the relation's\n")
+	b.WriteString("// storage by the same authority `tei view` uses. The generated program\n")
+	b.WriteString("// still re-checks the physical table in the read transaction.\n")
+	fmt.Fprintf(&b, "const readerCoverageComplete = %t\n\n", coverageComplete)
+	b.WriteString("// readerCoverageBasis says what the declared SQL was matched against.\n")
+	fmt.Fprintf(&b, "const readerCoverageBasis = %s\n\n", quote(coverageBasis))
+	b.WriteString("// readerCoverageReason says why the generated read is partial.\n")
+	fmt.Fprintf(&b, "const readerCoverageReason = %s\n\n", quote(coverageReason))
+	// The physical facts the read transaction re-checks. They are the same
+	// conditions `tei view` verifies: a plain table with no inherited rows and
+	// no row-level security, whose columns are the ones the mapping declares.
+	// They are emitted even when the qualification is partial, so the generated
+	// file keeps one shape; the checks are then simply not reached.
+	physicalSchema, physicalTable := "", ""
+	var physicalColumns []string
+	if coverageComplete {
+		physicalSchema, physicalTable = reader.Coverage.PhysicalSchema, reader.Coverage.PhysicalTable
+		physicalColumns = reader.Coverage.DeclaredColumns
+	}
+	b.WriteString("// readerPhysicalSchema and readerPhysicalTable name the table the read is\n")
+	b.WriteString("// expected to come from.\n")
+	fmt.Fprintf(&b, "const readerPhysicalSchema = %s\n\n", quote(physicalSchema))
+	fmt.Fprintf(&b, "const readerPhysicalTable = %s\n\n", quote(physicalTable))
+	b.WriteString("// readerPhysicalColumns are the persistence columns the table must hold.\n")
+	b.WriteString("var readerPhysicalColumns = []string{")
+	for i, column := range physicalColumns {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(quote(column))
+	}
+	b.WriteString("}\n\n")
+
 	b.WriteString(`// readerColumn is one result column and the Attribute it holds.
 type readerColumn struct {
 	Column    string
@@ -160,7 +209,15 @@ func readerDatabaseName() string {
 	return os.Getenv("TEI_TARGET_PG_DATABASE")
 }
 
-func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable map[string]bool) ([]readerRow, error) {
+// readerRead is one read: the rows the declared SQL returned and the coverage
+// this read can claim.
+type readerRead struct {
+	Rows     []readerRow
+	Coverage string
+	Why      string
+}
+
+func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable map[string]bool) (readerRead, error) {
 	// The declared SQL already carries PostgreSQL's positional placeholders:
 	// the generator bound them with the product's own binder. Here the
 	// arguments are placed in the order the placeholders take them, which is
@@ -170,21 +227,28 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 		value, present := values[parameter]
 		if !present || value == nil {
 			if !nullable[parameter] {
-				return nil, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
+				return readerRead{}, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
 			}
 			args = append(args, nil)
 			continue
 		}
 		args = append(args, value)
 	}
-	rows, err := db.QueryContext(ctx, readerQuery, args...)
+	// One read-only, repeatable-read transaction: the rows and the physical
+	// qualification see one snapshot, so a later query cannot qualify a read
+	// from a different moment.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, fmt.Errorf("reader %s could not read the database: %w", readerID, err)
+		return readerRead{}, fmt.Errorf("reader %s could not open a read-only transaction: %w", readerID, err)
 	}
-	defer rows.Close()
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, readerQuery, args...)
+	if err != nil {
+		return readerRead{}, fmt.Errorf("reader %s could not read the database: %w", readerID, err)
+	}
 	columns, err := rows.Columns()
 	if err != nil {
-		return nil, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
+		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
 	}
 	// The query's result must carry every column the declaration maps. A
 	// query whose shape no longer matches the declaration would put a value
@@ -195,7 +259,8 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	}
 	for _, column := range readerColumns {
 		if _, ok := position[column.Column]; !ok {
-			return nil, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
 		}
 	}
 	var out []readerRow
@@ -206,7 +271,8 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 			destinations[i] = &cells[i]
 		}
 		if err := rows.Scan(destinations...); err != nil {
-			return nil, fmt.Errorf("reader %s could not read a row: %w", readerID, err)
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s could not read a row: %w", readerID, err)
 		}
 		row := readerRow{}
 		for _, column := range readerColumns {
@@ -221,11 +287,73 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reader %s stopped mid-read: %w", readerID, err)
+		rows.Close()
+		return readerRead{}, fmt.Errorf("reader %s stopped mid-read: %w", readerID, err)
 	}
-	return out, nil
+	// The rows are consumed; release the statement before the catalog query
+	// below runs in the same transaction.
+	rows.Close()
+
+	reading := readerRead{Rows: out, Coverage: "partial", Why: readerCoverageReason}
+	if readerCoverageComplete {
+		if ok, why := readerPhysicalReadQualifies(ctx, tx); ok {
+			reading.Coverage = "complete"
+			reading.Why = readerCoverageBasis
+		} else {
+			reading.Why = why
+		}
+	}
+	if reading.Why != "" {
+		reading.Why += "; this page does not claim the rows are current or that anyone accepted the answers"
+	}
+	return reading, nil
 }
 
+// readerPhysicalReadQualifies re-checks, in the same read-only transaction as
+// the rows, that the declared table is a plain table without inherited rows or
+// row-level security and holds the declared columns. It repeats the conditions
+// the product CLI verifies; any uncertainty keeps the read partial.
+func readerPhysicalReadQualifies(ctx context.Context, tx *sql.Tx) (bool, string) {
+	var kind string
+	var rlsEnabled, rlsForced, hasChildren bool
+	err := tx.QueryRowContext(ctx, "SELECT c.relkind::text, c.relrowsecurity, c.relforcerowsecurity, c.relhassubclass FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2", readerPhysicalSchema, readerPhysicalTable).
+		Scan(&kind, &rlsEnabled, &rlsForced, &hasChildren)
+	if err != nil {
+		return false, "the physical PostgreSQL table could not be verified"
+	}
+	if kind != "r" || hasChildren {
+		return false, "the physical PostgreSQL source is not a plain table without inherited rows"
+	}
+	if rlsEnabled || rlsForced {
+		return false, "the PostgreSQL table enables row-level security and may hide relation rows"
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT a.attname::text FROM pg_catalog.pg_attribute AS a JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum", readerPhysicalSchema, readerPhysicalTable)
+	if err != nil {
+		return false, "the physical PostgreSQL table columns could not be verified"
+	}
+	defer rows.Close()
+	present := map[string]bool{}
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return false, "the physical PostgreSQL table columns could not be verified"
+		}
+		present[column] = true
+	}
+	if err := rows.Err(); err != nil {
+		return false, "the physical PostgreSQL table columns could not be verified"
+	}
+	var missing []string
+	for _, column := range readerPhysicalColumns {
+		if !present[column] {
+			missing = append(missing, column)
+		}
+	}
+	if len(missing) != 0 {
+		return false, "the PostgreSQL table does not hold the declared column(s) " + strings.Join(missing, ", ")
+	}
+	return true, ""
+}
 // formatCell renders one SQL value as the text a Rule's reader parses. The
 // generated Rules already decide what a value of their type can carry, so
 // this only turns the driver's value into text; it does not round, normalise
