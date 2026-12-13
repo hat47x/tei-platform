@@ -504,6 +504,10 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 		binding.Kind, binding.LimitName = "every-at-most", "limit"
 	case "tei.number.every-at-least":
 		binding.Kind, binding.LimitName = "every-at-least", "floor"
+	case "tei.number.some-above":
+		binding.Kind, binding.LimitName = "some-above", "limit"
+	case "tei.number.some-below":
+		binding.Kind, binding.LimitName = "some-below", "floor"
 	default:
 		return nil, fmt.Errorf("Rule %s selects %s, which is not a row-scoped comparison", rule.ID, implementation)
 	}
@@ -543,8 +547,17 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 	if assignment.AbsentAs != "" {
 		binding.LimitAbsentAs = assignment.AbsentAs
 	}
+	// The existential implementations read no absent mapping: a value the
+	// author never wrote cannot be the witness. Their own Absent functions
+	// return false, so a stated mapping leaves the row as it was.
+	if binding.Kind == "some-above" || binding.Kind == "some-below" {
+		binding.ValueAbsentAs, binding.LimitAbsentAs = "", ""
+	}
 	for _, mapping := range []string{binding.ValueAbsentAs, binding.LimitAbsentAs} {
-		if mapping != "" && mapping != "zero" {
+		if mapping == "" {
+			continue
+		}
+		if mapping != "zero" {
 			return nil, fmt.Errorf("Rule %s names the absent mapping %q; a row-scoped comparison reads only `zero`", rule.ID, mapping)
 		}
 	}
@@ -592,7 +605,7 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
-		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" {
+		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" {
 			binding, err := r.rowComparisonBinding(rule, attributeType)
 			if err != nil {
 				return goemit.Rule{}, err
