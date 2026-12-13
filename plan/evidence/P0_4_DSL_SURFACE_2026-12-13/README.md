@@ -26,7 +26,7 @@
 | 平均・最小・最大・distinct | `mean_at_most`/`min_at_least`/`max_at_most`/`distinct_at_most`。空関係identity | `aggregates2_test.go`, `expected.aggregates2.json` |
 | グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
 | 製品Loaderとの同値 | `workspace.Load`の`semantic.Namespace`とOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
-| 射影（write path） | Type/Operator/Ruleを製品authoring Markdownへ。製品Loaderでnamespace全体が一致 | `project.go`, `project_test.go` |
+| 射影（write path） | `ProjectNativeTEI`＋`ProjectMarkdown`。製品Loaderでnamespace全体が一致 | `project.go`, `project_native.go`, `project_test.go`, `project_full_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:digest`, `:quit`。セッション／script | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -41,7 +41,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は102件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は103件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -79,8 +79,9 @@ go test ./reference/tei-dsl-surface/... -count=1
   行集合読み込み）、セッション（`Run`）とscript（`RunScript`）の差（拒否時の継続／停止）。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
-- 射影: Type/Operator/Ruleを製品authoring Markdownへ書き戻し、製品Loaderで読み戻した
-  namespace全体が元と一致する。`for each`規則は`E_PROJECT_GROUPED`で拒否。
+- 射影: Type/Data/Relation/Operator/Ruleを製品の2文法へ書き戻し、製品Loaderで読み戻した
+  namespace全体（Data・属性・Relation含む）が元と一致する。`for each`規則は
+  `E_PROJECT_GROUPED`で拒否。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -157,16 +158,22 @@ subjectを含めない。本Surfaceもcandidateでは含めず、評価器用の
 完全な束縛を保つ（`TestSubjectBindingLivesInTheEvaluatorNotTheCandidate`）。
 これは同一Sourceの**候補生成**の同値であり、意味受理・Grant・実Readではない。
 
-### 2.7 製品authoring Markdownへの射影（round-trip）
+### 2.7 製品grammarへの射影（round-trip）
 
-`ProjectMarkdown` はType・Operator・Ruleを `tei.authoring/v1` の本文へ書き戻し、
-`DSL → 候補 → Markdown → 製品Loader` の往復を作る。`TestProjectedSourceIsReadByTheProductLoader`
-は製品fixtureの`rules.tei.md`から作った射影をnative Dataと共に一時Workspaceへ置き、
-`workspace.Load`の`cases` namespace（native `quantity_positive`を含む全体）が**元の製品Loader結果と
-JSON一致**することを確認する。`TestProjectionRoundTripsThroughOurReader`は本SurfaceのReaderでの
-読み戻し、`TestProjectionRefusesGroupedRule`は`for each`規則の`E_PROJECT_GROUPED`拒否を固定する。
-CLIは `tei-dsl-shell -file <source> -project` で射影本文を出す。Data/属性は射影しない
-（native `.tei` のDataを併用する）。
+DSL候補を製品Workspaceの2種類の本文へ書き戻す: `ProjectNativeTEI` はType・Data・
+Attribute・Relationをnative `.tei`、`ProjectMarkdown` はOperator・Ruleを
+`tei.authoring/v1` Markdownで書く。
+
+- `TestFullDslSourceProjectsIntoAProductWorkspace`: `sales.order.dsl`＋`sales.validation.dsl`
+  をlowerし、2ファイルを一時Workspaceへ置いて `workspace.Load`。得られる`sales` namespaceの
+  Types／Data（属性・Relation・key含む）／Validationsが本Surfaceの候補と一致（順序はIDで正規化）。
+  これで `DSL → 候補 → 製品Workspace → 製品Loader` の往復が成立する。
+- `TestProjectedSourceIsReadByTheProductLoader`: 製品fixtureから作ったMarkdown射影をnative Dataと
+  共に読み、`cases` namespace（native `quantity_positive`を含む全体）が元の製品Loader結果と一致。
+- `TestProjectionRoundTripsThroughOurReader` は読み戻し、`TestProjectionRefusesGroupedRule` は
+  `for each`規則の`E_PROJECT_GROUPED`拒否を固定する。
+- 書き戻せない宣言は拒否する（IDが変わる名前、`immutable`／`role`属性、`on-delete` Relation）。
+CLIは `-project`（Markdown）と `-project-native`（native `.tei`）で本文を出す。
 
 ### 2.8 別Domainでの表現
 
@@ -272,6 +279,9 @@ cd reference/tei-dsl-surface
 
 ../../.scratch/dslshell.exe -file fixtures/sales.validation.dsl -project
 # => namespace sales と3 ruleのtei.authoring/v1本文 / exit 0
+
+../../.scratch/dslshell.exe -file fixtures/sales.order.dsl -project-native
+# => namespace sales + 3 type + data Order/OrderLineのnative .tei / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
@@ -309,8 +319,9 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
   数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
   `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は照合済み。
   製品で検証済みの集約operatorは確認できていないため、名前・意味の製品採用を主張しない。
-- **NOT RUN**: 射影の一般化。本記録はType/Operator/Ruleの射影と`workspace.Load`の往復1件を示す。
-  Data/属性の射影、`for each`グループ規則の射影、他Languageへの射影は未実施。
+- **NOT RUN**: 射影の一般化。本記録はType/Data/Relation/Operator/Ruleの射影と
+  `workspace.Load`の往復2件を示す。`immutable`／`role`属性、`on-delete` Relation、
+  `for each`グループ規則、他Languageへの射影は未実施（拒否として記録）。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
