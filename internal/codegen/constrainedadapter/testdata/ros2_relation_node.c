@@ -1,17 +1,22 @@
 /* The node fixture for relation rules over the ROS 2 delivery: messages arrive
- * one row at a time, the node accumulates them in the relation wrapper, and
- * when the node says the relation is complete it judges it with the generated
- * check.
+ * one row at a time, the node accumulates them in the relation wrapper that
+ * matches the rule's kind, and when the node says the relation is complete it
+ * judges it with the generated check.
  *
- * Input line:  <mode>|<a>|<b>|<complete>
- *   mode=overlap: a=start day index, b=end day index
- *   mode=unique:  a=key, b ignored
+ * The two kinds have their own wrappers (ros2_overlap_adapter.h for no-overlap,
+ * ros2_unique_adapter.h for relation-unique), so the node holds one accumulator
+ * of each. A node that carries only one kind includes only that wrapper.
+ *
+ * Input line:  <mode>|<a>|<b>|<c>|<complete>
+ *   mode=overlap: a=start day index, b=end day index, c ignored
+ *   mode=group:   a=start day index, b=end day index, c=group value
+ *   mode=unique:  a=key, b and c ignored
  *   complete: "1" ends the relation, "2" evaluates it as not complete
- * A value is a number, "-" for one the message read and found empty, "?" for
- * one it did not carry.
+ * A value is a number or text, "-" for one the message read and found empty,
+ * "?" for one it did not carry.
  *
  * Output line: <result>|<reason>|<about>|<addStatus>
- *   about is "relation", "start", "end", "key" or "-".
+ *   about is "relation", "start", "end", "key", "group" or "-".
  */
 
 #include "tei_rules.h"
@@ -21,13 +26,15 @@
 #include <string.h>
 
 #include "adapter.h"
-#include "ros2_relation_adapter.h"
+#include "ros2_overlap_adapter.h"
+#include "ros2_unique_adapter.h"
 
 #include <rclc/rclc.h>
 
-static tei_ros2_relation relation_rows;
-static char key_buffers[TEI_ROS2_RELATION_MAX_ROWS][24];
-static char group_buffers[TEI_ROS2_RELATION_MAX_ROWS][24];
+static tei_ros2_overlap overlap_rows;
+static tei_ros2_unique unique_rows;
+static char key_buffers[TEI_ROS2_UNIQUE_MAX_KEYS][24];
+static char group_buffers[TEI_ROS2_OVERLAP_MAX_ROWS][24];
 static size_t buffer_index;
 
 static const char *result_name(tei_result result)
@@ -111,14 +118,14 @@ static void evaluate(int mode)
 
     if (mode == 1) {
         status = tei_rules_sales_order_line_line_number_unique_check(
-            tei_ros2_relation_unique_read, &relation_rows, TEI_ATTR_SALES_ORDER_LINES,
+            tei_ros2_unique_read, &unique_rows, TEI_ATTR_SALES_ORDER_LINES,
             TEI_ATTR_SALES_ORDER_LINE_LINE_NUMBER, &result, &reason, &about);
     } else if (mode == 2) {
         status = tei_rules_organization_membership_periods_do_not_overlap_per_person_check(
-            tei_ros2_relation_overlap_read, &relation_rows, &result, &reason, &about);
+            tei_ros2_overlap_read, &overlap_rows, &result, &reason, &about);
     } else {
         status = tei_rules_organization_membership_periods_do_not_overlap_check(
-            tei_ros2_relation_overlap_read, &relation_rows, &result, &reason, &about);
+            tei_ros2_overlap_read, &overlap_rows, &result, &reason, &about);
     }
     if (status != TEI_OK) {
         printf("error|%s|-|%s\n", status_name(status), status_name(status));
@@ -132,14 +139,14 @@ int main(void)
     char line[512];
 
     tei_stub_reset();
-    tei_ros2_relation_reset(&relation_rows);
+    tei_ros2_overlap_reset(&overlap_rows);
+    tei_ros2_unique_reset(&unique_rows);
 
     while (fgets(line, sizeof line, stdin) != NULL) {
         char *fields[5];
         char *cursor = line;
         size_t index;
         int mode;
-        tei_ros2_relation_row row;
         tei_status added;
 
         line[strcspn(line, "\r\n")] = '\0';
@@ -156,27 +163,34 @@ int main(void)
         mode = strcmp(fields[0], "unique") == 0 ? 1
                : strcmp(fields[0], "group") == 0 ? 2 : 0;
 
-        memset(&row, 0, sizeof row);
-        if (buffer_index >= TEI_ROS2_RELATION_MAX_ROWS) {
+        if (buffer_index >= TEI_ROS2_OVERLAP_MAX_ROWS) {
             buffer_index = 0u;
         }
         if (mode == 1) {
+            tei_ros2_unique_key key;
             int has_text;
             size_t length = 0u;
-            row.key_state = state_of(fields[1], &has_text);
-            row.key_text = NULL;
-            row.key_length = 0u;
+
+            memset(&key, 0, sizeof key);
+            key.state = state_of(fields[1], &has_text);
+            key.text = NULL;
+            key.length = 0u;
             if (has_text) {
                 while (fields[1][length] != '\0' && length + 1u < 24u) {
                     key_buffers[buffer_index][length] = fields[1][length];
                     ++length;
                 }
                 key_buffers[buffer_index][length] = '\0';
-                row.key_text = key_buffers[buffer_index];
-                row.key_length = length;
+                key.text = key_buffers[buffer_index];
+                key.length = length;
             }
+            ++buffer_index;
+            added = tei_ros2_unique_add(&unique_rows, &key);
         } else {
+            tei_ros2_overlap_row row;
             int has_text;
+
+            memset(&row, 0, sizeof row);
             row.start_state = state_of(fields[1], &has_text);
             row.start_day = has_text ? atoi(fields[1]) : 0;
             row.end_state = state_of(fields[2], &has_text);
@@ -194,15 +208,16 @@ int main(void)
                     row.group_text = group_buffers[buffer_index];
                 }
             }
+            ++buffer_index;
+            added = tei_ros2_overlap_add(&overlap_rows, &row);
         }
-        ++buffer_index;
 
-        added = tei_ros2_relation_add(&relation_rows, &row);
         if (added != TEI_OK) {
             /* A row the wrapper refused: the node reports it and does not
                evaluate, because an incomplete relation is not an answer. */
             printf("error|%s|-|%s\n", status_name(added), status_name(added));
-            tei_ros2_relation_reset(&relation_rows);
+            tei_ros2_overlap_reset(&overlap_rows);
+            tei_ros2_unique_reset(&unique_rows);
             buffer_index = 0u;
             continue;
         }
@@ -210,9 +225,15 @@ int main(void)
             /* "1" ends the relation; "2" evaluates a relation the node knows
                is not complete, which is what a subscription that cannot see
                the end must do. */
-            tei_ros2_relation_mark(&relation_rows, fields[4][0] == '1');
+            bool complete = fields[4][0] == '1';
+            if (mode == 1) {
+                tei_ros2_unique_mark(&unique_rows, complete);
+            } else {
+                tei_ros2_overlap_mark(&overlap_rows, complete);
+            }
             evaluate(mode);
-            tei_ros2_relation_reset(&relation_rows);
+            tei_ros2_overlap_reset(&overlap_rows);
+            tei_ros2_unique_reset(&unique_rows);
             buffer_index = 0u;
         }
     }
