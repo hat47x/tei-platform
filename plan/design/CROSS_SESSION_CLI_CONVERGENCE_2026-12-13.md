@@ -78,7 +78,7 @@ reference package内の `Shell` の数値は変えない（参照実装の試験
 - D5: 1〜4と6を既存/追加試験で固定。5は `TestEveryEmittedErrorCodeHasAnExitRule`（cmd/teiの `Code:` literal と `cliops.ExitRules` の一致）を追加し、未分類だった `UNVALIDATED_CANDIDATES` をexit 1の規則へ足した。あわせて `dsl` namespaceを alias除外（`model`等と同じ、名前空間語がdispatch済みcommandと衝突）へ追加した。
 - 文書: P0-4のreference READMEへ節の索引を足し、`reference/`・`plan/evidence/`・`plan/design/` の索引と相対リンクを直した。`repository-plan-check` は統合branchでPASS。
 
-- 追加合流（同日2巡目）: P0-4の最新tip `edd4d65bc7`（rebase後の68コミット）と `feat/plugin-package-sign`（PR #8712、tip `f1d117be2b`）を読み取り専用refとしてmergeした。add/add衝突はP0-4側のファイルを採用し、P0-2側の終了コード写像・節索引・リンク修正を再適用した。
+- 追加合流（同日2巡目）: P0-4の最新tip `1957324e4b` と `feat/plugin-package-sign`（PR #8712、tip `f3f458eba3`）、および更新後の `origin/main` を読み取り専用refとしてmergeした。add/add衝突はP0-4側のファイルを採用し、P0-2側の終了コード写像・節索引・リンク修正を再適用した。
 - `plugin-package-sign` を `plugin`/`package`/`sign` のplacementと単一宣言へ載せ、`AcceptedFlags`・`ResultEnvelope` を宣言に足した。`commands -all`・`command-catalog`・補完・終了コードゲートが新commandを扱う。
 - MCP参照Adapter: `command-catalog` に `argumentConstraints`（type/minimum/maximum）を足し、`-command-catalog` 指定時にtoolの入力schemaを台帳から導出する（`derived_tools.go`）。静的定義との一致を `TestDerivedToolSchemasMatchTheStaticDeclarations` で固定。
 - Studio: `internal/studiohost.ReadOnlyCommandSurfaces` が広告済みread-only型付きcommandと副コマンドを台帳から導出し、4つのStudio surface名を付ける。`TestReadOnlyCommandSurfacesDeriveFromTheCatalogue` で固定。
