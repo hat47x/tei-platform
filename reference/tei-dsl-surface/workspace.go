@@ -64,21 +64,30 @@ func LoadWorkspace(root, namespace string) (*Workspace, error) {
 		}
 	}
 
+	var tables []ExampleTable
 	for _, ex := range result.RuleExamples {
 		table, dgs := exampleTableFromRuleExample(ex)
 		if len(dgs) > 0 {
 			return nil, &Diagnostics{Items: dgs}
 		}
+		tables = append(tables, table)
+	}
+	w.AttachExamples(tables)
+	return w, nil
+}
+
+// AttachExamples records example tables on the Workspace and adds their
+// `example` role. The table is data and an expectation: attaching it does not
+// check it and does not accept it.
+func (w *Workspace) AttachExamples(tables []ExampleTable) {
+	for _, table := range tables {
 		w.Examples = append(w.Examples, table)
 		keys := make([]string, 0, len(table.Expectations))
 		for _, e := range table.Expectations {
 			keys = append(keys, "rule:"+e.Rule)
 		}
-		// The example table uses the Data as records. The binding records that
-		// use; it does not make the rows a definition or a checked result.
 		w.addRole(table.Data, RoleExample, keys, Form{})
 	}
-	return w, nil
 }
 
 func ruleDeclFromValidation(w *Workspace, v semantic.Validation) (RuleDecl, *Diagnostic) {

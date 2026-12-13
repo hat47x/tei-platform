@@ -57,6 +57,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			return 2, fmt.Errorf("dsl needs -file or -workspace")
 		}
 		var forms []dsl.Form
+		var tables []dsl.ExampleTable
 		for _, path := range files {
 			b, readErr := os.ReadFile(path)
 			if readErr != nil {
@@ -65,6 +66,11 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			var parsed []dsl.Form
 			if strings.HasSuffix(path, ".md") {
 				parsed, readErr = dsl.ReadMarkdown(string(b))
+				if readErr == nil {
+					var ex []dsl.ExampleTable
+					ex, readErr = dsl.ReadExamples(string(b))
+					tables = append(tables, ex...)
+				}
 			} else {
 				parsed, readErr = dsl.Read(b)
 			}
@@ -74,6 +80,9 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			forms = append(forms, parsed...)
 		}
 		ws, err = dsl.Lower(forms)
+		if err == nil {
+			ws.AttachExamples(tables)
+		}
 	}
 	if err != nil {
 		return 3, err
