@@ -935,6 +935,31 @@ func TestShellRowsAbsentSeparatesAbsentAndUnread(t *testing.T) {
 	}
 }
 
+// An operator with no selection is printed as unselected, not omitted.
+func TestShellShowsUnselectedOperator(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+operator sales.zebra
+  takes value: number
+operator sales.alpha
+  takes value: number
+implement sales.alpha use tei.number.non-negative
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show implementations"); err != nil {
+		t.Fatalf("show implementations: %v", err)
+	}
+	if !strings.Contains(out.String(), "operator sales.zebra unselected") {
+		t.Fatalf("unselected line missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "implement sales.alpha use tei.number.non-negative") {
+		t.Fatalf("selected line missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
