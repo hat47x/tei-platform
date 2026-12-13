@@ -243,3 +243,17 @@ test("a composite business key is named as unsupported instead of guessing one i
   assert.match(digest.placeholder, /親キーを一つに定められません/);
   assert.equal(h.calls.length, 1, "the digest Host is not called for a composite key");
 });
+
+test("two reads of the same key keep the last read even when the first answers later", async () => {
+  const {h, key, digest, refresh} = await saveForm();
+  key.value = "17";
+  const first = refresh.emit("click")[0];
+  const second = refresh.emit("click")[0];
+  assert.equal(h.calls.length, 3);
+  h.calls[2].resolve(success({digest: "sha256:second"}));
+  await second;
+  assert.equal(digest.value, "sha256:second");
+  h.calls[1].resolve(success({digest: "sha256:first"}));
+  await first;
+  assert.equal(digest.value, "sha256:second", "a late answer for the same key must not replace the newest read");
+});
