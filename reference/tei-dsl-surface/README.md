@@ -236,7 +236,9 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - example: `rule:<rule>`の期待を1つ以上持つ。例示表はDataを記録として使う**用途**であり、
   行は定義でも検証済みの結果でもない。`LowerMarkdown`とCLIのMarkdown読取は`ReadExamples`の
   表をAttachし、`LoadWorkspace`は製品の例示表から`example` roleを、validationから
-  `rule`／`rule-subject` roleを付ける。
+  `rule`／`rule-subject` roleを付ける。`ProjectExamples`で書き戻して製品Loaderで
+  読み直しても、example roleのsubjectと期待は変わらない
+  （`TestProjectedExamplesKeepTheExampleRole`）。
 - subjectがcanonical IDでない場合は`E_ROLE_SUBJECT`、形が欠ける場合は`E_ROLE_SHAPE`。
 - Shellの`:check-roles`が `ok N role binding(s)`（exit 0）または違反一覧（exit 1）を出す。
   形状検査は**権限・受理の検査ではない**。
