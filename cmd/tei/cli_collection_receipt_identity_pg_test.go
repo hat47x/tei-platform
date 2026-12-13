@@ -68,10 +68,12 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		`create table public.xtea_a5_orders (order_id bigint primary key, status varchar(32) not null, order_date date not null)`,
 		`create table public.xtea_a5_order_lines (order_line_id bigint primary key, order_id bigint not null, quantity numeric not null, amount numeric)`,
 		receipts.DDL(),
-		`create table public.xtea_a5_writes (id int primary key, inserts int not null)`,
-		`insert into public.xtea_a5_writes values (1, 0)`,
-		`create function public.xtea_a5_count() returns trigger language plpgsql as $$ begin update public.xtea_a5_writes set inserts = inserts + 1 where id = 1; return new; end $$`,
-		`create trigger xtea_a5_insert after insert on public.xtea_a5_order_lines for each row execute function public.xtea_a5_count()`,
+		`create table public.xtea_a5_writes (id int primary key, inserts int not null, updates int not null)`,
+		`insert into public.xtea_a5_writes values (1, 0, 0)`,
+		`create function public.xtea_a5_count_insert() returns trigger language plpgsql as $$ begin update public.xtea_a5_writes set inserts = inserts + 1 where id = 1; return new; end $$`,
+		`create trigger xtea_a5_insert after insert on public.xtea_a5_order_lines for each row execute function public.xtea_a5_count_insert()`,
+		`create function public.xtea_a5_count_update() returns trigger language plpgsql as $$ begin update public.xtea_a5_writes set updates = updates + 1 where id = 1; return new; end $$`,
+		`create trigger xtea_a5_update after update on public.xtea_a5_order_lines for each row execute function public.xtea_a5_count_update()`,
 		`insert into public.xtea_a5_orders values (9101, 'open', '2026-12-10')`,
 		`insert into public.xtea_a5_orders values (9102, 'open', '2026-12-10')`,
 		`insert into public.xtea_a5_orders values (9201, 'open', '2026-12-10')`,
@@ -102,7 +104,8 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 			`drop table if exists public.xtea_a5_orders cascade`,
 			`drop table if exists public.xtea_a5_receipts cascade`,
 			`drop table if exists public.xtea_a5_writes cascade`,
-			`drop function if exists public.xtea_a5_count() cascade`,
+			`drop function if exists public.xtea_a5_count_insert() cascade`,
+			`drop function if exists public.xtea_a5_count_update() cascade`,
 		} {
 			_, _ = db.ExecContext(context.Background(), statement)
 		}
@@ -145,7 +148,15 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		t.Helper()
 		var n int
 		if err := reader.QueryRowContext(ctx, `select inserts from public.xtea_a5_writes where id = 1`).Scan(&n); err != nil {
-			t.Fatalf("read the trigger count: %v", err)
+			t.Fatalf("read the insert count: %v", err)
+		}
+		return n
+	}
+	updates := func() int {
+		t.Helper()
+		var n int
+		if err := reader.QueryRowContext(ctx, `select updates from public.xtea_a5_writes where id = 1`).Scan(&n); err != nil {
+			t.Fatalf("read the update count: %v", err)
 		}
 		return n
 	}
@@ -363,11 +374,12 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	digest9501 := readDigest("9501")
 	insertsBeforeDiff := inserts()
+	updatesBeforeDiff := updates()
 	resultOne, err := diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-a", digest9501,
 		append([]any{map[string]any{
 			"sales.order_line.order_line_id": int64(7502),
 			"sales.order_line.quantity":      "2",
-			"sales.order_line.amount":        "2.0",
+			"sales.order_line.amount":        "2",
 		}}, map[string]any{
 			"sales.order_line.order_line_id": int64(7501),
 			"sales.order_line.quantity":      "9",
@@ -386,6 +398,9 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	if n := inserts(); n != insertsBeforeDiff+1 {
 		t.Fatalf("the diff inserted %d rows, want only the new key (trigger %d -> %d)", n-insertsBeforeDiff, insertsBeforeDiff, n)
 	}
+	if n := updates(); n != updatesBeforeDiff+1 {
+		t.Fatalf("the diff updated %d rows, want only A (trigger %d -> %d); B must not be written", n-updatesBeforeDiff, updatesBeforeDiff, n)
+	}
 	if linesOf(9501) != 3 {
 		t.Fatalf("after the diff parent 9501 has %d lines, want 3 (A, B and D)", linesOf(9501))
 	}
@@ -399,11 +414,12 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	// The same replacement again writes nothing (owner test c).
 	digestAfterDiff := readDigest("9501")
 	insertsBeforeReplay := inserts()
+	updatesBeforeReplay := updates()
 	if _, err := diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-a2", digestAfterDiff,
 		append([]any{map[string]any{
 			"sales.order_line.order_line_id": int64(7502),
 			"sales.order_line.quantity":      "2",
-			"sales.order_line.amount":        "2.0",
+			"sales.order_line.amount":        "2",
 		}}, map[string]any{
 			"sales.order_line.order_line_id": int64(7501),
 			"sales.order_line.quantity":      "9",
@@ -418,10 +434,14 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	if n := inserts(); n != insertsBeforeReplay {
 		t.Fatalf("the same set wrote %d insert(s)", n-insertsBeforeReplay)
 	}
+	if n := updates(); n != updatesBeforeReplay {
+		t.Fatalf("the same set wrote %d update(s)", n-updatesBeforeReplay)
+	}
 
 	// (b) RESTRICT: C is referenced, so deleting it must fail and roll back
 	// every change of this request.
 	digest9601 := readDigest("9601")
+	updatesBeforeRestrict := updates()
 	// 7601 and 7602 stay as they are, and 7603 is dropped: dropping it is the
 	// DELETE the RESTRICT row refuses.
 	_, err = diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9601), "op-diff-restrict", digest9601,
@@ -432,7 +452,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		}, map[string]any{
 			"sales.order_line.order_line_id": int64(7602),
 			"sales.order_line.quantity":      "2",
-			"sales.order_line.amount":        "2.0",
+			"sales.order_line.amount":        "2",
 		}}))
 	if err == nil {
 		t.Fatalf("a replacement that must delete a RESTRICT-referenced row succeeded")
@@ -442,5 +462,8 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	if readDigest("9601") != digest9601 {
 		t.Fatal("the RESTRICT refusal changed the digest")
+	}
+	if updates() != updatesBeforeRestrict {
+		t.Fatal("the RESTRICT refusal left an update behind (the transaction did not roll back)")
 	}
 }
