@@ -413,6 +413,19 @@ func (s *Shell) show(what string) (ShellExit, error) {
 		for _, r := range rows {
 			fmt.Fprintf(s.Out, "%s\t%s\t%s\n", r.Subject, r.Role, strings.Join(r.Keys, ","))
 		}
+		counts := map[string]int{}
+		for _, r := range rows {
+			counts[r.Role]++
+		}
+		names := make([]string, 0, len(counts))
+		for name := range counts {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fmt.Fprintf(s.Out, "role-count %s %d\n", name, counts[name])
+		}
+		fmt.Fprintf(s.Out, "role-count total %d\n", len(rows))
 		return ShellOK, nil
 	case "operators":
 		for _, op := range s.Workspace.Namespace.Operators {
