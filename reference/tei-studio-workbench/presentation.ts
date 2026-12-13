@@ -159,6 +159,7 @@ export function readRecipesReport(raw: unknown): RecipesReport {
         typeof nextStep.reason !== "string"))
       throw Error("INVALID_RECIPES_RESPONSE");
     return {
+      application: typeof composition.application === "string" ? composition.application : "",
       data: typeof composition.data === "string" ? composition.data : "",
       state,
       operations,
