@@ -114,11 +114,6 @@ KNOWN_INTRUSION = (
     "tei/internal/subject",
     "tei/internal/deployment/executor",
     "tei/internal/stdlib",
-    # The shared relation-coverage qualifier moved out of internal/driver
-    # (#7154). The API-only profile answers the same header-detail read, so its
-    # driver path links this leaf; the frozen World build does not, and the
-    # frozen-world allowlist must stay empty.
-    "tei/internal/coverage",
     "tei/internal/validation",
 )
 
