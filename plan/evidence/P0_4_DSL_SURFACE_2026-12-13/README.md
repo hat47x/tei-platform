@@ -3,8 +3,8 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `bf35147439`（2026-12-13にrebase）。
-  本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
+- **base**: `origin/main` `86b81b28ff`（2026-12-13にrebase）。
+  本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
 
@@ -31,6 +31,7 @@
 | Scope（per） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples` | `workspace.go`, `workspace_test.go` |
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品Loaderと一致 | `data_table.go`, `data_table_test.go` |
+| 製品CLI `tei dsl` | read-only観測路。`cmd/tei`から同一コードを公開 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -45,7 +46,9 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は129件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は129件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
+DslCommand）も成功。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -95,6 +98,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 - 製品Workspace直接読取: 製品LoaderのNamespace/選択/例示表からビューを作り、
   `:check-examples`が製品例を再計算。DSL→射影→製品Workspace→Shellの往復を含む。
 - Data item table: 製品表→data形式→製品LoaderとData/Validations一致、運べない列は拒否。
+- 製品CLI: `tei dsl`としてread-only観測路を公開し、Shellの終了コードと射影を製品Binaryで実測。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -251,7 +255,22 @@ manifestの実装選択・`RuleExamples`から読み取り専用ビューを作�
 - 制約: row-scope規則の`per`scopeは製品`semantic.Validation`にまだ運ばれておらず、
   そのままでは`E_RULE_SCOPE`。Data item table等の他Languageは製品Loaderの担当。
 
-### 2.12 別Domainでの表現
+### 2.12 製品CLI `tei dsl`（read-only観測路）
+
+`cmd/tei/cli_dsl.go` が本Surfaceを `tei dsl` として公開する。製品の入力・受理・Provider選択を
+追加する経路ではなく、Sourceのlowering／Workspaceの読取／Shell／射影を同一コードで観測する
+read-onlyコマンドである。
+
+- `-file`＋`-decide`、`-project`／`-project-native`、`-workspace`＋`-script`（`:check-examples`等）。
+- 終了コードはShellと同じ 0/1/2/3。`TestDslCommand*` が not-satisfied=1、射影=0、
+  example-agreementの`ok 4 checks`=0、不正引数=2を固定する。
+- 製品Binary（`go build ./cmd/tei`）でも同結果を実測:
+  `tei dsl -file fixtures/sales.demo.dsl -rows rows.json -decide ...` → not-satisfied / exit 1、
+  `tei dsl -workspace ...example-agreement -namespace cases`＋`:check-examples` → ok 4 checks / exit 0。
+- `tei commands`のdiscovery catalogueには含めない（selected read-only台帳とは別）。
+  受理・Grant・Provider・Artifact・Stage1→Stage2へは接続しない。
+
+### 2.13 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
 Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
@@ -259,13 +278,13 @@ Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を�
 （member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
 counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
 
-### 2.13 独立Expected
+### 2.14 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.14 CLI（read-only）
+### 2.15 CLI（read-only）
 
 ```bash
 go build -o .scratch/dslshell.exe ./reference/tei-dsl-surface/cmd/tei-dsl-shell
@@ -370,29 +389,43 @@ cd reference/tei-dsl-surface
 
 ':show data' | ./.scratch/dslshell.exe -file reference/tei-dsl-surface/fixtures/data-table.tei.md
 # => data sales.order_line symbol=OrderLine attributes=... / exit 0
+# 製品CLI（Build済み .scratch/tei.exe）:
+# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/sales.demo.dsl \
+#   -rows reference/tei-dsl-surface/fixtures/rows.json -decide sales.order_line.quantity_positive
+# => not-satisfied counterexample-at-row-3 complete / exit 1
+# ':check-examples' | ./.scratch/tei.exe dsl -workspace testdata/model-test-cases/example-agreement -namespace cases
+# => ok 4 checks / exit 0
+# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/sales.order.dsl -project-native
+# => namespace sales ... / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
 終了コードの証拠はBuild済みBinaryで取得した。`-script` 内のrowsパスはカレントディレクトリ
-基準であり、この実行は `reference/tei-dsl-surface` で行った。製品入口ではない。
+基準であり、この実行は `reference/tei-dsl-surface` で行った。`tei dsl`は製品Binaryの
+read-only観測路であり、受理・Grant・Provider選択へは接続しない。
 
-### 2.15 静的検査と参照パッケージ全体
+### 2.16 静的検査と参照パッケージ全体
 
 ```bash
-gofmt -l reference/tei-dsl-surface   # 出力なし
-go vet ./reference/tei-dsl-surface/...
-go test ./reference/... -count=1     # exit 0（既存referenceパッケージを含む）
+gofmt -l reference/tei-dsl-surface cmd/tei   # 出力なし
+go vet ./reference/tei-dsl-surface/... ./cmd/tei
+go test ./reference/... -count=1             # exit 0（既存referenceパッケージを含む）
+go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery' -count=1  # ok
+go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
 
-いずれも成功。`tei/reference/tei-dsl-surface` は 1.9s（既存 `tei-md-graph-reader` は69.8s）。
-新しいReferenceの追加で既存referenceの試験は失敗していない。
+`cmd/tei`の**全件**は`go test ./cmd/tei -count=1`が10分の既定timeoutで終わらず
+**NOT COMPLETED**（既存suiteの重さによる。今回追加した`TestDslCommand*`と契約試験は上記でPASS）。
+`tei/reference/tei-dsl-surface`は約1.7s。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
-- **NOT RUN**: `internal/workspace.Load`・Workspace ManifestのSource選択・Language Plugin
-  選択・Source Indexへの登録・byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。
+- **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
+  byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
+  read-onlyビュー（LoadWorkspace）で実行したが、これは意味受理ではない。
 - **NOT RUN**: 実Provider・実PostgreSQL Read・`targetgen`による生成・Stage1→Stage2・
-  セルフビルド・製品`tei` CLIサブコマンド・MCP/Web/Studio。
+  セルフビルド・MCP/Web/Studio。`tei dsl`はread-only観測路として実装したが、
+  discovery catalogue・受理・Grant・Provider選択へは接続していない。
 - **NOT RUN**: Musubi試作（Node）の全移植。本Referenceは文法・マクロ・型付き操作・Shellの
   最小片であり、`docs/SPEC.md`の全機能、全fixture、301件超の試験の移植ではない。
 - **UNVERIFIED**: 複数行に跨る括弧グループ、Markdown fence内Surface、Readerの
@@ -419,7 +452,8 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
 - **NOT RUN**: `LoadWorkspace`の一般化。本記録は製品Loaderが読み込んだNamespace・選択・
   例示表に対するread-onlyビューであり、row-scope規則の`per`scopeは製品`semantic.Validation`
   に運ばれていないため再構成できない（`E_RULE_SCOPE`）。他Language（Data item table等）は
-  製品Loaderの担当のまま。製品`tei` CLIへのサブコマンド接続も未実施。
+  製品Loaderの担当のまま。`tei dsl`はread-only観測路として実装したが、discovery catalogue・
+  受理・Grant・Provider選択・Artifact・Stage1→Stage2へは接続していない（Owner判断待ち）。
 - **NOT RUN**: Data item tableの一般化。本記録はattribute/type/required列の表のみ。
   description/display/value/max-length/immutable/role列、Data表からのRelation、
   複数namespaceの混在は未対応（拒否として記録）。
