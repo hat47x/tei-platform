@@ -18,7 +18,8 @@ import (
 // TestROS2NodeJudgesRelationRules runs the two relation kinds through the ROS 2
 // delivery. A relation rule's check takes a row-at-a-time reader
 // (tei_overlap_read_fn / tei_unique_relation_read_fn), so the node carries the
-// relation wrapper (ros2_relation_adapter) between the messages it accumulated
+// relation wrappers (ros2_overlap_adapter and ros2_unique_adapter) between the
+// messages it accumulated
 // and the check — the same shape as the date wrapper (#7961) and the presence
 // wrapper (#8327), for the fourth and fifth reader forms.
 //
@@ -98,8 +99,10 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 		write(file.Path, file.Content)
 	}
 	write("adapter.h", constrainedadapter.Header)
-	write("ros2_relation_adapter.h", constrainedadapter.Ros2RelationAdapterHeader)
-	write("ros2_relation_adapter.c", constrainedadapter.Ros2RelationAdapterSource)
+	write("ros2_overlap_adapter.h", constrainedadapter.Ros2OverlapAdapterHeader)
+	write("ros2_overlap_adapter.c", constrainedadapter.Ros2OverlapAdapterSource)
+	write("ros2_unique_adapter.h", constrainedadapter.Ros2UniqueAdapterHeader)
+	write("ros2_unique_adapter.c", constrainedadapter.Ros2UniqueAdapterSource)
 	ros2 := filepath.Join("internal", "ros2")
 	write("rclc_stub.c", mustRead(t, filepath.Join(ros2, "stub", "rclc_stub.c")))
 	stubDir := filepath.Join(work, "stub")
@@ -123,7 +126,7 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 	// it. adapter.h is included for the value states.
 	build := compiler(work, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
 		"-I", "stub", "-I", ".",
-		"tei_rules.c", "ros2_relation_adapter.c", "rclc_stub.c", "ros2_relation_node.c",
+		"tei_rules.c", "ros2_overlap_adapter.c", "ros2_unique_adapter.c", "rclc_stub.c", "ros2_relation_node.c",
 		"-o", "ros2_relation_node")
 	if raw, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("the ROS 2 node did not compile: %v\n%s", err, raw)
