@@ -478,6 +478,17 @@ function renderExecutionControls(output, plan) {
     // refetch during editing moves the meaning of the digest away from the row
     // the caller read. The digest is pinned to one read (the snapshot) and only
     // an explicit control fetches it again. See fetchDigest below.
+    // The digest Host takes one parent key. A composite business key cannot
+    // name the row by one value, so the control is shown as unsupported rather
+    // than picking one input (the refusal stays; the UI names it).
+    if ((plan.businessKey || []).length !== 1) {
+      input.disabled = true;
+      input.placeholder = "未対応: 親キーを一つに定められません（複合キー）";
+      label.appendChild(input);
+      form.appendChild(label);
+      inputs.push(input);
+      continue;
+    }
     const refresh = document.createElement("button");
     refresh.type = "button";
     refresh.textContent = "明細ダイジェストを再取得";

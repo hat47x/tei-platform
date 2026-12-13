@@ -226,3 +226,20 @@ test("several many relations are shown as unsupported and get no digest control"
   const areas = form.querySelectorAll("textarea[data-attribute]");
   assert.equal(areas.length, 2, "both detail-set textareas are still shown");
 });
+
+test("a composite business key is named as unsupported instead of guessing one input", async () => {
+  const raw = plan();
+  raw.fields = [
+    ...raw.fields.slice(0, 1),
+    {name: "school.course.term", attribute: "school.course.term", label: "term", control: "text", required: true, key: true},
+    ...raw.fields.slice(1),
+  ];
+  raw.businessKey = ["school.course.course_id", "school.course.term"];
+  const {h, key, digest, refresh} = await saveFormWith(raw);
+  assert.equal(refresh, null, "no refresh control is offered for a composite key");
+  key.value = "17";
+  assert.equal(digest.value, "");
+  // The unsupported state is shown by the renderer before any Host call.
+  assert.match(digest.placeholder, /親キーを一つに定められません/);
+  assert.equal(h.calls.length, 1, "the digest Host is not called for a composite key");
+});
