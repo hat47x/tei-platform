@@ -132,16 +132,26 @@ type decl struct {
 	keys []keyEntry
 }
 
+// candidateKeyDecl is a candidate-key block before its fields are checked
+// against the attributes the Data declares.
+type candidateKeyDecl struct {
+	id     string
+	symbol string
+	attrs  []string
+	form   Form
+}
+
 // declKeyNames lists, for each declaration head, the child heads that are key
 // lines. A group written on the same line whose head is one of them is lowered
 // as a key line, which is what makes the parenthesised surface legal: the
 // parentheses only spell the same carrier that indentation spells.
 var declKeyNames = map[string]map[string]bool{
-	"data":     {"attribute": true, "relation": true, "description": true, "display": true},
-	"relation": {"key": true, "on-delete": true},
-	"operator": {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
-	"rule":     {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true, "per": true},
-	"macro":    {"params": true, "template": true},
+	"data":          {"attribute": true, "relation": true, "description": true, "display": true, "candidate-key": true},
+	"relation":      {"key": true, "on-delete": true},
+	"operator":      {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
+	"rule":          {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true, "per": true},
+	"macro":         {"params": true, "template": true},
+	"candidate-key": {"field": true},
 }
 
 func newDecl(f Form) (decl, *Diagnostic) {
@@ -473,6 +483,7 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 	}
 	data := semantic.Data{ID: core.CanonicalID(id), Symbol: sym}
 	var diags []Diagnostic
+	var candidates []candidateKeyDecl
 
 	for _, k := range d.keys {
 		switch k.name {
@@ -504,9 +515,65 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 			}
 			data.Relations = append(data.Relations, rel)
 			w.addRole(string(rel.ID), RoleRelation, relationShape(k.form), k.form)
+		case "candidate-key":
+			cd, dg := newDecl(k.form)
+			if dg != nil {
+				diags = append(diags, *dg)
+				continue
+			}
+			if len(cd.args) != 1 {
+				diags = append(diags, errAt(k.form, "E_CANDIDATE_KEY_SHAPE", "candidate-key takes one symbol"))
+				continue
+			}
+			symbol := cd.args[0].Text
+			keyID := id + "." + mustSegmentOr(symbol)
+			if full, ok := parseCanonical(symbol); ok && strings.Contains(symbol, ".") {
+				keyID = full
+			}
+			var attrs []string
+			for _, field := range cd.keys {
+				if field.name != "field" || len(field.values) != 1 {
+					diags = append(diags, errAt(field.form, "E_CANDIDATE_KEY_FIELD", "candidate-key fields are written `field <attribute>`"))
+					continue
+				}
+				attrID := field.values[0].Text
+				if full, ok := parseCanonical(attrID); ok && strings.Contains(attrID, ".") {
+					attrs = append(attrs, full)
+				} else {
+					attrs = append(attrs, id+"."+mustSegmentOr(attrID))
+				}
+			}
+			candidates = append(candidates, candidateKeyDecl{id: keyID, symbol: symbol, attrs: attrs, form: k.form})
 		default:
 			diags = append(diags, errAt(k.form, "E_UNKNOWN_KEY", "unknown data key %q", k.name))
 		}
+	}
+	for _, c := range candidates {
+		if len(c.attrs) == 0 {
+			diags = append(diags, errAt(c.form, "E_CANDIDATE_KEY_SHAPE", "candidate-key %s has no field", c.id))
+			continue
+		}
+		for _, attr := range c.attrs {
+			found := false
+			for _, declared := range data.Attributes {
+				if string(declared.ID) == attr {
+					found = true
+				}
+			}
+			if !found {
+				diags = append(diags, errAt(c.form, "E_CANDIDATE_KEY_FIELD", "candidate-key %s names %s, which %s does not declare", c.id, attr, data.ID))
+			}
+		}
+		if len(diags) > 0 {
+			continue
+		}
+		attrs := make([]core.CanonicalID, 0, len(c.attrs))
+		for _, attr := range c.attrs {
+			attrs = append(attrs, core.CanonicalID(attr))
+		}
+		data.CandidateKeys = append(data.CandidateKeys, semantic.CandidateKey{
+			ID: core.CanonicalID(c.id), Symbol: c.symbol, Attributes: attrs,
+		})
 	}
 	if len(diags) > 0 {
 		return diags

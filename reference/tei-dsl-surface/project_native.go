@@ -67,6 +67,13 @@ func ProjectNativeTEI(w *Workspace) (string, error) {
 				fmt.Fprintf(&b, "    key %s -> %s\n", key.SourceAttribute, key.TargetAttribute)
 			}
 		}
+		for _, key := range data.CandidateKeys {
+			fmt.Fprintf(&b, "  candidate-key %s {\n", key.Symbol)
+			for _, attr := range key.Attributes {
+				fmt.Fprintf(&b, "    field %s\n", attr)
+			}
+			fmt.Fprintf(&b, "  }\n")
+		}
 		b.WriteString("}\n")
 	}
 	return b.String(), nil
