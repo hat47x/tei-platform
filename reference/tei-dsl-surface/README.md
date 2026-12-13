@@ -297,7 +297,6 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
   `std.any`は書き方が型を決めるため任意。ただし**未知のValueKind**は拒否）。
 - truth列にnumberを書いた場合も`E_ROW_TYPE`。
 - 欠落セルは許す（規則が読み方を決める）。検査は行の受理・判定・記録ではない。
-- Shellの`:check-rows`が `ok rows`（exit 0）または違反一覧（exit 1）を出す。
 
 ## 参照検査（`:check-references`）
 
@@ -570,7 +569,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:load <file>`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:load <file>`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|all]`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
