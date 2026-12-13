@@ -251,10 +251,11 @@ tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 
 製品の`<!-- tei: data <Name> in <namespace> -->`表を `syntax.ParseDataTable` で読み、
 `data`形式へ書き直して同じloweringへ通す（`ReadDataTables`）。新しい表Parserは作らない。
 
-- 表のnamespace宣言とData/Attributeを同じcandidateへ。`type`/`required`列を反映し、
-  行の`attribute`名からIDを導出する（製品Loaderと同じ導出）。
-- `description`／`display`／`value`／`max-length`／`immutable`／`role`など、`data`形式が
-  運べない列は**拒否**する（黙って制約を落とさない）。
+- 表のnamespace宣言とData/Attributeを同じcandidateへ。`attribute`・`type`・`required`・
+  `display`・`description`の5列すべてを反映し、行の`attribute`名からIDを導出する
+  （製品Loaderと同じ導出）。
+- `value`／`max-length`／`immutable`／`role`はData表の列に無いため、表からは生じない。
+  native `data`宣言でしか書かない（属性の全optionはnative射影 `ProjectNativeTEI` が書く）。
 - `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader` は同一Sourceを製品
   `workspace.Load`でも読み、Data/ValidationsのJSONが一致することを確認する。
 - 同じDataをregionで二重宣言した場合は`E_DUPLICATE_ID`。
@@ -346,7 +347,8 @@ Types／Data（属性・Relation・key含む）／Validationsが本Surfaceの候
 - `TestProjectionRefusesGroupedRule`: `for each`のグループ規則は製品grammarに対応が無いため
   `E_PROJECT_GROUPED` で拒否する（別の意味で読ませない）。
 - 書き戻せない宣言は拒否する: 名前から導出されるIDが変わるType/Data/Attribute/Relation、
-  `immutable`／`role`属性、`on-delete` Relation。
+  `on-delete` Relation。属性のdescription/display/value/max-length/immutable/roleは
+  native射影が書き、`TestAttributeModifiersRoundTripThroughTheProductLoader`で製品Loaderと一致する。
 - CLI: `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`
   （例示表）が本文を標準出力へ出す。
 - `TestProjectedExamplesAreCheckedByTheProductLoader`: 例示表を書き戻し、製品Workspaceへ置いて
@@ -496,8 +498,8 @@ go run ./cmd/tei-dsl-shell \
   無く、Markdown射影を拒否する。
 - 参照実装の集合は固定（`rowReferenceOperators`／`referenceOperators`）であり、製品Providerの
   選択・実装登録・実行権限へは接続しない。`implement`は選択の宣言面だけを示す。
-- Data item tableが運べるのは属性名・型・requiredのみ。description/display/value/
-  max-length/immutable/roleを含む表は拒否する。Relationはnative `data`宣言でしか書かない。
+- Data item tableの5列（attribute/type/required/display/description）はすべて対応。
+  Relationとdata-level description/display/scriptはData表に無く、native `data`宣言の担当。
 - Scopeは1つのrelationのtargetに限る。複数関係にまたがるjoin・別targetからの属性参照は
   未実装（属性がtargetに属さない場合は拒否する）。
 - 製品manifestの選択は**読み込まない**。manifest→DSLの表現可能性と語彙の照合までであり、
