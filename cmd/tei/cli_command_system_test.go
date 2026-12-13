@@ -670,6 +670,137 @@ func TestNamespaceHelpAtTheProcessBoundary(t *testing.T) {
 	}
 }
 
+// TestCommandCatalogFilters checks the query surface a DSL Shell or an external
+// AI uses: narrowing commands[] by namespace, verb or advertised subset, while
+// the policy sections stay whole.
+func TestCommandCatalogFilters(t *testing.T) {
+	full := commandSystemCatalog()
+	if len(full.Namespaces) == 0 || len(full.ExitCodes) == 0 {
+		t.Fatal("full catalogue has no namespaces or exit codes")
+	}
+	for _, namespace := range full.Namespaces {
+		filtered := filterCommandSystem(full, cliCommandSystemFilter{Namespace: namespace.ID})
+		if len(filtered.Commands) == 0 {
+			t.Errorf("namespace %q filtered to no commands", namespace.ID)
+		}
+		for _, entry := range filtered.Commands {
+			if entry.Namespace != namespace.ID {
+				t.Errorf("namespace filter %q kept %q", namespace.ID, entry.Name)
+			}
+		}
+		if filtered.Filters == nil || filtered.Filters.Namespace != namespace.ID {
+			t.Errorf("namespace filter %q is not echoed", namespace.ID)
+		}
+		if len(filtered.Namespaces) != len(full.Namespaces) || len(filtered.ExitCodes) != len(full.ExitCodes) {
+			t.Errorf("namespace filter %q narrowed the policy sections", namespace.ID)
+		}
+	}
+	byVerb := filterCommandSystem(full, cliCommandSystemFilter{Verb: "plan"})
+	if len(byVerb.Commands) == 0 {
+		t.Error("verb filter plan matched no command")
+	}
+	for _, entry := range byVerb.Commands {
+		if entry.Verb != "plan" && !subcommandHasVerb(entry, "plan") {
+			t.Errorf("verb filter plan kept %q (verb %q)", entry.Name, entry.Verb)
+		}
+	}
+	advertised := filterCommandSystem(full, cliCommandSystemFilter{AdvertisedOnly: true})
+	if len(advertised.Commands) == 0 {
+		t.Error("advertised filter matched no command")
+	}
+	for _, entry := range advertised.Commands {
+		if !entry.Advertised && len(entry.Subcommands) == 0 {
+			t.Errorf("advertised filter kept unadvertised %q", entry.Name)
+		}
+	}
+	combined := filterCommandSystem(full, cliCommandSystemFilter{Namespace: "plugin", AdvertisedOnly: true})
+	if len(combined.Commands) == 0 {
+		t.Error("combined filter matched no command")
+	}
+	for _, entry := range combined.Commands {
+		if entry.Namespace != "plugin" || (!entry.Advertised && len(entry.Subcommands) == 0) {
+			t.Errorf("combined filter kept %q", entry.Name)
+		}
+	}
+	if filterCommandSystem(full, cliCommandSystemFilter{}).Filters != nil {
+		t.Error("an empty filter was echoed")
+	}
+}
+
+// TestCommandCatalogFiltersAtTheProcessBoundary runs the filters through the
+// real binary and checks the error paths.
+func TestCommandCatalogFiltersAtTheProcessBoundary(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	run := func(args ...string) (string, string, int) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("argv=%q: %v", args, err)
+			}
+			code = exit.ExitCode()
+		}
+		return stdout.String(), stderr.String(), code
+	}
+	decode := func(t *testing.T, stdout string) cliCommandSystem {
+		t.Helper()
+		var catalog cliCommandSystem
+		if err := json.Unmarshal([]byte(stdout), &catalog); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, stdout)
+		}
+		return catalog
+	}
+
+	stdout, stderr, code := run("command-catalog", "-namespace", "plugin")
+	if code != 0 || stderr != "" {
+		t.Fatalf("namespace filter exit=%d stderr=%q", code, stderr)
+	}
+	catalog := decode(t, stdout)
+	if catalog.Filters == nil || catalog.Filters.Namespace != "plugin" || len(catalog.Commands) == 0 {
+		t.Fatalf("namespace filter document = %+v", catalog.Filters)
+	}
+	for _, entry := range catalog.Commands {
+		if entry.Namespace != "plugin" {
+			t.Errorf("namespace filter kept %q", entry.Name)
+		}
+	}
+	if len(catalog.Namespaces) == 0 || len(catalog.ExitCodes) == 0 {
+		t.Fatal("namespace filter dropped the policy sections")
+	}
+
+	stdout, _, code = run("command-catalog", "-verb", "plan")
+	if code != 0 || len(decode(t, stdout).Commands) == 0 {
+		t.Fatalf("verb filter exit=%d", code)
+	}
+	stdout, _, code = run("command-catalog", "-advertised")
+	if code != 0 || len(decode(t, stdout).Commands) == 0 {
+		t.Fatalf("advertised filter exit=%d", code)
+	}
+
+	for _, args := range [][]string{
+		{"command-catalog", "-namespace", "nope"},
+		{"command-catalog", "-namespace"},
+		{"command-catalog", "-not-a-flag"},
+		{"command-catalog", "extra"},
+	} {
+		_, stderr, code := run(args...)
+		if code != 2 {
+			t.Fatalf("argv=%q exit=%d want 2", args, code)
+		}
+		if strings.TrimSpace(stderr) == "" {
+			t.Fatalf("argv=%q failed without a diagnostic", args)
+		}
+	}
+	stdout, stderr, code = run("command-catalog", "-h")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "[-namespace") {
+		t.Fatalf("command-catalog -h exit=%d stderr=%q stdout=%.80s", code, stderr, stdout)
+	}
+}
+
 func subcommandNames(entry cliCommandSystemEntry) []string {
 	names := make([]string, 0, len(entry.Subcommands))
 	for _, sub := range entry.Subcommands {

@@ -25,6 +25,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"sort"
@@ -362,10 +364,24 @@ type cliCommandSystemCompletion struct {
 	Note   string   `json:"note"`
 }
 
+// cliCommandSystemFilter names the subset a caller asked for. It narrows
+// commands[] only: namespaces, exitCodes and completion stay whole so a caller
+// that filters still reads the same policy and the same shell surfaces.
+type cliCommandSystemFilter struct {
+	Namespace      string `json:"namespace,omitempty"`
+	Verb           string `json:"verb,omitempty"`
+	AdvertisedOnly bool   `json:"advertisedOnly,omitempty"`
+}
+
+func (f cliCommandSystemFilter) active() bool {
+	return f.Namespace != "" || f.Verb != "" || f.AdvertisedOnly
+}
+
 // cliCommandSystem is the wire shape of `tei command-catalog`.
 type cliCommandSystem struct {
 	SchemaVersion string                     `json:"schemaVersion"`
 	Scope         string                     `json:"scope"`
+	Filters       *cliCommandSystemFilter    `json:"filters,omitempty"`
 	Namespaces    []cliNamespace             `json:"namespaces"`
 	Commands      []cliCommandSystemEntry    `json:"commands"`
 	ExitCodes     []cliExitCodeRule          `json:"exitCodes"`
@@ -963,20 +979,75 @@ func sortedSubcommandParents(m map[string][]string) []string {
 	return keys
 }
 
-// runCommandCatalogCommand implements `tei command-catalog`: JSON on stdout,
-// -h on stdout, and an argument refusal on stderr with exit 2.
-func runCommandCatalogCommand(args []string, out io.Writer, errOut io.Writer) (int, error) {
-	if len(args) == 1 && (args[0] == "-h" || args[0] == "-help") {
-		fmt.Fprint(out, commandCatalogHelpText())
-		return 0, nil
+// filterCommandSystem narrows commands[] to the requested namespace, verb or
+// advertised subset. A parent command survives a verb filter when one of its
+// subcommands has that verb: `-verb plan` must not hide `model` entirely when
+// a nested command plans. The filter is echoed in the document so a consumer
+// knows it read a subset, not the whole dispatch surface.
+func filterCommandSystem(catalog cliCommandSystem, filter cliCommandSystemFilter) cliCommandSystem {
+	if !filter.active() {
+		return catalog
 	}
-	if len(args) != 0 {
-		fmt.Fprintln(errOut, "command-catalog does not accept arguments")
+	filtered := make([]cliCommandSystemEntry, 0, len(catalog.Commands))
+	for _, entry := range catalog.Commands {
+		if filter.Namespace != "" && entry.Namespace != filter.Namespace {
+			continue
+		}
+		if filter.AdvertisedOnly && !entry.Advertised && len(entry.Subcommands) == 0 {
+			continue
+		}
+		if filter.Verb != "" && entry.Verb != filter.Verb && !subcommandHasVerb(entry, filter.Verb) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	catalog.Commands = filtered
+	echo := filter
+	catalog.Filters = &echo
+	return catalog
+}
+
+func subcommandHasVerb(entry cliCommandSystemEntry, verb string) bool {
+	for _, sub := range entry.Subcommands {
+		if sub.Verb == verb {
+			return true
+		}
+	}
+	return false
+}
+
+// runCommandCatalogCommand implements `tei command-catalog`: JSON on stdout,
+// -h on stdout, and an argument refusal on stderr with exit 2. The optional
+// filters narrow commands[] without changing the policy sections.
+func runCommandCatalogCommand(args []string, out io.Writer, errOut io.Writer) (int, error) {
+	fs := flag.NewFlagSet("command-catalog", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	namespace := fs.String("namespace", "", "only commands of this namespace; `tei help <namespace>` lists them")
+	verb := fs.String("verb", "", "only commands with this verb (subcommand verbs count)")
+	advertisedOnly := fs.Bool("advertised", false, "only commands the read-only discovery catalogue advertises (parents kept)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(out, commandCatalogHelpText())
+			return 0, nil
+		}
+		fmt.Fprintf(errOut, "command-catalog: %v\n", err)
 		return 2, nil
 	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(errOut, "command-catalog does not accept positional arguments")
+		return 2, nil
+	}
+	if *namespace != "" {
+		if _, ok := namespaceID(*namespace); !ok {
+			fmt.Fprintf(errOut, "unknown namespace %q; namespaces: %s\n", *namespace, strings.Join(namespaceIDs(), "|"))
+			return 2, nil
+		}
+	}
+	filter := cliCommandSystemFilter{Namespace: *namespace, Verb: *verb, AdvertisedOnly: *advertisedOnly}
+	catalog := filterCommandSystem(commandSystemCatalog(), filter)
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(commandSystemCatalog()); err != nil {
+	if err := enc.Encode(catalog); err != nil {
 		return 2, err
 	}
 	return 0, nil
@@ -1004,7 +1075,12 @@ func runCompletionCommand(args []string, out io.Writer, errOut io.Writer) (int, 
 }
 
 func commandCatalogHelpText() string {
-	return "usage: tei command-catalog\n\tprint the whole dispatched command system as JSON: namespaces, verbs,\n\tthe typed output contract of advertised commands, the exit-code table and\n\tthe nested subcommand grammar. No arguments\n"
+	return "usage: tei command-catalog [-namespace <id>] [-verb <verb>] [-advertised]\n" +
+		"\tprint the whole dispatched command system as JSON: namespaces, verbs,\n" +
+		"\tthe typed output contract of advertised commands, the exit-code table and\n" +
+		"\tthe nested subcommand grammar.\n" +
+		"\t-namespace, -verb and -advertised narrow commands[] only; namespaces,\n" +
+		"\texitCodes and completion stay whole. An unknown namespace exits 2.\n"
 }
 
 func completionHelpText() string {
