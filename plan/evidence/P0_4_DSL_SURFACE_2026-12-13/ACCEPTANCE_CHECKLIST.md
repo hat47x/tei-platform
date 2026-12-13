@@ -47,7 +47,7 @@
 
 1. `:rows-absent`の未読列（column未返却）との区別表示。
 2. `:show mappings`の未宣言alias拒否テスト。
-3. `:show mappings`の未宣言alias拒否テスト。
+3. マクロ生成Formの同一ID重複拒否テスト。
 
 ## 何を主張しないか
 
