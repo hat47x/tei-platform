@@ -85,6 +85,9 @@ export type RecipesReport = {
   rule: string;
   application: string;
   compositions: {
+    // The Application this composition belongs to. A workspace-wide report may
+    // hold the same Data under two Applications, and each row names its own.
+    application: string;
     data: string;
     state: string;
     operations: string[];
@@ -96,6 +99,10 @@ export type RecipesReport = {
   unreached: { pattern: string; reason: string; next: { kind: string; subject: string; where: string } | null }[];
   proposals: { rank: number; kind: string; subject: string; where: string; clears: string[]; applications: string[]; basis: string }[];
   summary: { applications: number; usable: number };
+  // A report may repeat the same (Application, Data) composition, which is a
+  // diagnostic rather than a second reading. Different Applications for the
+  // same Data are legitimate and are kept separately (#1127 F7).
+  problems: string[];
 };
 
 export function readRecipesReport(raw: unknown): RecipesReport {
@@ -159,6 +166,7 @@ export function readRecipesReport(raw: unknown): RecipesReport {
         typeof nextStep.reason !== "string"))
       throw Error("INVALID_RECIPES_RESPONSE");
     return {
+      application: typeof composition.application === "string" ? composition.application : "",
       data: typeof composition.data === "string" ? composition.data : "",
       state,
       operations,
@@ -172,6 +180,17 @@ export function readRecipesReport(raw: unknown): RecipesReport {
       },
     };
   });
+  const problems: string[] = [];
+  {
+    const seen = new Map<string, number>();
+    for (const composition of compositions) {
+      const key = composition.application + "|" + composition.data;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    }
+    for (const [key, count] of seen) {
+      if (count > 1) problems.push("DUPLICATE_COMPOSITION:" + key);
+    }
+  }
   const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw) => {
     const entry = record(raw);
     const reason = typeof entry.reason === "string" ? entry.reason : "";
@@ -224,6 +243,7 @@ export function readRecipesReport(raw: unknown): RecipesReport {
       applications: typeof summary.applications === "number" ? summary.applications : 0,
       usable: typeof summary.usable === "number" ? summary.usable : 0,
     },
+    problems,
   };
 }
 export function readXeadObservation(raw: unknown): XeadObservation {

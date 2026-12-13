@@ -11,6 +11,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"tei/internal/database/providers/postgres"
 	"tei/internal/environment"
 	"tei/internal/operations"
 	"tei/internal/workspace"
@@ -24,14 +25,25 @@ const DBCallablesSchemaVersion = "tei.cli.db-callables/v0"
 // discovery entry, not an accepted realization: reusing it still needs an
 // explicit declaration with inputs and result mapping.
 type dbCallableAsset struct {
-	Schema        string `json:"schema"`
-	Name          string `json:"name"`
-	Identity      string `json:"identity"`
-	Kind          string `json:"kind"`
-	Arguments     string `json:"arguments"`
-	Result        string `json:"result"`
-	Volatility    string `json:"volatility"`
-	ReturnsRowset bool   `json:"returnsRowset"`
+	Schema         string                              `json:"schema"`
+	Name           string                              `json:"name"`
+	Identity       string                              `json:"identity"`
+	Kind           string                              `json:"kind"`
+	Arguments      string                              `json:"arguments"`
+	Result         string                              `json:"result"`
+	Volatility     string                              `json:"volatility"`
+	ReturnsRowset  bool                                `json:"returnsRowset"`
+	InputSignature *operations.DBCatalogInputSignature `json:"inputSignature,omitempty"`
+	OutputNames    []string                            `json:"outputNames,omitempty"`
+	// Nil is unobserved; an empty array is an observed zero-column composite.
+	CompositeResultColumns []string                    `json:"compositeResultColumns"`
+	Parameters             []postgres.RoutineFieldMeta `json:"parameters"`
+	CompositeResultFields  []postgres.RoutineFieldMeta `json:"compositeResultFields"`
+	// A physical return type is not a row-shape or semantic match.
+	// Procedures expose their parameter modes, not a function return type.
+	ReturnTypeSchema  string                       `json:"returnTypeSchema,omitempty"`
+	ReturnTypeName    string                       `json:"returnTypeName,omitempty"`
+	ReturnTypeDetails *postgres.RoutineTypeDetails `json:"returnTypeDetails,omitempty"`
 	// DeclarableForm is the realization form a declaration would use. A
 	// procedure is declarable as the stored-procedure form, which this binary
 	// reports as declared and does not execute.
@@ -91,46 +103,36 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 	}
 	defer tx.Rollback()
 
-	query := `SELECT n.nspname, p.proname, p.prokind,
-    COALESCE(pg_get_function_identity_arguments(p.oid), ''),
-    COALESCE(pg_get_function_result(p.oid), ''),
-    p.provolatile, p.proretset
-FROM pg_proc p
-JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND p.prokind IN ('f', 'p')`
-	args := []any{}
-	if schemaFilter != "" {
-		query += " AND n.nspname = $1"
-		args = append(args, schemaFilter)
-	}
-	query += " ORDER BY n.nspname, p.proname, p.oid"
-	rows, err := tx.QueryContext(ctx, query, args...)
+	meta, err := postgres.ReadRoutines(ctx, tx, schemaFilter)
 	if err != nil {
 		return fmt.Errorf("cannot read the read-only routine catalog")
 	}
-	defer rows.Close()
-	assets := make([]dbCallableAsset, 0)
-	routines := make([]operations.DBCatalogRoutine, 0)
-	for rows.Next() {
-		var schema, name, kind, arguments, result, volatility string
-		var returnsSet bool
-		if err := rows.Scan(&schema, &name, &kind, &arguments, &result, &volatility, &returnsSet); err != nil {
-			return fmt.Errorf("cannot read a routine catalog row")
-		}
-		assets = append(assets, newDBCallableAsset(schema, name, kind, arguments, result, volatility, returnsSet))
+	assets := make([]dbCallableAsset, 0, len(meta))
+	routines := make([]operations.DBCatalogRoutine, 0, len(meta))
+	for _, row := range meta {
+		signature := &operations.DBCatalogInputSignature{Names: row.InputNames, RequiredCount: row.RequiredCount, Variadic: row.Variadic}
+		asset := newDBCallableAsset(row.Schema, row.Name, row.Kind, row.Arguments, row.Result, row.Volatility, row.ReturnsRowset)
+		asset.InputSignature = signature
+		asset.OutputNames = row.OutputNames
+		asset.CompositeResultColumns = row.CompositeResultColumns
+		asset.Parameters = row.Parameters
+		asset.CompositeResultFields = row.CompositeResultFields
+		asset.ReturnTypeSchema = row.ReturnTypeSchema
+		asset.ReturnTypeName = row.ReturnTypeName
+		asset.ReturnTypeDetails = row.ReturnTypeDetails
+		assets = append(assets, asset)
 		routines = append(routines, operations.DBCatalogRoutine{
-			Schema:        schema,
-			Name:          name,
-			Kind:          callableKindName(kind),
-			Arguments:     arguments,
-			Result:        result,
-			Volatility:    volatilityName(volatility),
-			ReturnsRowset: returnsSet,
+			Schema:                 row.Schema,
+			Name:                   row.Name,
+			Kind:                   callableKindName(row.Kind),
+			Arguments:              row.Arguments,
+			Result:                 row.Result,
+			Volatility:             volatilityName(row.Volatility),
+			ReturnsRowset:          row.ReturnsRowset,
+			InputSignature:         signature,
+			OutputNames:            row.OutputNames,
+			CompositeResultColumns: row.CompositeResultColumns,
 		})
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("cannot finish reading the routine catalog")
 	}
 
 	// The caller asked for a read-only answer. The closing Rollback is explicit
@@ -144,7 +146,11 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		if err != nil {
 			return err
 		}
-		declarationChecks = operations.CheckCallableDeclarations(loaded.World, routines, environment.ProviderPostgres)
+		if schemaFilter == "" {
+			declarationChecks = operations.CheckCallableDeclarations(loaded.World, routines, environment.ProviderPostgres)
+		} else {
+			declarationChecks = operations.CheckCallableDeclarationsInSchema(loaded.World, routines, environment.ProviderPostgres, schemaFilter)
+		}
 	}
 	surface := dbCallablesSurface{
 		SchemaVersion:     DBCallablesSchemaVersion,
@@ -159,6 +165,13 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 			"procedure-routines-are-listed-as-declarable-but-this-binary-does-not-execute-the-stored-procedure-form",
 			"the-answer-is-an-observation-of-this-database-version-and-role-not-of-other-environments",
 			"declaration-checks-compare-catalog-facts-with-the-declared-names-and-parameter-names; they are not a body, type or semantics match",
+			"structured-input-signatures-check-required-input-coverage-not-type-resolution-or-variadic-invocation",
+			"structured-output-names-describe-catalog-out-inout-and-table-parameters-not-contract-type-compatibility",
+			"composite-result-columns-observe-direct-named-composite-rowsets-not-dynamic-records-or-contract-type-compatibility",
+			"physical-routine-field-types-are-catalog-identities-not-semantic-type-matches-or-overload-bindings; attribute-type-modifiers-are-not-inferred-for-parameters",
+			"function-return-type-is-a-catalog-identity-not-a-complete-row-shape; procedure-outputs-are-parameters",
+			"direct-domain-base-and-typelem-links-are-not-recursive-type-resolution-or-value-compatibility",
+			"a-schema-filter-limits-observation-not-name-resolution; excluded-schemas-are-not-proven-absent",
 			"a-current-check-does-not-prove-the-Contract-Query-semantics-or-the-object-revision; execution still goes through db-call/db-measure with their own limits",
 		},
 	}

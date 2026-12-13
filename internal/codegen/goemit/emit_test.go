@@ -467,7 +467,7 @@ func TestRejectedInputGivesItsDiagnosticAndNoFiles(t *testing.T) {
 	relation := quantityRule
 	relation.Validation.Relation = "sales.order_line.items"
 	kind := quantityRule
-	kind.Validation.Kind = semantic.ValidationRelationUnique
+	kind.Validation.Kind = semantic.ValidationNotAfter
 	text := quantityRule
 	text.AttributeType = "std.text"
 	cases := []struct {

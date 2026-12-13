@@ -10,6 +10,7 @@ import (
 	"tei/internal/operations"
 	"tei/internal/opstimeline"
 	"tei/internal/scenariotest"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
@@ -76,6 +77,9 @@ const (
 	// CheckUnresolvedReport: a step names a report pattern no compared
 	// Workspace declares.
 	CheckUnresolvedReport = "unresolved-report"
+	// CheckReportComparisonUnestablished: the manual has no comparable
+	// application, so a report reference was not resolved at all.
+	CheckReportComparisonUnestablished = "report-comparison-unestablished"
 	// CheckReportWithoutTemplate: the step names a declared pattern, but that
 	// pattern declares no print template, so the media the step issues is not
 	// declared (the manual has a procedure, the design has no media).
@@ -124,6 +128,10 @@ type Check struct {
 	Subject   string    `json:"subject"`
 	Detail    string    `json:"detail"`
 	Line      int       `json:"line,omitempty"`
+
+	// ComparisonCoverage is unestablished when the step was outside the
+	// report comparison scope; it is not a runtime or inventory observation.
+	ComparisonCoverage semantic.Coverage `json:"comparisonCoverage,omitempty"`
 }
 
 // Candidate is one specification-discovery proposal, derived from what a manual
@@ -482,8 +490,9 @@ func Compare(reading Reading, design Design) Report {
 			// reads, not against the manual application, so they are checked even
 			// when the manual declares no application. Operation and query
 			// references need the application surface and are checked only when
-			// it was found.
-			if applicationID != "" || step.Action.Kind == ActionRule || step.Action.Kind == ActionDecision {
+			// it was found. Report references also enter checkStep without an
+			// application, to state that their comparison is unestablished.
+			if applicationID != "" || step.Action.Kind == ActionRule || step.Action.Kind == ActionDecision || isReportAction(step.Action.Kind) {
 				report.Checks = append(report.Checks, checkStep(design, manual, step)...)
 			}
 			if candidate, ok := candidateForStep(design, manual, step); ok {
@@ -695,14 +704,14 @@ func Compare(reading Reading, design Design) Report {
 		}
 	}
 	for _, manual := range reading.Manuals {
-		if manual.Application == "" || !design.applications[manual.Application] {
-			// A manual whose application is missing or unknown cannot resolve
-			// its report steps (checkStep does not run for them), so it must
-			// not mark a medium as covered either. The same contract as the
-			// manual-to-design checks, on both sides.
-			continue
-		}
 		for _, step := range manual.Steps {
+			if !isReportAction(step.Action.Kind) {
+				continue
+			}
+			_, code, _ := resolveReportStep(design, manual, step)
+			if code != "" {
+				continue
+			}
 			declaration, declared := reportCoverage[step.Action.Target]
 			if !declared {
 				continue
@@ -843,13 +852,12 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 			})
 		}
 	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
-		pattern, found := patternByID(design, step.Action.Target)
-		if !found {
-			add(CheckUnresolvedReport, "no application declares a pattern of this id")
-			return checks
-		}
-		if pattern.PrintTemplate == "" {
-			add(CheckReportWithoutTemplate, "the pattern "+string(pattern.ID)+" declares no print-template, so the report media this step issues is not declared")
+		_, code, detail := resolveReportStep(design, manual, step)
+		if code != "" {
+			add(code, detail)
+			if code == CheckReportComparisonUnestablished {
+				checks[len(checks)-1].ComparisonCoverage = semantic.CoverageUnestablished
+			}
 		}
 	case ActionDecision:
 		if design.Governance == nil {
@@ -942,6 +950,34 @@ func operationEffects(design Design, applicationID, operationID string) []string
 		}
 	}
 	return nil
+}
+
+func isReportAction(kind ActionKind) bool {
+	switch kind {
+	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
+		return true
+	}
+	return false
+}
+
+// resolveReportStep is the shared comparison for checks, media coverage and
+// AI citations. A missing application is not a negative lookup of a pattern.
+// Once the manual is comparable, the existing Workspace-wide lookup applies.
+func resolveReportStep(design Design, manual Manual, step Step) (application.Pattern, string, string) {
+	if manual.Application == "" {
+		return application.Pattern{}, CheckReportComparisonUnestablished, "the manual declares no application, so this report step was not compared"
+	}
+	if !design.applications[manual.Application] {
+		return application.Pattern{}, CheckReportComparisonUnestablished, "the manual declares an unknown application, so this report step was not compared"
+	}
+	pattern, found := patternByID(design, step.Action.Target)
+	if !found {
+		return application.Pattern{}, CheckUnresolvedReport, "no application declares a pattern of this id"
+	}
+	if pattern.PrintTemplate == "" {
+		return pattern, CheckReportWithoutTemplate, "the pattern " + string(pattern.ID) + " declares no print-template, so the report media this step issues is not declared"
+	}
+	return pattern, "", ""
 }
 
 // patternByID resolves a pattern ID across every application of the compared

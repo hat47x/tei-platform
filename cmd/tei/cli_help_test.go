@@ -159,3 +159,25 @@ func TestHelpAtTheProcessBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestEntryHelpPointsToTheSyntaxReference fixes the discoverability half of
+// #4169: the caller learns how to write source before trying a wrong placement.
+// The target is the repository's public documentation, not a new CLI command.
+func TestEntryHelpPointsToTheSyntaxReference(t *testing.T) {
+	binary := buildCLIForLifecycle(t)
+	command := exec.Command(binary, "-h")
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Run(); err != nil {
+		t.Fatalf("tei -h: %v (stdout=%q stderr=%q)", err, stdout.String(), stderr.String())
+	}
+	if stderr.Len() > 0 {
+		t.Fatalf("tei -h wrote stderr=%q", stderr.String())
+	}
+	text := stdout.String()
+	for _, want := range []string{"docs/syntax-reference.md", "docs/README.md", "using the documentation for the version of this CLI"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("tei -h omits %q:\n%s", want, text)
+		}
+	}
+}

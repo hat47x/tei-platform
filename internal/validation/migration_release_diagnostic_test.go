@@ -187,6 +187,27 @@ func TestMigrationViolationRowsDeclarationIsNotReported(t *testing.T) {
 	}
 }
 
+// An instruction step is prose, not a check: it carries no SQL and no
+// expectation, and validation must not report it as a broken step.
+func TestMigrationInstructionStepIsNotReported(t *testing.T) {
+	world := ir.World{
+		Databases: []database.Database{{ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere}},
+		Migrations: []migration.Definition{{
+			ID: "probe", Database: "sales_core", Recovery: migration.RecoveryForwardFix,
+			Steps: []migration.Step{
+				{Kind: migration.StepSchema, SQL: &migration.SQLStep{Provider: "postgres", Source: "SELECT 1"}},
+				{Kind: migration.StepInstruction, Description: "re-introspect database and compare with desired physical schema"},
+			},
+		}},
+	}
+	for _, d := range Validate(world) {
+		if d.Severity != Error {
+			continue
+		}
+		t.Fatalf("an instruction step produced an error %s: %s", d.Code, d.Message)
+	}
+}
+
 // A data step that declares reversible while the Definition's recovery
 // strategy says not-reversible contradicts itself: the step claims an undo the
 // migration refuses to have. No execution order can make both true, so this is
