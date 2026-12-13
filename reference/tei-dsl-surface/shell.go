@@ -295,10 +295,14 @@ func (s *Shell) load(path string) (ShellExit, error) {
 }
 
 func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
-	if len(fields) != 3 {
-		return ShellError, fmt.Errorf(":rows-csv takes a data id and a CSV file")
+	if len(fields) != 3 && len(fields) != 4 {
+		return ShellError, fmt.Errorf(":rows-csv takes a data id, a CSV file and an optional coverage")
 	}
-	set, err := LoadRowsCSVFile(s.Workspace, fields[1], fields[2])
+	coverage := ""
+	if len(fields) == 4 {
+		coverage = fields[3]
+	}
+	set, err := LoadRowsCSVFile(s.Workspace, fields[1], fields[2], coverage)
 	if err != nil {
 		return ShellError, err
 	}
