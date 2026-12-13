@@ -25,7 +25,8 @@
 | 集約（sum/count） | `absent as zero`の明示Policy、件数の下限、全行同一limitの要求 | `aggregates_test.go`, `expected.aggregates.json` |
 | 平均・最小・最大・distinct | `mean_at_most`/`min_at_least`/`max_at_most`/`distinct_at_most`。空関係identity | `aggregates2_test.go`, `expected.aggregates2.json` |
 | グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
-| 製品Loaderとの同値 | Workspace Loadで`semantic.Namespace`のOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
+| 製品Loaderとの同値 | `workspace.Load`の`semantic.Namespace`とOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
+| 射影（write path） | Type/Operator/Ruleを製品authoring Markdownへ。製品Loaderでnamespace全体が一致 | `project.go`, `project_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:digest`, `:quit`。セッション／script | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -40,7 +41,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は99件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は102件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -78,6 +79,8 @@ go test ./reference/tei-dsl-surface/... -count=1
   行集合読み込み）、セッション（`Run`）とscript（`RunScript`）の差（拒否時の継続／停止）。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
+- 射影: Type/Operator/Ruleを製品authoring Markdownへ書き戻し、製品Loaderで読み戻した
+  namespace全体が元と一致する。`for each`規則は`E_PROJECT_GROUPED`で拒否。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -154,7 +157,18 @@ subjectを含めない。本Surfaceもcandidateでは含めず、評価器用の
 完全な束縛を保つ（`TestSubjectBindingLivesInTheEvaluatorNotTheCandidate`）。
 これは同一Sourceの**候補生成**の同値であり、意味受理・Grant・実Readではない。
 
-### 2.7 別Domainでの表現
+### 2.7 製品authoring Markdownへの射影（round-trip）
+
+`ProjectMarkdown` はType・Operator・Ruleを `tei.authoring/v1` の本文へ書き戻し、
+`DSL → 候補 → Markdown → 製品Loader` の往復を作る。`TestProjectedSourceIsReadByTheProductLoader`
+は製品fixtureの`rules.tei.md`から作った射影をnative Dataと共に一時Workspaceへ置き、
+`workspace.Load`の`cases` namespace（native `quantity_positive`を含む全体）が**元の製品Loader結果と
+JSON一致**することを確認する。`TestProjectionRoundTripsThroughOurReader`は本SurfaceのReaderでの
+読み戻し、`TestProjectionRefusesGroupedRule`は`for each`規則の`E_PROJECT_GROUPED`拒否を固定する。
+CLIは `tei-dsl-shell -file <source> -project` で射影本文を出す。Data/属性は射影しない
+（native `.tei` のDataを併用する）。
+
+### 2.8 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
 Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
@@ -162,13 +176,13 @@ Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を�
 （member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
 counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
 
-### 2.8 独立Expected
+### 2.9 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.9 CLI（read-only）
+### 2.10 CLI（read-only）
 
 ```bash
 go build -o .scratch/dslshell.exe ./reference/tei-dsl-surface/cmd/tei-dsl-shell
@@ -255,13 +269,16 @@ cd reference/tei-dsl-surface
 # => loaded 1 row set(s) / 判定JSON / bye / exit 1
 # @(':explode',':show data') | ..\..\.scratch\dslshell.exe -file fixtures/sales.demo.dsl
 # => error: unknown shell command ":explode" のあと data 行を表示 / exit 3
+
+../../.scratch/dslshell.exe -file fixtures/sales.validation.dsl -project
+# => namespace sales と3 ruleのtei.authoring/v1本文 / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
 終了コードの証拠はBuild済みBinaryで取得した。`-script` 内のrowsパスはカレントディレクトリ
 基準であり、この実行は `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.10 静的検査と参照パッケージ全体
+### 2.11 静的検査と参照パッケージ全体
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
@@ -292,6 +309,8 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
   数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
   `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は照合済み。
   製品で検証済みの集約operatorは確認できていないため、名前・意味の製品採用を主張しない。
+- **NOT RUN**: 射影の一般化。本記録はType/Operator/Ruleの射影と`workspace.Load`の往復1件を示す。
+  Data/属性の射影、`for each`グループ規則の射影、他Languageへの射影は未実施。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
