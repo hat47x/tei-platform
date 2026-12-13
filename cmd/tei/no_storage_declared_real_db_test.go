@@ -90,7 +90,7 @@ func TestAStorageEntryWithNoComponentsIsRefusedAtParse(t *testing.T) {
 	}
 }
 
-// TestAMissingStorageDeclarationIsAPartialRead fixes the second spelling, which
+// TestAMissingStorageDeclarationIsUnestablished fixes the second spelling, which
 // the first probe of this test mis-forecast: the read is **not** stopped at
 // execution. With no storage declaration the Workspace validates, the Query
 // still runs, and the coverage qualifier reports `does not say how ... is
