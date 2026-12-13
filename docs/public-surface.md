@@ -29,7 +29,7 @@ go build -o tei ./cmd/tei
 
 `tei commands` は**すべてのコマンドの一覧ではありません**。既定の `scope` が `selected-read-only-commands` の場合は、読み取り専用として公開している操作の一覧です。全dispatch語は `tei commands -all`（`tei.cli.discovery/v1`）と `tei command-catalog`（`tei.cli.command-catalog/v0`、名前空間・動詞・型付き出力・終了コード表）で読めます。各コマンドの引数は `tei <command> -h`、名前空間ごとの語の一覧は `tei help <namespace>`（例: `tei help plugin`）で確認してください。
 
-補完は `tei completion bash|zsh|fish|powershell` が `tei command-catalog` から生成します。コマンド語・flag名・広告された閉じた値集合（`argumentValues`）を提案し、バイナリが受け付けない語は提案しません。プロセス境界しかない道具は `tei completion -complete <word> [-- <typed...>]` で同じ候補を1行1件で得られます。MCP参照AdapterとStudioのread-onlyコマンド面は、`-command-catalog` を渡すと入力schema（`argumentConstraints` の型・最小・最大を含む）やコマンド面を台帳から導出します（#3420）。
+補完は `tei completion bash|zsh|fish|powershell` が `tei command-catalog` から生成します。コマンド語・flag名・広告された閉じた値集合（`argumentValues`）を提案し、バイナリが受け付けない語は提案しません。プロセス境界しかない道具は `tei completion -complete <word> [-- <typed...>]` で同じ候補を1行1件で得られます。MCP参照Adapterは `-command-catalog` を渡すとtoolの説明・入力schema（`argumentConstraints` の型・最小・最大を含む）・応答schemaVersionを、Studioは `CommandPalette` でread-onlyコマンド面を台帳から導出します（#3420。Studio UIへの表示接続は未実装）。
 
 台帳の名前空間＋動詞の綴りもargvで受け付けます。`tei plugin lock` は `tei plugin-lock`、`tei database introspect` は `tei db-introspect` と同じコマンドです。台帳・help・補完・履歴の正本は平坦な名前のままで、名前空間だけを打って `-h` を付けると（`tei plugin -h`）その名前空間の一覧になります。
 
