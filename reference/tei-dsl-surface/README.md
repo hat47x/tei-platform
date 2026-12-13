@@ -56,6 +56,7 @@
 | グループごとの集約 | `for each <attribute>`／`group-by` | `expected.groups.json` |
 | 平均・最小・最大・distinct | `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most` | `expected.aggregates2.json` |
 | 製品grammarへの射影 | `ProjectNativeTEI`（Type/Data/Relation）＋`ProjectMarkdown`（Operator/Rule）。製品Loaderでnamespace全体が一致 | `project_test.go`, `project_full_test.go` |
+| 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、別名operator→汎用実装 | `select_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -215,6 +216,26 @@ defline OrderLine
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
 
+## 演算の宣言と実装の選択（`implement`）
+
+Operatorの**契約**と**実装の選択**を別の宣言にする。評価器は選択された実装だけを呼ぶ。
+
+```
+operator sales.amount_limit
+  takes value: number of each row
+  takes limit: number
+implement sales.amount_limit use tei.number.every_at_most
+```
+
+- 選択が無いoperatorは`E_NO_IMPLEMENTATION`（宣言だけを実行許可にしない）。同じ名前の
+  実装が存在していても、選択が無ければ問えない（`TestUnselectedOperatorIsRefusedEvenIfAnImplementationSharesItsName`）。
+- 別名のoperatorが汎用実装を選べる（`TestSelectionMapsACustomOperatorToAGenericImplementation`）。
+- 選択先が参照実装に無い場合も`E_NO_IMPLEMENTATION`、選択が未宣言operatorを指す場合は
+  `E_IMPLEMENT_OPERATOR`、二重選択は`E_DUPLICATE_IMPLEMENTATION`。
+- 選択はRole `implementation`として`roles`に投影される。**:show implementations** が
+  選択と未選択operatorを表示する。
+- 参照実装の集合はReference内で固定であり、選択は受理・実行権限・Provider選択ではない。
+
 ## 製品grammarへの射影（round-trip）
 
 DSLの候補は、製品Workspaceが読む**2種類の本文**へ書き戻せる。
@@ -342,7 +363,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|data|types|mappings|namespace`、`:rows [file]`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:rows [file]`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:digest`、`:quit`。`:show mappings` は
 `map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、`:show types`はtype宣言のkind/underlyingを表示する。
@@ -375,6 +396,8 @@ go run ./cmd/tei-dsl-shell \
 - 射影はType・Data・Relation・Operator・Ruleを書くが、`immutable`／`role`属性と
   `on-delete` Relationは拒否する。`for each`のグループ規則は製品Markdown grammarに対応が
   無く、Markdown射影を拒否する。
+- 参照実装の集合は固定（`rowReferenceOperators`／`referenceOperators`）であり、製品Providerの
+  選択・実装登録・実行権限へは接続しない。`implement`は選択の宣言面だけを示す。
 - 製品Workspace Loaderとの同値は `testdata/model-test-cases` の3 fixtureに限定される。
   他Workspace・他Language・native `.tei` の全宣言へ一般化した同値は示していない。
 - 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）

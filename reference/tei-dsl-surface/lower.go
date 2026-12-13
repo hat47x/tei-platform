@@ -19,6 +19,10 @@ const (
 	RoleOperator = "operator"
 	RoleRule     = "rule"
 	RoleMapping  = "mapping"
+	// RoleImplementation is the selection of an implementation for a declared
+	// operator. The contract and the implementation are separate declarations;
+	// a selection is not an acceptance or an execution grant.
+	RoleImplementation = "implementation"
 )
 
 // SourceRef locates one declaration in the decoded source.
@@ -70,12 +74,13 @@ type RuleDecl struct {
 // semantic candidate type; the rest is surface metadata used by the roles view
 // and the typed evaluator.
 type Workspace struct {
-	Namespace semantic.Namespace
-	Aliases   map[string]string
-	Operators map[string]semantic.Operator
-	Rules     []RuleDecl
-	Roles     []RoleBinding
-	Sources   map[string]SourceRef
+	Namespace       semantic.Namespace
+	Aliases         map[string]string
+	Operators       map[string]semantic.Operator
+	Implementations map[string]string
+	Rules           []RuleDecl
+	Roles           []RoleBinding
+	Sources         map[string]SourceRef
 }
 
 // LowerSource reads and lowers one file and stamps its path into the stored
@@ -191,9 +196,10 @@ func Lower(forms []Form) (*Workspace, error) {
 	}
 
 	w := &Workspace{
-		Aliases:   map[string]string{},
-		Operators: map[string]semantic.Operator{},
-		Sources:   map[string]SourceRef{},
+		Aliases:         map[string]string{},
+		Operators:       map[string]semantic.Operator{},
+		Implementations: map[string]string{},
+		Sources:         map[string]SourceRef{},
 	}
 
 	// Pass 1: the namespace and alias declarations. Aliases may be declared
@@ -231,6 +237,15 @@ func Lower(forms []Form) (*Workspace, error) {
 			if dg != nil {
 				return nil, &Diagnostics{Items: []Diagnostic{*dg}}
 			}
+		case "implement":
+			d, dg := newDecl(f)
+			if dg != nil {
+				return nil, &Diagnostics{Items: []Diagnostic{*dg}}
+			}
+			dg = w.lowerImplementation(d)
+			if dg != nil {
+				return nil, &Diagnostics{Items: []Diagnostic{*dg}}
+			}
 		}
 	}
 	if namespace == "" {
@@ -242,7 +257,7 @@ func Lower(forms []Form) (*Workspace, error) {
 	for _, f := range expanded {
 		head, _ := f.Head()
 		switch head {
-		case "namespace", "map", "alias":
+		case "namespace", "map", "alias", "implement":
 			continue
 		}
 		d, dg := newDecl(f)
@@ -268,6 +283,14 @@ func Lower(forms []Form) (*Workspace, error) {
 	}
 	if len(diags) > 0 {
 		return nil, &Diagnostics{Items: diags}
+	}
+	// A selection must name an operator declared by the same source. A
+	// selection that names nothing would look like an implementation and could
+	// never be asked.
+	for op := range w.Implementations {
+		if _, ok := w.Operators[op]; !ok {
+			return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_IMPLEMENT_OPERATOR", Message: "implementation selects operator " + op + ", which this source does not declare"}}}
+		}
 	}
 	return w, nil
 }
@@ -320,6 +343,34 @@ func (w *Workspace) lowerMapping(d decl) *Diagnostic {
 	}
 	w.Aliases[alias] = id
 	w.addRole(id, RoleMapping, []string{"alias:" + alias}, d.form)
+	return nil
+}
+
+func (w *Workspace) lowerImplementation(d decl) *Diagnostic {
+	if len(d.args) != 3 {
+		dg := errAt(d.form, "E_IMPLEMENT_SHAPE", "implement takes an operator, 'use' and an implementation id (implement <operator> use <implementation>)")
+		return &dg
+	}
+	if d.args[1].Text != "use" && d.args[1].Text != "as" {
+		dg := errAt(d.args[1], "E_IMPLEMENT_SHAPE", "implement expects 'use' between the operator and the implementation")
+		return &dg
+	}
+	op, ok := parseCanonical(d.args[0].Text)
+	if !ok {
+		dg := errAt(d.args[0], "E_IMPLEMENT_SHAPE", "operator %q is not a canonical id", d.args[0].Text)
+		return &dg
+	}
+	impl, ok := parseCanonical(d.args[2].Text)
+	if !ok {
+		dg := errAt(d.args[2], "E_IMPLEMENT_SHAPE", "implementation %q is not a canonical id", d.args[2].Text)
+		return &dg
+	}
+	if _, exists := w.Implementations[op]; exists {
+		dg := errAt(d.args[0], "E_DUPLICATE_IMPLEMENTATION", "operator %s already selects an implementation", op)
+		return &dg
+	}
+	w.Implementations[op] = impl
+	w.addRole(op, RoleImplementation, []string{"use:" + impl}, d.form)
 	return nil
 }
 
