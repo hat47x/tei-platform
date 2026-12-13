@@ -47,7 +47,7 @@
 
 1. `:rows-absent`の未読列（column未返却）との区別表示。
 2. `:show mappings`の未宣言alias拒否テスト。
-3. `:digest`の対象別出力テスト（namespace/roles/examples/rows/all/session）。
+3. `:show data`の属性型連鎖の独立Expected。
 
 ## 何を主張しないか
 
