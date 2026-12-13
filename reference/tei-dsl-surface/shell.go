@@ -113,7 +113,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :why <rule>, :check-roles, :check-references, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace|examples, :why <rule>, :check-roles, :check-references, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -123,7 +123,13 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return s.rows(fields)
 	case ":show":
 		if len(fields) != 2 {
-			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace")
+			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace, examples")
+		}
+		if fields[1] == "examples" {
+			for _, table := range s.Workspace.Examples {
+				fmt.Fprintf(s.Out, "example data=%s rows=%d expectations=%d line=%d\n", table.Data, len(table.Rows)+len(table.TypedRows), len(table.Expectations), table.Line)
+			}
+			return ShellOK, nil
 		}
 		return s.show(fields[1])
 	case ":decide":
