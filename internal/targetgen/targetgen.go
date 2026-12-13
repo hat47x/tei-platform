@@ -514,7 +514,7 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 		return nil, fmt.Errorf("Operator %s does not declare a first numeric input over each row", operator.ID)
 	}
 	limit := operator.Inputs[1]
-	if !limit.OfEachRow || limit.Type != semantic.OperatorInputNumber || limit.Name != binding.LimitName {
+	if limit.Type != semantic.OperatorInputNumber || limit.Name != binding.LimitName {
 		return nil, fmt.Errorf("Operator %s does not declare a numeric %s input over each row", operator.ID, binding.LimitName)
 	}
 	assignment := findOperatorInputAssignment(rule, limit.Name)
