@@ -2260,6 +2260,19 @@ map line as sales.order_line.line_number
 	}
 }
 
+// A Workspace without map declarations says so instead of printing nothing.
+func TestShellMappingsWithoutAliases(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show mappings"); err != nil {
+		t.Fatalf("show mappings: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "no mappings" {
+		t.Fatalf("out = %q", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
