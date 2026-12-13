@@ -133,6 +133,17 @@ data Order
 	expectCode(t, err, "E_FUNCTIONAL_DEPENDENCY_SHAPE")
 }
 
+func TestFunctionalDependencyAttributeMustBeDeclared(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  functional-dependency CustomerOfOrder
+    determinant missing_id
+    dependent order_id
+`)
+	expectCode(t, err, "E_FUNCTIONAL_DEPENDENCY_SHAPE")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
