@@ -332,6 +332,15 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 		if rule.ComparedAttribute != "" {
 			needed[core.CanonicalID(rule.ComparedAttribute)] = true
 		}
+		if rule.OverlapStart != "" {
+			needed[core.CanonicalID(rule.OverlapStart)] = true
+		}
+		if rule.OverlapEnd != "" {
+			needed[core.CanonicalID(rule.OverlapEnd)] = true
+		}
+		if rule.OverlapGroup != "" {
+			needed[core.CanonicalID(rule.OverlapGroup)] = true
+		}
 	}
 	var candidates []Reader
 	seen := map[string]bool{}
@@ -423,6 +432,15 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 		}
 		if rule.ComparedAttribute != "" {
 			needed[core.CanonicalID(rule.ComparedAttribute)] = true
+		}
+		if rule.OverlapStart != "" {
+			needed[core.CanonicalID(rule.OverlapStart)] = true
+		}
+		if rule.OverlapEnd != "" {
+			needed[core.CanonicalID(rule.OverlapEnd)] = true
+		}
+		if rule.OverlapGroup != "" {
+			needed[core.CanonicalID(rule.OverlapGroup)] = true
 		}
 	}
 	for _, readers := range r.readers {
