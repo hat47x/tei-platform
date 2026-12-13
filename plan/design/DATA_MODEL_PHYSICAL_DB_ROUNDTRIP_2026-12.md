@@ -96,6 +96,8 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **データ手順は取り消さない。** 適用境界はデータを書いた後に巻き戻さない。戻すのはDefinitionが宣言した回復方針（`forward-fix`/`explicit-rollback`/`not-reversible`）の仕事であり、境界が推測する仕事ではない。
 
+**指示（`instruction`）は散文であり、実行も比較もしない。** モデル由来の計画は末尾に「再観測して目標の物理スキーマと比べる」という指示を必ず積む（`planWithRenderer`）。指示は SQL も宣言された期待値も持たないので、`ExecutableStepKinds` に含めず、適用境界は実行しない。それでも**宣言には残す**: 宣言の文法は `instruction { <散文> }` ブロックを持ち、`RenderSource` は本文ごと描画し、`syntax.ParseMigration` は `StepInstruction` として読み戻す。落とすと、計画が述べた確認を宣言が述べない状態になる（data 宣言や `expect` の件数を落とさないのと同じ理由）。本文は Definition の一部なので指紋に含まれ、**散文だけを変えた版は別の版**として扱われる — 記録した版が述べていた確認と、今の版が述べる確認は違うからである。散文が空の指示は、何も述べないブロックになるので `RenderSource` が名指して拒否する。
+
 ### 5.1. 生成アプリの `migrate`（#7154 L5）
 
 **生成バイナリは明示の `migrate` サブコマンドを持つ。** `query`・`command`・`validate` は既存のDBに対してだけ動き、暗黙に移行しない（未存在のDBは作らず、「database not initialized」で止まる）。`migrate` が唯一、DBを作ってよい経路である。
@@ -107,6 +109,8 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 **未適用がある DB への通常操作。** `query` と `command` は「未適用の版がある。`<app> migrate` を先に実行せよ」と返して止まる。ただし案内はこの binary が適用できる dialect の版に限る: 参照Workspaceの移行は PostgreSQL 宣言なので、SQLite の生成バイナリでは案内せず、`migrate` 自体が dialect 不一致で拒否する（案内と実行が食い違わない）。
 
 **生成アプリの verify も二つの宣言を区別する。** `expect <count>` は測定値と宣言値を比べ、`violations` は SQL を実行して行が返れば失敗とする（行の有無だけを読み、件数比較と混同しない）。どちらも宣言の無い `verify` は拒否し、0 を推測しない。二つの宣言は checksum に含まれるので、件数だけ・宣言種別だけを変えた定義は別定義として扱う。
+
+**生成アプリは instruction を実行しない。** 散文は呼び出し側の仕事であり、生成バイナリは `migrate` で schema・data・verify だけを扱う。宣言に `instruction` ブロックがあっても生成はそれを読み飛ばし、生成コードへ持ち込まない（生成物に散文が混ざらないことは試験で固定する）。
 
 **生成物は TEI を import しない。** 履歴と判定はテンプレートに埋め込まれたコードで閉じる。L5 の検収（生成バイナリが独立に適用すること）と verify の検収は別々に記録する。
 
