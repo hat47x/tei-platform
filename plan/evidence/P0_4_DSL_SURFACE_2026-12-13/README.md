@@ -37,7 +37,7 @@
 | 参照検査 | `ValidateReferences`で同namespaceのrelation target、`:check-references` | `references.go`, `references_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
-| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:why`, `:check-roles`, `:check-references`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`, `:why`, `:check-roles`, `:check-references`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
 
 ## 2. PASS（同一worktreeで実行）
 
@@ -49,7 +49,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は157件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は159件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -74,7 +74,9 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - Markdown region: 製品fixture 2件を製品Scanner経由で読み、rule/operator構造を比較。
   fence外の表は宣言へ漏れず、regionの無いMarkdownは拒否。
 - 例示表: 製品Table parserで表をデータとして読み、3 checks一致・1件mismatch・全行期待・
-  型が宣言に従うこと（`001`がtextのまま）を照合。空セルは欠落。
+  型が宣言に従うこと（`001`がtextのまま）を照合。空セルは欠落、`""`は空text。
+  引用textの読み戻し・`ProjectExamples`の型付き書式・製品Loader再読（2 checks）を
+  `TestProjectExamplesFormatsTypedCells`が固定。`:show examples`が表のメタデータを表示。
 - 構造マクロ: data＋operator＋ruleを一つのマクロから生成し、明示宣言と同じcanonical候補・
   呼び出し位置継承を確認（`TestMacroGeneratesMultipleDeclarationKinds`）。
 - 行スコープ: every/anyの量化、部分読みの反例・witness確定、未読列のUndecided、

@@ -15,7 +15,7 @@
 | 製品Workspace Loaderとの同値（限定） | PASS | 3 fixtureのnamespace JSON一致 | `TestSecondDomainMatchesTheProductWorkspaceLoader` |
 | Markdown定義regionの再利用 | PASS | 製品Scanner＋Mask | `TestMarkdownDefinitionRegionIsRead` |
 | Data item table（5列） | PASS | `ParseDataTable`→data形式、製品LoaderとData一致 | `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader` |
-| 例示表（read/write/role） | PASS | 製品Loader往復、example role保持 | `TestProjectedExamplesKeepTheExampleRole` |
+| 例示表（read/write/role） | PASS | 製品Loader往復、example role保持、型付きセル | `TestProjectedExamplesKeepTheExampleRole` |
 | native/authoring/example射影 | PASS | 製品Workspaceで再読・namespace/例一致 | `TestFullDslSourceProjectsIntoAProductWorkspace` |
 | 契約と実装選択の分離 | PASS | `implement`、未選択拒否、builtin名照合 | `TestSelectedImplementationTheReferenceLacksIsRefusedAtEvaluation` |
 | 行スコープ演算 | PASS | Tri・Coverage・空関係fold・定数・`per`必須 | `TestRowScopedRuleWithoutScopeIsRefused` |
@@ -45,8 +45,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. 複数行の括弧グループ（Readerの物理行処理）。
-2. date/text/truthセルの例示表射影の独立Expected追加。
-3. Shellの`:show examples`（例示表のメタデータ表示）。
+2. Shellの`:show operators`詳細（入力宣言の型・of each row）。
+3. 行集合JSONのスキーマ検査（型・欠落・未知属性の拒否）。
 
 ## 何を主張しないか
 
