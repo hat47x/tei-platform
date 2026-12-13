@@ -79,7 +79,7 @@ func LoadRowsCSVFile(w *Workspace, dataID, path, coverage string) (RowSet, error
 		}
 		rows = append(rows, row)
 	}
-	return RowSet{Rows: rows, Coverage: coverage}, nil
+	return RowSet{Rows: rows, Coverage: coverage, Form: "csv"}, nil
 }
 
 func (w *Workspace) csvCellValue(attr *semantic.Attribute, cell string) (TypedValue, *Diagnostic) {
