@@ -40,6 +40,13 @@ type targetCLIArgs struct {
 	language        string
 	sourceInventory bool
 	generatorLock   string
+	// verify names a file of records and the answers the caller expects the
+	// built application to print. It requires -build: the cases are asked of
+	// the executable this run built.
+	verify string
+	// plan reports what this generation would write and how the published
+	// generation would change, without writing or building anything.
+	plan bool
 }
 
 // stringList collects a repeatable flag.
@@ -66,6 +73,8 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
+	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
+	fs.BoolVar(&args.plan, "plan", false, "report what this generation would write and how the published generation would change; writes and builds nothing")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
 	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
@@ -105,6 +114,14 @@ type targetResult struct {
 	// Reader names the declared reader this application reads rows with, when
 	// one was chosen. It is empty when the application reads a record instead.
 	Reader string `json:"reader,omitempty"`
+	// Verification is the execution verification, when -verify was given. Its
+	// cases are the caller's records and their expected answers, asked of the
+	// executable this run built.
+	Verification *targetVerificationReport `json:"verification,omitempty"`
+	// Plan is the pre-publication plan, when -plan was given. It reports the
+	// members this generation would write, the change from the published
+	// generation, and the stages this command did not run.
+	Plan *targetPlanResult `json:"plan,omitempty"`
 	// A warning is not a refusal: the generation succeeded.
 	Warnings []string `json:"warnings,omitempty"`
 	Boundary string   `json:"boundary"`
@@ -176,6 +193,38 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if language == "" {
 		language = "go"
 	}
+	// The verification cases are asked of the executable the build produces, so
+	// they are only available on the path that has one.
+	if strings.TrimSpace(cli.verify) != "" {
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-verify is available for -target go only")
+		}
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-verify requires -build")
+		}
+	}
+	if cli.plan {
+		// A plan is the read-only half of the generation: it must not be
+		// combined with the steps that produce or ask an executable, because
+		// the caller could then read a "plan" that already wrote something.
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-plan is available for -target go only")
+		}
+		if strings.TrimSpace(cli.verify) != "" {
+			return resultInvalidArgument(out, targetCommand, "-plan cannot be combined with -verify")
+		}
+		if cli.build {
+			return resultInvalidArgument(out, targetCommand, "-plan cannot be combined with -build")
+		}
+	}
+	var verificationCases targetgen.VerificationCases
+	if strings.TrimSpace(cli.verify) != "" {
+		cases, code, err := readVerificationCases(cli.verify)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, code, err), 2)
+		}
+		verificationCases = cases
+	}
 	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
@@ -201,6 +250,16 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	}
 	if executable != nil {
 		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
+	}
+	if len(verificationCases.Cases) != 0 {
+		if err := validateVerificationSubjects(verificationCases, app.Rules); err != nil {
+			return resultInvalidArgument(out, targetCommand, err.Error())
+		}
+	}
+	if cli.plan {
+		// The plan stops here: it reports what the publish below would produce,
+		// and nothing in this path writes, builds or runs the application.
+		return runTargetPlanCommand(cli, app, out)
 	}
 	var closure *buildclosure.Closure
 	var binaryDigest string
@@ -237,6 +296,48 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		binary = built.Binary
 		goMod, goSum = built.GoMod, built.GoSum
 	}
+	var verification *targetVerificationReport
+	if strings.TrimSpace(cli.verify) != "" {
+		// The executable is asked before the generation is published: an
+		// artifact this caller could not confirm is not placed into the
+		// output directory, so a later reader cannot mistake it for a
+		// generation that answered.
+		parent := filepath.Dir(filepath.Clean(cli.out))
+		verified, err := verifyBuiltApplication(parent, binary, app.Rules, verificationCases)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeTargetVerificationFailed, err), 1)
+		}
+		report := targetVerificationReport{
+			File:          cli.verify,
+			SchemaVersion: targetgen.VerificationCasesSchema,
+			Cases:         verified.Cases,
+			Agreeing:      verified.Agreeing,
+			NotAgreeing:   verified.NotAgreeing,
+			Boundary:      targetVerificationBoundary,
+		}
+		verification = &report
+		if !verified.Passed() {
+			result := targetResult{
+				Workspace:    cli.workspace,
+				Rules:        targetRuleResults(app.Rules),
+				Reader:       targetReaderID(app.Reader),
+				Warnings:     app.Warnings,
+				Verification: verification,
+				Boundary:     targetVerificationFailedBoundary,
+			}
+			envelope := cliResultEnvelope{
+				SchemaVersion: resultSchemaVersion(targetCommand),
+				Mode:          "generate",
+				Result:        result,
+				Error: &cliFailure{
+					Code: resultCodeTargetVerificationFailed,
+					Message: fmt.Sprintf("the built application did not answer the caller's expectations: %d of %d cases did not agree",
+						verified.NotAgreeing, len(verified.Cases)),
+				},
+			}
+			return emitResult(out, envelope, 1)
+		}
+	}
 	outcome, err := app.PublishWithOptions(cli.out, targetgen.PublicationOptions{
 		Replace: cli.replace, Atomic: cli.atomic, Closure: closure, Binary: binary,
 		GoMod: goMod, GoSum: goSum,
@@ -246,7 +347,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	}
 	result := targetResult{
 		Workspace:         cli.workspace,
-		Rules:             make([]targetRuleResult, 0, len(app.Rules)),
+		Rules:             targetRuleResults(app.Rules),
 		Files:             outcome.Manifest.Files,
 		InputRecordDigest: outcome.Manifest.Input,
 		Diff: targetDiffResult{
@@ -260,10 +361,17 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		BinaryPath:   targetBinaryPath(len(binary) != 0),
 		Reader:       targetReaderID(app.Reader),
 		Warnings:     app.Warnings,
+		Verification: verification,
 		Boundary:     targetBoundary,
 	}
-	for _, rule := range app.Rules {
-		result.Rules = append(result.Rules, targetRuleResult{
+	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+// targetRuleResults projects the lowered Rules onto the result.
+func targetRuleResults(rules []targetgen.Rule) []targetRuleResult {
+	out := make([]targetRuleResult, 0, len(rules))
+	for _, rule := range rules {
+		out = append(out, targetRuleResult{
 			ID:        rule.ID,
 			Kind:      string(rule.Kind),
 			Attribute: rule.Attribute,
@@ -271,7 +379,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			File:      rule.File,
 		})
 	}
-	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+	return out
 }
 
 // targetBinaryPath names the published executable, or nothing when -build was

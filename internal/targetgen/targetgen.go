@@ -15,6 +15,11 @@
 // caller. Nothing in the emitted code imports TEI; the application builds and
 // runs on its own, which is what makes it a target rather than a reference.
 //
+// verify.go asks a built executable the caller's records and compares the
+// printed answers with the answers the caller expected. That comparison is the
+// caller's own test of an executable this run built; it is not a second
+// evaluator, and it does not decide that the Rule is correct.
+//
 // What it does not do: it does not accept meaning, grant execution authority,
 // select a Provider, or decide that a Rule is correct. A generated answer is
 // the Rule's answer evaluated by generated code, not an owner's approval.

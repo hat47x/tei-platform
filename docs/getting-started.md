@@ -439,6 +439,40 @@ C99では両方のコマンドで `go` の代わりに `c` を指定します。
 
 共有Workspaceでピンを登録する前に、Runtime計画を読むCLIと、生成前にピンを照合するCLIの両方を更新してください。C99で試作用の `-generator-lock` を利用している場合は、信頼済みの実行物を共有ロックに登録し、共有ロックによる生成と記録を確認してから、定常手順を共有ロックへ切り替えます。
 
+### 公開する前に、何が書かれ何が変わるかを見る
+
+`-plan` は公開先へ書かず、ビルドもしません。計画した部材、前回公開した世代からの差分、走らなかった段階を返します。
+
+```bash
+tei target -workspace ./workspace -out ./generated-go -plan
+```
+
+初回は `plan.previous` が false で、全部材が最初の公開になります。二回目以降は `diff` の `added`・`removed`・`changed`・`kept` に全パスが一度ずつ並びます。`plan.stages` は `workspace-read`・`rule-lowering`・`record-and-manifest`・`publication-diff` が `done`、`build` と `execution-verification` が `not-run` です。公開済みの部材を人が編集していれば、`-replace` を付けない公開と同じ理由で止まります（`TARGET_PUBLISH_FAILED`）。**計画は予約ではなく、計画と公開の間に別の書き手がディレクトリを変えられます。**
+
+### 生成した実行物に、記録と期待する答えを問う
+
+`-build` で作った実行物は、呼び手が書いた記録と期待する答えで確かめられます。期待する答えを生成物から読み返さず、独立したファイルとして先に書くのが要点です。
+
+```bash
+cat > /tmp/verify.json <<'JSON'
+{
+  "schemaVersion": "tei.cli.target-verification/v0",
+  "cases": [
+    {"name": "5 is positive",
+     "record": {"sales.order_line.quantity": "5"},
+     "expect": {"sales.order_line.quantity_positive": "satisfied"}},
+    {"name": "no fetched value",
+     "record": {},
+     "expect": {"sales.order_line.quantity_positive": "undecided"}}
+  ]
+}
+JSON
+tei target -workspace ./workspace -out ./generated-go \
+  -module example.com/app -build -verify /tmp/verify.json
+```
+
+答えは `satisfied`・`not-satisfied`・`undecided` の三つです。記録に書かなかった属性は「読んでいない値」であり、`undecided` になります（空文字やnullとは別です）。一つのケースでも期待と違えば終了コード1・`TARGET_VERIFICATION_FAILED` で止まり、その生成物は出力先へ公開しません。全ケースが一致したときだけ公開し、結果の `verification` にケースごとの期待と実際の答えを残します。**この検証が述べるのは「この試行でビルドした実行物が呼び手の記録に期待どおり答えた」ことだけであり、意味の受理・適合・実行許可ではありません。**
+
 ## 6. 配備の参照経路
 
 参照用作業領域と観測試験用データを使い、保存済みの配備実行記録を再生成できます。
