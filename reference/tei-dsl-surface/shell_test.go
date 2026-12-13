@@ -587,6 +587,24 @@ func TestShellDataTypeChainsMatchIndependentExpected(t *testing.T) {
 	}
 }
 
+// :show namespace prints the exact bytes CanonicalJSON returns; it is the
+// projection the equivalence tests compare, not a summarised view.
+func TestShellNamespaceOutputMatchesCanonicalJSON(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	canonical, err := w.CanonicalJSON()
+	if err != nil {
+		t.Fatalf("canonical: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show namespace"); err != nil {
+		t.Fatalf("show namespace: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != canonical {
+		t.Fatalf("output differs from CanonicalJSON:\n%s\n%s", out.String(), canonical)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
