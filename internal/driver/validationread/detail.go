@@ -58,7 +58,10 @@ type Detail struct {
 //
 // coverage is the caller's statement about those rows. CoverageComplete says
 // the query returned every row of the relation for that header;
-// CoveragePartial says it may not have (a page, a filter). The empty value
+// CoveragePartial says it may not have (a page, a filter). CoverageUnestablished
+// says the range could not be established at all (a missing realization or
+// mapping, or a failed read), so the rows are not "the whole relation" and not
+// even "a part that was read". The empty value
 // says nothing, and a rule that needs to know is then refused.
 func FromHeaderDetail(semantics []semantic.Namespace, execution driver.HeaderDetailContractQueryExecution, coverage validationeval.Coverage) (*Detail, error) {
 	relation := execution.Resolution.Relation
@@ -79,9 +82,9 @@ func FromHeaderDetail(semantics []semantic.Namespace, execution driver.HeaderDet
 // attribute can be refused when those attributes did not come from one read.
 func NewDetail(semantics []semantic.Namespace, relation semantic.Relation, target semantic.Data, rows []driver.ContractQueryRow, coverage validationeval.Coverage) (*Detail, error) {
 	switch coverage {
-	case "", validationeval.CoverageComplete, validationeval.CoveragePartial:
+	case "", validationeval.CoverageComplete, validationeval.CoveragePartial, validationeval.CoverageUnestablished:
 	default:
-		return nil, fmt.Errorf("unknown coverage %q; state complete or partial, or state nothing", coverage)
+		return nil, fmt.Errorf("unknown coverage %q; state complete, partial or unestablished, or state nothing", coverage)
 	}
 	if relation.Target != target.ID {
 		return nil, fmt.Errorf("relation %s leads to %s, not to %s", relation.ID, relation.Target, target.ID)
