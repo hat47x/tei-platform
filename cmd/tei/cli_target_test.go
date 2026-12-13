@@ -91,6 +91,27 @@ type targetEnvelope struct {
 				Detail string `json:"detail"`
 			} `json:"stages"`
 		} `json:"plan"`
+		Examples *struct {
+			Cases []struct {
+				Name    string `json:"name"`
+				Agrees  bool   `json:"agrees"`
+				Failure string `json:"failure"`
+				Answers []struct {
+					Rule     string `json:"rule"`
+					Expected string `json:"expected"`
+					Actual   string `json:"actual"`
+					Agrees   bool   `json:"agrees"`
+				} `json:"answers"`
+			} `json:"cases"`
+			Agreeing    int `json:"agreeing"`
+			NotAgreeing int `json:"notAgreeing"`
+			NotChecked  []struct {
+				File   string `json:"file"`
+				Rule   string `json:"rule"`
+				Reason string `json:"reason"`
+			} `json:"notChecked"`
+			Boundary string `json:"boundary"`
+		} `json:"examples"`
 		Placement *struct {
 			HostAware bool   `json:"hostAware"`
 			Previous  bool   `json:"previous"`
