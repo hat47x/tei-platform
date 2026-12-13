@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `45ab741698`（2026-12-13にrebase）。
+- **base**: `origin/main` `bf35147439`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -30,6 +30,7 @@
 | 契約と実装の選択 | `implement <operator> use <implementation>`。未選択は拒否、manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
 | Scope（per） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples` | `workspace.go`, `workspace_test.go` |
+| Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品Loaderと一致 | `data_table.go`, `data_table_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -44,7 +45,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は125件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は129件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -93,6 +94,7 @@ go test ./reference/tei-dsl-surface/... -count=1
   射影を製品ReaderがScopeとして読む。
 - 製品Workspace直接読取: 製品LoaderのNamespace/選択/例示表からビューを作り、
   `:check-examples`が製品例を再計算。DSL→射影→製品Workspace→Shellの往復を含む。
+- Data item table: 製品表→data形式→製品LoaderとData/Validations一致、運べない列は拒否。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -221,7 +223,19 @@ targetがsubject Dataになる。属性がtargetに属さない場合は拒否�
 `TestScopeRelationIsRecordedAndProjected`は射影の`per`を製品`ParseRuleAuthoringFile`が
 Scopeとして読むことを確認する。行スコープ演算・`for each`グループ・`per` Scopeは別概念である。
 
-### 2.10 製品Workspaceの直接読取（LoadWorkspace）
+### 2.10 Data item table（tei: data）の読取
+
+製品の`<!-- tei: data <Name> in <namespace> -->`表を`syntax.ParseDataTable`で読み、
+`data`形式へ書き直して同じloweringへ通す。新しい表Parserは作らない。
+`type`/`required`列を反映し、`description`/`display`/`value`/`max-length`/`immutable`/`role`
+などdata形式が運べない列は拒否する。
+
+`TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`は同一Sourceを製品
+`workspace.Load`でも読み、Data/ValidationsのJSON一致を確認する。同じDataの二重宣言は
+`E_DUPLICATE_ID`。Data表はRelationを持たない（native `data`宣言の担当）。
+CLI実測: `:show data`が`sales.order_line`の2属性を表示（exit 0）。
+
+### 2.11 製品Workspaceの直接読取（LoadWorkspace）
 
 `LoadWorkspace(root, namespace)` は製品 `workspace.Load` を呼び、`semantic.Namespace`・
 manifestの実装選択・`RuleExamples`から読み取り専用ビューを作る。2つ目のParser/Source読取は
@@ -237,7 +251,7 @@ manifestの実装選択・`RuleExamples`から読み取り専用ビューを作�
 - 制約: row-scope規則の`per`scopeは製品`semantic.Validation`にまだ運ばれておらず、
   そのままでは`E_RULE_SCOPE`。Data item table等の他Languageは製品Loaderの担当。
 
-### 2.11 別Domainでの表現
+### 2.12 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
 Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
@@ -245,13 +259,13 @@ Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を�
 （member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
 counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
 
-### 2.12 独立Expected
+### 2.13 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.13 CLI（read-only）
+### 2.14 CLI（read-only）
 
 ```bash
 go build -o .scratch/dslshell.exe ./reference/tei-dsl-surface/cmd/tei-dsl-shell
@@ -353,13 +367,16 @@ cd reference/tei-dsl-surface
 
 ':check-examples' | ./.scratch/dslshell.exe -workspace testdata/model-test-cases/example-unchecked -namespace cases
 # => error: E_EXAMPLE_DECIDE: E_NO_IMPLEMENTATION ... / exit 3
+
+':show data' | ./.scratch/dslshell.exe -file reference/tei-dsl-surface/fixtures/data-table.tei.md
+# => data sales.order_line symbol=OrderLine attributes=... / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
 終了コードの証拠はBuild済みBinaryで取得した。`-script` 内のrowsパスはカレントディレクトリ
 基準であり、この実行は `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.14 静的検査と参照パッケージ全体
+### 2.15 静的検査と参照パッケージ全体
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
@@ -403,6 +420,9 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
   例示表に対するread-onlyビューであり、row-scope規則の`per`scopeは製品`semantic.Validation`
   に運ばれていないため再構成できない（`E_RULE_SCOPE`）。他Language（Data item table等）は
   製品Loaderの担当のまま。製品`tei` CLIへのサブコマンド接続も未実施。
+- **NOT RUN**: Data item tableの一般化。本記録はattribute/type/required列の表のみ。
+  description/display/value/max-length/immutable/role列、Data表からのRelation、
+  複数namespaceの混在は未対応（拒否として記録）。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
