@@ -176,7 +176,7 @@ func TestManifestListsEveryFileWithItsDigest(t *testing.T) {
 // Every code names who fixes it, and every diagnostic is a valid record.
 func TestDiagnosticsAreValidRecordsWithTheirFixer(t *testing.T) {
 	kind := quantityRule
-	kind.Validation.Kind = semantic.ValidationRelationUnique
+	kind.Validation.Kind = semantic.ValidationNotAfter
 	shape := quantityRule
 	shape.Validation.Relation = "sales.order_line.items"
 	text := quantityRule
