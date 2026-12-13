@@ -476,6 +476,22 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 3. **パッケージを作る。** SB-1の構築経路（`tei self-build`）で作った成果物、または同じ正規形で作ったシリアライズが対象です。
 4. **`tei plugin-package-verify -package <自分のパッケージ>`で読み直す。** `verified:true`でも、`notEstablished[]`に並ぶ「構築の実行」「Source対応」「公開・署名」「契約の意味適合」「実行権限」「導入」は**まだ確かめていません**。作者が保証できるのは、渡すバイト列が正規形であることだけです。
 5. **`-expected-*`を添えて渡す。** 受け取る側が同じ期待値で照合できるよう、BuildPlan指紋・定義指紋・バイトのdigestを添えます。
+6. **自分の鍵で署名する。** `tei plugin-package-sign` が、正規のSB-1バイト列にだけ sidecar を作ります。渡す前に、`plugin-package-verify -signature` で自分の側でも読み直せます。
+
+```bash
+# 作者の ed25519 鍵（32バイトseed か 64バイト秘密鍵の hex）で sidecar を作る
+tei plugin-package-sign \
+  -package <自分のパッケージ> -publisher <自分のPublisher名> \
+  -key <秘密鍵のファイル> -out <sidecarの書き先>
+```
+
+- **正規形でないバイト列には署名しません**（署名は正確なバイト列に対するものであり、どの検証も通らないパッケージに保証を添えると利用者を誤らせます）。拒否は `INVALID_ARGUMENT` で、検証の拒否コードを名指します
+- **秘密鍵は決して出力されません。** 応答が返すのは公開鍵の**指紋**だけです。`-key` は**ファイルのパス**であり、内容は読み取るだけで、引数やログに残しません
+- **既存の sidecar は置き換えません。** 利用者が既に握っている写しを黙って替えると、その記録が指す中身が変わります（`INPUT_LOAD_FAILED`「refusing to write … (remove it first to replace it)」）
+- `-signed-at`（RFC3339）は任意で、省略時は現在UTCです。**記録であり、検査ではありません**——どの検査でも時刻は比較されません
+- **鍵の生成と保管はこの入口の仕事ではありません。** 運用で用意した鍵を渡します
+
+**私は main で実測しました**: 署名 → `plugin-package-verify -signature` が `verified` と `publisher` を返し、同じ sidecar に `-trusted-keys`（作者の鍵を台帳に載せたもの）を付けると `keyBinding.status:"bound"` になりました。正規形でないパッケージは `INVALID_ARGUMENT` で sidecar を作らず、長さの違う鍵は「a 32-byte seed or a 64-byte private key is expected」で拒否され、既存の `-out` は `INPUT_LOAD_FAILED` で置き換えませんでした。
 
 ### 利用者側：受け取ってから導入するまで
 
