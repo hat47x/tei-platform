@@ -37,8 +37,8 @@ func hashOfStream(stream string) string {
 // declared column order, one row per line.
 func TestTheDigestHashesDeclaredAttributesInTheGivenOrder(t *testing.T) {
 	rows := []Row{
-		{value("1"), value("2.50"), value("first")},
-		{value("2"), value("3.00"), value("second")},
+		{value("1"), value("2.5"), value("first")},
+		{value("2"), value("3"), value("second")},
 	}
 	got, err := Of(columnsOf(t), rows)
 	if err != nil {
@@ -47,8 +47,8 @@ func TestTheDigestHashesDeclaredAttributesInTheGivenOrder(t *testing.T) {
 	// The object is written in the declared column order (identifier, quantity,
 	// note), and each value is JSON-encoded. The stream is stated here from the
 	// declaration, not from the package.
-	want := hashOfStream(`{"sales.order_line.order_line_id":"1","sales.order_line.quantity":"2.50","sales.order_line.note":"first"}` + "\n" +
-		`{"sales.order_line.order_line_id":"2","sales.order_line.quantity":"3.00","sales.order_line.note":"second"}` + "\n")
+	want := hashOfStream(`{"sales.order_line.order_line_id":"1","sales.order_line.quantity":"2.5","sales.order_line.note":"first"}` + "\n" +
+		`{"sales.order_line.order_line_id":"2","sales.order_line.quantity":"3","sales.order_line.note":"second"}` + "\n")
 	if got != want {
 		t.Fatalf("digest = %s, want %s", got, want)
 	}
@@ -72,12 +72,10 @@ func TestTheEmptySetIsHashedByTheSameRule(t *testing.T) {
 
 // TestNullEmptyAndZeroAreThreeValues fixes that a digest cannot read them as one.
 func TestNullEmptyAndZeroAreThreeValues(t *testing.T) {
-	base := []Row{{value("1"), value("0.00"), value("")}}
-	withNull := []Row{{value("1"), value("0.00"), nil}}
-	withEmpty := []Row{{value("1"), value("0.00"), value("")}}
-	// "0" is not yet canonical: the declared scale is 2, so the provider's text
-	// goes through CanonicalValue first, and then the two spellings are one
-	// value.
+	zero := *mustCanonical(t, columnsOf(t)[1], "0.00")
+	base := []Row{{value("1"), value(zero), value("")}}
+	withNull := []Row{{value("1"), value(zero), nil}}
+	withEmpty := []Row{{value("1"), value(zero), value("")}}
 	zeroText := []Row{{value("1"), value(*mustCanonical(t, columnsOf(t)[1], "0")), value("")}}
 
 	baseDigest, err := Of(columnsOf(t), base)
@@ -99,7 +97,7 @@ func TestNullEmptyAndZeroAreThreeValues(t *testing.T) {
 	if nullDigest == emptyDigest {
 		t.Fatalf("NULL and the empty string share a digest: %s", nullDigest)
 	}
-	// "0" with no declared scale is the same value as "0.00" with scale 2 only
+	// "0" with no declared scale is the same value as "0" with scale 2 only
 	// when the column has no scale; here the declared scale is 2, so the two
 	// spelled texts are one value and the digests agree.
 	if baseDigest != zeroDigest {
@@ -143,8 +141,10 @@ func TestCanonicalValuesStatesTheModelNotTheProviderSpelling(t *testing.T) {
 	}{
 		{"integer as given", integer, int64(7), value("7")},
 		{"integer text normalized", integer, "007", value("7")},
-		{"decimal keeps the declared scale", decimal, "2.5", value("2.50")},
-		{"decimal drops a trailing zero beyond the declaration", decimal, "2.500", value("2.50")},
+		{"decimal keeps the value, not the physical scale", decimal, "2.5", value("2.5")},
+		{"decimal drops trailing zeros", decimal, "2.500", value("2.5")},
+		{"same value in another physical spelling", decimal, "2.50", value("2.5")},
+		{"decimal integer spelling", decimal, "7.00", value("7")},
 		{"truth true", truth, true, value("true")},
 		{"truth text true", truth, "t", value("true")},
 		{"null", integer, nil, nil},
@@ -167,8 +167,8 @@ func TestCanonicalValuesStatesTheModelNotTheProviderSpelling(t *testing.T) {
 	if _, err := CanonicalValue(unknown, "x"); !codeOf(err, "DETAIL_DIGEST_STORAGE_UNSUPPORTED") {
 		t.Fatalf("an unknown storage type was not refused with DETAIL_DIGEST_STORAGE_UNSUPPORTED: %v", err)
 	}
-	if _, err := CanonicalValue(decimal, "2.505"); !codeOf(err, "DETAIL_DIGEST_DECIMAL_SCALE") {
-		t.Fatalf("a decimal with more places than the declaration was not refused with DETAIL_DIGEST_DECIMAL_SCALE: %v", err)
+	if got, err := CanonicalValue(decimal, "2.505"); err != nil || *got != "2.505" {
+		t.Fatalf("a decimal beyond the physical scale must keep its semantic value: got=%v err=%v", got, err)
 	}
 	if _, err := CanonicalValue(decimal, 2.5); !codeOf(err, "DETAIL_DIGEST_VALUE_TYPE") {
 		t.Fatalf("a decimal handed as a float was not refused with DETAIL_DIGEST_VALUE_TYPE: %v", err)
@@ -190,7 +190,7 @@ func codeOf(err error, code string) bool {
 // TestARowWithTheWrongShapeIsRefused fixes that a caller cannot hash a row it
 // did not describe: the count must match the declared columns.
 func TestARowWithTheWrongShapeIsRefused(t *testing.T) {
-	_, err := Of(columnsOf(t), []Row{{value("1"), value("2.50")}})
+	_, err := Of(columnsOf(t), []Row{{value("1"), value("2.5")}})
 	if !codeOf(err, "DETAIL_DIGEST_ROW_SHAPE") {
 		t.Fatalf("a short row was not refused with DETAIL_DIGEST_ROW_SHAPE: %v", err)
 	}
@@ -214,6 +214,42 @@ func mustCanonical(t *testing.T, column Column, raw any) *string {
 	return value
 }
 
+// TestTheSameSemanticNumberHashesTheSameAcrossPhysicalStorage is the review
+// expectation #8359 asked for: the same model value in an int64 column and in a
+// decimal column hashes to the same digest, even though one provider keeps "7"
+// and another keeps "7.00". The physical scale is not part of the value.
+func TestTheSameSemanticNumberHashesTheSameAcrossPhysicalStorage(t *testing.T) {
+	integer := []Column{{Attribute: "a.amount", Storage: persistence.StorageInt64}}
+	scale := 2
+	decimal := []Column{{Attribute: "a.amount", Storage: persistence.StorageDecimal, Scale: &scale}}
+	integerDigest, err := Of(integer, []Row{{value("7")}})
+	if err != nil {
+		t.Fatalf("integer digest: %v", err)
+	}
+	decimalValue, err := CanonicalValue(decimal[0], "7.00")
+	if err != nil {
+		t.Fatalf("canonical decimal: %v", err)
+	}
+	decimalDigest, err := Of(decimal, []Row{{decimalValue}})
+	if err != nil {
+		t.Fatalf("decimal digest: %v", err)
+	}
+	if integerDigest != decimalDigest {
+		t.Fatalf("the same semantic 7 hashed differently: int64=%s decimal=%s", integerDigest, decimalDigest)
+	}
+	otherValue, err := CanonicalValue(decimal[0], "8.00")
+	if err != nil {
+		t.Fatalf("canonical other: %v", err)
+	}
+	other, err := Of(decimal, []Row{{otherValue}})
+	if err != nil {
+		t.Fatalf("other decimal digest: %v", err)
+	}
+	if other == decimalDigest {
+		t.Fatal("8 and 7 share a digest")
+	}
+}
+
 // TestTheDigestMovesWhenTheSetMoves is the independent expectation the review
 // B2 (issue #8361) asks for: adding a row, removing a row, and changing one
 // attribute value each produce a different digest. A digest that stayed the
@@ -221,8 +257,8 @@ func mustCanonical(t *testing.T, column Column, raw any) *string {
 func TestTheDigestMovesWhenTheSetMoves(t *testing.T) {
 	columns := columnsOf(t)
 	base := []Row{
-		{value("1"), value("2.50"), value("first")},
-		{value("2"), value("3.00"), value("second")},
+		{value("1"), value("2.5"), value("first")},
+		{value("2"), value("3"), value("second")},
 	}
 	baseDigest, err := Of(columns, base)
 	if err != nil {
@@ -248,8 +284,8 @@ func TestTheDigestMovesWhenTheSetMoves(t *testing.T) {
 	}
 
 	changed := []Row{
-		{value("1"), value("2.50"), value("first-changed")},
-		{value("2"), value("3.00"), value("second")},
+		{value("1"), value("2.5"), value("first-changed")},
+		{value("2"), value("3"), value("second")},
 	}
 	changedDigest, err := Of(columns, changed)
 	if err != nil {
@@ -263,8 +299,8 @@ func TestTheDigestMovesWhenTheSetMoves(t *testing.T) {
 	// a changed identifier key is a changed set, not a different spelling of the
 	// same set.
 	replaced := []Row{
-		{value("1"), value("2.50"), value("first")},
-		{value("2"), value("3.00"), value("other")},
+		{value("1"), value("2.5"), value("first")},
+		{value("2"), value("3"), value("other")},
 	}
 	replacedDigest, err := Of(columns, replaced)
 	if err != nil {
