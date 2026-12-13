@@ -1,0 +1,10 @@
+{
+  "stock.stock_item": [
+    {
+      "stock.stock_item.on_hand": 5
+    },
+    {
+      "stock.stock_item.on_hand": null
+    }
+  ]
+}
