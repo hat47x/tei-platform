@@ -107,6 +107,7 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 - **宣言変更の負例**：`TestAnInitialValueDeclarationMovesTheFacetTheFormAndTheAPI` が、`value` 句を1つ消すと、契約・フォーム・APIのすべてから初期値が消えることを確かめる（どれかが自前で持てば落ちる）。
 - **APIの独立Expected**：`internal/operations/testdata/operation_api_reference_update.json` に、更新の業務キーが編集不可であることとその理由を手書きで加えた。
 - **GUI側の一致**：`internal/studiohost/operation_form_attribute_contract_test.go` が、Studioホストの `ViewOperationForm` を実行し、返る各フィールドの `attributeContract` が参照Workspaceの操作契約のfacetと**JSONバイト一致**することを固定する（画面がfacetを独自導出する経路を閉じる）。ただしStudioの**描画計画**への適用はまだで、[#8010](https://github.com/hat47x/tei-platform/issues/8010) に分けた。
+- **画面の初期値の5状態**：`cmd/tei-studio/test/operation-form.test.mjs` の `the initial-value column keeps the five answers distinct` が、宣言値・明示空・宣言なし・適用対象外（create以外）・facetなしを区別し、宣言値以外は入力へ補完しないことを固定する（#8132 PR3）。
 - **統合**：PR [#7969](https://github.com/hat47x/tei-platform/pull/7969) のCIは全26チェックpass（`repository-health` 18m12s、`reference-self-build` 7m51s、実PostgreSQL 4ジョブ、WebView2 smokeを含む）。`mergeStateStatus: CLEAN` を確認してmainへ統合した（merge `a589b62329`）。
 - **状態**：上記は**試験だけ**の確認である。実PostgreSQL・実画面での表示、実Providerの強制、実クライアントの受領は**未確認**（この契約は読取り専用の投影であり、実行を主張しない）。
 
@@ -117,7 +118,7 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 | # | 残る作業 | 起票先 | 境界 |
 | --- | --- | --- | --- |
 | 1 | 導出（仮想項目）・関連更新（更新時ポリシー／EffectRule）の宣言への接続。**導出は未宣言のまま**（§8.1）。**その「宣言が無い」ことをモデルと構文の閉包試験で機械化**（§8.2）。**EffectRuleは操作レベルの`relatedUpdateEffects`として最小実装済み**（PR #8053） | [#8011](https://github.com/hat47x/tei-platform/issues/8011)（[#1129](https://github.com/hat47x/tei-platform/issues/1129) 子） | 新しいRule Engine／Hook Engineを作らない。実行順序・原子性・実DB副作用は #1129 の受入のまま |
-| 2 | Studioの描画計画へ7項目のfacetを写す（初期値のヒント・maxLength・検査・編集可否の理由・関連更新の宣言状態） | [#8010](https://github.com/hat47x/tei-platform/issues/8010) | 画面側で再導出しない。初期値を保存値の既定として自動入力しない |
+| 2 | Studioの描画計画へ7項目のfacetを写す（初期値のヒント・maxLength・検査・編集可否の理由・関連更新の宣言状態）。**初期値の欄は5状態（宣言値・明示空・宣言なし・適用対象外・facetなし）を区別する**（PR3 実装済み） | [#8010](https://github.com/hat47x/tei-platform/issues/8010) | 画面側で再導出しない。初期値を保存値の既定として自動入力しない |
 | 3 | `not-declared` の理由を閉じたコード集合にし、Consumerの分岐を散文依存から外す | [#8012](https://github.com/hat47x/tei-platform/issues/8012) | `not-declared` の意味と自由文は変えない。追加のみの互換性判断を明記する |
 | 4 | 設定表・メッセージ表のセル宣言と属性契約の7項目の関係（初期値・必須・編集可否の同名の意味を混ぜない） | [#8013](https://github.com/hat47x/tei-platform/issues/8013)、[#7160](https://github.com/hat47x/tei-platform/issues/7160) へ連絡済み | 設定設計の未決（結び付け記録・訳文委譲）を先取りしない |
 | 5 | 物理への運搬（初期値のDDL `DEFAULT`、`required` とNOT NULL、`on-delete` と外部キー、候補キーとUNIQUE） | 既存の`REQUIRED_NOT_CARRIED_BY_STORAGE`・`ON_DELETE_NOT_CARRIED_BY_STORAGE`・`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE`警告と、`on-delete`のDDL運搬を進める並行作業 | 属性契約は**宣言側の読み**であり、物理側の強制を主張しない |

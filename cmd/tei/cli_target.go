@@ -376,12 +376,14 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
 		if built.Closure.Schema == "" {
-			// The build is real but the closure is not: a generated reader needs
-			// an external module and the closure deliberately refuses a module
-			// graph it does not verify. The caller can require a closure and
-			// stop before placing an artifact whose dependencies are unknown.
+			// The build is real but the closure is not: a build that did not
+			// record its closure is reported as such, and a caller that
+			// requires a closure stops before placing an artifact whose
+			// dependencies are unknown. A generated reader's module graph is
+			// verified against go.sum, so this branch is a guard rather than
+			// the reader's usual path.
 			closureStatus = "not-recorded"
-			app.Warnings = append(app.Warnings, "build closure not recorded for the generated reader; external module closure is not verified")
+			app.Warnings = append(app.Warnings, "build closure not recorded; the build report carries no closure")
 			if cli.requireClosure {
 				return emitResult(out, resultFailure(targetCommand, resultCodeTargetClosureUnverified,
 					fmt.Errorf("the built application's dependency closure was not recorded; a generated reader depends on an external module the closure cannot verify")), 1)
