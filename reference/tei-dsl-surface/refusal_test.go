@@ -216,6 +216,15 @@ map qty as sales.order_line.quantity
 	expectCode(t, err, "E_DUPLICATE_ALIAS")
 }
 
+func TestAliasMustBeLowerLocalName(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map Qty as sales.order_line.quantity
+`)
+	expectCode(t, err, "E_MAP_ALIAS")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
