@@ -2,7 +2,7 @@ import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
-import {describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "./operation-form.mjs";
+import {describeField, initialValueText, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "./operation-form.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
 const workspace = document.querySelector("#workspace");
@@ -323,10 +323,11 @@ function renderOperationForm(plan, output = operationsOutput) {
     text(row, "td", field.readOnly ? "参照のみ" : "");
     text(row, "td", field.values.join(", "));
     // The values below come from the field's attribute contract. The screen does
-    // not derive them: an initial value is shown as what the contract declares
-    // (a suggestion for a new record), a missing declaration as "宣言なし", and
-    // editability reason codes as the contract states them.
-    text(row, "td", field.initialValueHint || (field.facet ? "宣言なし" : "—"));
+    // not derive them: the 初期値 column shows which of five answers the contract
+    // states (a declared suggestion, an explicit empty, no declaration, a kind
+    // that takes no initial value, or no facet), and editability reason codes as
+    // the contract states them. The value itself is never written into the input.
+    text(row, "td", initialValueText(field));
     text(row, "td", field.maxLength ? String(field.maxLength) : "");
     text(row, "td", field.checkIds.join(", "));
     text(row, "td", field.readOnly ? field.editableReasons.join(" / ") : "");
