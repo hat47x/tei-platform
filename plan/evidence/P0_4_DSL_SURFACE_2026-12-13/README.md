@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `2b933dab78`（2026-12-13にrebase）。
+- **base**: `origin/main` `266a6673ee`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -28,7 +28,7 @@
 | 製品Loaderとの同値 | Workspace Loadで`semantic.Namespace`のOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
-| Shell | `:show rules|roles|operators|namespace`, `:decide`, `:digest`, `:quit` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+| Shell | `:show rules|roles|operators|data|types|mappings|namespace`, `:decide`, `:check`, `:digest`, `:quit` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
 
 ## 2. PASS（同一worktreeで実行）
 
@@ -40,7 +40,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は93件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は96件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -74,9 +74,9 @@ go test ./reference/tei-dsl-surface/... -count=1
   独立Expectedと空関係identity（`TestMoreAggregatesEmptyRelationIdentities`）。
 - グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
   反例確定・部分読み・キー未読。
-- Shell: `:show mappings`。
-- 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが一致し、
-  subject束縛はcandidateに含めず評価器側だけに保持する。
+- Shell: `:show mappings`、`data`／`types`（標準データ構造の表示）。
+- 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
+  （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -138,18 +138,20 @@ Shellの`:show mappings`は明示`map`のalias→canonicalだけを表示する�
 
 ### 2.6 製品Workspace Loaderとの同値（限定）
 
-`testdata/model-test-cases/workspace` を製品 `workspace.Load(root)` で読み、
-`World.Semantics` の `cases` namespaceと、本Surfaceが同じ `rules.tei.md` から作る
-`semantic.Namespace` を比較する（`TestLoweredRulesMatchTheProductWorkspaceLoader`）。
-6 operatorのID・入力（名前/型/`of each row`/`absent as`）・flagsと、6 validationの
-kind・attribute・operator・named input割当てが一致する。native `.tei` の
-`validation cases.order_line.quantity_positive` はSource外なので余分として除外し、
-それが唯一の余分であることを確認する。
+`testdata/model-test-cases/` の3 Workspace（`workspace`・`contradiction`・`example-unchecked`）を
+製品 `workspace.Load(root)` で読み、`World.Semantics` のnamespaceと、本Surfaceが同じ
+rule-authoring Sourceから作る `semantic.Namespace` を比較する。
+
+- `workspace`（namespace `cases`）: 6 operator・6 validationが一致。native `.tei` の
+  `validation cases.order_line.quantity_positive` はSource外なので余分として除外し、
+  それが唯一の余分であることを確認。
+- `contradiction`（namespace `probe`）: money金額と2つの定数範囲。2 operator・2 validationが一致。
+- `example-unchecked`（namespace `cases`）: 例示表を伴うSource。1 operator・1 validationが一致。
 
 **subject束縛の所在**も実測で確定した: 製品Loaderは`semantic.Validation.Inputs`に
 subjectを含めない。本Surfaceもcandidateでは含めず、評価器用の`RuleDecl.Inputs`にだけ
 完全な束縛を保つ（`TestSubjectBindingLivesInTheEvaluatorNotTheCandidate`）。
-これは同一Source 1件の**候補生成**の同値であり、意味受理・Grant・実Readではない。
+これは同一Sourceの**候補生成**の同値であり、意味受理・Grant・実Readではない。
 
 ### 2.7 別Domainでの表現
 
@@ -276,8 +278,8 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
   評価は行ごとの全行判定。スカラScope・集約値・group byは未実装）、
   `required-if` / `not overlapping` / `or open` のpredicate、文字列定数の引用符綴り。
 - **NOT RUN**: 製品Workspace Loaderとの同値の一般化。本記録は
-  `testdata/model-test-cases/workspace` 1件のrule-authoring Sourceで、Operators/Validationsの
-  候補が一致することを示した。他Workspace・他Language・native `.tei` の全宣言との同値ではない。
+  `testdata/model-test-cases` の3 fixtureで、Operators/Validationsの候補が一致することを
+  示した。他Workspace・他Language・native `.tei` の全宣言との同値ではない。
 - **NOT RUN**: 行スコープ集約の**スカラScope**（複数関係にまたがる参照・集約の外側）。
   数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
   `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は照合済み。
