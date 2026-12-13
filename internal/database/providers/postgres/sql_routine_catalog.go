@@ -41,6 +41,10 @@ type RoutineMeta struct {
 	CompositeResultColumns []string
 	Parameters             []RoutineFieldMeta
 	CompositeResultFields  []RoutineFieldMeta
+	// A function's prorettype identity is not necessarily its row shape.
+	// Procedures leave these empty; their OUT/INOUT parameters are separate.
+	ReturnTypeSchema string
+	ReturnTypeName   string
 }
 
 // ReadRoutines observes functions and procedures using the same Queryer as other
@@ -51,6 +55,8 @@ func ReadRoutines(ctx context.Context, db Queryer, schemaFilter string) ([]Routi
     COALESCE(pg_catalog.pg_get_function_identity_arguments(p.oid), ''),
     COALESCE(pg_catalog.pg_get_function_result(p.oid), ''),
     p.provolatile, p.proretset,
+    CASE WHEN p.prokind = 'f' THEN rtn.nspname::text ELSE '' END,
+    CASE WHEN p.prokind = 'f' THEN rt.typname::text ELSE '' END,
     pg_catalog.array_to_json(ARRAY(
         SELECT pg_catalog.json_build_object(
             'name', COALESCE(p.proargnames[arg.pos], ''),
@@ -81,6 +87,7 @@ func ReadRoutines(ctx context.Context, db Queryer, schemaFilter string) ([]Routi
 FROM pg_catalog.pg_proc p
 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
 JOIN pg_catalog.pg_type rt ON rt.oid = p.prorettype
+JOIN pg_catalog.pg_namespace rtn ON rtn.oid = rt.typnamespace
 WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND p.prokind IN ('f', 'p')`
 	args := []any{}
@@ -99,8 +106,11 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		var row RoutineMeta
 		var parametersJSON, compositeJSON string
 		var inputCount, defaultCount int
-		if err := rows.Scan(&row.Schema, &row.Name, &row.Kind, &row.Arguments, &row.Result, &row.Volatility, &row.ReturnsRowset, &parametersJSON, &inputCount, &defaultCount, &row.Variadic, &compositeJSON); err != nil {
+		if err := rows.Scan(&row.Schema, &row.Name, &row.Kind, &row.Arguments, &row.Result, &row.Volatility, &row.ReturnsRowset, &row.ReturnTypeSchema, &row.ReturnTypeName, &parametersJSON, &inputCount, &defaultCount, &row.Variadic, &compositeJSON); err != nil {
 			return nil, err
+		}
+		if row.Kind == "f" && (row.ReturnTypeSchema == "" || row.ReturnTypeName == "") {
+			return nil, fmt.Errorf("cannot read physical function return type")
 		}
 		row.RequiredCount = inputCount - defaultCount
 		if err := json.Unmarshal([]byte(parametersJSON), &row.Parameters); err != nil || row.Parameters == nil {
