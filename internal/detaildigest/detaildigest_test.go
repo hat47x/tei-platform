@@ -213,3 +213,64 @@ func mustCanonical(t *testing.T, column Column, raw any) *string {
 	}
 	return value
 }
+
+// TestTheDigestMovesWhenTheSetMoves is the independent expectation the review
+// B2 (issue #8361) asks for: adding a row, removing a row, and changing one
+// attribute value each produce a different digest. A digest that stayed the
+// same across those would not be a guard at all.
+func TestTheDigestMovesWhenTheSetMoves(t *testing.T) {
+	columns := columnsOf(t)
+	base := []Row{
+		{value("1"), value("2.50"), value("first")},
+		{value("2"), value("3.00"), value("second")},
+	}
+	baseDigest, err := Of(columns, base)
+	if err != nil {
+		t.Fatalf("Of: %v", err)
+	}
+
+	addRow := append(append([]Row(nil), base...), Row{value("3"), value("1.00"), value("third")})
+	addDigest, err := Of(columns, addRow)
+	if err != nil {
+		t.Fatalf("Of: %v", err)
+	}
+	if addDigest == baseDigest {
+		t.Fatal("adding a row did not change the digest")
+	}
+
+	removeRow := base[:1]
+	removeDigest, err := Of(columns, removeRow)
+	if err != nil {
+		t.Fatalf("Of: %v", err)
+	}
+	if removeDigest == baseDigest {
+		t.Fatal("removing a row did not change the digest")
+	}
+
+	changed := []Row{
+		{value("1"), value("2.50"), value("first-changed")},
+		{value("2"), value("3.00"), value("second")},
+	}
+	changedDigest, err := Of(columns, changed)
+	if err != nil {
+		t.Fatalf("Of: %v", err)
+	}
+	if changedDigest == baseDigest {
+		t.Fatal("changing one attribute value did not change the digest")
+	}
+
+	// Replacing a row with another row of the same shape also moves the digest:
+	// a changed identifier key is a changed set, not a different spelling of the
+	// same set.
+	replaced := []Row{
+		{value("1"), value("2.50"), value("first")},
+		{value("2"), value("3.00"), value("other")},
+	}
+	replacedDigest, err := Of(columns, replaced)
+	if err != nil {
+		t.Fatalf("Of: %v", err)
+	}
+	if replacedDigest == baseDigest || replacedDigest == changedDigest {
+		t.Fatal("replacing a row's value did not produce its own digest")
+	}
+}

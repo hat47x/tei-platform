@@ -498,6 +498,85 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			t.Fatalf("a refused screen save changed the set: %d -> %d", beforeRefusal, after)
 		}
 	})
+
+	t.Run("a record that contradicts the declaration is refused before any write", func(t *testing.T) {
+		// The review B4 rule (#8363) is part of the adopted route: the rows are
+		// checked against the detail Data's declaration. A refusal names the
+		// reason (the CLI's envelope carries the adapter's COLLECTION_INPUT_*
+		// code inside the message) and the stored set is untouched.
+		before := lineCountOf(t, db)
+		cases := []struct {
+			name   string
+			record map[string]any
+			want   string
+		}{
+			{
+				name: "an attribute the detail Data does not declare",
+				record: map[string]any{
+					"sales.order.order_id": int64(9101),
+					"detail_digest":        readDigest("9101"),
+					"sales.order.lines": []any{
+						map[string]any{
+							"sales.order_line.order_line_id": int64(7901),
+							"sales.order_line.quantity":      "2",
+							"sales.order_line.observer_note": "x",
+						},
+					},
+				},
+				want: "COLLECTION_INPUT_UNKNOWN_ATTRIBUTE",
+			},
+			{
+				name: "a row that names a different parent",
+				record: map[string]any{
+					"sales.order.order_id": int64(9101),
+					"detail_digest":        readDigest("9101"),
+					"sales.order.lines": []any{
+						map[string]any{
+							"sales.order_line.order_line_id": int64(7901),
+							"sales.order_line.order_id":      int64(9999),
+							"sales.order_line.quantity":      "2",
+						},
+					},
+				},
+				want: "COLLECTION_INPUT_FK_MISMATCH",
+			},
+			{
+				name: "a required attribute that is missing",
+				record: map[string]any{
+					"sales.order.order_id": int64(9101),
+					"detail_digest":        readDigest("9101"),
+					"sales.order.lines": []any{
+						map[string]any{
+							"sales.order_line.order_line_id": int64(7901),
+						},
+					},
+				},
+				want: "COLLECTION_INPUT_REQUIRED_MISSING",
+			},
+		}
+		for _, c := range cases {
+			c := c
+			t.Run(c.name, func(t *testing.T) {
+				encoded, err := json.Marshal(c.record)
+				if err != nil {
+					t.Fatalf("encode the record: %v", err)
+				}
+				code, out := run(t, "collection-save",
+					"-workspace", workspacePath,
+					"-operation", operationID,
+					"-record", string(encoded))
+				if code == 0 {
+					t.Fatalf("a record contradicting the declaration was accepted: %s", out)
+				}
+				if !strings.Contains(out, c.want) {
+					t.Fatalf("the refusal does not name %s: %s", c.want, out)
+				}
+				if after := lineCountOf(t, db); after != before {
+					t.Fatalf("a refused save changed the set: %d -> %d", before, after)
+				}
+			})
+		}
+	})
 	t.Run("a stale digest is refused and writes nothing", func(t *testing.T) {
 		stale := readDigest("9101")
 		// Move the set so the digest the caller holds is stale.
