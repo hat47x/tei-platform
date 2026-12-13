@@ -126,7 +126,7 @@ journal の読み取り・復旧・再送・照会はこのコマンドでは行
 | `report-issue:` などの pattern | Workspace 全体（全 application の pattern） |
 | `decision:` | 規程 Workspace 全体（operator ID） |
 
-- application を宣言しない・Workspace が宣言しない手順書の step は、解決も帳票の被覆も行わない（`manual-without-application`・`unknown-application` を報告）。**検査と被覆は同じ契約**に従う。
+- application を宣言しない・Workspace が宣言しない手順書の step は、解決も帳票の被覆も行わない（`manual-without-application`・`unknown-application` を報告）。**検査・被覆・生成AI向け引用は同じ契約**に従う。帳票の各stepは `report-comparison-unestablished` と `comparisonCoverage:unestablished` を返し、対応する `citation` も同じ被覆状態と `declared:false` を返す。対象外を媒体の不存在と読まない。
 - 手順書がゼロ件のときは、棚卸し（どの手順がどの決定表・媒体を名指すか）を実行せず、`notEvaluated` に `governance-inventory-not-run`・`report-inventory-not-run` を出す（`no-manual-read` も併せて出す）。
 - 手順書 1 冊は 1 application を名指す。複数 application にまたがる運用は冊子を分ける。
 
