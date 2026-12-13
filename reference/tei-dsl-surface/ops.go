@@ -158,6 +158,17 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return args[0].Number >= 0, nil
 	},
+	"club.non_empty": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 {
+			return false, fmt.Errorf("club.non_empty takes one value, got %d", len(args))
+		}
+		if args[0].Kind != ValueText {
+			return false, fmt.Errorf("club.non_empty reads text")
+		}
+		// An empty string is a value; a null cell is absence and never reaches
+		// this implementation. The two states stay distinct.
+		return len(args[0].Text) > 0, nil
+	},
 }
 
 // RuleByID returns the lowered rule with the given canonical id.
