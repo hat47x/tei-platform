@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:show operators`のof each row位置の表示（入力ごと）。
-2. CSVのtruth列にnumberを書いた場合の拒否Expected。
-3. 行集合JSONの未知Kind拒否Expected（合成値）。
+2. 行集合JSONの`absent`と`null`の区別表示（`:rows`の内訳）。
+3. `:check-rows`のData未指定時の全DataSet検査メッセージ。
 
 ## 何を主張しないか
 
