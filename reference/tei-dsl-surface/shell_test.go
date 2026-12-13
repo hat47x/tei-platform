@@ -542,6 +542,51 @@ func TestShellDigestTargetsAreDistinct(t *testing.T) {
 	}
 }
 
+// The chains are checked against an expected table written here, not against
+// what the implementation happens to print.
+func TestShellDataTypeChainsMatchIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.order.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	want := map[string]string{
+		"sales.order.order_id":           "sales.order_id->std.identifier",
+		"sales.order.customer_id":        "customer.customer_id",
+		"sales.order.ordered_at":         "std.datetime",
+		"sales.order.status":             "sales.order_status->std.code",
+		"sales.order.total":              "std.money",
+		"sales.order.external_id":        "std.text",
+		"sales.order.ordered_on":         "std.date",
+		"sales.order_line.order_line_id": "sales.order_line_id->std.identifier",
+		"sales.order_line.line_number":   "std.integer",
+		"sales.order_line.item_code":     "std.code",
+		"sales.order_line.quantity":      "std.decimal",
+		"sales.order_line.unit_price":    "std.money",
+		"sales.order_line.shipped_on":    "std.date",
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if !strings.HasPrefix(line, "attribute ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 4 || !strings.HasPrefix(fields[3], "chain=") {
+			t.Fatalf("unexpected attribute line %q", line)
+		}
+		got[fields[1]] = strings.TrimPrefix(fields[3], "chain=")
+	}
+	if len(got) != len(want) {
+		t.Fatalf("attributes = %d, want %d\n%v", len(got), len(want), got)
+	}
+	for id, chain := range want {
+		if got[id] != chain {
+			t.Fatalf("%s chain = %q, want %q", id, got[id], chain)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
