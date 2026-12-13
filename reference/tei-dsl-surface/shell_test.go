@@ -417,6 +417,57 @@ func TestShellRowsReportsAbsentCells(t *testing.T) {
 	}
 }
 
+func TestShellDecideManyReturnsTheHeaviestResult(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Pair
+  attribute left std.decimal
+  attribute right std.decimal
+rule sales.pair.left_positive:
+  sales.pair.left is positive
+rule sales.pair.right_positive:
+  sales.pair.right is positive
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	rows := Rows{"sales.pair": RowSet{Rows: []Row{{
+		"sales.pair.left":  {Kind: ValueNumber, Number: 3},
+		"sales.pair.right": {Kind: ValueNumber, Number: -1},
+	}}, Coverage: CoverageComplete}}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	code, err := sh.Execute(":decide-many sales.pair.left_positive sales.pair.right_positive")
+	if err != nil {
+		t.Fatalf("decide-many: %v", err)
+	}
+	if code != ShellFalse {
+		t.Fatalf("code = %d", code)
+	}
+	if strings.Count(out.String(), `"rule":`) != 2 {
+		t.Fatalf("out = %s", out.String())
+	}
+	if !strings.Contains(out.String(), `"state":"not-satisfied"`) || !strings.Contains(out.String(), `"state":"satisfied"`) {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestShellDecideManyRefusesAnUnknownRule(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Pair
+  attribute left std.decimal
+rule sales.pair.left_positive:
+  sales.pair.left is positive
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":decide-many sales.pair.left_positive sales.nothing"); err == nil {
+		t.Fatalf("err = nil")
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
