@@ -72,14 +72,14 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|namespace, :decide <rule> [rows-file], :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|namespace, :decide <rule> [rows-file], :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
 		return ShellOK, nil
 	case ":show":
 		if len(fields) != 2 {
-			return ShellError, fmt.Errorf(":show takes one of rules, roles, namespace")
+			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, namespace")
 		}
 		return s.show(fields[1])
 	case ":decide":
@@ -118,6 +118,23 @@ func (s *Shell) show(what string) (ShellExit, error) {
 		})
 		for _, r := range rows {
 			fmt.Fprintf(s.Out, "%s\t%s\t%s\n", r.Subject, r.Role, strings.Join(r.Keys, ","))
+		}
+		return ShellOK, nil
+	case "operators":
+		for _, op := range s.Workspace.Namespace.Operators {
+			parts := make([]string, 0, len(op.Inputs))
+			for _, in := range op.Inputs {
+				part := in.Name + ":" + string(in.Type)
+				if in.OfEachRow {
+					part += ":of-each-row"
+				}
+				if in.AbsentAs != "" {
+					part += ":absent-as-" + in.AbsentAs
+				}
+				parts = append(parts, part)
+			}
+			fmt.Fprintf(s.Out, "operator %s inputs=%s refutes=%t confirms=%t\n",
+				op.ID, strings.Join(parts, ","), op.RefutesOnSomeRows, op.ConfirmsOnSomeRows)
 		}
 		return ShellOK, nil
 	case "namespace":
