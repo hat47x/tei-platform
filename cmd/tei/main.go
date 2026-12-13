@@ -37,6 +37,7 @@ import (
 	"tei/internal/index"
 	"tei/internal/ir"
 	"tei/internal/modelref"
+	"tei/internal/operations"
 	"tei/internal/plugin"
 	pluginruntime "tei/internal/plugin/runtime"
 	"tei/internal/query/analyzer"
@@ -1727,6 +1728,10 @@ func main() {
 		return
 	case "validate":
 		ds := validation.Validate(w)
+		// A derived operation whose kind is outside the closed set is not read
+		// as a standard operation: the check refuses it with the same validation
+		// envelope as the other findings (ADR-0051 §2.5, #8534).
+		ds = append(ds, operations.OperationKindDiagnostics(w)...)
 		hasErr := false
 		for _, d := range ds {
 			fmt.Printf("%s\t%s\t%s\n", d.Severity, d.Code, d.Message)
