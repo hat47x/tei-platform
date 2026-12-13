@@ -580,7 +580,8 @@ go run ./cmd/tei-dsl-shell \
 operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-rows／confirms-on-some-rows）も示す。
 分類は`:show operators`の`rows-reason`と同じで、両者の一致を
 `TestShellOperatorReasonMatchesWhyReason`が検査する。
-`:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
+`:show mappings` は`map`で宣言したalias→canonicalを**宣言順**で表示する（写像は推測せず、
+明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`）。
 `:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
 （`attribute <id> type=... chain=...`）も示す（`TestShellShowsDataInDeclarationOrder`）。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
