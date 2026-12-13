@@ -114,6 +114,9 @@ func projectRule(w *Workspace, rd RuleDecl) (string, *Diagnostic) {
 		d := Diagnostic{Code: "E_PROJECT_RULE", Message: fmt.Sprintf("rule %s has kind %q, which this projection does not write", rd.Rule.ID, rd.Rule.Kind), Line: rd.Source.Line, Col: rd.Source.Col}
 		return "", &d
 	}
+	if rd.ScopeRelation != "" && !(rd.Rule.Kind == semantic.ValidationRelationUnique && rd.ScopeRelation == string(rd.Rule.Relation)) {
+		b.WriteString(" per " + rd.ScopeRelation)
+	}
 	return b.String(), nil
 }
 

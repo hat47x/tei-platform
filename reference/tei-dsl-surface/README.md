@@ -57,6 +57,7 @@
 | 平均・最小・最大・distinct | `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most` | `expected.aggregates2.json` |
 | 製品grammarへの射影 | `ProjectNativeTEI`（Type/Data/Relation）＋`ProjectMarkdown`（Operator/Rule）。製品Loaderでnamespace全体が一致 | `project_test.go`, `project_full_test.go` |
 | 契約と実装の分離 | `implement <operator> use <implementation>`。未選択は拒否、製品manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
+| Scope（`per`） | 行を読む関係の明示。target検査、未宣言は評価時拒否、射影で製品ReaderがScopeとして読む | `scope_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -215,6 +216,21 @@ defline OrderLine
 境界: Workspace ManifestのSource選択、regionの採用判断、例示表（`tei: example`）の
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
+
+## Scope（`per <relation>`）
+
+規則が読む行の関係を、属性の接頭辞から推測せず明示できる。製品Rule-authoringの
+`... per <relation>` と、構造化表記 `per <relation>` は同じ宣言へloweringされる
+（`TestStructuredPerLowersTheSameAsTheSuffix`）。
+
+- relationのtargetがsubject Dataになり、属性はそのtargetに属することを検査する。
+- 宣言されていないrelationをscopeにした場合、targetは推測せず空のまま。評価時に
+  `E_RULE_RELATION`で拒否する（`TestUnknownScopeRelationIsRefused`）。
+- relation-uniqueが示すrelationとscopeが食い違う場合は`E_RULE_SCOPE`。
+- 射影は`per <relation>`を書き戻し、製品ReaderがScopeとして読むことを
+  `TestScopeRelationIsRecordedAndProjected`で確認する。
+- 行スコープ演算・`for each`グループ・`per` Scopeは別の概念: それぞれ「全行の読み」、
+  「属性値での分割」、「行を読む関係の明示」である。
 
 ## 演算の宣言と実装の選択（`implement`）
 
@@ -412,6 +428,8 @@ go run ./cmd/tei-dsl-shell \
   無く、Markdown射影を拒否する。
 - 参照実装の集合は固定（`rowReferenceOperators`／`referenceOperators`）であり、製品Providerの
   選択・実装登録・実行権限へは接続しない。`implement`は選択の宣言面だけを示す。
+- Scopeは1つのrelationのtargetに限る。複数関係にまたがるjoin・別targetからの属性参照は
+  未実装（属性がtargetに属さない場合は拒否する）。
 - 製品manifestの選択は**読み込まない**。manifest→DSLの表現可能性と語彙の照合までであり、
   Workspace manifestを本Surfaceが解釈する経路はない。
 - 製品Workspace Loaderとの同値は `testdata/model-test-cases` の3 fixtureに限定される。
