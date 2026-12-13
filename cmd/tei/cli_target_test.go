@@ -56,11 +56,40 @@ type targetEnvelope struct {
 			} `json:"sources"`
 			StandardLibrary string `json:"standardLibraryNotFixed"`
 		} `json:"closure"`
-		BinaryDigest string   `json:"binaryDigest"`
-		BinaryPath   string   `json:"binaryPath"`
-		Reader       string   `json:"reader"`
-		Warnings     []string `json:"warnings"`
-		Boundary     string   `json:"boundary"`
+		BinaryDigest string `json:"binaryDigest"`
+		BinaryPath   string `json:"binaryPath"`
+		Reader       string `json:"reader"`
+		Verification *struct {
+			File          string `json:"file"`
+			SchemaVersion string `json:"schemaVersion"`
+			Cases         []struct {
+				Name    string `json:"name"`
+				Agrees  bool   `json:"agrees"`
+				Failure string `json:"failure"`
+				Answers []struct {
+					Rule     string `json:"rule"`
+					Expected string `json:"expected"`
+					Actual   string `json:"actual"`
+					Agrees   bool   `json:"agrees"`
+				} `json:"answers"`
+			} `json:"cases"`
+			Agreeing    int    `json:"agreeing"`
+			NotAgreeing int    `json:"notAgreeing"`
+			Boundary    string `json:"boundary"`
+		} `json:"verification"`
+		Warnings []string `json:"warnings"`
+		Plan     *struct {
+			ReadOnly bool `json:"readOnly"`
+			Previous bool `json:"previous"`
+			Replace  bool `json:"replace"`
+			Atomic   bool `json:"atomic"`
+			Stages   []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+				Detail string `json:"detail"`
+			} `json:"stages"`
+		} `json:"plan"`
+		Boundary string `json:"boundary"`
 	} `json:"result"`
 }
 

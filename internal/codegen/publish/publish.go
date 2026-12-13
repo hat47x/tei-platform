@@ -62,6 +62,10 @@ type Outcome struct {
 	// ReplacedEdited is true when Replace was set and the previous
 	// generation had been changed after it was written.
 	ReplacedEdited bool
+	// Previous is true when the output directory already held a published
+	// generation. A plan reports it so a caller can tell a first publication
+	// from a change to one.
+	Previous bool
 }
 
 // ErrEdited marks a refusal to replace a generation whose files were changed
@@ -87,48 +91,8 @@ var ErrUnowned = errors.New("output directory holds no generation manifest")
 // generation that must not keep a stale member publishes into a new directory
 // instead (#5774).
 func Publish(dir string, gen Generation) (Outcome, error) {
-	dir = filepath.Clean(dir)
-	if dir == "" || dir == "." {
-		return Outcome{}, fmt.Errorf("publish needs an output directory")
-	}
-	if err := validateGeneration(gen); err != nil {
-		return Outcome{}, err
-	}
-	inputDigest, err := gen.Input.ManifestInput()
+	prepared, err := prepare(dir, gen)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("input record: %w", err)
-	}
-	current := record.NewManifest(inputDigest, gen.Files, gen.Writer, "")
-	if err := current.Validate(); err != nil {
-		return Outcome{}, fmt.Errorf("manifest of the generation: %w", err)
-	}
-	inputJSON, err := gen.Input.Bytes()
-	if err != nil {
-		return Outcome{}, err
-	}
-	manifestJSON, err := jsonMarshalManifest(current)
-	if err != nil {
-		return Outcome{}, err
-	}
-
-	var outcome Outcome
-	previous, _, exists, err := readPrevious(dir)
-	if err != nil {
-		return Outcome{}, err
-	}
-	if exists {
-		if err := previous.Verify(reader(dir)); err != nil {
-			if !gen.Replace {
-				return Outcome{}, fmt.Errorf("%w: %v", ErrEdited, err)
-			}
-			outcome.ReplacedEdited = true
-		}
-		diff, err := record.CompareManifests(previous, current)
-		if err != nil {
-			return Outcome{}, err
-		}
-		outcome.Diff = diff
-	} else if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Outcome{}, err
 	}
 
@@ -138,15 +102,24 @@ func Publish(dir string, gen Generation) (Outcome, error) {
 	writes := make([]record.FileContent, 0, len(gen.Files)+2)
 	writes = append(writes, gen.Files...)
 	writes = append(writes,
-		record.FileContent{Path: InputRecordName, Content: inputJSON},
-		record.FileContent{Path: ManifestName, Content: manifestJSON},
+		record.FileContent{Path: InputRecordName, Content: prepared.InputJSON},
+		record.FileContent{Path: ManifestName, Content: prepared.ManifestJSON},
 	)
-	if err := writeAll(dir, writes); err != nil {
+	if !prepared.Previous {
+		if err := os.MkdirAll(filepath.Clean(dir), 0o755); err != nil {
+			return Outcome{}, err
+		}
+	}
+	if err := writeAll(filepath.Clean(dir), writes); err != nil {
 		return Outcome{}, err
 	}
-	outcome.Manifest = current
-	outcome.ManifestDigest = record.Fingerprint(manifestJSON)
-	return outcome, nil
+	return Outcome{
+		Diff:           prepared.Diff,
+		Manifest:       prepared.Current,
+		ManifestDigest: record.Fingerprint(prepared.ManifestJSON),
+		ReplacedEdited: prepared.ReplacedEdited,
+		Previous:       prepared.Previous,
+	}, nil
 }
 
 // ReadPrevious returns the records of a directory published earlier. exists is

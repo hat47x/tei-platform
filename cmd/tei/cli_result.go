@@ -87,6 +87,11 @@ const (
 	// could not be written, for instance because the published files were
 	// changed after they were written.
 	resultCodeTargetPublishFailed = "TARGET_PUBLISH_FAILED"
+	// resultCodeTargetVerificationFailed is for a generation that was lowered
+	// and built but whose executable did not answer the caller's cases as the
+	// caller expected. Nothing was published: an unconfirmed executable is not
+	// placed into the output directory.
+	resultCodeTargetVerificationFailed = "TARGET_VERIFICATION_FAILED"
 	// resultCodeMigrationScopeRefused is for a plan this command will not
 	// apply: the database it names is not the one the caller confirmed, its
 	// provider is not PostgreSQL, or it drops something without the caller
