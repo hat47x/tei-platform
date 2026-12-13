@@ -664,7 +664,7 @@ determinant/dependentのどちらかが無いFDは`E_FUNCTIONAL_DEPENDENCY_SHAPE
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
 **underlying連鎖**（`sales.alias->sales.base->std.text`）、任意の`values=`を示す
 （`TestShellTypeChainsMatchIndependentExpected`が全typeのchain表を独立Expectedで照合、
-`TestShellShowsTypeValuesAndNativeProjection`がvaluesの表示とnative/製品Loader往復を固定）。
+`TestShellShowsTypeValuesAndNativeProjection`・`TestShellTypesValuesFullTable`がvaluesの表示とnative/製品Loader往復を固定）。
 `values`の各値は引用符付きのtextで、裸の語は`E_TYPE_VALUE`で拒否する
 （`TestTypeValuesMustBeQuoted`）。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
