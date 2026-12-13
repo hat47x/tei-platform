@@ -396,3 +396,11 @@ stale digest の実観測は二つを区別する。
 
 - **生成画面の実ブラウザ観測**（`reference/model-driven-pattern/verification/case19_screen_command_browser_test.go`、`tei-effect-fence-postgres-ci`）: 実Chromium＋実PostgreSQLで、第2のwriterが明細集合を変更した後の送信が宣言された `conflict` を返し、独立第2接続で明細行数とreceiptが変わらないことを観測する。これは生成画面のフォームの観測であり、Studio の renderer ではない。
 - **Studio renderer の実ブラウザ観測（引き続き NOT RUN）**: `cmd/tei-studio/assets/main.js` を実ブラウザで駆動し、snapshot固定・世代破棄・conflict表示をDOMで測る Harness は別途必要。sandbox Node 試験（`digest-snapshot.test.mjs`）はあるが、実ブラウザでの代替とはしない。F3（#8362）の原子化統合後に、Studio renderer 側の実測を追加する。
+
+### 物理scaleをdigestへ持ち込まない（2026-12-14・#8359レビュー追補）
+
+`internal/detaildigest` の decimal 正準化は、**意味の値**だけを表す。物理列の宣言 scale は digest の一部ではなく、`7`（int64）と `7.00`（numeric(12,2)）は同じ `"7"` に正規化され、同じ digest になる。同じ意味型の値を別の物理格納型・precisionで保存しても digest が変わらない。
+
+- 物理精度に収まるか、意味型として正当か、正準化で値を等しく扱うかは別の責務である（入力検証は #8363 の契約検証が担う）。
+- したがって「宣言 scale を超える桁を digest が拒否する」規則は廃止し、値そのものを canonical text にする（指数・非数字は拒否、末尾ゼロは値の一部とみなさない、負のゼロは 0）。
+- 独立Expected: int64 の `7` と decimal(scale=2) の `7.00` が同一 digest、`8.00` は異なる digest、`2.5` と `2.50` は同一。
