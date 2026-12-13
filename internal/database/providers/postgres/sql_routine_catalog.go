@@ -9,19 +9,22 @@ import (
 // RoutineMeta is a physical catalog observation, not a realization or a
 // resolved invocation. Input and output names preserve physical order.
 // Empty names are unnamed parameters; absent output names do not prove an
-// empty result shape (for example, SETOF composite).
+// empty result shape. CompositeResultColumns describes a direct named
+// composite rowset; nil means that shape was not observed, a non-nil empty
+// slice means the composite has no live user attributes.
 type RoutineMeta struct {
-	Schema        string
-	Name          string
-	Kind          string
-	Arguments     string
-	Result        string
-	Volatility    string
-	ReturnsRowset bool
-	InputNames    []string
-	RequiredCount int
-	Variadic      bool
-	OutputNames   []string
+	Schema                 string
+	Name                   string
+	Kind                   string
+	Arguments              string
+	Result                 string
+	Volatility             string
+	ReturnsRowset          bool
+	InputNames             []string
+	RequiredCount          int
+	Variadic               bool
+	OutputNames            []string
+	CompositeResultColumns []string
 }
 
 // ReadRoutines observes functions and procedures using the same Queryer as other
@@ -43,9 +46,19 @@ func ReadRoutines(ctx context.Context, db Queryer, schemaFilter string) ([]Routi
         FROM pg_catalog.generate_series(1, COALESCE(pg_catalog.array_length(p.proallargtypes, 1), 0)) AS arg(pos)
         WHERE p.proargmodes[arg.pos] IN ('o', 'b', 't')
         ORDER BY arg.pos
-    ))::text
+    ))::text,
+    CASE WHEN p.prokind = 'f' AND p.proretset AND rt.typtype = 'c' AND rt.typrelid <> 0
+        THEN pg_catalog.array_to_json(ARRAY(
+            SELECT a.attname::text
+            FROM pg_catalog.pg_attribute a
+            WHERE a.attrelid = rt.typrelid AND a.attnum > 0 AND NOT a.attisdropped
+            ORDER BY a.attnum
+        ))::text
+        ELSE 'null'
+    END
 FROM pg_catalog.pg_proc p
 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+JOIN pg_catalog.pg_type rt ON rt.oid = p.prorettype
 WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND p.prokind IN ('f', 'p')`
 	args := []any{}
@@ -62,9 +75,9 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 	var out []RoutineMeta
 	for rows.Next() {
 		var row RoutineMeta
-		var inputsJSON, outputsJSON string
+		var inputsJSON, outputsJSON, compositeJSON string
 		var inputCount, defaultCount int
-		if err := rows.Scan(&row.Schema, &row.Name, &row.Kind, &row.Arguments, &row.Result, &row.Volatility, &row.ReturnsRowset, &inputsJSON, &inputCount, &defaultCount, &row.Variadic, &outputsJSON); err != nil {
+		if err := rows.Scan(&row.Schema, &row.Name, &row.Kind, &row.Arguments, &row.Result, &row.Volatility, &row.ReturnsRowset, &inputsJSON, &inputCount, &defaultCount, &row.Variadic, &outputsJSON, &compositeJSON); err != nil {
 			return nil, err
 		}
 		row.RequiredCount = inputCount - defaultCount
@@ -73,6 +86,9 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 		}
 		if err := json.Unmarshal([]byte(outputsJSON), &row.OutputNames); err != nil {
 			return nil, fmt.Errorf("cannot read structured routine output names")
+		}
+		if err := json.Unmarshal([]byte(compositeJSON), &row.CompositeResultColumns); err != nil {
+			return nil, fmt.Errorf("cannot read structured composite result columns")
 		}
 		out = append(out, row)
 	}
