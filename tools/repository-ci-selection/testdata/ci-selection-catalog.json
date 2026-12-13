@@ -336,8 +336,11 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$",
+      "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$|^TestEveryDeclaredLossCodeIsReachableByConstruction$|^TestTheDeclarationDrivenLossCodesAreReachableByConstruction$|^TestTheLossClosedSetIsAccountedFor$",
       "tests": [
+        "TestEveryDeclaredLossCodeIsReachableByConstruction",
+        "TestTheDeclarationDrivenLossCodesAreReachableByConstruction",
+        "TestTheLossClosedSetIsAccountedFor",
         "TestTheRealBrowserDrawsEveryLayoutsPlacedPoints"
       ]
     },
