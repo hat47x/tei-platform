@@ -7,8 +7,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"tei/internal/database/providers/postgres"
 )
 
 // TestDBCallablesListsExistingRoutinesOnRealPostgres is the real-database
@@ -126,5 +130,101 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 	}
 	if len(surface.AuthorityLimits) == 0 {
 		t.Fatalf("the answer states no authority limits")
+	}
+	if want := []postgres.RoutineFieldMeta{
+		{Name: "p_customer_id", Mode: "i", TypeSchema: "pg_catalog", TypeName: "int8"},
+		{Name: "customer_id", Mode: "t", TypeSchema: "pg_catalog", TypeName: "int8"},
+		{Name: "name", Mode: "t", TypeSchema: "pg_catalog", TypeName: "text"},
+	}; !reflect.DeepEqual(function.Parameters, want) {
+		t.Fatalf("TABLE parameter facts = %#v, want %#v", function.Parameters, want)
+	}
+	if procedure.Parameters == nil || len(procedure.Parameters) != 0 || procedure.CompositeResultFields != nil {
+		t.Fatalf("zero parameters or unknown composite shape changed: %#v", procedure)
+	}
+
+	// Direct catalog identities must survive quoted names, domains, arrays,
+	// the zero-based oidvector fallback, and INOUT's two name projections.
+	// These bodies deliberately fail if discovery tries to execute them.
+	for _, statement := range []string{
+		"CREATE DOMAIN " + schema + `."Amount" AS numeric(12,3)`,
+		"CREATE TYPE " + schema + `.typed_row AS (amount numeric(12,3), discarded text, labels text[], "Display Name" ` + schema + `."Amount")`,
+		"ALTER TYPE " + schema + ".typed_row DROP ATTRIBUTE discarded",
+		"CREATE FUNCTION " + schema + ".typed_composite(bigint) RETURNS SETOF " + schema + ".typed_row LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$",
+		"CREATE FUNCTION " + schema + `.typed_inout(p_id bigint, INOUT p_amount ` + schema + `."Amount", OUT labels text[]) RETURNS SETOF record LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$`,
+		"CREATE FUNCTION " + schema + ".typed_variadic(VARIADIC p_values bigint[]) RETURNS SETOF bigint LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runDBCallablesCommand(schema, "", false, outPath); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &surface); err != nil {
+		t.Fatal(err)
+	}
+	byIdentity = map[string]dbCallableAsset{}
+	for _, asset := range surface.Assets {
+		byIdentity[asset.Identity] = asset
+	}
+	// PostgreSQL's numeric attribute modifier encodes precision and scale;
+	// this is a physical fact, not a declared TEI decimal type.
+	numericModifier, noModifier := (12<<16)+3+4, -1
+	for _, tc := range []struct {
+		name       string
+		parameters []postgres.RoutineFieldMeta
+		composite  []postgres.RoutineFieldMeta
+		inputs     []string
+		outputs    []string
+		variadic   bool
+	}{
+		{
+			name:       "typed_composite",
+			parameters: []postgres.RoutineFieldMeta{{Name: "", Mode: "i", TypeSchema: "pg_catalog", TypeName: "int8"}},
+			composite: []postgres.RoutineFieldMeta{
+				{Name: "amount", TypeSchema: "pg_catalog", TypeName: "numeric", TypeModifier: &numericModifier},
+				{Name: "labels", TypeSchema: "pg_catalog", TypeName: "_text", TypeModifier: &noModifier},
+				{Name: "Display Name", TypeSchema: schema, TypeName: "Amount", TypeModifier: &noModifier},
+			},
+			inputs: []string{""},
+		},
+		{
+			name: "typed_inout",
+			parameters: []postgres.RoutineFieldMeta{
+				{Name: "p_id", Mode: "i", TypeSchema: "pg_catalog", TypeName: "int8"},
+				{Name: "p_amount", Mode: "b", TypeSchema: schema, TypeName: "Amount"},
+				{Name: "labels", Mode: "o", TypeSchema: "pg_catalog", TypeName: "_text"},
+			},
+			inputs:  []string{"p_id", "p_amount"},
+			outputs: []string{"p_amount", "labels"},
+		},
+		{
+			name:       "typed_variadic",
+			parameters: []postgres.RoutineFieldMeta{{Name: "p_values", Mode: "v", TypeSchema: "pg_catalog", TypeName: "_int8"}},
+			inputs:     []string{"p_values"},
+			variadic:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := byIdentity[schema+"."+tc.name]
+			if !ok || !reflect.DeepEqual(got.Parameters, tc.parameters) || !reflect.DeepEqual(got.CompositeResultFields, tc.composite) {
+				t.Fatalf("physical fields = %#v, want parameters %#v, composite %#v", got, tc.parameters, tc.composite)
+			}
+			if got.InputSignature == nil || !slices.Equal(got.InputSignature.Names, tc.inputs) ||
+				!slices.Equal(got.OutputNames, tc.outputs) || got.InputSignature.Variadic != tc.variadic {
+				t.Fatalf("existing name projections changed: %#v", got)
+			}
+			var names []string
+			for _, field := range tc.composite {
+				names = append(names, field.Name)
+			}
+			if !slices.Equal(got.CompositeResultColumns, names) || (got.CompositeResultColumns == nil) != (names == nil) {
+				t.Fatalf("composite name projection changed: %#v", got)
+			}
+		})
 	}
 }
