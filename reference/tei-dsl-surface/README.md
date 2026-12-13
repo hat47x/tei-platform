@@ -228,7 +228,7 @@ defline OrderLine
 `data`・行数・期待数・**Source行**・**rules=<その表が答えるrule ID>**を表示する
 （`TestShellShowsExamplesInSourceOrder`・`TestShellExampleCountsMatchIndependentExpected`・
 `TestShellExamplesListCoveredRules`）。表が1つ以上あるときは末尾に
-`example-total tables=... rows=... expectations=...`を出す（`TestShellExamplesTotal`）。表が無い
+`example-total tables=... rows=... expectations=...`を出す（`TestShellExamplesTotal`）。製品Loaderが解決済みのtyped rowsは`typed=N`で示す（`TestShellExamplesShowTypedRows`）。表が無い
 Workspaceは何も出さず、totalも出さない（`TestShellExamplesWithoutTablesPrintsNoTotal`）。
 
 セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
