@@ -111,6 +111,11 @@ type Application struct {
 	Input record.InputRecord
 	// Rules lists the Rules that were lowered, sorted by ID.
 	Rules []Rule
+	// Skipped lists the Rules the generation did not lower because the caller
+	// did not name rules: the selection then takes every rule the generator can
+	// realize, and says which ones it could not. Naming a skipped rule is an
+	// error instead of a skip.
+	Skipped []SkippedRule
 	// Emitted is the goemit output the generated files came from.
 	Emitted goemit.Output
 	// Reader is the declared way this application reads real rows, when the
@@ -120,6 +125,14 @@ type Application struct {
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
+}
+
+// SkippedRule is one Rule the default selection did not lower, with the reason
+// the generator gave. It is reported so a caller that omitted -rule can see
+// which rules its application does not carry.
+type SkippedRule struct {
+	ID     string
+	Reason string
 }
 
 // Resources are the Workspace facts a generation needs resolved before it can
@@ -211,9 +224,10 @@ func sameValidation(a, b semantic.Validation) bool {
 }
 
 // Select chooses the Rules to lower. When opts.Rules is empty every Rule the
-// generator can realize is chosen; otherwise exactly the named Rules are
-// chosen, and one that cannot be realized is an error.
-func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
+// generator can realize is chosen and the rules it cannot are returned as
+// skipped with their reasons; otherwise exactly the named Rules are chosen,
+// and one that cannot be realized is an error.
+func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, error) {
 	var ids []string
 	if len(opts.Rules) == 0 {
 		for id := range r.rules {
@@ -226,19 +240,22 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 	}
 	var chosen []Rule
 	var lowered []goemit.Rule
+	var skipped []SkippedRule
 	for _, id := range ids {
 		canonical := core.MustCanonicalID(id)
 		rule, ok := r.rules[canonical]
 		if !ok {
-			return nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
+			return nil, nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
 		}
 		loweredRule, err := r.lower(rule)
 		if err != nil {
 			if len(opts.Rules) != 0 {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			// Selecting every realizable Rule may skip the kinds this
-			// generator does not lower; naming one is still an error above.
+			// generator does not lower. The skip is reported with its reason;
+			// naming one is still an error above.
+			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
 			continue
 		}
 		selected := Rule{
@@ -262,9 +279,9 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 		lowered = append(lowered, loweredRule)
 	}
 	if len(chosen) == 0 {
-		return nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered to a go target")
+		return nil, nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered to a go target")
 	}
-	return chosen, lowered, nil
+	return chosen, lowered, skipped, nil
 }
 
 // highTypeOf returns the resolved type of a within Rule's upper bound, or the
@@ -492,7 +509,7 @@ func Generate(opts Options) (Application, error) {
 	if err != nil {
 		return Application{}, err
 	}
-	chosen, lowered, err := resources.Select(opts)
+	chosen, lowered, skipped, err := resources.Select(opts)
 	if err != nil {
 		return Application{}, err
 	}
@@ -570,5 +587,5 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Emitted: out, Reader: reader, Warnings: warnings}, nil
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings}, nil
 }

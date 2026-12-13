@@ -92,6 +92,27 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 		return resultInvalidArgument(out, "plugin-plan-recheck",
 			"the recorded plan was made with a plugin lock; recheck requires -plugin-lock")
 	}
+	// An update is made from two locks. The recorded diff only describes what
+	// those two said, so the target lock is rebuilt too rather than substituted.
+	if recorded.Snapshot.TargetLockFingerprint != "" && targetLockPath == "" {
+		return resultInvalidArgument(out, "plugin-plan-recheck",
+			"the recorded plan was made from a target lock; recheck requires -target-lock")
+	}
+	// The source fingerprint carries two different digests. A recheck that
+	// substituted the other provenance would report a movement that did not
+	// happen, so the recorded provenance decides which input is required.
+	switch recorded.Snapshot.SourceFingerprintProvenance {
+	case operations.SourceFingerprintProvenanceSourceIndex:
+		if sourceIndexPath == "" {
+			return resultInvalidArgument(out, "plugin-plan-recheck",
+				"the recorded plan's source fingerprint came from a Source Index; recheck requires -source-index")
+		}
+	case operations.SourceFingerprintProvenanceManifest:
+		if sourceIndexPath != "" {
+			return resultInvalidArgument(out, "plugin-plan-recheck",
+				"the recorded plan's source fingerprint came from the Workspace manifest; do not pass -source-index, which would compare a different fact")
+		}
+	}
 
 	w, identity, loadErr := loadWorldWithIdentity(worldPath, workspacePath)
 	if loadErr != nil {
@@ -134,15 +155,22 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 	}
 
 	// The Source fingerprint is rebuilt the way the planner rebuilt it.
+	// The current fact is rebuilt with the same provenance the record names. The
+	// guard above already refused a substituted input, so this switch can only
+	// reproduce the recorded provenance.
 	sourceFingerprint := ""
-	if sourceIndexPath != "" {
+	sourceProvenance := ""
+	switch {
+	case sourceIndexPath != "":
 		fp, fpErr := sourceIndexFingerprint(sourceIndexPath)
 		if fpErr != nil {
 			return resultInvalidArgument(out, "plugin-plan-recheck", "invalid -source-index: "+fpErr.Error())
 		}
 		sourceFingerprint = fp
-	} else if identity != nil {
+		sourceProvenance = operations.SourceFingerprintProvenanceSourceIndex
+	case identity != nil:
 		sourceFingerprint = identity.Manifest.SHA256
+		sourceProvenance = operations.SourceFingerprintProvenanceManifest
 	}
 
 	// The recorded plan's target, as the plan itself named it.
@@ -160,16 +188,17 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 	}
 
 	currentPlan, planErr := operations.PluginPlan(operations.PluginPlanInput{
-		Plugins:           w.Plugins,
-		Bundles:           w.Bundles,
-		Environments:      w.Environments,
-		Environment:       envID,
-		Action:            action,
-		Plugin:            targetID,
-		Lock:              pluginLock,
-		TargetLock:        targetLock,
-		SourceFingerprint: sourceFingerprint,
-		Incoming:          incoming,
+		Plugins:                     w.Plugins,
+		Bundles:                     w.Bundles,
+		Environments:                w.Environments,
+		Environment:                 envID,
+		Action:                      action,
+		Plugin:                      targetID,
+		Lock:                        pluginLock,
+		TargetLock:                  targetLock,
+		SourceFingerprint:           sourceFingerprint,
+		SourceFingerprintProvenance: sourceProvenance,
+		Incoming:                    incoming,
 	})
 	if planErr != nil {
 		var badAction *operations.InvalidPlanActionError
