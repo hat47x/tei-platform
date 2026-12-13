@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `171dde9b56`（2026-12-13にrebase）。
+- **base**: `origin/main` `58e0818f53`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -32,6 +32,7 @@
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples` | `workspace.go`, `workspace_test.go` |
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品Loaderと一致 | `data_table.go`, `data_table_test.go` |
 | 製品CLI `tei dsl` | read-only観測路。`cmd/tei`から同一コードを公開 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
+| 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering、別Sourceも解決 | `order_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:why`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -46,7 +47,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は137件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は139件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -101,6 +102,9 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - Data item table: 製品表の5列→data形式→製品LoaderとData/Validations一致、属性の全optionは
   native射影で往復。
 - 製品CLI: `tei dsl`としてread-only観測路を公開し、Shellの終了コードと射影を製品Binaryで実測。
+- 宣言順・複数Source: 規則より先にType/Data/Relation/Operatorをloweringし、規則が後方
+  または別Sourceのoperator/relationを名指しても同じ候補になる（Two-phase lowering）。
+  別Sourceを先に読んだmergeも1 Sourceと同じ結果・同じ判定。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -475,6 +479,9 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
   受理・Grant・Provider選択・Artifact・Stage1→Stage2へは接続していない（Owner判断待ち）。
 - **NOT RUN**: Data item tableのRelation・data-level description/display/script
   （Data表の列に無いためnative `data`宣言の担当）。複数namespaceの混在は拒否。
+- **NOT RUN**: 複数Sourceの**選択**。本記録は呼び出し側が一緒に渡したSourceのmergeと
+  宣言順非依存のみ。Workspace manifestのSource選択、読んでいないSourceの解決、
+  `.dsl`の製品Language Plugin化は未実施。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
