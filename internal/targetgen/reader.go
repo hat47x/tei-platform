@@ -172,7 +172,7 @@ func ReaderForRules(root string, ruleIDs []string) (Reader, error) {
 	if err != nil {
 		return Reader{}, err
 	}
-	chosen, _, err := resources.Select(Options{Rules: ruleIDs})
+	chosen, _, _, err := resources.Select(Options{Rules: ruleIDs})
 	if err != nil {
 		return Reader{}, err
 	}
@@ -190,6 +190,15 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 		needed[core.CanonicalID(rule.Attribute)] = true
 		if rule.HighAttribute != "" {
 			needed[core.CanonicalID(rule.HighAttribute)] = true
+		}
+		if rule.LimitAttribute != "" {
+			needed[core.CanonicalID(rule.LimitAttribute)] = true
+		}
+		if rule.FloorAttribute != "" {
+			needed[core.CanonicalID(rule.FloorAttribute)] = true
+		}
+		if rule.ComparedAttribute != "" {
+			needed[core.CanonicalID(rule.ComparedAttribute)] = true
 		}
 	}
 	var candidates []Reader
@@ -255,7 +264,7 @@ func ReaderByID(root string, ruleIDs []string, readerID string) (Reader, error) 
 	if err != nil {
 		return Reader{}, err
 	}
-	chosen, _, err := resources.Select(Options{Rules: ruleIDs})
+	chosen, _, _, err := resources.Select(Options{Rules: ruleIDs})
 	if err != nil {
 		return Reader{}, err
 	}
@@ -273,6 +282,15 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 		needed[core.CanonicalID(rule.Attribute)] = true
 		if rule.HighAttribute != "" {
 			needed[core.CanonicalID(rule.HighAttribute)] = true
+		}
+		if rule.LimitAttribute != "" {
+			needed[core.CanonicalID(rule.LimitAttribute)] = true
+		}
+		if rule.FloorAttribute != "" {
+			needed[core.CanonicalID(rule.FloorAttribute)] = true
+		}
+		if rule.ComparedAttribute != "" {
+			needed[core.CanonicalID(rule.ComparedAttribute)] = true
 		}
 	}
 	for _, readers := range r.readers {

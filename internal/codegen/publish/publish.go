@@ -274,7 +274,13 @@ func writeAll(dir string, files []record.FileContent) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, file.Content, 0o644); err != nil {
+		mode := os.FileMode(0o644)
+		if file.Executable {
+			// A published program is run from the generation directory as-is, so
+			// the file carries the execute permission on the hosts that check it.
+			mode = 0o755
+		}
+		if err := os.WriteFile(target, file.Content, mode); err != nil {
 			return err
 		}
 	}

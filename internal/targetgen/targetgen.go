@@ -93,6 +93,22 @@ type Rule struct {
 	// It may differ from AttributeType, so the generated caller reads each
 	// with its own parser.
 	HighAttributeType string
+	// LimitAttribute and LimitAttributeType name the typed limit of an at-most Rule.
+	LimitAttribute     string
+	LimitAttributeType string
+	// FloorAttribute and FloorAttributeType name the typed floor of an at-least Rule.
+	FloorAttribute     string
+	FloorAttributeType string
+	// Presence states that this Rule's selected implementation is one of the
+	// built-in presence rules (is-present / is-absent). The generated caller
+	// reports whether the Attribute was read and holds a value.
+	Presence bool
+	// ComparedAttribute and ComparedAttributeType name the trigger Attribute of
+	// a required-if Rule: the Attribute whose presence makes Attribute required.
+	ComparedAttribute     string
+	ComparedAttributeType string
+	// RequiredIf states that this Rule has the required-if kind.
+	RequiredIf bool
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -105,6 +121,11 @@ type Application struct {
 	Input record.InputRecord
 	// Rules lists the Rules that were lowered, sorted by ID.
 	Rules []Rule
+	// Skipped lists the Rules the generation did not lower because the caller
+	// did not name rules: the selection then takes every rule the generator can
+	// realize, and says which ones it could not. Naming a skipped rule is an
+	// error instead of a skip.
+	Skipped []SkippedRule
 	// Emitted is the goemit output the generated files came from.
 	Emitted goemit.Output
 	// Reader is the declared way this application reads real rows, when the
@@ -114,6 +135,14 @@ type Application struct {
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
+}
+
+// SkippedRule is one Rule the default selection did not lower, with the reason
+// the generator gave. It is reported so a caller that omitted -rule can see
+// which rules its application does not carry.
+type SkippedRule struct {
+	ID     string
+	Reason string
 }
 
 // Resources are the Workspace facts a generation needs resolved before it can
@@ -205,9 +234,10 @@ func sameValidation(a, b semantic.Validation) bool {
 }
 
 // Select chooses the Rules to lower. When opts.Rules is empty every Rule the
-// generator can realize is chosen; otherwise exactly the named Rules are
-// chosen, and one that cannot be realized is an error.
-func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
+// generator can realize is chosen and the rules it cannot are returned as
+// skipped with their reasons; otherwise exactly the named Rules are chosen,
+// and one that cannot be realized is an error.
+func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, error) {
 	var ids []string
 	if len(opts.Rules) == 0 {
 		for id := range r.rules {
@@ -220,22 +250,25 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 	}
 	var chosen []Rule
 	var lowered []goemit.Rule
+	var skipped []SkippedRule
 	for _, id := range ids {
 		canonical := core.MustCanonicalID(id)
 		rule, ok := r.rules[canonical]
 		if !ok {
-			return nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
+			return nil, nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
 		}
 		loweredRule, err := r.lower(rule)
 		if err != nil {
 			if len(opts.Rules) != 0 {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			// Selecting every realizable Rule may skip the kinds this
-			// generator does not lower; naming one is still an error above.
+			// generator does not lower. The skip is reported with its reason;
+			// naming one is still an error above.
+			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
 			continue
 		}
-		chosen = append(chosen, Rule{
+		selected := Rule{
 			ID:                string(rule.ID),
 			Kind:              rule.Kind,
 			Attribute:         string(rule.Attribute),
@@ -243,13 +276,28 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 			HighAttribute:     string(highAttributeOf(rule)),
 			HighAttributeType: string(highTypeOf(loweredRule)),
 			File:              "",
-		})
+		}
+		if binding := loweredRule.AtMost; binding != nil {
+			selected.LimitAttribute = string(binding.LimitAttribute)
+			selected.LimitAttributeType = string(binding.LimitAttributeType)
+		}
+		if binding := loweredRule.AtLeast; binding != nil {
+			selected.FloorAttribute = string(binding.FloorAttribute)
+			selected.FloorAttributeType = string(binding.FloorAttributeType)
+		}
+		selected.Presence = loweredRule.Presence != nil
+		selected.RequiredIf = rule.Kind == semantic.ValidationRequiredIf
+		if selected.RequiredIf {
+			selected.ComparedAttribute = string(rule.Compared)
+			selected.ComparedAttributeType = string(loweredRule.ComparedType)
+		}
+		chosen = append(chosen, selected)
 		lowered = append(lowered, loweredRule)
 	}
 	if len(chosen) == 0 {
-		return nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered to a go target")
+		return nil, nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered to a go target")
 	}
-	return chosen, lowered, nil
+	return chosen, lowered, skipped, nil
 }
 
 // highTypeOf returns the resolved type of a within Rule's upper bound, or the
@@ -280,7 +328,7 @@ func (r Resources) rootType(id core.CanonicalID) core.CanonicalID {
 }
 
 // lower turns one Rule into a goemit Rule, resolving the type of its
-// Attribute and, for a within Rule, its upper bound.
+// Attribute and any Attribute it reads as a bound.
 func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	declared, ok := r.types[rule.Attribute]
 	if !ok {
@@ -291,7 +339,33 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
-		if r.implementations[rule.Operator] == "tei.number.non-negative" {
+		switch r.implementations[rule.Operator] {
+		case goemit.PresenceIsPresent, goemit.PresenceIsAbsent:
+			operator, ok := r.operators[rule.Operator]
+			if !ok {
+				return goemit.Rule{}, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+			}
+			return goemit.Rule{
+				Validation:    rule,
+				AttributeType: attributeType,
+				Presence: &goemit.PresenceBinding{
+					Operator:       operator,
+					Implementation: r.implementations[rule.Operator],
+				},
+			}, nil
+		case "tei.number.at-most":
+			binding, err := r.atMostBinding(rule, attributeType)
+			if err != nil {
+				return goemit.Rule{}, err
+			}
+			return goemit.Rule{Validation: rule, AttributeType: attributeType, AtMost: binding}, nil
+		case "tei.number.at-least":
+			binding, err := r.atLeastBinding(rule, attributeType)
+			if err != nil {
+				return goemit.Rule{}, err
+			}
+			return goemit.Rule{Validation: rule, AttributeType: attributeType, AtLeast: binding}, nil
+		case "tei.number.non-negative":
 			operator, ok := r.operators[rule.Operator]
 			if !ok {
 				return goemit.Rule{}, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
@@ -321,9 +395,78 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 			return goemit.Rule{}, err
 		}
 		return goemit.Rule{Validation: rule, AttributeType: attributeType, Within: binding}, nil
+	case semantic.ValidationRequiredIf:
+		compared := rule.Compared
+		declared, ok := r.types[compared]
+		if !ok {
+			return goemit.Rule{}, fmt.Errorf("Rule %s names trigger Attribute %s, which the Workspace does not declare", rule.ID, compared)
+		}
+		return goemit.Rule{
+			Validation:    rule,
+			AttributeType: attributeType,
+			ComparedType:  r.rootType(declared),
+		}, nil
 	default:
 		return goemit.Rule{}, fmt.Errorf("Rule %s has kind %q, which the Go application target does not lower", rule.ID, rule.Kind)
 	}
+}
+
+func (r Resources) atMostBinding(rule semantic.Validation, attributeType core.CanonicalID) (*goemit.AtMostBinding, error) {
+	operator, ok := r.operators[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+	}
+	limit := assignedAttribute(rule, "limit")
+	if limit == "" {
+		return nil, fmt.Errorf("Rule %s is an at-most rule without a named limit Attribute", rule.ID)
+	}
+	declared, ok := r.types[limit]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s limit %s is not a declared Attribute", rule.ID, limit)
+	}
+	limitType := r.rootType(declared)
+	for _, typ := range []core.CanonicalID{attributeType, limitType} {
+		switch typ {
+		case "std.integer", "std.decimal", "std.money":
+		default:
+			return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for at-most", rule.ID, typ)
+		}
+	}
+	return &goemit.AtMostBinding{
+		Operator:           operator,
+		Implementation:     r.implementations[rule.Operator],
+		LimitAttribute:     limit,
+		LimitAttributeType: limitType,
+	}, nil
+}
+
+func (r Resources) atLeastBinding(rule semantic.Validation, attributeType core.CanonicalID) (*goemit.AtLeastBinding, error) {
+	operator, ok := r.operators[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+	}
+	floor := assignedAttribute(rule, "floor")
+	if floor == "" {
+		return nil, fmt.Errorf("Rule %s is an at-least rule without a named floor Attribute", rule.ID)
+	}
+	declared, ok := r.types[floor]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s floor %s is not a declared Attribute", rule.ID, floor)
+	}
+	floorType := r.rootType(declared)
+	for _, typ := range []core.CanonicalID{attributeType, floorType} {
+		switch typ {
+		case "std.integer", "std.decimal", "std.money":
+		default:
+			return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for at-least", rule.ID, typ)
+		}
+	}
+	return &goemit.AtLeastBinding{
+		Operator:           operator,
+		Implementation:     r.implementations[rule.Operator],
+		FloorAttribute:     floor,
+		FloorAttributeType: floorType,
+	}, nil
 }
 
 // withinBinding resolves the operator, implementation and upper bound of a
@@ -355,13 +498,15 @@ func (r Resources) withinBinding(rule semantic.Validation) (*goemit.WithinBindin
 	}, nil
 }
 
-// highAttributeOf returns the Attribute a within Rule binds as its high input,
-// or the empty name when it binds none. The assignment's Value holds the
-// Attribute ID when the rule reads it from the record, and a decimal constant
-// when it is fixed; only a canonical ID is an Attribute.
 func highAttributeOf(rule semantic.Validation) core.CanonicalID {
+	return assignedAttribute(rule, "high")
+}
+
+// assignedAttribute returns the Attribute bound to a named input, if any.
+// A constant assignment does not name an Attribute.
+func assignedAttribute(rule semantic.Validation, name string) core.CanonicalID {
 	for _, assignment := range rule.Inputs {
-		if assignment.Name != "high" || assignment.Value == "" {
+		if assignment.Name != name || assignment.Value == "" {
 			continue
 		}
 		if _, err := core.ParseCanonicalID(assignment.Value); err != nil {
@@ -404,7 +549,7 @@ func Generate(opts Options) (Application, error) {
 	if err != nil {
 		return Application{}, err
 	}
-	chosen, lowered, err := resources.Select(opts)
+	chosen, lowered, skipped, err := resources.Select(opts)
 	if err != nil {
 		return Application{}, err
 	}
@@ -482,5 +627,5 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Emitted: out, Reader: reader, Warnings: warnings}, nil
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings}, nil
 }

@@ -74,7 +74,11 @@ const (
 	resultCodePluginPlanFailed    = "PLUGIN_RUNTIME_PLAN_FAILED"
 	resultCodeUnknownEnvironment  = "UNKNOWN_ENVIRONMENT"
 	resultCodeInvalidPluginLock   = "INVALID_PLUGIN_LOCK"
-	resultCodeKnowledgeFailed     = "KNOWLEDGE_BUILD_FAILED"
+	// resultCodeInvalidPlanDigest means the recorded plan does not carry the
+	// digest of its own content: it is not a plan as the planner produced it,
+	// so rechecking its facts would be checking something else.
+	resultCodeInvalidPlanDigest = "INVALID_PLAN_DIGEST"
+	resultCodeKnowledgeFailed   = "KNOWLEDGE_BUILD_FAILED"
 	// resultCodeTargetBuildFailed is for a generation whose build did not
 	// finish. It is not resultCodeWorkspaceLoadFailed: the workspace was
 	// read, and the failure is in the build of what was lowered.

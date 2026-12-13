@@ -663,7 +663,7 @@ var (
 		Effect:        "read-only",
 		Required:      []string{"-workspace", "-operator"},
 		Optional:      []string{"-values", "-records", "-format"},
-		Output:        "text; json when -format json",
+		Output:        "text; json when -format json; a Markdown page of one record's answer when -format markdown",
 		SchemaVersion: decideResponseSchemaVersion,
 		JSONContract:  "enveloped",
 
@@ -743,6 +743,22 @@ var (
 
 		AcceptedFlags: []string{"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 
+		ResultEnvelope: true,
+	}
+
+	pluginPlanRecheckCommandDecl = cliCommandDecl{
+		Name:            "plugin-plan-recheck",
+		Effect:          "read-only",
+		Required:        []string{"-plan", "-workspace or -world"},
+		Optional:        []string{"-package (a recorded install plan needs the same incoming package)", "-plugin-lock (a recorded plan made with a lock needs it)", "-target-lock", "-source-index", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
+		Output:          "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not a refusal, and applying stays a separate qualified operation",
+		SchemaVersion:   "tei.cli.plugin-plan-recheck/v0",
+		JSONContract:    "enveloped",
+		RepeatableFlags: []string{"-trusted-key"},
+		// AcceptedFlags and ResultEnvelope follow the P0-2 declaration fields:
+		// the command was added to main before those fields existed, so the
+		// convergence adds the typed surface the catalogue and the parser share.
+		AcceptedFlags:  []string{"plan", "workspace", "world", "package", "plugin-lock", "target-lock", "source-index", "signature", "trusted-key", "trusted-keys", "revocations"},
 		ResultEnvelope: true,
 	}
 
@@ -953,21 +969,6 @@ var (
 		SelfParsedRequiredFlags: []string{"workspace"},
 		SelfParsedOptionalFlags: []string{"environment", "run", "current", "application", "published", "plugin-lock", "values", "secret-delivery", "recorded", "fail-on-stale"},
 	}
-
-	TargetEnvelopeDecl = cliCommandDecl{
-		Name:           "target",
-		ResultEnvelope: true,
-	}
-
-	TargetReadersEnvelopeDecl = cliCommandDecl{
-		Name:           "target-readers",
-		ResultEnvelope: true,
-	}
-
-	MigrationApplyEnvelopeDecl = cliCommandDecl{
-		Name:           "migration-apply",
-		ResultEnvelope: true,
-	}
 )
 
 // declaredCommandDecls returns the declarations the catalogue currently builds
@@ -1015,6 +1016,7 @@ func declaredCommandDecls() []cliCommandDecl {
 		pluginPackageSwitchCommandDecl,
 		pluginPackageVerifyCommandDecl,
 		pluginPlanCommandDecl,
+		pluginPlanRecheckCommandDecl,
 		pluginResolveCommandDecl,
 		pluginRuntimePlanCommandDecl,
 		pluginVersionCompatibilityCommandDecl,
@@ -1033,15 +1035,5 @@ func declaredCommandDecls() []cliCommandDecl {
 		viewCommandDecl,
 		workspaceFilesCommandDecl,
 		worldCommandDecl,
-	}
-}
-
-// envelopeAuxiliaryCommandDecls names the unadvertised commands whose envelope
-// answer is declared here; their full grammar migration is separate.
-func envelopeAuxiliaryCommandDecls() []cliCommandDecl {
-	return []cliCommandDecl{
-		TargetEnvelopeDecl,
-		TargetReadersEnvelopeDecl,
-		MigrationApplyEnvelopeDecl,
 	}
 }

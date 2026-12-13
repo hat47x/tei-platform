@@ -115,6 +115,10 @@
 - [101. 判定と生成器の一致を、入力種別×方針×順序の全30通りで照合する（2026-12-12、試験）](#101-判定と生成器の一致を入力種別方針順序の全30通りで照合する2026-12-12試験)
 - [102. 導出の未決理由と実評価範囲を、評価器から消費側へ失わずに渡す（2026-12-13、検収中の実装・試験）](#102-導出の未決理由と実評価範囲を評価器から消費側へ失わずに渡す2026-12-13検収中の実装試験)
 - [103. 条件付き暦日入力（`if present`）を、既存の規則評価と実DBの規程例へ接続する（2026-12-13、実装・試験・実DB）](#103-条件付き暦日入力if-presentを既存の規則評価と実dbの規程例へ接続する2026-12-13実装試験実db)
+- [104. 一枚の記録の答えを、業務の関係者へ渡せるページにする（2026-12-13、実装・試験・実測）](#104-一枚の記録の答えを業務の関係者へ渡せるページにする2026-12-13実装試験実測)
+- [105. 決定表の読み取り専用投影を局所の目撃口から取得できるようにし、拒否を「空」と区別する（2026-12-13、実装・試験）](#105-決定表の読み取り専用投影を局所の目撃口から取得できるようにし拒否を空と区別する2026-12-13実装試験)
+- [106. 業務ガイドの節番号を一意にし、番号の重複を検査で固定する（2026-12-13、実装・試験）](#106-業務ガイドの節番号を一意にし番号の重複を検査で固定する2026-12-13実装試験)
+- [107. 鎖の答えと業務ページの答えが、実DBの同じ行で一致する（2026-12-13、実DBで実測）](#107-鎖の答えと業務ページの答えが実dbの同じ行で一致する2026-12-13実dbで実測)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -3471,3 +3475,237 @@ Go 生成と C 生成は、条件付き入力を持つ規則を**未対応とし
 - role 解決の一般形は確かめていない（要求 role が一致する fixture での検証である）。
 - 実PostgreSQLは手元のローカル環境（使い捨てDB）の実走で、CI の `regulation-governance` suite の結果はこの節を書いた時点で未確認である。
 - 生成標的の非対応境界は**実装され、独立試験で固定された**（§103.6 の追記）。
+
+## 104. 一枚の記録の答えを、業務の関係者へ渡せるページにする（2026-12-13、実装・試験・実測）
+
+§13.5 の表は「なぜその行か」を `-format json` の `reasons` に、「関係者へ渡せる形」を `tei decisions -format markdown` に置いていた。**この二つは別のものを指していた。** 前者は一枚の記録の答えの根拠、後者は決定表そのもののページであり、**一枚の記録の答えを、根拠つきで、業務の関係者へ渡せる形が無かった**。`tei decide` の `-format` は `text` と `json` だけだった。本節はそこへ `markdown` を足す。
+
+### 104.1 足した形
+
+`tei decide` に `-format markdown` を足した。同じ一つの推論（`ApplyOrderedDecision` の戻り）から、text・json・markdown の三つを作る。**答えの意味は三つのうちの一つに書かない**：`makeDecisionReport` が一度だけ `decisionReport` を組み、json と markdown はその同じ記録を描く。先行判定の記録も同様に `makeDecisionPredecessor` が一度だけ組む。
+
+| 変更 | 内容 |
+| --- | --- |
+| `cmd/tei/cli_decide.go` | `-format` の許容集合へ `markdown` を足し、`makeDecisionReport`・`makeDecisionPredecessor` を切り出した。`-records` と `markdown` の同時指定は `INVALID_ARGUMENT`・終了コード2で拒否する（一枚のページは一枚の記録の答えである） |
+| `cmd/tei/cli_decide_markdown.go`（新規） | ページを描く。判定・根拠・先行判定・非主張の四つの節 |
+| `internal/workspace/decision_report.go` | 表のページと答えのページが**同じ見出しと語彙**を使うよう `DecisionReportHeader` を切り出した。`MarkdownReportText`・`MarkdownReportCode` を公開した |
+
+**語彙を二度書きしない。** 見出しの `# <operator>`・`定義`・`一致方針`（`unique`／`first` を読み手の言葉で説明する既存の文言）は、表のページと答えのページで同じ関数から出る。`markdown` 形の `first` の試験は、この文言が答えのページにも出ることを確かめる（`TestDecideMarkdownOutcomes/first`）。
+
+### 104.2 測った出力
+
+§13.1 の作業領域（`tei validate` が `ok`）で、実物の `tei` を走らせた出力である。
+
+```
+$ tei decide -workspace <workspace> -operator sales.band -values purchase_amount=5000 -format markdown
+# sales.band
+
+- 定義: `semantic/band.tei.md`
+- 一致方針: `unique`（一つの記録に当たる行はちょうど一つ。二つ当たれば競合として報告する）
+
+## この記録の判定
+
+- 結果: 一致（`matched`）
+- 答えた行: 1
+- 答え: `"small"`
+
+## 読む値
+
+| 行 | この行が当たるか | 入力 | 表の条件 | 記録の値 | 条件が成り立つか |
+| --- | --- | --- | --- | --- | --- |
+| 1 | はい | purchase\_amount | \[0, 10000) | 5000 | はい |
+| 2 | いいえ | purchase\_amount | \[10000, +inf) | 5000 | いいえ |
+
+## この判定の範囲
+
+- the answer is a judgement, not permission to execute (isApproval=false)
+- approval authority, signature and host authorization belong to their owners
+- a record the inference could not read stays undecided; undecided is not no-obligation
+```
+
+同じ記録の text は `sales.band	row 1	answer "small"`、json の `result` は `"outcome":"matched"`・`"row":1`・`"answer":"\"small\""` である。**三つの形は同じ行と同じ答えを述べる**（この一致は試験でも固定した）。
+
+判定できなかったときは、原因ごとに別の行になる（`-values purchase_amount=null` の実測）。
+
+```
+## この記録の判定
+
+- 結果: この記録では判定できません（`undecided`）。
+- 記録に値がない入力（no value）: purchase\_amount
+```
+
+`## この判定の範囲` は json の `authorityLimits` と同じ一覧をそのまま出す。**日本語のページに英語のまま出るのは、同じ一つの非主張を二か所に書き分けないためである。** 文言を訳して別の一覧を持つと、二つの正本ができる。
+
+### 104.3 独立Expected
+
+`cmd/tei/cli_decide_markdown_test.go`（新規）が、text・json・markdown を同じ `runDecideCommandLine` で走らせ、期待は表と例から先に手で決めた。
+
+| 場合 | 独立Expected |
+| --- | --- |
+| 境界 | `member_class=standard,purchase_amount=10000` → 行2・答え`5` |
+| 境界の内側 | `…,purchase_amount=9999` → 行1・答え`0` |
+| 当たらない | `member_class=gold,purchase_amount=5000` → `no-match`、当たった行も答えも無い |
+| 競合 | `unique` の表に `"standard" | 0 .. | 99` を足す → `conflict`、当たった行 `1, 4`、答えを選ばない |
+| 順序が優先（`first`） | 同じ表の `unique` を `first` に変える → 行1・答え`0`、`一致方針` に順序の文言が出る |
+| 未取得 | `member_class=standard` のみ → `undecided`、`not read: purchase_amount` |
+| 明示NULL | `…,purchase_amount=null` → `undecided`、`no value: purchase_amount` |
+| 両方 | `purchase_amount=null` のみ → `undecided`、`not read: member_class` と `no value: purchase_amount` が別の行で出る |
+| 規程例の記録 | `examples/regulation-governance` の `EXC-EXPIRED` 相当を `-record` で与える（評価日`2026-07-01`、承認`2026-03-15`、要求者と承認者が異なる、取消日は取得済みで空、`exception_scope_matches=true`） → **行3・答え`"control-required"`**。表の三行目（期間外）が義務を残す行であり、`(true, false, true)` がその行に当たることは表から読める |
+| 先行判定 | `sales.final_rate` に `-feed sales.rate=band` → 見出しは一つ、先行の行1が`1`と答え`band`へ渡し、対象の行1が`10`と答える |
+
+**試験の試験**：未決の二つのラベル（`not read` と `no value`）を入れ替えると `TestDecideMarkdownOutcomes/unread`・`/missing`・`/both` が落ち、戻すと通る（実測）。競合の先頭行を勝ち行として描くと `TestDecideMarkdownOutcomes/conflict` が落ちる（実測）。
+
+### 104.4 主張しないこと
+
+- **ページは、返した答えと、その根拠として返した条件を示す。** 実行の許可・署名・Hostの認可・Ownerの意味受理は示さない（`## この判定の範囲` が同じ一覧を述べるだけである）。
+- **表全体が評価されたことを示さない。** 描くのは返ってきた `reasons` だけであり、短絡して評価しなかった行は根拠の節に出ない。
+- **DBの全行を覆ったことを示さない。** 一枚の記録のページである。
+- 未取得と明示NULLの区別は**表の入力についての区別**である。導出（`derives`）の未決理由と実際に評価した規則の一覧は、draft PR #8618 が扱っており、本節を書いた時点で**mainに入っていない**。その理由をこのページへ投影することは本節の範囲外である。
+- `-records`（記録の集まり）の markdown 形は実装していない。引数として拒否するだけで、集まりのページは無い。
+
+## 105. 決定表の読み取り専用投影を局所の目撃口から取得できるようにし、拒否を「空」と区別する（2026-12-13、実装・試験）
+
+`internal/studiohost/decisions.go` の投影は、実装され単体試験も持っていたが、**どの製品入口からも届いていなかった**（`cmd/tei-studio/host_generated.go` にも `StudioBridge` にも無い）。§104 の残件は「Studioの画面への描画とセルの局所Patchが未接続」だったが、その手前に**読める入口そのものが無かった**。本節は、既存の局所・loopback限定・bearerトークンの読取専用HTTP目撃口から取得できるようにする。
+
+### 105.1 静かな失敗を先に直した
+
+変更前は、許可外のWorkspaceでも読み込み失敗でも `DecisionProjectionDocument{}` を返していた。**空の文書は「このWorkspaceは決定表を述べていない」と読める。** 見えないだけの状態を「無い」と答えるのは、業務の関係者に誤った結論を与える。そこで戻り値を `DecisionProjectionResponse{OK, Value, Failure}` にし、既存の `Failure` 型をそのまま使う。
+
+| 状態 | 返り値 |
+| --- | --- |
+| 許可済み・読み込み成功 | `OK:true`、`Value` に文書（表が0枚でも空配列とグラフを返す） |
+| 許可外のWorkspace（未登録・未知ID） | `OK:false`、`WORKSPACE_NOT_ALLOWED` |
+| 登録Rootの同一性が変わった | `OK:false`、`WORKSPACE_ROOT_CHANGED` |
+| 読み込み失敗 | `OK:false`、`WORKSPACE_LOAD_FAILED`（stage `load`） |
+
+許可の判定もメッセージも、既存の `h.workspace(id)` と `technicalFailureAt` を再利用する。**HTTP側で同じ検査を二度しない。**
+
+### 105.2 目撃口の契約
+
+新しい経路も新しい聴衆も作らない。既存の `/tei/read-only/v0/inspect` に、問い合わせの形で二つの投影を載せる。
+
+| 問い合わせ | 投影 |
+| --- | --- |
+| `?workspace=<id>&projection=decisions` | 決定表の文書（`ok`/`value`） |
+| `?workspace=<id>&kind=<kind>&subject=<id>` | 既存のSubject Inspect（変更なし） |
+
+- `workspace` はちょうど一度・空でないことを要求する。**`workspace` 単独の要求は400**（既存のSubject要求と取り違えて黙ってdecisionsを選ばない）。
+- キーの数が形と一致しない場合（余分・重複・混在・未知の`projection`）も400。`url.ParseQuery` で解析し、解析の誤りも400にする。
+- 順序は既存のまま: 経路で404 → メソッドで405（`Allow: GET`）→ `Origin` があれば403 → 資格情報で401。
+- 許可外は403で、**`value` を出さない**。メッセージは `inspection rejected` に伏せる（局所絶対パスやProvider文言を新しい聴衆へ漏らさない既存の扱いを共有する）。
+- `Cache-Control: no-store`・`X-Content-Type-Options: nosniff`・`Vary: Authorization` は、成功・失敗のどちらでも付く。
+
+### 105.3 独立Expected
+
+`cmd/tei-studio/inspection_http_test.go` の `TestInspectionHTTPDecisions` と、`internal/studiohost/decisions_test.go` の失敗系。期待は `examples/decision-table` の**書かれた表から**先に決めた（実装から採らない）。
+
+| 場合 | 独立Expected |
+| --- | --- |
+| 表がある | 演算子 `sales.shipping_band`、定義 `semantic/sales/shipping-band.tei.md`、一致方針 `unique`、入力 `purchase_amount: number`、行1 `0 ..< 10000`→`500`、行2 `10000 ..< 50000`→`300`、行3 `50000 ..`→`0`、ページの見出し `# sales.shipping_band`、グラフの辺 `d0 --> i0` |
+| 表が無い | 200、`"decisions":[]`、グラフは空の図（`flowchart LR`）。**空でも成功である** |
+| 許可外 | 未知IDも未登録も同じ403 `WORKSPACE_NOT_ALLOWED`、`value` キー無し、`inspection rejected` |
+| Root差し替え | `WORKSPACE_ROOT_CHANGED` |
+| 読み込み失敗 | `WORKSPACE_LOAD_FAILED` |
+| 形の誤り | `workspace` 単独・空・重複・余分・混在・未知のselector・不正なエスケープはすべて400 |
+| 資格・由来・メソッド | token無し・誤りは401、`Origin` 非空は403、`POST` は405（`Allow: GET`）、未知経路は404 |
+| 転送の等価 | HTTP文書と `host.InspectDecisions` の直接呼出しが深い比較で一致する |
+
+### 105.4 試験の試験
+
+拒否を「空の成功」に書き換えると、`TestStudioDecisionProjectionRefusesAnUnknownWorkspace`・`TestStudioDecisionProjectionFailures/root_replaced`・`TestInspectionHTTPDecisions/unlisted` が落ち、**許可済みの空（`empty`）は通り続ける**（実測）。戻すと全部通る。
+
+### 105.5 主張しないこと
+
+- 目撃口は**局所のPoC境界**であり、本番の識別・認可ではない（`cmd/tei-studio/inspection_http.go` の注記のとおり）。
+- 外部公開・CORS・ブラウザセッションは無い。`Origin` が非空なら拒否する。
+- 返る文書は**宣言された表とその指摘**である。**ある記録の答えではない**（答えは §104 の `decide` 経路）。
+- **Wails画面への描画、セルの局所Patch、生成Web画面は未接続のまま**である。本節はJSONを読める入口を一つ開いただけである。
+- 表が正しいこと、実DBの行を覆ったこと、Ownerが意味を受理したことは示さない。
+
+## 106. 業務ガイドの節番号を一意にし、番号の重複を検査で固定する（2026-12-13、実装・試験）
+
+業務専門家は番号で節を引く（「§13.7 に書いてある」）。**同じ番号が二つの節に付いていると、その引用はどちらを指すのか決まらない。** ガイドは `### 13.7` を二つ持っていた（「事実の導出を宣言する」と「順序つきの決定を試す」）。さらに §13.6 は「記録の日付・承認・範囲から事実を導く宣言は**まだ無く**」と述べており、直後の §13.7（と §99）が同じ宣言を実装済みとして説明していた。**同じ文書が、一つの機能について二つの反対のことを言っていた。**
+
+### 106.1 実測した欠陥
+
+| 欠陥 | 実測 |
+| --- | --- |
+| 番号の重複 | `docs/decision-table-authoring.md` の 495 行目と 518 行目が、どちらも `### 13.7` |
+| 記述の矛盾 | §13.6 の「宣言はまだ無く」に対し、§13.7 が `derives` を実装済みとして説明し、同節が `tei decide -record` の実装（#8141・PR #8206）を名指す |
+| 検査の不在 | 番号付き小見出しの重複を検出する検査が無く、既存の plan-check はこの欠陥を通していた |
+
+### 106.2 直したこと
+
+- 二つ目の `### 13.7` を **13.8** にし、後続を 13.9・13.10・13.11 へ振り直した。`§13.8`〜`§13.10` を指す外部参照は無いことを `git grep` で確認した（`§13.6`・`§13.7` を指す参照は番号が変わらないため、そのまま）。
+- §13.6 の古い主張を、実装済みの事実と残件へ置き換えた。導出の宣言は §13.7 の `derives` として実装され、`tei decide -record` が記録から答える。**残件は「宣言が実際に評価した規則の範囲まで返すこと」**であり、#8141 が扱う。**このガイドの答えは、宣言された導出がどの規則まで評価したかを述べない**と明記した。
+- 節番号を消すのではなく**一意にする**方向で直した。番号は読者が引く住所であり、番号を落とすと既存の引用が壊れる。
+
+### 106.3 再発を防ぐ検査
+
+`tools/repository-plan-check/duplicate_subsection_number_test.go` を足した。`### N.M`／`#### N.M.K` の形の番号付き小見出しを文書ごとに集め、同じ番号が二度現れる文書を名指しする。コードフェンス内の見出しは数えない（欠陥を引用している記録は見出しではない）。
+
+**対象は `docs/` だけにした。** リポジトリ全体で測ると **42 件**が plan/ 配下の設計記録・研究記録・証跡に既存で並んでいた。それらは複数セッションが同時に編集する履歴の記録であり、この検査が判定できない内容で落ちることは、新しい欠陥を捕まえることではない。`docs/` は業務の読者が番号を住所として引く面なので、そこだけを対象にする。**対象を狭めた理由を測った数を伴って書き残した。**
+
+### 106.4 独立Expectedの試験（対照）
+
+| 対照 | 何を固定するか |
+| --- | --- |
+| 重複を報告する | `### 1.1` を二度書いた合成文書で、検査が 1 件を名指す。**見ていないだけで通らない**こと |
+| 引用は数えない | コードフェンス内に重複を引用した文書は 0 件（欠陥の引用を欠陥と読まない） |
+| 別番号・別深さは重複でない | `1.1`・`1.2`・`1.2.1` は 0 件 |
+| 空走査の拒否 | 対象文書が 0 件なら「測るものが無い」で落ちる（空の walk が静かに通らない） |
+
+**修正前の実測**：この検査は `docs/decision-table-authoring.md` の `13.7`（495 行目・518 行目）を名指して落ちた。**修正後**：`docs/` 全体で 0 件、plan-check の全 suite が通る。
+
+### 106.5 主張しないこと
+
+- この検査は**番号の重複だけ**を見る。節の内容が正しいこと、番号の順序が内容の順序と合うことは示さない。
+- `plan/` の 42 件の重複は**直していない**。履歴の記録であり、この増分の範囲外である。
+- §13.6 の記述は、**#8141 の残件が残っている**ことを述べている。#8141 が完了したわけではない。
+
+## 107. 鎖の答えと業務ページの答えが、実DBの同じ行で一致する（2026-12-13、実DBで実測）
+
+§100 は五段の鎖の答えを実DBの行で測った。§104 は答えを業務ページにする経路を、手で書いた記録で測った。**二つは一緒には測っていなかった。** `cmd/tei/decision_chain_page_pg_test.go` が、実DBの行の値を `decide -format markdown` へ渡し、そのページの判定を、同じ行について `tei view` が計算した判定と突き合わせる。
+
+### 107.1 測る形
+
+1. 使い捨てPostgreSQLに参照Workspaceの表を作り、Seedを入れ、五段の鎖（`rate`→`mid`→`upper`→`top`→`apex`）を宣言したWorkspaceで `view -format json` を走らせる。
+2. 同じDBから `order_lines.quantity` を読む（値は行が持っているものが唯一の源で、試験が手で書いた値ではない）。
+3. その値を `decide -operator sales.apex -values quantity=<読んだ値> -format markdown` に渡し、**ページの本文**を読む。
+4. ページの判定語（`matched`／`undecided`）が、`view` が同じ行・同じ演算子について報告した判定と同じであることを要求する。
+
+### 107.2 独立Expected
+
+Seed（`testdata/destination-order-change/seed.sql`）と鎖の表から先に決めた。表の `after ... takes` が前段の答えを次の入力へ渡すので、値の経路は表から読める。
+
+| 行 | DBの数量 | 期待（表とSeedから） |
+| --- | --- | --- |
+| 1 | 2 | `rate` は `0..<4` に当たり `1` → `mid` `10` → `upper` `100` → `top` `1000` → **`apex` 行1・答え`10000`**（`matched`） |
+| 3 | 5 | `rate` の行は `0..<4` だけなので **`no-match`** → `band` が読めないまま → `mid` 以上は `undecided`。ページは「判定できません」と「読み取っていない入力（not read）: band」を述べ、**答えた行と答えを出さない** |
+| 3（NULL後） | なし | `rate` は**値がない**（`no value`）で未決 → `apex` は `undecided`。ページは「記録に値がない入力（no value）: quantity」と「not read: band」を**別の行**で述べる |
+
+**ページの本文に対して検査する**（構造体へ戻して読み直すのではなく、読者が読む文字を検査する）。ページはこの試験の対象そのものである。
+
+### 107.3 試験の試験
+
+- ページの判定語を `view` の判定と比べるので、どちらか一方が変われば落ちる。
+- `- 答えた行:`・`- 答え:` を**未決のページに出さない**ことを要求する（未決なのに勝ち行を出す退化を捕まえる）。
+- NULL の前後で `view` を取り直す。**DBの値が変わったのに `view` の判定を取り直さない**試験は、古い判定と新しいページを比べて通り得るので、取り直す。
+- ただし**この試験は手元で走らせていない**（下記）。
+
+### 107.4 実走の場所と、測った結果
+
+- **手元にはDSNが無い。** ローカルのPostgreSQLは`scram-sha-256`で認証を要求し、この作業環境には資格情報が無い。したがって実DBの実走は**CI（`.github/workflows/tei-browse-read-postgres-ci.yml`の使い捨てPostgreSQL）**で行う。試験はDSNが無ければ自分をSKIPし、SKIPは合格ではない。
+- **CIで実走した（2026-12-13、run 49080301371）。** `--- PASS: TestTheChainPageStatesWhatTheRealRowsDecide (0.08s)`、サブテスト `line_1`・`line_3` とも PASS。手で書いた Expected（行1 `matched` 行1 答え`10000`、行3 `undecided` で「not read: band」、NULL 後に「no value: quantity」）が、実DBの行と `view` の判定と一致した。**手元の実走は無い**（DSNの資格情報が無いため）。
+- ページが鎖の**全段**を列挙することは示さない。ページの `## 先に行った判定` は直接の前段（`sales.top`）を述べ、その前段が答えなかったことを述べる。**鎖の途中の各段の理由まで並べることは、この増分の範囲外**である。
+- ページの判定と `view` の判定の一致は、**この2行と NULL の1行**で測る。鎖の全行・全演算子の一致は示さない。
+
+### 107.5 主張しないこと
+
+- この一致は、表の意味が正しいことや、実DBの全行を覆ったことを示さない。
+- `view` と `decide` が同じ評価器を共有していること（§97）の証明ではなく、**同じ行について二つの経路が同じ判定を述べたこと**の測定である。
+- ローカル実走は行っていない。測ったのはCIの使い捨てPostgreSQL一回であり、**再実行で常に同じ**であることは別の主張である。
+
+
+
+

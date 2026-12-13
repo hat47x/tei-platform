@@ -9,11 +9,129 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
+func TestTargetBuildsAtMostWithDeclaredReader(t *testing.T) {
+	root := t.TempDir()
+	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+	addAuthoringManifestSections(t, filepath.Join(root, "tei.workspace.yaml"),
+		"implementations:\n  - operator: sales.at_most_price\n    use: tei.number.at-most\n")
+	const rule = "sales.order_line.quantity_at_most_price"
+	const doc = "```tei\nnamespace sales\n\n" +
+		"operator sales.at_most_price:\n  takes value: number\n  takes limit: number\n\n" +
+		"rule " + rule + ":\n" +
+		"  sales.order_line.quantity is sales.at_most_price limit: sales.order_line.unit_price\n```\n"
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "at-most.tei.md"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	cmd := exec.Command(sharedCLIBinary(t), "target", "-workspace", root, "-out", dest,
+		"-rule", rule, "-reader", declarationReaderID, "-module", "example.com/at-most-reader", "-build", "-no-checkout")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	var envelope targetEnvelope
+	if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK ||
+		envelope.Result.Reader != declarationReaderID || envelope.Result.BinaryPath != "target-app" {
+		t.Fatalf("unexpected target result: %s (%v)", output, err)
+	}
+	const columns = `var screenAttributes = []string{"sales.order_line.quantity", "sales.order_line.unit_price"}`
+	if app := readGenerationFile(t, dest, "app.go"); !strings.Contains(string(app), columns) {
+		t.Fatalf("generated screen does not declare columns %s", columns)
+	}
+}
+
+func TestTargetBuildsAtLeastWithDeclaredReader(t *testing.T) {
+	root := t.TempDir()
+	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+	addAuthoringManifestSections(t, filepath.Join(root, "tei.workspace.yaml"),
+		"implementations:\n  - operator: sales.at_least_price\n    use: tei.number.at-least\n")
+	const rule = "sales.order_line.quantity_at_least_price"
+	const doc = "```tei\nnamespace sales\n\n" +
+		"operator sales.at_least_price:\n  takes value: number\n  takes floor: number\n\n" +
+		"rule " + rule + ":\n" +
+		"  sales.order_line.quantity is sales.at_least_price floor: sales.order_line.unit_price\n```\n"
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "at-least.tei.md"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	cmd := exec.Command(sharedCLIBinary(t), "target", "-workspace", root, "-out", dest,
+		"-rule", rule, "-reader", declarationReaderID, "-module", "example.com/at-least-reader", "-build", "-no-checkout")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	var envelope targetEnvelope
+	if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK ||
+		envelope.Result.Reader != declarationReaderID || envelope.Result.BinaryPath != "target-app" {
+		t.Fatalf("unexpected target result: %s (%v)", output, err)
+	}
+	const columns = `var screenAttributes = []string{"sales.order_line.quantity", "sales.order_line.unit_price"}`
+	if app := readGenerationFile(t, dest, "app.go"); !strings.Contains(string(app), columns) {
+		t.Fatalf("generated screen does not declare columns %s", columns)
+	}
+}
+
 // A distributed CLI must not depend on the source checkout or on another
 // project's go.mod/go.sum two directories above its working directory.
+func TestTargetBuildsPresenceWithDeclaredReader(t *testing.T) {
+	root := t.TempDir()
+	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+	addAuthoringManifestSections(t, filepath.Join(root, "tei.workspace.yaml"),
+		"implementations:\n  - operator: sales.is_present\n    use: tei.presence.is-present\n")
+	const rule = "sales.order_line.unit_price_present"
+	const doc = "```tei\nnamespace sales\n\n" +
+		"operator sales.is_present:\n  takes value: presence\n\n" +
+		"rule " + rule + ":\n" +
+		"  sales.order_line.unit_price is sales.is_present\n```\n"
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "presence.tei.md"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	cmd := exec.Command(sharedCLIBinary(t), "target", "-workspace", root, "-out", dest,
+		"-rule", rule, "-reader", declarationReaderID, "-module", "example.com/presence-reader", "-build", "-no-checkout")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	var envelope targetEnvelope
+	if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK ||
+		envelope.Result.Reader != declarationReaderID || envelope.Result.BinaryPath != "target-app" {
+		t.Fatalf("unexpected target result: %s (%v)", output, err)
+	}
+	const columns = `var screenAttributes = []string{"sales.order_line.unit_price"}`
+	if app := readGenerationFile(t, dest, "app.go"); !strings.Contains(string(app), columns) {
+		t.Fatalf("generated screen does not declare columns %s", columns)
+	}
+}
+
+func TestTargetBuildsRequiredIfApplication(t *testing.T) {
+	// The example Workspace is a real business model with one required-if rule
+	// and no database, so the generated application runs in record mode.
+	root := filepath.Join("..", "..", "examples", "dispatch-reasons")
+	const rule = "dispatch.shipment.hold_reason_required"
+	dest := filepath.Join(t.TempDir(), "app")
+	cmd := exec.Command(sharedCLIBinary(t), "target", "-workspace", root, "-out", dest,
+		"-rule", rule, "-module", "example.com/required-if-run", "-build", "-no-checkout")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	var envelope targetEnvelope
+	if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath != "target-app" {
+		t.Fatalf("unexpected target result: %s (%v)", output, err)
+	}
+	if len(envelope.Result.Rules) != 1 || envelope.Result.Rules[0].ID != rule {
+		t.Fatalf("unexpected lowered rules: %s", output)
+	}
+	if file := readGenerationFile(t, dest, "hold_reason_required_required_if.go"); len(file) == 0 {
+		t.Fatal("the required-if rule file was not generated")
+	}
+}
+
 func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 	workspace, err := filepath.Abs(filepath.Join("..", "..", "reference", "workspace"))
 	if err != nil {

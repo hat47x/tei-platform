@@ -27,6 +27,7 @@
 
 static tei_ros2_relation relation_rows;
 static char key_buffers[TEI_ROS2_RELATION_MAX_ROWS][24];
+static char group_buffers[TEI_ROS2_RELATION_MAX_ROWS][24];
 static size_t buffer_index;
 
 static const char *result_name(tei_result result)
@@ -69,6 +70,9 @@ static const char *about_name(uint32_t about)
     if (about == TEI_ATTR_SALES_ORDER_LINE_LINE_NUMBER) {
         return "key";
     }
+    if (about == TEI_ATTR_ORGANIZATION_MEMBERSHIP_PERSON) {
+        return "group";
+    }
     return "-";
 }
 
@@ -96,17 +100,22 @@ static const char *status_name(tei_status status)
     }
 }
 
-static void evaluate(int unique)
+/* mode 0: the ungrouped no-overlap rule. mode 1: the relation-unique rule.
+   mode 2: the grouped no-overlap rule, whose rows carry a group value. */
+static void evaluate(int mode)
 {
     tei_result result = TEI_UNDECIDED;
     tei_reason reason = TEI_REASON_NONE;
     uint32_t about = 0;
     tei_status status;
 
-    if (unique) {
+    if (mode == 1) {
         status = tei_rules_sales_order_line_line_number_unique_check(
             tei_ros2_relation_unique_read, &relation_rows, TEI_ATTR_SALES_ORDER_LINES,
             TEI_ATTR_SALES_ORDER_LINE_LINE_NUMBER, &result, &reason, &about);
+    } else if (mode == 2) {
+        status = tei_rules_organization_membership_periods_do_not_overlap_per_person_check(
+            tei_ros2_relation_overlap_read, &relation_rows, &result, &reason, &about);
     } else {
         status = tei_rules_organization_membership_periods_do_not_overlap_check(
             tei_ros2_relation_overlap_read, &relation_rows, &result, &reason, &about);
@@ -126,16 +135,16 @@ int main(void)
     tei_ros2_relation_reset(&relation_rows);
 
     while (fgets(line, sizeof line, stdin) != NULL) {
-        char *fields[4];
+        char *fields[5];
         char *cursor = line;
         size_t index;
-        int unique;
+        int mode;
         tei_ros2_relation_row row;
         tei_status added;
 
         line[strcspn(line, "\r\n")] = '\0';
         fields[0] = cursor;
-        for (index = 1; index < 4; ++index) {
+        for (index = 1; index < 5; ++index) {
             char *separator = strchr(cursor, '|');
             if (separator == NULL) {
                 return 4;
@@ -144,13 +153,14 @@ int main(void)
             cursor = separator + 1;
             fields[index] = cursor;
         }
-        unique = strcmp(fields[0], "unique") == 0;
+        mode = strcmp(fields[0], "unique") == 0 ? 1
+               : strcmp(fields[0], "group") == 0 ? 2 : 0;
 
         memset(&row, 0, sizeof row);
         if (buffer_index >= TEI_ROS2_RELATION_MAX_ROWS) {
             buffer_index = 0u;
         }
-        if (unique) {
+        if (mode == 1) {
             int has_text;
             size_t length = 0u;
             row.key_state = state_of(fields[1], &has_text);
@@ -171,6 +181,19 @@ int main(void)
             row.start_day = has_text ? atoi(fields[1]) : 0;
             row.end_state = state_of(fields[2], &has_text);
             row.end_day = has_text ? atoi(fields[2]) : 0;
+            if (mode == 2) {
+                size_t length = 0u;
+                row.group_state = state_of(fields[3], &has_text);
+                row.group_text = NULL;
+                if (has_text) {
+                    while (fields[3][length] != '\0' && length + 1u < 24u) {
+                        group_buffers[buffer_index][length] = fields[3][length];
+                        ++length;
+                    }
+                    group_buffers[buffer_index][length] = '\0';
+                    row.group_text = group_buffers[buffer_index];
+                }
+            }
         }
         ++buffer_index;
 
@@ -183,12 +206,12 @@ int main(void)
             buffer_index = 0u;
             continue;
         }
-        if (strcmp(fields[3], "1") == 0 || strcmp(fields[3], "2") == 0) {
+        if (strcmp(fields[4], "1") == 0 || strcmp(fields[4], "2") == 0) {
             /* "1" ends the relation; "2" evaluates a relation the node knows
                is not complete, which is what a subscription that cannot see
                the end must do. */
-            tei_ros2_relation_mark(&relation_rows, fields[3][0] == '1');
-            evaluate(unique);
+            tei_ros2_relation_mark(&relation_rows, fields[4][0] == '1');
+            evaluate(mode);
             tei_ros2_relation_reset(&relation_rows);
             buffer_index = 0u;
         }

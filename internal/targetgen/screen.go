@@ -72,7 +72,7 @@ func screenAttributesFor(rules []Rule) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, rule := range rules {
-		for _, attribute := range []string{rule.Attribute, rule.HighAttribute} {
+		for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
 			if attribute == "" || seen[attribute] {
 				continue
 			}
