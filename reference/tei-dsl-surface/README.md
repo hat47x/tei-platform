@@ -507,7 +507,9 @@ ruleのID・subject・predicate種別・operator参照・scope・入力割当て
 
 operator宣言は少なくとも1つのinputを必要とし、複数inputは全て名前付き、同名inputの重複は
 `E_OPERATOR_SHAPE`で拒否する（`TestOperatorWithoutInputIsRefused`・
-`TestOperatorDuplicateInputNameIsRefused`）。
+`TestOperatorDuplicateInputNameIsRefused`）。input種別は`number`・`date`・`text`・`truth`・
+`any`・`presence`で、未知語は`E_OPERATOR_INPUT_TYPE`で拒否する
+（`TestOperatorInputKindsAreAccepted`・`TestOperatorInputKindIsRefused`）。
 
 ## 既存Language provider境界への接続
 
