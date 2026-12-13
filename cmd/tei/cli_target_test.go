@@ -31,6 +31,10 @@ type targetEnvelope struct {
 			Type      string `json:"type"`
 			File      string `json:"file"`
 		} `json:"rules"`
+		SkippedRules []struct {
+			ID     string `json:"id"`
+			Reason string `json:"reason"`
+		} `json:"skippedRules"`
 		Files []struct {
 			Path   string `json:"path"`
 			SHA256 string `json:"sha256"`
@@ -56,11 +60,78 @@ type targetEnvelope struct {
 			} `json:"sources"`
 			StandardLibrary string `json:"standardLibraryNotFixed"`
 		} `json:"closure"`
-		BinaryDigest string   `json:"binaryDigest"`
-		BinaryPath   string   `json:"binaryPath"`
-		Reader       string   `json:"reader"`
-		Warnings     []string `json:"warnings"`
-		Boundary     string   `json:"boundary"`
+		BinaryDigest  string `json:"binaryDigest"`
+		BinaryPath    string `json:"binaryPath"`
+		Reader        string `json:"reader"`
+		ClosureStatus string `json:"closureStatus"`
+		Verification  *struct {
+			File          string `json:"file"`
+			SchemaVersion string `json:"schemaVersion"`
+			Cases         []struct {
+				Name    string `json:"name"`
+				Agrees  bool   `json:"agrees"`
+				Failure string `json:"failure"`
+				Answers []struct {
+					Rule     string `json:"rule"`
+					Expected string `json:"expected"`
+					Actual   string `json:"actual"`
+					Agrees   bool   `json:"agrees"`
+				} `json:"answers"`
+			} `json:"cases"`
+			Agreeing    int    `json:"agreeing"`
+			NotAgreeing int    `json:"notAgreeing"`
+			Boundary    string `json:"boundary"`
+		} `json:"verification"`
+		Warnings []string `json:"warnings"`
+		Plan     *struct {
+			ReadOnly bool `json:"readOnly"`
+			Previous bool `json:"previous"`
+			Replace  bool `json:"replace"`
+			Atomic   bool `json:"atomic"`
+			Place    bool `json:"place"`
+			Stages   []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+				Detail string `json:"detail"`
+			} `json:"stages"`
+		} `json:"plan"`
+		Conformance *struct {
+			Schema string `json:"schema"`
+			Checks []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+				Detail string `json:"detail"`
+			} `json:"checks"`
+			Pass     bool   `json:"pass"`
+			Boundary string `json:"boundary"`
+		} `json:"conformance"`
+		Examples *struct {
+			Cases []struct {
+				Name    string `json:"name"`
+				Agrees  bool   `json:"agrees"`
+				Failure string `json:"failure"`
+				Answers []struct {
+					Rule     string `json:"rule"`
+					Expected string `json:"expected"`
+					Actual   string `json:"actual"`
+					Agrees   bool   `json:"agrees"`
+				} `json:"answers"`
+			} `json:"cases"`
+			Agreeing    int `json:"agreeing"`
+			NotAgreeing int `json:"notAgreeing"`
+			NotChecked  []struct {
+				File   string `json:"file"`
+				Rule   string `json:"rule"`
+				Reason string `json:"reason"`
+			} `json:"notChecked"`
+			Boundary string `json:"boundary"`
+		} `json:"examples"`
+		Placement *struct {
+			HostAware bool   `json:"hostAware"`
+			Previous  bool   `json:"previous"`
+			Boundary  string `json:"boundary"`
+		} `json:"placement"`
+		Boundary string `json:"boundary"`
 	} `json:"result"`
 }
 

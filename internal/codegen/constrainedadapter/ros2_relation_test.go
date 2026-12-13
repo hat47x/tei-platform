@@ -18,7 +18,8 @@ import (
 // TestROS2NodeJudgesRelationRules runs the two relation kinds through the ROS 2
 // delivery. A relation rule's check takes a row-at-a-time reader
 // (tei_overlap_read_fn / tei_unique_relation_read_fn), so the node carries the
-// relation wrapper (ros2_relation_adapter) between the messages it accumulated
+// relation wrappers (ros2_overlap_adapter and ros2_unique_adapter) between the
+// messages it accumulated
 // and the check — the same shape as the date wrapper (#7961) and the presence
 // wrapper (#8327), for the fourth and fifth reader forms.
 //
@@ -29,15 +30,26 @@ import (
 // standard parts turn an incomplete relation into an undecided answer with
 // relation-partially-read rather than guessing.
 //
-// The expectations are written here by hand, from the two rules' meanings:
+// The bundle carries three rules so one node shows all three shapes:
+//
+//   - the ungrouped no-overlap rule,
+//   - the grouped no-overlap rule (the group value rides in the row and two
+//     rows are compared only when they share it),
+//   - the relation-unique rule.
+//
+// The expectations are written here by hand, from the rules' meanings:
 //
 //   - no-overlap: two periods that share no day satisfy; two that share a day
 //     do not; a date that is not there or was not read leaves the rule
 //     undecided, because the rule speaks about periods;
+//   - grouped no-overlap: two periods of different people may share days; two
+//     periods of the same person may not; a group value that was not read
+//     leaves the pair's comparison unknown, so the rule is undecided with
+//     relation-key-not-fetched and the group attribute is what it is about;
 //   - relation-unique: distinct keys satisfy; a repeated key does not; an
 //     unread key beside another row could still collide, so the rule stays
 //     undecided; two keys the message does not carry leave it undecided;
-//   - a relation the node did not mark complete leaves both rules undecided
+//   - a relation the node did not mark complete leaves every rule undecided
 //     with relation-partially-read;
 //   - a relation with more rows than the declared maximum is refused, not
 //     decided.
@@ -51,6 +63,16 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 				Kind:      semantic.ValidationNoOverlap,
 				Attribute: "organization.membership.starts_on", Compared: "organization.membership.ends_on",
 				Relation: "organization.members",
+			},
+			AttributeType: "std.date", ComparedType: "std.date",
+		},
+		{
+			Validation: semantic.Validation{
+				ID:        "organization.membership.periods_do_not_overlap_per_person",
+				Symbol:    "periods_do_not_overlap_per_person",
+				Kind:      semantic.ValidationNoOverlap,
+				Attribute: "organization.membership.starts_on", Compared: "organization.membership.ends_on",
+				Relation: "organization.members", GroupBy: "organization.membership.person",
 			},
 			AttributeType: "std.date", ComparedType: "std.date",
 		},
@@ -77,8 +99,10 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 		write(file.Path, file.Content)
 	}
 	write("adapter.h", constrainedadapter.Header)
-	write("ros2_relation_adapter.h", constrainedadapter.Ros2RelationAdapterHeader)
-	write("ros2_relation_adapter.c", constrainedadapter.Ros2RelationAdapterSource)
+	write("ros2_overlap_adapter.h", constrainedadapter.Ros2OverlapAdapterHeader)
+	write("ros2_overlap_adapter.c", constrainedadapter.Ros2OverlapAdapterSource)
+	write("ros2_unique_adapter.h", constrainedadapter.Ros2UniqueAdapterHeader)
+	write("ros2_unique_adapter.c", constrainedadapter.Ros2UniqueAdapterSource)
 	ros2 := filepath.Join("internal", "ros2")
 	write("rclc_stub.c", mustRead(t, filepath.Join(ros2, "stub", "rclc_stub.c")))
 	stubDir := filepath.Join(work, "stub")
@@ -102,7 +126,7 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 	// it. adapter.h is included for the value states.
 	build := compiler(work, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
 		"-I", "stub", "-I", ".",
-		"tei_rules.c", "ros2_relation_adapter.c", "rclc_stub.c", "ros2_relation_node.c",
+		"tei_rules.c", "ros2_overlap_adapter.c", "ros2_unique_adapter.c", "rclc_stub.c", "ros2_relation_node.c",
 		"-o", "ros2_relation_node")
 	if raw, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("the ROS 2 node did not compile: %v\n%s", err, raw)
@@ -113,6 +137,15 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 	day := func(month, dayOfMonth int) string {
 		return fmt.Sprint(time.Date(2026, time.Month(month), dayOfMonth, 0, 0, 0, 0, time.UTC).Unix() / 86400)
 	}
+	overlap := func(start, end, complete string) string {
+		return fmt.Sprintf("overlap|%s|%s|-|%s", start, end, complete)
+	}
+	grouped := func(start, end, group, complete string) string {
+		return fmt.Sprintf("group|%s|%s|%s|%s", start, end, group, complete)
+	}
+	unique := func(key, complete string) string {
+		return fmt.Sprintf("unique|%s|-|-|%s", key, complete)
+	}
 
 	cases := []struct {
 		name  string
@@ -120,49 +153,65 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 		want  string
 	}{
 		{"no-overlap: two periods that share no day", []string{
-			"overlap|" + day(4, 1) + "|" + day(4, 30) + "|0",
-			"overlap|" + day(5, 1) + "|" + day(5, 31) + "|1",
+			overlap(day(4, 1), day(4, 30), "0"),
+			overlap(day(5, 1), day(5, 31), "1"),
 		}, "satisfied|none|relation|ok"},
 		{"no-overlap: two periods that share a day", []string{
-			"overlap|" + day(4, 1) + "|" + day(4, 30) + "|0",
-			"overlap|" + day(4, 30) + "|" + day(5, 31) + "|1",
+			overlap(day(4, 1), day(4, 30), "0"),
+			overlap(day(4, 30), day(5, 31), "1"),
 		}, "not-satisfied|none|relation|ok"},
 		{"no-overlap: one row", []string{
-			"overlap|" + day(4, 1) + "|" + day(4, 30) + "|1",
+			overlap(day(4, 1), day(4, 30), "1"),
 		}, "satisfied|none|relation|ok"},
 		{"no-overlap: a start that is not there", []string{
-			"overlap|-|" + day(4, 30) + "|1",
+			overlap("-", day(4, 30), "1"),
 		}, "undecided|value-null|start|ok"},
 		{"no-overlap: an unread start", []string{
-			"overlap|?|" + day(4, 30) + "|1",
+			overlap("?", day(4, 30), "1"),
 		}, "undecided|value-not-fetched|start|ok"},
 		{"no-overlap: a relation the node did not mark complete", []string{
-			"overlap|" + day(4, 1) + "|" + day(4, 30) + "|0",
-			"overlap|" + day(5, 1) + "|" + day(5, 31) + "|2",
+			overlap(day(4, 1), day(4, 30), "0"),
+			overlap(day(5, 1), day(5, 31), "2"),
+		}, "undecided|relation-partially-read|start|ok"},
+		{"grouped: two people whose periods share days", []string{
+			grouped(day(4, 1), day(4, 30), "p1", "0"),
+			grouped(day(4, 15), day(5, 31), "p2", "1"),
+		}, "satisfied|none|relation|ok"},
+		{"grouped: one person twice at the same time", []string{
+			grouped(day(4, 1), day(4, 30), "p1", "0"),
+			grouped(day(4, 15), day(5, 31), "p1", "1"),
+		}, "not-satisfied|none|relation|ok"},
+		{"grouped: a group value the message did not read", []string{
+			grouped(day(4, 1), day(4, 30), "?", "0"),
+			grouped(day(4, 15), day(5, 31), "p1", "1"),
+		}, "undecided|relation-key-not-fetched|group|ok"},
+		{"grouped: a relation the node did not mark complete", []string{
+			grouped(day(4, 1), day(4, 30), "p1", "0"),
+			grouped(day(5, 1), day(5, 31), "p2", "2"),
 		}, "undecided|relation-partially-read|start|ok"},
 		{"relation-unique: distinct keys", []string{
-			"unique|1|-|0",
-			"unique|2|-|1",
+			unique("1", "0"),
+			unique("2", "1"),
 		}, "satisfied|none|relation|ok"},
 		{"relation-unique: a repeated key", []string{
-			"unique|7|-|0",
-			"unique|7|-|1",
+			unique("7", "0"),
+			unique("7", "1"),
 		}, "not-satisfied|none|relation|ok"},
 		{"relation-unique: one key the message does not carry", []string{
-			"unique|1|-|0",
-			"unique|-|-|1",
+			unique("1", "0"),
+			unique("-", "1"),
 		}, "satisfied|none|relation|ok"},
 		{"relation-unique: an unread key beside another row", []string{
-			"unique|1|-|0",
-			"unique|?|-|1",
+			unique("1", "0"),
+			unique("?", "1"),
 		}, "undecided|relation-key-not-fetched|relation|ok"},
 		{"relation-unique: two keys the message does not carry", []string{
-			"unique|-|-|0",
-			"unique|-|-|1",
+			unique("-", "0"),
+			unique("-", "1"),
 		}, "undecided|relation-key-null|relation|ok"},
 		{"relation-unique: a relation the node did not mark complete", []string{
-			"unique|1|-|0",
-			"unique|2|-|2",
+			unique("1", "0"),
+			unique("2", "2"),
 		}, "undecided|relation-partially-read|relation|ok"},
 	}
 	var input strings.Builder
@@ -183,7 +232,8 @@ func TestROS2NodeJudgesRelationRules(t *testing.T) {
 		if index == 32 {
 			complete = "1"
 		}
-		fmt.Fprintf(&input, "overlap|%d|%d|-|%s\n", index*10, index*10+1, complete)
+		input.WriteString(overlap(fmt.Sprint(index*10), fmt.Sprint(index*10+1), complete))
+		input.WriteString("\n")
 	}
 	names = append(names, "no-overlap: a relation with more rows than the declared maximum")
 	wants = append(wants, "error|range-invalid|-|range-invalid")
