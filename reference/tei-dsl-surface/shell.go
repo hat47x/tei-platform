@@ -186,7 +186,13 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		}
 		if fields[1] == "examples" {
 			for _, table := range s.Workspace.Examples {
-				fmt.Fprintf(s.Out, "example data=%s rows=%d expectations=%d line=%d\n", table.Data, len(table.Rows)+len(table.TypedRows), len(table.Expectations), table.Line)
+				line := fmt.Sprintf("example data=%s rows=%d expectations=%d",
+					table.Data, len(table.Rows)+len(table.TypedRows), len(table.Expectations))
+				if rules := s.exampleRules(table); len(rules) > 0 {
+					line += " rules=" + strings.Join(rules, ",")
+				}
+				line += fmt.Sprintf(" line=%d", table.Line)
+				fmt.Fprintln(s.Out, line)
 			}
 			return ShellOK, nil
 		}
@@ -474,6 +480,22 @@ func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
 	s.Rows[fields[1]] = set
 	fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s form=%s\n", fields[1], len(set.Rows), set.Coverage, set.Form)
 	return ShellOK, nil
+}
+
+func (s *Shell) exampleRules(table ExampleTable) []string {
+	var rules []string
+	seen := map[string]bool{}
+	for _, exp := range table.Expectations {
+		if exp.Rule == "" || seen[exp.Rule] {
+			continue
+		}
+		if _, ok := s.Workspace.RuleByID(exp.Rule); !ok {
+			continue
+		}
+		seen[exp.Rule] = true
+		rules = append(rules, exp.Rule)
+	}
+	return rules
 }
 
 func (s *Shell) show(what string) (ShellExit, error) {
