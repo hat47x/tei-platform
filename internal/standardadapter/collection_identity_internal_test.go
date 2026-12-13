@@ -1,8 +1,12 @@
 package standardadapter
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"tei/internal/core"
+	"tei/internal/database/persistence"
 )
 
 // TestTheRequestIdentityNamesTheWholeTarget fixes #8096 A5's core: the confirmed
@@ -79,5 +83,42 @@ func TestAnUnserializableRequestIsRefused(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "cannot be serialized") {
 		t.Fatalf("error=%q, want it to name serialization", err)
+	}
+}
+
+// TestAKeyShapeTheAdapterCannotMatchIsRefused fixes the fail-closed shapes of
+// #8095 decision 4: no primary key and a composite primary key are refused
+// before the write, each with its own diagnostic code.
+func TestAKeyShapeTheAdapterCannotMatchIsRefused(t *testing.T) {
+	mapping := func(keys ...core.CanonicalID) persistence.Mapping {
+		return persistence.Mapping{
+			ID:           "school.enrollment",
+			SemanticData: "school.enrollment",
+			Columns: []persistence.ColumnMapping{
+				{Attribute: "school.enrollment.course_id", Column: "course_id", Storage: "int64"},
+				{Attribute: "school.enrollment.enrollment_id", Column: "enrollment_id", Storage: "int64"},
+				{Attribute: "school.enrollment.student_id", Column: "student_id", Storage: "int64"},
+			},
+			PrimaryKey: keys,
+		}
+	}
+	row := map[string]any{"school.enrollment.enrollment_id": int64(11), "school.enrollment.student_id": int64(501)}
+	cases := []struct {
+		name   string
+		detail persistence.Mapping
+		code   string
+	}{
+		{"no primary key", mapping(), "COLLECTION_INPUT_KEY_NOT_DECLARED"},
+		{"composite primary key", mapping("school.enrollment.enrollment_id", "school.enrollment.student_id"), "COLLECTION_INPUT_KEY_COMPOSITE"},
+	}
+	for _, testCase := range cases {
+		err := validateDetailRows(testCase.detail, "school.enrollment.course_id", int64(1), []any{row})
+		var collectionErr *CollectionInputError
+		if !errors.As(err, &collectionErr) {
+			t.Fatalf("%s: error=%v, want a CollectionInputError", testCase.name, err)
+		}
+		if collectionErr.Code != testCase.code {
+			t.Fatalf("%s: code=%q, want %q", testCase.name, collectionErr.Code, testCase.code)
+		}
 	}
 }
