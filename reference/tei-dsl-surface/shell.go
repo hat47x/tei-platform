@@ -113,7 +113,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :why <rule>, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :why <rule>, :check-roles, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -159,6 +159,17 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":why takes one rule id")
 		}
 		return s.why(fields[1])
+	case ":check-roles":
+		diags := ValidateRoles(s.Workspace)
+		if len(diags) > 0 {
+			for _, d := range diags {
+				fmt.Fprintf(s.Out, "role violation %s: %s\n", d.Code, d.Message)
+			}
+			fmt.Fprintf(s.Out, "%d role violation(s) of %d binding(s)\n", len(diags), len(s.Workspace.Roles))
+			return ShellFalse, nil
+		}
+		fmt.Fprintf(s.Out, "ok %d role binding(s)\n", len(s.Workspace.Roles))
+		return ShellOK, nil
 	case ":digest":
 		digest, err := s.digest()
 		if err != nil {
