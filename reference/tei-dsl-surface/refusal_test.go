@@ -100,6 +100,16 @@ type Code from std.text values A
 	expectCode(t, err, "E_TYPE_VALUE")
 }
 
+func TestCandidateKeyFieldMustBeDeclared(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  candidate-key BusinessKey
+    field missing_id
+`)
+	expectCode(t, err, "E_CANDIDATE_KEY_FIELD")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
