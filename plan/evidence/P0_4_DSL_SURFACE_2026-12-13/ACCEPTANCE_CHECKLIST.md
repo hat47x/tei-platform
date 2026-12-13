@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:show types`の宣言順ソート（安定順の明示テスト）。
-2. `:show operators`の理由を判定結果のreasonと対応づける表示。
-3. `:rows-absent`の未読列（column未返却）との区別表示。
+2. `:rows-absent`の未読列（column未返却）との区別表示。
+3. `:show operators`の理由と`:why`の`rows-reason`の同一性テスト。
 
 ## 何を主張しないか
 
