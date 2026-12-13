@@ -9,7 +9,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
@@ -75,25 +74,18 @@ func main() {
 		}
 	}
 
-	var script string
-	switch {
-	case *scriptPath == "" || *scriptPath == "-":
-		in, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
-			os.Exit(2)
+	var exit dsl.ShellExit
+	if *scriptPath == "" || *scriptPath == "-" {
+		// No script file: a session. A refused command is reported and the
+		// session continues; :quit or EOF ends it.
+		exit, err = sh.Run(os.Stdin)
+	} else {
+		var b []byte
+		b, err = os.ReadFile(*scriptPath)
+		if err == nil {
+			exit, err = sh.RunScript(string(b))
 		}
-		script = string(in)
-	default:
-		in, err := os.ReadFile(*scriptPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
-			os.Exit(2)
-		}
-		script = string(in)
 	}
-
-	exit, err := sh.RunScript(script)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
 		os.Exit(3)
