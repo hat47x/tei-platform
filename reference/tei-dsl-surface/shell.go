@@ -192,6 +192,9 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 				if rules := s.exampleRules(table); len(rules) > 0 {
 					line += " rules=" + strings.Join(rules, ",")
 				}
+				if len(table.TypedRows) > 0 {
+					line += fmt.Sprintf(" typed=%d", len(table.TypedRows))
+				}
 				line += fmt.Sprintf(" line=%d", table.Line)
 				fmt.Fprintln(s.Out, line)
 				tables++
