@@ -223,9 +223,29 @@ func exampleCell(item workspace.RuleExampleItem, text string) (TypedValue, *Diag
 		}
 		d := Diagnostic{Code: "E_EXAMPLE_CELL", Message: "attribute " + string(item.Attribute) + " reads true or false"}
 		return TypedValue{}, &d
-	case item.Date, item.Text:
+	case item.Date:
+		return TypedValue{Kind: ValueText, Text: text}, nil
+	case item.Text:
+		if text != "" && text[0] == '"' {
+			if len(text) >= 2 && text[len(text)-1] == '"' {
+				if s, err := strconv.Unquote(text); err == nil {
+					return TypedValue{Kind: ValueText, Text: s}, nil
+				}
+			}
+			d := Diagnostic{Code: "E_EXAMPLE_CELL", Message: "attribute " + string(item.Attribute) + " has an unterminated quoted text"}
+			return TypedValue{}, &d
+		}
 		return TypedValue{Kind: ValueText, Text: text}, nil
 	default:
+		if text != "" && text[0] == '"' {
+			if len(text) >= 2 && text[len(text)-1] == '"' {
+				if s, err := strconv.Unquote(text); err == nil {
+					return TypedValue{Kind: ValueText, Text: s}, nil
+				}
+			}
+			d := Diagnostic{Code: "E_EXAMPLE_CELL", Message: "attribute " + string(item.Attribute) + " has an unterminated quoted text"}
+			return TypedValue{}, &d
+		}
 		if n, err := strconv.ParseFloat(text, 64); err == nil {
 			return TypedValue{Kind: ValueNumber, Number: n}, nil
 		}
