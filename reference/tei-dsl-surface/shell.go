@@ -185,6 +185,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace, examples")
 		}
 		if fields[1] == "examples" {
+			tables, rows, expectations := 0, 0, 0
 			for _, table := range s.Workspace.Examples {
 				line := fmt.Sprintf("example data=%s rows=%d expectations=%d",
 					table.Data, len(table.Rows)+len(table.TypedRows), len(table.Expectations))
@@ -193,6 +194,12 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 				}
 				line += fmt.Sprintf(" line=%d", table.Line)
 				fmt.Fprintln(s.Out, line)
+				tables++
+				rows += len(table.Rows) + len(table.TypedRows)
+				expectations += len(table.Expectations)
+			}
+			if tables > 0 {
+				fmt.Fprintf(s.Out, "example-total tables=%d rows=%d expectations=%d\n", tables, rows, expectations)
 			}
 			return ShellOK, nil
 		}

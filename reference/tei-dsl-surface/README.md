@@ -227,7 +227,8 @@ defline OrderLine
 `:show examples`は読み込み順（製品Workspaceでは文書の宣言順）に表を並べ、表ごとの
 `data`・行数・期待数・**Source行**・**rules=<その表が答えるrule ID>**を表示する
 （`TestShellShowsExamplesInSourceOrder`・`TestShellExampleCountsMatchIndependentExpected`・
-`TestShellExamplesListCoveredRules`）。
+`TestShellExamplesListCoveredRules`）。表が1つ以上あるときは末尾に
+`example-total tables=... rows=... expectations=...`を出す（`TestShellExamplesTotal`）。
 
 セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
 （`""`は「空のtextを持つ」、空セルは「値を持たない」）。製品Workspaceの例示表も引用textを
