@@ -45,9 +45,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. 行集合のCSV読取（本ReferenceはJSONのみ）。
-2. 演算子inputの型語彙（number/text/any等）の検査。
-3. Shellの`:load`（追加Sourceの読み込みと再lowering）。
+1. 演算子inputの型語彙（number/text/any等）の検査。
+2. Shellの`:load`（追加Sourceの読み込みと再lowering）。
+3. 行集合CSVのcoverage列（partialの明示）。
 
 ## 何を主張しないか
 
