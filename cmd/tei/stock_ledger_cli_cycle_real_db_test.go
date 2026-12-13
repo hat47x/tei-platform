@@ -37,9 +37,9 @@ import (
 //  4. generate: `target -build` lowers the rules and builds the application.
 //  5. run: the generated binary's `-serve` answers over HTTP from the same DB.
 //  6. change + regenerate: a new rule is authored, `validate` and `view` accept
-//     it, and the regenerated application answers the new rule too. A declared
-//     comparison Operator then adds an at-most rule, whose two values and
-//     answer the screen must carry as well.
+//     it, and the regenerated application answers the new rule too. Two
+//     declared comparison Operators then add an at-most and an at-least rule,
+//     whose two values and answers the screen must carry as well.
 //  7. the Query Source, not just the rules: changing the declared reader SQL
 //     changes the generated reader and the row order the application serves.
 //
@@ -505,6 +505,108 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	atMostServer.stop()
 
+	// The other direction of the same comparison: on hand is at least the
+	// reserved quantity. This is a second declared Operator with its own
+	// implementation selection; the screen must carry both values and the
+	// answer beside the at-most rule's.
+	if err := writeFile(filepath.Join(workspace, "semantic", "stock", "at-least-rules.tei.md"), atLeastRuleDocument); err != nil {
+		t.Fatalf("cannot author the at-least rule: %v", err)
+	}
+	atLeastManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("cannot read the Workspace manifest: %v", err)
+	}
+	if !strings.Contains(string(atLeastManifest), "use: tei.number.at-most") {
+		t.Fatalf("the Workspace manifest does not carry the implementation list this step extends:\n%s", atLeastManifest)
+	}
+	if err := writeFile(manifestPath, string(atLeastManifest)+"  - operator: stock.at_least_reserved\n    use: tei.number.at-least\n"); err != nil {
+		t.Fatalf("cannot select the at-least implementation: %v", err)
+	}
+	atLeastApplication, err := os.ReadFile(applicationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atLeastRegistered := strings.Replace(string(atLeastApplication),
+		"    uses validation stock.stock_item.reserved_at_most_on_hand\n",
+		"    uses validation stock.stock_item.reserved_at_most_on_hand\n    uses validation stock.stock_item.on_hand_at_least_reserved\n", 1)
+	if atLeastRegistered == string(atLeastApplication) {
+		t.Fatal("the Application did not carry the registration point the at-least rule adds to")
+	}
+	if err := writeFile(applicationPath, atLeastRegistered); err != nil {
+		t.Fatalf("cannot register the at-least rule: %v", err)
+	}
+
+	validatedAtLeast := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace)
+	if validatedAtLeast.code != 0 {
+		t.Fatalf("the Workspace with the at-least rule did not validate: code=%d stdout=%s stderr=%s", validatedAtLeast.code, validatedAtLeast.stdout, validatedAtLeast.stderr)
+	}
+	viewAtLeast := runCLIWithEnv(t, cli, nil,
+		"view", "-workspace", workspace,
+		"-application", "stock_ledger",
+		"-pattern", "stock_ledger.warehouse_stock",
+		"-environment", "development",
+		"-input", "warehouse_id=1", "-format", "json",
+	)
+	if viewAtLeast.code != 0 {
+		t.Fatalf("view with the at-least rule failed: code=%d stdout=%s stderr=%s", viewAtLeast.code, viewAtLeast.stdout, viewAtLeast.stderr)
+	}
+	atLeastReport := decodeView(t, viewAtLeast.stdout)
+	// on_hand >= reserved: 120>=20, 0>=-5, and -15>=0 is the counterexample.
+	wantAtLeast := map[string]string{"11": "satisfied", "12": "satisfied", "13": "not-satisfied"}
+	for key, answer := range wantAtLeast {
+		if got := atLeastReport.Result.PerRow[key]["stock.stock_item.on_hand_at_least_reserved"]; got != answer {
+			t.Fatalf("stock item %s on_hand_at_least_reserved=%q, expected %q", key, got, answer)
+		}
+	}
+
+	atLeast := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "at-least"), "example.com/stockcycle",
+		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_non_negative",
+		"stock.stock_item.reserved_at_most_on_hand", "stock.stock_item.on_hand_at_least_reserved")
+	atLeastServer := startGeneratedServer(t, atLeast.binary, dsn)
+	atLeastAnswers := decodeReadAnswers(t, atLeastServer.get(t, "/read?warehouse_id=1"))
+	wantAtLeastAnswers := []map[string]string{
+		{
+			"stock.stock_item.on_hand_non_negative":      "satisfied",
+			"stock.stock_item.reserved_non_negative":     "satisfied",
+			"stock.stock_item.reserved_at_most_on_hand":  "satisfied",
+			"stock.stock_item.on_hand_at_least_reserved": "satisfied",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":      "satisfied",
+			"stock.stock_item.reserved_non_negative":     "not-satisfied",
+			"stock.stock_item.reserved_at_most_on_hand":  "satisfied",
+			"stock.stock_item.on_hand_at_least_reserved": "satisfied",
+		},
+		{
+			"stock.stock_item.on_hand_non_negative":      "not-satisfied",
+			"stock.stock_item.reserved_non_negative":     "satisfied",
+			"stock.stock_item.reserved_at_most_on_hand":  "not-satisfied",
+			"stock.stock_item.on_hand_at_least_reserved": "not-satisfied",
+		},
+	}
+	if !reflect.DeepEqual(atLeastAnswers, wantAtLeastAnswers) {
+		t.Fatalf("the at-least rule's answers are %v, hand-written %v", atLeastAnswers, wantAtLeastAnswers)
+	}
+	atLeastHeaders, atLeastRows := screenTable(t, atLeastServer.get(t, "/?warehouse_id=1"))
+	// The rule columns follow the generation's rule order (sorted by ID):
+	// on_hand_at_least_reserved < on_hand_non_negative < reserved_at_most_on_hand
+	// < reserved_non_negative.
+	if !reflect.DeepEqual(atLeastHeaders, []string{
+		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.on_hand_at_least_reserved", "stock.stock_item.on_hand_non_negative",
+		"stock.stock_item.reserved_at_most_on_hand", "stock.stock_item.reserved_non_negative",
+	}) {
+		t.Fatalf("the at-least screen's columns are %v", atLeastHeaders)
+	}
+	if !reflect.DeepEqual(atLeastRows, [][]string{
+		{"1", "120", "20", "satisfied", "satisfied", "satisfied", "satisfied"},
+		{"2", "0", "-5", "satisfied", "satisfied", "satisfied", "not-satisfied"},
+		{"3", "-15", "0", "not-satisfied", "not-satisfied", "not-satisfied", "satisfied"},
+	}) {
+		t.Fatalf("the at-least screen's rows are %v", atLeastRows)
+	}
+	atLeastServer.stop()
+
 	// The loop's generate stage depends on the Query Source, not only on the
 	// rules: changing one declared Query realization must change the generated
 	// reader and the rows the served application reads.
@@ -634,6 +736,30 @@ rule stock.stock_item.reserved_at_most_on_hand:
 | --- | --- | --- |
 | 20 | 120 | satisfied |
 | 0 | -15 | not-satisfied |
+`
+
+// atLeastRuleDocument is the second declared Operator and the lower-bound
+// comparison the acceptance adds: on hand is at least the reserved quantity.
+const atLeastRuleDocument = `# The on hand quantity is at least the reserved quantity
+
+## Rule
+
+` + "```tei" + `
+namespace stock
+
+operator stock.at_least_reserved:
+  takes value: number
+  takes floor: number
+
+rule stock.stock_item.on_hand_at_least_reserved:
+  stock.stock_item.on_hand is stock.at_least_reserved floor: stock.stock_item.reserved
+` + "```" + `
+
+<!-- tei: example of stock.stock_item -->
+| onHand | reserved | stock.stock_item.on_hand_at_least_reserved |
+| --- | --- | --- |
+| 120 | 20 | satisfied |
+| -15 | 0 | not-satisfied |
 `
 
 // generatedTarget is what a `tei target -build` produced for this run.

@@ -96,6 +96,9 @@ type Rule struct {
 	// LimitAttribute and LimitAttributeType name the typed limit of an at-most Rule.
 	LimitAttribute     string
 	LimitAttributeType string
+	// FloorAttribute and FloorAttributeType name the typed floor of an at-least Rule.
+	FloorAttribute     string
+	FloorAttributeType string
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -251,6 +254,10 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 			selected.LimitAttribute = string(binding.LimitAttribute)
 			selected.LimitAttributeType = string(binding.LimitAttributeType)
 		}
+		if binding := loweredRule.AtLeast; binding != nil {
+			selected.FloorAttribute = string(binding.FloorAttribute)
+			selected.FloorAttributeType = string(binding.FloorAttributeType)
+		}
 		chosen = append(chosen, selected)
 		lowered = append(lowered, loweredRule)
 	}
@@ -306,6 +313,12 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 				return goemit.Rule{}, err
 			}
 			return goemit.Rule{Validation: rule, AttributeType: attributeType, AtMost: binding}, nil
+		case "tei.number.at-least":
+			binding, err := r.atLeastBinding(rule, attributeType)
+			if err != nil {
+				return goemit.Rule{}, err
+			}
+			return goemit.Rule{Validation: rule, AttributeType: attributeType, AtLeast: binding}, nil
 		case "tei.number.non-negative":
 			operator, ok := r.operators[rule.Operator]
 			if !ok {
@@ -367,6 +380,35 @@ func (r Resources) atMostBinding(rule semantic.Validation, attributeType core.Ca
 		Implementation:     r.implementations[rule.Operator],
 		LimitAttribute:     limit,
 		LimitAttributeType: limitType,
+	}, nil
+}
+
+func (r Resources) atLeastBinding(rule semantic.Validation, attributeType core.CanonicalID) (*goemit.AtLeastBinding, error) {
+	operator, ok := r.operators[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+	}
+	floor := assignedAttribute(rule, "floor")
+	if floor == "" {
+		return nil, fmt.Errorf("Rule %s is an at-least rule without a named floor Attribute", rule.ID)
+	}
+	declared, ok := r.types[floor]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s floor %s is not a declared Attribute", rule.ID, floor)
+	}
+	floorType := r.rootType(declared)
+	for _, typ := range []core.CanonicalID{attributeType, floorType} {
+		switch typ {
+		case "std.integer", "std.decimal", "std.money":
+		default:
+			return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for at-least", rule.ID, typ)
+		}
+	}
+	return &goemit.AtLeastBinding{
+		Operator:           operator,
+		Implementation:     r.implementations[rule.Operator],
+		FloorAttribute:     floor,
+		FloorAttributeType: floorType,
 	}, nil
 }
 

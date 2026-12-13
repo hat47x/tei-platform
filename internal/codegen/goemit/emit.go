@@ -66,6 +66,8 @@ type Rule struct {
 	Within *WithinBinding
 	// AtMost supplies the resolved operator and limit type for built-in at-most.
 	AtMost *AtMostBinding
+	// AtLeast supplies the resolved operator and floor type for built-in at-least.
+	AtLeast *AtLeastBinding
 	// NonNegative states that this operator rule's selected implementation is
 	// the built-in tei.number.non-negative: the rule accepts zero. The C
 	// target lowers it as its own kind; the Go target shares the unary numeric
@@ -98,8 +100,8 @@ type File struct {
 // Trace ties one rule to the Go it produced. It is the machine-readable
 // record of the input binding. A positive check receives Attribute as the
 // value of Parameter. A within check receives a reader in Parameter and reads
-// Attribute and WithinHigh by name. An at-most check compares Attribute
-// and AtMostLimit in a single function, with no separate Decision.
+// Attribute and WithinHigh by name. An at-most or at-least check compares
+// Attribute with a second typed Attribute in a single function.
 type Trace struct {
 	Element   core.CanonicalID
 	Attribute core.CanonicalID
@@ -111,6 +113,8 @@ type Trace struct {
 	WithinHigh core.CanonicalID
 	// AtMostLimit names the limit Attribute of a generated at-most rule.
 	AtMostLimit core.CanonicalID
+	// AtLeastFloor names the floor Attribute of a generated at-least rule.
+	AtLeastFloor core.CanonicalID
 }
 
 // String renders the trace as one line.
@@ -209,6 +213,7 @@ func Emit(input Input) Output {
 		names    ruleNames
 		within   *withinRule
 		atMost   *atMostRule
+		atLeast  *atLeastRule
 		presence *presenceRule
 	}
 	var accepted []named
@@ -218,13 +223,14 @@ func Emit(input Input) Output {
 		var names ruleNames
 		var within *withinRule
 		var atMost *atMostRule
+		var atLeast *atLeastRule
 		var presence *presenceRule
 		var ok bool
 		switch {
 		case v.HasConditionalInput():
 			report(CodeUnsupportedKind, v.ID, "semantic validation %s: conditional operator inputs are not supported by Go generation", v.ID)
 			continue
-		case rule.AtMost != nil && (rule.Within != nil || rule.Presence != nil || rule.NonNegative):
+		case rule.AtMost != nil && (rule.AtLeast != nil || rule.Within != nil || rule.Presence != nil || rule.NonNegative):
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: at-most requires an operator rule without other bindings", v.ID)
 			continue
 		case v.Kind == semantic.ValidationOperator && rule.AtMost != nil:
@@ -237,6 +243,20 @@ func Emit(input Input) Output {
 			names, ok = nameRule(string(v.ID), "", "_at_most.go")
 		case rule.AtMost != nil:
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: an at-most binding requires an operator rule", v.ID)
+			continue
+		case rule.AtLeast != nil && (rule.Within != nil || rule.Presence != nil || rule.NonNegative):
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: at-least requires an operator rule without other bindings", v.ID)
+			continue
+		case v.Kind == semantic.ValidationOperator && rule.AtLeast != nil:
+			resolved, err := resolveAtLeastRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			atLeast = &resolved
+			names, ok = nameRule(string(v.ID), "", "_at_least.go")
+		case rule.AtLeast != nil:
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: an at-least binding requires an operator rule", v.ID)
 			continue
 		case rule.NonNegative && (v.Kind != semantic.ValidationOperator || v.Operator == "" || rule.Within != nil || rule.Presence != nil || len(v.Inputs) != 0 || v.Compared != "" || v.GroupBy != "" || v.IfPresent || v.OpenEnded):
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: non-negative requires a single-attribute operator rule without other bindings", v.ID)
@@ -288,7 +308,7 @@ func Emit(input Input) Output {
 		default:
 			names, ok = namePositive(string(v.Attribute))
 		}
-		byReader := within != nil || presence != nil || atMost != nil
+		byReader := within != nil || presence != nil || atMost != nil || atLeast != nil
 		if !ok {
 			if byReader {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: rule ID does not give a Go name", v.ID)
@@ -330,7 +350,7 @@ func Emit(input Input) Output {
 		}
 		owner[names.Decision] = v.ID
 		owner[names.Check] = v.ID
-		accepted = append(accepted, named{rule: rule, names: names, within: within, atMost: atMost, presence: presence})
+		accepted = append(accepted, named{rule: rule, names: names, within: within, atMost: atMost, atLeast: atLeast, presence: presence})
 	}
 	if len(diagnostics) > 0 {
 		return Output{Diagnostics: diagnostics}
@@ -359,6 +379,13 @@ func Emit(input Input) Output {
 				hasInteger = true
 			}
 			content, err = atMostFile(input.PackageName, item.rule, item.names, *item.atMost)
+		} else if item.atLeast != nil {
+			trace.AtLeastFloor = item.atLeast.floor
+			trace.Parameter = "read"
+			if item.rule.AttributeType == integerType || item.rule.AtLeast.FloorAttributeType == integerType {
+				hasInteger = true
+			}
+			content, err = atLeastFile(input.PackageName, item.rule, item.names, *item.atLeast)
 		} else if item.presence != nil {
 			hasPresence = true
 			trace.Parameter = "read"
