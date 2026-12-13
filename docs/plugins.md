@@ -165,7 +165,7 @@ tei self-build \
 
 | コマンド | 何を返すか |
 | --- | --- |
-| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。**書き込みは `-out` で行い、`<workspace>/.tei/plugin-lock.json` を名指す必要があります**（**私は別パスの `-out` が `must name the Workspace lock .tei/plugin-lock.json` で拒否されることを実測しました**）。**`-out` は `-world`・`-environment`・位置引数と併用できません**（**実測: `-out requires -workspace and does not accept -world, -environment or positional arguments`**）。**`-pin-generator go|c` は生成器の実行物をピン留めします**（**`-out` を要し、実測では Linux procfs を要するため Windows では `requires Linux procfs` で拒否**）。 |
+| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。**書き込みは `-out` で行い、`<workspace>/.tei/plugin-lock.json` を名指す必要があります**（**私は別パスの `-out` が `must name the Workspace lock .tei/plugin-lock.json` で拒否されることを実測しました**）。**`-out` は `-world`・`-environment`・位置引数と併用できません**（**実測: `-out requires -workspace and does not accept -world, -environment or positional arguments`**）。**`-pin-generator go\|c` は生成器の実行物をピン留めします**（**`-out` を要し、実測では Linux procfs を要するため Windows では `requires Linux procfs` で拒否**）。 |
 | `plugin-inventory` | **環境の棚卸し**（`rows[]` の `pluginId`・`version`・`declared`・`envSelected`・`resolved`・`runtimeKind`・`roles`・`capabilities`・`reasonCodes`、`resolver.resolved`、`scanState`）。`-plugin` で1件の詳細、`-diagnose` で理由コードを持つ行だけに絞る。 |
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
