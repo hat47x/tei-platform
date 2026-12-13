@@ -164,6 +164,38 @@ func TestStructuredCatalogOutputNames(t *testing.T) {
 	}
 }
 
+func TestCatalogCompositeResultColumns(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		columns []string
+		outputs []string
+		want    string
+		reason  string
+	}{
+		{"direct named composite", []string{"customer_id", "customer name"}, nil, DBCatalogCheckCurrent, "composite result columns"},
+		{"composite takes precedence over OUT wrapper", []string{"customer_id", "customer name"}, []string{"wrapper"}, DBCatalogCheckCurrent, "composite result columns"},
+		{"renamed column", []string{"customer_id", "other_name"}, nil, DBCatalogCheckResultColumnMissing, "customer name"},
+		{"case sensitive", []string{"customer_id", "Customer name"}, nil, DBCatalogCheckResultColumnMissing, "customer name"},
+		{"observed empty composite", []string{}, nil, DBCatalogCheckResultColumnMissing, "customer_id"},
+		{"unknown dynamic record", nil, nil, DBCatalogCheckCurrent, "was not checked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := DBCatalogDeclarationCheck{DeclaredResultColumns: []string{"customer_id", "customer name"}}
+			routine := DBCatalogRoutine{
+				Kind:                   "function",
+				ReturnsRowset:          true,
+				Result:                 "SETOF record",
+				OutputNames:            tc.outputs,
+				CompositeResultColumns: tc.columns,
+			}
+			setDBCatalogDeclarationStatus(&check, routine, realization.DBExecutionFormDatabaseFunction)
+			if check.Status != tc.want || !strings.Contains(strings.Join(check.Reasons, " "), tc.reason) {
+				t.Fatalf("composite output check = %#v, want %s / %s", check, tc.want, tc.reason)
+			}
+		})
+	}
+}
+
 func TestCatalogDeclarationCheckRespectsObservationScope(t *testing.T) {
 	cases := []struct {
 		name   string
