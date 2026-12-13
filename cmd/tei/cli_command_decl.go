@@ -30,6 +30,10 @@ type cliCommandDecl struct {
 	ArgumentDefaults map[string]string
 	RepeatableFlags  []string
 	WriteFlags       []string
+	// EmptyStringGuards names the flags for which an explicit empty string is a
+	// different claim than an omitted flag (a closed value set, an exact selector
+	// or a fingerprint). The runtime guard is derived from this field (C5).
+	EmptyStringGuards []string
 }
 
 // record derives the published record from the declaration. Slices are copied so
@@ -97,7 +101,8 @@ var (
 		Output:        "json",
 		SchemaVersion: "tei.cli.workspace-files/v0",
 		JSONContract:  "enveloped",
-	}
+
+		EmptyStringGuards: []string{"workspace"}}
 
 	settingsSheetsCommandDecl = cliCommandDecl{
 		Name:          "settings-sheets",
@@ -106,7 +111,8 @@ var (
 		Output:        "json; declared settings structure and value owner only, no current value, deployment configuration, or secret",
 		SchemaVersion: "tei.cli.settings-sheets/v0",
 		JSONContract:  "enveloped",
-	}
+
+		EmptyStringGuards: []string{"workspace"}}
 
 	messagesCommandDecl = cliCommandDecl{
 		Name:          "messages",
@@ -115,7 +121,8 @@ var (
 		Output:        "json; declared message structure, source texts and delegated language columns only, no current translation or fallback result",
 		SchemaVersion: "tei.cli.messages/v0",
 		JSONContract:  "enveloped",
-	}
+
+		EmptyStringGuards: []string{"workspace"}}
 )
 
 var (
@@ -157,7 +164,8 @@ var (
 		SchemaVersion:   "tei.cli.run-plan/v0",
 		JSONContract:    "enveloped",
 		RepeatableFlags: []string{"-input", "-operation-input"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"}}
 
 	validateCommandDecl = cliCommandDecl{
 		Name:          "validate",
@@ -179,7 +187,8 @@ var (
 		Output:        "json; one composition per Data the standard derivation carries, with its declarations, its gaps and one next step",
 		SchemaVersion: "tei.cli.recipes/v0",
 		JSONContract:  "enveloped",
-	}
+
+		EmptyStringGuards: []string{"workspace", "application"}}
 
 	externalCandidatesCommandDecl = cliCommandDecl{
 		Name:          "external-candidates",
@@ -189,7 +198,8 @@ var (
 		Output:        "json; saved local Evidence only, no remote path/disclosure authority",
 		SchemaVersion: "tei.cli.external-candidates/v0",
 		JSONContract:  "enveloped",
-	}
+
+		EmptyStringGuards: []string{"expected-evidence-id", "expected-received-digest", "expected-source-revision"}}
 
 	pluginRuntimePlanCommandDecl = cliCommandDecl{
 		Name:          "plugin-runtime-plan",
@@ -198,7 +208,8 @@ var (
 		Output:        "json",
 		SchemaVersion: "tei.cli.plugin-runtime-plan/v0",
 		JSONContract:  "enveloped",
-	}
+
+		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"}}
 
 	pluginPackageAdoptionCommandDecl = cliCommandDecl{
 		Name:            "plugin-package-adoption",
@@ -354,7 +365,8 @@ var (
 		JSONContract:   "enveloped",
 		ArgumentValues: valueSets("inspect"),
 		ArgumentType:   valueTypes("inspect"),
-	}
+
+		EmptyStringGuards: []string{"subject-kind", "subject-id", "workspace", "expected-fingerprint"}}
 
 	inspectRuleDependenciesCommandDecl = cliCommandDecl{
 		Name:           "inspect-rule-dependencies",
@@ -366,7 +378,8 @@ var (
 		JSONContract:   "enveloped",
 		ArgumentValues: valueSets("inspect-rule-dependencies"),
 		ArgumentType:   valueTypes("inspect-rule-dependencies"),
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-fingerprint"}}
 
 	traceCommandDecl = cliCommandDecl{
 		Name:             "trace",
@@ -379,7 +392,8 @@ var (
 		ArgumentValues:   valueSets("trace"),
 		ArgumentType:     valueTypes("trace"),
 		ArgumentDefaults: valueDefaults("trace"),
-	}
+
+		EmptyStringGuards: []string{"workspace", "scope", "subject-kind", "subject-id", "direction", "mode", "expected-fingerprint"}}
 
 	okfBundleCommandDecl = cliCommandDecl{
 		Name:          "okf-bundle",
@@ -390,7 +404,8 @@ var (
 		SchemaVersion: "tei.cli.okf-bundle/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"bundle", "concept"},
-	}
+
+		EmptyStringGuards: []string{"root", "concept", "workspace", "expected-bundle-revision"}}
 
 	sourceIndexCommandDecl = cliCommandDecl{
 		Name:          "source-index",
@@ -401,7 +416,8 @@ var (
 		SchemaVersion: "tei.cli.source-index/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"index", "subject"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id"}}
 
 	knowledgeContextCommandDecl = cliCommandDecl{
 		Name:           "knowledge-context",
@@ -414,7 +430,8 @@ var (
 		Modes:          []string{"context", "disclosure"},
 		ArgumentValues: valueSets("knowledge-context"),
 		ArgumentType:   valueTypes("knowledge-context"),
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "disclose", "expected-data-design-fingerprint", "expected-disclosure-fingerprint"}}
 
 	knowledgeQualifyCommandDecl = cliCommandDecl{
 		Name:          "knowledge-qualify",
@@ -424,7 +441,8 @@ var (
 		SchemaVersion: "tei.cli.knowledge-qualify/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"qualification"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements"}}
 
 	knowledgeReviewPlanCommandDecl = cliCommandDecl{
 		Name:          "knowledge-review-plan",
@@ -435,7 +453,8 @@ var (
 		SchemaVersion: "tei.cli.knowledge-review-plan/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"plan"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "expected-review-plan-fingerprint"}}
 
 	knowledgeReviewHandoffCommandDecl = cliCommandDecl{
 		Name:          "knowledge-review-handoff",
@@ -446,7 +465,8 @@ var (
 		SchemaVersion: "tei.cli.knowledge-review-handoff/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"handoff"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "qualification-requirements", "expected-review-handoff-fingerprint"}}
 
 	knowledgeReviewDiscloseCommandDecl = cliCommandDecl{
 		Name:          "knowledge-review-disclose",
@@ -457,7 +477,8 @@ var (
 		SchemaVersion: "tei.cli.knowledge-review-disclose/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"disclosure"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"}}
 
 	knowledgeDataDesignCandidateReviewCommandDecl = cliCommandDecl{
 		Name:           "knowledge-data-design-candidate-review",
@@ -470,7 +491,8 @@ var (
 		Modes:          []string{"review"},
 		ArgumentValues: valueSets("knowledge-data-design-candidate-review"),
 		ArgumentType:   valueTypes("knowledge-data-design-candidate-review"),
-	}
+
+		EmptyStringGuards: []string{"workspace", "subject-kind", "subject-id", "data-design-candidate-kind", "data-design-candidate-fingerprint", "expected-data-design-fingerprint", "expected-data-design-candidate-evidence-requirement-fingerprint", "expected-data-design-candidate-review-fingerprint"}}
 
 	operationsTimelineCommandDecl = cliCommandDecl{
 		Name:           "operations-timeline",
@@ -512,7 +534,8 @@ var (
 		SchemaVersion: "tei.cli.requirements/v0",
 		JSONContract:  "enveloped",
 		ResultShape:   "array",
-	}
+
+		EmptyStringGuards: []string{"workspace"}}
 
 	pluginLockCommandDecl = cliCommandDecl{
 		Name:           "plugin-lock",
@@ -525,7 +548,8 @@ var (
 		Modes:          []string{"", "environment"},
 		WriteFlags:     []string{"-out"},
 		ArgumentValues: valueSets("plugin-lock"),
-	}
+
+		EmptyStringGuards: []string{"workspace", "environment", "out", "pin-generator"}}
 
 	pluginResolveCommandDecl = cliCommandDecl{
 		Name:          "plugin-resolve",
@@ -536,7 +560,8 @@ var (
 		SchemaVersion: "tei.cli.plugin-resolve/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{"", "unvalidated-candidates"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "environment", "plugin-lock"}}
 
 	pluginInventoryCommandDecl = cliCommandDecl{
 		Name:          "plugin-inventory",
@@ -608,7 +633,8 @@ var (
 		ArgumentValues:  valueSets("adoption-plan"),
 		ArgumentType:    valueTypes("adoption-plan"),
 		RepeatableFlags: []string{"-observed"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "observed", "aspect", "previous", "candidate-set"}}
 )
 
 var (
@@ -653,7 +679,8 @@ var (
 		ArgumentValues:  valueSets("graph"),
 		ArgumentType:    valueTypes("graph"),
 		RepeatableFlags: []string{"-nodes"},
-	}
+
+		EmptyStringGuards: []string{"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"}}
 )
 
 var (
@@ -665,7 +692,8 @@ var (
 		Output:        "json; manuals read as knowledge assets, bidirectional consistency checks, specification candidates, generated scenario proposals and the grounds a generative assistant may answer from; every proposal is a proposal; -governance-workspace adds a second read-only comparison with the regulation governance model (validations and decision tables); the command takes no -world because the manuals are compared with the Workspace's derived meaning",
 		SchemaVersion: "tei.cli.operations-manual/v0",
 		JSONContract:  "enveloped",
-	}
+
+		EmptyStringGuards: []string{"root", "workspace", "governance-workspace"}}
 )
 
 // declaredCommandDecls returns the declarations the catalogue currently builds

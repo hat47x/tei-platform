@@ -235,92 +235,23 @@ func validateNoEmptyStringArguments(fs *flag.FlagSet, command string) error {
 // comparison (-expected-fingerprint and friends). A path or an output target
 // stays out of this list, because "" there already means "not given" and the
 // command reports its own required-argument error.
-var emptyStringGuardedFlags = map[string]map[string]bool{
-	"external-candidates": {
-		"expected-evidence-id": true, "expected-received-digest": true, "expected-source-revision": true,
-	},
-	"inspect": {
-		"subject-kind": true, "subject-id": true, "workspace": true,
-		"expected-fingerprint": true,
-	},
-	"inspect-rule-dependencies": {
-		"workspace": true, "subject-kind": true, "subject-id": true, "expected-fingerprint": true,
-	},
-	"trace": {
-		"workspace": true, "scope": true, "subject-kind": true, "subject-id": true,
-		"direction": true, "mode": true, "expected-fingerprint": true,
-	},
-	"okf-bundle": {
-		"root": true, "concept": true, "workspace": true,
-		"expected-bundle-revision": true,
-	},
-	"operations-manual": {
-		"root": true, "workspace": true, "governance-workspace": true,
-	},
-	"source-index": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-	},
-	"workspace-files": {"workspace": true},
-	"recipes":         {"workspace": true, "application": true},
-	"settings-sheets": {"workspace": true},
-	"messages":        {"workspace": true},
-	"knowledge-context": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"disclose":                         true,
-		"expected-data-design-fingerprint": true,
-		"expected-disclosure-fingerprint":  true,
-	},
-	"knowledge-qualify": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"qualification-requirements": true,
-	},
-	"knowledge-review-plan": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"expected-review-plan-fingerprint": true,
-	},
-	"knowledge-review-handoff": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"qualification-requirements":          true,
-		"expected-review-handoff-fingerprint": true,
-	},
-	"knowledge-review-disclose": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"review-handoff":                      true,
-		"expected-review-handoff-fingerprint": true,
-		"expected-disclosure-fingerprint":     true,
-	},
-	"knowledge-data-design-candidate-review": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"data-design-candidate-kind":                                      true,
-		"data-design-candidate-fingerprint":                               true,
-		"expected-data-design-fingerprint":                                true,
-		"expected-data-design-candidate-evidence-requirement-fingerprint": true,
-		"expected-data-design-candidate-review-fingerprint":               true,
-	},
-	"requirements": {"workspace": true},
-	"adoption-plan": {
-		"workspace": true, "observed": true, "aspect": true, "previous": true,
-		"candidate-set": true,
-	},
-	"graph": {
-		"workspace": true, "figure": true, "layout": true,
-		"width": true, "height": true, "padding": true,
-		"declarations": true,
-		"graph-op":     true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
-		"depth": true, "max-depth": true, "max-paths": true, "nodes": true,
-		"subject-kind": true, "subject-id": true, "scope": true, "diagram": true,
-		"edit": true, "placement": true, "layout-ops": true, "intent": true,
-	},
-	"run-plan": {
-		"workspace": true, "run-plan": true, "input": true,
-		"period-states": true, "period-state-file": true, "run-log": true,
-		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true, "grant-env": true,
-	},
-	"plugin-lock": {"workspace": true, "environment": true, "out": true, "pin-generator": true},
-	"plugin-resolve": {
-		"workspace": true, "environment": true, "plugin-lock": true,
-	},
-	"plugin-runtime-plan": {
-		"workspace": true, "environment": true, "plugin-lock": true,
-	},
+// emptyStringGuardedFlags is derived from the single command declarations
+// (C5): EmptyStringGuards names the flags for which an explicit empty string is
+// a different claim than an omitted flag. A command with no entry accepts "" as
+// "not given" and reports its own required-argument error.
+var emptyStringGuardedFlags = declaredEmptyStringGuardedFlags()
+
+func declaredEmptyStringGuardedFlags() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, declaration := range declaredCommandDecls() {
+		if len(declaration.EmptyStringGuards) == 0 {
+			continue
+		}
+		set := map[string]bool{}
+		for _, flag := range declaration.EmptyStringGuards {
+			set[strings.TrimPrefix(flag, "-")] = true
+		}
+		out[declaration.Name] = set
+	}
+	return out
 }

@@ -153,6 +153,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestCompleteAtTheRoot` / `TestCompleteFollowsAliasesAndSubcommands` / `TestCompleteFlagsAndValues`（cliops） | プロセス内`Complete`がroot・別名/副コマンド・flag・閉じた値を返し、未知prefixを補完しない |
 | `TestInProcessCompletionAgreesWithGeneratedScripts`（cmd/tei） | `cliops.Complete` と静的scriptの候補（root・parent・別名flag・値集合）が一致する |
 | `TestHandWrittenFlagAllowlistMatchesTheDeclaredFlags`（cmd/tei） | shared parserの手書きflag allowlistが宣言されたflag集合と一致する（C5の方向） |
+| `TestEmptyStringGuardsAreDeclaredFlags`（cmd/tei） | 空文字guardが宣言された受理flagに属し、導出表が代表flagをguardする（C5の方向） |
 | `TestCompletionScriptsSuggestSubcommandGrammar` | `model`/`three-element` の副コマンド配下で、その副コマンドのflag・値を提案する（親と取り違えない） |
 | `TestGeneratedCompletionScriptsParse` | 実shellの構文検査（bash/zsh/fishは`-n`、PowerShellはParser）を通す（未インストールはskip） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
@@ -179,7 +180,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱うが、生成scriptは2語まで。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ実行時に導出していない。** MCP参照Adapterは `-command-catalog` 指定時にtool定義の一致を起動時検査するが、tool一覧を台帳から生成する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
-6. **C5の進行。** `declaredCommandDecls()` は53の宣言をすべて返し、`repeatableFlags`（重複拒否の表）は宣言の `RepeatableFlags` から導出する。残る手書きは shared parser の許可flag allowlist と空文字guardの二表で、これらも宣言へ移すのが次のC5作業。
+6. **C5の進行。** `declaredCommandDecls()` は53の宣言をすべて返し、`repeatableFlags`（重複拒否）と `emptyStringGuardedFlags`（空文字guard）は宣言の `RepeatableFlags`・`EmptyStringGuards` から導出する。残る手書きは shared parser の許可flag allowlist（`selectedReadOnlyFlagAllowlist`）と、self-parsed command 用の空文字拒否表 `emptyStringFlagsNotAllowed` で、これも宣言へ移すのが次のC5作業。
 7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（125行）。`DUPLICATE_SEMANTIC_ELEMENT`・`UNVALIDATED_CANDIDATES`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
 8. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
 
