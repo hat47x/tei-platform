@@ -258,11 +258,6 @@ type Report struct {
 	ManualRevision     string              `json:"manualRevision"`
 	Design             DesignFacts         `json:"design"`
 	Governance         *GovernanceFacts    `json:"governance,omitempty"`
-
-	// GovernanceVersionCoverage describes only the two read identities, not
-	// regulation records, clause bindings or runtime observations.
-	GovernanceVersionCoverage semantic.Coverage `json:"governanceVersionCoverage"`
-
 	Reports            []ReportDeclaration `json:"reports,omitempty"`
 	FailureProcedures  []FailureProcedure  `json:"failureProcedures,omitempty"`
 	Checks             []Check             `json:"checks"`
@@ -274,6 +269,10 @@ type Report struct {
 	Diagnostics     []Diagnostic   `json:"diagnostics"`
 	NotEvaluated    []NotEvaluated `json:"notEvaluated"`
 	AuthorityLimits []string       `json:"authorityLimits"`
+
+	// GovernanceVersionCoverage describes only the two read identities, not
+	// regulation records, clause bindings or runtime observations.
+	GovernanceVersionCoverage semantic.Coverage `json:"governanceVersionCoverage"`
 }
 
 // Design is everything the comparison reads from the Workspace, gathered once
