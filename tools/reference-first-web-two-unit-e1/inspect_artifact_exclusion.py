@@ -125,6 +125,11 @@ RUNTIME_EXPECTED = (
     "tei/core/generation",
     "tei/core/identity",
     "tei/internal/composition",
+    # The shared relation-coverage qualifier moved out of internal/driver
+    # (#7154). The API-only profile answers the same header-detail read, so the
+    # driver and its contract-query path link this runtime leaf; the frozen
+    # World profile does not.
+    "tei/internal/coverage",
     # Data-model packages in BOTH the tei_api_only and tei_frozen_world import
     # closures (`go list -deps`). They can show up only as `type:.eq.<pkg>.T`
     # symbols, so whether they are linked depends on the Go version (seen in CI
