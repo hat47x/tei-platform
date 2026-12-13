@@ -2420,6 +2420,35 @@ rule cases.order_line.quantity_positive:
 	}
 }
 
+// A loaded Workspace states only the roles it can name from the product
+// semantics: rule kind, rule-subject and examples. It does not invent the
+// surface key names (data/type/attribute) that the file lowering records.
+func TestLoadWorkspaceRolesAreMinimalByDesign(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	ruleKeys := ""
+	hasSubject, hasExample := false, false
+	for _, binding := range w.Roles {
+		if binding.Role == "data" || binding.Role == "attribute" || binding.Role == "type" {
+			t.Fatalf("loaded Workspace invented role %q for %s", binding.Role, binding.Subject)
+		}
+		if binding.Subject == "cases.order_line.quantity_positive" && binding.Role == "rule" {
+			ruleKeys = strings.Join(binding.Keys, ",")
+		}
+		if binding.Role == "rule-subject" {
+			hasSubject = true
+		}
+		if binding.Role == "example" {
+			hasExample = true
+		}
+	}
+	if ruleKeys != "kind:positive" || !hasSubject || !hasExample {
+		t.Fatalf("roles = %+v", w.Roles)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
