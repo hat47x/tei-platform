@@ -290,6 +290,29 @@ data Middle
 	}
 }
 
+// The reason :show operators prints and the reason :why prints for a rule must
+// be the same classification; two displays must not invent different words.
+func TestShellOperatorReasonMatchesWhyReason(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
+	var operators bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &operators, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	var why bytes.Buffer
+	sh = &Shell{Workspace: w, Out: &why, Rows: Rows{}}
+	if _, err := sh.Execute(":why sales.order_line.quantities_at_most"); err != nil {
+		t.Fatalf("why: %v", err)
+	}
+	const want = "refutes-on-some-rows"
+	if !strings.Contains(operators.String(), "rows-reason "+want) {
+		t.Fatalf("show operators = %s", operators.String())
+	}
+	if !strings.Contains(why.String(), "rows-reason="+want) {
+		t.Fatalf("why = %s", why.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
