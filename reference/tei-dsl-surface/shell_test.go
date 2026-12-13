@@ -305,6 +305,51 @@ func TestShellWhyRefusesAnUnknownRule(t *testing.T) {
 	}
 }
 
+// A digest states which projection it covers: declarations only, roles,
+// examples, or all of them. A role change moves the roles digest and leaves the
+// namespace digest alone.
+func TestShellDigestNamesItsTarget(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	run := func(command string) string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+		if _, err := sh.Execute(command); err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	namespaceBefore := run(":digest namespace")
+	rolesBefore := run(":digest roles")
+	if !strings.Contains(namespaceBefore, "target=namespace") || !strings.Contains(rolesBefore, "target=roles") {
+		t.Fatalf("namespace=%q roles=%q", namespaceBefore, rolesBefore)
+	}
+	if namespaceBefore == rolesBefore {
+		t.Fatalf("namespace and roles digest are identical: %q", namespaceBefore)
+	}
+
+	w.Roles = append(w.Roles, RoleBinding{Subject: "sales.order_line", Role: RoleData, Keys: []string{"attribute"}})
+	namespaceAfter := run(":digest namespace")
+	rolesAfter := run(":digest roles")
+	if namespaceAfter != namespaceBefore {
+		t.Fatalf("namespace digest moved after a role change: %q -> %q", namespaceBefore, namespaceAfter)
+	}
+	if rolesAfter == rolesBefore {
+		t.Fatalf("roles digest did not move after a role change: %q", rolesAfter)
+	}
+	if !strings.Contains(run(":digest all"), "target=all") {
+		t.Fatalf("all target missing")
+	}
+}
+
+func TestShellDigestRefusesAnUnknownTarget(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":digest everything"); err == nil {
+		t.Fatalf("err = nil")
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
