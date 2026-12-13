@@ -565,7 +565,26 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			}
 			fmt.Fprintf(s.Out, "data %s symbol=%s attributes=%s\n", data.ID, data.Symbol, strings.Join(attrs, ","))
 			for _, attr := range data.Attributes {
-				fmt.Fprintf(s.Out, "attribute %s type=%s chain=%s\n", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
+				line := fmt.Sprintf("attribute %s type=%s chain=%s", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
+				if attr.Description != "" {
+					line += " description=" + fmt.Sprintf("%q", attr.Description)
+				}
+				if attr.Display != "" {
+					line += " display=" + fmt.Sprintf("%q", attr.Display)
+				}
+				if attr.Value != nil {
+					line += " value=" + fmt.Sprintf("%q", *attr.Value)
+				}
+				if attr.MaxLength != nil {
+					line += fmt.Sprintf(" max-length=%d", *attr.MaxLength)
+				}
+				if attr.Immutable {
+					line += " immutable=true"
+				}
+				if attr.Role != "" {
+					line += " role=" + attr.Role
+				}
+				fmt.Fprintln(s.Out, line)
 			}
 			for _, rel := range data.Relations {
 				keys := make([]string, 0, len(rel.Keys))
