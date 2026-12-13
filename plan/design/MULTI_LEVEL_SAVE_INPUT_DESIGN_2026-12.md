@@ -104,22 +104,9 @@
 - 独立Expected: 同一集合を物理順だけ変えて保存し直してもdigestは同一、行の追加・削除・属性変更ではdigestが変化する。キー未宣言の拒否も独立に固定する。
 - 未検証: 格納型差（bigint/numeric）によるdigest変動は未検証。これは #1127 のD2調査材料として残す。
 
-### 親行ロックによる直列化（2026-12-13・#8362）
+### stale digest の観測範囲（2026-12-14・#8364 D5）
 
-`save_collection` の digest 照合→DELETE→INSERT は、**親行を `SELECT ... FOR UPDATE` で排他ロックしてから**行う。同じ親キーに対する2つの書込みはこの行ロックで直列化され、後から入った書込みは置換後の集合を読んで digest 不一致となり、宣言された `conflict` を業務の答えとして返す。先行書込みが成功した後も同じ digest を述べた2つ目が `saved` を返すことはない。
+stale digest の実観測は二つを区別する。
 
-- PostgreSQL と MySQL(InnoDB) の dialect が親行ロック文を提供する。ロック文は adapter が型で確認する optional capability であり、無い dialect を「直列化済み」とみなさない。
-- SQLite は行ロックを持たない。この adapter では親行ロックを省略し、SQLite の書き込みロックに依存する。したがって **SQLite では digest 照合と置換の原子性をこの adapter が保証しない**（実PostgreSQLの並行Expectedで検証する対象はこの経路）。
-- 並行Expectedは `TEI_CONCURRENT_PG_DSN` と明示確認の下だけ実行し、未設定なら SKIP。2 writer が同一 digest を述べ、`saved` 1件・`conflict` 1件、独立接続で最終集合がどちらか一方の置換と一致することを確かめる。
-
-### 明細入力の契約検証と数値輸送（2026-12-13・#8363）
-
-`save_collection` の明細行は `map[string]any` を輸送形式とするが、adapter は**無検証にSQLへ渡さない**。書込み前に次を理由付きで拒否する。
-
-- mappingが宣言していない属性（黙って無視しない）。
-- 親キーと異なる値を明細行が述べた場合（呼び手の値を黙って親キーで上書きしない）。
-- required属性の欠落、required属性へのnull。
-- storage型に合わない値（`int64`・`varchar`・`boolean`・`date`・`datetime-tz`・`decimal` の基本検査）。
-- Optional属性は欠落またはnullを許す。親キーの省略は許し、adapterが親キーを補う（一致する値の再述も許す）。
-
-**数値精度の扱い（決定ではなく現状の記録）**: JSON経由の数値はJS Number（float64）になり、int64の全範囲を正確に運べない。renderer/consumerが識別子をJSON数値で送る場合、2^53を超える値の精度は輸送時点で失われ得る。adapterは整数値として表せるfloat64を受け入れるが、失われた精度を復元しない。正式な輸送方針（識別子を文字列に固定するか、数値を10進文字列で運ぶか）は #1127 のD2/輸送設計の判断材料として残し、本Issueでは契約検証の境界を固定するに留める。単行adapter（create/update）の入力経路は本Issueの対象外（共通化の要否は別途評価）。
+- **生成画面の実ブラウザ観測**（`reference/model-driven-pattern/verification/case19_screen_command_browser_test.go`、`tei-effect-fence-postgres-ci`）: 実Chromium＋実PostgreSQLで、第2のwriterが明細集合を変更した後の送信が宣言された `conflict` を返し、独立第2接続で明細行数とreceiptが変わらないことを観測する。これは生成画面のフォームの観測であり、Studio の renderer ではない。
+- **Studio renderer の実ブラウザ観測（引き続き NOT RUN）**: `cmd/tei-studio/assets/main.js` を実ブラウザで駆動し、snapshot固定・世代破棄・conflict表示をDOMで測る Harness は別途必要。sandbox Node 試験（`digest-snapshot.test.mjs`）はあるが、実ブラウザでの代替とはしない。F3（#8362）の原子化統合後に、Studio renderer 側の実測を追加する。
