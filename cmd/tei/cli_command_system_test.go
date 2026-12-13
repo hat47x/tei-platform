@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -105,6 +108,14 @@ func TestCommandSystemTypedOutputMatchesDiscovery(t *testing.T) {
 			!sameStringSlice(entry.OptionalFlags, record.OptionalFlags) {
 			t.Errorf("%q flags differ: system=%v/%v discovery=%v/%v", name,
 				entry.RequiredFlags, entry.OptionalFlags, record.RequiredFlags, record.OptionalFlags)
+		}
+		if entry.ResultShape != record.ResultShape || !sameStringSlice(entry.Modes, record.Modes) ||
+			!reflect.DeepEqual(entry.ArgumentValues, record.ArgumentValues) ||
+			!reflect.DeepEqual(entry.ArgumentType, record.ArgumentType) ||
+			!reflect.DeepEqual(entry.ArgumentDefaults, record.ArgumentDefaults) ||
+			!sameStringSlice(entry.RepeatableFlags, record.RepeatableFlags) ||
+			!sameStringSlice(entry.WriteFlags, record.WriteFlags) {
+			t.Errorf("%q typed surface differs: system=%+v discovery=%+v", name, entry, record)
 		}
 	}
 	for name, entry := range entries {
@@ -257,21 +268,69 @@ func TestCompletionScriptsComeFromTheCatalogue(t *testing.T) {
 	}
 }
 
-// TestBashCompletionScriptParses runs `bash -n` when bash exists. The script is
-// the one a user sources, so a syntax error is a product defect, not a style
-// issue. The test skips where bash is not installed (for example a Windows CI
-// runner without Git Bash).
-func TestBashCompletionScriptParses(t *testing.T) {
-	bash, err := exec.LookPath("bash")
+// TestGeneratedCompletionScriptsParse runs each available shell's syntax
+// checker on the generated script. A script a user sources with a syntax error
+// is a product defect, not a style issue. Shells that are not installed skip.
+func TestGeneratedCompletionScriptsParse(t *testing.T) {
+	t.Run("bash", func(t *testing.T) {
+		checkShellSyntax(t, "bash", "-n")
+	})
+	t.Run("zsh", func(t *testing.T) {
+		checkShellSyntax(t, "zsh", "-n")
+	})
+	t.Run("fish", func(t *testing.T) {
+		checkShellSyntax(t, "fish", "-n")
+	})
+	t.Run("powershell", func(t *testing.T) {
+		interp, err := exec.LookPath("powershell")
+		if err != nil {
+			interp, err = exec.LookPath("pwsh")
+		}
+		if err != nil {
+			t.Skip("neither powershell nor pwsh is installed")
+		}
+		script, err := completionScript("powershell")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		completionPath := filepath.Join(dir, "tei-completion.ps1")
+		if err := os.WriteFile(completionPath, []byte(script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		checkerPath := filepath.Join(dir, "check.ps1")
+		checker := "param($CompletionPath)\n" +
+			"$errors = $null\n$tokens = $null\n" +
+			"[System.Management.Automation.Language.Parser]::ParseFile($CompletionPath, [ref]$tokens, [ref]$errors) | Out-Null\n" +
+			"if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }\n"
+		if err := os.WriteFile(checkerPath, []byte(checker), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(interp, "-NoProfile", "-File", checkerPath, completionPath).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s rejected the completion script: %v\n%s", interp, err, out)
+		}
+	})
+}
+
+// checkShellSyntax asks the shell to parse the generated completion script
+// without executing it. The script is fed on standard input rather than by a
+// path: on Windows the `bash` that LookPath finds can be a WSL bash that cannot
+// open a Windows temporary path.
+func checkShellSyntax(t *testing.T, shell, syntaxFlag string) {
+	t.Helper()
+	interp, err := exec.LookPath(shell)
 	if err != nil {
-		t.Skip("bash is not installed")
+		t.Skipf("%s is not installed", shell)
 	}
-	script, err := completionScript("bash")
+	script, err := completionScript(shell)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(bash, "-n", "-c", script).CombinedOutput(); err != nil {
-		t.Fatalf("bash -n rejected the script: %v\n%s", err, out)
+	cmd := exec.Command(interp, syntaxFlag)
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s %s rejected the script: %v\n%s", shell, syntaxFlag, err, out)
 	}
 }
 
@@ -385,6 +444,49 @@ func TestCompletionScriptsSuggestFlagsFromTheCatalogue(t *testing.T) {
 			if !strings.Contains(powershell, "'"+command+"' { $flags += @(") ||
 				!strings.Contains(powershell, "'"+token+"'") {
 				t.Errorf("PowerShell completion does not suggest %s for %q", token, command)
+			}
+		}
+	}
+}
+
+// TestCompletionScriptsSuggestClosedValues checks the value half of completion:
+// when the previous word is a flag with an advertised closed value set, the
+// script must offer exactly those values for that command.
+func TestCompletionScriptsSuggestClosedValues(t *testing.T) {
+	values := map[string]map[string][]string{}
+	for _, entry := range commandSystemCatalog().Commands {
+		if entry.Advertised && len(entry.ArgumentValues) > 0 {
+			values[entry.Name] = entry.ArgumentValues
+		}
+	}
+	if len(values) == 0 {
+		t.Fatal("no advertised command carries argumentValues; the check would be vacuous")
+	}
+	for command, flagSets := range values {
+		bash := bashCompletion(completionWords())
+		zsh := zshCompletion(completionWords())
+		fish := fishCompletion(completionWords())
+		powershell := powershellCompletion(completionWords())
+		for flag, set := range flagSets {
+			bashLine := "            " + command + ":-" + flag + ") COMPREPLY=("
+			if !lineHasAllTokens(bash, bashLine, set) {
+				t.Errorf("bash does not associate %v with %s -%s", set, command, flag)
+			}
+			zshLine := "            " + command + ":-" + flag + ") values=("
+			if !lineHasAllTokens(zsh, zshLine, set) {
+				t.Errorf("zsh does not associate %v with %s -%s", set, command, flag)
+			}
+			joined := completionWordsList(set)
+			if !strings.Contains(fish, "\"__fish_seen_subcommand_from "+command+"; and __fish_prev_arg_in -"+flag+"\" -a \""+joined+"\"") {
+				t.Errorf("fish does not associate %v with %s -%s", set, command, flag)
+			}
+			if !strings.Contains(powershell, "'"+command+":-"+flag+"' { $values = @(") {
+				t.Errorf("PowerShell does not associate values with %s -%s", command, flag)
+			}
+			for _, value := range set {
+				if !strings.Contains(powershell, "'"+value+"'") {
+					t.Errorf("PowerShell omits value %q for %s -%s", value, command, flag)
+				}
 			}
 		}
 	}

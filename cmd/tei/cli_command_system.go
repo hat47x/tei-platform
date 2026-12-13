@@ -236,28 +236,42 @@ func splitSubcommandName(rest string) (object, verb string) {
 
 // cliCommandSystemSubcommand is one nested command of a parent command word.
 type cliCommandSystemSubcommand struct {
-	Name          string   `json:"name"`
-	Namespace     string   `json:"namespace"`
-	Object        string   `json:"object,omitempty"`
-	Verb          string   `json:"verb,omitempty"`
-	RequiredFlags []string `json:"requiredFlags,omitempty"`
-	OptionalFlags []string `json:"optionalFlags,omitempty"`
-	SchemaVersion string   `json:"schemaVersion,omitempty"`
+	Name             string              `json:"name"`
+	Namespace        string              `json:"namespace"`
+	Object           string              `json:"object,omitempty"`
+	Verb             string              `json:"verb,omitempty"`
+	RequiredFlags    []string            `json:"requiredFlags,omitempty"`
+	OptionalFlags    []string            `json:"optionalFlags,omitempty"`
+	SchemaVersion    string              `json:"schemaVersion,omitempty"`
+	ResultShape      string              `json:"resultShape,omitempty"`
+	Modes            []string            `json:"modes,omitempty"`
+	ArgumentValues   map[string][]string `json:"argumentValues,omitempty"`
+	ArgumentType     map[string]string   `json:"argumentType,omitempty"`
+	ArgumentDefaults map[string]string   `json:"argumentDefaults,omitempty"`
+	RepeatableFlags  []string            `json:"repeatableFlags,omitempty"`
+	WriteFlags       []string            `json:"writeFlags,omitempty"`
 }
 
 // cliCommandSystemEntry is one top-level command word.
 type cliCommandSystemEntry struct {
-	Name          string                       `json:"name"`
-	Namespace     string                       `json:"namespace"`
-	Object        string                       `json:"object,omitempty"`
-	Verb          string                       `json:"verb,omitempty"`
-	Advertised    bool                         `json:"advertised"`
-	Effect        string                       `json:"effect,omitempty"`
-	JSONContract  string                       `json:"jsonContract,omitempty"`
-	SchemaVersion string                       `json:"schemaVersion,omitempty"`
-	RequiredFlags []string                     `json:"requiredFlags,omitempty"`
-	OptionalFlags []string                     `json:"optionalFlags,omitempty"`
-	Subcommands   []cliCommandSystemSubcommand `json:"subcommands,omitempty"`
+	Name             string                       `json:"name"`
+	Namespace        string                       `json:"namespace"`
+	Object           string                       `json:"object,omitempty"`
+	Verb             string                       `json:"verb,omitempty"`
+	Advertised       bool                         `json:"advertised"`
+	Effect           string                       `json:"effect,omitempty"`
+	JSONContract     string                       `json:"jsonContract,omitempty"`
+	SchemaVersion    string                       `json:"schemaVersion,omitempty"`
+	RequiredFlags    []string                     `json:"requiredFlags,omitempty"`
+	OptionalFlags    []string                     `json:"optionalFlags,omitempty"`
+	ResultShape      string                       `json:"resultShape,omitempty"`
+	Modes            []string                     `json:"modes,omitempty"`
+	ArgumentValues   map[string][]string          `json:"argumentValues,omitempty"`
+	ArgumentType     map[string]string            `json:"argumentType,omitempty"`
+	ArgumentDefaults map[string]string            `json:"argumentDefaults,omitempty"`
+	RepeatableFlags  []string                     `json:"repeatableFlags,omitempty"`
+	WriteFlags       []string                     `json:"writeFlags,omitempty"`
+	Subcommands      []cliCommandSystemSubcommand `json:"subcommands,omitempty"`
 }
 
 // cliExitCodeRule is one row of the single table that maps a failure code to a
@@ -387,6 +401,13 @@ func commandSystemCatalog() cliCommandSystem {
 			entry.SchemaVersion = record.SchemaVersion
 			entry.RequiredFlags = append([]string(nil), record.RequiredFlags...)
 			entry.OptionalFlags = append([]string(nil), record.OptionalFlags...)
+			entry.ResultShape = record.ResultShape
+			entry.Modes = append([]string(nil), record.Modes...)
+			entry.ArgumentValues = cloneStringSetMap(record.ArgumentValues)
+			entry.ArgumentType = cloneStringMap(record.ArgumentType)
+			entry.ArgumentDefaults = cloneStringMap(record.ArgumentDefaults)
+			entry.RepeatableFlags = append([]string(nil), record.RepeatableFlags...)
+			entry.WriteFlags = append([]string(nil), record.WriteFlags...)
 		}
 		entry.Subcommands = commandSystemSubcommands(name, records)
 		entries = append(entries, entry)
@@ -443,6 +464,13 @@ func commandSystemSubcommands(parent string, records map[string]cliCommandRecord
 			sub.RequiredFlags = append([]string(nil), record.RequiredFlags...)
 			sub.OptionalFlags = append([]string(nil), record.OptionalFlags...)
 			sub.SchemaVersion = record.SchemaVersion
+			sub.ResultShape = record.ResultShape
+			sub.Modes = append([]string(nil), record.Modes...)
+			sub.ArgumentValues = cloneStringSetMap(record.ArgumentValues)
+			sub.ArgumentType = cloneStringMap(record.ArgumentType)
+			sub.ArgumentDefaults = cloneStringMap(record.ArgumentDefaults)
+			sub.RepeatableFlags = append([]string(nil), record.RepeatableFlags...)
+			sub.WriteFlags = append([]string(nil), record.WriteFlags...)
 			out = append(out, sub)
 		}
 		return out
@@ -474,6 +502,9 @@ type completionCandidates struct {
 	Commands    []string
 	Subcommands map[string][]string
 	Flags       map[string][]string
+	// Values maps a command word to its closed flag value sets: flag name
+	// (without the leading dash) -> advertised values.
+	Values map[string]map[string][]string
 }
 
 func completionWords() completionCandidates {
@@ -482,6 +513,7 @@ func completionWords() completionCandidates {
 	catalog := commandSystemCatalog()
 	subcommands := map[string][]string{}
 	flags := map[string][]string{}
+	values := map[string]map[string][]string{}
 	for _, entry := range catalog.Commands {
 		if len(entry.Subcommands) > 0 {
 			names := make([]string, 0, len(entry.Subcommands))
@@ -504,8 +536,11 @@ func completionWords() completionCandidates {
 		if len(tokens) > 0 {
 			flags[entry.Name] = tokens
 		}
+		if len(entry.ArgumentValues) > 0 {
+			values[entry.Name] = cloneStringSetMap(entry.ArgumentValues)
+		}
 	}
-	return completionCandidates{Commands: commands, Subcommands: subcommands, Flags: flags}
+	return completionCandidates{Commands: commands, Subcommands: subcommands, Flags: flags, Values: values}
 }
 
 // completionScript returns the completion script for one shell.
@@ -559,6 +594,16 @@ func bashCompletion(words completionCandidates) string {
 	out.WriteString("        COMPREPLY=( $(compgen -W \"-h -help $flags\" -- \"$cur\") )\n")
 	out.WriteString("        return 0\n")
 	out.WriteString("    fi\n")
+	out.WriteString("    if [[ \"$prev\" == -* ]]; then\n")
+	out.WriteString("        case \"${COMP_WORDS[1]}:$prev\" in\n")
+	for _, command := range sortedValueCommands(words.Values) {
+		for _, flag := range sortedValueFlags(words.Values[command]) {
+			fmt.Fprintf(&out, "            %s:-%s) COMPREPLY=( $(compgen -W \"%s\" -- \"$cur\") ); return 0;;\n",
+				command, flag, completionWordsList(words.Values[command][flag]))
+		}
+	}
+	out.WriteString("        esac\n")
+	out.WriteString("    fi\n")
 	out.WriteString("    COMPREPLY=()\n")
 	out.WriteString("}\n")
 	out.WriteString("complete -F _tei_complete tei\n")
@@ -598,6 +643,21 @@ func zshCompletion(words completionCandidates) string {
 	out.WriteString("        _describe 'flag' flags\n")
 	out.WriteString("        return\n")
 	out.WriteString("    fi\n")
+	out.WriteString("    if [[ \"${words[CURRENT-1]}\" == -* ]]; then\n")
+	out.WriteString("        local -a values\n")
+	out.WriteString("        case \"${words[2]}:${words[CURRENT-1]}\" in\n")
+	for _, command := range sortedValueCommands(words.Values) {
+		for _, flag := range sortedValueFlags(words.Values[command]) {
+			fmt.Fprintf(&out, "            %s:-%s) values=(%s);;\n", command, flag,
+				completionWordsList(words.Values[command][flag]))
+		}
+	}
+	out.WriteString("        esac\n")
+	out.WriteString("        if (( ${#values} > 0 )); then\n")
+	out.WriteString("            _describe 'value' values\n")
+	out.WriteString("            return\n")
+	out.WriteString("        fi\n")
+	out.WriteString("    fi\n")
 	out.WriteString("    _arguments '*: :_files'\n")
 	out.WriteString("}\n")
 	out.WriteString("_tei \"$@\"\n")
@@ -620,6 +680,12 @@ func fishCompletion(words completionCandidates) string {
 	for _, command := range sortedFlagCommands(words.Flags) {
 		for _, flag := range words.Flags[command] {
 			fmt.Fprintf(&out, "complete -c tei -f -n \"__fish_seen_subcommand_from %s\" -a \"%s\"\n", command, flag)
+		}
+	}
+	for _, command := range sortedValueCommands(words.Values) {
+		for _, flag := range sortedValueFlags(words.Values[command]) {
+			fmt.Fprintf(&out, "complete -c tei -f -n \"__fish_seen_subcommand_from %s; and __fish_prev_arg_in -%s\" -a \"%s\"\n",
+				command, flag, completionWordsList(words.Values[command][flag]))
 		}
 	}
 	return out.String()
@@ -645,6 +711,24 @@ func powershellCompletion(words completionCandidates) string {
 	out.WriteString("            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
 	out.WriteString("        }\n")
 	out.WriteString("        return\n")
+	out.WriteString("    }\n")
+	out.WriteString("    if ($tokens.Count -gt 2) {\n")
+	out.WriteString("        $prev = $tokens[-2]\n")
+	out.WriteString("        $values = @()\n")
+	out.WriteString("        switch ($tokens[1] + ':' + $prev) {\n")
+	for _, command := range sortedValueCommands(words.Values) {
+		for _, flag := range sortedValueFlags(words.Values[command]) {
+			fmt.Fprintf(&out, "            '%s:-%s' { $values = @(%s) }\n", command, flag,
+				powershellStringList(words.Values[command][flag]))
+		}
+	}
+	out.WriteString("        }\n")
+	out.WriteString("        if ($values.Count -gt 0) {\n")
+	out.WriteString("            $values | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+	out.WriteString("                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+	out.WriteString("            }\n")
+	out.WriteString("            return\n")
+	out.WriteString("        }\n")
 	out.WriteString("    }\n")
 	out.WriteString("    $candidates = @(\n")
 	for _, command := range words.Commands {
@@ -674,6 +758,24 @@ func powershellCompletion(words completionCandidates) string {
 func sortedFlagCommands(flags map[string][]string) []string {
 	keys := make([]string, 0, len(flags))
 	for key := range flags {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedValueCommands(values map[string]map[string][]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedValueFlags(values map[string][]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
