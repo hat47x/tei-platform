@@ -262,6 +262,34 @@ type Middle from std.boolean
 	}
 }
 
+// Data are listed in declaration order, like Type. The order is part of what
+// the source says.
+func TestShellShowsDataInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Zebra
+  attribute z std.text
+data Alpha
+  attribute a std.text
+data Middle
+  attribute m std.text
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "data sales.zebra")
+	alpha := strings.Index(text, "data sales.alpha")
+	middle := strings.Index(text, "data sales.middle")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(zebra < alpha && alpha < middle) {
+		t.Fatalf("data order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
