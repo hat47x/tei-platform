@@ -86,6 +86,9 @@ type targetResult struct {
 	Workspace string `json:"workspace"`
 	// Rules lists the rules that were lowered.
 	Rules []targetRuleResult `json:"rules"`
+	// SkippedRules lists the rules the default selection did not lower, with
+	// the generator's reason. It is absent when -rule named every rule.
+	SkippedRules []targetSkippedRule `json:"skippedRules,omitempty"`
 	// Files lists what was written, with the digest of each.
 	Files []record.ManifestFile `json:"files"`
 	// InputRecordDigest names the input record written beside the output.
@@ -117,6 +120,12 @@ type targetRuleResult struct {
 	Attribute string `json:"attribute"`
 	Type      string `json:"type"`
 	File      string `json:"file"`
+}
+
+// targetSkippedRule is one rule the default selection did not lower.
+type targetSkippedRule struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
 }
 
 // targetDiffResult is the change from the previously published generation.
@@ -270,6 +279,20 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			Type:      rule.AttributeType,
 			File:      rule.File,
 		})
+	}
+	for _, skipped := range app.Skipped {
+		result.SkippedRules = append(result.SkippedRules, targetSkippedRule{
+			ID:     skipped.ID,
+			Reason: skipped.Reason,
+		})
+	}
+	if len(result.SkippedRules) != 0 {
+		// The default selection takes every rule the generator can realize and
+		// reports the rest: a caller that omitted -rule can see which rules its
+		// application does not carry instead of inferring it from the rule list.
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"%d rule(s) were not lowered because the Go application target does not lower them; see skippedRules",
+			len(result.SkippedRules)))
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
 }
