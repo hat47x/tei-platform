@@ -203,6 +203,28 @@ func TestShellShowsOperatorRowsReason(t *testing.T) {
 	}
 }
 
+func TestShellRowsAbsentListsEachRow(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows-absent sales.order_line"); err != nil {
+		t.Fatalf("rows-absent: %v", err)
+	}
+	if !strings.Contains(out.String(), "row 3 absent=sales.order_line.unit_price") {
+		t.Fatalf("absent row missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "row 1 absent=") {
+		t.Fatalf("empty absent row missing:\n%s", out.String())
+	}
+	if _, err := sh.Execute(":rows-absent sales.nothing"); err == nil {
+		t.Fatalf("unknown data accepted")
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
