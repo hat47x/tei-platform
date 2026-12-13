@@ -51,17 +51,17 @@ func TestEmptyStringGuardsAreDeclaredFlags(t *testing.T) {
 	}
 }
 
-// TestHandWrittenFlagAllowlistMatchesTheDeclaredFlags is the C5 direction
-// check: for commands that parse the shared FlagSet, the hand-written allowlist
-// must be exactly the flag set `tei commands` publishes (required + optional).
-// A difference would mean the declaration and the parser disagree about what a
-// command accepts.
+// TestSelectedFlagsComeFromDeclarations is the C5 direction check: the runtime
+// allowlist is derived from each declaration's AcceptedFlags, and for commands
+// that parse the shared FlagSet it must be exactly the flag set `tei commands`
+// publishes (required + optional). A difference would mean the declaration and
+// the published record disagree about what a command accepts.
 //
 // Commands that parse their own FlagSet are excluded: they have no allowlist
 // entry because the shared allowlist is not their grammar (selfParsedFlagNames
 // names them). C5's remaining work is to declare their grammar in the same
 // record and derive the parser from it.
-func TestHandWrittenFlagAllowlistMatchesTheDeclaredFlags(t *testing.T) {
+func TestSelectedFlagsComeFromDeclarations(t *testing.T) {
 	records := map[string]cliCommandRecord{}
 	for _, record := range commandCatalog().Commands {
 		records[record.Name] = record
