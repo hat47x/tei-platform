@@ -304,7 +304,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 		}
 	}
 	if reading.Why != "" {
-		reading.Why += "; this page does not claim the rows are current or that anyone accepted the answers"
+		reading.Why += "; this page does not claim the list is complete, that the rows are current, or that anyone accepted the answers"
 	}
 	return reading, nil
 }
