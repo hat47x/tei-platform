@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:rows-absent`の未読列（column未返却）との区別表示。
-2. `:show namespace`の出力型テスト。
-3. `:show mappings`の未宣言alias拒否テスト。
+2. `:show mappings`の未宣言alias拒否テスト。
+3. `:digest`の対象別出力テスト（namespace/roles/examples/rows/all/session）。
 
 ## 何を主張しないか
 
