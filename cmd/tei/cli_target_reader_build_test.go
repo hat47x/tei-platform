@@ -77,6 +77,37 @@ func TestTargetBuildsAtLeastWithDeclaredReader(t *testing.T) {
 
 // A distributed CLI must not depend on the source checkout or on another
 // project's go.mod/go.sum two directories above its working directory.
+func TestTargetBuildsPresenceWithDeclaredReader(t *testing.T) {
+	root := t.TempDir()
+	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+	addAuthoringManifestSections(t, filepath.Join(root, "tei.workspace.yaml"),
+		"implementations:\n  - operator: sales.is_present\n    use: tei.presence.is-present\n")
+	const rule = "sales.order_line.unit_price_present"
+	const doc = "```tei\nnamespace sales\n\n" +
+		"operator sales.is_present:\n  takes value: presence\n\n" +
+		"rule " + rule + ":\n" +
+		"  sales.order_line.unit_price is sales.is_present\n```\n"
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "presence.tei.md"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	cmd := exec.Command(sharedCLIBinary(t), "target", "-workspace", root, "-out", dest,
+		"-rule", rule, "-reader", declarationReaderID, "-module", "example.com/presence-reader", "-build", "-no-checkout")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	var envelope targetEnvelope
+	if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK ||
+		envelope.Result.Reader != declarationReaderID || envelope.Result.BinaryPath != "target-app" {
+		t.Fatalf("unexpected target result: %s (%v)", output, err)
+	}
+	const columns = `var screenAttributes = []string{"sales.order_line.unit_price"}`
+	if app := readGenerationFile(t, dest, "app.go"); !strings.Contains(string(app), columns) {
+		t.Fatalf("generated screen does not declare columns %s", columns)
+	}
+}
+
 func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 	workspace, err := filepath.Abs(filepath.Join("..", "..", "reference", "workspace"))
 	if err != nil {

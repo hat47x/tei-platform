@@ -35,7 +35,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		if !ok {
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
-		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != ""})
+		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != "", Presence: rule.Presence})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Rule.ID < entries[j].Rule.ID })
 	var b bytes.Buffer
@@ -217,6 +217,8 @@ func readRecord(input io.Reader) (record, error) {
 			fmt.Fprintf(&b, "readAtMost(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.LimitAttributeType, e.Rule.LimitAttribute, e.Check)
 		} else if e.Rule.FloorAttribute != "" {
 			fmt.Fprintf(&b, "readAtLeast(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.FloorAttributeType, e.Rule.FloorAttribute, e.Check)
+		} else if e.Presence {
+			fmt.Fprintf(&b, "readPresence(%q, row, %s)\n", e.Rule.Attribute, e.Check)
 		} else if e.Within {
 			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
 		} else {
@@ -422,6 +424,30 @@ func readWithin(valueType, highType, highAttribute string, row record, check fun
 }
 `)
 	}
+	if hasPresence(entries) {
+		b.WriteString(`
+// readPresence reports whether the attribute was read and holds a value.
+// A missing key was never fetched; a nil value was read and holds null.
+func readPresence(attribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) string {
+	read := func(name string) (PresenceReading, error) {
+		value, fetched := row[name]
+		switch {
+		case !fetched:
+			return PresenceReading{State: "not-fetched"}, nil
+		case value == nil:
+			return PresenceReading{State: "null"}, nil
+		default:
+			return PresenceReading{State: "present"}, nil
+		}
+	}
+	result, _, err := check(read)
+	if err != nil {
+		return "error:" + err.Error()
+	}
+	return string(result)
+}
+`)
+	}
 	return format.Source([]byte(b.String()))
 }
 
@@ -437,6 +463,15 @@ func hasAtMost(entries []callerEntry) bool {
 func hasAtLeast(entries []callerEntry) bool {
 	for _, entry := range entries {
 		if entry.Rule.FloorAttribute != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPresence(entries []callerEntry) bool {
+	for _, entry := range entries {
+		if entry.Presence {
 			return true
 		}
 	}
@@ -468,7 +503,8 @@ func hasInteger(entries []callerEntry) bool {
 
 // callerEntry is one Rule the generated caller asks about.
 type callerEntry struct {
-	Rule   Rule
-	Check  string
-	Within bool
+	Rule     Rule
+	Check    string
+	Within   bool
+	Presence bool
 }
