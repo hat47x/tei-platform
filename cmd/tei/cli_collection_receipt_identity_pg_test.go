@@ -69,7 +69,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		`drop table if exists public.xtea_a5_receipts cascade`,
 		`drop table if exists public.xtea_a5_writes cascade`,
 		`create table public.xtea_orders (order_id bigint primary key, status varchar(32) not null, order_date date not null)`,
-		`create table public.xtea_order_lines (order_line_id bigint primary key, order_id bigint not null, quantity numeric not null, amount numeric)`,
+		`create table public.xtea_order_lines (order_line_id bigint primary key, order_id bigint not null, quantity numeric not null, amount numeric, created_at timestamptz not null default now())`,
 		receipts.DDL(),
 		`create table public.xtea_a5_writes (id int primary key, inserts int not null, updates int not null)`,
 		`insert into public.xtea_a5_writes values (1, 0, 0)`,
@@ -386,6 +386,15 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	diffInput := func(parent int64, operationID, digest string, rows []any) map[string]any {
 		return input(parent, operationID, digest, rows)
 	}
+	createdAt := func(lineID int64) string {
+		t.Helper()
+		var value string
+		if err := reader.QueryRowContext(ctx, `select created_at::text from public.xtea_order_lines where order_line_id = $1`, lineID).Scan(&value); err != nil {
+			t.Fatalf("read created_at of line %d: %v", lineID, err)
+		}
+		return value
+	}
+	createdBefore := map[int64]string{7501: createdAt(7501), 7502: createdAt(7502)}
 	digest9501 := readDigest("9501")
 	insertsBeforeDiff := inserts()
 	updatesBeforeDiff := updates()
@@ -417,6 +426,11 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	if linesOf(9501) != 3 {
 		t.Fatalf("after the diff parent 9501 has %d lines, want 3 (A, B and D)", linesOf(9501))
+	}
+	// The kept rows' creation times are untouched (owner acceptance (a)): the
+	// adapter never deletes and reinserts them, so created_at cannot be reset.
+	if createdAt(7501) != createdBefore[7501] || createdAt(7502) != createdBefore[7502] {
+		t.Fatal("the replacement reset created_at on a kept row")
 	}
 	// The rows themselves: A carries the changed values, B is unchanged, C is
 	// gone and D is present. Counting rows alone does not say which write path
