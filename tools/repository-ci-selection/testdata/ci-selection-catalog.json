@@ -734,8 +734,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$",
+      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestAnInstructionStepAppliesAlongsideSchema$",
       "tests": [
+        "TestAnInstructionStepAppliesAlongsideSchema",
         "TestApplyDataStepsBackfillsAndVerifiesRealRows",
         "TestApplyDataStepsStopsOnRealExecutionError",
         "TestApplyDataStepsVerifyFailureOnRealRows",
