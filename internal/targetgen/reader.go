@@ -197,6 +197,9 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 		if rule.FloorAttribute != "" {
 			needed[core.CanonicalID(rule.FloorAttribute)] = true
 		}
+		if rule.ComparedAttribute != "" {
+			needed[core.CanonicalID(rule.ComparedAttribute)] = true
+		}
 	}
 	var candidates []Reader
 	seen := map[string]bool{}
@@ -285,6 +288,9 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 		}
 		if rule.FloorAttribute != "" {
 			needed[core.CanonicalID(rule.FloorAttribute)] = true
+		}
+		if rule.ComparedAttribute != "" {
+			needed[core.CanonicalID(rule.ComparedAttribute)] = true
 		}
 	}
 	for _, readers := range r.readers {
