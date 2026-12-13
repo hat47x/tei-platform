@@ -113,6 +113,25 @@ func TestLoadRowsCSVFileRefusesAWrongKindInANumberColumn(t *testing.T) {
 	}
 }
 
+func TestLoadRowsCSVFileRefusesANumberInATruthColumn(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Profile
+  attribute active std.boolean
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "bad.csv")
+	if err := os.WriteFile(path, []byte("sales.profile.active\n1\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_, err = LoadRowsCSVFile(w, "sales.profile", path, "")
+	ds, ok := err.(*Diagnostics)
+	if !ok || ds.Items[0].Code != "E_ROW_TYPE" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestShellRowsCSV(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
