@@ -108,6 +108,30 @@ func TestTargetBuildsPresenceWithDeclaredReader(t *testing.T) {
 	}
 }
 
+func TestTargetBuildsRequiredIfApplication(t *testing.T) {
+	// The example Workspace is a real business model with one required-if rule
+	// and no database, so the generated application runs in record mode.
+	root := filepath.Join("..", "..", "examples", "dispatch-reasons")
+	const rule = "dispatch.shipment.hold_reason_required"
+	dest := filepath.Join(t.TempDir(), "app")
+	cmd := exec.Command(sharedCLIBinary(t), "target", "-workspace", root, "-out", dest,
+		"-rule", rule, "-module", "example.com/required-if-run", "-build", "-no-checkout")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	var envelope targetEnvelope
+	if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath != "target-app" {
+		t.Fatalf("unexpected target result: %s (%v)", output, err)
+	}
+	if len(envelope.Result.Rules) != 1 || envelope.Result.Rules[0].ID != rule {
+		t.Fatalf("unexpected lowered rules: %s", output)
+	}
+	if file := readGenerationFile(t, dest, "hold_reason_required_required_if.go"); len(file) == 0 {
+		t.Fatal("the required-if rule file was not generated")
+	}
+}
+
 func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 	workspace, err := filepath.Abs(filepath.Join("..", "..", "reference", "workspace"))
 	if err != nil {

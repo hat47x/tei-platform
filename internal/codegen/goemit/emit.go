@@ -115,6 +115,9 @@ type Trace struct {
 	AtMostLimit core.CanonicalID
 	// AtLeastFloor names the floor Attribute of a generated at-least rule.
 	AtLeastFloor core.CanonicalID
+	// RequiredIfTrigger names the Attribute whose presence makes a required-if
+	// rule's Attribute required.
+	RequiredIfTrigger core.CanonicalID
 }
 
 // String renders the trace as one line.
@@ -209,12 +212,13 @@ func Emit(input Input) Output {
 	}
 
 	type named struct {
-		rule     Rule
-		names    ruleNames
-		within   *withinRule
-		atMost   *atMostRule
-		atLeast  *atLeastRule
-		presence *presenceRule
+		rule       Rule
+		names      ruleNames
+		within     *withinRule
+		atMost     *atMostRule
+		atLeast    *atLeastRule
+		requiredIf *requiredIfRule
+		presence   *presenceRule
 	}
 	var accepted []named
 	owner := map[string]core.CanonicalID{}
@@ -224,6 +228,7 @@ func Emit(input Input) Output {
 		var within *withinRule
 		var atMost *atMostRule
 		var atLeast *atLeastRule
+		var requiredIf *requiredIfRule
 		var presence *presenceRule
 		var ok bool
 		switch {
@@ -264,6 +269,14 @@ func Emit(input Input) Output {
 		case rule.Within != nil && rule.Presence != nil:
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a rule binds either within or presence, not both", v.ID)
 			continue
+		case v.Kind == semantic.ValidationRequiredIf:
+			resolved, err := resolveRequiredIfRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			requiredIf = &resolved
+			names, ok = nameRule(string(v.ID), "", "_required_if.go")
 		case v.Kind == semantic.ValidationOperator && rule.Presence != nil:
 			resolved, err := resolvePresenceRule(rule)
 			if err != nil {
@@ -308,7 +321,7 @@ func Emit(input Input) Output {
 		default:
 			names, ok = namePositive(string(v.Attribute))
 		}
-		byReader := within != nil || presence != nil || atMost != nil || atLeast != nil
+		byReader := within != nil || presence != nil || atMost != nil || atLeast != nil || requiredIf != nil
 		if !ok {
 			if byReader {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: rule ID does not give a Go name", v.ID)
@@ -350,7 +363,7 @@ func Emit(input Input) Output {
 		}
 		owner[names.Decision] = v.ID
 		owner[names.Check] = v.ID
-		accepted = append(accepted, named{rule: rule, names: names, within: within, atMost: atMost, atLeast: atLeast, presence: presence})
+		accepted = append(accepted, named{rule: rule, names: names, within: within, atMost: atMost, atLeast: atLeast, requiredIf: requiredIf, presence: presence})
 	}
 	if len(diagnostics) > 0 {
 		return Output{Diagnostics: diagnostics}
@@ -386,6 +399,11 @@ func Emit(input Input) Output {
 				hasInteger = true
 			}
 			content, err = atLeastFile(input.PackageName, item.rule, item.names, *item.atLeast)
+		} else if item.requiredIf != nil {
+			hasPresence = true
+			trace.RequiredIfTrigger = item.requiredIf.trigger
+			trace.Parameter = "read"
+			content, err = requiredIfFile(input.PackageName, item.rule, item.names, *item.requiredIf)
 		} else if item.presence != nil {
 			hasPresence = true
 			trace.Parameter = "read"
