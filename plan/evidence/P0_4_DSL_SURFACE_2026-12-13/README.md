@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `a569046e27`（2026-12-13にrebase）。
+- **base**: `origin/main` `f156b36479`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は209件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は210件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -100,11 +100,11 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査、`:show mappings`、
   `data`／`types`（標準データ構造・属性型連鎖・underlying連鎖の表示）、`:show roles`の
   role別`role-count`、`:show rules`の`rule-kind`集計、`:show operators`（入力ごとの位置・
-  of each row・absent as）、`:rows`（セッションへの行集合読み込みと`count`/`coverage`/`absent`/
-  `form`表示）、`:why`（規則subject/operator/選択実装/scope/入力束縛）、`:decide-many`（複数ruleと
-  最も重い終了コード）、`:digest`の対象（namespace／roles／examples／rows／all／session）の明示、
-  `:load`（file-lowered Workspaceへの追加Source）、セッション（`Run`）とscript（`RunScript`）の差
-  （拒否時の継続／停止）。
+  of each row・absent as・行読み理由）、`:rows`（セッションへの行集合読み込みと`count`/
+  `coverage`/`absent`/`form`表示）、`:why`（規則subject/operator/選択実装/scope/入力束縛）、
+  `:decide-many`（複数ruleと最も重い終了コード）、`:digest`の対象（namespace／roles／examples／
+  rows／all／session）の明示、`:load`（file-lowered Workspaceへの追加Source）、セッション
+  （`Run`）とscript（`RunScript`）の差（拒否時の継続／停止）。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
 - 射影: Type/Data/Relation/Operator/Ruleを製品の2文法へ書き戻し、製品Loaderで読み戻した
