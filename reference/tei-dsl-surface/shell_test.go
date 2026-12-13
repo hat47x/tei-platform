@@ -475,6 +475,118 @@ implement sales.middle use tei.number.non-negative
 	}
 }
 
+// :show namespace prints the same canonical JSON the equivalence tests use,
+// not a re-rendered summary.
+func TestShellShowsNamespaceAsCanonicalJSON(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show namespace"); err != nil {
+		t.Fatalf("show namespace: %v", err)
+	}
+	var decoded struct {
+		ID   string `json:"id"`
+		Data []any  `json:"data"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &decoded); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out.String())
+	}
+	if decoded.ID != "sales" {
+		t.Fatalf("namespace id = %q", decoded.ID)
+	}
+	if len(decoded.Data) != 2 {
+		t.Fatalf("data = %d", len(decoded.Data))
+	}
+}
+
+// Every digest target names itself and covers a different projection; the five
+// Workspace targets therefore must not share a digest.
+func TestShellDigestTargetsAreDistinct(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	digests := map[string]string{}
+	for _, target := range []string{"namespace", "roles", "examples", "rows", "all", "session"} {
+		out.Reset()
+		if _, err := sh.Execute(":digest " + target); err != nil {
+			t.Fatalf("digest %s: %v", target, err)
+		}
+		line := strings.TrimSpace(out.String())
+		if !strings.Contains(line, "target="+target) {
+			t.Fatalf("%s line = %q", target, line)
+		}
+		if !strings.HasPrefix(line, "sha256:") || len(line) < len("sha256:")+64 {
+			t.Fatalf("%s line = %q", target, line)
+		}
+		digests[target] = line
+	}
+	for _, target := range []string{"namespace", "roles", "examples", "all", "session"} {
+		for other, line := range digests {
+			if other == target {
+				continue
+			}
+			if strings.HasPrefix(line, "sha256:") && strings.HasPrefix(digests[target], "sha256:") {
+				hash := strings.TrimPrefix(strings.TrimSuffix(digests[target], " target="+target), "sha256:")
+				if strings.HasPrefix(line, "sha256:"+hash+" ") {
+					t.Fatalf("%s and %s share a digest: %q / %q", target, other, digests[target], line)
+				}
+			}
+		}
+	}
+}
+
+// The chains are checked against an expected table written here, not against
+// what the implementation happens to print.
+func TestShellDataTypeChainsMatchIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.order.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	want := map[string]string{
+		"sales.order.order_id":           "sales.order_id->std.identifier",
+		"sales.order.customer_id":        "customer.customer_id",
+		"sales.order.ordered_at":         "std.datetime",
+		"sales.order.status":             "sales.order_status->std.code",
+		"sales.order.total":              "std.money",
+		"sales.order.external_id":        "std.text",
+		"sales.order.ordered_on":         "std.date",
+		"sales.order_line.order_line_id": "sales.order_line_id->std.identifier",
+		"sales.order_line.line_number":   "std.integer",
+		"sales.order_line.item_code":     "std.code",
+		"sales.order_line.quantity":      "std.decimal",
+		"sales.order_line.unit_price":    "std.money",
+		"sales.order_line.shipped_on":    "std.date",
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if !strings.HasPrefix(line, "attribute ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 4 || !strings.HasPrefix(fields[3], "chain=") {
+			t.Fatalf("unexpected attribute line %q", line)
+		}
+		got[fields[1]] = strings.TrimPrefix(fields[3], "chain=")
+	}
+	if len(got) != len(want) {
+		t.Fatalf("attributes = %d, want %d\n%v", len(got), len(want), got)
+	}
+	for id, chain := range want {
+		if got[id] != chain {
+			t.Fatalf("%s chain = %q, want %q", id, got[id], chain)
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
