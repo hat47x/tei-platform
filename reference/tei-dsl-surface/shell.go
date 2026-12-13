@@ -616,6 +616,13 @@ func (s *Shell) show(what string) (ShellExit, error) {
 				fmt.Fprintf(s.Out, "relation %s target=%s cardinality=%s keys=%s\n",
 					rel.ID, rel.Target, rel.Cardinality, strings.Join(keys, ","))
 			}
+			for _, key := range data.CandidateKeys {
+				attrs := make([]string, 0, len(key.Attributes))
+				for _, attr := range key.Attributes {
+					attrs = append(attrs, string(attr))
+				}
+				fmt.Fprintf(s.Out, "key %s attributes=%s\n", key.ID, strings.Join(attrs, ","))
+			}
 		}
 		return ShellOK, nil
 	case "types":
