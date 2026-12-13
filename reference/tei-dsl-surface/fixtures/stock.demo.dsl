@@ -1,0 +1,11 @@
+namespace stock
+
+data StockItem
+  attribute onHand std.integer
+
+operator stock.at_most_limit
+  takes value: number of each row absent as zero
+  takes limit: number
+
+rule stock.stock_item.on_hand_at_most
+  stock.stock_item.on_hand is stock.at_most_limit limit: 10
