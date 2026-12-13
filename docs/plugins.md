@@ -1020,6 +1020,10 @@ tei plugin-plan-recheck -workspace <作業領域> -plan plan.json
 - **`matches:true` は適用の許可ではありません。** `notEstablished[]` に `apply`・`permission-grant`・`runtime-authority`・`consumer-adoption`・`install-or-enable` が並びます。**適用は別の資格ある操作**です
 
 **私は main で実測しました**: 同じ事実では `matches:true`・`moved:[]`、Workspaceのmanifestが動いた後は `matches:false` で `moved[]` に `source-fingerprint`（`recorded` と `current` の両方つき）、`digest` を書き換えた記録は `INVALID_PLAN_DIGEST`、`-package` を省いた install の照合は `INVALID_ARGUMENT` でした。
+- **事実の出所も記録されます。** `sourceFingerprint` は**一つの欄で2つの出所**（Workspace manifest の digest と、渡した Source Index の digest）を運びます。そこで計画は `sourceFingerprintProvenance`（`manifest`／`source-index`）を記録し、update は `targetLockFingerprint`（diff を支える二つ目の lock）も記録します
+- **照合は記録が名指す入力を要求します。** 記録が `source-index` なら `-source-index` を、`manifest` なら `-source-index` を**拒否**します（別の事実を比べることになるため）。記録が target lock を持つなら `-target-lock` を要求します。**どれも欠落は `INVALID_ARGUMENT` であり、移動ではありません**——代用は「動いていないものを動いた」と「動いたものを動いていない」の両方を生みます
+
+**私は main で実測しました**: manifest の記録に `-source-index` を渡すと `INVALID_ARGUMENT`（「do not pass -source-index, which would compare a different fact」）、index の記録に index を渡さないと `INVALID_ARGUMENT`（「recheck requires -source-index」）、記録の出所をそのまま渡すと `matches:true` で `checked[]` に `source-fingerprint-provenance`、二つの lock の記録に `-target-lock` を渡さないと `INVALID_ARGUMENT`、両方渡すと `matches:true` で `checked[]` に `target-lock-fingerprint` が並びます。
 ### 製品経路の現在地（2026-12-08）
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。

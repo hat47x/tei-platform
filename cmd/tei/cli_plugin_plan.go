@@ -128,28 +128,35 @@ func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, acti
 	// The plan snapshot records the Source it was read at. An explicit
 	// -source-index file binds it to that index; otherwise the Workspace
 	// manifest identity is the fingerprint.
+	// The fingerprint and its provenance are recorded together. The same field
+	// carries two different digests, so a recheck that keeps only the digest
+	// cannot rebuild the fact it is comparing.
 	sourceFingerprint := ""
+	sourceProvenance := ""
 	if sourceIndexPath != "" {
 		fp, fpErr := sourceIndexFingerprint(sourceIndexPath)
 		if fpErr != nil {
 			return resultInvalidArgument(out, "plugin-plan", "invalid -source-index: "+fpErr.Error())
 		}
 		sourceFingerprint = fp
+		sourceProvenance = operations.SourceFingerprintProvenanceSourceIndex
 	} else if identity != nil {
 		sourceFingerprint = identity.Manifest.SHA256
+		sourceProvenance = operations.SourceFingerprintProvenanceManifest
 	}
 
 	plan, planErr := operations.PluginPlan(operations.PluginPlanInput{
-		Plugins:           w.Plugins,
-		Bundles:           w.Bundles,
-		Environments:      w.Environments,
-		Environment:       envID,
-		Action:            action,
-		Plugin:            targetID,
-		Lock:              lock,
-		TargetLock:        targetLock,
-		SourceFingerprint: sourceFingerprint,
-		Incoming:          incoming,
+		Plugins:                     w.Plugins,
+		Bundles:                     w.Bundles,
+		Environments:                w.Environments,
+		Environment:                 envID,
+		Action:                      action,
+		Plugin:                      targetID,
+		Lock:                        lock,
+		TargetLock:                  targetLock,
+		SourceFingerprint:           sourceFingerprint,
+		SourceFingerprintProvenance: sourceProvenance,
+		Incoming:                    incoming,
 	})
 	if planErr != nil {
 		var badAction *operations.InvalidPlanActionError
