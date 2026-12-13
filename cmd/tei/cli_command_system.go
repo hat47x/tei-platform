@@ -505,6 +505,11 @@ type completionCandidates struct {
 	// Values maps a command word to its closed flag value sets: flag name
 	// (without the leading dash) -> advertised values.
 	Values map[string]map[string][]string
+	// SubFlags maps a parent command word to its subcommand words and the
+	// flags each subcommand reads: parent -> subcommand -> flags.
+	SubFlags map[string]map[string][]string
+	// SubValues maps parent -> subcommand -> flag -> advertised values.
+	SubValues map[string]map[string]map[string][]string
 }
 
 func completionWords() completionCandidates {
@@ -514,13 +519,36 @@ func completionWords() completionCandidates {
 	subcommands := map[string][]string{}
 	flags := map[string][]string{}
 	values := map[string]map[string][]string{}
+	subFlags := map[string]map[string][]string{}
+	subValues := map[string]map[string]map[string][]string{}
 	for _, entry := range catalog.Commands {
 		if len(entry.Subcommands) > 0 {
 			names := make([]string, 0, len(entry.Subcommands))
+			entryFlags := map[string][]string{}
+			entryValues := map[string]map[string][]string{}
 			for _, sub := range entry.Subcommands {
 				names = append(names, sub.Name)
+				var tokens []string
+				for _, name := range sub.RequiredFlags {
+					tokens = append(tokens, "-"+name)
+				}
+				for _, name := range sub.OptionalFlags {
+					tokens = append(tokens, "-"+name)
+				}
+				if len(tokens) > 0 {
+					entryFlags[sub.Name] = tokens
+				}
+				if len(sub.ArgumentValues) > 0 {
+					entryValues[sub.Name] = cloneStringSetMap(sub.ArgumentValues)
+				}
 			}
 			subcommands[entry.Name] = names
+			if len(entryFlags) > 0 {
+				subFlags[entry.Name] = entryFlags
+			}
+			if len(entryValues) > 0 {
+				subValues[entry.Name] = entryValues
+			}
 			continue
 		}
 		if !entry.Advertised {
@@ -540,7 +568,14 @@ func completionWords() completionCandidates {
 			values[entry.Name] = cloneStringSetMap(entry.ArgumentValues)
 		}
 	}
-	return completionCandidates{Commands: commands, Subcommands: subcommands, Flags: flags, Values: values}
+	return completionCandidates{
+		Commands:    commands,
+		Subcommands: subcommands,
+		Flags:       flags,
+		Values:      values,
+		SubFlags:    subFlags,
+		SubValues:   subValues,
+	}
 }
 
 // completionScript returns the completion script for one shell.
@@ -578,9 +613,31 @@ func bashCompletion(words completionCandidates) string {
 	out.WriteString("    case \"${COMP_WORDS[1]}\" in\n")
 	for _, parent := range sortedSubcommandParents(words.Subcommands) {
 		fmt.Fprintf(&out, "        %s)\n", parent)
-		fmt.Fprintf(&out, "            if [[ \"$cur\" != -* ]]; then\n")
+		out.WriteString("            if [ \"$COMP_CWORD\" -eq 2 ] && [[ \"$cur\" != -* ]]; then\n")
 		fmt.Fprintf(&out, "                COMPREPLY=( $(compgen -W \"%s\" -- \"$cur\") )\n", completionWordsList(words.Subcommands[parent]))
 		out.WriteString("                return 0\n")
+		out.WriteString("            fi\n")
+		out.WriteString("            if [ \"$COMP_CWORD\" -eq 3 ]; then\n")
+		out.WriteString("                if [[ \"$prev\" == -* ]]; then\n")
+		out.WriteString("                    case \"${COMP_WORDS[2]}:$prev\" in\n")
+		for _, sub := range sortedSubValueSubs(words.SubValues, parent) {
+			for _, flag := range sortedValueFlags(words.SubValues[parent][sub]) {
+				fmt.Fprintf(&out, "                        %s:-%s) COMPREPLY=( $(compgen -W \"%s\" -- \"$cur\") ); return 0;;\n",
+					sub, flag, completionWordsList(words.SubValues[parent][sub][flag]))
+			}
+		}
+		out.WriteString("                    esac\n")
+		out.WriteString("                fi\n")
+		out.WriteString("                if [[ \"$cur\" == -* ]]; then\n")
+		out.WriteString("                    flags=\"\"\n")
+		out.WriteString("                    case \"${COMP_WORDS[2]}\" in\n")
+		for _, sub := range sortedSubFlags(words.SubFlags, parent) {
+			fmt.Fprintf(&out, "                        %s) flags=\"%s\";;\n", sub, completionWordsList(words.SubFlags[parent][sub]))
+		}
+		out.WriteString("                    esac\n")
+		out.WriteString("                    COMPREPLY=( $(compgen -W \"-h -help $flags\" -- \"$cur\") )\n")
+		out.WriteString("                    return 0\n")
+		out.WriteString("                fi\n")
 		out.WriteString("            fi\n")
 		out.WriteString("            ;;\n")
 	}
@@ -625,10 +682,37 @@ func zshCompletion(words completionCandidates) string {
 	out.WriteString("    case \"${words[2]}\" in\n")
 	for _, parent := range sortedSubcommandParents(words.Subcommands) {
 		fmt.Fprintf(&out, "        %s)\n", parent)
-		fmt.Fprintf(&out, "            if [[ \"${words[CURRENT]}\" != -* ]]; then\n")
+		out.WriteString("            if (( CURRENT == 3 )) && [[ \"${words[CURRENT]}\" != -* ]]; then\n")
 		fmt.Fprintf(&out, "                local -a subcommands\n                subcommands=(%s)\n", completionWordsList(words.Subcommands[parent]))
 		out.WriteString("                _describe 'subcommand' subcommands\n")
 		out.WriteString("                return\n")
+		out.WriteString("            fi\n")
+		out.WriteString("            if (( CURRENT == 4 )); then\n")
+		out.WriteString("                if [[ \"${words[CURRENT-1]}\" == -* ]]; then\n")
+		out.WriteString("                    local -a subvalues\n")
+		out.WriteString("                    case \"${words[3]}:${words[CURRENT-1]}\" in\n")
+		for _, sub := range sortedSubValueSubs(words.SubValues, parent) {
+			for _, flag := range sortedValueFlags(words.SubValues[parent][sub]) {
+				fmt.Fprintf(&out, "                        %s:-%s) subvalues=(%s);;\n", sub, flag,
+					completionWordsList(words.SubValues[parent][sub][flag]))
+			}
+		}
+		out.WriteString("                    esac\n")
+		out.WriteString("                    if (( ${#subvalues} > 0 )); then\n")
+		out.WriteString("                        _describe 'value' subvalues\n")
+		out.WriteString("                        return\n")
+		out.WriteString("                    fi\n")
+		out.WriteString("                fi\n")
+		out.WriteString("                if [[ \"${words[CURRENT]}\" == -* ]]; then\n")
+		out.WriteString("                    local -a subflags\n                    subflags=(-h -help)\n")
+		out.WriteString("                    case \"${words[3]}\" in\n")
+		for _, sub := range sortedSubFlags(words.SubFlags, parent) {
+			fmt.Fprintf(&out, "                        %s) subflags+=(%s);;\n", sub, completionWordsList(words.SubFlags[parent][sub]))
+		}
+		out.WriteString("                    esac\n")
+		out.WriteString("                    _describe 'flag' subflags\n")
+		out.WriteString("                    return\n")
+		out.WriteString("                fi\n")
 		out.WriteString("            fi\n")
 		out.WriteString("            ;;\n")
 	}
@@ -677,6 +761,22 @@ func fishCompletion(words completionCandidates) string {
 			fmt.Fprintf(&out, "complete -c tei -f -n \"__fish_seen_subcommand_from %s\" -a \"%s\"\n", parent, sub)
 		}
 	}
+	for _, parent := range sortedSubFlagsParents(words.SubFlags) {
+		for _, sub := range sortedSubFlags(words.SubFlags, parent) {
+			for _, flag := range words.SubFlags[parent][sub] {
+				fmt.Fprintf(&out, "complete -c tei -f -n \"__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s\" -a \"%s\"\n",
+					parent, sub, flag)
+			}
+		}
+	}
+	for _, parent := range sortedSubValueParents(words.SubValues) {
+		for _, sub := range sortedSubValueSubs(words.SubValues, parent) {
+			for _, flag := range sortedValueFlags(words.SubValues[parent][sub]) {
+				fmt.Fprintf(&out, "complete -c tei -f -n \"__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s; and __fish_prev_arg_in -%s\" -a \"%s\"\n",
+					parent, sub, flag, completionWordsList(words.SubValues[parent][sub][flag]))
+			}
+		}
+	}
 	for _, command := range sortedFlagCommands(words.Flags) {
 		for _, flag := range words.Flags[command] {
 			fmt.Fprintf(&out, "complete -c tei -f -n \"__fish_seen_subcommand_from %s\" -a \"%s\"\n", command, flag)
@@ -706,6 +806,16 @@ func powershellCompletion(words completionCandidates) string {
 		fmt.Fprintf(&out, "                '%s' { $flags += @(%s) }\n", command, powershellStringList(words.Flags[command]))
 	}
 	out.WriteString("            }\n")
+	out.WriteString("            if ($tokens.Count -gt 2) {\n")
+	out.WriteString("                switch ($tokens[1] + ':' + $tokens[2]) {\n")
+	for _, parent := range sortedSubFlagsParents(words.SubFlags) {
+		for _, sub := range sortedSubFlags(words.SubFlags, parent) {
+			fmt.Fprintf(&out, "                    '%s:%s' { $flags += @(%s) }\n", parent, sub,
+				powershellStringList(words.SubFlags[parent][sub]))
+		}
+	}
+	out.WriteString("                }\n")
+	out.WriteString("            }\n")
 	out.WriteString("        }\n")
 	out.WriteString("        $flags | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
 	out.WriteString("            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
@@ -720,6 +830,16 @@ func powershellCompletion(words completionCandidates) string {
 		for _, flag := range sortedValueFlags(words.Values[command]) {
 			fmt.Fprintf(&out, "            '%s:-%s' { $values = @(%s) }\n", command, flag,
 				powershellStringList(words.Values[command][flag]))
+		}
+	}
+	out.WriteString("        }\n")
+	out.WriteString("        switch ($tokens[1] + ':' + $tokens[2] + ':' + $prev) {\n")
+	for _, parent := range sortedSubValueParents(words.SubValues) {
+		for _, sub := range sortedSubValueSubs(words.SubValues, parent) {
+			for _, flag := range sortedValueFlags(words.SubValues[parent][sub]) {
+				fmt.Fprintf(&out, "            '%s:%s:-%s' { $values = @(%s) }\n", parent, sub, flag,
+					powershellStringList(words.SubValues[parent][sub][flag]))
+			}
 		}
 	}
 	out.WriteString("        }\n")
@@ -776,6 +896,44 @@ func sortedValueCommands(values map[string]map[string][]string) []string {
 func sortedValueFlags(values map[string][]string) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// sortedSubFlags returns the sorted subcommand words of one parent in a
+// parent -> subcommand -> flags/value map.
+func sortedSubFlags(values map[string]map[string][]string, parent string) []string {
+	keys := make([]string, 0, len(values[parent]))
+	for key := range values[parent] {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedSubFlagsParents(values map[string]map[string][]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedSubValueParents(values map[string]map[string]map[string][]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedSubValueSubs(values map[string]map[string]map[string][]string, parent string) []string {
+	keys := make([]string, 0, len(values[parent]))
+	for key := range values[parent] {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
@@ -876,7 +1034,7 @@ func namespaceIDs() []string {
 func namespaceHelpText(namespace cliNamespace) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "usage: tei help %s\n", namespace.ID)
-	fmt.Fprintf(&out, "namespace: %s — %s\n\n", namespace.ID, namespace.Summary)
+	fmt.Fprintf(&out, "namespace: %s  E%s\n\n", namespace.ID, namespace.Summary)
 	out.WriteString("  command (verb; advertised; output contract)\n")
 	commands := commandSystemCatalog().Commands
 	for _, entry := range commands {

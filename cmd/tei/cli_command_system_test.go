@@ -492,11 +492,85 @@ func TestCompletionScriptsSuggestClosedValues(t *testing.T) {
 	}
 }
 
+// TestCompletionScriptsSuggestSubcommandGrammar checks the third word of a
+// parent command: `tei model catalog -<TAB>` must offer the flags of catalog,
+// not the flags of the model parent, and `tei model locate -subject-kind <TAB>`
+// must offer that flag's values.
+func TestCompletionScriptsSuggestSubcommandGrammar(t *testing.T) {
+	var parents []cliCommandSystemEntry
+	for _, entry := range commandSystemCatalog().Commands {
+		if len(entry.Subcommands) > 0 {
+			parents = append(parents, entry)
+		}
+	}
+	if len(parents) == 0 {
+		t.Fatal("no parent command carries subcommands; the check would be vacuous")
+	}
+	bash := bashCompletion(completionWords())
+	zsh := zshCompletion(completionWords())
+	fish := fishCompletion(completionWords())
+	powershell := powershellCompletion(completionWords())
+	for _, parent := range parents {
+		if !strings.Contains(bash, "case \"${COMP_WORDS[1]}\" in") {
+			t.Fatal("bash lost the parent dispatch case")
+		}
+		for _, sub := range parent.Subcommands {
+			var flags []string
+			for _, name := range sub.RequiredFlags {
+				flags = append(flags, "-"+name)
+			}
+			for _, name := range sub.OptionalFlags {
+				flags = append(flags, "-"+name)
+			}
+			if len(flags) > 0 {
+				bashLine := "                        " + sub.Name + ") flags="
+				if !lineHasAllTokens(bash, bashLine, flags) {
+					t.Errorf("bash does not associate %s %s flags %v", parent.Name, sub.Name, flags)
+				}
+				zshLine := "                        " + sub.Name + ") subflags+=("
+				if !lineHasAllTokens(zsh, zshLine, flags) {
+					t.Errorf("zsh does not associate %s %s flags %v", parent.Name, sub.Name, flags)
+				}
+				if !strings.Contains(powershell, "'"+parent.Name+":"+sub.Name+"' { $flags += @(") {
+					t.Errorf("PowerShell does not associate %s %s flags", parent.Name, sub.Name)
+				}
+				for _, flag := range flags {
+					if !strings.Contains(fish, "\"__fish_seen_subcommand_from "+parent.Name+"; and __fish_seen_subcommand_from "+sub.Name+"\" -a \""+flag+"\"") {
+						t.Errorf("fish does not suggest %s for %s %s", flag, parent.Name, sub.Name)
+					}
+				}
+			}
+			for flag, values := range sub.ArgumentValues {
+				bashLine := "                        " + sub.Name + ":-" + flag + ") COMPREPLY=("
+				if !lineHasAllTokens(bash, bashLine, values) {
+					t.Errorf("bash does not associate %v with %s %s -%s", values, parent.Name, sub.Name, flag)
+				}
+				zshLine := "                        " + sub.Name + ":-" + flag + ") subvalues=("
+				if !lineHasAllTokens(zsh, zshLine, values) {
+					t.Errorf("zsh does not associate %v with %s %s -%s", values, parent.Name, sub.Name, flag)
+				}
+				if !strings.Contains(powershell, "'"+parent.Name+":"+sub.Name+":-"+flag+"' { $values = @(") {
+					t.Errorf("PowerShell does not associate %s %s -%s values", parent.Name, sub.Name, flag)
+				}
+				for _, value := range values {
+					if !strings.Contains(fish, "__fish_seen_subcommand_from "+sub.Name+"; and __fish_prev_arg_in -"+flag+"\" -a \"") ||
+						!strings.Contains(fish, value) {
+						t.Errorf("fish does not suggest %q for %s %s -%s", value, parent.Name, sub.Name, flag)
+					}
+				}
+			}
+		}
+	}
+}
+
 // lineHasAllTokens finds the one generated line that names the command's flags
-// and checks every token appears on it.
+// and checks every token appears on it. The prefix is anchored at the line
+// start: the same command word appears at two indentation levels (a top-level
+// command and a subcommand of the same name), and an unanchored match would
+// read the subcommand's line for the top-level command.
 func lineHasAllTokens(script, prefix string, tokens []string) bool {
 	for _, line := range strings.Split(script, "\n") {
-		if !strings.Contains(line, prefix) {
+		if !strings.HasPrefix(line, prefix) {
 			continue
 		}
 		for _, token := range tokens {
