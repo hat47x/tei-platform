@@ -44,9 +44,10 @@ type cliNamespaceAlias struct {
 var cliNamespaceAliases = buildNamespaceAliases()
 
 // aliasExcludedNamespaces are the namespaces whose first word is also a
-// dispatched command (model, three-element, operations). Their existing
-// subcommand grammar already owns the second word.
+// dispatched command (model, three-element, operations, dsl). Their existing
+// subcommand or command grammar already owns the second word.
 var aliasExcludedNamespaces = map[string]bool{
+	"dsl":           true,
 	"model":         true,
 	"operations":    true,
 	"three-element": true,
