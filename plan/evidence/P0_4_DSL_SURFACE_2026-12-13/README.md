@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は244件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は245件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -99,7 +99,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
   反例確定・部分読み・キー未読。
 - Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査、`:show mappings`の
   宣言順、`data`／`types`（標準データ構造・属性型連鎖の独立Expected・宣言順の表示）、`:show roles`の
-  role別`role-count`（独立Expected）、`:show rules`（宣言順の一覧と`rule-kind`集計の独立Expected）、`:show operators`（入力ごとの位置・
+  role別`role-count`（独立Expected）、`:show rules`（宣言順・scope/group-by付き一覧と`rule-kind`集計の独立Expected）、`:show operators`（入力ごとの位置・
   of each row・absent as・行読み理由）、`:show implementations`（operator ID順・未選択表示）、`:show namespace`の
   canonical JSON、`:rows`（セッションへの行集合読み込みと`count`/
   `coverage`/`absent`/`form`表示）、`:rows-absent`（行ごとの欠落/未読属性ID・独立Expected）、`:rows-add`（既存Rowsへの追加）、`:show examples`の
@@ -478,7 +478,7 @@ go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSha
 go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
 
-`go test ./reference/...` の既定timeout（パッケージ10分）では、負荷時に既存
+**現在のbaseの上流build failure**: base `49d4e5f27`（および`origin/main` `750728bd7`）では、`cmd/tei/cli_view_environment.go`が`coverage.HeaderDetailCoverage`に存在しない`Coverage`を参照して`go build ./cmd/tei`/`go test ./cmd/tei`が失敗する。これは#8693のcoverage型変更とCLI側の不整合で、本Surfaceの変更に起因しない。`TestDsl*`と契約試験は直前base `84236eadd`までPASSしており、現baseでは**NOT RUN**（上流修正待ち）。`n`n`go test ./reference/...` の既定timeout（パッケージ10分）では、負荷時に既存
 `tei/reference/tei-md-graph-reader`が**10分timeoutでFAIL**した。同package単独では35秒でPASSし、
 `-timeout 20m`の全体実行もexit 0だった。これは本Surfaceの変更に起因しない既存packageの
 負荷依存挙動として記録する。

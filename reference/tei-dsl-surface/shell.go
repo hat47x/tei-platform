@@ -475,8 +475,8 @@ func (s *Shell) show(what string) (ShellExit, error) {
 	switch what {
 	case "rules":
 		for _, r := range s.Workspace.Rules {
-			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s\n",
-				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID)
+			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s scope=%s group-by=%s\n",
+				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID, r.ScopeRelation, r.GroupBy)
 		}
 		counts := map[string]int{}
 		for _, r := range s.Workspace.Rules {
