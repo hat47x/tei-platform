@@ -15,7 +15,7 @@ import (
 // at this table, so the set is not compared to a copy elsewhere.
 func TestTheReasonCodeSetIsOneClosedTable(t *testing.T) {
 	codes := AttributeReasonCodes()
-	table := AttributeReasonCodeTable()
+	table := attributeReasonCodeTable
 	if len(codes) == 0 || len(table) != len(codes) {
 		t.Fatalf("reason-code table has %d entries but AttributeReasonCodes has %d", len(table), len(codes))
 	}
