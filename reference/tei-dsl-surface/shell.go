@@ -121,6 +121,8 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return ShellOK, nil
 	case ":rows":
 		return s.rows(fields)
+	case ":rows-csv":
+		return s.rowsCSV(fields)
 	case ":show":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace, examples")
@@ -250,6 +252,22 @@ func (s *Shell) rows(fields []string) (ShellExit, error) {
 	default:
 		return ShellError, fmt.Errorf(":rows takes no argument or one rows file")
 	}
+}
+
+func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
+	if len(fields) != 3 {
+		return ShellError, fmt.Errorf(":rows-csv takes a data id and a CSV file")
+	}
+	set, err := LoadRowsCSVFile(s.Workspace, fields[1], fields[2])
+	if err != nil {
+		return ShellError, err
+	}
+	if s.Rows == nil {
+		s.Rows = Rows{}
+	}
+	s.Rows[fields[1]] = set
+	fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s\n", fields[1], len(set.Rows), set.Coverage)
+	return ShellOK, nil
 }
 
 func (s *Shell) show(what string) (ShellExit, error) {
