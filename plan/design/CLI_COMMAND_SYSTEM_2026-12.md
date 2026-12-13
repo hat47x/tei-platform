@@ -81,6 +81,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - 生成は決定的（同じ入力から同じバイト列）。未知の shell は exit 2。
 - bash は `complete -F`、zsh は `#compdef`、fish は `complete -c`、PowerShell は `Register-ArgumentCompleter -Native`。
 - 生成したscriptは、インストールされているshellの構文検査（`bash -n`・`zsh -n`・`fish -n`）と、PowerShellの`Parser::ParseFile`に通す。無いshellはskipする。
+- 同じ候補をプロセス内で返す `cliops.Complete(catalog, typed, current)` を持つ。静的scriptのデータとこの関数が同じ候補を返すことを試験で固定し、DSL Shell・Studioのコマンドパレットがshell scriptを解析せずに同じ補完を得られるようにする。深い名前空間綴りはこのAPIでは任意長を扱う（静的scriptは2語まで）。
 
 ### 2.6 診断
 
@@ -110,8 +111,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | 入口 | 台帳の使い方 | 現状 |
 | --- | --- | --- |
 | CLI | `command-catalog` / `completion` を直接出す | 実装済み |
-| DSL Shell（#6920） | 補完候補・封筒・終了コードをCLIと同じにする | 未実装（シェル本体が未着手） |
-| Studio | コマンドパレット/補完を台帳から導出する | 未接続 |
+| DSL Shell（#6920） | 補完候補・封筒・終了コードをCLIと同じにする | シェル本体は未実装。共有の `cliops.Complete`・`Decode`・終了コード表が利用可能 |
+| Studio | コマンドパレット/補完を台帳から導出する | 未接続。`cliops` の共有入口は利用可能 |
 | MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの6操作。toolの入力schema・enumが台帳と一致することを独立試験で固定し、その試験は `internal/cliops` で文書をdecodeする（実行時のtool一覧導出は未実装） |
 | 外部AI | `command-catalog` を読んで語彙と終了コードを得る | 読み取り可能 |
 
@@ -120,7 +121,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 ## 3. 実装（この変更で入ったもの）
 
 - `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
-- `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
+- `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`・`ResolveCommandName`・`Complete`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
 - `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
 - 入口ヘルプに2コマンドを追記。
@@ -143,6 +144,9 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestNamespaceAliasAtTheProcessBoundary` | 実バイナリで別名と平坦名の help・exit が一致し、flagが通る。未知verbはexit 2で綴り全体を名指す |
 | `TestNamespaceAliasAppearsInNamespaceHelp` | `tei help <namespace>` が受理する綴りを示す |
 | `TestCompletionScriptsSuggestNamespaceAliases` | 4 shell が名前空間の綴りと第2語を候補に出し、2語の綴りはcanonicalのflagを引き継ぐ |
+| `TestCompleteAtTheRoot` / `TestCompleteFollowsAliasesAndSubcommands` / `TestCompleteFlagsAndValues`（cliops） | プロセス内`Complete`がroot・別名/副コマンド・flag・閉じた値を返し、未知prefixを補完しない |
+| `TestInProcessCompletionAgreesWithGeneratedScripts`（cmd/tei） | `cliops.Complete` と静的scriptの候補（root・parent・別名flag・値集合）が一致する |
+| `TestHandWrittenFlagAllowlistMatchesTheDeclaredFlags`（cmd/tei） | shared parserの手書きflag allowlistが宣言されたflag集合と一致する（C5の方向） |
 | `TestCompletionScriptsSuggestSubcommandGrammar` | `model`/`three-element` の副コマンド配下で、その副コマンドのflag・値を提案する（親と取り違えない） |
 | `TestGeneratedCompletionScriptsParse` | 実shellの構文検査（bash/zsh/fishは`-n`、PowerShellはParser）を通す（未インストールはskip） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
@@ -164,7 +168,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 
 1. **正本のargvは平坦なまま。** 既存語を改名・削除しない。名前空間＋動詞の綴り（`tei plugin lock`）は追加の受理形として実装し、正本の平坦名（`tei plugin-lock`）を台帳・help・補完・履歴の正本にする。3語以上の深い綴りの補完、平坦名の非推奨化と版付き移行は未実装。
 2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
-3. **補完は語・flag名・閉じた値集合・副コマンド配下まで。** ファイル引数と、複数値を一度に並べる引数は未実装。
+3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱うが、生成scriptは2語まで。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellの実装は台帳をまだ読んでいない。** MCP参照Adapterのtool入力schema・enumと台帳の一致は独立試験で固定したが、Adapterが実行時に台帳からtool一覧を導出する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
