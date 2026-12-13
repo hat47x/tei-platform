@@ -397,6 +397,52 @@ tei decide -workspace <workspace> -operator sales.band \
 
 終了コードの非0と `ok:false` は処理の失敗（引数不正、Workspace の読込み失敗など）です。`outcome` 以外の判定状態で金額を補完したり、`answer` の型を推測して数値へ変換するのは、表が定めた意味を上書きするので避けます。#1168 の送料決定表をスクリプトから使う場合も、この順で確認してください。
 
+**`-format markdown` を付けると、同じ一つの答えが、業務の関係者へそのまま渡せる一枚になります。** §13.1 の作業領域（`tei validate` が `ok`）で実際に走らせた出力です。
+
+```
+$ tei decide -workspace <workspace> -operator sales.band -values purchase_amount=5000 -format markdown
+# sales.band
+
+- 定義: `semantic/band.tei.md`
+- 一致方針: `unique`（一つの記録に当たる行はちょうど一つ。二つ当たれば競合として報告する）
+
+## この記録の判定
+
+- 結果: 一致（`matched`）
+- 答えた行: 1
+- 答え: `"small"`
+
+## 読む値
+
+| 行 | この行が当たるか | 入力 | 表の条件 | 記録の値 | 条件が成り立つか |
+| --- | --- | --- | --- | --- | --- |
+| 1 | はい | purchase\_amount | \[0, 10000) | 5000 | はい |
+| 2 | いいえ | purchase\_amount | \[10000, +inf) | 5000 | いいえ |
+
+## この判定の範囲
+
+- the answer is a judgement, not permission to execute (isApproval=false)
+- approval authority, signature and host authorization belong to their owners
+- a record the inference could not read stays undecided; undecided is not no-obligation
+```
+
+**同じ記録で、判定できなかったときの出力**（`-values purchase_amount=null`、値が無い場合）。
+
+```
+$ tei decide -workspace <workspace> -operator sales.band -values purchase_amount=null -format markdown
+...
+## この記録の判定
+
+- 結果: この記録では判定できません（`undecided`）。
+- 記録に値がない入力（no value）: purchase\_amount
+```
+
+**読み取っていない入力と、記録に値がない入力は、別の行として出ます。** 前者は「not read」、後者は「no value」です。両方ある記録では両方が出ます。この区別は text と json でも同じです。
+
+`text`・`json`・`markdown` は**同じ一つの推論**から作られます。同じ記録に対して、三つの形の判定状態・行・答えは一致します。`markdown` は `-records`（記録の集まり）には使えません。一枚のページは一枚の記録の答えだからです（`-records` と一緒に指定すると引数不正で終了コード2）。
+
+**ページが言っていないこと。** `## この判定の範囲` は json の `authorityLimits` と同じ文言をそのまま出しています（日本語ページに英語のまま出るのは、同じ一つの非主張を二か所に書き分けないためです）。このページは、返した答えと、その根拠として返した条件を示すものです。実行の許可・署名・Hostの認可・Ownerの意味受理・表全体の評価完了・DBの全行の被覆は、このページでは示していません。
+
 ### 13.4 共有できるページにする
 
 ```
@@ -425,8 +471,9 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 | --- | --- |
 | 表が読める | `tei validate` が `ok` |
 | どの行が当たるか | `tei decide` の `row` |
-| **なぜその行か** | `-format json` の `result` の `reasons` |
-| 関係者へ渡せる形 | `tei decisions -format markdown` |
+| **なぜその行か** | `-format json` の `result` の `reasons`、または `-format markdown` の `## 読む値` |
+| 一枚の記録の答えを関係者へ渡す | `tei decide -format markdown`（§13.3） |
+| 表そのものを関係者へ渡す | `tei decisions -format markdown`（§13.4） |
 
 ### 13.6 答えが「許可」ではないことの表示
 

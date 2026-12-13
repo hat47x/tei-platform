@@ -489,7 +489,7 @@ var (
 		Effect:        "read-only",
 		Required:      []string{"-workspace", "-operator"},
 		Optional:      []string{"-values", "-records", "-format"},
-		Output:        "text; json when -format json",
+		Output:        "text; json when -format json; a Markdown page of one record's answer when -format markdown",
 		SchemaVersion: decideResponseSchemaVersion,
 		JSONContract:  "enveloped",
 	}
