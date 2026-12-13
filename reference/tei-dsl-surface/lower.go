@@ -82,6 +82,7 @@ type Workspace struct {
 	Rules           []RuleDecl
 	Roles           []RoleBinding
 	Sources         map[string]SourceRef
+	Examples        []ExampleTable
 }
 
 // LowerSource reads and lowers one file and stamps its path into the stored
