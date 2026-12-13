@@ -1939,6 +1939,33 @@ func TestShellRulesShowInputBindings(t *testing.T) {
 	}
 }
 
+// An input assigned to an attribute is shown as its canonical reference.
+func TestShellRulesShowAttributeInputRef(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Pair
+  attribute a std.decimal
+  attribute b std.decimal
+operator sales.between
+  takes value: number
+  takes low: number
+  takes high: number
+implement sales.between use tei.number.within
+rule sales.pair.b_in_range:
+  sales.pair.a is sales.between low: 0 high: sales.pair.b
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	if !strings.Contains(out.String(), "rule-input sales.pair.b_in_range name=high value=sales.pair.b") {
+		t.Fatalf("attribute input missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
