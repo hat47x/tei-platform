@@ -38,6 +38,18 @@ type RoleBinding struct {
 	Source  SourceRef `json:"source"`
 }
 
+// RuleInput is one typed binding of an operator input: either a reference to
+// an attribute (Ref) or a constant read by the surface (Constant). The authored
+// text is also kept in semantic.Validation.Inputs so the candidate matches the
+// product rule-authoring surface.
+type RuleInput struct {
+	Name      string
+	Ref       string
+	Constant  *TypedValue
+	AbsentAs  string
+	IfPresent bool
+}
+
 // RuleDecl is a lowered rule plus the facts the typed evaluator needs. It is a
 // projection of the semantic.Validation, not a second rule model.
 type RuleDecl struct {
@@ -47,6 +59,9 @@ type RuleDecl struct {
 	OperatorID string
 	RelationID string
 	Target     string
+	Compared   string
+	IfPresent  bool
+	Inputs     []RuleInput
 	Source     SourceRef
 }
 
@@ -548,6 +563,10 @@ var operatorInputKinds = map[string]semantic.OperatorInput{
 	"presence": semantic.OperatorInputPresence,
 }
 
+// lowerOperator reads an operator declaration. Both spellings of the same
+// contract are accepted: the structured `takes <name> <type>` form and the
+// product rule-authoring form `takes <name>: <type> of each row absent as
+// <name>`, plus `refutes on some rows` / `confirms on some rows`.
 func (w *Workspace) lowerOperator(d decl, namespace string) []Diagnostic {
 	if len(d.args) != 1 {
 		return []Diagnostic{errAt(d.form, "E_OPERATOR_SHAPE", "operator takes exactly one canonical id")}
@@ -561,20 +580,30 @@ func (w *Workspace) lowerOperator(d decl, namespace string) []Diagnostic {
 	}
 	op := semantic.Operator{ID: core.CanonicalID(id), Symbol: lastSegment(id)}
 	var diags []Diagnostic
+	unnamed := 0
 	for _, k := range d.keys {
 		switch k.name {
 		case "takes":
-			if len(k.values) != 2 || k.values[0].Kind != FormSymbol {
-				diags = append(diags, errAt(k.form, "E_TAKES_SHAPE", "takes takes a name and an input kind (takes <name> <number|date|text|truth|any|presence>)"))
+			input, explicitName, dg := parseTakes(k)
+			if dg != nil {
+				diags = append(diags, *dg)
 				continue
 			}
-			name := k.values[0].Text
-			kind, ok := operatorInputKinds[k.values[1].Text]
-			if !ok {
-				diags = append(diags, errAt(k.values[1], "E_OPERATOR_INPUT_TYPE", "unknown operator input kind %q", k.values[1].Text))
+			if !explicitName {
+				unnamed++
+			}
+			op.Inputs = append(op.Inputs, input)
+		case "refutes", "confirms":
+			flag, dg := parseRowsFlag(k)
+			if dg != nil {
+				diags = append(diags, *dg)
 				continue
 			}
-			op.Inputs = append(op.Inputs, semantic.OperatorInputDeclaration{Name: name, Type: kind})
+			if flag == "refutes" {
+				op.RefutesOnSomeRows = true
+			} else {
+				op.ConfirmsOnSomeRows = true
+			}
 		case "refutes-on-some-rows":
 			if len(k.values) != 0 {
 				diags = append(diags, errAt(k.form, "E_FLAG_SHAPE", "refutes-on-some-rows takes no value"))
@@ -595,10 +624,16 @@ func (w *Workspace) lowerOperator(d decl, namespace string) []Diagnostic {
 	if len(op.Inputs) == 0 {
 		return []Diagnostic{errAt(d.form, "E_OPERATOR_SHAPE", "operator %s declares no input; a rule could not bind one", id)}
 	}
+	// An unnamed input answers to the name "value". Two of them could never be
+	// assigned, so a multi-input operator must name every input.
+	if len(op.Inputs) > 1 && unnamed > 0 {
+		return []Diagnostic{errAt(d.form, "E_OPERATOR_SHAPE", "operator %s has %d unnamed input(s); an operator with more than one input must name them all", id, unnamed)}
+	}
 	op.Input = op.Inputs[0].Type
 	op.InputName = op.Inputs[0].Name
+	op.AbsentAs = op.Inputs[0].AbsentAs
 	if op.RefutesOnSomeRows && op.ConfirmsOnSomeRows {
-		return []Diagnostic{errAt(d.form, "E_OPERATOR_SHAPE", "an operator states at most one of refutes-on-some-rows and confirms-on-some-rows")}
+		return []Diagnostic{errAt(d.form, "E_OPERATOR_SHAPE", "an operator states at most one of refutes on some rows and confirms on some rows")}
 	}
 	w.Operators[id] = op
 	w.Namespace.Operators = append(w.Namespace.Operators, op)
@@ -607,6 +642,97 @@ func (w *Workspace) lowerOperator(d decl, namespace string) []Diagnostic {
 	return nil
 }
 
+// parseTakes reads one takes line. The type word is position one for the
+// structured form (`takes value number`) and follows a colon for the product
+// form (`takes value: number of each row`); the colon is already a separator,
+// so both arrive as the same tokens.
+func parseTakes(k keyEntry) (semantic.OperatorInputDeclaration, bool, *Diagnostic) {
+	words := k.values
+	if len(words) == 0 || words[0].Kind != FormSymbol {
+		d := errAt(k.form, "E_TAKES_SHAPE", "takes takes a name and an input kind (takes <name>: <number|date|text|truth|any|presence>)")
+		return semantic.OperatorInputDeclaration{}, false, &d
+	}
+	var name string
+	var kindWord string
+	var rest []Form
+	explicit := false
+	if kind, ok := operatorInputKinds[words[0].Text]; ok {
+		// Unnamed single-input form: `takes number`.
+		name = "value"
+		kindWord = string(kind)
+		rest = words[1:]
+	} else {
+		if len(words) < 2 {
+			d := errAt(k.form, "E_TAKES_SHAPE", "takes %q has no input kind; write takes <name>: <number|date|text|truth|any|presence>", words[0].Text)
+			return semantic.OperatorInputDeclaration{}, false, &d
+		}
+		name = words[0].Text
+		if _, err := core.ParseLocalName(name); err != nil {
+			d := errAt(words[0], "E_TAKES_SHAPE", "%q is not a usable input name: %v", name, err)
+			return semantic.OperatorInputDeclaration{}, false, &d
+		}
+		kindWord = words[1].Text
+		rest = words[2:]
+		explicit = true
+	}
+	kind, ok := operatorInputKinds[kindWord]
+	if !ok {
+		d := errAt(k.form, "E_OPERATOR_INPUT_TYPE", "unknown operator input kind %q", kindWord)
+		return semantic.OperatorInputDeclaration{}, false, &d
+	}
+	in := semantic.OperatorInputDeclaration{Name: name, Type: kind}
+	for i := 0; i < len(rest); {
+		switch rest[i].Text {
+		case "of":
+			if i+2 >= len(rest) || rest[i+1].Text != "each" || rest[i+2].Text != "row" {
+				d := errAt(rest[i], "E_TAKES_MODIFIER", "expected \"of each row\"")
+				return semantic.OperatorInputDeclaration{}, false, &d
+			}
+			in.OfEachRow = true
+			if !explicit {
+				d := errAt(rest[i], "E_TAKES_SHAPE", "of each row requires a named input; write takes <name>: <type> of each row")
+				return semantic.OperatorInputDeclaration{}, false, &d
+			}
+			i += 3
+		case "absent":
+			if i+2 >= len(rest) || rest[i+1].Text != "as" {
+				d := errAt(rest[i], "E_TAKES_MODIFIER", "expected \"absent as <name>\"")
+				return semantic.OperatorInputDeclaration{}, false, &d
+			}
+			owner, err := core.ParseLocalName(rest[i+2].Text)
+			if err != nil {
+				d := errAt(rest[i+2], "E_TAKES_MODIFIER", "%q is not a usable absent name: %v", rest[i+2].Text, err)
+				return semantic.OperatorInputDeclaration{}, false, &d
+			}
+			in.AbsentAs = string(owner)
+			i += 3
+		default:
+			d := errAt(rest[i], "E_TAKES_MODIFIER", "unexpected %q after the input type; accepted are \"of each row\" and \"absent as <name>\"", rest[i].Text)
+			return semantic.OperatorInputDeclaration{}, false, &d
+		}
+	}
+	return in, explicit, nil
+}
+
+func parseRowsFlag(k keyEntry) (string, *Diagnostic) {
+	if len(k.values) != 3 || k.values[0].Text != "on" || k.values[1].Text != "some" || k.values[2].Text != "rows" {
+		verb := k.name
+		d := errAt(k.form, "E_FLAG_SHAPE", "write %s on some rows", verb)
+		return "", &d
+	}
+	return k.name, nil
+}
+
+// lowerRule accepts two spellings of the same declaration:
+//
+//   - the structured form with `attribute` / `relation` / `is` key lines,
+//   - the product rule-authoring form, where one line states the predicate
+//     after the subject: `<subject> is positive`,
+//     `<subject> is unique per <relation>`,
+//     `<subject> is <operator> low: 0 high: 100`.
+//
+// The second form is the surface `syntax.ParseRuleAuthoringFile` already reads,
+// so the same source text can be compared between the two readers.
 func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 	if len(d.args) != 1 {
 		return []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "rule takes exactly one canonical id")}
@@ -615,71 +741,46 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 	if !ok || !strings.Contains(id, ".") {
 		return []Diagnostic{errAt(d.args[0], "E_UNMAPPED", "rule %q must be a canonical id or a declared alias", d.args[0].Text)}
 	}
-	attrEntry, hasAttr := d.key("attribute")
-	isEntry, hasIs := d.key("is")
-	if !hasAttr || len(attrEntry.values) != 1 {
-		return []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "rule %s must state exactly one attribute", id)}
+
+	var (
+		val         semantic.Validation
+		attr        string
+		attrForm    Form
+		inputs      []RuleInput
+		compared    string
+		ifPresent   bool
+		diagnostics []Diagnostic
+	)
+	if attrEntry, hasAttr := d.key("attribute"); hasAttr {
+		val, attr, attrForm, inputs, compared, ifPresent, diagnostics = w.lowerStructuredRule(d, id, attrEntry)
+	} else {
+		val, attr, attrForm, inputs, compared, ifPresent, diagnostics = w.lowerProductRule(d, id)
 	}
-	if !hasIs || len(isEntry.values) != 1 || isEntry.values[0].Kind != FormSymbol {
-		return []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "rule %s must state exactly one 'is <kind|operator>'", id)}
+	if len(diagnostics) > 0 {
+		return diagnostics
 	}
-	attr, ok := w.ResolveRef(attrEntry.values[0].Text)
-	if !ok {
-		return []Diagnostic{errAt(attrEntry.values[0], "E_UNMAPPED", "attribute %q is neither a canonical id nor a declared alias", attrEntry.values[0].Text)}
+
+	subject, hasSubject := dataPrefix(attr)
+	if !hasSubject {
+		return []Diagnostic{errAt(attrForm, "E_RULE_SUBJECT", "attribute %s has no data prefix to read rows from", attr)}
 	}
-	val := semantic.Validation{ID: core.CanonicalID(id), Symbol: lastSegment(id), Attribute: core.CanonicalID(attr)}
-	kind := isEntry.values[0].Text
-	switch kind {
-	case "positive":
-		val.Kind = semantic.ValidationPositive
-	case "relation-unique":
-		val.Kind = semantic.ValidationRelationUnique
-		relEntry, ok := d.key("relation")
-		if !ok || len(relEntry.values) != 1 {
-			return []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "relation-unique rule %s must state exactly one relation", id)}
+	target := subject
+	if val.Kind == semantic.ValidationRelationUnique {
+		if rel := w.relationByID(string(val.Relation)); rel != nil {
+			target = string(rel.Target)
+			if !strings.HasPrefix(attr, target+".") {
+				return []Diagnostic{errAt(attrForm, "E_RULE_SUBJECT", "attribute %s does not belong to relation %s's target %s", attr, val.Relation, target)}
+			}
+			subject = target
+		} else {
+			// The reader does not resolve a relation across sources; a missing
+			// declaration is left for the evaluator to refuse rather than
+			// silently guessed.
+			target = ""
 		}
-		rel, ok := w.ResolveRef(relEntry.values[0].Text)
-		if !ok {
-			return []Diagnostic{errAt(relEntry.values[0], "E_UNMAPPED", "relation %q is neither a canonical id nor a declared alias", relEntry.values[0].Text)}
-		}
-		val.Relation = core.CanonicalID(rel)
-	default:
-		op, ok := w.ResolveRef(kind)
-		if !ok {
-			return []Diagnostic{errAt(isEntry.values[0], "E_RULE_IS", "rule %s says 'is %s'; expected positive, relation-unique, or a declared operator", id, kind)}
-		}
-		operator, ok := w.Operators[op]
-		if !ok {
-			return []Diagnostic{errAt(isEntry.values[0], "E_OPERATOR_UNKNOWN", "rule %s refers to operator %s, which this source does not declare", id, op)}
-		}
-		val.Kind = semantic.ValidationOperator
-		val.Operator = core.CanonicalID(op)
-		assignments := w.ruleInputs(d, operator, attr)
-		if len(assignments) == 0 {
-			return []Diagnostic{errAt(d.form, "E_INPUT_UNBOUND", "rule %s binds none of operator %s's inputs", id, op)}
-		}
-		val.Inputs = assignments
 	}
 	if dg := w.claim(id, RoleRule, d.form); dg != nil {
 		return []Diagnostic{*dg}
-	}
-	subject, ok := dataPrefix(attr)
-	if !ok {
-		return []Diagnostic{errAt(attrEntry.values[0], "E_RULE_SUBJECT", "attribute %s has no data prefix to read rows from", attr)}
-	}
-	// A named relation must read rows of the same data the attribute belongs
-	// to. Guessing a join or a second subject would silently change the rule.
-	target := subject
-	if val.Kind == semantic.ValidationRelationUnique {
-		rel := w.relationByID(string(val.Relation))
-		if rel == nil {
-			return []Diagnostic{errAt(d.form, "E_RULE_RELATION", "relation %s is not declared by any data in this source", val.Relation)}
-		}
-		target = string(rel.Target)
-		if !strings.HasPrefix(attr, target+".") {
-			return []Diagnostic{errAt(attrEntry.values[0], "E_RULE_SUBJECT", "attribute %s does not belong to relation %s's target %s", attr, val.Relation, target)}
-		}
-		subject = target
 	}
 	w.Namespace.Validations = append(w.Namespace.Validations, val)
 	w.Rules = append(w.Rules, RuleDecl{
@@ -689,6 +790,9 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 		OperatorID: string(val.Operator),
 		RelationID: string(val.Relation),
 		Target:     target,
+		Compared:   compared,
+		IfPresent:  ifPresent,
+		Inputs:     inputs,
 		Source:     SourceRef{Line: d.form.Line, Col: d.form.Col, Span: d.form.Span},
 	})
 	w.addRole(id, RoleRule, d.keyNames(), d.form)
@@ -696,6 +800,306 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 	// binding records the use; it is not an authorization for that purpose.
 	w.addRole(subject, "rule-subject", []string{"by:" + id}, d.form)
 	return nil
+}
+
+func (w *Workspace) lowerStructuredRule(d decl, id string, attrEntry keyEntry) (semantic.Validation, string, Form, []RuleInput, string, bool, []Diagnostic) {
+	if len(attrEntry.values) != 1 {
+		return semantic.Validation{}, "", attrEntry.form, nil, "", false, []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "rule %s must state exactly one attribute", id)}
+	}
+	attrForm := attrEntry.values[0]
+	attr, ok := w.ResolveRef(attrEntry.values[0].Text)
+	if !ok {
+		return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(attrEntry.values[0], "E_UNMAPPED", "attribute %q is neither a canonical id nor a declared alias", attrEntry.values[0].Text)}
+	}
+	isEntry, hasIs := d.key("is")
+	if !hasIs || len(isEntry.values) != 1 || isEntry.values[0].Kind != FormSymbol {
+		return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "rule %s must state exactly one 'is <kind|operator>'", id)}
+	}
+	val := semantic.Validation{ID: core.CanonicalID(id), Symbol: lastSegment(id), Attribute: core.CanonicalID(attr)}
+	kind := isEntry.values[0].Text
+	var inputs []RuleInput
+	var compared string
+	var ifPresent bool
+	switch kind {
+	case "positive":
+		val.Kind = semantic.ValidationPositive
+	case "relation-unique":
+		val.Kind = semantic.ValidationRelationUnique
+		relEntry, ok := d.key("relation")
+		if !ok || len(relEntry.values) != 1 {
+			return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "relation-unique rule %s must state exactly one relation", id)}
+		}
+		rel, ok := w.ResolveRef(relEntry.values[0].Text)
+		if !ok {
+			return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(relEntry.values[0], "E_UNMAPPED", "relation %q is neither a canonical id nor a declared alias", relEntry.values[0].Text)}
+		}
+		val.Relation = core.CanonicalID(rel)
+	case "not-after":
+		val.Kind = semantic.ValidationNotAfter
+		comparedEntry, ok := d.key("compared")
+		if !ok || len(comparedEntry.values) != 1 {
+			return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(d.form, "E_RULE_SHAPE", "not-after rule %s must state exactly one compared attribute", id)}
+		}
+		compared, ok = w.ResolveRef(comparedEntry.values[0].Text)
+		if !ok {
+			return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(comparedEntry.values[0], "E_UNMAPPED", "attribute %q is neither a canonical id nor a declared alias", comparedEntry.values[0].Text)}
+		}
+		val.Compared = core.CanonicalID(compared)
+		if _, ok := d.key("if-present"); ok {
+			ifPresent = true
+			val.IfPresent = true
+		}
+	default:
+		op, ok := w.ResolveRef(kind)
+		if !ok {
+			return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(isEntry.values[0], "E_RULE_IS", "rule %s says 'is %s'; expected positive, relation-unique, not-after, or a declared operator", id, kind)}
+		}
+		operator, ok := w.Operators[op]
+		if !ok {
+			return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(isEntry.values[0], "E_OPERATOR_UNKNOWN", "rule %s refers to operator %s, which this source does not declare", id, op)}
+		}
+		val.Kind = semantic.ValidationOperator
+		val.Operator = core.CanonicalID(op)
+		named := map[string]RuleInput{}
+		for _, k := range d.keysNamed("input") {
+			if len(k.values) != 2 {
+				return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(k.form, "E_RULE_INPUT", "input takes a name and a value")}
+			}
+			in, dg := bindingFromForm(k.values[0].Text, k.values[1])
+			if dg != nil {
+				return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{*dg}
+			}
+			if _, dup := named[in.Name]; dup {
+				return semantic.Validation{}, "", attrForm, nil, "", false, []Diagnostic{errAt(k.form, "E_RULE_INPUT", "operator input %q is assigned more than once", in.Name)}
+			}
+			named[in.Name] = in
+		}
+		var dgs []Diagnostic
+		inputs, val.Inputs, dgs = bindOperatorInputs(operator, attr, named)
+		if len(dgs) > 0 {
+			return semantic.Validation{}, "", attrForm, nil, "", false, dgs
+		}
+	}
+	return val, attr, attrForm, inputs, compared, ifPresent, nil
+}
+
+// productPredicateKey finds the one block line that states a predicate after
+// the subject, as in `sales.order_line.quantity is positive`.
+func productPredicateKey(d decl) (keyEntry, *Diagnostic) {
+	var found []keyEntry
+	for _, k := range d.keys {
+		if len(k.values) >= 2 && k.values[0].Text == "is" {
+			found = append(found, k)
+		}
+	}
+	if len(found) != 1 {
+		bad := errAt(d.form, "E_RULE_SHAPE", "rule must state one predicate line (<subject> is <predicate>) or the structured attribute/is lines")
+		return keyEntry{}, &bad
+	}
+	return found[0], nil
+}
+
+func (w *Workspace) lowerProductRule(d decl, id string) (semantic.Validation, string, Form, []RuleInput, string, bool, []Diagnostic) {
+	k, dg := productPredicateKey(d)
+	if dg != nil {
+		return semantic.Validation{}, "", d.form, nil, "", false, []Diagnostic{*dg}
+	}
+	attr, ok := w.ResolveRef(k.name)
+	if !ok {
+		return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(k.form, "E_UNMAPPED", "subject %q is neither a canonical id nor a declared alias", k.name)}
+	}
+	words := k.values[1:] // after "is"
+	if len(words) == 0 {
+		return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(k.form, "E_RULE_SHAPE", "the predicate after 'is' is missing")}
+	}
+	val := semantic.Validation{ID: core.CanonicalID(id), Symbol: lastSegment(id), Attribute: core.CanonicalID(attr)}
+	var inputs []RuleInput
+	var compared string
+	var ifPresent bool
+	first := words[0]
+	switch first.Text {
+	case "positive":
+		if len(words) != 1 {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(words[1], "E_RULE_SHAPE", "positive takes no further words")}
+		}
+		val.Kind = semantic.ValidationPositive
+	case "unique":
+		if len(words) != 3 || words[1].Text != "per" {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(k.form, "E_RULE_SHAPE", "unique is written 'is unique per <relation>'")}
+		}
+		rel, ok := w.ResolveRef(words[2].Text)
+		if !ok {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(words[2], "E_UNMAPPED", "relation %q is neither a canonical id nor a declared alias", words[2].Text)}
+		}
+		val.Kind = semantic.ValidationRelationUnique
+		val.Relation = core.CanonicalID(rel)
+	case "not":
+		if len(words) < 3 || words[1].Text != "after" {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(words[0], "E_RULE_SHAPE", "the comparison is written 'is not after <attribute> [if present]'")}
+		}
+		c, ok := w.ResolveRef(words[2].Text)
+		if !ok {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(words[2], "E_UNMAPPED", "attribute %q is neither a canonical id nor a declared alias", words[2].Text)}
+		}
+		compared = c
+		val.Kind = semantic.ValidationNotAfter
+		val.Compared = core.CanonicalID(c)
+		if len(words) == 5 && words[3].Text == "if" && words[4].Text == "present" {
+			ifPresent = true
+			val.IfPresent = true
+		} else if len(words) != 3 {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(words[3], "E_RULE_SHAPE", "after the compared attribute only 'if present' is accepted")}
+		}
+	default:
+		op, ok := w.ResolveRef(first.Text)
+		if !ok {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(first, "E_RULE_IS", "rule %s says 'is %s'; expected positive, unique per <relation>, not after <attribute>, or a declared operator", id, first.Text)}
+		}
+		operator, ok := w.Operators[op]
+		if !ok {
+			return semantic.Validation{}, "", k.form, nil, "", false, []Diagnostic{errAt(first, "E_OPERATOR_UNKNOWN", "rule %s refers to operator %s, which this source does not declare", id, op)}
+		}
+		val.Kind = semantic.ValidationOperator
+		val.Operator = core.CanonicalID(op)
+		named, dgs := parseAssignments(words[1:])
+		if len(dgs) > 0 {
+			return semantic.Validation{}, "", k.form, nil, "", false, dgs
+		}
+		inputs, val.Inputs, dgs = bindOperatorInputs(operator, attr, named)
+		if len(dgs) > 0 {
+			return semantic.Validation{}, "", k.form, nil, "", false, dgs
+		}
+	}
+	return val, attr, k.form, inputs, compared, ifPresent, nil
+}
+
+// parseAssignments reads `low: 0 high: 100 or open if present` pairs. The
+// colon is a separator, so a pair arrives as two consecutive tokens.
+func parseAssignments(words []Form) (map[string]RuleInput, []Diagnostic) {
+	out := map[string]RuleInput{}
+	var diags []Diagnostic
+	for i := 0; i < len(words); {
+		name := words[i].Text
+		i++
+		if i >= len(words) {
+			diags = append(diags, errAt(words[i-1], "E_RULE_INPUT", "input %q has no value", name))
+			break
+		}
+		in, dg := bindingFromForm(name, words[i])
+		if dg != nil {
+			diags = append(diags, *dg)
+			i++
+			continue
+		}
+		i++
+		if i+1 < len(words) && words[i].Text == "or" {
+			in.AbsentAs = words[i+1].Text
+			i += 2
+		}
+		if i+1 < len(words) && words[i].Text == "if" && words[i+1].Text == "present" {
+			in.IfPresent = true
+			i += 2
+		}
+		if _, dup := out[in.Name]; dup {
+			diags = append(diags, errAt(words[i-1], "E_RULE_INPUT", "operator input %q is assigned more than once", in.Name))
+			continue
+		}
+		out[in.Name] = in
+	}
+	return out, diags
+}
+
+// bindingFromForm resolves one value to an attribute reference or a constant.
+// A bare number, quoted text or truth value is a constant; a symbol must
+// resolve as a reference, because guessing that an unresolvable word is a
+// constant would silently change the operation.
+func bindingFromForm(name string, value Form) (RuleInput, *Diagnostic) {
+	switch value.Kind {
+	case FormNumber, FormString, FormTruth:
+		c := constantFromForm(value)
+		return RuleInput{Name: name, Constant: &c}, nil
+	case FormSymbol:
+		ref, ok := parseCanonical(value.Text)
+		if !ok {
+			bad := errAt(value, "E_UNMAPPED", "value %q of input %q is neither a canonical ref nor a number, quoted text or true/false", value.Text, name)
+			return RuleInput{}, &bad
+		}
+		return RuleInput{Name: name, Ref: ref}, nil
+	default:
+		bad := errAt(value, "E_UNMAPPED", "value of input %q must be a reference or a constant", name)
+		return RuleInput{}, &bad
+	}
+}
+
+func constantFromForm(value Form) TypedValue {
+	switch value.Kind {
+	case FormNumber:
+		n, _ := strconv.ParseFloat(value.Text, 64)
+		return TypedValue{Kind: ValueNumber, Number: n}
+	case FormString:
+		return TypedValue{Kind: ValueText, Text: value.Text}
+	case FormTruth:
+		return TypedValue{Kind: ValueTruth, Truth: value.Text == "true"}
+	default:
+		return TypedValue{Kind: ValueAbsent}
+	}
+}
+
+// bindOperatorInputs completes the binding list in the operator's signature
+// order. The subject is the first input unless the rule assigned it; every
+// other input must be assigned, because an unbound input cannot be read.
+func bindOperatorInputs(op semantic.Operator, subjectAttr string, named map[string]RuleInput) ([]RuleInput, []semantic.ValidationInputAssignment, []Diagnostic) {
+	var diags []Diagnostic
+	for name := range named {
+		found := false
+		for _, in := range op.Inputs {
+			if in.Name == name {
+				found = true
+			}
+		}
+		if !found {
+			diags = append(diags, Diagnostic{Code: "E_INPUT_UNKNOWN", Message: "operator " + string(op.ID) + " has no input " + name})
+		}
+	}
+	var inputs []RuleInput
+	var assignments []semantic.ValidationInputAssignment
+	for i, in := range op.Inputs {
+		binding, ok := named[in.Name]
+		if !ok && i == 0 {
+			binding = RuleInput{Name: in.Name, Ref: subjectAttr}
+			ok = true
+		}
+		if !ok {
+			diags = append(diags, Diagnostic{Code: "E_INPUT_UNBOUND", Message: "operator input " + in.Name + " of " + string(op.ID) + " is not bound"})
+			continue
+		}
+		inputs = append(inputs, binding)
+		a := semantic.ValidationInputAssignment{Name: in.Name, AbsentAs: binding.AbsentAs, IfPresent: binding.IfPresent}
+		if binding.Constant != nil {
+			a.Value = authoredValue(*binding.Constant)
+		} else {
+			a.Value = binding.Ref
+		}
+		assignments = append(assignments, a)
+	}
+	if len(diags) > 0 {
+		return nil, nil, diags
+	}
+	return inputs, assignments, nil
+}
+
+func authoredValue(v TypedValue) string {
+	switch v.Kind {
+	case ValueNumber:
+		return strconv.FormatFloat(v.Number, 'f', -1, 64)
+	case ValueTruth:
+		if v.Truth {
+			return "true"
+		}
+		return "false"
+	default:
+		return v.Text
+	}
 }
 
 func (w *Workspace) relationByID(id string) *semantic.Relation {
@@ -707,32 +1111,6 @@ func (w *Workspace) relationByID(id string) *semantic.Relation {
 		}
 	}
 	return nil
-}
-
-func (w *Workspace) ruleInputs(d decl, op semantic.Operator, attr string) []semantic.ValidationInputAssignment {
-	var out []semantic.ValidationInputAssignment
-	named := map[string]semantic.ValidationInputAssignment{}
-	for _, k := range d.keysNamed("input") {
-		if len(k.values) != 2 {
-			continue
-		}
-		name := k.values[0].Text
-		value, ok := w.ResolveRef(k.values[1].Text)
-		if !ok {
-			value = k.values[1].Text
-		}
-		named[name] = semantic.ValidationInputAssignment{Name: name, Value: value}
-	}
-	for i, in := range op.Inputs {
-		if a, ok := named[in.Name]; ok {
-			out = append(out, a)
-			continue
-		}
-		if i == 0 {
-			out = append(out, semantic.ValidationInputAssignment{Name: in.Name, Value: attr})
-		}
-	}
-	return out
 }
 
 func dataPrefix(id string) (string, bool) {
