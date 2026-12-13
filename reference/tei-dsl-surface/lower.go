@@ -255,11 +255,18 @@ func Lower(forms []Form) (*Workspace, error) {
 	}
 	w.Namespace.ID = core.CanonicalID(namespace)
 
-	// Pass 2: all remaining declarations, in source order.
+	// Pass 2a lowers the declarations a rule may refer to: Type, Data (with
+	// its Attributes and Relations) and Operator. Rules are lowered after them,
+	// because a rule may name an operator or relation declared later in the
+	// same source, or in another source read together with it.
+	var ruleForms []Form
 	for _, f := range expanded {
 		head, _ := f.Head()
 		switch head {
 		case "namespace", "map", "alias", "implement":
+			continue
+		case "rule":
+			ruleForms = append(ruleForms, f)
 			continue
 		}
 		d, dg := newDecl(f)
@@ -274,12 +281,25 @@ func Lower(forms []Form) (*Workspace, error) {
 			dgs = w.lowerData(d, namespace)
 		case "operator":
 			dgs = w.lowerOperator(d, namespace)
-		case "rule":
-			dgs = w.lowerRule(d, namespace)
 		default:
 			dgs = []Diagnostic{errAt(f, "E_UNKNOWN_HEAD", "unknown declaration %q; the surface refuses what it does not lower", head)}
 		}
 		if len(dgs) > 0 {
+			diags = append(diags, dgs...)
+		}
+	}
+	if len(diags) > 0 {
+		return nil, &Diagnostics{Items: diags}
+	}
+
+	// Pass 2b lowers every rule in source order, with all declarations above
+	// already present.
+	for _, f := range ruleForms {
+		d, dg := newDecl(f)
+		if dg != nil {
+			return nil, &Diagnostics{Items: []Diagnostic{*dg}}
+		}
+		if dgs := w.lowerRule(d, namespace); len(dgs) > 0 {
 			diags = append(diags, dgs...)
 		}
 	}
