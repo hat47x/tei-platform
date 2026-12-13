@@ -85,21 +85,35 @@ func TestTheReplacementRowsAreCheckedAgainstTheDeclaration(t *testing.T) {
 			code: "COLLECTION_INPUT_UNKNOWN_ATTRIBUTE",
 		},
 		{
-			name: "a required attribute that is missing",
+			name: "a row that does not state its key",
 			rows: []any{map[string]any{
 				"school.enrollment.student_id": int64(501),
 				"school.enrollment.status":     "enrolled",
 			}},
-			code: "COLLECTION_INPUT_REQUIRED_MISSING",
+			code: "COLLECTION_INPUT_KEY_MISSING",
 		},
 		{
-			name: "a required attribute stated as null",
+			name: "a key stated as null",
 			rows: []any{map[string]any{
 				"school.enrollment.enrollment_id": nil,
 				"school.enrollment.student_id":    int64(501),
 				"school.enrollment.status":        "enrolled",
 			}},
+			code: "COLLECTION_INPUT_KEY_NULL",
+		},
+		{
+			name: "a non-key required attribute stated as null",
+			rows: []any{map[string]any{
+				"school.enrollment.enrollment_id": int64(11),
+				"school.enrollment.student_id":    nil,
+				"school.enrollment.status":        "enrolled",
+			}},
 			code: "COLLECTION_INPUT_NULL_REQUIRED",
+		},
+		{
+			name: "two rows that repeat the same key",
+			rows: []any{validRow(11, 501), validRow(11, 502)},
+			code: "COLLECTION_INPUT_KEY_DUPLICATE",
 		},
 		{
 			name: "a parent key that contradicts the caller's own parent",

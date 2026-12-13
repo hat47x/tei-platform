@@ -989,6 +989,50 @@ func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, p
 	if !ok {
 		return fmt.Errorf("the detail mapping %s has no column for the parent key %s", detail.ID, detailFK)
 	}
+	// The detail mapping's PrimaryKey identifies which stored row a replacement
+	// row is. It must be one declared attribute, every row must carry a non-null
+	// canonical value for it, and two rows must not share it: row order or equal
+	// values never infer identity (#8095 decision 4, #1129 2026-12-13).
+	if len(detail.PrimaryKey) == 0 {
+		return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
+			Message: "the detail mapping " + string(detail.ID) + " declares no primary key, so two replacement rows cannot be matched to stored rows"}
+	}
+	if len(detail.PrimaryKey) > 1 {
+		return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_COMPOSITE",
+			Message: "the detail mapping " + string(detail.ID) + " declares a composite primary key; this adapter identifies one key attribute and refuses a composite key rather than partially applying it"}
+	}
+	keyAttribute := detail.PrimaryKey[0]
+	keyColumn, keyDeclared := declared[string(keyAttribute)]
+	if !keyDeclared {
+		return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
+			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(keyAttribute)}
+	}
+	seenKeys := map[string]bool{}
+	for i, raw := range rows {
+		row, ok := raw.(map[string]any)
+		if !ok {
+			continue // the row-shape refusal below names the first such row
+		}
+		value, present := row[string(keyAttribute)]
+		if !present {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_MISSING",
+				Message: fmt.Sprintf("detail row %d does not state the key %s; the row cannot be matched to a stored row", i+1, keyAttribute)}
+		}
+		canonical, keyErr := detaildigest.CanonicalValue(digestColumnOf(keyColumn), value)
+		if keyErr != nil {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d key: %v", i+1, keyErr)}
+		}
+		if canonical == nil {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NULL",
+				Message: fmt.Sprintf("detail row %d states a null key %s; a null key identifies no stored row", i+1, keyAttribute)}
+		}
+		if seenKeys[*canonical] {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_DUPLICATE",
+				Message: fmt.Sprintf("detail row %d repeats the key %s=%s; two rows cannot replace the same stored row", i+1, keyAttribute, *canonical)}
+		}
+		seenKeys[*canonical] = true
+	}
+
 	parentCanonical, err := detaildigest.CanonicalValue(digestColumnOf(fkColumn), parentKey)
 	if err != nil || parentCanonical == nil {
 		return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the parent key has no canonical form for " + string(fkColumn.Storage)}
