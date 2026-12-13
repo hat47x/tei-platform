@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -575,6 +576,61 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 					t.Fatalf("a refused save changed the set: %d -> %d", before, after)
 				}
 			})
+		}
+	})
+
+	t.Run("a workspace edited after the write service was composed is refused", func(t *testing.T) {
+		// The 12/12 addendum to #8364: the screen derives from the World it
+		// loads now, while the write service was composed from the startup World.
+		// The edit here keeps the operation and capability IDs and adds
+		// `receipt required`, which the old composition does not know. The
+		// entrances must refuse before any effect instead of running the old
+		// contract under the new identity.
+		capabilityPath := filepath.Join(workspacePath, "semantic", "sales", "save-lines.tei")
+		original, err := os.ReadFile(capabilityPath)
+		if err != nil {
+			t.Fatalf("read the capability source: %v", err)
+		}
+		t.Cleanup(func() { _ = os.WriteFile(capabilityPath, original, 0o644) })
+
+		// The old composition still answers its own world; capture what it
+		// would accept before the edit.
+		oldDigest := readDigest("9101")
+		beforeRows := lineCountOf(t, db)
+
+		edited := strings.Replace(string(original), "    detailGuard digest\n",
+			"    detailGuard digest\n    receipt required\n", 1)
+		if edited == string(original) {
+			t.Fatal("the test edit did not insert receipt required")
+		}
+		if err := os.WriteFile(capabilityPath, []byte(edited), 0o644); err != nil {
+			t.Fatalf("edit the capability source: %v", err)
+		}
+
+		host, err := studiohost.NewReadOnly([]string{workspacePath})
+		if err != nil {
+			t.Fatalf("compose the Studio host: %v", err)
+		}
+		host.Execution = entry.Service()
+
+		// The screen's digest read of the edited model is refused by the old
+		// composition, so the old screen cannot adopt a digest of the new model.
+		digestResponse := host.StoredDerivedDigest("workspace-1", "order_entry", operationID, "9101")
+		if digestResponse.OK || digestResponse.Failure == nil || digestResponse.Failure.Code != "EXECUTION_WORLD_MISMATCH" {
+			t.Fatalf("a digest of the edited model was answered by the startup composition: %+v", digestResponse)
+		}
+
+		// The save is refused before any effect.
+		response := host.ExecuteDerivedOperation("workspace-1", "order_entry", operationID, map[string]any{
+			"sales.order.order_id": int64(9101),
+			"detail_digest":        oldDigest,
+			"sales.order.lines":    toAny(twoLines),
+		})
+		if response.OK || response.Failure == nil || response.Failure.Code != "EXECUTION_WORLD_MISMATCH" {
+			t.Fatalf("a save after the workspace edit was answered: %+v", response)
+		}
+		if after := lineCountOf(t, db); after != beforeRows {
+			t.Fatalf("a refused post-edit save changed the set: %d -> %d", beforeRows, after)
 		}
 	})
 	t.Run("a stale digest is refused and writes nothing", func(t *testing.T) {

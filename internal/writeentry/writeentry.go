@@ -18,10 +18,12 @@ import (
 	"tei/internal/core"
 	"tei/internal/driver"
 	"tei/internal/ir"
+	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/receiptjournal"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
+	"tei/internal/sourceindex"
 	"tei/internal/standardadapter"
 	"tei/internal/studiohost"
 )
@@ -70,13 +72,24 @@ func Compose(ctx context.Context, dsn string, world ir.World, options ...Option)
 		}
 		collection = withReceipts
 	}
+	// The composition states the World it was built from, so the Studio entrances
+	// can compare a request's freshly loaded World with this one and refuse a
+	// save under an old contract (#8364, 12/12 addendum). The fingerprint is the
+	// existing world half of operations.WorkspaceProjectionFingerprints; this
+	// package does not invent a second version scheme.
+	worldFingerprint, _, fingerprintErr := operations.WorkspaceProjectionFingerprints(world, sourceindex.Index{})
+	if fingerprintErr != nil {
+		writer.Close()
+		return nil, fmt.Errorf("fingerprint the composed world: %w", fingerprintErr)
+	}
 	resolver := Resolver{world: world, adapter: adapter, collection: collection}
 	return &Entry{
 		world:      world,
 		collection: collection,
 		service: studiohost.DriverExecutionService{
-			Resolver: driver.NewResolver(world),
-			Adapters: resolver,
+			Resolver:         driver.NewResolver(world),
+			Adapters:         resolver,
+			WorldFingerprint: worldFingerprint,
 		},
 		digests: resolver,
 		closeDB: writer.Close,
