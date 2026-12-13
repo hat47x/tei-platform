@@ -1,0 +1,146 @@
+package dslsurface
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func readFixture(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(b)
+}
+
+func TestShellScriptTranscript(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	script := readFixture(t, filepath.Join("fixtures", "shell.script"))
+
+	// Every decision line below is the JSON of fixtures/expected.json, which
+	// was written by hand. The shell must not decide differently.
+	decisions := []string{
+		`{"rule":"sales.order_line.quantity_positive","state":"not-satisfied","reason":"counterexample-at-row-3","coverage":"complete"}`,
+		`{"rule":"sales.order_line.quantity_positive","state":"satisfied","reason":"all-rows-hold","coverage":"complete"}`,
+		`{"rule":"sales.order.lines.line_number_unique","state":"not-satisfied","reason":"duplicate-at-row-3-of-row-2","coverage":"complete"}`,
+		`{"rule":"sales.order_line.unit_price_non_negative","state":"undecided","reason":"value-absent-at-row-3","coverage":"partial"}`,
+	}
+
+	exit, err := sh.RunScript(script)
+	if err != nil {
+		t.Fatalf("script: %v", err)
+	}
+	// The script contains a false answer (1) and an undecided answer (2). A
+	// script reports its most severe outcome, so the expected exit is 2.
+	if exit != ShellUndecided {
+		t.Fatalf("exit = %d, want %d", exit, ShellUndecided)
+	}
+	transcript := out.String()
+	for _, want := range decisions {
+		if !strings.Contains(transcript, want) {
+			t.Fatalf("transcript is missing %s:\n%s", want, transcript)
+		}
+	}
+	if !strings.Contains(transcript, "rule sales.order_line.quantity_positive positive subject=sales.order_line attribute=sales.order_line.quantity relation= operator=") {
+		t.Fatalf("show rules line missing:\n%s", transcript)
+	}
+	// Roles are sorted by subject then role, and the subject data carries the
+	// second use as well as its declaration.
+	if !strings.Contains(transcript, "sales.order_line\tdata\tattribute,attribute,attribute") {
+		t.Fatalf("data role line missing:\n%s", transcript)
+	}
+	if !strings.Contains(transcript, "sales.order_line\trule-subject\tby:sales.order_line.quantity_positive") {
+		t.Fatalf("rule-subject role line missing:\n%s", transcript)
+	}
+	if !strings.Contains(transcript, "sales.order.lines\trelation\t\n") {
+		t.Fatalf("relation role line missing:\n%s", transcript)
+	}
+	if !strings.Contains(transcript, "bye") {
+		t.Fatalf("no quit line:\n%s", transcript)
+	}
+}
+
+func TestShellRefusesBareDeclarationLine(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	_, err := sh.Execute("data Order")
+	if err == nil || !strings.Contains(err.Error(), "only :commands") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestShellUnknownCommand(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	code, err := sh.Execute(":explode")
+	if err == nil || code != ShellError {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+}
+
+func TestShellShowNamespaceIsCanonicalJSON(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show namespace"); err != nil {
+		t.Fatalf("show namespace: %v", err)
+	}
+	got := strings.TrimSpace(out.String())
+	if got != canonical(t, w) {
+		t.Fatalf("shell namespace differs from the lowered candidate:\n got: %s\nwant: %s", got, canonical(t, w))
+	}
+}
+
+func TestShellDigestIsDeterministic(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var first bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &first, Rows: Rows{}}
+	if _, err := sh.Execute(":digest"); err != nil {
+		t.Fatalf("digest: %v", err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(first.String()), "sha256:") {
+		t.Fatalf("digest line = %q", first.String())
+	}
+
+	// A second lowering of the same source must produce the same digest, and
+	// the shell must not carry state between runs.
+	var second bytes.Buffer
+	w2 := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	sh2 := &Shell{Workspace: w2, Out: &second, Rows: Rows{}}
+	if _, err := sh2.Execute(":digest"); err != nil {
+		t.Fatalf("digest: %v", err)
+	}
+	if first.String() != second.String() {
+		t.Fatalf("digest differs between runs: %q vs %q", first.String(), second.String())
+	}
+}
+
+func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	code, err := sh.Execute(":decide sales.order_line.quantity_positive")
+	if err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	var d Decision
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &d); err != nil {
+		t.Fatalf("decision json: %v", err)
+	}
+	if d.State != StateSatisfied {
+		t.Fatalf("decision = %+v", d)
+	}
+}
