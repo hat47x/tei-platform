@@ -620,7 +620,9 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 （`attribute <id> type=... chain=...`）と宣言された修飾（description/display/value/
 max-length/immutable/role）を示す。連鎖の独立Expectedは
 `TestShellDataTypeChainsMatchIndependentExpected`、修飾は`TestShellShowsAttributeOptions`が固定する。
-Dataレベルのdescription/display/scriptは`TestShellShowsDataDescriptionAndProjection`・`TestShellShowsDataScript`が表示・native射影・
+Data行は`data <id> symbol=<Symbol> attributes=<id:type,...>`で属性一覧を示し
+（`TestShellDataLineMatchesIndependentExpected`）、Dataレベルのdescription/display/scriptは
+`TestShellShowsDataDescriptionAndProjection`・`TestShellShowsDataScript`が表示・native射影・
 製品Loader往復を固定する。
 Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate key
 （`key <id> attributes=...`）も同じDataの下に示す。candidate-keyは`field`行を受け、未宣言または
