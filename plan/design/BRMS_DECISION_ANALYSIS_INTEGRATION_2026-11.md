@@ -3463,11 +3463,11 @@ Go 生成と C 生成は、条件付き入力を持つ規則を**未対応とし
 
 ### 103.6 この節で見つけた隙間
 
-**Go/C 生成の「条件付き入力は未対応」という拒否を固定する独立試験が無い。** 実装は正しく拒否する（手元で生成器を直接呼んで `UNSUPPORTED_KIND` と生成ファイル0を実測）。しかし `internal/codegen/goemit` と `internal/codegen/cemit` の試験に、条件付き入力の拒否を期待するケースが無い。今は正しく拒否するが、`case v.HasConditionalInput()` を外しても試験は落ちない。この固定は別の増分とする。
+**Go/C 生成の「条件付き入力は未対応」という拒否は、独立試験で固定した**（2026-12-13）。`TestGoGenerationRefusesAConditionalInput` と `TestCGenerationRefusesAConditionalInput` が、条件付き入力を含む規則を Emit へ渡すと `UNSUPPORTED_KIND`（C は `cemit/UNSUPPORTED_KIND`）の診断が出て生成物が0になることを固定する。**試験の試験**：拒否の分岐を一時的に外すと、goemit は `NAME_INVALID`、cemit は `UNSUPPORTED_TYPE` に変わり両試験が落ちる。戻すと通る。§103 を書いた時点では固定が無かった（当時の実測で `UNSUPPORTED_KIND` と生成ファイル0を確認しつつ、分岐を外しても試験は落ちなかった）。
 
 ### 103.7 主張しないこと
 
 - `is before` の糖衣、他型・行集合への拡張、Go/C 生成の対応は未完了である。
 - role 解決の一般形は確かめていない（要求 role が一致する fixture での検証である）。
 - 実PostgreSQLは手元のローカル環境（使い捨てDB）の実走で、CI の `regulation-governance` suite の結果はこの節を書いた時点で未確認である。
-- §103.6 のとおり、生成標的の非対応境界は**実装されているが試験で固定されていない**。
+- 生成標的の非対応境界は**実装され、独立試験で固定された**（§103.6 の追記）。
