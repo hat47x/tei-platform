@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `fc0c7ea89`（2026-12-13にrebase）。
+- **base**: `origin/main` `9c776ba29`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は239件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は240件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -100,7 +100,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査、`:show mappings`の
   宣言順、`data`／`types`（標準データ構造・属性型連鎖の独立Expected・宣言順の表示）、`:show roles`の
   role別`role-count`（独立Expected）、`:show rules`（宣言順の一覧と`rule-kind`集計の独立Expected）、`:show operators`（入力ごとの位置・
-  of each row・absent as・行読み理由）、`:show implementations`（operator ID順）、`:show namespace`の
+  of each row・absent as・行読み理由）、`:show implementations`（operator ID順・未選択表示）、`:show namespace`の
   canonical JSON、`:rows`（セッションへの行集合読み込みと`count`/
   `coverage`/`absent`/`form`表示）、`:rows-absent`（行ごとの欠落/未読属性ID・独立Expected）、`:show examples`の
   読み込み順とSource行、`:why`（規則subject/operator/選択実装/scope/入力束縛/行読み理由）、
@@ -473,10 +473,15 @@ read-only観測路であり、受理・Grant・Provider選択へは接続しな�
 ```bash
 gofmt -l reference/tei-dsl-surface cmd/tei   # 出力なし
 go vet ./reference/tei-dsl-surface/... ./cmd/tei
-go test ./reference/... -count=1             # exit 0（既存referenceパッケージを含む）
+go test ./reference/... -count=1 -timeout 20m   # exit 0（既存referenceパッケージを含む）
 go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery' -count=1  # ok
 go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
+
+`go test ./reference/...` の既定timeout（パッケージ10分）では、負荷時に既存
+`tei/reference/tei-md-graph-reader`が**10分timeoutでFAIL**した。同package単独では35秒でPASSし、
+`-timeout 20m`の全体実行もexit 0だった。これは本Surfaceの変更に起因しない既存packageの
+負荷依存挙動として記録する。
 
 `cmd/tei`の**全件**は既定10分timeoutで終わらず（NOT COMPLETED）、`-short`でも791秒後に
 環境依存の失敗（例: 外部ツールの`FileNotFoundError`、grant宣言の警告）を含んでFAILした。

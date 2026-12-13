@@ -45,7 +45,7 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. `:rows-absent`の混在row（absent+unread）の独立Expected拡張。
+1. スカラScope（複数関係・集約の外側）の意味確定。
 2. `:show mappings`のtarget非canonical拒否テスト。
 3. CSV `\\N`のread-only Shell表示テスト。
 
