@@ -319,9 +319,11 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$",
       "tests": [
         "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
+        "TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen",
+        "TestTheInstantRowsInRealPostgresReachTheRealScreen",
         "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
         "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
         "TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout",
