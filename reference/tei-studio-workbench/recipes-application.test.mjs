@@ -81,3 +81,40 @@ test('the same Data under different Applications is not a duplicate', () => {
   });
   assert.deepEqual(report.problems, []);
 });
+
+test("a filtered report keeps its scope and each row's Application", () => {
+  const report = readRecipesReport({
+    effect: "read-only",
+    schemaVersion: "tei.operations.standard-recipes/v0",
+    authorityLimits: ["composition-status-is-not-execution-authority"],
+    rule: {version: "v8"},
+    application: "order_entry",
+    compositions: [
+      {application: "order_entry", data: "sales.order", state: "usable", operations: ["list", "read"]},
+    ],
+    unreached: [],
+    proposals: [],
+    summary: {applications: 1, usable: 1},
+  });
+  assert.equal(report.application, "order_entry");
+  assert.deepEqual(report.compositions.map((c) => c.application), ["order_entry"]);
+});
+
+test("two Applications keep their own states and are not mixed", () => {
+  const report = readRecipesReport({
+    effect: "read-only",
+    schemaVersion: "tei.operations.standard-recipes/v0",
+    authorityLimits: ["composition-status-is-not-execution-authority"],
+    rule: {version: "v8"},
+    application: "",
+    compositions: [
+      {application: "order_entry", data: "customer.customer", state: "usable", operations: ["list", "read"]},
+      {application: "repair_intake", data: "customer.customer", state: "partial", operations: ["list"]},
+    ],
+    unreached: [],
+    proposals: [],
+    summary: {applications: 2, usable: 1},
+  });
+  assert.deepEqual(report.compositions.map((c) => c.state), ["usable", "partial"]);
+  assert.deepEqual(report.compositions.map((c) => c.application), ["order_entry", "repair_intake"]);
+});
