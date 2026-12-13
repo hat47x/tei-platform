@@ -1638,6 +1638,22 @@ data Item
 	}
 }
 
+// The examples summary states the table, row and expectation totals.
+func TestShellExamplesTotal(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	if !strings.Contains(out.String(), "example-total tables=2 rows=4 expectations=4") {
+		t.Fatalf("summary missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
