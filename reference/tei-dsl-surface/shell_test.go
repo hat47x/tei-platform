@@ -572,10 +572,14 @@ func TestShellDataTypeChainsMatchIndependentExpected(t *testing.T) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) != 4 || !strings.HasPrefix(fields[3], "chain=") {
+		if len(fields) < 4 {
 			t.Fatalf("unexpected attribute line %q", line)
 		}
-		got[fields[1]] = strings.TrimPrefix(fields[3], "chain=")
+		for _, field := range fields[3:] {
+			if strings.HasPrefix(field, "chain=") {
+				got[fields[1]] = strings.TrimPrefix(field, "chain=")
+			}
+		}
 	}
 	if len(got) != len(want) {
 		t.Fatalf("attributes = %d, want %d\n%v", len(got), len(want), got)
@@ -583,6 +587,28 @@ func TestShellDataTypeChainsMatchIndependentExpected(t *testing.T) {
 	for id, chain := range want {
 		if got[id] != chain {
 			t.Fatalf("%s chain = %q, want %q", id, got[id], chain)
+		}
+	}
+}
+
+// Attribute modifiers are visible in :show data so a reader can see the
+// declaration the lowering carries.
+func TestShellShowsAttributeOptions(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Code
+  attribute code std.text description "label" display "Code" value "fallback" max-length 8 immutable role code
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show data"); err != nil {
+		t.Fatalf("show data: %v", err)
+	}
+	for _, want := range []string{`description="label"`, `display="Code"`, `value="fallback"`, "max-length=8", "immutable=true", "role=code"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %s:\n%s", want, out.String())
 		}
 	}
 }
