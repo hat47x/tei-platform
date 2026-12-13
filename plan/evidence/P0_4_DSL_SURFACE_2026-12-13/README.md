@@ -23,6 +23,7 @@
 | 例示表をデータとして | 製品Table parser＋同じ評価器で期待を再計算。空セルは欠落、型は宣言から | `examples.go`, `examples_test.go` |
 | 行スコープ（`of each row`） | 関係全体を一度に問う三値＋Coverage合成。空関係のidentity、定数束縛拒否 | `scopes.go`, `scopes_test.go` |
 | 集約（sum/count） | `absent as zero`の明示Policy、件数の下限、全行同一limitの要求 | `aggregates_test.go`, `expected.aggregates.json` |
+| 平均・最小・最大・distinct | `mean_at_most`/`min_at_least`/`max_at_most`/`distinct_at_most`。空関係identity | `aggregates2_test.go`, `expected.aggregates2.json` |
 | グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
 | 製品Loaderとの同値 | Workspace Loadで`semantic.Namespace`のOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
@@ -39,7 +40,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は91件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は93件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -69,6 +70,8 @@ go test ./reference/tei-dsl-surface/... -count=1
   空関係のfold identity、定数束縛拒否。
 - 集約: `sum_at_most`の`absent as zero`（写像なしはundecided）と`count_at_most`の
   下限としての部分読み、全行同一limitの要求（`E_OPERATION`）。
+- 追加集約: `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most`の
+  独立Expectedと空関係identity（`TestMoreAggregatesEmptyRelationIdentities`）。
 - グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
   反例確定・部分読み・キー未読。
 - Shell: `:show mappings`。
@@ -230,6 +233,18 @@ cd reference/tei-dsl-surface
 ../../.scratch/dslshell.exe -file fixtures/groups.demo.dsl \
   -rows fixtures/rows.groups.partial.json -decide sales.order_line.count_at_most
 # => undecided rows-partially-read partial / exit 2
+
+../../.scratch/dslshell.exe -file fixtures/aggregates2.demo.dsl \
+  -rows fixtures/rows.aggregates2.over.json -decide sales.order_line.mean_at_most
+# => not-satisfied counterexample-in-rows complete / exit 1
+
+../../.scratch/dslshell.exe -file fixtures/aggregates2.demo.dsl \
+  -rows fixtures/rows.aggregates2.null.json -decide sales.order_line.min_at_least
+# => undecided value-absent-at-row-3 partial / exit 2
+
+../../.scratch/dslshell.exe -file fixtures/aggregates2.demo.dsl \
+  -rows fixtures/rows.aggregates2.json -decide sales.order_line.distinct_at_most
+# => satisfied rows-hold complete / exit 0
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
@@ -263,10 +278,10 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
 - **NOT RUN**: 製品Workspace Loaderとの同値の一般化。本記録は
   `testdata/model-test-cases/workspace` 1件のrule-authoring Sourceで、Operators/Validationsの
   候補が一致することを示した。他Workspace・他Language・native `.tei` の全宣言との同値ではない。
-- **NOT RUN**: 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`）とスカラScope。
-  本記録は参照operator集合の範囲で、関係全体の三値とCoverage合成、`sum_at_most`／
-  `count_at_most`、`for each`グループ化を照合した。製品で検証済みの集約operatorは
-  確認できていないため、名前・意味の製品採用を主張しない。
+- **NOT RUN**: 行スコープ集約の**スカラScope**（複数関係にまたがる参照・集約の外側）。
+  数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
+  `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は照合済み。
+  製品で検証済みの集約operatorは確認できていないため、名前・意味の製品採用を主張しない。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 

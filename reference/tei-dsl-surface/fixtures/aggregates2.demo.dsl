@@ -1,0 +1,41 @@
+namespace sales
+
+data OrderLine
+  attribute amount std.integer
+  attribute limit std.integer
+  attribute floor std.integer
+  attribute ceiling std.integer
+  attribute distinctLimit std.integer
+  attribute code std.text
+
+operator tei.number.mean_at_most
+  takes amount: number of each row absent as zero
+  takes limit: number
+  refutes on some rows
+
+operator tei.number.min_at_least
+  takes amount: number of each row
+  takes limit: number
+  refutes on some rows
+
+operator tei.number.max_at_most
+  takes amount: number of each row absent as zero
+  takes limit: number
+  refutes on some rows
+
+operator tei.any.distinct_at_most
+  takes value: any of each row
+  takes limit: number
+  refutes on some rows
+
+rule sales.order_line.mean_at_most
+  sales.order_line.amount is tei.number.mean_at_most limit: sales.order_line.limit
+
+rule sales.order_line.min_at_least
+  sales.order_line.amount is tei.number.min_at_least limit: sales.order_line.floor
+
+rule sales.order_line.max_at_most
+  sales.order_line.amount is tei.number.max_at_most limit: sales.order_line.ceiling
+
+rule sales.order_line.distinct_at_most
+  sales.order_line.code is tei.any.distinct_at_most limit: sales.order_line.distinct_limit
