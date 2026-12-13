@@ -1,0 +1,209 @@
+package dslsurface
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"tei/internal/semantic"
+	"tei/internal/workspace"
+)
+
+// LoadWorkspace reads a product Workspace with the product's own loader and
+// turns what it loaded into this surface's read-only view. The declarations
+// are the loaded semantic.Namespace; the implementation selections are the
+// manifest's; the example tables become data and expectations the Shell can
+// check.
+//
+// The product loader is the authority for what a Workspace means. This view
+// adds no acceptance: it is a read-only projection so the Shell can ask the
+// rules of a real Workspace without a second parser.
+func LoadWorkspace(root, namespace string) (*Workspace, error) {
+	result, err := workspace.Load(root)
+	if err != nil {
+		return nil, err
+	}
+	var product *semantic.Namespace
+	for i := range result.World.Semantics {
+		if namespace == "" || string(result.World.Semantics[i].ID) == namespace {
+			if product != nil && namespace == "" {
+				return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_WORKSPACE_NAMESPACE", Message: "the Workspace declares more than one semantic namespace; name one with -namespace"}}}
+			}
+			product = &result.World.Semantics[i]
+		}
+	}
+	if product == nil {
+		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_WORKSPACE_NAMESPACE", Message: fmt.Sprintf("the Workspace declares no semantic namespace %q", namespace)}}}
+	}
+
+	w := &Workspace{
+		Namespace:       *product,
+		Aliases:         map[string]string{},
+		Operators:       map[string]semantic.Operator{},
+		Implementations: map[string]string{},
+		Sources:         map[string]SourceRef{},
+	}
+	for _, op := range product.Operators {
+		w.Operators[string(op.ID)] = op
+	}
+	for _, selection := range result.OperatorImplementations {
+		w.Implementations[selection.Operator] = selection.Implementation
+	}
+
+	for _, v := range product.Validations {
+		rd, dg := ruleDeclFromValidation(w, v)
+		if dg != nil {
+			return nil, &Diagnostics{Items: []Diagnostic{*dg}}
+		}
+		w.Rules = append(w.Rules, rd)
+		w.addRole(string(v.ID), RoleRule, nil, Form{})
+	}
+
+	for _, ex := range result.RuleExamples {
+		table, dgs := exampleTableFromRuleExample(ex)
+		if len(dgs) > 0 {
+			return nil, &Diagnostics{Items: dgs}
+		}
+		w.Examples = append(w.Examples, table)
+	}
+	return w, nil
+}
+
+func ruleDeclFromValidation(w *Workspace, v semantic.Validation) (RuleDecl, *Diagnostic) {
+	rd := RuleDecl{Rule: v, Attribute: string(v.Attribute)}
+	subject, ok := dataPrefix(rd.Attribute)
+	if !ok {
+		d := Diagnostic{Code: "E_RULE_SUBJECT", Message: "attribute " + rd.Attribute + " has no data prefix"}
+		return RuleDecl{}, &d
+	}
+	rd.Subject = subject
+	rd.Target = subject
+	rd.OperatorID = string(v.Operator)
+	rd.RelationID = string(v.Relation)
+	rd.Compared = string(v.Compared)
+	rd.IfPresent = v.IfPresent
+	if v.Kind == semantic.ValidationRelationUnique {
+		if rel := w.relationByID(string(v.Relation)); rel != nil {
+			rd.Target = string(rel.Target)
+			rd.Subject = rd.Target
+		}
+	}
+	if v.Kind == semantic.ValidationOperator {
+		op, ok := w.Operators[rd.OperatorID]
+		if !ok {
+			d := Diagnostic{Code: "E_OPERATOR_UNKNOWN", Message: "operator " + rd.OperatorID + " is not declared"}
+			return RuleDecl{}, &d
+		}
+		// The subject supplies the first input; the loader omits it from
+		// Validation.Inputs. Rebuild the full binding list the evaluator needs.
+		inputs := make([]RuleInput, 0, len(op.Inputs))
+		for i, in := range op.Inputs {
+			if i == 0 {
+				inputs = append(inputs, RuleInput{Name: in.Name, Ref: rd.Attribute})
+				continue
+			}
+			binding, ok := productAssignment(v.Inputs, in.Name)
+			if !ok {
+				d := Diagnostic{Code: "E_INPUT_UNBOUND", Message: "operator input " + in.Name + " of " + rd.OperatorID + " is not assigned"}
+				return RuleDecl{}, &d
+			}
+			inputs = append(inputs, binding)
+		}
+		rd.Inputs = inputs
+	}
+	return rd, nil
+}
+
+func productAssignment(assignments []semantic.ValidationInputAssignment, name string) (RuleInput, bool) {
+	for _, a := range assignments {
+		if a.Name != name {
+			continue
+		}
+		in := RuleInput{Name: a.Name, AbsentAs: a.AbsentAs, IfPresent: a.IfPresent}
+		if c, ok := constantFromAuthored(a.Value); ok {
+			in.Constant = &c
+		} else {
+			in.Ref = a.Value
+		}
+		return in, true
+	}
+	return RuleInput{}, false
+}
+
+func constantFromAuthored(value string) (TypedValue, bool) {
+	if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+		s, err := strconv.Unquote(value)
+		if err == nil {
+			return TypedValue{Kind: ValueText, Text: s}, true
+		}
+		return TypedValue{}, false
+	}
+	if n, err := strconv.ParseFloat(value, 64); err == nil {
+		return TypedValue{Kind: ValueNumber, Number: n}, true
+	}
+	if value == "true" || value == "false" {
+		return TypedValue{Kind: ValueTruth, Truth: value == "true"}, true
+	}
+	return TypedValue{}, false
+}
+
+func exampleTableFromRuleExample(ex workspace.RuleExample) (ExampleTable, []Diagnostic) {
+	var diags []Diagnostic
+	table := ExampleTable{Data: string(ex.Data), Line: 1}
+	rows := make([]Row, 0, len(ex.Rows))
+	for _, item := range ex.Items {
+		table.Headers = append(table.Headers, item.Symbol)
+	}
+	for i, row := range ex.Rows {
+		out := Row{}
+		for j, cell := range row {
+			if j >= len(ex.Items) {
+				continue
+			}
+			item := ex.Items[j]
+			if cell.Text == "" {
+				out[string(item.Attribute)] = TypedValue{Kind: ValueAbsent}
+				continue
+			}
+			v, dg := exampleCell(item, cell.Text)
+			if dg != nil {
+				bad := *dg
+				bad.Message = fmt.Sprintf("example row %d: %s", i+1, bad.Message)
+				diags = append(diags, bad)
+				continue
+			}
+			out[string(item.Attribute)] = v
+		}
+		rows = append(rows, out)
+	}
+	table.TypedRows = rows
+	for _, e := range ex.Expectations {
+		table.Expectations = append(table.Expectations, ExampleExpectation{Rule: string(e.Rule), Row: e.Row, Expect: string(e.Expect)})
+	}
+	return table, diags
+}
+
+func exampleCell(item workspace.RuleExampleItem, text string) (TypedValue, *Diagnostic) {
+	switch {
+	case item.Numeric:
+		n, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			d := Diagnostic{Code: "E_EXAMPLE_CELL", Message: "attribute " + string(item.Attribute) + " reads a number, got " + strconv.Quote(text)}
+			return TypedValue{}, &d
+		}
+		return TypedValue{Kind: ValueNumber, Number: n}, nil
+	case item.Truth:
+		if text == "true" || text == "false" {
+			return TypedValue{Kind: ValueTruth, Truth: text == "true"}, nil
+		}
+		d := Diagnostic{Code: "E_EXAMPLE_CELL", Message: "attribute " + string(item.Attribute) + " reads true or false"}
+		return TypedValue{}, &d
+	case item.Date, item.Text:
+		return TypedValue{Kind: ValueText, Text: text}, nil
+	default:
+		if n, err := strconv.ParseFloat(text, 64); err == nil {
+			return TypedValue{Kind: ValueNumber, Number: n}, nil
+		}
+		return TypedValue{Kind: ValueText, Text: text}, nil
+	}
+}
