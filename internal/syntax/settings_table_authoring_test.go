@@ -433,3 +433,22 @@ func TestSettingOwnersListMatchesValid(t *testing.T) {
 		t.Error("a fourth owner is accepted")
 	}
 }
+
+func TestSettingsTableDatabaseAlias(t *testing.T) {
+	table := settingsHeader + "| class | std.text | yes | standard | |\n"
+	parsed, err := parseSettings(t, "<!-- tei: settings sales.tax_rate database=sales owner=operation refresh=5m -->", table)
+	if err != nil || parsed.DatabaseAlias != "sales" {
+		t.Fatalf("database alias=%q err=%v", parsed.DatabaseAlias, err)
+	}
+	for _, mark := range []string{
+		"owner=operation refresh=5m database=",
+		"owner=operation refresh=5m database=sales.core",
+		"owner=operation refresh=5m database=sales database=other",
+		"owner=design database=sales",
+		"owner=environment refresh=restart database=sales",
+	} {
+		if _, err := parseSettings(t, "<!-- tei: settings sales.tax_rate "+mark+" -->", table); err == nil {
+			t.Fatalf("invalid database option accepted: %s", mark)
+		}
+	}
+}
