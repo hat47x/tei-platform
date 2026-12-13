@@ -27,7 +27,7 @@ go build -o tei ./cmd/tei
 ./tei validate -workspace reference/workspace -json
 ```
 
-`tei commands` は**すべてのコマンドの一覧ではありません**。`scope` が `selected-read-only-commands` の場合は、読み取り専用として公開している操作の一覧です。全dispatch語の名前空間・動詞・型付き出力・終了コード表は `tei command-catalog` がJSON（`tei.cli.command-catalog/v0`）で返します。各コマンドの引数は `tei <command> -h`、名前空間ごとの語の一覧は `tei help <namespace>`（例: `tei help plugin`）で確認してください。
+`tei commands` は**すべてのコマンドの一覧ではありません**。既定の `scope` が `selected-read-only-commands` の場合は、読み取り専用として公開している操作の一覧です。全dispatch語は `tei commands -all`（`tei.cli.discovery/v1`）と `tei command-catalog`（`tei.cli.command-catalog/v0`、名前空間・動詞・型付き出力・終了コード表）で読めます。各コマンドの引数は `tei <command> -h`、名前空間ごとの語の一覧は `tei help <namespace>`（例: `tei help plugin`）で確認してください。
 
 補完は `tei completion bash|zsh|fish|powershell` が `tei command-catalog` から生成します。コマンド語・flag名・広告された閉じた値集合（`argumentValues`）を提案し、バイナリが受け付けない語は提案しません。プロセス境界しかない道具は `tei completion -complete <word> [-- <typed...>]` で同じ候補を1行1件で得られます。
 

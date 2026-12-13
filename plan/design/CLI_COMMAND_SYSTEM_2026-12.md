@@ -124,7 +124,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 
 ## 3. 実装（この変更で入ったもの）
 
-- `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
+- `tei commands -all`: 全dispatch語を `tei.cli.discovery/v1`（`scope: all-dispatched-commands`、`sourceScope: selected-read-only-commands`）で返す。advertised commandはv0 recordのoutput/requiredを保ち、未広告commandは「stable JSON contractではない・`-h`を見る」と明記する。既定の `tei commands` はv0のread-only subsetのまま（#6961 C3をversionedな移行として実装）。
+- `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表・aliasesをJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
 - `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`・`ResolveCommandName`・`Complete`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
 - `cliCommandDecl`: 台帳が公開する58コマンドすべての単一宣言。`AcceptedFlags`・`SelfParsedRequiredFlags`/`SelfParsedOptionalFlags`・`EmptyStringGuards`・`RepeatableFlags` から、広告record・許可flag・空文字guard・重複拒否・self-parsed grammarの各表を導出する（C5）。
 - MCP参照Adapterの `-command-catalog <path>`: 起動時に台帳をdecodeし、tool定義との不一致を拒否する（実装）。
@@ -163,6 +164,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestGeneratedCompletionScriptsParse` | 実shellの構文検査（bash/zsh/fishは`-n`、PowerShellはParser）を通す（未インストールはskip） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
 | `TestCommandSystemAtTheProcessBoundary` | 実バイナリで JSON・script・引数エラーの exit 0/2 と stdout/stderr の分離 |
+| `TestAllCommandsCatalogCoversEveryDispatchWord`（cmd/tei） | `commands -all` が全dispatch語を一度ずつ載せ、namespace/verb/subcommandsを持ち、advertisedはv0のoutput/requiredを保つ |
+| `TestCommandsAllAtTheProcessBoundary`（cmd/tei） | 実バイナリでv1の件数・scope、既定v0のbyte不変、`-all`の引数errorとhelp |
 | `TestCommandCatalogFilters` | `-namespace`・`-verb`・`-advertised`・`-command` が `commands[]`/aliases だけを絞り、政策節を残し、filters を返す |
 | `TestResolveCommandNameAcceptsCanonicalAndAliasSpellings`（cliops） | canonical名と别名の両方をcanonicalへ解決し、未知名を拒む |
 | `TestCommandCatalogFiltersAtTheProcessBoundary` | 実バイナリで絞り込みのJSON・未知名前空間/未知flag/位置引数のexit 2・`-h` |
@@ -183,7 +186,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 ## 5. 未実装・制約
 
 1. **正本のargvは平坦なまま。** 既存語を改名・削除しない。名前空間＋動詞の綴り（`tei plugin lock`）は追加の受理形として実装し、正本の平坦名（`tei plugin-lock`）を台帳・help・補完・履歴の正本にする。3語以上の深い綴りの補完、平坦名の非推奨化と版付き移行は未実装。
-2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
+2. **`tei commands` の既定は読取り専用の部分集合のまま。** 全dispatch語は `commands -all`（`tei.cli.discovery/v1`）と `command-catalog` の両方で読める。#6961 C3はversionedな移行として実装し、既定v0の出力はbyte単位で変えない。既定をv1へ切り替えるかは、既存consumerの移行後に判断する。
 3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱うが、生成scriptは2語まで。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ実行時に導出していない。** MCP参照Adapter と Studio は `-command-catalog` 指定時にtool/surfaceの一致を起動時検査するが、tool一覧やコマンドパレットを台帳から生成する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
