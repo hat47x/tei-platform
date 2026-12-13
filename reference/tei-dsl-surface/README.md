@@ -54,6 +54,7 @@
 | 関係全体を一度に問う | `of each row`＋Tri＋Coverage合成 | `expected.scopes.json`、`TestRowScopedEmptyRelationUsesTheFoldIdentity` |
 | 合計・件数と明示NULL Policy | `sum_at_most`／`count_at_most`＋`absent as zero` | `expected.aggregates.json` |
 | グループごとの集約 | `for each <attribute>`／`group-by` | `expected.groups.json` |
+| 平均・最小・最大・distinct | `mean_at_most`／`min_at_least`／`max_at_most`／`distinct_at_most` | `expected.aggregates2.json` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -88,6 +89,22 @@ Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を�
 - これらは**Reference内の参照実装**であり、製品で検証済みのoperatorではない
   （#988のOwner判断前）。製品のshipped operator名・実装選択へ接続した主張はしない。
 - `fixtures/aggregates.demo.dsl` と `expected.aggregates.json` の3行集合が独立Expectedである。
+
+### 平均・最小・最大・distinct
+
+同じ行スコープ合成を使う集約:
+
+- `tei.number.mean_at_most`（合計／読んだ行数）
+- `tei.number.min_at_least`／`tei.number.max_at_most`（数値のfoldと限界の比較）
+- `tei.any.distinct_at_most`（値の種類数を数え、種類は読まれた型ごとに区別）
+
+いずれも明示NULL Policyは同じ: `absent as zero`を宣言した入力だけが欠落を0として数え、
+写像のない欠落は**undecided**。空関係はfold identityでsatisfied（件数0を含む）。
+limitは全行で同一でなければならない。これらも**Reference内の参照実装**であり、
+製品で検証済みのoperatorではない（#988 Owner判断前）。
+
+`fixtures/aggregates2.demo.dsl` と `expected.aggregates2.json` の3行集合
+（complete-ok／complete-over／null）が独立Expectedである。
 
 ### グループ化（`for each <attribute>`）
 
@@ -320,9 +337,9 @@ go run ./cmd/tei-dsl-shell \
   Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
 - マクロの再帰展開、複数行に跨る括弧グループ、ReaderのMarkdown fence対応
 - 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
-- 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`）とスカラScopeは未実装。
-  `group by`（`for each`）は実装済み。参照operator集合（`every_at_most`・`sum_at_most`・
-  `count_at_most`等）の外側は実装・照合していない。
+- 行スコープ集約のスカラScope（複数関係にまたがる参照・集約の外側）は未実装。
+  数値集約（`every_at_most`・`sum_at_most`・`count_at_most`・`mean_at_most`・
+  `min_at_least`・`max_at_most`）と`distinct_at_most`、`for each`グループ化は実装済み。
 - `required-if` / `not overlapping` / `or open` のpredicate
 - 製品Workspace Loaderとの同値は `testdata/model-test-cases/workspace` の
   rule-authoring Source 1件に限定される。他Workspace・他Language・native `.tei` の
