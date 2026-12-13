@@ -66,6 +66,7 @@
 | Role形状検査 | `ValidateRoles`でroleごとの最小形（example含む）、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 | 参照検査 | `ValidateReferences`で同namespaceのrelation targetを検査、`:check-references` | `references.go`, `references_test.go` |
 | 行集合の型検査 | `ValidateRows`でdata/属性/値型を検査、`:check-rows` | `rows_validate.go`, `rows_validate_test.go` |
+| CSV行集合 | `LoadRowsCSVFile`で宣言型のセルを読む、`:rows-csv` | `csv_rows.go`, `csv_rows_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -262,6 +263,18 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - subjectがcanonical IDでない場合は`E_ROLE_SUBJECT`、形が欠ける場合は`E_ROLE_SHAPE`。
 - Shellの`:check-roles`が `ok N role binding(s)`（exit 0）または違反一覧（exit 1）を出す。
   形状検査は**権限・受理の検査ではない**。
+
+## CSV行集合（`:rows-csv`）
+
+`LoadRowsCSVFile(w, data, path)` はCSVの1行を1record、ヘッダを**canonical属性ID**として読む。
+セルは宣言型で読み、数値・`true`/`false`・日付・textを区別する。数値列の`three`は
+`E_ROW_TYPE`、未知のヘッダは`E_ROW_ATTRIBUTE`、ヘッダの重複・セル数不一致は`E_ROW_CSV`。
+空セルは「値を持たない」。CSVでは空textと空セルが同じ表記になるため、`""`の区別は
+例示表（`tei: example`）の担当である。
+
+- Shellの`:rows-csv <data> <file>`が行集合を読み、`:check-rows`で宣言と照合できる。
+- `TestLoadRowsCSVFileReadsDeclaredTypes`／`...RefusesAnUnknownHeader`／`...RefusesANonNumber`／
+  `TestShellRowsCSV`。
 
 ## 行集合の型検査（`:check-rows`）
 
@@ -543,7 +556,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、`:rows-csv <data> <file>`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|all]`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
