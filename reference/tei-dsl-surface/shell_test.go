@@ -1654,6 +1654,19 @@ func TestShellExamplesTotal(t *testing.T) {
 	}
 }
 
+// A Workspace with no examples prints nothing, including no summary line.
+func TestShellExamplesWithoutTablesPrintsNoTotal(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	if strings.Contains(out.String(), "example-total") {
+		t.Fatalf("summary printed for no examples: %s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
