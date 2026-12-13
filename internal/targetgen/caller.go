@@ -37,7 +37,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
 		entry := callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != "", Presence: rule.Presence, RequiredIf: rule.RequiredIf}
-		if rule.RelationUnique || rule.NoOverlap {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
 			relationEntries = append(relationEntries, entry)
 			continue
 		}
@@ -528,34 +528,219 @@ func readRequiredIf(requiredAttribute, triggerAttribute string, row record, chec
 // caller uses to answer them from one read. A build that carries only
 // relation-unique rules emits no period types: a name for a type the program
 // never defines would not compile.
+// writeRelationEmitter writes the table of relation rules and the function the
+// caller uses to answer them from one read. Each kind of relation rule brings
+// only the reader helpers it needs, so a build that carries one kind never
+// mentions a type the program does not define.
 func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
-	hasOverlap := false
+	hasKey, hasOverlap, hasRow := false, false, false
 	for _, entry := range relationEntries {
-		if entry.Rule.NoOverlap {
+		switch {
+		case entry.Rule.RowComparison:
+			hasRow = true
+		case entry.Rule.NoOverlap:
 			hasOverlap = true
+		default:
+			hasKey = true
 		}
 	}
-	if !hasOverlap {
-		b.WriteString("// relationRule is one relation rule this build answers.\n")
-		b.WriteString("type relationRule struct {\n")
-		b.WriteString("\tID        string\n")
-		b.WriteString("\tAttribute string\n")
-		b.WriteString("\tCheck     func([]RelationKeyReading, string) (Result, string, error)\n")
-		b.WriteString("}\n\n")
-		b.WriteString("// relationRules are the relation rules this build carries.\n")
-		b.WriteString("var relationRules = []relationRule{\n")
-		for _, entry := range relationEntries {
-			fmt.Fprintf(b, "\t{ID: %q, Attribute: %q, Check: %s},\n", entry.Rule.ID, entry.Rule.RelationKey, entry.Check)
+
+	structFields := []string{"\tID string\n", "\tKind string\n"}
+	if hasKey {
+		structFields = append(structFields, "\tAttribute string\n",
+			"\tKeyCheck func([]RelationKeyReading, string) (Result, string, error)\n")
+	}
+	if hasOverlap {
+		structFields = append(structFields,
+			"\tStart string\n", "\tEnd string\n", "\tGroup string\n",
+			"\tOpenEnded bool\n", "\tGrouped bool\n",
+			"\tOverlapCheck func([]PeriodRow, string, bool, bool) (Result, string, string, error)\n")
+	}
+	if hasRow {
+		structFields = append(structFields,
+			"\tValueColumn string\n", "\tLimitColumn string\n", "\tLimitValue string\n",
+			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n",
+			"\tRowCheck func([]NumberReading, []NumberReading, string, string) (Result, string, string, error)\n")
+	}
+	b.WriteString("// relationRule is one relation rule this build answers.\n")
+	b.WriteString("type relationRule struct {\n")
+	for _, field := range structFields {
+		b.WriteString(field)
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// relationRules are the relation rules this build carries.\n")
+	b.WriteString("var relationRules = []relationRule{\n")
+	for _, entry := range relationEntries {
+		switch {
+		case entry.Rule.RowComparison:
+			fmt.Fprintf(b, "\t{ID: %q, Kind: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, RowCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Attribute, entry.Rule.LimitColumn,
+				entry.Rule.LimitValue, entry.Rule.ValueAbsentAs, entry.Rule.LimitAbsentAs,
+				entry.Rule.RowPolicy, entry.Check)
+		case entry.Rule.NoOverlap:
+			fmt.Fprintf(b, "\t{ID: %q, Kind: \"no-overlap\", Start: %q, End: %q, Group: %q, OpenEnded: %t, Grouped: %t, OverlapCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.OverlapStart, entry.Rule.OverlapEnd, entry.Rule.OverlapGroup,
+				entry.Rule.OpenEnded, entry.Rule.Grouped, entry.Check)
+		default:
+			fmt.Fprintf(b, "\t{ID: %q, Kind: \"relation-unique\", Attribute: %q, KeyCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.RelationKey, entry.Check)
 		}
+	}
+	b.WriteString("}\n\n")
+
+	if hasOverlap {
+		b.WriteString("// readRelationDate reads one end of a period from a row. A value the\n")
+		b.WriteString("// generated check cannot parse is an error, not a guessed day.\n")
+		b.WriteString("func readRelationDate(row readerRow, attribute string) (RelationDateReading, error) {\n")
+		b.WriteString("\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\tswitch {\n")
+		b.WriteString("\tcase !fetched:\n")
+		b.WriteString("\t\treturn RelationDateReading{State: \"not-fetched\"}, nil\n")
+		b.WriteString("\tcase value == nil:\n")
+		b.WriteString("\t\treturn RelationDateReading{State: \"null\"}, nil\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tday, err := normalizeRelationDay(*value)\n")
+		b.WriteString("\tif err != nil {\n")
+		b.WriteString("\t\treturn RelationDateReading{}, err\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn RelationDateReading{State: \"present\", Day: day}, nil\n")
 		b.WriteString("}\n\n")
-		b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
-		b.WriteString("// returned. A duplicate that was seen settles the rule; \"no duplicate\"\n")
-		b.WriteString("// is satisfied only when the read covered every row of the relation.\n")
-		b.WriteString("func evaluateRelations(rows []readerRow, coverage string) (map[string]string, map[string]string, map[string]string) {\n")
-		b.WriteString("\tanswers := make(map[string]string, len(relationRules))\n")
-		b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
-		b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
-		b.WriteString("\tfor _, rule := range relationRules {\n")
+		b.WriteString("// readRelationGroup reads the grouping value of a row.\n")
+		b.WriteString("func readRelationGroup(row readerRow, attribute string) RelationKeyReading {\n")
+		b.WriteString("\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\tswitch {\n")
+		b.WriteString("\tcase !fetched:\n")
+		b.WriteString("\t\treturn RelationKeyReading{State: \"not-fetched\"}\n")
+		b.WriteString("\tcase value == nil:\n")
+		b.WriteString("\t\treturn RelationKeyReading{State: \"null\"}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn RelationKeyReading{State: \"present\", Key: *value}\n")
+		b.WriteString("}\n\n")
+	}
+	if hasRow {
+		b.WriteString("// readNumberColumn reads one numeric input over every row. A row whose\n")
+		b.WriteString("// value the check cannot parse is an error, not a guessed number. The\n")
+		b.WriteString("// absent mapping `zero` is applied only to a row that holds no value; an\n")
+		b.WriteString("// unread row stays unread.\n")
+		b.WriteString("func readNumberColumn(rows []readerRow, attribute, absentAs string) ([]NumberReading, error) {\n")
+		b.WriteString("\tcolumn := make([]NumberReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tif !fetched {\n")
+		b.WriteString("\t\t\tcolumn = append(column, NumberReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif value == nil {\n")
+		b.WriteString("\t\t\tif absentAs == \"zero\" {\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, NumberReading{State: \"present\", Value: new(big.Rat)})\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcolumn = append(column, NumberReading{State: \"null\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tparsed, err := ParseDecimal(*value)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn nil, fmt.Errorf(\"row-scoped comparison reads %s: %w\", attribute, err)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tcolumn = append(column, NumberReading{State: \"present\", Value: parsed})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column, nil\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// constantNumbers fills one decimal constant over every row: a constant\n")
+		b.WriteString("// is present in each row and cannot be absent.\n")
+		b.WriteString("func constantNumbers(text string, width int) []NumberReading {\n")
+		b.WriteString("\tvalue, err := ParseDecimal(text)\n")
+		b.WriteString("\tif err != nil {\n")
+		b.WriteString("\t\tvalue = new(big.Rat)\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tcolumn := make([]NumberReading, 0, width)\n")
+		b.WriteString("\tfor i := 0; i < width; i++ {\n")
+		b.WriteString("\t\tcolumn = append(column, NumberReading{State: \"present\", Value: value})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+	}
+
+	b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
+	b.WriteString("// returned. A counterexample that was seen settles the rule; \"none\" is\n")
+	b.WriteString("// satisfied only when the read covered every row of the relation.\n")
+	b.WriteString("func evaluateRelations(rows []readerRow, coverage string) (map[string]string, map[string]string, map[string]string) {\n")
+	b.WriteString("\tanswers := make(map[string]string, len(relationRules))\n")
+	b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
+	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
+	b.WriteString("\tfor _, rule := range relationRules {\n")
+	if hasRow {
+		b.WriteString("\t\tif rule.Kind == \"every-at-most\" || rule.Kind == \"every-at-least\" {\n")
+		b.WriteString("\t\t\tvalues, err := readNumberColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tlimits := constantNumbers(rule.LimitValue, len(rows))\n")
+		b.WriteString("\t\t\tif rule.LimitColumn != \"\" {\n")
+		b.WriteString("\t\t\t\tlimits, err = readNumberColumn(rows, rule.LimitColumn, rule.LimitAbsentAs)\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.RowCheck(values, limits, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
+	if hasOverlap {
+		b.WriteString("\t\tif rule.Kind == \"no-overlap\" {\n")
+		b.WriteString("\t\t\tperiods := make([]PeriodRow, 0, len(rows))\n")
+		b.WriteString("\t\t\tfailed := false\n")
+		b.WriteString("\t\t\tfor _, row := range rows {\n")
+		b.WriteString("\t\t\t\tstart, err := readRelationDate(row, rule.Start)\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tfailed = true\n")
+		b.WriteString("\t\t\t\t\tbreak\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t\tend, err := readRelationDate(row, rule.End)\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tfailed = true\n")
+		b.WriteString("\t\t\t\t\tbreak\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t\tperiod := PeriodRow{Start: start, End: end}\n")
+		b.WriteString("\t\t\t\tif rule.Grouped {\n")
+		b.WriteString("\t\t\t\t\tperiod.Group = readRelationGroup(row, rule.Group)\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t\tperiods = append(periods, period)\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif failed {\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.OverlapCheck(periods, coverage, rule.OpenEnded, rule.Grouped)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
+	if hasKey {
 		b.WriteString("\t\tkeys := make([]RelationKeyReading, 0, len(rows))\n")
 		b.WriteString("\t\tfor _, row := range rows {\n")
 		b.WriteString("\t\t\tvalue, fetched := row[rule.Attribute]\n")
@@ -568,7 +753,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\t\t\tkeys = append(keys, RelationKeyReading{State: \"present\", Key: *value})\n")
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tresult, reason, err := rule.Check(keys, coverage)\n")
+		b.WriteString("\t\tresult, reason, err := rule.KeyCheck(keys, coverage)\n")
 		b.WriteString("\t\tif err != nil {\n")
 		b.WriteString("\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
 		b.WriteString("\t\t\tcontinue\n")
@@ -577,136 +762,11 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\tif reason != \"\" {\n")
 		b.WriteString("\t\t\treasons[rule.ID] = reason\n")
 		b.WriteString("\t\t}\n")
-		b.WriteString("\t}\n")
-		b.WriteString("\treturn answers, reasons, abouts\n")
-		b.WriteString("}\n\n")
-		return
 	}
-	b.WriteString("// relationRule is one relation rule this build answers.\n")
-	b.WriteString("type relationRule struct {\n")
-	b.WriteString("\tID           string\n")
-	b.WriteString("\tKind         string\n")
-	b.WriteString("\tAttribute    string\n")
-	b.WriteString("\tStart        string\n")
-	b.WriteString("\tEnd          string\n")
-	b.WriteString("\tGroup        string\n")
-	b.WriteString("\tOpenEnded    bool\n")
-	b.WriteString("\tGrouped      bool\n")
-	b.WriteString("\tKeyCheck     func([]RelationKeyReading, string) (Result, string, error)\n")
-	b.WriteString("\tOverlapCheck func([]PeriodRow, string, bool, bool) (Result, string, string, error)\n")
-	b.WriteString("}\n\n")
-	b.WriteString("// relationRules are the relation rules this build carries.\n")
-	b.WriteString("var relationRules = []relationRule{\n")
-	for _, entry := range relationEntries {
-		if entry.Rule.NoOverlap {
-			fmt.Fprintf(b, "\t{ID: %q, Kind: \"no-overlap\", Start: %q, End: %q, Group: %q, OpenEnded: %t, Grouped: %t, OverlapCheck: %s},\n",
-				entry.Rule.ID, entry.Rule.OverlapStart, entry.Rule.OverlapEnd, entry.Rule.OverlapGroup, entry.Rule.OpenEnded, entry.Rule.Grouped, entry.Check)
-			continue
-		}
-		fmt.Fprintf(b, "\t{ID: %q, Kind: \"relation-unique\", Attribute: %q, KeyCheck: %s},\n",
-			entry.Rule.ID, entry.Rule.RelationKey, entry.Check)
-	}
-	b.WriteString("}\n\n")
-	b.WriteString("// readRelationDate reads one end of a period from a row. A value the\n")
-	b.WriteString("// generated check cannot parse is an error, not a guessed day.\n")
-	b.WriteString("func readRelationDate(row readerRow, attribute string) (RelationDateReading, error) {\n")
-	b.WriteString("\tvalue, fetched := row[attribute]\n")
-	b.WriteString("\tswitch {\n")
-	b.WriteString("\tcase !fetched:\n")
-	b.WriteString("\t\treturn RelationDateReading{State: \"not-fetched\"}, nil\n")
-	b.WriteString("\tcase value == nil:\n")
-	b.WriteString("\t\treturn RelationDateReading{State: \"null\"}, nil\n")
-	b.WriteString("\t}\n")
-	b.WriteString("\tday, err := normalizeRelationDay(*value)\n")
-	b.WriteString("\tif err != nil {\n")
-	b.WriteString("\t\treturn RelationDateReading{}, err\n")
-	b.WriteString("\t}\n")
-	b.WriteString("\treturn RelationDateReading{State: \"present\", Day: day}, nil\n")
-	b.WriteString("}\n\n")
-	b.WriteString("// readRelationGroup reads the grouping value of a row.\n")
-	b.WriteString("func readRelationGroup(row readerRow, attribute string) RelationKeyReading {\n")
-	b.WriteString("\tvalue, fetched := row[attribute]\n")
-	b.WriteString("\tswitch {\n")
-	b.WriteString("\tcase !fetched:\n")
-	b.WriteString("\t\treturn RelationKeyReading{State: \"not-fetched\"}\n")
-	b.WriteString("\tcase value == nil:\n")
-	b.WriteString("\t\treturn RelationKeyReading{State: \"null\"}\n")
-	b.WriteString("\t}\n")
-	b.WriteString("\treturn RelationKeyReading{State: \"present\", Key: *value}\n")
-	b.WriteString("}\n\n")
-	b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
-	b.WriteString("// returned. A duplicate or overlap that was seen settles the rule;\n")
-	b.WriteString("// \"none\" is satisfied only when the read covered every row of the relation.\n")
-	b.WriteString("func evaluateRelations(rows []readerRow, coverage string) (map[string]string, map[string]string, map[string]string) {\n")
-	b.WriteString("\tanswers := make(map[string]string, len(relationRules))\n")
-	b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
-	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
-	b.WriteString("\tfor _, rule := range relationRules {\n")
-	b.WriteString("\t\tif rule.Kind == \"no-overlap\" {\n")
-	b.WriteString("\t\t\tperiods := make([]PeriodRow, 0, len(rows))\n")
-	b.WriteString("\t\t\tfailed := false\n")
-	b.WriteString("\t\t\tfor _, row := range rows {\n")
-	b.WriteString("\t\t\t\tstart, err := readRelationDate(row, rule.Start)\n")
-	b.WriteString("\t\t\t\tif err != nil {\n")
-	b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
-	b.WriteString("\t\t\t\t\tfailed = true\n")
-	b.WriteString("\t\t\t\t\tbreak\n")
-	b.WriteString("\t\t\t\t}\n")
-	b.WriteString("\t\t\t\tend, err := readRelationDate(row, rule.End)\n")
-	b.WriteString("\t\t\t\tif err != nil {\n")
-	b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
-	b.WriteString("\t\t\t\t\tfailed = true\n")
-	b.WriteString("\t\t\t\t\tbreak\n")
-	b.WriteString("\t\t\t\t}\n")
-	b.WriteString("\t\t\t\tperiod := PeriodRow{Start: start, End: end}\n")
-	b.WriteString("\t\t\t\tif rule.Grouped {\n")
-	b.WriteString("\t\t\t\t\tperiod.Group = readRelationGroup(row, rule.Group)\n")
-	b.WriteString("\t\t\t\t}\n")
-	b.WriteString("\t\t\t\tperiods = append(periods, period)\n")
-	b.WriteString("\t\t\t}\n")
-	b.WriteString("\t\t\tif failed {\n")
-	b.WriteString("\t\t\t\tcontinue\n")
-	b.WriteString("\t\t\t}\n")
-	b.WriteString("\t\t\tresult, reason, about, err := rule.OverlapCheck(periods, coverage, rule.OpenEnded, rule.Grouped)\n")
-	b.WriteString("\t\t\tif err != nil {\n")
-	b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
-	b.WriteString("\t\t\t\tcontinue\n")
-	b.WriteString("\t\t\t}\n")
-	b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
-	b.WriteString("\t\t\tif reason != \"\" {\n")
-	b.WriteString("\t\t\t\treasons[rule.ID] = reason\n")
-	b.WriteString("\t\t\t}\n")
-	b.WriteString("\t\t\tif about != \"\" {\n")
-	b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
-	b.WriteString("\t\t\t}\n")
-	b.WriteString("\t\t\tcontinue\n")
-	b.WriteString("\t\t}\n")
-	b.WriteString("\t\tkeys := make([]RelationKeyReading, 0, len(rows))\n")
-	b.WriteString("\t\tfor _, row := range rows {\n")
-	b.WriteString("\t\t\tvalue, fetched := row[rule.Attribute]\n")
-	b.WriteString("\t\t\tswitch {\n")
-	b.WriteString("\t\t\tcase !fetched:\n")
-	b.WriteString("\t\t\t\tkeys = append(keys, RelationKeyReading{State: \"not-fetched\"})\n")
-	b.WriteString("\t\t\tcase value == nil:\n")
-	b.WriteString("\t\t\t\tkeys = append(keys, RelationKeyReading{State: \"null\"})\n")
-	b.WriteString("\t\t\tdefault:\n")
-	b.WriteString("\t\t\t\tkeys = append(keys, RelationKeyReading{State: \"present\", Key: *value})\n")
-	b.WriteString("\t\t\t}\n")
-	b.WriteString("\t\t}\n")
-	b.WriteString("\t\tresult, reason, err := rule.KeyCheck(keys, coverage)\n")
-	b.WriteString("\t\tif err != nil {\n")
-	b.WriteString("\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
-	b.WriteString("\t\t\tcontinue\n")
-	b.WriteString("\t\t}\n")
-	b.WriteString("\t\tanswers[rule.ID] = string(result)\n")
-	b.WriteString("\t\tif reason != \"\" {\n")
-	b.WriteString("\t\t\treasons[rule.ID] = reason\n")
-	b.WriteString("\t\t}\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\treturn answers, reasons, abouts\n")
 	b.WriteString("}\n\n")
 }
-
 func hasAtMost(entries []callerEntry) bool {
 	for _, entry := range entries {
 		if entry.Rule.LimitAttribute != "" {
