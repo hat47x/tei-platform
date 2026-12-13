@@ -9,6 +9,8 @@ operator sales.within
   takes high: number
   refutes on some rows
 
+implement sales.within use sales.within
+
 rule sales.order_line.quantity_positive
   sales.order_line.quantity is positive
 
