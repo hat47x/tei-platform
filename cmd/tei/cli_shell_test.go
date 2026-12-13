@@ -238,6 +238,32 @@ func TestShellHistoryReplaysIdentically(t *testing.T) {
 	}
 }
 
+// TestShellStdinRunsEachLine checks the default input: lines piped on standard
+// input are executed one at a time, so an interactive terminal sees the result
+// of a line before typing the next one.
+func TestShellStdinRunsEachLine(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	cmd := exec.Command(binary, "shell")
+	cmd.Stdin = strings.NewReader("version -json\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("shell from stdin: %v (%s)", err, stderr.String())
+	}
+	direct := exec.Command(binary, "version", "-json")
+	var directOut bytes.Buffer
+	direct.Stdout = &directOut
+	if err := direct.Run(); err != nil {
+		t.Fatalf("direct version: %v", err)
+	}
+	if stdout.String() != directOut.String() {
+		t.Fatalf("stdin output differs from the direct command:\nshell=%q\ndirect=%q", stdout.String(), directOut.String())
+	}
+	if !strings.Contains(stderr.String(), "tei> tei version -json") {
+		t.Fatalf("the executed line was not echoed: %q", stderr.String())
+	}
+}
+
 // TestShellContinuesAfterFailureAndKeepsTheExitCode checks B2: the shell does
 // not reinterpret the child's answer; it reports the first nonzero exit after
 // finishing the script.

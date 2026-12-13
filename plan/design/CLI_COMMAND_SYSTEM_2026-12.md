@@ -131,7 +131,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - `cliCommandDecl`: 台帳が公開する58コマンドすべての単一宣言。`AcceptedFlags`・`SelfParsedRequiredFlags`/`SelfParsedOptionalFlags`・`EmptyStringGuards`・`RepeatableFlags` から、広告record・許可flag・空文字guard・重複拒否・self-parsed grammarの各表を導出する（C5）。
 - MCP参照Adapterの `-command-catalog <path>`: 起動時に台帳をdecodeし、tool定義との不一致を拒否する（実装）。
 - Studio の `-command-catalog <path>`: 起動時に台帳をdecodeし、読み取り専用surfaceがmirrorする4コマンドの一致を拒否条件にする（実装、`internal/studiohost.VerifyCommandCatalog`）。
-- `tei shell`: #6920のbatch reference。`-script`／stdinの各行を `tei <canonical> ...` として同一バイナリで実行し、`-workspace`／`-application` を宣言が受理するコマンドにだけ補い、実行した行を `-history` へ再生可能なscriptとして書く。childの封筒・終了コードを再解釈しない。
+- `tei shell`: #6920のbatch reference。`-script`／stdinの各行を `tei <canonical> ...` として同一バイナリで実行し、`-workspace`／`-application` を宣言が受理するコマンドにだけ補い、実行した行を `-history` へ再生可能なscriptとして書く。childの封筒・終了コードを再解釈しない。stdinは1行ずつ実行し、端末に接続されたときだけpromptを出す（行編集・readline・session cacheは未実装）。
 - `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。`tei completion -complete <word> [-- <typed...>]` は共有 `cliops.Complete` の1行1候補の問い合わせ。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
 - 入口ヘルプに2コマンドを追記。
@@ -161,6 +161,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestShellSplit` / `TestShellResolveLine` / `TestShellContextFill` / `TestShellReplayLine`（cmd/tei） | 行のtoken化・別名解決・宣言が受理するflagだけの文脈補完・再生可能な履歴のquoted形 |
 | `TestShellBatchFromScript` / `TestShellContextAndHistory` / `TestShellContinuesAfterFailureAndKeepsTheExitCode` / `TestShellErrorPaths`（cmd/tei） | 実バイナリでscript実行、child stdoutの一致、文脈補完と履歴、最初の非0終了コードの集約、引数error |
 | `TestShellHistoryReplaysIdentically`（cmd/tei） | 書き出した履歴を `tei shell` で再生したstdoutが元セッションと一致する（#6920 B3） |
+| `TestShellStdinRunsEachLine`（cmd/tei） | stdinの各行を1行ずつ実行し、child stdoutと直接実行が一致する（対話時の逐次実行） |
 | `TestSelectedFlagsComeFromDeclarations`（cmd/tei） | shared parserの許可flagが宣言されたflag集合と一致する（C5の方向） |
 | `TestEmptyStringGuardsAreDeclaredFlags`（cmd/tei） | 空文字guardが宣言された受理flagに属し、導出表が代表flagをguardする（C5の方向） |
 | `TestCompletionScriptsSuggestSubcommandGrammar` | `model`/`three-element` の副コマンド配下で、その副コマンドのflag・値を提案する（親と取り違えない） |
