@@ -84,9 +84,9 @@ const (
 	// read, and the failure is in the build of what was lowered.
 	resultCodeTargetBuildFailed = "TARGET_BUILD_FAILED"
 	// resultCodeTargetClosureUnverified is for a build whose dependency closure
-	// could not be recorded. The caller asked for a verified closure, and a
-	// generated reader's external module graph is not one this command can
-	// verify.
+	// could not be recorded. The caller asked for a verified closure and the
+	// build report carries none; a generated reader's module graph is
+	// verified against go.sum rather than refused.
 	resultCodeTargetClosureUnverified = "TARGET_CLOSURE_UNVERIFIED"
 	// resultCodeTargetConformanceFailed is for a conformance run whose checks
 	// did not all pass. The report names each check that did not.
