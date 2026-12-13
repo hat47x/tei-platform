@@ -3,8 +3,8 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `d3ad881cb7`（Merge pull request #8643）。
-  本記録の実行時点でこのworktreeの未commit差分は新規Referenceのみ。
+- **base**: `origin/main` `5d05e266a3`（Merge pull request #8658、2026-12-13にrebase）。
+  本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
 
@@ -35,7 +35,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は76件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は77件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -59,6 +59,8 @@ go test ./reference/tei-dsl-surface/... -count=1
   fence外の表は宣言へ漏れず、regionの無いMarkdownは拒否。
 - 例示表: 製品Table parserで表をデータとして読み、3 checks一致・1件mismatch・全行期待・
   型が宣言に従うこと（`001`がtextのまま）を照合。空セルは欠落。
+- 構造マクロ: data＋operator＋ruleを一つのマクロから生成し、明示宣言と同じcanonical候補・
+  呼び出し位置継承を確認（`TestMacroGeneratesMultipleDeclarationKinds`）。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
