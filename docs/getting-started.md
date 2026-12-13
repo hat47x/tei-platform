@@ -449,6 +449,22 @@ tei target -workspace ./workspace -out ./generated-go -plan
 
 初回は `plan.previous` が false で、全部材が最初の公開になります。二回目以降は `diff` の `added`・`removed`・`changed`・`kept` に全パスが一度ずつ並びます。`plan.stages` は `workspace-read`・`rule-lowering`・`record-and-manifest`・`publication-diff` が `done`、`build` と `execution-verification` が `not-run` です。公開済みの部材を人が編集していれば、`-replace` を付けない公開と同じ理由で止まります（`TARGET_PUBLISH_FAILED`）。**計画は予約ではなく、計画と公開の間に別の書き手がディレクトリを変えられます。**
 
+### 既存ホストのディレクトリへ配置する
+
+生成物を、既に自分のファイルを持つホスト（既存プロジェクト）のディレクトリへ置くときは `-place` を使います。
+
+```bash
+tei target -workspace ./workspace -out ./host/internal/generated -place
+```
+
+`-place` がない場合、公開は出力先ディレクトリを生成物だけのものとして扱い、TEI の manifest を持たないディレクトリは採用しません。`-place` がある場合、出力先はホストのファイルを持ってよいディレクトリとして扱われます。
+
+- 生成物の部材だけを書き、ホストのほかのファイルは読み取りも変更もしません。
+- 部材のパスにホストのファイルが既にある場合（TEI の manifest が記録していないパス）は、**何も書く前に** `TARGET_PLACEMENT_REFUSED` で拒否します。生成物でホストの手書きファイルを上書きしません（`-replace` でも上書きしません）。
+- 前回の配置が書いた部材は、`-replace` なしでは編集されていれば拒否し、`-replace` で置き換えます。
+- ホストの `go.mod`・`go.sum` は引き継ぎません（生成物のモジュールが必要なら別ディレクトリへ）。
+- `-plan -place` は、書き込みなしで同じ衝突判定と配置予定を返します。
+- `-place` は `-atomic`（ディレクトリ全体の置換）と併用できません。ホストを丸ごと入れ替えないためです。
 ### 生成した実行物に、記録と期待する答えを問う
 
 `-build` で作った実行物は、呼び手が書いた記録と期待する答えで確かめられます。期待する答えを生成物から読み返さず、独立したファイルとして先に書くのが要点です。

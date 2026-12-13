@@ -83,12 +83,18 @@ type targetEnvelope struct {
 			Previous bool `json:"previous"`
 			Replace  bool `json:"replace"`
 			Atomic   bool `json:"atomic"`
+			Place    bool `json:"place"`
 			Stages   []struct {
 				Name   string `json:"name"`
 				Status string `json:"status"`
 				Detail string `json:"detail"`
 			} `json:"stages"`
 		} `json:"plan"`
+		Placement *struct {
+			HostAware bool   `json:"hostAware"`
+			Previous  bool   `json:"previous"`
+			Boundary  string `json:"boundary"`
+		} `json:"placement"`
 		Boundary string `json:"boundary"`
 	} `json:"result"`
 }
