@@ -742,6 +742,42 @@ func TestNamespaceHelpAtTheProcessBoundary(t *testing.T) {
 	}
 }
 
+// TestCommandSystemExposesAcceptedAliases keeps the catalogue and the alias
+// layer one projection: every accepted spelling is advertised, targets a
+// listed command, and the filter narrows aliases with the commands.
+func TestCommandSystemExposesAcceptedAliases(t *testing.T) {
+	catalog := commandSystemCatalog()
+	if len(catalog.Aliases) != len(cliNamespaceAliases) {
+		t.Fatalf("catalog aliases=%d alias table=%d", len(catalog.Aliases), len(cliNamespaceAliases))
+	}
+	commands := map[string]bool{}
+	for _, entry := range catalog.Commands {
+		commands[entry.Name] = true
+		for _, sub := range entry.Subcommands {
+			commands[entry.Name+" "+sub.Name] = true
+		}
+	}
+	for _, alias := range catalog.Aliases {
+		if len(alias.Words) < 2 || !commands[alias.Command] {
+			t.Errorf("catalog alias %q targets %q, which is not listed", strings.Join(alias.Words, " "), alias.Command)
+		}
+	}
+	for _, namespace := range catalog.Namespaces {
+		filtered := filterCommandSystem(catalog, cliCommandSystemFilter{Namespace: namespace.ID})
+		for _, alias := range filtered.Aliases {
+			if alias.Words[0] != namespace.ID {
+				t.Errorf("namespace filter %q kept alias %q", namespace.ID, strings.Join(alias.Words, " "))
+			}
+		}
+	}
+	advertised := filterCommandSystem(catalog, cliCommandSystemFilter{AdvertisedOnly: true})
+	for _, alias := range advertised.Aliases {
+		if !commandSystemAdvertised(catalog, alias.Command) {
+			t.Errorf("advertised filter kept unadvertised alias %q", strings.Join(alias.Words, " "))
+		}
+	}
+}
+
 // TestCommandCatalogFilters checks the query surface a DSL Shell or an external
 // AI uses: narrowing commands[] by namespace, verb or advertised subset, while
 // the policy sections stay whole.
