@@ -179,6 +179,22 @@ func TestLoadRowsCSVFileReadsUnreadCell(t *testing.T) {
 	}
 }
 
+func TestShellRowsCSVShowsPartialCoverage(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := LoadRowsCSVFile(w, "sales.order_line", filepath.Join("fixtures", "rows.csv"), "partial")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{"sales.order_line": rows}}
+	if _, err := sh.Execute(":rows"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if !strings.Contains(out.String(), "coverage=partial") || !strings.Contains(out.String(), "form=csv") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellRowsCSV(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
