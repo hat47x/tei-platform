@@ -561,11 +561,38 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 	if !ok {
 		return "", fmt.Errorf("the detail mapping %s has no column for the parent key %s", detail.ID, detailFK)
 	}
+	// The digest must be the same bytes for the same stored set, regardless of
+	// the physical row order a driver returns. A table's storage order is not a
+	// declared order, and the WHERE column (the parent key) is the same for
+	// every row in this set, so ORDER BY it guarantees nothing. The declared
+	// detail primary key is a total order over the set; without it the adapter
+	// refuses rather than hashing an arbitrary order (#8361).
+	if len(detail.PrimaryKey) == 0 {
+		return "", fmt.Errorf("the detail mapping %s declares no primary key; the detail digest cannot order the stored set deterministically", detail.ID)
+	}
+	orderBy := make([]string, 0, len(detail.PrimaryKey))
+	for _, attribute := range detail.PrimaryKey {
+		column, ok := columnForAttribute(detail, attribute)
+		if !ok {
+			return "", fmt.Errorf("the detail mapping %s has no column for its primary key attribute %s", detail.ID, attribute)
+		}
+		orderBy = append(orderBy, column)
+	}
+	// Hash exactly the mapped columns, in the mapping's declared order, not
+	// whatever physical columns SELECT * happens to return (#8361).
+	if len(detail.Columns) == 0 {
+		return "", fmt.Errorf("the detail mapping %s declares no columns; the detail digest has nothing to hash", detail.ID)
+	}
+	columns := make([]string, 0, len(detail.Columns))
+	for _, mapping := range detail.Columns {
+		columns = append(columns, mapping.Column)
+	}
 	placeholder, err := placeholderAt(c.Dialect, 1)
 	if err != nil {
 		return "", err
 	}
-	query := fmt.Sprintf(`SELECT * FROM %s WHERE %s = %s ORDER BY %s`, detail.Table, detailColumn, placeholder, detailColumn)
+	query := fmt.Sprintf(`SELECT %s FROM %s WHERE %s = %s ORDER BY %s`,
+		strings.Join(columns, ", "), detail.Table, detailColumn, placeholder, strings.Join(orderBy, ", "))
 	rows, err := tx.QueryContext(ctx, query, parentKey)
 	if err != nil {
 		return "", fmt.Errorf("read the stored detail set: %w", err)
