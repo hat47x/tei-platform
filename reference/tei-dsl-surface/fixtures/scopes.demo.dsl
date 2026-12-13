@@ -12,27 +12,27 @@ operator tei.number.every_at_most
   takes limit: number
   refutes on some rows
 
-implement tei.number.every_at_most use tei.number.every_at_most
+implement tei.number.every_at_most use tei.number.every-at-most
 
 operator tei.any.every_same_as
   takes value: any of each row
   takes other: any of each row
   refutes on some rows
 
-implement tei.any.every_same_as use tei.any.every_same_as
+implement tei.any.every_same_as use tei.any.every-same-as
 
 operator tei.any.some_same_as
   takes value: any of each row
   takes other: any of each row
   confirms on some rows
 
-implement tei.any.some_same_as use tei.any.some_same_as
+implement tei.any.some_same_as use tei.any.some-same-as
 
 operator tei.text.every_non_empty
   takes value: text of each row
   refutes on some rows
 
-implement tei.text.every_non_empty use tei.text.every_non_empty
+implement tei.text.every_non_empty use tei.text.every-non-empty
 
 rule sales.order_line.quantities_at_most
   sales.order_line.quantity is tei.number.every_at_most limit: sales.order_line.limit

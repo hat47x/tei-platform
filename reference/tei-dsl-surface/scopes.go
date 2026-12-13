@@ -82,10 +82,10 @@ func operatorHasEachRowInput(op semantic.Operator) bool {
 type rowOperatorImpl func(cols map[string][]RowReading) (Tri, string, *Diagnostic)
 
 var rowReferenceOperators = map[string]rowOperatorImpl{
-	"tei.number.every_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
-		return numberEveryFold(cols, "value", "limit", "tei.number.every_at_most")
+	"tei.number.every-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryFold(cols, "value", "limit", "tei.number.every-at-most")
 	},
-	"tei.number.every_within": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.number.every-within": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		values, lows, dg := pairedColumns(cols, "value", "low")
 		if dg != nil {
 			return TriMaybe, "", dg
@@ -106,10 +106,10 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 				continue
 			}
 			if v.Value.Kind != ValueNumber || l.Value.Kind != ValueNumber || h.Value.Kind != ValueNumber {
-				return TriMaybe, "", numberAtRow("tei.number.every_within", i)
+				return TriMaybe, "", numberAtRow("tei.number.every-within", i)
 			}
 			if l.Value.Number > h.Value.Number {
-				return TriMaybe, "", &Diagnostic{Code: "E_OPERATION", Message: fmt.Sprintf("tei.number.every_within low %g is greater than high %g at row %d", l.Value.Number, h.Value.Number, i+1)}
+				return TriMaybe, "", &Diagnostic{Code: "E_OPERATION", Message: fmt.Sprintf("tei.number.every-within low %g is greater than high %g at row %d", l.Value.Number, h.Value.Number, i+1)}
 			}
 			if v.Value.Number < l.Value.Number || v.Value.Number > h.Value.Number {
 				answers = append(answers, TriNo)
@@ -119,7 +119,7 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 		}
 		return triFold(TriYes, triAnd, answers), reason, nil
 	},
-	"tei.text.every_non_empty": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.text.every-non-empty": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		values, _, dg := pairedColumns(cols, "value", "value")
 		if dg != nil {
 			return TriMaybe, "", dg
@@ -135,7 +135,7 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 				continue
 			}
 			if v.Value.Kind != ValueText {
-				return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.text.every_non_empty reads text at row %d, got %s", i+1, v.Value.Kind)}
+				return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.text.every-non-empty reads text at row %d, got %s", i+1, v.Value.Kind)}
 			}
 			if v.Value.Text == "" {
 				answers = append(answers, TriNo)
@@ -145,41 +145,41 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 		}
 		return triFold(TriYes, triAnd, answers), reason, nil
 	},
-	"tei.any.every_same_as": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.any.every-same-as": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triAnd, TriYes, true)
 	},
-	"tei.any.every_different_from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.any.every-different-from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triAnd, TriYes, false)
 	},
-	"tei.any.some_same_as": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.any.some-same-as": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triOr, TriNo, true)
 	},
-	"tei.any.some_different_from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.any.some-different-from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triOr, TriNo, false)
 	},
-	"tei.number.mean_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.number.mean-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return meanAtMost(cols, "amount")
 	},
-	"tei.number.min_at_least": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.number.min-at-least": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return minAtLeast(cols, "amount")
 	},
-	"tei.number.max_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.number.max-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return maxAtMost(cols, "amount")
 	},
-	"tei.any.distinct_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+	"tei.any.distinct-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return distinctAtMost(cols, "value")
 	},
 	"stock.at_most_limit": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return numberEveryFold(cols, "value", "limit", "stock.at_most_limit")
 	},
-	"tei.number.sum_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
-		return sumAtMost(cols, "amount", "tei.number.sum_at_most")
+	"tei.number.sum-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return sumAtMost(cols, "amount", "tei.number.sum-at-most")
 	},
-	"sales.sum_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
-		return sumAtMost(cols, "amount", "sales.sum_at_most")
+	"sales.sum-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return sumAtMost(cols, "amount", "sales.sum-at-most")
 	},
-	"tei.number.count_at_most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
-		return countAtMost(cols, "value", "limit", "tei.number.count_at_most")
+	"tei.number.count-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return countAtMost(cols, "value", "limit", "tei.number.count-at-most")
 	},
 }
 
@@ -584,7 +584,7 @@ func meanAtMost(cols map[string][]RowReading, amountName string) (Tri, string, *
 			return TriMaybe, rowReason(a, a, i), nil
 		}
 		if a.Value.Kind != ValueNumber {
-			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.number.mean_at_most reads numbers at row %d", i+1)}
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.number.mean-at-most reads numbers at row %d", i+1)}
 		}
 		sum += a.Value.Number
 	}
@@ -595,7 +595,7 @@ func meanAtMost(cols map[string][]RowReading, amountName string) (Tri, string, *
 }
 
 func minAtLeast(cols map[string][]RowReading, amountName string) (Tri, string, *Diagnostic) {
-	return numberAggregate(cols, amountName, "tei.number.min_at_least",
+	return numberAggregate(cols, amountName, "tei.number.min-at-least",
 		func(a, b float64) float64 {
 			if a < b {
 				return a
@@ -606,7 +606,7 @@ func minAtLeast(cols map[string][]RowReading, amountName string) (Tri, string, *
 }
 
 func maxAtMost(cols map[string][]RowReading, amountName string) (Tri, string, *Diagnostic) {
-	return numberAggregate(cols, amountName, "tei.number.max_at_most",
+	return numberAggregate(cols, amountName, "tei.number.max-at-most",
 		func(a, b float64) float64 {
 			if a > b {
 				return a
