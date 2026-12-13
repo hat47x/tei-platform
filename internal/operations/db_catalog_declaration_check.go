@@ -25,7 +25,9 @@ const (
 	DBCatalogCheckNotRowset               = "not-a-rowset"
 	// DBCatalogCheckResultColumnMissing means the catalog's TABLE result text
 	// or observed structured result names do not name a declared raw result column.
-	DBCatalogCheckResultColumnMissing   = "result-column-missing"
+	DBCatalogCheckResultColumnMissing = "result-column-missing"
+	// DBCatalogCheckResultColumnUnmapped names a known raw column without a mapping.
+	DBCatalogCheckResultColumnUnmapped  = "result-column-unmapped"
 	DBCatalogCheckDeclaredNotExecutable = "declared-not-executable"
 )
 
@@ -225,9 +227,33 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 				missing = append(missing, column)
 			}
 		}
+		// The executable function renders SELECT * and its existing result
+		// mapper rejects unmapped columns. A complete catalog name list can
+		// reveal that mismatch without executing the routine.
+		var unmapped []string
+		for _, name := range outputNames {
+			found := false
+			for _, column := range check.DeclaredResultColumns {
+				if column == name {
+					found = true
+					break
+				}
+			}
+			if !found {
+				unmapped = append(unmapped, name)
+			}
+		}
 		if len(missing) > 0 {
 			check.Status = DBCatalogCheckResultColumnMissing
 			check.Reasons = []string{"the catalog " + outputSource + " do not name the declared raw columns " + strings.Join(missing, ", ")}
+			if len(unmapped) > 0 {
+				check.Reasons = append(check.Reasons, "observed raw result columns have no declared mapping: "+strings.Join(unmapped, ", "))
+			}
+			return
+		}
+		if len(unmapped) > 0 {
+			check.Status = DBCatalogCheckResultColumnUnmapped
+			check.Reasons = []string{"observed raw result columns have no declared mapping: " + strings.Join(unmapped, ", ")}
 			return
 		}
 		if compositeObserved {
