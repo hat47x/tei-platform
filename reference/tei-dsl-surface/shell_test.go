@@ -2158,6 +2158,30 @@ func TestAcceptanceChecklistPassRowsNameATest(t *testing.T) {
 	}
 }
 
+// The namespace JSON declares the type and operator arrays; their lengths are
+// checked against the fixture's hand-written counts.
+func TestShellNamespaceJSONTypeAndOperatorCounts(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.order.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show namespace"); err != nil {
+		t.Fatalf("show namespace: %v", err)
+	}
+	var ns struct {
+		Types     []struct{ ID string } `json:"types"`
+		Operators []struct{ ID string } `json:"operators"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &ns); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(ns.Types) != 3 || ns.Types[0].ID != "sales.order_id" || ns.Types[2].ID != "sales.order_status" {
+		t.Fatalf("types = %+v", ns.Types)
+	}
+	if len(ns.Operators) != 0 {
+		t.Fatalf("operators = %+v", ns.Operators)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
