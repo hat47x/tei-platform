@@ -205,3 +205,24 @@ func TestInspectCRUDCellAtSnapshotRejectsActivityOnlyChange(t *testing.T) {
 		t.Fatalf("fresh snapshot lost unchanged CRUD evidence: %+v", got)
 	}
 }
+
+func TestInspectCRUDCellAtSnapshotDoesNotQualifyChangedAuthority(t *testing.T) {
+	model := NewThreeElementModel("authority-change", "Authority change")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{
+		ID: "submit", Operations: []FunctionOperation{{DataID: "order", Operations: "U"}},
+	}}
+	before := ModelFingerprint(model)
+	model.FunctionElements[0].AuthorityLimits = []string{"write-authority-unverified"}
+	if ModelFingerprint(model) != before {
+		t.Fatal("authority metadata must not change the structural fingerprint")
+	}
+	got, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.FunctionPresent || !got.DataPresent || !got.Row.Update ||
+		got.SourceQualification != "model-local-only" || got.ModelFingerprint != before {
+		t.Fatalf("structural inspection must not qualify write authority: %+v", got)
+	}
+}
