@@ -616,10 +616,12 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 参照はcanonical IDか宣言済みaliasのみ受理する。canonicalの形をした語（例`qty`）はcanonical参照と
 して扱い、宣言されていないalias（例`Qty`）は`E_UNMAPPED`で拒否する
 （`TestUndeclaredAliasIsRefused`）。
-`:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
+`:show data`はDataと属性の型を**宣言順**で表示し、Data行にdescription/display/script、属性ごとの**型連鎖**
 （`attribute <id> type=... chain=...`）と宣言された修飾（description/display/value/
 max-length/immutable/role）を示す。連鎖の独立Expectedは
 `TestShellDataTypeChainsMatchIndependentExpected`、修飾は`TestShellShowsAttributeOptions`が固定する。
+Dataレベルのdescription/displayは`TestShellShowsDataDescriptionAndProjection`が表示・native射影・
+製品Loader往復を固定する。
 Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate key
 （`key <id> attributes=...`）も同じDataの下に示す。candidate-keyは`field`行を受け、未宣言または
 重複したfieldは`E_CANDIDATE_KEY_FIELD`で拒否する（`TestCandidateKeyFieldMustBeDeclared`・

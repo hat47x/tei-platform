@@ -585,7 +585,17 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			for _, attr := range data.Attributes {
 				attrs = append(attrs, string(attr.ID)+":"+string(attr.TypeRef))
 			}
-			fmt.Fprintf(s.Out, "data %s symbol=%s attributes=%s\n", data.ID, data.Symbol, strings.Join(attrs, ","))
+			line := fmt.Sprintf("data %s symbol=%s attributes=%s", data.ID, data.Symbol, strings.Join(attrs, ","))
+			if data.Description != "" {
+				line += " description=" + fmt.Sprintf("%q", data.Description)
+			}
+			if data.Display != "" {
+				line += " display=" + fmt.Sprintf("%q", data.Display)
+			}
+			if data.Script != "" {
+				line += " script=" + fmt.Sprintf("%q", data.Script)
+			}
+			fmt.Fprintln(s.Out, line)
 			for _, attr := range data.Attributes {
 				line := fmt.Sprintf("attribute %s type=%s chain=%s", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
 				if attr.Description != "" {
