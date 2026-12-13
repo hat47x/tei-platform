@@ -630,6 +630,7 @@ Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate ke
 `TestCandidateKeyFieldMustBeUnique`）。native射影ではcanonical attribute IDとして書き、
 製品Loaderで保持される（`TestShellShowsCandidateKey`・`TestProjectNativeTEIWritesCandidateKey`）。
 候補キー・FD・Relationは宣言順で表示する（`TestShellDataBusinessRulesKeepDeclarationOrder`・`TestShellRelationsKeepDeclarationOrder`）。
+同じSymbolの候補キーは`E_DUPLICATE_ID`で拒否する（`TestCandidateKeySymbolMustBeUnique`）。
 functional-dependencyも`determinant`/`dependent`をloweringし、
 `functional-dependency <id> determinants=... dependents=...`として表示・native射影し、
 製品Loaderで保持される（`TestShellShowsFunctionalDependency`）。determinantがdependentより後に
