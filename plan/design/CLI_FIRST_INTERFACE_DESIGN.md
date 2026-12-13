@@ -89,6 +89,21 @@ go run ./cmd/tei validate -workspace reference/workspace -json
 
 C1以降の名称・階層は候補であり、現行コマンドを大量に改名することは初回の目的ではない。とくにモデル編集は、[統合モデラー課題 #1124](https://github.com/hat47x/tei-platform/issues/1124)と同じSource／Acceptanceを使い、新たな編集正本を作らない。
 
+### 4.1 業務アプリを一巡する六段と `tei` のコマンド（[#7154](https://github.com/hat47x/tei-platform/issues/7154) L1）
+
+上の表は内部基盤の縦切りであり、利用者が業務アプリを一巡するときの段とは一対一ではない。一巡の段、使う `tei` のコマンド、いま残っている欠けを次に並べる。「今の欠け」は未実装・未固定・未接続のどれかを指し、コマンドの存在を合格の証拠にしない。
+
+| 段 | 使う `tei` のコマンド | 今の欠け |
+| --- | --- | --- |
+| モデル（設計） | 作業領域の `*.tei`・`*.tei.md`・`.sql` を書く。CLIは読み返しに `validate`・`inspect` を使う | 設計を書くCLIコマンドは無い。Source編集はエディタと共有Acceptanceの責務であり、新しい編集正本を作らない（[#1124](https://github.com/hat47x/tei-platform/issues/1124)） |
+| 検査 | `validate -json`、`inspect`、`view -environment`、`source-index` | 関係全体の一意性・全件性は、宣言と実行Queryの対応を同じ読取で確認できた場合だけ完全とする。接続先のない環境では実DBを読めない |
+| DB移行 | `db-introspect` → `plan-migration -version -write-version` → `migration-apply` | 差分の計算が `desired-schema` と `plan-migration` で二重（§13）。生成したアプリ自身の `migrate` サブコマンドは出荷CLIの生成物に接続していない（[ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md)、L5） |
+| 生成 | `target -reader -rule -build`（`-target c` は実験） | 下げられる規則の種類が限られる（`positive`・宣言Operatorの `non-negative`・`within`）。`relation-unique` などは下げない。`tei artifacts` の生成種類への統合（L2）は未実施。Queryの変更が生成readerを変えることは受入で固定した |
+| 実行 | 生成バイナリの `-serve`（実行時に `tei` は介在しない） | 待受成功後の実アドレス通知は[#8620](https://github.com/hat47x/tei-platform/pull/8620)が未統合。`/evaluate` はHTTP本文の1レコードを受ける |
+| 確認 | 生成画面と `view` の答えを、Seedから手で決めた期待と照合する | 実Chromeの表示、Ownerの業務意味受理、本番配備は範囲外。自動の受入は [`cmd/tei/stock_ledger_cli_cycle_real_db_test.go`](../../cmd/tei/stock_ledger_cli_cycle_real_db_test.go) が実PostgreSQLで毎回走らせる（実Chromeではない） |
+
+生成とDB移行を分ける順序は固定しない。空のDBから始める試行では移行が先、既存DBの変更では生成が先になる。どちらの順でも、検査と確認は手書きの期待に照らす。
+
 ## 5. 前倒しで決められること／保留すること
 
 **先に固定する方向**は次のとおり。

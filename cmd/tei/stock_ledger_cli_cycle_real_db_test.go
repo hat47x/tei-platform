@@ -38,6 +38,8 @@ import (
 //  5. run: the generated binary's `-serve` answers over HTTP from the same DB.
 //  6. change + regenerate: a new rule is authored, `validate` and `view` accept
 //     it, and the regenerated application answers the new rule too.
+//  7. the Query Source, not just the rules: changing the declared reader SQL
+//     changes the generated reader and the row order the application serves.
 //
 // The expected answers are hand-written from testdata/stock-ledger/seed.sql and
 // the rule meanings; they are never copied out of a CLI result. A missing DSN
@@ -399,6 +401,72 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the regenerated screen's rows are %v", secondRows)
 	}
 	secondServer.stop()
+
+	// The loop's generate stage depends on the Query Source, not only on the
+	// rules: changing one declared Query realization must change the generated
+	// reader and the rows the served application reads.
+	querySQL := filepath.Join(workspace, "databases", "stock-core", "query-realizations", "stock-item-find-by-warehouse.sql")
+	querySource, err := os.ReadFile(querySQL)
+	if err != nil {
+		t.Fatalf("cannot read the declared Query SQL: %v", err)
+	}
+	if strings.Count(string(querySource), "ORDER BY sku") != 1 {
+		t.Fatalf("the declared Query does not carry the one ordering clause this step changes:\n%s", querySource)
+	}
+	changedQuery := strings.Replace(string(querySource), "ORDER BY sku", "ORDER BY sku DESC", 1)
+	if err := writeFile(querySQL, changedQuery); err != nil {
+		t.Fatalf("cannot change the declared Query SQL: %v", err)
+	}
+	validatedQuery := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace)
+	if validatedQuery.code != 0 {
+		t.Fatalf("the Workspace with the changed Query did not validate: code=%d stdout=%s stderr=%s", validatedQuery.code, validatedQuery.stdout, validatedQuery.stderr)
+	}
+
+	third := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "third"), "example.com/stockcycle",
+		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_non_negative")
+	// The generated reader embeds the declared SQL, so the changed ordering
+	// clause must appear in the regenerated reader and must not be in the
+	// previous generation's.
+	thirdReader, err := os.ReadFile(filepath.Join(third.dir, "reader.go"))
+	if err != nil {
+		t.Fatalf("cannot read the regenerated reader: %v", err)
+	}
+	secondReader, err := os.ReadFile(filepath.Join(second.dir, "reader.go"))
+	if err != nil {
+		t.Fatalf("cannot read the earlier reader: %v", err)
+	}
+	if !strings.Contains(string(thirdReader), "ORDER BY sku DESC") {
+		t.Fatalf("the regenerated reader does not embed the changed Query SQL:\n%s", thirdReader)
+	}
+	if strings.Contains(string(secondReader), "ORDER BY sku DESC") {
+		t.Fatal("the earlier reader already carries the change; the generations are not distinct")
+	}
+	if string(thirdReader) == string(secondReader) {
+		t.Fatal("the regenerated reader is identical after the Query change")
+	}
+	thirdServer := startGeneratedServer(t, third.binary, dsn)
+	thirdAnswers := decodeReadAnswers(t, thirdServer.get(t, "/read?warehouse_id=1"))
+	// The ordering is now descending by SKU: item 13 (SKU-C), then 12, then 11.
+	wantThird := make([]map[string]string, len(wantSecond))
+	copy(wantThird, wantSecond)
+	for left, right := 0, len(wantThird)-1; left < right; left, right = left+1, right-1 {
+		wantThird[left], wantThird[right] = wantThird[right], wantThird[left]
+	}
+	if !reflect.DeepEqual(thirdAnswers, wantThird) {
+		t.Fatalf("the answers after the Query change are %v, hand-written %v", thirdAnswers, wantThird)
+	}
+	thirdHeaders, thirdRows := screenTable(t, thirdServer.get(t, "/?warehouse_id=1"))
+	if !reflect.DeepEqual(thirdHeaders, secondHeaders) {
+		t.Fatalf("the Query change altered the screen's columns: %v", thirdHeaders)
+	}
+	if !reflect.DeepEqual(thirdRows, [][]string{
+		{"1", "-15", "0", "not-satisfied", "satisfied"},
+		{"2", "0", "-5", "satisfied", "not-satisfied"},
+		{"3", "120", "20", "satisfied", "satisfied"},
+	}) {
+		t.Fatalf("the screen after the Query change shows %v", thirdRows)
+	}
+	thirdServer.stop()
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
@@ -443,6 +511,7 @@ rule stock.stock_item.reserved_non_negative:
 // generatedTarget is what a `tei target -build` produced for this run.
 type generatedTarget struct {
 	binary string
+	dir    string
 	rules  []string
 }
 
@@ -488,7 +557,7 @@ func generateTarget(t *testing.T, cli, workspace, out, module string, rules ...s
 		// a non-executable file would need a chmod the guide does not mention.
 		t.Fatalf("the published binary is not executable: mode=%v", info.Mode())
 	}
-	generated := generatedTarget{binary: binary}
+	generated := generatedTarget{binary: binary, dir: out}
 	for _, rule := range report.Result.Rules {
 		generated.rules = append(generated.rules, rule.ID)
 	}
