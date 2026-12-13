@@ -71,7 +71,7 @@ operator tei.number.every_at_most
   takes value: number of each row
   takes limit: number
   refutes on some rows
-implement tei.number.every_at_most use tei.number.every_at_most
+implement tei.number.every_at_most use tei.number.every-at-most
 rule sales.order_line.quantities_at_most
   sales.order_line.quantity is tei.number.every_at_most limit: 10
 `)
