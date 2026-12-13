@@ -458,11 +458,19 @@ function renderExecutionControls(output, plan) {
     // The digest is READ, not typed: the screen asks the Host for the digest of
     // the detail set as it is stored right now, and offers that as the value.
     // The caller states it back when saving, and the guard refuses if another
-    // writer moved the set in between. Fetching it here is what makes the
-    // run control usable without the caller computing a digest by hand.
-    // The digest is keyed by the parent row, so it is fetched once the caller
-    // has entered the business key (see fetchDigest's listener).
-    fetchDigest(input, field.name, form, plan);
+    // writer moved the set in between.
+    //
+    // It is NOT fetched on every change/blur of the parent key: a late answer
+    // could overwrite the value after the caller moved on, and an automatic
+    // refetch during editing moves the meaning of the digest away from the row
+    // the caller read. The digest is pinned to one read (the snapshot) and only
+    // an explicit control fetches it again. See fetchDigest below.
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.textContent = "明細ダイジェストを再取得";
+    refresh.setAttribute("data-digest-refresh", field.name);
+    refresh.addEventListener("click", () => fetchDigest(input, field.name, form, plan));
+    label.appendChild(refresh);
   }
 
   const button = document.createElement("button");
@@ -511,7 +519,22 @@ async function runDerivedOperation(output, plan, form) {
   // The guard's digest is keyed by the input NAME the contract declares
   // (detail_digest), not by an attribute identity: it names what the caller
   // must state, and the Host passes it through to the binding under that name.
+  //
+  // A digest is a claim about ONE parent row. If the caller changes the business
+  // key after the read, the old digest names a different row, so the save is
+  // refused here and the caller is told to refetch (the Host would otherwise
+  // see a conflict, which is a business answer rather than the stale-screen
+  // problem this check names).
   for (const input of form.querySelectorAll("input[data-digest-input]")) {
+    const snapshotKey = input.getAttribute("data-digest-snapshot-key");
+    if (snapshotKey) {
+      const parent = businessKeyInput(form, plan);
+      if (parent && parent.value.trim() !== snapshotKey) {
+        const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+        if (result) result.textContent = "実行できず: 親キーが変わったため明細ダイジェストを再取得してください";
+        return;
+      }
+    }
     inputs[input.getAttribute("data-digest-input")] = input.value;
   }
   const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
@@ -734,42 +757,61 @@ if (!listed.ok) {
 
 
 
-// fetchDigest asks the Host for the digest of the detail set the parent row
-// currently stores, once the caller has entered the business key.
+// businessKeyInput returns the input the DECLARED business key fills. DOM order
+// never decides which input is the parent key (#8364): an update's key is the
+// attribute named by the contract, read here from the plan.
+function businessKeyInput(form, plan) {
+  const names = plan.businessKey || [];
+  if (names.length !== 1) return null; // the digest Host takes one parent key
+  const name = names[0];
+  const field = (plan.fields || []).find((candidate) => candidate.name === name && candidate.attribute);
+  if (!field) return null;
+  return form.querySelector('input[data-attribute="' + field.attribute + '"]');
+}
+
+// fetchDigest reads the digest of the detail set the parent row stores NOW and
+// pins it to the parent key that was read. A later response for an older key is
+// dropped (generation token), so a slow answer cannot overwrite a newer read.
 //
 // The digest is keyed by the parent row, so it cannot be fetched before the
-// caller names the row: the listener reads the business-key input on each
-// change and fills the digest input with what the Host answers. A Host without
-// a write service answers DIGEST_UNSERVICEABLE, which is shown in the digest
-// input's own line rather than silently left blank, so a reader sees why the
-// save cannot run.
+// caller names the row. A Host without a write service answers
+// DIGEST_UNSERVICEABLE, which is shown in the digest input's own line rather
+// than silently left blank, so a reader sees why the save cannot run.
 async function fetchDigest(input, digestName, form, plan) {
-  const parentKeyInput = form.querySelector("input[data-attribute]");
-  if (!parentKeyInput) return;
-  const fill = async () => {
-    const key = parentKeyInput.value.trim();
-    if (!key) {
-      input.value = "";
-      input.placeholder = "";
-      return;
-    }
-    const response = await callOperation(
-      OPERATION_CALLS.digest,
-      selectedID(),
-      applicationInput.value.trim(),
-      plan.operation,
-      key,
-    );
-    if (response.ok && response.value && typeof response.value.digest === "string") {
-      input.value = response.value.digest;
-      input.placeholder = "";
-    } else {
-      input.value = "";
-      input.placeholder = typeof response.failure?.code === "string"
-        ? "取得できず: " + response.failure.code
-        : "取得できず: HOST_TRANSPORT_FAILURE";
-    }
-  };
-  parentKeyInput.addEventListener("change", fill);
-  parentKeyInput.addEventListener("blur", fill);
+  const parentKeyInput = businessKeyInput(form, plan);
+  if (!parentKeyInput) {
+    input.value = "";
+    input.placeholder = "取得できず: 親キーを一つに定められません（複合キーは未対応）";
+    input.setAttribute("data-digest-snapshot-key", "");
+    return;
+  }
+  const key = parentKeyInput.value.trim();
+  if (!key) {
+    input.value = "";
+    input.placeholder = "";
+    input.setAttribute("data-digest-snapshot-key", "");
+    return;
+  }
+  const generation = (fetchDigest.generation = (fetchDigest.generation || 0) + 1);
+  const response = await callOperation(
+    OPERATION_CALLS.digest,
+    selectedID(),
+    applicationInput.value.trim(),
+    plan.operation,
+    key,
+  );
+  // Drop a response that belongs to a read the caller already replaced.
+  if (generation !== fetchDigest.generation) return;
+  if (parentKeyInput.value.trim() !== key) return;
+  if (response.ok && response.value && typeof response.value.digest === "string") {
+    input.value = response.value.digest;
+    input.placeholder = "";
+    input.setAttribute("data-digest-snapshot-key", key);
+  } else {
+    input.value = "";
+    input.placeholder = typeof response.failure?.code === "string"
+      ? "取得できず: " + response.failure.code
+      : "取得できず: HOST_TRANSPORT_FAILURE";
+    input.setAttribute("data-digest-snapshot-key", "");
+  }
 }
