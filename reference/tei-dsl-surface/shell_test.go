@@ -1840,6 +1840,23 @@ func TestOneConceptUnreadCSVIsUndecided(t *testing.T) {
 	}
 }
 
+// A counterexample that was read settles the answer even when another row is
+// unread; the unread row cannot hide it.
+func TestOneRecordUnreadDoesNotHideCounterexample(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+	rows := Rows{"demo.pair": RowSet{Rows: []Row{
+		{"demo.pair.id": {Kind: ValueText, Text: "A"}, "demo.pair.qty": {Kind: ValueUnread}},
+		{"demo.pair.id": {Kind: ValueText, Text: "B"}, "demo.pair.qty": {Kind: ValueNumber, Number: -1}},
+	}, Coverage: CoverageComplete}}
+	got, err := w.Decide("demo.pair.qty_positive", rows)
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateNotSatisfied || !strings.Contains(got.Reason, "counterexample-at-row-2") {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

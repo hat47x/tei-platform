@@ -434,16 +434,20 @@ type rowCheck func(row Row, index int) (holds bool, absent bool, unread bool, di
 // `refutes on some rows`; a witness settles it only with `confirms on some rows`.
 func decideEach(rows []Row, coverage string, refutes, confirms bool, ruleID string, check rowCheck) (Decision, error) {
 	out := Decision{Rule: ruleID, Coverage: coverage}
+	unreadAt := 0
 	for i, row := range rows {
 		holds, absent, unread, dg := check(row, i)
 		if dg != nil {
 			return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
 		}
 		if unread {
-			out.State = StateUndecided
-			out.Reason = fmt.Sprintf("value-not-read-at-row-%d", i+1)
-			out.Coverage = CoveragePartial
-			return out, nil
+			// A row that was not read cannot be compared, but it also cannot
+			// hide a counterexample another row states: keep scanning and
+			// report the counterexample if one is found.
+			if unreadAt == 0 {
+				unreadAt = i + 1
+			}
+			continue
 		}
 		if absent {
 			out.State = StateUndecided
@@ -462,6 +466,12 @@ func decideEach(rows []Row, coverage string, refutes, confirms bool, ruleID stri
 			out.Coverage = CoveragePartial
 			return out, nil
 		}
+	}
+	if unreadAt > 0 {
+		out.State = StateUndecided
+		out.Reason = fmt.Sprintf("value-not-read-at-row-%d", unreadAt)
+		out.Coverage = CoveragePartial
+		return out, nil
 	}
 	if coverage == CoverageComplete || confirms {
 		out.State = StateSatisfied

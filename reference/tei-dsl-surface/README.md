@@ -298,7 +298,8 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - 空セルは欠落、`\N`は**未読**（readerが列を返さなかった）。未読は`unread`として
   `:rows-absent`に現れ、判定では`value-not-read-at-row-N`のundecidedになる（一件形の
   operator/positive/not-afterも同じ。`TestLoadRowsCSVFileReadsUnreadCell`・
-  `TestOneConceptUnreadCSVIsUndecided`）。
+  `TestOneConceptUnreadCSVIsUndecided`）。既知の反例は未読行に隠されず、行順にも依存しない
+（`TestOneRecordUnreadDoesNotHideCounterexample`）。
 - Shellの`:rows-csv <data> <file> [coverage]`が行集合を読み、`:check-rows`で宣言と照合できる。
   `:rows`はCSVの`partial`を`coverage=partial form=csv`として表示する
   （`TestShellRowsCSVShowsPartialCoverage`）。
