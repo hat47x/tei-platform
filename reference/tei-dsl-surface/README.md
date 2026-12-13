@@ -264,6 +264,13 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - Shellの`:check-roles`が `ok N role binding(s)`（exit 0）または違反一覧（exit 1）を出す。
   形状検査は**権限・受理の検査ではない**。
 
+## 追加Sourceの読み込み（`:load`）
+
+`:load <file>` は、file-lowered Workspaceの**展開済みForm列**に新しいSourceのFormを追加し、
+全Sourceをまとめてloweringし直す。`Workspace.Forms` を持たない `LoadWorkspace` のビューでは
+拒否する（製品Workspaceは変更しない）。同じ宣言を二度読むと`E_DUPLICATE_ID`で拒否され、
+既にAttachした例示表は再lowering後も保持される（`TestShellLoad*`）。
+
 ## CSV行集合（`:rows-csv`）
 
 `LoadRowsCSVFile(w, data, path)` はCSVの1行を1record、ヘッダを**canonical属性ID**として読む。
@@ -556,7 +563,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、`:rows-csv <data> <file>`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、`:rows-csv <data> <file>`、`:load <file>`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|all]`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
