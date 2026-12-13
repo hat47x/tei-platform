@@ -160,7 +160,7 @@ func TestShellRowsCSV(t *testing.T) {
 	if code, err := sh.Execute(":rows-csv sales.order_line fixtures/rows.csv"); err != nil || code != ShellOK {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
-	if !strings.Contains(out.String(), "rows sales.order_line count=3") {
+	if !strings.Contains(out.String(), "rows sales.order_line count=3 coverage=complete form=csv") {
 		t.Fatalf("out = %s", out.String())
 	}
 	out.Reset()
