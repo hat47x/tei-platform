@@ -138,6 +138,12 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 	}; !reflect.DeepEqual(function.Parameters, want) {
 		t.Fatalf("TABLE parameter facts = %#v, want %#v", function.Parameters, want)
 	}
+	if function.ReturnTypeSchema != "pg_catalog" || function.ReturnTypeName != "record" || function.CompositeResultFields != nil {
+		t.Fatalf("TABLE return identity/shape changed: %#v", function)
+	}
+	if procedure.ReturnTypeSchema != "" || procedure.ReturnTypeName != "" {
+		t.Fatalf("a procedure was given a function return type: %#v", procedure)
+	}
 	if procedure.Parameters == nil || len(procedure.Parameters) != 0 || procedure.CompositeResultFields != nil {
 		t.Fatalf("zero parameters or unknown composite shape changed: %#v", procedure)
 	}
@@ -152,6 +158,8 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 		"CREATE FUNCTION " + schema + ".typed_composite(bigint) RETURNS SETOF " + schema + ".typed_row LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$",
 		"CREATE FUNCTION " + schema + `.typed_inout(p_id bigint, INOUT p_amount ` + schema + `."Amount", OUT labels text[]) RETURNS SETOF record LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$`,
 		"CREATE FUNCTION " + schema + ".typed_variadic(VARIADIC p_values bigint[]) RETURNS SETOF bigint LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$",
+		"CREATE FUNCTION " + schema + `.typed_scalar() RETURNS ` + schema + `."Amount" LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$`,
+		"CREATE PROCEDURE " + schema + `.typed_procedure(IN p_id bigint, INOUT p_amount ` + schema + `."Amount", OUT labels text[]) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'catalog must not execute'; END $$`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -175,12 +183,14 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 	// this is a physical fact, not a declared TEI decimal type.
 	numericModifier, noModifier := (12<<16)+3+4, -1
 	for _, tc := range []struct {
-		name       string
-		parameters []postgres.RoutineFieldMeta
-		composite  []postgres.RoutineFieldMeta
-		inputs     []string
-		outputs    []string
-		variadic   bool
+		name         string
+		parameters   []postgres.RoutineFieldMeta
+		composite    []postgres.RoutineFieldMeta
+		inputs       []string
+		outputs      []string
+		variadic     bool
+		returnSchema string
+		returnName   string
 	}{
 		{
 			name:       "typed_composite",
@@ -190,7 +200,9 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 				{Name: "labels", TypeSchema: "pg_catalog", TypeName: "_text", TypeModifier: &noModifier},
 				{Name: "Display Name", TypeSchema: schema, TypeName: "Amount", TypeModifier: &noModifier},
 			},
-			inputs: []string{""},
+			inputs:       []string{""},
+			returnSchema: schema,
+			returnName:   "typed_row",
 		},
 		{
 			name: "typed_inout",
@@ -199,20 +211,49 @@ func TestDBCallablesListsExistingRoutinesOnRealPostgres(t *testing.T) {
 				{Name: "p_amount", Mode: "b", TypeSchema: schema, TypeName: "Amount"},
 				{Name: "labels", Mode: "o", TypeSchema: "pg_catalog", TypeName: "_text"},
 			},
-			inputs:  []string{"p_id", "p_amount"},
-			outputs: []string{"p_amount", "labels"},
+			inputs:       []string{"p_id", "p_amount"},
+			outputs:      []string{"p_amount", "labels"},
+			returnSchema: "pg_catalog",
+			returnName:   "record",
 		},
 		{
-			name:       "typed_variadic",
-			parameters: []postgres.RoutineFieldMeta{{Name: "p_values", Mode: "v", TypeSchema: "pg_catalog", TypeName: "_int8"}},
-			inputs:     []string{"p_values"},
-			variadic:   true,
+			name:         "typed_variadic",
+			parameters:   []postgres.RoutineFieldMeta{{Name: "p_values", Mode: "v", TypeSchema: "pg_catalog", TypeName: "_int8"}},
+			inputs:       []string{"p_values"},
+			variadic:     true,
+			returnSchema: "pg_catalog",
+			returnName:   "int8",
+		},
+		{
+			name:         "typed_scalar",
+			parameters:   []postgres.RoutineFieldMeta{},
+			returnSchema: schema,
+			returnName:   "Amount",
+		},
+		{
+			name: "typed_procedure",
+			parameters: []postgres.RoutineFieldMeta{
+				{Name: "p_id", Mode: "i", TypeSchema: "pg_catalog", TypeName: "int8"},
+				{Name: "p_amount", Mode: "b", TypeSchema: schema, TypeName: "Amount"},
+				{Name: "labels", Mode: "o", TypeSchema: "pg_catalog", TypeName: "_text"},
+			},
+			inputs:  []string{"p_id", "p_amount"},
+			outputs: []string{"p_amount", "labels"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := byIdentity[schema+"."+tc.name]
 			if !ok || !reflect.DeepEqual(got.Parameters, tc.parameters) || !reflect.DeepEqual(got.CompositeResultFields, tc.composite) {
 				t.Fatalf("physical fields = %#v, want parameters %#v, composite %#v", got, tc.parameters, tc.composite)
+			}
+			if got.ReturnTypeSchema != tc.returnSchema || got.ReturnTypeName != tc.returnName {
+				t.Fatalf("return identity = %q.%q, want %q.%q", got.ReturnTypeSchema, got.ReturnTypeName, tc.returnSchema, tc.returnName)
+			}
+			if tc.name == "typed_scalar" && got.ReturnsRowset {
+				t.Fatal("a scalar return type was treated as a rowset")
+			}
+			if tc.name == "typed_procedure" && (got.Kind != "procedure" || got.DeclarableForm != "stored-procedure" || got.ReturnsRowset) {
+				t.Fatalf("typed procedure was treated as a function: %#v", got)
 			}
 			if got.InputSignature == nil || !slices.Equal(got.InputSignature.Names, tc.inputs) ||
 				!slices.Equal(got.OutputNames, tc.outputs) || got.InputSignature.Variadic != tc.variadic {
