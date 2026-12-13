@@ -92,6 +92,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		`insert into public.xtea_order_lines values (7502, 9501, 2, 2)`,
 		`insert into public.xtea_order_lines values (7503, 9501, 3, 3)`,
 		`insert into public.xtea_a5_grandchild values (1, 7501)`,
+		`insert into public.xtea_a5_grandchild values (2, 7503)`,
 		`insert into public.xtea_order_lines values (7601, 9601, 1, 1)`,
 		`insert into public.xtea_order_lines values (7602, 9601, 2, 2)`,
 		`insert into public.xtea_order_lines values (7603, 9601, 3, 3)`,
@@ -464,6 +465,14 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	if grandchild != 1 {
 		t.Fatalf("A's grandchild was removed by the replacement: count=%d", grandchild)
+	}
+	// C is deleted, so the grandchild that pointed at C is removed by CASCADE.
+	var deletedGrandchild int
+	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_grandchild where order_line_id = 7503`).Scan(&deletedGrandchild); err != nil {
+		t.Fatalf("read C's grandchild: %v", err)
+	}
+	if deletedGrandchild != 0 {
+		t.Fatalf("C's grandchild survived the DELETE of C: count=%d", deletedGrandchild)
 	}
 	// The same replacement again writes nothing (owner test c).
 	digestAfterDiff := readDigest("9501")
