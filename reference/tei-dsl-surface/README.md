@@ -579,7 +579,8 @@ go run ./cmd/tei-dsl-shell \
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
 `:show data`はDataと属性の型、属性ごとの**型連鎖**（`attribute <id> type=... chain=...`）、
-`:show operators`は入力ごとの位置・型・`of each row`・`absent as`、
+`:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
+（`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言のkind/underlyingと**underlying連鎖**
 （`sales.alias->sales.base->std.text`）を表示する。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
