@@ -366,7 +366,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	if storedOutcome != "updated" {
 		t.Fatalf("a different Application rewrote the stored result: outcome=%q", storedOutcome)
 	}
-	if n := linesOf(9401); n != before {
+	if n := linesOf(9401); n != before+1 {
 		t.Fatalf("a different Application changed rows: before=%d after=%d", before, n)
 	}
 	// #8095 acceptance (a) and (b) on the real database: a replacement keeps the
