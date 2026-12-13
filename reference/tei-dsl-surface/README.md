@@ -187,7 +187,9 @@ defline OrderLine
 マクロは再帰展開し、テンプレート内の別マクロ呼び出しも展開する。生成された全Formは
 最初の呼び出し位置のspanを継承する（`TestMacroExpansionInheritsCallSitePosition`・
 `TestMacroInsideMacroExpands`）。直接・相互の循環は32巡後に`E_MACRO_RECURSION`で拒否する
-（`TestRecursiveMacroIsRefused`）。
+（`TestRecursiveMacroIsRefused`）。循環が無くても各段が複数呼び出しを生成する鎖は
+指数的に増えるため、生成Formが4096を超えた時点で`E_MACRO_EXPLOSION`で拒否する
+（`TestMacroExpansionFormLimitIsRefused`）。
 
 ## 既存製品Parserとの照合（限定）
 
