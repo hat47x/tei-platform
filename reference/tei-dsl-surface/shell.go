@@ -113,7 +113,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :rows [file], :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -131,6 +131,24 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":decide takes a rule id and an optional rows file")
 		}
 		return s.decide(fields[1], fields)
+	case ":check-examples":
+		if s.Workspace == nil || len(s.Workspace.Examples) == 0 {
+			return ShellError, fmt.Errorf("this source carries no example tables")
+		}
+		checks, mismatches, err := s.Workspace.CheckExamples(s.Workspace.Examples)
+		if err != nil {
+			return ShellError, err
+		}
+		for _, m := range mismatches {
+			fmt.Fprintf(s.Out, "mismatch rule=%s row=%d expected=%s got=%s reason=%s\n",
+				m.Rule, m.Row, m.Expected, m.Got, m.Reason)
+		}
+		if len(mismatches) > 0 {
+			fmt.Fprintf(s.Out, "mismatch %d of %d checks\n", len(mismatches), checks)
+			return ShellFalse, nil
+		}
+		fmt.Fprintf(s.Out, "ok %d checks\n", checks)
+		return ShellOK, nil
 	case ":check":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":check takes one example Markdown file")
