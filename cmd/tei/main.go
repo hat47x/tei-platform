@@ -388,6 +388,19 @@ func main() {
 		}
 		return
 	}
+	if command == "shell" {
+		// P0-2 (#6920): the reference DSL Shell. It parses its own flags before
+		// the shared FlagSet exists, because each line it runs is a whole command
+		// with its own grammar.
+		code, err := runShellCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
