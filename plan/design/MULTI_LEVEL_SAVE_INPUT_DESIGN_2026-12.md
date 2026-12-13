@@ -94,6 +94,16 @@
 - `save_collection` 操作（`internal/operations`）から実行器への配線は未実装。現在地は `Request.Rows` → `PostgresRowsToChanges` → `SaveUnit` であり、操作面の契約がどの入力を `Rows` に写すかは、操作面の設計の15章（未決）の後で決まる。
 - 三階層以上（孫）は表現していない。二階層の検収が済んだ段階である。
 
+## digestの機械的安定性（2026-12-13・#8361）
+
+`detailGuard digest` の現在形は、保存済み明細集合の各行を正準JSONにした文字列を、**宣言された明細のPrimary Keyによる全順序**で並べた SHA-256 である（行番号とJSONを `index:json` で連結）。これは意味の採択ではなく機械的定義であり、意味（順序非依存ハッシュ等）の採択は #1127 のOwner判断に残る。
+
+- 行順序は物理順やdriverの返却順に依存しない。WHERE と同値な親キー列を ORDER BY に使うと全行同値で順序が決まらないため、`internal/standardadapter` は **明細mappingのPrimary Key全列**で並べる。
+- Primary Keyが宣言されていない、またはキー属性の列がmappingに無い場合は、**並べないままハッシュせず明示拒否**する（fail-closed）。
+- ハッシュ対象列は `SELECT *` の物理列ではなく、**mappingのColumnsの宣言順**の明示列リストである。
+- 独立Expected: 同一集合を物理順だけ変えて保存し直してもdigestは同一、行の追加・削除・属性変更ではdigestが変化する。キー未宣言の拒否も独立に固定する。
+- 未検証: 格納型差（bigint/numeric）によるdigest変動は未検証。これは #1127 のD2調査材料として残す。
+
 ### stale digest の観測範囲（2026-12-14・#8364 D5）
 
 stale digest の実観測は二つを区別する。
