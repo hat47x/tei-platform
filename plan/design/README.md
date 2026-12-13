@@ -154,6 +154,7 @@ evocation-freshness\（供給された一覧が今も正しいか）は notEstab
 | [`CLI_JSON_OUTPUT_CONTRACT_2026-10.md`](CLI_JSON_OUTPUT_CONTRACT_2026-10.md) | `tei commands`が広告する読取りコマンドのJSON出力の現状一覧、`tei.cli.*/v0`の互換変更の区別の規則案、schemaVersion追加と失敗時形式の決定案（[GitHub #2354](https://github.com/hat47x/tei-platform/issues/2354)、提案中） |
 | [`CLI_FIRST_INTERFACE_DESIGN.md`](CLI_FIRST_INTERFACE_DESIGN.md) | CLIを主入口とし、画面・API・CLIで共通にする意味（対象ID・版・検証結果・受理の成否など）を分けるインターフェース設計の初期案 |
 | [`CLI_COMMAND_SYSTEM_2026-12.md`](CLI_COMMAND_SYSTEM_2026-12.md) | CLIの全dispatch語を名前空間・共通動詞・型付き出力・補完・終了コードの単一台帳（`tei command-catalog`／`tei completion`）へ導出し、DSL Shell・Studio・MCP・外部AIが同じ語彙を読む土台を定める設計（[#6920](https://github.com/hat47x/tei-platform/issues/6920)・[#1158](https://github.com/hat47x/tei-platform/issues/1158)・[#6961](https://github.com/hat47x/tei-platform/issues/6961)、一部実装） |
+| [`CROSS_SESSION_CLI_CONVERGENCE_2026-12-13.md`](CROSS_SESSION_CLI_CONVERGENCE_2026-12-13.md) | P0-2完了後に、並行セッションのP0-4 `tei dsl`／DSL shellとP0-6 target検証flagを、単一command宣言・台帳・補完・終了コード・シェル境界へ収束させる決定記録と統合手順 |
 | [`CORDIS_CONTINUOUS_PLUGIN_UPDATE_EVALUATION_2026-10.md`](CORDIS_CONTINUOUS_PLUGIN_UPDATE_EVALUATION_2026-10.md) | Cordis由来の合成機構とTEIプラグインの継続更新の比較検討記録（[ADR-0032](../adr/0032-composition-kernel-replacement.md)で前提が置き換えられた） |
 | [`CORE_SUBPROJECT_ISOLATION_PROBE_2026-10.md`](CORE_SUBPROJECT_ISOLATION_PROBE_2026-10.md) | 合成基盤を独立して構築できるかを確かめる局所的な検証手順（[ADR-0033](../adr/0033-core-and-plugin-subprojects.md)に関連） |
 | [`CRITICAL_LOWERING_CONTRACT_DESIGN.md`](CRITICAL_LOWERING_CONTRACT_DESIGN.md) | 宣言からTargetの実現へ段階的に接続するCritical Lowering契約の候補 |
