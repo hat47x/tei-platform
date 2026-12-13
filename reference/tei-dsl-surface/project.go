@@ -10,8 +10,8 @@ import (
 
 // ProjectMarkdown writes the lowered operators and rules back as a
 // `tei.authoring/v1` Markdown source, so the product Workspace Loader can read
-// what this surface read. It projects declarations, not data: native `.tei`
-// supplies the Data the rules refer to.
+// what this surface read. It projects operators and rules; Type and Data are
+// written by ProjectNativeTEI in the native `.tei` grammar.
 //
 // The projection is the inverse of the reader for the constructs it supports.
 // A rule whose scope this surface cannot write in the product grammar (for
@@ -25,19 +25,9 @@ func ProjectMarkdown(w *Workspace) (string, error) {
 	}
 	fmt.Fprintf(&b, "namespace %s\n", ns)
 
-	// Types are written before operators so the reader sees the same order the
-	// author used. A type whose ID is not the namespace plus its symbol segment
-	// cannot be written without changing its identity.
-	for _, typ := range w.Namespace.Types {
-		if typ.Symbol == "" || string(typ.Underlying) == "" {
-			return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_TYPE", Message: fmt.Sprintf("type %s has no symbol or underlying type to project", typ.ID)}}}
-		}
-		if want := ns + "." + mustSegmentOr(typ.Symbol); string(typ.ID) != want {
-			return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_TYPE", Message: fmt.Sprintf("type %s cannot be written as `type %s from ...` (it would become %s)", typ.ID, typ.Symbol, want)}}}
-		}
-		fmt.Fprintf(&b, "\ntype %s from %s\n", typ.Symbol, typ.Underlying)
-	}
-
+	// Types and Data belong to the native grammar (ProjectNativeTEI); the
+	// authoring Markdown carries operators and rules. Writing a `type` line
+	// here would make the product authoring reader refuse the source.
 	for _, op := range w.Namespace.Operators {
 		fmt.Fprintf(&b, "\noperator %s:\n", op.ID)
 		for _, in := range op.Inputs {
