@@ -1,0 +1,107 @@
+# P0-4 DSL Surface Reference — 実行記録（2026-12-13）
+
+- **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
+  self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
+- **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
+- **base**: `origin/main` `d3ad881cb7`（Merge pull request #8643）。
+  本記録の実行時点でこのworktreeの未commit差分は新規Referenceのみ。
+- **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
+- **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
+
+## 1. 実装した範囲
+
+| 項目 | 実装 | 証拠 |
+| --- | --- | --- |
+| 括弧省略Clojure系Reader | 行＝Form、インデント＝子、`()`/`[]`/`{}`は任意、`:`は語区切り、byte span/行/列 | `reader.go`, `reader_test.go` |
+| 宣言Carrier | head＋同一行引数＋key/value行。data/type/relation/operator/rule/mapが同じ形 | `lower.go` |
+| 候補Lowering | 既存`internal/semantic.Namespace`（Data/Attribute/Relation/Operator/Validation/Type）へ | `lower_test.go` の製品Parser照合 |
+| 構造マクロ | params＋template。1回展開、全生成Formが呼び出し位置のspanを継承 | `macro.go`, `macro_test.go` |
+| 型付きデータ操作 | positive / relation-unique / 宣言operator。三値＋coverage | `ops.go`, `ops_test.go` |
+| Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
+| 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
+| Shell | `:show rules|roles|namespace`, `:decide`, `:digest`, `:quit` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+
+## 2. PASS（同一worktreeで実行）
+
+### 2.1 Go試験
+
+```bash
+cd D:/GIT/hat47x/tei-wt-p04dsl
+go test ./reference/tei-dsl-surface/... -count=1
+```
+
+結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
+試験名（`-v`で確認）:
+
+- Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
+  未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
+- Lowering: **製品Parser照合**（order.teiのtypes/data、order＋validationのvalidationsが
+  同じJSON）、宣言順非依存、Role投影。
+- Macro: 呼び出し位置の継承、パラメータ置換、引数個数の拒否、マクロ内マクロの拒否、
+  重複マクロの拒否。
+- Ops: 独立Expectedとの一致（not-satisfied / not-satisfied / undecided）、rows未読、
+  0行、実装なしoperatorの拒否、型不一致の拒否、非canonicalキー・構造セルの拒否。
+- Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
+  `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用。
+- Equivalence: インデント／括弧／マクロの三表層が**同じcanonical候補**、macro定義が
+  候補とRoleへ漏れない。
+- Refusal: 未対応参照、alias写像の同値、重複ID、未知宣言、attribute無しdata、
+  input無しoperator、未知input種別、`is`無しrule、未宣言operator、relation target外の
+  attribute、namespace矛盾。
+
+### 2.2 独立Expected
+
+`fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
+`fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
+と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
+
+### 2.3 CLI（read-only）
+
+```bash
+cd reference/tei-dsl-surface
+go run ./cmd/tei-dsl-shell -file fixtures/sales.demo.dsl \
+  -rows fixtures/rows.json -decide sales.order_line.quantity_positive
+# => sales.order_line.quantity_positive not-satisfied counterexample-at-row-3 complete / exit 1
+
+go run ./cmd/tei-dsl-shell -file fixtures/sales.demo.dsl \
+  -rows fixtures/rows.satisfied.json -decide sales.order_line.quantity_positive
+# => sales.order_line.quantity_positive satisfied all-rows-hold complete / exit 0
+
+go run ./cmd/tei-dsl-shell -file fixtures/sales.demo.dsl -script fixtures/shell.script
+# => rules 3行 + decision JSON 4件 + roles + bye / exit 2（script内の最重結果 undecided）
+```
+
+`-script` 内のrowsパスはカレントディレクトリ基準であり、この実行は
+`reference/tei-dsl-surface` で行った。製品入口ではない。
+
+### 2.4 静的検査
+
+```bash
+gofmt -l reference/tei-dsl-surface   # 出力なし
+go vet ./reference/tei-dsl-surface/...
+```
+
+両方成功。
+
+## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+
+- **NOT RUN**: `internal/workspace.Load`・Workspace ManifestのSource選択・Language Plugin
+  選択・Source Indexへの登録・byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。
+- **NOT RUN**: 実Provider・実PostgreSQL Read・`targetgen`による生成・Stage1→Stage2・
+  セルフビルド・製品`tei` CLIサブコマンド・MCP/Web/Studio。
+- **NOT RUN**: Musubi試作（Node）の全移植。本Referenceは文法・マクロ・型付き操作・Shellの
+  最小片であり、`docs/SPEC.md`の全機能、全fixture、301件超の試験の移植ではない。
+- **UNVERIFIED**: 複数行に跨る括弧グループ、Markdown fence内Surface、Readerの
+  エスケープ全仕様、operator実装の製品側選択との一致。
+- 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
+  その候補の意味受理・実行許可・Owner判断を意味しない。
+
+## 4. 次の担当への引渡し
+
+- 文法候補・診断・span gap: #4359 / #4361（MUS-03以降）。
+- Operatorの意味契約・型: #988 / #2620。
+- Markdown Reader・Source選択: #2621。
+- 独立Expected・Scenario: #2514 / #1180。
+- 製品CLI入口・Workspace接続: #1251、#6105、セルフビルド#2831 / #4583。
+
+未合意のまま製品mainへ統合しない。
