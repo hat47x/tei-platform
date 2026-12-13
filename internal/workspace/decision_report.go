@@ -60,16 +60,43 @@ func decisionHitPolicyWords(policy syntax.DecisionHitPolicy) string {
 // The findings about the decisions as a whole are passed in, because the page
 // must not claim that the analysis proved everything while this decision is in
 // a ring whose answer cannot be decided from the tables alone.
-func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding) DecisionReport {
+func DecisionReportHeader(table DecisionTable) string {
 	var page strings.Builder
+	// The operator name is a canonical id (namespace.name): it is written as the
+	// table states it. Escaping it would change the page a reader already
+	// shares, for a value that cannot carry Markdown metacharacters.
 	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
-	fmt.Fprintf(&page, "- 定義: `%s`\n", table.File)
+	fmt.Fprintf(&page, "- 定義: %s\n", MarkdownReportCode(table.File))
 	// The policy is described in the reader's words, and the words must match
 	// the policy the table states (§71). A page that said "exactly one row
 	// applies" under first would tell a reader the opposite of what the table
 	// does: under first the order is a priority and more than one row may
 	// apply.
 	fmt.Fprintf(&page, "- 一致方針: `%s`（%s）\n", table.HitPolicy, decisionHitPolicyWords(table.HitPolicy))
+	return page.String()
+}
+
+// MarkdownReportText protects values inserted into Markdown prose or table cells.
+func MarkdownReportText(s string) string {
+	return strings.NewReplacer("\\", "\\\\", "`", "\\`", "|", "\\|", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\r\n", "<br>", "\n", "<br>", "\r", "<br>").Replace(s)
+}
+
+// MarkdownReportCode uses a fence longer than any backtick run in the value.
+func MarkdownReportCode(s string) string {
+	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
+	fence := "`"
+	for strings.Contains(s, fence) {
+		fence += "`"
+	}
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") || strings.HasPrefix(s, " ") || strings.HasSuffix(s, " ") {
+		return fence + " " + s + " " + fence
+	}
+	return fence + s + fence
+}
+
+func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding) DecisionReport {
+	var page strings.Builder
+	page.WriteString(DecisionReportHeader(table))
 	if table.AnswerKind != "" {
 		fmt.Fprintf(&page, "- 答えの型: `%s`\n", table.AnswerKind)
 	}

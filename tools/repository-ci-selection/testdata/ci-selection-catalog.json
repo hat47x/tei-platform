@@ -159,7 +159,7 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
-      "pattern": "^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestTheRealRowsReachTheFontSuppliedBook$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow$|^TestOrderedChainFiveDeepFeedsThroughOnRealRows$|^TestOrderedRingInsideAChainIsUndecidedOnRealRows$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestOrderedDecideOnValuesReadFromRealPostgres$|^TestFirstPolicyAnswersItsEarliestRowOnRealPostgres$|^TestNotAppliedDecisionIsReportedOnRealPostgresRows$|^TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$",
+      "pattern": "^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$|^TestReadValuesReachTheMediaFromRealPostgres$|^TestTheDeclaredTemplateReceivesTheRealRows$|^TestTheRealRowsReachTheFontSuppliedBook$|^TestBrowseReadDoesNotClaimAReader$|^TestBrowseListReadIsNotNarrowedToOneCustomer$|^TestDecisionTableAnswersRealPostgresRows$|^TestOrderedDecisionIsAppliedToSerializedRows$|^TestOrderedDecisionInACycleIsUndecidedOnRealRows$|^TestOrderedChainFeedsThroughItsOwnOrderOnRealRows$|^TestOrderedChainFourDeepFeedsThroughAndStaysUndecidedForANullRow$|^TestOrderedChainFiveDeepFeedsThroughOnRealRows$|^TestOrderedRingInsideAChainIsUndecidedOnRealRows$|^TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied$|^TestOrderedDecideOnValuesReadFromRealPostgres$|^TestFirstPolicyAnswersItsEarliestRowOnRealPostgres$|^TestNotAppliedDecisionIsReportedOnRealPostgresRows$|^TestOrderAndBindingStatedOnTheListAndDecidedOnRealRows$|^TestTheChainPageStatesWhatTheRealRowsDecide$|^TestABrowseReadDeclinesARuleAboutAnotherRelation$|^TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept$",
       "tests": [
         "TestABrowseReadDeclinesARuleAboutAnotherRelation",
         "TestARelationWideRuleOverTheSyntheticBrowseRelationIsRefusedAtAccept",
@@ -187,6 +187,7 @@
         "TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied",
         "TestOrderedRingInsideAChainIsUndecidedOnRealRows",
         "TestReadValuesReachTheMediaFromRealPostgres",
+        "TestTheChainPageStatesWhatTheRealRowsDecide",
         "TestTheDeclaredTemplateReceivesTheRealRows",
         "TestTheRealRowsReachTheFontSuppliedBook"
       ]
@@ -300,6 +301,16 @@
     },
     {
       "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestTheCommandWritesAReceiptBesideTheDocument$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandRefusesAMalformedReceipt$",
+      "tests": [
+        "TestTheCommandRefusesAMalformedReceipt",
+        "TestTheCommandRefusesAReceiptAgainstAChangedDeclaration",
+        "TestTheCommandVerifiesTheReceiptItWrote",
+        "TestTheCommandWritesAReceiptBesideTheDocument"
+      ]
+    },
+    {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
       "pattern": "^TestTheCommandWritesTheDeclaredDocument$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesPositionalArguments$",
       "tests": [
         "TestTheCommandRefusesAMalformedRowWithoutAPartialDocument",
@@ -311,6 +322,19 @@
       ]
     },
     {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheSameInputMakesTheSameReceipt$|^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$",
+      "tests": [
+        "TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers",
+        "TestAnUnknownReceiptVersionIsRefused",
+        "TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes",
+        "TestTheReceiptRecordsTheDeclaredValuesAndTheCounts",
+        "TestTheRowsDigestIgnoresTheSourceKind",
+        "TestTheRowsDigestIsTheDigestOfTheCanonicalRows",
+        "TestTheSameInputMakesTheSameReceipt"
+      ]
+    },
+    {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
       "pattern": "^TestTheRealBrowserDrawsEveryLayoutsPlacedPoints$",
       "tests": [
@@ -319,14 +343,20 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$",
+      "pattern": "^TestTheRealWorkspaceIsDrawnAtThePlacedPoints$|^TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout$|^TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints$|^TestTheTwoDeclarationShapesCarryTheSameFields$|^TestTheTwoDeclarationShapesReadTheSameDocument$|^TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost$|^TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen$|^TestTheRowsInRealPostgresReachTheRealScreen$|^TestTheInstantRowsInRealPostgresReachTheRealScreen$|^TestEveryFigureAndLayoutPlacesTheRealWorkspace$|^TestTheLossCensusOverTheRealWorkspace$|^TestTheNotReachedCodesNameWhereTheyAreExercised$|^TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen$|^TestTheReceiptAgreesWithTheTransformTheLayoutApplied$|^TestTheCheckNamesTheFieldThatDiffers$|^TestTheCheckNamesTheAxisOrderThatDiffers$",
       "tests": [
+        "TestEveryFigureAndLayoutPlacesTheRealWorkspace",
+        "TestTheCheckNamesTheAxisOrderThatDiffers",
+        "TestTheCheckNamesTheFieldThatDiffers",
         "TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen",
         "TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen",
         "TestTheInstantRowsInRealPostgresReachTheRealScreen",
+        "TestTheLossCensusOverTheRealWorkspace",
+        "TestTheNotReachedCodesNameWhereTheyAreExercised",
         "TestTheRealWorkspaceIsDrawnAtThePlacedPoints",
         "TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints",
         "TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout",
+        "TestTheReceiptAgreesWithTheTransformTheLayoutApplied",
         "TestTheRowsInRealPostgresReachTheRealScreen",
         "TestTheSameDeclarationsPlaceTheSamePointsInTheCLIAndTheHost",
         "TestTheTwoDeclarationShapesCarryTheSameFields",
@@ -463,11 +493,12 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
+      "pattern": "TestConnectionTargetSiblingInstances|TestConnectionTargetSelectsBeforeReadingSecrets|TestDeclaredVerifyLegacyHistory|TestDeclaredVerifyBeforeRecording|TestDeclaredMigrationTransactionBoundary|TestMigrationStatementBoundaries|TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice|TestADeclarationEditedAfterItRanIsRefusedAsDivergence|TestAFailedDeclarationRecordsNothing|TestAnInstructionOnlyEditIsADifferentVersion|TestDatabaseReconcileReadsTheRecordFromTheDatabase|TestDatabaseReconcileRefusesBothHistorySources|TestDatabaseReconcileReportsAHistoryFromAnotherServer",
       "tests": [
         "TestADeclarationEditedAfterItRanIsRefusedAsDivergence",
         "TestAFailedDeclarationRecordsNothing",
         "TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice",
+        "TestAnInstructionOnlyEditIsADifferentVersion",
         "TestConnectionTargetSelectsBeforeReadingSecrets",
         "TestConnectionTargetSiblingInstances",
         "TestDatabaseReconcileReadsTheRecordFromTheDatabase",
@@ -711,8 +742,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$",
+      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestAnInstructionStepAppliesAlongsideSchema$",
       "tests": [
+        "TestAnInstructionStepAppliesAlongsideSchema",
         "TestApplyDataStepsBackfillsAndVerifiesRealRows",
         "TestApplyDataStepsStopsOnRealExecutionError",
         "TestApplyDataStepsVerifyFailureOnRealRows",
@@ -1163,6 +1195,73 @@
       ]
     },
     {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestCycleIsRejectedAndNamed$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestTheSameInputComputesTheSameBytes$",
+      "tests": [
+        "TestBaseFixtureMatchesTheHandComputedSchedule",
+        "TestCycleIsRejectedAndNamed",
+        "TestResourceBoundariesSingleTaskAndMilestone",
+        "TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM",
+        "TestTheSameInputComputesTheSameBytes",
+        "TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestFullFactorialHasFourConditionsAndEightRuns$|^TestEveryConditionAppearsOncePerReplicate$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$",
+      "tests": [
+        "TestEveryConditionAppearsOncePerReplicate",
+        "TestFullFactorialHasFourConditionsAndEightRuns",
+        "TestRandomizedRunOrderIsDeterministicPerSeed",
+        "TestTheSameInputProducesTheSameBytes"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestMeanAndStdDevMatchTheHandComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$|^TestMissingValuesDoNotAffectTheComputation$|^TestEmptySampleIsRefusedNotZero$|^TestComputeIsDeterministic$",
+      "tests": [
+        "TestComputeIsDeterministic",
+        "TestEmptySampleIsRefusedNotZero",
+        "TestMeanAndStdDevMatchTheHandComputation",
+        "TestMissingValuesDoNotAffectTheComputation",
+        "TestNullValuesAreRefusedNotFoldedIntoZero"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestMillimetreToMetre$|^TestKilometreToMetre$|^TestReverseDirection$|^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestNonFiniteValueIsRefused$|^TestZeroFactorIsRefused$",
+      "tests": [
+        "TestIdentityConversion",
+        "TestIncompatibleUnitsAreRefused",
+        "TestKilometreToMetre",
+        "TestMillimetreToMetre",
+        "TestNonFiniteValueIsRefused",
+        "TestReverseDirection",
+        "TestZeroFactorIsRefused"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestOptimalSolutionMatchesTheHandComputation$|^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$",
+      "tests": [
+        "TestContradictoryConstraintsAreInfeasibleNotZero",
+        "TestOptimalSolutionMatchesTheHandComputation",
+        "TestSingleVariableProgram",
+        "TestTheSameInputProducesTheSameBytes"
+      ]
+    },
+    {
+      "workflow": "tei-reference-domain-toolkits-ci.yml",
+      "pattern": "^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$|^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$",
+      "tests": [
+        "TestARejectLoopReturnsToDraft",
+        "TestMixedRefusalsReportEachPosition",
+        "TestTheDeclaredWalkIsAccepted",
+        "TestUndeclaredTransitionDoesNotMoveTheState",
+        "TestUnknownEventIsRefusedNotRouted"
+      ]
+    },
+    {
       "workflow": "tei-regulation-governance-postgres-ci.yml",
       "pattern": "^TestRegulationGovernance(EffectAgainstRealPostgres|ConcernAuditAfterEffect)$",
       "tests": [
@@ -1336,6 +1435,13 @@
       "pattern": "^TestStockLedgerReadsRealPostgresThroughTheProductCLI$",
       "tests": [
         "TestStockLedgerReadsRealPostgresThroughTheProductCLI"
+      ]
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "pattern": "^TestStockLedgerSixStageCycleThroughTheProductCLI$",
+      "tests": [
+        "TestStockLedgerSixStageCycleThroughTheProductCLI"
       ]
     },
     {
