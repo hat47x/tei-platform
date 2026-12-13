@@ -36,6 +36,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	scriptPath := fs.String("script", "", "script file of :commands; absent reads standard input")
 	project := fs.Bool("project", false, "write operators and rules as tei.authoring/v1 Markdown and exit")
 	projectNative := fs.Bool("project-native", false, "write types and data as the native .tei grammar and exit")
+	projectExamples := fs.Bool("project-examples", false, "write example tables as tei: example Markdown and exit")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			fmt.Fprint(out, dslUsageText())
@@ -81,6 +82,32 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	sh := &dsl.Shell{Workspace: ws, Out: out, Rows: dsl.Rows{}}
 	if *projectNative {
 		text, err := dsl.ProjectNativeTEI(ws)
+		if err != nil {
+			return 3, err
+		}
+		fmt.Fprint(out, text)
+		return 0, nil
+	}
+	if *projectExamples {
+		var tables []dsl.ExampleTable
+		for _, path := range files {
+			if !strings.HasSuffix(path, ".md") {
+				continue
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return 2, err
+			}
+			parsed, err := dsl.ReadExamples(string(b))
+			if err != nil {
+				return 3, err
+			}
+			tables = append(tables, parsed...)
+		}
+		if len(tables) == 0 {
+			return 2, fmt.Errorf("dsl -project-examples needs a Markdown source with example tables")
+		}
+		text, err := dsl.ProjectExamples(ws, tables)
 		if err != nil {
 			return 3, err
 		}
@@ -138,5 +165,5 @@ func dslUsageText() string {
 		"  -decide string\n    \tcanonical rule id to decide\n" +
 		"  -script string\n    \tfile of :commands; absent reads standard input\n" +
 		"  -project\n    \twrite operators and rules as tei.authoring/v1 Markdown and exit\n" +
-		"  -project-native\n    \twrite types and data as the native .tei grammar and exit\n"
+		"  -project-native\n    \twrite types and data as the native .tei grammar and exit\n  -project-examples\n    \twrite example tables as tei: example Markdown and exit\n"
 }
