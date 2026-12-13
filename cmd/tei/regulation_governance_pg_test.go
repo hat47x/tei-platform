@@ -520,4 +520,115 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 	}
+
+	// A policy without a control is not a second candidate control, and
+	// the absence of every candidate must not erase the exception record.
+	// Keep the existing answer for a single candidate; with no candidate,
+	// the required role is unknown. A known SoD violation still refutes
+	// granted independently of role resolution.
+	for _, tc := range []struct {
+		name           string
+		withoutControl bool
+		want           governanceDecision
+	}{
+		{"empty-sibling-policy", false, governanceDecision{Outcome: "matched", Row: 1, Answer: `"exception-covers"`}},
+		{"no-candidate-control", true, governanceDecision{Outcome: "undecided"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const policyID = "POL-SALES-EMPTY"
+			if _, err := db.Exec(`
+				INSERT INTO public.governance_policies (policy_id, clause_id, statement, enforcement)
+				VALUES ($1, 'CLAUSE-SALES-3.2', 'No control in this fixture', 'blocking')
+			`, policyID); err != nil {
+				t.Fatalf("insert empty policy: %v", err)
+			}
+			t.Cleanup(func() {
+				if _, err := db.Exec("DELETE FROM public.governance_policies WHERE policy_id = $1", policyID); err != nil {
+					t.Errorf("remove empty policy: %v", err)
+				}
+			})
+			if tc.withoutControl {
+				result, err := db.Exec("DELETE FROM public.governance_controls WHERE control_id = 'CTRL-APPROVAL-10K'")
+				if err != nil {
+					t.Fatalf("remove the seeded control: %v", err)
+				}
+				t.Cleanup(func() {
+					if _, err := db.Exec(`
+						INSERT INTO public.governance_controls
+						    (control_id, policy_id, control_kind, evidence_class, approval_role)
+						VALUES ('CTRL-APPROVAL-10K', 'POL-SALES-APPROVAL',
+						        'preventive', 'blocking-approval', 'sales-manager')
+					`); err != nil {
+						t.Errorf("restore the seeded control: %v", err)
+					}
+				})
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatalf("removed %d controls, want one: %v", n, err)
+				}
+			}
+
+			view := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "exception_register",
+				"-pattern", "exception_register.exceptions",
+				"-environment", "development",
+				"-input", "regulation_id=REG-SALES-01",
+				"-input", "as_of=2026-12-09",
+				"-input", "scope_ref=sales.order.submit",
+				"-input", "subject_kind=operation",
+				"-input", "org_unit=sales",
+				"-format", "json",
+			)
+			var observed struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					Coverage string `json:"coverage"`
+					Rows     []struct {
+						Key    string `json:"key"`
+						Fields map[string]struct {
+							State string          `json:"state"`
+							Value json.RawMessage `json:"value"`
+						} `json:"fields"`
+					} `json:"rows"`
+					DecisionPerRow map[string]map[string]governanceDecision `json:"decisionPerRow"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(view.stdout), &observed); err != nil {
+				t.Fatalf("control boundary JSON: %v (%s)", err, view.stdout)
+			}
+			if view.code != 0 || !observed.OK {
+				t.Fatalf("control boundary read failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
+			}
+			if observed.Result.Coverage != "partial" || len(observed.Result.Rows) != len(wantKeys)+3 ||
+				len(observed.Result.DecisionPerRow) != len(wantKeys)+3 {
+				t.Fatalf("control boundary coverage=%q rows=%d decision rows=%d; want partial and %d rows",
+					observed.Result.Coverage, len(observed.Result.Rows), len(observed.Result.DecisionPerRow), len(wantKeys)+3)
+			}
+			count := 0
+			for _, row := range observed.Result.Rows {
+				if row.Key != "EXC-ACTIVE" {
+					continue
+				}
+				count++
+				fact := row.Fields["governance.exception.exception_granted"]
+				if tc.withoutControl {
+					if fact.State != "null" {
+						t.Fatalf("unresolved required role yielded a settled granted fact: %+v", fact)
+					}
+				} else if fact.State != "present" || string(fact.Value) != "true" {
+					t.Fatalf("single control fact = %+v, want true", fact)
+				}
+			}
+			if count != 1 {
+				t.Fatalf("active exception appeared %d times, want exactly once", count)
+			}
+			if got := observed.Result.DecisionPerRow["EXC-ACTIVE"]["governance.exception_coverage"]; got != tc.want {
+				t.Fatalf("active exception decision = %+v, want %+v", got, tc.want)
+			}
+			wantRefuted := governanceDecision{Outcome: "matched", Row: 5, Answer: `"control-required"`}
+			if got := observed.Result.DecisionPerRow["EXC-SOD"]["governance.exception_coverage"]; got != wantRefuted {
+				t.Fatalf("known SoD violation = %+v, want %+v", got, wantRefuted)
+			}
+		})
+	}
 }

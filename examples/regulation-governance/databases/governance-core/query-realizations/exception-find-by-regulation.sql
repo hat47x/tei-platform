@@ -41,7 +41,13 @@ SELECT
 FROM public.governance_exceptions e
 JOIN public.governance_clauses c ON c.clause_id = e.clause_id
 JOIN public.governance_regulations r ON r.regulation_id = e.regulation_id
-JOIN public.governance_policies p ON p.clause_id = e.clause_id
-JOIN public.governance_controls ctl ON ctl.policy_id = p.policy_id
+-- Keep an exception even when there is no candidate control. Join the
+-- policy/control pairs first, so a policy without controls cannot manufacture
+-- an extra row when another policy does have a control. Multiple actual
+-- controls still reach the existing duplicate-key refusal.
+LEFT JOIN (
+    public.governance_policies p
+    JOIN public.governance_controls ctl ON ctl.policy_id = p.policy_id
+) ON p.clause_id = e.clause_id
 WHERE e.regulation_id = :regulation_id
 ORDER BY e.exception_id
