@@ -48,7 +48,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は148件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は149件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -111,7 +111,9 @@ DslCommand）も成功。試験名（`-v`で確認）:
   `:check-roles`が診断する。半形・非canonical subjectを拒否する合成試験つき。
   `LoadWorkspace`は製品例示表からexample roleとrule/rule-subject roleを付ける。
   `LowerMarkdown`とCLIのMarkdown読取も例示表をAttachし、file sourceでも
-  `:check-examples`と`:show roles`が同じように働く。権限・受理の検査ではない。
+  `:check-examples`と`:show roles`が同じように働く。`ProjectExamples`→製品Loader→
+  `LoadWorkspace`の再読でexample roleのsubject/期待が保たれる
+  （`TestProjectedExamplesKeepTheExampleRole`）。権限・受理の検査ではない。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -209,6 +211,7 @@ Attribute・Relationをnative `.tei`、`ProjectMarkdown` はOperator・Ruleを
 - 例示表: `ProjectExamples`で`tei: example`へ書き戻し、製品Workspace→`LoadWorkspace`→
   `:check-examples`で3 checks一致（mismatch fixtureは1件不一致）。全行`expecting`は全行operator
   の規則に限り、1 record規則へ書くと`E_PROJECT_EXAMPLE_EXPECTING`で拒否。
+  製品Loaderで読み直したexample roleのsubject/期待も元と同じ（`TestProjectedExamplesKeepTheExampleRole`）。
 CLIは `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`（例示表）で本文を出す。
 
 ### 2.8 契約と実装の選択（implement）
