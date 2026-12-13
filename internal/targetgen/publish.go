@@ -205,8 +205,9 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 	if len(opts.Binary) != 0 {
 		// The executable is a member of the generation, not a side effect: the
 		// manifest names it, so a later publish verifies it instead of
-		// treating it as a file the generation did not write.
-		files = append(files, record.FileContent{Path: BinaryName, Content: opts.Binary})
+		// treating it as a file the generation did not write. It is published
+		// executable because it is run from the generation directory.
+		files = append(files, record.FileContent{Path: BinaryName, Content: opts.Binary, Executable: true})
 	}
 	return publish.Generation{Files: files, Input: app.Input, Writer: Generation, Replace: opts.Replace}, nil
 }
