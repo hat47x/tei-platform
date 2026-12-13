@@ -98,6 +98,30 @@
 - 明細の削除後に、消された行が無いことを独立した読み取りで確認する。
 - [SmartDB一般化 #2622](https://github.com/hat47x/tei-platform/issues/2622) の追補どおり、表示していない未変更の明細が消えないことを確かめる。
 
+### 8.1 明細入力の搬送型と数値精度（#8363 の記録）
+
+採用経路（`tei collection-save -record`、Studio 入口の inputs）の明細入力は、宣言属性の canonical ID をキーにした JSON オブジェクトの配列である。値の搬送型は**宣言された storage 型**で決まり、意味の変換は adapter の境界で明示に行う（黙示の上書き・無視はしない）。
+
+| 宣言 storage | 受け入れる搬送型 | 正規化 |
+| --- | --- | --- |
+| `int64` | JSON 整数（int64 範囲）または整数の文字列 | 文字列は int64 へ正準化（"007" と "7" は同じ値） |
+| `decimal` | **文字列のみ** | 宣言 scale に合わせた正準文字列。**JSON 数値は拒否**（JS の Number は decimal の正確なテキストを失う） |
+| `boolean` | JSON の true/false または "true"/"false"/"t"/"f"/"1"/"0" | true/false |
+| `varchar`・`text`・`json`・`date`・`timestamptz` | 文字列 | そのまま |
+| 任意の型 | null | optional のみ許可（required の null は拒否） |
+
+拒否は理由つきで、**書き込みの前**（DELETE の前）に行う。断る理由のコード:
+
+- `COLLECTION_INPUT_UNKNOWN_ATTRIBUTE`（宣言していない属性）
+- `COLLECTION_INPUT_REQUIRED_MISSING` / `COLLECTION_INPUT_NULL_REQUIRED`
+- `COLLECTION_INPUT_FK_MISMATCH`（明細行が呼び出し元の親とは別の親を名指す。silent overwrite は廃止）
+- `COLLECTION_INPUT_VALUE_TYPE`（宣言 storage に正準形が無い値）
+- `COLLECTION_INPUT_ROW_SHAPE`（行がオブジェクトでない）
+
+**運ぶ側の規約**: 識別子（親キー・明細キー）と decimal は文字列で運ぶ。整数は int64 範囲なら JSON 整数でもよい。JS の Number を decimal として送らない（送った場合は上表のとおり拒否される）。
+
+**証拠**: SQLite の合成 World の負例（`internal/standardadapter` の `TestTheReplacementRowsAreCheckedAgainstTheDeclaration`）と、実DBの CLI 受入（`cmd/tei` の `a record that contradicts the declaration is refused before any write`）。どちらも「拒否は保存集合を変えない」ことを独立読み取りで確かめる。
+
 ## 9. 実装の現在地（2026-12-08 実測）
 
 検収の条件のうち、次を実装して実PostgreSQL 17.12で観測した（`reference/model-driven-pattern/verification/case16_request_rows_save_test.go`、DSN未設定ならSKIP）:
