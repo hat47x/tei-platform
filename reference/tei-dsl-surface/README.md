@@ -51,9 +51,29 @@
 | 判定を対話的に再現する | Shell＋同じ評価 | `fixtures/shell.script` |
 | Markdown定義regionから読む | 既存Scanner＋同じReader | `markdown_test.go`（製品fixture 2件） |
 | マクロが複数種の宣言を生成する | macro template（data＋operator＋rule） | `TestMacroGeneratesMultipleDeclarationKinds` |
+| 関係全体を一度に問う | `of each row`＋Tri＋Coverage合成 | `expected.scopes.json`、`TestRowScopedEmptyRelationUsesTheFoldIdentity` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
+
+### 行スコープ演算（`of each row`）
+
+`of each row` を持つ入力があるoperatorは、行ごとではなく**関係全体を一度に**問う。
+答えは三値（Yes／No／Maybe）で、`refutes on some rows`／`confirms on some rows`と
+Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を写している。
+
+- `refutes on some rows`は部分読みでも反例でnot-satisfiedを確定する。
+- `confirms on some rows`は部分読みでもwitnessでsatisfiedを確定する（`TestRowScoped...`参照）。
+- どちらも無い場合、部分読みではundecided（`rows-partially-read`）。
+- 空関係はfoldのidentityに従う（every＝satisfied、some＝not-satisfied）。「未読」と区別する。
+- 行スコープoperatorへの**定数束縛は拒否**する（定数はrecordを持たない）。列の未返却は
+  `value-not-read-at-row-N`、nullは`value-absent-at-row-N`として区別する。
+
+実装済みの参照operator: `tei.number.every_at_most`・`tei.number.every_within`・
+`tei.text.every_non_empty`・`tei.any.every_same_as`・`tei.any.every_different_from`・
+`tei.any.some_same_as`・`tei.any.some_different_from`・`stock.at_most_limit`。
+`fixtures/scopes.demo.dsl` と `expected.scopes.json` の3行集合（complete／complete-ok／partial）が
+独立Expectedである。
 
 ### 型付き操作の範囲（このReferenceが実行まで示すもの）
 
@@ -252,8 +272,8 @@ go run ./cmd/tei-dsl-shell \
   Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
 - マクロの再帰展開、複数行に跨る括弧グループ、ReaderのMarkdown fence対応
 - 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
-- 行スコープ集約（`of each row`はOperator候補のmetadataとして保持し、評価は行ごとの
-  全行判定。スカラScope・集約値は未実装）
+- 行スコープ集約の一般形（`sum`／`count`／`group by`／スカラScope）。参照operator集合
+  （`every_at_most`等）の外側は未実装。`of each row`の候補metadataと範囲読み取り合成は実装済み。
 - `required-if` / `not overlapping` / `or open` のpredicate
 - 製品Rule-authoring Parserの**構造体**との同値であり、製品Workspace Loaderが
   作る`semantic.Validation`/`semantic.Operator`への変換コードとの同値ではない
