@@ -2031,6 +2031,20 @@ func TestShellOperatorsShowAbsentMapping(t *testing.T) {
 	}
 }
 
+// :show operators states the refutes/confirms declarations that decide how a
+// partial read may settle the rule.
+func TestShellOperatorsShowRefutesAndConfirms(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "aggregates.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	if !strings.Contains(out.String(), "operator tei.number.sum_at_most inputs=amount:number:of-each-row:absent-as-zero,limit:number refutes=true confirms=false") {
+		t.Fatalf("refutes/confirms missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
