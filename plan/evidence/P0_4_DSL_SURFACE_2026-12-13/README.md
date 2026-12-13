@@ -457,7 +457,7 @@ cd reference/tei-dsl-surface
 # => namespace sales ... / exit 0
 # ':why sales.order_line.quantities_at_most' | ./.scratch/tei.exe dsl -file .../scopes.demo.dsl
 # => operator=tei.number.every_at_most implementation=tei.number.every-at-most scope=sales.order.lines / exit 0
-# standalone: ./.scratch/dslshell.exe -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples`n# => <!-- tei: example of sales.order_line --> ... / exit 0`n# product:   ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples
+# standalone: ./.scratch/dslshell.exe -file reference/tei-dsl-surface/fixtures/sales.demo.dsl -rows reference/tei-dsl-surface/fixtures/rows.json -decide sales.order_line.quantity_positive -json`n# => {"rule":...,"state":"not-satisfied",...} / exit 1`n# standalone: ./.scratch/dslshell.exe -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples`n# => <!-- tei: example of sales.order_line --> ... / exit 0`n# product:   ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples
 # => <!-- tei: example of sales.order_line --> ... / exit 0
 # ':check-examples' | ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md
 # => ok 3 checks / exit 0（file sourceでも例示表をAttach）
