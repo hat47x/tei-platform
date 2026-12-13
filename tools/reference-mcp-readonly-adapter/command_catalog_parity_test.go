@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -10,57 +9,30 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"tei/internal/cliops"
 )
-
-// commandCatalogDocument is the subset of `tei command-catalog` this test reads.
-// The full document is owned by cmd/tei; this consumer only needs the typed
-// input surface, which is the part an MCP client has to agree with.
-type commandCatalogDocument struct {
-	SchemaVersion string                `json:"schemaVersion"`
-	Commands      []commandCatalogEntry `json:"commands"`
-}
-
-type commandCatalogEntry struct {
-	Name           string                     `json:"name"`
-	Namespace      string                     `json:"namespace,omitempty"`
-	Verb           string                     `json:"verb,omitempty"`
-	Advertised     bool                       `json:"advertised"`
-	Effect         string                     `json:"effect,omitempty"`
-	RequiredFlags  []string                   `json:"requiredFlags,omitempty"`
-	OptionalFlags  []string                   `json:"optionalFlags,omitempty"`
-	ArgumentValues map[string][]string        `json:"argumentValues,omitempty"`
-	Subcommands    []commandCatalogSubcommand `json:"subcommands,omitempty"`
-}
-
-type commandCatalogSubcommand struct {
-	Name           string              `json:"name"`
-	Verb           string              `json:"verb,omitempty"`
-	RequiredFlags  []string            `json:"requiredFlags,omitempty"`
-	OptionalFlags  []string            `json:"optionalFlags,omitempty"`
-	Effect         string              `json:"effect,omitempty"`
-	JSONContract   string              `json:"jsonContract,omitempty"`
-	ArgumentValues map[string][]string `json:"argumentValues,omitempty"`
-}
 
 // TestToolInputSchemasAgreeWithTheCommandCatalogue ties the adapter's tool
 // definitions to the CLI's one machine-readable command system (#1158,
 // ADR-0048 §2.6). The older discovery parity test compares tool names and
 // response schemaVersions against `tei commands`; this one compares the typed
-// input surface  Eflag names and closed value sets  Eagainst
-// `tei command-catalog`, which is the document a DSL Shell or an external AI
-// reads. A tool that accepts an argument the CLI does not read, or that
-// advertises an enum the CLI rejects, is drift between two entrances.
+// input surface — flag names and closed value sets — against
+// `tei command-catalog`, and decodes that document with the shared
+// internal/cliops package, so the consumer path is the same one a Studio host
+// or DSL Shell uses. A tool that accepts an argument the CLI does not read, or
+// that advertises an enum the CLI rejects, is drift between two entrances.
 func TestToolInputSchemasAgreeWithTheCommandCatalogue(t *testing.T) {
 	cliPath := buildCommandCatalogCLI(t)
 	stdout, stderr, err := runCLI(t, cliPath, "command-catalog")
 	if err != nil {
 		t.Fatalf("command-catalog: %v (%s)", err, stderr)
 	}
-	var catalog commandCatalogDocument
-	if err := json.Unmarshal([]byte(stdout), &catalog); err != nil {
-		t.Fatalf("command-catalog is not JSON: %v\n%s", err, stdout)
+	catalog, err := cliops.Decode([]byte(stdout))
+	if err != nil {
+		t.Fatalf("command-catalog is not the shared document: %v\n%s", err, stdout)
 	}
-	if catalog.SchemaVersion != "tei.cli.command-catalog/v0" {
+	if catalog.SchemaVersion != cliops.CatalogSchemaVersion {
 		t.Fatalf("command-catalog schemaVersion = %q", catalog.SchemaVersion)
 	}
 
@@ -70,7 +42,7 @@ func TestToolInputSchemasAgreeWithTheCommandCatalogue(t *testing.T) {
 			t.Errorf("tool %q has no CLI command in cliCommandNameForTool", tool.Name)
 			continue
 		}
-		entry, found := resolveCommandCatalogEntry(catalog.Commands, cliCommand)
+		entry, found := cliops.LookupCommand(catalog, cliCommand)
 		if !found {
 			t.Errorf("tool %q maps to %q, which command-catalog does not list", tool.Name, cliCommand)
 			continue
@@ -91,7 +63,7 @@ func TestToolInputSchemasAgreeWithTheCommandCatalogue(t *testing.T) {
 
 // assertToolSchemaMatchesEntry checks every declared input against the CLI
 // command's flags and value sets.
-func assertToolSchemaMatchesEntry(t *testing.T, tool tool, cliCommand string, entry commandCatalogEntry) {
+func assertToolSchemaMatchesEntry(t *testing.T, tool tool, cliCommand string, entry cliops.Command) {
 	t.Helper()
 	properties, ok := tool.InputSchema["properties"].(map[string]any)
 	if !ok {
@@ -128,39 +100,6 @@ func assertToolSchemaMatchesEntry(t *testing.T, tool tool, cliCommand string, en
 				tool.Name, propertyName, enumValues, cliCommand, catalogValues)
 		}
 	}
-}
-
-// resolveCommandCatalogEntry finds a top-level command or a parent subcommand
-// by the display name the mapping table uses (`model catalog`).
-func resolveCommandCatalogEntry(commands []commandCatalogEntry, displayName string) (commandCatalogEntry, bool) {
-	words := strings.SplitN(displayName, " ", 2)
-	for _, entry := range commands {
-		if len(words) == 1 {
-			if entry.Name == displayName {
-				return entry, true
-			}
-			continue
-		}
-		if entry.Name != words[0] {
-			continue
-		}
-		for _, sub := range entry.Subcommands {
-			if sub.Name != words[1] {
-				continue
-			}
-			return commandCatalogEntry{
-				Name:           displayName,
-				Advertised:     true,
-				Effect:         sub.Effect,
-				Namespace:      entry.Namespace,
-				Verb:           sub.Verb,
-				RequiredFlags:  sub.RequiredFlags,
-				OptionalFlags:  sub.OptionalFlags,
-				ArgumentValues: sub.ArgumentValues,
-			}, true
-		}
-	}
-	return commandCatalogEntry{}, false
 }
 
 // camelCaseToCLIFlag maps an MCP argument name to the CLI flag it names

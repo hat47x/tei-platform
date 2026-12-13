@@ -31,24 +31,29 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"tei/internal/cliops"
 )
 
-// cliCommandSystemSchemaVersion is the wire version of `tei command-catalog`.
-// It is a new command, so v0 starts here; the version moves only when a field
-// changes meaning or type.
-const cliCommandSystemSchemaVersion = "tei.cli.command-catalog/v0"
+// cliCommandSystemSchemaVersion and cliCommandSystemScope are the shared wire
+// contract in internal/cliops; the CLI only builds the document.
+const cliCommandSystemSchemaVersion = cliops.CatalogSchemaVersion
 
-// cliCommandSystemScope says what the catalogue covers. It is the whole
-// dispatch surface, not the read-only subset `tei commands` advertises.
-const cliCommandSystemScope = "all-dispatched-commands"
+const cliCommandSystemScope = cliops.CatalogScope
 
 // cliNamespace is one logical namespace: a family of commands that share a
-// subject area. The id is what `command-catalog` commands[].namespace and
-// `completion` scripts group by.
-type cliNamespace struct {
-	ID      string `json:"id"`
-	Summary string `json:"summary"`
-}
+// subject area. The type is shared in internal/cliops.
+type cliNamespace = cliops.Namespace
+
+// The command-system types are shared in internal/cliops so a Go consumer (MCP
+// adapter, Studio host, DSL Shell) decodes the same document and reads the same
+// exit table. These aliases keep cmd/tei's name for them.
+type cliCommandSystemSubcommand = cliops.Subcommand
+type cliCommandSystemEntry = cliops.Command
+type cliExitCodeRule = cliops.ExitRule
+type cliCommandSystemFilter = cliops.Filter
+type cliCommandSystem = cliops.Catalog
+type cliCommandSystemCompletion = cliops.Completion
 
 // cliCommandNamespaces are the closed set a command placement may name.
 var cliCommandNamespaces = []cliNamespace{
@@ -236,63 +241,10 @@ func splitSubcommandName(rest string) (object, verb string) {
 	return "", rest
 }
 
-// cliCommandSystemSubcommand is one nested command of a parent command word.
-type cliCommandSystemSubcommand struct {
-	Name             string              `json:"name"`
-	Namespace        string              `json:"namespace"`
-	Object           string              `json:"object,omitempty"`
-	Verb             string              `json:"verb,omitempty"`
-	RequiredFlags    []string            `json:"requiredFlags,omitempty"`
-	OptionalFlags    []string            `json:"optionalFlags,omitempty"`
-	SchemaVersion    string              `json:"schemaVersion,omitempty"`
-	Effect           string              `json:"effect,omitempty"`
-	JSONContract     string              `json:"jsonContract,omitempty"`
-	ResultShape      string              `json:"resultShape,omitempty"`
-	Modes            []string            `json:"modes,omitempty"`
-	ArgumentValues   map[string][]string `json:"argumentValues,omitempty"`
-	ArgumentType     map[string]string   `json:"argumentType,omitempty"`
-	ArgumentDefaults map[string]string   `json:"argumentDefaults,omitempty"`
-	RepeatableFlags  []string            `json:"repeatableFlags,omitempty"`
-	WriteFlags       []string            `json:"writeFlags,omitempty"`
-}
-
-// cliCommandSystemEntry is one top-level command word.
-type cliCommandSystemEntry struct {
-	Name             string                       `json:"name"`
-	Namespace        string                       `json:"namespace"`
-	Object           string                       `json:"object,omitempty"`
-	Verb             string                       `json:"verb,omitempty"`
-	Advertised       bool                         `json:"advertised"`
-	Effect           string                       `json:"effect,omitempty"`
-	JSONContract     string                       `json:"jsonContract,omitempty"`
-	SchemaVersion    string                       `json:"schemaVersion,omitempty"`
-	RequiredFlags    []string                     `json:"requiredFlags,omitempty"`
-	OptionalFlags    []string                     `json:"optionalFlags,omitempty"`
-	ResultShape      string                       `json:"resultShape,omitempty"`
-	Modes            []string                     `json:"modes,omitempty"`
-	ArgumentValues   map[string][]string          `json:"argumentValues,omitempty"`
-	ArgumentType     map[string]string            `json:"argumentType,omitempty"`
-	ArgumentDefaults map[string]string            `json:"argumentDefaults,omitempty"`
-	RepeatableFlags  []string                     `json:"repeatableFlags,omitempty"`
-	WriteFlags       []string                     `json:"writeFlags,omitempty"`
-	Subcommands      []cliCommandSystemSubcommand `json:"subcommands,omitempty"`
-}
-
 // cliExitCodeRule is one row of the single table that maps a failure code to a
 // process exit code. Exit codes follow Linux conventions: 0 success, 1 the
 // command ran and its answer is negative or a runtime step failed, 2 the
 // caller's argv or input was unusable, 3 the periodic check is not current.
-type cliExitCodeRule struct {
-	Code    string `json:"code"`
-	Exit    int    `json:"exit"`
-	Meaning string `json:"meaning"`
-	// Note records a known call-site exception: a code whose exit is decided
-	// somewhere other than the table today. The entry states the table's answer,
-	// which is what envelopeExitCode applies; the note keeps the table honest
-	// about paths that do not go through it. A note is a migration item (#6961
-	// C4), not a second exit policy.
-	Note string `json:"note,omitempty"`
-}
 
 // cliExitCodeRules is the single exit-code table. envelopeExitCode (and so
 // every result-envelope failure) reads it; a code outside the table exits 2
@@ -302,100 +254,13 @@ type cliExitCodeRule struct {
 // A negative business answer (validation not satisfied, subject not found,
 // stale snapshot) is exit 1, not an error: it is a successful run that
 // answered "no".
-var cliExitCodeRules = []cliExitCodeRule{
-	{Code: "OK", Exit: 0, Meaning: "the command completed and wrote its result"},
-	{Code: "SUBJECT_NOT_FOUND", Exit: 1, Meaning: "the named subject is not declared in this model"},
-	{Code: "SUBJECT_AMBIGUOUS", Exit: 1, Meaning: "the name selects more than one subject"},
-	{Code: "NAMESPACE_NOT_FOUND", Exit: 1, Meaning: "the named namespace is not declared in this model"},
-	{Code: "VIEW_EXECUTION_FAILED", Exit: 1, Meaning: "the view query was prepared but its execution failed"},
-	{Code: "STALE_SNAPSHOT", Exit: 2, Meaning: "the expected fingerprint no longer matches the current model",
-		Note: "inspect, model * and trace decide this at their call site and exit 2 today; #6961 C4 proposes exit 1 with a versioned change, so the table states the current answer"},
-	{Code: "STALE_BASE", Exit: 2, Meaning: "the stated merge base no longer matches the model"},
-	{Code: "WORKSPACE_VALIDATION_FAILED", Exit: 1, Meaning: "validation ran and the workspace has errors"},
-	{Code: "UNSUPPORTED_SUBJECT_KIND", Exit: 2, Meaning: "the subject kind is outside the set the command advertises"},
-	{Code: "MODEL_LOAD_FAILED", Exit: 2, Meaning: "the model document the caller named cannot be admitted"},
-	{Code: "INSPECTION_FAILED", Exit: 2, Meaning: "the selected Inspector provider could not answer"},
-	{Code: "INSPECTION_PROVIDER_MISSING", Exit: 2, Meaning: "the declared Inspector provider is not registered"},
-	{Code: "INSPECTION_PROVIDER_INVALID", Exit: 2, Meaning: "the Inspector provider's answer does not match its contract"},
-	{Code: "INSPECTION_PROVIDER_UNAVAILABLE", Exit: 2, Meaning: "the selected Inspector provider is not available in this host"},
-	{Code: "DECISION_NOT_FOUND", Exit: 1, Meaning: "the named decision table is not declared"},
-	{Code: "DECISION_AMBIGUOUS", Exit: 1, Meaning: "the name selects more than one decision table"},
-	{Code: "TARGET_BUILD_FAILED", Exit: 1, Meaning: "the target build started and did not finish"},
-	{Code: "TARGET_PUBLISH_FAILED", Exit: 1, Meaning: "the artifact set was lowered but publishing failed"},
-	{Code: "TARGET_VERIFICATION_FAILED", Exit: 1, Meaning: "the built application did not answer the caller's cases as expected"},
-	{Code: "SELF_BUILD_CHILD_FAILED", Exit: 1, Meaning: "the self-build child process failed"},
-	{Code: "COMMAND_EXECUTION_FAILED", Exit: 1, Meaning: "the command ran and its execution failed"},
-	{Code: "BATCH_FAILED", Exit: 1, Meaning: "the batch ran and did not finish"},
-	{Code: "INVALID_ARGUMENT", Exit: 2, Meaning: "the argv or an argument value is not usable"},
-	{Code: "INVALID_DIRECTION", Exit: 2, Meaning: "-direction is not one of the advertised values"},
-	{Code: "INVALID_DEPTH", Exit: 2, Meaning: "-depth is outside the advertised range"},
-	{Code: "INVALID_LIMIT", Exit: 2, Meaning: "-limit is outside the advertised range"},
-	{Code: "SUBJECT_REQUIRED", Exit: 2, Meaning: "the selector names no subject"},
-	{Code: "INVALID_WORLD", Exit: 2, Meaning: "the World path is not a usable World"},
-	{Code: "INVALID_DATABASE_ACCESS", Exit: 2, Meaning: "the database input contradicts the declaration"},
-	{Code: "INPUT_LOAD_FAILED", Exit: 2, Meaning: "an input file the caller named cannot be read"},
-	{Code: "WORKSPACE_LOAD_FAILED", Exit: 2, Meaning: "the workspace cannot be loaded"},
-	{Code: "SOURCE_INDEX_FAILED", Exit: 2, Meaning: "the Source Index cannot be built or read"},
-	{Code: "PARSE_ERROR", Exit: 2, Meaning: "the named input is not parseable as its declared shape"},
-	{Code: "DRAFT_READ_FAILED", Exit: 2, Meaning: "the stored draft cannot be read"},
-	{Code: "DRAFT_DECODE_FAILED", Exit: 2, Meaning: "the stored draft is not the declared JSON shape"},
-	{Code: "PROCEDURE_LOAD_FAILED", Exit: 2, Meaning: "the business procedure cannot be read"},
-	{Code: "UNKNOWN_ENVIRONMENT", Exit: 2, Meaning: "the named environment is not declared"},
-	{Code: "INVALID_PLUGIN_LOCK", Exit: 2, Meaning: "the named plugin lock is not the declared shape"},
-	{Code: "PLUGIN_LOCK_FAILED", Exit: 2, Meaning: "the plugin lock cannot be issued or read"},
-	{Code: "PLUGIN_RESOLVE_FAILED", Exit: 2, Meaning: "the plugin selection cannot be resolved"},
-	{Code: "PLUGIN_RUNTIME_PLAN_FAILED", Exit: 2, Meaning: "the runtime plan cannot be built"},
-	{Code: "KNOWLEDGE_BUILD_FAILED", Exit: 2, Meaning: "a knowledge projection could not be built or read",
-		Note: "one code still covers argument/build problems (exit 2) and fingerprint mismatches (exit 1 in knowledge-review paths) until #6961 C4 splits the classification"},
-	{Code: "MIGRATION_SCOPE_REFUSED", Exit: 2, Meaning: "the plan is outside the scope this command may apply"},
-	{Code: "MIGRATION_PRECONDITION_FAILED", Exit: 2, Meaning: "the plan's precondition did not hold"},
-	{Code: "MIGRATION_APPLY_FAILED", Exit: 1, Meaning: "the statements started and one failed"},
-	{Code: "NOT_CURRENT", Exit: 3, Meaning: "a periodic check ran and its answer is not current"},
-}
-
 // failureExitCode returns the exit code for one failure code from the single
 // table. An unclassified code exits 2, the caller-problem default.
-func failureExitCode(code string) int {
-	for _, rule := range cliExitCodeRules {
-		if rule.Code == code {
-			return rule.Exit
-		}
-	}
-	return 2
-}
+// cliExitCodeRules is the shared table in internal/cliops.
+var cliExitCodeRules = cliops.ExitRules
 
-// cliCommandSystemCompletion describes the completion surface without
-// repeating the command names: a caller generates the script with
-// `tei completion <shell>`.
-type cliCommandSystemCompletion struct {
-	Shells []string `json:"shells"`
-	Usage  string   `json:"usage"`
-	Note   string   `json:"note"`
-}
-
-// cliCommandSystemFilter names the subset a caller asked for. It narrows
-// commands[] only: namespaces, exitCodes and completion stay whole so a caller
-// that filters still reads the same policy and the same shell surfaces.
-type cliCommandSystemFilter struct {
-	Namespace      string `json:"namespace,omitempty"`
-	Verb           string `json:"verb,omitempty"`
-	AdvertisedOnly bool   `json:"advertisedOnly,omitempty"`
-}
-
-func (f cliCommandSystemFilter) active() bool {
-	return f.Namespace != "" || f.Verb != "" || f.AdvertisedOnly
-}
-
-// cliCommandSystem is the wire shape of `tei command-catalog`.
-type cliCommandSystem struct {
-	SchemaVersion string                     `json:"schemaVersion"`
-	Scope         string                     `json:"scope"`
-	Filters       *cliCommandSystemFilter    `json:"filters,omitempty"`
-	Namespaces    []cliNamespace             `json:"namespaces"`
-	Commands      []cliCommandSystemEntry    `json:"commands"`
-	ExitCodes     []cliExitCodeRule          `json:"exitCodes"`
-	Completion    cliCommandSystemCompletion `json:"completion"`
-}
+// failureExitCode delegates to the shared table.
+func failureExitCode(code string) int { return cliops.FailureExitCode(code) }
 
 // cliCompletionShells are the shells `tei completion` emits. The set is
 // deliberately the common Linux/macOS/Windows shells: bash, zsh, fish and
@@ -994,7 +859,7 @@ func sortedSubcommandParents(m map[string][]string) []string {
 // a nested command plans. The filter is echoed in the document so a consumer
 // knows it read a subset, not the whole dispatch surface.
 func filterCommandSystem(catalog cliCommandSystem, filter cliCommandSystemFilter) cliCommandSystem {
-	if !filter.active() {
+	if !filter.Active() {
 		return catalog
 	}
 	filtered := make([]cliCommandSystemEntry, 0, len(catalog.Commands))

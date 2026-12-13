@@ -26,6 +26,8 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 語を足す実装者は `acceptedCommands` と dispatch を直せば台帳へ自動で載る。分類（名前空間・動詞）だけを宣言する。台帳が dispatch からずれたら `TestCommandSystemCoversTheDispatchSurface` と既存の `TestAcceptedCommandsMatchDispatch` が落ちる。
 
+台帳の文書型・終了コード表・decode/lookup は `internal/cliops` が持つ。CLIは台帳を組み立てるだけで、二つ目の型定義や二つ目の終了コード表を置かない。MCP参照Adapterの一致試験は `cliops.Decode` と `cliops.LookupCommand` で台帳を読み、Studio/DSL Shellが将来同じ入口を使える。
+
 台帳の問い合わせは `-namespace`・`-verb`・`-advertised` で `commands[]` だけを絞れる。`namespaces`・`exitCodes`・`completion` は絞らず全体を残し、`filters` に絞った条件を返す。DSL Shell・外部AIが全件を読まずに名前空間だけを引けるようにするためで、未知の名前空間は exit 2 で閉じた集合を名指す。
 
 ### 2.2 名前空間と共通動詞
@@ -106,14 +108,15 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | CLI | `command-catalog` / `completion` を直接出す | 実装済み |
 | DSL Shell（#6920） | 補完候補・封筒・終了コードをCLIと同じにする | 未実装（シェル本体が未着手） |
 | Studio | コマンドパレット/補完を台帳から導出する | 未接続 |
-| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの4操作。toolの入力schema・enumが台帳と一致することを独立試験で固定（実行時の導出は未実装） |
+| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの6操作。toolの入力schema・enumが台帳と一致することを独立試験で固定し、その試験は `internal/cliops` で文書をdecodeする（実行時のtool一覧導出は未実装） |
 | 外部AI | `command-catalog` を読んで語彙と終了コードを得る | 読み取り可能 |
 
 これはADR-0048の「発見と拡張」を、CLIの実装から始めたもの。MCP/Studioが台帳を読むことの実接続と一致試験は次の作業である。
 
 ## 3. 実装（この変更で入ったもの）
 
-- `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。
+- `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表をJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
+- `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
 - `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
 - 入口ヘルプに2コマンドを追記。
@@ -139,7 +142,10 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | `TestNamespaceHelpListsExactlyItsCommands` | `tei help <namespace>` がその名前空間の全語を出し、他の名前空間の語を混ぜない |
 | `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |
 | `TestNamespaceHelpAtTheProcessBoundary` | 実バイナリで `help plugin` の exit 0、`help nope` の exit 2、裸の `help` の非回帰 |
-| `TestToolInputSchemasAgreeWithTheCommandCatalogue`（MCP参照Adapter側） | 6つのMCP toolの入力property・required・enumが `command-catalog` のflag名・requiredFlags・argumentValuesと一致する（このテストは台帳を外部Consumerとして読む） |
+| `TestToolInputSchemasAgreeWithTheCommandCatalogue`（MCP参照Adapter側） | 6つのMCP toolの入力property・required・enumが `command-catalog` のflag名・requiredFlags・argumentValuesと一致する。文書は `internal/cliops` でdecodeする |
+| `TestExitRulesAreTheSingleConventionalTable`（cliops） | 共有終了コード表の一意性・0/1/2/3・未分類の既定2 |
+| `TestDecodeRoundTripsTheDocument`（cliops） | 台帳文書のround-tripと未知fieldの拒否 |
+| `TestLookupCommandChecksTopLevelAndNestedNames`（cliops） | `validate` と `model catalog` の lookup、不在名の拒否 |
 
 これらは合成の期待ではなく、`acceptedCommands`・`commandCatalog()`・`threeElementSubcommands`・実バイナリから導出した期待である。
 
