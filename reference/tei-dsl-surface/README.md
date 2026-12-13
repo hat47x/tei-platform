@@ -659,7 +659,7 @@ functional-dependencyも`determinant`/`dependent`をloweringし、
 determinant/dependentのどちらかが無いFDは`E_FUNCTIONAL_DEPENDENCY_SHAPE`で拒否する
 （`TestFunctionalDependencyNeedsDeterminantAndDependent`）。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`を示し
-（`TestShellOperatorsShowInputTypes`・`TestShellOperatorsShowAbsentMapping`）、**行読みの理由**
+（`TestShellOperatorsShowInputTypes`・`TestShellOperatorsShowAbsentMapping`・`TestShellOperatorsShowRefutesAndConfirms`）、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
 **underlying連鎖**（`sales.alias->sales.base->std.text`）、任意の`values=`を示す
