@@ -453,7 +453,7 @@ cd reference/tei-dsl-surface
 # => not-satisfied counterexample-at-row-3 complete / exit 1
 # ':check-examples' | ./.scratch/tei.exe dsl -workspace testdata/model-test-cases/example-agreement -namespace cases
 # => ok 4 checks / exit 0
-# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/sales.order.dsl -project-native
+# ./.scratch/tei.exe dsl -file .../sales.demo.dsl -rows .../rows.json -decide sales.order_line.quantity_positive -json`n# => {"rule":"sales.order_line.quantity_positive","state":"not-satisfied",...} / exit 1`n# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/sales.order.dsl -project-native
 # => namespace sales ... / exit 0
 # ':why sales.order_line.quantities_at_most' | ./.scratch/tei.exe dsl -file .../scopes.demo.dsl
 # => operator=tei.number.every_at_most implementation=tei.number.every-at-most scope=sales.order.lines / exit 0
