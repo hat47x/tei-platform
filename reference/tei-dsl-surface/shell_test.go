@@ -371,6 +371,34 @@ rule sales.pair.middle:
 	}
 }
 
+// Role bindings are shown sorted by subject, then role, so the same Workspace
+// always prints the same order even when its declarations interleave.
+func TestShellShowsRolesInSortedOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Zebra
+  attribute z std.text
+data Alpha
+  attribute a std.text
+data Middle
+  attribute m std.text
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show roles"); err != nil {
+		t.Fatalf("show roles: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "sales.zebra\tdata")
+	alpha := strings.Index(text, "sales.alpha\tdata")
+	middle := strings.Index(text, "sales.middle\tdata")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(alpha < middle && middle < zebra) {
+		t.Fatalf("role order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
