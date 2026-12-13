@@ -281,6 +281,9 @@ func Emit(input Input) Output {
 		names[stem] = v.ID
 		b := compiledRule{Binding: Binding{Element: v.ID, Check: stem + "_check", File: basename + ".c", ValueAttr: v.Attribute}}
 		switch {
+		case v.HasConditionalInput():
+			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses conditional operator inputs, which C generation does not support", v.ID)
+			continue
 		case v.Kind == semantic.ValidationPositive:
 			b.Kind, b.Decision = "positive", stem+"_decision"
 			if !canonical(v.Attribute) || v.Relation != "" || rule.Within != nil {
