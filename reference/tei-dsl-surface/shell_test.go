@@ -2377,6 +2377,49 @@ func TestProjectExamplesFromProductWorkspace(t *testing.T) {
 	}
 }
 
+// The examples digest answers the example meaning, not whether the cells came
+// from file Rows or product-loader TypedRows.
+func TestShellExamplesDigestTypedAndRawAgree(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement")
+	wProd, err := LoadWorkspace(dir, "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	wFile, err := lowerSource(t, `namespace cases
+data OrderLine
+  attribute quantity std.integer
+rule cases.order_line.quantity_positive:
+  cases.order_line.quantity is positive
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	exampleSource, err := os.ReadFile(filepath.Join(dir, "semantic", "cases", "examples.tei.md"))
+	if err != nil {
+		t.Fatalf("examples: %v", err)
+	}
+	tables, err := ReadExamples(string(exampleSource))
+	if err != nil {
+		t.Fatalf("examples: %v", err)
+	}
+	wFile.AttachExamples(tables)
+	digest := func(w *Workspace) string {
+		var out bytes.Buffer
+		sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+		if _, err := sh.Execute(":digest examples"); err != nil {
+			t.Fatalf("digest: %v", err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	if digest(wProd) != digest(wFile) {
+		v1, _ := (&Shell{Workspace: wProd}).exampleDigestView()
+		v2, _ := (&Shell{Workspace: wFile}).exampleDigestView()
+		b1, _ := json.Marshal(v1)
+		b2, _ := json.Marshal(v2)
+		t.Fatalf("examples digest depends on the representation:\n%s\n%s\nprod=%s\nfile=%s", digest(wProd), digest(wFile), b1, b2)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
