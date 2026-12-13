@@ -209,21 +209,13 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			return resultInvalidArgument(out, targetCommand, "-verify requires -build")
 		}
 	}
-	if cli.place {
-		if language != "go" {
-			return resultInvalidArgument(out, targetCommand, "-place is available for -target go only")
-		}
-		if cli.atomic {
-			return resultInvalidArgument(out, targetCommand, "-place cannot be combined with -atomic: replacing the whole Host directory would throw the Host away")
-		}
+	if cli.place && cli.atomic {
+		return resultInvalidArgument(out, targetCommand, "-place cannot be combined with -atomic: replacing the whole Host directory would throw the Host away")
 	}
 	if cli.plan {
 		// A plan is the read-only half of the generation: it must not be
 		// combined with the steps that produce or ask an executable, because
 		// the caller could then read a "plan" that already wrote something.
-		if language != "go" {
-			return resultInvalidArgument(out, targetCommand, "-plan is available for -target go only")
-		}
 		if strings.TrimSpace(cli.verify) != "" {
 			return resultInvalidArgument(out, targetCommand, "-plan cannot be combined with -verify")
 		}

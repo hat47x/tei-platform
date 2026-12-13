@@ -164,11 +164,6 @@ func TestTargetPlaceRefusesAtomicAndCTarget(t *testing.T) {
 			args: []string{"-workspace", workspaceRoot, "-out", filepath.Join(t.TempDir(), "host"), "-place", "-atomic", "-no-checkout"},
 			want: "-place cannot be combined with -atomic",
 		},
-		{
-			name: "c target",
-			args: []string{"-workspace", workspaceRoot, "-out", filepath.Join(t.TempDir(), "host"), "-place", "-target", "c"},
-			want: "-place is available for -target go only",
-		},
 	}
 	for _, one := range cases {
 		t.Run(one.name, func(t *testing.T) {
