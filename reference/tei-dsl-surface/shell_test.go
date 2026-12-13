@@ -1904,6 +1904,23 @@ func TestIfPresentTreatsAbsentAsSatisfied(t *testing.T) {
 	}
 }
 
+// :show rules states the compared attribute and whether absent is read as
+// satisfied for a not-after rule.
+func TestShellRulesShowComparedAndIfPresent(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "period.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	if !strings.Contains(out.String(), "compared=hr.membership.ends_on if-present=true") {
+		t.Fatalf("if-present rule missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "compared=hr.membership.ends_on if-present=false") {
+		t.Fatalf("strict rule missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
