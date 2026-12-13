@@ -3,6 +3,7 @@ package dslsurface
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -2084,6 +2085,41 @@ func TestShellOperatorsSummaryAgreesWithInputDetails(t *testing.T) {
 		if !strings.HasPrefix(summary[i], name+":") {
 			t.Fatalf("summary=%v details=%v", summary, details[opID])
 		}
+	}
+}
+
+// Input detail lines carry their position (1..N) and that position matches
+// the summary order.
+func TestShellOperatorsInputPositions(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "aggregates.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	var opID string
+	var summary []string
+	positions := map[string]string{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "operator ") {
+			fields := strings.Fields(line)
+			opID = fields[1]
+			if len(fields) >= 3 && strings.HasPrefix(fields[2], "inputs=") {
+				summary = strings.Split(strings.TrimPrefix(fields[2], "inputs="), ",")
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "  input ") {
+			fields := strings.Fields(line)
+			positions[opID] = positions[opID] + fields[1] + ":" + strings.TrimPrefix(fields[2], "name=") + ";"
+		}
+	}
+	want := ""
+	for i, input := range summary {
+		want += fmt.Sprintf("%d:%s;", i+1, strings.Split(input, ":")[0])
+	}
+	if positions[opID] != want {
+		t.Fatalf("positions=%q want=%q", positions[opID], want)
 	}
 }
 
