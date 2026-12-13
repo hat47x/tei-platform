@@ -393,11 +393,45 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 		cols[in.Name] = readings
 	}
 
-	answer, reason, dg := impl(cols)
+	if d.GroupBy == "" {
+		answer, reason, dg := impl(cols)
+		if dg != nil {
+			return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+		}
+		return composeRowScope(string(d.Rule.ID), coverage, refutes, confirms, answer, reason), nil
+	}
+	groups, unknownReason, dg := groupIndices(rows, d.GroupBy)
 	if dg != nil {
 		return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
 	}
+	answer := TriYes
+	reason := ""
+	for _, group := range groups {
+		groupCols := sliceColumns(cols, group)
+		a, r, dg := impl(groupCols)
+		if dg != nil {
+			return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+		}
+		answer = triAnd(answer, a)
+		if reason == "" && r != "" {
+			reason = r
+		}
+	}
+	if unknownReason != "" {
+		// A row whose group key nobody read belongs to no known group. It can
+		// never strengthen the answer, so it contributes Maybe.
+		answer = triAnd(answer, TriMaybe)
+		if reason == "" {
+			reason = unknownReason
+		}
+	}
+	return composeRowScope(string(d.Rule.ID), coverage, refutes, confirms, answer, reason), nil
+}
 
+// composeRowScope is the one place a three-valued row answer becomes a
+// Decision. It mirrors decideRowScoped: a refutation settles a partial read
+// only with `refutes on some rows`, a witness only with `confirms on some rows`.
+func composeRowScope(ruleID, coverage string, refutes, confirms bool, answer Tri, reason string) Decision {
 	settling := TriMaybe
 	switch {
 	case refutes:
@@ -405,7 +439,7 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 	case confirms:
 		settling = TriYes
 	}
-	out := Decision{Rule: string(d.Rule.ID), Coverage: coverage}
+	out := Decision{Rule: ruleID, Coverage: coverage}
 	if answer == TriMaybe {
 		out.State = StateUndecided
 		out.Reason = reason
@@ -413,7 +447,7 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 			out.Reason = "rows-partially-read"
 		}
 		out.Coverage = CoveragePartial
-		return out, nil
+		return out
 	}
 	if answer == settling {
 		if answer == TriNo {
@@ -423,14 +457,14 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 			out.State = StateSatisfied
 			out.Reason = "witness-in-rows"
 		}
-		return out, nil
+		return out
 	}
 	if reason != "" {
 		// Claiming the other outcome needs every row.
 		out.State = StateUndecided
 		out.Reason = reason
 		out.Coverage = CoveragePartial
-		return out, nil
+		return out
 	}
 	if coverage == CoverageComplete {
 		if answer == TriNo {
@@ -440,9 +474,64 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 			out.State = StateSatisfied
 			out.Reason = "rows-hold"
 		}
-		return out, nil
+		return out
 	}
 	out.State = StateUndecided
 	out.Reason = "rows-partially-read"
-	return out, nil
+	return out
+}
+
+// groupIndices partitions the rows by the value of one attribute, in first
+// appearance order. A row whose key is absent or unread belongs to no group; it
+// is reported as a reason so the answer can be at best Maybe.
+func groupIndices(rows []Row, attr string) ([][]int, string, *Diagnostic) {
+	var groups [][]int
+	order := map[string]int{}
+	unknown := ""
+	for i, row := range rows {
+		read, present := row[attr]
+		if !present {
+			if unknown == "" {
+				unknown = fmt.Sprintf("group-key-not-read-at-row-%d", i+1)
+			}
+			continue
+		}
+		if read.IsAbsent() {
+			if unknown == "" {
+				unknown = fmt.Sprintf("group-key-absent-at-row-%d", i+1)
+			}
+			continue
+		}
+		key := groupKey(read)
+		if idx, ok := order[key]; ok {
+			groups[idx] = append(groups[idx], i)
+			continue
+		}
+		order[key] = len(groups)
+		groups = append(groups, []int{i})
+	}
+	return groups, unknown, nil
+}
+
+func groupKey(v TypedValue) string {
+	switch v.Kind {
+	case ValueNumber:
+		return "number:" + fmt.Sprintf("%g", v.Number)
+	case ValueTruth:
+		return fmt.Sprintf("truth:%t", v.Truth)
+	default:
+		return string(v.Kind) + ":" + v.Text
+	}
+}
+
+func sliceColumns(cols map[string][]RowReading, indices []int) map[string][]RowReading {
+	out := make(map[string][]RowReading, len(cols))
+	for name, readings := range cols {
+		sliced := make([]RowReading, 0, len(indices))
+		for _, i := range indices {
+			sliced = append(sliced, readings[i])
+		}
+		out[name] = sliced
+	}
+	return out
 }
