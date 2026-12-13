@@ -175,7 +175,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellの実装は台帳をまだ読んでいない。** MCP参照Adapterのtool入力schema・enumと台帳の一致は独立試験で固定したが、Adapterが実行時に台帳からtool一覧を導出する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
-7. **終了コード表はまだ全部ではない。** CLIが emit する主な command-specific code は実測で入れたが、`CANDIDATE_*` や `SELF_BUILD_*` の一部は未分類のまま既定 2 に落ちる。表に無い符号を成功として扱わない。
+7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（125行）。`DUPLICATE_SEMANTIC_ELEMENT`・`UNVALIDATED_CANDIDATES`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
 
 ## 6. 次の作業
 
