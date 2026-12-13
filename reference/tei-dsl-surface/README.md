@@ -611,8 +611,9 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 して扱い、宣言されていないalias（例`Qty`）は`E_UNMAPPED`で拒否する
 （`TestUndeclaredAliasIsRefused`）。
 `:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
-（`attribute <id> type=... chain=...`）も示す。連鎖の独立Expectedは
-`TestShellDataTypeChainsMatchIndependentExpected`が固定する。
+（`attribute <id> type=... chain=...`）とRelation（`relation <id> target=... cardinality=... keys=...`）
+も示す。連鎖の独立Expectedは`TestShellDataTypeChainsMatchIndependentExpected`、
+Relation表示は`TestShellShowsRelations`が固定する。
 `:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
