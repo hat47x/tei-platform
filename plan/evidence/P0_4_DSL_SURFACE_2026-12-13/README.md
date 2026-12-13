@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `8a7b5e4c94`（2026-12-13にrebase）。
+- **base**: `origin/main` `3e073b4cf0`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -35,9 +35,10 @@
 | 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering、別Sourceも解決 | `order_test.go` |
 | Role形状検査 | `ValidateRoles`でroleごとの最小形（example含む）、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 | 参照検査 | `ValidateReferences`で同namespaceのrelation target、`:check-references` | `references.go`, `references_test.go` |
+| 行集合検査 | `ValidateRows`でdata/属性/値型、`:check-rows` | `rows_validate.go`, `rows_validate_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
-| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`, `:why`, `:check-roles`, `:check-references`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`, `:why`, `:check-roles`, `:check-references`, `:check-rows`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
 
 ## 2. PASS（同一worktreeで実行）
 
@@ -49,7 +50,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は159件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は164件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -120,6 +121,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 参照検査: `ValidateReferences`が同namespaceのrelation targetと属性の型参照を検査し、
   `:check-references`が診断する。`std.*`は標準型として許可。別namespace参照とrules-onlyの
   部分Sourceは推測しない（製品Loaderの担当）。loweringは部分Sourceを許すため自動では走らせない。
+- 行集合検査: `ValidateRows`がdata/属性IDの存在と値型（number/text/truth/date/any）を検査し、
+  `:check-rows`が診断する。欠落セルは許し、行の受理・判定はしない。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
