@@ -33,9 +33,10 @@
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品Loaderと一致 | `data_table.go`, `data_table_test.go` |
 | 製品CLI `tei dsl` | read-only観測路。`cmd/tei`から同一コードを公開 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 | 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering、別Sourceも解決 | `order_test.go` |
+| Role形状検査 | `ValidateRoles`でroleごとの最小形、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
-| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:why`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
+| Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:why`, `:check-roles`, `:rows`, `:decide`, `:check`, `:check-examples`, `:digest`, `:quit`。セッション／script／`-workspace` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
 
 ## 2. PASS（同一worktreeで実行）
 
@@ -47,7 +48,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は139件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は144件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -105,6 +106,9 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 宣言順・複数Source: 規則より先にType/Data/Relation/Operatorをloweringし、規則が後方
   または別Sourceのoperator/relationを名指しても同じ候補になる（Two-phase lowering）。
   別Sourceを先に読んだmergeも1 Sourceと同じ結果・同じ判定。
+- Role形状: `ValidateRoles`がroleごとの最小形（data=attribute、operator=takes、
+  rule=predicate/attribute+is、implementation=use:1つ等）を検査し、`:check-roles`が診断する。
+  半形・非canonical subjectを拒否する合成試験つき。権限・受理の検査ではない。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -482,6 +486,8 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
 - **NOT RUN**: 複数Sourceの**選択**。本記録は呼び出し側が一緒に渡したSourceのmergeと
   宣言順非依存のみ。Workspace manifestのSource選択、読んでいないSourceの解決、
   `.dsl`の製品Language Plugin化は未実施。
+- **UNVERIFIED**: Role形状検査は投影の最小形の検査であり、Grant・権限・受理の確認ではない。
+  `example` roleはShell/例示表の投影に含めていない。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 

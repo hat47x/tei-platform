@@ -62,6 +62,7 @@
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品LoaderとData/Validations一致 | `data_table.go`, `data_table_test.go` |
 | 製品CLI `tei dsl` | read-only観測路。lowering／Workspace／Shell／射影を同一コードで実行 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
 | 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering。別Sourceのoperator/relationも解決 | `order_test.go` |
+| Role形状検査 | `ValidateRoles`でroleごとの最小形を検査、`:check-roles`で診断 | `roles.go`, `roles_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -224,6 +225,17 @@ defline OrderLine
 境界: Workspace ManifestのSource選択、regionの採用判断、例示表（`tei: example`）の
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
+
+## Roleの形状検査
+
+RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投影である。用途ごとに最低限の形があり、
+`ValidateRoles(w)` が完成したWorkspaceのbindingを検査する（loweringが読込み中に強制するのと同じ最小）。
+
+- data: attributeを持つ。operator: takesを持つ。rule: predicate行またはattribute＋isを持つ。
+- implementation: `use:<impl>`が1つ。mapping: `alias:<name>`が1つ。rule-subject: `by:<rule>`が1つ。
+- subjectがcanonical IDでない場合は`E_ROLE_SUBJECT`、形が欠ける場合は`E_ROLE_SHAPE`。
+- Shellの`:check-roles`が `ok N role binding(s)`（exit 0）または違反一覧（exit 1）を出す。
+  形状検査は**権限・受理の検査ではない**。
 
 ## 宣言順と複数Source
 
@@ -473,7 +485,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:why <rule>`、`:rows [file]`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace`、`:why <rule>`、`:check-roles`、`:rows [file]`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
