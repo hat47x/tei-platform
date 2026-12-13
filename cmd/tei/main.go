@@ -403,7 +403,13 @@ func main() {
 	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
-			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
+			io.WriteString(os.Stdout, "usage: tei commands [-all]\n\tdiscovery of the selected read-only commands; no other arguments\n"+cliAllCommandsHelpSuffix)
+			return
+		}
+		// #6961 C3: -all answers the whole dispatch surface as discovery/v1, while
+		// the default document stays the read-only subset v0 for existing callers.
+		if len(os.Args) == 3 && os.Args[2] == "-all" {
+			writeJSON(commandCatalogAll())
 			return
 		}
 		if len(os.Args) != 2 {
