@@ -882,14 +882,16 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 | --- | --- | --- | --- |
 | triNo（見えた反例） | 問わない | 宣言あり | `not-satisfied` |
 | triNo（見えた反例） | partial | 宣言なし | `undecided`（`relation-partially-read`） |
+| triNo（見えた反例） | unestablished | 宣言なし | `undecided`（`relation-partially-read`）。範囲が確立していないことは、応答の `coverage` が `unestablished` として区別する |
 | triNo（見えた反例） | complete | 問わない | `not-satisfied`（全行を見たので宣言は無関係） |
 | triYes | complete | 問わない | `satisfied` |
 | triYes | partial | 問わない | `undecided`（`relation-partially-read`） |
+| triYes | unestablished | 問わない | `undecided`（`relation-partially-read`）。区別は応答の `coverage` が運ぶ |
 | triMaybe（行内の未読・null） | 問わない | 問わない | 行内の理由（`value-null`/`value-not-fetched`）を coverage より先に報告 |
 
-**根拠**：§6 の表（資格がなく、見えた行に反例があり、operator が一部の行で反証できると宣言していれば不成立、それ以外は判定できない）をそのまま実装にしたもの。`relation-unique`/`no-overlap` が既にこの厳密なロジックを持ち（`decideNoOverlap` の `overlapSeen→not-satisfied` と partial 順序）、`tri` はその中核である。次の答えを一つに絞る——partial・反例なしの答えは既存の `UndecidedRelationPartiallyRead` だけにし、新しい判定結果の種類は設けない（§8）。
+**根拠**：§6 の表（資格がなく、見えた行に反例があり、operator が一部の行で反証できると宣言していれば不成立、それ以外は判定できない）をそのまま実装にしたもの。`relation-unique`/`no-overlap` が既にこの厳密なロジックを持ち（`decideNoOverlap` の `overlapSeen→not-satisfied` と partial 順序）、`tri` はその中核である。次の答えを一つに絞る——partial・反例なしの答えは既存の `UndecidedRelationPartiallyRead` だけにし、unestablished・反例なしの答えも既存の `UndecidedRelationPartiallyRead` にする（判定結果の種類も理由語彙も増やさない。「一部取得」と「範囲未確立」は同じ未判定であり、区別は `Coverage` の三値（`complete`・`partial`・`unestablished`）が運ぶ。これは #6346 のオーナー判断（2026-12-12）に対応する）。
 
-**要件／条件**：既存の `Decide` 一経路・`Operators` 選択・`read_attempt.go` の B-10 判定は変えない（追加のみ）。coverage は `QualifyHeaderDetailCoverage` と物理表照合が決める現行のまま。`triMaybe` を coverage より先に返す順序は `decideNoOverlap` の `anyUnsure||dateMaybe` の順を踏襲する。
+**要件／条件**：既存の `Decide` 一経路・`Operators` 選択・`read_attempt.go` の B-10 判定は変えない（追加のみ）。coverage は `QualifyHeaderDetailCoverage` と物理表照合が決める。同 qualification は complete・partial・unestablished を返し、SQL realization や persistence mapping が無い・曖昧な場合は unestablished（範囲を確かめられない）、行を一部読んだ／`covers some` は partial、とする。物理表照合で全件を見られないと分かった場合は partial（行は読んだが範囲を確立できない）である。`triMaybe` を coverage より先に返す順序は `decideNoOverlap` の `anyUnsure||dateMaybe` の順を踏襲する。
 
 ### 15.3 純粋関数の引数の形
 
@@ -968,9 +970,9 @@ SQL realization や persistence mapping の不在・重複など、表で扱っ�
 
 **SQL realization の「不在」と「重複」も coverage には到達しないが、止まる段が違う（実測）。** `cmd/tei/realization_unreachable_real_db_test.go` が確かめる。
 
-### 15.5.1 partial の理由17の分類（実測で確定）
+### 15.5.1 partial・unestablished の理由17の分類（実測で確定）
 
-`driver.Resolver.QualifyHeaderDetailCoverage` が返す `partial(...)` は17ある。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
+`driver.Resolver.QualifyHeaderDetailCoverage` が返す理由は17あり、`partial(...)` が11、`unestablished(...)` が6である（#6346 のオーナー判断で、SQL realization・persistence mapping の不在と曖昧さは partial ではなく unestablished に割り当てた）。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
 
 | # | 理由（実装の文言） | 到達 | 止まる段・実測した形 | 試験 |
 | --- | --- | --- | --- | --- |
