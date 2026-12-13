@@ -308,6 +308,8 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
   `std.any`は書き方が型を決めるため任意。ただし**未知のValueKind**は拒否）。
 - truth列にnumberを書いた場合も`E_ROW_TYPE`。
 - 欠落セルは許す（規則が読み方を決める）。検査は行の受理・判定・記録ではない。
+- Shellの`:check-rows [data]`は省略時に読み込み済み**全Set**を検査し、Data指定時はそのDataだけを
+  検査する（`TestShellCheckRowsChecksEveryLoadedSet`）。
 
 ## 参照検査（`:check-references`）
 
