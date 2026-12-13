@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `c9b69bffa9`（2026-12-13にrebase）。
+- **base**: `origin/main` `171dde9b56`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -424,8 +424,10 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
 
 `cmd/tei`の**全件**は既定10分timeoutで終わらず（NOT COMPLETED）、`-short`でも791秒後に
 環境依存の失敗（例: 外部ツールの`FileNotFoundError`、grant宣言の警告）を含んでFAILした。
-今回追加した`TestDslCommand*`と契約試験は上記コマンドでPASSしており、全件FAILとの因果は
-未確認（UNVERIFIED）。`tei/reference/tei-dsl-surface`は約1.9s。
+**clean baseでの比較**: 今回の変更を含まない`origin/main` `c9b69bffa9`のworktreeでも
+`go test ./cmd/tei -short` が515秒後に同じ症状（`FileNotFoundError`・grant警告）でFAILした。
+したがって全件FAILは今回の`tei dsl`追加に起因しない（**既存の環境依存**）。今回追加した
+`TestDslCommand*`と契約試験はPASS。`tei/reference/tei-dsl-surface`は約2.0s。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
