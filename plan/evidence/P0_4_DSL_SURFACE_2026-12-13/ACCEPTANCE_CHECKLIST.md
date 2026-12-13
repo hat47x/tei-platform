@@ -47,7 +47,7 @@
 
 1. `:rows-absent`の未読列（column未返却）との区別表示。
 2. `:show operators`の理由と`:why`の`rows-reason`の同一性テスト。
-3. `:show data`の宣言順テスト。
+3. `:show mappings`の宣言順テスト。
 
 ## 何を主張しないか
 
