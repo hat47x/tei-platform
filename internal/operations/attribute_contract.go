@@ -108,13 +108,6 @@ func AttributeReasonCodes() []string {
 	return out
 }
 
-// AttributeReasonCodeTable returns the closed set with each code's meaning and
-// group. It is the one table the design document points at, so a consumer (or a
-// document check) reads the vocabulary instead of copying it.
-func AttributeReasonCodeTable() []AttributeReasonCode {
-	return append([]AttributeReasonCode(nil), attributeReasonCodeTable...)
-}
-
 // AttributeContract is the set of per-attribute facets of one operation. It is
 // carried inside OperationContract and read by the form, the dialogue channel and
 // the API projection, so the three consumers cannot disagree about one attribute.

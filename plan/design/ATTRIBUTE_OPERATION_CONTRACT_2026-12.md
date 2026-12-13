@@ -45,9 +45,9 @@
 
 `state` は機械可読な状態、`reasonCode`（複数ありうる欄は `reasonCodes`）は「**どの宣言が無いか**」を表す閉じたコードである。自由文の `reason` は人向けであり、Consumerは散文ではなくコードで分岐する（散文の言い換え・翻訳で分岐が壊れない）。`not-declared` の意味は変えない（「禁止」「該当なし」ではない）。
 
-理由コードの正本は Go の 1 表（`AttributeReasonCodeTable`）である。各コードは**コード・意味・群**を持つ。群は二つ: `no-declaration`（宣言が無い）と `edit-refusal`（この操作が書かない）。この文書は表を複製せず、次の 1 行でその表を指す（ADR-0051 §2.5、#8534）。
+理由コードの正本は Go の 1 表（`attributeReasonCodeTable`）である。各コードは**コード・意味・群**を持つ。群は二つ: `no-declaration`（宣言が無い）と `edit-refusal`（この操作が書かない）。この文書は表を複製せず、次の 1 行でその表を指す（ADR-0051 §2.5、#8534）。
 
-- 表: `internal/operations/attribute_contract.go` の `AttributeReasonCodeTable`（コード・意味・群）。閉集合 `AttributeReasonCodes()` と表の一致は `TestTheReasonCodeSetIsOneClosedTable` が固定する。
+- 表: `internal/operations/attribute_contract.go` の `attributeReasonCodeTable`（コード・意味・群）。閉集合 `AttributeReasonCodes()` と表の一致は `TestTheReasonCodeSetIsOneClosedTable` が固定する。
 
 コードを足す・改名するときは、その表と独立Expectedを**同じ変更**で更新する。追加のみなら `attribute-contract/v0` のままとし、`state` の `not-declared` の意味は変えない。
 
