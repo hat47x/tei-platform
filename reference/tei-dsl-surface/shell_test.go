@@ -2018,6 +2018,19 @@ func TestShellOperatorsShowInputTypes(t *testing.T) {
 	}
 }
 
+// :show operators states the declared absent mapping for each input.
+func TestShellOperatorsShowAbsentMapping(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "aggregates.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	if !strings.Contains(out.String(), "amount:number:of-each-row:absent-as-zero") {
+		t.Fatalf("absent mapping missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
