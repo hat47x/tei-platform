@@ -2045,6 +2045,48 @@ func TestShellOperatorsShowRefutesAndConfirms(t *testing.T) {
 	}
 }
 
+// The operator summary inputs= line and the per-input detail lines state the
+// same inputs in the same order.
+func TestShellOperatorsSummaryAgreesWithInputDetails(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "aggregates.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	var opID string
+	var summary []string
+	details := map[string][]string{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "operator ") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			opID = fields[1]
+			if len(fields) >= 3 && strings.HasPrefix(fields[2], "inputs=") {
+				summary = strings.Split(strings.TrimPrefix(fields[2], "inputs="), ",")
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "  input ") {
+			fields := strings.Fields(line)
+			details[opID] = append(details[opID], strings.TrimPrefix(fields[2], "name="))
+		}
+	}
+	if len(summary) == 0 || len(details) == 0 {
+		t.Fatalf("no inputs:\n%s", out.String())
+	}
+	if len(details[opID]) != len(summary) {
+		t.Fatalf("summary=%v details=%v", summary, details[opID])
+	}
+	for i, name := range details[opID] {
+		if !strings.HasPrefix(summary[i], name+":") {
+			t.Fatalf("summary=%v details=%v", summary, details[opID])
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
