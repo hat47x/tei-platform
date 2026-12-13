@@ -50,6 +50,15 @@ func ProjectNativeTEI(w *Workspace) (string, error) {
 			return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_DATA", Message: fmt.Sprintf("data %s would be written as %s; its identity would change", data.ID, want)}}}
 		}
 		fmt.Fprintf(&b, "\ndata %s {\n", data.Symbol)
+		if data.Description != "" {
+			fmt.Fprintf(&b, "  description %q\n", data.Description)
+		}
+		if data.Display != "" {
+			fmt.Fprintf(&b, "  display %q\n", data.Display)
+		}
+		if data.Script != "" {
+			fmt.Fprintf(&b, "  script %q\n", data.Script)
+		}
 		for _, attr := range data.Attributes {
 			line, err := projectAttribute(data, attr)
 			if err != nil {
