@@ -1,0 +1,618 @@
+package dslsurface
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+
+	"tei/internal/semantic"
+)
+
+// Shell is a read-only command surface over one lowered Workspace. It accepts
+// the same commands whether it is driven by a script file or by a terminal;
+// the tests use the script path so the transcript is deterministic.
+//
+// A line that starts with ':' is a command. Any other non-empty line is refused:
+// declarations are loaded from the source file, and the shell cannot silently
+// add a second source of meaning at run time.
+type Shell struct {
+	Workspace *Workspace
+	Rows      Rows
+	Out       io.Writer
+	quit      bool
+}
+
+// ShellExit reports the most severe outcome of a script. 0 is success, 1 a
+// rule that does not hold, 2 an undecided answer, 3 a refused command.
+type ShellExit int
+
+const (
+	ShellOK        ShellExit = 0
+	ShellFalse     ShellExit = 1
+	ShellUndecided ShellExit = 2
+	ShellError     ShellExit = 3
+)
+
+// RunScript executes one command per line. Execution stops at the first
+// refused command; a false or undecided decision is reported but does not stop
+// the script, because a demonstration may compare both answers on purpose.
+func (s *Shell) RunScript(text string) (ShellExit, error) {
+	if s.Out == nil {
+		return ShellError, fmt.Errorf("dsl shell: no output writer")
+	}
+	exit := ShellOK
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" || strings.HasPrefix(line, ";") {
+			continue
+		}
+		code, err := s.Execute(line)
+		if err != nil {
+			return ShellError, err
+		}
+		if code > exit {
+			exit = code
+		}
+		if code == ShellError {
+			return ShellError, nil
+		}
+		if s.quit {
+			break
+		}
+	}
+	return exit, nil
+}
+
+// Run reads one command per line until EOF or :quit. A refused command is
+// reported as `error: ...` and the session continues, because a person typing
+// commands can correct the next line; RunScript keeps its stop-on-refusal
+// behaviour for scripts. The session keeps the rows it loaded.
+func (s *Shell) Run(in io.Reader) (ShellExit, error) {
+	if s.Out == nil {
+		return ShellError, fmt.Errorf("dsl shell: no output writer")
+	}
+	scanner := bufio.NewScanner(in)
+	exit := ShellOK
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, ";") {
+			continue
+		}
+		code, err := s.Execute(line)
+		if err != nil {
+			fmt.Fprintf(s.Out, "error: %v\n", err)
+			code = ShellError
+		}
+		if code > exit {
+			exit = code
+		}
+		if s.quit {
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return ShellError, err
+	}
+	return exit, nil
+}
+
+// Execute runs one shell line and writes its deterministic output.
+func (s *Shell) Execute(line string) (ShellExit, error) {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ShellOK, nil
+	}
+	if !strings.HasPrefix(fields[0], ":") {
+		return ShellError, fmt.Errorf("%s: only :commands are accepted; declarations come from the loaded source", fields[0])
+	}
+	switch fields[0] {
+	case ":help":
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace|examples, :why <rule>, :check-roles, :check-references, :check-rows, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		return ShellOK, nil
+	case ":quit", ":exit":
+		fmt.Fprintln(s.Out, "bye")
+		s.quit = true
+		return ShellOK, nil
+	case ":rows":
+		return s.rows(fields)
+	case ":rows-csv":
+		return s.rowsCSV(fields)
+	case ":load":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":load takes one source file")
+		}
+		return s.load(fields[1])
+	case ":show":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace, examples")
+		}
+		if fields[1] == "examples" {
+			for _, table := range s.Workspace.Examples {
+				fmt.Fprintf(s.Out, "example data=%s rows=%d expectations=%d line=%d\n", table.Data, len(table.Rows)+len(table.TypedRows), len(table.Expectations), table.Line)
+			}
+			return ShellOK, nil
+		}
+		return s.show(fields[1])
+	case ":decide":
+		if len(fields) < 2 || len(fields) > 3 {
+			return ShellError, fmt.Errorf(":decide takes a rule id and an optional rows file")
+		}
+		return s.decide(fields[1], fields)
+	case ":decide-many":
+		if len(fields) < 2 {
+			return ShellError, fmt.Errorf(":decide-many takes one or more rule ids")
+		}
+		return s.decideMany(fields[1:])
+	case ":check-examples":
+		if s.Workspace == nil || len(s.Workspace.Examples) == 0 {
+			return ShellError, fmt.Errorf("this source carries no example tables")
+		}
+		checks, mismatches, err := s.Workspace.CheckExamples(s.Workspace.Examples)
+		if err != nil {
+			return ShellError, err
+		}
+		for _, m := range mismatches {
+			fmt.Fprintf(s.Out, "mismatch rule=%s row=%d expected=%s got=%s reason=%s\n",
+				m.Rule, m.Row, m.Expected, m.Got, m.Reason)
+		}
+		if len(mismatches) > 0 {
+			fmt.Fprintf(s.Out, "mismatch %d of %d checks\n", len(mismatches), checks)
+			return ShellFalse, nil
+		}
+		fmt.Fprintf(s.Out, "ok %d checks\n", checks)
+		return ShellOK, nil
+	case ":check":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":check takes one example Markdown file")
+		}
+		return s.check(fields[1])
+	case ":why":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":why takes one rule id")
+		}
+		return s.why(fields[1])
+	case ":check-rows":
+		if s.Rows == nil {
+			return ShellError, fmt.Errorf("no rows are loaded")
+		}
+		rows := s.Rows
+		label := fmt.Sprintf("sets=%d", len(s.Rows))
+		if len(fields) == 2 {
+			set, ok := s.Rows[fields[1]]
+			if !ok {
+				return ShellError, fmt.Errorf("no rows are loaded for %s", fields[1])
+			}
+			rows = Rows{fields[1]: set}
+			label = "data=" + fields[1]
+		} else if len(fields) > 2 {
+			return ShellError, fmt.Errorf(":check-rows takes at most one data id")
+		}
+		diags := ValidateRows(s.Workspace, rows)
+		if len(diags) > 0 {
+			for _, d := range diags {
+				fmt.Fprintf(s.Out, "row violation %s: %s\n", d.Code, d.Message)
+			}
+			return ShellFalse, nil
+		}
+		fmt.Fprintf(s.Out, "ok rows %s\n", label)
+		return ShellOK, nil
+	case ":check-references":
+		diags := ValidateReferences(s.Workspace)
+		if len(diags) > 0 {
+			for _, d := range diags {
+				fmt.Fprintf(s.Out, "reference violation %s: %s\n", d.Code, d.Message)
+			}
+			return ShellFalse, nil
+		}
+		fmt.Fprintf(s.Out, "ok references\n")
+		return ShellOK, nil
+	case ":check-roles":
+		diags := ValidateRoles(s.Workspace)
+		if len(diags) > 0 {
+			for _, d := range diags {
+				fmt.Fprintf(s.Out, "role violation %s: %s\n", d.Code, d.Message)
+			}
+			fmt.Fprintf(s.Out, "%d role violation(s) of %d binding(s)\n", len(diags), len(s.Workspace.Roles))
+			return ShellFalse, nil
+		}
+		fmt.Fprintf(s.Out, "ok %d role binding(s)\n", len(s.Workspace.Roles))
+		return ShellOK, nil
+	case ":digest":
+		target := "namespace"
+		if len(fields) == 2 {
+			target = fields[1]
+		} else if len(fields) > 2 {
+			return ShellError, fmt.Errorf(":digest takes at most one target (namespace, roles, examples, all)")
+		}
+		switch target {
+		case "namespace", "roles", "examples", "rows", "all":
+		default:
+			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples, rows or all, got %q", target)
+		}
+		digest, err := s.digest(target)
+		if err != nil {
+			return ShellError, err
+		}
+		fmt.Fprintf(s.Out, "sha256:%s target=%s\n", digest, target)
+		return ShellOK, nil
+	default:
+		return ShellError, fmt.Errorf("unknown shell command %q", fields[0])
+	}
+}
+
+func (s *Shell) typeChain(typ semantic.Type) string {
+	return s.typeRefChain(string(typ.ID))
+}
+
+// typeRefChain follows a type reference through the declared aliases until it
+// reaches a type this Workspace does not declare (std.* or an external name).
+func (s *Shell) typeRefChain(ref string) string {
+	parts := []string{ref}
+	seen := map[string]bool{ref: true}
+	cur := ref
+	for {
+		var next string
+		for _, declared := range s.Workspace.Namespace.Types {
+			if string(declared.ID) == cur {
+				next = string(declared.Underlying)
+				break
+			}
+		}
+		if next == "" {
+			break
+		}
+		parts = append(parts, next)
+		if seen[next] {
+			parts = append(parts, "cycle")
+			break
+		}
+		seen[next] = true
+		cur = next
+	}
+	return strings.Join(parts, "->")
+}
+
+func (s *Shell) rows(fields []string) (ShellExit, error) {
+	switch len(fields) {
+	case 1:
+		if len(s.Rows) == 0 {
+			fmt.Fprintln(s.Out, "no rows")
+			return ShellOK, nil
+		}
+		ids := make([]string, 0, len(s.Rows))
+		for id := range s.Rows {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			set := s.Rows[id]
+			absent := 0
+			for _, row := range set.Rows {
+				for _, value := range row {
+					if value.IsAbsent() {
+						absent++
+					}
+				}
+			}
+			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d\n", id, len(set.Rows), set.Coverage, absent)
+		}
+		return ShellOK, nil
+	case 2:
+		loaded, err := LoadRowsFile(fields[1])
+		if err != nil {
+			return ShellError, err
+		}
+		s.Rows = loaded
+		fmt.Fprintf(s.Out, "loaded %d row set(s)\n", len(loaded))
+		return ShellOK, nil
+	default:
+		return ShellError, fmt.Errorf(":rows takes no argument or one rows file")
+	}
+}
+
+func (s *Shell) load(path string) (ShellExit, error) {
+	if s.Workspace == nil || len(s.Workspace.Forms) == 0 {
+		return ShellError, fmt.Errorf("this Workspace has no source forms to extend; :load works on a file-lowered Workspace")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ShellError, err
+	}
+	var forms []Form
+	var tables []ExampleTable
+	if strings.HasSuffix(path, ".md") {
+		forms, err = ReadMarkdown(string(b))
+		if err == nil {
+			tables, err = ReadExamples(string(b))
+		}
+	} else {
+		forms, err = Read(b)
+	}
+	if err != nil {
+		return ShellError, err
+	}
+	combined := append(append([]Form{}, s.Workspace.Forms...), forms...)
+	next, err := Lower(combined)
+	if err != nil {
+		return ShellError, err
+	}
+	// Examples are data, not forms: the new source's tables join the ones
+	// already attached, and their roles are projected again.
+	all := append(append([]ExampleTable{}, s.Workspace.Examples...), tables...)
+	next.AttachExamples(all)
+	s.Workspace = next
+	fmt.Fprintf(s.Out, "loaded %s; %d data, %d rule(s)\n", path, len(next.Namespace.Data), len(next.Rules))
+	return ShellOK, nil
+}
+
+func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
+	if len(fields) != 3 && len(fields) != 4 {
+		return ShellError, fmt.Errorf(":rows-csv takes a data id, a CSV file and an optional coverage")
+	}
+	coverage := ""
+	if len(fields) == 4 {
+		coverage = fields[3]
+	}
+	set, err := LoadRowsCSVFile(s.Workspace, fields[1], fields[2], coverage)
+	if err != nil {
+		return ShellError, err
+	}
+	if s.Rows == nil {
+		s.Rows = Rows{}
+	}
+	s.Rows[fields[1]] = set
+	fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s\n", fields[1], len(set.Rows), set.Coverage)
+	return ShellOK, nil
+}
+
+func (s *Shell) show(what string) (ShellExit, error) {
+	switch what {
+	case "rules":
+		for _, r := range s.Workspace.Rules {
+			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s\n",
+				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID)
+		}
+		return ShellOK, nil
+	case "roles":
+		rows := make([]RoleBinding, len(s.Workspace.Roles))
+		copy(rows, s.Workspace.Roles)
+		sort.SliceStable(rows, func(i, j int) bool {
+			if rows[i].Subject != rows[j].Subject {
+				return rows[i].Subject < rows[j].Subject
+			}
+			return rows[i].Role < rows[j].Role
+		})
+		for _, r := range rows {
+			fmt.Fprintf(s.Out, "%s\t%s\t%s\n", r.Subject, r.Role, strings.Join(r.Keys, ","))
+		}
+		return ShellOK, nil
+	case "operators":
+		for _, op := range s.Workspace.Namespace.Operators {
+			parts := make([]string, 0, len(op.Inputs))
+			for _, in := range op.Inputs {
+				part := in.Name + ":" + string(in.Type)
+				if in.OfEachRow {
+					part += ":of-each-row"
+				}
+				if in.AbsentAs != "" {
+					part += ":absent-as-" + in.AbsentAs
+				}
+				parts = append(parts, part)
+			}
+			fmt.Fprintf(s.Out, "operator %s inputs=%s refutes=%t confirms=%t\n",
+				op.ID, strings.Join(parts, ","), op.RefutesOnSomeRows, op.ConfirmsOnSomeRows)
+			for i, in := range op.Inputs {
+				fmt.Fprintf(s.Out, "  input %d name=%s type=%s of-each-row=%t absent-as=%s\n",
+					i+1, in.Name, in.Type, in.OfEachRow, in.AbsentAs)
+			}
+		}
+		return ShellOK, nil
+	case "implementations":
+		ops := make([]semantic.Operator, len(s.Workspace.Namespace.Operators))
+		copy(ops, s.Workspace.Namespace.Operators)
+		sort.SliceStable(ops, func(i, j int) bool { return ops[i].ID < ops[j].ID })
+		for _, op := range ops {
+			if impl, ok := s.Workspace.Implementations[string(op.ID)]; ok {
+				fmt.Fprintf(s.Out, "implement %s use %s\n", op.ID, impl)
+				continue
+			}
+			fmt.Fprintf(s.Out, "operator %s unselected\n", op.ID)
+		}
+		return ShellOK, nil
+	case "data":
+		for _, data := range s.Workspace.Namespace.Data {
+			attrs := make([]string, 0, len(data.Attributes))
+			for _, attr := range data.Attributes {
+				attrs = append(attrs, string(attr.ID)+":"+string(attr.TypeRef))
+			}
+			fmt.Fprintf(s.Out, "data %s symbol=%s attributes=%s\n", data.ID, data.Symbol, strings.Join(attrs, ","))
+			for _, attr := range data.Attributes {
+				fmt.Fprintf(s.Out, "attribute %s type=%s chain=%s\n", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
+			}
+		}
+		return ShellOK, nil
+	case "types":
+		for _, typ := range s.Workspace.Namespace.Types {
+			fmt.Fprintf(s.Out, "type %s symbol=%s kind=%s underlying=%s chain=%s\n",
+				typ.ID, typ.Symbol, typ.Kind, typ.Underlying, s.typeChain(typ))
+		}
+		return ShellOK, nil
+	case "mappings":
+		aliases := make([]string, 0, len(s.Workspace.Aliases))
+		for alias := range s.Workspace.Aliases {
+			aliases = append(aliases, alias)
+		}
+		sort.Strings(aliases)
+		if len(aliases) == 0 {
+			fmt.Fprintln(s.Out, "no mappings")
+			return ShellOK, nil
+		}
+		for _, alias := range aliases {
+			fmt.Fprintf(s.Out, "alias %s -> %s\n", alias, s.Workspace.Aliases[alias])
+		}
+		return ShellOK, nil
+	case "namespace":
+		ns, err := canonicalJSON(s.Workspace.Namespace)
+		if err != nil {
+			return ShellError, err
+		}
+		fmt.Fprintln(s.Out, ns)
+		return ShellOK, nil
+	default:
+		return ShellError, fmt.Errorf(":show does not know %q", what)
+	}
+}
+
+func (s *Shell) decide(ruleID string, fields []string) (ShellExit, error) {
+	rows := s.Rows
+	if len(fields) == 3 {
+		loaded, err := LoadRowsFile(fields[2])
+		if err != nil {
+			return ShellError, err
+		}
+		rows = loaded
+	}
+	d, err := s.Workspace.Decide(ruleID, rows)
+	if err != nil {
+		return ShellError, err
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return ShellError, err
+	}
+	fmt.Fprintln(s.Out, string(b))
+	switch d.State {
+	case StateSatisfied:
+		return ShellOK, nil
+	case StateNotSatisfied:
+		return ShellFalse, nil
+	default:
+		return ShellUndecided, nil
+	}
+}
+
+// decideMany reports one decision per rule and returns the heaviest exit code,
+// so a script stops on refusal, otherwise on undecided, otherwise on
+// not-satisfied, and is satisfied only when every rule is.
+func (s *Shell) decideMany(ruleIDs []string) (ShellExit, error) {
+	worst := ShellOK
+	for _, ruleID := range ruleIDs {
+		d, err := s.Workspace.Decide(ruleID, s.Rows)
+		if err != nil {
+			return ShellError, err
+		}
+		b, err := json.Marshal(d)
+		if err != nil {
+			return ShellError, err
+		}
+		fmt.Fprintln(s.Out, string(b))
+		var code ShellExit
+		switch d.State {
+		case StateSatisfied:
+			code = ShellOK
+		case StateNotSatisfied:
+			code = ShellFalse
+		default:
+			code = ShellUndecided
+		}
+		if code > worst {
+			worst = code
+		}
+	}
+	return worst, nil
+}
+
+func (s *Shell) check(path string) (ShellExit, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ShellError, err
+	}
+	tables, err := ReadExamples(string(b))
+	if err != nil {
+		return ShellError, err
+	}
+	checks, mismatches, err := s.Workspace.CheckExamples(tables)
+	if err != nil {
+		return ShellError, err
+	}
+	for _, m := range mismatches {
+		fmt.Fprintf(s.Out, "mismatch rule=%s row=%d expected=%s got=%s reason=%s\n",
+			m.Rule, m.Row, m.Expected, m.Got, m.Reason)
+	}
+	if len(mismatches) > 0 {
+		fmt.Fprintf(s.Out, "mismatch %d of %d checks\n", len(mismatches), checks)
+		return ShellFalse, nil
+	}
+	fmt.Fprintf(s.Out, "ok %d checks\n", checks)
+	return ShellOK, nil
+}
+
+func (s *Shell) why(ruleID string) (ShellExit, error) {
+	rd, ok := s.Workspace.RuleByID(ruleID)
+	if !ok {
+		return ShellError, fmt.Errorf("no lowered rule %q", ruleID)
+	}
+	impl := "unselected"
+	if selected, exists := s.Workspace.Implementations[rd.OperatorID]; exists && rd.OperatorID != "" {
+		impl = selected
+	}
+	fmt.Fprintf(s.Out, "rule %s kind=%s subject=%s attribute=%s operator=%s implementation=%s relation=%s scope=%s group-by=%s compared=%s if-present=%t\n",
+		rd.Rule.ID, rd.Rule.Kind, rd.Subject, rd.Attribute, rd.OperatorID, impl, rd.RelationID, rd.ScopeRelation, rd.GroupBy, rd.Compared, rd.IfPresent)
+	for _, in := range rd.Inputs {
+		value := in.Ref
+		if in.Constant != nil {
+			value = "constant:" + projectValue(in)
+		}
+		fmt.Fprintf(s.Out, "binding name=%s value=%s absent-as=%s if-present=%t\n", in.Name, value, in.AbsentAs, in.IfPresent)
+	}
+	return ShellOK, nil
+}
+
+func (s *Shell) digest(target string) (string, error) {
+	var v any
+	switch target {
+	case "namespace":
+		v = s.Workspace.Namespace
+	case "roles":
+		v = s.Workspace.Roles
+	case "examples":
+		v = s.Workspace.Examples
+	case "rows":
+		v = s.Rows
+	case "all":
+		v = struct {
+			Namespace any `json:"namespace"`
+			Roles     any `json:"roles"`
+			Examples  any `json:"examples"`
+		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples}
+	default:
+		return "", fmt.Errorf("unknown digest target %q", target)
+	}
+	b, err := canonicalJSON(v)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(b))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// CanonicalJSON renders the lowered namespace deterministically. It is the
+// projection used by the equivalence tests, so two surfaces that lower to the
+// same candidate produce the same bytes.
+func (w *Workspace) CanonicalJSON() (string, error) {
+	return canonicalJSON(w.Namespace)
+}
+
+func canonicalJSON(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}

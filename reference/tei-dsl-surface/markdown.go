@@ -1,0 +1,70 @@
+package dslsurface
+
+import (
+	"fmt"
+
+	"tei/internal/syntax"
+)
+
+// ReadMarkdown reads the definition regions of a TEI Markdown source and
+// parses them with the same reader as a standalone surface file. The scan and
+// the masking are the product's own (syntax.ScanTEIMarkdown,
+// syntax.MaskMarkdownRegion); this package adds no Markdown scanner and does
+// not choose sources.
+//
+// Fence markers, prose and tables outside the regions are masked, so a table
+// row is never read as a declaration. A Markdown source with no definition
+// region yields no forms; whether that is an error is the caller's decision
+// (Lower refuses a source without a namespace).
+func ReadMarkdown(src string) ([]Form, error) {
+	doc, err := syntax.ScanTEIMarkdownDocument(src)
+	if err != nil {
+		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_MARKDOWN_SCAN", Message: err.Error()}}}
+	}
+	var forms []Form
+	// Data item tables are part of the same authoring source. They are written
+	// as `data` forms before the rules so one lowering path builds the
+	// candidate, and a rule can resolve the Data its subject names.
+	dataForms, dataDiags := ReadDataTables(src)
+	if len(dataDiags) > 0 {
+		return nil, &Diagnostics{Items: dataDiags}
+	}
+	forms = append(forms, dataForms...)
+	for _, region := range doc.Regions {
+		masked := syntax.MaskMarkdownRegion(src, region)
+		parsed, err := Read([]byte(masked))
+		if err != nil {
+			return nil, fmt.Errorf("definition region at line %d: %w", region.Content.Start.Line, err)
+		}
+		forms = append(forms, parsed...)
+	}
+	return forms, nil
+}
+
+// LowerMarkdown reads and lowers one Markdown source.
+func LowerMarkdown(path, src string) (*Workspace, error) {
+	forms, err := ReadMarkdown(src)
+	if err != nil {
+		return nil, err
+	}
+	w, err := Lower(forms)
+	if err != nil {
+		return nil, err
+	}
+	tables, err := ReadExamples(src)
+	if err != nil {
+		return nil, err
+	}
+	w.AttachExamples(tables)
+	for i := range w.Roles {
+		w.Roles[i].Source.File = path
+	}
+	for i := range w.Rules {
+		w.Rules[i].Source.File = path
+	}
+	for id, ref := range w.Sources {
+		ref.File = path
+		w.Sources[id] = ref
+	}
+	return w, nil
+}
