@@ -3,8 +3,8 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `c358d8113`（2026-12-14にrebase）。
-  本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・coverage型の復元・本記録のみ。
+- **base**: `origin/main` `50922954a`（2026-12-14にrebase）。
+  本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
 
@@ -478,7 +478,7 @@ go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSha
 go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
 
-**上流build failureの修復**: base `49d4e5f27`では#8693のcoverage型移行で`HeaderDetailCoverage.Coverage`が消え、`cmd/tei`・`internal/driver`・`internal/targetgen`の参照が壊れてbuild不能だった。本branchで`internal/coverage`に`Coverage` fieldと分類（Complete→complete、realization/mappingの欠落・重複定義・storage未宣言→unestablished、その他→partial）を復元した（`cea5f7ac7`）。`go test ./internal/coverage ./internal/driver ./internal/targetgen` PASS、`go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery'` PASS、製品binaryの`tei dsl`実測もPASS。`cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（`-short`は1200秒でtimeout、環境依存FAILは既知）。
+**上流build failureの修復（#8748）**: `#8693`のcoverage型移行で消えた`HeaderDetailCoverage.Coverage`を、`origin/main` `50922954a`の#8748が復元した（complete/partial/unestablishedの分類を含む）。本branchはrebase時に同等のローカルfixをskipし、重複を残さない。`go build ./cmd/tei`成功、`go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery'` PASS、`go test ./internal/driver ./internal/targetgen` PASS。`cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（`-short`は1200秒でtimeout、環境依存FAILは既知）。
 `go test ./reference/...` の既定timeout（パッケージ10分）では、負荷時に既存
 `tei/reference/tei-md-graph-reader`が**10分timeoutでFAIL**した。同package単独では35秒でPASSし、
 `-timeout 20m`の全体実行もexit 0だった。これは本Surfaceの変更に起因しない既存packageの
