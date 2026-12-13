@@ -160,6 +160,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestInProcessCompletionAgreesWithGeneratedScripts`（cmd/tei） | `cliops.Complete` と静的scriptの候補（root・parent・別名flag・値集合）が一致する |
 | `TestShellSplit` / `TestShellResolveLine` / `TestShellContextFill` / `TestShellReplayLine`（cmd/tei） | 行のtoken化・別名解決・宣言が受理するflagだけの文脈補完・再生可能な履歴のquoted形 |
 | `TestShellBatchFromScript` / `TestShellContextAndHistory` / `TestShellContinuesAfterFailureAndKeepsTheExitCode` / `TestShellErrorPaths`（cmd/tei） | 実バイナリでscript実行、child stdoutの一致、文脈補完と履歴、最初の非0終了コードの集約、引数error |
+| `TestShellHistoryReplaysIdentically`（cmd/tei） | 書き出した履歴を `tei shell` で再生したstdoutが元セッションと一致する（#6920 B3） |
 | `TestSelectedFlagsComeFromDeclarations`（cmd/tei） | shared parserの許可flagが宣言されたflag集合と一致する（C5の方向） |
 | `TestEmptyStringGuardsAreDeclaredFlags`（cmd/tei） | 空文字guardが宣言された受理flagに属し、導出表が代表flagをguardする（C5の方向） |
 | `TestCompletionScriptsSuggestSubcommandGrammar` | `model`/`three-element` の副コマンド配下で、その副コマンドのflag・値を提案する（親と取り違えない） |
