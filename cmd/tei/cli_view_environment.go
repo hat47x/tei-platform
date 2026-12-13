@@ -433,13 +433,13 @@ func readEnvironmentRowsWithDeciderAndTables(
 			qualification.Reason = reason
 			// The rows were read, but this transaction could not see every
 			// row: that is partial, not the absence of a query or mapping.
-			qualification.Coverage = validationeval.CoveragePartial
+			qualification.Coverage = string(validationeval.CoveragePartial)
 		}
 	}
 	// The qualification names the coverage itself: a missing realization or
 	// mapping is unestablished, not a partly read relation. A failed query
 	// still keeps its error contract (no rows were read to qualify).
-	coverage := qualification.Coverage
+	coverage := validationeval.Coverage(qualification.Coverage)
 	if coverage == "" {
 		coverage = validationeval.CoveragePartial
 	}

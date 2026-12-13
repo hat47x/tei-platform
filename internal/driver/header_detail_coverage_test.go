@@ -109,7 +109,7 @@ func TestTheReferenceQueryReadsEveryLineOfTheOrder(t *testing.T) {
 
 	got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"))
 	if !got.Complete || got.Declared != "sales.order.lines" || got.Reason != "" ||
-		got.Coverage != validationeval.CoverageComplete ||
+		got.Coverage != string(validationeval.CoverageComplete) ||
 		!strings.Contains(got.Basis, "order_id = sales.order.order_id") || !strings.Contains(got.Basis, "public.order_lines") {
 		t.Fatalf("%+v", got)
 	}
@@ -134,7 +134,7 @@ func TestADeclarationAloneIsNotCoverage(t *testing.T) {
 		if got.Complete || got.Declared != tc.declared || !strings.Contains(got.Reason, tc.reason) || got.Basis != "" {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
-		if got.Coverage != validationeval.CoveragePartial {
+		if got.Coverage != string(validationeval.CoveragePartial) {
 			t.Errorf("%s: coverage=%q, want partial (a part was read or declared)", tc.name, got.Coverage)
 		}
 	}
@@ -289,7 +289,7 @@ func TestAMissingRealizationOrMappingIsUnestablished(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"), tc.edit)
-		if got.Complete || got.Coverage != validationeval.CoverageUnestablished || !strings.Contains(got.Reason, tc.reason) {
+		if got.Complete || got.Coverage != string(validationeval.CoverageUnestablished) || !strings.Contains(got.Reason, tc.reason) {
 			t.Fatalf("%s: %+v", tc.name, got)
 		}
 	}
@@ -373,7 +373,7 @@ func TestTwoRealizationsOfOneQueryAreUnestablished(t *testing.T) {
 		}
 	}
 	got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"), duplicate)
-	if got.Complete || got.Coverage != validationeval.CoverageUnestablished || !strings.Contains(got.Reason, "more than one SQL realization") {
+	if got.Complete || got.Coverage != string(validationeval.CoverageUnestablished) || !strings.Contains(got.Reason, "more than one SQL realization") {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -397,7 +397,7 @@ func TestTwoStorageDefinitionsOfOneRelationAreUnestablished(t *testing.T) {
 		}
 	}
 	got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"), duplicate)
-	if got.Complete || got.Coverage != validationeval.CoverageUnestablished || !strings.Contains(got.Reason, "more than once") {
+	if got.Complete || got.Coverage != string(validationeval.CoverageUnestablished) || !strings.Contains(got.Reason, "more than once") {
 		t.Fatalf("ambiguous Relation storage qualified as complete: %+v", got)
 	}
 }

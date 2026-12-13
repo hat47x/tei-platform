@@ -46,6 +46,14 @@ type HeaderDetailCoverage struct {
 	// against. Reason says, when not, the first condition that failed.
 	Basis  string `json:"basis,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Coverage names the outcome as one of the three words the readers of a
+	// relation use: "complete" (every row was matched), "partial" (the Query
+	// was matched against a narrower reading), or "unestablished" (the
+	// realization or the persistence mapping the claim needs is absent, so
+	// coverage cannot be established at all). The field carries the same
+	// vocabulary as internal/semantic/validationeval's Coverage so a CLI
+	// report and a semantic reading cannot disagree.
+	Coverage string `json:"coverage,omitempty"`
 }
 
 // QualifyHeaderDetailCoverage matches the Query a header-detail Pattern runs
@@ -59,6 +67,16 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 	target := relationTargetData
 	partial := func(format string, args ...any) HeaderDetailCoverage {
 		out.Reason = fmt.Sprintf(format, args...)
+		out.Coverage = "partial"
+		return out
+	}
+	// unestablished is the outcome when the material the claim needs is not
+	// there at all: without a realization or a persistence mapping there is
+	// nothing to match the Query against, which is not the same as a Query
+	// that was matched and read fewer rows.
+	unestablished := func(format string, args ...any) HeaderDetailCoverage {
+		out.Reason = fmt.Sprintf(format, args...)
+		out.Coverage = "unestablished"
 		return out
 	}
 
@@ -78,12 +96,12 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 			continue
 		}
 		if sqlRealization != nil {
-			return partial("Contract Query %s has more than one SQL realization for %s", binding.Target.Identity(), provider)
+			return unestablished("Contract Query %s has more than one SQL realization for %s", binding.Target.Identity(), provider)
 		}
 		sqlRealization = candidate
 	}
 	if sqlRealization == nil {
-		return partial("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
+		return unestablished("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
 	}
 
 	var mapping *persistence.Mapping
@@ -91,25 +109,25 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 		candidate := &mappings[i]
 		if candidate.Database == binding.Target.Database && candidate.SemanticData == target {
 			if mapping != nil {
-				return partial("database %s has more than one persistence mapping of %s", binding.Target.Database, target)
+				return unestablished("database %s has more than one persistence mapping of %s", binding.Target.Database, target)
 			}
 			mapping = candidate
 		}
 	}
 	if mapping == nil {
-		return partial("database %s has no persistence mapping of %s", binding.Target.Database, target)
+		return unestablished("database %s has no persistence mapping of %s", binding.Target.Database, target)
 	}
 	var storage *persistence.RelationStorageMapping
 	for i := range mapping.RelationStorage {
 		if mapping.RelationStorage[i].Relation == relation {
 			if storage != nil {
-				return partial("persistence mapping %s declares storage of %s more than once", mapping.ID, relation)
+				return unestablished("persistence mapping %s declares storage of %s more than once", mapping.ID, relation)
 			}
 			storage = &mapping.RelationStorage[i]
 		}
 	}
 	if storage == nil || len(storage.Components) == 0 {
-		return partial("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
+		return unestablished("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
 	}
 
 	shape, err := parseRelationRead(sqlRealization.Source)
@@ -164,6 +182,7 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 	}
 
 	out.Complete = true
+	out.Coverage = "complete"
 	out.Basis = fmt.Sprintf("the SQL of %s reads %s where %s, as persistence mapping %s stores %s, with no other condition or limit",
 		sqlRealization.Identity(), mapping.Table, strings.Join(matched, " and "), mapping.ID, relation)
 	return out
