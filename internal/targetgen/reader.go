@@ -194,6 +194,9 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 		if rule.LimitAttribute != "" {
 			needed[core.CanonicalID(rule.LimitAttribute)] = true
 		}
+		if rule.FloorAttribute != "" {
+			needed[core.CanonicalID(rule.FloorAttribute)] = true
+		}
 	}
 	var candidates []Reader
 	seen := map[string]bool{}
@@ -279,6 +282,9 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 		}
 		if rule.LimitAttribute != "" {
 			needed[core.CanonicalID(rule.LimitAttribute)] = true
+		}
+		if rule.FloorAttribute != "" {
+			needed[core.CanonicalID(rule.FloorAttribute)] = true
 		}
 	}
 	for _, readers := range r.readers {
