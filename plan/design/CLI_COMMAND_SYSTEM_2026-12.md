@@ -30,7 +30,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 
 台帳は受理する名前空間の綴りを `aliases`（`{"words":["plugin","lock"],"command":"plugin-lock"}`）として advertise する。DSL Shell・外部AIは placement から綴りを再導出しなくてよく、補完もこの表から作る。
 
-台帳の問い合わせは `-namespace`・`-verb`・`-advertised` で `commands[]` だけを絞れる。`namespaces`・`exitCodes`・`completion` は絞らず全体を残し、`filters` に絞った条件を返す。DSL Shell・外部AIが全件を読まずに名前空間だけを引けるようにするためで、未知の名前空間は exit 2 で閉じた集合を名指す。
+台帳の問い合わせは `-namespace`・`-verb`・`-advertised`・`-command` で `commands[]` だけを絞れる。`-command` は canonical 名（`validate`・`model catalog`）と受理済みの名前空間綴り（`plugin lock`）のどちらも受け、入れ子の command は親entryの `subcommands` を一つに絞って返す。`namespaces`・`exitCodes`・`completion` は絞らず全体を残し、`filters` に絞った条件を返す。DSL Shell・外部AIが全件を読まずに名前空間だけ・command一件だけを引けるようにするためで、未知の名前空間・commandは exit 2 で閉じた集合を名指す。
 
 ### 2.2 名前空間と共通動詞
 
@@ -147,7 +147,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestGeneratedCompletionScriptsParse` | 実shellの構文検査（bash/zsh/fishは`-n`、PowerShellはParser）を通す（未インストールはskip） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
 | `TestCommandSystemAtTheProcessBoundary` | 実バイナリで JSON・script・引数エラーの exit 0/2 と stdout/stderr の分離 |
-| `TestCommandCatalogFilters` | `-namespace`・`-verb`・`-advertised` が `commands[]` だけを絞り、政策節を残し、filters を返す |
+| `TestCommandCatalogFilters` | `-namespace`・`-verb`・`-advertised`・`-command` が `commands[]`/aliases だけを絞り、政策節を残し、filters を返す |
+| `TestResolveCommandNameAcceptsCanonicalAndAliasSpellings`（cliops） | canonical名と别名の両方をcanonicalへ解決し、未知名を拒む |
 | `TestCommandCatalogFiltersAtTheProcessBoundary` | 実バイナリで絞り込みのJSON・未知名前空間/未知flag/位置引数のexit 2・`-h` |
 | `TestNamespaceHelpListsExactlyItsCommands` | `tei help <namespace>` がその名前空間の全語を出し、他の名前空間の語を混ぜない |
 | `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |

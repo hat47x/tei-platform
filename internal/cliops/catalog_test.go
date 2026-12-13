@@ -126,6 +126,39 @@ func sameStringList(left, right []string) bool {
 	return true
 }
 
+// TestResolveCommandNameAcceptsCanonicalAndAliasSpellings covers the names a
+// consumer passes: the catalogue's own names and the advertised aliases.
+func TestResolveCommandNameAcceptsCanonicalAndAliasSpellings(t *testing.T) {
+	catalog := Catalog{
+		Commands: []Command{
+			{Name: "validate", Namespace: "rule", Verb: "validate"},
+			{Name: "model", Namespace: "model", Subcommands: []Subcommand{{Name: "catalog", Namespace: "model", Verb: "catalog"}}},
+			{Name: "plugin-lock", Namespace: "plugin", Object: "lock", Verb: "lock"},
+		},
+		Aliases: []Alias{
+			{Words: []string{"rule", "validate"}, Command: "validate"},
+			{Words: []string{"plugin", "lock"}, Command: "plugin-lock"},
+		},
+	}
+	for _, tc := range []struct{ name, canonical string }{
+		{"validate", "validate"},
+		{"model catalog", "model catalog"},
+		{"plugin-lock", "plugin-lock"},
+		{"rule validate", "validate"},
+		{"plugin lock", "plugin-lock"},
+	} {
+		got, ok := ResolveCommandName(catalog, tc.name)
+		if !ok || got != tc.canonical {
+			t.Errorf("ResolveCommandName(%q)=%q ok=%v want %q", tc.name, got, ok, tc.canonical)
+		}
+	}
+	for _, name := range []string{"", "nope", "model nope", "plugin nope"} {
+		if _, ok := ResolveCommandName(catalog, name); ok {
+			t.Errorf("ResolveCommandName(%q) resolved", name)
+		}
+	}
+}
+
 // TestLookupCommandChecksTopLevelAndNestedNames covers the two display forms a
 // consumer uses: `validate` and `model catalog`.
 func TestLookupCommandChecksTopLevelAndNestedNames(t *testing.T) {
