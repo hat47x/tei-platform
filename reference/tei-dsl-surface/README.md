@@ -7,6 +7,7 @@
 - 比較資料: [#4361](https://github.com/hat47x/tei-platform/issues/4361)の四表層比較、Musubi試作の
   grammar candidate（`musubi-dsl/docs/TEI_GRAMMAR_CANDIDATES.md`）と MUS-03。
 - 実行: Repository rootで `go test ./reference/tei-dsl-surface`。
+- 受入状況の一覧: [受入チェックリスト](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/ACCEPTANCE_CHECKLIST.md)。
 
 ## 何を確かめるか
 
