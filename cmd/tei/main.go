@@ -696,6 +696,9 @@ func main() {
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
 	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
+	packageSignKeyPath := fs.String("key", "", "plugin-package-sign: file of hex ed25519 signing key (32-byte seed or 64-byte private key); the key is read, never echoed")
+	packageSignPublisher := fs.String("publisher", "", "plugin-package-sign: the publisher name the signature declares")
+	packageSignSignedAt := fs.String("signed-at", "", "plugin-package-sign: RFC3339 time to record; omitted means now (UTC). It is a record, never a check")
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
@@ -786,6 +789,14 @@ func main() {
 			requestOut:          *reaRequestOut,
 			toolPath:            *reaToolPath,
 		}, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-sign" {
+		code, err := pluginPackageSignJSON(os.Stdout, *pluginPackageVerifyPath, *packageSignPublisher, *packageSignKeyPath, *artifactOutDir, *packageSignSignedAt, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}

@@ -133,6 +133,7 @@ var helperDispatchedCommands = []string{
 	"plugin-inventory",
 	"plugin-plan",
 	"plugin-plan-recheck",
+	"plugin-package-sign",
 	"plugin-package-verify",
 	"plugin-package-adoption",
 	"plugin-package-switch",

@@ -136,6 +136,7 @@ func commandCatalog() cliCommandCatalog {
 		pluginInventoryCommandDecl.record(),
 		pluginPlanCommandDecl.record(),
 		pluginPlanRecheckCommandDecl.record(),
+		pluginPackageSignCommandDecl.record(),
 		pluginPackageVerifyCommandDecl.record(),
 		pluginPackageAdoptionCommandDecl.record(),
 		pluginPackageSwitchCommandDecl.record(),
