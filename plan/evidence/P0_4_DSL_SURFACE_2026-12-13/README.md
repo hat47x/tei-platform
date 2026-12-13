@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `346f46b834`（2026-12-13にrebase）。
+- **base**: `origin/main` `8a7b5e4c94`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -49,7 +49,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は156件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は157件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -520,5 +520,7 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
 - 製品CLI入口・Workspace接続: #1251、#6105、セルフビルド#2831 / #4583。
 - 受入境界・catalogue・Source化・`per`運搬・Data表拡張の判断材料:
   [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)。
+- 統合面の状態一覧: [`ACCEPTANCE_CHECKLIST.md`](ACCEPTANCE_CHECKLIST.md)
+  （PASS/UNVERIFIED/NOT RUN/OWNERを分離。名指す`Test...`は`TestEvidenceNamesReferencedTests`が実在検査）。
 
 未合意のまま製品mainへ統合しない。
