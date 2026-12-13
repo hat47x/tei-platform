@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"tei/internal/cliops"
 )
 
 // TestCommandSystemCoversTheDispatchSurface is the completeness expectation:
@@ -630,6 +632,70 @@ func TestCompletionScriptsSuggestSubcommandGrammar(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestInProcessCompletionAgreesWithGeneratedScripts ties the shared
+// cliops.Complete answer to the data the static shell scripts are generated
+// from: the two derivations must name the same candidates, so a DSL Shell or a
+// Studio palette cannot suggest a different word than the shell script.
+func TestInProcessCompletionAgreesWithGeneratedScripts(t *testing.T) {
+	catalog := commandSystemCatalog()
+	words := completionWords()
+
+	root := cliops.Complete(catalog, nil, "")
+	if !sameStringSlice(root, words.Commands) {
+		t.Fatalf("root completion differs:\ncomplete=%v\nscripts=%v", root, words.Commands)
+	}
+	for parent, subcommands := range words.Subcommands {
+		got := cliops.Complete(catalog, []string{parent}, "")
+		if !sameStringSet(got, subcommands) {
+			t.Fatalf("completion after %q differs:\ncomplete=%v\nscripts=%v", parent, got, subcommands)
+		}
+	}
+	// A namespaced spelling resolves to the canonical command's flags.
+	for _, alias := range cliNamespaceAliases {
+		if len(alias.Words) != 2 {
+			continue
+		}
+		canonical, ok := cliops.LookupCommand(catalog, alias.Command)
+		if !ok {
+			t.Errorf("alias %q targets unknown command %q", strings.Join(alias.Words, " "), alias.Command)
+			continue
+		}
+		var want []string
+		for _, name := range canonical.RequiredFlags {
+			want = append(want, "-"+name)
+		}
+		for _, name := range canonical.OptionalFlags {
+			want = append(want, "-"+name)
+		}
+		want = append(want, "-h", "-help")
+		got := cliops.Complete(catalog, alias.Words, "-")
+		if !sameStringSet(got, want) {
+			t.Errorf("flags after %q differ:\ncomplete=%v\nscripts=%v", strings.Join(alias.Words, " "), got, want)
+		}
+	}
+	// A closed value set is the same in both answers.
+	view, ok := cliops.LookupCommand(catalog, "view")
+	if !ok {
+		t.Fatal("view is missing from the catalogue")
+	}
+	values := view.ArgumentValues["format"]
+	got := cliops.Complete(catalog, []string{"view", "-format"}, "")
+	if !sameStringSet(got, values) {
+		t.Fatalf("values after view -format differ: complete=%v scripts=%v", got, values)
+	}
+}
+
+func sameStringSet(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	sortedLeft := append([]string(nil), left...)
+	sortedRight := append([]string(nil), right...)
+	sort.Strings(sortedLeft)
+	sort.Strings(sortedRight)
+	return sameStringSlice(sortedLeft, sortedRight)
 }
 
 // lineHasAllTokens finds a generated line that names the command's flags and
