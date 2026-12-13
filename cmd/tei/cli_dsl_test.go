@@ -68,6 +68,12 @@ func TestDslCommandChecksAProductWorkspaceExample(t *testing.T) {
 	}
 }
 
+func TestDslUsageListsJSONFlag(t *testing.T) {
+	if !strings.Contains(dslUsageText(), "-json") {
+		t.Fatalf("usage omits -json:\\n%s", dslUsageText())
+	}
+}
+
 func TestDslCommandDecideJSON(t *testing.T) {
 	out := &bytes.Buffer{}
 	code, err := runDslCommand([]string{
