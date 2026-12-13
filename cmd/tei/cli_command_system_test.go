@@ -407,6 +407,92 @@ func lineHasAllTokens(script, prefix string, tokens []string) bool {
 	return false
 }
 
+// TestNamespaceHelpListsExactlyItsCommands pins `tei help <namespace>` to the
+// catalogue: every command placed in the namespace is named, and a command of
+// another namespace is not printed under this one.
+func TestNamespaceHelpListsExactlyItsCommands(t *testing.T) {
+	catalog := commandSystemCatalog()
+	for _, namespace := range catalog.Namespaces {
+		text := namespaceHelpText(namespace)
+		if !strings.Contains(text, "usage: tei help "+namespace.ID) ||
+			!strings.Contains(text, namespace.Summary) {
+			t.Errorf("namespace %s help omits its id or summary:\n%s", namespace.ID, text)
+		}
+		for _, entry := range catalog.Commands {
+			listed := strings.Contains(text, "\n  "+entry.Name+" ") || strings.Contains(text, "\n  "+entry.Name+"\n")
+			if entry.Namespace == namespace.ID && !listed {
+				t.Errorf("namespace %s help omits %q", namespace.ID, entry.Name)
+			}
+			if entry.Namespace != namespace.ID && listed {
+				t.Errorf("namespace %s help lists foreign command %q", namespace.ID, entry.Name)
+			}
+		}
+	}
+}
+
+// TestNamespaceHelpRejectsUnknownNames checks the negative path: an unknown
+// namespace exits 2 and names the closed set, rather than printing nothing.
+func TestNamespaceHelpRejectsUnknownNames(t *testing.T) {
+	for _, id := range []string{"", "nope", "Model", "model catalog"} {
+		var out, errOut bytes.Buffer
+		code, err := runNamespaceHelpCommand(id, &out, &errOut)
+		if err != nil || code != 2 {
+			t.Fatalf("namespace %q: code=%d err=%v", id, code, err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("namespace %q wrote stdout: %s", id, out.String())
+		}
+		stderr := errOut.String()
+		if !strings.Contains(stderr, "unknown namespace") {
+			t.Fatalf("namespace %q diagnostic=%q", id, stderr)
+		}
+		for _, declared := range namespaceIDs() {
+			if !strings.Contains(stderr, declared) {
+				t.Errorf("namespace %q diagnostic omits %q", id, declared)
+			}
+		}
+	}
+}
+
+// TestNamespaceHelpAtTheProcessBoundary runs `tei help <namespace>` through the
+// real binary, including the contrast with the entry help and an unknown name.
+func TestNamespaceHelpAtTheProcessBoundary(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	run := func(args ...string) (string, string, int) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("argv=%q: %v", args, err)
+			}
+			code = exit.ExitCode()
+		}
+		return stdout.String(), stderr.String(), code
+	}
+	stdout, stderr, code := run("help", "plugin")
+	if code != 0 || stderr != "" {
+		t.Fatalf("help plugin exit=%d stderr=%q", code, stderr)
+	}
+	for _, want := range []string{"usage: tei help plugin", "plugin-lock", "plugin-package-verify"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("help plugin omits %q:\n%s", want, stdout)
+		}
+	}
+	_, stderr, code = run("help", "nope")
+	if code != 2 || !strings.Contains(stderr, "unknown namespace") {
+		t.Fatalf("help nope exit=%d stderr=%q", code, stderr)
+	}
+	// The bare entry help is not namespace help.
+	stdout, _, code = run("help")
+	if code != 0 || !strings.HasPrefix(stdout, "usage: tei <") {
+		t.Fatalf("bare help changed: exit=%d stdout=%.60s", code, stdout)
+	}
+}
+
 func subcommandNames(entry cliCommandSystemEntry) []string {
 	names := make([]string, 0, len(entry.Subcommands))
 	for _, sub := range entry.Subcommands {

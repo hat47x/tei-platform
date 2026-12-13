@@ -60,6 +60,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 ### 2.4 ヘルプ
 
 - 入口: `tei help` は usage と「最初に読むもの」を出す。`command-catalog` と `completion` を名指す。
+- 名前空間: `tei help <namespace>` が台帳の分類からその名前空間のコマンド語・動詞・広告状態・出力契約を一覧する。名前空間は論理分類であってargvの階層ではないので、一覧は平坦なコマンド名をそのまま出す。未知の名前空間は exit 2 で閉じた集合を名指す。
 - 個別: `tei <command> -h`。人間向けの説明は従来どおり `-h` が持ち、台帳は機械向けの一覧を持つ。両者を同じ文へ混ぜない。
 - 未広告コマンドの `-h` は、`tei commands` に載らないことを名指し、自前の FlagSet から flag を出す（既存の #5494/#6612 の規則を維持）。
 
@@ -128,6 +129,9 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | `TestCompletionScriptsSuggestFlagsFromTheCatalogue` | 4 shell が advertisement 記録の flag をそのコマンドの行で提案する（他コマンドの flag を混ぜない） |
 | `TestBashCompletionScriptParses` | 生成した bash script が `bash -n` を通る（bashがある環境） |
 | `TestCommandSystemAtTheProcessBoundary` | 実バイナリで JSON・script・引数エラーの exit 0/2 と stdout/stderr の分離 |
+| `TestNamespaceHelpListsExactlyItsCommands` | `tei help <namespace>` がその名前空間の全語を出し、他の名前空間の語を混ぜない |
+| `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |
+| `TestNamespaceHelpAtTheProcessBoundary` | 実バイナリで `help plugin` の exit 0、`help nope` の exit 2、裸の `help` の非回帰 |
 
 これらは合成の期待ではなく、`acceptedCommands`・`commandCatalog()`・`threeElementSubcommands`・実バイナリから導出した期待である。
 
@@ -136,14 +140,14 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 1. **語は平坦なまま。** `tei validate` のような既存語を `tei rule validate` へ改名しない。名前空間は台帳の分類であり、argvの階層化・別名解決は未実装。改名するなら封筒と同じく版と移行期間が要る。
 2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
 3. **補完は語とflag名まで。** flag値・閉じた値集合（`argumentValues`）・ファイル引数の補完は未実装。
-4. **ヘルプの名前空間索引は未実装。** `tei help model` のような索引はない。
+4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ読んでいない。** `command-catalog` は読める形で出るが、各入口の実Adapter接続と一致試験は未実施。台帳を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
 
 ## 6. 次の作業
 
 1. #6961 C3/C5: `tei commands` を全コマンドへ広げ、`cliCommandRecord` を唯一の文法宣言にする（本台帳の分類はそこへ吸収する）。
-2. 補完の flag名・閉じた値集合（`argumentValues`）対応。
-3. `tei help <namespace>` と、台帳からの名前空間索引。
+2. 補完の flag値・閉じた値集合（`argumentValues`）・ファイル引数対応（flag名は実装済み）。
+3. `tei help <namespace>` の Studio/MCP 投影と、名前空間ごとの一行説明の台帳化。
 4. MCP参照Adapterのtool一覧を `command-catalog` から導出し、CLIとの結果・失敗符号・終了コードの一致試験（#3420）。
 5. DSL Shell（#6920 S2/S3）が補完と封筒を台帳から得る実装、および履歴再生の一致試験。
