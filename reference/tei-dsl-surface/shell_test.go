@@ -917,6 +917,24 @@ func TestShellRowsAbsentDistinguishesUnread(t *testing.T) {
 	}
 }
 
+// A row that holds both an absent cell and an unread cell states them in
+// separate fields; the two are not merged.
+func TestShellRowsAbsentSeparatesAbsentAndUnread(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := ParseRows([]byte(`{"sales.order_line":[{"sales.order_line.unit_price":null,"sales.order_line.quantity":{"unread":true}}]}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows-absent sales.order_line"); err != nil {
+		t.Fatalf("rows-absent: %v", err)
+	}
+	if !strings.Contains(out.String(), "row 1 absent=sales.order_line.unit_price unread=sales.order_line.quantity") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
