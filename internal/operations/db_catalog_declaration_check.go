@@ -24,7 +24,7 @@ const (
 	DBCatalogCheckKindMismatch            = "kind-mismatch"
 	DBCatalogCheckNotRowset               = "not-a-rowset"
 	// DBCatalogCheckResultColumnMissing means the catalog's TABLE result text
-	// does not name a declared raw result column.
+	// or observed structured result names do not name a declared raw result column.
 	DBCatalogCheckResultColumnMissing   = "result-column-missing"
 	DBCatalogCheckDeclaredNotExecutable = "declared-not-executable"
 )
@@ -41,6 +41,8 @@ type DBCatalogRoutine struct {
 	ReturnsRowset  bool                     `json:"returnsRowset"`
 	InputSignature *DBCatalogInputSignature `json:"inputSignature,omitempty"`
 	OutputNames    []string                 `json:"outputNames,omitempty"`
+	// Nil is unobserved, not a known empty row shape.
+	CompositeResultColumns []string `json:"compositeResultColumns"`
 }
 
 // DBCatalogInputSignature carries names in physical input order (IN, INOUT,
@@ -192,9 +194,18 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 		check.Reasons = []string{"the catalog routine does not return a rowset, so it cannot answer the Query as a function"}
 		return
 	}
-	if len(routine.OutputNames) > 0 {
+	// A direct composite rowset exposes its physical attributes. A single
+	// OUT parameter of composite type may instead name the whole value.
+	outputNames := routine.OutputNames
+	outputSource := "output parameters"
+	compositeObserved := routine.CompositeResultColumns != nil
+	if compositeObserved {
+		outputNames = routine.CompositeResultColumns
+		outputSource = "composite result columns"
+	}
+	if compositeObserved || len(outputNames) > 0 {
 		// Empty output names are not invented from types or aliases.
-		for _, name := range routine.OutputNames {
+		for _, name := range outputNames {
 			if name == "" {
 				check.Status = DBCatalogCheckCurrent
 				check.Reasons = []string{"the catalog has unnamed outputs, so the declared result mapping was not fully checked; this is not a body or type match"}
@@ -204,7 +215,7 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 		var missing []string
 		for _, column := range check.DeclaredResultColumns {
 			found := false
-			for _, name := range routine.OutputNames {
+			for _, name := range outputNames {
 				if name == column {
 					found = true
 					break
@@ -216,7 +227,12 @@ func setDBCatalogDeclarationStatus(check *DBCatalogDeclarationCheck, routine DBC
 		}
 		if len(missing) > 0 {
 			check.Status = DBCatalogCheckResultColumnMissing
-			check.Reasons = []string{"the catalog output parameters do not name the declared raw columns " + strings.Join(missing, ", ")}
+			check.Reasons = []string{"the catalog " + outputSource + " do not name the declared raw columns " + strings.Join(missing, ", ")}
+			return
+		}
+		if compositeObserved {
+			check.Status = DBCatalogCheckCurrent
+			check.Reasons = []string{"the catalog names this routine with the declared kind, parameter names and composite result columns; this is not a body or type match"}
 			return
 		}
 	} else if missing, parseable := missingDeclaredResultColumns(check.DeclaredResultColumns, routine.Result); parseable && len(missing) > 0 {

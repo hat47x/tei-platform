@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,7 +132,11 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("the declaration-check answer was not written: %v", err)
 	}
 	var surface struct {
-		SchemaVersion     string `json:"schemaVersion"`
+		SchemaVersion string `json:"schemaVersion"`
+		Assets        []struct {
+			Identity               string   `json:"identity"`
+			CompositeResultColumns []string `json:"compositeResultColumns"`
+		} `json:"assets"`
 		DeclarationChecks []struct {
 			CatalogObject string   `json:"catalogObject"`
 			Form          string   `json:"form"`
@@ -249,6 +254,76 @@ func TestDBCallablesChecksDeclarationsAgainstRealPostgres(t *testing.T) {
 		if _, err := db.Exec("DROP FUNCTION " + schema + ".find_customer(bigint)"); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A named composite result is a physical row shape, even without OUT
+	// parameters. Use a body that would fail if the catalog command invoked
+	// it. Dropped attributes must not be exposed as result columns.
+	for _, statement := range []string{
+		"CREATE TYPE " + schema + ".customer_row AS (customer_id bigint, discarded text, name text)",
+		"ALTER TYPE " + schema + ".customer_row DROP ATTRIBUTE discarded",
+		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS SETOF " + schema + ".customer_row LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog check must not execute'; END $$",
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		columns []string
+		want    string
+	}{
+		{"original", []string{"customer_id", "name"}, "current"},
+		{"renamed", []string{"customer_id", "other_name"}, "result-column-missing"},
+		{"dynamic-record", nil, "current"},
+	} {
+		t.Run("composite/"+tc.name, func(t *testing.T) {
+			if tc.name == "renamed" {
+				if _, err := db.Exec("ALTER TYPE " + schema + ".customer_row RENAME ATTRIBUTE name TO other_name"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "dynamic-record" {
+				if _, err := db.Exec("DROP FUNCTION " + schema + ".find_customer(bigint)"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec("CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS SETOF record LANGUAGE plpgsql STABLE AS $$ BEGIN RAISE EXCEPTION 'catalog check must not execute'; END $$"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := runDBCallablesCommand(schema, root, true, outPath); err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := os.ReadFile(outPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(encoded, &surface); err != nil {
+				t.Fatal(err)
+			}
+			foundAsset, foundCheck := false, false
+			for _, asset := range surface.Assets {
+				if asset.Identity == schema+".find_customer" {
+					foundAsset = true
+					if !slices.Equal(asset.CompositeResultColumns, tc.columns) || (asset.CompositeResultColumns == nil) != (tc.columns == nil) {
+						t.Fatalf("composite columns = %#v, want %#v", asset.CompositeResultColumns, tc.columns)
+					}
+				}
+			}
+			for _, check := range surface.DeclarationChecks {
+				if check.CatalogObject == schema+".find_customer" {
+					foundCheck = true
+					if check.Status != tc.want {
+						t.Fatalf("composite check = %#v, want %s", check, tc.want)
+					}
+					if tc.name == "dynamic-record" && !strings.Contains(strings.Join(check.Reasons, " "), "was not checked") {
+						t.Fatalf("dynamic record was presented as checked: %#v", check)
+					}
+				}
+			}
+			if !foundAsset || !foundCheck {
+				t.Fatal("catalog observation or declaration check disappeared")
+			}
+		})
 	}
 	// A filter outside the declarations' schema cannot prove absence, even
 	// though the catalog returns no matching rows.
