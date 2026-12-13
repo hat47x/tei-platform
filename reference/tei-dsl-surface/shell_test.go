@@ -1715,6 +1715,20 @@ rule demo.pair.qty_positive:
 	}
 }
 
+// The one-concept fixture is the same source the CLI can be pointed at; this
+// keeps the checked-in fixture and the in-test Source from drifting apart.
+func TestOneConceptFixtureDecidesSatisfied(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "one-concept.rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	got, err := w.Decide("demo.pair.qty_positive", rows)
+	if err != nil || got.State != StateSatisfied {
+		t.Fatalf("decide: %+v %v", got, err)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
