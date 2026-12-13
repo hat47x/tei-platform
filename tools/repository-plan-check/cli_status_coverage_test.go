@@ -28,6 +28,17 @@
 // not judge whether the row that names it says the right thing — only that a
 // row exists — because wording is reviewed by people, while a missing row is
 // invisible.
+//
+// Scope, measured on 2026-12-13: this check covers the catalogue (59 names),
+// not the whole CLI surface. `acceptedCommands` in cmd/tei/cli_commands.go is
+// the set the CLI dispatches and the set the usage line and unknown-command
+// rejection read; it holds 97 names. The 65 dispatched-but-not-catalogued names
+// are subcommand entries and helper commands (`deployment-*`, `migration-*`,
+// `grants`, `workbench-model`, ...); 28 of those are not named in status.md
+// either. Extending this check to them would demand rows for internal helpers,
+// which status.md is not; so the check deliberately stops at the catalogue and
+// the difference is recorded in TEI_REPO_HYGIENE rather than silently assumed
+// to be empty.
 package plancheck
 
 import (
