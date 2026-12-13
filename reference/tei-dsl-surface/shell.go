@@ -660,8 +660,18 @@ func (s *Shell) why(ruleID string) (ShellExit, error) {
 	if selected, exists := s.Workspace.Implementations[rd.OperatorID]; exists && rd.OperatorID != "" {
 		impl = selected
 	}
-	fmt.Fprintf(s.Out, "rule %s kind=%s subject=%s attribute=%s operator=%s implementation=%s relation=%s scope=%s group-by=%s compared=%s if-present=%t\n",
-		rd.Rule.ID, rd.Rule.Kind, rd.Subject, rd.Attribute, rd.OperatorID, impl, rd.RelationID, rd.ScopeRelation, rd.GroupBy, rd.Compared, rd.IfPresent)
+	reason := ""
+	if rd.OperatorID != "" {
+		if op, ok := s.Workspace.Operators[rd.OperatorID]; ok {
+			reason = operatorRowsReason(op)
+		}
+	}
+	extra := ""
+	if reason != "" {
+		extra = " rows-reason=" + reason
+	}
+	fmt.Fprintf(s.Out, "rule %s kind=%s subject=%s attribute=%s operator=%s implementation=%s relation=%s scope=%s group-by=%s compared=%s if-present=%t%s\n",
+		rd.Rule.ID, rd.Rule.Kind, rd.Subject, rd.Attribute, rd.OperatorID, impl, rd.RelationID, rd.ScopeRelation, rd.GroupBy, rd.Compared, rd.IfPresent, extra)
 	for _, in := range rd.Inputs {
 		value := in.Ref
 		if in.Constant != nil {
