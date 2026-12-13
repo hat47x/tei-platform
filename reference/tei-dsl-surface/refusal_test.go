@@ -93,6 +93,13 @@ map qty2 as Qty
 	expectCode(t, err, "E_MAP_TARGET")
 }
 
+func TestTypeValuesMustBeQuoted(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+type Code from std.text values A
+`)
+	expectCode(t, err, "E_TYPE_VALUE")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
