@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `5d05e266a3`（Merge pull request #8658、2026-12-13にrebase）。
+- **base**: `origin/main` `37155f0606`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -21,6 +21,7 @@
 | 製品Rule-authoring互換 | `takes ... of each row absent as ...`、`refutes/confirms on some rows`、`is positive|unique per|not after ... if present|<op> low: 0 high: 100` | `product_parity_test.go` |
 | Markdown region | 製品Scannerで`*.tei.md`の定義regionを読む。新しいMarkdown走査器なし | `markdown.go`, `markdown_test.go` |
 | 例示表をデータとして | 製品Table parser＋同じ評価器で期待を再計算。空セルは欠落、型は宣言から | `examples.go`, `examples_test.go` |
+| 行スコープ（`of each row`） | 関係全体を一度に問う三値＋Coverage合成。空関係のidentity、定数束縛拒否 | `scopes.go`, `scopes_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|namespace`, `:decide`, `:digest`, `:quit` | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -35,7 +36,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は77件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は82件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -61,6 +62,8 @@ go test ./reference/tei-dsl-surface/... -count=1
   型が宣言に従うこと（`001`がtextのまま）を照合。空セルは欠落。
 - 構造マクロ: data＋operator＋ruleを一つのマクロから生成し、明示宣言と同じcanonical候補・
   呼び出し位置継承を確認（`TestMacroGeneratesMultipleDeclarationKinds`）。
+- 行スコープ: every/anyの量化、部分読みの反例・witness確定、未読列のUndecided、
+  空関係のfold identity、定数束縛拒否。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
   `:show operators`、`:check`（ok／mismatch）。
@@ -101,7 +104,18 @@ Fence外の例示表が宣言へ漏れないこと、`tei` regionの無いMarkdo
 `TestExamplesReportAMismatch`、`TestExamplesAllRowsExpectation`、
 `TestExampleCellTypeFollowsTheDeclaration` が固定する。Shellの `:check` は
 `ok 3 checks`（exit 0）と `mismatch 1 of 1 checks`（exit 1）を実測した。
-### 2.5 別Domainでの表現
+### 2.5 行スコープ演算（of each row）
+
+`of each row` を持つ入力があるoperatorは関係全体を一度に問う。三値（Yes/No/Maybe）と
+`refutes/confirms on some rows`・Coverageの合成を製品 `validationeval/row_scope.go` の
+`decideRowScoped` に合わせ、`scopes.go` に実装した。`fixtures/scopes.demo.dsl` と
+`expected.scopes.json` の3行集合（complete／complete-ok／partial）で、every/anyの量化、
+部分読みの反例確定・witness確定、未読列のUndecidedを照合する。空関係はfoldのidentity
+（every＝satisfied、some＝not-satisfied）に従い、`TestRowScopedEmptyRelationUsesTheFoldIdentity`
+が固定する。行スコープ入力への定数束縛は `E_SCOPE_BINDING` で拒否する
+（`TestRowScopedOperatorRefusesAConstantBinding`）。ReaderはUTF-8 BOMを無視する
+（`TestReadIgnoresUTF8BOM`）。
+### 2.6 別Domainでの表現
 
 `fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
 Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
@@ -109,13 +123,13 @@ Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を�
 （member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
 counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
 
-### 2.6 独立Expected
+### 2.7 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.7 CLI（read-only）
+### 2.8 CLI（read-only）
 
 ```bash
 go build -o .scratch/dslshell.exe ./reference/tei-dsl-surface/cmd/tei-dsl-shell
@@ -151,13 +165,25 @@ cd reference/tei-dsl-surface
   -file fixtures/examples/order-examples-wrong.tei.md
 # => mismatch rule=sales.order_line.quantity_positive row=1 expected=not-satisfied got=satisfied reason=all-rows-hold
 #    mismatch 1 of 1 checks / exit 1
+
+../../.scratch/dslshell.exe -file fixtures/scopes.demo.dsl \
+  -rows fixtures/rows.scopes.json -decide sales.order_line.quantities_at_most
+# => not-satisfied counterexample-in-rows complete / exit 1
+
+../../.scratch/dslshell.exe -file fixtures/scopes.demo.dsl \
+  -rows fixtures/rows.scopes.json -decide sales.order_line.keys_some_same
+# => satisfied witness-in-rows complete / exit 0
+
+../../.scratch/dslshell.exe -file fixtures/scopes.demo.dsl \
+  -rows fixtures/rows.scopes.partial.json -decide sales.order_line.keys_same
+# => undecided rows-partially-read partial / exit 2
 ```
 
 `go run` は子プロセスの終了コードをそのまま返さない（この環境ではundecidedも1になった）ため、
 終了コードの証拠はBuild済みBinaryで取得した。`-script` 内のrowsパスはカレントディレクトリ
 基準であり、この実行は `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.8 静的検査と参照パッケージ全体
+### 2.9 静的検査と参照パッケージ全体
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
@@ -183,9 +209,9 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
   `required-if` / `not overlapping` / `or open` のpredicate、文字列定数の引用符綴り。
 - **NOT RUN**: 製品のWorkspace LoaderがRuleAuthoringFileから`semantic.Validation`を
   構築する経路との同値。本記録の照合はParser構造の同値である。
-- **NOT RUN**: 例示表の行が実DBの行と同一であること、Workspace全体でのData/Item解決、
-  例示表の列を属性以外（Relation等）へ広げること。本記録の例示表は同一Source内で宣言された
-  Dataのattributeにだけ対応付ける。
+- **NOT RUN**: 行スコープ集約の一般形（`sum`／`count`／`group by`／スカラScope）。
+  本記録は参照operator集合（`every_at_most`等）の範囲で、関係全体の三値とCoverage合成を
+  実装・照合した。演算の全語彙を実装したとは扱わない。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
