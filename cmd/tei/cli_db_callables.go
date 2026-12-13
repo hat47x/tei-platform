@@ -41,8 +41,9 @@ type dbCallableAsset struct {
 	CompositeResultFields  []postgres.RoutineFieldMeta `json:"compositeResultFields"`
 	// A physical return type is not a row-shape or semantic match.
 	// Procedures expose their parameter modes, not a function return type.
-	ReturnTypeSchema string `json:"returnTypeSchema,omitempty"`
-	ReturnTypeName   string `json:"returnTypeName,omitempty"`
+	ReturnTypeSchema  string                       `json:"returnTypeSchema,omitempty"`
+	ReturnTypeName    string                       `json:"returnTypeName,omitempty"`
+	ReturnTypeDetails *postgres.RoutineTypeDetails `json:"returnTypeDetails,omitempty"`
 	// DeclarableForm is the realization form a declaration would use. A
 	// procedure is declarable as the stored-procedure form, which this binary
 	// reports as declared and does not execute.
@@ -118,6 +119,7 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 		asset.CompositeResultFields = row.CompositeResultFields
 		asset.ReturnTypeSchema = row.ReturnTypeSchema
 		asset.ReturnTypeName = row.ReturnTypeName
+		asset.ReturnTypeDetails = row.ReturnTypeDetails
 		assets = append(assets, asset)
 		routines = append(routines, operations.DBCatalogRoutine{
 			Schema:                 row.Schema,
@@ -168,6 +170,7 @@ func runDBCallablesCommand(schemaFilter, workspacePath string, checkDeclarations
 			"composite-result-columns-observe-direct-named-composite-rowsets-not-dynamic-records-or-contract-type-compatibility",
 			"physical-routine-field-types-are-catalog-identities-not-semantic-type-matches-or-overload-bindings; attribute-type-modifiers-are-not-inferred-for-parameters",
 			"function-return-type-is-a-catalog-identity-not-a-complete-row-shape; procedure-outputs-are-parameters",
+			"direct-domain-base-and-typelem-links-are-not-recursive-type-resolution-or-value-compatibility",
 			"a-schema-filter-limits-observation-not-name-resolution; excluded-schemas-are-not-proven-absent",
 			"a-current-check-does-not-prove-the-Contract-Query-semantics-or-the-object-revision; execution still goes through db-call/db-measure with their own limits",
 		},
