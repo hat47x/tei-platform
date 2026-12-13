@@ -368,6 +368,7 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		{"EXC-ACTIVE", "2026-09-19", 7, "control-required"},
 		{"EXC-ACTIVE", "2026-09-20", 3, "control-required"},
 		{"EXC-ACTIVE", "2026-10-01", 1, "exception-covers"},
+		{"EXC-UNBOUNDED", "2026-09-20", 3, "control-required"},
 		{"EXC-REVOKED", "2026-10-31", 1, "exception-covers"},
 		{"EXC-REVOKED", "2026-11-01", 5, "control-required"},
 		{"EXC-REVOKED", "2026-11-02", 5, "control-required"},
@@ -631,4 +632,76 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 	}
+
+	// Test the period fact separately from granted: the missing-start
+	// approval predicate has its own unresolved parity question (#8412).
+	t.Run("period-with-missing-boundary", func(t *testing.T) {
+		if _, err := db.Exec(`
+			INSERT INTO public.governance_exceptions
+			    (exception_id, clause_id, regulation_id, scope_ref, valid_from, valid_to,
+			     approved_on, revoked_on, requested_by, approved_by, approver_role)
+			SELECT 'EXC-NO-START', clause_id, regulation_id, scope_ref, NULL, valid_to,
+			       approved_on, revoked_on, requested_by, approved_by, approver_role
+			FROM public.governance_exceptions WHERE exception_id = 'EXC-ACTIVE'
+		`); err != nil {
+			t.Fatalf("seed missing start: %v", err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec("DELETE FROM public.governance_exceptions WHERE exception_id = 'EXC-NO-START'"); err != nil {
+				t.Errorf("remove missing start: %v", err)
+			}
+		})
+		for _, tc := range []struct {
+			key, asOf, state, value string
+		}{
+			{"EXC-UNBOUNDED", "2026-09-20", "present", "false"},
+			{"EXC-UNBOUNDED", "2026-10-01", "null", ""},
+			{"EXC-NO-START", "2026-12-31", "null", ""},
+			{"EXC-NO-START", "2027-01-01", "present", "false"},
+		} {
+			t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
+				view := runCLIProcessWithStreams(t, binary,
+					"view", "-workspace", workspace,
+					"-application", "exception_register",
+					"-pattern", "exception_register.exceptions",
+					"-environment", "development",
+					"-input", "regulation_id=REG-SALES-01",
+					"-input", "as_of="+tc.asOf,
+					"-input", "scope_ref=sales.order.submit",
+					"-input", "subject_kind=operation",
+					"-input", "org_unit=sales",
+					"-format", "json",
+				)
+				var observed struct {
+					OK     bool `json:"ok"`
+					Result struct {
+						Rows []struct {
+							Key    string `json:"key"`
+							Fields map[string]struct {
+								State string          `json:"state"`
+								Value json.RawMessage `json:"value"`
+							} `json:"fields"`
+						} `json:"rows"`
+					} `json:"result"`
+				}
+				if err := json.Unmarshal([]byte(view.stdout), &observed); err != nil {
+					t.Fatalf("period view JSON: %v (%s)", err, view.stdout)
+				}
+				if view.code != 0 || !observed.OK {
+					t.Fatalf("period read failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
+				}
+				for _, row := range observed.Result.Rows {
+					if row.Key != tc.key {
+						continue
+					}
+					fact := row.Fields["governance.exception.exception_in_period"]
+					if fact.State != tc.state || (tc.state == "present" && string(fact.Value) != tc.value) {
+						t.Fatalf("period fact = %+v, want %s %s", fact, tc.state, tc.value)
+					}
+					return
+				}
+				t.Fatalf("missing row %s", tc.key)
+			})
+		}
+	})
 }
