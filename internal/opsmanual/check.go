@@ -975,7 +975,7 @@ func resolveReportStep(design Design, manual Manual, step Step) (application.Pat
 		return application.Pattern{}, CheckUnresolvedReport, "no application declares a pattern of this id"
 	}
 	if pattern.PrintTemplate == "" {
-		return pattern, CheckReportWithoutTemplate, "the pattern "+string(pattern.ID)+" declares no print-template, so the report media this step issues is not declared"
+		return pattern, CheckReportWithoutTemplate, "the pattern " + string(pattern.ID) + " declares no print-template, so the report media this step issues is not declared"
 	}
 	return pattern, "", ""
 }
