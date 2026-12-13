@@ -297,6 +297,11 @@ export function projectRecipes(envelope) {
   }
 
   const byData = new Map(compositions.map(c => [c.data, c]));
+  // A composition is identified by Application AND Data: a workspace-wide
+  // report can hold the same Data under two Applications, and an index keyed by
+  // Data alone silently keeps only the last one. Keep the legacy byData for
+  // existing consumers and add the compound identity beside it (#1127 F7).
+  const byApplicationData = new Map(compositions.map(c => [c.application + "|" + c.data, c]));
   return {
     schemaVersion: result.schemaVersion,
     application: result.application ?? "",
@@ -306,6 +311,7 @@ export function projectRecipes(envelope) {
     compositions,
     unreached,
     byData,
+    byApplicationData,
     // What a designer acts on: the distinct declarations to write.
     proposals,
     summary: {

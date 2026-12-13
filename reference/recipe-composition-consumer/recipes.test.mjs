@@ -271,3 +271,16 @@ test("refuses a result that is not the standard-recipes document", () => {
   bad.result.schemaVersion = "tei.operations.operation-surface/v0";
   assert.throws(() => projectRecipes(bad), /result.schemaVersion/);
 });
+
+test("a compound Application+Data index keeps both Applications of one Data", () => {
+  const projected = projectRecipes(envelope({compositions: [
+    composition(),
+    composition({application: "repair_intake"}),
+  ]}));
+  assert.deepEqual([...projected.byApplicationData.keys()].sort(),
+    ["app|sales.order", "repair_intake|sales.order"]);
+  assert.equal(projected.byApplicationData.get("repair_intake|sales.order").application, "repair_intake");
+  // The legacy Data-only index still exists for existing consumers; it keeps one
+  // of the two and is not the identity the new index uses.
+  assert.equal(projected.byData.size, 1);
+});
