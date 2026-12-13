@@ -326,6 +326,16 @@ CLI は `-receipts <表名>` で起動時設定を受け取る（`tei collection
 
 `TestTheCLIRunsACollectionSaveThroughTheStudioComposition` に追補の対照を足した。**空集合 vs 非空集合**（両方が集合を動かす場合）は成功1・conflict 1 になり、最終集合は勝者のものだけ。**別親**はロックが親行単位なので両方成功する（過剰な直列化をしていないことの対照）。なお「空集合を空集合で置き換える」場合は digest が動かず、ダイジェストの限界（§11）どおり両者が成功し得る — これは既知の性質であり、履歴/版の要求（ABA）で別に扱う。
 
+### 16.3 表示Worldと実行Worldの世代一致（#8364 の12/12追補）
+
+Studio の画面入口は**呼出ごとに `workspace.Load`** して操作を導出し、実行サービスは**起動時に合成**した World から動く。同じ root でも Source が変われば両者の World は異なり得るため、旧い合成が新しい操作IDで旧い契約を実行する経路を塞いだ。
+
+- `writeentry.Compose` は合成した World の指紋（既存の `operations.WorkspaceProjectionFingerprints` の world 半分）を `studiohost.DriverExecutionService.WorldFingerprint` に載せる。新しい台帳・Authority・世代体系は作っていない。
+- 2つの Studio 入口（`ExecuteDerivedOperation`・`StoredDerivedDigest`）は、呼出時に読んだ World の指紋を合成側と比較し、**異なる場合は作用の前に** `EXECUTION_WORLD_MISMATCH` で拒否する。照会も同じ規則なので、新しい Model の digest を旧画面が採用できない（黙って読み替えない）。
+- 独立Expected: hermetic（`internal/studiohost`、同一revisionの正例・別Worldの拒否・同一 root 編集後の拒否と照会拒否）と実DB（`cmd/tei` の CLI/Studio 受入で、操作IDを保ったまま `receipt required` を足した編集は作用前に拒否・行不変）。
+
+**限界（原子的保証ではない）**: 比較は「要求時の再読取り」と「起動時の合成」の比較であり、検査と効果の間の競合（TOCTOU）を排除しない。直前の再読取りを原子性の証明とみなさない。world 指紋は**意味の同一性**で、コメントや整形だけの Source 変更は拒否しない（既存の方針に従う保守度）。Host が手組みの `ExecutionService` で World を述べられない場合、比較はできない（Host の責任）。
+
 ## 17. 統合準備の状態（2026-12-13）
 
 この節は、branch の成果を**統合する側**が最初に読む場所である。判断（#8095・#8096・#8359）の実装と検収は branch `feat/multi-level-save-rows` 上で完了しており、ここに差分・証拠・未決を1か所へまとめる。

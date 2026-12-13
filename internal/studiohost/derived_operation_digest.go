@@ -113,6 +113,12 @@ func (h *ReadOnly) StoredDerivedDigest(workspaceID, applicationID, operationID, 
 	if err != nil {
 		return DigestResponse{Failure: operationFailure(err)}
 	}
+	// A digest read from a newer model must not be adopted by the old screen
+	// (#8364, 12/12 addendum): the same World-identity refusal as the run
+	// entrance, answered before the resolver is asked.
+	if failure := executionWorldMismatch(loaded, service); failure != nil {
+		return DigestResponse{Failure: failure}
+	}
 	surface := operations.DeriveOperationSurface(loaded.World, trimmedApplication)
 	var named *operations.Operation
 	for i := range surface.Operations {
