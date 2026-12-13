@@ -122,11 +122,11 @@ const plan = () => ({
   authorityLimits: ["form-is-not-execution-authority"],
 });
 
-async function saveForm() {
+async function saveFormWith(rawPlan = plan()) {
   const h = await boot();
   const first = h.element("view-operation-form").emit("click")[0];
   assert.equal(h.calls[0].method, "main.StudioBridge.ViewOperationForm");
-  h.calls[0].resolve(success(plan()));
+  h.calls[0].resolve(success(rawPlan));
   await first;
   const form = h.form();
   assert.ok(form, "the form was rendered: state=" + h.element("operations-state").textContent
@@ -134,8 +134,12 @@ async function saveForm() {
   const key = form.querySelector('input[data-attribute="school.course.course_id"]');
   const digest = form.querySelector('input[data-digest-input="detail_digest"]');
   const refresh = form.querySelector('button[data-digest-refresh="detail_digest"]');
-  assert.ok(key && digest && refresh);
+  assert.ok(key && digest);
   return {h, form, key, digest, refresh};
+}
+
+async function saveForm() {
+  return saveFormWith(plan());
 }
 
 test("the parent key is the declared business key, not the first input in DOM order", async () => {
@@ -205,4 +209,20 @@ test("a failed digest read clears the snapshot so an old claim is not reused", a
   assert.equal(digest.value, "");
   assert.match(digest.placeholder, /DIGEST_UNSERVICEABLE/);
   assert.equal(digest.getAttribute("data-digest-snapshot-key"), "");
+});
+
+test("several many relations are shown as unsupported and get no digest control", async () => {
+  const raw = plan();
+  raw.fields = [
+    ...raw.fields.slice(0, 2),
+    {name: "school.course.roster", attribute: "school.course.roster", label: "roster", control: "detail-set", role: "detail-set"},
+    ...raw.fields.slice(2),
+  ];
+  const {h, form, digest, refresh} = await saveFormWith(raw);
+  assert.equal(digest.disabled, true);
+  assert.match(digest.placeholder, /未対応/);
+  assert.equal(refresh, null, "no refresh control is offered for an unsupported ambiguity");
+  assert.equal(h.calls.length, 1, "rendering must not fetch a digest for an unsupported detail set");
+  const areas = form.querySelectorAll("textarea[data-attribute]");
+  assert.equal(areas.length, 2, "both detail-set textareas are still shown");
 });

@@ -444,6 +444,11 @@ function renderExecutionControls(output, plan) {
     form.appendChild(label);
     inputs.push(input);
   }
+  // A detail set that is one of several many relations cannot be identified
+  // by the parent key alone. The refusal is kept (the derivation refuses the
+  // ambiguity) and the UI says so instead of offering a digest for the wrong
+  // relation (#8364 supplement, 2026-12-11).
+  const multipleDetailSets = (plan.detailFields || []).length > 1;
   for (const field of plan.detailDigestFields) {
     const label = document.createElement("label");
     text(label, "span", (field.label || field.name) + "（ガード用ダイジェスト）");
@@ -452,6 +457,14 @@ function renderExecutionControls(output, plan) {
     input.name = field.name;
     input.setAttribute("data-digest-input", field.name);
     if (field.required) input.required = true;
+    if (multipleDetailSets) {
+      input.disabled = true;
+      input.placeholder = "未対応: 複数の many relation を一つのダイジェストで識別できません";
+      label.appendChild(input);
+      form.appendChild(label);
+      inputs.push(input);
+      continue;
+    }
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
