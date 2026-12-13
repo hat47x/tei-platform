@@ -264,6 +264,40 @@ func TestShellStdinRunsEachLine(t *testing.T) {
 	}
 }
 
+// TestShellDoesNotInterpretDSLCommands fixes the shell boundary (P0-2/P0-4):
+// `tei shell` runs CLI command words only. The DSL surface's `:commands` belong
+// to `tei dsl` / `tei-dsl-shell`; a `:` line here is an unknown command, not a
+// second DSL interpreter.
+func TestShellDoesNotInterpretDSLCommands(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	dir := t.TempDir()
+	script := filepath.Join(dir, "script.txt")
+	if err := os.WriteFile(script, []byte(":show\nversion -json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "shell", "-script", script)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		code = exit.ExitCode()
+	}
+	if code != 2 {
+		t.Fatalf("shell exit=%d want 2 for a DSL command line", code)
+	}
+	if !strings.Contains(stderr.String(), `unknown command ":show"`) {
+		t.Fatalf("the DSL line was not rejected as an unknown command: %q", stderr.String())
+	}
+	// The next CLI line still runs, so a mistaken line does not end the batch.
+	if !strings.Contains(stdout.String(), "tei.cli.version/v1") {
+		t.Fatalf("the shell stopped after the rejected DSL line: %q", stdout.String())
+	}
+}
+
 // TestShellContinuesAfterFailureAndKeepsTheExitCode checks B2: the shell does
 // not reinterpret the child's answer; it reports the first nonzero exit after
 // finishing the script.
