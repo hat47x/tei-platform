@@ -361,17 +361,6 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	diffInput := func(parent int64, operationID, digest string, rows []any) map[string]any {
 		return input(parent, operationID, digest, rows)
 	}
-	lines := func(ids ...int64) []any {
-		out := make([]any, 0, len(ids))
-		for _, id := range ids {
-			out = append(out, map[string]any{
-				"sales.order_line.order_line_id": id,
-				"sales.order_line.quantity":      "1",
-				"sales.order_line.amount":        "1.0",
-			})
-		}
-		return out
-	}
 	digest9501 := readDigest("9501")
 	insertsBeforeDiff := inserts()
 	resultOne, err := diffAdapter.Invoke(ctx, capabilityID, diffInput(int64(9501), "op-diff-a", digest9501,
