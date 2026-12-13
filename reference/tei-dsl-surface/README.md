@@ -1,0 +1,137 @@
+# TEI DSL Surface — 括弧省略Clojure系Surface・構造マクロ・型付き操作・Shellのread-only Reference
+
+- 状態: **実装候補（Reference）。意味受理・製品CLI・実Provider・Workspace Loadへ接続していない。**
+- 親: [#4359](https://github.com/hat47x/tei-platform/issues/4359)（DSL構文）、
+  [#2619](https://github.com/hat47x/tei-platform/issues/2619)（Everything is Data）、
+  [#2620](https://github.com/hat47x/tei-platform/issues/2620)（Role・自己記述）。
+- 比較資料: [#4361](https://github.com/hat47x/tei-platform/issues/4361)の四表層比較、Musubi試作の
+  grammar candidate（`musubi-dsl/docs/TEI_GRAMMAR_CANDIDATES.md`）と MUS-03。
+- 実行: Repository rootで `go test ./reference/tei-dsl-surface`。
+
+## 何を確かめるか
+
+一つの宣言Carrier（**headとkey/value行**）と、五つの基本概念だけで、
+
+1. 宣言的記述（data / type / relation / operator / rule / map）、
+2. 型付きデータ操作（positive / relation-unique / 宣言済みoperator）、
+3. Roleの投影（同じCarrierがdata・relation・operator・rule・rule-subjectとして使われる）、
+4. 写像（alias → canonical ID。未対応は推測せず拒否）、
+5. Shell（同じ読取・同じ評価をread-onlyで見る）、
+
+を表現できることを、実装から独立した期待値と、既存製品Parserとの照合で示す。
+
+新しい意味正本・第二Resolver・第二Hostは作らない。中間表現は既存の
+`internal/semantic.Namespace` であり、本Referenceの出力は**候補**である。受理は
+`internal/sourceacceptance` / Shared Acceptanceの責務のまま。
+
+## 五つの基本概念
+
+| 概念 | 実装 | 説明 |
+| --- | --- | --- |
+| Form | `form.go`, `reader.go` | symbol / string / number / truth / nil と list・vector・map。行＝1 Form、深い行＝子。`:` は語の区切りであり keyword 記号ではない。 |
+| Declaration | `lower.go` の `decl` | head＋同一行の引数＋インデントしたkey/value行。*すべての*宣言がこの同じCarrier。 |
+| Application | `ops.go` | `operator + inputs + bindings + typed arguments`。宣言は実行許可ではない。実装の選択は参照実装表にある場合だけ。 |
+| Role | `lower.go` の `RoleBinding` | Carrierに付いた用途（data/relation/type/operator/rule/mapping/rule-subject）。投影であり、権限・受理ではない。 |
+| Mapping | `lower.go` の `map` と `ResolveRef` | alias → canonical ID の明示写像。書かれたcanonical ID以外は解決しない。 |
+
+これ以外の語彙（条件式の自由文法、汎用Rule Engine、第二Parser Registry、Host）は追加しない。
+
+## 表層（同じCarrierの三つの綴り）
+
+```
+data OrderLine                    ; インデントのみ
+  attribute quantity std.decimal
+  attribute unitPrice std.money
+```
+
+```
+(data OrderLine (attribute quantity std.decimal) (attribute unitPrice std.money))   ; 括弧
+```
+
+```
+macro defline                     ; 構造マクロ
+  params target
+  template
+    data $target
+      attribute quantity std.decimal
+      attribute unitPrice std.money
+defline OrderLine
+```
+
+`fixtures/surfaces/{indented,parenthesized,macro}.dsl` は
+`TestThreeSurfacesLowerToSameCandidate` で**byte一致のcanonical候補**になる。
+マクロは1回だけ展開し、生成された全Formは呼び出し位置のspanを継承する
+（`TestMacroExpansionInheritsCallSitePosition`）。マクロの中でマクロを呼ぶ形は
+再帰展開せず、未知宣言として拒否する。
+
+## 既存製品Parserとの照合（限定）
+
+`fixtures/sales.order.dsl` は `reference/workspace/semantic/sales/order.tei` と同じ宣言を
+新表層で書いたもの、`fixtures/sales.validation.dsl` は `validation.tei` の三規則を
+新表層で書いたものである。
+
+- `TestLowerMatchesProductParserForOrderFixture` は、製品の `syntax.NewParser(...).ParseSemanticFile()`
+  が返す `types` / `data` と、本Referenceのlowering結果が**同じJSON**になることを確認する。
+- `TestLowerMatchesProductParserForValidationFixture` は、複数Source（order＋validation）を
+  一つのnamespaceへmergeしたときの `validations` が製品Parserの結果と同じになることを確認する。
+
+これは**候補生成の同値**であり、受理・Workspace Load・Provider Read・生成Targetの合格ではない。
+
+## 型付きデータ操作と判定
+
+`fixtures/sales.demo.dsl` は data・relation・operator・rule を一つのSourceに置く。
+`fixtures/rows.json` の三行に対し、`fixtures/expected.json` は実装から独立に手で書いた期待である。
+
+| rule | 答え | 理由 |
+| --- | --- | --- |
+| `sales.order_line.quantity_positive` | not-satisfied | 3行目の quantity が -5（counterexample-at-row-3） |
+| `sales.order.lines.line_number_unique` | not-satisfied | 3行目が2行目と同じ line_number=2 |
+| `sales.order_line.unit_price_non_negative` | undecided（coverage partial） | 3行目の unit_price が null（value-absent-at-row-3） |
+
+- 三値は satisfied / not-satisfied / undecided。読んだ行が0件のときは「witnessも
+  counterexampleも無い」のでundecided（`no-rows`）、rows自体が未読なら `rows-not-read`。
+- 宣言されたoperatorに参照実装が無い場合は `E_NO_IMPLEMENTATION` で拒否する。
+  宣言だけを実行許可にしない。
+- 型（number/text/truth/date/any）はoperator宣言と行の値の両方で照合し、不一致は
+  `E_TYPE` で拒否する。文字列"5"を数値5として読まない。
+
+## Shell
+
+`cmd/tei-dsl-shell` は同じReader・同じlowering・同じ評価を使うread-onlyの入口である。
+
+```bash
+cd reference/tei-dsl-surface
+go run ./cmd/tei-dsl-shell \
+  -file fixtures/sales.demo.dsl \
+  -rows fixtures/rows.json \
+  -script fixtures/shell.script
+```
+
+コマンド: `:show rules|roles|namespace`、`:decide <rule> [rows-file]`、`:digest`、`:quit`。
+`:decide` は一件の判定JSONを出す。終了コードは 0=satisfied、1=not-satisfied、
+2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、3で停止する。
+宣言行そのもの（`:command` 以外）は受け付けない。ShellはSourceの第二の入力元にならない。
+
+## 実行結果（2026-12-13、このworktree）
+
+- `go test ./reference/tei-dsl-surface/...` — PASS（reader/lowering/macro/ops/shell/equivalence/refusal）。
+- `... -decide sales.order_line.quantity_positive`（`fixtures/rows.json`）— not-satisfied、exit 1。
+  同じruleを `fixtures/rows.satisfied.json` で — satisfied、exit 0。
+- 詳細と未実行の範囲は `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`。
+
+## 今回扱わないこと
+
+- 意味の受理、Owner判断、Shared Acceptance、`adoption` / `modelcases` への接続
+- Workspace ManifestのSource選択、`internal/workspace.Load`、Source Index、byte spanの逆写像
+- 実Provider・実DB・実Target生成・`targetgen`、セルフビルド、Stage1→Stage2
+- 製品`tei` CLIのサブコマンド化、MCP/Web/Studioへの公開
+- Node実装（Musubi試作）の移植完了・恒久runtime化。本Referenceは文法と操作の写像を
+  Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
+- マクロの再帰展開、複数行に跨る括弧グループ、ReaderのMarkdown fence対応
+- 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
+
+## 担当への引渡し
+
+- 文法候補・写像・gapは #4359 / #4361、Markdown Readerは #2621、
+  Operatorの意味契約は #988 / #2620、独立Expectedは #2514 / #1180。
+- 本Referenceの結果を受理・実行権限・製品E2Eへ昇格させない。
