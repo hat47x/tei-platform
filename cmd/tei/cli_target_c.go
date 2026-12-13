@@ -77,7 +77,8 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer, sharedExecutable *recor
 			Changed: outcome.Diff.Changed,
 			Kept:    outcome.Diff.Kept,
 		},
-		Boundary: targetBoundaryC,
+		ClosureStatus: "not-built",
+		Boundary:      targetBoundaryC,
 	}
 	if cli.place {
 		result.Boundary = targetPlacementBoundary
@@ -134,8 +135,9 @@ func emitCPlanResult(out io.Writer, cli targetCLIArgs, app targetgen.CApplicatio
 			Changed: planned.Diff.Changed,
 			Kept:    planned.Diff.Kept,
 		},
-		Plan:     &plan,
-		Boundary: targetPlanBoundaryFor(cli.place),
+		ClosureStatus: "not-built",
+		Plan:          &plan,
+		Boundary:      targetPlanBoundaryFor(cli.place),
 	}
 	for _, trace := range app.Emitted.Trace {
 		if err := trace.Validate(); err != nil {

@@ -86,10 +86,11 @@ func runTargetPlanCommand(cli targetCLIArgs, app targetgen.Application, out io.W
 			Changed: planned.Diff.Changed,
 			Kept:    planned.Diff.Kept,
 		},
-		Reader:   targetReaderID(app.Reader),
-		Warnings: app.Warnings,
-		Plan:     &plan,
-		Boundary: targetPlanBoundaryFor(cli.place),
+		Reader:        targetReaderID(app.Reader),
+		Warnings:      app.Warnings,
+		ClosureStatus: "not-built",
+		Plan:          &plan,
+		Boundary:      targetPlanBoundaryFor(cli.place),
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "plan", result), 0)
 }

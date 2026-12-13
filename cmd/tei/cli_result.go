@@ -83,6 +83,11 @@ const (
 	// finish. It is not resultCodeWorkspaceLoadFailed: the workspace was
 	// read, and the failure is in the build of what was lowered.
 	resultCodeTargetBuildFailed = "TARGET_BUILD_FAILED"
+	// resultCodeTargetClosureUnverified is for a build whose dependency closure
+	// could not be recorded. The caller asked for a verified closure, and a
+	// generated reader's external module graph is not one this command can
+	// verify.
+	resultCodeTargetClosureUnverified = "TARGET_CLOSURE_UNVERIFIED"
 	// resultCodeTargetPublishFailed is for a generation that was lowered but
 	// could not be written, for instance because the published files were
 	// changed after they were written.
