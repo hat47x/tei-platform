@@ -170,7 +170,11 @@ func constantFromAuthored(value string) (TypedValue, bool) {
 
 func exampleTableFromRuleExample(ex workspace.RuleExample) (ExampleTable, []Diagnostic) {
 	var diags []Diagnostic
-	table := ExampleTable{Data: string(ex.Data), Line: 1}
+	line := 1
+	if len(ex.Expectations) > 0 && ex.Expectations[0].Range.Start.Line > 0 {
+		line = ex.Expectations[0].Range.Start.Line
+	}
+	table := ExampleTable{Data: string(ex.Data), Line: line}
 	rows := make([]Row, 0, len(ex.Rows))
 	for _, item := range ex.Items {
 		table.Headers = append(table.Headers, item.Symbol)
