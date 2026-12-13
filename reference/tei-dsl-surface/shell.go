@@ -113,7 +113,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace, :why <rule>, :rows [file], :check-examples, :decide <rule> [rows-file], :check <examples.md>, :digest, :quit")
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
@@ -154,6 +154,11 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellError, fmt.Errorf(":check takes one example Markdown file")
 		}
 		return s.check(fields[1])
+	case ":why":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":why takes one rule id")
+		}
+		return s.why(fields[1])
 	case ":digest":
 		digest, err := s.digest()
 		if err != nil {
@@ -336,6 +341,27 @@ func (s *Shell) check(path string) (ShellExit, error) {
 		return ShellFalse, nil
 	}
 	fmt.Fprintf(s.Out, "ok %d checks\n", checks)
+	return ShellOK, nil
+}
+
+func (s *Shell) why(ruleID string) (ShellExit, error) {
+	rd, ok := s.Workspace.RuleByID(ruleID)
+	if !ok {
+		return ShellError, fmt.Errorf("no lowered rule %q", ruleID)
+	}
+	impl := "unselected"
+	if selected, exists := s.Workspace.Implementations[rd.OperatorID]; exists && rd.OperatorID != "" {
+		impl = selected
+	}
+	fmt.Fprintf(s.Out, "rule %s kind=%s subject=%s attribute=%s operator=%s implementation=%s relation=%s scope=%s group-by=%s compared=%s if-present=%t\n",
+		rd.Rule.ID, rd.Rule.Kind, rd.Subject, rd.Attribute, rd.OperatorID, impl, rd.RelationID, rd.ScopeRelation, rd.GroupBy, rd.Compared, rd.IfPresent)
+	for _, in := range rd.Inputs {
+		value := in.Ref
+		if in.Constant != nil {
+			value = "constant:" + projectValue(in)
+		}
+		fmt.Fprintf(s.Out, "binding name=%s value=%s absent-as=%s if-present=%t\n", in.Name, value, in.AbsentAs, in.IfPresent)
+	}
 	return ShellOK, nil
 }
 
