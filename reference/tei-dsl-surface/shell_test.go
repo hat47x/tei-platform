@@ -1667,6 +1667,54 @@ func TestShellExamplesWithoutTablesPrintsNoTotal(t *testing.T) {
 	}
 }
 
+// One source uses a type with values, a macro-generated Data, a relation,
+// an operator selection and a rule. The point is that the same carrier
+// expresses all of them, and the typed rows decide through that one meaning.
+func TestOneSourceDemonstratesTheBasicConcepts(t *testing.T) {
+	w, err := lowerSource(t, `namespace demo
+type Code from std.text values "A" "B"
+macro defpair
+  params target
+  template
+    data $target
+      attribute id demo.code
+      attribute qty std.decimal
+defpair Pair
+data Line
+  attribute line_id std.integer
+  relation pair to demo.pair one
+    key line_id -> id
+operator demo.qty_positive
+  takes value: number
+implement demo.qty_positive use tei.number.non-negative
+rule demo.pair.qty_positive:
+  demo.pair.qty is demo.qty_positive
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(w.Namespace.Types) != 1 || strings.Join(w.Namespace.Types[0].Values, ",") != "A,B" {
+		t.Fatalf("types = %+v", w.Namespace.Types)
+	}
+	if len(w.Namespace.Data) != 2 || len(w.Rules) != 1 {
+		t.Fatalf("data=%d rules=%d", len(w.Namespace.Data), len(w.Rules))
+	}
+	rows := Rows{"demo.pair": RowSet{Rows: []Row{
+		{"demo.pair.id": {Kind: ValueText, Text: "A"}, "demo.pair.qty": {Kind: ValueNumber, Number: 3}},
+	}, Coverage: CoverageComplete}}
+	ok, err := w.Decide("demo.pair.qty_positive", rows)
+	if err != nil || ok.State != StateSatisfied {
+		t.Fatalf("positive: %+v %v", ok, err)
+	}
+	rows["demo.pair"] = RowSet{Rows: []Row{
+		{"demo.pair.id": {Kind: ValueText, Text: "B"}, "demo.pair.qty": {Kind: ValueNumber, Number: -1}},
+	}, Coverage: CoverageComplete}
+	bad, err := w.Decide("demo.pair.qty_positive", rows)
+	if err != nil || bad.State != StateNotSatisfied {
+		t.Fatalf("negative: %+v %v", bad, err)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer

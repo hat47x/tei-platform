@@ -593,6 +593,8 @@ go run ./cmd/tei-dsl-shell \
 `:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
+1つのSourceがtype values・マクロ生成Data・Relation・Operator選択・Ruleを同時に表し、
+同じtyped rowsで判定できることを`TestOneSourceDemonstratesTheBasicConcepts`が確認する。
 1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
 すべて答えることを`TestShellTourUsesTheCommonFoundation`が確認する（共通基盤の一巡）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
