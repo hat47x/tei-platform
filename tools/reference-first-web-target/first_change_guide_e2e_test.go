@@ -831,6 +831,40 @@ func TestFirstChangeGuideExecutesLiteralRuleEdit(t *testing.T) {
 		t.Fatalf("the actual shell edit did not validate: code=%d stdout=%s stderr=%s",
 			validated.code, validated.stdout, validated.stderr)
 	}
+	t.Run("language comment is not a declaration", func(t *testing.T) {
+		root := copyWorkspace()
+		settingsPath := filepath.Join(root, "tei.workspace.yaml")
+		raw, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const declaration = "languages:\n  - tei.authoring/v1\n"
+		const comment = "# languages: not configured yet\n"
+		if strings.Count(string(raw), declaration) != 1 {
+			t.Fatal("reference Workspace no longer has exactly one language declaration to replace")
+		}
+		commentOnly := strings.Replace(string(raw), declaration, comment, 1)
+		if err := os.WriteFile(settingsPath, []byte(commentOnly), 0600); err != nil {
+			t.Fatal(err)
+		}
+		edit := exec.Command("sh", "-eu", "-c", editScript)
+		edit.Dir = repoRootForGuide(t)
+		edit.Env = append(os.Environ(), "TEI_FIRST_WORKSPACE="+root)
+		if output, err := edit.CombinedOutput(); err != nil {
+			t.Fatalf("step 3 failed with a comment-only setting: %v\n%s", err, output)
+		}
+		settings, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := string(settings), commentOnly+declaration; got != want {
+			t.Fatal("step 3 must preserve the comment and append the missing language declaration")
+		}
+		if validated := runGuideCLI(t, binary, "validate", "-workspace", root); validated.code != 0 {
+			t.Fatalf("the actual shell edit did not validate: code=%d stdout=%s stderr=%s",
+				validated.code, validated.stdout, validated.stderr)
+		}
+	})
 }
 
 // TestFirstChangeGuideRejectsAmbiguousApplicationInsertion executes the
