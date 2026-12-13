@@ -153,6 +153,32 @@ func TestParseRowsDefaultsCoverageToComplete(t *testing.T) {
 	}
 }
 
+func TestLoadRowsCSVFileReadsUnreadCell(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	path := filepath.Join(t.TempDir(), "unread.csv")
+	if err := os.WriteFile(path, []byte("sales.order_line.quantity\n\\N\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	set, err := LoadRowsCSVFile(w, "sales.order_line", path, "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !set.Rows[0]["sales.order_line.quantity"].IsUnread() {
+		t.Fatalf("cell = %+v", set.Rows[0]["sales.order_line.quantity"])
+	}
+	if diags := ValidateRows(w, Rows{"sales.order_line": set}); len(diags) > 0 {
+		t.Fatalf("validate: %v", diags)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{"sales.order_line": set}}
+	if _, err := sh.Execute(":rows-absent sales.order_line"); err != nil {
+		t.Fatalf("rows-absent: %v", err)
+	}
+	if !strings.Contains(out.String(), "row 1 absent= unread=sales.order_line.quantity") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellRowsCSV(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer

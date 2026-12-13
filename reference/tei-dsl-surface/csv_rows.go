@@ -86,6 +86,11 @@ func (w *Workspace) csvCellValue(attr *semantic.Attribute, cell string) (TypedVa
 	if cell == "" {
 		return TypedValue{Kind: ValueAbsent}, nil
 	}
+	if cell == `\N` {
+		// The reader states that it did not return this column. It is not an
+		// empty value: nobody read the cell.
+		return TypedValue{Kind: ValueUnread}, nil
+	}
 	switch w.attributeKind(attr.TypeRef) {
 	case "number":
 		n, err := strconv.ParseFloat(cell, 64)
