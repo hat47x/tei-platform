@@ -50,7 +50,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は172件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は174件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -83,6 +83,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
   `TestProjectExamplesFormatsTypedCells`が固定。`:show examples`が表のメタデータを表示。
 - 構造マクロ: data＋operator＋ruleを一つのマクロから生成し、明示宣言と同じcanonical候補・
   呼び出し位置継承を確認（`TestMacroGeneratesMultipleDeclarationKinds`）。
+- 演算宣言: 1つ以上のinput、複数inputは全員named、同名inputの重複拒否、
+  `refutes`と`confirms`の同時宣言拒否（`TestOperatorDuplicateInputNameIsRefused`等）。
 - 行スコープ: every/anyの量化、部分読みの反例・witness確定、未読列のUndecided、
   空関係のfold identity、定数束縛（全行へ同じ値）、`per <relation>`の必須化、
   subject宣言/後続割当ての`absent as`の区別。

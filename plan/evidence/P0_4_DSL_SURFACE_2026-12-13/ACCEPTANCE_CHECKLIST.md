@@ -47,7 +47,7 @@
 
 1. 行集合のCSV読取（本ReferenceはJSONのみ）。
 2. `:digest`の対象（宣言のみ／Role・例示を含む）の明示。
-3. 演算子入力の宣言検証（of each rowの位置・重複名）。
+3. 演算子inputの型語彙（number/text/any等）の検査。
 
 ## 何を主張しないか
 
