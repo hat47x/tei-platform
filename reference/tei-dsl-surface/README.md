@@ -52,6 +52,7 @@
 | Markdown定義regionから読む | 既存Scanner＋同じReader | `markdown_test.go`（製品fixture 2件） |
 | マクロが複数種の宣言を生成する | macro template（data＋operator＋rule） | `TestMacroGeneratesMultipleDeclarationKinds` |
 | 関係全体を一度に問う | `of each row`＋Tri＋Coverage合成 | `expected.scopes.json`、`TestRowScopedEmptyRelationUsesTheFoldIdentity` |
+| 合計・件数と明示NULL Policy | `sum_at_most`／`count_at_most`＋`absent as zero` | `expected.aggregates.json` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -74,6 +75,18 @@ Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を�
 `tei.any.some_same_as`・`tei.any.some_different_from`・`stock.at_most_limit`。
 `fixtures/scopes.demo.dsl` と `expected.scopes.json` の3行集合（complete／complete-ok／partial）が
 独立Expectedである。
+
+### 集約（sum／count）と明示NULL Policy
+
+- `tei.number.sum_at_most` は行のamountを合計し、関係のlimitと比較する。`absent as zero`を
+  宣言した入力だけが欠落を0として数える。写像のない欠落は**undecided**（0を勝手に補わない）。
+- `tei.number.count_at_most` は読んだ行数を数える。部分読みの件数は下限であり、limit超過は
+  反例として確定、以下はCoverageまたは宣言Policyで確定する。
+- limitは同じ関係の全行が同じ値を述べることを要求する。異なるlimitは
+  `E_OPERATION`（異なる問いを一つに混ぜない）。
+- これらは**Reference内の参照実装**であり、製品で検証済みのoperatorではない
+  （#988のOwner判断前）。製品のshipped operator名・実装選択へ接続した主張はしない。
+- `fixtures/aggregates.demo.dsl` と `expected.aggregates.json` の3行集合が独立Expectedである。
 
 ### 型付き操作の範囲（このReferenceが実行まで示すもの）
 
@@ -272,8 +285,9 @@ go run ./cmd/tei-dsl-shell \
   Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
 - マクロの再帰展開、複数行に跨る括弧グループ、ReaderのMarkdown fence対応
 - 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
-- 行スコープ集約の一般形（`sum`／`count`／`group by`／スカラScope）。参照operator集合
-  （`every_at_most`等）の外側は未実装。`of each row`の候補metadataと範囲読み取り合成は実装済み。
+- 行スコープ集約の一般形（`mean`／`min`／`max`／`distinct`／`group by`／スカラScope）は
+  未実装。参照operator集合（`every_at_most`・`sum_at_most`・`count_at_most`等）の外側は
+  実装・照合していない。`of each row`の候補metadataと範囲読み取り合成は実装済み。
 - `required-if` / `not overlapping` / `or open` のpredicate
 - 製品Rule-authoring Parserの**構造体**との同値であり、製品Workspace Loaderが
   作る`semantic.Validation`/`semantic.Operator`への変換コードとの同値ではない
