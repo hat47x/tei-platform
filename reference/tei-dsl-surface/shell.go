@@ -103,6 +103,28 @@ func (s *Shell) Run(in io.Reader) (ShellExit, error) {
 }
 
 // Execute runs one shell line and writes its deterministic output.
+// shellHelpCommands is the command list :help prints. Keeping it beside the
+// dispatcher makes a new command's help a one-line change; TestShellHelpLists
+// checks the line against the commands the Shell actually has.
+var shellHelpCommands = []string{
+	":show rules|roles|operators|implementations|data|types|mappings|namespace|examples",
+	":why <rule>",
+	":check-roles",
+	":check-references",
+	":check-rows [data]",
+	":rows [file]",
+	":rows-csv <data> <file> [coverage]",
+	":load <file>",
+	":decide <rule> [rows-file]",
+	":decide-many <rule>...",
+	":check <examples.md>",
+	":check-examples",
+	":digest [namespace|roles|examples|rows|all|session]",
+	":quit",
+}
+
+func shellHelpText() string { return "commands: " + strings.Join(shellHelpCommands, ", ") }
+
 func (s *Shell) Execute(line string) (ShellExit, error) {
 	fields := strings.Fields(line)
 	if len(fields) == 0 {
@@ -113,7 +135,7 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 	}
 	switch fields[0] {
 	case ":help":
-		fmt.Fprintln(s.Out, "commands: :show rules|roles|operators|implementations|data|types|mappings|namespace|examples, :why <rule>, :check-roles, :check-references, :check-rows [data], :rows [file], :rows-csv <data> <file> [coverage], :load <file>, :decide <rule> [rows-file], :decide-many <rule>..., :check <examples.md>, :check-examples, :digest [namespace|roles|examples|rows|all|session], :quit")
+		fmt.Fprintln(s.Out, shellHelpText())
 		return ShellOK, nil
 	case ":quit", ":exit":
 		fmt.Fprintln(s.Out, "bye")
