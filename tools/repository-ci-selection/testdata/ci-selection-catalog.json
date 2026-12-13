@@ -1430,6 +1430,13 @@
     },
     {
       "workflow": "tei-stock-ledger-postgres-ci.yml",
+      "pattern": "^TestStockLedgerSixStageCycleThroughTheProductCLI$",
+      "tests": [
+        "TestStockLedgerSixStageCycleThroughTheProductCLI"
+      ]
+    },
+    {
+      "workflow": "tei-stock-ledger-postgres-ci.yml",
       "pattern": "^TestStockListReadsRealPostgresThroughTheProductCLI$",
       "tests": [
         "TestStockListReadsRealPostgresThroughTheProductCLI"

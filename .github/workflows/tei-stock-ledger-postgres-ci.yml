@@ -8,14 +8,16 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
+    # The job runs `go test ./cmd/tei`, so the package's directory must be in
+    # the filter: a change to the CLI alone must start this job too. The cycle
+    # builds and runs the generated application, so the production directories
+    # the generation reads are in the filter as well. Keep the entries below as
+    # one contiguous list: a comment inside it stops the reachability check that
+    # reads these entries.
     paths:
       - '.github/workflows/tei-stock-ledger-postgres-ci.yml'
       - 'examples/stock-ledger/**'
       - 'testdata/stock-ledger/**'
-      # The job runs `go test ./cmd/tei`, so the package's directory must be in
-      # the filter: a change to the CLI alone must start this job too.
-      # The cycle builds and runs the generated application, so the production
-      # directories the generation reads are in the filter too.
       - 'cmd/tei/**'
       - 'internal/workspace/**'
       - 'internal/validation/**'
