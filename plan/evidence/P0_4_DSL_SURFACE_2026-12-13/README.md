@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は248件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は249件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -88,7 +88,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 演算宣言: 1つ以上のinput、複数inputは全員named、同名inputの重複拒否、
   `refutes`と`confirms`の同時宣言拒否。input種別number/date/text/truth/any/presenceの受理と
   未知語の`E_OPERATOR_INPUT_TYPE`（`TestOperatorInputKindsAreAccepted`等）。
-- 行スコープ: every/anyの量化、部分読みの反例・witness確定、未読列のUndecided、
+- 行スコープ: every/anyの量化、部分読みの反例・witness確定（行順非依存の7ケース）、未読列のUndecided、
   空関係のfold identity、定数束縛（全行へ同じ値）、`per <relation>`の必須化、
   subject宣言/後続割当ての`absent as`の区別。
 - 集約: `sum_at_most`の`absent as zero`（写像なしはundecided）と`count_at_most`の

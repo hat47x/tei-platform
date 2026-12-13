@@ -184,6 +184,70 @@ func TestRowScopedExplicitUnreadIsUndecided(t *testing.T) {
 	}
 }
 
+// The product's every-at-most keeps a witnessed counterexample wherever it was
+// read; unread or absent rows cannot hide it, and without a counterexample they
+// leave the answer undecided. The expected states are written here, not read
+// back from the implementation.
+func TestEveryAtMostKeepsCounterexampleRegardlessOfRowOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+  attribute limit std.decimal
+data Order
+  attribute orderId std.identifier
+  relation lines to sales.order_line many
+operator sales.every_at_most
+  takes value: number of each row
+  takes limit: number
+  refutes on some rows
+implement sales.every_at_most use tei.number.every-at-most
+rule sales.order_line.bounded:
+  sales.order_line.quantity is sales.every_at_most limit: sales.order_line.limit per sales.order.lines
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	type cell struct {
+		kind   ValueKind
+		number float64
+	}
+	num := func(n float64) cell { return cell{kind: ValueNumber, number: n} }
+	absent := cell{kind: ValueAbsent}
+	unread := cell{kind: ValueUnread}
+	cases := []struct {
+		name   string
+		values []cell
+		limits []cell
+		want   string
+	}{
+		{"counterexample then null", []cell{num(5), absent}, []cell{num(4), num(10)}, StateNotSatisfied},
+		{"null then counterexample", []cell{absent, num(5)}, []cell{num(10), num(4)}, StateNotSatisfied},
+		{"counterexample then unread", []cell{num(5), unread}, []cell{num(4), num(10)}, StateNotSatisfied},
+		{"unread then counterexample", []cell{unread, num(5)}, []cell{num(10), num(4)}, StateNotSatisfied},
+		{"null no counterexample", []cell{absent, num(5)}, []cell{num(10), num(10)}, StateUndecided},
+		{"unread no counterexample", []cell{unread, num(5)}, []cell{num(10), num(10)}, StateUndecided},
+		{"every row at most", []cell{num(2), num(5)}, []cell{num(10), num(5)}, StateSatisfied},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := make([]Row, 0, len(tc.values))
+			for i := range tc.values {
+				rows = append(rows, Row{
+					"sales.order_line.quantity": {Kind: tc.values[i].kind, Number: tc.values[i].number},
+					"sales.order_line.limit":    {Kind: tc.limits[i].kind, Number: tc.limits[i].number},
+				})
+			}
+			got, err := w.Decide("sales.order_line.bounded", Rows{"sales.order_line": RowSet{Rows: rows, Coverage: CoverageComplete}})
+			if err != nil {
+				t.Fatalf("decide: %v", err)
+			}
+			if got.State != tc.want {
+				t.Fatalf("got %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRowScopedUnreadColumnIsUndecided(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "scopes.demo.dsl"))
 	rows := Rows{"sales.order_line": RowSet{Rows: []Row{
