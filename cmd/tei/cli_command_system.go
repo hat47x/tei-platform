@@ -607,6 +607,18 @@ func bashCompletion(words completionCandidates) string {
 		out.WriteString("            ;;\n")
 	}
 	out.WriteString("    esac\n")
+	// Namespaces are accepted spellings whose second word may be an object
+	// rather than a command; their flag positions cannot be answered from the
+	// static per-command table, so they ask the shared completion API instead.
+	aliasFirstWords := sortedAliasFirstWords()
+	if len(aliasFirstWords) > 0 {
+		out.WriteString("    if [[ \"$cur\" == -* ]]; then\n")
+		out.WriteString("        case \"${COMP_WORDS[1]}\" in\n")
+		fmt.Fprintf(&out, "            %s)\n", strings.Join(aliasFirstWords, "|"))
+		out.WriteString("                _tei_complete_dynamic \"$cur\"; return 0;;\n")
+		out.WriteString("        esac\n")
+		out.WriteString("    fi\n")
+	}
 	out.WriteString("    if [[ \"$cur\" == -* ]]; then\n")
 	out.WriteString("        case \"${COMP_WORDS[1]}\" in\n")
 	for _, command := range sortedFlagCommands(words.Flags) {
@@ -626,10 +638,40 @@ func bashCompletion(words completionCandidates) string {
 	}
 	out.WriteString("        esac\n")
 	out.WriteString("    fi\n")
+	out.WriteString("    if _tei_complete_dynamic \"$cur\"; then return 0; fi\n")
 	out.WriteString("    COMPREPLY=()\n")
+	out.WriteString("}\n")
+	out.WriteString("_tei_complete_dynamic() {\n")
+	out.WriteString("    local cur=\"$1\"\n")
+	out.WriteString("    local -a typed\n")
+	out.WriteString("    local i line\n")
+	out.WriteString("    typed=()\n")
+	out.WriteString("    for ((i=1; i<COMP_CWORD; i++)); do typed+=(\"${COMP_WORDS[i]}\"); done\n")
+	out.WriteString("    COMPREPLY=()\n")
+	out.WriteString("    while IFS= read -r line; do\n")
+	out.WriteString("        [ -n \"$line\" ] && COMPREPLY+=(\"$line\")\n")
+	out.WriteString("    done < <(\"${COMP_WORDS[0]}\" completion -complete \"$cur\" -- \"${typed[@]}\" 2>/dev/null)\n")
+	out.WriteString("    [ ${#COMPREPLY[@]} -gt 0 ]\n")
 	out.WriteString("}\n")
 	out.WriteString("complete -F _tei_complete tei\n")
 	return out.String()
+}
+
+// sortedAliasFirstWords returns the distinct namespace words the alias table
+// accepts, for the static scripts' fallback branches.
+func sortedAliasFirstWords() []string {
+	seen := map[string]bool{}
+	for _, alias := range cliNamespaceAliases {
+		if len(alias.Words) > 0 {
+			seen[alias.Words[0]] = true
+		}
+	}
+	words := make([]string, 0, len(seen))
+	for word := range seen {
+		words = append(words, word)
+	}
+	sort.Strings(words)
+	return words
 }
 
 func zshCompletion(words completionCandidates) string {
