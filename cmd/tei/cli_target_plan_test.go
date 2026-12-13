@@ -169,11 +169,6 @@ func TestTargetPlanRefusesStepsThatWriteOrAsk(t *testing.T) {
 			args: []string{"-workspace", workspaceRoot, "-out", filepath.Join(t.TempDir(), "app"), "-plan", "-build", "-module", "example.com/plan", "-verify", "cases.json"},
 			want: "-plan cannot be combined with -verify",
 		},
-		{
-			name: "c target",
-			args: []string{"-workspace", workspaceRoot, "-out", filepath.Join(t.TempDir(), "bundle"), "-plan", "-target", "c"},
-			want: "-plan is available for -target go only",
-		},
 	}
 	for _, one := range cases {
 		t.Run(one.name, func(t *testing.T) {

@@ -464,6 +464,7 @@ tei target -workspace ./workspace -out ./host/internal/generated -place
 - 前回の配置が書いた部材は、`-replace` なしでは編集されていれば拒否し、`-replace` で置き換えます。
 - ホストの `go.mod`・`go.sum` は引き継ぎません（生成物のモジュールが必要なら別ディレクトリへ）。
 - `-plan -place` は、書き込みなしで同じ衝突判定と配置予定を返します。
+- C target も同じ `-place`／`-plan` を使えます（C 束縛は対象のクロスコンパイラでビルドするため、`-build`・`-verify` は対象外）。
 - `-place` は `-atomic`（ディレクトリ全体の置換）と併用できません。ホストを丸ごと入れ替えないためです。
 ### 生成した実行物に、記録と期待する答えを問う
 
