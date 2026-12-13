@@ -200,11 +200,22 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		fmt.Fprintf(s.Out, "ok %d role binding(s)\n", len(s.Workspace.Roles))
 		return ShellOK, nil
 	case ":digest":
-		digest, err := s.digest()
+		target := "namespace"
+		if len(fields) == 2 {
+			target = fields[1]
+		} else if len(fields) > 2 {
+			return ShellError, fmt.Errorf(":digest takes at most one target (namespace, roles, examples, all)")
+		}
+		switch target {
+		case "namespace", "roles", "examples", "all":
+		default:
+			return ShellError, fmt.Errorf(":digest target must be namespace, roles, examples or all, got %q", target)
+		}
+		digest, err := s.digest(target)
 		if err != nil {
 			return ShellError, err
 		}
-		fmt.Fprintln(s.Out, "sha256:"+digest)
+		fmt.Fprintf(s.Out, "sha256:%s target=%s\n", digest, target)
 		return ShellOK, nil
 	default:
 		return ShellError, fmt.Errorf("unknown shell command %q", fields[0])
@@ -405,8 +416,25 @@ func (s *Shell) why(ruleID string) (ShellExit, error) {
 	return ShellOK, nil
 }
 
-func (s *Shell) digest() (string, error) {
-	b, err := canonicalJSON(s.Workspace.Namespace)
+func (s *Shell) digest(target string) (string, error) {
+	var v any
+	switch target {
+	case "namespace":
+		v = s.Workspace.Namespace
+	case "roles":
+		v = s.Workspace.Roles
+	case "examples":
+		v = s.Workspace.Examples
+	case "all":
+		v = struct {
+			Namespace any `json:"namespace"`
+			Roles     any `json:"roles"`
+			Examples  any `json:"examples"`
+		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples}
+	default:
+		return "", fmt.Errorf("unknown digest target %q", target)
+	}
+	b, err := canonicalJSON(v)
 	if err != nil {
 		return "", err
 	}
