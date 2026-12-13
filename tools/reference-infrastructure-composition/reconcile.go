@@ -109,18 +109,19 @@ func Reconcile(plan Plan, observations []Observation, target string) (ReconcileR
 		return ReconcileReport{}, refuse("PLAN_FINGERPRINT_FAILED", "compute the plan fingerprint: %v", err)
 	}
 	byCategory := map[string][]string{}
-	seenAsset := map[string]bool{}
+	seenAsset := map[struct{ category, id string }]bool{}
 	for _, observation := range observations {
 		for _, asset := range observation.Assets {
 			if asset.Category == "" {
 				continue
 			}
-			if seenAsset[asset.ID] {
-				// The same asset may appear in two saved files; the candidate
-				// list names it once.
+			key := struct{ category, id string }{asset.Category, asset.ID}
+			if seenAsset[key] {
+				// Deduplicate display candidates within a category, not
+				// physical assets or IDs across unrelated categories.
 				continue
 			}
-			seenAsset[asset.ID] = true
+			seenAsset[key] = true
 			byCategory[asset.Category] = append(byCategory[asset.Category], asset.ID)
 		}
 	}
