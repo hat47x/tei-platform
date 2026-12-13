@@ -52,7 +52,7 @@ type Closure struct {
 	// only build must show. It is not the same as "not checked".
 	Requirements []Requirement `json:"requirements"`
 	// Modules is the verified module graph when the build required modules.
-	// The hashes are go.sum's, and go mod verify is what checked the cached
+	// The hashes are go.sum's, and go mod download（必要 module のみ） is what checked the cached
 	// modules against them. A closure with requirements records this list; a
 	// standard-library only build leaves it out.
 	Modules []VerifiedModule `json:"modules,omitempty"`
@@ -122,7 +122,7 @@ type Options struct {
 	// read for its build info and its digest.
 	Binary string
 	// VerifyModules makes Observe verify a module graph that requirements
-	// name, instead of refusing it: go mod verify is run offline against the
+	// name, instead of refusing it: go mod download（必要 module のみ） is run offline against the
 	// module cache the build used, and go list -m all names the graph. A
 	// caller that leaves it false keeps the narrower contract of a
 	// standard-library only closure.

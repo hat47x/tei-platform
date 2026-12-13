@@ -17,8 +17,9 @@ import (
 //
 // Sum is the h1 hash of the module's content when the module graph needed it;
 // GoMod is the h1 hash of the module's go.mod. Either may be empty when the
-// other is stated. The hashes are the values go.sum states, and go mod verify
-// is what checks that the downloaded modules still match them.
+// other is stated. The hashes are the values go.sum states, and downloading
+// the modules the build needed is what checks that the cached modules still
+// match them.
 type VerifiedModule struct {
 	Path    string `json:"path"`
 	Version string `json:"version"`
@@ -30,11 +31,12 @@ type VerifiedModule struct {
 	ReplaceVersion string `json:"replaceVersion,omitempty"`
 }
 
-// ModulesVerification names how the module graph was verified: go mod verify
-// checked the downloaded modules against go.sum, and go list -m all named the
-// modules the build list holds. It is not module signature verification, a
+// ModulesVerification names how the module graph was verified: go mod download
+// fetched (or reused from the cache) the modules needed to build the main
+// module and checked their content against go.sum, and go list -deps named the
+// modules the build compiled. It is not module signature verification, a
 // supply source check or a claim that the module cache was not changed.
-const ModulesVerification = "go.sum-h1 + go mod verify + go list -deps (modules the build compiled, offline cache)"
+const ModulesVerification = "go.sum-h1 + go mod download (needed modules) + go list -deps (modules the build compiled, offline cache)"
 
 // verifyModuleGraph checks the module graph of one built module and returns
 // the modules it names.
@@ -51,11 +53,17 @@ func verifyModuleGraph(dir, goExe string) ([]VerifiedModule, error) {
 		return nil, fmt.Errorf("a module graph needs the checksums it was built with: %w", err)
 	}
 	env := append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
-	verify := exec.Command(goExe, "mod", "verify")
-	verify.Dir = dir
-	verify.Env = env
-	if out, err := verify.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("go mod verify: %w\n%s", err, out)
+	// Verify the modules the build needs, not every module the receiving go.mod
+	// lists: a generated reader copies the repository's requirement set for an
+	// offline build, and some of those modules are not part of any package this
+	// module compiles. `go mod download` with no arguments resolves the modules
+	// needed to build the packages in the main module and checks them against
+	// go.sum; a module the build did not need is neither fetched nor claimed.
+	download := exec.Command(goExe, "mod", "download")
+	download.Dir = dir
+	download.Env = env
+	if out, err := download.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("go mod download (needed modules): %w\n%s", err, out)
 	}
 	list := exec.Command(goExe, "list", "-deps", "-json", ".")
 	list.Dir = dir
