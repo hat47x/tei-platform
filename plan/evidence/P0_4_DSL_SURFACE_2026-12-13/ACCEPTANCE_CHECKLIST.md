@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:rows-absent`の未読列（column未返却）との区別表示。
-2. `:show roles`の宣言順テスト。
-3. `:show examples`の宣言順テスト。
+2. `:show examples`の宣言順テスト。
+3. `:show implementations`の宣言順テスト。
 
 ## 何を主張しないか
 
