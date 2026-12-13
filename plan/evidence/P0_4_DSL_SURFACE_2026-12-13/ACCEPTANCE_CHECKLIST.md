@@ -46,8 +46,8 @@
 ## 次に実装できる候補（Owner判断を要さない）
 
 1. `:show operators`のof each row位置の表示（入力ごと）。
-2. 行集合JSONの`absent`と`null`の区別表示（`:rows`の内訳）。
-3. `:check-rows`のData未指定時の全DataSet検査メッセージ。
+2. `:check-rows`のData未指定時の全DataSet検査メッセージ。
+3. 行集合JSONの`coverage`省略時の既定明示（completeの表示）。
 
 ## 何を主張しないか
 
