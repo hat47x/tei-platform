@@ -630,7 +630,7 @@ operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-ro
 分類は`:show operators`の`rows-reason`と同じで、両者の一致を
 `TestShellOperatorReasonMatchesWhyReason`が検査する。
 `:show mappings` は`map`で宣言したalias→canonicalを**宣言順**で表示する（写像は推測せず、
-明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`）。
+明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`・`TestShellMappingsFullTable`）。
 `map`のtargetはcanonical IDのみで、非canonicalのalias名は`E_MAP_TARGET`で拒否する
 （`TestAliasCannotTargetANonCanonicalName`・`TestDuplicateAliasIsRefused`）。
 参照はcanonical IDか宣言済みaliasのみ受理する。canonicalの形をした語（例`qty`）はcanonical参照と

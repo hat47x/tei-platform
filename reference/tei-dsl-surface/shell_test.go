@@ -2236,6 +2236,30 @@ type Gamma from std.text values "X" "Y" "Z"
 	}
 }
 
+// The mapping table is a complete, declaration-ordered alias -> canonical list.
+func TestShellMappingsFullTable(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+  attribute line_number std.integer
+map qty as sales.order_line.quantity
+map line as sales.order_line.line_number
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show mappings"); err != nil {
+		t.Fatalf("show mappings: %v", err)
+	}
+	got := strings.TrimSpace(out.String())
+	want := "alias qty -> sales.order_line.quantity\nalias line -> sales.order_line.line_number"
+	if got != want {
+		t.Fatalf("mappings =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
