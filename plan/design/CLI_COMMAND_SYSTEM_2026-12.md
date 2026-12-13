@@ -181,7 +181,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱うが、生成scriptは2語まで。ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellは台帳をまだ実行時に導出していない。** MCP参照Adapterは `-command-catalog` 指定時にtool定義の一致を起動時検査するが、tool一覧を台帳から生成する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
-6. **C5の進行。** 台帳が公開する58コマンドはすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed` は宣言の field から導出する。残る手書きは `isResultEnvelopeCommand` のswitchと、宣言化していないunadvertised 3コマンド（target・target-readers・migration-apply）で、これを宣言へ移すのが最後のC5作業。
+6. **C5の進行。** 台帳が公開する58コマンドはすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed`・`isResultEnvelopeCommand` は宣言の field から導出する。残る作業は、unadvertised 3コマンド（target・target-readers・migration-apply）の**envelope宣言のみ**を完全なgrammar宣言へ広げることと、`argumentValueSets` の値源を各所有パッケージから宣言側へ寄せるかの検討。
 7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（125行）。`DUPLICATE_SEMANTIC_ELEMENT`・`UNVALIDATED_CANDIDATES`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
 8. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
 
