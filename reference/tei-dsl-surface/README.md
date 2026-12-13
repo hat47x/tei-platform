@@ -95,6 +95,20 @@ defline OrderLine
 - 型（number/text/truth/date/any）はoperator宣言と行の値の両方で照合し、不一致は
   `E_TYPE` で拒否する。文字列"5"を数値5として読まない。
 
+### 別Domain（同じ五概念で足りるか）
+
+`fixtures/members.demo.dsl` は会員・所属の要求を、同じdata/relation/operator/rule/mapで書く。
+`fixtures/rows.members.json` の四行（member_id 1/1/2/3、name "Ann"/""/null/"Bob"）に対し、
+`fixtures/expected.members.json` は手書きの期待である。
+
+| rule | 答え | 理由 |
+| --- | --- | --- |
+| `club.group.members.member_id_unique` | not-satisfied | 2行目が1行目と同じ member_id=1 |
+| `club.member.name_non_empty` | not-satisfied | 2行目の name が空文字（値であって欠落ではない） |
+
+`null` の3行目は欠落であり `value-absent` として扱う。空文字と欠落を同じにしない。
+`TestDecideSecondDomainMatchesIndependentExpected` が両方を照合する。
+
 ## Shell
 
 `cmd/tei-dsl-shell` は同じReader・同じlowering・同じ評価を使うread-onlyの入口である。

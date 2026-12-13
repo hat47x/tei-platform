@@ -1,4 +1,4 @@
-# P0-4 DSL Surface Reference — 実行記録（2026-12-13）
+﻿# P0-4 DSL Surface Reference — 実行記録（2026-12-13）
 
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
@@ -49,13 +49,21 @@ go test ./reference/tei-dsl-surface/... -count=1
   input無しoperator、未知input種別、`is`無しrule、未宣言operator、relation target外の
   attribute、namespace矛盾。
 
-### 2.2 独立Expected
+### 2.2 別Domainでの表現
+
+`fixtures/members.demo.dsl`（会員・所属）は、salesと同じdata/relation/operator/ruleの
+Carrierだけで、`relation-unique` と text 型operator `club.non_empty` を表す。
+`fixtures/expected.members.json` は手書き期待で、2規則とも not-satisfied
+（member_id重複、name空文字）。`null` は欠落として `value-absent`、空文字は値として
+counterexampleにする。`TestDecideSecondDomainMatchesIndependentExpected` が照合する。
+
+### 2.3 独立Expected
 
 `fixtures/rows.json` の三行（quantity 3/7/-5、line_number 1/2/2、unit_price 100/0/null）から、
 `fixtures/expected.json` を実装出力ではなく手で書いた。`TestDecideMatchesIndependentExpected`
 と`TestShellScriptTranscript`が、その期待と実装の判定JSONを照合する。
 
-### 2.3 CLI（read-only）
+### 2.4 CLI（read-only）
 
 ```bash
 cd reference/tei-dsl-surface
@@ -74,7 +82,7 @@ go run ./cmd/tei-dsl-shell -file fixtures/sales.demo.dsl -script fixtures/shell.
 `-script` 内のrowsパスはカレントディレクトリ基準であり、この実行は
 `reference/tei-dsl-surface` で行った。製品入口ではない。
 
-### 2.4 静的検査
+### 2.5 静的検査
 
 ```bash
 gofmt -l reference/tei-dsl-surface   # 出力なし
