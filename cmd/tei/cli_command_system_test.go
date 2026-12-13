@@ -157,7 +157,8 @@ func TestCommandSystemNestedGrammar(t *testing.T) {
 		}
 		if !sameStringSlice(sub.RequiredFlags, record.RequiredFlags) ||
 			!sameStringSlice(sub.OptionalFlags, record.OptionalFlags) ||
-			sub.SchemaVersion != record.SchemaVersion {
+			sub.SchemaVersion != record.SchemaVersion ||
+			sub.Effect != record.Effect || sub.JSONContract != record.JSONContract {
 			t.Errorf("model %s grammar differs: system=%+v discovery=%+v", sub.Name, sub, record)
 		}
 	}

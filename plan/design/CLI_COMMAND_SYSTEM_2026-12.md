@@ -54,7 +54,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 ### 2.3 型付き入出力
 
 - 成功は `ok:true` と `result`、失敗は `ok:false` と `error.code`。封筒の版は `schemaVersion`。
-- 台帳は discovery の `effect`・`jsonContract`・`schemaVersion`・`resultShape`・`modes`・`requiredFlags`・`optionalFlags`・`argumentValues`・`argumentType`・`argumentDefaults`・`repeatableFlags`・`writeFlags` を写す。**台帳専用の型・二つ目の封筒を作らない**（#6961 C2、ADR-0048 §2.3）。
+- 台帳は discovery の `effect`・`jsonContract`・`schemaVersion`・`resultShape`・`modes`・`requiredFlags`・`optionalFlags`・`argumentValues`・`argumentType`・`argumentDefaults`・`repeatableFlags`・`writeFlags` を写す（`model`・`three-element` の副コマンドも同じ欄を持つ）。**台帳専用の型・二つ目の封筒を作らない**（#6961 C2、ADR-0048 §2.3）。
 - 未広告コマンドは `advertised:false` で載り、型付き契約を名乗らない。advertised の記録と台帳の記録は `TestCommandSystemTypedOutputMatchesDiscovery` が一致を要求する。
 
 ### 2.4 ヘルプ
@@ -104,7 +104,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | CLI | `command-catalog` / `completion` を直接出す | 実装済み |
 | DSL Shell（#6920） | 補完候補・封筒・終了コードをCLIと同じにする | 未実装（シェル本体が未着手） |
 | Studio | コマンドパレット/補完を台帳から導出する | 未接続 |
-| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの4操作（未接続） |
+| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | 参照Adapterは手書きの4操作。toolの入力schema・enumが台帳と一致することを独立試験で固定（実行時の導出は未実装） |
 | 外部AI | `command-catalog` を読んで語彙と終了コードを得る | 読み取り可能 |
 
 これはADR-0048の「発見と拡張」を、CLIの実装から始めたもの。MCP/Studioが台帳を読むことの実接続と一致試験は次の作業である。
@@ -135,6 +135,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 | `TestNamespaceHelpListsExactlyItsCommands` | `tei help <namespace>` がその名前空間の全語を出し、他の名前空間の語を混ぜない |
 | `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |
 | `TestNamespaceHelpAtTheProcessBoundary` | 実バイナリで `help plugin` の exit 0、`help nope` の exit 2、裸の `help` の非回帰 |
+| `TestToolInputSchemasAgreeWithTheCommandCatalogue`（MCP参照Adapter側） | 6つのMCP toolの入力property・required・enumが `command-catalog` のflag名・requiredFlags・argumentValuesと一致する（このテストは台帳を外部Consumerとして読む） |
 
 これらは合成の期待ではなく、`acceptedCommands`・`commandCatalog()`・`threeElementSubcommands`・実バイナリから導出した期待である。
 
@@ -144,7 +145,7 @@ TEIのCLIは100を超えるコマンド語を持つ。DSL Shell（#6920）・Stu
 2. **`tei commands` は読取り専用の部分集合。** 全コマンドの機械一覧は `command-catalog`。#6961 C3（`commands` に全コマンドを載せる）は未完了で、重複する一覧を増やさないため本変更では触っていない。
 3. **補完は語・flag名・閉じた値集合・副コマンド配下まで。** ファイル引数と、複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
-5. **MCP/Studio/DSL Shellは台帳をまだ読んでいない。** `command-catalog` は読める形で出るが、各入口の実Adapter接続と一致試験は未実施。台帳を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
+5. **MCP/Studio/DSL Shellの実装は台帳をまだ読んでいない。** MCP参照Adapterのtool入力schema・enumと台帳の一致は独立試験で固定したが、Adapterが実行時に台帳からtool一覧を導出する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
 
 ## 6. 次の作業

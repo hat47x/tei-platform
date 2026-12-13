@@ -243,6 +243,8 @@ type cliCommandSystemSubcommand struct {
 	RequiredFlags    []string            `json:"requiredFlags,omitempty"`
 	OptionalFlags    []string            `json:"optionalFlags,omitempty"`
 	SchemaVersion    string              `json:"schemaVersion,omitempty"`
+	Effect           string              `json:"effect,omitempty"`
+	JSONContract     string              `json:"jsonContract,omitempty"`
 	ResultShape      string              `json:"resultShape,omitempty"`
 	Modes            []string            `json:"modes,omitempty"`
 	ArgumentValues   map[string][]string `json:"argumentValues,omitempty"`
@@ -464,6 +466,8 @@ func commandSystemSubcommands(parent string, records map[string]cliCommandRecord
 			sub.RequiredFlags = append([]string(nil), record.RequiredFlags...)
 			sub.OptionalFlags = append([]string(nil), record.OptionalFlags...)
 			sub.SchemaVersion = record.SchemaVersion
+			sub.Effect = record.Effect
+			sub.JSONContract = record.JSONContract
 			sub.ResultShape = record.ResultShape
 			sub.Modes = append([]string(nil), record.Modes...)
 			sub.ArgumentValues = cloneStringSetMap(record.ArgumentValues)
