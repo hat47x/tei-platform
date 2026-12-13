@@ -11,6 +11,8 @@ data Group
 operator club.non_empty
   takes value text
 
+implement club.non_empty use club.non_empty
+
 rule club.group.members.member_id_unique
   relation club.group.members
   attribute club.member.member_id

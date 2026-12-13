@@ -13,20 +13,28 @@ operator tei.number.mean_at_most
   takes limit: number
   refutes on some rows
 
+implement tei.number.mean_at_most use tei.number.mean_at_most
+
 operator tei.number.min_at_least
   takes amount: number of each row
   takes limit: number
   refutes on some rows
+
+implement tei.number.min_at_least use tei.number.min_at_least
 
 operator tei.number.max_at_most
   takes amount: number of each row absent as zero
   takes limit: number
   refutes on some rows
 
+implement tei.number.max_at_most use tei.number.max_at_most
+
 operator tei.any.distinct_at_most
   takes value: any of each row
   takes limit: number
   refutes on some rows
+
+implement tei.any.distinct_at_most use tei.any.distinct_at_most
 
 rule sales.order_line.mean_at_most
   sales.order_line.amount is tei.number.mean_at_most limit: sales.order_line.limit
