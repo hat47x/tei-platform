@@ -55,6 +55,34 @@ func TestValidateRowsFindsAWrongValueType(t *testing.T) {
 	}
 }
 
+func TestValidateRowsRefusesAnUnknownKind(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{
+		{"sales.order_line.quantity": {Kind: ValueKind("blob")}},
+	}}}
+	diags := ValidateRows(w, rows)
+	if len(diags) != 1 || diags[0].Code != "E_ROW_TYPE" || !strings.Contains(diags[0].Message, "unknown value kind") {
+		t.Fatalf("diags = %v", diags)
+	}
+}
+
+func TestValidateRowsRefusesATruthColumnWithANumber(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Profile
+  attribute active std.boolean
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	rows := Rows{"sales.profile": RowSet{Rows: []Row{
+		{"sales.profile.active": {Kind: ValueNumber, Number: 1}},
+	}}}
+	diags := ValidateRows(w, rows)
+	if len(diags) != 1 || diags[0].Code != "E_ROW_TYPE" || !strings.Contains(diags[0].Message, "truth") {
+		t.Fatalf("diags = %v", diags)
+	}
+}
+
 func TestShellCheckRows(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows := demoRows(t)
