@@ -33,9 +33,10 @@ const (
 // consumer that reads a code, and a code added here is a contract change a
 // consumer can see. Reason stays for people; the code is the machine contract.
 //
-// The closed set is enumerated once in AttributeReasonCodes; the design document
-// carries the same list and a test keeps the two in sync. "not-declared" keeps
-// its meaning: no declaration exists, which is not "the facet is forbidden".
+// The closed set is enumerated ONCE in attributeReasonCodeTable: code, meaning
+// and group. The design document points at this table instead of copying the
+// list a second time (ADR-0051 §2.5, #8534). "not-declared" keeps its meaning:
+// no declaration exists, which is not "the facet is forbidden".
 const (
 	reasonNoValueClause              = "no-value-clause"
 	reasonNoDerivationDeclaration    = "no-derivation-declaration"
@@ -52,34 +53,59 @@ const (
 	reasonNoOnDeletePolicy           = "no-on-delete-policy"
 	reasonNoBoundCapability          = "no-bound-capability"
 	reasonNoEffectRuleForOperation   = "no-effect-rule-for-operation"
+	// reasonUnsupportedOperationKind is the refusal for an operation kind the
+	// closed set does not name. An unknown kind is never read as permission to
+	// edit; it is stated as this gap instead (ADR-0051 §2.5, #8534).
+	reasonUnsupportedOperationKind = "unsupported-operation-kind"
 )
 
-// attributeReasonCodes is the closed set in report order. AttributeReasonCodes
-// returns a copy because a consumer must not be able to append to the contract's
-// own vocabulary.
-var attributeReasonCodes = []string{
-	reasonAttributeNotInUpdateScope,
-	reasonBusinessKeyNotAnEdit,
-	reasonImmutableAttribute,
-	reasonNoBoundCapability,
-	reasonNoCheckRule,
-	reasonNoDerivationDeclaration,
-	reasonNoEffectRuleForOperation,
-	reasonNoMaxLength,
-	reasonNoOnDeletePolicy,
-	reasonNoRelationKey,
-	reasonNoRequirementDeclaration,
-	reasonNoUpdateScope,
-	reasonNoValueClause,
-	reasonNoValueVocabulary,
-	reasonReadOperationWritesNothing,
+// The two groups partition the closed set: a code either reports a declaration
+// the World does not state, or it reports this operation's refusal to edit.
+const (
+	attributeReasonGroupNoDeclaration = "no-declaration"
+	attributeReasonGroupEditRefusal   = "edit-refusal"
+)
+
+// AttributeReasonCode is one entry of the closed vocabulary: the code a
+// consumer branches on, the sentence the code means, and the group that says
+// whether the code reports a missing declaration or an edit refusal.
+type AttributeReasonCode struct {
+	Code    string `json:"code"`
+	Meaning string `json:"meaning"`
+	Group   string `json:"group"`
+}
+
+// attributeReasonCodeTable is the single source of truth for the closed set. A
+// code from outside it is a vocabulary change, not a silent string change; the
+// design document's reason-code section is one line pointing here.
+var attributeReasonCodeTable = []AttributeReasonCode{
+	{Code: reasonAttributeNotInUpdateScope, Meaning: "the derived update scope does not name this attribute, so the operation is not stated as writing it", Group: attributeReasonGroupEditRefusal},
+	{Code: reasonBusinessKeyNotAnEdit, Meaning: "the business key identifies the row; a write operation does not change it", Group: attributeReasonGroupEditRefusal},
+	{Code: reasonImmutableAttribute, Meaning: "the attribute is declared immutable, so no operation may write it", Group: attributeReasonGroupEditRefusal},
+	{Code: reasonNoBoundCapability, Meaning: "the operation declares no bound capability, so no effect rule can be read for it", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoCheckRule, Meaning: "no validation rule the operation must satisfy names this attribute", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoDerivationDeclaration, Meaning: "no declaration states that this attribute's value is computed from other values", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoEffectRuleForOperation, Meaning: "the bound capability declares no effect rule, so no related-update intent names this operation", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoMaxLength, Meaning: "the attribute declares no max-length, so no character limit is stated", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoOnDeletePolicy, Meaning: "the relation using this attribute as a key declares no on-delete policy", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoRelationKey, Meaning: "no relation of this data declares this attribute as a key", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoRequirementDeclaration, Meaning: "neither the attribute, the operation input, nor the business key requires this attribute", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoUpdateScope, Meaning: "the contract derives no update scope, so no attribute is stated as writable", Group: attributeReasonGroupEditRefusal},
+	{Code: reasonNoValueClause, Meaning: "the attribute declares no value clause, so there is no initial value to propose", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonNoValueVocabulary, Meaning: "the declared type states no value vocabulary, so no selection range is stated", Group: attributeReasonGroupNoDeclaration},
+	{Code: reasonReadOperationWritesNothing, Meaning: "this kind only reads; it declares no write", Group: attributeReasonGroupEditRefusal},
+	{Code: reasonUnsupportedOperationKind, Meaning: "the operation kind is not one this contract reads, so it is not read as permission to edit", Group: attributeReasonGroupEditRefusal},
 }
 
 // AttributeReasonCodes lists every reason code this derivation may emit, in
 // report order. A consumer that branches on a code reads this set, so a new
 // reason is a visible vocabulary change rather than a silent string change.
 func AttributeReasonCodes() []string {
-	return append([]string(nil), attributeReasonCodes...)
+	out := make([]string, 0, len(attributeReasonCodeTable))
+	for _, entry := range attributeReasonCodeTable {
+		out = append(out, entry.Code)
+	}
+	return out
 }
 
 // AttributeContract is the set of per-attribute facets of one operation. It is
@@ -136,7 +162,7 @@ type AttributeOperationContract struct {
 	Editable       EditableFacet       `json:"editable"`
 	SelectionRange SelectionRangeFacet `json:"selectionRange"`
 	Checks         ChecksFacet         `json:"checks"`
-	RelatedUpdates RelatedUpdatesFacet `json:"relatedUpdates"`
+	OnDelete       OnDeleteFacet       `json:"onDelete"`
 }
 
 // InitialValueFacet is the declared initial value of an attribute. State is
@@ -167,10 +193,11 @@ type DerivationFacet struct {
 
 // RequiredFacet states the attribute is required and where that requirement comes
 // from. Sources are the declarations that ask for a value: "attribute",
-// "operation-input", "business-key".
+// "operation-input", "business-key". It carries no state: whether a requirement
+// exists is the bool and the sources, and a missing one is named by ReasonCode
+// (ADR-0051 §2.2, #8534).
 type RequiredFacet struct {
 	Required bool     `json:"required"`
-	State    string   `json:"state"`
 	Sources  []string `json:"sources,omitempty"`
 	// Reason and ReasonCode explain a not-required attribute; required=true has
 	// no gap to name because the sources say what asked for the value.
@@ -181,11 +208,11 @@ type RequiredFacet struct {
 // EditableFacet states whether this operation may write the attribute's stored
 // value. Editable=false does not mean a screen must not accept a value: a read
 // operation's key is typed by the caller although the operation writes nothing.
-// Reasons and ReasonCodes name the declarations that made the answer; the two
-// lists are aligned (Reasons[i] explains ReasonCodes[i]).
+// It carries no state: the bool says the answer and the reason codes name the
+// declarations that made it (ADR-0051 §2.2, #8534). Reasons and ReasonCodes are
+// aligned (Reasons[i] explains ReasonCodes[i]).
 type EditableFacet struct {
 	Editable    bool     `json:"editable"`
-	State       string   `json:"state"`
 	Reasons     []string `json:"reasons,omitempty"`
 	ReasonCodes []string `json:"reasonCodes,omitempty"`
 }
@@ -228,12 +255,14 @@ const (
 	attributeCheckReads      = "reads"
 )
 
-// RelatedUpdatesFacet states the related-row policy the World declares for
-// attributes that a Relation uses as a key. The World declares `on-delete` only:
-// it says what a related delete does, not what an update does. A relation with no
+// OnDeleteFacet states the related-row policy the World declares for attributes
+// that a Relation uses as a key. The World declares `on-delete` only: it says
+// what a related delete does, not what an update does. A relation with no
 // `on-delete` is carried with OnDeleteState "not-declared"; the facet is not
-// silently read as an empty policy.
-type RelatedUpdatesFacet struct {
+// silently read as an empty policy. The name says what it reads: the earlier
+// name `relatedUpdates` suggested an update policy the declaration does not
+// state, and that name now belongs to RelatedUpdateEffects (ADR-0051 §2.5, #8534).
+type OnDeleteFacet struct {
 	State       string                 `json:"state"`
 	Reason      string                 `json:"reason,omitempty"`
 	ReasonCodes []string               `json:"reasonCodes,omitempty"`
@@ -339,7 +368,7 @@ func attributeContractFor(world ir.World, contract OperationContract, data seman
 			Editable:       editableFacet(attribute, contract, attributeID, keyed[attributeID], inputs, scope),
 			SelectionRange: selectionRangeFacet(attribute, values),
 			Checks:         checksFacet(contract, attributeID),
-			RelatedUpdates: relatedUpdatesFacet(data, attributeID),
+			OnDelete:       onDeleteFacet(data, attributeID),
 		}
 		out.Attributes = append(out.Attributes, facet)
 	}
@@ -392,7 +421,7 @@ func requiredFacet(attribute semantic.Attribute, input ContractField, key bool) 
 		sources = append(sources, "business-key")
 	}
 	required := len(sources) > 0
-	facet := RequiredFacet{Required: required, State: attributeFacetDeclared, Sources: sources}
+	facet := RequiredFacet{Required: required, Sources: sources}
 	if !required {
 		facet.Reason = "neither the attribute, the operation input, nor the business key requires this attribute"
 		facet.ReasonCode = reasonNoRequirementDeclaration
@@ -401,9 +430,18 @@ func requiredFacet(attribute semantic.Attribute, input ContractField, key bool) 
 }
 
 // editableFacet states whether the operation may write the attribute's stored
-// value. A read operation writes nothing, a create writes every input, and an
-// update writes only the attributes its derived scope names (never the business
-// key). An immutable attribute is never written, whatever the operation kind.
+// value, from the write basis of each kind (ADR-0051 §2.5):
+//
+//   - list and read cannot save; their key is an identifying input, not an edit.
+//   - create may write the inputs it takes.
+//   - update writes only the attributes its derived scope names, never the key.
+//   - save_collection's header inputs are the key and the detail set; the key
+//     identifies the row and the detail rows are not header attributes, so no
+//     header attribute is stated as writable.
+//   - an operation kind outside that closed set is not read as allowed: it is
+//     refused with unsupported-operation-kind.
+//
+// An immutable attribute is never written, whatever the operation kind.
 func editableFacet(attribute semantic.Attribute, contract OperationContract, attributeID core.CanonicalID, key bool, inputs map[core.CanonicalID]ContractField, scope map[core.CanonicalID]bool) EditableFacet {
 	var reasons, codes []string
 	editable := true
@@ -416,8 +454,11 @@ func editableFacet(attribute semantic.Attribute, contract OperationContract, att
 		deny("the attribute is declared immutable", reasonImmutableAttribute)
 	}
 	switch contract.Kind {
-	case "read":
+	case "list", "read":
 		deny("the operation only reads; it declares no write", reasonReadOperationWritesNothing)
+	case "create":
+		// Every input a create takes is an edit it may apply; the input set is
+		// the write basis, and the facets are built from that same set.
 	case "update":
 		if key {
 			deny("the business key identifies the row; an update does not change it", reasonBusinessKeyNotAnEdit)
@@ -432,11 +473,22 @@ func editableFacet(attribute semantic.Attribute, contract OperationContract, att
 				deny("the derived update scope does not name this attribute", reasonAttributeNotInUpdateScope)
 			}
 		}
+	case "save_collection":
+		// The header inputs of a save_collection are the key and the detail
+		// set. A key names the row it saves; the detail rows are target-Data
+		// attributes, not header attributes, so the header states no edit here.
+		if key {
+			deny("the business key identifies the row a save_collection saves under; it is not a header edit", reasonBusinessKeyNotAnEdit)
+		} else if editable {
+			deny("a save_collection's header inputs are the key and the detail set, so no header attribute is stated as writable", reasonNoUpdateScope)
+		}
+	default:
+		deny("the operation kind is not one this contract reads, so it is not read as permission to edit", reasonUnsupportedOperationKind)
 	}
 	if len(reasons) == 0 {
 		reasons, codes = nil, nil
 	}
-	return EditableFacet{Editable: editable, State: attributeFacetDeclared, Reasons: reasons, ReasonCodes: codes}
+	return EditableFacet{Editable: editable, Reasons: reasons, ReasonCodes: codes}
 }
 
 // selectionRangeFacet reads the declared value vocabulary of the attribute's type
@@ -496,12 +548,11 @@ func checksFacet(contract OperationContract, attributeID core.CanonicalID) Check
 	return ChecksFacet{State: attributeFacetDeclared, Rules: rules}
 }
 
-// relatedUpdatesFacet reads the relations of the owning Data that use the
-// attribute as a source key, and the `on-delete` policy each declares. The
-// declaration states what a related delete does. It does not state what an
-// update to the related row does, so the facet never reads an update policy out
-// of it.
-func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) RelatedUpdatesFacet {
+// onDeleteFacet reads the relations of the owning Data that use the attribute as
+// a source key, and the `on-delete` policy each declares. The declaration states
+// what a related delete does. It does not state what an update to the related row
+// does, so the facet never reads an update policy out of it.
+func onDeleteFacet(data semantic.Data, attributeID core.CanonicalID) OnDeleteFacet {
 	var relations []RelationUpdatePolicy
 	for _, relation := range data.Relations {
 		for _, key := range relation.Keys {
@@ -525,9 +576,9 @@ func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) Relat
 		}
 	}
 	if len(relations) == 0 {
-		return RelatedUpdatesFacet{
+		return OnDeleteFacet{
 			State:       attributeFacetNotDeclared,
-			Reason:      "no relation of this data declares this attribute as a key, so no related-row policy names it",
+			Reason:      "no relation of this data declares this attribute as a key, so no on-delete policy names it",
 			ReasonCodes: []string{reasonNoRelationKey},
 		}
 	}
@@ -548,7 +599,7 @@ func relatedUpdatesFacet(data semantic.Data, attributeID core.CanonicalID) Relat
 		codes = []string{reasonNoOnDeletePolicy}
 	}
 	sort.Slice(relations, func(i, j int) bool { return relations[i].Relation < relations[j].Relation })
-	return RelatedUpdatesFacet{State: state, Reason: reason, ReasonCodes: codes, Relations: relations}
+	return OnDeleteFacet{State: state, Reason: reason, ReasonCodes: codes, Relations: relations}
 }
 
 // relatedUpdateEffectsFacet reads the EffectRule declarations bound to the
@@ -614,4 +665,43 @@ func readOnlyForFacet(facet AttributeOperationContract, kind string) bool {
 		return false
 	}
 	return !facet.Editable.Editable
+}
+
+// OperationKinds is the closed set of operation kinds this package reads, in
+// report order. A kind outside it is not read as a standard operation: the
+// attribute contract states unsupported-operation-kind, and `tei validate`
+// rejects a derived operation whose kind is outside the set (ADR-0051 §2.5,
+// #8534). Declared commands are in the set because they are listed on the
+// surface; a command's standard-operation contract is refused separately.
+var OperationKinds = []string{"list", "read", "create", "update", "save_collection", "command"}
+
+// operationKindsClosedSet indexes OperationKinds for the membership tests below.
+var operationKindsClosedSet = func() map[string]bool {
+	out := make(map[string]bool, len(OperationKinds))
+	for _, kind := range OperationKinds {
+		out[kind] = true
+	}
+	return out
+}()
+
+// IsKnownOperationKind reports whether kind is in the closed set. The test reads
+// this set instead of keeping a second list, so a new kind is a visible
+// vocabulary change.
+func IsKnownOperationKind(kind string) bool {
+	return operationKindsClosedSet[kind]
+}
+
+// OperationKindsOutsideTheSet lists the operations of one surface whose kind is
+// outside the closed set, as "operation kind=..." strings in operation order.
+// It is the check `tei validate` runs so an unregistered kind cannot be silently
+// read as a standard operation.
+func OperationKindsOutsideTheSet(ops []Operation) []string {
+	var out []string
+	for _, op := range ops {
+		if IsKnownOperationKind(op.Kind) {
+			continue
+		}
+		out = append(out, op.ID+" kind="+op.Kind)
+	}
+	return out
 }
