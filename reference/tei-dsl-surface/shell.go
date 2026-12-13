@@ -1,0 +1,185 @@
+package dslsurface
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+)
+
+// Shell is a read-only command surface over one lowered Workspace. It accepts
+// the same commands whether it is driven by a script file or by a terminal;
+// the tests use the script path so the transcript is deterministic.
+//
+// A line that starts with ':' is a command. Any other non-empty line is refused:
+// declarations are loaded from the source file, and the shell cannot silently
+// add a second source of meaning at run time.
+type Shell struct {
+	Workspace *Workspace
+	Rows      Rows
+	Out       io.Writer
+}
+
+// ShellExit reports the most severe outcome of a script. 0 is success, 1 a
+// rule that does not hold, 2 an undecided answer, 3 a refused command.
+type ShellExit int
+
+const (
+	ShellOK        ShellExit = 0
+	ShellFalse     ShellExit = 1
+	ShellUndecided ShellExit = 2
+	ShellError     ShellExit = 3
+)
+
+// RunScript executes one command per line. Execution stops at the first
+// refused command; a false or undecided decision is reported but does not stop
+// the script, because a demonstration may compare both answers on purpose.
+func (s *Shell) RunScript(text string) (ShellExit, error) {
+	if s.Out == nil {
+		return ShellError, fmt.Errorf("dsl shell: no output writer")
+	}
+	exit := ShellOK
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" || strings.HasPrefix(line, ";") {
+			continue
+		}
+		code, err := s.Execute(line)
+		if err != nil {
+			return ShellError, err
+		}
+		if code > exit {
+			exit = code
+		}
+		if code == ShellError {
+			return ShellError, nil
+		}
+	}
+	return exit, nil
+}
+
+// Execute runs one shell line and writes its deterministic output.
+func (s *Shell) Execute(line string) (ShellExit, error) {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ShellOK, nil
+	}
+	if !strings.HasPrefix(fields[0], ":") {
+		return ShellError, fmt.Errorf("%s: only :commands are accepted; declarations come from the loaded source", fields[0])
+	}
+	switch fields[0] {
+	case ":help":
+		fmt.Fprintln(s.Out, "commands: :show rules|roles|namespace, :decide <rule> [rows-file], :digest, :quit")
+		return ShellOK, nil
+	case ":quit", ":exit":
+		fmt.Fprintln(s.Out, "bye")
+		return ShellOK, nil
+	case ":show":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":show takes one of rules, roles, namespace")
+		}
+		return s.show(fields[1])
+	case ":decide":
+		if len(fields) < 2 || len(fields) > 3 {
+			return ShellError, fmt.Errorf(":decide takes a rule id and an optional rows file")
+		}
+		return s.decide(fields[1], fields)
+	case ":digest":
+		digest, err := s.digest()
+		if err != nil {
+			return ShellError, err
+		}
+		fmt.Fprintln(s.Out, "sha256:"+digest)
+		return ShellOK, nil
+	default:
+		return ShellError, fmt.Errorf("unknown shell command %q", fields[0])
+	}
+}
+
+func (s *Shell) show(what string) (ShellExit, error) {
+	switch what {
+	case "rules":
+		for _, r := range s.Workspace.Rules {
+			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s\n",
+				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID)
+		}
+		return ShellOK, nil
+	case "roles":
+		rows := make([]RoleBinding, len(s.Workspace.Roles))
+		copy(rows, s.Workspace.Roles)
+		sort.SliceStable(rows, func(i, j int) bool {
+			if rows[i].Subject != rows[j].Subject {
+				return rows[i].Subject < rows[j].Subject
+			}
+			return rows[i].Role < rows[j].Role
+		})
+		for _, r := range rows {
+			fmt.Fprintf(s.Out, "%s\t%s\t%s\n", r.Subject, r.Role, strings.Join(r.Keys, ","))
+		}
+		return ShellOK, nil
+	case "namespace":
+		ns, err := canonicalJSON(s.Workspace.Namespace)
+		if err != nil {
+			return ShellError, err
+		}
+		fmt.Fprintln(s.Out, ns)
+		return ShellOK, nil
+	default:
+		return ShellError, fmt.Errorf(":show does not know %q", what)
+	}
+}
+
+func (s *Shell) decide(ruleID string, fields []string) (ShellExit, error) {
+	rows := s.Rows
+	if len(fields) == 3 {
+		loaded, err := LoadRowsFile(fields[2])
+		if err != nil {
+			return ShellError, err
+		}
+		rows = loaded
+	}
+	d, err := s.Workspace.Decide(ruleID, rows)
+	if err != nil {
+		return ShellError, err
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return ShellError, err
+	}
+	fmt.Fprintln(s.Out, string(b))
+	switch d.State {
+	case StateSatisfied:
+		return ShellOK, nil
+	case StateNotSatisfied:
+		return ShellFalse, nil
+	default:
+		return ShellUndecided, nil
+	}
+}
+
+func (s *Shell) digest() (string, error) {
+	b, err := canonicalJSON(s.Workspace.Namespace)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(b))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// CanonicalJSON renders the lowered namespace deterministically. It is the
+// projection used by the equivalence tests, so two surfaces that lower to the
+// same candidate produce the same bytes.
+func (w *Workspace) CanonicalJSON() (string, error) {
+	return canonicalJSON(w.Namespace)
+}
+
+func canonicalJSON(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
