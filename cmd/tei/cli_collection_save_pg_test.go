@@ -24,6 +24,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/core"
+	"tei/internal/studiohost"
 	"tei/internal/workspace"
 	"tei/internal/writeentry"
 )
@@ -416,6 +417,85 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			if err := db.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_id = $1`, pair[0]).Scan(&count); err != nil || count != 1 {
 				t.Fatalf("parent %d has %d lines (err=%v)", pair[0], count, err)
 			}
+		}
+	})
+
+	t.Run("the Studio screen entrance saves the same set", func(t *testing.T) {
+		// The screen's entrance is a different API on the same composition: a
+		// Host composed from studiohost.NewReadOnly, with the write service the
+		// Studio startup path installs. The digest is read through the screen's
+		// own digest entrance (the value a caller states back), the operation
+		// runs through the derived-write entrance, and an independent
+		// connection sees the replacement.
+		if _, err := db.ExecContext(ctx, `delete from public.xtea_order_lines where order_id = 9101`); err != nil {
+			t.Fatalf("clear the fixture set: %v", err)
+		}
+		if _, err := db.ExecContext(ctx, `insert into public.xtea_order_lines values (7800, 9101, 1, 1)`); err != nil {
+			t.Fatalf("seed a line the save must replace: %v", err)
+		}
+		host, err := studiohost.NewReadOnly([]string{workspacePath})
+		if err != nil {
+			t.Fatalf("compose the Studio host: %v", err)
+		}
+		host.Execution = entry.Service()
+
+		digestResponse := host.StoredDerivedDigest("workspace-1", "order_entry", operationID, "9101")
+		if !digestResponse.OK || digestResponse.Value == nil {
+			t.Fatalf("the Studio digest entrance did not answer: %+v", digestResponse)
+		}
+		studioDigest := digestResponse.Value.Digest
+		cliDigest, err := entry.Digests().StoredDigest(ctx, core.CanonicalID(capabilityID), "9101")
+		if err != nil {
+			t.Fatalf("the CLI read half failed: %v", err)
+		}
+		if studioDigest != cliDigest {
+			t.Fatalf("the Studio and CLI read halves disagree: %s / %s", studioDigest, cliDigest)
+		}
+
+		screenRows := []map[string]any{
+			{"sales.order_line.order_line_id": int64(7801), "sales.order_line.quantity": "2", "sales.order_line.amount": "10.0"},
+			{"sales.order_line.order_line_id": int64(7802), "sales.order_line.quantity": "3", "sales.order_line.amount": "12.5"},
+		}
+		response := host.ExecuteDerivedOperation("workspace-1", "order_entry", operationID, map[string]any{
+			"sales.order.order_id": int64(9101),
+			"detail_digest":        studioDigest,
+			"sales.order.lines":    toAny(screenRows),
+		})
+		if !response.OK || response.Value == nil {
+			t.Fatalf("the Studio entrance refused a valid save: %+v", response)
+		}
+		if response.Value.Outcome != "updated" {
+			t.Fatalf("outcome = %q, want the declared updated word", response.Value.Outcome)
+		}
+		if count := lineCountOf(t, db); count != 2 {
+			t.Fatalf("the Studio entrance stored %d lines, want the replacement set of 2", count)
+		}
+		var replaced int
+		if err := db.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_line_id = 7800`).Scan(&replaced); err != nil || replaced != 0 {
+			t.Fatalf("the seed line survived (count=%d err=%v): the screen appended instead of replacing", replaced, err)
+		}
+
+		// The digest the screen reads follows the stored set, and a stale one is
+		// the declared conflict with nothing written.
+		movedDigest := host.StoredDerivedDigest("workspace-1", "order_entry", operationID, "9101")
+		if !movedDigest.OK || movedDigest.Value == nil || movedDigest.Value.Digest == studioDigest {
+			t.Fatalf("the Studio digest did not move although the set was replaced: %+v", movedDigest)
+		}
+		nowDigest := movedDigest.Value.Digest
+		if _, err := db.ExecContext(ctx, `insert into public.xtea_order_lines values (7803, 9101, 9, 9)`); err != nil {
+			t.Fatalf("move the set: %v", err)
+		}
+		beforeRefusal := lineCountOf(t, db)
+		stale := host.ExecuteDerivedOperation("workspace-1", "order_entry", operationID, map[string]any{
+			"sales.order.order_id": int64(9101),
+			"detail_digest":        nowDigest,
+			"sales.order.lines":    toAny(screenRows),
+		})
+		if !stale.OK || stale.Value == nil || stale.Value.Outcome != "conflict" {
+			t.Fatalf("a stale digest did not answer the declared conflict: %+v", stale)
+		}
+		if after := lineCountOf(t, db); after != beforeRefusal {
+			t.Fatalf("a refused screen save changed the set: %d -> %d", beforeRefusal, after)
 		}
 	})
 	t.Run("a stale digest is refused and writes nothing", func(t *testing.T) {
