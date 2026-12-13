@@ -61,6 +61,7 @@
 | 製品Workspaceの直接読取 | `workspace.Load`のNamespace/選択/例示表からread-onlyビュー。`:check-examples`で製品例を再計算 | `workspace.go`, `workspace_test.go` |
 | Data item table | 製品`ParseDataTable`→`data`形式へ。運べない列は拒否、製品LoaderとData/Validations一致 | `data_table.go`, `data_table_test.go` |
 | 製品CLI `tei dsl` | read-only観測路。lowering／Workspace／Shell／射影を同一コードで実行 | `cmd/tei/cli_dsl.go`, `cli_dsl_test.go` |
+| 宣言順・複数Source | 規則より先にType/Data/Relation/Operatorをlowering。別Sourceのoperator/relationも解決 | `order_test.go` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
@@ -223,6 +224,17 @@ defline OrderLine
 境界: Workspace ManifestのSource選択、regionの採用判断、例示表（`tei: example`）の
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
+
+## 宣言順と複数Source
+
+loweringは**規則より先に**Type・Data（Attribute・Relation）・Operatorを読み、その後に規則を読む。
+規則が同じSourceの後方、または一緒に読む別Sourceで宣言されたoperator・relationを名指しても、
+宣言順に依存せず同じ候補になる（`TestRuleBeforeItsDeclarationsLowersTheSame`・
+`TestCrossSourceRuleAndDefinitionsLowerTheSame`）。複数Sourceは`-file`の繰り返しで
+同じnamespaceへmergeされ、namespaceが食い違う場合は`E_NAMESPACE`。
+
+限界: 読むSourceの集合は呼び出し側が決める。Workspace manifestのSource選択や、
+読んでいないSourceの宣言解決は行わない。
 
 ## 製品CLI `tei dsl`（read-only観測路）
 
