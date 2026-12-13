@@ -46,6 +46,12 @@ func LoadRowsCSVFile(w *Workspace, dataID, path, coverage string) (RowSet, error
 	attrs := make([]*semantic.Attribute, 0, len(header))
 	seen := map[string]bool{}
 	for _, id := range header {
+		if id != strings.TrimSpace(id) {
+			return RowSet{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROW_CSV", Message: fmt.Sprintf("CSV header %q has surrounding space; a header is a canonical attribute id", id)}}}
+		}
+		if _, ok := parseCanonical(id); !ok {
+			return RowSet{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROW_CSV", Message: fmt.Sprintf("CSV header %q is not a canonical attribute id; the reader does not fold case or normalise it", id)}}}
+		}
 		if seen[id] {
 			return RowSet{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROW_CSV", Message: fmt.Sprintf("CSV header names attribute %s twice", id)}}}
 		}
