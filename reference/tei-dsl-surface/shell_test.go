@@ -499,6 +499,49 @@ func TestShellShowsNamespaceAsCanonicalJSON(t *testing.T) {
 	}
 }
 
+// Every digest target names itself and covers a different projection; the five
+// Workspace targets therefore must not share a digest.
+func TestShellDigestTargetsAreDistinct(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	digests := map[string]string{}
+	for _, target := range []string{"namespace", "roles", "examples", "rows", "all", "session"} {
+		out.Reset()
+		if _, err := sh.Execute(":digest " + target); err != nil {
+			t.Fatalf("digest %s: %v", target, err)
+		}
+		line := strings.TrimSpace(out.String())
+		if !strings.Contains(line, "target="+target) {
+			t.Fatalf("%s line = %q", target, line)
+		}
+		if !strings.HasPrefix(line, "sha256:") || len(line) < len("sha256:")+64 {
+			t.Fatalf("%s line = %q", target, line)
+		}
+		digests[target] = line
+	}
+	for _, target := range []string{"namespace", "roles", "examples", "all", "session"} {
+		for other, line := range digests {
+			if other == target {
+				continue
+			}
+			if strings.HasPrefix(line, "sha256:") && strings.HasPrefix(digests[target], "sha256:") {
+				hash := strings.TrimPrefix(strings.TrimSuffix(digests[target], " target="+target), "sha256:")
+				if strings.HasPrefix(line, "sha256:"+hash+" ") {
+					t.Fatalf("%s and %s share a digest: %q / %q", target, other, digests[target], line)
+				}
+			}
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
