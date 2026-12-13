@@ -469,4 +469,5 @@ S1 realistic intent / candidate frontier
 | [`ARTIFACT_PUBLICATION_RECONCILIATION_2026-12.md`](ARTIFACT_PUBLICATION_RECONCILIATION_2026-12.md) | 公開した設計成果物（manifest・ファイル）と、現在の宣言から導出した成果物を読み取り専用で比べ、差と再公開候補を返す。公開・Consumer・意味の受理は別資格（実装済み・合成と参照Workspaceで確認） |
 | [`SOURCE_INDEX_CURRENTNESS_2026-12.md`](SOURCE_INDEX_CURRENTNESS_2026-12.md) | 記録した Source Index（`tei source-index` の封筒または `result`）と現在の管理対象 Source を、Workspace同一性→pathごとのbyte指紋の順で読み取り専用に比べ、追加・削除・内容移動と更新候補を返す。Consumerの読取り・再評価・意味の受理は別資格（実装済み・合成Workspaceで確認） |
 | [`LIFECYCLE_STATUS_AGGREGATE_2026-12.md`](LIFECYCLE_STATUS_AGGREGATE_2026-12.md) | 設計情報・設定・プラグイン固定・公開artifact・配備環境の五領域の照合を、与えられた入力の範囲で一度に走らせ、領域ごとの状態・差分・候補件数・未検査領域を返す横断read（`tei lifecycle-status`）。`-fail-on-stale`は周期ジョブ用のopt-in。定期実行・保存・通知は作らない（実装済み・合成と参照Workspaceで確認） |
+| [`GENERATOR_CONFORMANCE_KIT_2026-12.md`](GENERATOR_CONFORMANCE_KIT_2026-12.md) | 生成器の提供者が共通に使う適合試験（診断・出力・実行・決定性・整形・増分・隔離）のケース配置と検査意味。`conformance/<部品>/cases/` に期待値を置き、`go test` 入口で走らせる。**PASS は受理・適合ではない** |
 
