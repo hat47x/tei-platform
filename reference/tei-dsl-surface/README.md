@@ -246,10 +246,12 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 ## 参照検査（`:check-references`）
 
-`ValidateReferences(w)` はRelationのtargetを検査する。同じnamespaceのtargetが宣言済みDataで
-なければ`E_RELATION_TARGET`。**別namespaceへのtargetは検査しない**（宣言が呼び出し側の
-渡していないSourceにあり得る）。規則のsubject検査は製品Loaderに委ねる — rules-onlyの
-Sourceは正当な部分ビューであり、Dataの欠落を本Surfaceが捏造しない。
+`ValidateReferences(w)` はRelationのtargetと属性の型参照を検査する。同じnamespaceのtargetが
+宣言済みDataでなければ`E_RELATION_TARGET`、同じnamespaceの型参照が宣言済みTypeでなければ
+`E_TYPE_UNKNOWN`。`std.*`は標準型名前空間でありWorkspaceごとの宣言を要求しない。
+**別namespaceへの参照は検査しない**（宣言が呼び出し側の渡していないSourceにあり得る）。
+規則のsubject検査は製品Loaderに委ねる — rules-onlyのSourceは正当な部分ビューであり、
+Dataの欠落を本Surfaceが捏造しない。
 
 - loweringは部分Sourceを許すため、この検査を自動では走らせない。完成したWorkspaceに対して
   Shellの`:check-references`で実行する（正常は `ok references`、違反は一覧＋exit 1）。
