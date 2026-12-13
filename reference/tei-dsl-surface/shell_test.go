@@ -137,6 +137,44 @@ func TestShellShowsOperators(t *testing.T) {
 	}
 }
 
+func TestShellCheckExamples(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	code, err := sh.Execute(":check " + filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	if err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "ok 3 checks") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestShellCheckReportsMismatch(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples-wrong.tei.md"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	code, err := sh.Execute(":check " + filepath.Join("fixtures", "examples", "order-examples-wrong.tei.md"))
+	if err != nil || code != ShellFalse {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "mismatch rule=sales.order_line.quantity_positive row=1 expected=not-satisfied got=satisfied") {
+		t.Fatalf("out = %s", out.String())
+	}
+	if !strings.Contains(out.String(), "mismatch 1 of 1 checks") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestShellCheckRequiresAnArgument(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":check"); err == nil {
+		t.Fatalf("err = nil")
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
