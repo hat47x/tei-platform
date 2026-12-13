@@ -170,6 +170,16 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		return capabilityinvoke.BusinessResult{}, err
 	}
 
+	// The replacement rows are validated against the DECLARATION before
+	// anything is written (#8363, review B4): an attribute the detail Data does
+	// not declare, a required attribute that is missing or null, a parent key
+	// that contradicts the caller's own parent, and a value whose declared
+	// storage type has no canonical form are all refused with their reason -
+	// not silently overwritten, ignored, or handed to SQL.
+	if err := validateDetailRows(detailMapping, detailFK, parentKey, rows); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	words := c.OutcomeWords.withDefaults()
 	declaration, updatedWord, conflictWord, err := c.outcomeWords(declaration, words)
 	if err != nil {
@@ -731,34 +741,58 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 // replaceDetailSet deletes the stored detail rows and inserts the caller's
 // replacement, inside the caller's transaction.
 func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
-	parentAttribute := detailFK
-	detailColumn, ok := columnForAttribute(detail, parentAttribute)
-	if !ok {
+	var parentColumn persistence.ColumnMapping
+	parentDeclared := false
+	for _, column := range detail.Columns {
+		if column.Attribute == detailFK {
+			parentColumn, parentDeclared = column, true
+			break
+		}
+	}
+	if !parentDeclared {
 		return fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
 	}
 	placeholder, err := placeholderAt(c.Dialect, 1)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = %s`, detail.Table, detailColumn, placeholder), parentKey); err != nil {
+	parentValue, err := bindDeclaredValue(parentColumn, parentKey)
+	if err != nil {
+		return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the parent key: " + err.Error()}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = %s`, detail.Table, parentColumn.Column, placeholder), parentValue); err != nil {
 		return fmt.Errorf("delete the stored detail set: %w", err)
 	}
 	for i, raw := range rows {
 		row, ok := raw.(map[string]any)
 		if !ok {
-			return fmt.Errorf("detail row %d is not an object; got %T", i, raw)
+			return &CollectionInputError{Code: "COLLECTION_INPUT_ROW_SHAPE", Message: fmt.Sprintf("detail row %d is not an object; got %T", i+1, raw)}
 		}
-		row[string(parentAttribute)] = parentKey
 		columns := make([]string, 0, len(detail.Columns))
 		placeholders := make([]string, 0, len(detail.Columns))
 		args := make([]any, 0, len(detail.Columns))
 		for _, column := range detail.Columns {
-			value, present := row[string(column.Attribute)]
-			if !present && column.Nullability == persistence.Required {
-				return fmt.Errorf("detail row %d lacks required attribute %s", i, column.Attribute)
-			}
-			if !present {
+			if column.Attribute == detailFK {
+				// The parent key is the adapter's, never the caller's: the row
+				// cannot name a different parent (validation refused a
+				// contradiction), so it is bound from the resolved parent.
+				columns = append(columns, column.Column)
+				placeholder, phErr := placeholderAt(c.Dialect, len(placeholders)+1)
+				if phErr != nil {
+					return fmt.Errorf("bind the detail insert: %w", phErr)
+				}
+				placeholders = append(placeholders, placeholder)
+				args = append(args, parentValue)
 				continue
+			}
+			value, present := row[string(column.Attribute)]
+			if !present {
+				// Validation proved a missing optional attribute is allowed.
+				continue
+			}
+			bound, bindErr := bindDeclaredValue(column, value)
+			if bindErr != nil {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, bindErr)}
 			}
 			columns = append(columns, column.Column)
 			placeholder, phErr := placeholderAt(c.Dialect, len(placeholders)+1)
@@ -766,15 +800,12 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 				return fmt.Errorf("bind the detail insert: %w", phErr)
 			}
 			placeholders = append(placeholders, placeholder)
-			args = append(args, value)
-		}
-		if len(columns) == 0 {
-			continue
+			args = append(args, bound)
 		}
 		statement := fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`,
 			detail.Table, strings.Join(columns, ", "), strings.Join(placeholders, ", "))
 		if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
-			return fmt.Errorf("insert detail row %d: %w", i, err)
+			return fmt.Errorf("insert detail row %d: %w", i+1, err)
 		}
 	}
 	return nil
@@ -850,4 +881,117 @@ func (c *CollectionAdapter) LookupReceipt(ctx context.Context, operationID strin
 	receipt.RequestDigest = digest
 	receipt.Outcome = outcome
 	return receipt, true, nil
+}
+
+// CollectionInputError is a refusal about the caller's detail-row input rather
+// than about the database. The Code names the rule that failed, so a caller can
+// tell "this attribute is not declared" from "this value has the wrong type".
+type CollectionInputError struct {
+	Code    string
+	Message string
+}
+
+func (e *CollectionInputError) Error() string { return e.Code + ": " + e.Message }
+
+// digestColumnOf is the canonical-view of one declared column.
+func digestColumnOf(column persistence.ColumnMapping) detaildigest.Column {
+	return detaildigest.Column{
+		Attribute: string(column.Attribute),
+		Storage:   column.Storage,
+		Precision: column.Precision,
+		Scale:     column.Scale,
+	}
+}
+
+// bindDeclaredValue converts a caller's value into the value the statement
+// binds, by way of the declaration's canonical form. A value that has no
+// canonical form for the declared storage type is refused: the caller's JSON
+// number for a decimal is exactly this case (its exact text would be lost).
+func bindDeclaredValue(column persistence.ColumnMapping, raw any) (any, error) {
+	canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw)
+	if err != nil {
+		return nil, err
+	}
+	if canonical == nil {
+		return nil, nil
+	}
+	switch column.Storage {
+	case persistence.StorageInt64:
+		parsed, parseErr := strconv.ParseInt(*canonical, 10, 64)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		return parsed, nil
+	case persistence.StorageBoolean:
+		return *canonical == "true", nil
+	default:
+		return *canonical, nil
+	}
+}
+
+// validateDetailRows checks the replacement set against the detail Data's
+// declaration. It is a pure check: it runs before the DELETE, so a refusal
+// leaves the stored set untouched. It does not fill the parent key - it only
+// refuses a row that NAMES a different parent (review B4: the silent overwrite
+// is gone).
+func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
+	declared := make(map[string]persistence.ColumnMapping, len(detail.Columns))
+	for _, column := range detail.Columns {
+		declared[string(column.Attribute)] = column
+	}
+	fkColumn, ok := declared[string(detailFK)]
+	if !ok {
+		return fmt.Errorf("the detail mapping %s has no column for the parent key %s", detail.ID, detailFK)
+	}
+	parentCanonical, err := detaildigest.CanonicalValue(digestColumnOf(fkColumn), parentKey)
+	if err != nil || parentCanonical == nil {
+		return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the parent key has no canonical form for " + string(fkColumn.Storage)}
+	}
+	for i, raw := range rows {
+		row, ok := raw.(map[string]any)
+		if !ok {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_ROW_SHAPE", Message: fmt.Sprintf("detail row %d is not an object; got %T", i+1, raw)}
+		}
+		for name := range row {
+			if _, declaredAttribute := declared[name]; !declaredAttribute {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_UNKNOWN_ATTRIBUTE",
+					Message: fmt.Sprintf("detail row %d names %s, which %s does not declare", i+1, name, detail.SemanticData)}
+			}
+		}
+		if value, present := row[string(detailFK)]; present {
+			canonical, fkErr := detaildigest.CanonicalValue(digestColumnOf(fkColumn), value)
+			if fkErr != nil {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d parent key: %v", i+1, fkErr)}
+			}
+			if canonical == nil || *canonical != *parentCanonical {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_FK_MISMATCH",
+					Message: fmt.Sprintf("detail row %d names %s = %v, but this save belongs to %v", i+1, detailFK, value, *parentCanonical)}
+			}
+		}
+		for _, column := range detail.Columns {
+			if column.Attribute == detailFK {
+				continue
+			}
+			value, present := row[string(column.Attribute)]
+			if !present {
+				if column.Nullability == persistence.Required {
+					return &CollectionInputError{Code: "COLLECTION_INPUT_REQUIRED_MISSING",
+						Message: fmt.Sprintf("detail row %d lacks required attribute %s", i+1, column.Attribute)}
+				}
+				continue
+			}
+			if value == nil {
+				if column.Nullability == persistence.Required {
+					return &CollectionInputError{Code: "COLLECTION_INPUT_NULL_REQUIRED",
+						Message: fmt.Sprintf("detail row %d states null for required attribute %s", i+1, column.Attribute)}
+				}
+				continue
+			}
+			if _, valueErr := detaildigest.CanonicalValue(digestColumnOf(column), value); valueErr != nil {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE",
+					Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, valueErr)}
+			}
+		}
+	}
+	return nil
 }
