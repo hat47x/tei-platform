@@ -1,0 +1,118 @@
+// Command tei-dsl-shell runs the read-only TEI DSL surface reference.
+//
+// It loads one or more surface files, optionally one row set, and then either
+// decides a rule or runs a script of read-only commands. It is a reference
+// entry point, not the product CLI: no workspace is resolved, no acceptance is
+// recorded, and no provider is called.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	dsl "tei/reference/tei-dsl-surface"
+)
+
+type filesFlag []string
+
+func (f *filesFlag) String() string { return strings.Join(*f, ",") }
+func (f *filesFlag) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}
+
+func main() {
+	var files filesFlag
+	flag.Var(&files, "file", "surface source to load (repeatable)")
+	rowsPath := flag.String("rows", "", "row-set JSON file")
+	decide := flag.String("decide", "", "canonical rule id to decide")
+	scriptPath := flag.String("script", "", "script file of :commands; '-' reads standard input")
+	flag.Parse()
+
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, "dsl-shell: -file is required")
+		os.Exit(2)
+	}
+
+	forms, err := readAll(files)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+		os.Exit(2)
+	}
+	ws, err := dsl.Lower(forms)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+		os.Exit(2)
+	}
+
+	sh := &dsl.Shell{Workspace: ws, Out: os.Stdout}
+	if *rowsPath != "" {
+		rows, err := dsl.LoadRowsFile(*rowsPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(2)
+		}
+		sh.Rows = rows
+	}
+
+	if *decide != "" {
+		d, err := ws.Decide(*decide, sh.Rows)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(3)
+		}
+		fmt.Printf("%s %s %s %s\n", d.Rule, d.State, d.Reason, d.Coverage)
+		switch d.State {
+		case dsl.StateSatisfied:
+			os.Exit(0)
+		case dsl.StateNotSatisfied:
+			os.Exit(1)
+		default:
+			os.Exit(2)
+		}
+	}
+
+	var script string
+	switch {
+	case *scriptPath == "" || *scriptPath == "-":
+		in, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(2)
+		}
+		script = string(in)
+	default:
+		in, err := os.ReadFile(*scriptPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(2)
+		}
+		script = string(in)
+	}
+
+	exit, err := sh.RunScript(script)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+		os.Exit(3)
+	}
+	os.Exit(int(exit))
+}
+
+func readAll(paths []string) ([]dsl.Form, error) {
+	var forms []dsl.Form
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		f, err := dsl.Read(b)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		forms = append(forms, f...)
+	}
+	return forms, nil
+}
