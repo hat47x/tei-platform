@@ -301,9 +301,9 @@ func TestGovernanceMissingVersionDoesNotEstablishCitationsOrGaps(t *testing.T) {
 			want := map[string]string{
 				"confirm-valid-to": "governance.exception.valid_to_is_stated",
 				"confirm-approver": "governance.exception.requester_differs_from_approver",
-				"decide-coverage":   "governance.exception_coverage",
-				"decide-change":     "governance.change_reverify",
-				"typo-decision":     "governance.exception_covers",
+				"decide-coverage":  "governance.exception_coverage",
+				"decide-change":    "governance.change_reverify",
+				"typo-decision":    "governance.exception_covers",
 			}
 			seen := map[string]Check{}
 			for _, check := range report.Checks {
