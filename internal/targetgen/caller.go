@@ -215,6 +215,8 @@ func readRecord(input io.Reader) (record, error) {
 		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
 		if e.Rule.LimitAttribute != "" {
 			fmt.Fprintf(&b, "readAtMost(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.LimitAttributeType, e.Rule.LimitAttribute, e.Check)
+		} else if e.Rule.FloorAttribute != "" {
+			fmt.Fprintf(&b, "readAtLeast(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.FloorAttributeType, e.Rule.FloorAttribute, e.Check)
 		} else if e.Within {
 			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
 		} else {
@@ -385,6 +387,16 @@ func readAtMost(valueAttribute, valueType, limitType, limitAttribute string, row
 }
 `)
 	}
+	if hasAtLeast(entries) {
+		b.WriteString(`
+// readAtLeast reads the value and floor using their declared types.
+func readAtLeast(valueAttribute, valueType, floorType, floorAttribute string, row record, check func(*big.Rat, *big.Rat) Result) string {
+	value, _ := row.number(valueAttribute, valueType)
+	floor, _ := row.number(floorAttribute, floorType)
+	return string(check(value, floor))
+}
+`)
+	}
 	// The within helper names a type the generated within rules declare. Only
 	// an application that lowered one can compile it, so it is written only
 	// then: a positive-only application must not refer to an absent type.
@@ -422,6 +434,15 @@ func hasAtMost(entries []callerEntry) bool {
 	return false
 }
 
+func hasAtLeast(entries []callerEntry) bool {
+	for _, entry := range entries {
+		if entry.Rule.FloorAttribute != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // hasWithin reports whether an emitted check takes a WithinReading reader.
 func hasWithin(entries []callerEntry) bool {
 	for _, entry := range entries {
@@ -438,7 +459,7 @@ func hasWithin(entries []callerEntry) bool {
 func hasInteger(entries []callerEntry) bool {
 	for _, entry := range entries {
 		if entry.Rule.AttributeType == "std.integer" || entry.Rule.HighAttributeType == "std.integer" ||
-			entry.Rule.LimitAttributeType == "std.integer" {
+			entry.Rule.LimitAttributeType == "std.integer" || entry.Rule.FloorAttributeType == "std.integer" {
 			return true
 		}
 	}
