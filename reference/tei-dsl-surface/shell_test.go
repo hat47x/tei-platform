@@ -790,6 +790,47 @@ func countOf(t *testing.T, field, prefix string) int {
 	return n
 }
 
+// The row-set summary is parsed field by field against a hand-written
+// expectation.
+func TestShellRowsSummaryMatchesIndependentExpected(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.json"))
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	if _, err := sh.Execute(":rows"); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	fields := strings.Fields(strings.TrimSpace(out.String()))
+	want := map[string]string{
+		"count=":    "3",
+		"coverage=": "complete",
+		"absent=":   "1",
+		"form=":     "array",
+	}
+	if len(fields) != 6 || fields[0] != "rows" || fields[1] != "sales.order_line" {
+		t.Fatalf("fields = %v", fields)
+	}
+	seen := map[string]bool{}
+	for _, field := range fields[2:] {
+		for prefix, value := range want {
+			if strings.HasPrefix(field, prefix) {
+				seen[prefix] = true
+				if strings.TrimPrefix(field, prefix) != value {
+					t.Fatalf("%s = %q, want %q", field, strings.TrimPrefix(field, prefix), value)
+				}
+			}
+		}
+	}
+	for prefix := range want {
+		if !seen[prefix] {
+			t.Fatalf("summary omits %s: %s", prefix, out.String())
+		}
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
