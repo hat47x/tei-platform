@@ -562,7 +562,9 @@ func checkValueKind(want semantic.OperatorInput, v TypedValue, name string) *Dia
 			}
 			return nil
 		}
-	case semantic.OperatorInputAny:
+	case semantic.OperatorInputAny, semantic.OperatorInputPresence:
+		// A presence input asks whether a row holds a value, not which value
+		// it holds: the reading's state, not its kind, is the answer.
 		return nil
 	default:
 		bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("input %s has an input kind this reference cannot check: %q", name, want)}
