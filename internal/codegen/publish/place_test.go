@@ -298,3 +298,30 @@ func TestPlaceRefusesASymlinkedHostDirectory(t *testing.T) {
 		t.Fatalf("the placement wrote through a destination link: %v", statErr)
 	}
 }
+
+// Publish keeps its existing behaviour: a caller may name an output directory
+// through a symbolic link. The physical checks belong to a placement, which
+// writes into a Host's own directory.
+func TestPublishStillAcceptsASymlinkedOutputDirectory(t *testing.T) {
+	parent := t.TempDir()
+	real := filepath.Join(parent, "real")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "linked")
+	makeSymlink(t, link, real)
+	gen := generation(t, map[string]string{"app.go": "package generated\n"}, "sales.order_line.quantity_positive")
+	outcome, err := publish.Publish(link, gen)
+	if err != nil {
+		t.Fatalf("publish through a symbolic output directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(real, "app.go")); err != nil {
+		t.Fatalf("the publish wrote no member through the link: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(real, publish.ManifestName)); err != nil {
+		t.Fatalf("the publish wrote no manifest through the link: %v", err)
+	}
+	if outcome.ManifestDigest == "" {
+		t.Fatal("the publish reported no manifest digest")
+	}
+}
