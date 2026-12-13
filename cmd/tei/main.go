@@ -85,6 +85,20 @@ func main() {
 		fmt.Fprint(os.Stdout, entryHelpText())
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "help" {
+		// P0-2: `tei help <namespace>` lists the command words of one logical
+		// namespace. `tei help` itself stays the entry help above; `help` is not
+		// a dispatched command word, so it is answered before unknown-command
+		// rejection.
+		code, err := runNamespaceHelpCommand(os.Args[2], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
 		flag.Usage()
 		os.Exit(2)

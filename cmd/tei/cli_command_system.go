@@ -746,3 +746,83 @@ func commandCatalogHelpText() string {
 func completionHelpText() string {
 	return "usage: tei completion <bash|zsh|fish|powershell>\n\tprint a completion script generated from `tei command-catalog`; the words\n\tmatch the commands this binary dispatches. No other arguments\n"
 }
+
+// namespaceID returns the declared namespace with the given id.
+func namespaceID(id string) (cliNamespace, bool) {
+	for _, namespace := range cliCommandNamespaces {
+		if namespace.ID == id {
+			return namespace, true
+		}
+	}
+	return cliNamespace{}, false
+}
+
+// namespaceIDs returns the declared namespace ids, sorted. The order is the
+// suggestion order for an unknown name and the index `tei help` points at.
+func namespaceIDs() []string {
+	ids := make([]string, 0, len(cliCommandNamespaces))
+	for _, namespace := range cliCommandNamespaces {
+		ids = append(ids, namespace.ID)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// namespaceHelpText lists the commands of one namespace from the catalogue.
+// The namespace is a logical grouping, not an argv path: every listed command
+// is still invoked with its flat name, which the listing shows in full.
+func namespaceHelpText(namespace cliNamespace) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "usage: tei help %s\n", namespace.ID)
+	fmt.Fprintf(&out, "namespace: %s — %s\n\n", namespace.ID, namespace.Summary)
+	out.WriteString("  command (verb; advertised; output contract)\n")
+	commands := commandSystemCatalog().Commands
+	for _, entry := range commands {
+		if entry.Namespace != namespace.ID {
+			continue
+		}
+		line := "  " + entry.Name
+		if entry.Verb != "" {
+			line += " (" + entry.Verb
+		} else {
+			line += " (-"
+		}
+		if entry.Object != "" && entry.Object != entry.Verb {
+			line += " on " + entry.Object
+		}
+		if entry.Advertised {
+			line += "; read-only discovery"
+		} else {
+			line += "; not in read-only discovery"
+		}
+		if entry.SchemaVersion != "" {
+			line += "; " + entry.SchemaVersion
+		}
+		line += ")"
+		if len(entry.Subcommands) > 0 {
+			var names []string
+			for _, sub := range entry.Subcommands {
+				names = append(names, sub.Name)
+			}
+			line += " subcommands: " + strings.Join(names, "|")
+		}
+		out.WriteString(line + "\n")
+	}
+	out.WriteString("\nrun `tei <command> -h` for one command's flags; `tei command-catalog` has the JSON.\n")
+	return out.String()
+}
+
+// runNamespaceHelpCommand implements `tei help <namespace>`. An unknown
+// namespace is a caller error (exit 2) that names the closed set, not an empty
+// listing.
+func runNamespaceHelpCommand(id string, out io.Writer, errOut io.Writer) (int, error) {
+	namespace, ok := namespaceID(id)
+	if !ok {
+		fmt.Fprintf(errOut, "unknown namespace %q; namespaces: %s\n", id, strings.Join(namespaceIDs(), "|"))
+		return 2, nil
+	}
+	if _, err := io.WriteString(out, namespaceHelpText(namespace)); err != nil {
+		return 2, err
+	}
+	return 0, nil
+}
