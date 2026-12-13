@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,12 @@ type macroDef struct {
 	template []Form
 	form     Form
 }
+
+// expandMacros expands structural macros until no macro call remains. A
+// template may invoke another macro; expansion continues like a rewrite system,
+// with every generated node keeping the first call site's span. A cycle does
+// not expand forever: after maxMacroRounds the remaining calls are refused.
+const maxMacroRounds = 32
 
 func expandMacros(forms []Form) ([]Form, []Diagnostic) {
 	defs := map[string]macroDef{}
@@ -42,6 +49,55 @@ func expandMacros(forms []Form) ([]Form, []Diagnostic) {
 		return nil, diags
 	}
 
+	work := forms
+	for round := 0; round < maxMacroRounds; round++ {
+		out, roundDiags := expandOnce(work, defs)
+		if len(roundDiags) > 0 {
+			return nil, roundDiags
+		}
+		work = out
+		if !callsMacro(work, defs) {
+			return work, nil
+		}
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, f := range work {
+		head, _ := f.Head()
+		if _, isMacro := defs[head]; isMacro && !seen[head] {
+			seen[head] = true
+			names = append(names, head)
+		}
+	}
+	return nil, []Diagnostic{{Code: "E_MACRO_RECURSION", Message: "macros still expand after " + strconv.Itoa(maxMacroRounds) + " rounds: " + strings.Join(names, ", ") + "; a macro template cannot call itself, directly or through another macro"}}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var digits []byte
+	for n > 0 {
+		digits = append([]byte{byte('0' + n%10)}, digits...)
+		n /= 10
+	}
+	return string(digits)
+}
+
+func callsMacro(forms []Form, defs map[string]macroDef) bool {
+	for _, f := range forms {
+		head, _ := f.Head()
+		if _, ok := defs[head]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// expandOnce expands every macro call one step. Macro declarations are dropped;
+// a call to a macro defined by another source expands the same way.
+func expandOnce(forms []Form, defs map[string]macroDef) ([]Form, []Diagnostic) {
+	var diags []Diagnostic
 	var out []Form
 	for _, f := range forms {
 		head, ok := f.Head()
