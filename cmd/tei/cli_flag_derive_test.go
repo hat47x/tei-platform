@@ -3,8 +3,53 @@ package main
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
+
+// TestEmptyStringGuardsAreDeclaredFlags checks the C5 migration of the runtime
+// empty-string guard: every guarded flag belongs to the command's declared
+// accepted flags, and the derived map still guards the flags a caller relies on
+// (a closed value set, an exact selector, a fingerprint).
+func TestEmptyStringGuardsAreDeclaredFlags(t *testing.T) {
+	records := map[string]cliCommandRecord{}
+	for _, record := range commandCatalog().Commands {
+		records[record.Name] = record
+	}
+	guarded := 0
+	for _, declaration := range declaredCommandDecls() {
+		for _, guard := range declaration.EmptyStringGuards {
+			flag := strings.TrimPrefix(guard, "-")
+			record, ok := records[declaration.Name]
+			if !ok {
+				t.Errorf("%s declares an empty-string guard but is not advertised", declaration.Name)
+				continue
+			}
+			if !sliceContainsString(record.RequiredFlags, flag) && !sliceContainsString(record.OptionalFlags, flag) {
+				t.Errorf("%s guards -%s as non-empty but does not accept it", declaration.Name, flag)
+			}
+			if !emptyStringGuardedFlags[declaration.Name][flag] {
+				t.Errorf("%s -%s is declared guarded but the derived map does not guard it", declaration.Name, flag)
+			}
+			guarded++
+		}
+	}
+	if guarded == 0 {
+		t.Fatal("no empty-string guards were compared; the check would be vacuous")
+	}
+	for command, want := range map[string][]string{
+		"trace":    {"mode", "direction", "expected-fingerprint", "scope", "subject-kind", "subject-id"},
+		"inspect":  {"subject-kind", "subject-id", "expected-fingerprint"},
+		"graph":    {"figure", "graph-op", "direction", "subject-kind", "subject-id"},
+		"validate": {},
+	} {
+		for _, flag := range want {
+			if !emptyStringGuardedFlags[command][flag] {
+				t.Errorf("%s no longer guards -%s", command, flag)
+			}
+		}
+	}
+}
 
 // TestHandWrittenFlagAllowlistMatchesTheDeclaredFlags is the C5 direction
 // check: for commands that parse the shared FlagSet, the hand-written allowlist
