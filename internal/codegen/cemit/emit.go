@@ -110,7 +110,7 @@ func (o Output) File(path string) []byte { return (goemit.Output{Files: o.Files}
 func (o Output) Manifest() record.Manifest {
 	files := make([]record.FileContent, len(o.Files))
 	for i, file := range o.Files {
-		files[i] = record.FileContent(file)
+		files[i] = record.FileContent{Path: file.Path, Content: file.Content}
 	}
 	return record.NewManifest("", files, Writer, "")
 }
@@ -281,6 +281,9 @@ func Emit(input Input) Output {
 		names[stem] = v.ID
 		b := compiledRule{Binding: Binding{Element: v.ID, Check: stem + "_check", File: basename + ".c", ValueAttr: v.Attribute}}
 		switch {
+		case v.HasConditionalInput():
+			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses conditional operator inputs, which C generation does not support", v.ID)
+			continue
 		case v.Kind == semantic.ValidationPositive:
 			b.Kind, b.Decision = "positive", stem+"_decision"
 			if !canonical(v.Attribute) || v.Relation != "" || rule.Within != nil {

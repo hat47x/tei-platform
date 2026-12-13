@@ -1,8 +1,10 @@
 package syntax_test
 
 import (
+	"encoding/json"
 	"errors"
 	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -179,9 +181,29 @@ func ruleValidatorWorld(validations ...semantic.Validation) ir.World {
 // M-03/M-04/M-05/M-08: the existing validator decides, and the codes are the
 // existing ones rather than a parallel vocabulary.
 func TestRuleValidationReachesTheExistingValidator(t *testing.T) {
-	check := func(t *testing.T, src string, wantCode string) {
+	const positive = "namespace sales\nrule sales.order_line.quantity_positive:\n  sales.order_line.quantity is positive\n"
+	const unique = "namespace sales\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.lines\n"
+	const legacyPositive = "namespace sales\nvalidation sales.order_line.quantity_positive positive {\n    attribute sales.order_line.quantity\n}\n"
+
+	validateSource := func(t *testing.T, src string) []validation.Diagnostic {
 		t.Helper()
-		diagnostics := validation.Validate(ruleValidatorWorld(mustRuleNamespace(t, src).Validations...))
+		return validation.Validate(ruleValidatorWorld(mustRuleNamespace(t, src).Validations...))
+	}
+	validateDuplicate := func(t *testing.T) []validation.Diagnostic {
+		t.Helper()
+		legacy, err := syntax.NewParser(legacyPositive).ParseSemanticFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		current := mustRuleNamespace(t, positive)
+		if len(legacy.Validations) != 1 || len(current.Validations) != 1 ||
+			!sameValidation(legacy.Validations[0], current.Validations[0]) {
+			t.Fatal("the two authored declarations must resolve to the same rule")
+		}
+		return validation.Validate(ruleValidatorWorld(append(legacy.Validations, current.Validations...)...))
+	}
+	check := func(t *testing.T, diagnostics []validation.Diagnostic, wantCode string) {
+		t.Helper()
 		if wantCode == "" {
 			for _, d := range diagnostics {
 				if d.Severity == validation.Error {
@@ -191,47 +213,89 @@ func TestRuleValidationReachesTheExistingValidator(t *testing.T) {
 			return
 		}
 		for _, d := range diagnostics {
-			if d.Code == wantCode {
+			if d.Code == wantCode && d.Severity == validation.Error {
 				return
 			}
 		}
-		t.Fatalf("missing %s in %v", wantCode, diagnostics)
+		t.Fatalf("missing error %s in %v", wantCode, diagnostics)
 	}
 
-	t.Run("EX-15 clean model across both grammars has no error", func(t *testing.T) {
-		check(t, ruleAuthoringBoth, "")
-	})
-	t.Run("EX-11 positive on an identifier type", func(t *testing.T) {
-		check(t, "namespace sales\nrule sales.order_line.quantity_positive:\n  sales.order.order_id is positive\n",
-			"SEMANTIC_VALIDATION_POSITIVE_REQUIRES_NUMERIC_ATTRIBUTE")
-	})
-	t.Run("EX-10 unique over a one relation", func(t *testing.T) {
-		check(t, "namespace sales\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.customer\n",
-			"SEMANTIC_VALIDATION_RELATION_NOT_MANY")
-	})
-	t.Run("EX-10b unique over an unknown relation", func(t *testing.T) {
-		check(t, "namespace sales\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.nope\n",
-			"UNKNOWN_SEMANTIC_VALIDATION_RELATION")
-	})
-	t.Run("N-02 unknown attribute", func(t *testing.T) {
-		check(t, "namespace sales\nrule sales.order_line.quantity_positive:\n  sales.order_line.quantity2 is positive\n",
-			"UNKNOWN_SEMANTIC_VALIDATION_ATTRIBUTE")
-	})
-	t.Run("EX-12 duplicate id across both grammars", func(t *testing.T) {
-		existing := semantic.Validation{
-			ID: "sales.order_line.quantity_positive", Symbol: "quantity_positive",
-			Kind: semantic.ValidationPositive, Attribute: "sales.order_line.quantity",
-		}
-		ns := mustRuleNamespace(t, "namespace sales\nrule sales.order_line.quantity_positive:\n  sales.order_line.quantity is positive\n")
-		w := ruleValidatorWorld(existing)
-		w.Semantics[1].Validations = append(w.Semantics[1].Validations, ns.Validations...)
-		diagnostics := validation.Validate(w)
-		for _, d := range diagnostics {
-			if d.Code == "DUPLICATE_SEMANTIC_VALIDATION" {
-				return
+	// The input descriptors are authored fixture labels, not executable
+	// syntax. Pin the mapping to existing sources explicitly; do not guess
+	// a source for an edited descriptor. Expected codes come from the JSON.
+	type diagnosticCase struct {
+		group     string
+		input     string
+		broken    string
+		repaired  string
+		duplicate bool
+	}
+	cases := map[string]diagnosticCase{
+		"EX-10": {"static diagnostics", `{"relation":"sales.order.customer (cardinality one)"}`, strings.Replace(unique, "sales.order.lines\n", "sales.order.customer\n", 1), unique, false},
+		"EX-11": {"static diagnostics", `{"attribute":"sales.order.order_id (std.identifier)","predicate":"positive"}`, strings.Replace(positive, "sales.order_line.quantity is", "sales.order.order_id is", 1), positive, false},
+		"EX-12": {"static diagnostics", `{"duplicate":"same validation id in both grammars"}`, "", positive, true},
+		"EX-16": {"static diagnostics", `{"same id in old and new grammar":true}`, "", positive, true},
+		"N-02":  {"negative references and presence", `{"attribute":"undeclared"}`, strings.Replace(positive, "sales.order_line.quantity is", "sales.order_line.quantity2 is", 1), positive, false},
+		"N-06":  {"negative references and presence", `{"scope":"one relation"}`, strings.Replace(unique, "sales.order.lines\n", "sales.order.customer\n", 1), unique, false},
+		"N-08":  {"negative references and presence", `{"attribute":"identifier type","predicate":"positive"}`, strings.Replace(positive, "sales.order_line.quantity is", "sales.order.order_id is", 1), positive, false},
+	}
+	fixture := loadRuleExpectedFixture(t)
+	seen := make(map[string]bool)
+	for _, group := range fixture.CaseGroups {
+		for _, c := range group.Cases {
+			tc, selected := cases[c.ID]
+			if !selected {
+				continue // Other case groups have separate acceptance obligations.
 			}
+			if group.Group != tc.group || seen[c.ID] {
+				t.Fatalf("unexpected group or duplicate selected case %s", c.ID)
+			}
+			seen[c.ID] = true
+			t.Run(c.ID, func(t *testing.T) {
+				status, err := c.implementationStatus()
+				if err != nil || status != "" {
+					t.Fatalf("selected case status=%q, error=%v", status, err)
+				}
+				var gotInput, wantInput map[string]any
+				if err := json.Unmarshal(c.Input, &gotInput); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal([]byte(tc.input), &wantInput); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(gotInput, wantInput) {
+					t.Fatalf("fixture input=%v, source adapter expects %v", gotInput, wantInput)
+				}
+				var expected struct {
+					Code string `json:"code"`
+				}
+				if err := json.Unmarshal(c.Expected, &expected); err != nil || expected.Code == "" {
+					t.Fatalf("missing or invalid independent diagnostic code: %v", err)
+				}
+				if tc.duplicate {
+					check(t, validateDuplicate(t), expected.Code)
+				} else {
+					if tc.broken == tc.repaired {
+						t.Fatal("negative and repaired source must differ")
+					}
+					check(t, validateSource(t, tc.broken), expected.Code)
+				}
+				check(t, validateSource(t, tc.repaired), "")
+			})
 		}
-		t.Fatalf("the two grammars produced one identity silently: %v", diagnostics)
+	}
+	for id := range cases {
+		if !seen[id] {
+			t.Errorf("missing selected independent diagnostic case %s", id)
+		}
+	}
+
+	t.Run("clean model", func(t *testing.T) {
+		check(t, validateSource(t, ruleAuthoringBoth), "")
+	})
+	t.Run("unknown relation (additional regression)", func(t *testing.T) {
+		check(t, validateSource(t, strings.Replace(unique, "sales.order.lines\n", "sales.order.nope\n", 1)),
+			"UNKNOWN_SEMANTIC_VALIDATION_RELATION")
 	})
 }
 

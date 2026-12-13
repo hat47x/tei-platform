@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 
@@ -149,6 +148,11 @@ const (
 	// InexpressibleReasonAttributeDiff: attribute-level changes have no
 	// operation (there is no add/change-attribute operation).
 	InexpressibleReasonAttributeDiff = "attribute-changes-have-no-operation"
+	// InexpressibleReasonNumberTypeUnresolved: a number without an established
+	// type correspondence cannot be guessed as integer or decimal (#8277).
+	InexpressibleReasonNumberTypeUnresolved = "number-type-has-no-established-correspondence"
+	// InexpressibleReasonAuthorityNoOperation: add-data cannot carry authority limits.
+	InexpressibleReasonAuthorityNoOperation = "authority-limits-have-no-operation"
 	// InexpressibleReasonNoPlacement: an added data has no declared placement.
 	InexpressibleReasonNoPlacement = "added-data-has-no-declared-placement"
 )
@@ -302,6 +306,9 @@ func mapAddedData(decl ResolutionDeclaration, resolved threeelement.ThreeElement
 		element.Table != "" || element.Description != "" {
 		return Operation{}, InexpressibleReasonStructureNoOperation
 	}
+	if len(element.AuthorityLimits) > 0 {
+		return Operation{}, InexpressibleReasonAuthorityNoOperation
+	}
 	placement, declared := decl.Placements[element.ID]
 	if !declared || strings.TrimSpace(placement) == "" {
 		return Operation{}, InexpressibleReasonNoPlacement
@@ -309,10 +316,21 @@ func mapAddedData(decl ResolutionDeclaration, resolved threeelement.ThreeElement
 	spec := DataSpec{Namespace: decl.Namespace, ID: element.ID, Symbol: element.Name}
 	for _, attr := range element.Attributes {
 		attrSegment, err := segmentOf(attr.Name)
-		if err != nil || attr.Type == "" || attr.ID != element.ID+"."+attrSegment {
+		// Match the whitespace handling of the acceptance boundary's
+		// canonical ID parser before deciding whether a type is expressible.
+		attributeType := strings.TrimSpace(attr.Type)
+		if err != nil || attributeType == "" || attr.ID != element.ID+"."+attrSegment {
 			return Operation{}, InexpressibleReasonAttributeNotCanonical
 		}
-		spec.Attributes = append(spec.Attributes, AttributeSpec{ID: attr.ID, Symbol: attr.Name, Type: attr.Type})
+		if attributeType == "number" || attributeType == "std.number" {
+			return Operation{}, InexpressibleReasonNumberTypeUnresolved
+		}
+		// The current operation has no representation for these declarations.
+		// Do not infer a business key, storage column or Required from them.
+		if attr.Key || attr.Column != "" || attr.Nullable {
+			return Operation{}, InexpressibleReasonAttributeDiff
+		}
+		spec.Attributes = append(spec.Attributes, AttributeSpec{ID: attr.ID, Symbol: attr.Name, Type: attributeType})
 	}
 	if len(spec.Attributes) == 0 {
 		return Operation{}, InexpressibleReasonAttributeNotCanonical
@@ -374,27 +392,15 @@ func findData(model threeelement.ThreeElementModel, id string) (threeelement.Dat
 	return model.DataElements[found], true
 }
 
-// sameDataShape compares structural declarations other than the display name.
-// AuthorityLimits are observational metadata, not part of ModelFingerprint.
+// sameDataShape compares all declarations other than the display name.
+// Optional slices use the same JSON equivalence as the model comparison.
+// AuthorityLimits participates here even though the structural fingerprint
+// excludes it: a set-symbol operation cannot carry a changed authority limit.
 func sameDataShape(a, b threeelement.DataElement) bool {
-	if a.ID != b.ID || a.Description != b.Description || len(a.Attributes) != len(b.Attributes) ||
-		len(a.Relations) != len(b.Relations) || len(a.CompositeKey) != len(b.CompositeKey) ||
-		a.Table != b.Table || len(a.UniqueConstraints) != len(b.UniqueConstraints) ||
-		len(a.ForeignKeys) != len(b.ForeignKeys) {
-		return false
-	}
-	for i := range a.Attributes {
-		if a.Attributes[i] != b.Attributes[i] {
-			return false
-		}
-	}
-	// Comparing counts alone loses changes to the members of a key or the
-	// referenced attributes of a foreign key. Empty and omitted constraint
-	// lists have the same structural representation.
-	return reflect.DeepEqual(a.Relations, b.Relations) &&
-		(len(a.CompositeKey) == 0 || reflect.DeepEqual(a.CompositeKey, b.CompositeKey)) &&
-		(len(a.UniqueConstraints) == 0 || reflect.DeepEqual(a.UniqueConstraints, b.UniqueConstraints)) &&
-		(len(a.ForeignKeys) == 0 || reflect.DeepEqual(a.ForeignKeys, b.ForeignKeys))
+	a.Name, b.Name = "", ""
+	left, leftErr := json.Marshal(a)
+	right, rightErr := json.Marshal(b)
+	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }
 
 func buildResolutionArtifact(
