@@ -305,7 +305,7 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 `ValidateRows(w, rows)` は呼び出し側が渡した行集合を宣言に照らして検査する。
 
-- 行集合のdata IDが未宣言 → `E_ROW_DATA`。
+- 行集合のdata IDが未宣言 → `E_ROW_DATA`。coverageがcomplete/partial以外 → `E_ROWS_COVERAGE`。
 - 行の属性IDがそのDataに無い → `E_ROW_ATTRIBUTE`。
 - 値の型が属性の宣言と違う → `E_ROW_TYPE`（dateはtextとして届いてもよい、
   `std.any`は書き方が型を決めるため任意。ただし**未知のValueKind**は拒否）。
