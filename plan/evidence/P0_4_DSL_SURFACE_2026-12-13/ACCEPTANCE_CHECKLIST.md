@@ -45,9 +45,9 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. 演算子inputの型語彙の網羅Expected（`E_OPERATOR_INPUT_TYPE`は実装済み）。
-2. CSVの型付きセル（number列の`true`）拒否の独立Expected追加。
-3. `:show operators`のof each row位置の表示（入力ごと）。
+1. `:show operators`のof each row位置の表示（入力ごと）。
+2. CSVのtruth列にnumberを書いた場合の拒否Expected。
+3. 行集合JSONの未知Kind拒否Expected（合成値）。
 
 ## 何を主張しないか
 
