@@ -63,37 +63,37 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		t.Fatalf("receipt table name: %v", err)
 	}
 	for _, statement := range []string{
-		`drop table if exists public.xtea_a5_order_lines cascade`,
-		`drop table if exists public.xtea_a5_orders cascade`,
+		`drop table if exists public.xtea_order_lines cascade`,
+		`drop table if exists public.xtea_orders cascade`,
 		`drop table if exists public.xtea_a5_receipts cascade`,
 		`drop table if exists public.xtea_a5_writes cascade`,
-		`create table public.xtea_a5_orders (order_id bigint primary key, status varchar(32) not null, order_date date not null)`,
-		`create table public.xtea_a5_order_lines (order_line_id bigint primary key, order_id bigint not null, quantity numeric not null, amount numeric)`,
+		`create table public.xtea_orders (order_id bigint primary key, status varchar(32) not null, order_date date not null)`,
+		`create table public.xtea_order_lines (order_line_id bigint primary key, order_id bigint not null, quantity numeric not null, amount numeric)`,
 		receipts.DDL(),
 		`create table public.xtea_a5_writes (id int primary key, inserts int not null, updates int not null)`,
 		`insert into public.xtea_a5_writes values (1, 0, 0)`,
 		`create function public.xtea_a5_count_insert() returns trigger language plpgsql as $$ begin update public.xtea_a5_writes set inserts = inserts + 1 where id = 1; return new; end $$`,
-		`create trigger xtea_a5_insert after insert on public.xtea_a5_order_lines for each row execute function public.xtea_a5_count_insert()`,
+		`create trigger xtea_a5_insert after insert on public.xtea_order_lines for each row execute function public.xtea_a5_count_insert()`,
 		`create function public.xtea_a5_count_update() returns trigger language plpgsql as $$ begin update public.xtea_a5_writes set updates = updates + 1 where id = 1; return new; end $$`,
-		`create trigger xtea_a5_update after update on public.xtea_a5_order_lines for each row execute function public.xtea_a5_count_update()`,
-		`insert into public.xtea_a5_orders values (9101, 'open', '2026-12-10')`,
-		`insert into public.xtea_a5_orders values (9102, 'open', '2026-12-10')`,
-		`insert into public.xtea_a5_orders values (9201, 'open', '2026-12-10')`,
-		`insert into public.xtea_a5_orders values (9202, 'open', '2026-12-10')`,
-		`insert into public.xtea_a5_orders values (9401, 'open', '2026-12-10')`,
-		`insert into public.xtea_a5_orders values (9501, 'open', '2026-12-10')`,
-		`insert into public.xtea_a5_orders values (9701, 'open', '2026-12-10')`,
-		`insert into public.xtea_a5_order_lines values (7701, 9701, 1, NULL)`,
-		`insert into public.xtea_a5_orders values (9601, 'open', '2026-12-10')`,
-		`create table public.xtea_a5_grandchild (id bigint primary key, order_line_id bigint references public.xtea_a5_order_lines(order_line_id) on delete cascade)`,
-		`create table public.xtea_a5_restrict (id bigint primary key, order_line_id bigint references public.xtea_a5_order_lines(order_line_id) on delete restrict)`,
-		`insert into public.xtea_a5_order_lines values (7501, 9501, 1, 1)`,
-		`insert into public.xtea_a5_order_lines values (7502, 9501, 2, 2)`,
-		`insert into public.xtea_a5_order_lines values (7503, 9501, 3, 3)`,
+		`create trigger xtea_a5_update after update on public.xtea_order_lines for each row execute function public.xtea_a5_count_update()`,
+		`insert into public.xtea_orders values (9101, 'open', '2026-12-10')`,
+		`insert into public.xtea_orders values (9102, 'open', '2026-12-10')`,
+		`insert into public.xtea_orders values (9201, 'open', '2026-12-10')`,
+		`insert into public.xtea_orders values (9202, 'open', '2026-12-10')`,
+		`insert into public.xtea_orders values (9401, 'open', '2026-12-10')`,
+		`insert into public.xtea_orders values (9501, 'open', '2026-12-10')`,
+		`insert into public.xtea_orders values (9701, 'open', '2026-12-10')`,
+		`insert into public.xtea_order_lines values (7701, 9701, 1, NULL)`,
+		`insert into public.xtea_orders values (9601, 'open', '2026-12-10')`,
+		`create table public.xtea_a5_grandchild (id bigint primary key, order_line_id bigint references public.xtea_order_lines(order_line_id) on delete cascade)`,
+		`create table public.xtea_a5_restrict (id bigint primary key, order_line_id bigint references public.xtea_order_lines(order_line_id) on delete restrict)`,
+		`insert into public.xtea_order_lines values (7501, 9501, 1, 1)`,
+		`insert into public.xtea_order_lines values (7502, 9501, 2, 2)`,
+		`insert into public.xtea_order_lines values (7503, 9501, 3, 3)`,
 		`insert into public.xtea_a5_grandchild values (1, 7501)`,
-		`insert into public.xtea_a5_order_lines values (7601, 9601, 1, 1)`,
-		`insert into public.xtea_a5_order_lines values (7602, 9601, 2, 2)`,
-		`insert into public.xtea_a5_order_lines values (7603, 9601, 3, 3)`,
+		`insert into public.xtea_order_lines values (7601, 9601, 1, 1)`,
+		`insert into public.xtea_order_lines values (7602, 9601, 2, 2)`,
+		`insert into public.xtea_order_lines values (7603, 9601, 3, 3)`,
 		`insert into public.xtea_a5_restrict values (1, 7603)`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
@@ -104,8 +104,8 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		for _, statement := range []string{
 			`drop table if exists public.xtea_a5_grandchild cascade`,
 			`drop table if exists public.xtea_a5_restrict cascade`,
-			`drop table if exists public.xtea_a5_order_lines cascade`,
-			`drop table if exists public.xtea_a5_orders cascade`,
+			`drop table if exists public.xtea_order_lines cascade`,
+			`drop table if exists public.xtea_orders cascade`,
 			`drop table if exists public.xtea_a5_receipts cascade`,
 			`drop table if exists public.xtea_a5_writes cascade`,
 			`drop function if exists public.xtea_a5_count_insert() cascade`,
@@ -196,7 +196,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	linesOf := func(parent int64) int {
 		t.Helper()
 		var count int
-		if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_order_lines where order_id = $1`, parent).Scan(&count); err != nil {
+		if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_id = $1`, parent).Scan(&count); err != nil {
 			t.Fatalf("read lines of %d: %v", parent, err)
 		}
 		return count
@@ -428,7 +428,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		{7502, "2"},
 	} {
 		var quantity string
-		if err := reader.QueryRowContext(ctx, `select quantity::text from public.xtea_a5_order_lines where order_line_id = $1`, changed.lineID).Scan(&quantity); err != nil {
+		if err := reader.QueryRowContext(ctx, `select quantity::text from public.xtea_order_lines where order_line_id = $1`, changed.lineID).Scan(&quantity); err != nil {
 			t.Fatalf("read line %d: %v", changed.lineID, err)
 		}
 		if quantity != changed.quantity {
@@ -436,11 +436,11 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 		}
 	}
 	var gone int
-	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_order_lines where order_line_id = 7503`).Scan(&gone); err != nil || gone != 0 {
+	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_line_id = 7503`).Scan(&gone); err != nil || gone != 0 {
 		t.Fatalf("C (7503) survived the replacement: count=%d err=%v", gone, err)
 	}
 	var added int
-	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_a5_order_lines where order_line_id = 7504`).Scan(&added); err != nil || added != 1 {
+	if err := reader.QueryRowContext(ctx, `select count(*) from public.xtea_order_lines where order_line_id = 7504`).Scan(&added); err != nil || added != 1 {
 		t.Fatalf("D (7504) is absent after the replacement: count=%d err=%v", added, err)
 	}
 	var grandchild int
@@ -577,7 +577,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	}
 	var quantity string
 	var amount sql.NullString
-	if err := reader.QueryRowContext(ctx, `select quantity::text, amount::text from public.xtea_a5_order_lines where order_line_id = 7701`).Scan(&quantity, &amount); err != nil {
+	if err := reader.QueryRowContext(ctx, `select quantity::text, amount::text from public.xtea_order_lines where order_line_id = 7701`).Scan(&quantity, &amount); err != nil {
 		t.Fatalf("read the unchanged row: %v", err)
 	}
 	if quantity != "1" || amount.Valid {
