@@ -161,6 +161,9 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if err := validateDetailRows(detailMapping, detailFK, parentKey, rows); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 
 	words := c.OutcomeWords.withDefaults()
 	declaration, updatedWord, conflictWord, err := c.outcomeWords(declaration, words)
@@ -672,6 +675,107 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		return "", fmt.Errorf("read the detail rows: %w", err)
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// validateDetailRows refuses the replacement before any write. The caller's
+// map is a transport form, not an unchecked bag: an undeclared attribute is
+// refused rather than ignored, a parent foreign key that disagrees with the
+// parent this save was addressed to is refused rather than silently overwritten,
+// a missing required value is named, and a non-null value must fit the storage
+// the mapping declares (#8363). A declared Optional attribute may be absent or
+// null.
+func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
+	declared := make(map[string]persistence.ColumnMapping, len(detail.Columns))
+	for _, column := range detail.Columns {
+		declared[string(column.Attribute)] = column
+	}
+	for index, raw := range rows {
+		row, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("detail row %d is not an object; got %T", index, raw)
+		}
+		for attribute, value := range row {
+			column, ok := declared[attribute]
+			if !ok {
+				return fmt.Errorf("detail row %d carries attribute %q, which the detail mapping %s does not declare", index, attribute, detail.ID)
+			}
+			if attribute == string(detailFK) && value != nil && !sameKeyValue(value, parentKey) {
+				return fmt.Errorf("detail row %d states the parent key %s=%v, but this save addresses parent %v; a mismatched key is not overwritten", index, detailFK, value, parentKey)
+			}
+			if value == nil {
+				if column.Nullability == persistence.Required {
+					return fmt.Errorf("detail row %d gives a null %s, which the mapping declares required", index, attribute)
+				}
+				continue
+			}
+			if err := valueFitsStorage(attribute, value, column.Storage); err != nil {
+				return fmt.Errorf("detail row %d: %w", index, err)
+			}
+		}
+		for attribute, column := range declared {
+			if column.Nullability != persistence.Required || attribute == string(detailFK) {
+				continue
+			}
+			if _, present := row[attribute]; !present {
+				return fmt.Errorf("detail row %d lacks required attribute %s, which the mapping declares required", index, attribute)
+			}
+		}
+	}
+	return nil
+}
+
+func sameKeyValue(left, right any) bool {
+	if left == right {
+		return true
+	}
+	switch typed := left.(type) {
+	case int64:
+		switch other := right.(type) {
+		case int:
+			return other == int(typed)
+		}
+	case int:
+		switch other := right.(type) {
+		case int64:
+			return int64(typed) == other
+		}
+	}
+	return false
+}
+
+func valueFitsStorage(attribute string, value any, storage persistence.StorageType) error {
+	accepts := func(ok bool) error {
+		if ok {
+			return nil
+		}
+		return fmt.Errorf("attribute %s carries a %T value, which the mapping declares as storage %s", attribute, value, storage)
+	}
+	switch storage {
+	case persistence.StorageInt64:
+		switch typed := value.(type) {
+		case int64, int:
+			return nil
+		case float64:
+			if typed == float64(int64(typed)) {
+				return nil
+			}
+		}
+		return accepts(false)
+	case persistence.StorageVarchar:
+		_, ok := value.(string)
+		return accepts(ok)
+	case persistence.StorageBoolean:
+		_, ok := value.(bool)
+		return accepts(ok)
+	case persistence.StorageDate, persistence.StorageDateTimeTZ, persistence.StorageDecimal:
+		switch value.(type) {
+		case string, int64, int:
+			return nil
+		}
+		return accepts(false)
+	default:
+		return fmt.Errorf("attribute %s uses storage %q, which this adapter does not know how to validate", attribute, storage)
+	}
 }
 
 // replaceDetailSet deletes the stored detail rows and inserts the caller's
