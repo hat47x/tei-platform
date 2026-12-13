@@ -322,7 +322,7 @@ func (s *Shell) rows(fields []string) (ShellExit, error) {
 					}
 				}
 			}
-			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d\n", id, len(set.Rows), set.Coverage, absent)
+			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d form=%s\n", id, len(set.Rows), set.Coverage, absent, set.Form)
 		}
 		return ShellOK, nil
 	case 2:
@@ -389,7 +389,7 @@ func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
 		s.Rows = Rows{}
 	}
 	s.Rows[fields[1]] = set
-	fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s\n", fields[1], len(set.Rows), set.Coverage)
+	fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s form=%s\n", fields[1], len(set.Rows), set.Coverage, set.Form)
 	return ShellOK, nil
 }
 
