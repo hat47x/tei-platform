@@ -575,7 +575,8 @@ go run ./cmd/tei-dsl-shell \
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
 `:show roles`はbinding一覧の後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する。
-`:show rules`はrule一覧の後に`rule-kind`（positive/relation-unique/operator）別の件数とtotalを表示する。
+`:show rules`はrule一覧を**宣言順**で表示し、`rule-kind`（positive/relation-unique/operator）別の
+件数とtotalを出す（`TestShellShowsRulesInDeclarationOrder`）。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-rows／confirms-on-some-rows）も示す。
 分類は`:show operators`の`rows-reason`と同じで、両者の一致を

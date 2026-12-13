@@ -340,6 +340,37 @@ map middle as sales.order_line.quantity
 	}
 }
 
+// Rules are listed in declaration order, like Data and Type.
+func TestShellShowsRulesInDeclarationOrder(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Pair
+  attribute left std.decimal
+  attribute right std.decimal
+  attribute other std.decimal
+rule sales.pair.zebra:
+  sales.pair.left is positive
+rule sales.pair.alpha:
+  sales.pair.right is positive
+rule sales.pair.middle:
+  sales.pair.other is positive
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show rules"); err != nil {
+		t.Fatalf("show rules: %v", err)
+	}
+	text := out.String()
+	zebra := strings.Index(text, "rule sales.pair.zebra")
+	alpha := strings.Index(text, "rule sales.pair.alpha")
+	middle := strings.Index(text, "rule sales.pair.middle")
+	if zebra < 0 || alpha < 0 || middle < 0 || !(zebra < alpha && alpha < middle) {
+		t.Fatalf("rule order = zebra:%d alpha:%d middle:%d\n%s", zebra, alpha, middle, text)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
