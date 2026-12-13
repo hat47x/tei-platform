@@ -11,13 +11,13 @@ conformance/<部品>/cases/<番号-名前>/
   case.json          # 対象生成器・適用する検査・期待の在処（schema: tei.codegen.conformance-case/draft.1）
   design.json        # 生成器が読む型付き入力（validationgen では semantic.Validation と属性型）
   diagnostics.jsonl  # 期待する診断（JSON Lines）。検査を拒否しない場合も置く（空ファイルは「診断なし」）
-  expected/          # 人が固定した期待出力（相対パスとバイト）
+  expected/          # 人が固定した期待出力。各ファイルは生成パスに `.golden` を足した名前（例 `result.go.golden`）
   examples.json      # 実行検査の入力と期待（schema: tei.codegen.conformance-examples/draft.1）
 ```
 
 - 番号は同一部品内で一意。名前は ASCII の短い識別子。
 - `case.json` の `checks` は適用する検査を列挙する。`incremental` は生成器が増分機構を持つ場合だけ列挙する。持たない生成器では `incremental` を**列挙しない**（未実行ではなく `not-applicable` として理由を報告する）。
-- `expected/` の更新は人が行う。キットは生成器の出力で `expected/` を上書きしない（生成器の変更を期待の変更として黙って吸収しない）。
+- `expected/` の更新は人が行う。キットは生成器の出力で `expected/` を上書きしない（生成器の変更を期待の変更として黙って吸収しない）。期待ファイルの名前に `.golden` を付けるのは、期待ツリーが Go module の内側にあり、`.go` のままだと `go build ./...` がそれをコンパイルしてしまうため。\n- `output` 検査を列挙しないケース（拒否ケース）は `expected/` を持たなくてよい。`output` を列挙するケースで `expected/` が無いのはエラーである。
 
 ## 2. 検査の意味
 

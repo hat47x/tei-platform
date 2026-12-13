@@ -56,7 +56,7 @@ func TestTheKitDetectsAMismatch(t *testing.T) {
 	if err := os.CopyFS(dest, os.DirFS(source)); err != nil {
 		t.Fatal(err)
 	}
-	expected := filepath.Join(dest, "expected", "result.go")
+	expected := filepath.Join(dest, "expected", "result.go"+conformance.ExpectedSuffix)
 	raw, err := os.ReadFile(expected)
 	if err != nil {
 		t.Fatal(err)
