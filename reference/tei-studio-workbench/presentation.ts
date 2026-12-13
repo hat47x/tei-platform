@@ -85,6 +85,9 @@ export type RecipesReport = {
   rule: string;
   application: string;
   compositions: {
+    // The Application this composition belongs to. A workspace-wide report may
+    // hold the same Data under two Applications, and each row names its own.
+    application: string;
     data: string;
     state: string;
     operations: string[];
