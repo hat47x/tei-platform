@@ -323,8 +323,14 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 	}
 	refutes, confirms := false, false
 	rowScoped := false
+	implID := ""
 	if d.Rule.Kind == semantic.ValidationOperator {
 		op := w.Operators[d.OperatorID]
+		selected, ok := w.Implementations[d.OperatorID]
+		if !ok {
+			return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s has no selected implementation; a declaration is not execution authority", d.OperatorID)}}}
+		}
+		implID = selected
 		refutes, confirms = op.RefutesOnSomeRows, op.ConfirmsOnSomeRows
 		rowScoped = operatorHasEachRowInput(op)
 	}
@@ -357,9 +363,9 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 	case semantic.ValidationOperator:
 		op := w.Operators[d.OperatorID]
 		if rowScoped {
-			return decideRowScopedOperator(set.Rows, coverage, refutes, confirms, d, op)
+			return decideRowScopedOperator(set.Rows, coverage, refutes, confirms, d, op, implID)
 		}
-		return decideOperator(set.Rows, coverage, refutes, confirms, d, op)
+		return decideOperator(set.Rows, coverage, refutes, confirms, d, op, implID)
 	default:
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_KIND", Message: fmt.Sprintf("rule %s has no reference operation for kind %q", ruleID, d.Rule.Kind)}}}
 	}
@@ -473,10 +479,10 @@ func decideNotAfter(rows []Row, coverage string, refutes, confirms bool, d *Rule
 	})
 }
 
-func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl, op semantic.Operator) (Decision, error) {
-	impl, ok := referenceOperators[d.OperatorID]
+func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl, op semantic.Operator, implID string) (Decision, error) {
+	impl, ok := referenceOperators[implID]
 	if !ok {
-		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s is declared but has no reference implementation; declaration is not execution authority", d.OperatorID)}}}
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s selects implementation %s, which this reference does not provide", d.OperatorID, implID)}}}
 	}
 	if len(d.Inputs) == 0 {
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_INPUT_UNBOUND", Message: fmt.Sprintf("rule %s binds no input", d.Rule.ID)}}}

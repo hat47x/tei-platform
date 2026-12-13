@@ -9,5 +9,7 @@ operator sales.within
   takes low: number
   takes high: number
 
+implement sales.within use sales.within
+
 rule sales.order_line.quantity_in_range
   sales.order_line.quantity is sales.within low: 0 high: 100
