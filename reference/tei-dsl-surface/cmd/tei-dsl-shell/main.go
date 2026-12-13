@@ -31,11 +31,13 @@ func main() {
 	scriptPath := flag.String("script", "", "script file of :commands; '-' reads standard input")
 	project := flag.Bool("project", false, "write the lowered operators and rules as tei.authoring/v1 Markdown and exit")
 	projectNative := flag.Bool("project-native", false, "write types and data as the native .tei grammar and exit")
+	projectExamples := flag.Bool("project-examples", false, "write example tables as tei: example Markdown and exit")
 	workspaceRoot := flag.String("workspace", "", "read a product Workspace with workspace.Load instead of -file")
 	namespace := flag.String("namespace", "", "semantic namespace to project when -workspace is used")
 	flag.Parse()
 
 	var ws *dsl.Workspace
+	var examples []dsl.ExampleTable
 	var err error
 	if *workspaceRoot != "" {
 		ws, err = dsl.LoadWorkspace(*workspaceRoot, *namespace)
@@ -48,13 +50,14 @@ func main() {
 			fmt.Fprintln(os.Stderr, "dsl-shell: -file or -workspace is required")
 			os.Exit(2)
 		}
-		forms, examples, readErr := readAll(files)
+		forms, parsedExamples, readErr := readAll(files)
 		if readErr != nil {
 			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", readErr)
 			os.Exit(2)
 		}
 		ws, err = dsl.Lower(forms)
 		if err == nil {
+			examples = parsedExamples
 			ws.AttachExamples(examples)
 		}
 		if err != nil {
@@ -71,6 +74,19 @@ func main() {
 			os.Exit(3)
 		}
 		fmt.Print(tei)
+		os.Exit(0)
+	}
+	if *projectExamples {
+		if len(examples) == 0 {
+			fmt.Fprintln(os.Stderr, "dsl-shell: no example tables in the Markdown sources")
+			os.Exit(2)
+		}
+		md, err := dsl.ProjectExamples(ws, examples)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dsl-shell: %v\n", err)
+			os.Exit(3)
+		}
+		fmt.Print(md)
 		os.Exit(0)
 	}
 	if *project {
