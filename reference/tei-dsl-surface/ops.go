@@ -303,6 +303,22 @@ func (w *Workspace) RuleByID(id string) (*RuleDecl, bool) {
 	return nil, false
 }
 
+// referenceImplementationExists reports whether this reference carries the
+// selected implementation. The program's carried implementations and the
+// relation's rows are different facts: a missing implementation is refused
+// before any row is read.
+func referenceImplementationExists(implID string, rowScoped bool) bool {
+	if implID == "" {
+		return false
+	}
+	if rowScoped {
+		_, ok := rowReferenceOperators[implID]
+		return ok
+	}
+	_, ok := referenceOperators[implID]
+	return ok
+}
+
 // Decide evaluates one lowered rule over the rows that were read for its
 // subject. It is deterministic and uses no clock, locale or randomness.
 func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
@@ -333,6 +349,12 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 		implID = selected
 		refutes, confirms = op.RefutesOnSomeRows, op.ConfirmsOnSomeRows
 		rowScoped = operatorHasEachRowInput(op)
+		if !referenceImplementationExists(implID, rowScoped) {
+			// A selected implementation the program does not carry is refused
+			// whatever the rows are: the missing implementation is a property
+			// of the program, not of this relation.
+			return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s selects implementation %s, which this reference does not provide", d.OperatorID, implID)}}}
+		}
 	}
 	if len(set.Rows) == 0 {
 		// A row-scoped fold has an identity: "every row holds" over no rows

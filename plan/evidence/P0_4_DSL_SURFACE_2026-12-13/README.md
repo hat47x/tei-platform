@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `e5822fa665`（2026-12-13にrebase）。
+- **base**: `origin/main` `58fdfe885b`（2026-12-13にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Referenceと本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -27,7 +27,7 @@
 | グループ化（for each） | 属性値で分割し、グループごとの三値をTriAndで結合。キー未読はMaybe | `groups_test.go`, `expected.groups.json` |
 | 製品Loaderとの同値 | `workspace.Load`の`semantic.Namespace`とOperators/Validationsを比較。subject束縛の所在を確定 | `loader_parity_test.go` |
 | 射影（write path） | `ProjectNativeTEI`＋`ProjectMarkdown`。製品Loaderでnamespace全体が一致 | `project.go`, `project_native.go`, `project_test.go`, `project_full_test.go` |
-| 契約と実装の選択 | `implement <operator> use <implementation>`。未選択は拒否、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go` |
+| 契約と実装の選択 | `implement <operator> use <implementation>`。未選択は拒否、manifest選択を表現、実装名を製品builtinと照合 | `select_test.go`, `alignment_test.go`, `manifest_test.go` |
 | Role投影 | data/relation/type/operator/rule/mapping/rule-subject。権限ではない | `lower_test.go`, `shell_test.go` |
 | 写像 | `map alias as canonical`。未対応参照は`E_UNMAPPED` | `refusal_test.go` |
 | Shell | `:show rules|roles|operators|implementations|data|types|mappings|namespace`, `:rows`, `:decide`, `:check`, `:digest`, `:quit`。セッション／script | `shell.go`, `shell_test.go`, `cmd/tei-dsl-shell` |
@@ -42,7 +42,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は112件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
+`--- PASS` は115件、`--- FAIL` は0件（2026-12-13のこのworktree）。試験名（`-v`で確認）:
 
 - Reader: インデントの子、span/行/列、`:`区切り、literal/vector/map、コメント、
   未閉グループ、余分な閉じ括弧、tabインデント、トップレベルインデント、CRLF、決定性。
@@ -196,6 +196,11 @@ Operatorの契約と実装の選択を別宣言にした。`implement <operator>
 - 製品選択Resolverの語彙（`TEI_OPERATOR_IMPLEMENTATION_UNAVAILABLE`／`_AMBIGUOUS`）と
   同じ3事実を`TestProductSelectionVocabularyMatchesTheReference`が確認する。Reference固有の
   `tei.number.sum-at-most`等は製品側で`UNAVAILABLE`になる（同じ境界の反対側）。
+- 製品Workspace manifestの選択（`Result.OperatorImplementations`）は`implement`宣言として
+  representable。`TestManifestSelectionsAreRepresentableInTheDSL`がmanifestの6組とDSLへ
+  書き込んだ選択のmapを比較する。選択された実装をプログラムが持たない場合は0行でも
+  `E_NO_IMPLEMENTATION`（`TestSelectedImplementationTheReferenceLacksIsRefusedAtEvaluation`）、
+  未宣言operatorへの選択は`E_IMPLEMENT_OPERATOR`。
 - 参照実装の集合はReference内で固定であり、選択は受理・実行権限・Provider選択ではない。
 
 ### 2.9 別Domainでの表現
@@ -348,9 +353,10 @@ go test ./reference/... -count=1     # exit 0（既存referenceパッケージ�
 - **NOT RUN**: 射影の一般化。本記録はType/Data/Relation/Operator/Ruleの射影と
   `workspace.Load`の往復2件を示す。`immutable`／`role`属性、`on-delete` Relation、
   `for each`グループ規則、他Languageへの射影は未実施（拒否として記録）。
-- **NOT RUN**: 実装選択の製品Provider接続・登録・現在Grant。本記録の選択は
-  Reference内の固定実装表への名前であり、製品manifestの`implementations:`や
-  validationevalの選択に接続していない。
+- **NOT RUN**: 実装選択の製品Provider接続・登録・現在Grant、およびmanifestの読み込み。本記録の
+  選択はReference内の固定実装表への名前であり、manifest選択の**表現可能性**と
+  `ResolveImplementations`語彙の照合までを示す。Workspace manifestを本Surfaceが解釈する
+  経路、製品validationevalの選択からの実呼出しは未接続。
 - 本Referenceの照合は**候補生成の同値**である。製品Parserと同じJSONが出ても、
   その候補の意味受理・実行許可・Owner判断を意味しない。
 
