@@ -51,6 +51,11 @@ func LowerMarkdown(path, src string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	tables, err := ReadExamples(src)
+	if err != nil {
+		return nil, err
+	}
+	w.AttachExamples(tables)
 	for i := range w.Roles {
 		w.Roles[i].Source.File = path
 	}

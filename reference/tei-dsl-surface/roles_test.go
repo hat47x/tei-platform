@@ -2,6 +2,7 @@ package dslsurface
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,6 +54,45 @@ func TestShellShowsLoadedWorkspaceExampleRole(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "cases.order_line\texample\trule:") {
 		t.Fatalf("example role line missing:\n%s", out.String())
+	}
+}
+
+// A Markdown file source carries its examples with its definitions: lowering
+// attaches the tables as data plus their example role.
+func TestLowerMarkdownAttachesExamplesAndRoles(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	w, err := LowerMarkdown("inline", string(b))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	if len(w.Examples) != 1 {
+		t.Fatalf("examples = %d", len(w.Examples))
+	}
+	found := false
+	for _, binding := range w.Roles {
+		if binding.Role == RoleExample && binding.Subject == "sales.order_line" {
+			found = true
+			if !hasKeyPrefix(binding.Keys, "rule:") {
+				t.Fatalf("example binding = %+v", binding)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no example role: %+v", w.Roles)
+	}
+	if diags := ValidateRoles(w); len(diags) > 0 {
+		t.Fatalf("roles: %v", diags)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if code, err := sh.Execute(":check-examples"); err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out.String(), "ok 3 checks") {
+		t.Fatalf("out = %s", out.String())
 	}
 }
 

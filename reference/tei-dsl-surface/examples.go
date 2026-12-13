@@ -54,6 +54,12 @@ func ReadExamples(src string) ([]ExampleTable, error) {
 	var out []ExampleTable
 	var diags []Diagnostic
 	for _, table := range doc.Tables {
+		// A table whose mark is not `example of` belongs to another reader
+		// (Data, decisions, settings); only the example mark is this reader's
+		// concern.
+		if len(table.Words) < 2 || table.Words[0].Text != "example" || table.Words[1].Text != "of" {
+			continue
+		}
 		parsed, err := syntax.ParseRuleExampleTable(table)
 		if err != nil {
 			diags = append(diags, Diagnostic{Code: "E_EXAMPLE_TABLE", Message: err.Error()})
