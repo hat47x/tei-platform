@@ -108,16 +108,15 @@ type Context struct {
 	Effect          string          `json:"effect"`
 	ManualRevision  string          `json:"manualRevision"`
 	Design          DesignFacts     `json:"design"`
+	Manuals         []ManualContext `json:"manuals"`
+	NotDerived      []NotDerived    `json:"notDerived"`
+	RefusalPolicy   []string        `json:"refusalPolicy"`
+	AuthorityLimits []string        `json:"authorityLimits"`
 
 	// Governance retains the existing read facts when context is exported on
 	// its own. Version coverage does not establish regulation clause evidence.
 	Governance                *GovernanceFacts  `json:"governance,omitempty"`
 	GovernanceVersionCoverage semantic.Coverage `json:"governanceVersionCoverage"`
-
-	Manuals         []ManualContext `json:"manuals"`
-	NotDerived      []NotDerived    `json:"notDerived"`
-	RefusalPolicy   []string        `json:"refusalPolicy"`
-	AuthorityLimits []string        `json:"authorityLimits"`
 }
 
 // BuildContext resolves every step's citation so an assistant can answer from
