@@ -152,6 +152,24 @@ func TestShellShowsOperatorInputPositions(t *testing.T) {
 	}
 }
 
+func TestShellShowsRoleCounts(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show roles"); err != nil {
+		t.Fatalf("show roles: %v", err)
+	}
+	if !strings.Contains(out.String(), "role-count data 2") {
+		t.Fatalf("data count missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "role-count operator 1") {
+		t.Fatalf("operator count missing:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "role-count total ") {
+		t.Fatalf("total count missing:\n%s", out.String())
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
