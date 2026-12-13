@@ -48,8 +48,8 @@ func TestAppendToDefinitionSeedsAfterTheSchemaStatements(t *testing.T) {
 	if !reflect.DeepEqual(before, migrationFixture()) {
 		t.Fatal("the input plan was modified")
 	}
-	if len(definition.Realizations) != 1 || len(definition.Realizations[0].Statements) != 2 {
-		t.Fatal("expected the original schema statement and the new table in one realization")
+	if len(definition.Realizations) != 1 || len(definition.Realizations[0].Statements) != 1 {
+		t.Fatal("expected only the original schema statement")
 	}
 	if len(definition.Steps) != 2 || definition.Steps[1].Kind != migration.StepData || definition.Steps[1].SQL == nil {
 		t.Fatal("the seed is not a SQL data step")
@@ -64,7 +64,6 @@ func TestAppendToDefinitionSeedsAfterTheSchemaStatements(t *testing.T) {
 	parts := []string{
 		"schema sql postgres {",
 		`CREATE TABLE "orders"`,
-		`CREATE TABLE IF NOT EXISTS "sales.return_reason"`,
 		"data sql postgres {",
 		`INSERT INTO "sales.return_reason"`,
 		`ON CONFLICT ("setting") DO NOTHING;`,
@@ -82,16 +81,14 @@ func TestAppendToDefinitionSeedsAfterTheSchemaStatements(t *testing.T) {
 	}
 }
 
-func TestAppendToDefinitionGeneratesAnIdempotentTable(t *testing.T) {
-	definition, err := AppendToDefinition(migrationFixture(), environment.ProviderPostgres, seedDeclarations())
+func TestAppendToDefinitionDoesNotAddDDL(t *testing.T) {
+	before := migrationFixture()
+	after, err := AppendToDefinition(before, environment.ProviderPostgres, seedDeclarations())
 	if err != nil {
 		t.Fatal(err)
 	}
-	table := definition.Realizations[0].Statements[1]
-	if !strings.Contains(table, "IF NOT EXISTS") ||
-		!strings.Contains(table, `PRIMARY KEY ("setting")`) ||
-		!strings.Contains(table, `"value" text NOT NULL`) {
-		t.Fatal("generated table does not have the declared shape")
+	if !reflect.DeepEqual(before.Realizations, after.Realizations) {
+		t.Fatal("seed changed the schema plan")
 	}
 }
 
@@ -109,35 +106,35 @@ func TestAppendToDefinitionSkipsASheetWithNoInitialValues(t *testing.T) {
 		Mode:     settingsop.ReadModeInterval,
 		Settings: []settingsop.Setting{{Name: "note", Type: "std.text", Required: true}},
 	}
-	declarations := append(seedDeclarations(), empty)
-	definition, err := AppendToDefinition(migrationFixture(), environment.ProviderPostgres, declarations)
-	if err != nil {
-		t.Fatal(err)
+	before := migrationFixture()
+	after, err := AppendToDefinition(before, environment.ProviderPostgres, []settingsop.Sheet{empty})
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatal("a sheet with no selected initial rows changed the plan")
 	}
-	source, err := migration.RenderSource(definition)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(source, "CREATE TABLE IF NOT EXISTS") != 2 ||
-		strings.Count(source, "INSERT INTO") != 1 ||
-		!strings.Contains(source, `CREATE TABLE IF NOT EXISTS "sales.no_initial"`) ||
-		strings.Contains(source, `INSERT INTO "sales.no_initial"`) {
-		t.Fatal("an unseeded sheet did not produce exactly its table")
-	}
+}
 
-	// A new settings-only version needs neither a preexisting schema
-	// realization nor a data block for an initial value nobody stated.
-	emptyPlan := migration.Definition{ID: "m2", Database: "shop_core", Recovery: migration.RecoveryForwardFix}
-	only, err := AppendToDefinition(emptyPlan, environment.ProviderPostgres, []settingsop.Sheet{empty})
+func TestAppendToDefinitionSupportsDataOnlyVersion(t *testing.T) {
+	before := migration.Definition{
+		ID: "m2", Database: "shop_core", Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{Provider: environment.ProviderPostgres}},
+	}
+	sheet := seedDeclarations()[0]
+	// The caller chooses only the new key, not every current declaration.
+	sheet.Settings = sheet.Settings[1:]
+	after, err := AppendToDefinition(before, environment.ProviderPostgres, []settingsop.Sheet{sheet})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err = migration.RenderSource(only)
+	if len(after.Realizations) != 0 || len(before.Realizations) != 1 {
+		t.Fatal("empty realization was not omitted without changing input")
+	}
+	source, err := migration.RenderSource(after)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(source, "CREATE TABLE IF NOT EXISTS") != 1 || strings.Contains(source, "data sql") {
-		t.Fatal("settings-only version did not render a schema-only block")
+	if strings.Contains(source, "schema sql") || strings.Count(source, "data sql postgres {") != 1 ||
+		strings.Contains(source, "'damaged'") || !strings.Contains(source, "('other', 'その他')") {
+		t.Fatal("data-only version did not retain just the selected row")
 	}
 }
 
