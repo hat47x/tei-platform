@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は205件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は206件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -97,7 +97,8 @@ DslCommand）も成功。試験名（`-v`で確認）:
   独立Expectedと空関係identity（`TestMoreAggregatesEmptyRelationIdentities`）。
 - グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
   反例確定・部分読み・キー未読。
-- Shell: `:show mappings`、`data`／`types`（標準データ構造・属性型連鎖・underlying連鎖の表示）、
+- Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査、`:show mappings`、
+  `data`／`types`（標準データ構造・属性型連鎖・underlying連鎖の表示）、
   `:show operators`（入力ごとの位置・of each row・absent as）、`:rows`（セッションへの行集合
   読み込みと`count`/`coverage`/`absent`表示）、`:why`（規則subject/operator/選択実装/scope/
   入力束縛）、`:decide-many`（複数ruleと最も重い終了コード）、`:digest`の対象（namespace／
