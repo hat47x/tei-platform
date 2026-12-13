@@ -124,6 +124,19 @@ func TestShellDigestIsDeterministic(t *testing.T) {
 	}
 }
 
+func TestShellShowsOperators(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "stock.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show operators"); err != nil {
+		t.Fatalf("show operators: %v", err)
+	}
+	want := "operator stock.at_most_limit inputs=value:number:of-each-row:absent-as-zero,limit:number refutes=false confirms=false"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("operator line missing:\n%s", out.String())
+	}
+}
+
 func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows, err := LoadRowsFile(filepath.Join("fixtures", "rows.satisfied.json"))
