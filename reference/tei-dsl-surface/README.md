@@ -53,6 +53,23 @@
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
 
+### 型付き操作の範囲（このReferenceが実行まで示すもの）
+
+| 操作 | 形 | 証拠（手書きExpected） |
+| --- | --- | --- |
+| 数値が正 | `is positive` | `expected.json`（not-satisfied） |
+| 一意 | `is unique per <relation>` | `expected.json`、`expected.members.json` |
+| 定数付き複数入力operator | `is sales.within low: 0 high: 100` | `expected.within.json`（not-satisfied） |
+| text型operator | `takes value: text`（`club.non_empty`） | `expected.members.json`（空文字は値） |
+| 日付の比較とif present | `is not after <attr> if present` | `expected.period.json`（欠落はundecided） |
+| `of each row` と `absent as zero` | `takes value: number of each row absent as zero` | `expected.stock.json`（両方の行集合） |
+
+範囲読み取りのPolicyも明示する。rowsは `{"coverage":"partial","rows":[...]}` を書ける。
+部分読み取りでは、`refutes on some rows` を宣言したoperatorの反例だけがnot-satisfiedを確定し、
+宣言のない規則（positive等）の反例は `counterexample-in-partial-read` のundecidedに留まる
+（製品の完全性条件を勝手に緩めない）。`confirms on some rows` は逆に、部分読み取りの
+witnessでsatisfiedを確定できる。
+
 ## 表層（同じCarrierの三つの綴り）
 
 ```
@@ -93,6 +110,32 @@ defline OrderLine
   一つのnamespaceへmergeしたときの `validations` が製品Parserの結果と同じになることを確認する。
 
 これは**候補生成の同値**であり、受理・Workspace Load・Provider Read・生成Targetの合格ではない。
+
+## 既存製品Rule-authoring Surfaceとの同一Source照合
+
+`fixtures/product.rules.dsl` は、製品 `syntax.ParseRuleAuthoringFile` が読むのと同じ本文である。
+
+```
+operator sales.within:
+  takes value: number
+  takes low: number
+  takes high: number
+  refutes on some rows
+
+rule sales.order_line.quantity_in_range:
+  sales.order_line.quantity is sales.within low: 0 high: 100
+```
+
+`TestSameSourceIsReadByTheProductRuleAuthoringSurface` は、同じ文字列を製品Parserと本Surfaceへ
+渡し、operatorのID・input（名前・型・`of each row`・`absent as`）・`refutes/confirms`と、
+ruleのID・subject・predicate種別・operator参照・scope・入力割当てが一致することを確認する。
+製品は入力割当てにsubjectを含めないため、本Surfaceが最初のinputとしてsubjectを明示する差だけを
+`TestSurfaceAddsTheSubjectBindingTheProductOmits` で固定している。
+
+本Surfaceの語彙は製品Rule-authoringと次の点で同じである: `takes <name>: <type>`、
+`of each row`、`absent as <name>`、`refutes on some rows`、`confirms on some rows`、
+`is positive`、`is unique per <relation>`、`is not after <attribute> [if present]`、
+`is <operator> low: 0 high: 100`（定数束縛）。受理・解決は行わない。
 
 ## 既存Language provider境界への接続
 
@@ -146,7 +189,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|namespace`、`:decide <rule> [rows-file]`、`:digest`、`:quit`。
+コマンド: `:show rules|roles|operators|namespace`、`:decide <rule> [rows-file]`、`:digest`、`:quit`。
 `:decide` は一件の判定JSONを出す。終了コードは 0=satisfied、1=not-satisfied、
 2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、3で停止する。
 宣言行そのもの（`:command` 以外）は受け付けない。ShellはSourceの第二の入力元にならない。
@@ -168,6 +211,12 @@ go run ./cmd/tei-dsl-shell \
   Goで示す最小片であり、Read Footprint・独立Expectedの全件移植ではない
 - マクロの再帰展開、複数行に跨る括弧グループ、ReaderのMarkdown fence対応
 - 行集合のCSV/実DB読取（本ReferenceのrowsはJSON fixtureのみ）
+- 行スコープ集約（`of each row`はOperator候補のmetadataとして保持し、評価は行ごとの
+  全行判定。スカラScope・集約値は未実装）
+- `required-if` / `not overlapping` / `or open` のpredicate
+- 製品Rule-authoring Parserの**構造体**との同値であり、製品Workspace Loaderが
+  作る`semantic.Validation`/`semantic.Operator`への変換コードとの同値ではない
+- 文字列定数の引用符綴り（本Surfaceは引用符を外したtextを持つ。数値・真偽は同一）
 
 ## 担当への引渡し
 
