@@ -82,6 +82,24 @@ func TestLoadRowsCSVFileRefusesAnUnknownCoverage(t *testing.T) {
 	}
 }
 
+func TestLoadRowsCSVFileRefusesANormalizableHeader(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	for _, header := range []string{
+		" sales.order_line.quantity",
+		"Sales.Order_Line.Quantity",
+	} {
+		path := filepath.Join(t.TempDir(), "bad.csv")
+		if err := os.WriteFile(path, []byte(header+"\n3\n"), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		_, err := LoadRowsCSVFile(w, "sales.order_line", path, "")
+		ds, ok := err.(*Diagnostics)
+		if !ok || ds.Items[0].Code != "E_ROW_CSV" || !strings.Contains(ds.Items[0].Message, "canonical") {
+			t.Fatalf("header %q: err = %v", header, err)
+		}
+	}
+}
+
 func TestShellRowsCSV(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	var out bytes.Buffer
