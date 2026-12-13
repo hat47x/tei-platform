@@ -5,9 +5,12 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/environment"
 	"tei/internal/ir"
+	"tei/internal/realization"
+	"tei/internal/semantic/validationeval"
 )
 
 // The reference Workspace stores sales.order.lines in public.order_lines,
@@ -50,6 +53,34 @@ func useSQL(source string) coverageEdit {
 	}
 }
 
+// withoutSQLRealization removes the realization entirely: no query can run, so
+// the range is unestablished rather than partly read.
+func withoutSQLRealization() coverageEdit {
+	return func(world *ir.World) {
+		var kept []realization.ContractQuerySQLRealization
+		for _, r := range world.ContractQuerySQLRealizations {
+			if r.Target.Identity() != "sales_core/sales_core.order_line/find_by_order" {
+				kept = append(kept, r)
+			}
+		}
+		world.ContractQuerySQLRealizations = kept
+	}
+}
+
+// withoutPersistenceMapping removes the mapping of the relation target: there
+// is nowhere the rows are stored that can be qualified.
+func withoutPersistenceMapping() coverageEdit {
+	return func(world *ir.World) {
+		var kept []persistence.Mapping
+		for _, mapping := range world.Persistence {
+			if mapping.SemanticData != "sales.order_line" {
+				kept = append(kept, mapping)
+			}
+		}
+		world.Persistence = kept
+	}
+}
+
 func qualifyOrderLines(t *testing.T, provider environment.DatabaseProvider, edits ...coverageEdit) driver.HeaderDetailCoverage {
 	t.Helper()
 	world := loadHeaderDetailReferenceWorld(t)
@@ -78,6 +109,7 @@ func TestTheReferenceQueryReadsEveryLineOfTheOrder(t *testing.T) {
 
 	got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"))
 	if !got.Complete || got.Declared != "sales.order.lines" || got.Reason != "" ||
+		got.Coverage != validationeval.CoverageComplete ||
 		!strings.Contains(got.Basis, "order_id = sales.order.order_id") || !strings.Contains(got.Basis, "public.order_lines") {
 		t.Fatalf("%+v", got)
 	}
@@ -101,6 +133,9 @@ func TestADeclarationAloneIsNotCoverage(t *testing.T) {
 		got := qualifyOrderLines(t, environment.ProviderPostgres, tc.edits...)
 		if got.Complete || got.Declared != tc.declared || !strings.Contains(got.Reason, tc.reason) || got.Basis != "" {
 			t.Errorf("%s: %+v", tc.name, got)
+		}
+		if got.Coverage != validationeval.CoveragePartial {
+			t.Errorf("%s: coverage=%q, want partial (a part was read or declared)", tc.name, got.Coverage)
 		}
 	}
 }
@@ -240,6 +275,26 @@ func TestTheDefinitionsTheQueryIsMatchedAgainst(t *testing.T) {
 
 // A Relation stored with two columns is read by comparing both, joined by
 // AND. Comparing them with OR reads the rows of other headers too.
+
+// A missing realization and a missing mapping are unestablished: nothing could
+// be read or qualified, so "a part was read" would be a false statement.
+func TestAMissingRealizationOrMappingIsUnestablished(t *testing.T) {
+	cases := []struct {
+		name   string
+		edit   coverageEdit
+		reason string
+	}{
+		{"no SQL realization", withoutSQLRealization(), "no SQL realization"},
+		{"no persistence mapping", withoutPersistenceMapping(), "no persistence mapping"},
+	}
+	for _, tc := range cases {
+		got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"), tc.edit)
+		if got.Complete || got.Coverage != validationeval.CoverageUnestablished || !strings.Contains(got.Reason, tc.reason) {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+	}
+}
+
 func TestARelationStoredWithTwoColumns(t *testing.T) {
 	twoColumns := func(w *ir.World) {
 		for i := range w.Persistence {
@@ -307,7 +362,7 @@ func TestTheRelationStorageOfAnotherRelationIsNotRead(t *testing.T) {
 
 // Two SQL realizations of one Contract Query for one provider leave it
 // unclear which one runs; neither is matched.
-func TestTwoRealizationsOfOneQueryArePartial(t *testing.T) {
+func TestTwoRealizationsOfOneQueryAreUnestablished(t *testing.T) {
 	duplicate := func(w *ir.World) {
 		for _, r := range w.ContractQuerySQLRealizations {
 			if r.Target.Identity() == "sales_core/sales_core.order_line/find_by_order" {
@@ -318,7 +373,7 @@ func TestTwoRealizationsOfOneQueryArePartial(t *testing.T) {
 		}
 	}
 	got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"), duplicate)
-	if got.Complete || !strings.Contains(got.Reason, "more than one SQL realization") {
+	if got.Complete || got.Coverage != validationeval.CoverageUnestablished || !strings.Contains(got.Reason, "more than one SQL realization") {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -326,7 +381,7 @@ func TestTwoRealizationsOfOneQueryArePartial(t *testing.T) {
 // Repeating a Relation storage declaration is ambiguous even if both copies
 // currently happen to say the same thing. A later edit must not silently
 // change which definition qualifies the query as complete.
-func TestTwoStorageDefinitionsOfOneRelationArePartial(t *testing.T) {
+func TestTwoStorageDefinitionsOfOneRelationAreUnestablished(t *testing.T) {
 	duplicate := func(w *ir.World) {
 		for i := range w.Persistence {
 			mapping := &w.Persistence[i]
@@ -342,7 +397,7 @@ func TestTwoStorageDefinitionsOfOneRelationArePartial(t *testing.T) {
 		}
 	}
 	got := qualifyOrderLines(t, environment.ProviderPostgres, declareCovers("sales.order.lines"), duplicate)
-	if got.Complete || !strings.Contains(got.Reason, "more than once") {
+	if got.Complete || got.Coverage != validationeval.CoverageUnestablished || !strings.Contains(got.Reason, "more than once") {
 		t.Fatalf("ambiguous Relation storage qualified as complete: %+v", got)
 	}
 }
