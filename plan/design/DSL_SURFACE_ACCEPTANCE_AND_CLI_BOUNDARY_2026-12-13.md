@@ -38,6 +38,40 @@ usage lineには載るが、catalogueは`tei.cli.discovery/v0`のJSON契約（en
 Bを選ぶ場合、`decide`のJSON形・`examples`のJSON形・`project`の出力形式を先に固定する。
 テキスト出力をそのままenvelopeへ包むだけでは、catalogueの「JSON契約」を満たさない。
 
+### D1のJSON契約案（未実装。Owner判断用）
+
+現状の`-decide -json`は裸の判定オブジェクトを1行出すだけで、envelopeを持たない。
+catalogueへ載せる場合の最小案を次に置く。**この案はまだ実装していない。**
+
+```json
+{
+  "schema": "tei.cli.dsl/v0",
+  "command": "decide",
+  "target": "sales.order_line.quantity_positive",
+  "ok": true,
+  "exit": 0,
+  "data": {
+    "rule": "sales.order_line.quantity_positive",
+    "state": "not-satisfied",
+    "reason": "counterexample-at-row-3",
+    "coverage": "complete"
+  }
+}
+```
+
+- `show`の`data`は、`rules`/`roles`/`operators`/`implementations`/`data`/`types`/`mappings`/
+  `namespace`/`examples`ごとに現在のテキスト行を構造化した配列とする。行の意味はShellの表示と
+  同じで、別の正本を作らない。
+- `rows`／`digest`／`check-examples`は、`data`に現在の構造をそのまま入れる（`digest`は
+  `sha256:<hex>`と`target`）。
+- 失敗は`ok:false`、`exit`はShellの終了コード、`data`は`null`、`error`に
+  `{"code": "...", "message": "..."}`を置く。既存のテキスト出力は変更しない。
+- `project`／`script`は複数行・副作用なしの出力であり、envelopeの`data`へ入れる形を別に決める
+  必要がある。ここでは案を出さない。
+
+この案を採用するかはD1の判断であり、`tei commands`への掲載・JSON Schemaの正本化・
+既存`-json`の破壊的変更を本Surface側で先取りしない。
+
 ## D2. `.dsl` Sourceを製品Workspaceの正式入力にするか
 
 現状: **Reference内の候補生成**。製品`workspace.Load`は`.dsl`を読まない。
