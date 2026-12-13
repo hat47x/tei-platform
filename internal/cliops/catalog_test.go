@@ -1,0 +1,144 @@
+package cliops
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// TestExitRulesAreTheSingleConventionalTable pins the shared policy: one row
+// per code, 0/1/2/3 only, and a default of 2 for a code the table does not
+// classify.
+func TestExitRulesAreTheSingleConventionalTable(t *testing.T) {
+	seen := map[string]bool{}
+	for _, rule := range ExitRules {
+		if rule.Code == "" || rule.Meaning == "" {
+			t.Fatalf("empty exit rule: %+v", rule)
+		}
+		if seen[rule.Code] {
+			t.Fatalf("duplicate exit rule for %q", rule.Code)
+		}
+		seen[rule.Code] = true
+		switch rule.Exit {
+		case 0, 1, 2, 3:
+		default:
+			t.Errorf("%s exits %d; only 0, 1, 2 and 3 are conventional here", rule.Code, rule.Exit)
+		}
+	}
+	for _, tc := range []struct {
+		code string
+		want int
+	}{
+		{"SUBJECT_NOT_FOUND", 1},
+		{"WORKSPACE_VALIDATION_FAILED", 1},
+		{"INVALID_ARGUMENT", 2},
+		{"NOT_CURRENT", 3},
+		{"UNCLASSIFIED", 2},
+		// The negative/runtime answers stay exit 1 even when the code names a
+		// build or a decision, so a shell can branch on the answer rather than
+		// on the command family.
+		{"BATCH_FAILED", 1},
+		{"DECISION_AMBIGUOUS", 1},
+		{"DECISION_NOT_FOUND", 1},
+		{"MIGRATION_APPLY_FAILED", 1},
+		{"SELF_BUILD_CHILD_FAILED", 1},
+		{"TARGET_BUILD_FAILED", 1},
+		{"TARGET_PUBLISH_FAILED", 1},
+		{"TARGET_VERIFICATION_FAILED", 1},
+		// Caller/input problems stay exit 2.
+		{"INVALID_WORLD", 2},
+		{"KNOWLEDGE_BUILD_FAILED", 2},
+		{"MIGRATION_PRECONDITION_FAILED", 2},
+		{"MIGRATION_SCOPE_REFUSED", 2},
+		{"PLUGIN_LOCK_FAILED", 2},
+		{"PLUGIN_RUNTIME_PLAN_FAILED", 2},
+	} {
+		if got := FailureExitCode(tc.code); got != tc.want {
+			t.Errorf("FailureExitCode(%q)=%d want %d", tc.code, got, tc.want)
+		}
+	}
+}
+
+// TestDecodeRoundTripsTheDocument checks that a marshalled catalog is the
+// document Decode reads, and that an unknown field is refused instead of
+// silently dropped: a consumer that does not understand a newer document must
+// fail, not guess.
+func TestDecodeRoundTripsTheDocument(t *testing.T) {
+	catalog := Catalog{
+		SchemaVersion: CatalogSchemaVersion,
+		Scope:         CatalogScope,
+		Namespaces:    []Namespace{{ID: "rule", Summary: "validation and decisions"}},
+		Commands: []Command{{
+			Name:          "validate",
+			Namespace:     "rule",
+			Verb:          "validate",
+			Advertised:    true,
+			Effect:        "read-only",
+			SchemaVersion: "tei.cli.validate/v0",
+			RequiredFlags: []string{"workspace", "world"},
+			Subcommands: []Subcommand{{
+				Name:           "check-rows",
+				Namespace:      "three-element",
+				Verb:           "check-rows",
+				SchemaVersion:  "tei.cli.three-element.check-rows/v0",
+				ArgumentValues: map[string][]string{"rows": {"1", "2"}},
+			}},
+		}},
+		ExitCodes:  ExitRules,
+		Completion: Completion{Shells: []string{"bash"}},
+	}
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if decoded.SchemaVersion != CatalogSchemaVersion || len(decoded.Commands) != 1 ||
+		len(decoded.Commands[0].Subcommands) != 1 {
+		t.Fatalf("decoded catalog = %+v", decoded)
+	}
+	if len(decoded.ExitCodes) != len(ExitRules) {
+		t.Fatalf("decoded exit rules = %d", len(decoded.ExitCodes))
+	}
+
+	unknown := strings.Replace(string(raw), "\"schemaVersion\"", "\"unexpectedField\":true,\"schemaVersion\"", 1)
+	if _, err := Decode([]byte(unknown)); err == nil {
+		t.Fatal("Decode accepted an unknown field")
+	}
+}
+
+// TestLookupCommandChecksTopLevelAndNestedNames covers the two display forms a
+// consumer uses: `validate` and `model catalog`.
+func TestLookupCommandChecksTopLevelAndNestedNames(t *testing.T) {
+	catalog := Catalog{Commands: []Command{
+		{Name: "validate", Namespace: "rule", Verb: "validate", Advertised: true, Effect: "read-only"},
+		{Name: "model", Namespace: "model", Subcommands: []Subcommand{{
+			Name:          "catalog",
+			Namespace:     "model",
+			Verb:          "catalog",
+			Effect:        "read-only",
+			SchemaVersion: "tei.cli.model/v0",
+			RequiredFlags: []string{"workspace"},
+		}}},
+	}}
+	entry, ok := LookupCommand(catalog, "validate")
+	if !ok || entry.Name != "validate" || entry.Effect != "read-only" {
+		t.Fatalf("validate lookup = %+v ok=%v", entry, ok)
+	}
+	entry, ok = LookupCommand(catalog, "model catalog")
+	if !ok || entry.Name != "model catalog" || !entry.Advertised ||
+		entry.SchemaVersion != "tei.cli.model/v0" || len(entry.RequiredFlags) != 1 {
+		t.Fatalf("model catalog lookup = %+v ok=%v", entry, ok)
+	}
+	parent, ok := LookupCommand(catalog, "model")
+	if !ok || parent.Name != "model" || len(parent.Subcommands) != 1 {
+		t.Fatalf("model parent lookup = %+v ok=%v", parent, ok)
+	}
+	for _, name := range []string{"model nope", "nope catalog", ""} {
+		if _, ok := LookupCommand(catalog, name); ok {
+			t.Errorf("LookupCommand(%q) found a command", name)
+		}
+	}
+}

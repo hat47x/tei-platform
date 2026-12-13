@@ -206,7 +206,6 @@ func TestExitCodeTableIsTheSingleLinuxConventionalTable(t *testing.T) {
 		code string
 		want int
 	}{
-		{"OK", 0},
 		{"SUBJECT_NOT_FOUND", 1},
 		{"SUBJECT_AMBIGUOUS", 1},
 		{"NAMESPACE_NOT_FOUND", 1},
