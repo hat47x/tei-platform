@@ -475,6 +475,30 @@ implement sales.middle use tei.number.non-negative
 	}
 }
 
+// :show namespace prints the same canonical JSON the equivalence tests use,
+// not a re-rendered summary.
+func TestShellShowsNamespaceAsCanonicalJSON(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show namespace"); err != nil {
+		t.Fatalf("show namespace: %v", err)
+	}
+	var decoded struct {
+		ID   string `json:"id"`
+		Data []any  `json:"data"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &decoded); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out.String())
+	}
+	if decoded.ID != "sales" {
+		t.Fatalf("namespace id = %q", decoded.ID)
+	}
+	if len(decoded.Data) != 2 {
+		t.Fatalf("data = %d", len(decoded.Data))
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
