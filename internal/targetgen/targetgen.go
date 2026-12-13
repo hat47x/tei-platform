@@ -99,6 +99,10 @@ type Rule struct {
 	// FloorAttribute and FloorAttributeType name the typed floor of an at-least Rule.
 	FloorAttribute     string
 	FloorAttributeType string
+	// Presence states that this Rule's selected implementation is one of the
+	// built-in presence rules (is-present / is-absent). The generated caller
+	// reports whether the Attribute was read and holds a value.
+	Presence bool
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -275,6 +279,7 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			selected.FloorAttribute = string(binding.FloorAttribute)
 			selected.FloorAttributeType = string(binding.FloorAttributeType)
 		}
+		selected.Presence = loweredRule.Presence != nil
 		chosen = append(chosen, selected)
 		lowered = append(lowered, loweredRule)
 	}
@@ -324,6 +329,19 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
 		switch r.implementations[rule.Operator] {
+		case goemit.PresenceIsPresent, goemit.PresenceIsAbsent:
+			operator, ok := r.operators[rule.Operator]
+			if !ok {
+				return goemit.Rule{}, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+			}
+			return goemit.Rule{
+				Validation:    rule,
+				AttributeType: attributeType,
+				Presence: &goemit.PresenceBinding{
+					Operator:       operator,
+					Implementation: r.implementations[rule.Operator],
+				},
+			}, nil
 		case "tei.number.at-most":
 			binding, err := r.atMostBinding(rule, attributeType)
 			if err != nil {
