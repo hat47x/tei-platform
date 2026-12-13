@@ -273,13 +273,14 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 ## CSV行集合（`:rows-csv`）
 
-`LoadRowsCSVFile(w, data, path)` はCSVの1行を1record、ヘッダを**canonical属性ID**として読む。
-セルは宣言型で読み、数値・`true`/`false`・日付・textを区別する。数値列の`three`は
+`LoadRowsCSVFile(w, data, path, coverage)` はCSVの1行を1record、ヘッダを**canonical属性ID**として読む。
+`coverage`は`""`／`complete`／`partial`のみ受理し、`partial`の行集合は部分読みとして
+`:check-rows`・判定のCoverage合成へ渡る。セルは宣言型で読み、数値・`true`/`false`・日付・textを区別する。数値列の`three`は
 `E_ROW_TYPE`、未知のヘッダは`E_ROW_ATTRIBUTE`、ヘッダの重複・セル数不一致は`E_ROW_CSV`。
 空セルは「値を持たない」。CSVでは空textと空セルが同じ表記になるため、`""`の区別は
 例示表（`tei: example`）の担当である。
 
-- Shellの`:rows-csv <data> <file>`が行集合を読み、`:check-rows`で宣言と照合できる。
+- Shellの`:rows-csv <data> <file> [coverage]`が行集合を読み、`:check-rows`で宣言と照合できる。
 - `TestLoadRowsCSVFileReadsDeclaredTypes`／`...RefusesAnUnknownHeader`／`...RefusesANonNumber`／
   `TestShellRowsCSV`。
 
@@ -563,7 +564,7 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、`:rows-csv <data> <file>`、`:load <file>`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:load <file>`、
 `:decide <rule> [rows-file]`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|all]`、`:quit`。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 `:show mappings` は`map`で宣言したalias→canonicalを表示する（写像は推測せず、明示されたものだけ）。
