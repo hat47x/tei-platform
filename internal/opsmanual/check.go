@@ -458,6 +458,34 @@ func governanceStepUsesRead(design Design, step Step) bool {
 
 const governanceVersionMissingDetail = "the manual revision or governance Workspace identity is missing; the governance comparison is not established"
 
+// governanceStepRefusal is shared by Compare and BuildContext. Keep the
+// published not-read decision code without interpreting an unread Workspace
+// as an absent declaration.
+func governanceStepRefusal(design Design, step Step, coverage semantic.Coverage) (string, string) {
+	if coverage != semantic.CoverageUnestablished || !governanceStepUsesRead(design, step) {
+		return "", ""
+	}
+	if design.Governance == nil && step.Action.Kind == ActionDecision {
+		return CheckUnresolvedDecision, "a decision table reference was not resolved because no governance Workspace was read; decision tables are unknown rather than absent; pass -governance-workspace to read the decision tables"
+	}
+	return CheckGovernanceComparisonUnestablished, governanceVersionMissingDetail
+}
+
+// governanceProseRefused uses the same subject lookup on the same Design,
+// with the optional governance read excluded. A prose reference that already
+// resolves in the primary Workspace is not made unavailable by missing
+// governance identity. No second subject index is constructed.
+func governanceProseRefused(design Design, mention ProseMention, coverage semantic.Coverage) bool {
+	if coverage != semantic.CoverageUnestablished || !proseReferenceDeclared(design, mention) {
+		return false
+	}
+	primary := design
+	primary.Governance = nil
+	primary.governanceRules = nil
+	primary.governanceDecisions = nil
+	return !proseReferenceDeclared(primary, mention)
+}
+
 // Check compares one manual reading with one Workspace reading.
 func Compare(reading Reading, design Design) Report {
 	report := Report{
@@ -520,13 +548,7 @@ func Compare(reading Reading, design Design) Report {
 			// references need the application surface and are checked only when
 			// it was found. Report references also enter checkStep without an
 			// application, to state that their comparison is unestablished.
-			if governanceStepUsesRead(design, step) && report.GovernanceVersionCoverage == semantic.CoverageUnestablished {
-				code, detail := CheckGovernanceComparisonUnestablished, governanceVersionMissingDetail
-				if design.Governance == nil && step.Action.Kind == ActionDecision {
-					// Preserve the published not-read decision code.
-					code = CheckUnresolvedDecision
-					detail = "a decision table reference was not resolved because no governance Workspace was read; pass -governance-workspace to read the decision tables"
-				}
+			if code, detail := governanceStepRefusal(design, step, report.GovernanceVersionCoverage); code != "" {
 				report.Checks = append(report.Checks, Check{
 					Direction: DirectionManualToDesign, Code: code, ManualID: manual.ID,
 					Procedure: step.Procedure, StepID: step.ID, Subject: step.Action.Target,
@@ -560,6 +582,14 @@ func Compare(reading Reading, design Design) Report {
 			generatedByApplication[applicationID] = append(generatedByApplication[applicationID], generated)
 		}
 		for _, mention := range manual.ProseMentions {
+			if governanceProseRefused(design, mention, report.GovernanceVersionCoverage) {
+				report.Checks = append(report.Checks, Check{
+					Direction: DirectionManualToDesign, Code: CheckGovernanceComparisonUnestablished, ManualID: manual.ID,
+					Procedure: mention.Procedure, Subject: mention.Reference, Detail: governanceVersionMissingDetail,
+					Line: mention.Line, ComparisonCoverage: semantic.CoverageUnestablished,
+				})
+				continue
+			}
 			report.Checks = append(report.Checks, checkProseMention(design, manual, mention)...)
 		}
 	}
