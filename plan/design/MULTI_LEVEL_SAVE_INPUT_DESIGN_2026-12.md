@@ -111,3 +111,15 @@
 - PostgreSQL と MySQL(InnoDB) の dialect が親行ロック文を提供する。ロック文は adapter が型で確認する optional capability であり、無い dialect を「直列化済み」とみなさない。
 - SQLite は行ロックを持たない。この adapter では親行ロックを省略し、SQLite の書き込みロックに依存する。したがって **SQLite では digest 照合と置換の原子性をこの adapter が保証しない**（実PostgreSQLの並行Expectedで検証する対象はこの経路）。
 - 並行Expectedは `TEI_CONCURRENT_PG_DSN` と明示確認の下だけ実行し、未設定なら SKIP。2 writer が同一 digest を述べ、`saved` 1件・`conflict` 1件、独立接続で最終集合がどちらか一方の置換と一致することを確かめる。
+
+### 明細入力の契約検証と数値輸送（2026-12-13・#8363）
+
+`save_collection` の明細行は `map[string]any` を輸送形式とするが、adapter は**無検証にSQLへ渡さない**。書込み前に次を理由付きで拒否する。
+
+- mappingが宣言していない属性（黙って無視しない）。
+- 親キーと異なる値を明細行が述べた場合（呼び手の値を黙って親キーで上書きしない）。
+- required属性の欠落、required属性へのnull。
+- storage型に合わない値（`int64`・`varchar`・`boolean`・`date`・`datetime-tz`・`decimal` の基本検査）。
+- Optional属性は欠落またはnullを許す。親キーの省略は許し、adapterが親キーを補う（一致する値の再述も許す）。
+
+**数値精度の扱い（決定ではなく現状の記録）**: JSON経由の数値はJS Number（float64）になり、int64の全範囲を正確に運べない。renderer/consumerが識別子をJSON数値で送る場合、2^53を超える値の精度は輸送時点で失われ得る。adapterは整数値として表せるfloat64を受け入れるが、失われた精度を復元しない。正式な輸送方針（識別子を文字列に固定するか、数値を10進文字列で運ぶか）は #1127 のD2/輸送設計の判断材料として残し、本Issueでは契約検証の境界を固定するに留める。単行adapter（create/update）の入力経路は本Issueの対象外（共通化の要否は別途評価）。
