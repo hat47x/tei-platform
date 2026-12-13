@@ -104,7 +104,10 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 **既知の呼出し側例外**（表の `note` に残す。第二の終了コード表ではない）:
 
 - `STALE_SNAPSHOT` は現在、`inspect`・`model *`・`trace` が呼出し側で exit 2 を決めている。表も 2 と書き、#6961 C4 の exit 1 は版を上げた移行として未実施にする。
-- `KNOWLEDGE_BUILD_FAILED` は、引数・構築の失敗（exit 2）と knowledge-review 系の指紋不一致（exit 1）を一つの符号で運んでいる。表は既定の 2 と書き、#6961 C4 で分類を分けるまで注記する。
+- `KNOWLEDGE_BUILD_FAILED` は、引数・構築の失敗と knowledge-review 系の指紋不一致を一つの符号で運んでいる。表は実測の多数（exit 1）を書き、残る 2 の call site は `note` に残す。
+- `WORKSPACE_LOAD_FAILED` は 1 か所だけ exit 1 の call site が残り、`note` に残す。
+
+2026-12-13 に、CLIが実際に emit する command-specific code を call site の数値引数から確認して表へ足した。`VIEW_FAILED`・`COMMAND_FAILED`・`DEPLOYMENT_STATUS_FAILED`・`RUN_PLAN_EXECUTE_FAILED`・`EXTERNAL_CANDIDATE_FAILED`・`OPERATION_LOG_WRITE_FAILED` などは exit 1、入力・読込み・構築の失敗（`ROWS_LOAD_FAILED`・`MERGE_LOAD_FAILED`・`CRUD_CELL_*` など）は exit 2。三要素分析の subcommand 群も同じ表を読む。`MIGRATION_SCOPE_REFUSED` と `PLUGIN_RUNTIME_PLAN_FAILED` は実測が 1 だったため 1 へ訂正した。
 
 ### 2.8 共通操作基盤
 
@@ -158,7 +161,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |
 | `TestNamespaceHelpAtTheProcessBoundary` | 実バイナリで `help plugin` の exit 0、`help nope` の exit 2、裸の `help` の非回帰 |
 | `TestToolInputSchemasAgreeWithTheCommandCatalogue`（MCP参照Adapter側） | 6つのMCP toolの入力property・required・enumが `command-catalog` のflag名・requiredFlags・argumentValuesと一致する。文書は `internal/cliops` でdecodeする |
-| `TestExitRulesAreTheSingleConventionalTable`（cliops） | 共有終了コード表の一意性・0/1/2/3・未分類の既定2 |
+| `TestExitRulesAreTheSingleConventionalTable`（cliops） | 共有終了コード表の一意性・0/1/2/3・未分類の既定2、call site実測のcommand-specific code |
 | `TestDecodeRoundTripsTheDocument`（cliops） | 台帳文書のround-tripと未知fieldの拒否 |
 | `TestLookupCommandChecksTopLevelAndNestedNames`（cliops） | `validate` と `model catalog` の lookup、不在名の拒否 |
 
@@ -172,6 +175,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
 5. **MCP/Studio/DSL Shellの実装は台帳をまだ読んでいない。** MCP参照Adapterのtool入力schema・enumと台帳の一致は独立試験で固定したが、Adapterが実行時に台帳からtool一覧を導出する実装はない。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
+7. **終了コード表はまだ全部ではない。** CLIが emit する主な command-specific code は実測で入れたが、`CANDIDATE_*` や `SELF_BUILD_*` の一部は未分類のまま既定 2 に落ちる。表に無い符号を成功として扱わない。
 
 ## 6. 次の作業
 
