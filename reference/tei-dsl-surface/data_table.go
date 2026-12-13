@@ -87,10 +87,6 @@ func dataTableForms(parsed syntax.DataTableAuthoring) ([]Form, []Diagnostic) {
 }
 
 func dataTableAttributeForm(attr semantic.Attribute) (Form, *Diagnostic) {
-	if attr.Description != "" || attr.Display != "" {
-		d := Diagnostic{Code: "E_DATA_TABLE_ATTRIBUTE", Message: fmt.Sprintf("attribute %s states description/display/script, which the attribute form cannot carry", attr.ID)}
-		return Form{}, &d
-	}
 	if attr.Value != nil {
 		d := Diagnostic{Code: "E_DATA_TABLE_ATTRIBUTE", Message: fmt.Sprintf("attribute %s states a value, which the attribute form cannot carry", attr.ID)}
 		return Form{}, &d
@@ -115,6 +111,16 @@ func dataTableAttributeForm(attr semantic.Attribute) (Form, *Diagnostic) {
 	}
 	if attr.Required {
 		children = append(children, Form{Kind: FormSymbol, Text: "required"})
+	}
+	if attr.Description != "" {
+		children = append(children,
+			Form{Kind: FormSymbol, Text: "description"},
+			Form{Kind: FormString, Text: attr.Description})
+	}
+	if attr.Display != "" {
+		children = append(children,
+			Form{Kind: FormSymbol, Text: "display"},
+			Form{Kind: FormString, Text: attr.Display})
 	}
 	return Form{Kind: FormList, Children: children, Inline: len(children), Line: 1, Col: 1}, nil
 }
