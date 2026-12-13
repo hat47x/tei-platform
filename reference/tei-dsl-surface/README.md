@@ -50,6 +50,7 @@
 | 表層の違いを吸収する | 同じCarrier＋macro | `TestThreeSurfacesLowerToSameCandidate` |
 | 判定を対話的に再現する | Shell＋同じ評価 | `fixtures/shell.script` |
 | Markdown定義regionから読む | 既存Scanner＋同じReader | `markdown_test.go`（製品fixture 2件） |
+| マクロが複数種の宣言を生成する | macro template（data＋operator＋rule） | `TestMacroGeneratesMultipleDeclarationKinds` |
 
 三つのrule種別（positive・relation-unique・operator）と二つのDomain、三つの表層、
 一つのShellが、追加の意味型を要求していない。
