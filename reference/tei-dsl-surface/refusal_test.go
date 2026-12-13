@@ -192,6 +192,20 @@ data Order
 	expectCode(t, err, "E_DUPLICATE_ID")
 }
 
+func TestBusinessRuleIDsShareOneNamespace(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+  candidate-key BusinessKey
+    field order_id
+  functional-dependency BusinessKey
+    determinant order_id
+    dependent customer_id
+`)
+	expectCode(t, err, "E_DUPLICATE_ID")
+}
+
 func TestRefusesDuplicateDeclaration(t *testing.T) {
 	_, err := lowerSource(t, `namespace sales
 data OrderLine
