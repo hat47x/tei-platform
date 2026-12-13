@@ -379,8 +379,11 @@
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
-      "pattern": "^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$",
+      "pattern": "^TestTheStudioHostDocumentReachesTheReferenceRendererWithThePlacement$|^TestTheStudioHostDocumentWithoutAPlacementCarriesNoRendererInput$|^TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer$|^TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder$|^TestTheHostShipsTheLossOfAMismatchedPair$|^TestTheHostShipsNoLossForAFaithfulPair$|^TestTheHostShipsNoLossForTheFiguresEveryLayoutDraws$",
       "tests": [
+        "TestTheHostShipsNoLossForAFaithfulPair",
+        "TestTheHostShipsNoLossForTheFiguresEveryLayoutDraws",
+        "TestTheHostShipsTheLossOfAMismatchedPair",
         "TestTheStudioHostDeclaredGeoDocumentReachesTheRenderer",
         "TestTheStudioHostDeclaredGeoKeepsTheDeclarationOrder",
         "TestTheStudioHostDeclaredTimelineDocumentReachesTheRenderer",
