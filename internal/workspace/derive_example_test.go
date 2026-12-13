@@ -87,7 +87,7 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 			}
 		})
 	}
-	// The existing optional revocation-order rule is part of granted now.
+	// Both revocation chronology and strict effectiveness are part of granted.
 	// An empty retrieved value is not the same as an unread attribute.
 	for _, tc := range []struct {
 		name, revoked, want string
@@ -96,6 +96,8 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 		{"no-revocation", "", "true", false},
 		{"revocation-before-approval", "2026-03-14", "false", false},
 		{"future-revocation", "2026-06-01", "true", false},
+		{"revocation-on-evaluation", "2026-05-01", "false", false},
+		{"revocation-before-evaluation", "2026-04-30", "false", false},
 		{"unread-revocation", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
