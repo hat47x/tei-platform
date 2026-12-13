@@ -1881,6 +1881,29 @@ func TestAbsentStopsAtTheFirstAbsentRow(t *testing.T) {
 	}
 }
 
+// `if present` treats an absent compared value as satisfied for that row; a
+// later read counterexample still refutes the rule.
+func TestIfPresentTreatsAbsentAsSatisfied(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "period.demo.dsl"))
+	rows := Rows{"hr.membership": RowSet{Rows: []Row{
+		{
+			"hr.membership.starts_on": {Kind: ValueText, Text: "2026-01-01"},
+			"hr.membership.ends_on":   {Kind: ValueAbsent},
+		},
+		{
+			"hr.membership.starts_on": {Kind: ValueText, Text: "2026-08-01"},
+			"hr.membership.ends_on":   {Kind: ValueText, Text: "2026-07-01"},
+		},
+	}, Coverage: CoverageComplete}}
+	got, err := w.Decide("hr.membership.period_in_order", rows)
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateNotSatisfied || !strings.Contains(got.Reason, "counterexample-at-row-2") {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
