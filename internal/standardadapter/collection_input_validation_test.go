@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"tei/internal/database/persistence"
+	sqlitedialect "tei/internal/database/sqlgen/sqlite"
 	"tei/internal/standardadapter"
 )
 
@@ -198,3 +200,44 @@ func TestTheReplacementRowsAreCheckedAgainstTheDeclaration(t *testing.T) {
 		}
 	})
 }
+
+// TestAnUpdateThatOmitsAnOptionalColumnIsRefused fixes #8095 decision 3: an
+// UPDATE cannot prove that an omitted optional column would end with the same
+// value as an INSERT, so it is refused with its own code instead of silently
+// writing NULL or the stored value. The stored row is unchanged.
+func TestAnUpdateThatOmitsAnOptionalColumnIsRefused(t *testing.T) {
+	world := collectionWorld()
+	for i := range world.Persistence {
+		if world.Persistence[i].SemanticData != "school.enrollment" {
+			continue
+		}
+		for j := range world.Persistence[i].Columns {
+			if world.Persistence[i].Columns[j].Attribute == "school.enrollment.status" {
+				world.Persistence[i].Columns[j].Nullability = persistence.Optional
+			}
+		}
+	}
+	writer, reader := openCollectionDatabase(t)
+	adapter, err := standardadapter.NewCollection(world, writer, sqlitedialect.NewDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose the collection adapter: %v", err)
+	}
+	adapter.OutcomeWords = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}
+	seedOneEnrollment(t, writer)
+
+	saveErr, count := invokeWithRows(t, adapter, reader, []any{map[string]any{
+		"school.enrollment.enrollment_id": int64(10),
+		"school.enrollment.student_id":    int64(500),
+	}})
+	if code := codeOfCollectionInput(t, saveErr); code != "COLLECTION_INPUT_UPDATE_OMITS_COLUMN" {
+		t.Fatalf("refusal code=%q err=%v, want COLLECTION_INPUT_UPDATE_OMITS_COLUMN", code, saveErr)
+	}
+	if count != 1 {
+		t.Fatalf("a refused update changed the stored set: %d rows", count)
+	}
+}
+
+// TestAnUpdateThatOmitsAnOptionalColumnIsRefused fixes #8095 decision 3: an
+// UPDATE cannot prove that an omitted optional column would end with the same
+// value as an INSERT, so it is refused with its own code instead of silently
+// writing NULL or the stored value. The stored row is unchanged.
