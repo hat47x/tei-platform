@@ -77,7 +77,9 @@
 答えは三値（Yes／No／Maybe）で、`refutes on some rows`／`confirms on some rows`と
 Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を写している。
 
-- `refutes on some rows`は部分読みでも反例でnot-satisfiedを確定する。
+- `refutes on some rows`は部分読みでも反例でnot-satisfiedを確定する。反例が読まれた位置に
+  依存せず、未読/欠落行が反例を隠さない（製品の`every-at-most`と同じ。
+  `TestEveryAtMostKeepsCounterexampleRegardlessOfRowOrder`）。
 - `confirms on some rows`は部分読みでもwitnessでsatisfiedを確定する（`TestRowScoped...`参照）。
 - どちらも無い場合、部分読みではundecided（`rows-partially-read`）。
 - 空関係はfoldのidentityに従う（every＝satisfied、some＝not-satisfied）。「未読」と区別する。
