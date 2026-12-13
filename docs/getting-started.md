@@ -19,7 +19,8 @@
 - [8. PostgreSQLで期待状態と実際の状態を比較する](#8-postgresqlで期待状態と実際の状態を比較する)
 - [9. 実行中のプロセスを別の実行環境から引き継ぐ例](#9-実行中のプロセスを別の実行環境から引き継ぐ例)
 - [10. 三要素分析モデルを読み取り専用で検査する](#10-三要素分析モデルを読み取り専用で検査する)
-- [11. コードを読む順番](#11-コードを読む順番)
+- [11. 規則をCへ生成して対象でビルドする](#11-規則をcへ生成して対象でビルドする)
+- [12. コードを読む順番](#12-コードを読む順番)
 - [注意](#注意)
 
 ## 前提
@@ -603,7 +604,97 @@ go run ./cmd/tei three-element impact -model testdata/three-element/order-system
 - 実業務での**未使用**、**開示範囲**（AuthorityLimits の評価）は判定していません。
 - `ok:true` は Owner の受理でも、実 DB の状態でもありません。**Owner 受理は行っておらず、実 Studio・実DB での検証でもありません。**
 
-## 11. コードを読む順番
+## 11. 規則をCへ生成して対象でビルドする
+
+Goランタイムを載せられない実行先——MCU、RTOS、ROS 2 のC実装（rclc）、Arduinoのスケッチ——へ規則を届けるには、`-target c` でCへ下げます。下がるのは**規則の判定だけ**です。トピックの購読、スケッチの周期、I/Oは対象側の責務であり、Cには含まれません。
+
+設計と現在地は[制約環境向けのC生成の設計](../plan/design/CONSTRAINED_TARGET_CODE_GENERATION_2026-12.md)、ホストとの接続は[アダプタのREADME](../internal/codegen/constrainedadapter/README.md)にあります。ここでは手順だけを示します。
+
+### 生成する
+
+```bash
+go run ./cmd/tei target -target c -workspace examples/dispatch-reasons -out ./generated-c
+```
+
+出荷例（出荷デスクの required-if 規則）を下げると、出力先に四つのファイルができます。
+
+| ファイル | 中身 |
+| --- | --- |
+| `tei_rules.c` | 規則の検査関数と標準部品 |
+| `tei_rules.h` | 属性番号・値の状態・検査の宣言（生成物は編集しない） |
+| `input-record.json` | 生成の入力記録（Workspace・規則・checkout・公開先） |
+| `codegen-manifest.json` | 公開したバイト列の一覧（path・sha256・writer） |
+
+応答（`-json`の封筒）の`result`には、`rules`（規則ID・種別・属性・型・ファイル）、`files`（path・sha256・`writer: tei/target-generator-c`）、`inputRecordDigest`、前回からの`diff`、そして`boundary`が載ります。`boundary`が述べるのは、**ここで行われたのはCへの生成とファイルの書き込みだけ**であり、対象ツールチェインでのコンパイル・実行・受理は呼び出し側の手順だという事実です。`ok: true`を「対象で動く」と読まないでください。
+
+ファイル名は常に`tei_rules.*`です（接頭辞を変えるフラグはありません）。アダプタのヘッダが`tei_rules.h`をincludeするので、両者はそのまま組み合わさります。
+
+### 対象でビルドする
+
+アダプタは生成されません。リポジトリの`internal/codegen/constrainedadapter`にある`Header`（`adapter.h`）と`Source`（`adapter.c`）を、生成した二ファイルと同じ場所へ置きます。
+
+Arduino（AVR）のスケッチなら、スケッチのディレクトリへ四つのファイルを置いて、いつものとおりビルドします。
+
+```bash
+arduino-cli compile --fqbn arduino:avr:uno ./my_sketch
+```
+
+ESP32なら`--fqbn esp32:esp32:esp32`です。どちらも**プログラムイメージまで生成されること**を確かめられます（フラッシュ使用量は`arduino-cli`が表示します）。実機への書き込みと実行は別の手順です。
+
+### スケッチから規則を呼ぶ
+
+生成された検査は属性番号で値を要求します。ホストはそれを自前の reader で埋め、アダプタ（数値）または専用のwrapper（日付・在り方・関係）を介して呼びます。値規則（ここでは required-if）は在り方のreaderを使います。
+
+```c
+#include "tei_rules.h"
+#include "adapter.h"
+#include "ros2_presence_adapter.h"   /* 在り方の規則を運ぶとき */
+
+static tei_status read_presence(void *ctx, uint32_t attribute,
+                                tei_presence_reading *out)
+{
+    /* メッセージやスケッチ変数から、値の有無を答える。 */
+    out->attempt = 0u;
+    out->attempt_known = true;
+    out->state = TEI_PRESENT;
+    return TEI_OK;
+}
+
+void loop(void)
+{
+    tei_result result = TEI_UNDECIDED;
+    tei_reason reason = TEI_REASON_NONE;
+    uint32_t about = 0;
+    tei_status status = tei_rules_dispatch_shipment_hold_reason_required_check(
+        read_presence, 0, &result, &reason, &about);
+    /* result は TEI_SATISFIED / TEI_NOT_SATISFIED / TEI_UNDECIDED、
+       reason は判定できない理由、about はその理由が関わる属性。 */
+}
+```
+
+`tei_presence_reading`・`tei_presence_read_fn`・`tei_rules_*_check`は生成したヘッダが宣言します。`adapter.h`は数値の規則を `tei_adapter_evaluate` で呼ぶときに要ります。日付の規則は`ros2_date_adapter.h`（`tei_date_read_fn`）、関係の規則は`ros2_relation_adapter.h`（行をreadersへ）を使います。
+
+### 記憶域の上限を宣言する
+
+関係規則（relation-unique・no-overlap）は、判定のために鍵や行を覚えます。上限はWorkspaceのmanifestが宣言します。
+
+```yaml
+limits:
+  overlapMaxRows: 8
+```
+
+この値が**生成される固定配列の大きさ**になります（既定は32）。上限を超える関係は、保持できないので**判定せずに拒否**します——推測で答えない設計です。対象のRAMを知っているWorkspaceの著者が決める値です。
+
+### 規則を変えたとき
+
+生成し直すと、応答の`diff`が前回からの追加・削除・変更を示します。`input-record.json`と`codegen-manifest.json`は毎回新しい記録に置き換わります。**Cは対象側へコピーして使うもの**であり、生成物そのものを編集してはいけません（ヘッダの先頭に`DO NOT EDIT`と書いてあります）。
+
+### この節で確かめていないこと
+
+- **実機への書き込みと実行**、実時間・消費電力・スタックの実測。
+- **実ROS 2のインストール**に対するビルドとDDS上の通信（rclcの宣言は写したスタブです）。
+- アダプタの呼び出しは対象側のコードであり、TEIはその正しさを検査しません。
+## 12. コードを読む順番
 
 実装を初めて読む場合は、次の順にたどると全体の関係を把握しやすくなります。
 

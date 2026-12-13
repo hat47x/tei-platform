@@ -99,6 +99,16 @@ type Rule struct {
 	// FloorAttribute and FloorAttributeType name the typed floor of an at-least Rule.
 	FloorAttribute     string
 	FloorAttributeType string
+	// Presence states that this Rule's selected implementation is one of the
+	// built-in presence rules (is-present / is-absent). The generated caller
+	// reports whether the Attribute was read and holds a value.
+	Presence bool
+	// ComparedAttribute and ComparedAttributeType name the trigger Attribute of
+	// a required-if Rule: the Attribute whose presence makes Attribute required.
+	ComparedAttribute     string
+	ComparedAttributeType string
+	// RequiredIf states that this Rule has the required-if kind.
+	RequiredIf bool
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -275,6 +285,12 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			selected.FloorAttribute = string(binding.FloorAttribute)
 			selected.FloorAttributeType = string(binding.FloorAttributeType)
 		}
+		selected.Presence = loweredRule.Presence != nil
+		selected.RequiredIf = rule.Kind == semantic.ValidationRequiredIf
+		if selected.RequiredIf {
+			selected.ComparedAttribute = string(rule.Compared)
+			selected.ComparedAttributeType = string(loweredRule.ComparedType)
+		}
 		chosen = append(chosen, selected)
 		lowered = append(lowered, loweredRule)
 	}
@@ -324,6 +340,19 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
 		switch r.implementations[rule.Operator] {
+		case goemit.PresenceIsPresent, goemit.PresenceIsAbsent:
+			operator, ok := r.operators[rule.Operator]
+			if !ok {
+				return goemit.Rule{}, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+			}
+			return goemit.Rule{
+				Validation:    rule,
+				AttributeType: attributeType,
+				Presence: &goemit.PresenceBinding{
+					Operator:       operator,
+					Implementation: r.implementations[rule.Operator],
+				},
+			}, nil
 		case "tei.number.at-most":
 			binding, err := r.atMostBinding(rule, attributeType)
 			if err != nil {
@@ -366,6 +395,17 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 			return goemit.Rule{}, err
 		}
 		return goemit.Rule{Validation: rule, AttributeType: attributeType, Within: binding}, nil
+	case semantic.ValidationRequiredIf:
+		compared := rule.Compared
+		declared, ok := r.types[compared]
+		if !ok {
+			return goemit.Rule{}, fmt.Errorf("Rule %s names trigger Attribute %s, which the Workspace does not declare", rule.ID, compared)
+		}
+		return goemit.Rule{
+			Validation:    rule,
+			AttributeType: attributeType,
+			ComparedType:  r.rootType(declared),
+		}, nil
 	default:
 		return goemit.Rule{}, fmt.Errorf("Rule %s has kind %q, which the Go application target does not lower", rule.ID, rule.Kind)
 	}
