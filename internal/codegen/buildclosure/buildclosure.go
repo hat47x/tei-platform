@@ -163,7 +163,14 @@ func Observe(opts Options) (Closure, error) {
 				len(requirements), requirementNames(requirements))
 		}
 		var err error
-		modules, err = verifyModuleGraph(opts.Dir, opts.GoExecutable)
+		if opts.Binary != "" {
+			// The executable's own build info names the modules the build
+			// linked; reading it avoids loading the receiving module's whole
+			// requirement graph, which can name modules no package imported.
+			modules, err = modulesFromBinary(opts.Binary, filepath.Join(opts.Dir, "go.sum"))
+		} else {
+			modules, err = verifyModuleGraph(opts.Dir, opts.GoExecutable)
+		}
 		if err != nil {
 			return Closure{}, fmt.Errorf("verify the module graph: %w", err)
 		}
@@ -194,7 +201,11 @@ func Observe(opts Options) (Closure, error) {
 	}
 	if len(modules) != 0 {
 		closure.Modules = modules
-		closure.ModuleVerification = fmt.Sprintf("%s: %d module(s)", ModulesVerification, len(modules))
+		verification := ModulesVerification
+		if opts.Binary == "" {
+			verification = ModulesVerificationGraph
+		}
+		closure.ModuleVerification = fmt.Sprintf("%s: %d module(s)", verification, len(modules))
 	}
 	if err := closure.Validate(); err != nil {
 		return Closure{}, err

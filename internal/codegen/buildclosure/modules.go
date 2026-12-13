@@ -2,6 +2,7 @@ package buildclosure
 
 import (
 	"bytes"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,9 +18,8 @@ import (
 //
 // Sum is the h1 hash of the module's content when the module graph needed it;
 // GoMod is the h1 hash of the module's go.mod. Either may be empty when the
-// other is stated. The hashes are the values go.sum states, and downloading
-// the modules the build needed is what checks that the cached modules still
-// match them.
+// other is stated. The hashes are the values go.sum states, and the
+// executable's build info names the modules it linked.
 type VerifiedModule struct {
 	Path    string `json:"path"`
 	Version string `json:"version"`
@@ -31,12 +31,15 @@ type VerifiedModule struct {
 	ReplaceVersion string `json:"replaceVersion,omitempty"`
 }
 
-// ModulesVerification names how the module graph was verified: go mod download
-// fetched (or reused from the cache) the modules needed to build the main
-// module and checked their content against go.sum, and go list -deps named the
-// modules the build compiled. It is not module signature verification, a
+// ModulesVerification names how the module graph was verified when a built
+// executable was handed in: its own build info names the modules it linked and
+// each is checked against go.sum. It is not module signature verification, a
 // supply source check or a claim that the module cache was not changed.
-const ModulesVerification = "go.sum-h1 + go mod download (needed modules) + go list -deps (modules the build compiled, offline cache)"
+const ModulesVerification = "go.sum-h1 + executable build info dependencies (modules the build linked)"
+
+// ModulesVerificationGraph is the fallback verification used when no built
+// executable was handed in: the module graph is read with the go command.
+const ModulesVerificationGraph = "go.sum-h1 + go mod download (needed modules) + go list -deps (modules the build compiled, offline cache)"
 
 // verifyModuleGraph checks the module graph of one built module and returns
 // the modules it names.
@@ -180,4 +183,65 @@ func parseGoSum(raw []byte) map[string]sumEntry {
 		entries[key] = entry
 	}
 	return entries
+}
+
+// modulesFromBinary reads the modules the built executable linked from its own
+// build info and checks each against go.sum.
+//
+// It is preferred over reading the module graph with the go command: the
+// receiving module may list requirements the build did not use, and loading
+// that graph offline can demand a cached go.mod for a module no package
+// imported. The executable's build info names exactly the modules it linked,
+// which is the consumption the closure can state.
+func modulesFromBinary(binaryPath, sumPath string) ([]VerifiedModule, error) {
+	raw, err := os.ReadFile(binaryPath)
+	if err != nil {
+		return nil, fmt.Errorf("read the built executable: %w", err)
+	}
+	info, err := buildinfo.Read(bytesReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("read the built executable's build info: %w", err)
+	}
+	sumRaw, err := os.ReadFile(sumPath)
+	if err != nil {
+		return nil, fmt.Errorf("a module graph needs the checksums it was built with: %w", err)
+	}
+	hashes := parseGoSum(sumRaw)
+	byIdentity := map[string]VerifiedModule{}
+	for _, dep := range info.Deps {
+		record := VerifiedModule{Path: dep.Path, Version: dep.Version, Sum: dep.Sum}
+		lookupPath, lookupVersion := dep.Path, dep.Version
+		if dep.Replace != nil {
+			record.ReplacePath, record.ReplaceVersion = dep.Replace.Path, dep.Replace.Version
+			if dep.Replace.Version != "" {
+				lookupPath, lookupVersion = dep.Replace.Path, dep.Replace.Version
+			}
+		}
+		entry := hashes[lookupPath+"@"+lookupVersion]
+		if record.Sum != "" && entry.content != "" && record.Sum != entry.content {
+			return nil, fmt.Errorf("the executable states %s@%s sum %q, go.sum states %q", lookupPath, lookupVersion, record.Sum, entry.content)
+		}
+		if record.Sum == "" {
+			record.Sum = entry.content
+		}
+		record.GoMod = entry.goMod
+		if record.Sum == "" && record.GoMod == "" {
+			return nil, fmt.Errorf("go.sum states no hash for %s@%s; the closure cannot name the module the executable linked", lookupPath, lookupVersion)
+		}
+		byIdentity[record.Path+"@"+record.Version] = record
+	}
+	if len(byIdentity) == 0 {
+		return nil, fmt.Errorf("the executable's build info names no module, but the build required modules")
+	}
+	modules := make([]VerifiedModule, 0, len(byIdentity))
+	for _, record := range byIdentity {
+		modules = append(modules, record)
+	}
+	sort.Slice(modules, func(i, j int) bool {
+		if modules[i].Path != modules[j].Path {
+			return modules[i].Path < modules[j].Path
+		}
+		return modules[i].Version < modules[j].Version
+	})
+	return modules, nil
 }
