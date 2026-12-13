@@ -1,7 +1,6 @@
 package dslsurface
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -101,7 +100,9 @@ defpair OrderLine
 	}
 }
 
-func TestMacroInsideMacroIsRefused(t *testing.T) {
+// A template may invoke another macro. Expansion continues until no macro call
+// remains, so the nested declaration is generated and lowered once.
+func TestMacroInsideMacroExpands(t *testing.T) {
 	forms, err := Read([]byte(`namespace sales
 macro defouter
   params target
@@ -121,14 +122,46 @@ defouter OrderLine
 	if len(diags) > 0 {
 		t.Fatalf("expand: %v", diags)
 	}
-	// definner is expanded as a declaration call after the one-pass expansion;
-	// the lowered surface refuses the unknown head instead of expanding twice.
 	w, err := Lower(expanded)
-	if err == nil {
-		t.Fatalf("lower accepted a nested macro call: %s", mustJSON(t, w.Namespace))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
 	}
-	if !strings.Contains(err.Error(), "E_UNKNOWN_HEAD") {
-		t.Fatalf("error = %v", err)
+	if len(w.Namespace.Data) != 1 || string(w.Namespace.Data[0].ID) != "sales.order_line" {
+		t.Fatalf("data = %+v", w.Namespace.Data)
+	}
+}
+
+// A macro that calls itself, directly or through another macro, does not
+// expand forever; the surface refuses it after a bounded number of rounds.
+func TestRecursiveMacroIsRefused(t *testing.T) {
+	for _, source := range []string{
+		`namespace sales
+macro loop
+  params target
+  template
+    loop $target
+loop OrderLine
+`,
+		`namespace sales
+macro first
+  params target
+  template
+    second $target
+macro second
+  params target
+  template
+    first $target
+first OrderLine
+`,
+	} {
+		forms, err := Read([]byte(source))
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		_, diags := expandMacros(forms)
+		if len(diags) != 1 || diags[0].Code != "E_MACRO_RECURSION" {
+			t.Fatalf("diags = %v for %q", diags, source)
+		}
 	}
 }
 
