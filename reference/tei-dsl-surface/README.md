@@ -385,6 +385,9 @@ Types／Data（属性・Relation・key含む）／Validationsが本Surfaceの候
   `workspace.Load`→`LoadWorkspace`→`:check-examples`（3 checks一致、mismatch fixtureは不一致）。
   `expecting`の全行期待は、全行を読むoperatorの規則に限る。1 recordの規則に書くと製品Readerが
   拒否するため、`E_PROJECT_EXAMPLE_EXPECTING`で射影を拒否する。
+- 全行期待を行スコープ規則へ書き戻すことはできる（製品Readerも受理）。ただし製品Loaderが
+  `per`を`semantic.Validation`へ運ばないため、再読後の`CheckExamples`は`E_RULE_SCOPE`
+  （D3の既知ギャップ。`TestProjectExamplesAllRowsForARowScopedRule`）。
 
 ## 製品Workspace Loaderとの同値（限定）
 

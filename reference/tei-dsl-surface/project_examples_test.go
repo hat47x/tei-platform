@@ -168,6 +168,77 @@ func exampleRoleKeys(w *Workspace) string {
 	return strings.Join(lines, "\n")
 }
 
+// An all-rows expectation is expressible when the rule's operator reads every
+// row: the projection writes it back and the product loader accepts it. The
+// check itself is refused because the product loader does not carry `per` into
+// semantic.Validation yet, so LoadWorkspace cannot reconstruct the scope. That
+// is the known D3 gap, not a projection failure.
+func TestProjectExamplesAllRowsForARowScopedRule(t *testing.T) {
+	source := `namespace sales
+data OrderLine
+  attribute quantity std.integer
+data Order
+  attribute orderId std.identifier
+  relation lines to sales.order_line many
+operator sales.every_at_most
+  takes value: number of each row
+  takes limit: number
+  refutes on some rows
+implement sales.every_at_most use tei.number.every-at-most
+rule sales.order_line.quantities_bounded:
+  sales.order_line.quantity is sales.every_at_most limit: 10 per sales.order.lines
+`
+	w, err := lowerSource(t, source)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	example := "<!-- tei: example of sales.order_line expecting sales.order_line.quantities_bounded satisfied -->\n" +
+		"| quantity |\n| --- |\n| 3 |\n| 7 |\n"
+	tables, err := ReadExamples(example)
+	if err != nil {
+		t.Fatalf("examples: %v", err)
+	}
+	projected, err := ProjectExamples(w, tables)
+	if err != nil {
+		t.Fatalf("project examples: %v", err)
+	}
+
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project native: %v", err)
+	}
+	authoring, err := ProjectMarkdown(w)
+	if err != nil {
+		t.Fatalf("project rules: %v", err)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_allrows\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n\nimplementations:\n  - operator: sales.every_at_most\n    use: tei.number.every-at-most\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "sales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.tei.md"), []byte("# rules\n\n```tei\n"+authoring+"```\n\n"+projected), 0o644); err != nil {
+		t.Fatalf("authoring: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "sales")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded.Examples) != 1 || !strings.Contains(projected, "expecting sales.order_line.quantities_bounded satisfied") {
+		t.Fatalf("projection = %s", projected)
+	}
+	_, _, err = loaded.CheckExamples(loaded.Examples)
+	if err == nil || !strings.Contains(err.Error(), "E_RULE_SCOPE") {
+		t.Fatalf("err = %v (want the documented scope transport gap)", err)
+	}
+}
+
 func TestProjectedExampleMismatchIsFoundByTheProductLoader(t *testing.T) {
 	_, loaded := projectedExampleWorkspace(t, filepath.Join("fixtures", "examples", "order-examples-wrong.tei.md"))
 	checks, mismatches, err := loaded.CheckExamples(loaded.Examples)

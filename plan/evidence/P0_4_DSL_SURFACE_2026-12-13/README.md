@@ -48,7 +48,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は149件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は150件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -212,6 +212,8 @@ Attribute・Relationをnative `.tei`、`ProjectMarkdown` はOperator・Ruleを
   `:check-examples`で3 checks一致（mismatch fixtureは1件不一致）。全行`expecting`は全行operator
   の規則に限り、1 record規則へ書くと`E_PROJECT_EXAMPLE_EXPECTING`で拒否。
   製品Loaderで読み直したexample roleのsubject/期待も元と同じ（`TestProjectedExamplesKeepTheExampleRole`）。
+  行スコープ規則の全行期待は射影・製品Reader受理まで成功するが、製品Loaderが`per`を運ばないため
+  再読後の判定は`E_RULE_SCOPE`（`TestProjectExamplesAllRowsForARowScopedRule`、D3ギャップ）。
 CLIは `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`（例示表）で本文を出す。
 
 ### 2.8 契約と実装の選択（implement）
@@ -492,6 +494,9 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
   受理・Grant・Provider選択・Artifact・Stage1→Stage2へは接続していない（Owner判断待ち）。
 - **NOT RUN**: Data item tableのRelation・data-level description/display/script
   （Data表の列に無いためnative `data`宣言の担当）。複数namespaceの混在は拒否。
+- **NOT RUN**: row-scope規則の`per`運搬。`ProjectExamples`は全行期待を書き戻し製品Loaderも
+  受理するが、`semantic.Validation`にscopeが無いため`LoadWorkspace`の再判定は`E_RULE_SCOPE`
+  （`TestProjectExamplesAllRowsForARowScopedRule`で明示）。製品側の運搬を待つ（推測しない）。
 - **NOT RUN**: 複数Sourceの**選択**。本記録は呼び出し側が一緒に渡したSourceのmergeと
   宣言順非依存のみ。Workspace manifestのSource選択、読んでいないSourceの解決、
   `.dsl`の製品Language Plugin化は未実施。
