@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"tei/internal/application"
+	"tei/internal/semantic"
 )
 
 // The report media seam. The manual issues, reissues and corrects reports; the
@@ -267,5 +268,202 @@ func TestPatternByIDResolvesAcrossApplications(t *testing.T) {
 	}
 	if _, ok := patternByID(design, "app_b.missing"); ok {
 		t.Fatalf("an undeclared pattern was found")
+	}
+}
+
+// The AI context is a separate projection and must not promote an unchecked
+// report reference to declared. The six IDs and targets are independently
+// taken from the fixture, including the two negative reference cases.
+func TestReportSeamUnestablishedScopeAgreesWithContext(t *testing.T) {
+	for _, app := range []string{"", "no_such_application"} {
+		t.Run("application="+app, func(t *testing.T) {
+			reading, design := loadReportFixture(t)
+			reading.Manuals[0].Application = app
+			report := Compare(reading, design)
+			context := BuildContext(reading, design)
+			want := map[string]string{
+				"issue-lines":    "order_entry.lines",
+				"reissue-lines":  "order_entry.lines",
+				"issue-record":   "order_entry.record",
+				"correct-record": "order_entry.record",
+				"issue-plain":    "order_entry.plain",
+				"typo-report":    "order_entry.lines_v2",
+			}
+			seen := map[string]Check{}
+			for _, check := range report.Checks {
+				if check.Code != CheckReportComparisonUnestablished {
+					continue
+				}
+				if target, ok := want[check.StepID]; !ok || target != check.Subject || check.ComparisonCoverage != semantic.CoverageUnestablished ||
+					check.Direction != DirectionManualToDesign || check.ManualID != "order-report-operations" || check.Line <= 0 {
+					t.Fatalf("unestablished check = %+v", check)
+				}
+				if _, duplicate := seen[check.StepID]; duplicate {
+					t.Fatalf("duplicate check for %s", check.StepID)
+				}
+				seen[check.StepID] = check
+			}
+			if len(seen) != len(want) {
+				t.Fatalf("unestablished checks = %+v, want all six report steps", seen)
+			}
+			if len(context.Manuals) != 1 {
+				t.Fatalf("manuals = %+v", context.Manuals)
+			}
+			count := 0
+			for _, procedure := range context.Manuals[0].Procedures {
+				for _, step := range procedure.Steps {
+					check, ok := seen[step.StepID]
+					citation := step.Citation
+					if !ok || citation.Subject != check.Subject || citation.Declared || citation.ComparisonCoverage != semantic.CoverageUnestablished ||
+						citation.MediaTemplate != "" || citation.Pattern != "" || citation.DeclaredIn != "" || citation.Detail != check.Detail ||
+						step.Line != check.Line || procedure.Title != check.Procedure {
+						t.Fatalf("context and check disagree: %+v / %+v", step, check)
+					}
+					count++
+				}
+			}
+			if count != len(want) {
+				t.Fatalf("context steps = %d, want %d", count, len(want))
+			}
+			for _, media := range report.Reports {
+				if media.IssueCovered || media.ReissueCovered || media.CorrectCovered {
+					t.Fatalf("unestablished scope covered media: %+v", media)
+				}
+			}
+		})
+	}
+}
+
+// A known application still uses the Workspace-wide report lookup, including
+// references to a different application's print-template.
+func TestReportSeamComparableManualKeepsWorkspaceWideResolution(t *testing.T) {
+	reading, design := loadReportFixture(t)
+	design.applications["another_app"] = true
+	reading.Manuals[0].Application = "another_app"
+	report := Compare(reading, design)
+	context := BuildContext(reading, design)
+	for _, check := range report.Checks {
+		if check.Code == CheckReportComparisonUnestablished {
+			t.Fatalf("comparable manual was not compared: %+v", check)
+		}
+	}
+	wantMedia := map[string]struct {
+		issue, reissue, correct bool
+	}{
+		"order_entry.lines":      {true, true, false},
+		"order_entry.record":     {true, false, true},
+		"order_entry.record_gap": {false, false, false},
+	}
+	if len(report.Reports) != len(wantMedia) {
+		t.Fatalf("reports = %+v, want three media", report.Reports)
+	}
+	for _, media := range report.Reports {
+		want, ok := wantMedia[media.Pattern]
+		if !ok || media.Application != "order_entry" || media.Template != "order-lines" ||
+			media.IssueCovered != want.issue || media.ReissueCovered != want.reissue || media.CorrectCovered != want.correct {
+			t.Fatalf("cross-application media = %+v, want %+v", media, want)
+		}
+		delete(wantMedia, media.Pattern)
+	}
+	if len(wantMedia) != 0 {
+		t.Fatalf("missing cross-application media: %+v", wantMedia)
+	}
+	if len(context.Manuals) != 1 {
+		t.Fatalf("manuals = %+v", context.Manuals)
+	}
+	count := 0
+	for _, procedure := range context.Manuals[0].Procedures {
+		for _, step := range procedure.Steps {
+			count++
+			switch step.StepID {
+			case "issue-lines", "reissue-lines", "issue-record", "correct-record":
+				if !step.Citation.Declared || step.Citation.MediaTemplate != "order-lines" || step.Citation.ComparisonCoverage != "" {
+					t.Fatalf("declared cross-application reference = %+v", step.Citation)
+				}
+			case "issue-plain", "typo-report":
+				if step.Citation.Declared || step.Citation.ComparisonCoverage != "" {
+					t.Fatalf("negative lookup is not an unestablished scope: %+v", step.Citation)
+				}
+			default:
+				t.Fatalf("unexpected step: %+v", step)
+			}
+		}
+	}
+	if count != 6 {
+		t.Fatalf("context steps = %d, want six", count)
+	}
+}
+
+// An unchecked manual must not erase or borrow coverage from a comparable
+// manual that names the same report. The two manual IDs keep their citations
+// separate even when the step IDs and targets are identical.
+func TestReportSeamMixedManualScopesKeepTheirOwnEvidence(t *testing.T) {
+	reading, design := loadReportFixture(t)
+	unknown := reading.Manuals[0]
+	unknown.ID = "unknown-report-operations"
+	unknown.Application = "no_such_application"
+	reading.Manuals = append(reading.Manuals, unknown)
+	report := Compare(reading, design)
+	context := BuildContext(reading, design)
+
+	want := map[string]struct {
+		issue, reissue, correct bool
+	}{
+		"order_entry.lines":      {true, true, false},
+		"order_entry.record":     {true, false, true},
+		"order_entry.record_gap": {false, false, false},
+	}
+	if len(report.Reports) != len(want) {
+		t.Fatalf("reports = %+v", report.Reports)
+	}
+	for _, media := range report.Reports {
+		expected, ok := want[media.Pattern]
+		if !ok || media.IssueCovered != expected.issue || media.ReissueCovered != expected.reissue || media.CorrectCovered != expected.correct {
+			t.Fatalf("mixed-scope media = %+v, want %+v", media, expected)
+		}
+		delete(want, media.Pattern)
+	}
+
+	count := 0
+	for _, check := range report.Checks {
+		if check.Code == CheckReportComparisonUnestablished {
+			if check.ManualID != unknown.ID || check.ComparisonCoverage != semantic.CoverageUnestablished {
+				t.Fatalf("mixed-scope check = %+v", check)
+			}
+			count++
+		}
+	}
+	if count != 6 {
+		t.Fatalf("unestablished checks = %d, want six", count)
+	}
+
+	seen := map[string]bool{}
+	for _, manual := range context.Manuals {
+		for _, procedure := range manual.Procedures {
+			for _, step := range procedure.Steps {
+				if step.StepID != "issue-lines" {
+					continue
+				}
+				if seen[manual.ManualID] || step.Citation.Subject != "order_entry.lines" {
+					t.Fatalf("unexpected citation: %s %+v", manual.ManualID, step)
+				}
+				seen[manual.ManualID] = true
+				switch manual.ManualID {
+				case "order-report-operations":
+					if !step.Citation.Declared || step.Citation.MediaTemplate != "order-lines" || step.Citation.ComparisonCoverage != "" {
+						t.Fatalf("comparable citation = %+v", step.Citation)
+					}
+				case "unknown-report-operations":
+					if step.Citation.Declared || step.Citation.MediaTemplate != "" || step.Citation.ComparisonCoverage != semantic.CoverageUnestablished {
+						t.Fatalf("unestablished citation = %+v", step.Citation)
+					}
+				default:
+					t.Fatalf("unexpected manual = %s", manual.ManualID)
+				}
+			}
+		}
+	}
+	if len(seen) != 2 || !seen["order-report-operations"] || !seen["unknown-report-operations"] {
+		t.Fatalf("missing mixed-scope citations: %+v", seen)
 	}
 }
