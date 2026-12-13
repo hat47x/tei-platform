@@ -63,17 +63,49 @@ func TestRowScopedEmptyRelationUsesTheFoldIdentity(t *testing.T) {
 
 // A row-scoped operator is asked of records; a constant belongs to no record,
 // so it is refused rather than expanded to every row.
-func TestRowScopedOperatorRefusesAConstantBinding(t *testing.T) {
+// A constant states one value for the whole relation, so it is written into
+// every row rather than refused.
+func TestRowScopedOperatorAcceptsAConstantBinding(t *testing.T) {
 	w, err := lowerSource(t, `namespace sales
 data OrderLine
   attribute quantity std.integer
+data Order
+  attribute orderId std.identifier
+  relation lines to sales.order_line many
 operator tei.number.every_at_most
   takes value: number of each row
   takes limit: number
   refutes on some rows
 implement tei.number.every_at_most use tei.number.every-at-most
 rule sales.order_line.quantities_at_most
-  sales.order_line.quantity is tei.number.every_at_most limit: 10
+  sales.order_line.quantity is tei.number.every_at_most limit: 10 per sales.order.lines
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}}}, Coverage: CoverageComplete}}
+	got, err := w.Decide("sales.order_line.quantities_at_most", rows)
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if got.State != StateSatisfied {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
+// A row-scoped rule is asked of a relation's rows. Without `per <relation>` the
+// relation is not named, so the rule is refused rather than answered from the
+// data its attribute happens to belong to.
+func TestRowScopedRuleWithoutScopeIsRefused(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.integer
+operator tei.number.every_at_most
+  takes value: number of each row
+  takes limit: number
+implement tei.number.every_at_most use tei.number.every-at-most
+rule sales.order_line.quantities_at_most
+  sales.order_line.quantity is tei.number.every_at_most limit: sales.order_line.quantity
 `)
 	if err != nil {
 		t.Fatalf("lower: %v", err)
@@ -81,8 +113,54 @@ rule sales.order_line.quantities_at_most
 	rows := Rows{"sales.order_line": RowSet{Rows: []Row{{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}}}, Coverage: CoverageComplete}}
 	_, err = w.Decide("sales.order_line.quantities_at_most", rows)
 	ds, ok := err.(*Diagnostics)
-	if !ok || ds.Items[0].Code != "E_SCOPE_BINDING" {
+	if !ok || ds.Items[0].Code != "E_RULE_SCOPE" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The declaration's `absent as` is a name the rule may ask for on the subject;
+// every later input must state its own mapping on the assignment.
+func TestRowScopedAbsentMappingBelongsToTheInput(t *testing.T) {
+	src := `namespace sales
+data OrderLine
+  attribute quantity std.integer
+  attribute limit std.integer
+data Order
+  attribute orderId std.identifier
+  relation lines to sales.order_line many
+operator tei.number.every_at_most
+  takes value: number of each row absent as zero
+  takes limit: number
+  refutes on some rows
+implement tei.number.every_at_most use tei.number.every-at-most
+rule sales.order_line.subject_mapped
+  sales.order_line.quantity is tei.number.every_at_most limit: sales.order_line.limit per sales.order.lines
+rule sales.order_line.both_mapped
+  sales.order_line.quantity is tei.number.every_at_most limit: sales.order_line.limit or zero per sales.order.lines
+`
+	w, err := lowerSource(t, src)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{{
+		"sales.order_line.quantity": {Kind: ValueAbsent},
+		"sales.order_line.limit":    {Kind: ValueAbsent},
+	}}, Coverage: CoverageComplete}}
+
+	got, err := w.Decide("sales.order_line.subject_mapped", rows)
+	if err != nil {
+		t.Fatalf("subject_mapped: %v", err)
+	}
+	if got.State != StateUndecided || !strings.Contains(got.Reason, "value-absent-at-row-1") {
+		t.Fatalf("subject_mapped = %+v", got)
+	}
+
+	got, err = w.Decide("sales.order_line.both_mapped", rows)
+	if err != nil {
+		t.Fatalf("both_mapped: %v", err)
+	}
+	if got.State != StateSatisfied {
+		t.Fatalf("both_mapped = %+v", got)
 	}
 }
 
