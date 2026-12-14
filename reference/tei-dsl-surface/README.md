@@ -264,6 +264,13 @@ number行スコープ）・それを読む6 ruleを宣言する。同じtyped ro
   `value-absent-at-row-2`のundecidedのまま（`TestMusubiNullExclusionRequiresExplicitPolicy`）。
   写像時は「null除外を明示的に書く」形へ変換する必要があることを、実装で示す。
 - 集約名は**Reference固有**（製品builtinではない）ことを`TestMusubiAggregatesAreReferenceOnlyNames`が固定する。
+  Musubi写像表は集約（sum/mean/min/max/count/distinct）に「検証済みの既存TEI Operator対応なし」と記すが、
+  本Referenceはその意味を**参照固有名**で示すだけで、製品対応を主張しない。
+- **worked example**: `fixtures/musubi.example.dsl`＋`rows.musubi.json`＋`expected.musubi.json`が、
+  1つのRelationでsum/mean/count-distinct/non-emptyを同時に判定し、null行を1つ含む。
+  `sum_at_most`は`absent as zero`で**Musubiのnull除外を明示的に再現**（3+5+0=8≤8成立）、
+  `mean_at_most`は同じnullで**undecided（value-absent-at-row-3 / partial）**のまま。
+  = G-1をworked exampleとして固定する（`TestMusubiExampleFromFixtures`）。
 
 ## 表層（同じCarrierの三つの綴り）
 

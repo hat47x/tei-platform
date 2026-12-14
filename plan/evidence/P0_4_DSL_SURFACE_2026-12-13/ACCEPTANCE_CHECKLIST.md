@@ -35,6 +35,7 @@
 | presence/truth族fixture独立Expected | PASS | `values.demo.dsl`＋`rows.values.json`＋`expected.values.json`：値・absent・unreadの3状態を含む行集合で7 rule | `TestValuesFromFixtures` |
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
+| Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
 | Shell判定路のgolden | PASS | `:rows`・`:check-rows`・`:decide`（反例/証拠）・`:digest session`の出力を全行比較、exit=ShellFalse | `TestShellRowsAndDecisionsMatchTheExpectedOutput` |
 | 統合デモ（1 Sourceで全表層） | PASS | 6族のoperatorを1 Sourceで宣言し、成立/反例/未読の3判定＋Shell＋射影再読の判定一致 | `TestIntegrationSourceCoversEverySurface` |
 | Musubi写像（#4361比較材料） | PASS | 6演算の写像先が参照に実在。G-1（暗黙NULL除外）は`absent as zero`明示で成立／無指定でundecided | `TestMusubiOperationMapIsCarried`・`TestMusubiNullExclusionRequiresExplicitPolicy` |
@@ -52,6 +53,7 @@
 | presence/truth族fixture独立Expected | PASS | `values.demo.dsl`＋`rows.values.json`＋`expected.values.json`：値・absent・unreadの3状態を含む行集合で7 rule | `TestValuesFromFixtures` |
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
+| Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
 | Shell判定路のgolden | PASS | `:rows`・`:check-rows`・`:decide`（反例/証拠）・`:digest session`の出力を全行比較、exit=ShellFalse | `TestShellRowsAndDecisionsMatchTheExpectedOutput` |
 | 統合デモ（1 Sourceで全表層） | PASS | 6族のoperatorを1 Sourceで宣言し、成立/反例/未読の3判定＋Shell＋射影再読の判定一致 | `TestIntegrationSourceCoversEverySurface` |
 | Musubi写像（#4361比較材料） | PASS | 6演算の写像先が参照に実在。G-1（暗黙NULL除外）は`absent as zero`明示で成立／無指定でundecided | `TestMusubiOperationMapIsCarried`・`TestMusubiNullExclusionRequiresExplicitPolicy` |

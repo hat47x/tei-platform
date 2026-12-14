@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -109,4 +110,15 @@ func TestMusubiAggregatesAreReferenceOnlyNames(t *testing.T) {
 			t.Fatalf("%q is neither a product builtin nor carried by the reference", name)
 		}
 	}
+}
+
+// A Musubi-shaped worked example: one relation, the sum/mean/count-distinct/
+// non-empty families, with a null cell. sum_at_most states `absent as zero`, so it
+// reproduces Musubi null exclusion (3+5+0=8 <= 8); mean has no such policy, so the
+// same null leaves it undecided. The expectations are hand written from that meaning.
+func TestMusubiExampleFromFixtures(t *testing.T) {
+	checkExpectedFile(t,
+		filepath.Join("fixtures", "musubi.example.dsl"),
+		"rows.musubi.json",
+		filepath.Join("fixtures", "expected.musubi.json"))
 }
