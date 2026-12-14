@@ -136,6 +136,7 @@ type notebookOptions struct {
 	title      *string
 	transcript *bool
 	html       *string
+	app        *string
 	ipynb      *string
 	xlsx       *string
 	record     *string
@@ -163,6 +164,7 @@ func notebookFlagSet() (*flag.FlagSet, *notebookOptions, *notebookEvalFlag) {
 	options.title = fs.String("title", "", "report title; defaults to the notebook's first heading")
 	options.transcript = fs.Bool("json", false, "write the execution transcript as JSON")
 	options.html = fs.String("html", "", "write the executed notebook as one HTML report (no-clobber)")
+	options.app = fs.String("app", "", "write a standalone read-only analysis application from the bound tables (no-clobber)")
 	options.ipynb = fs.String("ipynb", "", "write the executed cells as a Jupyter notebook (no-clobber)")
 	options.xlsx = fs.String("xlsx", "", "write every bound table into one XLSX workbook (no-clobber)")
 	options.record = fs.String("record", "", "append the executed code cells to this notebook file")
@@ -456,6 +458,17 @@ func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Wr
 			return 2
 		}
 	}
+	if *options.app != "" {
+		bytes, err := notebook.RenderApp(run.title, notebookBoundTables(run), notebookFigures(run))
+		if err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+		if err := notebookWriteNew(*options.app, bytes); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
 	if *options.xlsx != "" {
 		if err := notebook.WriteXLSX(*options.xlsx, run.title, notebookBoundTables(run)); err != nil {
 			fmt.Fprintf(errOut, "notebook: %v\n", err)
@@ -494,10 +507,15 @@ func notebookPrecheckArtifacts(options *notebookOptions, run notebookRun, errOut
 	}
 	ok := true
 	ok = checkTarget("-html", *options.html) && ok
+	ok = checkTarget("-app", *options.app) && ok
 	ok = checkTarget("-ipynb", *options.ipynb) && ok
 	ok = checkTarget("-xlsx", *options.xlsx) && ok
 	if ok && *options.xlsx != "" && len(notebookBoundTables(run)) == 0 {
 		fmt.Fprintf(errOut, "notebook: -xlsx needs at least one bound table\n")
+		ok = false
+	}
+	if ok && *options.app != "" && len(notebookBoundTables(run)) == 0 {
+		fmt.Fprintf(errOut, "notebook: -app needs at least one bound table\n")
 		ok = false
 	}
 	if *options.promote != "" {
@@ -521,6 +539,18 @@ func notebookPrecheckArtifacts(options *notebookOptions, run notebookRun, errOut
 		return 2
 	}
 	return 0
+}
+
+func notebookFigures(run notebookRun) []string {
+	var figures []string
+	for _, cell := range run.cells {
+		for _, observation := range cell.Observations {
+			if observation.Value.Kind == notebook.KindFigure && observation.Value.Figure != "" {
+				figures = append(figures, observation.Value.Figure)
+			}
+		}
+	}
+	return figures
 }
 
 // notebookBoundTables lists the table bindings a -xlsx export carries. Scalar
@@ -601,6 +631,10 @@ type notebookPromotionManifest struct {
 	Bindings      []notebookBindingManifest `json:"bindings,omitempty"`
 	Assertions    []notebookAssertionWire   `json:"assertions,omitempty"`
 	Files         []notebookFileManifest    `json:"files"`
+	// NextSteps names the replay and the formal application handoff. They are
+	// prose commands, not a second application format: the notebook does not
+	// declare a Workspace.
+	NextSteps []string `json:"nextSteps,omitempty"`
 }
 
 type notebookBindingManifest struct {
@@ -673,6 +707,10 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 		Command:       "notebook",
 		Title:         run.title,
 		OK:            true,
+		NextSteps: []string{
+			"replay: tei notebook -file notebook.md",
+			"application handoff: declare the tables and operations in a TEI Workspace, then run tei target",
+		},
 	}
 	for _, cell := range run.codeCells {
 		manifest.Cells = append(manifest.Cells, cell.Text)
@@ -764,6 +802,16 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 				Name: "data.xlsx", Digest: notebookDigest(bytes), Media: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 			})
 		}
+		appBytes, err := notebook.RenderApp(run.title, tables, notebookFigures(run))
+		if err != nil {
+			return fmt.Errorf("promote app: %w", err)
+		}
+		if err := notebookWriteNew(filepath.Join(staging, "app.html"), appBytes); err != nil {
+			return err
+		}
+		manifest.Files = append(manifest.Files, notebookFileManifest{
+			Name: "app.html", Digest: notebookDigest(appBytes), Media: "text/html",
+		})
 	}
 
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
@@ -990,8 +1038,8 @@ func notebookScalarJSON(value notebook.Value) any {
 
 func notebookHelpText() string {
 	return "usage: tei notebook [-file <notebook.md|.ipynb>] [-eval <cell>]... [-db <path|dsn>]\n" +
-		"\t      [-json] [-html <path>] [-ipynb <path>] [-xlsx <path>] [-record <path>]\n" +
-		"\t      [-promote <dir>] [-repl] [-title <title>] [-keep-going]\n" +
+		"\t      [-json] [-html <path>] [-app <path>] [-ipynb <path>] [-xlsx <path>]\n" +
+		"\t      [-record <path>] [-promote <dir>] [-repl] [-title <title>] [-keep-going]\n" +
 		"\n" +
 		"A notebook is a Markdown document whose fenced `tei` cells run in order\n" +
 		"against one session. -eval adds a cell (repeatable) and may be used without\n" +
@@ -1003,8 +1051,9 @@ func notebookHelpText() string {
 		"ends a cell) against the same session.\n" +
 		"\n" +
 		"-db is opened read-only; sql(\"SELECT ...\") reads one table from it.\n" +
-		"-json writes the execution transcript; -html/-ipynb/-xlsx/-record/-promote write\n" +
-		"artifacts and never overwrite an existing one (-record appends on purpose).\n" +
+		"-json writes the execution transcript; -html/-app/-ipynb/-xlsx/-record/-promote\n" +
+		"write artifacts and never overwrite an existing one (-record appends).\n" +
+		"-app writes a standalone read-only analysis page from the bound tables.\n" +
 		"Exit: 0 success and assertions passed, 1 an assertion failed, 2 invalid input.\n"
 }
 

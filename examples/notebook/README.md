@@ -10,9 +10,12 @@ figure.
 go run ./cmd/tei notebook -file examples/notebook/orders.md
 go run ./cmd/tei notebook -file examples/notebook/orders.ipynb
 
-# the promoted form: report.html, notebook.md, notebook.ipynb, data.xlsx,
-# orders.csv and manifest.json
+# the promoted form: report.html, notebook.md, notebook.ipynb, app.html,
+# data.xlsx, orders.csv and manifest.json
 go run ./cmd/tei notebook -file examples/notebook/orders.md -promote .scratch/orders-promoted
+
+# a standalone read-only analysis app for a colleague
+go run ./cmd/tei notebook -file examples/notebook/orders.md -app .scratch/orders-app.html
 
 # an interactive session (a blank line ends a cell; :quit exits)
 go run ./cmd/tei notebook -repl

@@ -254,7 +254,7 @@ func TestNotebookCLIPromotes(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	for _, name := range []string{"report.html", "notebook.md", "notebook.ipynb", "data.xlsx", "manifest.json"} {
+	for _, name := range []string{"report.html", "notebook.md", "notebook.ipynb", "data.xlsx", "app.html", "manifest.json"} {
 		if _, err := os.Stat(filepath.Join(dir, "promoted", name)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -268,6 +268,7 @@ func TestNotebookCLIPromotes(t *testing.T) {
 		Command       string   `json:"command"`
 		Title         string   `json:"title"`
 		OK            bool     `json:"ok"`
+		NextSteps     []string `json:"nextSteps"`
 		Cells         []string `json:"cells"`
 		Bindings      []struct {
 			Name   string `json:"name"`
@@ -285,10 +286,14 @@ func TestNotebookCLIPromotes(t *testing.T) {
 	if manifest.SchemaVersion != notebookPromotionSchema || manifest.Command != "notebook" || manifest.Title != "Orders" || !manifest.OK {
 		t.Fatalf("manifest header=%+v", manifest)
 	}
+	if len(manifest.NextSteps) != 2 || !strings.Contains(manifest.NextSteps[0], "replay:") {
+		t.Fatalf("promotion next steps=%v", manifest.NextSteps)
+		t.Fatalf("manifest header=%+v", manifest)
+	}
 	if len(manifest.Cells) != 1 || len(manifest.Bindings) < 3 {
 		t.Fatalf("manifest cells=%d bindings=%d", len(manifest.Cells), len(manifest.Bindings))
 	}
-	if len(manifest.Files) != 5 {
+	if len(manifest.Files) != 6 {
 		t.Fatalf("manifest files=%v", manifest.Files)
 	}
 	var sawCSV bool
@@ -764,5 +769,50 @@ func TestNotebookCLIRunnerRefusesAnUndeclaredFlag(t *testing.T) {
 	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-eval", cell)
 	if code != 2 || !strings.Contains(stderr, "not in the command's declared flag set") {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+// TestNotebookCLIWritesAnAnalysisApp is the Excel-to-app step: the bound
+// tables become a standalone page a colleague can open without a toolchain.
+func TestNotebookCLIWritesAnAnalysisApp(t *testing.T) {
+	dir, _ := notebookFixture(t)
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-file", "orders.md", "-app", "app.html")
+	if code != 0 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	bytes, err := os.ReadFile(filepath.Join(dir, "app.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"by_region", "Revenue by region", "CSV of this view", `id="tei-notebook-data"`} {
+		if !strings.Contains(string(bytes), want) {
+			t.Errorf("app.html lacks %q", want)
+		}
+	}
+	// The page loads no external stylesheet or script. An inline SVG namespace
+	// URI is an identifier, not a fetch.
+	for _, external := range []string{`<link`, `src="http`, `href="http`, `<script src=`} {
+		if strings.Contains(string(bytes), external) {
+			t.Errorf("app.html references a network resource: %q", external)
+		}
+	}
+	stdout, stderr, code = runNotebookCLI(t, dir, "notebook", "-file", "orders.md", "-app", "app.html")
+	if code != 2 || !strings.Contains(stderr, "refusing to overwrite") {
+		t.Fatalf("second exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+// TestNotebookCLIAppNeedsATable keeps the precheck from writing an empty app.
+func TestNotebookCLIAppNeedsATable(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-eval", "x = 1", "-app", "app.html", "-html", "report.html")
+	if code != 2 || !strings.Contains(stderr, "-app needs at least one bound table") {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "app.html")); err == nil {
+		t.Fatal("an app was written without data")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "report.html")); err == nil {
+		t.Fatal("report.html was written before the -app refusal")
 	}
 }
