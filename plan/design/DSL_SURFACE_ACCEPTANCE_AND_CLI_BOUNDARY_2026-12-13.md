@@ -172,6 +172,54 @@ immutable/roleは拒否、Relationはnative `data`宣言のみ。
 `data`形式側へ追加し、**製品`ParseDataTable`と製品Loaderの双方**が同じDataへloweringすることを
 独立Expectedで確認する（片側だけの拡張はしない）。Relation tableは製品Parserの観測が前提。
 
+## D5. `refutes on some rows` を per-record operator でも許すか（意味判断待ち）
+
+製品は「operatorが全行読みの入力を持たない場合、`refutes on some rows`を拒否」する
+（`PARSE_ERROR`: "states refutes on some rows but declares no input read over all rows"）。
+本Referenceは per-record operator でも refutes を許し、counterexampleで `not-satisfied` を
+確定する（`TestPartialReadPolicies`ほか）。sales.partial.dsl／product.rules.dsl はこの差で
+製品validateに拒否される（`cmd/tei`の全fixture横断テストが境界として固定）。
+
+- 選択肢A: Referenceを製品規則へ合わせる（per-recordでもrefutesを拒否、`E_FLAG_SHAPE`相当の
+  新診断＋fixture移行）。影響: `sales.partial.dsl`・`product.rules.dsl`・一部テストの期待変更。
+- 選択肢B: Referenceは「行集合の反例で確定できる」意味を運ぶ最小片として残し、製品へは
+  `refutes`付きoperatorを射影しない（射影時に境界診断を出す）。
+- 判断に必要な問い: refuteの宣言が「読み取った行の集合」を指すのか「operatorの入力」を指すのか。
+  どちらが正本かはOwner/設計の決定が前提。決定後に独立Expectedを写す。
+
+## D6. `tei.*` namespace のoperator宣言を source 内で許すか（意味判断待ち）
+
+製品Parserは宣言idがsourceのnamespaceに属することを要求する（"must belong to the declared
+namespace"）。本Referenceは `tei.number.sum_at_most` 等の標準名operatorを `sales` source内で
+宣言でき、集約族の意味をReference固有名で示している（`TestMusubiAggregatesAreReferenceOnlyNames`）。
+参照のloweringは**data宣言にのみnamespace規則を適用**し（`E_DATA_NAMESPACE`、`lower.go`）、
+operator/type宣言には適用しない（`groups_test.go`・`scopes_test.go`・`select_test.go`の
+`operator tei.number.*`宣言がloweringを通る）。
+aggregates系fixtureはこの差で製品validateに拒否される。
+
+- 選択肢A: Referenceも宣言idをsource namespaceに限定し、標準名との対応はalias `map`で表す。
+  影響: 集約fixtureとMusubi worked exampleの宣言形。
+- 選択肢B: Referenceは標準語彙の宣言を許す（source namespaceは宣言の置き場所に過ぎない）と
+  明示し、製品射影では標準名operatorを**射影しない**（境界診断）。
+- 判断に必要な問い: 標準語彙のoperator宣言がsource namespaceに属するか（製品の宣言規則の
+  意図）。決定後に独立Expectedを写す。
+
+## D7. 例示表の独立性と「期待 vs 実装」不一致診断（意味判断待ち）
+
+製品は出荷operatorの例示表を`*.tei.md`に置き、**実装と独立に手で決める**ことを要求し、
+期待と実装が食い違うと`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`で拒否する
+（`docs/adding-an-operator.md` L27-31, L38-40）。本Referenceは
+`ReadExamples`／`CheckExamples`／`ProjectExamples`で例示表を読み・判定・射影し、
+食い違いは`Mismatch`（と`E_EXAMPLE_*`診断）で返すが、**`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`
+に相当する診断名を持たない**。また「`*.tei.md`に置く」というファイル配置規則と
+「実装出力を期待に写さない」という執筆規律は、コード上の検査ではなく文書規律として扱っている。
+
+- 選択肢A: 製品と同じ意味の不一致診断をReferenceにも与え、例示表と参照実装の食い違いを
+  一品名で報告する（Referenceの`Mismatch`をdiagnostic codeへ写す）。
+- 選択肢B: 不一致は`Mismatch`として返し、製品診断名との対応は`cmd/tei`／D2の射影層に置く。
+- 判断に必要な問い: 「期待 vs 実装」不一致の正本がどこか（製品の受理判断か、Referenceの
+  独立Expectedか）。また例示表の配置規則をReferenceも検査するか。決定後に独立Expectedを写す。
+
 ## スカラScopeは意味決定が前提（実装候補ではない）
 
 チェックリストはスカラScope（複数関係にまたがる参照・集約の外側）を「次に実装できる候補」に
