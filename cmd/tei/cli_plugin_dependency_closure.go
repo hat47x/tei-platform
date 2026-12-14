@@ -147,6 +147,11 @@ func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, pluginVer
 //     version the catalog does not declare is refused by name.
 //
 // It does not fall back to another id or another version.
+//
+// It deliberately does not reuse internal/plugin's exactDefinition: that helper is
+// unexported and returns the FIRST definition matching id+version, so reusing it
+// would silently reintroduce the order-dependent pick this function exists to
+// prevent. The refusal semantics below (unique-or-explicit) are the point.
 func findDeclaredPlugin(plugins []plugin.Definition, id, version string) (plugin.Definition, error) {
 	var found plugin.Definition
 	matches := 0
