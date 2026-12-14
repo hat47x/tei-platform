@@ -162,7 +162,7 @@ func TestCheckDecodesEquivalentImportLiterals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeRepo(t, map[string]string{
-				"pkg/pkg.go": "package pkg\nimport _ "+tc.literal+"\n",
+				"pkg/pkg.go":             "package pkg\nimport _ " + tc.literal + "\n",
 				"tools/helper/helper.go": "package helper\n",
 			})
 			doc := parseDeclaration(t, `{
@@ -194,7 +194,7 @@ func TestParseRequiresEndOfJSONInput(t *testing.T) {
 	}`
 	for _, tc := range []struct {
 		name, suffix string
-		ok bool
+		ok           bool
 	}{
 		{"end", "", true},
 		{"whitespace", " \n\t", true},
@@ -204,7 +204,7 @@ func TestParseRequiresEndOfJSONInput(t *testing.T) {
 		{"invalid token", " x", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc, err := Parse([]byte(valid+tc.suffix))
+			doc, err := Parse([]byte(valid + tc.suffix))
 			if tc.ok && (err != nil || doc == nil) {
 				t.Fatalf("valid declaration rejected: %v", err)
 			}
@@ -217,11 +217,11 @@ func TestParseRequiresEndOfJSONInput(t *testing.T) {
 
 func TestScanIncludesRootPackageAndRefusesAmbiguousRoots(t *testing.T) {
 	root := writeRepo(t, map[string]string{
-		"root.go": "package root\n",
+		"root.go":             "package root\n",
 		"internal/pkg/pkg.go": "package pkg\n",
-		"nested/go.mod": "module example.com/nested\n",
-		"nested/sub/sub.go": "package sub\n",
-		"ordinary.txt": "not a directory",
+		"nested/go.mod":       "module example.com/nested\n",
+		"nested/sub/sub.go":   "package sub\n",
+		"ordinary.txt":        "not a directory",
 	})
 	doc := parseDeclaration(t, `{
 		"version":"tei.ael/v0","name":"fixture",
@@ -240,9 +240,9 @@ func TestScanIncludesRootPackageAndRefusesAmbiguousRoots(t *testing.T) {
 		t.Fatalf("nested modules: %v", graph.Scope.NestedModules)
 	}
 	for _, tc := range []struct {
-		name string
+		name  string
 		roots []string
-		want string
+		want  string
 	}{
 		{"duplicate normalized", []string{"internal", "internal/."}, "overlapping scan roots"},
 		{"contained", []string{"internal/pkg", "internal"}, "overlapping scan roots"},
@@ -260,7 +260,7 @@ func TestScanIncludesRootPackageAndRefusesAmbiguousRoots(t *testing.T) {
 }
 
 func TestScanRefusesExplicitSymlinkRoots(t *testing.T) {
-	root := writeRepo(t, map[string]string{"real/pkg/pkg.go":"package pkg\n"})
+	root := writeRepo(t, map[string]string{"real/pkg/pkg.go": "package pkg\n"})
 	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "linked")); err != nil {
 		t.Skipf("cannot create directory symlink: %v", err)
 	}
