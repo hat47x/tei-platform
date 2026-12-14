@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**405 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**406 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| Owner向け文書の相互リンク | PASS | サマリ→詳細→下書き→手順→evidenceの約束リンクを検査（残作業・台帳の欠落を検出して追記） | `TestOwnerDocumentClusterIsConnected` |
 | 判断の記録書式 | PASS | Ownerサマリに決定日・判断者・選択肢・理由・受入条件写し先・置換/維持・確認のテンプレート | `TestOwnerSummaryCoversEveryDecision` |
 | 判断前確認コマンドの集約 | PASS | OwnerサマリがD1〜D7のread-only確認コマンドと期待を1表で提示 | `TestOwnerSummaryCoversEveryDecision` |
 | D1/D4/D7の判断前確認 | PASS | `tei commands`にdsl無し、5列表のdescription/display投影と列外拒否、`:check`のok/mismatch | `TestDecisionOptionsCanBeEnumeratedFromTheCLI`・`TestDataTableColumnsFixtureProjectsFiveColumns` |
@@ -86,6 +87,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| Owner向け文書の相互リンク | PASS | サマリ→詳細→下書き→手順→evidenceの約束リンクを検査（残作業・台帳の欠落を検出して追記） | `TestOwnerDocumentClusterIsConnected` |
 | 判断の記録書式 | PASS | Ownerサマリに決定日・判断者・選択肢・理由・受入条件写し先・置換/維持・確認のテンプレート | `TestOwnerSummaryCoversEveryDecision` |
 | 判断前確認コマンドの集約 | PASS | OwnerサマリがD1〜D7のread-only確認コマンドと期待を1表で提示 | `TestOwnerSummaryCoversEveryDecision` |
 | D1/D4/D7の判断前確認 | PASS | `tei commands`にdsl無し、5列表のdescription/display投影と列外拒否、`:check`のok/mismatch | `TestDecisionOptionsCanBeEnumeratedFromTheCLI`・`TestDataTableColumnsFixtureProjectsFiveColumns` |
