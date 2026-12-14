@@ -702,6 +702,8 @@ closure:  root tei.memo.store, version 1.0.0, complete true,
 tei plugin-version-compatibility -package <パッケージのパス>
 ```
 
+**このコマンドには `-plugin`（宣言済みプラグイン）のモードを意図的に足していません。** `plugin-dependency-closure`・`plugin-dependency-coupling` は `-plugin` を持ちますが、このコマンドは持ちません。理由は**比べる6軸がすべてパッケージのバイト列に由来する**ためです（パッケージ形式・payload・Builder契約・BuildPlan形式・実行方式・環境のメジャー）。宣言だけでは形式を読めず、`-plugin` を足すと**バイト列を見ずに「互換」と答える**経路が生まれます。**足さないのは未実装ではなく、資格の無い入力で答えないための境界です**（実装 `CheckVersionCompatibility` が `PackageVerification` を要求することを私は確認しました）。
+
 `rows[]`は次の6軸を、宣言した順で返します。
 
 | 軸 | 確かめること | 規則 |
