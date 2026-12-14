@@ -73,7 +73,7 @@ func decideNoOverlap(rule semantic.Validation, source StatefulSource) (Decision,
 	if err != nil {
 		return Decision{}, fmt.Errorf("semantic validation %s cannot evaluate relation %s: %w", rule.ID, rule.Relation, err)
 	}
-	if reading.Coverage != CoverageComplete && reading.Coverage != CoveragePartial {
+	if !knownCoverage(reading.Coverage) {
 		return Decision{}, fmt.Errorf("semantic validation %s: the reader reports relation %s with the unknown coverage %q", rule.ID, rule.Relation, reading.Coverage)
 	}
 
@@ -211,6 +211,8 @@ func decideNoOverlap(rule semantic.Validation, source StatefulSource) (Decision,
 	case groupNotFetched:
 		return undecided(UndecidedRelationKeyNotFetched, rule.Relation, rule.GroupBy)
 	case reading.Coverage == CoveragePartial:
+		return undecided(UndecidedRelationPartiallyRead, rule.Relation, rule.Attribute)
+	case reading.Coverage == CoverageUnestablished:
 		return undecided(UndecidedRelationPartiallyRead, rule.Relation, rule.Attribute)
 	case anySilent:
 		return undecided(UndecidedValueNull, rule.Relation, dateNull)

@@ -155,6 +155,28 @@ Studio には**グラフを描く面が二つあり、まだ繋がっていな�
 
 **未実装（生成側の受入・主体は targetgen／生成 Web の Owner）**：生成 Web に図を出すには、生成時に「どの figure・layout か」「宣言（位置・瞬間・CRS・時計）をどこから読むか」「Loss をどこに表示するか」を決めて、`rendererInput` を画面へ埋め込む必要がある。本検収は**現状の不在**を測っただけで、生成の形は決めていない。決めた時点でこの節を更新する。
 
+### 6.6 Loss 閉集合のうち生成されない 1 種（実測・判断待ち・2026-12-14）
+
+`internal/graphview` は 12 種の Loss コードを**閉集合**として宣言している。12 種のうち 11 種は最小構成で実際に発生させられることを確かめた（`internal/graphview/loss_code_reachability_test.go`）。**残る 1 種 `unresolvable-edge` は、どのコードパスも生成しない。**
+
+**実測**：
+
+| 事実 | 内容 |
+| --- | --- |
+| 宣言 | `LossUnresolvableEdge LossCode = "unresolvable-edge"`（`projection.go`）。doc コメントは「端点が両方宣言されていない辺」を意味すると書く |
+| 生成箇所 | **0 件**（リポジトリ全体で、定数定義・語彙試験・台帳・国勢調査の参照だけ） |
+| 実際の扱い | 端点が解決できない辺は **`Projection.SkippedEdges`** に入る。Loss は追加されない |
+| 帰結 | 閉集合は「12 種」を主張するが、consumer が観測できるのは 11 種 + `SkippedEdges` |
+
+**判断が要る理由**：閉集合は consumer が読む契約である（CLI の JSON 封筒・レンダラの入力・Studio Host の応答がコード名を持ち運ぶ）。この 1 種を
+
+- **A. 生成する**（未解決辺にも `unresolvable-edge` の Loss を追加する。`SkippedEdges` との二重表現をどう整理するかを決める必要がある）
+- **B. 閉集合から外す**（12 → 11 種。既存 consumer が `unresolvable-edge` を名指していないことを確かめたうえで語彙を縮める）
+
+のどちらにするかは**語彙の変更**であり、`internal/graphview` の Loss 語彙の Owner が決める。本検収はどちらも実装していない。
+
+**判断が下りたときに落ちる検査**：`TestTheLossClosedSetIsAccountedFor` が `unresolvable-edge` を「生成されない 1 種」として台帳に持ち、**生成が始まったら失敗する**（台帳の更新を強制する）。語彙を 11 種へ縮める場合は、閉集合を列挙している 3 か所（`internal/graphview/vocabulary_test.go`・`cmd/tei/graph_combinations_test.go`・`cmd/tei/graph_loss_census_test.go`）と台帳を同じ変更で直す。
+
 
 ## 7. この文書が主張しないこと
 

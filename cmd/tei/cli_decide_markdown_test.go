@@ -155,7 +155,10 @@ func TestDecideMarkdownRecordAndInvalidFormats(t *testing.T) {
 	if code != 0 || err != nil || !strings.Contains(out.String(), "- 答えた行: 3\n- 答え: `\"control-required\"`") {
 		t.Fatalf("code=%d err=%v page=%s", code, err, out.String())
 	}
-	for _, args := range [][]string{{"-format", "mermaid"}, {"-records", "unused", "-format", "markdown"}} {
+	// `-format mermaid` is not a form `decide` answers in; the page for a set of
+	// records used to be refused here too, and §109 lifted that refusal (the
+	// records page has its own test file now).
+	for _, args := range [][]string{{"-format", "mermaid"}} {
 		out.Reset()
 		code, err = runDecideCommandLine(args, &out)
 		if code != 2 || err == nil || out.Len() != 0 {

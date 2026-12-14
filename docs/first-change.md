@@ -4,6 +4,8 @@
 
 手順5では、手順3で編集した作業領域から読取り専用のアプリを生成する。補足の参照フォームは認証や明細番号の一意性も確かめたいときに使う。[自動試験](postgres-local-second-change.md)では、規則の追加後と書換え後にそれぞれ生成した画面を実PostgreSQLとChromeで確認した。初回利用者による手順0〜5の独力完走は未検収である。
 
+この手順は、運用手順書としても読める形に写してある（[first-change.ops.md](../testdata/operations-manual/destination-order-change/first-change.ops.md)）。設計と突き合わせるには `tei operations-manual -root testdata/operations-manual/destination-order-change -workspace <作業領域の所在>` を使い、生成AIには応答の `result.context` だけを渡す（[読み方](operations-manual.md)）。写しは読取り専用の知識資産であり、**この手順と実行可能な試験が安全な正本**である。写しは操作やQueryを名指さないため、生成シナリオは0件になる。それは欠陥ではない。
+
 ## 用意するもの
 
 Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5ではPython 3と、生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
@@ -105,10 +107,10 @@ fi
 
 ## 3. 規則を一つ足す
 
-単価が正の数であること、という規則を足す。触るファイルは三つである。
+単価が正の数であること、という規則を足す。確認するファイルは三つ。参照用作業領域では言語の指定が既にあるため、変更するのは規則の文書とApplicationの利用登録の二つである。
 
 ```bash
-# 登録先を先に検査し、問題がなければ三つの変更を行う
+# 登録先を先に検査し、問題がなければ規則と登録を追加し、必要な場合だけ言語も指定する
 (
   set -eu
   application="$TEI_FIRST_WORKSPACE/applications/order-entry/application.tei"
@@ -168,12 +170,23 @@ fi
     }
   }' "$application" > "$next"
   # 登録先が一意と分かってから、言語・規則・Applicationを変更する
-  # The copy may already name the authoring language (the reference
-  # Workspace does). Stating it twice would make the manifest unreadable,
-  # so the line is written only when the copy has no `languages:` section.
-  if ! grep -q 'languages:' "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"; then
-    printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
-  fi
+  # The Workspace reader trims indentation. A comment mentioning the key
+  # is not a declaration, and a failed read is not evidence of absence.
+  status=0
+  grep -E '^[[:space:]]*languages:' "$settings" > /dev/null || status=$?
+  case "$status" in
+    0) ;;
+    1)
+      # Keep the new section separate even if the last line lacks a newline.
+      last=$(tail -c 1 "$settings")
+      if [ -n "$last" ]; then printf '\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"; fi
+      printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
+      ;;
+    *)
+      printf '言語設定を検査できません。作業領域を確認してください。\n' >&2
+      exit "$status"
+      ;;
+  esac
   cp testdata/destination-order-change/edit/unit-price.tei.md "$TEI_FIRST_WORKSPACE/semantic/sales/"
   mv "$next" "$application"
 )
@@ -249,6 +262,26 @@ PY
 ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は検索ごとの表示位置で、明細の主キーは手順4の結果で確認する。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
+
+**Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かない**。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
+
+```powershell
+# 照合は上の python3 の代わりに PowerShell でも行える（例）
+$expected = (Get-Content "$work\build.json" -Raw | ConvertFrom-Json).result.binaryDigest
+$bytes = [System.IO.File]::ReadAllBytes("$work\out\target-app")
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$actual = 'sha256:' + (($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
+if ($actual -ne $expected) { throw 'target-app digest mismatch' }
+[System.IO.File]::WriteAllBytes("$work\app.exe", $bytes)
+$env:TEI_TARGET_PG_DSN = $env:TEI_VIEW_PG_DSN
+$env:TEI_TARGET_ADDR = '127.0.0.1:8080'
+& "$work\app.exe" -serve
+```
+
+また、`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。**そのディレクトリ作成が拒否される環境では `TARGET_BUILD_FAILED`（`mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、一時ディレクトリの書込み許可の問題である。書込みを許可された場所を `TMP` / `TEMP` に指定して再実行する（例: 作業領域の下）。
+
+実測（2026-12-14、Windows・実PostgreSQL 17.12）: `TMP` を作業領域へ移すと生成とビルドが通り、`binaryDigest` は一致した。起動した画面の受注1001は3行で、数量0の行は `quantity_positive` のみ、単価0の行は `unit_price_positive` のみが `not-satisfied`、受注1002は2行とも両方 `satisfied`、受注1003は `No rows.` だった。これは開発者による手順の動作確認であり、**[初回利用者による完走の受入](#初回利用者による完走の受入)ではない**。
+
 
 ## 補足　参照フォームで認証と一意性を確かめる
 

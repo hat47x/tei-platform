@@ -61,21 +61,35 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil || actual != databaseName {
 		t.Fatalf("isolated database check failed: actual=%q err=%v", actual, err)
 	}
+	if _, err := db.ExecContext(ctx, `drop table if exists public.xtea_order_lines cascade`); err != nil {
+		t.Fatalf("reset detail table: %v", err)
+	}
 	if _, err := db.ExecContext(ctx, `drop table if exists public.xtea_orders cascade`); err != nil {
 		t.Fatalf("reset table: %v", err)
 	}
 	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `drop table if exists public.xtea_order_lines cascade`)
 		_, _ = db.ExecContext(context.Background(), `drop table if exists public.xtea_orders cascade`)
 	})
-	// The table is the one the persistence mapping names. Writing it by hand here
-	// is what a user does before the first save; the point of the test is that
-	// the CLI then finds it through the declaration.
+	// The tables are the ones the persistence mappings name. Writing them by hand
+	// here is what a user does before the first save; the point of the test is
+	// that the CLI then finds them through the declaration.
 	if _, err := db.ExecContext(ctx, `create table public.xtea_orders (
 		order_id bigint primary key,
 		status varchar(32) not null,
 		order_date date not null
 	)`); err != nil {
 		t.Fatalf("create table: %v", err)
+	}
+	// The detail table the example's own persistence declaration names
+	// (examples/xtea-lowcode/databases/sales-core/persistence/order_line.tei).
+	if _, err := db.ExecContext(ctx, `create table public.xtea_order_lines (
+		order_line_id bigint primary key,
+		order_id bigint not null,
+		quantity numeric not null,
+		amount numeric
+	)`); err != nil {
+		t.Fatalf("create the detail table: %v", err)
 	}
 
 	binary := buildCLIForLifecycle(t)
@@ -186,6 +200,36 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("the pattern path carries no detail-row flag", func(t *testing.T) {
+		// The Owner decision of 2026-12-12 (#8095) settled the route: a
+		// save_collection runs through the operation contract's DetailSet and
+		// the standardadapter.CollectionAdapter (tei collection-save), never
+		// through the pattern path's -execute. So the pattern path has no
+		// detail-row flag at all, and naming one is refused before anything
+		// runs. The accepted route is measured in cli_collection_save_pg_test.go.
+		code, out := run(t, "view", "-workspace", workspace,
+			"-application", "order_entry", "-pattern", "order_entry.order_lines",
+			"-command", "sales.create_order",
+			"-input", "order_id=9101",
+			"-rows", "[]",
+			"-period-state", periodState,
+			"-execute", "-postgres-store", "-format", "json")
+		if code == 0 {
+			t.Fatalf("the pattern path accepted a detail-row flag; the decision says it must not carry one: %s", out)
+		}
+		if !strings.Contains(out, "rows") {
+			t.Fatalf("the refusal does not name the flag it cannot accept: %s", out)
+		}
+		var lines int
+		if err := db.QueryRowContext(ctx,
+			`select count(*) from public.xtea_order_lines where order_id = 9101`).Scan(&lines); err != nil {
+			t.Fatalf("independent read of the detail table: %v", err)
+		}
+		if lines != 0 {
+			t.Fatalf("a refused detail-row run wrote %d line(s)", lines)
+		}
+	})
+
 	t.Run("a declared update changes only the column it names", func(t *testing.T) {
 		code, out := run(t, "view", "-workspace", workspace,
 			"-application", "order_entry", "-pattern", "order_entry.order_update",
@@ -281,6 +325,34 @@ func xteaStoreWorkspace(t *testing.T) string {
 	if err := os.WriteFile(capabilityPath, []byte(capability), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The multi-level save: the capability states that it updates the header and
+	// accepts the detail Data, and requires the detail-set digest. The
+	// derivation turns exactly that into a save_collection operation whose
+	// contract names the detail set (#8095).
+	collectionCapability := "namespace sales\n" +
+		"\n" +
+		"capability save_order_lines {\n" +
+		"    input order_id std.identifier\n" +
+		"    input lines sales.order_line\n" +
+		"    detailGuard digest\n" +
+		"    outcome updated sales.order\n" +
+		"    outcome conflict sales.order\n" +
+		"    effect update sales.order\n" +
+		"}\n"
+	if err := os.WriteFile(filepath.Join(target, "semantic", "sales", "save-lines.tei"), []byte(collectionCapability), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The capability needs a binding before the driver chain can run it: the
+	// same `realize <capability> with custom go` declaration the other writes in
+	// this fixture use. The composition resolves the adapter per binding.
+	bindingDir := filepath.Join(target, "applications", "order-entry", "realizations")
+	if err := os.MkdirAll(bindingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bindingDir, "save-lines.tei"),
+		[]byte("realize sales.save_order_lines with custom go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	patternDir := filepath.Join(target, "applications", "order-entry", "patterns")
 	pattern := "pattern order_entry.order_update record {\n" +
 		"    data sales.order\n" +
@@ -298,5 +370,31 @@ func xteaStoreWorkspace(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(patternDir, "order-update.tei"), []byte(pattern), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return target
+}
+
+// xteaReceiptWorkspace is xteaStoreWorkspace with the collection capability
+// declaring `receipt required`: the confirmed result must be recorded in the
+// same transaction as the effect (#8096).
+func xteaReceiptWorkspace(t *testing.T) string {
+	t.Helper()
+	target := xteaStoreWorkspace(t)
+	capabilityPath := filepath.Join(target, "semantic", "sales", "save-lines.tei")
+	declaration := "namespace sales\n" +
+		"\n" +
+		"capability save_order_lines {\n" +
+		"    input order_id std.identifier\n" +
+		"    input lines sales.order_line\n" +
+		"    detailGuard digest\n" +
+		"    receipt required\n" +
+		"    outcome updated sales.order\n" +
+		"    outcome conflict sales.order\n" +
+		"    effect update sales.order\n" +
+		"}\n"
+	if err := os.WriteFile(capabilityPath, []byte(declaration), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A second binding directory is not needed: xteaStoreWorkspace already
+	// declares the custom-Go binding for this capability.
 	return target
 }

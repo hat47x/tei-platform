@@ -40,7 +40,21 @@ const (
 	// CoveragePartial: some rows were not read (a page, a limit, a filter the
 	// rule did not ask for).
 	CoveragePartial Coverage = "partial"
+	// CoverageUnestablished: the read range could not be established at all.
+	// That includes a read that failed before it produced rows, and a
+	// realization or persistence mapping that does not exist (so no read can
+	// be qualified). The judge treats it as undetermined, like partial, but the
+	// reason names the different fact: "the range is unknown" is not "a part
+	// was read". The words are the same ones #8350 uses for the same axis.
+	CoverageUnestablished Coverage = "unestablished"
 )
+
+// knownCoverage reports whether a reader's coverage is one of the three values
+// the judge understands. An unknown value is an error of the reader, never a
+// silent "not complete".
+func knownCoverage(c Coverage) bool {
+	return c == CoverageComplete || c == CoveragePartial || c == CoverageUnestablished
+}
 
 // NumberReading is one numeric value and its state. Value is set exactly when
 // State is ValuePresent.
@@ -1031,7 +1045,7 @@ func decideRelationUnique(rule semantic.Validation, source StatefulSource) (Deci
 	if err != nil {
 		return Decision{}, fmt.Errorf("semantic validation %s cannot evaluate relation %s / attribute %s: %w", rule.ID, rule.Relation, rule.Attribute, err)
 	}
-	if reading.Coverage != CoverageComplete && reading.Coverage != CoveragePartial {
+	if !knownCoverage(reading.Coverage) {
 		return Decision{}, fmt.Errorf("semantic validation %s: the reader reports relation %s with the unknown coverage %q", rule.ID, rule.Relation, reading.Coverage)
 	}
 	seen := make(map[string]struct{}, len(reading.Keys))
@@ -1064,6 +1078,11 @@ func decideRelationUnique(rule semantic.Validation, source StatefulSource) (Deci
 		// A key that was not read can only collide with another row.
 		return undecided(UndecidedRelationKeyNotFetched, rule.Relation, rule.Attribute)
 	case reading.Coverage == CoveragePartial:
+		return undecided(UndecidedRelationPartiallyRead, rule.Relation, rule.Attribute)
+	case reading.Coverage == CoverageUnestablished:
+		// The range was not established at all: still undetermined, and still
+		// the same undecided reason. The request/response carries the coverage
+		// axis, so "a part was read" and "nothing was established" stay apart.
 		return undecided(UndecidedRelationPartiallyRead, rule.Relation, rule.Attribute)
 	case nulls > 1:
 		// Whether rows without a value count as sharing a key is not stated

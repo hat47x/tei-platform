@@ -618,6 +618,18 @@ func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID)
 	return "", false
 }
 
+// columnMappingForAttribute returns the whole declared column, not only its
+// physical name, for code that also needs the storage type (key binding and
+// canonicalization).
+func columnMappingForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
+	for _, column := range mapping.Columns {
+		if column.Attribute == attribute {
+			return column, true
+		}
+	}
+	return persistence.ColumnMapping{}, false
+}
+
 func isPrimaryKey(mapping persistence.Mapping, attribute core.CanonicalID) bool {
 	for _, key := range mapping.PrimaryKey {
 		if key == attribute {

@@ -68,7 +68,7 @@ func TestTheRelationModelHasNoUpdatePolicy(t *testing.T) {
 		lower := strings.ToLower(name)
 		for _, banned := range []string{"update", "policy"} {
 			if strings.Contains(lower, banned) {
-				t.Fatalf("semantic.Relation gained the field %q: a related-update policy now exists, so attribute-contract relatedUpdates is no longer only on-delete", name)
+				t.Fatalf("semantic.Relation gained the field %q: a related-update policy now exists, so attribute-contract onDelete is no longer only on-delete", name)
 			}
 		}
 	}
@@ -87,13 +87,13 @@ func TestTheEffectRuleModelNamesNoAttributeTrigger(t *testing.T) {
 	want := []string{"ID", "OnCapability", "Stage", "EffectKind", "EffectData", "ViaCapability", "OnFailure"}
 	got := structFieldNames(semantic.EffectRule{})
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("semantic.EffectRule fields=%v, want %v; a trigger or attribute binding would make per-attribute relatedUpdates declarable", got, want)
+		t.Fatalf("semantic.EffectRule fields=%v, want %v; a trigger or attribute binding would make per-attribute onDelete declarable", got, want)
 	}
 	for _, name := range got {
 		lower := strings.ToLower(name)
 		for _, banned := range []string{"attribute", "trigger", "field", "column"} {
 			if strings.Contains(lower, banned) {
-				t.Fatalf("semantic.EffectRule gained the field %q: an attribute trigger now exists, so attribute-contract relatedUpdates could be declared", name)
+				t.Fatalf("semantic.EffectRule gained the field %q: an attribute trigger now exists, so attribute-contract onDelete could be declared", name)
 			}
 		}
 	}

@@ -39,6 +39,10 @@ type realScreenReceipt struct {
 	NodeCount               int         `json:"nodeCount"`
 	EveryPlacedPointIsDrawn bool        `json:"everyPlacedPointIsDrawn"`
 	UnmatchedPlacedPoints   [][]float64 `json:"unmatchedPlacedPoints"`
+	// DrawnCircles and UnexpectedDrawnPoints are the other half of the comparison:
+	// a circle the layout did not place is a point the renderer invented.
+	DrawnCircles          int         `json:"drawnCircles"`
+	UnexpectedDrawnPoints [][]float64 `json:"unexpectedDrawnPoints"`
 }
 
 // runRealScreenCheck hands one placement to the reference browser script. It

@@ -53,10 +53,15 @@ var entryDocuments = []string{
 // entryPathReferenceAllowed names code-span paths that are deliberately not
 // repository paths. Every entry must say why the text is not a path a reader
 // can follow, because the alternative is a check that quietly skips the
-// documents it is meant to guard. It is empty: the one exception this check
-// found (a knowledge row that quoted a removed directory) was rewritten to
-// state the fact in prose instead of naming a path nobody can open.
-var entryPathReferenceAllowed = map[string]string{}
+// documents it is meant to guard. Entries are either output locations inside
+// the reader's workspace or records kept outside the repository; a repository
+// path that does not resolve is fixed, not listed.
+var entryPathReferenceAllowed = map[string]string{
+	// A record kept outside the repository. The knowledge row cites it as the
+	// source of an upstream validator's rejection list; it is not a file a
+	// reader of this repository can open.
+	"tools/dev/experiments/bot_cli_host.gd": "a record kept outside the repository",
+}
 
 // codeSpanPattern matches a code span's content.
 var codeSpanPattern = regexp.MustCompile("`([^`\\s]+)`")
@@ -91,7 +96,13 @@ func looksLikeRepositoryPath(span string, topLevelDirs map[string]bool) bool {
 	// version, not a path, so it is left alone.
 	last := lastSegment(trimmed)
 	if hasDocumentExtension(trimmed) {
-		return true
+		// A document extension only makes the span a repository path when the
+		// path starts at a top-level directory. The entry documents also hand a
+		// reader workspace-relative locations (`applications/...`,
+		// `persistence/order.tei`, `.tei/plugin-lock.json`); those are not paths
+		// in this repository, and treating them as ones would force an allow-list
+		// entry per example.
+		return topLevelDirs[firstSegment(trimmed)]
 	}
 	if strings.Contains(last, ".") {
 		return false
@@ -114,7 +125,15 @@ func firstSegment(path string) string {
 }
 
 func hasDocumentExtension(path string) bool {
-	for _, ext := range []string{".md", ".sh", ".yml", ".yaml", ".go"} {
+	for _, ext := range []string{
+		".md", ".sh", ".yml", ".yaml", ".go",
+		// Entry documents also hand a reader files of these kinds, and a
+		// renamed or removed one is the same defect as a stale `.md` path.
+		// The list stays explicit: a dot with any other tail is a Go
+		// identifier or a version, not a path.
+		".json", ".tei", ".js", ".mjs", ".cjs", ".ts", ".gd", ".c", ".h",
+		".sql", ".toml", ".html", ".css", ".ps1", ".cmd", ".txt",
+	} {
 		if strings.HasSuffix(path, ext) {
 			return true
 		}

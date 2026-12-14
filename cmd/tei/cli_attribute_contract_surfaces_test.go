@@ -73,8 +73,8 @@ func TestTheCLIFormAndAPIReadOneAttributeContract(t *testing.T) {
 	if keyFacet.Checks.ReasonCode != "no-check-rule" {
 		t.Fatalf("checks reasonCode=%q", keyFacet.Checks.ReasonCode)
 	}
-	if !reflectDeepEqualJSON(t, keyFacet.RelatedUpdates.ReasonCodes, []string{"no-relation-key"}) {
-		t.Fatalf("related reasonCodes=%v", keyFacet.RelatedUpdates.ReasonCodes)
+	if !reflectDeepEqualJSON(t, keyFacet.OnDelete.ReasonCodes, []string{"no-relation-key"}) {
+		t.Fatalf("related reasonCodes=%v", keyFacet.OnDelete.ReasonCodes)
 	}
 	// The API document carries the whole attribute contract verbatim, closed
 	// reason codes included: an API consumer reads the same codes as the form.

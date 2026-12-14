@@ -203,6 +203,39 @@ tei decide -workspace <workspace> -operator sales.band \
 
 `records.json` は記録の配列です。集まりの中の各記録は**それぞれ独立に**決まります。
 
+**`-format markdown` を付けると、集まりが一枚のページになります。** 件数の要約と、記録ごとの一行（判定・行・答え・補足）を持ちます。`examples/decision-table` の表に3件を当てた実測出力です。
+
+```
+$ tei decide -workspace examples/decision-table -operator sales.shipping_band -records records.json -format markdown
+# sales.shipping_band
+
+- 定義: `semantic/sales/shipping-band.tei.md`
+- 一致方針: `unique`（一つの記録に当たる行はちょうど一つ。二つ当たれば競合として報告する）
+
+## この記録の集まり
+
+3 件を当てました。一致 3 件、当たらない 0 件、競合 0 件、判定できない 0 件。
+
+| 記録 | 判定 | 行 | 答え | 補足 |
+| --- | --- | --- | --- | --- |
+| #0 | 一致（`matched`） | 1 | `500` | |
+| #1 | 一致（`matched`） | 2 | `300` | |
+| #2 | 一致（`matched`） | 3 | `0` | |
+```
+
+**当たらなかった記録・判定できなかった記録・競合した記録は、補足の列に理由が出ます。** 下は同じページの行の形です（当たらない・未決は上の表と同じ `unique` の表、競合は行が重なる表で実測）。
+
+```
+| #2 | 当たらない（`no-match`） | | | この記録に当たる行はありません |
+| #3 | 判定できない（`undecided`） | | | 読み取っていない入力（not read）: purchase\_amount |
+| #4 | 判定できない（`undecided`） | | | 記録に値がない入力（no value）: purchase\_amount |
+| #5 | 競合（`conflict`） | | | 当たった行: 1, 2 |
+```
+
+（`purchase\_amount` は Markdown の表示都合で `_` をエスケープした生の文字列で、読者には `purchase_amount` と見えます。）
+
+**記録ごとの先行判定（`after` の前段が答えた内容）は、このページには出ません。** 集まりのページは「どの記録が答えられたか、どの記録が答えられなかったか」を述べるもので、記録ごとの前段の内訳は JSON 形にあります。
+
 ### 8.5 決定の一覧を見る
 
 ```
@@ -439,7 +472,7 @@ $ tei decide -workspace <workspace> -operator sales.band -values purchase_amount
 
 **読み取っていない入力と、記録に値がない入力は、別の行として出ます。** 前者は「not read」、後者は「no value」です。両方ある記録では両方が出ます。この区別は text と json でも同じです。
 
-`text`・`json`・`markdown` は**同じ一つの推論**から作られます。同じ記録に対して、三つの形の判定状態・行・答えは一致します。`markdown` は `-records`（記録の集まり）には使えません。一枚のページは一枚の記録の答えだからです（`-records` と一緒に指定すると引数不正で終了コード2）。
+`text`・`json`・`markdown` は**同じ一つの推論**から作られます。同じ記録に対して、三つの形の判定状態・行・答えは一致します。**`-records`（記録の集まり）にも `-format markdown` が使えます**（§8.4 に実測出力）。集まりのページは、件数の要約と、記録ごとの一行を持ちます。
 
 **ページが言っていないこと。** `## この判定の範囲` は json の `authorityLimits` と同じ文言をそのまま出しています（日本語ページに英語のまま出るのは、同じ一つの非主張を二か所に書き分けないためです）。このページは、返した答えと、その根拠として返した条件を示すものです。実行の許可・署名・Hostの認可・Ownerの意味受理・表全体の評価完了・DBの全行の被覆は、このページでは示していません。
 
@@ -450,6 +483,19 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 ```
 
 表・入力・行・指摘・順序・生成Goの可否が、一枚の Markdown ページになります。そのまま業務の関係者へ渡せます。
+
+**導出を宣言した表は、その宣言も同じページに出ます。** `derives`（§13.7）を書いた表のページには、`読む値` の後・`判定表` の前に `## 導出する入力` の節が加わります。`examples/regulation-governance` の `governance.exception_coverage` を実物の `tei` で走らせた出力です。
+
+```
+## 導出する入力
+
+この表の mark が規則から導出すると宣言した入力です。規則は mark に書いた順です。値は記録ごとに決まるので、このページには出ません（`tei decide` の答えのページに出ます）。
+
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（7規則）…
+- `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
+```
+
+**このページは値を持ちません。** 表のページは記録を持たないので導出の値は出せず、記録を当てたときの値は `tei decide` の答えのページ（§13.10）に出ます。並ぶ規則は **mark が宣言した一覧**（書いた順）であり、**評価した規則の全量ではありません**（短絡した規則は宣言されていても読まれない。評価済みの一覧は #8141 の残件）。
 
 **指摘は同じページに、節として出ます。** 環になっている二つの決定（A が B の後、B が A の後）があるとき、決定 A のページに次の節が加わります。
 
@@ -490,9 +536,12 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 
 記録の日付・承認・範囲から事実を導く宣言は、次の §13.7 の `derives` として
 **実装されています**。宣言した真偽値の入力は既存規則の三値評価から導かれ、
-`tei decide -record` が記録から答えます。ただし **宣言が実際に評価した規則の範囲まで
-返すこと**は残件で、[#8141](https://github.com/hat47x/tei-platform/issues/8141) が
-扱います（このページの答えは、宣言された導出がどの規則まで評価したかを述べません）。
+`tei decide -record` が記録から答えます。**ページとJSONは、導出した入力について
+「宣言された規則（mark に書いた順）」と「導出の値、または判定できない理由」を
+述べます**（§13.10 に実測出力）。ただし **宣言が実際に評価した規則の一覧**は
+まだ返さず、[#8141](https://github.com/hat47x/tei-platform/issues/8141) が扱います。
+短絡した規則は「宣言はされているが読まれなかった」ことがあり、**ページが述べる
+一覧は宣言であって評価の全量ではありません**。
 実DBの行から事実を導く経路は `tei view -environment` です。
 
 ### 13.7 事実の導出を宣言する（`derives`）
@@ -627,6 +676,31 @@ tei decide -workspace examples/regulation-governance \
 空文字を明示し、キー欠落（未取得）とは区別します。取消日が承認より前、または評価時点
 以前なら承認事実の導出は不成立です。要求role等を
 含むSQL経路との全述語の意味一致は #8412 の未完了受入であり、実運用の認可を示す例ではありません。
+
+**`-format markdown` を付けると、どの入力が・どの規則から導かれたかがページに出ます。**
+上の記録で実物の `tei` を走らせた出力の一部です。
+
+```
+## 導出した入力
+
+この表の mark が導出を宣言した入力です。規則は mark に書いた順で、値はその導出が決めた値です。
+
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、`governance.exception.approved_by_is_stated`、`governance.exception.requester_differs_from_approver`、`governance.exception.approved_not_after_valid_from`、`governance.exception.approved_not_after_evaluated_on`、`governance.exception.revocation_not_before_approval`、`governance.exception.evaluated_before_revocation`
+- `exception_granted` の導出の値: `true`
+- `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
+- `exception_in_period` の導出の値: `true`
+```
+
+**導出が決められなかったときは、値の代わりに理由が出ます**（取消日を書かない記録で実測）。
+
+```
+- `exception_granted` の導出: 判定できない（rule governance.exception.evaluated\_before\_revocation is undecided）
+```
+
+これは **mark が宣言した規則の一覧**（書いた順）と、**その導出が決めた値**です。
+短絡した規則は宣言されていても読まれないことがあるため、**この一覧は「評価した規則の
+全量」ではありません**。評価済みの範囲を返すことは [#8141](https://github.com/hat47x/tei-platform/issues/8141)
+の残件です。`-record` を付けない `-values` の答えには、この節は出ません（導出をしていないため）。
 
 - `-record <file>` は **canonical属性ID→値** のJSONオブジェクト一つ（例
   `{"governance.exception.approved_on":"2026-03-15", ...}`）。表が宣言した導出だけを

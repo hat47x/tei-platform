@@ -142,6 +142,25 @@ func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding)
 	}
 	page.WriteString("\n")
 
+	if len(table.Derivations) > 0 {
+		// The table state which inputs the mark derives, and from which rules, so
+		// a reader of the table knows an input is filled from the record's rules
+		// rather than supplied by the caller. The page carries no record, so it
+		// states no value: the value is per record, and the single-record page
+		// states it (§108). The rule list is the mark's declared one, in written
+		// order, and is not the set the evaluation reached (#8141).
+		page.WriteString("## 導出する入力\n\n")
+		page.WriteString("この表の mark が規則から導出すると宣言した入力です。規則は mark に書いた順です。値は記録ごとに決まるので、このページには出ません（`tei decide` の答えのページに出ます）。\n\n")
+		for _, derivation := range table.Derivations {
+			rules := make([]string, 0, len(derivation.Rules))
+			for _, rule := range derivation.Rules {
+				rules = append(rules, MarkdownReportCode(string(rule)))
+			}
+			fmt.Fprintf(&page, "- %s の宣言された規則: %s\n", MarkdownReportCode(derivation.Input), strings.Join(rules, "、"))
+		}
+		page.WriteString("\n")
+	}
+
 	page.WriteString("## 判定表\n\n")
 	page.WriteString("| 行 | ")
 	for _, input := range table.Inputs {

@@ -608,7 +608,7 @@ func apiPropertySet(
 // declared value vocabulary, `maxLength` from the declared character limit,
 // `default` from the declared initial value (when the value can be written in the
 // primitive's JSON form) and `x-tei-editable` / `x-tei-checks` /
-// `x-tei-related-updates` for the facets JSON Schema has no keyword for. The
+// `x-tei-on-delete` for the facets JSON Schema has no keyword for. The
 // `x-tei-` spellings are deliberate: `readOnly` in an OpenAPI request schema has
 // its own meaning (the caller must not send it), which is not what "this
 // operation does not write it" says.
@@ -696,8 +696,8 @@ func apiSchemaFor(
 			}
 			schema["x-tei-checks"] = checks
 		}
-		if facet.RelatedUpdates.State == attributeFacetDeclared {
-			schema["x-tei-related-updates"] = facet.RelatedUpdates.Relations
+		if facet.OnDelete.State == attributeFacetDeclared {
+			schema["x-tei-on-delete"] = facet.OnDelete.Relations
 		}
 	}
 	return schema, gap

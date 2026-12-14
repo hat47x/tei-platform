@@ -10,9 +10,11 @@ import {
   AUTONOMY_CLASSES,
   CONTROL_KINDS,
   FIELD_ROLES,
+  INITIAL_VALUE_DISPLAYS,
   OPERATION_KINDS,
   WRITE_KINDS,
   describeField,
+  initialValueText,
   planDerivedRun,
   isPlausibleOutcomeWord,
   planApplicationScreen,
@@ -477,7 +479,10 @@ test("form plan carries a detail set into its own group", () => {
     kind: "save_collection",
     target: "sales.order",
     fields: [
-      {name: "order_id", label: "orderId", control: "text", required: true, key: true},
+      // The derived save_collection states the header key as read-only: the
+      // header's inputs are the key and the detail set, so the key identifies
+      // the row rather than being a header edit (ADR-0051 §2.5, #8534).
+      {name: "order_id", label: "orderId", control: "text", required: true, readOnly: true, key: true},
       {name: "lines", label: "明細", control: "detail-set", role: "detail-set", required: true},
       {name: "detail_digest", label: "明細ダイジェスト", control: "text", required: true, readOnly: true, role: "detail-digest"},
     ],
@@ -485,8 +490,11 @@ test("form plan carries a detail set into its own group", () => {
   assert.equal(plan.ok, true, plan.problems);
   assert.deepEqual(plan.detailFields.map((field) => field.name), ["lines"]);
   assert.equal(plan.detailFields[0].required, true);
-  assert.deepEqual(plan.readOnlyFields.map((field) => field.name), ["detail_digest"]);
-  assert.deepEqual(plan.editFields.map((field) => field.name), ["order_id"]);
+  assert.deepEqual(plan.readOnlyFields.map((field) => field.name), ["order_id", "detail_digest"]);
+  assert.deepEqual(plan.editFields.map((field) => field.name), []);
+  // The key is still an input the caller supplies: the run control takes it from
+  // the business key list, so denying the header edit does not lose the identity.
+  assert.deepEqual(plan.keyFields.map((field) => field.name), ["order_id"]);
 });
 
 test("form plan refuses a form that claims an effect", () => {
@@ -756,11 +764,11 @@ function attributeFacet(overrides = {}) {
     schemaVersion: "tei.operations.attribute-contract/v0",
     derivation: {state: "not-declared", reasonCode: "no-derivation-declaration"},
     initialValue: {state: "not-declared", value: "", reasonCode: "no-value-clause"},
-    required: {required: true, state: "declared", sources: ["attribute"]},
-    editable: {editable: true, state: "declared", reasons: [], reasonCodes: []},
+    required: {required: true, sources: ["attribute"]},
+    editable: {editable: true, reasons: [], reasonCodes: []},
     selectionRange: {state: "not-declared", reasonCodes: ["no-value-vocabulary", "no-max-length"]},
     checks: {state: "not-declared", reasonCode: "no-check-rule", rules: []},
-    relatedUpdates: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: []},
+    onDelete: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: []},
     ...overrides,
   };
 }
@@ -770,13 +778,13 @@ test("planOperationForm carries the attribute contract facets without re-derivin
     initialValue: {state: "declared", value: "NEW", reasonCode: ""},
     selectionRange: {state: "declared", values: ["open", "closed"], maxLength: 20, reasonCodes: []},
     checks: {state: "declared", rules: [{id: "sales.order.status_present", kind: "positive", role: "constrains"}]},
-    editable: {editable: false, state: "declared", reasons: ["the attribute is declared immutable"], reasonCodes: ["immutable-attribute"]},
-    relatedUpdates: {
+    editable: {editable: false, reasons: ["the attribute is declared immutable"], reasonCodes: ["immutable-attribute"]},
+    onDelete: {
       state: "declared",
       reasonCodes: [],
       relations: [{relation: "sales.order.lines", target: "sales.order_line", cardinality: "many", onDelete: "restrict", onDeleteState: "declared"}],
     },
-    required: {required: false, state: "declared", sources: [], reasonCode: "no-requirement-declaration"},
+    required: {required: false, sources: [], reasonCode: "no-requirement-declaration"},
   });
   const form = createForm({
     fields: [{name: "status", label: "status", type: "sales.order_status", control: "text", required: false, values: ["open", "closed"], attributeContract: declared}],
@@ -788,12 +796,14 @@ test("planOperationForm carries the attribute contract facets without re-derivin
   assert.equal(field.facet.initialValue.state, "declared");
   assert.equal(field.facet.initialValue.value, "NEW");
   assert.equal(field.initialValueHint, "NEW");
+  assert.equal(field.initialValueDisplay, "declared");
+  assert.equal(initialValueText(field), "NEW");
   assert.equal(field.maxLength, 20);
   assert.deepEqual(field.checkIds, ["sales.order.status_present"]);
   assert.deepEqual(field.facet.checks.rules.map((rule) => rule.role), ["constrains"]);
   assert.deepEqual(field.editableReasonCodes, ["immutable-attribute"]);
-  assert.deepEqual(field.facet.relatedUpdates.relations.map((relation) => relation.relation), ["sales.order.lines"]);
-  assert.equal(field.facet.relatedUpdates.relations[0].onDeleteState, "declared");
+  assert.deepEqual(field.facet.onDelete.relations.map((relation) => relation.relation), ["sales.order.lines"]);
+  assert.equal(field.facet.onDelete.relations[0].onDeleteState, "declared");
 });
 
 test("an update does not propose a create initial value", () => {
@@ -807,7 +817,73 @@ test("an update does not propose a create initial value", () => {
   const plan = planOperationForm(form);
   assert.equal(plan.ok, true);
   assert.equal(plan.fields[0].initialValueHint, "");
+  // Not proposing the value is "not applicable to this kind", which is a
+  // different answer from "the World declares no value" (#8132 PR3).
+  assert.equal(plan.fields[0].initialValueDisplay, "not-applicable-for-kind");
+  assert.equal(initialValueText(plan.fields[0]), "適用対象外（初期値は新規作成時のみ）");
   assert.equal(plan.fields[0].facet.initialValue.value, "NEW");
+});
+
+// The 初期値 column has five distinct answers. The screen shows which one the
+// contract states; it never writes the value into the input, and it does not
+// collapse "explicit empty", "not declared", "not applicable to this kind" and
+// "no facet" into one blank.
+test("the initial-value column keeps the five answers distinct", () => {
+  const cases = [
+    {
+      label: "declared value",
+      kind: "create",
+      facet: attributeFacet({initialValue: {state: "declared", value: "NEW", reasonCode: ""}}),
+      want: "declared",
+      text: "NEW",
+    },
+    {
+      label: "explicit empty",
+      kind: "create",
+      facet: attributeFacet({initialValue: {state: "explicit-empty", value: "", reasonCode: ""}}),
+      want: "explicit-empty",
+      text: "明示的な空",
+    },
+    {
+      label: "no declaration",
+      kind: "create",
+      facet: attributeFacet({initialValue: {state: "not-declared", value: "", reasonCode: "no-value-clause"}}),
+      want: "not-declared",
+      text: "宣言なし",
+    },
+    {
+      label: "not applicable to the kind",
+      kind: "read",
+      facet: attributeFacet({initialValue: {state: "declared", value: "NEW", reasonCode: ""}}),
+      want: "not-applicable-for-kind",
+      text: "適用対象外（初期値は新規作成時のみ）",
+    },
+    {
+      label: "no attribute contract",
+      kind: "create",
+      facet: null,
+      want: "no-facet",
+      text: "—",
+    },
+  ];
+  for (const testCase of cases) {
+    assert.ok(INITIAL_VALUE_DISPLAYS.includes(testCase.want), testCase.want);
+    const form = createForm({
+      kind: testCase.kind,
+      target: "sales.order",
+      fields: [{name: "status", label: "status", control: "text", required: true, attributeContract: testCase.facet}],
+    });
+    const plan = planOperationForm(form);
+    assert.equal(plan.ok, true, testCase.label + ": " + plan.problems);
+    const field = plan.fields[0];
+    assert.equal(field.initialValueDisplay, testCase.want, testCase.label);
+    assert.equal(initialValueText(field), testCase.text, testCase.label);
+    // The display is not an input value: the hint stays empty for every answer
+    // except a declared create value.
+    if (testCase.want !== "declared") {
+      assert.equal(field.initialValueHint, "", testCase.label + ": the value must not be pre-filled");
+    }
+  }
 });
 
 test("not-declared is kept distinct from an empty initial value", () => {
@@ -830,7 +906,7 @@ test("unknown facet states, roles and widths are reported", () => {
     initialValue: {state: "mystery", value: "x"},
     checks: {state: "declared", rules: [{id: "r1", kind: "positive", role: "frobnicate"}]},
     selectionRange: {state: "declared", maxLength: 0, reasonCodes: []},
-    relatedUpdates: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: [{relation: "rel", onDeleteState: "odd"}]},
+    onDelete: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: [{relation: "rel", onDeleteState: "odd"}]},
   });
   const form = createForm({fields: [{name: "status", control: "text", attributeContract: invalid}]});
   const plan = planOperationForm(form);
@@ -847,7 +923,7 @@ test("unknown facet states, roles and widths are reported", () => {
 
 test("the flat field flags must agree with the facet the screen shows", () => {
   const facet = attributeFacet({
-    required: {required: false, state: "declared", sources: []},
+    required: {required: false, sources: []},
     selectionRange: {state: "declared", values: ["open"], reasonCodes: []},
   });
   const form = createForm({

@@ -444,11 +444,27 @@ C99では両方のコマンドで `go` の代わりに `c` を指定します。
 
 `-build` は、生成したアプリが実際に読んだ依存の閉包（`build-closure.json`）を記録します。結果の `closureStatus` は、記録できたかを機械可読に返します。
 
-- `recorded`：依存閉包を観測して記録した
-- `not-recorded`：ビルドはできたが閉包は記録できない（生成した reader が外部 module に依存する場合など。この場合 `warnings` にも理由が出ます）
+- `recorded`：依存閉包を観測して記録した。生成した reader の外部 module 依存も、実行物の build info が示す linked module と `go.sum` の h1 で検証した module 一覧として記録する
+- `not-recorded`：ビルドはできたが閉包は記録できない（ビルド報告が閉包を持たない場合。この場合 `warnings` にも理由が出ます）
 - `not-built`：ここではビルドしていない（`-plan` や C 束縛）
 
 依存の不明な成果物を置かない運用では `-require-closure` を付けます。閉包を記録できないビルドは、公開の前に `TARGET_CLOSURE_UNVERIFIED`（終了コード1）で止まり、出力先へは何も書きません。標準ライブラリだけで閉じるアプリは `-require-closure` でも通ります。
+### 生成器の検査を一回で走らせる
+
+`-conformance` は、出荷 Go Target Generator の検査を一回で走らせ、検査ごとの状態と理由を結果の `conformance` として返します。`-build` と `-module` が必要で、`-plan`・`-place`・`-verify`・`-verify-examples` とは併用しません。
+
+- `determinism`：同じ入力で二回生成し、生成物と入力記録が一致する
+- `formatting`：生成した `.go` が gofmt 済みで、整形を二回かけても同じになる
+- `examples`：ビルドした実行物が、Workspace 自身の例の表が述べる期待に一致する（`-verify-examples` と同じ検査）
+- `incremental`：全面公開の manifest と、既存の公開世代を同じ生成で更新した manifest のバイトが一致する
+- `isolation`：人が編集した公開部材は同意なしに置換されず、編集内容が残る
+
+```bash
+tei target -workspace ./workspace -out ./generated-go \
+  -module example.com/generated -build -conformance
+```
+
+全検査が合格なら終了コード0、それ以外は `TARGET_CONFORMANCE_FAILED`（終了コード1）で、`conformance.checks` が合格しなかった検査と未実行の検査、その理由を並べます。この実行は `-out` の隣に一時ディレクトリを作るだけで、`-out` 自体は書きません。**合格はこの回の検査の結果であり、Owner 受理・全 Workspace の適合・実行許可ではありません。**
 ### 公開する前に、何が書かれ何が変わるかを見る
 
 `-plan` は公開先へ書かず、ビルドもしません。計画した部材、前回公開した世代からの差分、走らなかった段階を返します。
@@ -748,7 +764,7 @@ void loop(void)
 }
 ```
 
-`tei_presence_reading`・`tei_presence_read_fn`・`tei_rules_*_check`は生成したヘッダが宣言します。`adapter.h`は数値の規則を `tei_adapter_evaluate` で呼ぶときに要ります。日付の規則は`ros2_date_adapter.h`（`tei_date_read_fn`）、関係の規則は`ros2_relation_adapter.h`（行をreadersへ）を使います。
+`tei_presence_reading`・`tei_presence_read_fn`・`tei_rules_*_check`は生成したヘッダが宣言します。`adapter.h`は数値の規則を `tei_adapter_evaluate` で呼ぶときに要ります。日付の規則は`ros2_date_adapter.h`（`tei_date_read_fn`）、期間の重なり（no-overlap）は`ros2_overlap_adapter.h`、一意（relation-unique）は`ros2_unique_adapter.h`（どちらも行を一つずつreaderへ渡す）を使います。**ArduinoはスケッチをC++としてコンパイルします**: readerの`void *ctx`を構造体へ戻すときは `(struct *)ctx` と明示的に鋳造してください（Cでは暗黙に通りますがC++では拒否されます——ESP32コアで実際に踏みました）。
 
 ### 記憶域の上限を宣言する
 

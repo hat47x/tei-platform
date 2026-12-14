@@ -28,7 +28,9 @@
       "order_entry.update.sales.orderInput": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["order_id"],
+        "required": [
+          "order_id"
+        ],
         "properties": {
           "order_id": {
             "type": "string",
@@ -117,9 +119,13 @@
     "basis": "sha256:3fffc2ae72ebfc6baf68ef167ee58ebdab9e9475d69fb18e8a2e4f20cc1321a9",
     "updateScope": {
       "derived": true,
-      "attributes": ["sales.order.status"]
+      "attributes": [
+        "sales.order.status"
+      ]
     },
-    "businessKey": ["order_id"],
+    "businessKey": [
+      "order_id"
+    ],
     "attributeContract": {
       "schemaVersion": "tei.operations.attribute-contract/v0",
       "effect": "read-only",
@@ -140,29 +146,39 @@
           },
           "required": {
             "required": true,
-            "state": "declared",
-            "sources": ["operation-input", "business-key"]
+            "sources": [
+              "operation-input",
+              "business-key"
+            ]
           },
           "editable": {
             "editable": false,
-            "state": "declared",
-            "reasons": ["the business key identifies the row; an update does not change it"],
-            "reasonCodes": ["business-key-not-an-edit"]
+            "reasons": [
+              "the business key identifies the row; an update does not change it"
+            ],
+            "reasonCodes": [
+              "business-key-not-an-edit"
+            ]
           },
           "selectionRange": {
             "state": "not-declared",
             "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
-            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+            "reasonCodes": [
+              "no-value-vocabulary",
+              "no-max-length"
+            ]
           },
           "checks": {
             "state": "not-declared",
             "reason": "no validation rule the operation must satisfy names this attribute",
             "reasonCode": "no-check-rule"
           },
-          "relatedUpdates": {
+          "onDelete": {
             "state": "not-declared",
-            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
-            "reasonCodes": ["no-relation-key"]
+            "reason": "no relation of this data declares this attribute as a key, so no on-delete policy names it",
+            "reasonCodes": [
+              "no-relation-key"
+            ]
           }
         },
         {
@@ -181,28 +197,31 @@
           },
           "required": {
             "required": false,
-            "state": "declared",
             "reason": "neither the attribute, the operation input, nor the business key requires this attribute",
             "reasonCode": "no-requirement-declaration"
           },
           "editable": {
-            "editable": true,
-            "state": "declared"
+            "editable": true
           },
           "selectionRange": {
             "state": "not-declared",
             "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
-            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+            "reasonCodes": [
+              "no-value-vocabulary",
+              "no-max-length"
+            ]
           },
           "checks": {
             "state": "not-declared",
             "reason": "no validation rule the operation must satisfy names this attribute",
             "reasonCode": "no-check-rule"
           },
-          "relatedUpdates": {
+          "onDelete": {
             "state": "not-declared",
-            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
-            "reasonCodes": ["no-relation-key"]
+            "reason": "no relation of this data declares this attribute as a key, so no on-delete policy names it",
+            "reasonCodes": [
+              "no-relation-key"
+            ]
           }
         }
       ],

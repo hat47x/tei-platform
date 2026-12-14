@@ -19,6 +19,7 @@
 | AIによる認知支援と設計案のまとめ方 | [設計案の統合と認知支援の読み方](design-synthesis-reading-guide.md) | [TEIの考え方](overview.md) |
 | 製品の正式な要求 | [製品要求の読み方](../requirements/README.md) | [TEI製品要求](../requirements/TEI_PRODUCT_REQUIREMENTS.md) |
 | 要求と検証根拠のつながり | [上位の受け入れシナリオとの追跡関係](../plan/UPSTREAM_ACCEPTANCE_SCENARIO_TRACEABILITY.md) | [TEIの計画](../plan/README.md) |
+| 宣言をどこに書くか（構文の参照） | [構文の参照](syntax-reference.md) | [はじめてTEIを読む方へ](for-readers.md) |
 | 現在どこまで動くか | [現在の実装状況](status.md) | [TEIの計画](../plan/README.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
@@ -32,6 +33,7 @@
 | 安全性と権限の境界 | [安全性](security.md) | [全体構成の読み方](architecture-reading-guide.md) |
 | 用語と命名 | [TEIの名称と共通用語](naming.md) | [TEIの考え方](overview.md) |
 | 文書の執筆と確認 | [TEI文書品質ガイド](documentation-quality.md) | [`AGENTS.md`](../AGENTS.md) |
+| READMEの約束を実行で確かめる | [README駆動BDD](readme-driven-bdd.md) | [`tools/readme-bdd`](../tools/readme-bdd/README.md) |
 | 仕様書の章立て・記入ひな形 | [仕様書の共通様式](specification-style.md) | [仕様書テンプレート](spec-templates/README.md) |
 | コミュニティと参加の仕方 | [コミュニティと参加について](community.md) | [`README.md`](../README.md) |
 | Linux署名鍵の管理経路の設計案 | [Linux署名鍵管理のHost契約](plugin-linux-signer-admin-audit.md) | [安全性](security.md) |

@@ -45,18 +45,18 @@ func TestRelationCoverageRequiresAProofForThisTarget(t *testing.T) {
 			reason:  "the Query has an extra condition",
 		},
 		{
-			name:    "no proof stays partial and explains nothing",
+			name:    "no proof is unestablished and explains nothing",
 			proof:   nil,
-			verdict: validationeval.CoveragePartial,
+			verdict: validationeval.CoverageUnestablished,
 		},
 		{
-			name: "a proof for another target does not count",
+			name: "a proof for another target is also unestablished",
 			proof: webRelationCoverageProof{
 				Complete: true,
 				Basis:    "some other query",
 				Target:   realization.ContractQueryTarget{Database: "d", Contract: "c", Query: "other"},
 			},
-			verdict: validationeval.CoveragePartial,
+			verdict: validationeval.CoverageUnestablished,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,6 +98,12 @@ func TestWebPagePrintsCoverageBesideRelationAnswers(t *testing.T) {
 			name:     "partial with no ground",
 			coverage: readCoverage{Verdict: "partial"},
 			want:     []string{"coverage: <code>partial</code>"},
+			absent:   []string{"coverage reason:", "coverage basis:"},
+		},
+		{
+			name:     "unestablished with no ground",
+			coverage: readCoverage{Verdict: "unestablished"},
+			want:     []string{"coverage: <code>unestablished</code>"},
 			absent:   []string{"coverage reason:", "coverage basis:"},
 		},
 	} {

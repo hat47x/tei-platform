@@ -573,6 +573,41 @@ var (
 		ArgumentType:    valueTypes("plugin-plan"),
 	}
 
+	pluginPackageSignCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-sign",
+		Effect:        "read-only",
+		Required:      []string{"-package", "-publisher", "-key", "-out"},
+		Optional:      []string{"-signed-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:        "json; the sidecar this command wrote and what a consumer needs to check it (the public key fingerprint, never the private key); the sidecar itself is written to -out and an existing file is never overwritten",
+		SchemaVersion: "tei.cli.plugin-package-sign/v0",
+		JSONContract:  "enveloped",
+		WriteFlags:    []string{"-out"},
+	}
+
+	pluginTrustDirectoryCommandDecl = cliCommandDecl{
+		Name:            "plugin-trust-directory",
+		Effect:          "read-only",
+		Required:        []string{"-out"},
+		Optional:        []string{"-from (an existing canonical trust directory to carry forward)", "-entry publisher=hexkey (repeatable)", "-added-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:          "json; the canonical trust-directory document this command wrote and the pairs it added. It records the caller's own trust claims; it does not decide who is trustworthy",
+		SchemaVersion:   "tei.cli.plugin-trust-directory/v0",
+		JSONContract:    "enveloped",
+		WriteFlags:      []string{"-out"},
+		RepeatableFlags: []string{"-entry"},
+	}
+
+	pluginRevocationListCommandDecl = cliCommandDecl{
+		Name:            "plugin-revocation-list",
+		Effect:          "read-only",
+		Required:        []string{"-out"},
+		Optional:        []string{"-from (an existing canonical revocation list to carry forward)", "-revoked-key hex or publisher=hex (repeatable)", "-revoked-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:          "json; the canonical revocation-list document this command wrote and the keys it added. It records withdrawals the caller declared; it does not decide that a key is unusable now",
+		SchemaVersion:   "tei.cli.plugin-revocation-list/v0",
+		JSONContract:    "enveloped",
+		WriteFlags:      []string{"-out"},
+		RepeatableFlags: []string{"-revoked-key"},
+	}
+
 	pluginPackageVerifyCommandDecl = cliCommandDecl{
 		Name:            "plugin-package-verify",
 		Effect:          "read-only",

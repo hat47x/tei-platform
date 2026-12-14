@@ -56,6 +56,15 @@ func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	}
 }
 
+// ParentRowLockStatement is the optional capability the collection adapter
+// uses to serialize the digest compare and replacement on one parent row. A
+// row lock taken before the comparison makes the second writer wait and then
+// read the replacement, so it answers the declared conflict instead of also
+// claiming success (#8362).
+func (d *Dialect) ParentRowLockStatement(table, column string, placeholder int) (string, bool) {
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s = $%d FOR UPDATE", column, table, column, placeholder), true
+}
+
 // PlaceholderStyle returns the PostgreSQL placeholder style ($1, $2, ...).
 func (d *Dialect) PlaceholderStyle() sqlgen.PlaceholderStyle {
 	return sqlgen.PlaceholderPositionalDollar

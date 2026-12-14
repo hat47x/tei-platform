@@ -36,7 +36,7 @@ func digestTestService(t *testing.T) (studiohost.ExecutionService, func()) {
 	// save_collection: that workspace declares school.enrollment.save_all
 	// with `detailGuard digest`, while the standard-crud workspace carries
 	// two mappings for sales.order and so derives no contract at all.
-	service, closer, err := composeWriteService(context.Background(), dsn, []string{modelDrivenWorkspace(t)})
+	service, closer, err := composeWriteService(context.Background(), dsn, "", []string{modelDrivenWorkspace(t)})
 	if err != nil {
 		t.Fatalf("compose: %v", err)
 	}

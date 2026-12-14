@@ -3,6 +3,7 @@ package operations
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -58,11 +59,42 @@ func deriveCollectionOperations(
 			if len(details) == 0 {
 				continue
 			}
+			// The operation ID is app.kind.header: one save_collection per header.
+			// Two detail relations that each have a fitting capability would
+			// therefore derive two operations under one ID with different
+			// inputs and bindings, and BuildOperationContract would keep the
+			// first one. The identity of a set to replace must not be decided by
+			// ID order, so an ambiguous header is reported and derives nothing
+			// (#8095 S-8095-ID1).
+			var fitted []semantic.Relation
 			for _, detail := range details {
-				capability, found := index.collectionCapability(header.ID, detail.Target)
-				if !found {
+				if candidates := index.collectionCapabilities(header.ID, detail.Target); len(candidates) > 0 {
+					fitted = append(fitted, detail)
+				}
+			}
+			if len(fitted) > 1 {
+				gaps = append(gaps, SurfaceGap{
+					Target: string(header.ID),
+					Kind:   "save_collection",
+					Reason: "ambiguous-detail-set",
+					Detail: fmt.Sprintf("%s declares %d many relations a capability can replace (%s); their save_collection operations would share one identity, so none is derived instead of choosing one by ID order",
+						header.ID, len(fitted), relationIDs(fitted)),
+				})
+				continue
+			}
+			for _, detail := range fitted {
+				candidates := index.collectionCapabilities(header.ID, detail.Target)
+				if len(candidates) > 1 {
+					gaps = append(gaps, SurfaceGap{
+						Target: string(header.ID),
+						Kind:   "save_collection",
+						Reason: "ambiguous-capability",
+						Detail: fmt.Sprintf("%d capabilities can replace %s of %s (%s); the derivation does not choose one by ID order, so no binding is named",
+							len(candidates), detail.ID, header.ID, capabilityIDs(candidates)),
+					})
 					continue
 				}
+				capability := candidates[0]
 				key := surfaceKey(header, mapping)
 				if len(key) == 0 {
 					gaps = append(gaps, SurfaceGap{
@@ -111,10 +143,13 @@ func detailRelations(data semantic.Data, index surfaceIndex) []semantic.Relation
 	return out
 }
 
-// collectionCapability returns the declared capability that can save a header and
-// its detail set: its effect is an update of the header Data and it accepts the
-// detail Data as an input.
-func (i surfaceIndex) collectionCapability(header, detail core.CanonicalID) (core.CanonicalID, bool) {
+// collectionCapabilities returns every declared capability that can save a header
+// and its detail set: its effect is an update of the header Data and it accepts
+// the detail Data as an input. All candidates are returned, sorted by ID, so the
+// caller can refuse an ambiguous binding instead of picking one: which
+// capability binds is business meaning, and ID order is not a statement about
+// that (#8095 S-8095-ID1).
+func (i surfaceIndex) collectionCapabilities(header, detail core.CanonicalID) []core.CanonicalID {
 	var found []core.CanonicalID
 	for capabilityID, capability := range i.capabilities {
 		if capability.Effect == nil || capability.Effect.Kind != semantic.DataEffectUpdate {
@@ -134,13 +169,26 @@ func (i surfaceIndex) collectionCapability(header, detail core.CanonicalID) (cor
 		}
 		found = append(found, capabilityID)
 	}
-	if len(found) == 0 {
-		return "", false
-	}
-	// Deterministic choice: the smallest capability ID, so the derivation does not
-	// depend on map iteration or declaration order.
 	sort.Slice(found, func(i, j int) bool { return found[i] < found[j] })
-	return found[0], true
+	return found
+}
+
+// relationIDs renders the relation IDs of a candidate list for a diagnostic.
+func relationIDs(relations []semantic.Relation) string {
+	ids := make([]string, 0, len(relations))
+	for _, relation := range relations {
+		ids = append(ids, string(relation.ID))
+	}
+	return strings.Join(ids, ", ")
+}
+
+// capabilityIDs renders the capability IDs of a candidate list for a diagnostic.
+func capabilityIDs(capabilities []core.CanonicalID) string {
+	ids := make([]string, 0, len(capabilities))
+	for _, capability := range capabilities {
+		ids = append(ids, string(capability))
+	}
+	return strings.Join(ids, ", ")
 }
 
 // firstKey returns the first business key attribute, which is the identity an

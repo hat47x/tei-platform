@@ -165,7 +165,7 @@ tei self-build \
 
 | コマンド | 何を返すか |
 | --- | --- |
-| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。**書き込みは `-out` で行い、`<workspace>/.tei/plugin-lock.json` を名指す必要があります**（**私は別パスの `-out` が `must name the Workspace lock .tei/plugin-lock.json` で拒否されることを実測しました**）。**`-out` は `-world`・`-environment`・位置引数と併用できません**（**実測: `-out requires -workspace and does not accept -world, -environment or positional arguments`**）。**`-pin-generator go|c` は生成器の実行物をピン留めします**（**`-out` を要し、実測では Linux procfs を要するため Windows では `requires Linux procfs` で拒否**）。 |
+| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。**書き込みは `-out` で行い、`<workspace>/.tei/plugin-lock.json` を名指す必要があります**（**私は別パスの `-out` が `must name the Workspace lock .tei/plugin-lock.json` で拒否されることを実測しました**）。**`-out` は `-world`・`-environment`・位置引数と併用できません**（**実測: `-out requires -workspace and does not accept -world, -environment or positional arguments`**）。**`-pin-generator go\|c` は生成器の実行物をピン留めします**（**`-out` を要し、実測では Linux procfs を要するため Windows では `requires Linux procfs` で拒否**）。 |
 | `plugin-inventory` | **環境の棚卸し**（`rows[]` の `pluginId`・`version`・`declared`・`envSelected`・`resolved`・`runtimeKind`・`roles`・`capabilities`・`reasonCodes`、`resolver.resolved`、`scanState`）。`-plugin` で1件の詳細、`-diagnose` で理由コードを持つ行だけに絞る。 |
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
@@ -476,6 +476,22 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 3. **パッケージを作る。** SB-1の構築経路（`tei self-build`）で作った成果物、または同じ正規形で作ったシリアライズが対象です。
 4. **`tei plugin-package-verify -package <自分のパッケージ>`で読み直す。** `verified:true`でも、`notEstablished[]`に並ぶ「構築の実行」「Source対応」「公開・署名」「契約の意味適合」「実行権限」「導入」は**まだ確かめていません**。作者が保証できるのは、渡すバイト列が正規形であることだけです。
 5. **`-expected-*`を添えて渡す。** 受け取る側が同じ期待値で照合できるよう、BuildPlan指紋・定義指紋・バイトのdigestを添えます。
+6. **自分の鍵で署名する。** `tei plugin-package-sign` が、正規のSB-1バイト列にだけ sidecar を作ります。渡す前に、`plugin-package-verify -signature` で自分の側でも読み直せます。
+
+```bash
+# 作者の ed25519 鍵（32バイトseed か 64バイト秘密鍵の hex）で sidecar を作る
+tei plugin-package-sign \
+  -package <自分のパッケージ> -publisher <自分のPublisher名> \
+  -key <秘密鍵のファイル> -out <sidecarの書き先>
+```
+
+- **正規形でないバイト列には署名しません**（署名は正確なバイト列に対するものであり、どの検証も通らないパッケージに保証を添えると利用者を誤らせます）。拒否は `INVALID_ARGUMENT` で、検証の拒否コードを名指します
+- **秘密鍵は決して出力されません。** 応答が返すのは公開鍵の**指紋**だけです。`-key` は**ファイルのパス**であり、内容は読み取るだけで、引数やログに残しません
+- **既存の sidecar は置き換えません。** 利用者が既に握っている写しを黙って替えると、その記録が指す中身が変わります（`INPUT_LOAD_FAILED`「refusing to write … (remove it first to replace it)」）
+- `-signed-at`（RFC3339）は任意で、省略時は現在UTCです。**記録であり、検査ではありません**——どの検査でも時刻は比較されません
+- **鍵の生成と保管はこの入口の仕事ではありません。** 運用で用意した鍵を渡します
+
+**私は main で実測しました**: 署名 → `plugin-package-verify -signature` が `verified` と `publisher` を返し、同じ sidecar に `-trusted-keys`（作者の鍵を台帳に載せたもの）を付けると `keyBinding.status:"bound"` になりました。正規形でないパッケージは `INVALID_ARGUMENT` で sidecar を作らず、長さの違う鍵は「a 32-byte seed or a 64-byte private key is expected」で拒否され、既存の `-out` は `INPUT_LOAD_FAILED` で置き換えませんでした。
 
 ### 利用者側：受け取ってから導入するまで
 
@@ -511,6 +527,33 @@ tei plugin-plan -workspace <作業領域> -environment development \
 - **信頼の証拠は Lock に載りません。** 信頼は呼び手に相対的で、Lockは共有されるからです（[設計 §5](../plan/design/PLUGIN_TRUST_INTO_DECISION_2026-12-11.md)）。
 
 入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)に定めています。
+
+### 自分の信頼集合と失効一覧を、正準文書として作る（2026-12-14）
+
+`-trusted-keys`／`-revocations` に渡す文書は**正準形**（コンパクトJSON＋末尾1改行）であることが要求されます。**人がエディタで書いた整形式JSONは拒否されます**——同じ中身でも形が違えば使えない、というのが正準性の規約です（私は main で実測しました: 同じ1組を整形式で渡すと `TRUST_DIRECTORY_NOT_CANONICAL`、正準形で渡すと `keyBinding.status:"bound"`）。
+
+そのため、**道具が正準形を作ります**。
+
+```bash
+# 鍵台帳: 既存の正準台帳（-from は任意）に、Publisher と鍵の組を足す
+tei plugin-trust-directory \
+  -entry publisher.example=<64桁のhex公開鍵> \
+  -out <台帳JSONの書き先>
+# 既にある台帳を育てる
+tei plugin-trust-directory -from <既存の台帳> -entry <組> -out <新しい台帳>
+
+# 失効一覧: 既存の正準一覧（-from は任意）に、失効した鍵を足す
+tei plugin-revocation-list -revoked-key <64桁のhex公開鍵> -out <一覧JSONの書き先>
+tei plugin-revocation-list -revoked-key publisher.example=<hex公開鍵> -out <一覧>
+```
+
+- **書く前に、製品の読みで受理されることを確かめます。** 製品の読みが拒否する文書を製品が作りません
+- **既にある組・鍵は拒否されます。** 黙って重複を解消すると、呼び手が「一つ足した」のか「二つ足した」のか読めなくなります
+- **既存のファイルは置き換えません。** 台帳・一覧は利用者が他の入口へ渡す配布物であり、黙って替えると、その写しを根拠にした記録が指す中身が変わります
+- `-added-at`／`-revoked-at`（RFC3339）は任意で、省略時は現在UTCです。**記録であり、検査ではありません**
+- **道具は信頼を決めません。** 記録するのは呼び手の主張であり、`notEstablished[]` に `publisher-key-binding`・`revocation`／`revocation-freshness`・`trust-directory`・`install-or-enable` が並びます
+
+**私は main で実測しました**: 道具が作った台帳を `-trusted-keys` に渡すと `bound`、道具が作った失効一覧を `-revocations` に渡すと `signature.status:"refused"` になりました——**作った文書がそのまま下流で効きます**。
 
 
 ### 段を一度に確かめる（適合性レポート）

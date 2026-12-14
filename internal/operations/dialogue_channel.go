@@ -70,10 +70,10 @@ type DialogueSlot struct {
 	InitialValueState string   `json:"initialValueState,omitempty"`
 	MaxLength         *int     `json:"maxLength,omitempty"`
 	Checks            []string `json:"checks,omitempty"`
-	// RelatedUpdates states whether the attribute's owning data declares a
-	// related-row policy naming it. It is a facet state, not the policy itself;
+	// OnDelete states whether the attribute's owning data declares an
+	// on-delete policy naming it. It is a facet state, not the policy itself;
 	// the operation contract carries the policy.
-	RelatedUpdates string `json:"relatedUpdates,omitempty"`
+	OnDelete string `json:"onDelete,omitempty"`
 	// Primitive is the primitive the declared Type denotes, following the
 	// alias chain the type definition states. It is the same resolution the
 	// screen's control and the API's schema read, so the three entries agree
@@ -263,8 +263,8 @@ func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Typ
 		for _, check := range facet.Checks.Rules {
 			slot.Checks = append(slot.Checks, string(check.ID))
 		}
-		if facet.RelatedUpdates.State == attributeFacetDeclared {
-			slot.RelatedUpdates = attributeFacetDeclared
+		if facet.OnDelete.State == attributeFacetDeclared {
+			slot.OnDelete = attributeFacetDeclared
 		}
 		carried := *facet
 		slot.AttributeContract = &carried

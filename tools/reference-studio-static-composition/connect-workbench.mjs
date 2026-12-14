@@ -239,6 +239,18 @@ export const WORKBENCH_RECIPES_WORKSPACE_SCOPE_CLOSURE = Object.freeze({
   'cmd/tei-studio/assets/client.mjs': 'a71ef73ab523162ffb8f2d3ebed812bb7bfdddff',
 });
 
+// #1127 F7: the recipes composition section now keeps each composition's
+// Application and diagnoses a repeated (Application, Data). That changes the
+// Workbench source, so it is a new exact source revision: historical pins stay
+// byte-for-byte unchanged, and only presentation.ts differs from the
+// workspace-scope revision.
+export const WORKBENCH_RECIPES_COMPOSITION_APPLICATION_HEAD = '260ea37fd2ebdf57ebdd3a95ed3c4af890210a2f';
+export const WORKBENCH_RECIPES_COMPOSITION_APPLICATION_MAIN_BLOB = '80922ef2d4e0b5c3b71cb87c12a49973b94ca315';
+export const WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE = Object.freeze({
+  ...WORKBENCH_RECIPES_WORKSPACE_SCOPE_CLOSURE,
+  'reference/tei-studio-workbench/presentation.ts': 'd798173a5457d0f2e1e03356ed7d556b0b562e31',
+});
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -416,6 +428,13 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_RECIPES_WORKSPACE_SCOPE_CLOSURE}),
+  Object.freeze({head: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_HEAD,
+    mainBlob: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';

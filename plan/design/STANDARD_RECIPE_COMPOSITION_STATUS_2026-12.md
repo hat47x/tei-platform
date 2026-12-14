@@ -1,6 +1,6 @@
 # 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
-- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v7、`replacements`・`conflicts`・`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
+- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v8、`replacements`・`conflicts`・`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）、**宣言だけの操作を carried に数えない**（W3-F1、#8608）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
 - 前提: [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](OPERATION_SURFACE_DESIGN_2026-11.md)（特に §14 W3 と「追記（2026-11-07）」）、[Application Pattern v1](APPLICATION_PATTERN_V1_DESIGN.md)、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
 - 参照実装: [操作とPatternの突き合わせ](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)（W3の対応表を試した記録）
@@ -24,7 +24,7 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 
 | 欄 | 内容 |
 | --- | --- |
-| `operations` / `operationIds` | そのDataに既に導出されている操作種別とID（操作面の部分集合） |
+| `operations` / `operationIds` | そのDataに**標準導出が担っている**操作種別とID（操作面のうち `origin` が `derived` または `overridden` の操作）。**宣言だけの操作（`origin=declared`）は数えない**。宣言は `declarations` と `gaps` に残る（§3.1.1） |
 | `declarations` | そのDataを名指している宣言済みPattern（`pattern`・`kind`・`via`・`subject`） |
 | `replacements` | そのDataで宣言が置換した導出操作（`kind`・`pattern`）。操作面の`origin=overridden`を写す。**置換は導出操作を消さない** |
 | `conflicts` | そのDataの一つの操作を二つの宣言が争っている報告（`kind`・`detail`）。**この投影は解決しない** |
@@ -54,8 +54,8 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 | 語彙 | shipped の実 Workspace で観測 | 実宣言から届く条件 |
 | --- | --- | --- |
 | `usable` | **観測する**（`reference/workspace`・手順書の作業領域のほか、`stock-ledger`・`shop-catalog`・`xtea-lowcode`・`regulation-governance`） | Persistence mapping から `list` と `read` が導出される |
-| `partial` | **観測しない** | **届く**: データベース別名を `access write`（書き込み専用）にすると `list` の導出が止まり、書き込み側（または主キーの無い mapping では `read` のみ）の組が `partial` になる |
-| `blocked` | **観測しない** | **実宣言からの到達は確認できていない**。組は必ず Persistence mapping から作られ、mapping は読み・書きのどちらかの操作を導出するため、操作ゼロの組を実宣言で作れない（shipped の全組が1操作以上を導出することを `TestStandardRecipesEveryShippedCompositionDerivesAnOperation` が固定する） |
+| `partial` | **v7の実測では観測した**（規則v8では下記の `blocked` 側へ移る組がある） | **届く**: データベース別名を `access write`（書き込み専用）にすると `list` の導出が止まり、書き込み側（または主キーの無い mapping では `read` のみ）の組が `partial` になる |
+| `blocked` | **v7では観測しなかった**（規則v8では、主キーの無い mapping と書き込み専用別名の組で観測する） | v7では、宣言だけの read を数えて `partial` と読んでいたため carried ゼロの組が見えなかった。規則v8は carried（`derived`/`overridden`）だけで数えるので、その組は `blocked` になり得る（実 CLI の記録は[規則v8 の実 CLI 記録](../evidence/RECIPES_V8_DERIVED_ONLY_2026-12-13/README.md)） |
 | `relation-unresolved` | **観測しない** | **届く**: `reference` pattern が存在しない Relation を名指す |
 | `capability-without-effect` | **観測する**（`reference/workspace`） | `command` の Capability が効果を宣言しない |
 | `no-persistence` | **観測する**（`reference/workspace`・`regulation-governance`・`first-capability-effect`） | 宣言が名指した Data への mapping が無い |
@@ -69,11 +69,22 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 
 ### 3.1 操作は再導出しない
 
-`operations` は既存の `DeriveOperationSurface` の出力をDataで束ね直したものだけである。二つ目の導出規則を作らない。したがって、操作面の規則が変われば `tei recipes` も同じだけ変わる。
+`operations` は既存の `DeriveOperationSurface` の出力をDataで束ね直したものだけである。二つ目の導出規則を作らない。したがって、操作面の規則が変われば `tei recipes` も同じだけ変わる。**束ねるときに `origin` で絞る**: 数えるのは `derived` と `overridden` だけで、`declared` は数えない（§3.1.1）。
+
+### 3.1.1 宣言だけの操作は carried に数えない（規則v8、W3-F1、#8608）
+
+`origin=declared` の操作は、標準導出がそのDataを担っているのではなく、**宣言が担っている**設計意図である。これを `operations` に数えると、次の二つの読みが誤りになる。
+
+- 主キーの無い Data に `record` を宣言しただけで `list`+`read` が揃い、`usable` と表示される（実際には標準導出は `list` しか担っていない）。
+- 書き込み専用の別名の下で標準導出が何も担っていない Data に、宣言だけの操作が載り、`partial` と表示される（実際には carried ゼロ）。
+
+規則v8 は、`operations`/`operationIds` とそこから計算する `state` を **carried（`derived`|`overridden`）だけ**で作る。宣言だけの操作は `declarations` と `gaps` に残り、消えない。`replacements` と `conflicts` の写しは変えない（§3.2）。`summary` は composition から集計し直すので、集計の側に二つ目の `origin` 判定を足さない（一つの事実は一か所）。
+
+**v7 の出力は v7 として読む。** v7 の raw は書き換えない。v7 で `usable`/`partial` だった組のうち、宣言だけの操作に依存していたものは、v8 では `partial`/`blocked` になり得る。v8 の実測は別の記録として残す（[規則v8 の実 CLI 記録](../evidence/RECIPES_V8_DERIVED_ONLY_2026-12-13/README.md)）。
 
 ### 3.2 宣言の置換は操作面から写すだけで、この投影は決めない
 
-W3（宣言と導出の優先順位）は[操作面の設計](OPERATION_SURFACE_DESIGN_2026-11.md)（§7・追記2026-11-07・追記2026-12-09）で**実装済み**である（操作面の規則v3）。本投影は**二つ目の優先規則を作らない**: Dataの操作面から `origin=overridden` と `overriddenBy` を読み、`replacements` に `kind` と宣言IDを写す。二つの宣言が同じ操作を争っている場合は操作面の `conflicts` を `conflicts` に写し、**この投影はどちらも選ばない**。`authorityLimits` に `a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation` と `a-conflict-is-reported-and-never-resolved-by-this-projection` を必ず含め、この境界を応答自身に書く。導出操作は `operations` / `operationIds` から消えない（置換は「誰がその操作を担うか」の読みであって、操作の不在ではない）。
+W3（宣言と導出の優先順位）は[操作面の設計](OPERATION_SURFACE_DESIGN_2026-11.md)（§7・追記2026-11-07・追記2026-12-09）で**実装済み**である（操作面の規則v3）。本投影は**二つ目の優先規則を作らない**: Dataの操作面から `origin=overridden` と `overriddenBy` を読み、`replacements` に `kind` と宣言IDを写す。二つの宣言が同じ操作を争っている場合は操作面の `conflicts` を `conflicts` に写し、**この投影はどちらも選ばない**。`authorityLimits` に `a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation` と `a-conflict-is-reported-and-never-resolved-by-this-projection` を必ず含め、この境界を応答自身に書く。置換された導出操作（`origin=overridden`）は carried であり、`operations` / `operationIds` から消えない（置換は「誰がその操作を担うか」の読みであって、操作の不在ではない）。
 
 ### 3.3 効果を持たない `command` はDataを名指さない
 
@@ -196,11 +207,11 @@ v5までは `basis` が被覆の数だけを述べていたため、絞った報
 
 | 期待 | 何を固定するか |
 | --- | --- |
-| Dataごとの操作種別 | 操作面の部分集合であること、順序が安定すること |
-| `state` | `list`+`read` の有無だけで決まること（`sales.note` は `partial`）。**実在の宣言から `partial` に届くこと**は `TestStandardRecipesPartialIsReachableView` が固定する（`access write` の別名で `list` の導出が止まる） |
+| Dataごとの操作種別 | 操作面の**carried**（`origin` が `derived` または `overridden`）の部分集合であること、順序が安定すること。宣言だけの操作を数えないことは `TestADeclaredOnlyOperationIsNotCarried`（R1: keyless の `sales.note` に `record` を宣言しても `operations` は `list` だけ、`partial`）と `TestAWriteOnlyAliasWithoutAKeyIsBlocked`（R2: 書き込み専用別名＋keyless で `operations` 空、`blocked`、宣言と gap は残る）が固定する |
+| `state` | carried の `list`+`read` の有無だけで決まること（`sales.note` は `partial`）。**実在の宣言から `partial` に届くこと**は `TestStandardRecipesPartialIsReachableView` が固定する（`access write` の別名で `list` の導出が止まる）。**宣言だけの操作を数えない**ので、keyless＋書き込み専用別名の組は `blocked` になる |
 | `nextStep` | 報告順ではなく操作種別順で選ばれること、`gaps` の要素と同一であること |
 | `declarations` | `data`/`relation`/`capability` の三経路と `subject`、効果なし `command` が付かないこと |
-| `replacements` / `conflicts` | 操作面の置換・衝突を写すこと、置換が導出操作を消さないこと、衝突時にどちらも適用しないこと |
+| `replacements` / `conflicts` | 操作面の置換・衝突を写すこと、置換された導出操作（`overridden`）は carried として残ること（`TestAnOverriddenOperationStaysCarried` = R3）、宣言だけの操作は carried に数えないこと、衝突時にどちらも適用しないこと |
 | `unreached` | 五つの理由語彙、`subject` が名指した値であること、空のとき `[]` であること、並べられなかった宣言が応答から消えないこと |
 | 決定性 | 同じWorldから二回導出して同一になること |
 | フィルタ | 絞るだけで広げないこと、未知のApplicationで空になること |
