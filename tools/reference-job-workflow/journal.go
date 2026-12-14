@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -122,7 +123,7 @@ func (j Journal) Append(record RunRecord) error {
 	if err := os.MkdirAll(filepath.Dir(j.Path), 0o755); err != nil {
 		return fmt.Errorf("create the journal directory: %w", err)
 	}
-	file, err := os.OpenFile(j.Path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	file, err := os.OpenFile(j.Path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o644)
 	if err != nil {
 		return fmt.Errorf("open the journal: %w", err)
 	}
@@ -131,6 +132,13 @@ func (j Journal) Append(record RunRecord) error {
 	if err != nil {
 		return fmt.Errorf("encode the journal record: %w", err)
 	}
+	separator, err := journalNeedsSeparator(file)
+	if err != nil {
+		return fmt.Errorf("check the journal before appending: %w", err)
+	}
+	if separator {
+		encoded = append([]byte{'\n'}, encoded...)
+	}
 	if _, err := file.Write(append(encoded, '\n')); err != nil {
 		return fmt.Errorf("append the journal record: %w", err)
 	}
@@ -138,6 +146,59 @@ func (j Journal) Append(record RunRecord) error {
 		return fmt.Errorf("sync the journal record: %w", err)
 	}
 	return nil
+}
+
+// Normal appends need only the final byte. The journal reader may ignore
+// a torn tail, but appending to it would turn it into a corrupt middle line.
+// Never discard the tail or insert a newline after incomplete JSON.
+func journalNeedsSeparator(file *os.File) (bool, error) {
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return false, err
+	}
+	var last [1]byte
+	if _, err := file.ReadAt(last[:], info.Size()-1); err != nil {
+		return false, err
+	}
+	if last[0] == '\n' {
+		return false, nil
+	}
+	// Locate the last line with bounded scratch space. Read only that
+	// line, not a second copy of the preceding journal.
+	start := int64(0)
+	var block [4096]byte
+	for end := info.Size(); end > 0; {
+		begin := end - int64(len(block))
+		if begin < 0 {
+			begin = 0
+		}
+		chunk := block[:end-begin]
+		if _, err := file.ReadAt(chunk, begin); err != nil {
+			return false, err
+		}
+		if index := bytes.LastIndexByte(chunk, '\n'); index >= 0 {
+			start = begin + int64(index) + 1
+			break
+		}
+		end = begin
+	}
+	raw, err := io.ReadAll(io.NewSectionReader(file, start, info.Size()-start))
+	if err != nil {
+		return false, err
+	}
+	// Records deliberately ignores blank lines. Preserve that same
+	// behavior for a whitespace-only final line.
+	line := bytes.TrimSpace(raw)
+	if len(line) != 0 {
+		var previous RunRecord
+		if err := json.Unmarshal(line, &previous); err != nil {
+			return false, fmt.Errorf("incomplete journal tail; cannot append without corrupting history: %w", err)
+		}
+		if previous.SchemaVersion != JournalSchemaVersion || previous.RunKey == "" {
+			return false, fmt.Errorf("invalid final journal record; cannot append")
+		}
+	}
+	return true, nil
 }
 
 // Records reads every record. A malformed line is returned as an error rather
