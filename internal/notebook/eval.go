@@ -172,6 +172,13 @@ func evalBinary(node *binaryNode, context *evalContext) (Value, error) {
 			return Number(math.Mod(leftNumber, rightNumber)), nil
 		}
 	case "==", "!=":
+		if call, lowered := referenceComparison(node.op, left, right); lowered {
+			result, err := evalReferenceCall(call)
+			if err != nil {
+				return Null(), evalErr(node.pos, "%v", err)
+			}
+			return TruthValue(result), nil
+		}
 		equal, err := equalValues(left, right)
 		if err != nil {
 			return Null(), evalErr(node.pos, "%s", err.Error())
@@ -181,6 +188,13 @@ func evalBinary(node *binaryNode, context *evalContext) (Value, error) {
 		}
 		return TruthValue(!equal), nil
 	case "<", "<=", ">", ">=":
+		if call, lowered := referenceComparison(node.op, left, right); lowered {
+			result, err := evalReferenceCall(call)
+			if err != nil {
+				return Null(), evalErr(node.pos, "%v", err)
+			}
+			return TruthValue(result), nil
+		}
 		comparison, err := compareValues(left, right)
 		if err != nil {
 			return Null(), evalErr(node.pos, "%s", err.Error())
