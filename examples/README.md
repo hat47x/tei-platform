@@ -29,6 +29,7 @@
 | 16 | [保留した出荷には理由を書く（出荷デスク）](dispatch-reasons/README.md) | Goだけ | `Data` 一つと **required-if** 規則一本だけの最小の作業領域。引き金を真偽値の旗ではなく**在り方（値の有無）**で書き、`validate` が規則の例の表を評価器に当てて照合する。同じ規則が Cortex-M0+ の命令列でも例の表どおりに答える |
 | 15 | [非機能要件からのインフラ構成](infrastructure-composition/README.md) | Goだけ | 固定した非機能要件シートから、対象（AWS・GCP・オンプレミス）別の構成案と構成図、CloudFormation・Terraform・CDKの骨格を作り、既存資産を読み戻す。判定は宣言表に基づき**測定ではない**。生成は配備ではなく、取り込みは権威の移転ではない |
 | 18 | [対話的なデータ処理（notebook）](notebook/README.md) | Goだけ | Markdown の `tei` セルを順に実行し、表の変換・集約・統計・SVG 図・SQLite/PostgreSQL の読み取りを積む。`-repl` の対話、`.ipynb` の読み書き、1 表 1 シートの XLSX、読み取り専用 CLI の表化、単体で動く分析アプリ、再現可能な `-promote` 成果物を見る。**実 Excel/LibreOffice の印刷・実 PDF 閲覧器は受領範囲外** |
+| 19 | [設計資産をフィーチャ単位へ広げる三つの段階](project-index/README.md) | Goだけ | 単一の`*.tei.md`（未索引）、索引一枚、親子三枚のWorkspaceを並べ、`tei project-index`の`mode`・読み順・宣言/観測参照・`-trace sales`の経路を比べる。**意味の受理・Build・実行は未確認** |
 
 ## 投影コマンドを実演する例
 

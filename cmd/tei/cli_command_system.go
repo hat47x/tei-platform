@@ -131,6 +131,7 @@ var cliCommandPlacements = map[string]cliCommandPlacement{
 	"deployment-status":                      {"deployment", "", "status"},
 	"desired-schema":                         {"database", "schema", "show"},
 	"event-envelope":                         {"operation", "event", "show"},
+	"external-call":                          {"external", "", "call"},
 	"external-candidates":                    {"external", "candidates", "list"},
 	"external-contract":                      {"external", "contract", "show"},
 	"external-utilization":                   {"external", "utilization", "show"},

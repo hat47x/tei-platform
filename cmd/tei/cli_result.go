@@ -141,6 +141,10 @@ const (
 	resultModeReview        = "review"
 	resultModeBundle        = "bundle"
 	resultModeConcept       = "concept"
+	// resultModeTrace selects one feature's reading path from the project-index
+	// map. It is a different result shape from the whole map, so it is part of
+	// the advertised contract.
+	resultModeTrace = "trace"
 	// resultModeInventoryDetail selects one plugin's row plus the report-level
 	// context; resultModeInventoryDiagnose restricts the report to rows that
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
