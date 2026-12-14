@@ -87,7 +87,7 @@ expression             # 値を表示する（表は Markdown の表）
 | `filter(t, predicate)` | predicate が `true` の行だけ残す。`null` や非真理はエラー |
 | `select(t, col...)` | 列を選ぶ（列名は識別子か文字列） |
 | `derive(t, name, expr)` | 行ごとに列を 1 つ足す |
-| `sort(t, col[, "asc"|"desc"])` | 並べ替える。`null` は常に最後 |
+| `sort(t, col[, "asc"\|"desc"])` | 並べ替える。`null` は常に最後 |
 | `limit(t, n)` | 先頭 n 行 |
 | `summarize(t, key..., agg as name...)` | グループ化と集約。グループ順は初出順 |
 | `sum(t,col)` / `avg` / `minOf` / `maxOf` | 列の集約。値が無ければ `null` |
