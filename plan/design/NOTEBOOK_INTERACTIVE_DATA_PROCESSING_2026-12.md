@@ -46,12 +46,18 @@ writer を足していないので、帳票側と同じ値を同じ描画で出�
 ### 2.4 試行から成果物への連続
 
 - `-record`: `-eval` のセルを Markdown ノートブックへ追記する。試行を文書にする。
-- `-promote <dir>`: `notebook.md`、`report.html`、`data.xlsx`（表があれば）、
+- `-promote <dir>`: `notebook.md`、`notebook.ipynb`、`report.html`、`data.xlsx`（表があれば）、
   `manifest.json` を書く。マニフェストはセル、束縛の digest、検証結果、各ファイルの
   sha256 を持つ。DB の接続先は書かない（資格情報を成果物へ出さない）。
 - どの書き出しも既存パスを上書きしない。`-record` だけは追記が目的なので例外。
 
-### 2.5 Shell と CLI の入口を増やさない
+### 2.5 Jupyter と対話
+`nノートブックは持ち出せて初めて試行の役に立つので、Markdown と nbformat 4.5 を
+同じセルの二つの描画として扱う。`-file` は `.ipynb` を受け、`code` セルだけを
+実行する。`-ipynb` は散文・コード・表・図・失敗を保持して書き戻す。
+`-repl` は同じセッションへ標準入力からセルを足す。空行がセルの終わりで、
+失敗しても次のセルへ進む（人が打ち直せる）。`-record` はその対話を文書にする。
+`n### 2.6 Shell と CLI の入口を増やさない
 
 `tei shell` は dispatch 済みコマンドをそのまま子プロセスで実行するため、
 `tei notebook ...` は shell から追加実装なしで動く。実際に
@@ -71,6 +77,7 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 | `internal/notebook/notebook.go` | Markdown フェンスの解析 |
 | `internal/notebook/html.go` | 散文・セル・表・図・検証の HTML 描画 |
 | `internal/notebook/export.go` | reportmedia 経由の XLSX、CSV、no-clobber 書き込み |
+| `internal/notebook/ipynb.go` | nbformat 4.5 の読み書き（source の 2 形式、表は text/markdown、図は SVG、失敗は error 出力） |
 | `internal/notebook/chart.go` | bar/line/pie の決定的 SVG |
 | `cmd/tei/cli_notebook.go` | `tei notebook` のフラグ、実行、JSON、成果物 |
 | `cmd/tei/cli_notebook_test.go` | 実バイナリでの統合試験 |
@@ -90,7 +97,8 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 - `go test ./cmd/tei -run 'TestNotebook' -count=1` — PASS。文書実行、JSON、
   検証不一致の exit 1、式エラーの exit 2、HTML/XLSX の no-clobber、promote の
   マニフェストと digest、record の追記、SQL 書き込み拒否、`-eval` の連続、
-  `-keep-going`、help を実バイナリで確認。
+  `-keep-going`、help、`.ipynb` の読み書きと再生、`-repl` のセル間バインド・
+  エラー継続・record を実バイナリで確認。
 - `go test ./cmd/tei -run 'TestCommandSystemCoversTheDispatchSurface|TestCommandSystemTypedOutputMatchesDiscovery|TestSharedFlagHelp|TestCommandsAll|TestUnadvertisedHelp' -count=1` — PASS（カタログと help の整合）。
 - `go run ./cmd/tei notebook -file examples/notebook/orders.md` — exit 0。
   `big=4`、`total=505`、`by_region` の 3 行、SVG 図、`expect` の true。
@@ -107,7 +115,7 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 - 実 PostgreSQL に対する `sql()` の実行（読み取り専用トランザクションの経路は
   コードにあるが、実機では未実行）。
 - 大きな表（数万行）での描画・XLSX の時間とメモリ。
-- `.ipynb` の入出力、GUI のセル実行、セル間の永続プロセス。
+- GUI のセル実行、セル間の永続プロセス（`-repl` はプロセス内で保持する）。
 - notebook セルから既存 CLI コマンド（`browse` 等）の封筒を表として取り込む経路。
 - P0-4 の述語・集約実装への lowering。現状は同じ意味を `internal/notebook` に
   実装しており、語彙の正本が二つになり得る。次の統合で一本化する。
@@ -154,8 +162,8 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 
 ## 7. 次の作業
 
-1. Codex レビューの指摘を修正し、再試験する。
-2. `.ipynb` の読み込みと `-record` の往復、GUI からのセル実行。
+1. Codex レビューの指摘を修正し、再試験する（§5.1 で完了）。
+2. GUI からのセル実行と、`-repl` の履歴を `-record` と往復する試験。
 3. notebook セルから既存 CLI の JSON 封筒を表へ取り込む `cli()` の設計
    （読み取り専用コマンドに限定する許可表つき）。
 4. P0-4 の述語・集約実装への lowering と、二重語彙の解消。

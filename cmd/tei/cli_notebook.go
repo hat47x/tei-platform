@@ -15,6 +15,7 @@ package main
 // with a formal report.
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -43,6 +44,7 @@ type notebookRun struct {
 	codeCells  []notebook.Cell
 	assertions []notebook.Assertion
 	session    *notebook.Session
+	replFailed bool
 	err        error
 }
 
@@ -63,8 +65,8 @@ func runNotebookCommand(args []string, out io.Writer, errOut io.Writer) (int, er
 		fmt.Fprintf(errOut, "notebook does not accept positional arguments; use -file or -eval\n")
 		return 2, nil
 	}
-	if *options.file == "" && len(*evalCells) == 0 {
-		fmt.Fprintf(errOut, "notebook needs -file <notebook.md> or at least one -eval <cell>\n")
+	if *options.file == "" && len(*evalCells) == 0 && !*options.repl {
+		fmt.Fprintf(errOut, "notebook needs -file <notebook.md>, at least one -eval <cell>, or -repl\n")
 		return 2, nil
 	}
 	if *options.record != "" && *options.file != "" {
@@ -78,17 +80,28 @@ func runNotebookCommand(args []string, out io.Writer, errOut io.Writer) (int, er
 	run, session := executeNotebook(options, *evalCells)
 	defer session.Close()
 
+	replFailure := 0
 	if *options.transcript {
+		if *options.repl {
+			replFailure = runNotebookREPL(&run, session, os.Stdin, out, errOut, false)
+		}
 		if err := writeNotebookTranscript(out, run, options); err != nil {
 			fmt.Fprintf(errOut, "notebook: %v\n", err)
 			return 2, nil
 		}
 	} else {
 		writeNotebookText(out, run)
+		if *options.repl {
+			replFailure = runNotebookREPL(&run, session, os.Stdin, out, errOut, true)
+		}
 	}
 
 	if run.err != nil {
 		fmt.Fprintf(errOut, "notebook: %v\n", run.err)
+	}
+	if replFailure == 2 {
+		run.replFailed = true
+		fmt.Fprintf(errOut, "notebook: the interactive session ended with a failed cell\n")
 	}
 	assertionsOK := notebookAssertionsPassed(run.assertions)
 	if !assertionsOK {
@@ -100,7 +113,7 @@ func runNotebookCommand(args []string, out io.Writer, errOut io.Writer) (int, er
 				assertion.Label, assertion.Actual.String(), assertion.Expected.String())
 		}
 	}
-	if run.err != nil {
+	if run.err != nil || run.replFailed {
 		// A cell that failed can still have produced a report; writing it is
 		// the caller's explicit choice, but the run itself exits invalid-input.
 		writeNotebookArtifacts(options, run, out, errOut)
@@ -123,10 +136,12 @@ type notebookOptions struct {
 	title      *string
 	transcript *bool
 	html       *string
+	ipynb      *string
 	xlsx       *string
 	record     *string
 	promote    *string
 	keepGoing  *bool
+	repl       *bool
 }
 
 // notebookEvalFlag is a repeatable -eval. A flag package String would silently
@@ -148,10 +163,12 @@ func notebookFlagSet() (*flag.FlagSet, *notebookOptions, *notebookEvalFlag) {
 	options.title = fs.String("title", "", "report title; defaults to the notebook's first heading")
 	options.transcript = fs.Bool("json", false, "write the execution transcript as JSON")
 	options.html = fs.String("html", "", "write the executed notebook as one HTML report (no-clobber)")
+	options.ipynb = fs.String("ipynb", "", "write the executed cells as a Jupyter notebook (no-clobber)")
 	options.xlsx = fs.String("xlsx", "", "write every bound table into one XLSX workbook (no-clobber)")
 	options.record = fs.String("record", "", "append the executed code cells to this notebook file")
 	options.promote = fs.String("promote", "", "write a reproducible artifact directory (notebook, report, workbook, manifest)")
 	options.keepGoing = fs.Bool("keep-going", false, "run later cells after a cell fails")
+	options.repl = fs.Bool("repl", false, "after the file/eval cells, read more cells from standard input (a blank line ends a cell)")
 	eval := &notebookEvalFlag{}
 	fs.Var(eval, "eval", "execute one cell given on the command line; repeatable")
 	return fs, options, eval
@@ -174,7 +191,12 @@ func executeNotebook(options *notebookOptions, evalCells []string) (notebookRun,
 			run.err = fmt.Errorf("read notebook %s: %w", *options.file, err)
 			return run, notebook.NewSession(notebook.SessionOptions{})
 		}
-		document, err := notebook.ParseNotebook(string(data))
+		var document *notebook.Notebook
+		if strings.EqualFold(filepath.Ext(*options.file), ".ipynb") {
+			document, err = notebook.ParseIPynb(data)
+		} else {
+			document, err = notebook.ParseNotebook(string(data))
+		}
 		if err != nil {
 			run.err = fmt.Errorf("%s: %w", *options.file, err)
 			return run, notebook.NewSession(notebook.SessionOptions{})
@@ -231,6 +253,95 @@ func proseAndCodeCells(document *notebook.Notebook) []notebook.RenderedCell {
 	}
 	return cells
 }
+
+// runNotebookREPL reads cells from standard input and executes them against the
+// same session the file or -eval cells already used. A blank line ends a cell,
+// so a multi-line expression can be typed; :quit or EOF ends the session. The
+// session keeps its bindings after a failed cell, because a person typing can
+// correct the next cell. It returns 2 when any cell failed and 1 when an
+// assertion failed, matching the non-interactive exit codes.
+func runNotebookREPL(run *notebookRun, session *notebook.Session, in io.Reader, out io.Writer, errOut io.Writer, emit bool) int {
+	interactive := isTerminalInput(os.Stdin)
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var block strings.Builder
+	startLine := 0
+	lineNumber := 0
+	failure := 0
+	execute := func() {
+		if strings.TrimSpace(block.String()) == "" {
+			block.Reset()
+			return
+		}
+		cell := notebook.Cell{Kind: notebook.CellCode, Text: block.String(), Info: "repl", StartLine: startLine}
+		run.codeCells = append(run.codeCells, cell)
+		observations, err := session.Execute(cell.Text)
+		rendered := notebook.RenderedCell{Cell: cell, Observations: observations}
+		if err != nil {
+			rendered.Error = err.Error()
+			run.replFailed = true
+			if failure < 2 {
+				failure = 2
+			}
+			fmt.Fprintf(errOut, "error: %v\n", err)
+		}
+		run.cells = append(run.cells, rendered)
+		if emit {
+			writeNotebookText(out, notebookRun{cells: []notebook.RenderedCell{rendered}})
+		}
+		block.Reset()
+	}
+	for {
+		if interactive {
+			fmt.Fprint(errOut, "nb> ")
+		}
+		if !scanner.Scan() {
+			break
+		}
+		lineNumber++
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if block.Len() == 0 {
+			switch trimmed {
+			case ":quit", ":exit":
+				execute()
+				run.assertions = session.Assertions()
+				if scanner.Err() != nil {
+					fmt.Fprintf(errOut, "notebook: %v\n", scanner.Err())
+					return 2
+				}
+				if failure == 0 && !notebookAssertionsPassed(run.assertions) {
+					failure = 1
+				}
+				return failure
+			case ":help":
+				fmt.Fprint(errOut, notebookREPLHelpText)
+				continue
+			case "":
+				continue
+			}
+			startLine = lineNumber
+		}
+		if trimmed == "" {
+			execute()
+			continue
+		}
+		block.WriteString(line)
+		block.WriteByte('\n')
+	}
+	execute()
+	run.assertions = session.Assertions()
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(errOut, "notebook: %v\n", err)
+		return 2
+	}
+	if failure == 0 && !notebookAssertionsPassed(run.assertions) {
+		failure = 1
+	}
+	return failure
+}
+
+const notebookREPLHelpText = "cells end at a blank line; :quit exits; bindings persist across cells\n"
 
 // writeNotebookText prints the result of every statement. Assignments are
 // shown as a compact binding line because a CLI trial has no separate variable
@@ -309,6 +420,17 @@ func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Wr
 	if *options.html != "" {
 		document := notebook.HTMLDocument{Title: run.title, Cells: run.cells, Assertions: run.assertions}
 		if err := notebookWriteNew(*options.html, []byte(notebook.RenderHTML(document))); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
+	if *options.ipynb != "" {
+		bytes, err := notebook.RenderIPynb(notebook.HTMLDocument{Title: run.title, Cells: run.cells, Assertions: run.assertions})
+		if err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+		if err := notebookWriteNew(*options.ipynb, bytes); err != nil {
 			fmt.Fprintf(errOut, "notebook: %v\n", err)
 			return 2
 		}
@@ -438,7 +560,7 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 	if strings.TrimSpace(directory) == "" {
 		return fmt.Errorf("promote: directory is empty")
 	}
-	if run.err != nil {
+	if run.err != nil || run.replFailed {
 		// A promotion is an accepted artifact. Promoting a failed evaluation
 		// would publish a report whose cells did not all run; -html still
 		// writes the failed run when a reader wants to inspect it.
@@ -499,6 +621,16 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 	}
 	manifest.Files = append(manifest.Files, notebookFileManifest{
 		Name: "notebook.md", Digest: notebookDigest(notebookBytes), Media: "text/markdown",
+	})
+	ipynbBytes, err := notebook.RenderIPynb(notebook.HTMLDocument{Title: run.title, Cells: run.cells, Assertions: run.assertions})
+	if err != nil {
+		return err
+	}
+	if err := notebookWriteNew(filepath.Join(directory, "notebook.ipynb"), ipynbBytes); err != nil {
+		return err
+	}
+	manifest.Files = append(manifest.Files, notebookFileManifest{
+		Name: "notebook.ipynb", Digest: notebookDigest(ipynbBytes), Media: "application/x-ipynb+json",
 	})
 
 	// Copy the data the cells loaded. Without this, a promoted notebook whose
@@ -752,18 +884,21 @@ func notebookScalarJSON(value notebook.Value) any {
 }
 
 func notebookHelpText() string {
-	return "usage: tei notebook [-file <notebook.md>] [-eval <cell>]... [-db <path|dsn>]\n" +
-		"\t      [-json] [-html <path>] [-xlsx <path>] [-record <path>] [-promote <dir>]\n" +
-		"\t      [-title <title>] [-keep-going]\n" +
+	return "usage: tei notebook [-file <notebook.md|.ipynb>] [-eval <cell>]... [-db <path|dsn>]\n" +
+		"\t      [-json] [-html <path>] [-ipynb <path>] [-xlsx <path>] [-record <path>]\n" +
+		"\t      [-promote <dir>] [-repl] [-title <title>] [-keep-going]\n" +
 		"\n" +
 		"A notebook is a Markdown document whose fenced `tei` cells run in order\n" +
 		"against one session. -eval adds a cell (repeatable) and may be used without\n" +
 		"-file. Cells bind values (`orders = load(\"orders.csv\")`), transform tables\n" +
 		"(`big = filter(orders, amount > 100)`), aggregate with summarize(), draw with\n" +
 		"chart(), check with expect()/assert(), and save with save(value, path).\n" +
+		"-file also accepts a Jupyter .ipynb; -ipynb writes the executed cells back\n" +
+		"as nbformat 4. -repl reads further cells from standard input (a blank line\n" +
+		"ends a cell) against the same session.\n" +
 		"\n" +
 		"-db is opened read-only; sql(\"SELECT ...\") reads one table from it.\n" +
-		"-json writes the execution transcript; -html/-xlsx/-record/-promote write\n" +
+		"-json writes the execution transcript; -html/-ipynb/-xlsx/-record/-promote write\n" +
 		"artifacts and never overwrite an existing one (-record appends on purpose).\n" +
 		"Exit: 0 success and assertions passed, 1 an assertion failed, 2 invalid input.\n"
 }
