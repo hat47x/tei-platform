@@ -357,7 +357,14 @@ func Run(ctx context.Context, options Options) (RunReport, error) {
 		}
 		if !options.Resume {
 			err := refused("RUN_KEY_ALREADY_RECORDED", "run %q already has attempt %d (verdict %s); a new run with the same key is refused without -resume, so a completed or unfinished attempt is not silently repeated", runKey, prior.Attempt, prior.Verdict)
-			return failureReport("RUN_KEY_ALREADY_RECORDED", "%v", err), err
+			report := failureReport("RUN_KEY_ALREADY_RECORDED", "%v", err)
+			report.RunKey = runKey
+			report.SpecID = spec.ID
+			report.SpecRevision = spec.Revision
+			report.SpecDigest = digest
+			report.JournalPath = options.JournalPath
+			report.ResumeOf = prior.Attempt
+			return report, err
 		}
 		attempt = prior.Attempt + 1
 		resumeOf = prior.Attempt

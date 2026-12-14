@@ -150,6 +150,14 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 - 初回の送信は `400 INVALID_TASK_REQUEST resources... are required` で拒否され、5つの resource 上限が契約上必須であることを実測しました。runner は全欄の宣言を要求するようになりました。
 - **観測していないこと**: Worker への配送、固定コマンドの実行、`ResultClaim` の受理、Task の `completed` への遷移、結果 body の取得。pinned 版の起動経路は結果受理に接続されていません。
 
+## 実 tei CLI での観測（2026-12-14）
+
+`go build ./cmd/tei` で作った実バイナリを `-tei-binary` に指定し、`tei` step として `tei validate -workspace examples/etl-first-slice/workspace -json` を実行しました。
+
+- 1回目は binary の相対パスが step の `dir`（既定は定義ディレクトリ）から解決され、`fork/exec` で起動できませんでした。状態は `failed`・`effectState: not-applied` で、効果は無いと記録されました。
+- `-resume` の2回目は `-tei-binary` を絶対パスにして起動し、終了コード 0、stdout 799 bytes を観測しました。stdout の JSON は `ok:true`、`worldFingerprint` `sha256:8e8e6fdf…` を持ちます。
+- **観測していないこと**: この `tei` step の合格は validate の読み取り結果であり、Model の意味受理・書込み・生成物の配布ではありません。
+
 ## この版で未実施のこと
 
 - EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）
