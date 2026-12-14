@@ -285,7 +285,7 @@ any入力の属性型は`std.json`）。
 
 `TestProjectabilityBoundariesAreReported`が`sales.partial`（refutes）と`aggregates`（namespace）で
 各診断を、`TestCleanSourceHasNoProjectabilityBoundary`が`concepts`で**0件**を固定する。
-Shellの`:check-projectability`も同じ観測を対話で返す（境界があれば`product boundary <code>: ...`を
+Shellの`:check-projectability`とCLIの`tei dsl -check-projectability`は同じ観測を返す（境界があれば`product boundary <code>: ...`を
 出力して`ShellFalse`、無ければ`ok projectability`。`TestShellReportsProjectabilityBoundary`）。
 名前は`E_PRODUCT_*`として「製品側の境界観測」であり、参照の意味の失敗ではないと区別する。
 

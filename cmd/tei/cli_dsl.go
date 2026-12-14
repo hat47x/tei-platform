@@ -39,6 +39,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	project := fs.Bool("project", false, "write operators and rules as tei.authoring/v1 Markdown and exit")
 	projectNative := fs.Bool("project-native", false, "write types and data as the native .tei grammar and exit")
 	projectExamples := fs.Bool("project-examples", false, "write example tables as tei: example Markdown and exit")
+	checkProjectability := fs.Bool("check-projectability", false, "list declarations the product rule-authoring surface would refuse and exit")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			fmt.Fprint(out, dslUsageText())
@@ -88,6 +89,20 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	}
 	if err != nil {
 		return 3, err
+	}
+
+	if *checkProjectability {
+		// Observation only: the reference accepts these declarations, but the
+		// product surface would refuse them (D5/D6 in the acceptance brief).
+		boundaries := dsl.ProjectabilityBoundaries(ws)
+		for _, d := range boundaries {
+			fmt.Fprintf(out, "product boundary %s: %s\n", d.Code, d.Message)
+		}
+		if len(boundaries) > 0 {
+			return 1, nil
+		}
+		fmt.Fprintln(out, "ok projectability")
+		return 0, nil
 	}
 
 	sh := &dsl.Shell{Workspace: ws, Out: out, Rows: dsl.Rows{}}
@@ -185,5 +200,5 @@ func dslUsageText() string {
 		"  -json\n    \twrite the decision as JSON\n" +
 		"  -script string\n    \tfile of :commands; absent reads standard input\n" +
 		"  -project\n    \twrite operators and rules as tei.authoring/v1 Markdown and exit\n" +
-		"  -project-native\n    \twrite types and data as the native .tei grammar and exit\n  -project-examples\n    \twrite example tables as tei: example Markdown and exit\n"
+		"  -project-native\n    \twrite types and data as the native .tei grammar and exit\n  -check-projectability\n    \tlist declarations the product surface would refuse and exit (0 clean, 1 boundaries)\n  -project-examples\n    \twrite example tables as tei: example Markdown and exit\n"
 }

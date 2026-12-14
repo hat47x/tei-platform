@@ -173,3 +173,44 @@ func TestProjectedWorkspaceValidationRefusesABrokenProjection(t *testing.T) {
 		t.Fatalf("the refusal does not name the unknown type:\n%s", report.String())
 	}
 }
+
+// The product-boundary observation is available from the CLI too: a clean source
+// prints ok and exits 0, while a source the product would refuse prints the
+// boundary code and exits 1.
+func TestDslCheckProjectabilityFromTheCLI(t *testing.T) {
+	fixtureDir := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
+
+	out := &bytes.Buffer{}
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join(fixtureDir, "concepts.demo.dsl"),
+		"-check-projectability",
+	}, out)
+	if err != nil || code != 0 {
+		t.Fatalf("clean source: code=%d err=%v out=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "ok projectability") {
+		t.Fatalf("clean source did not report ok: %s", out.String())
+	}
+
+	out.Reset()
+	code, err = runDslCommand([]string{
+		"-file", filepath.Join(fixtureDir, "sales.partial.dsl"),
+		"-check-projectability",
+	}, out)
+	if err != nil {
+		t.Fatalf("boundary source: err=%v", err)
+	}
+	if code != 1 {
+		t.Fatalf("boundary source: code=%d want 1, out=%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "product boundary E_PRODUCT_RULE_ROW_FLAG") {
+		t.Fatalf("boundary source did not name the boundary: %s", out.String())
+	}
+}
+
+// The usage text names the flag, so a reader can find it without the source.
+func TestDslUsageListsTheProjectabilityFlag(t *testing.T) {
+	if !strings.Contains(dslUsageText(), "-check-projectability") {
+		t.Fatalf("usage text does not list -check-projectability")
+	}
+}

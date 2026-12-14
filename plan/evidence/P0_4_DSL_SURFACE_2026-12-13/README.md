@@ -760,7 +760,19 @@ drift guardの分類ロジックを`vocabularyProblems`へ切り出し、**実re
 - `distinct_at_most`・`every-non-empty` も同時に成立。
   固定: `TestMusubiExampleFromFixtures`・`TestMusubiNullExclusionRequiresExplicitPolicy`。
 なおMusubi側仕様はAUTHOR-REPORTED（比較材料）であり、独立検証ではない。
-## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+
+### 2.31 `tei dsl -check-projectability`（2026-12-15 実測）
+
+`:check-projectability`（Shell）をCLIからも非対話で使えるようにした。射影可能性の境界を列挙し、
+境界があれば`product boundary <code>: …`を出力して**exit 1**、無ければ`ok projectability`で**exit 0**。
+
+```powershell
+tei dsl -file fixtures/concepts.demo.dsl -check-projectability        # ok projectability / exit 0
+tei dsl -file fixtures/sales.partial.dsl -check-projectability        # product boundary E_PRODUCT_RULE_ROW_FLAG: … / exit 1
+```
+
+- 固定: `TestDslCheckProjectabilityFromTheCLI`（2例）・`TestDslUsageListsTheProjectabilityFlag`（usageにflag名）。
+- 意味は変えない**観測**であり、D5/D6の判断材料を非対話で得るための入口。判断は先取りしない。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
