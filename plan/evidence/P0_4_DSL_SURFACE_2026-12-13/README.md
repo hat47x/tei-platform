@@ -644,7 +644,7 @@ go test ./tools/repository-plan-check -count=1
 git status -sb
 ```
 
-実測（2026-12-15）: rebase=up-to-date、build=exit 0、AEL=`status: clean`、
+実測（2026-12-15、定期再測定を含む）: rebase=up-to-date、build=exit 0、AEL=`status: clean`、
 reference=`ok tei/reference/tei-dsl-surface`、cmd横断=`ok tei/cmd/tei`、全体reference=**exit 0**、
 repository-plan-check=**exit 0**（計画索引・節の索引・相対リンク・plan到達性を含む）、
 `git status -sb`はクリーン。**注**: この環境では`pwsh`を子プロセスとして起動できないため、

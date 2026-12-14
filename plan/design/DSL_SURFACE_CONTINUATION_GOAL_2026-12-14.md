@@ -49,7 +49,8 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 
 ## 委任の実測（2026-12-14）
 
-`subagent_oss`への委任を12回試行（実装1・監査3・小タスク8）。**有用な報告は5回**
+`subagent_oss`への委任は**多数回試行**（実装・監査・小タスク。個別の成否は以下の列挙のとおり）。**有用な報告は少数**で、
+委任の成否にかかわらず最終根拠は自分で再測定する。
 （`read-golden-drift`: goldenのdrift要因と更新規約、`read-status-dsl`: `tei commands`は全一覧でない旨の確認、
 `read-validate-codes`: 製品validate診断の一部列挙、`read-operator-namespace`: namespace規則のfile:lineと参照の非対称、
 `read-absent-policy`: absent as 4名と参照Gap、`read-example-requirement`: 例示表要件と参照の差）。

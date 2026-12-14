@@ -347,4 +347,9 @@ func TestRemainingWorkSplitsTheThreeBuckets(t *testing.T) {
 	if !strings.Contains(text, "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md") {
 		t.Fatalf("remaining work does not link the brief")
 	}
+	for _, command := range []string{"go run ./cmd/tei ael check", "go test ./tools/repository-plan-check", "tei dsl -workspace", "tei validate -workspace"} {
+		if !strings.Contains(text, command) {
+			t.Fatalf("remaining work names no concrete command %q for its A items", command)
+		}
+	}
 }

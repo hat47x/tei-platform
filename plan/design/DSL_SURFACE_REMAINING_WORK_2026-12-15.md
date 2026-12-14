@@ -9,7 +9,8 @@
 | 項目 | 内容 | 手段 |
 | --- | --- | --- |
 | A1 追随 | 最新mainへのrebaseと、製品側変化（builtin追加・parser/loader・coverage語彙）の検知 | `VocabularyDrift`・`TestProductBuiltinVocabularyIsClassified`・`TestReferenceCoverageVocabularyBoundary` |
-| A2 再測定 | 差分ゼロ確認の1コマンド（rebase/build/AEL/reference/cmd横断/plan-check/PASS数一致） | evidence §2.22 |
+| A2 再測定 | 差分ゼロ確認の1コマンド（`git fetch`→`rebase`→`go build ./cmd/tei`→`go run ./cmd/tei ael check -root . -format text`→`go test ./reference/tei-dsl-surface/... -count=1`→`go test ./cmd/tei -run "TestDsl|TestEveryReferenceFixture" -count=1`→`go test ./reference/... -count=1 -timeout 25m`→`go test ./tools/repository-plan-check -count=1`→`git status -sb`） | evidence §2.22 |
+| A4 実演維持 | `tei validate -workspace fixtures/workspace-one-concept`→`ok`、`tei dsl -workspace … -rows … -decide demo.pair.qty_positive -json`→`satisfied`、`tei dsl -file fixtures/sales.demo.dsl -script <`:check`>`→`ok 3 checks`。加えて`TestProjectedOneConceptWorkspaceValidates`・`TestEveryReferenceFixtureProjectsToAValidWorkspace`・`TestShellRowsAndDecisionsMatchTheExpectedOutput` | evidence §2.24〜2.26 |
 | A3 索引・記録の維持 | 計画索引・節索引・PASS数一元管理・判断材料ガード9本 | `plan-check`・`acceptance_brief_test.go` |
 | A4 実演範囲の維持 | NOW 2・3・4の実演（判定・例照合・validate）が壊れていないこと | evidence §2.24〜2.26 |
 | A5 委任の試行 | 独立作業の`subagent_oss`委任（成果は再測定してから採用） | 台帳「委任の実測」 |
