@@ -15,19 +15,37 @@
 | 探索 | `plugin-catalog-search -term postgres` | `true` | `catalogSize: 8`・`totalMatched: 1`。`tei.database.postgres` の `capabilities` 2件を返す | [01](01-discovery-catalog-search.json) |
 | 選択 | `plugin-inventory -environment development` | `true` | `resolver.resolved: true`・`scanState: complete`。行ごとに `declared`/`envSelected`/`resolved` を別欄で返す | [02](02-selection-inventory.json) |
 | 構成 | `plugin-lock -environment development` | `true` | `formatVersion: 2`。8プラグインの `id`・`version`・`fingerprint` を固定 | [03](03-config-lock.json) |
-| 依存関係解決 | `plugin-dependency-closure -plugin tei.database.postgres` | **`false`** | `INVALID_ARGUMENT`: `plugin-dependency-closure requires -package` | [06](06-dependency-closure-refusal.json) |
+| 依存関係解決 | `plugin-dependency-closure -plugin tei.database.postgres`（`-package` なし） | **`false`** | `INVALID_ARGUMENT`: `plugin-dependency-closure requires -package`。**`-package` を足すと `ok:true` になる（§1.1 で訂正・実測）** | [06](06-dependency-closure-refusal.json) |
 | 実行 | `plugin-runtime-plan -plugin-lock <lock>` | `true` | `pluginLockFingerprint`・`runtimePolicyFingerprint`・各プラグインの `boundary: in-process`・`trust: host-trusted` | [04](04-runtime-plan.json) |
 | 交換 | `plugin-plan -action update -plugin tei.database.postgres` | `true` | `candidates: []`・`reasons[0].code: lock-not-provided`（`update requires -plugin-lock`） | [05](05-exchange-plan-update.json) |
 
 補助として `plugin-version-compatibility` も同じ入力で走らせた。**`ok:false`・`INVALID_ARGUMENT`: `plugin-version-compatibility requires -package`**（[07](07-version-compat-refusal.json)）。
 
-### 1.1 依存関係解決の入口が二つに分かれている
+### 1.1 依存関係解決は「パッケージ＋Workspace」の両方を要る（当初の読みを訂正）
 
-`plugin-dependency-closure` と `plugin-version-compatibility` は、**SB-1 パッケージのバイト列（`-package`）を必須にする**。Workspace に既に宣言済みのプラグインについては、この二つのコマンドは答えを返さない。
+**この節は一度書いた読みを、追加実測で訂正したものである。** 最初は `-workspace` だけ渡して拒否されたのを見て「パッケージ由来とWorkspace由来で入口が二つに分かれている」と書いた。**それは誤りだった。**
 
-宣言済みプラグインの依存の解決結果を読めるのは、`plugin-resolve` と `plugin-inventory` である。私は `plugin-resolve -diagnostic-candidates` を同じ Workspace で走らせ、`ok:false`・`mode: unvalidated-candidates`・`workspaceValidated: false` と、`CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`（oracle の native-sql realization 未宣言）などの診断が返ることを確認した。
+`plugin-dependency-closure` と `plugin-version-compatibility` は、**`-package`（SB-1バイト列）と `-workspace`/`-world` の両方を要求する**。片方だけでは拒否され、両方渡すと答える。
 
-**つまり「依存関係解決をCLIから」は、パッケージ由来とWorkspace由来で別の入口を使う。** 一方の成功を他方の成立と読まない。この差を埋めるかどうかは未決であり、第二の解決器を作らない判断（`internal/plugin` の `ResolveEnvironment` を唯一とする）を変えるものではない。
+`examples/first-plugin` の宣言から実パッケージを作り（`tei.memo.store` 1.0.0・452バイト・`sha256:a9e1d5ec…`）、両方を渡して実測した:
+
+| コマンド | 入力 | `ok` | 実測の要点 | 記録 |
+| --- | --- | --- | --- | --- |
+| `plugin-package-materialize` | `-build-intent` `-build-catalog` `-out` | `true` | `bytesLength: 452`・`planFingerprint`・`definitionFingerprint` を返し、書き戻して照合 | [08](08-materialize.json) |
+| `plugin-package-verify` | `-package` のみ | `true` | `verified: true`・`formatVersion: 1` | [09](09-package-verify.json) |
+| `plugin-dependency-closure` | `-package` **＋** `-workspace` | **`true`** | `closure.complete: true`・`direct: 0`・`transitive: 0`・`missing: []` | [10](10-closure-with-package.json) |
+| `plugin-package-adoption` | `-package` **＋** `-workspace` | `true` | **`adoptable: false`**・`blockers[0].code: ADOPTION_PACKAGE_ALREADY_DECLARED` | [11](11-adoption.json) |
+| `plugin-version-compatibility` | `-package` **＋** `-workspace` | **`true`** | `compatible`・`rows`・`incompatible`・`unknown`・`checked` を返す | [12](12-version-compat-with-package.json) |
+
+`-package` を渡さずに `-workspace` だけだと `requires -package`、`-workspace`/`-world` を渡さずに `-package` だけだと **`requires exactly one of -workspace or -world`** で拒否される（両方を実測）。**§1 の表の拒否は、入力が片方だったことの記録であり、コマンドが Workspace を扱えないことの記録ではない。**
+
+`adoptable: false` の理由は `ADOPTION_PACKAGE_ALREADY_DECLARED` である。この例のプラグインは既に同じ Workspace の Catalog に在るためで、**依存が解けないからではない**。導入判断が「既に宣言済み」を依存不足と混ぜないことを、実測で確認した。
+
+再現用のパッケージは [tei-memo-store-package.json](tei-memo-store-package.json)（452バイト）として同梱した。§1 の拒否を再現するには `-package` を外し、この表の成功を再現するには両方を渡す。
+
+宣言済みプラグインの**解決結果**（パッケージを持たない場合）を読むのは `plugin-resolve` と `plugin-inventory` である。`plugin-resolve -diagnostic-candidates` を参照Workspaceで走らせ、`ok:false`・`mode: unvalidated-candidates`・`workspaceValidated: false` と `CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`（oracle の native-sql realization 未宣言）などの診断が返ることを確認した。
+
+**残る本当の隙間**: パッケージのバイト列を持たない利用者（Workspaceに宣言しただけの利用者）は、`plugin-dependency-closure` の閉包を読めない。**この経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するかは未決**であり、第二の解決器を作らない判断（`internal/plugin` の `ResolveEnvironment` を唯一とする）を変えるものではない。
 
 ### 1.2 実行は計画まで
 
@@ -58,10 +76,13 @@
 
 ## 3. この実測を固定する試験
 
-[`cmd/tei/cli_plugin_lifecycle_matrix_test.go`](../../../cmd/tei/cli_plugin_lifecycle_matrix_test.go) の `TestPluginLifecycleMatrixAtTheCLI` が、この六操作の応答を**実バイナリ**で固定する。成功だけでなく**二つの拒否（`-package` 必須）と role表の未採用状態も期待値に含む**。
+[`cmd/tei/cli_plugin_lifecycle_matrix_test.go`](../../../cmd/tei/cli_plugin_lifecycle_matrix_test.go) の `TestPluginLifecycleMatrixAtTheCLI` が、この六操作の応答を**実バイナリ**で固定する。成功だけでなく**拒否（片方の入力）と、両入力を渡した成功の両方**、および role表の未採用状態を期待値に含む。パッケージは試験中に `examples/first-plugin` の宣言から実際に materialize する。
 
 - 実行: `go test ./cmd/tei -run TestPluginLifecycleMatrixAtTheCLI -count=1` → `ok`（実測）
-- **空振りしないことの確認**: role表の期待を `represented` へ変えると、`language-plugin`・`operator`・`test-diagnostic` の3件で FAIL することを実測した（その後、期待を戻して再び `ok`）。
+- **空振りしないことの確認（2回の負例対照）**:
+  - role表の期待を `represented` へ変えると `language-plugin`・`operator`・`test-diagnostic` の3件で FAIL。
+  - adoption の期待を `ADOPTION_DEPENDENCY_UNRESOLVED` へ変えると「already-declared を名指せ」と FAIL。
+  - どちらも期待を戻して再び `ok`。`go test ./cmd/tei -run TestPlugin` も `ok`。
 
 **Language/Operator の契約を採用する変更は、この試験を落とす。** それは欠陥ではなく、#951 の判断がこの記録の更新を要求する合図である。
 
@@ -108,6 +129,6 @@ for _, name := range acceptedCommands {
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
-3. **依存関係解決の入口**: `plugin-dependency-closure` に Workspace 由来の経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するか。第二の解決器は作らない。
+3. **依存関係解決の入口**: パッケージのバイト列を持たない宣言済みプラグインについて、`plugin-dependency-closure` の閉包を読める経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するか。第二の解決器は作らない。（§1.1 で「入口が二つ」ではなく「両入力を要る」に訂正済み。）
 4. **P0-2 担当（#6920/#6961）**: §5 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
 5. **交換の導線**: `plugin-plan -action update` は `-plugin-lock` を要求する（`lock-not-provided` を実測）。`plugin-lock` の出力を渡す二段階が正しい順序であることを、手順として名指すか、一段で通せる入口を検討する。
