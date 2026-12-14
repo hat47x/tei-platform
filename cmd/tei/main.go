@@ -606,7 +606,7 @@ func main() {
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
 	pluginLockPath := fs.String("plugin-lock", "", "resolved TEI plugin lock JSON")
 	pluginLockPinTarget := fs.String("pin-generator", "", "plugin-lock: pin this running executable for the go or c generator (requires -out)")
-	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin")
+	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin; plugin-dependency-closure: walk this workspace-declared plugin's closure instead of -package bytes")
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
@@ -804,7 +804,7 @@ func main() {
 	}
 
 	if command == "plugin-dependency-closure" {
-		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath,
+		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID,
 			*workspacePath, *worldPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
