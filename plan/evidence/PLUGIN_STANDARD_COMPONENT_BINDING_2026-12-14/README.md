@@ -58,7 +58,13 @@ Workspace宣言のみ（`internal/workspace/testdata/standard-binding-workspace`
 
 ## 委任の試行
 
-目標は独立作業を `provider=crowllm, model=gpt-oss-120b-uncensored, reasoning_effort=high` へ並列委任することを求めた。設計文書と参照CLIの2件を並列で起動し、接続確認を3回行ったが、子はすべて開始直後に終了し、最終報告を返さなかった。CrowLLMガードの観測では `crowllm` のウォレットが0、`crowllm-2` が124.99で、`gpt-oss-120b-uncensored` はSessionの許可policyが `crowllm` だけを指す。このため委任を完了できず、作業は本人が引き取った。子の変更ファイル・実テスト結果・未達事項の報告は無い。再委任は行っていない。
+目標は独立作業を `provider=crowllm, model=gpt-oss-120b-uncensored, reasoning_effort=high` へ並列委任することを求めた。
+
+1. 設計文書と参照CLIの2件を `subagent` で並列起動し、接続確認を3回行ったが、子はすべて開始直後に終了し最終報告を返さなかった。CrowLLMガードの観測では `crowllm` のウォレットが0、`crowllm-2` が124.99で、Sessionの許可policyは `crowllm` だけを指す。このため直接の `crowllm` 経路は使えなかった。
+2. 同じモデル・同じ推論強度のホスト設定済みOSSワーカー `subagent_oss`（`provider=crowllm-2`、`model=gpt-oss-120b-uncensored`、`reasoningEffort=high`、`maxDepth=1`）へ、独立したコードレビューと文書主張レビューの2件を並列委任した。両子は再委任せず、変更ファイルなし・実行コマンドと結果・未検証事項を報告して完了した。コードレビューは `go vet` と対象テスト、CLI実行がPASSでBlocker/Major/Minor/Nitなしと報告し、文書レビューは「実装済み」記述とCLI/テストの一致を確認し、境界の未実装記述を妥当と報告した。
+3. レビュー指摘を反映し、同じ部品IDの複数版からBindingの版で選ぶこと、版省略が複数版では曖昧として拒否されることを追加実装した（子は編集していない）。
+
+子の変更ファイルは無く、実テスト結果は各レビュー報告に記録し、未達事項（実行時Plugin選択・権限・機密Context・異常系の追加負荷）も報告された。
 
 ## 未達・未確認
 
