@@ -22,9 +22,9 @@
 | D2 | `.dsl` Sourceを製品Workspaceの正式入力にするか | 未判断（製品は`.dsl`を読まない） | `TestProductLoaderDoesNotReadDSLFiles`、`TestDSLHeadsAreNotProductTopLevelDeclarations` |
 | D3 | row-scope規則の`per <relation>`運搬 | 未判断（製品`semantic.Validation`未運搬） | `TestProjectExamplesAllRowsForARowScopedRule`（`ScopeRelation==""`）、`E_RULE_SCOPE` |
 | D4 | Data item tableの属性修飾・Relation | 未判断（属性/type/requiredのみ） | `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`、`TestAttributeUnknownModifierIsRefused`、`TestDataTableWithoutRequiredColumn` |
-| D5 | `refutes on some rows` をper-record operatorでも許すか | **未判断（意味差を固定・`ProjectabilityBoundaries`が観測）** | 全fixture横断、`TestPartialReadPolicies`、`E_PRODUCT_RULE_ROW_FLAG` |
-| D6 | `tei.*` namespaceのoperator宣言をsource内で許すか | **未判断（参照はdataのみnamespace検査・`E_PRODUCT_NAMESPACE`が観測）** | 全fixture横断、`TestMusubiAggregatesAreReferenceOnlyNames` |
-| D7 | 例示表の独立執筆と「期待vs実装」不一致診断 | **未判断（相当診断名なし）** | `CheckExamples`/`Mismatch`、全fixture横断の`UNKNOWN_SEMANTIC_VALIDATION_*`境界 |
+| D5 | `refutes on some rows` をper-record operatorでも許すか | **未判断（根拠確定・判断待ち）** | 全fixture横断、`TestPartialReadPolicies`、`E_PRODUCT_RULE_ROW_FLAG` |
+| D6 | `tei.*` namespaceのoperator宣言をsource内で許すか | **未判断（根拠確定・判断待ち）** | 全fixture横断、`TestMusubiAggregatesAreReferenceOnlyNames` |
+| D7 | 例示表の独立執筆と「期待vs実装」不一致診断 | **未判断（根拠確定・選択肢C追加）** | `CheckExamples`/`Mismatch`、全fixture横断の`UNKNOWN_SEMANTIC_VALIDATION_*`境界 |
 
 ## 現在地（2026-12-15、Round 29）
 
