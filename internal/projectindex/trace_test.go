@@ -93,3 +93,21 @@ func TestTraceFeaturePreservesIndexErrorsAndPathFindings(t *testing.T) {
 		}
 	}
 }
+
+func TestTraceIncomingIsFeatureEdgesNotAllSubjectUsers(t *testing.T) {
+	idx := traceIndex()
+	idx.References = []projectindex.Reference{
+		{From: "design", To: "sales", Kind: "feature", Declared: true},
+		{From: "design", To: "sales", Kind: "subject", Declared: true},
+		{From: "design", To: "sales.order", Kind: "subject", Observed: true},
+		{From: "sales", To: "design", Kind: "feature", Observed: true},
+	}
+	trace, found := idx.TraceFeature(core.MustCanonicalID("sales"))
+	if !found || len(trace.Incoming) != 1 || trace.Incoming[0].Kind != "feature" ||
+		trace.Incoming[0].From != "design" || !trace.Incoming[0].Declared {
+		t.Fatalf("incoming=%+v, want the single feature edge", trace.Incoming)
+	}
+	if len(trace.Outgoing) != 1 || trace.Outgoing[0].To != "design" {
+		t.Fatalf("outgoing=%+v", trace.Outgoing)
+	}
+}

@@ -13,6 +13,8 @@ type Trace struct {
 	Feature      Feature     `json:"feature"`
 	Path         []Feature   `json:"path"`
 	Children     []Feature   `json:"children"`
+	// Incoming contains only edges whose target is this feature (kind=feature).
+	// It is not a reverse index of every subject owned by the feature.
 	Incoming     []Reference `json:"incoming"`
 	Outgoing     []Reference `json:"outgoing"`
 	ReadingOrder int         `json:"readingOrder,omitempty"`
