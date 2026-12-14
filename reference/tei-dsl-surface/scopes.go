@@ -913,7 +913,7 @@ func decideRowScopedOperator(rows []Row, coverage string, refutes, confirms bool
 				if index == 0 && mapping == "" {
 					mapping = decl.AbsentAs
 				}
-				if mapped, ok := mapAbsent(mapping); ok {
+				if mapped, ok := mapAbsent(mapping, implID); ok {
 					if dg := checkValueKind(decl.Type, mapped, in.Name); dg != nil {
 						return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
 					}

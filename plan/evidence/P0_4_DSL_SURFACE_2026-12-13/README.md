@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **377 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **381 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は377件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は381件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -635,9 +635,11 @@ ReferenceのProject*でnative＋authoringへ射影し、製品`validateWorkspace
   `TestProductBuiltinVocabularyIsClassified`・`TestProductSelectionVocabularyMatchesTheReference`）
   は照合済み（上記§2）。製品側runtimeの実装選択実行はNOT RUN。
 - **NOT RUN**: `required-if` / `not overlapping` のpredicate、スカラScope（意味決定待ち）。
-  `absent as`の読み替えは参照が運ぶ型族に一致する: `zero`（number）・`empty`（text）は
-  `mapAbsent`が実装。`open`（date）・`false`（truth）は参照が運ばないday/truth族に属し、
-  語彙分類（`TestProductBuiltinVocabularyIsClassified`のnot-carried）と同じ意図的範囲外。
+  `absent as`の読み替えは製品と同じ4名を実装する: `zero`（number）・`empty`（text）・
+  `false`（truth）・`open`（date）。`open`は**方向依存**で、下限（not-before系）は最早日
+  `0001-01-01`、上限（not-after系）は最末日`9999-12-31`に開き、欠落の制約を無くす
+  （`TestOpenDayBoundsConstrainNothing`・`TestAbsentFalseTruth`）。写像が無い欠落は従来どおり
+  undecidedのまま（`TestMissingAbsentPolicyStaysUndecided`）。
   行スコープ評価（Tri×Coverage合成）・数値集約（sum/count/mean/min/max）・`distinct_at_most`・
   `for each`グループ化は実装・照合済み（§2・`scopes.go`/`aggregates`/`groups` fixture）。
 - **NOT RUN**: 製品Workspace Loaderとの同値の一般化。本記録は

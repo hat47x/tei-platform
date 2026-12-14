@@ -855,7 +855,7 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 					if mapping == "" {
 						mapping = decl.AbsentAs
 					}
-					mapped, ok := mapAbsent(mapping)
+					mapped, ok := mapAbsent(mapping, implID)
 					if !ok {
 						return false, true, false, nil
 					}
@@ -879,16 +879,39 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 
 // mapAbsent reads the explicit absent-value mapping a declaration or rule
 // stated. No name is invented: an absent value without a mapping is undecided.
-func mapAbsent(name string) (TypedValue, bool) {
+//
+// `open` is direction-dependent: "no deadline was set" constrains nothing, so a
+// lower bound (not-before) opens at the earliest calendar day and an upper bound
+// (not-after) opens at the latest one. The implementation id the operator
+// selected decides the direction, exactly as the product maps an open deadline
+// and an open cutoff to opposite ends of the calendar.
+func mapAbsent(name, implID string) (TypedValue, bool) {
 	switch name {
 	case "zero":
 		return TypedValue{Kind: ValueNumber, Number: 0}, true
 	case "empty":
 		return TypedValue{Kind: ValueText, Text: ""}, true
+	case "false":
+		return TypedValue{Kind: ValueTruth, Truth: false}, true
+	case "open":
+		switch implID {
+		case "tei.day.not-before", "tei.day.every-not-before", "tei.day.some-before":
+			return TypedValue{Kind: ValueDate, Text: earliestCalendarDay}, true
+		case "tei.day.not-after", "tei.day.every-not-after", "tei.day.some-after":
+			return TypedValue{Kind: ValueDate, Text: latestCalendarDay}, true
+		default:
+			return TypedValue{}, false
+		}
 	default:
 		return TypedValue{}, false
 	}
 }
+
+// The ends of the calendar the reference compares open bounds against.
+const (
+	earliestCalendarDay = "0001-01-01"
+	latestCalendarDay   = "9999-12-31"
+)
 
 func operatorInputByName(op semantic.Operator, name string) semantic.OperatorInputDeclaration {
 	for _, in := range op.Inputs {
