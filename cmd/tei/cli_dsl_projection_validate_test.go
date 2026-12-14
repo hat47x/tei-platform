@@ -214,3 +214,38 @@ func TestDslUsageListsTheProjectabilityFlag(t *testing.T) {
 		t.Fatalf("usage text does not list -check-projectability")
 	}
 }
+
+// The product splits authoring sources: `*.tei` carries semantic declarations and
+// `semantic/*.tei.md` carries rules only. The single Markdown page the reference
+// accepts (definitions + rules + examples) is therefore REFUSED by the product,
+// and the refusal names the reason. This fixes the boundary instead of hiding it.
+func TestSingleMarkdownHomePageIsARefusedProductLayout(t *testing.T) {
+	page := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "integration.tei.md")
+	raw, err := os.ReadFile(page)
+	if err != nil {
+		t.Fatalf("read page: %v", err)
+	}
+	dir := t.TempDir()
+	manifest := "workspace: p04_md_home\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n\nimplementations:\n  - operator: demo.at_most\n    use: tei.number.at-most\n"
+	if err := os.WriteFile(filepath.Join(dir, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dataDir := filepath.Join(dir, "semantic", "demo")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "home.tei.md"), raw, 0o644); err != nil {
+		t.Fatalf("write page: %v", err)
+	}
+	var report bytes.Buffer
+	code, err := validateWorkspace(&report, dir)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if code == 0 {
+		t.Fatalf("tei validate accepted definitions inside a rule authoring source:\n%s", report.String())
+	}
+	if !strings.Contains(report.String(), "cannot be declared in a rule authoring source") {
+		t.Fatalf("the refusal does not name the authoring split:\n%s", report.String())
+	}
+}

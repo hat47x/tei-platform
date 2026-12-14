@@ -192,6 +192,7 @@ Bは「Referenceをruntimeにする」変更であり、#6105/#1251の合意な�
 明記し、追跡を#988、対象外を「既存`.tei` Parserの即時置換」としている。製品のWorkspace Loaderは
 `.tei`と`tei.authoring/v1` Markdownのみを読み（`TestProductLoaderDoesNotReadDSLFiles`）、
 `.dsl`だけのWorkspaceは`tei validate -workspace <dir>`で`WORKSPACE_DECLARES_NO_MODEL_ELEMENTS`警告・exit 0（モデル無し）。
+加えて製品のauthoring Sourceは分割されている: `*.tei`＝意味宣言、`semantic/*.tei.md`＝規則専用（定義同居は`"type" ... cannot be declared in a rule authoring source`で拒否、§2.34）。
 `.dsl`をSourceとして受理しない。したがってD2は**未採用の設計候補を採用するか**の判断であり、
 実装追加ではなく製品入口の選択（Language Plugin経路か本Surface経路か）を決めることになる。
 - 注: 設計文書内に#1251/#6105の番号は見つからなかった（検索）。本briefの参照は担当Issueの現行名。
@@ -404,7 +405,7 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 
 ## 最終確認日と改訂手順
 
-- 最終確認日: 2026-12-15（AEL check clean、reference 406 PASS、cmd横断PASS）。
+- 最終確認日: 2026-12-15（AEL check clean、reference 407 PASS、cmd横断PASS）。
 - 判断後の下書き: [DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md](DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md)。
 - 判断後の作業手順: [DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md)。
 - 提示前チェック: [DSL_SURFACE_OWNER_HANDOFF_CHECKLIST_2026-12-15.md](DSL_SURFACE_OWNER_HANDOFF_CHECKLIST_2026-12-15.md)（10項目）。

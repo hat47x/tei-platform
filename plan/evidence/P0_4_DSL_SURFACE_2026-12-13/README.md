@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **406 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **407 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は406件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は407件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -805,7 +805,22 @@ tei dsl -file fixtures/sales.partial.dsl -check-projectability        # product 
 （§2.26の再掲。契約例vs実装の照合は未実装）。
 
 **D1/D4/D7の確認コマンド**: `tei commands`／`tei dsl -file fixtures/data-table-columns.tei.md -project-native`／
-`tei dsl -file fixtures/sales.demo.dsl -script <:checkを含むscript>`。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+`tei dsl -file fixtures/sales.demo.dsl -script <:checkを含むscript>`。
+### 2.34 単一Markdownホームページと製品の著者Source分割（2026-12-15 実測）
+
+`fixtures/integration.tei.md`は**1つのMarkdown**に、`tei`フェンスの定義（namespace/type/2 Data/Relation/
+operator＋implement/rule）と、例示表（mark＋表）を同居させたもの。
+
+- **参照**: `LowerMarkdown`が全部を読む（type1・data2・operator1・implementation1・rule1・example1）。
+  typed rowsで`demo.item.qty_at_most`は**satisfied / all-rows-hold**、`CheckExamples`も**ok**、
+  `ProjectNativeTEI`も成功（`TestSingleMarkdownHomePageCarriesTheWholeSource`）。
+- **製品**: 同じファイルを`semantic/demo/home.tei.md`に置くと`tei validate`は**exit 1**で拒否する:
+  `"type" starts a semantic type, which cannot be declared in a rule authoring source;
+   declare it under semantic/<namespace>, for example <namespace>/<name>.tei`
+  （`TestSingleMarkdownHomePageIsARefusedProductLayout`）。
+- **境界**: 製品のauthoring Sourceは**`.tei`＝意味宣言**、**`semantic/*.tei.md`＝規則専用**に分かれており、
+  定義と規則を1 Markdownへ同居させる形は製品では表現できない。参照の単一ページは**参照側の拡張**であり、
+  D2の判断材料（製品入口のSource種別）を補強する。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
