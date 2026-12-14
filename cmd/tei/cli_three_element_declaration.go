@@ -66,25 +66,33 @@ func readDeclarations(path string) ([]persistence.Mapping, error) {
 		return mappings, nil
 	}
 
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	// Subdirectories are read too, in path order, because a workspace's database
+	// directory keeps its declarations in subdirectories (persistence/,
+	// relation-storage/) — the layout the workspace loader reads. One -persist
+	// of that directory must carry both halves of one mapping: the persist block
+	// and the relation storage that attaches to it.
+	paths := []string{}
+	walkErr := filepath.WalkDir(path, func(current string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		names = append(names, entry.Name())
+		if entry.IsDir() {
+			return nil
+		}
+		paths = append(paths, current)
+		return nil
+	})
+	if walkErr != nil {
+		return nil, walkErr
 	}
-	sort.Strings(names)
+	sort.Strings(paths)
 
 	mappings := map[string]persistence.Mapping{}
 	order := []string{}
 	storages := map[string][]persistence.RelationStorageMapping{}
 
-	for _, name := range names {
-		fileMappings, fileStorages, parseErr := parseDeclarationFile(filepath.Join(path, name))
+	for _, name := range paths {
+		fileMappings, fileStorages, parseErr := parseDeclarationFile(name)
 		if parseErr != nil {
 			return nil, parseErr
 		}

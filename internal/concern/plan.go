@@ -191,7 +191,7 @@ func validateContribution(contribution Contribution, ids map[string]bool, orders
 			nil, failure.BusinessRejection, failure.NotRetryable, false,
 		)
 	}
-	if contribution.Handler == nil {
+	if contribution.Handler == nil || isNilValue(contribution.Handler) {
 		return Contribution{}, newError(
 			"CONCERN_HANDLER_REQUIRED",
 			fmt.Sprintf("contribution %s has no handler; a declaration that cannot run would pass silently", contribution.ID),

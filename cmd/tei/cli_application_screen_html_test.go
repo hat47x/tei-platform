@@ -1,10 +1,14 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"tei/internal/operations"
+	"tei/internal/screenhtml"
 )
 
 // TestApplicationScreenHTMLIsGeneratedFromTheMarkupModel fixes the rendering
@@ -40,11 +44,11 @@ func TestApplicationScreenHTMLIsGeneratedFromTheMarkupModel(t *testing.T) {
 		}},
 		AuthorityLimits: []string{"a-form-target-does-not-imply-a-running-endpoint"},
 	}
-	var buf strings.Builder
-	if err := applicationScreenHTML.Execute(&builderWriter{&buf}, markup); err != nil {
-		t.Fatalf("render: %v", err)
+	rendered, renderErr := screenhtml.Render(markup)
+	if renderErr != nil {
+		t.Fatalf("render: %v", renderErr)
 	}
-	html := buf.String()
+	html := string(rendered)
 	// Every control of the markup model is in the document.
 	for _, control := range markup.Sections[0].Forms[0].Controls {
 		if !strings.Contains(html, `name="`+control.Name+`"`) {
@@ -80,3 +84,109 @@ func TestApplicationScreenHTMLIsGeneratedFromTheMarkupModel(t *testing.T) {
 type builderWriter struct{ b *strings.Builder }
 
 func (w *builderWriter) Write(p []byte) (int, error) { return w.b.Write(p) }
+
+// sampleMarkup is the smallest markup that carries both a read form and a write
+// form, used by the command-base tests.
+func sampleMarkup() operations.ScreenMarkup {
+	return operations.ScreenMarkup{
+		SchemaVersion: operations.ScreenMarkupSchemaVersion,
+		Effect:        "read-only",
+		Application:   "roster",
+		Title:         "Application roster",
+		Sections: []operations.MarkupSection{{
+			ID:      "school.course",
+			Heading: "Course",
+			Kind:    "maintenance",
+			Forms: []operations.MarkupForm{
+				{OperationID: "roster.read.school.course", Method: "get", Action: "#roster.read.school.course"},
+				{OperationID: "roster.save_collection.school.course", Method: "post", Action: "#roster.save_collection.school.course"},
+			},
+		}},
+		AuthorityLimits: []string{"a-form-target-does-not-imply-a-running-endpoint"},
+	}
+}
+
+// TestCommandBaseRewritesFormTargetsAndKeepsTheAuthorityLimit fixes the address
+// rewrite: a deployment-supplied base replaces the operation anchors, and the
+// document still says a form target is not a running endpoint.
+func TestCommandBaseRewritesFormTargetsAndKeepsTheAuthorityLimit(t *testing.T) {
+	markup := sampleMarkup()
+	rewritten := operations.WithCommandBase(markup, "https://host.example/command/")
+
+	for _, form := range rewritten.Sections[0].Forms {
+		want := "https://host.example/command/" + form.OperationID
+		if form.Action != want {
+			t.Fatalf("form %s action=%q, want %q", form.OperationID, form.Action, want)
+		}
+	}
+	// The input is not mutated: a caller that keeps the anchor document still has it.
+	for _, form := range markup.Sections[0].Forms {
+		if form.Action != "#"+form.OperationID {
+			t.Fatalf("applyCommandBase mutated its input: %q", form.Action)
+		}
+	}
+	if len(rewritten.AuthorityLimits) != 1 ||
+		rewritten.AuthorityLimits[0] != "a-form-target-does-not-imply-a-running-endpoint" {
+		t.Fatalf("the authority limit was dropped by the rewrite: %v", rewritten.AuthorityLimits)
+	}
+}
+
+// TestCommandBaseAbsentKeepsTheOperationAnchors fixes the no-deployment shape:
+// without a base the document is the one a reader opens with no server.
+func TestCommandBaseAbsentKeepsTheOperationAnchors(t *testing.T) {
+	markup := sampleMarkup()
+	for _, base := range []string{"", "/"} {
+		kept := operations.WithCommandBase(markup, base)
+		for _, form := range kept.Sections[0].Forms {
+			if form.Action != "#"+form.OperationID {
+				t.Fatalf("base %q rewrote the action to %q", base, form.Action)
+			}
+		}
+	}
+}
+
+// TestApplicationScreenCLICommandBaseReachesTheGeneratedDocument fixes the CLI
+// flag end to end: -command-base changes every form action in the written
+// document, and the same invocation without it writes the anchors.
+func TestApplicationScreenCLICommandBaseReachesTheGeneratedDocument(t *testing.T) {
+	workspace := filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace")
+
+	withBase := filepath.Join(t.TempDir(), "screen-base.html")
+	if err := runApplicationScreenCommand(workspace, "roster", "html", withBase, "https://deploy.example/command"); err != nil {
+		t.Fatalf("html with command base: %v", err)
+	}
+	withBytes, err := os.ReadFile(withBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := regexp.MustCompile(`action="([^"]+)"`)
+	ids := regexp.MustCompile(`<form method="[a-z]+" action="[^"]+" id="([^"]+)"`)
+	formIDs := ids.FindAllStringSubmatch(string(withBytes), -1)
+	if len(formIDs) == 0 {
+		t.Fatalf("the document carries no form")
+	}
+	actions := action.FindAllStringSubmatch(string(withBytes), -1)
+	if len(actions) != len(formIDs) {
+		t.Fatalf("every form must have one action: %d actions, %d forms", len(actions), len(formIDs))
+	}
+	for i, match := range actions {
+		want := "https://deploy.example/command/" + formIDs[i][1]
+		if match[1] != want {
+			t.Fatalf("form %d action=%q, want %q", i, match[1], want)
+		}
+	}
+
+	withoutBase := filepath.Join(t.TempDir(), "screen-anchor.html")
+	if err := runApplicationScreenCommand(workspace, "roster", "html", withoutBase, ""); err != nil {
+		t.Fatalf("html without command base: %v", err)
+	}
+	withoutBytes, err := os.ReadFile(withoutBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, match := range action.FindAllStringSubmatch(string(withoutBytes), -1) {
+		if !strings.HasPrefix(match[1], "#") {
+			t.Fatalf("without a base the action must stay an anchor: %q", match[1])
+		}
+	}
+}

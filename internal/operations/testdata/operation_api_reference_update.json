@@ -10,14 +10,14 @@
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
       "surfaceRule": "tei.operation-surface/standard-crud/v3",
-      "worldFingerprint": "sha256:5ef6099a03bdad60de798bbb2c2b4428232d33ea950a42bcb0f39517de8bcd74",
-      "modelRevision": "sha256:3127732a3b7fc6031e1fac679c576d903a6be15b4faa3270059cf704e2b00fdc",
+      "worldFingerprint": "sha256:d5ff358d661bde482117d6cd2edb09031ff3c36b810a2d5dbd1dfd95cb876f66",
+      "modelRevision": "sha256:cca402e2379e9434c9860b470aa1082fdc0baa6407aedc94f1634542f6fb6d51",
       "workspace": {
         "name": "tei_reference",
         "formatVersion": 1,
         "manifest": {
           "path": "tei.workspace.yaml",
-          "sha256": "sha256:aa29381fc7f27bea0b0fd6b47afcf2b9c168ed8668dd5d98019152a2bc870f9c"
+          "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
         }
       }
     }
@@ -28,7 +28,9 @@
       "order_entry.update.sales.orderInput": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["order_id"],
+        "required": [
+          "order_id"
+        ],
         "properties": {
           "order_id": {
             "type": "string",
@@ -117,9 +119,13 @@
     "basis": "sha256:3fffc2ae72ebfc6baf68ef167ee58ebdab9e9475d69fb18e8a2e4f20cc1321a9",
     "updateScope": {
       "derived": true,
-      "attributes": ["sales.order.status"]
+      "attributes": [
+        "sales.order.status"
+      ]
     },
-    "businessKey": ["order_id"],
+    "businessKey": [
+      "order_id"
+    ],
     "attributeContract": {
       "schemaVersion": "tei.operations.attribute-contract/v0",
       "effect": "read-only",
@@ -140,29 +146,39 @@
           },
           "required": {
             "required": true,
-            "state": "declared",
-            "sources": ["operation-input", "business-key"]
+            "sources": [
+              "operation-input",
+              "business-key"
+            ]
           },
           "editable": {
             "editable": false,
-            "state": "declared",
-            "reasons": ["the business key identifies the row; an update does not change it"],
-            "reasonCodes": ["business-key-not-an-edit"]
+            "reasons": [
+              "the business key identifies the row; an update does not change it"
+            ],
+            "reasonCodes": [
+              "business-key-not-an-edit"
+            ]
           },
           "selectionRange": {
             "state": "not-declared",
             "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
-            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+            "reasonCodes": [
+              "no-value-vocabulary",
+              "no-max-length"
+            ]
           },
           "checks": {
             "state": "not-declared",
             "reason": "no validation rule the operation must satisfy names this attribute",
             "reasonCode": "no-check-rule"
           },
-          "relatedUpdates": {
+          "onDelete": {
             "state": "not-declared",
-            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
-            "reasonCodes": ["no-relation-key"]
+            "reason": "no relation of this data declares this attribute as a key, so no on-delete policy names it",
+            "reasonCodes": [
+              "no-relation-key"
+            ]
           }
         },
         {
@@ -181,28 +197,31 @@
           },
           "required": {
             "required": false,
-            "state": "declared",
             "reason": "neither the attribute, the operation input, nor the business key requires this attribute",
             "reasonCode": "no-requirement-declaration"
           },
           "editable": {
-            "editable": true,
-            "state": "declared"
+            "editable": true
           },
           "selectionRange": {
             "state": "not-declared",
             "reason": "the declared type states no value vocabulary and the attribute states no max-length, so no selection range is declared",
-            "reasonCodes": ["no-value-vocabulary", "no-max-length"]
+            "reasonCodes": [
+              "no-value-vocabulary",
+              "no-max-length"
+            ]
           },
           "checks": {
             "state": "not-declared",
             "reason": "no validation rule the operation must satisfy names this attribute",
             "reasonCode": "no-check-rule"
           },
-          "relatedUpdates": {
+          "onDelete": {
             "state": "not-declared",
-            "reason": "no relation of this data declares this attribute as a key, so no related-row policy names it",
-            "reasonCodes": ["no-relation-key"]
+            "reason": "no relation of this data declares this attribute as a key, so no on-delete policy names it",
+            "reasonCodes": [
+              "no-relation-key"
+            ]
           }
         }
       ],
@@ -237,7 +256,7 @@
   "authorityLimits": [
     "operation-api-is-derived-from-the-operation-contract",
     "openapi-document-is-not-execution-authority",
-    "http-path-and-method-are-not-derived",
+    "http-path-and-method-come-only-from-a-declared-http-api-binding",
     "document-is-not-a-deployment-or-conformance-claim",
     "document-is-not-owner-meaning-acceptance"
   ]

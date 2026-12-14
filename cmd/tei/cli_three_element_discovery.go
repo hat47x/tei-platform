@@ -36,16 +36,18 @@ type cliSubcommandRecord struct {
 // The order is the dispatch order in runThreeElementCommand.
 var threeElementSubcommands = []cliSubcommandRecord{
 	{
-		Name:          "dev-check",
-		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist", "gate"},
-		Output:        "tei.cli.three-element.dev-check/v0",
+		Name:                    "dev-check",
+		RequiredFlags:           []string{"model"},
+		OptionalFlags:           []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist", "gate"},
+		ConditionalRequirements: []string{"at most one of -rows, -rows-file and -rows-dsn; omitting all three reads the default row count"},
+		Output:                  "tei.cli.three-element.dev-check/v0",
 	},
 	{
-		Name:          "check-rows",
-		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist"},
-		Output:        "tei.cli.three-element.check-rows/v0",
+		Name:                    "check-rows",
+		RequiredFlags:           []string{"model"},
+		OptionalFlags:           []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist"},
+		ConditionalRequirements: []string{"at most one of -rows, -rows-file and -rows-dsn; omitting all three reads the default row count"},
+		Output:                  "tei.cli.three-element.check-rows/v0",
 	},
 	{
 		Name:          "persistence",

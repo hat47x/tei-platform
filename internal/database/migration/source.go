@@ -32,6 +32,14 @@ func RenderSource(definition Definition) (string, error) {
 		fmt.Fprintf(&b, "    parent %s\n", parent)
 	}
 	fmt.Fprintf(&b, "    recovery %s\n", definition.Recovery)
+	// The observation the version was planned against. The apply compares it
+	// with the database just before running the version, so a database that
+	// changed since the plan was written stops the version instead of running
+	// against a schema the plan did not see. A version a person wrote by hand
+	// carries no based-on, and the apply skips the drift check for it.
+	if definition.BasedOnActualFingerprint != "" {
+		fmt.Fprintf(&b, "    based-on %q\n", definition.BasedOnActualFingerprint)
+	}
 
 	// One `schema sql <provider>` block carries the plan's statements. A plan
 	// derives statements from a diff, so they are schema statements; a
@@ -52,17 +60,52 @@ func RenderSource(definition Definition) (string, error) {
 		b.WriteString("    }\n")
 	}
 	// Steps that carry SQL of their own are rendered by kind, in report order,
-	// so a declaration that names a data or verify step keeps it.
+	// so a declaration that names a data or verify step keeps it. The step's
+	// declared properties are rendered with it: a data step's
+	// idempotent/batch/reversible tokens go between the provider and the
+	// block, and a verify step's `expect <count>` goes there too. Dropping
+	// either would render a declaration that loses what the author stated —
+	// the idempotence claim, the batch limit, or the number a verify step is
+	// held to.
 	for _, kind := range StepKinds {
 		for _, step := range definition.Steps {
 			if step.Kind != kind || step.SQL == nil {
 				continue
 			}
 			b.WriteString("\n")
-			fmt.Fprintf(&b, "    %s sql %s {\n", step.Kind, step.SQL.Provider)
+			switch {
+			case kind == StepData && step.Declarations != nil && !step.Declarations.Empty():
+				fmt.Fprintf(&b, "    %s sql %s %s {\n", step.Kind, step.SQL.Provider,
+					FormatDataStepDeclarations(*step.Declarations))
+			case kind == StepVerify && strings.HasPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix):
+				fmt.Fprintf(&b, "    %s sql %s expect %s {\n", step.Kind, step.SQL.Provider,
+					strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(step.Description), ExpectedRowsPrefix)))
+			case kind == StepVerify && IsViolationRowsDeclaration(step.Description):
+				// The violation-rows declaration is rendered as itself, so a
+				// declaration that round-trips through RenderSource keeps
+				// saying which question its SQL answers.
+				fmt.Fprintf(&b, "    %s sql %s %s {\n", step.Kind, step.SQL.Provider, ViolationRowsDeclaration)
+			default:
+				fmt.Fprintf(&b, "    %s sql %s {\n", step.Kind, step.SQL.Provider)
+			}
 			b.WriteString(indentBlock(step.SQL.Source, "        "))
 			b.WriteString("\n    }\n")
 		}
+	}
+	// An instruction carries prose, not SQL, so it is rendered on its own: a
+	// model-first plan always ends with one ("re-introspect database and
+	// compare with desired physical schema"), and a declaration that dropped it
+	// would state less than the plan that produced it. The block reader counts
+	// nested braces and honours quotes, so a brace inside the prose survives
+	// the same way a brace inside SQL does.
+	for _, step := range definition.Steps {
+		if step.Kind != StepInstruction {
+			continue
+		}
+		b.WriteString("\n")
+		b.WriteString("    instruction {\n")
+		b.WriteString(indentBlock(step.Description, "        "))
+		b.WriteString("\n    }\n")
 	}
 	b.WriteString("}\n")
 	return b.String(), nil
@@ -106,7 +149,25 @@ func checkRenderable(definition Definition) error {
 		}
 	}
 	for _, step := range definition.Steps {
+		if !step.Kind.Valid() {
+			return fmt.Errorf("migration %s has a step of kind %q, which the declaration grammar does not carry",
+				definition.ID, step.Kind)
+		}
 		if step.SQL == nil {
+			// An instruction is the only step without SQL. Declaring it empty
+			// would render a block that says nothing, so the refusal names it
+			// instead of emitting a blank instruction. Prose the block reader
+			// cannot carry is refused too, because a rendered declaration must
+			// read back.
+			if step.Kind == StepInstruction {
+				if strings.TrimSpace(step.Description) == "" {
+					return fmt.Errorf("migration %s has an instruction step with no prose to declare",
+						definition.ID)
+				}
+				if err := instructionProseIsCarried(step.Description); err != nil {
+					return fmt.Errorf("migration %s instruction step: %w", definition.ID, err)
+				}
+			}
 			continue
 		}
 		if !step.SQL.Provider.Known() {

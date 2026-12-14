@@ -1,0 +1,5 @@
+workspace: declaration_correspondence
+formatVersion: 1
+sources:
+  - semantic
+  - databases

@@ -12,6 +12,7 @@ import (
 	"tei/internal/codegen/buildclosure"
 	"tei/internal/codegen/record"
 	"tei/internal/targetgen"
+	"tei/internal/workspace"
 )
 
 // targetCommand is the name this CLI dispatches the Target Generator under.
@@ -39,6 +40,29 @@ type targetCLIArgs struct {
 	// rules into a Go application, "c" lowers them into a C99 bundle.
 	language        string
 	sourceInventory bool
+	generatorLock   string
+	// verify names a file of records and the answers the caller expects the
+	// built application to print. It requires -build: the cases are asked of
+	// the executable this run built.
+	verify string
+	// plan reports what this generation would write and how the published
+	// generation would change, without writing or building anything.
+	plan bool
+	// place writes into a Host directory that may already hold files this
+	// generation does not manage. Only the member paths are considered.
+	place bool
+	// requireClosure refuses a build whose dependency closure could not be
+	// recorded. It requires -build: a closure is what a build observed.
+	requireClosure bool
+	// verifyExamples asks the built executable the Workspace's own example
+	// records and compares the answers with the expectations those tables
+	// state. It requires -build.
+	verifyExamples bool
+	// conformance runs the generator checks in one pass: determinism,
+	// formatting, the Workspace's examples, incremental publication and
+	// isolation. It requires -build and -module, and writes only temporary
+	// directories beside the output directory.
+	conformance bool
 }
 
 // stringList collects a repeatable flag.
@@ -60,13 +84,26 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.out, "out", "", "directory the generated application and its records are written to")
 	fs.StringVar(&args.module, "module", "", "module path the generated application is built as")
 	fs.Var(&args.rules, "rule", "rule to lower; repeatable; default is every rule the target can realize")
-	fs.BoolVar(&args.build, "build", false, "build the generated application and record its dependency closure")
+	fs.BoolVar(&args.build, "build", false, "build the generated application and publish its module files and available dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
-	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation before replacing the published directory; the destination can briefly be absent")
+	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
+	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
+	fs.BoolVar(&args.plan, "plan", false, "report what this generation would write and how the published generation would change; writes and builds nothing")
+	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
+	fs.BoolVar(&args.requireClosure, "require-closure", false, "refuse the build unless its dependency closure is recorded; requires -build")
+	fs.BoolVar(&args.verifyExamples, "verify-examples", false, "ask the built application the Workspace's example records and compare with the answers the examples state; requires -build")
+	fs.BoolVar(&args.conformance, "conformance", false, "run the generator checks (determinism, formatting, examples, incremental, isolation) in one pass; requires -build and -module")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
+	fs.Func("generator-lock", "verify the running C generator executable against this Plugin Lock (experimental, Linux)", func(path string) error {
+		if strings.TrimSpace(path) == "" {
+			return fmt.Errorf("generator-lock requires a file path")
+		}
+		args.generatorLock = path
+		return nil
+	})
 	return fs
 }
 
@@ -78,11 +115,14 @@ type targetResult struct {
 	Workspace string `json:"workspace"`
 	// Rules lists the rules that were lowered.
 	Rules []targetRuleResult `json:"rules"`
+	// SkippedRules lists the rules the default selection did not lower, with
+	// the generator's reason. It is absent when -rule named every rule.
+	SkippedRules []targetSkippedRule `json:"skippedRules,omitempty"`
 	// Files lists what was written, with the digest of each.
 	Files []record.ManifestFile `json:"files"`
 	// InputRecordDigest names the input record written beside the output.
 	InputRecordDigest string `json:"inputRecordDigest"`
-	// ManifestDigest identifies the C publication when -source-inventory is set.
+	// ManifestDigest identifies a C publication with inventory or a generator lock.
 	ManifestDigest string `json:"manifestDigest,omitempty"`
 	// Diff is the change from the previously published generation.
 	Diff targetDiffResult `json:"diff"`
@@ -97,6 +137,27 @@ type targetResult struct {
 	// Reader names the declared reader this application reads rows with, when
 	// one was chosen. It is empty when the application reads a record instead.
 	Reader string `json:"reader,omitempty"`
+	// Examples is the example verification, when -verify-examples was given.
+	// Its records and expected answers come from the Workspace's own tables.
+	Examples *targetExampleReport `json:"examples,omitempty"`
+	// ClosureStatus says whether the dependency closure was recorded: "recorded"
+	// when -build observed it, "not-recorded" when the build could not (a
+	// generated reader needs an external module), and "not-built" when nothing
+	// was built here (a plan or a C bundle).
+	ClosureStatus string `json:"closureStatus,omitempty"`
+	// Verification is the execution verification, when -verify was given. Its
+	// cases are the caller's records and their expected answers, asked of the
+	// executable this run built.
+	Verification *targetVerificationReport `json:"verification,omitempty"`
+	// Conformance is the one-pass generator check report, when -conformance
+	// was given. Each check states its own outcome.
+	Conformance *targetConformanceReport `json:"conformance,omitempty"`
+	// Plan is the pre-publication plan, when -plan was given. It reports the
+	// members this generation would write, the change from the published
+	// generation, and the stages this command did not run.
+	Plan *targetPlanResult `json:"plan,omitempty"`
+	// Placement is the Host-directory placement, when -place was given.
+	Placement *targetPlacementReport `json:"placement,omitempty"`
 	// A warning is not a refusal: the generation succeeded.
 	Warnings []string `json:"warnings,omitempty"`
 	Boundary string   `json:"boundary"`
@@ -109,6 +170,12 @@ type targetRuleResult struct {
 	Attribute string `json:"attribute"`
 	Type      string `json:"type"`
 	File      string `json:"file"`
+}
+
+// targetSkippedRule is one rule the default selection did not lower.
+type targetSkippedRule struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
 }
 
 // targetDiffResult is the change from the previously published generation.
@@ -161,8 +228,93 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if cli.sourceInventory && cli.language != "c" {
 		return resultInvalidArgument(out, targetCommand, "-source-inventory requires -target c")
 	}
+	if cli.generatorLock != "" && cli.language != "c" {
+		return resultInvalidArgument(out, targetCommand, "-generator-lock requires -target c")
+	}
+	language := cli.language
+	if language == "" {
+		language = "go"
+	}
+	// The verification cases are asked of the executable the build produces, so
+	// they are only available on the path that has one.
+	if strings.TrimSpace(cli.verify) != "" {
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-verify is available for -target go only")
+		}
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-verify requires -build")
+		}
+	}
+	if cli.place && cli.atomic {
+		return resultInvalidArgument(out, targetCommand, "-place cannot be combined with -atomic: replacing the whole Host directory would throw the Host away")
+	}
+	if cli.requireClosure {
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-require-closure requires -build")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-require-closure is available for -target go only: the C bundle is not built here")
+		}
+	}
+	if cli.verifyExamples {
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-verify-examples requires -build")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-verify-examples is available for -target go only")
+		}
+		if strings.TrimSpace(cli.verify) != "" {
+			return resultInvalidArgument(out, targetCommand, "-verify-examples cannot be combined with -verify: both ask the executable, from different expectations")
+		}
+	}
+	if cli.conformance {
+		// The conformance run performs each check itself and writes only
+		// temporary directories, so it cannot be combined with the flags that
+		// ask a different question about the same generation.
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-conformance is available for -target go only")
+		}
+		if !cli.build {
+			return resultInvalidArgument(out, targetCommand, "-conformance requires -build")
+		}
+		if strings.TrimSpace(cli.module) == "" {
+			return resultInvalidArgument(out, targetCommand, "-conformance requires -module")
+		}
+		if cli.plan || cli.place || cli.atomic {
+			return resultInvalidArgument(out, targetCommand, "-conformance cannot be combined with -plan, -place or -atomic")
+		}
+		if strings.TrimSpace(cli.verify) != "" || cli.verifyExamples {
+			return resultInvalidArgument(out, targetCommand, "-conformance performs the example check itself; it cannot be combined with -verify or -verify-examples")
+		}
+	}
+	if cli.plan {
+		// A plan is the read-only half of the generation: it must not be
+		// combined with the steps that produce or ask an executable, because
+		// the caller could then read a "plan" that already wrote something.
+		if strings.TrimSpace(cli.verify) != "" {
+			return resultInvalidArgument(out, targetCommand, "-plan cannot be combined with -verify")
+		}
+		if cli.build {
+			return resultInvalidArgument(out, targetCommand, "-plan cannot be combined with -build")
+		}
+	}
+	var verificationCases targetgen.VerificationCases
+	if strings.TrimSpace(cli.verify) != "" {
+		cases, code, err := readVerificationCases(cli.verify)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, code, err), 2)
+		}
+		verificationCases = cases
+	}
+	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
+	if err != nil {
+		return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
+	}
+	if executable != nil && cli.generatorLock != "" {
+		return resultInvalidArgument(out, targetCommand, "Workspace generator pin and -generator-lock cannot be used together")
+	}
 	if cli.language == "c" {
-		return runTargetCommandC(cli, out)
+		return runTargetCommandC(cli, out, executable)
 	}
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:  cli.workspace,
@@ -177,9 +329,30 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
 	}
+	if executable != nil {
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
+	}
+	if len(verificationCases.Cases) != 0 {
+		if err := validateVerificationSubjects(verificationCases, app.Rules); err != nil {
+			return resultInvalidArgument(out, targetCommand, err.Error())
+		}
+	}
+	if cli.conformance {
+		return runTargetConformanceCommand(cli, app, out)
+	}
+	if cli.plan {
+		// The plan stops here: it reports what the publish below would produce,
+		// and nothing in this path writes, builds or runs the application.
+		return runTargetPlanCommand(cli, app, out)
+	}
 	var closure *buildclosure.Closure
+	// closureStatus states whether the dependency closure was recorded. A plan
+	// or a C bundle has no build here, so it starts as not built and only the
+	// Go build path can make it recorded.
+	closureStatus := "not-built"
 	var binaryDigest string
 	var binary []byte
+	var goMod, goSum []byte
 	if cli.build {
 		// The build happens beside the output directory, not inside it: the
 		// published generation is the output directory, and a build area
@@ -202,19 +375,132 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		closure = &built.Closure
+		if built.Closure.Schema == "" {
+			// The build is real but the closure is not: a build that did not
+			// record its closure is reported as such, and a caller that
+			// requires a closure stops before placing an artifact whose
+			// dependencies are unknown. A generated reader's module graph is
+			// verified against go.sum, so this branch is a guard rather than
+			// the reader's usual path.
+			closureStatus = "not-recorded"
+			app.Warnings = append(app.Warnings, "build closure not recorded; the build report carries no closure")
+			if cli.requireClosure {
+				return emitResult(out, resultFailure(targetCommand, resultCodeTargetClosureUnverified,
+					fmt.Errorf("the built application's dependency closure was not recorded; a generated reader depends on an external module the closure cannot verify")), 1)
+			}
+		} else {
+			closure = &built.Closure
+			closureStatus = "recorded"
+		}
 		binaryDigest = built.BinaryDigest
 		binary = built.Binary
+		goMod, goSum = built.GoMod, built.GoSum
+	}
+	var examples *targetExampleReport
+	if cli.verifyExamples {
+		// The example tables are the Workspace's own independent expectations:
+		// the executable is asked the records the tables state, and the answers
+		// are compared with what the tables expect. A generation whose answers
+		// disagree is not published.
+		loaded, err := workspace.Load(cli.workspace)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
+		}
+		parent := filepath.Dir(filepath.Clean(cli.out))
+		verified, notChecked, err := verifyExamplesWithBuiltApplication(parent, binary, loaded, app.Rules)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeTargetExamplesFailed, err), 1)
+		}
+		report := targetExampleReport{
+			Cases:       verified.Cases,
+			Agreeing:    verified.Agreeing,
+			NotAgreeing: verified.NotAgreeing,
+			NotChecked:  notChecked,
+			Boundary:    targetExamplesBoundary,
+		}
+		examples = &report
+		if !verified.Passed() {
+			result := targetResult{
+				Workspace: cli.workspace,
+				Rules:     targetRuleResults(app.Rules),
+				Reader:    targetReaderID(app.Reader),
+				Warnings:  app.Warnings,
+				Examples:  examples,
+				Boundary:  targetExamplesFailedBoundary,
+			}
+			envelope := cliResultEnvelope{
+				SchemaVersion: resultSchemaVersion(targetCommand),
+				Mode:          "generate",
+				Result:        result,
+				Error: &cliFailure{
+					Code: resultCodeTargetExamplesFailed,
+					Message: fmt.Sprintf("the built application did not answer the Workspace's examples: %d of %d example rows did not agree",
+						verified.NotAgreeing, len(verified.Cases)),
+				},
+			}
+			return emitResult(out, envelope, 1)
+		}
+	}
+	var verification *targetVerificationReport
+	if strings.TrimSpace(cli.verify) != "" {
+		// The executable is asked before the generation is published: an
+		// artifact this caller could not confirm is not placed into the
+		// output directory, so a later reader cannot mistake it for a
+		// generation that answered.
+		parent := filepath.Dir(filepath.Clean(cli.out))
+		verified, err := verifyBuiltApplication(parent, binary, app.Rules, verificationCases)
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeTargetVerificationFailed, err), 1)
+		}
+		report := targetVerificationReport{
+			File:          cli.verify,
+			SchemaVersion: targetgen.VerificationCasesSchema,
+			Cases:         verified.Cases,
+			Agreeing:      verified.Agreeing,
+			NotAgreeing:   verified.NotAgreeing,
+			Boundary:      targetVerificationBoundary,
+		}
+		verification = &report
+		if !verified.Passed() {
+			result := targetResult{
+				Workspace:    cli.workspace,
+				Rules:        targetRuleResults(app.Rules),
+				Reader:       targetReaderID(app.Reader),
+				Warnings:     app.Warnings,
+				Verification: verification,
+				Boundary:     targetVerificationFailedBoundary,
+			}
+			envelope := cliResultEnvelope{
+				SchemaVersion: resultSchemaVersion(targetCommand),
+				Mode:          "generate",
+				Result:        result,
+				Error: &cliFailure{
+					Code: resultCodeTargetVerificationFailed,
+					Message: fmt.Sprintf("the built application did not answer the caller's expectations: %d of %d cases did not agree",
+						verified.NotAgreeing, len(verified.Cases)),
+				},
+			}
+			return emitResult(out, envelope, 1)
+		}
 	}
 	outcome, err := app.PublishWithOptions(cli.out, targetgen.PublicationOptions{
-		Replace: cli.replace, Atomic: cli.atomic, Closure: closure, Binary: binary,
+		Replace: cli.replace, Atomic: cli.atomic, Place: cli.place,
+		Closure: closure, Binary: binary, GoMod: goMod, GoSum: goSum,
 	})
 	if err != nil {
-		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
+		return emitResult(out, resultFailure(targetCommand, targetPlacementFailureCode(err), err), 1)
+	}
+	var placement *targetPlacementReport
+	if cli.place {
+		placement = &targetPlacementReport{
+			HostAware: outcome.HostAware,
+			Previous:  outcome.Previous,
+			Boundary:  targetPlacementBoundary,
+		}
 	}
 	result := targetResult{
 		Workspace:         cli.workspace,
-		Rules:             make([]targetRuleResult, 0, len(app.Rules)),
+		Rules:             targetRuleResults(app.Rules),
 		Files:             outcome.Manifest.Files,
 		InputRecordDigest: outcome.Manifest.Input,
 		Diff: targetDiffResult{
@@ -223,15 +509,43 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			Changed: outcome.Diff.Changed,
 			Kept:    outcome.Diff.Kept,
 		},
-		Closure:      closure,
-		BinaryDigest: binaryDigest,
-		BinaryPath:   targetBinaryPath(len(binary) != 0),
-		Reader:       targetReaderID(app.Reader),
-		Warnings:     app.Warnings,
-		Boundary:     targetBoundary,
+		Closure:       closure,
+		BinaryDigest:  binaryDigest,
+		BinaryPath:    targetBinaryPath(len(binary) != 0),
+		Reader:        targetReaderID(app.Reader),
+		Placement:     placement,
+		ClosureStatus: closureStatus,
+		Warnings:      app.Warnings,
+		Verification:  verification,
+		Examples:      examples,
+		Boundary:      targetResultBoundary(cli.place, cli.verifyExamples),
 	}
-	for _, rule := range app.Rules {
-		result.Rules = append(result.Rules, targetRuleResult{
+	result.SkippedRules = targetSkippedRules(app)
+	if len(result.SkippedRules) != 0 {
+		// The default selection takes every rule the generator can realize and
+		// reports the rest: a caller that omitted -rule can see which rules its
+		// application does not carry instead of inferring it from the rule list.
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"%d rule(s) were not lowered because the Go application target does not lower them; see skippedRules",
+			len(result.SkippedRules)))
+	}
+	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+// targetSkippedRules projects the Rules the default selection did not lower.
+func targetSkippedRules(app targetgen.Application) []targetSkippedRule {
+	skipped := make([]targetSkippedRule, 0, len(app.Skipped))
+	for _, one := range app.Skipped {
+		skipped = append(skipped, targetSkippedRule{ID: one.ID, Reason: one.Reason})
+	}
+	return skipped
+}
+
+// targetRuleResults projects the lowered Rules onto the result.
+func targetRuleResults(rules []targetgen.Rule) []targetRuleResult {
+	out := make([]targetRuleResult, 0, len(rules))
+	for _, rule := range rules {
+		out = append(out, targetRuleResult{
 			ID:        rule.ID,
 			Kind:      string(rule.Kind),
 			Attribute: rule.Attribute,
@@ -239,7 +553,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			File:      rule.File,
 		})
 	}
-	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+	return out
 }
 
 // targetBinaryPath names the published executable, or nothing when -build was

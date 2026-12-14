@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": false,
+  "error": {
+    "code": "WORKSPACE_LOAD_FAILED",
+    "message": "C:\\Users\\yhata\\AppData\\Local\\Temp\\vocab-evidence\\case-e\\applications\\order-entry\\patterns\\orphan-export.tei:1:35: unsupported application pattern kind \"export\"; valid kinds are browse, record, reference, command, header-detail"
+  }
+}

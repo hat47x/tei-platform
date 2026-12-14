@@ -38,7 +38,7 @@ bash tools/repository-health-check.sh --fast      # go test を除いて実行
 bash tools/repository-health-check.sh --docs-only # plan/文書の検査だけを実行
 ```
 
-**どの変更にどのCIが走るか（[#7070](https://github.com/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
+**どの変更にどのCIが走るか（[#7070](https://github.com/hat47x/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
 
 各段が確かめることは次です。**段の意味を知らずに落ちた段だけを見ると、原因を誤って読みます。**
 
@@ -126,6 +126,7 @@ $ go test ./...    → ok  (exit 0)
 - Source、候補、Ownerが受理したMeaning、World/Model/Artifactの版、Build Evidence、実Providerの呼出し・Effect・Receipt、Consumerの観測と現在Grant/Disclosureを別資格で管理する。byte一致・テスト成功・UI表示から上位の資格を推測しない。
 - 新しい診断コード、契約値、Result分類には**その値を実際に発生させる独立Expected/負例**を付ける。合成・Mock・参照MemoryStoreと、実CLI/DB/Windows WebView2での製品動作を区別する。
 - 出荷するOperator実装を一つ足すときは、宣言・`BuiltinImplementations()` への登録・例の表・試験・CI の4か所（`paths:`・整形・実行・`required=`）・状態の言葉の更新を一続きで行います。手順は[Operator実装の追加手順](adding-an-operator.md)にあります。
+- **マーカーで囲んだ `-run` は、カタログ（[repository-ci-selection](../tools/repository-ci-selection/README.md)）から生成します**。領域内の `go test` とマーカーは `-generate` が書き換えるので、手で編集すると `TestCommittedWorkflowsMatchTheGeneratedSelections` が落ちます。タイムアウト・パッケージは手書き、**`required=` もカタログ（`requiredByWorkflow`）から生成**されます。
 - 実PostgreSQLの試験をローカルで実行するときは、**使い捨てDBだけ**を使い、CIと同じDB名・環境変数・試験名を設定します。DSNが空の試験はSKIPされ、SKIPは成功と同じ終了コードになります。手順は[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)にあります。
 - 現行`reference/workspace`とGate B/Cの固定版（R=`e5231839a5dcc62cce1181a2731fcb7c70d16736`、T=`0ba87a4e0a96f70a198b03ff7652fb00e3826abe`）を混同しない。固定版は履歴から参照。現行Workspaceを変更する場合はIssue・理由を記録し、必要な`reference-shared-acceptance`経路を使う。受理対象の`.tei`は直接手編集せず、`.tei/decisions/*.json`のDecisionを確認する。
 - 変更の目的、反証可能なExpected、撤回条件を明確にする。PoCでは狭い実験を進めてよいが、未確認の意味や外部効果を「成功」としない。
@@ -143,6 +144,8 @@ $ go test ./...    → ok  (exit 0)
 | 意味の構造そのもの | テストファイル内で`ir.World` を組み立て、World の定義と期待を同じファイルに置く | `internal/validation/operator_absent_mapping_type_test.go`（世界定義と期待結果が同一ファイルにあり、実装を参照しない） |
 
 **モックとは違います。** モックは実装が内部で呼ぶ差し替え可能な対象で、実装と同じ知識で答えます。独立Expectedは実装が返す前に確定した外部資料（Seedの行・生byte・設計文書の例の表）であり、実装の誤りを検出できます。モックは実装の「周囲」を制御する手段、独立Expectedは実装の「答え」を定義する手段です。両方は必要に応じて併用しますが、**モックの応答を期待として使わない**でください。
+
+**READMEの約束を、読める例のまま実行で確かめるときは、[README駆動BDD](readme-driven-bdd.md)の節形式を使います。** READMEの制約表と`tei-readme-bdd`ブロックに独立Expectedを置き、`tools/readme-bdd`が例をシェルなしで実行して照合します。ツールはREADMEを書き換えず、期待を実測から更新するフラグを持ちません。失敗したときは制約ID・例・期待・実測の差分がJSONで返るので、生成AIは修正先を選んで同じコマンドを再実行できます。
 
 合成・Mock・参照MemoryStoreで確かめたことと、実CLI／実DB／実Windows WebView2での製品動作は、[状態の語](../plan/NOW.md)（「動く」「試験だけ」「未実装」）で区別して書きます。
 

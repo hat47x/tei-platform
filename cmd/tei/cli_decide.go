@@ -23,7 +23,14 @@ import (
 // It does not read a database and it does not write anything: the record is the
 // one the caller wrote on the command line, so the answer is about that record
 // and no other.
+// runDecideCommand applies one decision table to one record written as name and
+// value pairs. It is the older entry; a caller that has a record file uses
+// runDecideCommandWithRecord.
 func runDecideCommand(workspacePath, operatorID, values string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
+	return runDecideCommandWithRecord(workspacePath, operatorID, values, "", bindings, format, out)
+}
+
+func runDecideCommandWithRecord(workspacePath, operatorID, values, recordPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
 	if workspacePath == "" {
 		return decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide requires -workspace"))
 	}
@@ -42,6 +49,37 @@ func runDecideCommand(workspacePath, operatorID, values string, bindings []works
 	if err != nil {
 		return decideFailure(resultCodeInvalidArgument, 2, err)
 	}
+	// The table's declared derivations are evaluated over the record before the
+	// table is applied. An input supplied by -values and derived from the record
+	// is refused: one input has one source, and picking one silently would make
+	// the answer depend on which source was read first.
+	var derivedInputs []workspace.DerivedInput
+	if recordPath != "" {
+		derivedValues, derived, err := decideDerivedValues(loaded, decision, recordPath)
+		if err != nil {
+			return decideFailure(resultCodeInvalidArgument, 2, err)
+		}
+		derivedInputs = derived
+		for _, input := range derived {
+			if _, supplied := record[input.Input]; supplied {
+				return decideFailure(resultCodeInvalidArgument, 2,
+					fmt.Errorf("input %q is derived from the record and also supplied by -values; a decision input has one source", input.Input))
+			}
+		}
+		for name, text := range derivedValues {
+			var declaration semantic.OperatorInputDeclaration
+			for _, input := range decision.Inputs {
+				if input.Name == name {
+					declaration = input.Input
+				}
+			}
+			value, err := decisionValue(declaration, text)
+			if err != nil {
+				return decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("derived input %s: %w", name, err))
+			}
+			record[name] = value
+		}
+	}
 	// The order is stated on the table, so the evaluation decides the
 	// predecessors first and offers their answers to the inputs the caller
 	// bound. With no bindings this is the same inference as before.
@@ -49,17 +87,24 @@ func runDecideCommand(workspacePath, operatorID, values string, bindings []works
 	if err != nil {
 		return decideFailure(resultCodeDecideFailed, 1, err)
 	}
+	inference := ordered.Inference
+	if format == "json" || format == "markdown" {
+		report := makeDecisionReport(decision, inference, ordered.Predecessors, derivedInputs)
+		var err error
+		if format == "json" {
+			err = emitDecideJSON(out, report)
+		} else {
+			err = writeDecisionMarkdown(out, decision, report)
+		}
+		if err != nil {
+			return decideFailure(resultCodeDecideFailed, 2, err)
+		}
+		return nil
+	}
 	for _, predecessor := range ordered.Predecessors {
 		if _, err := writeDecisionPredecessor(out, predecessor, format); err != nil {
 			return decideFailure(resultCodeDecideFailed, 2, err)
 		}
-	}
-	inference := ordered.Inference
-	if format == "json" {
-		if err := writeDecisionJSONWithPredecessors(out, decision, inference, ordered.Predecessors); err != nil {
-			return decideFailure(resultCodeDecideFailed, 2, err)
-		}
-		return nil
 	}
 	writeDecisionText(out, decision, inference)
 	return nil
@@ -134,6 +179,26 @@ func parseDecisionRecord(decision workspace.DecisionTable, values string) (works
 	return record, nil
 }
 
+// decideDerivedValues reads the caller's record and evaluates the decision's
+// declared derivations over it. The record's keys are canonical attribute ids,
+// so the caller names the attribute the rules read instead of a local spelling
+// this command would have to guess.
+func decideDerivedValues(loaded workspace.Result, decision workspace.DecisionTable, recordPath string) (map[string]string, []workspace.DerivedInput, error) {
+	raw, err := os.ReadFile(recordPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the record file cannot be read: %w", err)
+	}
+	var attributes map[string]string
+	if err := json.Unmarshal(raw, &attributes); err != nil {
+		return nil, nil, fmt.Errorf("the record file is not one JSON object of canonical attribute id to value: %w", err)
+	}
+	record := workspace.Record{}
+	for attribute, text := range attributes {
+		record[core.CanonicalID(attribute)] = text
+	}
+	return workspace.DeriveInputs(loaded, decision, record)
+}
+
 // decisionValue reads one written value as the input's kind. The spellings are
 // the ones the table's cells use, so a reader does not learn a second notation.
 func decisionValue(input semantic.OperatorInputDeclaration, text string) (workspace.DecisionInputValue, error) {
@@ -205,6 +270,25 @@ type decisionReport struct {
 	// in the order they were decided. They are stated by the table's `after` and
 	// the caller's -feed binding.
 	Predecessors []decisionPredecessorReport `json:"predecessors,omitempty"`
+	// Derived are the truth inputs the mark declares a derivation for, with the
+	// rules the mark names and the value the derivation reached. They are only
+	// present when a record was supplied with -record: that is the path that
+	// reads the record the rules run over.
+	Derived []decisionDerivedReport `json:"derived,omitempty"`
+}
+
+// decisionDerivedReport is one input filled from the table's declared
+// derivations.
+//
+// Rules are the references the mark declares, in written order. They are not
+// the set the evaluation reached: an earlier rule that is not satisfied ends the
+// conjunction, so a later declared rule may not have been read at all. The
+// separate record of which rules were evaluated is #8141's remaining item.
+type decisionDerivedReport struct {
+	Input     string   `json:"input"`
+	Rules     []string `json:"rules"`
+	Value     string   `json:"value,omitempty"`
+	Undecided string   `json:"undecided,omitempty"`
 }
 
 // decisionRowReasonReport is why one row applies or does not.
@@ -231,8 +315,8 @@ type decisionPredecessorReport struct {
 	Offered  bool   `json:"offered"`
 }
 
-func writeDecisionPredecessor(out io.Writer, predecessor workspace.DecisionPredecessorAnswer, format string) (*decisionPredecessorReport, error) {
-	report := &decisionPredecessorReport{
+func makeDecisionPredecessor(predecessor workspace.DecisionPredecessorAnswer) decisionPredecessorReport {
+	return decisionPredecessorReport{
 		Operator: string(predecessor.Operator),
 		Outcome:  string(predecessor.Inference.Outcome),
 		Row:      predecessor.Inference.Row,
@@ -240,35 +324,34 @@ func writeDecisionPredecessor(out io.Writer, predecessor workspace.DecisionPrede
 		Input:    predecessor.Input,
 		Offered:  predecessor.Offered,
 	}
+}
+
+func writeDecisionPredecessor(out io.Writer, predecessor workspace.DecisionPredecessorAnswer, format string) (*decisionPredecessorReport, error) {
+	report := makeDecisionPredecessor(predecessor)
 	if format == "json" {
-		return report, nil
+		return &report, nil
 	}
 	if predecessor.Offered {
 		_, err := fmt.Fprintf(out, "before: %s answered %s (row %d), fed %s\n",
 			predecessor.Operator, predecessor.Inference.Answer, predecessor.Inference.Row, predecessor.Input)
-		return report, err
+		return &report, err
 	}
 	if predecessor.Inference.Outcome == workspace.DecisionMatched {
 		if predecessor.Input != "" {
 			_, err := fmt.Fprintf(out, "before: %s answered %s (row %d), could not feed %s\n",
 				predecessor.Operator, predecessor.Inference.Answer, predecessor.Inference.Row, predecessor.Input)
-			return report, err
+			return &report, err
 		}
 		_, err := fmt.Fprintf(out, "before: %s answered %s (row %d)\n",
 			predecessor.Operator, predecessor.Inference.Answer, predecessor.Inference.Row)
-		return report, err
+		return &report, err
 	}
 	_, err := fmt.Fprintf(out, "before: %s did not answer (%s)\n",
 		predecessor.Operator, predecessor.Inference.Outcome)
-	return report, err
+	return &report, err
 }
 
-func writeDecisionJSONWithPredecessors(
-	out io.Writer,
-	decision workspace.DecisionTable,
-	inference workspace.DecisionInference,
-	predecessors []workspace.DecisionPredecessorAnswer,
-) error {
+func makeDecisionReport(decision workspace.DecisionTable, inference workspace.DecisionInference, predecessors []workspace.DecisionPredecessorAnswer, derived []workspace.DerivedInput) decisionReport {
 	report := decisionReport{
 		Operator:        string(decision.Operator),
 		File:            decision.File,
@@ -282,29 +365,27 @@ func writeDecisionJSONWithPredecessors(
 		AuthorityLimits: decisionAuthorityLimits,
 	}
 	for _, predecessor := range predecessors {
-		entry, err := writeDecisionPredecessor(out, predecessor, "json")
-		if err != nil {
-			return err
-		}
-		report.Predecessors = append(report.Predecessors, *entry)
+		report.Predecessors = append(report.Predecessors, makeDecisionPredecessor(predecessor))
 	}
-	return emitDecideJSON(out, report)
+	for _, input := range derived {
+		report.Derived = append(report.Derived, decisionDerivedReport{
+			Input:     input.Input,
+			Rules:     decisionDerivedRuleNames(input.Rules),
+			Value:     input.Value,
+			Undecided: input.Undecided,
+		})
+	}
+	return report
 }
 
-func writeDecisionJSON(out io.Writer, decision workspace.DecisionTable, inference workspace.DecisionInference) error {
-	report := decisionReport{
-		Operator:        string(decision.Operator),
-		File:            decision.File,
-		Outcome:         string(inference.Outcome),
-		Row:             inference.Row,
-		Answer:          inference.Answer,
-		Rows:            inference.Rows,
-		Missing:         inference.Missing,
-		Unread:          inference.Unread,
-		Reasons:         decideReasonReports(inference.Reasons),
-		AuthorityLimits: decisionAuthorityLimits,
+// decisionDerivedRuleNames writes the declared rule references of one derived
+// input as the canonical names the mark states.
+func decisionDerivedRuleNames(rules []core.CanonicalID) []string {
+	names := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		names = append(names, string(rule))
 	}
-	return emitDecideJSON(out, report)
+	return names
 }
 
 // emitDecideJSON writes one decide report as the v1 response envelope. The
@@ -382,9 +463,10 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	workspacePath := fs.String("workspace", "", "decide: the Workspace to read")
 	operatorID := fs.String("operator", "", "decide: the decision to apply, named by its operator")
 	values := fs.String("values", "", "decide: the record, as name=value pairs separated by commas")
+	recordPath := fs.String("record", "", "decide: a JSON object of one record keyed by canonical attribute id; the table's declared truth inputs are derived from it")
 	feeds := fs.String("feed", "", "decide: how a predecessor's answer reaches an input, as <operator>=<input> pairs separated by commas")
 	recordsPath := fs.String("records", "", "decide: a JSON file of records, each an object of name to value")
-	format := fs.String("format", "text", "decide: text or json")
+	format := fs.String("format", "text", "decide: text, json or markdown")
 	if err := fs.Parse(args); err != nil {
 		return finishDecideCommandLine("decide", jsonRequested, out, 2,
 			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: %w", err)))
@@ -397,9 +479,13 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		return finishDecideCommandLine("decide", jsonRequested, out, 2,
 			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -values and -records state the record twice; write one")))
 	}
-	if *format != "text" && *format != "json" {
+	if *recordPath != "" && *recordsPath != "" {
 		return finishDecideCommandLine("decide", jsonRequested, out, 2,
-			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -format is text or json, not %q", *format)))
+			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -record applies to one record and -records to a file of them; write one")))
+	}
+	if *format != "text" && *format != "json" && *format != "markdown" {
+		return finishDecideCommandLine("decide", jsonRequested, out, 2,
+			decideFailure(resultCodeInvalidArgument, 2, fmt.Errorf("decide: -format is text, json or markdown, not %q", *format)))
 	}
 	// The bindings are parsed once, before either path: the flag means the
 	// same thing whether the caller offers one record or a file of them.
@@ -414,7 +500,7 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		}
 		return 0, nil
 	}
-	if err := runDecideCommand(*workspacePath, *operatorID, *values, bindings, *format, out); err != nil {
+	if err := runDecideCommandWithRecord(*workspacePath, *operatorID, *values, *recordPath, bindings, *format, out); err != nil {
 		return finishDecideCommandLine("decide", jsonRequested, out, 1, err)
 	}
 	return 0, nil
@@ -496,6 +582,12 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	}
 	if format == "json" {
 		if err := writeDecideOrderedBatchJSON(out, decision, ordered); err != nil {
+			return decideFailure(resultCodeDecideFailed, 2, err)
+		}
+		return nil
+	}
+	if format == "markdown" {
+		if err := writeDecideRecordsMarkdown(out, decision, ordered); err != nil {
 			return decideFailure(resultCodeDecideFailed, 2, err)
 		}
 		return nil

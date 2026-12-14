@@ -132,7 +132,7 @@ func TestRunPlanResumesAfterTheRecordedSteps(t *testing.T) {
 	if len(ran) != 2 || ran[0] != "sales.import" {
 		t.Fatalf("the finished step must not run again: %+v", ran)
 	}
-	if len(results) != 3 || results[0].Status != "resolved" {
+	if len(results) != 3 || results[0].Status != "settled" {
 		t.Fatalf("the earlier step must be reported as already finished: %+v", results)
 	}
 	last := journal.records[len(journal.records)-1]
