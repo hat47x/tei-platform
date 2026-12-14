@@ -110,13 +110,13 @@ func TestJournalAppendPreservesTailBoundaries(t *testing.T) {
 		refuse bool
 	}{
 		{"long-single-line", string(prior), false},
-		{"long-final-line", string(prior)+"\n"+string(prior), false},
-		{"whitespace", string(prior)+"\n \t\r", false},
-		{"crlf", string(prior)+"\r\n", false},
-		{"cr-without-lf", string(prior)+"\r", false},
-		{"torn", string(prior)+"\n"+`{"schemaVersion":`, true},
-		{"wrong-schema", string(prior)+"\n"+`{"schemaVersion":"other","runKey":"wrong"}`, true},
-		{"missing-key", string(prior)+"\n"+`{"schemaVersion":"tei.reference.job-workflow.journal/v0"}`, true},
+		{"long-final-line", string(prior) + "\n" + string(prior), false},
+		{"whitespace", string(prior) + "\n \t\r", false},
+		{"crlf", string(prior) + "\r\n", false},
+		{"cr-without-lf", string(prior) + "\r", false},
+		{"torn", string(prior) + "\n" + `{"schemaVersion":`, true},
+		{"wrong-schema", string(prior) + "\n" + `{"schemaVersion":"other","runKey":"wrong"}`, true},
+		{"missing-key", string(prior) + "\n" + `{"schemaVersion":"tei.reference.job-workflow.journal/v0"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := OpenJournal(filepath.Join(t.TempDir(), "journal.jsonl"))
