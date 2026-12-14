@@ -326,6 +326,8 @@ CLI は `-receipts <表名>` で起動時設定を受け取る（`tei collection
 
 `TestTheCLIRunsACollectionSaveThroughTheStudioComposition` に追補の対照を足した。**空集合 vs 非空集合**（両方が集合を動かす場合）は成功1・conflict 1 になり、最終集合は勝者のものだけ。**別親**はロックが親行単位なので両方成功する（過剰な直列化をしていないことの対照）。なお「空集合を空集合で置き換える」場合は digest が動かず、ダイジェストの限界（§11）どおり両者が成功し得る — これは既知の性質であり、履歴/版の要求（ABA）で別に扱う。
 
+同じ対照をアダプタ層の実PostgreSQL独立Expectedとしても固定した（`internal/standardadapter/collection_digest_lock_pg_test.go`、`TEI_CONCURRENT_PG_DSN` ゲート・postgres-suites 配線）: 同一親・同一旧digestの2接続は成功1・conflict 1（#8754）、空集合×1行も成功1・conflict 1・最終集合はどちらか一方（#8754）、**別親×別親は両方 saved・混在なし**（#8779）。空集合置換の生成画面ブラウザ観測は #8776（§「stale digest の観測範囲」）。
+
 ### 16.3 表示Worldと実行Worldの世代一致（#8364 の12/12追補）
 
 Studio の画面入口は**呼出ごとに `workspace.Load`** して操作を導出し、実行サービスは**起動時に合成**した World から動く。同じ root でも Source が変われば両者の World は異なり得るため、旧い合成が新しい操作IDで旧い契約を実行する経路を塞いだ。
@@ -394,8 +396,8 @@ go test ./cmd/tei -run 'TestTheCLIRunsACollectionSaveThroughTheStudioComposition
 
 stale digest の実観測は二つを区別する。
 
-- **生成画面の実ブラウザ観測**（`reference/model-driven-pattern/verification/case19_screen_command_browser_test.go`、`tei-effect-fence-postgres-ci`）: 実Chromium＋実PostgreSQLで、第2のwriterが明細集合を変更した後の送信が宣言された `conflict` を返し、独立第2接続で明細行数とreceiptが変わらないことを観測する。これは生成画面のフォームの観測であり、Studio の renderer ではない。
-- **Studio renderer の実ブラウザ観測（引き続き NOT RUN）**: `cmd/tei-studio/assets/main.js` を実ブラウザで駆動し、snapshot固定・世代破棄・conflict表示をDOMで測る Harness は別途必要。sandbox Node 試験（`digest-snapshot.test.mjs`）はあるが、実ブラウザでの代替とはしない。F3（#8362）の原子化統合後に、Studio renderer 側の実測を追加する。
+- **生成画面の実ブラウザ観測**（`reference/model-driven-pattern/verification/case19_screen_command_browser_test.go`、`tei-effect-fence-postgres-ci`）: 実Chromium＋実PostgreSQLで、第2のwriterが明細集合を変更した後の送信が宣言された `conflict` を返し、独立第2接続で明細行数とreceiptが変わらないことを観測する。**空集合置換**（現在のdigestを述べて空配列を送信）は `committed` を返し、独立readerで明細0行・receipt+1 を観測する（空集合は missing input として拒否されない）。これは生成画面のフォームの観測であり、Studio の renderer ではない。
+- **Studio renderer の実ブラウザ観測**（`tools/reference-studio-digest-dom`、#8772 統合済み）: `cmd/tei-studio/assets/main.js` を実Chromeで駆動し、digestレーンの結果段落が宣言された `conflict` を業務の答えとして表示すること、および digest取得後に親キーを変えた送信は **Host execute を呼ばずに**再取得を促す拒否を表示すること（B5スナップショット固定・execute呼出し0回）を観測する。bridge はスタブであり Host ではなく権限を与えない。実DBを跨ぐ競合・行不変は生成画面側が観測する。実Window受入・Owner意味受理は NOT RUN。
 
 ### 物理scaleをdigestへ持ち込まない（2026-12-14・#8359レビュー追補）
 
