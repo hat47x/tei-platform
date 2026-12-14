@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"tei/internal/reportmedia"
 	"testing"
 )
 
@@ -250,5 +251,48 @@ func TestWritePDFRefusesJapaneseWithoutAFont(t *testing.T) {
 func TestWritePDFNeedsATable(t *testing.T) {
 	if err := WritePDF(filepath.Join(t.TempDir(), "empty.pdf"), "title", nil, false, false, nil); err == nil || !strings.Contains(err.Error(), "at least one") {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+// TestWriteXLSXTemplateFillsOneTable checks the template path through the
+// produced file: the template's header row names the columns and the rows are
+// written under it.
+func TestWriteXLSXTemplateFillsOneTable(t *testing.T) {
+	directory := t.TempDir()
+	templatePath := filepath.Join(directory, "template.xlsx")
+	templateDocument := reportmedia.Document{
+		SchemaVersion: reportmedia.DocumentSchema,
+		Title:         "form",
+		Source:        reportmedia.Source{Application: "test", Pattern: "test", Kind: "test"},
+		Sections: []reportmedia.Section{{Table: &reportmedia.Table{
+			Columns: []string{"region", "amount"},
+		}}},
+	}
+	template, err := reportmedia.XLSX(templateDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(templatePath, template, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	table := &Table{
+		Columns: []Column{{Name: "region", Kind: KindText}, {Name: "amount", Kind: KindNumber}},
+		Rows:    [][]Value{{TextValue("East"), Number(10)}, {TextValue("West"), Number(20)}},
+	}
+	out := filepath.Join(directory, "filled.xlsx")
+	if err := WriteXLSXTemplate(out, "filled", []NamedTable{{Name: "orders", Table: table}}, template, "right"); err != nil {
+		t.Fatal(err)
+	}
+	sheet := exportPart(t, out, "xl/worksheets/sheet1.xml")
+	for _, want := range []string{"East", "West", "10", "20"} {
+		if !strings.Contains(sheet, want) {
+			t.Errorf("filled sheet lacks %q", want)
+		}
+	}
+	if err := WriteXLSXTemplate(out, "filled", []NamedTable{{Name: "a", Table: table}, {Name: "b", Table: table}}, template, "right"); err == nil {
+		t.Fatal("two tables filled one template")
+	}
+	if err := WriteXLSXTemplate(out, "filled", []NamedTable{{Name: "orders", Table: table}}, template, "left"); err == nil {
+		t.Fatal("unknown place was accepted")
 	}
 }

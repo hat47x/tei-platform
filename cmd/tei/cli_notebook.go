@@ -131,22 +131,24 @@ func runNotebookCommand(args []string, out io.Writer, errOut io.Writer) (int, er
 // notebookOptions is the parsed flag set. The zero values keep a trial run
 // silent about files: nothing is written unless the caller names a path.
 type notebookOptions struct {
-	file       *string
-	db         *string
-	title      *string
-	transcript *bool
-	html       *string
-	app        *string
-	ipynb      *string
-	xlsx       *string
-	record     *string
-	promote    *string
-	keepGoing  *bool
-	repl       *bool
-	pdf        *string
-	pdfBook    *bool
-	pdfLand    *bool
-	pdfFont    *string
+	file         *string
+	db           *string
+	title        *string
+	transcript   *bool
+	html         *string
+	app          *string
+	ipynb        *string
+	xlsx         *string
+	xlsxTemplate *string
+	xlsxPlace    *string
+	record       *string
+	promote      *string
+	keepGoing    *bool
+	repl         *bool
+	pdf          *string
+	pdfBook      *bool
+	pdfLand      *bool
+	pdfFont      *string
 }
 
 // notebookEvalFlag is a repeatable -eval. A flag package String would silently
@@ -175,6 +177,8 @@ func notebookFlagSet() (*flag.FlagSet, *notebookOptions, *notebookEvalFlag) {
 	options.promote = fs.String("promote", "", "write a reproducible artifact directory (notebook, report, workbook, manifest)")
 	options.keepGoing = fs.Bool("keep-going", false, "run later cells after a cell fails")
 	options.repl = fs.Bool("repl", false, "after the file/eval cells, read more cells from standard input (a blank line ends a cell)")
+	options.xlsxTemplate = fs.String("xlsx-template", "", "with -xlsx: fill this XLSX template asset with exactly one bound table")
+	options.xlsxPlace = fs.String("xlsx-template-place", "", "with -xlsx-template: right or below; empty means right")
 	options.pdf = fs.String("pdf", "", "write every bound table as one PDF report (no-clobber)")
 	options.pdfBook = fs.Bool("pdf-book", false, "with -pdf: add a title page and table of contents")
 	options.pdfLand = fs.Bool("pdf-landscape", false, "with -pdf: use a landscape page for wide tables")
@@ -478,7 +482,19 @@ func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Wr
 		}
 	}
 	if *options.xlsx != "" {
-		if err := notebook.WriteXLSX(*options.xlsx, run.title, notebookBoundTables(run)); err != nil {
+		tables := notebookBoundTables(run)
+		if *options.xlsxTemplate != "" {
+			template, err := os.ReadFile(*options.xlsxTemplate)
+			if err != nil {
+				fmt.Fprintf(errOut, "notebook: -xlsx-template: %v\n", err)
+				return 2
+			}
+			err = notebook.WriteXLSXTemplate(*options.xlsx, run.title, tables, template, *options.xlsxPlace)
+			if err != nil {
+				fmt.Fprintf(errOut, "notebook: %v\n", err)
+				return 2
+			}
+		} else if err := notebook.WriteXLSX(*options.xlsx, run.title, tables); err != nil {
 			fmt.Fprintf(errOut, "notebook: %v\n", err)
 			return 2
 		}
@@ -541,6 +557,25 @@ func notebookPrecheckArtifacts(options *notebookOptions, run notebookRun, errOut
 	if ok && *options.app != "" && len(notebookBoundTables(run)) == 0 {
 		fmt.Fprintf(errOut, "notebook: -app needs at least one bound table\n")
 		ok = false
+	}
+	if ok && *options.xlsxTemplate == "" && *options.xlsxPlace != "" {
+		fmt.Fprintf(errOut, "notebook: -xlsx-template-place requires -xlsx-template\n")
+		ok = false
+	}
+	if ok && *options.xlsxTemplate != "" {
+		if *options.xlsx == "" {
+			fmt.Fprintf(errOut, "notebook: -xlsx-template requires -xlsx <out.xlsx>\n")
+			ok = false
+		} else if len(notebookBoundTables(run)) != 1 {
+			fmt.Fprintf(errOut, "notebook: -xlsx-template needs exactly one bound table, got %d\n", len(notebookBoundTables(run)))
+			ok = false
+		} else if info, err := os.Stat(*options.xlsxTemplate); err != nil {
+			fmt.Fprintf(errOut, "notebook: -xlsx-template: %v\n", err)
+			ok = false
+		} else if info.IsDir() {
+			fmt.Fprintf(errOut, "notebook: -xlsx-template: %s is a directory\n", *options.xlsxTemplate)
+			ok = false
+		}
 	}
 	if ok && *options.pdf != "" && len(notebookBoundTables(run)) == 0 {
 		fmt.Fprintf(errOut, "notebook: -pdf needs at least one bound table\n")
@@ -1081,6 +1116,7 @@ func notebookHelpText() string {
 	return "usage: tei notebook [-file <notebook.md|.ipynb>] [-eval <cell>]... [-db <path|dsn>]\n" +
 		"\t      [-json] [-html <path>] [-app <path>] [-ipynb <path>] [-xlsx <path>]\n" +
 		"\t      [-pdf <path>] [-pdf-book] [-pdf-landscape] [-pdf-font <ttf>]\n" +
+		"\t      [-xlsx-template <asset>] [-xlsx-template-place right|below]\n" +
 		"\t      [-record <path>] [-promote <dir>] [-repl] [-title <title>] [-keep-going]\n" +
 		"\n" +
 		"A notebook is a Markdown document whose fenced `tei` cells run in order\n" +

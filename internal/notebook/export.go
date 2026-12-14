@@ -22,6 +22,55 @@ type NamedTable struct {
 	Table *Table
 }
 
+// WriteXLSXTemplate fills the caller's XLSX template with exactly one bound
+// table. The template keeps its own form; the fill writes the table under the
+// header row whose cells name the same columns. More than one table is refused
+// because one template row set cannot mean two tables.
+func WriteXLSXTemplate(path, title string, tables []NamedTable, template []byte, place string) error {
+	if strings.TrimSpace(path) == "" {
+		return errExport("XLSX template output path is empty")
+	}
+	if len(template) == 0 {
+		return errExport("XLSX template asset is empty")
+	}
+	if len(tables) != 1 {
+		return errExport("XLSX template fill needs exactly one bound table")
+	}
+	named := tables[0]
+	if named.Table == nil {
+		return errExport("XLSX template table is nil")
+	}
+	if err := named.Table.Validate(); err != nil {
+		return errExport("XLSX template table: " + err.Error())
+	}
+	table := reportmedia.Table{Columns: named.Table.ColumnNames()}
+	for _, row := range named.Table.Rows {
+		cells := make([]reportmedia.Cell, len(row))
+		for i, value := range row {
+			if value.Kind == KindNull {
+				cells[i] = reportmedia.Null()
+				continue
+			}
+			cells[i] = reportmedia.Value(value.String())
+		}
+		table.Rows = append(table.Rows, cells)
+	}
+	fill := reportmedia.XLSXTemplateFill{Table: table}
+	switch place {
+	case "", "right":
+		fill.Place = reportmedia.PlaceRight
+	case "below":
+		fill.Place = reportmedia.PlaceBelow
+	default:
+		return errExport("XLSX template place must be right or below")
+	}
+	bytes, err := reportmedia.XLSXIntoTemplate(fill, template)
+	if err != nil {
+		return errExport(err.Error())
+	}
+	return writeNewFile(path, bytes)
+}
+
 // WritePDF writes the tables as one medium-neutral report using the existing
 // reportmedia PDF renderer. The PDF writer refuses text the built-in faces
 // cannot encode; a caller that needs Japanese supplies a licensed TrueType
