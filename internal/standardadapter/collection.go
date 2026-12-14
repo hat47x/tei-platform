@@ -666,6 +666,30 @@ func parentKeyValue(mapping persistence.Mapping, values map[string]any) (any, er
 	return value, nil
 }
 
+// detailIsSelfReferencing reports whether the detail Data declares a relation
+// whose target is the same Data. Such a table can carry an immediate foreign
+// key from one row to another row of ITSELF, so the order rows are written and
+// removed in is part of the outcome: a statement that writes several rows
+// together can make a reference to a later row, or a cycle, behave differently
+// from the row-by-row path. The batched write is therefore not used for these
+// detail sets, and is kept for the shapes whose result, refusal and rollback
+// the row-by-row path already fixed (#8796 の実DB対照).
+func detailIsSelfReferencing(world ir.World, detail persistence.Mapping) bool {
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID != detail.ID {
+				continue
+			}
+			for _, relation := range data.Relations {
+				if relation.Target == detail.ID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // rowLockingDialect is the optional dialect capability the collection adapter
 // uses to lock a parent row: a SELECT that takes the row lock and a statement
 // that is valid for that provider's placeholder style. A dialect without this
@@ -860,6 +884,12 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(detail.PrimaryKey[0])}
 	}
 
+	// A self-referencing detail Data keeps the row-by-row path: only the
+	// statements whose outcome the row-by-row path already fixed are batched.
+	maxBatchRows := 0
+	if detailIsSelfReferencing(c.World, detail) {
+		maxBatchRows = 1
+	}
 	seen := map[string]bool{}
 	// An immediate foreign key may refer to an earlier row of this same
 	// replacement. Only consecutive inserts with the same columns may share
@@ -869,7 +899,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 		if len(newRows) == 0 {
 			return nil
 		}
-		err := c.insertDetailRun(ctx, tx, detail.Table, newRows)
+		err := c.insertDetailRun(ctx, tx, detail.Table, newRows, maxBatchRows)
 		newRows = nil
 		return err
 	}
@@ -1039,6 +1069,9 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	if err != nil {
 		return err
 	}
+	if maxBatchRows > 0 && size > maxBatchRows {
+		size = maxBatchRows
+	}
 	slices.Sort(absent)
 	for keys := range slices.Chunk(absent, size) {
 		bound := make([]any, 0, len(keys)+1)
@@ -1073,12 +1106,15 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 }
 
 // insertDetailRun writes a nonempty run of consecutive rows with the same columns.
-func (c *CollectionAdapter) insertDetailRun(ctx context.Context, tx *sql.Tx, table string, rows []newRowInsert) error {
+func (c *CollectionAdapter) insertDetailRun(ctx context.Context, tx *sql.Tx, table string, rows []newRowInsert, maxBatchRows int) error {
 	columns := rows[0].columns
 	// Every row binds its declared columns, including the parent.
 	size, err := collectionBatchSize(c.Dialect, len(rows[0].args), 0)
 	if err != nil {
 		return err
+	}
+	if maxBatchRows > 0 && size > maxBatchRows {
+		size = maxBatchRows
 	}
 	for group := range slices.Chunk(rows, size) {
 		if len(group) == 1 {
