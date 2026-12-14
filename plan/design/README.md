@@ -424,6 +424,7 @@ S1 realistic intent / candidate frontier
 | [`NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md`](NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md) | ノードベース編集を配置の編集と意味の提案に型で分け、配置は受理を要さず意味の変更は提案に留めて sourceWrites を空にする編集セッション（stale 判定・原子的適用・配置のみの Undo）。Go 参照実装と単体試験のみで、画面・Source 書込み・受理接続は未実施。 |
 | [`GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md`](GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md) | `tei graph` として、図法への投影と任意の配置を読み取り専用のCLI面に出す。図法ごとの Loss を返し、未知の図法は読み込み前の引数エラーにする。実参照Workspaceでの実測つき、Studio・書込み・受理は未接続。 |
 | [`DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md) | P0-4 DSL Surfaceの受入境界と`tei dsl`のCLI掲載・終了コード・シェル境界の判断材料（採用・受理・Owner判断ではない）。reference `tei-dsl-surface` の実測と未決D1〜D4を記録する。 |
+| [`DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md`](DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md) | P0-4 DSL Surfaceの継続ゴール: 少数の概念で複数の要求族を表す統合fixtureと手書きExpected、残る受入条件とP0-2統合（`tei dsl`の台帳・終了コード・シェル境界）への引渡しを記録する |
 | [`HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md`](HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md) | （追記） |
 
 判定段階の前に確定していない領域について、先回りして設計文書は作りません。
