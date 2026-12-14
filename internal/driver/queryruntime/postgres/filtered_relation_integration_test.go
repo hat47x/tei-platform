@@ -40,7 +40,7 @@ func TestFilteredSortedPagedRelationQueryPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot initialize PostgreSQL driver")
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
 	var dbName string
 	if err := db.QueryRowContext(ctx, "SELECT current_database()").Scan(&dbName); err != nil ||
@@ -57,7 +57,9 @@ func TestFilteredSortedPagedRelationQueryPostgresIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_, _ = db.ExecContext(cleanupCtx, "DROP TABLE IF EXISTS public.filter_orders, public.filter_customers")
+		if _, err := db.ExecContext(cleanupCtx, "DROP TABLE IF EXISTS public.filter_orders, public.filter_customers"); err != nil {
+			t.Errorf("cleanup fixture: %v", err)
+		}
 	})
 	for _, entry := range [][3]string{
 		{"O1", "C1", "active"}, {"O2", "C1", "active"}, {"O3", "C2", "inactive"},
@@ -146,6 +148,10 @@ func TestFilteredSortedPagedRelationQueryPostgresIntegration(t *testing.T) {
 		t.Fatalf("expected 2 rows for page size 2, got %d", len(execution.Raw.Rows))
 	}
 
+	if len(execution.Raw.Columns) != 2 || execution.Raw.Columns[0] != "order_id" || execution.Raw.Columns[1] != "name" {
+		t.Fatalf("columns=%v, want [order_id name]", execution.Raw.Columns)
+	}
+
 	// The same statement written explicitly: four active orders, newest first,
 	// offset one, two rows.
 	rows, err := db.QueryContext(ctx, `
@@ -160,35 +166,49 @@ func TestFilteredSortedPagedRelationQueryPostgresIntegration(t *testing.T) {
 		t.Fatalf("explicit query error: %v", err)
 	}
 	defer rows.Close()
-	var expected []string
+	var expected [][2]string
 	for rows.Next() {
 		var id, name sql.NullString
 		if err := rows.Scan(&id, &name); err != nil {
 			t.Fatalf("scan explicit row: %v", err)
 		}
-		expected = append(expected, id.String)
+		if !id.Valid || !name.Valid {
+			t.Fatalf("unexpected NULL in explicit fixture: id=%v name=%v", id, name)
+		}
+		expected = append(expected, [2]string{id.String, name.String})
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("explicit rows: %v", err)
 	}
 
-	got := make([]string, 0, len(execution.Raw.Rows))
+	// Independent fixture expectation: O5 is skipped, then O4/Bob and O2/Alice.
+	want := [][2]string{{"O4", "Bob"}, {"O2", "Alice"}}
+	if len(expected) != len(want) {
+		t.Fatalf("explicit SQL returned %v, fixture expects %v", expected, want)
+	}
+	for i := range want {
+		if expected[i] != want[i] {
+			t.Fatalf("explicit SQL row %d = %v, fixture expects %v", i, expected[i], want[i])
+		}
+	}
+	got := make([][2]string, 0, len(execution.Raw.Rows))
 	for _, row := range execution.Raw.Rows {
 		if len(row) != 2 {
 			t.Fatalf("row has %d columns, want 2", len(row))
 		}
-		value, ok := row[0].(string)
-		if !ok {
-			t.Fatalf("order id is not a string: %v", row[0])
+		id, idOK := row[0].(string)
+		name, nameOK := row[1].(string)
+		if !idOK || !nameOK {
+			t.Fatalf("expected two string values, got %v", row)
 		}
-		got = append(got, value)
+		got = append(got, [2]string{id, name})
 	}
 	if len(got) != len(expected) {
 		t.Fatalf("query rows %v, explicit rows %v", got, expected)
 	}
 	for i := range expected {
 		if got[i] != expected[i] {
-			t.Fatalf("row %d: query %q, explicit %q (all: %v vs %v)", i, got[i], expected[i], got, expected)
+			t.Fatalf("row %d: query %v, explicit %v (all: %v vs %v)", i, got[i], expected[i], got, expected)
 		}
 	}
 }
