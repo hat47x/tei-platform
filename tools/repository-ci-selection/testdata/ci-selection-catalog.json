@@ -1126,10 +1126,11 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestBatchedRelationQueryPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$",
+      "pattern": "^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestBatchedRelationQueryPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$",
       "tests": [
         "TestBatchedRelationQueryPostgresIntegration",
         "TestCompositeKeyRelationQueryPostgresIntegration",
+        "TestDatabaseFunctionCallPostgresIntegration",
         "TestFilteredSortedPagedRelationQueryPostgresIntegration",
         "TestManyToManyRelationQueryPostgresIntegration",
         "TestRelationQueryPostgresIntegration",

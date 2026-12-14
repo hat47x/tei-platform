@@ -182,7 +182,7 @@ func (e Executor) ExecuteRelationQuery(
 func (e Executor) executeBatchedRelationQuery(ctx context.Context, resolved query.ResolvedRelationQuery, sql string, args ...any) (driver.RelationQueryResult, error) {
 	batchSize := resolved.Query.BatchSize
 	offset := 0
-	var allRows [][]any
+	allRows := make([][]any, 0)
 	// A nil slice, not an empty one: the first batch decides the column names,
 	// and an empty (non-nil) slice would silently keep them unset.
 	var allColumns []string
@@ -193,11 +193,11 @@ func (e Executor) executeBatchedRelationQuery(ctx context.Context, resolved quer
 		if err != nil {
 			return driver.RelationQueryResult{}, err
 		}
-		if len(batchResult.Raw.Rows) == 0 {
-			break
-		}
 		if allColumns == nil {
 			allColumns = batchResult.Raw.Columns
+		}
+		if len(batchResult.Raw.Rows) == 0 {
+			break
 		}
 		allRows = append(allRows, batchResult.Raw.Rows...)
 		offset += batchSize
