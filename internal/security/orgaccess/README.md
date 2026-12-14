@@ -53,7 +53,7 @@ Grantを発行しない。`DecideApproval` は候補・本人不可・職務分�
 | 期間が逆転しない・作成時点で既に期限切れでない | `ErrDelegationPeriod` |
 | 同じ委任者・代理人・役割の現在有効な委任が一つだけ | `ErrDelegationDuplicate` |
 | 委任者は同じ役割の代理人でない（再委任なし、深さ0） | `ErrDelegationChain` |
-| 委任者→代理人の追加が既存の委任グラフを循環させない | `ErrDelegationCycle` |
+| 委任者→代理人の追加が既存の委任グラフを循環させない（新しい委任の期間と**重なる**既存委任を対象。asOf時点で未来の委任も含む） | `ErrDelegationCycle` |
 | 金額上限は非負（`nil`は上限なし） | `ErrDelegationInput` |
 | 取り消しは現在の委任と委任者・代理人・Actionが一致する | `ErrDelegationNotFound` |
 
