@@ -146,7 +146,7 @@ Membershipは持たない。このスライスは**PersonとMembershipの対応�
 消さない。`ActiveDelegations`は現在有効な代理だけを返す。
 
 - 再委任なし（深さ0）。委任者が同じ役割の代理人であるとき`ErrDelegationChain`。
-- 循環は`ErrDelegationCycle`。2ノード・3ノードの循環を試験で固定する。
+- 循環は`ErrDelegationCycle`。2ノード・3ノードの循環を試験で固定する。**新しい委任の期間と重なる既存委任**を対象にし、asOf時点で未来の委任も含める（未来の委任が後で循環を閉じる経路を残さない）。
 - 期間は**閉区間** `[From, To]`。既存の受注支援のDG-08と同じ。
 - Scope（Case/Tenant）は記録だけ。空は制限なし。所属からTenantを推測しない。
 - 取消しのActor/Basisは必須だが、取り消す現在の権限は検証しない。Hostの現在Authorityが
@@ -321,6 +321,30 @@ RLS・ビュー等の不可視行、欠損参照、別接続による読取り�
 `TestLoaderReadsTheOrganizationDatasetFromRealPostgres`の**各3回PASS**を要求し、
 SKIP・FAILを拒否する。**このHEADでのCI実行はNOT RUN**（ローカルの使い捨てDBのPASSだけを
 証拠にする）。
+
+### 9.4 案件固有モデルとのバインディング（2026-12-14）
+
+`tools/reference-order-assist-provider-offline/orgaccess_binding.go` は、既存の受注支援の
+`approval_case` / `credit_step` / `delegation` / 承認policyの値を、`orgaccess`の
+Person・組織role・Datasetへ写す参照Adapterである。
+
+| 入力（既存案件モデル） | 写像 | 未対応時の扱い |
+| --- | --- | --- |
+| `oapo.approval_case.case_id` / `quote_digest` / `tenant` / `policy_version` | `orgaccess.Case`の同名列 | 欠落は実行エラー |
+| `oapo.credit_step.amount_minor` | `Case.AmountMinor` | — |
+| `oapo.approval_case.applicant`（principal） | 配備の`PersonByPrincipal`でPersonへ | 未対応は**拒否ではなく実行エラー** |
+| policyの現在stage role | `OrgRoleByPolicyRole`で組織roleへ | 未対応は実行エラー |
+| caseの処理組織 | `HandlingUnitByCase`でOrgUnitへ | 未対応は実行エラー |
+| `oapo.delegation`の現在行 | `DelegationRecord`→`orgaccess.Delegation`（日付は閉区間の業務日） | principal/role未対応は実行エラー |
+
+`TestOrgAccessBindingMapsTheExistingApprovalModel` は、実在の
+`testdata/approval-policy-v1.json`（`discount-approval/v1`、stage `S1-manager` role `manager`）と
+合成Datasetを使い、role承認・代理承認（`onBehalfOf`付き）・本人不可・未対応マッピングの
+実行エラーを固定した。**PASS**（0.30s）。
+
+**この実行が確かめないこと**: 実`oapo`表からの読み取り、`oapo.approval_action`の現在の
+承認履歴・職務分掌（`Stage.Exclude`はstage IDの宣言で未接続）、承認の実行、Effect/Receipt。
+principalとPersonの対応は配備が決める。**NOT RUN**。
 
 ## 10. NOT RUN / NOT ACCEPTED
 

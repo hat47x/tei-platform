@@ -83,9 +83,7 @@ semantic/
 tei project-index -workspace <work-dir>
 tei project-index -workspace <work-dir> -format text
 ```
-
 `-format text` は、端末でそのまま読める入口の一覧です。
-
 ```text
 設計資産: 3 フィーチャ (indexed)
 根: design
@@ -109,6 +107,38 @@ tei project-index -workspace <work-dir> -format text
 JSON の `result.startHere` が、根から子への読み順です。各要素の `summary` を読み、自分の課題に合う最初の単位で止まり、`file` の索引と `entries` の文書を開きます。
 
 `result.features` は単位ごとの所有ファイルと子、`result.references` は依存（`declared` は索引の行、`observed` はこの Load の Source Index）、`result.findings` は直すべき点、`result.coverage` は所有の被覆です。`mode` が `unindexed` のときは、索引がまだ無いだけです。
+
+## 一つの単位を追う
+
+```text
+tei project-index -workspace <work-dir> -trace sales
+tei project-index -workspace <work-dir> -trace sales -format text
+```
+
+`-trace` は、feature ID が指す一つの単位について、根からその単位までの階層、下位単位、最初に読む文書、所有ファイル、`requires`、入ってくる参照と出ていく参照、`startHere` での読み順、読取り経路の索引に付いた findings と索引全体のエラーを返します。重複IDの後続定義など、経路外のエラーも隠しません。エラーの所在は `path` で区別し、すべてが選択したフィーチャの指摘という意味ではありません。全体の木を読まずに「この単位はどこにあり、何を読み、誰が読むか」を確かめる入口です。
+
+```text
+フィーチャ: sales (販売)
+読み順: 3 番目
+索引: semantic/sales/index.tei.md
+
+階層:
+[design] 設計資産 (深さ0, root)
+  └ [sales] 販売 (深さ1, directory)
+
+最初に読む:
+  semantic/sales/order.tei.md
+
+参照:
+  -> customer.customer (subject) 宣言・観測
+    根拠: semantic/sales/capability.tei:5
+```
+
+- `-trace` を省略すると全体を表示します。明示的な空文字は終了コード2で拒否します。
+- 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
+- `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
+- `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。所有する意味IDへの `kind: subject` の参照を逆引きした全利用者一覧ではありません。`outgoing` はそのフィーチャを始点とする既存の辺です。
+- 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
 
