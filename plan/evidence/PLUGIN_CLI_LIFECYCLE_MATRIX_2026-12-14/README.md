@@ -1,6 +1,7 @@
 # プラグインCLI六操作の実測と、共通基盤の未成立箇所（2026-12-14）
 
-- **HEAD**: `1a661e9599d7539d5da72cc9379d066d6b62e46a`（origin/main、PR #8762 の merge）
+- **HEAD**: `1a661e9599d7539d5da72cc9379d066d6b62e46a`（origin/main、PR #8762 の merge。実測時点）
+- **引渡し**: [Issue #8783](https://github.com/hat47x/tei-platform/issues/8783)・[Draft PR #8784](https://github.com/hat47x/tei-platform/pull/8784)（branch `feat/p0-3-plugin-cli-matrix`）
 - **実行物**: この HEAD から `go build ./cmd/tei` で作った実バイナリ（Windows/amd64）
 - **入力**: `reference/workspace`（変更していない。読取り専用のコマンドだけを走らせた）
 - **性質**: **実測**。合成試験ではなく、実バイナリの stdout をそのまま JSON として保存した。
