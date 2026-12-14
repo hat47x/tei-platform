@@ -164,6 +164,12 @@ limitは全行で同一でなければならない。これらも**Reference内�
 （製品の完全性条件を勝手に緩めない）。`confirms on some rows` は逆に、部分読み取りの
 witnessでsatisfiedを確定できる。
 
+**coverage語彙の境界**: 本Referenceの行集合coverageは`complete`／`partial`のみ。
+製品の第3の名`unestablished`（#8748。realization/mappingの欠落・重複で読取範囲そのものが
+確立しない資格）は行集合のcoverageではなく、本Referenceは名指さない。`unestablished`を
+行集合coverageとして渡すと`E_ROWS_COVERAGE`で拒否する
+（`TestReferenceCoverageVocabularyBoundary`が製品定数と照合して固定）。
+
 ## 表層（同じCarrierの三つの綴り）
 
 ```
