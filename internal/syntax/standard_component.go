@@ -330,11 +330,18 @@ func (p *Parser) ParseStandardBinding() (standardcomponent.Binding, error) {
 		return out, p.errAt(componentTok, err.Error())
 	}
 	out.Component = component
-	version, err := p.parseDeclaredVersion("component version")
+	t, err := p.peek()
 	if err != nil {
 		return out, err
 	}
-	out.Version = version
+	// An omitted binding version is resolved only against a single catalogue version.
+	if t.Kind != TokenLBrace {
+		version, err := p.parseDeclaredVersion("component version")
+		if err != nil {
+			return out, err
+		}
+		out.Version = version
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return out, err
 	}

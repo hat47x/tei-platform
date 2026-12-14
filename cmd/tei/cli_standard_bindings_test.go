@@ -145,3 +145,43 @@ func TestStandardBindingsCommandRequiresBothJsonFilesOrNeither(t *testing.T) {
 		t.Fatal("one JSON file must be refused")
 	}
 }
+
+func TestStandardBindingsCommandResolvesAnOmittedSingleVersion(t *testing.T) {
+	workspacePath, componentsPath, bindingsPath := standardBindingFixturePaths(t)
+	content, err := os.ReadFile(bindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bindings []map[string]json.RawMessage
+	if err := json.Unmarshal(content, &bindings); err != nil {
+		t.Fatal(err)
+	}
+	for _, binding := range bindings {
+		delete(binding, "version")
+	}
+	raw, err := json.Marshal(bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bindings.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, true, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("exit=%d err=%v report=%s", code, err, out.String())
+	}
+	var report standardcomponent.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Applications) != 4 || len(report.Diagnostics) != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	for _, app := range report.Applications {
+		if app.Status != standardcomponent.StatusResolved || app.ComponentVersion != "1.0.0" {
+			t.Fatalf("unexpected binding result: %+v", app)
+		}
+	}
+}

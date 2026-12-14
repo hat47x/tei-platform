@@ -780,6 +780,19 @@ func TestMultipleComponentVersionsAreSelectedByTheBindingVersion(t *testing.T) {
 	}
 }
 
+func TestBindingWithoutAVersionResolvesTheOnlyVersion(t *testing.T) {
+	binding := resolvedBindings()[0]
+	binding.Version = ""
+	report, err := standardcomponent.Resolve(bindingWorld(), components(), []standardcomponent.Binding{binding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Applications) != 1 || report.Applications[0].Status != standardcomponent.StatusResolved ||
+		report.Applications[0].ComponentVersion != "1.0.0" || len(report.Diagnostics) != 0 {
+		t.Fatalf("a single version must resolve without a diagnostic: %+v", report)
+	}
+}
+
 func TestBindingWithoutAVersionIsRefusedWhenSeveralVersionsExist(t *testing.T) {
 	componentsList := components()
 	newer := componentsList[0]

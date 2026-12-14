@@ -154,3 +154,18 @@ func TestStandardBindingRejectsRepeatedApplication(t *testing.T) {
 		})
 	}
 }
+
+func TestParseStandardBindingAllowsAnOmittedVersion(t *testing.T) {
+	binding, err := syntax.NewParser(`bind standard-component tei.std.login {
+    application portal
+    item principal.principalId -> auth.principal.principal_id
+}`).ParseStandardBinding()
+	if err != nil || binding.Version != "" || binding.Application != "portal" || len(binding.Items) != 1 {
+		t.Fatalf("unversioned binding = %+v, err=%v", binding, err)
+	}
+	if _, err := syntax.NewParser(`bind standard-component tei.std.login v1.0 {
+    application portal
+}`).ParseStandardBinding(); err == nil {
+		t.Fatal("a malformed explicit version was accepted")
+	}
+}
