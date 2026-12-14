@@ -446,17 +446,18 @@ plugin-plan-recheck, plugin-revocation-list, plugin-trust-directory, project-ind
 - [記録された再現コマンドの再実行](repro-check.md) — 子エージェントが、`measure-install` と `measure-composition` に書かれた**再現コマンド15件を独立に再実行**した。**15件すべて「一致」・不一致0・実行できなかった0。** 唯一の差は記録時HEAD `d19cbcde4f` に対し実行時 `d62d7ca8db` で、記載の結果はそのまま成立した。**私はうち2件（candidate-set の `environment:""`・要件1件・候補 `tei.memo.store`、closure の `complete:true`・`direct:0`・`nodes:0`）を自分で実測して一致を確認した。**
 - [合成（composition）経路の実測](measure-composition.md) — 子エージェントが作成。`plugin-candidate-set` は**呼び手が名指した能力だけ**を返し（`environment:""` で環境要件を自動列挙しない）、closure は**パッケージ自身の宣言した依存**だけを辿る（memo.store は依存0なので `complete:true` は「環境が満たされた」ではない）。`plugin-resolve` の結果は `environment`・`plugins`・`capabilities` の3キーで **`resolver` も `notEstablished` も持たない**（私は実測で確認）。bundle と environment 宣言が合成を表す。**私は `plugin-resolve` のキーと `candidate-set` の無旗時の既定（`requirements:0`・`environment:""`）を実測で確認した。**
 
-## 8.2 新しい実装: `plugin-dependency-closure` / `plugin-dependency-coupling` の `-plugin`（宣言済みプラグインの依存）
+## 8.2 新しい実装: `plugin-dependency-closure` / `plugin-dependency-coupling` / `plugin-candidate-set` の `-plugin`
 
-**同じギャップが2コマンドにあったため、両方に同じ形で `-plugin` を足した。**
+**同じギャップが3コマンドにあったため、3つとも同じ形で `-plugin` を足した。**
 
-**G2（パッケージのバイト列を持たない宣言済みプラグインについて閉包を読めない）を解消した。** 設計判断と実装は私が行った。
+**G2（パッケージのバイト列を持たない宣言済みプラグインについて依存を読めない）を解消した。** 設計判断と実装は私が行った。
 
 - 設計: 閉包の walker `plugin.ResolveDependencyClosure(root Definition, catalog Catalog)` は**元々 Definition と Catalog だけで動く**。CLI入口だけが SB-1 バイト列を要求していた。そこで `-plugin <canonical id>` を足し、Workspace が既に持つ宣言を引いて**同じ walker・同じ workspace catalog**へ渡す。**第二の解決器でも第二の版選択規則でもない**（追加は lookup 1つ）。
 - 実装: `cmd/tei/cli_plugin_dependency_closure.go`、`findDeclaredPlugin`、`source`（`package-bytes`/`declared-plugin`）と `declaredPlugin`（id・version・fingerprint）を報告に追加。`package` はポインタにして宣言モードでは出さない。`cli_command_decl.go`・`cli_flag_contract.go`・`main.go` の3面を更新。
 - 拒否: 両方指定・どちらも無し・**Workspace が宣言していないID**は `INVALID_ARGUMENT`・exit 2。宣言していないIDに空の閉包を返すと「依存が無い」と読めるため。
 - 試験: [`cli_plugin_dependency_closure_declared_test.go`](../../../cmd/tei/cli_plugin_dependency_closure_declared_test.go) が、**依存を1つ宣言する fixture** で `direct >= 1` と provider ノード到達を要求する（walk が実際に起きたことを確かめる）。パッケージモードの非回帰も同時に固定。
 - 実測: `reference/workspace` の `tei.migration.atlas` で `source=declared-plugin`・fingerprint `a39b77d70f4b…`・`complete:true`。パッケージモードは従来どおり `source=package-bytes`・`verified:true`。
+- **3つ目（`plugin-candidate-set`）**: `plugin.ResolveCandidates(definition, catalog, capabilityRequirement)` も `Definition` と `Catalog` だけで動くため、同じ形で `-plugin` を足した。**結果形は既存の鍵をそのまま保ち、`source` を足しただけ**（`plugin.CandidateSet` を埋め込んだ構造体を返す。Go の `encoding/json` は埋め込みを平坦化する）。**私は両モードのトップ鍵を実測した**: package モード `schemaVersion`・`environment`・`requirements`・`ambiguousRequirements`・`missingRequirements`・`notEstablished`・`source`・`package`／宣言モード 同 `source`・`declaredPlugin`（`package` 無し）。**既存の読み手は壊れない**。
 
 ### 8.3 `-world` 経路の実測
 
