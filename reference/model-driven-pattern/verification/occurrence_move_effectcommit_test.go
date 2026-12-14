@@ -43,7 +43,8 @@ CREATE TABLE tei_mdp_occurrence_move_6091.authority (
     (bound_operation IS NULL AND bound_edge IS NULL AND bound_from IS NULL
       AND bound_to IS NULL AND bound_version IS NULL)
     OR (bound_operation IS NOT NULL AND bound_edge IS NOT NULL AND bound_from IS NOT NULL
-      AND bound_to IS NOT NULL AND bound_version > 0 AND bound_from <> bound_to
+      AND bound_to IS NOT NULL AND bound_version IS NOT NULL AND bound_version > 0
+      AND bound_from <> bound_to
       AND resource <> 'school.edge.move')));
 CREATE UNIQUE INDEX authority_bound_resource ON tei_mdp_occurrence_move_6091.authority
   (application, resource) WHERE bound_operation IS NOT NULL;
@@ -199,6 +200,14 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 	})
 	if _, err := pool.Exec(ctx, occurrenceMoveDDL); err != nil {
 		t.Fatal(err)
+	}
+	// SQL CHECK also accepts UNKNOWN; a partially bound permit must be rejected.
+	_, err = pool.Exec(ctx, `INSERT INTO tei_mdp_occurrence_move_6091.authority VALUES
+		('roster','school.edge.move','scoped-editor','execute','fixture-6091-incomplete-permit','mdp-authority',1,1,1,TRUE,
+		 'permit/incomplete','E-2','P-A','P-B',NULL)`)
+	var bindingErr *pgconn.PgError
+	if !errors.As(err, &bindingErr) || bindingErr.Code != "23514" || bindingErr.ConstraintName != "authority_binding_complete" {
+		t.Fatalf("incomplete permit: got %v, want authority_binding_complete check violation", err)
 	}
 	reader := independentReader(t, dsn)
 	provider, err := effectpostgres.NewWithTrustedOwnerRoutine(pool, occurrenceMoveSchema)
