@@ -130,6 +130,16 @@ CLIは`-file`／`-workspace`のどちらかで明示的に選ぶ。
 
 Bは「Referenceをruntimeにする」変更であり、#6105/#1251の合意なしに行わない。
 
+**現在の境界固定（D2-A）**: `TestProductLoaderDoesNotReadDSLFiles`が`.dsl`だけのWorkspaceを
+製品Loaderが読まないことを固定し、`TestDSLHeadsAreNotProductTopLevelDeclarations`がDSL頭
+（macro/map/implement）が製品parser表に無いことを固定する。Bへ進む場合の受入試験は次を
+独立Expectedとして要する（未実装・NOT RUN）:
+1. manifestの`authoring_language`選択で`.dsl`が選ばれ、exact pinで版が固定される。
+2. Parser Provider経由で`.dsl`が読まれ、Source Indexにbyte spanで登録される。
+3. 意味受理（validate）が`.dsl`由来の候補を通し、native/authoring射影と同じData/Ruleになる。
+4. 実Workspaceでの`.dsl`読取がCIで毎回走る（必須PASS名指し）。
+これらが揃うまで`.dsl`は観測路の候補生成に留まる。
+
 ## D3. row-scope規則の`per <relation>`運搬
 
 現状: 製品`semantic.Validation`は`per` scopeを運ばない（観測）。`LoadWorkspace`は
@@ -154,6 +164,13 @@ immutable/roleは拒否、Relationはnative `data`宣言のみ。
   immutable/roleを追加し、**製品`ParseDataTable`と製品Loaderの双方**で同じDataへ
   loweringされることを独立Expectedで確認する。片側だけの拡張はしない。
 - Relation tableの製品Parserは観測できていないため、追加しない。
+
+**現在の境界固定（D4）**: `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`が
+表→data形式→製品Loaderの同値を固定し、`TestAttributeUnknownModifierIsRefused`が未知修飾の
+拒否を、`TestDataTableWithoutRequiredColumn`が必須列欠落の拒否を固定する。拡張する場合の
+受入条件（未実装・NOT RUN）: 属性修飾（description/display/value/max-length/immutable/role）を
+`data`形式側へ追加し、**製品`ParseDataTable`と製品Loaderの双方**が同じDataへloweringすることを
+独立Expectedで確認する（片側だけの拡張はしない）。Relation tableは製品Parserの観測が前提。
 
 ## 何を主張しないか
 
