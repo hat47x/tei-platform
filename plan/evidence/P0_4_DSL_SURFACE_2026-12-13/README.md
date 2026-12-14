@@ -739,6 +739,27 @@ drift guardの分類ロジックを`vocabularyProblems`へ切り出し、**実re
 
 - 正例（`TestProjectedOneConceptWorkspaceValidates`）と負例（本テスト）が対で、受理経路が生きていることを示す。
 - 同様の演習は語彙ドリフト（§2.27）と記録ガード（§2.28）にもある。
+
+### 2.30 境界観測とMusubi G-1（2026-12-15 実測）
+
+**製品射影可能性の境界（観測）**: `ProjectabilityBoundaries`は、参照が受理し製品が拒否する宣言を列挙する
+（意味は変えない読み取り専用の観測）。
+
+- `fixtures/sales.partial.dsl` → `E_PRODUCT_RULE_ROW_FLAG`（`refutes on some rows`だが全行読み入力なし）。
+- `fixtures/aggregates.demo.dsl` → `E_PRODUCT_NAMESPACE`（`tei.*`operator宣言がsource namespace外）。
+- `fixtures/concepts.demo.dsl` → **0件**。
+- Shell`:check-projectability`（`sales.partial`）→ `product boundary E_PRODUCT_RULE_ROW_FLAG: …`を出力し`ShellFalse`。
+  固定: `TestProjectabilityBoundariesAreReported`・`TestCleanSourceHasNoProjectabilityBoundary`・
+  `TestShellReportsProjectabilityBoundary`。
+
+**Musubi G-1（暗黙null除外 vs 明示Policy）**: `fixtures/musubi.example.dsl`＋`rows.musubi.json`＋
+`expected.musubi.json`が、同じnull行を含む1 Relationで次を対比する。
+
+- `sum_at_most`（`absent as zero`）: 3+5+0=8 ≤ 8 → **satisfied / rows-hold / complete**。
+- `mean_at_most`（写像なし）: **undecided / value-absent-at-row-3 / partial**（nullを勝手に除外しない）。
+- `distinct_at_most`・`every-non-empty` も同時に成立。
+  固定: `TestMusubiExampleFromFixtures`・`TestMusubiNullExclusionRequiresExplicitPolicy`。
+なおMusubi側仕様はAUTHOR-REPORTED（比較材料）であり、独立検証ではない。
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
