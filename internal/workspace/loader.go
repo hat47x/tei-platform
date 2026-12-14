@@ -96,6 +96,10 @@ type Result struct {
 	// of the World: a display text is not a business rule, and a translation
 	// change must not read as a model change.
 	MessageTables []MessageTable
+	// FeatureIndexes are the feature indexes of the Workspace, in source order.
+	// They are not part of the World: an index names design units and their
+	// reading order; it defines no meaning.
+	FeatureIndexes []FeatureIndex
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.

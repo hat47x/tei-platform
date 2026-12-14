@@ -98,6 +98,7 @@ func commandCatalog() cliCommandCatalog {
 		modelDocumentDraftCommandDecl.record(),
 		modelDocumentReconcileCommandDecl.record(),
 		workspaceFilesCommandDecl.record(),
+		projectIndexCommandDecl.record(),
 		recipesCommandDecl.record(),
 		settingsSheetsCommandDecl.record(),
 		messagesCommandDecl.record(),

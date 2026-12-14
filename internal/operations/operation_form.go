@@ -314,28 +314,30 @@ func controlFor(typeRef core.CanonicalID, declared map[core.CanonicalID]semantic
 	}
 }
 
-// attributeLabelsAndValues reads the display labels and the declared value
-// vocabulary once per World.
+// attributeLabelsAndValues reads the display labels and the value vocabulary each
+// declared type allows. The vocabulary is read through semantic.EffectiveTypeValues,
+// so an alias without its own values shows the vocabulary it inherits instead of
+// looking like a type with no allowed values.
 func attributeLabelsAndValues(world ir.World) (map[core.CanonicalID]string, map[core.CanonicalID][]string, map[core.CanonicalID]core.CanonicalID) {
 	labels := map[core.CanonicalID]string{}
 	values := map[core.CanonicalID][]string{}
-	types := map[core.CanonicalID]core.CanonicalID{}
+	attributeTypes := map[core.CanonicalID]core.CanonicalID{}
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
 			labels[data.ID] = labelForData(data)
 			for _, attribute := range data.Attributes {
 				labels[attribute.ID] = labelOf(attribute)
-				types[attribute.ID] = attribute.TypeRef
+				attributeTypes[attribute.ID] = attribute.TypeRef
 			}
-		}
-		for _, typeDef := range namespace.Types {
-			if len(typeDef.Values) == 0 {
-				continue
-			}
-			values[typeDef.ID] = append([]string(nil), typeDef.Values...)
 		}
 	}
-	return labels, values, types
+	types := semantic.TypeIndex(world.Semantics)
+	for id := range types {
+		if declared, ok := semantic.EffectiveTypeValues(types, id); ok {
+			values[id] = declared
+		}
+	}
+	return labels, values, attributeTypes
 }
 
 // attributeType is the declared type of one attribute, or empty when the

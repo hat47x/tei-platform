@@ -32,6 +32,16 @@ type RowComparisonBinding struct {
 	PartialWrite string
 }
 
+// isUnaryRowKind reports whether the operator reads one column of the relation
+// and no bound: the sign and zero predicates.
+func isUnaryRowKind(kind string) bool {
+	switch kind {
+	case "every-non-negative", "every-non-zero", "some-zero", "some-negative":
+		return true
+	}
+	return false
+}
+
 type rowComparisonRule struct {
 	binding RowComparisonBinding
 }
@@ -48,8 +58,17 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	}
 	switch binding.Kind {
 	case "every-at-most", "every-at-least", "some-above", "some-below":
+	case "every-non-negative", "every-non-zero", "some-zero", "some-negative":
+		// A unary row operator reads one column and no bound; the limit
+		// fields must stay empty and the rule assigns no named input.
+		if binding.LimitAttribute != "" || binding.LimitConstant != "" || binding.LimitName != "" {
+			return reject("a unary row operator reads one column and no bound")
+		}
+		if len(v.Inputs) != 0 {
+			return reject("a unary row operator takes no named input")
+		}
 	default:
-		return reject("requires a resolved every-at-most, every-at-least, some-above or some-below operator")
+		return reject("requires a resolved row-scoped operator")
 	}
 	if v.Relation == "" || v.Attribute == "" || v.Operator == "" {
 		return reject("requires one relation and the subject Attribute")
@@ -57,15 +76,19 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	if core.CanonicalID(v.Attribute) != binding.ValueAttribute {
 		return reject("the resolved value column does not match the rule")
 	}
-	if binding.LimitAttribute == "" && binding.LimitConstant == "" {
-		return reject("requires a limit column or a decimal constant")
-	}
-	if binding.LimitAttribute != "" && binding.LimitConstant != "" {
-		return reject("binds both a limit column and a limit constant")
-	}
-	if binding.LimitAttribute != "" {
-		if parsed, err := core.ParseCanonicalID(string(binding.LimitAttribute)); err != nil || parsed != binding.LimitAttribute {
-			return reject("requires a canonical limit column")
+	if isUnaryRowKind(binding.Kind) {
+		// The unary kinds were checked above: no bound, no named input.
+	} else {
+		if binding.LimitAttribute == "" && binding.LimitConstant == "" {
+			return reject("requires a limit column or a decimal constant")
+		}
+		if binding.LimitAttribute != "" && binding.LimitConstant != "" {
+			return reject("binds both a limit column and a limit constant")
+		}
+		if binding.LimitAttribute != "" {
+			if parsed, err := core.ParseCanonicalID(string(binding.LimitAttribute)); err != nil || parsed != binding.LimitAttribute {
+				return reject("requires a canonical limit column")
+			}
 		}
 	}
 	for _, mapping := range []string{binding.ValueAbsentAs, binding.LimitAbsentAs} {
@@ -75,8 +98,9 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 		if mapping != "zero" {
 			return reject("reads only the absent mapping `zero`")
 		}
-		if binding.Kind == "some-above" || binding.Kind == "some-below" {
-			return reject("the existential comparisons read no absent mapping")
+		switch binding.Kind {
+		case "some-above", "some-below", "some-zero", "some-negative", "every-non-zero":
+			return reject("the existential comparisons and every-non-zero read no absent mapping")
 		}
 	}
 	switch binding.PartialWrite {
@@ -84,7 +108,7 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	default:
 		return reject("carries an unknown partial-read statement")
 	}
-	if len(v.Inputs) == 0 {
+	if !isUnaryRowKind(binding.Kind) && len(v.Inputs) == 0 {
 		return reject("requires the named input assignments the operator reads")
 	}
 	if !commentText(rule.DisplayName) {
@@ -100,6 +124,9 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 func rowComparisonFile(packageName string, rule Rule, names ruleNames, resolved rowComparisonRule) ([]byte, error) {
 	v := rule.Validation
 	b := resolved.binding
+	if isUnaryRowKind(b.Kind) {
+		return unaryRowFile(packageName, rule, names, resolved)
+	}
 	limitAbout := string(b.LimitAttribute)
 	if limitAbout == "" {
 		limitAbout = string(b.ValueAttribute)
@@ -252,4 +279,125 @@ func %[2]sRowReason(state string) string {
 	}
 }
 
+`
+
+// unaryRowFile builds the decision and the check of one row operator that reads
+// a sign or a zero: every-non-negative, every-non-zero, some-zero and
+// some-negative. The evaluator's fold is the authority: a decisive row settles
+// the rule before anything unread is reported, and the identity of the fold
+// decides what an empty relation answers.
+func unaryRowFile(packageName string, rule Rule, names ruleNames, resolved rowComparisonRule) ([]byte, error) {
+	v := rule.Validation
+	b := resolved.binding
+	predicate := "value.Value.Sign() < 0"
+	meaning := "every row's value is not negative"
+	every := "true"
+	switch b.Kind {
+	case "every-non-zero":
+		predicate = "value.Value.Sign() == 0"
+		meaning = "every row's value is not zero"
+	case "some-zero":
+		predicate = "value.Value.Sign() == 0"
+		meaning = "some row's value is zero"
+		every = "false"
+	case "some-negative":
+		predicate = "value.Value.Sign() < 0"
+		meaning = "some row's value is negative"
+		every = "false"
+	}
+	meaning = meaning + " over the rows of " + string(v.Relation)
+	source := fmt.Sprintf(unaryRowSource, packageName, names.Decision, names.Check,
+		v.ID, v.Relation, string(b.ValueAttribute), predicate, meaning, b.PartialWrite, every)
+	return withHeader(fmt.Sprintf("// Code generated by TEI from %s; DO NOT EDIT.", v.ID), []byte(source))
+}
+
+const unaryRowSource = `package %s
+
+import "fmt"
+
+// %[2]s reports whether one present row is decisive for the operator: the value
+// the operator looks for, or the value it forbids. It looks at every row, so a
+// decisive row is found even when another row cannot be read.
+func %[2]s(values []NumberReading) bool {
+	for i := range values {
+		value := values[i]
+		if value.State != "present" {
+			continue
+		}
+		if %[7]s {
+			return true
+		}
+	}
+	return false
+}
+
+// %[3]s decides rule %[4]s: %[8]s.
+// Value is %[5]s. The answer needs the coverage of the read and the operator's
+// statement about a partly read relation (%[9]q).
+func %[3]s(values, limits []NumberReading, coverage, partialWrite string) (Result, string, string, error) {
+	switch coverage {
+	case "complete", "partial", "unestablished":
+	default:
+		return "", "", "", fmt.Errorf("row operator received the unknown coverage %%q", coverage)
+	}
+	if partialWrite != "" && partialWrite != "refutes on some rows" && partialWrite != "confirms on some rows" {
+		return "", "", "", fmt.Errorf("row operator received the unknown partial-read statement %%q", partialWrite)
+	}
+	for i := range values {
+		if err := CheckNumberReading(values[i]); err != nil {
+			return "", "", "", err
+		}
+	}
+	// A row that cannot be read keeps its own reason; the first such row in
+	// read order is reported.
+	reason := ""
+	for i := range values {
+		if values[i].State == "present" {
+			continue
+		}
+		reason = "value-" + values[i].State
+		break
+	}
+	every := %[10]s
+	answer := "maybe"
+	if %[2]s(values) {
+		if every {
+			answer = "no"
+		} else {
+			answer = "yes"
+		}
+	} else if reason == "" {
+		if every {
+			answer = "yes"
+		} else {
+			answer = "no"
+		}
+	}
+	if answer == "maybe" {
+		return Undecided, reason, %[6]q, nil
+	}
+	settling := ""
+	switch partialWrite {
+	case "refutes on some rows":
+		settling = "no"
+	case "confirms on some rows":
+		settling = "yes"
+	}
+	if answer != settling && reason != "" {
+		return Undecided, reason, %[6]q, nil
+	}
+	if answer == settling && partialWrite != "" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	if coverage == "complete" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	return Undecided, "relation-partially-read", %[6]q, nil
+}
 `

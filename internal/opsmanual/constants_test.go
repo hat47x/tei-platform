@@ -49,6 +49,7 @@ func TestPublishedVocabularyIsStable(t *testing.T) {
 		CheckManualWithoutApplication,
 		CheckManualGap,
 		CheckGovernanceDecisionGap,
+		CheckGovernanceComparisonUnestablished,
 		CheckUnresolvedReport,
 		CheckReportComparisonUnestablished,
 		CheckReportWithoutTemplate,

@@ -62,6 +62,8 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 	var exampleTables []syntax.RuleExampleAuthoring
 	var settingsTables []syntax.SettingSheetAuthoring
 	var messageTables []syntax.MessageTableAuthoring
+	var featureIndexes []syntax.FeatureIndexAuthoring
+	relative := relPath(root, filename)
 	for _, table := range document.Tables {
 		// The first word of the mark says what the table defines.
 		switch table.Words[0].Text {
@@ -115,18 +117,44 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 				return 0, 0, r.collectSourceError(filename, err)
 			}
 			exampleTables = append(exampleTables, parsed)
+		case "feature":
+			// A feature index is not meaning: it names a unit of the design
+			// assets and its reading order. It is read here so the index
+			// document is still a TEI Markdown source, but it adds no World
+			// element. The file name is checked rather than inferred: an index
+			// anywhere else would make "where does this feature start" a
+			// corpus search.
+			if filepath.Base(filename) != featureIndexFileName {
+				return 0, 0, r.collectSourceError(filename, &syntax.ParseError{
+					Pos: table.Mark.Start, End: table.Mark.End,
+					Msg: "a feature index must be a file named " + featureIndexFileName + "; this feature mark is in " + filepath.Base(filename),
+				})
+			}
+			if len(featureIndexes) > 0 {
+				return 0, 0, r.collectSourceError(filename, &syntax.ParseError{
+					Pos: table.Mark.Start, End: table.Mark.End,
+					Msg: "a document declares more than one feature index; one index.tei.md names one feature",
+				})
+			}
+			parsed, err := syntax.ParseFeatureIndexTable(table)
+			if err != nil {
+				return 0, 0, r.collectSourceError(filename, err)
+			}
+			featureIndexes = append(featureIndexes, parsed)
 		default:
 			return 0, 0, r.collectSourceError(filename, &syntax.ParseError{Pos: table.Mark.Start, End: table.Mark.End,
-				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->, <!-- tei: messages <name> [editable=text@<lang>,...] [refresh=<when>] -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> --> or <!-- tei: decision of <operator> unique -->"})
+				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->, <!-- tei: messages <name> [editable=text@<lang>,...] [refresh=<when>] -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> -->, <!-- tei: decision of <operator> unique --> or <!-- tei: feature <feature-id> -->"})
 		}
 	}
 	regionCount, definitions, err := mergeAuthoringMarkdown(root, r, filename, regions, tables)
 	if err != nil {
 		return 0, 0, err
 	}
+	for _, authoring := range featureIndexes {
+		r.FeatureIndexes = append(r.FeatureIndexes, featureIndexOf(relative, authoring))
+	}
 	// Examples are attached after every source is read, because the operator
 	// may be declared in a document that is read later.
-	relative := relPath(root, filename)
 	for _, table := range caseTables {
 		r.pendingOperatorCases = append(r.pendingOperatorCases, pendingOperatorCases{
 			filename: filename, relative: relative, table: table,
@@ -168,8 +196,8 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 	for _, table := range messageTables {
 		r.MessageTables = append(r.MessageTables, messageTableOf(relative, table))
 	}
-	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables) + len(settingsTables) + len(messageTables),
-		definitions + len(caseTables) + rows + len(decisionTables) + len(settingsTables) + len(messageTables), nil
+	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables) + len(settingsTables) + len(messageTables) + len(featureIndexes),
+		definitions + len(caseTables) + rows + len(decisionTables) + len(settingsTables) + len(messageTables) + len(featureIndexes), nil
 }
 
 // pendingOperatorCases is a case table read during Load and not yet attached

@@ -1,0 +1,136 @@
+# 設計資産をフィーチャ単位に分ける
+
+この文書は、TEI の `*.tei.md` が増えたときに、どこから読み、何がどこにあり、何が何に依存するかを保つための入口です。設計判断と未決事項は[設計資産のフィーチャ単位モジュール化](../plan/design/PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md)にあります。
+
+## いつ使うか
+
+- `semantic/` の文書が数枚を超え、初めての人が最初の一枚を選べない。
+- 一つの機能の意味と規則を、複数のディレクトリにまたがって置いている。
+- 別の単位の型や規則を読んでいるのに、その依存がどこにも書かれていない。
+- ファイルを動かす前に、影響する単位を知りたい。
+
+索引が無い作業領域は**不正ではありません**。一つの `*.tei.md` だけの案件は、そのまま `tei validate` と `tei view` で使えます。索引は、読む道が増えたときに一枚ずつ足します。
+
+## 最小の索引
+
+`semantic/sales/index.tei.md` を置きます。
+
+```markdown
+# 販売
+
+受注から出荷までの意味と、その検証規則をまとめる。
+
+<!-- tei: feature sales -->
+| item | value |
+| --- | --- |
+| title | 販売 |
+| summary | 受注と出荷の意味、およびその検証規則をまとめる。 |
+| entry | order.tei.md |
+| entry | rules/validation.tei.md |
+```
+
+- ファイル名は必ず `index.tei.md`。`semantic` 配下に置きます。
+- 印の直後に、`item` と `value` の 2 列の表を置きます。
+- `title` と `summary` は必須です。`entry` は最初に読む文書、`requires` は別の単位への依存です。
+- `entry` は索引のあるディレクトリからの相対パスで、自分の所有する文書だけを書きます。
+
+この索引を一枚足すと、`semantic/sales` のファイルは `sales` が所有し、それ以外のファイルは「まだ索引の無いファイル」として残ります。警告は、索引を持つソースルートの中だけに出ます。
+
+## 入れ子にする
+
+```text
+semantic/
+  index.tei.md                 design
+  domain.tei.md                design が所有
+  sales/
+    index.tei.md               sales
+    order.tei.md               sales が所有
+    pricing/
+      index.tei.md             pricing
+      price.tei.md             pricing が所有
+```
+
+子の索引を足すと、そのディレクトリのファイルは子が所有します。親の `index.tei.md` は書き換えません。`sales/index.tei.md` に `parent` を書かなければ、`semantic/index.tei.md` が親になります。
+
+## 意味的階層をディレクトリと分ける
+
+```markdown
+<!-- tei: feature rules -->
+| item | value |
+| --- | --- |
+| title | 販売規則 |
+| summary | 販売の判断に使う規則。 |
+| parent | sales |
+```
+
+`semantic/rules/index.tei.md` は `semantic/rules` のまま、読み順と依存の木では `sales` の子になります。ファイルを動かす必要はありません。
+
+## 依存を書く
+
+```markdown
+| requires | customer |
+| requires | customer.customer |
+```
+
+- フィーチャ ID（`customer`）は単位への依存です。
+- 意味 ID（`customer.customer`）は、その Data などへの依存です。
+- 同じ ID がフィーチャと意味の両方にあると、フィーチャとして扱い、警告を出します。フィーチャ ID に一致せず、複数種別の Subject が同じ ID を持つ場合は、参照先を選ばずエラーを出します。観測した参照は残します。
+- 存在しない ID はエラーです。宣言した依存がこの Load で観測されなくても、宣言は消さずに警告を出します。
+
+## 読む順を得る
+
+```text
+tei project-index -workspace <work-dir>
+tei project-index -workspace <work-dir> -format text
+```
+
+`-format text` は、端末でそのまま読める入口の一覧です。
+
+```text
+設計資産: 3 フィーチャ (indexed)
+根: design
+
+読み順:
+1. [design] 設計資産 — 深さ0
+   販売と顧客の意味をまとめた作業領域の入口。
+   索引: semantic/index.tei.md
+2. [customer] 顧客 — 深さ1
+   顧客の識別子と名前の意味。
+   索引: semantic/customer/index.tei.md
+   最初に読む: semantic/customer/customer.tei.md
+...
+参照:
+- sales -> customer.customer (subject) 宣言・観測
+    根拠: semantic/sales/capability.tei:5
+指摘: なし
+被覆: 6/6 ファイルを所有
+```
+
+JSON の `result.startHere` が、根から子への読み順です。各要素の `summary` を読み、自分の課題に合う最初の単位で止まり、`file` の索引と `entries` の文書を開きます。
+
+`result.features` は単位ごとの所有ファイルと子、`result.references` は依存（`declared` は索引の行、`observed` はこの Load の Source Index）、`result.findings` は直すべき点、`result.coverage` は所有の被覆です。`mode` が `unindexed` のときは、索引がまだ無いだけです。
+
+この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
+
+## 直すときの目安
+
+| 見つけたもの | 意味 | 次にすること |
+| --- | --- | --- |
+| `FEATURE_INDEX_ENTRY_MISSING` | `entry` のパスが管理対象ファイルに無い | パスを直すか、ファイルを戻す |
+| `FEATURE_INDEX_ENTRY_NOT_OWNED` | 別の単位の文書を `entry` に書いている | 自分の所有文書を書く。親子は `parent` で表す |
+| `FEATURE_INDEX_PARENT_UNKNOWN` | `parent` の ID が無い | ID を直す。ディレクトリの親に一時的に戻る |
+| `FEATURE_INDEX_PARENT_CYCLE` | 親の連鎖が循環している | 一辺を外す。循環は木にできない |
+| `FEATURE_INDEX_REQUIRE_UNKNOWN` | `requires` の ID が無い | 意味 ID かフィーチャ ID を確かめる |
+| `FEATURE_INDEX_DEPENDENCY_UNDECLARED` | 実際に読んでいるが `requires` が無い | `requires` を足すか、共有単位へ移す |
+| `FEATURE_INDEX_DEPENDENCY_UNOBSERVED` | 宣言はあるが、この Load では読まれていない | 宣言を残す。観測はこの Load の事実だけ |
+| `FEATURE_INDEX_FILE_UNOWNED` | 索引を持つルートに、所有先の無いファイルがある | そのディレクトリに索引を足すか、所有単位の下へ移す |
+
+警告は「誤り」と「まだ分類していない」を区別しません。メッセージ本文と `path` を読み、意味の誤りか移行の途中かを人が決めます。
+
+## 索引を書くときの注意
+
+- 索引は意味の正本ではありません。Data・Rule・Operator は従来どおり各 Source に書きます。
+- 索引の散文と表が食い違うとき、機械が読むのは表だけです。散文は入口の説明として書きます。
+- `summary` は「この単位が何のためか」を一文で書きます。ファイル名の言い換えでは、初見者は選べません。
+- `entry` の順序は、著者が意図した読み順です。順序を変えると `startHere` も変わります。
+- 索引を足しても、既存の `*.tei.md` の意味は変わりません。`tei validate` の結果が同じであることを確かめてから次へ進みます。

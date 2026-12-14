@@ -80,6 +80,45 @@ func TestApplicationScreenHTMLIsGeneratedFromTheMarkupModel(t *testing.T) {
 	}
 }
 
+// The generated screen must preserve the operation-form choices and read-only
+// controls. In particular, a required choice must not be silently selected.
+func TestApplicationScreenHTMLDeclaredChoices(t *testing.T) {
+	markup := sampleMarkup()
+	markup.Sections[0].Forms[1].Controls = []operations.MarkupControl{
+		{Name: "status", Kind: "text", Values: []string{"A&B", "closed"}, Required: true},
+		{Name: "optional", Kind: "text", Values: []string{"open"}},
+		{Name: "locked", Kind: "text", Values: []string{"open"}, ReadOnly: true},
+		{Name: "flag", Kind: "checkbox", ReadOnly: true},
+		{Name: "editable_flag", Kind: "checkbox"},
+		{Name: "rows", Kind: "detail-set", ReadOnly: true, Values: []string{"not-scalar"}},
+		{Name: "plain", Kind: "text"},
+		{Name: "locked_text", Kind: "text", ReadOnly: true},
+	}
+	rendered, err := screenhtml.Render(markup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(rendered)
+	for _, want := range []string{
+		`<select name="status" required><option value="" selected disabled>`,
+		`<select name="optional"><option value="" selected>`,
+		`<option value="A&amp;B">A&amp;B</option>`,
+		`<select name="locked" disabled>`,
+		`<input name="flag" type="checkbox" disabled>`,
+		`<input name="editable_flag" type="checkbox">`,
+		`<textarea name="rows" rows="4" readonly>`,
+		`<input name="plain" type="text">`,
+		`<input name="locked_text" type="text" readonly>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(html, "not-scalar") {
+		t.Error("detail-set must not render scalar choices")
+	}
+}
+
 // builderWriter adapts a strings.Builder to io.Writer for the template.
 type builderWriter struct{ b *strings.Builder }
 

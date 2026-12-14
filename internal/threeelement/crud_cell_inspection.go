@@ -60,6 +60,11 @@ func InspectCRUDCellAtSnapshot(model ThreeElementModel, expectedFingerprint, fun
 	if functionCount > 1 || dataCount > 1 {
 		return empty, ErrCRUDCellAmbiguous
 	}
+	// A dangling declaration remains visible in the diagnostic projection,
+	// but cannot qualify an inspection target without both endpoints.
+	if functionCount == 0 || dataCount == 0 {
+		return empty, ErrCRUDCellNotFound
+	}
 
 	var row *CRUDTable
 	for i := range projection.Rows {

@@ -63,6 +63,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files":   {"workspace"},
+	"project-index":     {"workspace", "format", "json"},
 	"recipes":           {"workspace", "application"},
 	"settings-sheets":   {"workspace"},
 	"messages":          {"workspace"},

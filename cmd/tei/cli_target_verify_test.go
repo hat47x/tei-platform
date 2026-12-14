@@ -178,9 +178,13 @@ func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) 
 	  "cases": [{"name": "other rule", "record": {},
 	            "expect": {"sales.order_line.quantity_positive": "undecided"}}]
 	}`)
+	// Build prepares a sibling temporary directory under the output parent.
+	// Leaving that parent absent also observes whether build preparation began.
+	outParent := filepath.Join(t.TempDir(), "not-created")
+	outDir := filepath.Join(outParent, "app")
 	code, envelope := runTargetFailure(t,
 		"-workspace", workspaceRoot,
-		"-out", filepath.Join(t.TempDir(), "app"),
+		"-out", outDir,
 		"-module", "example.com/verified",
 		"-build", "-no-checkout",
 		"-rule", "sales.order_line.line_number_positive",
@@ -198,6 +202,12 @@ func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) 
 	if envelope.Result.Verification != nil {
 		t.Fatal("a case refused before the build produced a verification report")
 	}
+	if _, err := os.Stat(outParent); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build created the output parent: %v", err)
+	}
+	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build wrote the output: %v", err)
+	}
 }
 
 // A rule that answers from the relation as a whole cannot be asked one record.
@@ -210,9 +220,13 @@ func TestTargetVerificationRefusesARelationWideRule(t *testing.T) {
 	  "cases": [{"name": "relation answer", "record": {},
 	            "expect": {"sales.order.lines.line_number_unique": "satisfied"}}]
 	}`)
+	// Build prepares a sibling temporary directory under the output parent.
+	// Leaving that parent absent also observes whether build preparation began.
+	outParent := filepath.Join(t.TempDir(), "not-created")
+	outDir := filepath.Join(outParent, "app")
 	code, envelope := runTargetFailure(t,
 		"-workspace", workspaceRoot,
-		"-out", filepath.Join(t.TempDir(), "app"),
+		"-out", outDir,
 		"-module", "example.com/verified",
 		"-build", "-no-checkout",
 		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
@@ -230,6 +244,12 @@ func TestTargetVerificationRefusesARelationWideRule(t *testing.T) {
 	}
 	if envelope.Result.Verification != nil {
 		t.Fatal("a case refused before the build produced a verification report")
+	}
+	if _, err := os.Stat(outParent); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build created the output parent: %v", err)
+	}
+	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+		t.Fatalf("a relation-wide case refused before the build wrote the output: %v", err)
 	}
 }
 
