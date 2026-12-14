@@ -119,6 +119,55 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 		}
 		return triFold(TriYes, triAnd, answers), reason, nil
 	},
+	"tei.number.some-above": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberSomeFold(cols, "value", "limit", "above", "tei.number.some-above")
+	},
+	"tei.number.some-below": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberSomeFold(cols, "value", "floor", "below", "tei.number.some-below")
+	},
+	"tei.number.some-outside": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		values, lows, dg := pairedColumns(cols, "value", "low")
+		if dg != nil {
+			return TriMaybe, "", dg
+		}
+		highs, _, dg := pairedColumns(cols, "high", "high")
+		if dg != nil {
+			return TriMaybe, "", dg
+		}
+		// The bounds run in one direction: a low above its high is the same
+		// wrong range specification every-within refuses, reported before any
+		// row is compared rather than turned into a decided answer.
+		for i := range values {
+			l, h := lows[i], highs[i]
+			if l.State != RowPresent || h.State != RowPresent {
+				continue
+			}
+			if l.Value.Kind == ValueNumber && h.Value.Kind == ValueNumber && l.Value.Number > h.Value.Number {
+				return TriMaybe, "", &Diagnostic{Code: "E_OPERATION", Message: fmt.Sprintf("tei.number.some-outside low %g is greater than high %g at row %d", l.Value.Number, h.Value.Number, i+1)}
+			}
+		}
+		var answers []Tri
+		reason := ""
+		for i := range values {
+			v, l, h := values[i], lows[i], highs[i]
+			if v.State != RowPresent || l.State != RowPresent || h.State != RowPresent {
+				answers = append(answers, TriMaybe)
+				if reason == "" {
+					reason = rowReason(v, l, i)
+				}
+				continue
+			}
+			if v.Value.Kind != ValueNumber || l.Value.Kind != ValueNumber || h.Value.Kind != ValueNumber {
+				return TriMaybe, "", numberAtRow("tei.number.some-outside", i)
+			}
+			if v.Value.Number < l.Value.Number || v.Value.Number > h.Value.Number {
+				answers = append(answers, TriYes)
+				continue
+			}
+			answers = append(answers, TriNo)
+		}
+		return triFold(TriNo, triOr, answers), reason, nil
+	},
 	"tei.text.every-non-empty": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		values, _, dg := pairedColumns(cols, "value", "value")
 		if dg != nil {
@@ -295,6 +344,45 @@ func numberEveryFold(cols map[string][]RowReading, name, limitName, operator str
 		answers = append(answers, TriYes)
 	}
 	return triFold(TriYes, triAnd, answers), reason, nil
+}
+
+// numberSomeFold is the existential dual of numberEveryFold: a row that
+// witnesses the comparison answers yes, a row that does not answers no, and a
+// row nobody read answers maybe. The empty relation refutes "some row", so the
+// fold starts at no. A witness is never hidden by an unread or absent row.
+func numberSomeFold(cols map[string][]RowReading, name, limitName, direction, operator string) (Tri, string, *Diagnostic) {
+	values, limits, dg := pairedColumns(cols, name, limitName)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v, l := values[i], limits[i]
+		if v.State != RowPresent || l.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, l, i)
+			}
+			continue
+		}
+		if v.Value.Kind != ValueNumber || l.Value.Kind != ValueNumber {
+			return TriMaybe, "", numberAtRow(operator, i)
+		}
+		witness := false
+		switch direction {
+		case "above":
+			witness = v.Value.Number > l.Value.Number
+		case "below":
+			witness = v.Value.Number < l.Value.Number
+		}
+		if witness {
+			answers = append(answers, TriYes)
+			continue
+		}
+		answers = append(answers, TriNo)
+	}
+	return triFold(TriNo, triOr, answers), reason, nil
 }
 
 // anyRowFold compares value with other row by row and folds the answers. It

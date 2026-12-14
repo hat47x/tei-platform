@@ -3,8 +3,8 @@
 - 位置づけ: **判断材料（提案）**。本Surface・`tei dsl`の採用、受理、catalogue掲載、
   `.dsl` Sourceの製品入力化を決めるものではない。Owner判断（#1251 / #6105 / #4359 / #988）へ渡す。
 - 根拠: `reference/tei-dsl-surface/README.md` と
-  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（305 PASS、clean baseでの
-  `cmd/tei`環境依存FAILの切り分けを含む。
+  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（324 PASS、clean baseでの
+  `cmd/tei`環境依存FAILの切り分けを含む）。
 - 現状の確認（PASSとして記録済み）:
   - `semantic.Namespace`候補へのlowering、製品Parser/製品Loaderとの同値（3 fixture）。
   - 2文法への射影（native `.tei`＋authoring Markdown）と例示表射影の製品Loader往復。
@@ -12,9 +12,11 @@
   - `implement`と製品`BuiltinImplementations`／`ResolveImplementations`語彙の照合。
   - 製品CLI `tei dsl` のread-only観測路（受理・Grant・Provider選択へ未接続）。
 
-## 現在地（2026-12-14、Round 162）
+## 現在地（2026-12-14、Round 215）
 
-- reference testは**305 PASS**（base `47d3586c26`）。`go test ./reference/... -timeout 20m`はexit 0。
+- reference testは**324 PASS**（base `4db6fe144b`）。`go test ./reference/... -timeout 20m`はexit 0。
+- #7154の存在量化子（some-above/some-below/some-outside）をreferenceへ対応済み
+  （製品意味と照合する5テスト。`TestReferenceImplementationNamesMatchProductBuiltins`に3名を追加）。
 - 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
   `cmd/tei`のbuild failureは解消した。`go build ./cmd/tei`・`TestDsl*`・契約試験はPASS。
 - `tei dsl`の観測路は、`-decide -json`（判定JSON）、`-script`（`:show`群・`:decide`・`:digest`）、
@@ -22,7 +24,51 @@
 - `cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（build不能ではない）。
 - D1のBを選ぶ場合も、`:show`群・`:project`のJSON契約は未固定のままである。`-decide -json`だけが
   固定済みのJSON形である。
-- D2・D3・D4の状態は下記から変わらない（製品側のSource選択・scope運搬・Data表拡張は未実施）。\n- Role投影は同じではない: file loweringはdata/type/attribute/operator/rule/exampleを、`LoadWorkspace`は\n  製品意味から名指せるrule/rule-subject/exampleの最小形だけを作る。`roles` digestを両者で同一と\n  みなさない（Sourceとkeysが異なる。`TestLoadWorkspaceRolesAreMinimalByDesign`）。
+- D2・D3・D4の状態は下記から変わらない（製品側のSource選択・scope運搬・Data表拡張は未実施）。
+- Role投影は同じではない: file loweringはdata/type/attribute/operator/rule/exampleを、`LoadWorkspace`は
+  製品意味から名指せるrule/rule-subject/exampleの最小形だけを作る。`roles` digestを両者で同一と
+  みなさない（Sourceとkeysが異なる。`TestLoadWorkspaceRolesAreMinimalByDesign`）。
+
+## 継続ゴール（提案。Ownerの直接指示でgoalへ適用する）
+
+2026-12-14の利用者指示「本作業から継続すべき計画や仕様、他セッションのテーマとの隙間にある
+課題を達成するためのゴールを設定して」を受けた提案文。autocontinueラウンドではgoal編集が
+拒否されるため、本文をここに記録し、利用者の直接ターンで`update_goal`を適用する。
+
+> P0-4．コア・標準データ構造・DSL・Shell（継続＋セッション間ギャップ）
+> TEIの標準データ型・データ構造・演算・意味Role・写像を発展させ、括弧省略Clojure系DSL・
+> 構造マクロ・宣言的記述・型付きデータ操作・Shellを共通基盤へ統合し、少数の基本概念で
+> 広範な要求を表現できることを実証する（関連：#4359、#2619、#2620）。この核心を維持した
+> うえで、本作業から継続すべき計画・仕様と、他セッションのテーマとの隙間にある課題を
+> 次に沿って達成する。
+> 1) Owner判断材料D1〜D4（catalogue JSON契約、.dsl製品Source化、per運搬、Data表Relation）
+>    を受入条件・独立Expected・未実装境界まで確定し、判断を先取りしない。
+> 2) 行集合演算の語彙を製品registryと照合する（#7154のsome-above/some-below等新規実装を
+>    含むBuiltinImplementations照合）。reference側の対応実装または明示的な範囲外記録を
+>    テストで固定する。
+> 3) coverage語彙（complete/partial）と製品のunestablished（#8748）の対応を境界テストと
+>    文書で明示する。
+> 4) NOW道1〜4（#2586実DB読取路、#1119初回利用者手順0〜5）との接続ギャップとして、
+>    射影Workspaceが同じtei validate/tei view経路を通るための受入材料（fixture・独立
+>    Expected・実行手順）を整備する。実DB実行と意味受理はOwner合意に従う。
+> 5) cmd/tei全件の負荷依存timeoutを切り分け、再現可能な完走手順（timeout・隔離・必須PASS
+>    名指し）を記録する。
+> 6) #4169構文参照文書生成・Studio一巡（#4583）との境界を明示する（reference DSLは
+>    製品parserでもStudio入力でもない）。
+> 毎ラウンド、独立worktreeで検証済み進捗と証拠（PASS/NOT RUN/UNVERIFIEDの区別）を残し、
+> 未実施・失敗を成功としない。
+
+### 他セッションのテーマとの隙間（2026-12-14時点）
+
+| 隙間 | 相手セッションのテーマ | 本作業側の現在地 | 次の一歩 |
+| --- | --- | --- | --- |
+| 存在量化子の語彙 | #7154 some-above/some-below/some-outside（targetgen＋実DB相互照合） | **対応済み**: referenceに同じ意味の実装と5テストを追加（324 PASS） | 製品registry照合テストに3名を固定済み |
+| coverage語彙 | #8748 unestablished（realization/mapping欠落・重複） | referenceはcomplete/partialのみ。`LoadWorkspace`はcoverageを推測しない | 境界テストと文書で「referenceはunestablishedを名指さない」を明示 |
+| 初回利用者5手順 | #1119 手順0〜5完走、#2586 実DB読取路 | 射影Workspaceは`tei validate`相当の再読まで確認。実DB経路は未接続 | 受入材料（fixture・Expected・手順）を整備。実DBはOwner合意後 |
+| per運搬 | 製品`semantic.Validation`（row-scope規則） | `E_RULE_SCOPE`で明示拒否。推測しない | D3の受入条件を製品側運搬待ちとして固定 |
+| 構文参照文書 | #4169 parser宣言表からの参照文書生成 | reference DSLは製品parserではない | 境界を文書化（生成対象に含めない） |
+| Studio一巡 | #4583 Studio自己生成 | reference DSLはStudio入力ではない | 境界を文書化 |
+| cmd/tei全件 | 既存suiteの負荷依存timeout | Dsl契約試験はPASS。全件はNOT COMPLETED | 完走手順（timeout・隔離・必須PASS名指し）を記録 |
 
 ## D1. `tei dsl` を `tei commands` のdiscovery catalogueへ載せるか
 
