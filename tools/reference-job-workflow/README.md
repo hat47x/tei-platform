@@ -179,10 +179,23 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 - `-resume` の2回目は `-tei-binary` を絶対パスにして起動し、終了コード 0、stdout 799 bytes を観測しました。stdout の JSON は `ok:true`、`worldFingerprint` `sha256:8e8e6fdf…` を持ちます。
 - **観測していないこと**: この `tei` step の合格は validate の読み取り結果であり、Model の意味受理・書込み・生成物の配布ではありません。
 
+### 実 PostgreSQL を要する `tei run-plan` step（2026-12-15）
+
+使い捨てPostgreSQL（`initdb`・trust認証・loopback）に `sales.order` の物理表を3行作り、その表へ永続化マッピングを持つ一時Workspaceで、`tei` step から次を実行しました。
+
+```text
+tei run-plan -workspace <fixture> -run-plan monthly_close \
+  -business-date 2026-10-15 -time-zone Asia/Tokyo \
+  -output-dsn postgres://postgres@127.0.0.1:<port>/<db>?sslmode=disable
+```
+
+- 終了コード 0、stdout の JSON は `ok:true`、`outputRows: [{"data":"sales.order","rows":3}]`、`outputReport` は3行を報告。
+- jobflow の run は `complete`、step は `succeeded`。DB接続は step の標準出力として観測され、jobflow自身はDBを読み書きしない。
+- **観測していないこと**: 実運用DB、書込み、`-execute` 経路、EKIの実行結果。3行はこの試行のfixtureが作った表である。
+
 ## この版で未実施のこと
 
 - EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）
-- `tei` step の実 PostgreSQL を要する入口の実行
 - メッセージ・OData・REST からの取得、差分・増分、ストリーミング
 - 常駐スケジューラ、通知、保持期限、同時実行の公平分配
 
