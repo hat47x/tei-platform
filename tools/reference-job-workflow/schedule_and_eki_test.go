@@ -3,6 +3,9 @@ package jobflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -527,6 +530,56 @@ func TestCronCatchUpCollectsEveryMissedMinute(t *testing.T) {
 	}
 	if len(due) != 3 {
 		t.Fatalf("catch-up due: %+v", due)
+	}
+}
+
+func TestEKISubmissionSendsTheRequiredBodyAndAStableIdempotencyKey(t *testing.T) {
+	var capturedBody map[string]any
+	var capturedKey string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v1/tasks" {
+			http.NotFound(writer, request)
+			return
+		}
+		capturedKey = request.Header.Get("Idempotency-Key")
+		if err := json.NewDecoder(request.Body).Decode(&capturedBody); err != nil {
+			t.Errorf("decode the request body: %v", err)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(202)
+		fmt.Fprint(writer, `{"schema":"eki.task-accepted/v1","task_id":"tsk_body","status":"queued","request_fingerprint":"fp"}`)
+	}))
+	defer server.Close()
+	t.Setenv("EKI_CONTROL_URL", server.URL)
+	t.Setenv("EKI_CONTROL_TOKEN", "token")
+	directory := t.TempDir()
+	body := `{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "body-probe",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "body-one"},
+  "steps": [{"id": "delegate", "kind": "eki", "eki": {"executor": "dev.example.transform",
+    "cpuMillis": 1000, "memoryBytes": 268435456, "wallSeconds": 300,
+    "outputBytesMax": 16777216, "networkBytesMax": 134217728}}]
+}`
+	specPath := writeSpec(t, directory, "spec.json", body)
+	if _, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"), RunDirRoot: filepath.Join(t.TempDir(), "runs")}); err != nil {
+		t.Fatal(err)
+	}
+	if capturedBody["schema"] != "eki.task-request/v1" {
+		t.Fatalf("request schema: %v", capturedBody["schema"])
+	}
+	reliability, ok := capturedBody["reliability"].(map[string]any)
+	if !ok || reliability["effect_mode"] != "none" {
+		t.Fatalf("reliability: %v", capturedBody["reliability"])
+	}
+	resources, ok := capturedBody["resources"].(map[string]any)
+	if !ok || resources["cpu_millis"] == nil || resources["network_bytes_max"] == nil {
+		t.Fatalf("resources: %v", capturedBody["resources"])
+	}
+	if len(capturedKey) < 8 || len(capturedKey) > 128 {
+		t.Fatalf("Idempotency-Key %q is outside the contract length", capturedKey)
 	}
 }
 
