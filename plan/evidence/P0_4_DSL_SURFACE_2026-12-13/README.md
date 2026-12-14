@@ -3,10 +3,45 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `6557b4af03`（2026-12-14にrebase）。
+- **base**: `origin/main` `8d14b26204`（2026-12-14にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
+
+## 0. 現在地の総括（2026-12-14、Round 255）
+
+**実証済み（このworktreeで測った事実）**
+- reference test: **365 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+  `go test ./reference/... -timeout 20m`は**exit 0**。
+- 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
+  `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
+- **少数の基本概念で広範な要求**: 1 Sourceで型values・属性修飾・positive・複数入力operator・
+  行スコープuniversal・存在量化子・集約の7要求族（`concepts.demo.dsl`）、および型・マクロ・
+  Relation・6族operator・Shell・射影を1 Sourceに束ねる統合デモ（`integration.demo.dsl`）。
+- **共通基盤（1つの意味・複数の表層）**: 同じloweringからDSL→native `.tei`＋authoring
+  Markdown＋例示表へ射影し、製品`workspace.Load`で再読、製品`tei validate`を**ok/exit 0**で通過、
+  製品CLI `tei dsl -workspace`の判定が同じ`satisfied`（cmd/teiの2テストが製品suiteで守る）。
+- **構文**: 括弧省略（indentation／括弧形／複数行入れ子）・構造マクロ（再帰展開・循環/爆発ガード）・
+  宣言的記述・型付き操作（JSON/CSV・absent/unread区別）・Shell全コマンド。
+- **Musubi写像**（#4361/MUS-03の比較材料）: 6演算の写像先が実在し、**G-1**（Musubiの暗黙NULL除外
+  vs TEIの明示Policy）を同一行・2宣言で実証（`absent as zero`で成立／無指定でundecided）。
+- **cmd/tei**: 必須PASSコア（Dsl契約・約0.7s）PASS。全件は814sで実行完走するが環境依存FAIL
+  （browserツールチェーン不在・grant宣言不在。clean base再現の既存失敗）＝**NOT COMPLETED**。
+
+**Owner判断または環境が前提（先取りしない・未達）**
+- D1（catalogue掲載のJSON契約）／D2（`.dsl`の製品Source化・#6105/#1251）／D3（`per`運搬）／
+  D4（Data表のRelationと属性修飾）。判断材料は
+  `plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`。
+- スカラScopeの意味（製品設計に定義が無いため**意味決定待ち**）。
+- 意味受理・`Grant`・Provider選択・実PostgreSQL Read・`targetgen`・Stage1→Stage2・
+  Studio/MCP/Web公開。
+- Musubi試作の全移植（本Referenceは最小片であり、全fixture・全試験の移植ではない）。
+- `tei dsl`の観測路を`tei view`経路へ接続する実DB受入（DSN・環境・Owner合意）。
+
+**委任の状況**: 指示の`crowllm`（`gpt-oss-120b-uncensored`, high）は**このセッションでは
+利用が許可されていない**（`LLM provider "crowllm" is not allowed for this Session`。4回確認）。
+そのため本ラウンドまでの実装・検証・統合は全て親エージェントが実施した。並列委任は未実施
+（NOT RUN）。
 
 ## 1. 実装した範囲
 
