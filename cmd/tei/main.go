@@ -399,6 +399,7 @@ func main() {
 	reaRequestOut := fs.String("request-out", "", "rea-evidence: write the derived view request here")
 	reaToolPath := fs.String("tool-path", "", "rea-evidence: explicit external tool path; otherwise PATH is probed")
 	jsonValidation := fs.Bool("json", false, "machine-readable JSON for validate -workspace")
+	projectIndexRecorded := fs.String("recorded", "", "project-index: JSON map recorded from an earlier `tei project-index`; compares it with the current projection")
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
@@ -1219,6 +1220,13 @@ func main() {
 		if *jsonValidation {
 			format = "json"
 		}
+		if *projectIndexTrace != "" && *projectIndexRecorded != "" {
+			code, err := resultInvalidArgument(os.Stdout, "project-index", "-recorded and -trace cannot be combined; compare the whole map or trace one feature")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		if *projectIndexTrace != "" {
 			code, err := projectIndexTraceCommand(os.Stdout, *workspacePath, *worldPath, format, *projectIndexTrace, fs.NArg())
 			if err != nil {
@@ -1229,7 +1237,7 @@ func main() {
 			}
 			return
 		}
-		code, err := projectIndexCommand(os.Stdout, *workspacePath, *worldPath, format, fs.NArg())
+		code, err := projectIndexCommand(os.Stdout, *workspacePath, *worldPath, format, *projectIndexRecorded, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
