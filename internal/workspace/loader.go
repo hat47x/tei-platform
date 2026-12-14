@@ -198,13 +198,17 @@ func loadWithStackHook(root string, visiting map[string]bool, afterParse func())
 	return loadWithStackHooks(root, visiting, loadHooks{afterParse: afterParse})
 }
 
-// loadHooks are private test seams of Load, passed as a parameter so tests
-// cannot leak them. afterPin runs once the Workspace root is pinned and the
-// manifest and managed files are read, before the first domain listing.
+// loadHooks are private options and test seams of Load. afterPin runs once
+// the Workspace root is pinned and its manifest and managed files are read.
 type loadHooks struct {
 	collectSyntax bool
 	afterPin      func()
 	afterParse    func()
+	// afterLoad observes the completed snapshot of each successful Load,
+	// including nested provider Loads. It receives no open root handle.
+	afterLoad func(Result)
+	// checkImportInputs verifies a provider Load before namespace selection.
+	checkImportInputs func(Result) error
 	// authoringProviders replaces the built-in authoring language
 	// implementations. Production callers leave it nil.
 	authoringProviders []authoringLanguageProvider
@@ -376,7 +380,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 			if err := loadDatabases(root, &r); err != nil {
 				return Result{}, err
 			}
-			if err := loadContractQuerySQLRealizations(root, &r); err != nil {
+			if err := loadContractQueryRealizations(root, &r); err != nil {
 				return Result{}, err
 			}
 		case "environments":
@@ -404,7 +408,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 			return Result{}, err
 		}
 	}
-	if err := loadWorkspaceImports(root, imports, &r, visiting); err != nil {
+	if err := loadWorkspaceImports(root, imports, &r, visiting, hooks); err != nil {
 		return Result{}, err
 	}
 	if err := attachOperatorCases(&r); err != nil {
@@ -450,6 +454,9 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 	// The loader snapshot stays available, but an OS handle must not escape
 	// the Load lifetime. Imports close their own pinned roots independently.
 	r.sourceReadRoot = nil
+	if hooks.afterLoad != nil {
+		hooks.afterLoad(r)
+	}
 	return r, nil
 }
 
@@ -1321,6 +1328,9 @@ func Normalize(w *ir.World) {
 	})
 	sort.Slice(w.ContractQuerySQLRealizations, func(i, j int) bool {
 		return w.ContractQuerySQLRealizations[i].Identity() < w.ContractQuerySQLRealizations[j].Identity()
+	})
+	sort.Slice(w.ContractQueryCallableRealizations, func(i, j int) bool {
+		return w.ContractQueryCallableRealizations[i].Identity() < w.ContractQueryCallableRealizations[j].Identity()
 	})
 	for i := range w.Applications {
 		sort.Slice(w.Applications[i].Databases, func(a, b int) bool {

@@ -89,22 +89,29 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 					declared[attributeSetKey(constraint.Attributes)] = true
 				}
 				for _, index := range mapping.Indexes {
-					if !index.Unique {
-						// A non-unique index does not make a combination
-						// unique; counting it would accept a duplicate row.
+					// Partial indexes do not cover every row. Expression keys
+					// must not be dropped from a composite key: that would make
+					// a wider unique index look like a narrower unique constraint.
+					if !index.Unique || index.Predicate != nil {
 						continue
 					}
-					declared[attributeSetKey(index.Attributes)] = true
-					if len(index.Keys) > 0 {
-						keys := make([]core.CanonicalID, 0, len(index.Keys))
-						for _, key := range index.Keys {
-							if key.Attribute != "" {
-								keys = append(keys, key.Attribute)
-							}
+					if len(index.Keys) == 0 {
+						declared[attributeSetKey(index.Attributes)] = true
+						continue
+					}
+					if len(index.Attributes) != 0 {
+						// Invalid mixed key representations are diagnosed separately.
+						continue
+					}
+					keys := make([]core.CanonicalID, 0, len(index.Keys))
+					for _, key := range index.Keys {
+						if key.Attribute == "" || key.Expression != nil {
+							break
 						}
-						if len(keys) > 0 {
-							declared[attributeSetKey(keys)] = true
-						}
+						keys = append(keys, key.Attribute)
+					}
+					if len(keys) == len(index.Keys) {
+						declared[attributeSetKey(keys)] = true
 					}
 				}
 				for _, key := range data.CandidateKeys {
@@ -126,7 +133,7 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 						Code:     "CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE",
 						Severity: Warning,
 						Message: fmt.Sprintf(
-							"candidate key %s states that %s identifies a row, but none of the primary key, the unique constraints, or the unique indexes in table %s spans that combination: the database accepts duplicate rows",
+							"candidate key %s states that %s identifies a row, but the declared primary key, unique constraints, and unconditional attribute-only unique indexes in table %s do not establish uniqueness for that combination",
 							key.ID, strings.Join(attributeNames(key.Attributes), " and "), mapping.Table),
 						Subject: &keySubject,
 					})

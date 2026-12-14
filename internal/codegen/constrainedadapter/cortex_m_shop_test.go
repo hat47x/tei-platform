@@ -25,8 +25,9 @@ import (
 // value-not-fetched.
 
 const (
-	shopPriceRule = "shop.product.price_non_negative"
-	shopStockRule = "shop.product.stock_non_negative"
+	shopPriceRule    = "shop.product.price_non_negative"
+	shopStockRule    = "shop.product.stock_non_negative"
+	shopQuantityRule = "shop.order_line.quantity_positive"
 )
 
 func shopRules() []cemit.Rule {
@@ -46,6 +47,13 @@ func shopRules() []cemit.Rule {
 				Operator: "shop.non_negative",
 			},
 			AttributeType: "std.integer", NonNegative: true,
+		},
+		{
+			Validation: semantic.Validation{
+				ID: shopQuantityRule, Symbol: "quantity_positive",
+				Kind: semantic.ValidationPositive, Attribute: "shop.order_line.quantity",
+			},
+			AttributeType: "std.integer",
 		},
 	}
 }
@@ -85,17 +93,18 @@ func TestCortexMRunsTheShopCatalogRules(t *testing.T) {
 	}
 
 	type recordCase struct {
-		name  string
-		price string
-		stock string
+		name     string
+		price    string
+		stock    string
+		quantity string
 	}
 	records := []recordCase{
-		{"the example record", "1200", "3"},
-		{"zero price and zero stock", "0", "0"},
-		{"a negative price beside a positive stock", "-1", "5"},
-		{"a price that is not there beside a zero stock", "N", "0"},
-		{"a price that is not there beside an unread stock", "N", "?"},
-		{"an unread record", "?", "?"},
+		{"the example record", "1200", "3", "1"},
+		{"zero price and zero stock beside a zero quantity", "0", "0", "0"},
+		{"a negative price beside a positive stock", "-1", "5", "-2"},
+		{"a price that is not there beside a zero stock", "N", "0", "N"},
+		{"a price that is not there beside an unread stock", "N", "?", "?"},
+		{"an unread record", "?", "?", "?"},
 	}
 
 	work := t.TempDir()
@@ -157,12 +166,19 @@ func TestCortexMRunsTheShopCatalogRules(t *testing.T) {
 		slot := got[index]
 		wantPriceResult, _, _ := answerOf(record.price)
 		wantStockResult, _, _ := answerOf(record.stock)
-		stockReads := uint32(0)
-		if len(slot.Reads) != 0 {
-			stockReads = slot.Reads[0]
+		// The positive rule refuses zero where the non-negative rules
+		// accept it: a quantity of zero does not satisfy, a stock of zero
+		// does.
+		wantQuantityResult, _, _ := answerOf(record.quantity)
+		if record.quantity == "0" {
+			wantQuantityResult = 1 // positive refuses zero
 		}
-		t.Logf("%s => price=(%d,%d) stock=(%d,%d) status=%d",
-			record.name, slot.Result, slot.Reason, slot.ReadCount, stockReads, slot.Status)
+		quantityRead := uint32(0)
+		if len(slot.Reads) != 0 {
+			quantityRead = slot.Reads[0]
+		}
+		t.Logf("%s => price=%d stock=%d quantity=%d status=%d",
+			record.name, slot.Result, slot.Reason, quantityRead, slot.Status)
 		if slot.Status != 0 {
 			t.Errorf("%s: status %d, want TEI_OK", record.name, slot.Status)
 			continue
@@ -170,11 +186,15 @@ func TestCortexMRunsTheShopCatalogRules(t *testing.T) {
 		if slot.Result != wantPriceResult {
 			t.Errorf("%s: price result %d, want %d", record.name, slot.Result, wantPriceResult)
 		}
-		// The driver writes the price rule's answer in result and the stock
-		// rule's answer in reason, so both answers of one record ride in the
-		// slot the script already reads.
+		// The driver writes the price rule's answer in result, the stock
+		// rule's answer in reason, and the positive quantity rule's answer
+		// in reads[0], so all three answers of one record ride in the slot
+		// the script already reads.
 		if slot.Reason != wantStockResult {
 			t.Errorf("%s: stock result %d, want %d", record.name, slot.Reason, wantStockResult)
+		}
+		if quantityRead != wantQuantityResult {
+			t.Errorf("%s: quantity result %d, want %d", record.name, quantityRead, wantQuantityResult)
 		}
 	}
 }

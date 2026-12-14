@@ -108,6 +108,58 @@ func TestPositiveWorkspaceBecomesARunnableApplication(t *testing.T) {
 	}
 }
 
+// Selecting another integer rule must not change how a within bound is read.
+func TestWithinIntegerBoundDoesNotDependOnOtherRules(t *testing.T) {
+	root := fixtureRoot(t, "within")
+	path := filepath.Join(root, "semantic", "order.tei")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.Replace(string(raw), "attribute maxQuantity type std.decimal",
+		"attribute maxQuantity type std.integer\n    attribute count type std.integer", 1)
+	source += "\nvalidation sales.order_line.count_positive positive {\n    attribute sales.order_line.count\n}\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const rule = "sales.order_line.quantity_within_limit"
+	for _, rules := range [][]string{{rule}, {rule, "sales.order_line.count_positive"}} {
+		t.Run(strings.Join(rules, "+"), func(t *testing.T) {
+			app, err := targetgen.Generate(targetgen.Options{Root: root, Rules: rules})
+			if err != nil {
+				t.Fatal(err)
+			}
+			built, err := targetgen.Build(targetgen.BuildOptions{
+				Generation: app, Dir: filepath.Join(t.TempDir(), "build"), ModulePath: "example.com/integer-bound",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(t.TempDir(), "app.exe")
+			if err := os.WriteFile(binary, built.Binary, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct{ high, want string }{
+				{"2", "satisfied"}, {"1", "not-satisfied"}, {"2.5", "undecided"}, {"2.0", "undecided"},
+			} {
+				record := filepath.Join(t.TempDir(), "record.json")
+				input := `{"sales.order_line.quantity":"1.5","sales.order_line.max_quantity":"` + tc.high + `","sales.order_line.count":"1"}`
+				if err := os.WriteFile(record, []byte(input), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command(binary, record).CombinedOutput()
+				want := rule + ":" + tc.want + "\n"
+				if len(rules) == 2 {
+					want = "sales.order_line.count_positive:satisfied\n" + want
+				}
+				if err != nil || string(out) != want {
+					t.Errorf("high %q: got %q (%v), want %q", tc.high, out, err, want)
+				}
+			}
+		})
+	}
+}
+
 // Selecting every realizable Rule from a Workspace that declares one positive
 // Rule and one operator Rule produces both, sorted by ID.
 func TestAllRealizableRulesAreSelected(t *testing.T) {

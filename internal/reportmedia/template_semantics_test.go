@@ -2,6 +2,7 @@ package reportmedia_test
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -17,6 +18,96 @@ func templateAssetFor(t *testing.T, content string) reportmedia.TemplateAsset {
 		Path:        "templates/a4v1.json",
 		Fingerprint: reportmedia.FingerprintOf([]byte(content)),
 		Format:      "json",
+	}
+}
+
+func TestTemplateSemanticsReadAJRXMLAssetStatesItsVocabulary(t *testing.T) {
+	content := `<?xml version="1.0"?><!DOCTYPE jasperReport><jasperReport>
+		<field name="item"/><field name="quantity"/><field name="unitPrice"/><field name="memo"/>
+		<group name="period"/><detail><band>
+		<textFieldExpression><![CDATA[$F{item} + $F{quantity} + $F{item}]]></textFieldExpression>
+		<textFieldExpression>$F{unitPrice}</textFieldExpression></band></detail>
+		<pageHeader><textFieldExpression>$F{memo}</textFieldExpression></pageHeader></jasperReport>`
+	asset := templateAssetFor(t, content)
+	got, err := reportmedia.TemplateSemanticsOf(asset, []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Fields, []string{"item", "quantity", "unitPrice", "memo"}) ||
+		!reflect.DeepEqual(got.Repeats, []string{"item", "quantity", "unitPrice"}) ||
+		!reflect.DeepEqual(got.Groups, []string{"period"}) || len(got.Required) != 0 || got.Fingerprint != asset.Fingerprint {
+		t.Fatalf("semantics = %+v", got)
+	}
+}
+
+func TestTemplateSemanticsRefuseAJRXMLAssetThatPrintsAnUndeclaredField(t *testing.T) {
+	content := `<jasperReport><detail><textFieldExpression>$F{ghost}</textFieldExpression></detail></jasperReport>`
+	_, err := reportmedia.TemplateSemanticsOf(templateAssetFor(t, content), []byte(content))
+	if !errors.Is(err, reportmedia.ErrUnsupportedTemplate) || !strings.Contains(err.Error(), "ghost") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTemplateSemanticsRefuseBytesThatAreNeitherJSONNorJRXML(t *testing.T) {
+	content := `not a layout`
+	_, err := reportmedia.TemplateSemanticsOf(templateAssetFor(t, content), []byte(content))
+	if !errors.Is(err, reportmedia.ErrUnsupportedTemplate) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTemplateSemanticsRefuseAJRXMLFileWithAnotherRoot(t *testing.T) {
+	content := `<otherLayout/>`
+	_, err := reportmedia.TemplateSemanticsOf(templateAssetFor(t, content), []byte(content))
+	if !errors.Is(err, reportmedia.ErrUnsupportedTemplate) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCheckTemplateNamesALossAJRXMLAssetDeclaresButNeverPrints(t *testing.T) {
+	content := `<jasperReport><field name="item"/><field name="quantity"/><field name="memo"/><detail><textFieldExpression>$F{item} + $F{quantity}</textFieldExpression></detail></jasperReport>`
+	semantics, err := reportmedia.TemplateSemanticsOf(templateAssetFor(t, content), []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := reportmedia.Document{Sections: []reportmedia.Section{
+		{Fields: []reportmedia.Field{{Label: "memo", Value: reportmedia.Value("note")}}},
+		{Table: &reportmedia.Table{Columns: []string{"item", "quantity"}}},
+	}}
+	if got := reportmedia.CheckTemplate(document, semantics).Lost; !reflect.DeepEqual(got, []string{"memo"}) {
+		t.Fatalf("lost = %v", got)
+	}
+}
+
+func TestCheckTemplateNamesAColumnTheDetailBandDoesNotRepeat(t *testing.T) {
+	content := `<jasperReport><field name="item"/><field name="unitPrice"/><pageHeader><textFieldExpression>$F{unitPrice}</textFieldExpression></pageHeader><detail><textFieldExpression>$F{item}</textFieldExpression></detail></jasperReport>`
+	semantics, err := reportmedia.TemplateSemanticsOf(templateAssetFor(t, content), []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := reportmedia.Document{Sections: []reportmedia.Section{{Table: &reportmedia.Table{Columns: []string{"item", "unitPrice"}}}}}
+	if got := reportmedia.CheckTemplate(document, semantics).Lost; !reflect.DeepEqual(got, []string{"unitPrice"}) {
+		t.Fatalf("lost = %v", got)
+	}
+}
+
+func TestCheckTemplateKeepsTheJSONBehaviorWhenNoRepeatsAreStated(t *testing.T) {
+	content := `{"fields":["item","unitPrice"]}`
+	semantics, err := reportmedia.TemplateSemanticsOf(templateAssetFor(t, content), []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := reportmedia.Document{Sections: []reportmedia.Section{{Table: &reportmedia.Table{Columns: []string{"item", "unitPrice"}}}}}
+	if got := reportmedia.CheckTemplate(document, semantics).Lost; len(got) != 0 {
+		t.Fatalf("lost = %v", got)
+	}
+}
+
+func TestTemplateSemanticsRefuseMalformedJRXML(t *testing.T) {
+	content := `<jasperReport><detail></jasperReport>`
+	_, err := reportmedia.TemplateSemanticsOf(templateAssetFor(t, content), []byte(content))
+	if !errors.Is(err, reportmedia.ErrUnsupportedTemplate) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

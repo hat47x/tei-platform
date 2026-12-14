@@ -353,19 +353,47 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 | B2Cの行Scope機構と所有者読み | `reference/web-composition/go-host/consumer_own_row.go`・`internal/security/consumerownrow/postgres/owner_table.go` | [#7554](https://github.com/hat47x/tei-platform/pull/7554) | **main統合済み** | 検証済みprincipalと、resource行が記録する所有者を比べる機構。機構であってpolicyではない。列は決めない |
 | B2Cの四段ハンドラ | `reference/web-composition/go-host/consumer_own_row_handler.go` | [#7613](https://github.com/hat47x/tei-platform/pull/7613) | **main統合済み** | token検証 → Identity Link → 行Scope判定 → 開示。順序は呼出側が選べない。他人の行・所有者未記録の行は結び付き無しと同じ403 |
 | B2Cの配備参照 | `tools/reference-consumer-own-row-deployment` | [#7649](https://github.com/hat47x/tei-platform/pull/7649) | **main統合済み** | 四段を実PostgreSQLの保存先で組み立て、実token（Ed25519のIDトークン）で一往復する起動試験（DEP-01、実PostgreSQL） |
-| 実DB試験のCI workflow | `.github/workflows/tei-auth-security-postgres-ci.yml` | [#7697](https://github.com/hat47x/tei-platform/pull/7697) | **main統合済み** | 供給口6試験・委譲14試験・配備一往復1試験を、DSN空の拒否・名前でPASS行要求・SKIP/FAIL検出つきで走らせる。SKIPは証拠ではない |
+| 実DB試験のCI workflow | `.github/workflows/tei-auth-security-postgres-ci.yml` | [#7697](https://github.com/hat47x/tei-platform/pull/7697)・[#7737](https://github.com/hat47x/tei-platform/pull/7737)・[#7750](https://github.com/hat47x/tei-platform/pull/7750)・[#7871](https://github.com/hat47x/tei-platform/pull/7871)・[#7925](https://github.com/hat47x/tei-platform/pull/7925) | **main統合済み** | 供給口6試験・委譲19試験（SoD・Tenant軸込み）・配備一往復1試験を、DSN空の拒否・名前でPASS行要求・SKIP/FAIL検出つきで走らせる。SKIPは証拠ではない。PR時＋週次（月曜04:00 UTC）で繰り返す |
+| B2Cの列Scope機構 | `reference/web-composition/go-host/consumer_column_scope.go` | [#7789](https://github.com/hat47x/tei-platform/pull/7789) | **main統合済み** | Ownerが報告した列の答えをそのまま写す機構。機構であってpolicyではない。絞り込み・並べ替え・重複除去をしない。行機構と合成し、読める行に対してだけ実行する（CX-01〜08） |
+| 列の判断の読み経路 | `internal/security/consumerownrow/postgres/column_table.go` | [#7806](https://github.com/hat47x/tei-platform/pull/7806) | **main統合済み** | 配備が固定した表から、principalとresourceの組を鍵に列の判断を一枚のSELECTで読む。読めた順序のまま、重複を除かずに返す（CT-01〜08、実PostgreSQL） |
+| 配備参照への列Scope接続 | `tools/reference-consumer-own-row-deployment` | [#7837](https://github.com/hat47x/tei-platform/pull/7837)・[#7862](https://github.com/hat47x/tei-platform/pull/7862) | **main統合済み** | configの `columnRow`（任意）から列の表を組み立て、Bodyが読める行に対してOwnerの列を開示する。DEP-02（列の表ありの一往復、実PostgreSQL） |
+| 委任のTenant軸の限定 | `tools/reference-order-assist-provider-offline/schema.go`・`approval.go` | [#7905](https://github.com/hat47x/tei-platform/pull/7905) | **main統合済み** | principal・case・delegationにTenant欄。`tenant_scope` で絞られた委任は、そのTenantの案件でしか判断できない。誰が頼んでも出ない（DG-12〜12c、実PostgreSQL）。fixtureはidを記録するだけで、Tenantの意味は付与しない（TEI Core単一台帳） |
+| B2CのProvider読み機構 | `reference/web-composition/go-host/consumer_provider_read.go` | [#7951](https://github.com/hat47x/tei-platform/pull/7951) | **main統合済み** | 行機構が名指した一つの行だけを、配備が固定した読み経路で読む。**合成順序は固定** — 読みは行決定の後にだけ走り、「読んでから絞る」順序はこの型を通じて選べない（PR-01〜07） |
+| 資源本体の読み経路 | `internal/security/consumerownrow/postgres/read_table.go` | [#7951](https://github.com/hat47x/tei-platform/pull/7951) | **main統合済み** | 配備が固定した表から、resource識別子を鍵に本体列を一枚のSELECTで読む。読めたまま返す（整形される型ではPostgreSQLの正規化もProviderの答えである）（RT-01〜04、実PostgreSQL） |
+| 配備参照へのProvider読み接続 | `tools/reference-consumer-own-row-deployment` | [#7951](https://github.com/hat47x/tei-platform/pull/7951) | **main統合済み** | configの `providerRead`（任意）から本体表を組み立て、Bodyが読める行に対してProviderの答えを開示する。DEP-03（本体表ありの一往復、実PostgreSQL） |
 
-**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜10）、供給口（OP-01〜05）、所有者の読み経路（CO-01〜07）、消費者の四段（COW-01〜07）、配備一往復（DEP-01）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN`・`TEI_CONSUMER_OWN_ROW_PG_DSN` を設定した上での実行である。
+**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜12）、供給口（OP-01〜05）、所有者の読み経路（CO-01〜07）、消費者の四段（COW-01〜07）、列の読み経路（CT-01〜08）、本体の読み経路（RT-01〜04）、配備一往復（DEP-01〜03）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN`・`TEI_CONSUMER_OWN_ROW_PG_DSN`・`TEI_CONSUMER_COLUMN_PG_DSN`・`TEI_CONSUMER_READ_PG_DSN` を設定した上での実行である。
 
 **残る共通の限界。**
 
-- **CI workflowの最初の緑は、次の該当merge時に確認する。** workflowは登録済みで、PR実行では3 jobsが作られ1 job（consumer-deployment）がPASSした。残る2 jobは当時の配備差で、bb8d99db5 で塞いだ。mainでの最初の実行は、次にこのworkflowのpathsフィルタに一致するmergeが起きたときに発火する。
-- **委任のTenant軸の限定は未実装**（fixtureが単一Tenant）。#2020/#2386 のOwner判断を待つ。
+- **CI workflowの三つのjobは、PR実行（[#7789](https://github.com/hat47x/tei-platform/pull/7789) の10/10）で最初の全緑を確認済み。** 週次（月曜04:00 UTC）の実行は [#7871](https://github.com/hat47x/tei-platform/pull/7871) で追加し、初回の緑は次の月曜に確認する。
+- **委任のTenant軸の機構は実装済み。Tenantの意味（どのUserがどのTenantに属するか）は #2020/#2386 のOwner。** このfixtureはidを記録するだけで、TEI Coreの単一台帳を複製しない。委任のTenant絞りの運用（Grant UI・監査表示）は未実装。
 - **SAML Assertion検証は未実装**（#3412）。実IdP接続を要するP2段階であり、合成のみの中途半端な実装はしない。
 - **Personの永続化は未実装**（#2386のOwner）。供給口が読む対象として現実に成立するのは、Personの行を保存する配備か、人事Dataの表である。
-- **列Scope（Columns）は未実装。** #1656 のOwner。行Scope機構は `Columns` を常にnilのまま返す（CRS-07で固定）。
-- **開示（#2516）は未実装。** B2CのBody が何を見せるかはOwnerのままである。
-- **Ownerの意味受理は NOT ACCEPTED。** 委任の金額上限・対象Case限定・供給口・行Scope機構・四段ハンドラの採否は、各Ownerが判断する。
+- **列Scopeの機構と読み経路は実装済み。列の判断の正本（どの列を開示可能にするかのschema設計）は #1656 のOwner。** 行Scope機構の `Columns` は引き続きnil（CRS-07で固定）であり、列の判断は合成された `ConsumerColumnScope` が答える。
+- **開示（#2516）は未実装。** B2CのBody が何を見せるかはOwnerのままである。配備参照はOwnerの列の判断とProviderの答えをJSONへ写すだけで、整形しない。Provider読み機構は「決定が先、読みが後」の順序を固定するが、読んだ答えをどう見せるかはOwnerのままである。
+- **Ownerの意味受理は NOT ACCEPTED。** 委任の金額上限・対象Case限定・職務分掌の排他・Tenant軸・供給口・行・列Scope機構・四段ハンドラの採否は、各Ownerが判断する。
+
+### 3.13 開示の設計案（#2516、Owner判断のための材料・未実装）
+
+B2Cの読み経路の機構（行Scope → Provider読み → 列Scope）が揃った。残る開示（#2516のOwner）の判断を、機構が既に固定した制約と合わせて整理する。**この節は設計案であり、実装はOwnerが採否するまで行わない。**
+
+機構が既に固定した制約:
+
+1. **順序の固定。** 読みは行決定の後にだけ走る（PR-07）。開示の整形が読んだ答えに手を入れても、読み鍵を消費者の入力から作る経路は戻せない。
+2. **答えはそのまま運ばれる。** `ReadNamedRow` と `PayloadOf` は整形しない。開示が整形するなら、それはBody（Ownerの段）が行う。
+3. **列の判断はOwnerの答えの写しである。** 開示が列を足すことは、Ownerの判断の書き換えである。
+
+開示の設計としてOwnerが決めること（案）:
+
+| 決定 | 案 | 根拠 |
+| --- | --- | --- |
+| 見せる形 | Providerの答えをそのまま見せるか、列の判断で絞った上で見せるか。後者なら、本体と列の判断の対応（本体の中のどの欄が列名に対応するか）を配備が宣言する必要がある | 列の判断は「読める列」の名前を運ぶ。本体がJSONなら対応は名前の一致で書けるが、本体が行構造なら対応表が要る |
+| 答えなしの形 | Providerに行が無い場合、Bodyは`payload`欄を省く（現行）か、明示的な`"found":false`を見せるか | 答えなしはprincipalについての証拠でない（PR-03b）。見せる形もその区別を壊してはならない |
+| 監査との接続 | 開示した内容を監査へ残すか。残すなら何を残すか（列名だけか、本体のdigestか） | 監査はtokenを持たない（既存の契約）。開示の記録は「何が見せられたか」を後からたどれる形でなければならない |
+| 差し戻しと再読み | 列の判断が変わった後、同じ行を再読みしたとき、開示は新しい判断に従うか | 列の判断は読みのたびに読まれる（CTの契約）。開示が答えをキャッシュすると、判断の変更が反映されない |
+
+これらは実装可能な最小機構と、その上でOwnerが決める判断の分類である。機構の追加（例: 本体と列名の対応表を読む経路）は、Ownerが案を採った後に最小スライスとして足す。
 
 ## 4. 独立Expected（このPRで実行したもの）
 

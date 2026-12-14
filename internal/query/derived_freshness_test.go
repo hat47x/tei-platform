@@ -18,12 +18,16 @@ type d3QueryVerifier struct {
 	alignedCalls int
 	deny         bool
 	denyAligned  bool
+	onCurrent    func()
 }
 
 func (v *d3QueryVerifier) VerifyCurrent(_ context.Context, _ derivationref.CacheWitness) error {
 	v.currentCalls++
 	if v.deny {
 		return errors.New("current epoch revoked")
+	}
+	if v.onCurrent != nil {
+		v.onCurrent()
 	}
 	return nil
 }
@@ -114,6 +118,44 @@ func TestD3MemoReusesD2OnlyUnderSameCurrentWitness(t *testing.T) {
 	}
 	if verifier.currentCalls < 7 {
 		t.Fatalf("current verifier was not checked on hits and misses: %d", verifier.currentCalls)
+	}
+}
+
+// A current witness may pass while the separate field-read authority changes.
+// A cached result must not disclose either raw or derived fields in that case.
+func TestD3MemoRechecksFieldAuthorizationAfterCurrentWitness(t *testing.T) {
+	for _, denied := range []core.CanonicalID{"product.stock", "product.available"} {
+		t.Run(string(denied), func(t *testing.T) {
+			q, plan, evidence, rows := d2Fixture()
+			witness := d3QueryWitness()
+			policy := derivationref.CachePolicy{MaxAge: time.Minute}
+			now := time.Date(2026, 10, 15, 1, 0, 10, 0, time.UTC)
+			verifier := &d3QueryVerifier{}
+			var memo query.DerivedMemo
+			revoked := false
+			canRead := func(id core.CanonicalID) bool { return !revoked || id != denied }
+			loads := 0
+			load := func(context.Context, int) ([]query.DerivedRow, bool, error) {
+				loads++
+				return rows, true, nil
+			}
+			ctx := context.Background()
+			if _, hit, err := memo.Resolve(ctx, q, plan, evidence, witness, policy, now, verifier, canRead, load); err != nil || hit || loads != 1 {
+				t.Fatalf("seed cache: hit=%v loads=%d err=%v", hit, loads, err)
+			}
+			verifier.onCurrent = func() { revoked = true }
+			got, hit, err := memo.Resolve(ctx, q, plan, evidence, witness, policy, now.Add(time.Second), verifier, canRead, load)
+			if !errors.Is(err, query.ErrDerivedUnauthorized) || hit || len(got.Rows) != 0 || got.Count != 0 || loads != 1 {
+				t.Fatalf("revoked field disclosed or source loaded: result=%#v hit=%v loads=%d err=%v", got, hit, loads, err)
+			}
+			// The same cached data is reusable again when both existing checks allow it.
+			verifier.onCurrent = nil
+			revoked = false
+			got, hit, err = memo.Resolve(ctx, q, plan, evidence, witness, policy, now.Add(2*time.Second), verifier, canRead, load)
+			if err != nil || !hit || loads != 1 || !reflect.DeepEqual(d2IDs(got.Rows), []string{"B", "C", "D", "A", "E"}) {
+				t.Fatalf("authorized cache reuse: result=%#v hit=%v loads=%d err=%v", got, hit, loads, err)
+			}
+		})
 	}
 }
 

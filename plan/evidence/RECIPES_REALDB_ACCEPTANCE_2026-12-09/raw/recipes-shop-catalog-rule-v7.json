@@ -1,0 +1,180 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.operations.standard-recipes/v0",
+    "effect": "read-only",
+    "worldFingerprint": "sha256:ee2e2064fed9f2187c96de108deb5ffcff70319b4dd0b774a898fc221adb5e34",
+    "modelRevision": "sha256:3ced46cdb8b587ae385b09c12e4cc8af70747a8b8befd5979f1923dfbe6b1062",
+    "rule": {
+      "id": "tei.operations.standard-recipes",
+      "version": "v7",
+      "fingerprint": "sha256:0dd81b63f6c9efe4bdea4d0a1b78145ba3a97252ca2cb95b2dd720f3b1f62ef3"
+    },
+    "compositions": [
+      {
+        "application": "shop_catalog",
+        "data": "shop.order",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "shop_catalog.list.shop.order",
+          "shop_catalog.read.shop.order",
+          "shop_catalog.create.shop.order",
+          "shop_catalog.update.shop.order"
+        ],
+        "declarations": [
+          {
+            "pattern": "shop_catalog.order_history",
+            "kind": "browse",
+            "via": "data",
+            "subject": "shop.order"
+          },
+          {
+            "pattern": "shop_catalog.order_view",
+            "kind": "browse",
+            "via": "data",
+            "subject": "shop.order"
+          },
+          {
+            "pattern": "shop_catalog.submit_order",
+            "kind": "command",
+            "via": "capability",
+            "subject": "shop.order"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "create",
+            "pattern": "shop_catalog.submit_order"
+          }
+        ],
+        "conflicts": [
+          {
+            "kind": "list",
+            "detail": "patterns shop_catalog.order_history and shop_catalog.order_view both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias shop and mapping shop_core.order"
+      },
+      {
+        "application": "shop_catalog",
+        "data": "shop.order_line",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "shop_catalog.list.shop.order_line",
+          "shop_catalog.read.shop.order_line",
+          "shop_catalog.create.shop.order_line",
+          "shop_catalog.update.shop.order_line"
+        ],
+        "declarations": [
+          {
+            "pattern": "shop_catalog.order_record",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "shop.order_line"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "list",
+            "pattern": "shop_catalog.order_record"
+          },
+          {
+            "kind": "read",
+            "pattern": "shop_catalog.order_record"
+          }
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias shop and mapping shop_core.order_line"
+      },
+      {
+        "application": "shop_catalog",
+        "data": "shop.product",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "shop_catalog.list.shop.product",
+          "shop_catalog.read.shop.product",
+          "shop_catalog.create.shop.product",
+          "shop_catalog.update.shop.product"
+        ],
+        "declarations": [
+          {
+            "pattern": "shop_catalog.catalog",
+            "kind": "browse",
+            "via": "data",
+            "subject": "shop.product"
+          },
+          {
+            "pattern": "shop_catalog.categories",
+            "kind": "browse",
+            "via": "data",
+            "subject": "shop.product"
+          },
+          {
+            "pattern": "shop_catalog.product_detail",
+            "kind": "browse",
+            "via": "data",
+            "subject": "shop.product"
+          }
+        ],
+        "replacements": [],
+        "conflicts": [
+          {
+            "kind": "list",
+            "detail": "patterns shop_catalog.catalog and shop_catalog.categories and shop_catalog.product_detail both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias shop and mapping shop_core.product"
+      }
+    ],
+    "unreached": [],
+    "proposals": [],
+    "summary": {
+      "applications": 1,
+      "compositions": 3,
+      "usable": 3,
+      "partial": 0,
+      "blocked": 0,
+      "unreached": 0,
+      "proposals": 0,
+      "undeclared": 0,
+      "declared": 3,
+      "operations": 12,
+      "gaps": 0,
+      "replacements": 3,
+      "conflicts": 2,
+      "maxOperationsPerData": 4
+    },
+    "authorityLimits": [
+      "composition-status-is-a-derived-read-only-projection",
+      "composition-status-is-not-execution-authority",
+      "declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+      "a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+      "a-conflict-is-reported-and-never-resolved-by-this-projection",
+      "a-missing-declaration-is-reported-and-never-invented",
+      "next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+      "an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong"
+    ]
+  }
+}

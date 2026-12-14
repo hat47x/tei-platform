@@ -143,6 +143,11 @@ type runPlanInputs struct {
 	// approved; the run carries no credential of its own. Without it the run
 	// keeps the reference authorizer, which is the read-only path.
 	GrantEnv string
+	// Breakpoints are the operations the run must stop before (-breakpoint,
+	// repeatable). The caller who named them is attending the run, so they
+	// apply as breakpoints rather than refusals, and resuming the same run key
+	// continues after the stop.
+	Breakpoints []string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -295,7 +300,8 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 				PlanRevision:   planRevision,
 				SourceRevision: sourceFingerprint,
 			},
-			Resolve: runPlanResolver(inputs.LifecyclePath),
+			Resolve:     runPlanResolver(inputs.LifecyclePath),
+			Breakpoints: inputs.Breakpoints,
 		})
 		if runErr != nil {
 			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
@@ -320,6 +326,11 @@ type runPlanExecuteInputs struct {
 	Application   core.CanonicalID
 	Journal       execution.Journal
 	Preconditions execution.PreconditionFunc
+	// Breakpoints are the operations the run must stop before. The caller
+	// who named them is attending the run, so they apply as breakpoints
+	// rather than refusals, and resuming the same run key continues after
+	// the stop.
+	Breakpoints []string
 	// Executor, when set, replaces the reference executor. A run that names a
 	// real database brings the store executor here; a reference run leaves it
 	// nil and the reference executor is used.
@@ -362,6 +373,7 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 		Invoker:       invoker,
 		Journal:       inputs.Journal,
 		Preconditions: inputs.Preconditions,
+		Breakpoints:   breakpointList(inputs.Breakpoints),
 		Binding:       inputs.Binding,
 		Resolve:       inputs.Resolve,
 	})
@@ -369,6 +381,23 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 		return execution.PlanRunResult{}, err
 	}
 	return execution.PlanRunResult{Decision: decision, Steps: steps}, nil
+}
+
+// breakpointList parses the -breakpoint flags into the runner's Breakpoints.
+// Each flag names one operation; the list is the set of stops in declaration
+// order. An empty list is no breakpoints, which is the behaviour every run
+// already had.
+func breakpointList(named []string) execution.Breakpoints {
+	if len(named) == 0 {
+		return nil
+	}
+	out := make(execution.Breakpoints, 0, len(named))
+	for _, name := range named {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			out = append(out, core.CanonicalID(trimmed))
+		}
+	}
+	return out
 }
 
 // runPlanStoreExecutor builds the store executor for a real database, or nil

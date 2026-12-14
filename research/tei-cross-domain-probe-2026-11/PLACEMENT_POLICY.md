@@ -79,3 +79,20 @@
 - `tools/README.md` の変更。
 - CI への接続。
 - #4193 の結論変更。
+
+## 8. ゲーム領域probeの判定（2026-12-09、PLACE-01の適用拡張）
+
+[ゲーム領域probe](../tei-game-domain-probe-2026-12/README.md)（[PR #7822](https://github.com/hat47x/tei-platform/pull/7822)で `research/` へ統合済み）に対して、本基準を適用しました。**2つの部品**が昇格候補として評価に値します。
+
+| 部品 | 現在の場所 | 機能 | T1〜T5の充足 |
+| --- | --- | --- | --- |
+| 上流定数照合pattern（`HostKindListIn`・`StopReasonListIn`・`ScenarioSchemaIn`＋`upstream_test.go`・`declaration_test.go`） | `research/tei-game-domain-probe-2026-12/godot/gamedomain/` | 上流の本番コードの定数を読み、列挙の宣言と要素単位で比較する。**標本から列挙を作る失敗を防ぐ** | T1 △（上流チェックアウトが要るが、parser自体は単体試験で上流非依存）・T2 ○（skipは明示）・T3 ○（検査対象は確定）・T4 ○（「上流定数と列挙宣言の一致を検査する」）・T5 ×（未決） |
+| 上流定数の抽出parser（GDScriptの定数・リストを読む小パーサ） | 同上（`exported.go`） | GDScript の `const NAME: Type = [...]` と `if not [...].has(x)` を読む | T1 ○（parser自体は上流非依存・単体試験3件＋3件）・T2 ○・T3 △（対象の宣言形が動く可能性）・T4 ○・T5 × |
+
+**判定**：parser単体は T1・T2・T4 を満たしますが、**T3（対象の宣言形が確定）とT5（受入経路）が未決**のため、`research/` にとどまります。上流照合pattern全体は T1 が△（兄弟チェックアウト依存）のため同じく `research/` が適切です。
+
+**昇格の候補時期**：同じ「上流定数照合」需要が**第3のprobe**（別対象のprobe）で再発したときが昇格の判断時期です。3例の重複が、`tools/reference-upstream-constant-check/` のような共通部品を正当化します。
+
+### 8.1 観測ツールの所在（ゲーム領域probe固有）
+
+観測ツール `tests/tei_step_observation_runner.gd` は **tei-platform ではなく VS Bear Simulator の branch `tools/tei-step-observation-runner`（commit `a09afa4`、[PR #604](https://github.com/hat47x/vs-bear-simulator/pull/604)）** にあります。ゲーム側のツールを tei-platform の `tools/` へ移す判断とは別の判断です（ツールは観測対象のリポジトリで動くため）。

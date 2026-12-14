@@ -52,7 +52,36 @@ func TestToolsReadmeMentionsEveryEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(problems) > 0 {
-		t.Errorf("tools/README.md（と索引の節）が載せていないエントリがある:\n%s", strings.Join(problems, "\n"))
+		t.Errorf("tools/README.md（と索引の節）に問題がある:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+func TestToolsReadmeIndexDetectsRepeatedRowsInOneSection(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"sections", "reference-tool"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const row = "| [reference-tool/](../reference-tool/) | 参照 |\n"
+	for name, content := range map[string]string{
+		"README.md": "- [分類A](sections/a.md)\n- [分類B](sections/b.md)\n",
+		"sections/a.md": row +
+			"| [同じ参照](.././reference-tool) | 別の説明 |\n" +
+			"[本文からの参照](../reference-tool/)\n" +
+			"```md\n" + row + "```\n",
+		"sections/b.md": row,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	problems, err := CheckReadmeIndexMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(problems, "\n"); got != "sections/a.md: reference-tool が同じ表の節に複数ある" {
+		t.Fatalf("duplicate rows: %q", got)
 	}
 }
 
@@ -165,5 +194,77 @@ func TestReadmeMentionCheckReportsMissingEntries(t *testing.T) {
 	got := strings.Join(problems, "\n")
 	if got != "B.md: README.md に載っていない\nother: README.md に載っていない" {
 		t.Fatalf("problems = %q", got)
+	}
+}
+
+// .github/workflows/README.md states that it lists every workflow in the
+// directory. 109 workflow files had no index at all until it was added, so
+// finding the workflow that covers a path meant opening files. The statement is
+// checked here for the same reason tools/README.md's is: a claim that is not
+// checked drifts.
+func TestWorkflowReadmeMentionsEveryWorkflow(t *testing.T) {
+	problems, err := CheckReadmeMentionsEntries(filepath.Join("..", "..", ".github", "workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) > 0 {
+		t.Errorf(".github/workflows/README.md が載せていないワークフローがある:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// A workflow added without an index entry must be reported.
+func TestWorkflowReadmeCheckDetectsAMissingWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "new-check.yml"), []byte("name: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# 索引\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "new-check.yml") {
+		t.Fatalf("a workflow absent from the index was not reported: %v", problems)
+	}
+}
+
+// The "（N件）" claim on each index line was unchecked and had drifted in five
+// sections by 2026-12-10. A reader choosing a category by size was reading a
+// number nobody had verified, and removing duplicate rows made three of those
+// drift further.
+func TestToolsReadmeSectionCountsMatchTheSections(t *testing.T) {
+	problems, err := CheckReadmeSectionCounts(filepath.Join("..", "..", "tools"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) > 0 {
+		t.Errorf("索引の件数が節の実数と合わない:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// A count that does not match must fail, and a row with no count claim at all is
+// left to the other checks (it may describe something that is not a list).
+func TestToolsReadmeSectionCountDetectsADrift(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "readme-sections"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	readme := "# 索引\n\n- [分類A](readme-sections/a.md): 説明（3件）\n"
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Two rows, claim says three.
+	section := "| [`a/`](a/) | x |\n| [`b/`](b/) | y |\n"
+	if err := os.WriteFile(filepath.Join(dir, "readme-sections", "a.md"), []byte(section), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeSectionCounts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "3件") || !strings.Contains(problems[0], "2件") {
+		t.Fatalf("a drifted count was not reported: %v", problems)
 	}
 }

@@ -11,3 +11,18 @@ data Order {
 validation legacy.order.quantity_positive positive {
     attribute legacy.order.quantity
 }
+
+// 委譲方式（設計書 §5.5）: 併存で一致した検査を、TEIのOperationとして宣言する。
+// 判定の中身は既存コード（legacy.QuantityCheck）のまま残し、呼出しだけをTEI経由にする。
+capability legacy.check.quantity_positive {
+    input quantity std.integer
+    outcome satisfied legacy.order
+    outcome not_satisfied legacy.order
+}
+
+// 委譲の比較期間の記録（§5.5 の第3手順）を、実行記録として読める形にするための計画。
+run-plan legacy.check.plan {
+    operation legacy.check.quantity_positive
+    key legacy.order.quantity
+    resume none
+}

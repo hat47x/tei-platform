@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"reflect"
 	"sort"
+	"strings"
 
 	"tei/internal/permission"
 )
@@ -41,23 +43,66 @@ func ProfileFromPermissions(perms []permission.Spec) (SandboxProfile, []string) 
 	return profile, notes
 }
 
-// ProfileExceedsDeclarations reports the ways a profile allows more than the
-// declared permissions permit. Only the network allowlist is compared: it names
-// destinations in the same terms as a declaration. Secret handles and mounts are
-// physical references produced by resource resolution (a handle such as
-// "vault://v1" against a declared scope such as "database-credential"), so
-// comparing them with a scope would report a difference that is not one.
-func ProfileExceedsDeclarations(profile SandboxProfile, perms []permission.Spec) []string {
-	violations := ProfilePolicyViolations(profile)
-	allowed := map[string]bool{}
-	for _, perm := range perms {
-		if perm.Kind == permission.KindNetwork && perm.Access == permission.AccessConnect {
-			allowed[perm.Scope] = true
+// hostProfileViolations checks the registry's validated lease against the
+// declarations, then checks the physical policy against those bindings.
+// Never include a resolved destination in a refusal or an access record.
+func hostProfileViolations(spec SandboxSpec, req Request) []string {
+	profile := spec.Profile
+	if spec.ResourceLease == nil && req.ResourceLease == nil {
+		if len(spec.Permissions) == 0 {
+			return ProfilePolicyViolations(profile)
+		}
+		return profileExceedsDeclarations(profile, spec.Permissions, false)
+	}
+	const mismatch = "the network policy does not match the declared resource lease"
+	lease := spec.ResourceLease
+	if !reflect.DeepEqual(lease, req.ResourceLease) {
+		return []string{"the request and sandbox resource leases differ"}
+	}
+	allowed := make(map[string]bool)
+	for _, r := range lease.Resources {
+		if r.Kind != permission.KindNetwork {
+			continue
+		}
+		if r.Access != permission.AccessConnect || strings.TrimSpace(r.Scope) == "" || strings.TrimSpace(r.NetworkEndpoint) == "" || !declaresConnect(spec.Permissions, r.Scope) {
+			return []string{mismatch}
+		}
+		allowed[r.NetworkEndpoint] = true
+	}
+	for _, endpoint := range profile.NetworkAllowlist {
+		if !allowed[endpoint] {
+			return []string{mismatch}
 		}
 	}
+	// Only the local copy changes. The enforcer receives the physical allowlist.
+	profile.NetworkAllowlist = nil
+	return ProfileExceedsDeclarations(profile, spec.Permissions)
+}
+
+func declaresConnect(perms []permission.Spec, scope string) bool {
+	for _, p := range perms {
+		if p.Kind == permission.KindNetwork && p.Access == permission.AccessConnect && p.Scope == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// ProfileExceedsDeclarations compares a logical profile with its declarations.
+// Host launchers must check resolved destinations through the resource lease.
+func ProfileExceedsDeclarations(profile SandboxProfile, perms []permission.Spec) []string {
+	return profileExceedsDeclarations(profile, perms, true)
+}
+
+func profileExceedsDeclarations(profile SandboxProfile, perms []permission.Spec, nameScopes bool) []string {
+	violations := ProfilePolicyViolations(profile)
 	for _, scope := range profile.NetworkAllowlist {
-		if !allowed[scope] {
-			violations = append(violations, "the network allowlist names "+scope+", which no declaration permits")
+		if !declaresConnect(perms, scope) {
+			reason := "the network allowlist includes an undeclared destination"
+			if nameScopes {
+				reason = "the network allowlist names " + scope + ", which no declaration permits"
+			}
+			violations = append(violations, reason)
 		}
 	}
 	// A handle or mount cannot be compared by name with a declared scope, but its

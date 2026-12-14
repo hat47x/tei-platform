@@ -213,8 +213,10 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	for _, status := range ObligationStatuses() {
 		publishedStatuses[status] = true
 	}
-	if len(publishedKinds) != 7 {
-		t.Fatalf("ObligationKinds has %d values, want 7: the six declaration kinds plus the cross reference kind", len(publishedKinds))
+	if len(publishedKinds) != 10 {
+		t.Fatalf("ObligationKinds has %d values, want 10: the six declaration kinds plus the "+
+			"cross reference kind, the declared unique constraint kind, the declared "+
+			"foreign key kind and the declared relation storage kind", len(publishedKinds))
 	}
 	if len(publishedStatuses) != 3 {
 		t.Fatalf("ObligationStatuses has %d values, want 3", len(publishedStatuses))
@@ -253,6 +255,24 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 		{ID: "xref-bad", Kind: "function-to-data", FromKind: "function", FromID: "submit",
 			ToKind: "data", ToID: "absent", Directed: true},
 	}
+	// A declared unique constraint besides the key, so that kind is emitted too. This is a
+	// constraint a source can state on a column that is not the primary key.
+	model.DataElements[0].UniqueConstraints = []UniqueConstraint{
+		{Attributes: []string{"orderId"}},
+	}
+	// A declared reference into another declared element, so that kind is emitted too.
+	model.DataElements[0].ForeignKeys = []ForeignKeyConstraint{
+		{Attributes: []string{"orderId"}, TargetDataID: "line",
+			TargetAttributes: []string{"orderId"}},
+	}
+	// A relation whose own storage is declared, so that kind is emitted too. The relation
+	// must exist first: a storage attaches to a relation, not to nothing.
+	model.DataElements[0].Relations = append(model.DataElements[0].Relations,
+		DataRelation{ID: "lines", TargetID: "line", Kind: "one-to-many",
+			StorageTable: "public.lines",
+			StorageColumns: []RelationStorageColumn{
+				{SourceAttribute: "orderId", Column: "order_id"},
+			}})
 
 	report := DiscoverObligations(model)
 	seenKind := map[string]bool{}

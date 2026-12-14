@@ -1,0 +1,17 @@
+persist sales_core.payment {
+    database sales_core
+    semantic sales.payment
+    table public.xtea_payments
+
+    column sales.payment.payment_id -> payment_id storage int64 required
+    column sales.payment.order_id -> order_id storage int64 required
+
+    primary-key sales.payment.payment_id
+
+    foreign-key payment_order {
+        source sales.payment.order_id
+        references sales_core.order
+        target sales.order.order_id
+        on-delete restrict
+    }
+}

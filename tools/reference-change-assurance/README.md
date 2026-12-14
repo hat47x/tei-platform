@@ -8,6 +8,18 @@
 
 既存の `tools/reference-purpose-preflight`（#1445 PR #1632）は**業務規則の意味が未確定か、実行時の値が未取得なのか**を区別します。本ツールは別の問題である**過去のEvidenceを候補として再利用できるか**だけを扱います。互いに独立した実証であり、製品への統合はまだ行っていません。
 
+### 規程ガバナンスとの共通変更packet（#8019）
+
+規程変更の影響分析（`tools/reference-regulation-governance`）と同じ
+[`testdata/regulation-governance/shared-change-packet.json`](../../testdata/regulation-governance/shared-change-packet.json)
+を読みます。一つのpacketが変更の同一性と、規程側の面（`changeKind`・`clauseId`・
+期間）と保証側の面（`subject`・`aspects`）を持ち、二つの影響語彙を作りません。
+
+- `TestSharedChangePacketCarriesTheAssuranceFacet` が、同じファイルの各変更に
+  `subject` と `aspects` があることを照合します。
+- 本ツールは `changeKind` を保証の分類として読みません。claim/receiptはこのpacket
+  から生成されず、再利用の判断は従来どおり本ツールの入力が持ちます。
+
 ## 実行
 
 ```sh

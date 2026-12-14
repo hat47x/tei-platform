@@ -9,6 +9,26 @@
 
 作業の範囲、実装順、完了条件はISSUE-000038が正本です。所有境界と実行境界の判断はADR-0024 / ADR-0025が正本です。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [対象](#対象)
+- [現行実装から確認できる前提](#現行実装から確認できる前提)
+- [意味モデル](#意味モデル)
+- [Authoring](#authoring)
+- [Workspace Validationと診断](#workspace-validationと診断)
+- [Normalization / Source Index / 生成物](#normalization--source-index--生成物)
+- [Realization: 状態コードのMapping](#realization-状態コードのmapping)
+- [実行と整合性の境界](#実行と整合性の境界)
+- [Command後のObservation](#command後のobservation)
+- [第一Web Targetとの共有](#第一web-targetとの共有)
+- [Reference / Conformance](#reference--conformance)
+- [Product Requirementとの対応](#product-requirementとの対応)
+- [まだ固定しないこと](#まだ固定しないこと)
+- [Buri設計調査からの追補（2026-11-03、採用前）](#buri設計調査からの追補2026-11-03採用前)
+- [関連文書](#関連文書)
+
 ## 対象
 
 `order_entry`の受注確定`pending → submitted`という一つの遷移を対象に、状態と遷移をCanonicalな意味として保持し、DriverとTargetが同じ規則を使えるようにするための設計です。

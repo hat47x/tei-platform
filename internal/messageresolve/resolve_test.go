@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/core"
+	"tei/core/identity"
 	"tei/internal/messageresolve"
 )
 
 // table builds one messageresolve.Message table with the given languages and messages.
 func table(sheet string, languages []string, messages ...messageresolve.Message) messageresolve.Table {
-	out := messageresolve.Table{Sheet: core.CanonicalID(sheet)}
+	out := messageresolve.Table{Sheet: identity.CanonicalID(sheet)}
 	for _, tag := range languages {
 		out.Languages = append(out.Languages, messageresolve.Language{Tag: tag})
 	}
@@ -19,7 +19,7 @@ func table(sheet string, languages []string, messages ...messageresolve.Message)
 }
 
 func message(id, kind string, texts map[string]string) messageresolve.Message {
-	return messageresolve.Message{ID: core.CanonicalID(id), Kind: kind, Texts: texts}
+	return messageresolve.Message{ID: identity.CanonicalID(id), Kind: kind, Texts: texts}
 }
 
 // messages is one table with two languages and two messages.

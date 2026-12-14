@@ -1,0 +1,17 @@
+persist crm_core.ticket {
+    database crm_core
+    semantic crm.ticket
+    table public.tickets
+
+    column crm.ticket.ticket_id -> ticket_id storage int64 required
+    column crm.ticket.customer_id -> customer_id storage int64 optional
+
+    primary-key crm.ticket.ticket_id
+
+    foreign-key tickets_customer_fk {
+        source crm.ticket.customer_id
+        references crm_core.customer
+        target crm.customer.customer_id
+        on-delete cascade
+    }
+}

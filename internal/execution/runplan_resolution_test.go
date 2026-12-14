@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -42,7 +43,7 @@ func TestResolverSayingAppliedSettlesTheStep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if len(results) != 2 || results[0].Status != "resolved" {
+	if len(results) != 2 || results[0].Status != "settled" {
 		t.Fatalf("results=%+v; the applied step is settled, not run", results)
 	}
 	if ran != 1 {
@@ -117,24 +118,25 @@ func TestResolverSayingUnknownKeepsTheRunBlocked(t *testing.T) {
 		return execution.StepResult{Operation: string(operation), Status: "resolved"}
 	}
 	resolve := func(_ context.Context, _ core.CanonicalID) (execution.Resolution, error) {
-		return execution.ResolutionUnknown, nil
+		return "", fmt.Errorf("the lookup cannot decide")
 	}
 	_, results, err := execution.RunPlanWithResolution(context.Background(), recoveryPlan(), []string{"1"}, journal, step, nil, resolve)
 	if err != nil {
-		t.Fatalf("run: %v", err)
+		t.Fatalf("a resolver error is a block, not a run failure: %v", err)
 	}
 	if called {
-		t.Fatal("an unknown resolution let the step run")
+		t.Fatal("a resolver without an answer let the step run")
 	}
-	if len(results) != 1 || results[0].Status != "blocked" {
-		t.Fatalf("results=%+v", results)
+	last := results[len(results)-1]
+	if last.Status != "blocked" {
+		t.Fatalf("last result=%+v, want blocked", last)
 	}
-	last := journal.records[len(journal.records)-1]
-	if last.Status != runlog.Blocked {
-		t.Fatalf("status=%q", last.Status)
+	if !strings.Contains(last.Detail, "the lookup cannot decide") {
+		t.Fatalf("the detail does not carry the resolver's words: %q", last.Detail)
 	}
-	if len(last.Unresolved) != 1 {
-		t.Fatalf("unresolved=%v; an unknown stays unresolved", last.Unresolved)
+	lastRecord := journal.records[len(journal.records)-1]
+	if len(lastRecord.Unresolved) != 1 {
+		t.Fatalf("unresolved=%v; nothing was learned", lastRecord.Unresolved)
 	}
 }
 
@@ -150,36 +152,54 @@ func TestResolverReturningAGarbageWordDoesNotUnlockTheStep(t *testing.T) {
 	resolve := func(_ context.Context, _ core.CanonicalID) (execution.Resolution, error) {
 		return execution.Resolution("mayby"), nil
 	}
-	_, _, err := execution.RunPlanWithResolution(context.Background(), recoveryPlan(), []string{"1"}, journal, step, nil, resolve)
-	if err == nil {
-		t.Fatal("an unchecked resolution word was accepted")
-	}
-	if !strings.Contains(err.Error(), "mayby") {
-		t.Fatalf("the error does not name the word: %v", err)
+	_, results, err := execution.RunPlanWithResolution(context.Background(), recoveryPlan(), []string{"1"}, journal, step, nil, resolve)
+	if err != nil {
+		t.Fatalf("an unchecked word is a block, not a run failure: %v", err)
 	}
 	if called {
 		t.Fatal("a step ran after a resolver returned an unchecked word")
 	}
+	last := results[len(results)-1]
+	if last.Status != "blocked" {
+		t.Fatalf("last result=%+v, want blocked", last)
+	}
+	if !strings.Contains(last.Detail, "mayby") {
+		t.Fatalf("the detail does not name the word: %q", last.Detail)
+	}
+	lastRecord := journal.records[len(journal.records)-1]
+	if len(lastRecord.Unresolved) != 1 {
+		t.Fatalf("unresolved=%v; nothing was learned", lastRecord.Unresolved)
+	}
 }
 
-// TestResolverFailureLeavesTheRunUnresolved keeps a failed lookup a stop, not a
-// reason to proceed.
-func TestResolverFailureLeavesTheRunUnresolved(t *testing.T) {
+// TestResolverFailureBlocksTheRunWithItsOwnWords keeps a failed lookup a stop,
+// not a reason to proceed. Under C4 the run records the step blocked and the
+// resolver's own words go into the detail: a caller reading the record sees
+// why it stopped.
+func TestResolverFailureBlocksTheRunWithItsOwnWords(t *testing.T) {
 	journal := unresolvedJournal()
 	step := func(_ context.Context, operation core.CanonicalID) execution.StepResult {
 		t.Fatalf("%s ran after the lookup failed", operation)
 		return execution.StepResult{}
 	}
 	resolve := func(_ context.Context, _ core.CanonicalID) (execution.Resolution, error) {
-		return execution.ResolutionUnknown, context.DeadlineExceeded
+		return "", context.DeadlineExceeded
 	}
-	if _, _, err := execution.RunPlanWithResolution(context.Background(), recoveryPlan(), []string{"1"}, journal, step, nil, resolve); err == nil {
-		t.Fatal("a failed lookup was read as a resolution")
+	_, results, err := execution.RunPlanWithResolution(context.Background(), recoveryPlan(), []string{"1"}, journal, step, nil, resolve)
+	if err != nil {
+		t.Fatalf("a resolver error is a block, not a run failure: %v", err)
+	}
+	last := results[len(results)-1]
+	if last.Status != "blocked" {
+		t.Fatalf("last result=%+v, want blocked", last)
+	}
+	if !strings.Contains(last.Detail, "context deadline exceeded") {
+		t.Fatalf("the detail does not carry the resolver's words: %q", last.Detail)
 	}
 	// The record must still say the step is unresolved: nothing was learned.
-	last := journal.records[len(journal.records)-1]
-	if len(last.Unresolved) != 1 || last.Unresolved[0] != "sales.order.fulfil_a" {
-		t.Fatalf("unresolved=%v", last.Unresolved)
+	lastRecord := journal.records[len(journal.records)-1]
+	if len(lastRecord.Unresolved) != 1 || lastRecord.Unresolved[0] != "sales.order.fulfil_a" {
+		t.Fatalf("unresolved=%v", lastRecord.Unresolved)
 	}
 }
 

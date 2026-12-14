@@ -38,6 +38,7 @@ import (
 	"tei/internal/effectlog"
 	"tei/internal/jsonl"
 	"tei/internal/runlog"
+	"tei/internal/semantic"
 )
 
 // Source names one of the journals this package reads.
@@ -127,6 +128,17 @@ type Journal struct {
 	// this package does not recompute it, because the reader skips blank lines
 	// and a recomputed number would disagree with the message beside it.
 	Detail string `json:"detail,omitempty"`
+	// ReadThrough is the position of the last record this journal contributed:
+	// the physical line for JSON Lines journals, the array index for the
+	// operation log. It is 0 when no record was read.
+	//
+	// The range a caller can rely on is "positions 1..ReadThrough"; anything
+	// after that is not in this timeline. Detail names the exact line the reader
+	// stopped at when that differs from ReadThrough + 1 (blank lines are skipped).
+	// This exists so a caller does not have to parse the gap sentence to learn
+	// where the read ended (#8157, the Owner's decision that a partial read shows
+	// the range it read and the range it did not).
+	ReadThrough int `json:"readThrough,omitempty"`
 }
 
 // Ordering says what the event order means. It is written into the output so a
@@ -149,6 +161,17 @@ type Timeline struct {
 	// completely. An empty Gaps does not mean the operations went well; it
 	// means every journal that was asked for was read.
 	Gaps []string `json:"gaps,omitempty"`
+	// Coverage states how much of the journals the read actually covered, in the
+	// vocabulary `internal/semantic` already uses for "how much was observed"
+	// (complete / partial / unestablished), so a caller never has to invent a
+	// second word for the same fact (#8157: one fact in one place).
+	//
+	//   complete        every journal the caller named was read to the end
+	//   partial         some were read, and the rest were not
+	//   unestablished   nothing was read at all (or could not be attempted)
+	//
+	// A partial read is never called complete, whatever the journals say.
+	Coverage semantic.Coverage `json:"coverage"`
 }
 
 // Paths names where each journal is. An empty string means the caller did not
@@ -194,7 +217,44 @@ func Read(paths Paths) (Timeline, error) {
 				source, journal.Path, journal.Records))
 		}
 	}
+	timeline.Coverage = coverageOf(timeline.Journals)
 	return timeline, nil
+}
+
+// coverageOf states how much of the journals the read actually covered, in the
+// vocabulary internal/semantic already uses (the Owner decided not to add a
+// second word for the same fact, #8157):
+//
+//	complete        every named journal was read to the end
+//	partial         some were read, and the rest were not
+//	unestablished   nothing was read at all (or could not be attempted)
+//
+// A journal that was not supplied (no path named) is not a gap: the caller did
+// not ask for it, so it does not count as unread. It does keep the read from
+// being "complete" in the sense of "everything that exists", which is why a
+// read of only some journals is reported through the journals themselves.
+func coverageOf(journals []Journal) semantic.Coverage {
+	read := 0
+	gapped := 0
+	for _, journal := range journals {
+		switch journal.Status {
+		case StatusRead:
+			read++
+			if journal.Detail != "" {
+				gapped++
+			}
+		case StatusMissing:
+			gapped++
+		}
+	}
+	switch {
+	case gapped == 0 && read > 0:
+		return semantic.CoverageComplete
+	case read == 0:
+		return semantic.CoverageUnestablished
+	default:
+		return semantic.CoveragePartial
+	}
 }
 
 func pathFor(paths Paths, source Source) string {
@@ -251,6 +311,9 @@ func readOne(source Source, path string) (Journal, []Event, error) {
 				Correlations: line.correlations,
 				Raw:          append(json.RawMessage(nil), line.raw...),
 			})
+			if line.line > journal.ReadThrough {
+				journal.ReadThrough = line.line
+			}
 		}
 		return journal, events, nil
 	}
@@ -267,6 +330,9 @@ func readOne(source Source, path string) (Journal, []Event, error) {
 			Correlations: line.correlations,
 			Raw:          append(json.RawMessage(nil), line.raw...),
 		})
+		if line.line > journal.ReadThrough {
+			journal.ReadThrough = line.line
+		}
 	}
 	return journal, events, nil
 }

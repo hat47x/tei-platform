@@ -48,19 +48,29 @@ func TestNextActionSeparatesWhoActs(t *testing.T) {
 		t.Fatalf("orders gate=%q", orders.Gate)
 	}
 
-	// Drift: the caller reconciles the declaration.
-	lines := rows["tables|public.order_lines"]
+	// Drift: the caller reconciles the declaration. shipments declares a column
+	// the catalog does not have, which is the drift direction under #6964 C2.
+	lines := rows["tables|public.shipments"]
 	if lines.Action != adoption.ActionAuthor {
-		t.Fatalf("order_lines action=%q, want author (reasons=%v)", lines.Action, lines.Reasons)
+		t.Fatalf("shipments action=%q, want author (reasons=%v)", lines.Action, lines.Reasons)
 	}
 	if lines.Gate != adoption.GateColumnsReconciled {
-		t.Fatalf("order_lines gate=%q", lines.Gate)
+		t.Fatalf("shipments gate=%q", lines.Gate)
 	}
 
-	// Undecidable: only another read can decide.
-	archive := rows["tables|public.customer_archive"]
+	// order_lines is modelled (the extra observed column is a fact, not drift)
+	// but has no accepted business key, so the only way forward is an Owner
+	// decision.
+	orderLines := rows["tables|public.order_lines"]
+	if orderLines.Action != adoption.ActionAskOwner {
+		t.Fatalf("order_lines action=%q, want ask-owner (reasons=%v)", orderLines.Action, orderLines.Reasons)
+	}
+
+	// Undecidable: only another read can decide. old_orders' Mapping points at
+	// Data the World never declared, so its coverage cannot be decided.
+	archive := rows["tables|public.old_orders"]
 	if archive.Action != adoption.ActionObserve {
-		t.Fatalf("customer_archive action=%q, want observe (reasons=%v)", archive.Action, archive.Reasons)
+		t.Fatalf("old_orders action=%q, want observe (reasons=%v)", archive.Action, archive.Reasons)
 	}
 
 	// Fully adopted: nothing outstanding.
@@ -206,33 +216,33 @@ func TestNextActionDoesNotInventAnOrder(t *testing.T) {
 // TestUndecidableCoverageIsNotFinished is the regression case for a bug this
 // slice had: an object the stage report could not place carries no next stage
 // and no gate, and reading that absence as "nothing outstanding" reported
-// undecidable coverage as done. "verify" means the observation could not decide,
-// which is the opposite of finished.
+// undecidable coverage as done. An entry with no stage means the observation
+// could not decide, which is the opposite of finished (#6964 C5).
 func TestUndecidableCoverageIsNotFinished(t *testing.T) {
 	stages := adoption.BuildStages(adoptedWorld(), legacySchema())
-	var verifyEntries int
+	var unplacedEntries int
 	for _, entry := range stages.Entries {
-		if entry.Stage != releaseplan.PhaseVerify {
+		if entry.Stage != "" {
 			continue
 		}
-		verifyEntries++
+		unplacedEntries++
 		// The entry really has neither a next stage nor a gate, which is why the
 		// naive "no next stage means done" reading was wrong.
 		if entry.NextStage != "" {
-			t.Fatalf("%s: verify entry carries nextStage=%q", entry.Object, entry.NextStage)
+			t.Fatalf("%s: unplaced entry carries nextStage=%q", entry.Object, entry.NextStage)
 		}
 		if entry.GateKind != "" {
-			t.Fatalf("%s: verify entry carries gateKind=%q", entry.Object, entry.GateKind)
+			t.Fatalf("%s: unplaced entry carries gateKind=%q", entry.Object, entry.GateKind)
 		}
 	}
 
 	report := adoption.BuildNextActions(stages)
 	rows := nextActionsByObject(report)
-	if rows["tables|public.customer_archive"].Action != adoption.ActionObserve {
-		t.Fatalf("undecidable table action=%q, want observe", rows["tables|public.customer_archive"].Action)
+	if rows["tables|public.old_orders"].Action != adoption.ActionObserve {
+		t.Fatalf("undecidable table action=%q, want observe", rows["tables|public.old_orders"].Action)
 	}
-	if verifyEntries == 0 {
-		t.Fatal("the fixture produced no verify entry, so this regression is not exercised")
+	if unplacedEntries == 0 {
+		t.Fatal("the fixture produced no unplaceable entry, so this regression is not exercised")
 	}
 	// And the totals must not count it as done.
 	if report.Totals.None >= len(stages.Entries) {

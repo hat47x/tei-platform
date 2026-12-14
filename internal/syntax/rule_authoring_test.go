@@ -223,3 +223,46 @@ func TestRulePredicatesMapToExistingValidationKinds(t *testing.T) {
 		t.Fatalf("unique kind drifted: %q vs %q", want, syntax.RulePredicateUnique)
 	}
 }
+
+func TestNamedConditionalInputSurvivesConversion(t *testing.T) {
+	source := `namespace sales
+operator sales.before:
+  takes value: date
+  takes cutoff: date
+rule sales.order_line.before_cutoff:
+  sales.order_line.shipped_at is sales.before cutoff: sales.order_line.deadline_at if present
+`
+	file, err := syntax.ParseRuleAuthoringFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Rules) != 1 || len(file.Rules[0].Inputs) != 1 || !file.Rules[0].Inputs[0].IfPresent {
+		t.Fatalf("conditional input not parsed: %+v", file.Rules)
+	}
+	ns, issues := syntax.RuleNamespace(file)
+	if len(issues) != 0 || len(ns.Validations) != 1 || len(ns.Validations[0].Inputs) != 1 || !ns.Validations[0].Inputs[0].IfPresent {
+		t.Fatalf("conditional input not converted: %+v issues=%v", ns.Validations, issues)
+	}
+	rule := ns.Validations[0]
+	if err := semantic.CheckConditionalInput(rule, ns.Operators[0]); err != nil {
+		t.Fatal(err)
+	}
+	reads, err := semantic.ProjectRuleDirectReads(rule, ns.Operators)
+	if err != nil || len(reads.Inputs) != 2 || !reads.Inputs[1].IfPresent || reads.Inputs[0].IfPresent {
+		t.Fatalf("conditional input not projected: %+v err=%v", reads, err)
+	}
+	for _, value := range []string{"2026-04-01", "sales.order_line.deadline_at"} {
+		invalid := rule
+		invalid.Inputs = append([]semantic.ValidationInputAssignment(nil), rule.Inputs...)
+		invalid.Inputs[0].Value = value
+		if value != "2026-04-01" {
+			invalid.Inputs[0].AbsentAs = "open"
+		}
+		if err := semantic.CheckConditionalInput(invalid, ns.Operators[0]); err == nil {
+			t.Fatalf("unsupported conditional assignment accepted: %+v", invalid.Inputs)
+		}
+	}
+	if _, err := syntax.ParseRuleAuthoringFile(strings.Replace(source, "if present", "or open if present", 1)); err == nil {
+		t.Fatal("both absence specifications were accepted")
+	}
+}

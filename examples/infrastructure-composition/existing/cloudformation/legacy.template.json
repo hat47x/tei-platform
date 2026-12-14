@@ -1,0 +1,12 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "legacy order assets, imported as an observation",
+  "Resources": {
+    "LegacyBucket": {"Type": "AWS::S3::Bucket"},
+    "LegacyCache": {"Type": "AWS::ElastiCache::CacheCluster"},
+    "LegacyDb": {"Type": "AWS::RDS::DBInstance"},
+    "LegacyFunction": {"Type": "AWS::Lambda::Function"},
+    "LegacyQueue": {"Type": "AWS::SQS::Queue"},
+    "LegacyService": {"Type": "AWS::ECS::Service"}
+  }
+}

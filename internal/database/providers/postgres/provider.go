@@ -98,7 +98,7 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 	for _, meta := range fks {
 		if i, ok := byName[key(meta.Schema, meta.Table)]; ok {
 			t := &snapshot.Tables[i]
-			t.ForeignKeys = append(t.ForeignKeys, physical.ForeignKey{Name: meta.Name, Columns: append([]string(nil), meta.Columns...), ReferencedSchema: meta.ReferencedSchema, ReferencedTable: meta.ReferencedTable, ReferencedColumns: append([]string(nil), meta.ReferencedColumns...)})
+			t.ForeignKeys = append(t.ForeignKeys, physical.ForeignKey{Name: meta.Name, Columns: append([]string(nil), meta.Columns...), ReferencedSchema: meta.ReferencedSchema, ReferencedTable: meta.ReferencedTable, ReferencedColumns: append([]string(nil), meta.ReferencedColumns...), OnDelete: meta.OnDelete, OnUpdate: meta.OnUpdate})
 		}
 	}
 	for _, meta := range indexes {

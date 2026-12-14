@@ -294,14 +294,23 @@ func presenceOf(row Record, attribute string) validationeval.PresenceReading {
 // attribute nobody read is not fetched. The mapping is the probe's and is
 // stated here so a reader can see it is not the product's.
 func (s *recordSource) ReadPresence(attribute core.CanonicalID) (validationeval.PresenceReading, error) {
-	value, read := s.record.Values[string(attribute)]
-	if !read {
-		return validationeval.PresenceReading{State: validationeval.ValueNotFetched}, nil
+	if value, read := s.record.Values[string(attribute)]; read {
+		if value == nil {
+			return validationeval.PresenceReading{State: validationeval.ValueNull}, nil
+		}
+		return validationeval.PresenceReading{State: validationeval.ValuePresent}, nil
 	}
-	if value == nil {
-		return validationeval.PresenceReading{State: validationeval.ValueNull}, nil
+	// The row form (presenceOf) treats a text value as a value; the single
+	// record form did not, so a presence rule about a text attribute stayed
+	// undecided on records whose text the probe read. The two forms answer
+	// the same question and now read the same channels.
+	if value, read := s.record.TextVal[string(attribute)]; read {
+		if value == nil {
+			return validationeval.PresenceReading{State: validationeval.ValueNull}, nil
+		}
+		return validationeval.PresenceReading{State: validationeval.ValuePresent}, nil
 	}
-	return validationeval.PresenceReading{State: validationeval.ValuePresent}, nil
+	return validationeval.PresenceReading{State: validationeval.ValueNotFetched}, nil
 }
 
 // ReadAttempt states that every value of one record came from one read of one

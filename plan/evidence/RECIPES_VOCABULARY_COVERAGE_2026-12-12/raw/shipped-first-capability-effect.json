@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.operations.standard-recipes/v0",
+    "effect": "read-only",
+    "worldFingerprint": "sha256:d8e410e64e6c25799192b91866365d023f2a447d0667398a1e7f0cb68a4680d1",
+    "modelRevision": "sha256:60343c71a92252378df3d49315717b3ebaeb995f652fe62e7a78aacfaacafa42",
+    "rule": {
+      "id": "tei.operations.standard-recipes",
+      "version": "v7",
+      "fingerprint": "sha256:0dd81b63f6c9efe4bdea4d0a1b78145ba3a97252ca2cb95b2dd720f3b1f62ef3"
+    },
+    "compositions": [],
+    "unreached": [
+      {
+        "application": "request_log",
+        "pattern": "request_log.create_request",
+        "kind": "command",
+        "subject": "intake.request",
+        "reason": "no-persistence",
+        "detail": "the data intake.request is named by this declaration but has no persistence mapping reachable through the application's database aliases",
+        "next": {
+          "kind": "persistence",
+          "subject": "intake.request",
+          "elements": [
+            "intake.request"
+          ],
+          "detail": "adds the persistence mapping for intake.request, which turns its unreached declarations into a usable composition with list and read",
+          "basis": "the declaration names intake.request; no persistence mapping for it is reachable through the application's database aliases"
+        }
+      }
+    ],
+    "proposals": [
+      {
+        "kind": "persistence",
+        "subject": "intake.request",
+        "elements": [
+          "intake.request"
+        ],
+        "clears": [
+          "request_log/request_log.create_request"
+        ],
+        "applications": [
+          "request_log"
+        ],
+        "rank": 1,
+        "detail": "adds the persistence mapping for intake.request, which turns its unreached declarations into a usable composition with list and read",
+        "basis": "ranked by coverage: this declaration reaches 1 unreached declaration(s) in 1 application(s). The counts cover every application in this Workspace. The order is how much each declaration reaches in this report, not which work matters first; that is the Owner's judgement"
+      }
+    ],
+    "summary": {
+      "applications": 1,
+      "compositions": 0,
+      "usable": 0,
+      "partial": 0,
+      "blocked": 0,
+      "unreached": 1,
+      "proposals": 1,
+      "undeclared": 0,
+      "declared": 0,
+      "operations": 0,
+      "gaps": 0,
+      "replacements": 0,
+      "conflicts": 0,
+      "maxOperationsPerData": 0
+    },
+    "authorityLimits": [
+      "composition-status-is-a-derived-read-only-projection",
+      "composition-status-is-not-execution-authority",
+      "declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+      "a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+      "a-conflict-is-reported-and-never-resolved-by-this-projection",
+      "a-missing-declaration-is-reported-and-never-invented",
+      "next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+      "an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong"
+    ]
+  }
+}

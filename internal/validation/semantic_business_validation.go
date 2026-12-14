@@ -2,6 +2,7 @@ package validation
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -114,6 +115,8 @@ func semanticValidationSignature(rule semantic.Validation) string {
 		string(rule.Relation),
 		string(rule.GroupBy),
 		string(rule.Operator),
+		strconv.FormatBool(rule.IfPresent),
+		strconv.FormatBool(rule.OpenEnded),
 		semanticValidationAssignmentsSignature(rule),
 	}, "\x1f")
 }
@@ -132,11 +135,11 @@ func semanticValidationAssignmentsSignature(rule semantic.Validation) string {
 	}
 	bindings := make([]string, 0, len(rule.Inputs))
 	for _, input := range rule.Inputs {
-		bindings = append(bindings, strings.Join([]string{
-			string(input.Name),
-			string(input.Value),
-			string(input.AbsentAs),
-		}, "\x1e"))
+		binding := strings.Join([]string{input.Name, input.Value, input.AbsentAs}, "\x1e")
+		if input.IfPresent {
+			binding += "\x1eif-present"
+		}
+		bindings = append(bindings, binding)
 	}
 	sort.Strings(bindings)
 	return strings.Join(bindings, "\x1d")
@@ -721,7 +724,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						ruleSubject,
 						"REDUNDANT_SEMANTIC_VALIDATION",
 						"semantic validation %s states the same thing as %s: kind %q over attribute %s%s; "+
-							"one of the two can be removed without changing what is checked",
+							"review their uses before consolidating the declarations",
 						rule.ID,
 						prior,
 						rule.Kind,
@@ -867,6 +870,9 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						rule.Operator,
 					))
 					continue
+				}
+				if err := semantic.CheckConditionalInput(rule, operator); err != nil {
+					out = append(out, errFor(ruleSubject, "SEMANTIC_VALIDATION_OPERATOR_INPUT_CONDITION_UNSUPPORTED", "%v", err))
 				}
 				if operator.Input == semantic.OperatorInputNumber && attributeExists && !isNumericType(attribute.TypeRef) {
 					out = append(out, errFor(

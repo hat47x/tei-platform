@@ -219,8 +219,43 @@ func renderResolvedMigrationSQL(diff schemadiff.Diff, checked map[string]Constra
 			if strings.TrimSpace(fk.Name) == "" {
 				return nil, fmt.Errorf("add-foreign-key %s has no constraint name; the realization policy must decide it", change.Table)
 			}
-			foreignKeyStatements = append(foreignKeyStatements, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s);",
-				quoteQualifiedName(change.Table), quoteIdentifier(fk.Name), joinQuotedIdentifiers(fk.Columns), quoteQualifiedName(fk.ReferencedSchema+"."+fk.ReferencedTable), joinQuotedIdentifiers(fk.ReferencedColumns)))
+			// The declared on-delete policy is carried into the clause. preserve is
+			// refused rather than rendered without a clause: no clause means NO
+			// ACTION, which refuses the parent deletion — the opposite of what
+			// preserve states. Rendering it silently would promise one behaviour
+			// and enforce the other.
+			var onDeleteClause string
+			switch physical.EffectiveForeignKeyAction(fk.OnDelete) {
+			case physical.OnDeleteNoAction:
+				// No clause: PostgreSQL's default is NO ACTION, which is what an
+				// unstated policy means.
+			case physical.OnDeleteCascade:
+				onDeleteClause = " ON DELETE CASCADE"
+			case physical.OnDeleteRestrict:
+				onDeleteClause = " ON DELETE RESTRICT"
+			case physical.OnDeleteSetNull, physical.OnDeleteSetDefault:
+				return nil, fmt.Errorf("add-foreign-key %s states on-delete %q, which the foreign-key declaration language does not offer: declare cascade or restrict, or leave the column's nullability to say what a removed reference means",
+					change.Table, fk.OnDelete)
+			default:
+				return nil, fmt.Errorf("add-foreign-key %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
+					change.Table, fk.OnDelete)
+			}
+			foreignKeyStatements = append(foreignKeyStatements, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)%s;",
+				quoteQualifiedName(change.Table), quoteIdentifier(fk.Name), joinQuotedIdentifiers(fk.Columns), quoteQualifiedName(fk.ReferencedSchema+"."+fk.ReferencedTable), joinQuotedIdentifiers(fk.ReferencedColumns), onDeleteClause))
+		case schemadiff.DropForeignKey:
+			if change.ForeignKey == nil {
+				return nil, fmt.Errorf("drop-foreign-key %s has no foreign key", change.Table)
+			}
+			// The name is the observed constraint's, so the statement names what the
+			// database actually has. A policy change is rendered as this drop plus
+			// the add that follows it, because PostgreSQL cannot alter an existing
+			// constraint's delete action in place.
+			dropName := strings.TrimSpace(change.ForeignKey.Name)
+			if dropName == "" {
+				return nil, fmt.Errorf("drop-foreign-key %s has no constraint name; the observed name must be carried", change.Table)
+			}
+			out = append(out, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;",
+				quoteQualifiedName(change.Table), quoteIdentifier(dropName)))
 		case schemadiff.ChangePrimaryKey:
 			// Adding a primary key to an existing table that has none is P4;
 			// replacing one is P5; removing one drops the observed constraint.

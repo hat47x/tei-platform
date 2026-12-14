@@ -6,6 +6,7 @@ const names = Object.freeze({
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
   viewRecipes: "main.StudioBridge.ViewRecipes",
+  viewRecipesWorkspace: "main.StudioBridge.ViewRecipesWorkspace",
   inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   graphProjection: "main.StudioBridge.GraphProjection",
@@ -13,6 +14,7 @@ const names = Object.freeze({
   viewApplication: "main.StudioBridge.ViewApplication",
   viewPackage: "main.StudioBridge.ViewPackage",
   settingsProjection: "main.StudioBridge.SettingsProjection",
+  settingsDesignView: "main.StudioBridge.SettingsDesignView",
   planCommand: "main.StudioBridge.PlanCommand",
   executeCommand: "main.StudioBridge.ExecuteCommand",
   executeCommandWithPeriods: "main.StudioBridge.ExecuteCommandWithPeriods",
@@ -45,6 +47,9 @@ export function createReadOnlyClient(callByName) {
     // The standard-recipe status reads one derivation; its rank is a coverage
     // order and never a business priority or an execution grant.
     viewRecipes: (workspaceID, applicationID) => call("viewRecipes", workspaceID, applicationID),
+    // The whole-Workspace read is the CLI's reading when no application is
+    // named. Its counts cover every application, which the basis states.
+    viewRecipesWorkspace: (workspaceID) => call("viewRecipesWorkspace", workspaceID),
     // A snapshot match only requalifies a read; it is never a Writer Grant.
     inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) =>
       call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
@@ -57,6 +62,7 @@ export function createReadOnlyClient(callByName) {
     viewApplication: (workspaceID, applicationID) => call("viewApplication", workspaceID, applicationID),
     viewPackage: (workspaceID, applicationID, packageID) => call("viewPackage", workspaceID, applicationID, packageID),
     settingsProjection: (workspaceID) => call("settingsProjection", workspaceID),
+    settingsDesignView: (workspaceID) => call("settingsDesignView", workspaceID),
     planCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("planCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("executeCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommandWithPeriods: (workspaceID, applicationID, patternID, capabilityID, inputs, periods) => call("executeCommandWithPeriods", workspaceID, applicationID, patternID, capabilityID, inputs, periods),

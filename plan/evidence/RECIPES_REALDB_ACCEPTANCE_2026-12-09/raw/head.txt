@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "tei.cli.version/v1",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.cli.version/v0",
+    "effect": "read-only",
+    "goVersion": "go1.27.0",
+    "goos": "windows",
+    "goarch": "amd64",
+    "vcsRevision": "ae055f0d947ebc3b123f8d6d0877591f87567092",
+    "buildSettings": [
+      "-buildmode=exe",
+      "-compiler=gc"
+    ],
+    "source": "build-info"
+  }
+}

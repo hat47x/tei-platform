@@ -214,6 +214,7 @@ type RuleInputAssignment struct {
 	// read an absent value this way. Empty means the rule stated no mapping.
 	AbsentAs     string
 	AbsentAsSpan Anchor
+	IfPresent    bool
 }
 
 // RuleAuthoring is one parsed `rule` declaration. Spans are UTF-8 byte offsets
@@ -908,6 +909,34 @@ func (p *Parser) parseRuleAuthoring(namespace core.CanonicalID) (RuleAuthoring, 
 				assignment.AbsentAs = mappingTok.Text
 				assignment.AbsentAsSpan = tokenAnchor(mappingTok)
 				lastTok = mappingTok
+			}
+			suffix, err := p.peek()
+			if err != nil {
+				return RuleAuthoring{}, err
+			}
+			if suffix.Kind == TokenIdent && suffix.Text == "if" {
+				afterIf, err := p.peek2()
+				if err != nil {
+					return RuleAuthoring{}, err
+				}
+				// A named input followed by a colon remains an assignment.
+				if afterIf.Kind != TokenColon {
+					if assignment.AbsentAs != "" {
+						return RuleAuthoring{}, p.errAt(suffix, "an input cannot use both or and if present")
+					}
+					if _, err := p.next(); err != nil {
+						return RuleAuthoring{}, err
+					}
+					present, err := p.next()
+					if err != nil {
+						return RuleAuthoring{}, err
+					}
+					if present.Kind != TokenIdent || present.Text != "present" {
+						return RuleAuthoring{}, p.errAt(suffix, "expected present after if")
+					}
+					assignment.IfPresent = true
+					lastTok = present
+				}
 			}
 			inputs = append(inputs, assignment)
 		}

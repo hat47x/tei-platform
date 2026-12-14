@@ -53,7 +53,7 @@
 ## 4. 追加した実装範囲と検証手段
 
 - `plan/fixtures/crosslane-cli/verify_operations_artifacts.py`：Python3標準ライブラリで**実TEIバイナリを外部プロセスとして実行する**read-only検査器。モデル・Operation・Manifest・Digestの独自実装は行わない。
-- `.github/workflows/everything-data-cli-handoff.yml`：PRの**exact head SHA**をCheckoutし、`go.mod`のGo toolchainでCLIをcheckout外の一時ディレクトリにBuildする。`version.vcsRevision`とHEADを突き合わせ、公開Reference Workspace二つで読み、`-out`の保存先も一時Directoryに限定。修正前後のworktreeはクリーンであることを確認する。
+- `.github/workflows/everything-data-cli-handoff.yml`：PRの**exact head SHA**をCheckoutし、`go.mod`のGo toolchainでCLIをcheckout外の一時ディレクトリにBuildする。`version.result.vcsRevision`とHEADを突き合わせ、公開Reference Workspace二つで読み、`-out`の保存先も一時Directoryに限定。修正前後のworktreeはクリーンであることを確認する。
 - 実CLI呼出し前のPython AST静的検査は標準Libraryだけ。`py_compile`が作るキャッシュや実Datasetの改変は行わない。
 
 この仕事の本質は**成熟した既存の製品入口の接続の資格付け**であって、新DSL/Parser/Provider/Runtime/Workflow Engine/認可Engineの追加ではない。ScriptやCLIに新Action/権限を発行する処理を一切入れない。

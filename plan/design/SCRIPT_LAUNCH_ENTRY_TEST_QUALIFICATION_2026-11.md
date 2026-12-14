@@ -5,6 +5,40 @@
 - **実装と受入の正本**：[Script Launch #4502](https://github.com/hat47x/tei-platform/issues/4502)、[P0実装 #4495](https://github.com/hat47x/tei-platform/issues/4495)、[Trigger #4497](https://github.com/hat47x/tei-platform/issues/4497)、[Script/Macro製品 #2502](https://github.com/hat47x/tei-platform/issues/2502)。本書は横断した実装順と証拠の読み方を示す。独立Expected・Scenario・試験実行器の新しい正本は作らない。
 - **既存判断**：[共通アプリケーションAPI ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md)、[Target固有成果物 ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)、[認証非内蔵 ADR-0044](../adr/0044-authentication-not-a-core-concern.md)。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 利用者ができるようになること](#1-利用者ができるようになること)
+- [2. 最初のPRと判断材料](#2-最初のprと判断材料)
+- [3. 直接テストと横断シナリオを混同しない](#3-直接テストと横断シナリオを混同しない)
+- [4. 起動が何を変えたかは別々に見る](#4-起動が何を変えたかは別々に見る)
+- [5. 起動経路をたどる参照索引と、実行前の対象確認](#5-起動経路をたどる参照索引と実行前の対象確認)
+- [6. 次に進める順番](#6-次に進める順番)
+- [7. 現行mainの受入可能な足場と、P0でなお実証すべき最初の境界](#7-現行mainの受入可能な足場とp0でなお実証すべき最初の境界)
+- [8. Preview後に変わるSource・Provider・権限と、同一Attemptの判定](#8-preview後に変わるsourceprovider権限と同一attemptの判定)
+- [9. 標準Generatorの再利用・AIによる拡張と、実行時に使ったものの照合](#9-標準generatorの再利用aiによる拡張と実行時に使ったものの照合)
+- [10. Script Launch・標準Generator・TEIセルフビルドの接続点](#10-script-launch標準generatorteiセルフビルドの接続点)
+- [11. Script Launchの実装接合：Application APIから実Providerまで（2026-11-14 横断追補）](#11-script-launchの実装接合application-apiから実providerまで2026-11-14-横断追補)
+- [12. 実装接合の再精査：Capability Resultを再利用し、Entry公開・実Call・実行資格を埋める（2026-11-14）](#12-実装接合の再精査capability-resultを再利用しentry公開実call実行資格を埋める2026-11-14)
+- [13. P0-Lを実装可能にする最小の具体的変更範囲（2026-11-14）](#13-p0-lを実装可能にする最小の具体的変更範囲2026-11-14)
+- [14. Studio Web/Desktop・Go WASMとの起動境界：共有するのは契約、権限と実CallはHostへ（2026-11-14）](#14-studio-webdesktopgo-wasmとの起動境界共有するのは契約権限と実callはhostへ2026-11-14)
+- [15. 実PostgreSQL Readを再利用した最短Product接合とCLI衝突回避（2026-11-14）](#15-実postgresql-readを再利用した最短product接合とcli衝突回避2026-11-14)
+- [16. 起動前Result契約のFail-Closed：実コード差分をP0-A1へ引き渡す（2026-11-14）](#16-起動前result契約のfail-closed実コード差分をp0-a1へ引き渡す2026-11-14)
+- [17. #4629 main統合後のProduct起動最短実装・判定境界（2026-11-14）](#17-4629-main統合後のproduct起動最短実装判定境界2026-11-14)
+- [18. 製品Function起動の実装接合点と受入順（2026-11-14）](#18-製品function起動の実装接合点と受入順2026-11-14)
+- [19. 型付き実Read・生成Function・自己再構築の証拠を接続する（2026-11-14）](#19-型付き実read生成function自己再構築の証拠を接続する2026-11-14)
+- [20. DSL Authoring診断と実行前宣言検査を、一つの不正定義で照合する（2026-11-14）](#20-dsl-authoring診断と実行前宣言検査を一つの不正定義で照合する2026-11-14)
+- [21. 起動時のBindingと利用者への結果到達を一つの契約として検証する（2026-11-14 横断統合）](#21-起動時のbindingと利用者への結果到達を一つの契約として検証する2026-11-14-横断統合)
+- [22. Execution Bindingの解決順序と不適合の扱いを固定する（2026-11-14）](#22-execution-bindingの解決順序と不適合の扱いを固定する2026-11-14)
+- [23. Provider呼出し前後の失敗と業務作用の帰属を切り分ける（2026-11-14 実コード再確認）](#23-provider呼出し前後の失敗と業務作用の帰属を切り分ける2026-11-14-実コード再確認)
+- [24. CLI起動からTEI主導のプラグイン自己構築へ接続する（2026-11-14）](#24-cli起動からtei主導のプラグイン自己構築へ接続する2026-11-14)
+- [25. 最初の製品Entry実装をGoの接合箇所と受入試験へ分解する（2026-11-14）](#25-最初の製品entry実装をgoの接合箇所と受入試験へ分解する2026-11-14)
+- [26. CLI・Studio従属Server・Pluginの実行配置とSession世代を接続する（2026-11-14）](#26-clistudio従属serverpluginの実行配置とsession世代を接続する2026-11-14)
+- [27. 起動と継続実行を、版・権限・観測の異なる寿命に分ける（2026-11-15）](#27-起動と継続実行を版権限観測の異なる寿命に分ける2026-11-15)
+- [28. 起動前の評価と契約付きMockを、実Providerの資格と混同しない（2026-11-15）](#28-起動前の評価と契約付きmockを実providerの資格と混同しない2026-11-15)
+- [29. 最初の実Go Entryを、既存の二つのInvoke境界から組み立てる（2026-11-15）](#29-最初の実go-entryを既存の二つのinvoke境界から組み立てる2026-11-15)
+
 ## 1. 利用者ができるようになること
 
 開発者は、既存のFunctionをCLI/CUIで調べ、公開されたEntryから型付き引数で呼び出し、選択した実Providerが起動したことと結果を確認できる。StudioやAIハーネスからも、後に同じ操作を呼べるようにする。内部のData Ruleや未公開Scriptが、自動的に公開Entryになることはない。

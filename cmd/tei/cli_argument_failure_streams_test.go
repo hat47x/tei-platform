@@ -36,28 +36,30 @@ func runCLIProcessWithStreams(t *testing.T, binary string, args ...string) cliPr
 	return cliProcessStreams{stdout: stdout.String(), stderr: stderr.String(), code: code}
 }
 
-// TestArgumentFailuresKeepStandardOutputMachineReadable pins the decision
-// recorded for #2993: a command whose argument handling fails before it can
-// answer writes the reason to standard error and leaves standard output empty,
-// so a caller that asked for -json never parses a free-text line as JSON.
-// `validate -json` is the contrast: it answers an argument failure with the
-// envelope on standard output, which is why the rule has to be stated per
-// command rather than inferred from one of them.
+// TestArgumentFailuresKeepStandardOutputMachineReadable pins the per-command
+// stream rules. A command that cannot answer in JSON keeps the reason on
+// standard error and leaves standard output empty, so a caller never parses a
+// free-text line as JSON; `version -x` and `commands extra` still do that.
+//
+// Since #6961 C2 the enveloped commands answer the argument failure itself:
+// `version -json` and `validate -json` write one failure envelope on standard
+// output with exit code 2 and nothing on standard error. The difference is per
+// command, not a CLI-wide default, which is why both are fixed here.
 func TestArgumentFailuresKeepStandardOutputMachineReadable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
 	}
 	binary := buildCLIForLifecycle(t)
 
-	cases := []struct {
+	// Text-only argument failures: standard output stays empty.
+	for _, tc := range []struct {
 		args    []string
 		message string
 	}{
 		{args: []string{"version", "-x"}, message: `version accepts only -json, got "-x"`},
-		{args: []string{"version", "-json", "-x"}, message: `version accepts only -json, got "-x"`},
+		{args: []string{"version", "-workspace", "."}, message: `version accepts only -json, got "-workspace"`},
 		{args: []string{"commands", "extra"}, message: "commands does not accept arguments"},
-	}
-	for _, tc := range cases {
+	} {
 		got := runCLIProcessWithStreams(t, binary, tc.args...)
 		if got.code != 2 {
 			t.Fatalf("argv=%q: exit=%d (want 2)", tc.args, got.code)
@@ -70,25 +72,45 @@ func TestArgumentFailuresKeepStandardOutputMachineReadable(t *testing.T) {
 		}
 	}
 
-	// The enveloped read commands answer argument failures on standard
-	// output instead. Keeping this in the same test makes the difference
-	// visible: neither stream rule is the CLI-wide default.
-	got := runCLIProcessWithStreams(t, binary, "validate", "-json", "-nope")
-	if got.code != 2 {
-		t.Fatalf("validate -json unexpected argument: exit=%d", got.code)
+	// -json argument failures answer with the envelope on standard output only.
+	// The flag decides the form before validation, so a refused flag before it
+	// is reported in the same envelope.
+	for _, args := range [][]string{
+		{"version", "-json", "-x"},
+		{"version", "-x", "-json"},
+		{"validate", "-json", "-nope"},
+	} {
+		got := runCLIProcessWithStreams(t, binary, args...)
+		if got.code != 2 {
+			t.Fatalf("argv=%q: exit=%d (want 2)", args, got.code)
+		}
+		if got.stderr != "" {
+			t.Fatalf("argv=%q: a JSON-failure command must not write stderr: %q", args, got.stderr)
+		}
+		var envelope struct {
+			SchemaVersion string      `json:"schemaVersion"`
+			OK            bool        `json:"ok"`
+			Result        *struct{}   `json:"result"`
+			Error         *cliFailure `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &envelope); err != nil {
+			t.Fatalf("argv=%q: argument failure is not one envelope: %v (%q)", args, err, got.stdout)
+		}
+		if envelope.SchemaVersion == "" || envelope.OK || envelope.Error == nil ||
+			envelope.Error.Code != resultCodeInvalidArgument || envelope.Result != nil {
+			t.Fatalf("argv=%q: argument failure lost its shape: %q", args, got.stdout)
+		}
 	}
-	if got.stdout == "" || got.stderr != "" {
-		t.Fatalf("validate -json must answer on standard output only: stdout=%q stderr=%q", got.stdout, got.stderr)
-	}
-	var envelope struct {
-		SchemaVersion string      `json:"schemaVersion"`
-		OK            bool        `json:"ok"`
-		Error         *cliFailure `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(got.stdout), &envelope); err != nil {
-		t.Fatalf("validate -json argument failure is not one envelope: %v (%q)", err, got.stdout)
-	}
-	if envelope.OK || envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
-		t.Fatalf("validate -json argument failure lost its code: %+v", envelope)
+
+	// `-h` is not an argument failure, whichever side of -json it sits on.
+	for _, args := range [][]string{
+		{"version", "-h"},
+		{"version", "-json", "-h"},
+		{"version", "-h", "-json"},
+	} {
+		got := runCLIProcessWithStreams(t, binary, args...)
+		if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "usage: tei version") {
+			t.Fatalf("argv=%q: help: exit=%d stdout=%q stderr=%q", args, got.code, got.stdout, got.stderr)
+		}
 	}
 }

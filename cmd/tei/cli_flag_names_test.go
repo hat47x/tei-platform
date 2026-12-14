@@ -75,6 +75,11 @@ func TestAdvertisedFlagNamesAreTheAcceptedSet(t *testing.T) {
 		"three-element": true, "business-procedure": true,
 		"operations-timeline": true,
 		"deployment-status":   true,
+		"artifact-status":     true,
+		"plugin-lock-status":  true,
+		"settings-status":     true,
+		"source-status":       true,
+		"lifecycle-status":    true,
 	}
 	for _, record := range commandCatalog().Commands {
 		if selfParsed[record.Name] {
@@ -106,7 +111,12 @@ func TestSelfParsedFlagNames(t *testing.T) {
 		"three-element":            {nil, nil},
 		"business-procedure":       {[]string{"workspace", "procedure"}, nil},
 		"operations-timeline":      {nil, []string{"run-log", "effect-journal", "access-journal", "issue-log", "operation-log", "find-kind", "find"}},
-		"deployment-status":        {[]string{"environment"}, []string{"run", "current", "workspace", "world"}},
+		"deployment-status":        {[]string{"environment"}, []string{"run", "current", "plugin-lock", "workspace", "world"}},
+		"artifact-status":          {[]string{"workspace", "application", "published"}, nil},
+		"plugin-lock-status":       {[]string{"environment", "plugin-lock"}, []string{"workspace", "world"}},
+		"settings-status":          {[]string{"workspace", "values"}, []string{"secret-delivery"}},
+		"source-status":            {[]string{"workspace", "recorded"}, nil},
+		"lifecycle-status":         {[]string{"workspace"}, []string{"environment", "run", "current", "application", "published", "plugin-lock", "values", "secret-delivery", "recorded", "fail-on-stale"}},
 	}
 	for name, expect := range want {
 		record := catalogRecord(t, name)
@@ -181,5 +191,19 @@ func TestProseFieldsAreKept(t *testing.T) {
 	}
 	if !isProse {
 		t.Fatalf("view no longer states the at-most-one rule: %v", view.Optional)
+	}
+}
+
+func TestGraphSelectorFlagDiscovery(t *testing.T) {
+	record := catalogRecord(t, "graph")
+	wantRequired := []string{"diagram", "edit", "figure", "graph-op", "workspace"}
+	wantOptional := []string{
+		"declarations", "depth", "direction", "height", "intent", "layout", "layout-ops", "max-depth",
+		"max-paths", "nodes", "padding", "placement", "scope", "subject-id", "subject-kind",
+		"to-subject-id", "to-subject-kind", "width",
+	}
+	if !sameStrings(sortedFlagNames(record.RequiredFlags), wantRequired) ||
+		!sameStrings(sortedFlagNames(record.OptionalFlags), wantOptional) {
+		t.Fatalf("graph requiredFlags=%v optionalFlags=%v", record.RequiredFlags, record.OptionalFlags)
 	}
 }

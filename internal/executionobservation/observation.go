@@ -89,6 +89,10 @@ type StepResult struct {
 	Outcome string `json:"outcome"`
 	// Detail is what the runner said about the answer, when it said anything.
 	Detail string `json:"detail,omitempty"`
+	// Decision carries what the operation decided, when the boundary reported
+	// it. A step recorded before this field existed has none here, which reads
+	// as "not recorded".
+	Decision *DecisionContents `json:"decision,omitempty"`
 	// Reads are the declared inputs the step read, and the value each had when
 	// it was read. A step with no reads here was recorded before this field
 	// existed, or read nothing: "not recorded" and "read nothing" are
@@ -101,9 +105,27 @@ type StepResult struct {
 //
 // Unread is a different state from a value that was read as empty, and the
 // design keeps the two apart.
+// DecisionContents is what the operation decided, as the command boundary
+// reported it: the declared effect and the independent observer's
+// confirmation. The fields are the boundary's own words.
+type DecisionContents struct {
+	// EffectKind is the declared effect kind (create, update, delete).
+	EffectKind string `json:"effectKind,omitempty"`
+	// EffectData is the data the effect touches.
+	EffectData string `json:"effectData,omitempty"`
+	// Persistence is the independent observer's confirmation. Empty means the
+	// boundary did not report one.
+	Persistence string `json:"persistence,omitempty"`
+}
+
 type ReadValue struct {
 	// Name is the declared input's name.
 	Name string `json:"name"`
+	// Type is the declared input's type, as the capability declares it. A
+	// reader that needs "what the variable is" reads this beside the value;
+	// a record written before this field existed has none here, which reads
+	// as "not recorded".
+	Type string `json:"type,omitempty"`
 	// Value is what the step read, when it read something.
 	Value string `json:"value,omitempty"`
 	// Unread is true when the step did not read this input.
@@ -153,6 +175,13 @@ func stepResultsFrom(records []runlog.StepResult) []StepResult {
 			Outcome:   record.Outcome,
 			Detail:    record.Detail,
 		}
+		if record.Decision != nil {
+			step.Decision = &DecisionContents{
+				EffectKind:  record.Decision.EffectKind,
+				EffectData:  record.Decision.EffectData,
+				Persistence: record.Decision.Persistence,
+			}
+		}
 		// The reads are carried through with the answer: a reader of the
 		// observation sees the value each declared input had when the step
 		// read it. An unread input is reported as unread, which is a
@@ -160,6 +189,7 @@ func stepResultsFrom(records []runlog.StepResult) []StepResult {
 		for _, read := range record.Reads {
 			step.Reads = append(step.Reads, ReadValue{
 				Name:   read.Name,
+				Type:   read.Type,
 				Value:  read.Value,
 				Unread: read.Unread,
 			})

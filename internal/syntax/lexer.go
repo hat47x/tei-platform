@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type TokenKind int
@@ -94,10 +95,20 @@ func (l *Lexer) Next() (Token, error) {
 		}
 		return Token{Kind: TokenIdent, Text: l.src[begin:l.off], Start: start, End: l.pos()}, nil
 	}
+	// The error range covers the whole character, not one byte of it: a
+	// Japanese or astral character is several UTF-8 bytes, and ending the
+	// diagnostic one byte into the character points at an invalid span. An
+	// invalid UTF-8 byte is reported as a byte, because no character exists.
+	r, width := utf8.DecodeRuneInString(l.src[l.off:])
 	end := start
-	end.Offset++
+	if r == utf8.RuneError && width <= 1 {
+		end.Offset++
+		end.Column++
+		return Token{}, &LexError{Start: start, End: end, Msg: fmt.Sprintf("unexpected byte 0x%02x", l.src[l.off])}
+	}
+	end.Offset += width
 	end.Column++
-	return Token{}, &LexError{Start: start, End: end, Msg: fmt.Sprintf("unexpected character %q", l.src[l.off])}
+	return Token{}, &LexError{Start: start, End: end, Msg: fmt.Sprintf("unexpected character %q", r)}
 }
 
 func (l *Lexer) ReadRawBlock() (string, Position, error) {
@@ -307,8 +318,13 @@ func (l *Lexer) readDecimalPart() (int, error) {
 // errAtPosition reports an error at a position the lexer already recorded.
 func (l *Lexer) errAtPosition(at Position, msg string) error {
 	end := at
-	end.Column++
-	end.Offset++
+	// EOF has no character to cover. A zero-length range at the end is the
+	// truthful span; extending it past the source points at content that does
+	// not exist.
+	if at.Offset < len(l.src) {
+		end.Column++
+		end.Offset++
+	}
 	return &LexError{Start: at, End: end, Msg: msg}
 }
 

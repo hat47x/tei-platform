@@ -4,6 +4,34 @@ ADR-0030 / ISSUE-000082の最初のTEI Referenceです。
 
 保存された情報を単一の「正しい / 未確認」へ畳まず、現在の作業文脈で利用できるかを、情報の出所、取り込み主体、statement kind、確認履歴、文脈、鮮度、ライフサイクル、Conflictに分けて評価します。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [実行](#実行)
+- [分離する情報](#分離する情報)
+- [ユーザー入力とAI生成情報](#ユーザー入力とai生成情報)
+- [確認履歴](#確認履歴)
+- [as-of時点のreview history](#as-of時点のreview-history)
+- [意味変更とreview binding](#意味変更とreview-binding)
+- [context generalizationをしない](#context-generalizationをしない)
+- [Supersession / Conflict](#supersession--conflict)
+- [annotation対象の再特定](#annotation対象の再特定)
+- [Epistemic coverage](#epistemic-coverage)
+- [Consumer freshness requirement](#consumer-freshness-requirement)
+- [Project Knowledge Health](#project-knowledge-health)
+- [Human review mutation candidate](#human-review-mutation-candidate)
+- [review request handoff](#review-request-handoff)
+- [必要時だけ詳細へ戻るdetail resolver](#必要時だけ詳細へ戻るdetail-resolver)
+- [fixture](#fixture)
+- [Authority limits](#authority-limits)
+- [Legacy / metadata loss](#legacy--metadata-loss)
+- [Metadata-preserving transportとaccess containment](#metadata-preserving-transportとaccess-containment)
+- [Semantic contractとrepresentation schemaの分離](#semantic-contractとrepresentation-schemaの分離)
+- [v0をproduction modelへ固定しない](#v0をproduction-modelへ固定しない)
+- [今回まだ示さないこと](#今回まだ示さないこと)
+- [検証](#検証)
+
 ## 実行
 
 ```bash

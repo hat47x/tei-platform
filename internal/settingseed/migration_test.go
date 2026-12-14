@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/core"
 	"tei/internal/database/migration"
 	"tei/internal/environment"
 	"tei/internal/settingsop"
@@ -39,8 +38,8 @@ func seedDeclarations() []settingsop.Sheet {
 	}
 }
 
-// The seed statements land after the schema statements: a row cannot be
-// inserted before its table exists.
+// The seed statements land after the CREATE TABLE: a row cannot be inserted
+// before its table exists. Both travel in one realization, in order.
 func TestAppendToDefinitionSeedsAfterTheSchemaStatements(t *testing.T) {
 	definition, err := AppendToDefinition(migrationFixture(), environment.ProviderPostgres, seedDeclarations())
 	if err != nil {
@@ -49,18 +48,19 @@ func TestAppendToDefinitionSeedsAfterTheSchemaStatements(t *testing.T) {
 	if len(definition.Realizations) != 2 {
 		t.Fatalf("realizations=%d, want 2", len(definition.Realizations))
 	}
-	schema := definition.Realizations[0]
 	seed := definition.Realizations[1]
-	if len(seed.Statements) != 1 {
-		t.Fatalf("seed statements=%d, want 1", len(seed.Statements))
+	if len(seed.Statements) != 2 {
+		t.Fatalf("seed statements=%d, want 2 (CREATE TABLE then INSERT)", len(seed.Statements))
 	}
-	if !strings.Contains(seed.Statements[0], "INSERT INTO") {
-		t.Fatalf("seed statement=%q", seed.Statements[0])
+	if !strings.Contains(seed.Statements[0], "CREATE TABLE") {
+		t.Fatalf("first statement=%q, want the CREATE TABLE", seed.Statements[0])
+	}
+	if !strings.Contains(seed.Statements[1], "INSERT INTO") {
+		t.Fatalf("second statement=%q, want the INSERT", seed.Statements[1])
 	}
 	if seed.Provider != environment.ProviderPostgres {
 		t.Fatalf("seed provider=%q", seed.Provider)
 	}
-	_ = schema
 	// The data step names what it seeds and says the skip rule.
 	var dataStep *migration.Step
 	for i := range definition.Steps {
@@ -80,6 +80,22 @@ func TestAppendToDefinitionSeedsAfterTheSchemaStatements(t *testing.T) {
 	}
 }
 
+// The generated table carries the skip protection at the table level too: an
+// IF NOT EXISTS re-apply cannot clobber a table the operator has populated.
+func TestAppendToDefinitionGeneratesAnIdempotentTable(t *testing.T) {
+	definition, err := AppendToDefinition(migrationFixture(), environment.ProviderPostgres, seedDeclarations())
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	seed := definition.Realizations[1]
+	if !strings.Contains(seed.Statements[0], "IF NOT EXISTS") {
+		t.Fatalf("table statement=%q is not idempotent", seed.Statements[0])
+	}
+	if !strings.Contains(seed.Statements[0], `PRIMARY KEY ("setting")`) {
+		t.Fatalf("table statement=%q does not carry the key", seed.Statements[0])
+	}
+}
+
 // A design with no operation-owned settings plans exactly the migration it
 // planned before: appending nothing changes nothing.
 func TestAppendToDefinitionChangesNothingWithoutDeclarations(t *testing.T) {
@@ -93,8 +109,9 @@ func TestAppendToDefinitionChangesNothingWithoutDeclarations(t *testing.T) {
 	}
 }
 
-// A sheet with no initial value is skipped, and the other sheets still seed:
-// one sheet having nothing to say does not silence the rest.
+// A sheet with no initial value still creates its table — the maintenance
+// screen needs the store to exist even before the operator fills anything —
+// but it seeds no rows.
 func TestAppendToDefinitionSkipsASheetWithNoInitialValues(t *testing.T) {
 	empty := settingsop.Sheet{
 		Sheet:    "sales.no_initial",
@@ -107,14 +124,19 @@ func TestAppendToDefinitionSkipsASheetWithNoInitialValues(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 	if len(definition.Realizations) != 2 {
-		t.Fatalf("realizations=%d, want 2 (the empty sheet is skipped, not fatal)", len(definition.Realizations))
+		t.Fatalf("realizations=%d, want 2", len(definition.Realizations))
 	}
 	seed := definition.Realizations[1]
-	if len(seed.Statements) != 1 {
-		t.Fatalf("seed statements=%d, want 1", len(seed.Statements))
+	// Each sheet's table is created (2 CREATE TABLEs); only the filled sheet's
+	// rows are seeded (1 INSERT).
+	if len(seed.Statements) != 3 {
+		t.Fatalf("statements=%d, want 3 (2 CREATE TABLEs, 1 INSERT)", len(seed.Statements))
 	}
-	if strings.Contains(seed.Statements[0], "no_initial") {
-		t.Fatalf("seed statement=%q seeds the empty sheet", seed.Statements[0])
+	if !strings.Contains(seed.Statements[1], "no_initial") || !strings.Contains(seed.Statements[1], "CREATE TABLE") {
+		t.Fatalf("statement[1]=%q, want the empty sheet's CREATE TABLE", seed.Statements[1])
+	}
+	if !strings.Contains(seed.Statements[2], "INSERT INTO") || strings.Contains(seed.Statements[2], "no_initial") {
+		t.Fatalf("statement[2]=%q, want the filled sheet's INSERT only", seed.Statements[2])
 	}
 }
 
@@ -126,15 +148,16 @@ func TestAppendToDefinitionRefusesAnUnknownProvider(t *testing.T) {
 	}
 }
 
-// The seeded statement keeps the insert-or-skip rule the package generates:
-// the definition's rows never update an existing key.
+// The generated statements keep their rules: the table is idempotent and the
+// rows never update an existing key.
 func TestAppendToDefinitionKeepsTheSkipRule(t *testing.T) {
 	definition, err := AppendToDefinition(migrationFixture(), environment.ProviderPostgres, seedDeclarations())
 	if err != nil {
 		t.Fatalf("append: %v", err)
 	}
 	seed := definition.Realizations[1]
-	for _, statement := range seed.Statements {
+	// The CREATE TABLE is the idempotent form; the INSERTs skip existing keys.
+	for _, statement := range seed.Statements[1:] {
 		if strings.Contains(statement, "DO UPDATE") {
 			t.Fatalf("statement=%q updates existing rows", statement)
 		}
@@ -142,5 +165,7 @@ func TestAppendToDefinitionKeepsTheSkipRule(t *testing.T) {
 			t.Fatalf("statement=%q does not skip", statement)
 		}
 	}
-	_ = core.CanonicalID("unused")
+	if !strings.Contains(seed.Statements[0], "IF NOT EXISTS") {
+		t.Fatalf("table statement=%q is not idempotent", seed.Statements[0])
+	}
 }

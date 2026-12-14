@@ -1,0 +1,8 @@
+application order_entry {
+    uses semantic sales
+    uses validation sales.order.quantity_positive
+    database sales {
+        target sales_core
+        access read
+    }
+}

@@ -1,0 +1,207 @@
+{
+  "schemaVersion": "tei.modelcases.fixed-candidate-fixture/v0",
+  "about": "Hand-written expectations for the model-derived candidates of order_entry's one Line (sales.order_line) and its relation (sales.order.lines). They were written from the declarations and the operator contract's meaning: positive refuses zero, line numbers are unique inside the order's lines, an empty relation holds, a duplicate refutes, a value the record does not hold is undecided, and a partly read relation is undecided unless a duplicate was seen. They are not copied from the generator or the evaluator's output.",
+  "workspace": "reference/workspace",
+  "generatedData": "sales.order_line",
+  "attributeOrder": [
+    "sales.order_line.item_code",
+    "sales.order_line.line_number",
+    "sales.order_line.order_line_id",
+    "sales.order_line.quantity",
+    "sales.order_line.shipped_on",
+    "sales.order_line.unit_price"
+  ],
+  "singleRecordCases": [
+    {
+      "caseId": "order_line.normal",
+      "class": "normal",
+      "expect": {
+        "sales.order_line.line_number_positive": "satisfied",
+        "sales.order_line.quantity_positive": "satisfied"
+      },
+      "cells": [
+        {"attribute": "sales.order_line.line_number", "state": "present", "value": "6"},
+        {"attribute": "sales.order_line.quantity", "state": "present", "value": "0.06"}
+      ]
+    },
+    {
+      "caseId": "order_line.boundary.sales-order_line-line_number_positive-1",
+      "class": "boundary",
+      "expect": {
+        "sales.order_line.line_number_positive": "not-satisfied",
+        "sales.order_line.quantity_positive": "satisfied"
+      },
+      "cells": [
+        {"attribute": "sales.order_line.line_number", "state": "present", "value": "0"},
+        {"attribute": "sales.order_line.quantity", "state": "present", "value": "0.06"}
+      ]
+    },
+    {
+      "caseId": "order_line.boundary.sales-order_line-line_number_positive-2",
+      "class": "boundary",
+      "expect": {
+        "sales.order_line.line_number_positive": "satisfied",
+        "sales.order_line.quantity_positive": "satisfied"
+      },
+      "cells": [
+        {"attribute": "sales.order_line.line_number", "state": "present", "value": "1"},
+        {"attribute": "sales.order_line.quantity", "state": "present", "value": "0.06"}
+      ]
+    },
+    {
+      "caseId": "order_line.undecided.sales-order_line-line_number_positive-3",
+      "class": "undecided",
+      "expect": {
+        "sales.order_line.line_number_positive": "undecided",
+        "sales.order_line.quantity_positive": "satisfied"
+      },
+      "cells": [
+        {"attribute": "sales.order_line.line_number", "state": "null"},
+        {"attribute": "sales.order_line.quantity", "state": "present", "value": "0.06"}
+      ]
+    },
+    {
+      "caseId": "order_line.boundary.sales-order_line-quantity_positive-1",
+      "class": "boundary",
+      "expect": {
+        "sales.order_line.line_number_positive": "satisfied",
+        "sales.order_line.quantity_positive": "not-satisfied"
+      },
+      "cells": [
+        {"attribute": "sales.order_line.line_number", "state": "present", "value": "6"},
+        {"attribute": "sales.order_line.quantity", "state": "present", "value": "0.00"}
+      ]
+    },
+    {
+      "caseId": "order_line.boundary.sales-order_line-quantity_positive-2",
+      "class": "boundary",
+      "expect": {
+        "sales.order_line.line_number_positive": "satisfied",
+        "sales.order_line.quantity_positive": "satisfied"
+      },
+      "cells": [
+        {"attribute": "sales.order_line.line_number", "state": "present", "value": "6"},
+        {"attribute": "sales.order_line.quantity", "state": "present", "value": "0.01"}
+      ]
+    },
+    {
+      "caseId": "order_line.undecided.sales-order_line-quantity_positive-3",
+      "class": "undecided",
+      "expect": {
+        "sales.order_line.line_number_positive": "satisfied",
+        "sales.order_line.quantity_positive": "undecided"
+      },
+      "cells": [
+        {"attribute": "sales.order_line.line_number", "state": "present", "value": "6"},
+        {"attribute": "sales.order_line.quantity", "state": "null"}
+      ]
+    }
+  ],
+  "relationCases": [
+    {
+      "caseId": "order_line.normal.sales-order-lines-line_number_unique-1",
+      "relationId": "sales.order.lines",
+      "subject": "sales.order.lines.line_number_unique",
+      "class": "normal",
+      "coverage": "complete",
+      "expect": {
+        "sales.order.lines.line_number_unique": "satisfied"
+      },
+      "rows": [
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "1"}]},
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "2"}]},
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "3"}]}
+      ]
+    },
+    {
+      "caseId": "order_line.boundary.sales-order-lines-line_number_unique-2",
+      "relationId": "sales.order.lines",
+      "subject": "sales.order.lines.line_number_unique",
+      "class": "boundary",
+      "coverage": "complete",
+      "expect": {
+        "sales.order.lines.line_number_unique": "satisfied"
+      },
+      "rows": []
+    },
+    {
+      "caseId": "order_line.abnormal.sales-order-lines-line_number_unique-3",
+      "relationId": "sales.order.lines",
+      "subject": "sales.order.lines.line_number_unique",
+      "class": "abnormal",
+      "coverage": "complete",
+      "expect": {
+        "sales.order.lines.line_number_unique": "not-satisfied"
+      },
+      "rows": [
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "1"}]},
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "1"}]}
+      ]
+    },
+    {
+      "caseId": "order_line.undecided.sales-order-lines-line_number_unique-4",
+      "relationId": "sales.order.lines",
+      "subject": "sales.order.lines.line_number_unique",
+      "class": "undecided",
+      "coverage": "complete",
+      "expect": {
+        "sales.order.lines.line_number_unique": "undecided"
+      },
+      "rows": [
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "null"}]},
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "null"}]}
+      ]
+    },
+    {
+      "caseId": "order_line.undecided.sales-order-lines-line_number_unique-5",
+      "relationId": "sales.order.lines",
+      "subject": "sales.order.lines.line_number_unique",
+      "class": "undecided",
+      "coverage": "partial",
+      "expect": {
+        "sales.order.lines.line_number_unique": "undecided"
+      },
+      "rows": [
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "1"}]},
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "2"}]},
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "3"}]}
+      ]
+    },
+    {
+      "caseId": "order_line.abnormal.sales-order-lines-line_number_unique-6",
+      "relationId": "sales.order.lines",
+      "subject": "sales.order.lines.line_number_unique",
+      "class": "abnormal",
+      "coverage": "partial",
+      "expect": {
+        "sales.order.lines.line_number_unique": "not-satisfied"
+      },
+      "rows": [
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "1"}]},
+        {"cells": [{"attribute": "sales.order_line.line_number", "state": "present", "value": "1"}]}
+      ]
+    }
+  ],
+  "violations": [
+    {
+      "caseId": "order_line.boundary.sales-order_line-line_number_positive-1",
+      "violates": "sales.order_line.line_number_positive",
+      "about": "the line number is zero; the quantity stays positive, so exactly one derived rule is refused"
+    },
+    {
+      "caseId": "order_line.boundary.sales-order_line-quantity_positive-1",
+      "violates": "sales.order_line.quantity_positive",
+      "about": "the quantity is zero; the line number stays positive, so exactly one derived rule is refused"
+    },
+    {
+      "caseId": "order_line.abnormal.sales-order-lines-line_number_unique-3",
+      "violates": "sales.order.lines.line_number_unique",
+      "about": "two rows hold the same line number in a fully read relation"
+    },
+    {
+      "caseId": "order_line.abnormal.sales-order-lines-line_number_unique-6",
+      "violates": "sales.order.lines.line_number_unique",
+      "about": "a duplicate was seen among the rows a partly read relation returned"
+    }
+  ]
+}

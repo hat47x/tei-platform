@@ -161,10 +161,11 @@ Go実行基盤の主要な境界——Command・Hook・EffectCommit・Studio bri
 
 | 範囲 | 状態 |
 | --- | --- |
-| Data Provider / Operator 層 | 未着手。`internal/database/sqlgen`が`main`に無いため、このPRの範囲外。SQLSTATE/result codeでの分類は別ブランチ（`feat/sql-to-standard-query-conversion-20261111`）に実装済みで、sql-dialect作業が`main`へ入ってから持っていく |
-| `LineAmounts.java.tmpl`（java-library-template） | `main`にテンプレートが無いため範囲外。業務/技術の区別はあるが再試行・効果不明の軸が無い |
+| Data Provider / Operator 層（`internal/database/sqlgen`） | **部分適用**。`sqlgen.DatabaseFailure`（`failure.go`）が三軸（`failure.Kind`・`retryable`・`effect`）を運ぶ実装が main にある（実測: 2026年12月10日）。SQLSTATE/result code での分類はその実装が担う。**未適用の残り**: `sqlgen` が main に無かった時代の記載は消した。残る範囲は、SQLSTATE 以外の Provider（SQLite の result code は実装済み）と、Provider 本体の error path からの接線 | **実DBでの確かめ**: 実PostgreSQL の一意違反（SQLSTATE 23505）が `business_rejection` に分類されることを実DBで確かめた（`internal/database/sqlgen/real_failure_classification_test.go` の `TestARealPostgresUniqueViolationClassifiesAsBusinessRejection`、2026年12月10日、#8261）。
+| `LineAmounts.java.tmpl`（java-library-template） | **テンプレートは `main` に存在する**（`tools/reference-generator-selection/templates/LineAmounts.java.tmpl`、実測: 2026年12月11日）。`BusinessRejectionException` と `TechnicalException` を投げる（業務/技術の区別はある）。**未適用の残り**: 再試行（`Retryable`）と効果不明（`EffectUnknown`）の軸はテンプレートに無い（実測: 両方 0件）。三軸を足すかは生成対象の契約次第であり Owner 判断 |
 | Web Host（Wails）の実ブラウザー確認 | ブリッジが三軸を落とさないことはGo試験で確認済み。実WebView2での表示は未確認 |
 | 他の部分成功 | RunPlan の「後の Step が失敗しても前の Step の効果は残る」ケース（[Script設計のF09](SCRIPT_INVOCATION_FAILURE_AND_RECOVERY_DESIGN_2026-11.md)）は未実装。RunPlan には製品の呼出し元がなく、API の形は設計判断 |
+| 「判定できない」規則で止まる2経路（RunPlan precondition ／ scenario run） | 未確定。「判定できない」（undecided）規則で停止するとき、**RunPlan** は `StepResult{Status: "blocked", Detail: 文字列}` として記録し error を返さず（実測: 2026年12月9日、`internal/execution/precondition_classification_test.go`）、**scenario** は `TEI_VALIDATION_UNDECIDED` の素の error を返す（実測: 2026年12月10日、`cmd/tei/scenario_undecided_classification_test.go`）——**どちらも三軸に分類されない**（両試験とも main で PASS、[規則の設計文書 §15.5.5](RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md)）。不成立（business rejection に近い）と判定できない（re-run で答えられる）は文言で区別されるが、区別は文字列にしか載っていない。どの分類へ載せるかは Owner の判断 |
 
 ### 生成ターゲットへの展開方針
 
@@ -187,3 +188,67 @@ Go実行基盤の主要な境界——Command・Hook・EffectCommit・Studio bri
 - `cmd/tei`は`three-element`のallowlist不在理由をコメントで記録した（コードの挙動は変わらない）。
 - 生成Javaは`{"state":"error","code":...}`に4軸が増える。Goテンプレートも同じ4軸を出す。
 - `execution.Compensate` は「補償の1件が適用され別の1件が適用できなかった」ときに error を返すようになる（従来は nil）。補償が1件だけの場合は従来どおり nil のままで、`TestCompensateRecordsItsOwnFailure` がその契約を保ちます。
+
+## 8. Owner 判断待ちの項目（2026-12-13 棚卸し）
+
+この失敗モデルの境界で、**Owner の判断を待つ項目**を5つ名指す。各項目は「実測した事実」
+「判断の選択肢」「各選択肢の影響」を記す。**判断は Owner が行う**（本ドキュメントは
+材料の整理であり、決定ではない）。
+
+### 8.1 「判定できない」規則の停止をどの分類へ載せるか
+
+- **実測した事実**（#8231・#8248、両試験 main で PASS）:
+  - RunPlan precondition: `StepResult{Status: "blocked", Detail: 文字列}` を記録し error を
+    返さない。三軸に分類されない。
+  - scenario run: `TEI_VALIDATION_UNDECIDED` の素の error を返す。三軸に分類されない。
+  - 不成立（business rejection に近い）と判定できない（re-run で答えられる）は文言で
+    区別されるが、区別は文字列にしか載っていない。
+- **判断の選択肢**: ①業務拒否（business rejection）に載せる ②技術障害
+  （technical failure）に載せる ③効果不明（effect unknown）に載せる ④独立の分類を新設する
+  ⑤載せない（現行のまま、呼出し側が Detail を parse する）。
+- **各選択肢の影響**: ①は「誰も答えられなかった」を「業務条件が満たされなかった」と書く
+  ことになり、再実行の余地が消える。②は単なる技術障害として再試行を促す。③は re-run で
+  答えが変わり得ることを表現する。④は三軸の閉集合を広げ、生成ターゲットの enum を
+  増やす。⑤は現状の構造を保つが、呼出し側が文字列 parse を要求し続ける。
+
+### 8.2 `LineAmounts.java.tmpl` に三軸を足すか
+
+- **実測した事実**（#8390）: テンプレートは `BusinessRejectionException` と
+  `TechnicalException` を持ち（業務/技術の区別はある）、`Retryable` と `EffectUnknown` は
+  0件（再試行・効果不明の軸が無い）。
+- **判断の選択肢**: ①三軸を足す（生成する Java の例外が 4 軸を持つ） ②足さない（現行の
+  2 例外のまま、Java 側は業務/技術の区別だけを持つ）。
+- **各選択肢の影響**: ①は生成ターゲットの enum・Go テンプレートの 4 軸出力
+  （§「生成ターゲットへの展開方針」）と整合するが、既存の生成コードの出力が変わる。
+  ②は Java 側が「失敗したが再試行できるか分からない」を表現できないままになる。
+
+### 8.3 F09（RunPlan の部分成功）を実装するか
+
+- **実測した事実**（2026-12-13 再実測）: RunPlan の部分成功は未実装。execution
+  パッケージ外の RunPlan 呼出し（製品の呼出し元）は 0件。`Compensate` の partial_success は
+  別物（補償の効果、effects.go の `COMPENSATION_PARTIAL`）であり、F09 の
+  「後の Step が失敗しても前の Step の効果は残る」ケースは未実装のまま。
+- **判断の選択肢**: ①実装する（RunPlan が Step 単位の部分成功を返す API を決める）
+  ②実装しない（RunPlan 全体を「失敗」または「完了」の二値のまま保つ）。
+- **各選択肢の影響**: ①は RunPlan の戻り値・journal の record 形が変わり、製品の呼出し元が
+  できる。②は「途中で止まったが前の Step はEffect log に残る」を record から読ませ続ける。
+
+### 8.4 期待表の行と実DB試験の期待の対応を設計で決めるか
+
+- **実測した事実**（#8334、§15.5.7 行④）: 実DB試験は期待表の `Cases()` を range せず、
+  独立した期待（seed から手で書いた値）で実DBの行を判定する。6表すべてがその形。
+- **判断の選択肢**: ①実DB試験が期待表の行を名指す形にする（行IDと実DB試験の対応を設計で
+  決める） ②現状の独立した期待を保つ（対応は設計で決めず、各行の正しい値を独立に検証する）。
+- **各選択肢の影響**: ①は検査で網羅を固定できるが、実DB試験の seed が期待表の行構造に
+  引きずられる。②は実DB試験が独立した証拠を保つが、期待表の行が実DBで確かめられたかを
+  検査で言えない。
+
+### 8.5 実WebView2 での失敗三軸の表示確認
+
+- **実測した事実**: `cmd/tei-studio/bridge_failure_axes_test.go` は Go 試験で
+  ブリッジが三軸を落とさないことを固定。実 WebView2 での表示確認は未確認
+  （未適用リストの Web Host 行）。
+- **判断の選択肢**: ①実WebView2 での確認-testing を計画する（手動または自動化）
+  ②Go 試験で十分とみなす（実ブラウザでの表示確認を未検証のまま残す）。
+- **各選択肢の影響**: ①は Wails の実ブラウザ操作の環境が必要。②は「ブリッジが三軸を
+  運んだが、画面が実際に出しているか」が未確認のままになる。

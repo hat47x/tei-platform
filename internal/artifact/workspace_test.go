@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"tei/internal/application"
+	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
@@ -139,6 +140,141 @@ func TestCheckSurfaceTargetsReportsAnUnreachableData(t *testing.T) {
 	findings := checkSurfaceTargets(world, world.Applications[0], []Artifact{artifact})
 	if len(findings) != 1 || findings[0].Code != FindingSurfaceTargetUnreachable || findings[0].Subject != "app.list.ghost.data" {
 		t.Fatalf("unexpected findings: %+v", findings)
+	}
+}
+
+// declaredSurfaceArtifact builds an operation-surface artifact from the given
+// operations. The consistency checks read the same bytes a consumer would.
+func declaredSurfaceArtifact(t *testing.T, ops []operations.Operation) Artifact {
+	t.Helper()
+	payload, err := json.MarshalIndent(operationSurfacePayload{
+		SchemaVersion: operations.OperationSurfaceSchemaVersion,
+		Operations:    ops,
+	}, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal surface payload: %v", err)
+	}
+	artifact, err := New(KindOperationSurface, Rule{ID: OperationSurfaceRuleID, Version: OperationSurfaceRuleVersion, Fingerprint: "sha256:rule"}, OperationSurfaceGenerator, "sha256:input", string(payload)+"\n", nil)
+	if err != nil {
+		t.Fatalf("build surface artifact: %v", err)
+	}
+	return artifact
+}
+
+// TestCheckSurfaceTargetsAcceptsADeclaredOperationThroughItsPattern fixes that a
+// declared read-through needs no persistence mapping of its own: the reachability
+// is the authored declaration, checked against the operation's basis.
+func TestCheckSurfaceTargetsAcceptsADeclaredOperationThroughItsPattern(t *testing.T) {
+	artifact := declaredSurfaceArtifact(t, []operations.Operation{{
+		ID: "app.read.customer.customer", Kind: "read", Target: "customer.customer",
+		Origin: "declared", Basis: "declared:app.customer_reference", Autonomy: "unattended",
+	}})
+	world := ir.World{
+		Semantics: []semantic.Namespace{{
+			ID: "sales",
+			Data: []semantic.Data{{
+				ID:        "sales.order",
+				Relations: []semantic.Relation{{ID: "sales.order.customer", Target: "customer.customer"}},
+			}},
+		}},
+		Applications: []application.Application{{
+			ID: "app",
+			Patterns: []application.Pattern{{
+				ID: "app.customer_reference", Kind: application.PatternReference,
+				Relation: "sales.order.customer",
+			}},
+		}},
+	}
+
+	findings := checkSurfaceTargets(world, world.Applications[0], []Artifact{artifact})
+	if len(findings) != 0 {
+		t.Fatalf("a declared read-through must be checked through its pattern: %+v", findings)
+	}
+}
+
+// TestCheckSurfaceTargetsReportsADeclaredBasisWithoutItsPattern fixes that a
+// declared operation whose basis names no authored pattern is reported instead
+// of being accepted as authored.
+func TestCheckSurfaceTargetsReportsADeclaredBasisWithoutItsPattern(t *testing.T) {
+	artifact := declaredSurfaceArtifact(t, []operations.Operation{{
+		ID: "app.read.alien.customer", Kind: "read", Target: "alien.customer",
+		Origin: "declared", Basis: "declared:app.invented_pattern", Autonomy: "unattended",
+	}})
+	world := ir.World{
+		Semantics: []semantic.Namespace{{
+			ID: "sales",
+			Data: []semantic.Data{{
+				ID:        "sales.order",
+				Relations: []semantic.Relation{{ID: "sales.order.customer", Target: "customer.customer"}},
+			}},
+		}},
+		Applications: []application.Application{{
+			ID: "app",
+			Patterns: []application.Pattern{{
+				ID: "app.customer_reference", Kind: application.PatternReference,
+				Relation: "sales.order.customer",
+			}},
+		}},
+	}
+
+	findings := checkSurfaceTargets(world, world.Applications[0], []Artifact{artifact})
+	if len(findings) != 1 || findings[0].Code != FindingSurfaceDeclaredBasisUnknown || findings[0].Subject != "app.read.alien.customer" {
+		t.Fatalf("an unauthored declared basis must be reported: %+v", findings)
+	}
+}
+
+// TestRenderOperationSurfaceCarriesConflictsAsUnresolved fixes that two
+// declarations competing for one operation are not silently absent from the
+// design artifact: the conflict is encoded and carried as unresolved.
+func TestRenderOperationSurfaceCarriesConflictsAsUnresolved(t *testing.T) {
+	element := semantic.Data{
+		ID: "sales.order",
+		Attributes: []semantic.Attribute{
+			{ID: "sales.order.order_id", Symbol: "orderId", TypeRef: "std.identifier"},
+		},
+		CandidateKeys: []semantic.CandidateKey{{
+			ID: "sales.order.business_key", Symbol: "businessKey",
+			Attributes: []core.CanonicalID{"sales.order.order_id"},
+		}},
+	}
+	world := ir.World{
+		Semantics: []semantic.Namespace{{ID: "sales", Data: []semantic.Data{element}}},
+		Applications: []application.Application{{
+			ID:        "app",
+			Databases: []application.DatabaseRequirement{{Alias: "sales", TargetDatabase: "sales_core", Access: database.AccessReadWrite}},
+			Patterns: []application.Pattern{
+				{ID: "app.recent_orders", Kind: application.PatternBrowse, Data: "sales.order"},
+				{ID: "app.all_orders", Kind: application.PatternBrowse, Data: "sales.order"},
+			},
+		}},
+		Persistence: []persistence.Mapping{{
+			ID: "sales_core.order", Database: "sales_core", SemanticData: "sales.order", Table: "orders",
+			PrimaryKey: []core.CanonicalID{"sales.order.order_id"},
+			Columns: []persistence.ColumnMapping{{
+				Attribute: "sales.order.order_id", Column: "order_id",
+				Storage: persistence.StorageInt64, Nullability: persistence.Required,
+			}},
+		}},
+	}
+	artifact, err := RenderOperationSurface(world, "app", "sha256:input")
+	if err != nil {
+		t.Fatalf("render surface artifact: %v", err)
+	}
+	payload, err := decodeOperationSurface(artifact.Content)
+	if err != nil {
+		t.Fatalf("decode surface artifact: %v", err)
+	}
+	if len(payload.Conflicts) != 1 {
+		t.Fatalf("the conflicting declarations must be encoded: %+v", payload.Conflicts)
+	}
+	var carried bool
+	for _, unresolved := range artifact.Unresolved {
+		if unresolved.Reason == conflictReason {
+			carried = true
+		}
+	}
+	if !carried {
+		t.Fatalf("a conflict must be carried as unresolved: %+v", artifact.Unresolved)
 	}
 }
 func TestRenderWorkspaceKeepsTheReferenceWorkspaceConsistent(t *testing.T) {

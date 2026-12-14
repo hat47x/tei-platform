@@ -1,0 +1,25 @@
+{
+  "changeId": "CHG-2026-1209",
+  "requestedBy": "change-board",
+  "regulationId": "REG-SALES-01",
+  "fromVersion": "2",
+  "toVersion": "3",
+  "changes": [
+    {
+      "changeId": "CHG-ITEM-1",
+      "changeKind": "clause-text",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "subject": "action:order.approve",
+      "aspects": ["meaning", "binding"]
+    },
+    {
+      "changeId": "CHG-ITEM-2",
+      "changeKind": "effective-period",
+      "clauseId": "CLAUSE-SALES-3.2",
+      "fromPeriod": "2026-04-01..2027-03-31",
+      "toPeriod": "2027-01-01..2028-03-31",
+      "subject": "rule:approval.threshold",
+      "aspects": ["meaning"]
+    }
+  ]
+}

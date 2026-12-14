@@ -36,14 +36,30 @@ const (
 	// artifact list. A plan that could reach outside the files it declared
 	// would be a plan nobody reviewed.
 	ApplyReasonCovered = "artifact_outside_plan"
+	// ApplyReasonWriteFailed means the write phase hit an I/O failure. It is
+	// not a stale plan (re-planning cannot fix a full disk or a missing write
+	// grant), so it answers with its own reason. The files the phase had
+	// already changed are put back before this reason is returned; the detail
+	// says whether the undo succeeded, and names the files it could not undo.
+	ApplyReasonWriteFailed = "write_failed"
 )
 
 // artifactOnDisk resolves one Workspace-relative Source path under the root
 // the caller named. The caller chooses the root; this helper only joins, and
 // refuses a path that would climb out of it.
+//
+// The boundary is judged on the real path: a literal prefix check cannot see a
+// symlink inside the tree pointing outside it, so both the root and the
+// artifact are resolved with EvalSymlinks before the comparison (#3788 #5
+// 協調追補). The returned path stays the literal one — the caller reads and
+// writes it, and a link that survived the check points inside the Workspace.
 func artifactOnDisk(root, artifact string) (string, error) {
 	path := filepath.Join(root, filepath.FromSlash(artifact))
 	cleanRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve root: %w", err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(cleanRoot)
 	if err != nil {
 		return "", fmt.Errorf("resolve root: %w", err)
 	}
@@ -51,7 +67,11 @@ func artifactOnDisk(root, artifact string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", artifact, err)
 	}
-	if !strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) && cleanPath != cleanRoot {
+	resolvedPath, err := filepath.EvalSymlinks(cleanPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", artifact, err)
+	}
+	if !strings.HasPrefix(resolvedPath, resolvedRoot+string(filepath.Separator)) && resolvedPath != resolvedRoot {
 		return "", fmt.Errorf("%s climbs out of the Workspace root", artifact)
 	}
 	return cleanPath, nil
@@ -104,8 +124,11 @@ func ApplyRename(plan RenamePlan, root string) error {
 	}
 
 	// Read every file and rewrite it in memory first. Any mismatch found here
-	// aborts the whole apply before a single file changes.
+	// aborts the whole apply before a single file changes. The bytes as they
+	// were on disk are kept: the write phase below needs them to undo the
+	// writes it managed before a failure.
 	rewrites := map[string][]byte{}
+	originals := map[string][]byte{}
 	for _, artifact := range artifacts {
 		path, err := artifactOnDisk(root, artifact)
 		if err != nil {
@@ -115,6 +138,7 @@ func ApplyRename(plan RenamePlan, root string) error {
 		if err != nil {
 			return &ApplyError{Reason: ApplyReasonStale, Detail: fmt.Sprintf("read %s: %v", artifact, err)}
 		}
+		originals[artifact] = append([]byte(nil), data...)
 		occurrences := byArtifact[artifact]
 		// Occurrences arrive ordered by offset; walk the bytes once, from the
 		// end, so an earlier replacement cannot shift a later offset.
@@ -137,17 +161,51 @@ func ApplyRename(plan RenamePlan, root string) error {
 		rewrites[artifact] = data
 	}
 
-	// Every file checked. Now write them all.
+	// Every file checked. Now write them all, in the plan's sorted order. A
+	// write that fails partway is undone before the error returns: the files
+	// the phase already changed are written back with the bytes the pre-check
+	// read, so the promise "any failure leaves every file exactly as it was"
+	// survives a failure in the middle of the write phase (#3788 #5協調追補).
+	// A failure of the undo itself is named in the error — those files still
+	// hold the new spelling and the caller must look at them.
+	written := []string{}
 	for _, artifact := range artifacts {
 		path, err := artifactOnDisk(root, artifact)
 		if err != nil {
-			return &ApplyError{Reason: ApplyReasonCovered, Detail: err.Error()}
+			detail := restoreWritten(root, written, originals, err.Error())
+			return &ApplyError{Reason: ApplyReasonWriteFailed, Detail: detail}
 		}
 		if err := os.WriteFile(path, rewrites[artifact], 0o644); err != nil {
-			return &ApplyError{Reason: ApplyReasonStale, Detail: fmt.Sprintf("write %s: %v", artifact, err)}
+			detail := restoreWritten(root, written, originals, fmt.Sprintf("write %s: %v", artifact, err))
+			return &ApplyError{Reason: ApplyReasonWriteFailed, Detail: detail}
 		}
+		written = append(written, artifact)
 	}
 	return nil
+}
+
+// restoreWritten writes the original bytes back over the files an aborted
+// apply already changed, and answers the error detail to return. The detail
+// always carries the cause; it ends by saying whether every earlier write was
+// undone, and names the files the undo could not reach.
+func restoreWritten(root string, written []string, originals map[string][]byte, cause string) string {
+	var stuck []string
+	for _, artifact := range written {
+		path, err := artifactOnDisk(root, artifact)
+		if err != nil {
+			stuck = append(stuck, artifact)
+			continue
+		}
+		if err := os.WriteFile(path, originals[artifact], 0o644); err != nil {
+			stuck = append(stuck, artifact)
+			continue
+		}
+	}
+	if len(stuck) == 0 {
+		return fmt.Sprintf("%s; the writes before the failure were undone, every file is as it was", cause)
+	}
+	return fmt.Sprintf("%s; the undo failed for %s, which still hold the new spelling and must be looked at",
+		cause, strings.Join(stuck, ", "))
 }
 
 // containsArtifact reports whether the plan's artifact list names the path.

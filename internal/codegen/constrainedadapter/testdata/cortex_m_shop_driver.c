@@ -57,9 +57,16 @@ static const char *const price_cases[SLOT_COUNT] = {
 static const char *const stock_cases[SLOT_COUNT] = {
     "3", "0", "5", "0", "?", "?",
 };
+/* The quantity of the record, for the shipped domain's positive rule. The
+   positive rule reads its own attribute; it shares the value texts of the
+   record so one case drives all three rules. */
+static const char *const quantity_cases[SLOT_COUNT] = {
+    "1", "0", "-2", "N", "?", "?",
+};
 
 #define ATTRIBUTE_PRICE TEI_ATTR_SHOP_PRODUCT_PRICE
 #define ATTRIBUTE_STOCK TEI_ATTR_SHOP_PRODUCT_STOCK
+#define ATTRIBUTE_QUANTITY TEI_ATTR_SHOP_ORDER_LINE_QUANTITY
 
 static tei_value_state current_state;
 static const char *current_text;
@@ -131,11 +138,35 @@ void tei_driver_entry(void)
         stock_status = shop_rules_shop_product_stock_non_negative_check(
             read_value, NULL, &stock_result, &stock_reason);
 
+        /* The quantity read: the shipped domain's positive rule. */
+        if (quantity_cases[index][0] == 'N' && quantity_cases[index][1] == '\0') {
+            current_state = TEI_NULL;
+            current_text = NULL;
+        } else if (quantity_cases[index][0] == '?' && quantity_cases[index][1] == '\0') {
+            current_state = TEI_NOT_FETCHED;
+            current_text = NULL;
+        } else {
+            current_state = TEI_PRESENT;
+            current_text = quantity_cases[index];
+        }
+        current_attribute = ATTRIBUTE_QUANTITY;
+        {
+            tei_result quantity_result = TEI_UNDECIDED;
+            tei_reason quantity_reason = TEI_REASON_NONE;
+            tei_status quantity_status = shop_rules_shop_order_line_quantity_positive_check(
+                read_value, NULL, &quantity_result, &quantity_reason);
+            if (quantity_status != TEI_OK && stock_status == TEI_OK && price_status == TEI_OK) {
+                tei_results[index].status = (uint32_t)quantity_status;
+            }
+            tei_results[index].reads[0] = (uint32_t)quantity_result;
+        }
+
         tei_results[index].result = (uint32_t)price_result;
         tei_results[index].reason = (uint32_t)stock_result;
         tei_results[index].status = (uint32_t)(price_status != TEI_OK ? price_status : stock_status);
-        tei_results[index].read_count = 0u;
-        tei_results[index].reads[0] = 0u;
+        tei_results[index].read_count = 1u;
+        /* reads[0] already carries the quantity rule's answer; the rest of
+           the read slots stay empty. */
         tei_results[index].reads[1] = 0u;
         tei_results[index].reads[2] = 0u;
         tei_results[index].reads[3] = 0u;

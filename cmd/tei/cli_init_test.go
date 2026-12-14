@@ -1,68 +1,81 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// The three templates `tei init` writes are the same bytes templates/<name>/
-// ships in the repository. A template that validates in the repository but not
+// The three templates `tei init` writes are the files templates/<name>/ ships
+// in the repository. `tei init` writes the embedded copy, so this test compares
+// the written tree with the shipped directory in both directions: every shipped
+// file must be written with the same bytes, and init must not write a file the
+// directory does not have. A template that validates in the repository but not
 // through `tei init` — or the reverse — would hand the first failure to the
-// person least able to diagnose it (#6612 C). initTemplateMatchesShippedFiles
-// is the control that keeps the embedded copy from drifting away from the
-// shipped one; TestInitWritesAndValidates is the other direction.
-func initTemplateMatchesShippedFiles(t *testing.T) {
-	repoTemplates := filepath.Join("..", "..", "templates")
+// person least able to diagnose it (#6612 C).
+func TestInitWritesTheShippedTemplateBytes(t *testing.T) {
+	templatesRoot := filepath.Join("..", "..", "templates")
 	for _, name := range workspaceTemplateNames() {
-		embedded := workspaceTemplates[name]
-		if len(embedded) == 0 {
-			t.Fatalf("template %q is named in workspaceTemplateNames but has no files", name)
-		}
-		for _, file := range embedded {
-			shipped, err := os.ReadFile(filepath.Join(repoTemplates, name, filepath.FromSlash(file.Path)))
-			if err != nil {
-				t.Fatalf("template %s ships %s but the repository does not: %v", name, file.Path, err)
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "ws")
+			if err := runInitCommand([]string{"-template", name, "-out", out}, os.Stdout); err != nil {
+				t.Fatalf("init: %v", err)
 			}
-			if string(shipped) != file.Content {
-				t.Errorf("template %s file %s differs from the shipped bytes:\nembedded: %q\nshipped:  %q",
-					name, file.Path, file.Content, string(shipped))
+			shippedDir := filepath.Join(templatesRoot, name)
+			shipped := readTemplateTree(t, shippedDir, "README.md")
+			written := readTemplateTree(t, out, "")
+			if len(shipped) == 0 {
+				t.Fatalf("templates/%s ships no files", name)
 			}
-		}
-		// The other direction: the shipped directory must not hold a file the
-		// embedded copy forgot. A file added to templates/ without updating
-		// the map would make `tei init` write an incomplete workspace.
-		shippedDir := filepath.Join(repoTemplates, name)
-		entries := map[string]bool{}
-		for _, file := range embedded {
-			entries[file.Path] = true
-		}
-		found := 0
-		err := filepath.Walk(shippedDir, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
+			for rel, want := range shipped {
+				got, ok := written[rel]
+				if !ok {
+					t.Errorf("init did not write %s/%s, which templates/%s ships", name, rel, name)
+					continue
+				}
+				if !bytes.Equal(got, want) {
+					t.Errorf("%s/%s bytes differ from templates/%s", name, rel, name)
+				}
 			}
-			if info.IsDir() || filepath.Base(path) == "README.md" {
-				return nil
+			for rel := range written {
+				if _, ok := shipped[rel]; !ok {
+					t.Errorf("init wrote %s/%s, which templates/%s does not ship", name, rel, name)
+				}
 			}
-			rel, err := filepath.Rel(shippedDir, path)
-			if err != nil {
-				return err
-			}
-			found++
-			if !entries[filepath.ToSlash(rel)] {
-				t.Errorf("templates/%s ships %s but the embedded copy does not write it", name, filepath.ToSlash(rel))
-			}
-			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if found != len(embedded) {
-			t.Errorf("template %s: repository ships %d files, embedded copy writes %d", name, found, len(embedded))
-		}
 	}
+}
+
+// readTemplateTree reads every regular file under root into a map keyed by
+// slash-separated relative path. A non-empty skip removes that basename
+// wherever it appears.
+func readTemplateTree(t *testing.T, root, skip string) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() || (skip != "" && filepath.Base(path) == skip) {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = content
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("read %s: %v", root, err)
+	}
+	return files
 }
 
 // TestInitRefusesAnExistingDirectory pins the refusal that keeps a first
@@ -101,5 +114,78 @@ func TestInitRefusesAnUnknownTemplate(t *testing.T) {
 	}
 	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
 		t.Fatalf("init wrote files for an unknown template: %v", statErr)
+	}
+}
+
+func TestInitRefusesExtraArgumentsBeforeWriting(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "new")
+	err := runInitCommand([]string{"-out", out, "unexpected"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "unexpected positional argument") {
+		t.Fatalf("init did not refuse the extra argument: %v", err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("init created the output directory: %v", err)
+	}
+}
+
+func TestConcurrentInitOnlyCreatesOneTemplate(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "new parent", "workspace with spaces")
+	type result struct {
+		name string
+		err  error
+	}
+	names := workspaceTemplateNames()
+	start := make(chan struct{})
+	results := make(chan result, len(names))
+	for _, name := range names {
+		go func(name string) {
+			<-start
+			err := runInitCommand([]string{"-template", name, "-out", out}, &bytes.Buffer{})
+			results <- result{name, err}
+		}(name)
+	}
+	close(start)
+	var winner string
+	for range names {
+		got := <-results
+		if got.err == nil {
+			if winner != "" {
+				t.Fatalf("both %s and %s reported success", winner, got.name)
+			}
+			winner = got.name
+		} else if !strings.Contains(got.err.Error(), "already exists") {
+			t.Fatalf("unexpected failure of %s: %v", got.name, got.err)
+		}
+	}
+	if winner == "" {
+		t.Fatal("no init succeeded")
+	}
+	want := readTemplateTree(t, filepath.Join("..", "..", "templates", winner), "README.md")
+	got := readTemplateTree(t, out, "")
+	if len(want) != len(got) {
+		t.Fatalf("mixed template: wrote %d files, want %d", len(got), len(want))
+	}
+	for path, content := range want {
+		actual, ok := got[path]
+		if !ok || !bytes.Equal(content, actual) {
+			t.Errorf("winning template file %s was missing or overwritten", path)
+		}
+	}
+}
+
+func TestInitDoesNotOverwriteAnExistingFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tei.workspace.yaml")
+	sentinel := []byte("existing user content\n")
+	if err := os.WriteFile(path, sentinel, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := runInitCommand([]string{"-out", root}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("init accepted an existing directory")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(after, sentinel) {
+		t.Fatalf("existing file changed: %q, %v", after, err)
 	}
 }

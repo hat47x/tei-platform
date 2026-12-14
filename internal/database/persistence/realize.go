@@ -54,6 +54,19 @@ func modelPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (
 	return policy.PhysicalType(column.Storage)
 }
 
+// ColumnPhysicalType is the one rule that turns a column declaration into a
+// physical type: the declared width decides the spelling where the provider
+// carries one, and the storage type goes through the policy otherwise.
+//
+// A snapshot builder or DDL renderer that needs a type asks here instead of
+// keeping a second table of types, and a storage word the policy does not know
+// is an error rather than a type a database cannot create. The neutral storage
+// word itself (int64, varchar, decimal) is not a physical type: it names a
+// family of types, one per provider.
+func ColumnPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (string, error) {
+	return modelPhysicalType(policy, column)
+}
+
 func realizeDesiredTables(mappings []Mapping, databaseID string, policy PhysicalRealizationPolicy) (physical.SchemaSnapshot, error) {
 	if policy == nil {
 		return physical.SchemaSnapshot{}, fmt.Errorf("physical realization policy is nil")
@@ -310,7 +323,7 @@ func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.C
 	if err != nil {
 		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s references %s: %w", source.ID, fk.Name, target.Table, err)
 	}
-	out := physical.ForeignKey{Name: fk.Name, ReferencedSchema: refSchema, ReferencedTable: refTable}
+	out := physical.ForeignKey{Name: fk.Name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: fk.OnDelete}
 	for i, attr := range fk.Attributes {
 		name, ok := sourceColumns[attr]
 		if !ok {

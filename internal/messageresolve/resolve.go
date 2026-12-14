@@ -41,15 +41,15 @@ import (
 	"fmt"
 	"strings"
 
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // Request is one display request.
 type Request struct {
 	// Sheet names the message table. A Workspace may declare several.
-	Sheet core.CanonicalID
+	Sheet identity.CanonicalID
 	// Message is the message ID within the sheet.
-	Message core.CanonicalID
+	Message identity.CanonicalID
 	// Locale is the language the user asked for, as the design writes it.
 	Locale string
 	// Fallback is the ordered list of languages the design permits as
@@ -108,8 +108,8 @@ const (
 // Failure names why a text could not be resolved. It never carries a text.
 type Failure struct {
 	Code    FailureCode
-	Sheet   core.CanonicalID
-	Message core.CanonicalID
+	Sheet   identity.CanonicalID
+	Message identity.CanonicalID
 	Locale  string
 	Detail  string
 }
@@ -238,7 +238,7 @@ func isCritical(kind string) bool {
 // caller that wants to offer a language switch reads this rather than guessing
 // from the message rows, which may state fewer languages than the table has
 // columns.
-func LanguagesFor(tables []Table, sheet core.CanonicalID) ([]string, error) {
+func LanguagesFor(tables []Table, sheet identity.CanonicalID) ([]string, error) {
 	for i := range tables {
 		if tables[i].Sheet != sheet {
 			continue

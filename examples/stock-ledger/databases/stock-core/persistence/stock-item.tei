@@ -7,6 +7,7 @@ persist stock_core.stock_item {
     column stock.stock_item.sku -> sku storage varchar required
     column stock.stock_item.on_hand -> on_hand storage decimal required
     column stock.stock_item.reserved -> reserved storage decimal required
+    column stock.stock_item.last_movement_on -> last_movement_on storage date optional
 
     primary-key stock.stock_item.stock_item_id
 

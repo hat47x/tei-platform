@@ -32,8 +32,10 @@ type StageEntry struct {
 	// reported. It is copied, not re-derived.
 	Coverage string `json:"coverage"`
 	// Stage is the release-plan phase this object is currently in, or the phase
-	// the next increment would begin. See StageMapping for why.
-	Stage releaseplan.Phase `json:"stage"`
+	// the next increment would begin. See StageMapping for why. It is empty when
+	// the observation could not place the object: an unplaceable row carries no
+	// stage rather than borrowing a phase whose meaning it does not have.
+	Stage releaseplan.Phase `json:"stage,omitempty"`
 	// NextStage is the phase after Stage, when one is reachable from this
 	// observation alone. Empty when the entry cannot say.
 	NextStage releaseplan.Phase `json:"nextStage,omitempty"`
@@ -136,7 +138,10 @@ type StageTotals struct {
 	Transition int `json:"transition"`
 	Rollout    int `json:"rollout"`
 	Contract   int `json:"contract"`
-	Verify     int `json:"verify"`
+	// Unplaced counts the entries the observation could not place. They carry
+	// no stage, so they are counted here rather than in a stage bucket: a
+	// bucket named after a phase would read as a position the object has.
+	Unplaced int `json:"unplaced"`
 }
 
 // StageReport is the whole staged-adoption answer for one observed schema.
@@ -205,14 +210,9 @@ var stageMeanings = []StageMeaning{
 		IsNot: "the old side was dropped or its data deleted",
 	},
 	{
-		Stage: releaseplan.PhaseVerify,
-		Means: "the object cannot be placed in a migration stage from this observation alone",
-		IsNot: "the object was verified",
-	},
-	{
 		Stage: releaseplan.PhaseOther,
 		Means: "the release plan accepts this phase for steps this report does not place, such as a step that belongs to another migration track",
-		IsNot: "this report emits the phase; a coverage state never maps to it",
+		IsNot: "this report emits the phase; a coverage state never maps to it, and an object the observation could not place carries no stage at all",
 	},
 }
 
@@ -287,7 +287,11 @@ func stageForTable(row TableAdoption) StageEntry {
 		entry.GateEvidence = &evidence
 		entry.Reasons = append(entry.Reasons, "declared-and-observed-columns-disagree")
 	case CoverageUnexplained:
-		entry.Stage = releaseplan.PhaseVerify
+		// No stage: the release-plan phases describe where an object is in a
+		// migration, and this observation could not say. Placing it in a phase
+		// would put a meaning on the row that the plan did not decide. The
+		// coverage state already names the condition, and the next-actions
+		// report reads it as "observe again".
 		entry.Reasons = append(entry.Reasons, "coverage-could-not-be-decided")
 	case CoverageModelled:
 		if row.NextStep == StepAuthorCandidateKey {
@@ -345,7 +349,7 @@ func stageForRelation(row RelationAdoption) StageEntry {
 		entry.GateEvidence = &evidence
 		entry.Reasons = append(entry.Reasons, "declared-but-not-stored")
 	case RelationUnexplained:
-		entry.Stage = releaseplan.PhaseVerify
+		// No stage, for the same reason an undecidable table row carries none.
 		entry.Reasons = append(entry.Reasons, "coverage-could-not-be-decided")
 	case RelationModelled:
 		entry.Stage = releaseplan.PhaseContract
@@ -358,6 +362,10 @@ func countStages(entries []StageEntry) StageTotals {
 	total := StageTotals{Entries: len(entries)}
 	for _, entry := range entries {
 		switch entry.Stage {
+		case "":
+			// No stage: the observation could not place the object. Counted so
+			// the buckets account for every row instead of silently dropping it.
+			total.Unplaced++
 		case releaseplan.PhaseExpand:
 			total.Expand++
 		case releaseplan.PhasePopulate:
@@ -369,7 +377,10 @@ func countStages(entries []StageEntry) StageTotals {
 		case releaseplan.PhaseContract:
 			total.Contract++
 		case releaseplan.PhaseVerify:
-			total.Verify++
+			// The report no longer emits this phase as a stage; a row that
+			// carried it would be a defect in stageForTable/Relation, so it is
+			// not counted into a bucket that would hide it.
+			total.Unplaced++
 		}
 	}
 	return total

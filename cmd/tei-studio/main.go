@@ -145,6 +145,27 @@ func (b *StudioBridge) ViewRecipes(workspaceID, applicationID string) studiohost
 	return b.host.ViewRecipes(workspaceID, applicationID)
 }
 
+// ViewRecipesWorkspace serves the standard-recipe composition status of every
+// application in one Workspace: the CLI's reading when `-application` is
+// omitted. It is the scope that shows a declaration clearing entries in more
+// than one application; the filtered read cannot show that, because its counts
+// cover the filtered application only. Like ViewRecipes it is a read-only
+// projection: no execution authority, and `rank` is a coverage order, not a
+// business priority.
+func (b *StudioBridge) ViewRecipesWorkspace(workspaceID string) studiohost.WorkspaceRecipesResponse {
+	return b.host.ViewRecipesWorkspace(workspaceID)
+}
+
+// SettingsDesignView serves the settings tables as a design view: the three-way
+// owner mark per table, the design's initial values, and the counts a screen
+// summarizes with. It reads no current value and no secret — the initial value
+// is design data the design Source already holds, shown for reading — and it
+// writes nothing: editing the initial value goes through the design Source's
+// editor.
+func (b *StudioBridge) SettingsDesignView(workspaceID string) studiohost.SettingsDesignViewResponse {
+	return b.host.SettingsDesignView(workspaceID)
+}
+
 // ViewOperationSurface and ViewOperationForm expose the derived operation
 // surface and one operation's screen form. Both are the same read-only
 // projections the CLI prints (`tei operations`, `tei operation-form`), so the
@@ -173,8 +194,19 @@ func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) 
 // which is the state every unbound write is in. A business refusal (duplicate,
 // stale expected state) is a value with an outcome word, not a Failure: the
 // operation ran and said no.
-func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) studiohost.DerivedOperationRunResponse {
+func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]any) studiohost.DerivedOperationRunResponse {
 	return b.host.ExecuteDerivedOperation(workspaceID, applicationID, operationID, inputs)
+}
+
+// StoredDerivedDigest answers with the digest of the detail set one derived
+// save_collection's parent row currently stores.
+//
+// This is the READ half of the detailGuard digest: a caller cannot state the
+// digest the save guard compares unless it can compute it, and computing it is
+// a property of the composed write service's detail set, not something a screen
+// can do. It changes nothing: the digest is read, nothing runs.
+func (b *StudioBridge) StoredDerivedDigest(workspaceID, applicationID, operationID, parentKey string) studiohost.DigestResponse {
+	return b.host.StoredDerivedDigest(workspaceID, applicationID, operationID, parentKey)
 }
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)
@@ -209,8 +241,13 @@ func main() {
 	// reach rather than discovering one. Without it every Studio entrance stays
 	// a read projection and a derived write answers EXECUTION_UNSERVICEABLE.
 	var writeDSN string
+	// -write-receipts is the confirmed-result table this deployment created
+	// (#8096). It is a startup setting: the model does not name it, and without
+	// it a capability that declares `receipt required` is refused before it runs.
+	var writeReceipts string
 	flag.Var(&paths, "workspace", "read-only allowed workspace directory (repeatable)")
 	flag.StringVar(&writeDSN, "write-dsn", "", "write-dsn: PostgreSQL DSN for derived writes; when set, the Studio can execute a bound create/update (changes business data, so it is opt-in; requires exactly one -workspace)")
+	flag.StringVar(&writeReceipts, "write-receipts", "", "write-receipts: confirmed-result table this deployment created; required for a capability that declares receipt required. The deployment runs the DDL (ReceiptTableDDL); the Studio never creates schema")
 	flag.IntVar(&port, "port", 43123, "loopback HTTP port for server build")
 	var sourceWriteGrant string
 	flag.StringVar(&sourceWriteGrant, "source-write-grant", "", "operator-issued grant file (outside every workspace) that lets Studio save listed Sources")
@@ -230,7 +267,7 @@ func main() {
 	if err := validateBuildConfiguration(); err != nil {
 		log.Fatal(err)
 	}
-	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN)
+	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN, writeReceipts)
 	if err != nil {
 		log.Fatal(err)
 	}

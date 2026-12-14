@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/security/legacyauth"
 	"tei/internal/security/legacyauthorization"
 	webcomposition "tei/reference/web-composition/go-host"
 )
@@ -42,12 +43,16 @@ func TestSessionCommandRechecksBusinessPermissionAtEffectBoundary(t *testing.T) 
 				}
 				// The actual pointer is assigned at the third live SubjectLink lookup.
 				configureAndAssertEffectReauthorization(t, projection, runner, read, tc, func() {
-					runner.authorization = revoked
+					runner.loadAuthorization = func() (*legacyauth.FixtureStore, *legacyauthorization.FixtureRule, error) {
+						return runner.store, revoked, nil
+					}
 				})
 				return
 			}
 			configureAndAssertEffectReauthorization(t, projection, runner, read, tc, func() {
-				runner.authorization = nil // typed nil Rule should fail closed
+				runner.loadAuthorization = func() (*legacyauth.FixtureStore, *legacyauthorization.FixtureRule, error) {
+					return runner.store, nil, nil // typed nil Rule should fail closed
+				}
 			})
 		})
 	}

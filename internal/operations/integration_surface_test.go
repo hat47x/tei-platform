@@ -208,12 +208,36 @@ func TestIntegrationSurfaceStatesWhatItCannotPlace(t *testing.T) {
 }
 
 // TestIntegrationSurfaceApplicationFilterNarrowsByUsedNamespace pins the filter:
-// it selects by the namespaces the application declares, and an unknown
+// it selects by the capabilities the application declares, and an unknown
 // application answers nothing instead of falling back to everything.
+//
+// The fixture declares three rules: two trigger on a declared capability and one
+// triggers on a capability nobody declares. The unfiltered view reports all three
+// — a dangling rule is never dropped. The application-filtered view reports only
+// the two that concern that application, because a rule whose trigger belongs to
+// no declared capability belongs to no application's view either. EffectRules
+// therefore follows the same filter as its parts, so
+// connections + unattributedRules == effectRules holds in both views.
 func TestIntegrationSurfaceApplicationFilterNarrowsByUsedNamespace(t *testing.T) {
+	unfiltered := DeriveIntegrationSurface(integrationWorld(), "")
+	if unfiltered.Declarations.EffectRules != 3 {
+		t.Fatalf("unfiltered declarations=%+v; every rule must be reported when no filter narrows",
+			unfiltered.Declarations)
+	}
+	if unfiltered.Declarations.UnattributedRules != 1 {
+		t.Fatalf("unfiltered declarations=%+v; the dangling rule must be reported as unattributed",
+			unfiltered.Declarations)
+	}
+
 	filtered := DeriveIntegrationSurface(integrationWorld(), "order_entry")
-	if filtered.Declarations.EffectRules != 3 {
-		t.Fatalf("filtered declarations=%+v; every rule is in the used namespace", filtered.Declarations)
+	if filtered.Declarations.EffectRules != 2 {
+		t.Fatalf("filtered declarations=%+v; the application uses two of the three rules, "+
+			"and EffectRules must follow the same filter as its parts",
+			filtered.Declarations)
+	}
+	if filtered.Declarations.Connections+filtered.Declarations.UnattributedRules != filtered.Declarations.EffectRules {
+		t.Fatalf("filtered declarations=%+v; the total must equal the sum of its parts",
+			filtered.Declarations)
 	}
 	if len(filtered.Connections) == 0 {
 		t.Fatal("the application uses the namespace, so its rules must be projected")

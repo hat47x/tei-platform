@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "tei.cli.plugin-plan/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-management.plan/v0",
+    "action": "install",
+    "environment": "development",
+    "requested": {
+      "action": "install",
+      "plugin": "tei.evidence.realpg",
+      "environment": "development"
+    },
+    "candidates": [
+      "tei.evidence.realpg"
+    ],
+    "additional": [
+      "tei.evidence.realpg"
+    ],
+    "unchanged": [
+      "tei.database.observer.reference",
+      "tei.database.oracle",
+      "tei.database.postgres",
+      "tei.editor.intelligence.sql",
+      "tei.health.reference",
+      "tei.migration.atlas",
+      "tei.runtime.reference",
+      "tei.traffic.reference"
+    ],
+    "optionalFeaturesLost": [],
+    "optionalFeaturesGained": [
+      "observation-provider observation.evidence.realpg"
+    ],
+    "optionalDependencyNotModelled": true,
+    "unresolved": [],
+    "cycles": [],
+    "conflicts": [],
+    "reasons": [],
+    "confirmationRequired": true,
+    "restartRequired": [
+      "tei.evidence.realpg"
+    ],
+    "regenerationRequired": [],
+    "sourcesPreserved": true,
+    "dataPreserved": true,
+    "selectionChanged": false,
+    "standardEditorAvailable": true,
+    "snapshot": {
+      "settingsVersion": null,
+      "declarationFingerprint": "sha256:958640dda705774f8cb641c5eb3c3c904f118418745d8e9fbe67abe5c755e53e",
+      "sourceFingerprint": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2",
+      "permission": "unknown"
+    },
+    "digest": "sha256:1278a0d17d9a8295e40fc8f63b8deb1315d7244dc043390909bed8a8bf6eb1cd",
+    "authorityLimits": [
+      "a restart is required to load an updated plugin; hot-apply is not claimed",
+      "confirmation does not apply the plan; applying is a separate qualified operation",
+      "optional dependencies are not modelled; optional feature loss is not captured",
+      "plugin-plan is read-only; it applies nothing and grants no permission"
+    ],
+    "notModelled": [
+      "effect",
+      "enable",
+      "install",
+      "invocation",
+      "optional-dependency",
+      "settings-version"
+    ]
+  },
+  "workspace": {
+    "name": "tei_reference",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
+    }
+  }
+}

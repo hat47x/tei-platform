@@ -37,52 +37,16 @@ func PublishAtomically(dir string, gen Generation) (Outcome, error) {
 	if dir == "" || dir == "." {
 		return Outcome{}, fmt.Errorf("publish needs an output directory")
 	}
-	if err := validateGeneration(gen); err != nil {
-		return Outcome{}, err
-	}
-	inputDigest, err := gen.Input.ManifestInput()
-	if err != nil {
-		return Outcome{}, fmt.Errorf("input record: %w", err)
-	}
-	current := record.NewManifest(inputDigest, gen.Files, gen.Writer, "")
-	if err := current.Validate(); err != nil {
-		return Outcome{}, fmt.Errorf("manifest of the generation: %w", err)
-	}
-	inputJSON, err := gen.Input.Bytes()
-	if err != nil {
-		return Outcome{}, err
-	}
-	manifestJSON, err := jsonMarshalManifest(current)
+	prepared, err := prepare(dir, gen, false)
 	if err != nil {
 		return Outcome{}, err
 	}
 
-	var outcome Outcome
-	previous, _, exists, err := readPrevious(dir)
-	if err != nil {
-		return Outcome{}, err
-	}
-	if exists {
-		if err := previous.Verify(reader(dir)); err != nil {
-			if !gen.Replace {
-				return Outcome{}, fmt.Errorf("%w: %v", ErrEdited, err)
-			}
-			outcome.ReplacedEdited = true
-		}
-		diff, err := record.CompareManifests(previous, current)
-		if err != nil {
-			return Outcome{}, err
-		}
-		outcome.Diff = diff
-	} else if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
-		return Outcome{}, fmt.Errorf("output path %s is not a directory", dir)
-	}
-
-	writes := make([]record.FileContent, 0, len(gen.Files)+2)
-	writes = append(writes, gen.Files...)
+	writes := make([]record.FileContent, 0, len(prepared.Files)+2)
+	writes = append(writes, prepared.Files...)
 	writes = append(writes,
-		record.FileContent{Path: InputRecordName, Content: inputJSON},
-		record.FileContent{Path: ManifestName, Content: manifestJSON},
+		record.FileContent{Path: InputRecordName, Content: prepared.InputJSON},
+		record.FileContent{Path: ManifestName, Content: prepared.ManifestJSON},
 	)
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -99,7 +63,7 @@ func PublishAtomically(dir string, gen Generation) (Outcome, error) {
 	// The staged set is the generation that will be published, so it is
 	// verified before anything moves: a member that failed to format would
 	// otherwise be discovered by the reader, after the swap.
-	if err := current.Verify(reader(staged)); err != nil {
+	if err := prepared.Current.Verify(reader(staged)); err != nil {
 		os.RemoveAll(staged)
 		return Outcome{}, fmt.Errorf("the staged generation does not match its manifest: %w", err)
 	}
@@ -107,9 +71,13 @@ func PublishAtomically(dir string, gen Generation) (Outcome, error) {
 		os.RemoveAll(staged)
 		return Outcome{}, err
 	}
-	outcome.Manifest = current
-	outcome.ManifestDigest = record.Fingerprint(manifestJSON)
-	return outcome, nil
+	return Outcome{
+		Diff:           prepared.Diff,
+		Manifest:       prepared.Current,
+		ManifestDigest: record.Fingerprint(prepared.ManifestJSON),
+		ReplacedEdited: prepared.ReplacedEdited,
+		Previous:       prepared.Previous,
+	}, nil
 }
 
 // swapIntoPlace replaces dir with staged, keeping the old generation until the

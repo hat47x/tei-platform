@@ -1,0 +1,320 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"reflect"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Actual is the observed execution summary. It is evidence, not a new
+// expectation.
+type Actual struct {
+	ExitCode     int    `json:"exitCode"`
+	StdoutSHA256 string `json:"stdoutSha256"`
+	StderrSHA256 string `json:"stderrSha256"`
+	StdoutTail   string `json:"stdoutTail"`
+	StderrTail   string `json:"stderrTail"`
+	StdoutBytes  int    `json:"stdoutBytes"`
+	StderrBytes  int    `json:"stderrBytes"`
+}
+
+// CaseResult is one PASS, FAIL, or ERROR.
+type CaseResult struct {
+	CaseID     string   `json:"caseId"`
+	Constraint string   `json:"constraint"`
+	Kind       string   `json:"kind"`
+	Line       int      `json:"line"`
+	Status     string   `json:"status"`
+	DurationMs int64    `json:"durationMs"`
+	Argv       []string `json:"argv"`
+	Cwd        string   `json:"cwd"`
+	Expected   Expect   `json:"expected"`
+	Actual     Actual   `json:"actual"`
+	Failures   []string `json:"failures,omitempty"`
+	Error      string   `json:"error,omitempty"`
+}
+
+// Summary counts cases by status.
+type Summary struct {
+	Total   int `json:"total"`
+	Passed  int `json:"passed"`
+	Failed  int `json:"failed"`
+	Errored int `json:"errored"`
+}
+
+// Report is the machine-readable result for one README.
+type Report struct {
+	Format        string       `json:"format"`
+	Readme        string       `json:"readme"`
+	SectionLine   int          `json:"sectionLine"`
+	SectionSHA256 string       `json:"sectionSha256"`
+	Cases         []CaseResult `json:"cases"`
+	Summary       Summary      `json:"summary"`
+	Authority     string       `json:"authority"`
+}
+
+type readmeError struct {
+	Readme string `json:"readme"`
+	Error  string `json:"error"`
+}
+
+type multiReport struct {
+	Format    string        `json:"format"`
+	Reports   []Report      `json:"reports"`
+	Errors    []readmeError `json:"errors"`
+	Summary   Summary       `json:"summary"`
+	Authority string        `json:"authority"`
+}
+
+const authorityNote = "verification-only: 観測した範囲の一致だけを言い、意味受理・配備・認可・副作用の不在を意味しない"
+
+func checkREADME(ctx context.Context, readme, root string, defaultTimeoutSeconds int) (*Report, error) {
+	doc, err := parseREADME(readme, root, defaultTimeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	report := &Report{
+		Format:        resultFormat,
+		Readme:        doc.Path,
+		SectionLine:   doc.SectionLine,
+		SectionSHA256: doc.SectionSHA256,
+		Authority:     authorityNote,
+	}
+	for _, parsed := range doc.Cases {
+		report.Cases = append(report.Cases, runCase(ctx, parsed))
+	}
+	report.Summary = summarize(report.Cases)
+	return report, nil
+}
+
+func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
+	result := CaseResult{
+		CaseID:     parsed.CaseID,
+		Constraint: parsed.Constraint,
+		Kind:       parsed.Kind,
+		Line:       parsed.Line,
+		Argv:       parsed.Argv,
+		Cwd:        parsed.CwdAbs,
+		Expected:   parsed.Expect,
+		Status:     "ERROR",
+	}
+	timeout := parsed.TimeoutSeconds
+	if timeout == 0 {
+		timeout = defaultTimeout
+	}
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+
+	started := time.Now()
+	var stdout, stderr cappedBuffer
+	stdout.max = 4 << 20
+	stderr.max = 4 << 20
+	cmd := exec.CommandContext(runCtx, parsed.Argv[0], parsed.Argv[1:]...)
+	cmd.Dir = parsed.CwdAbs
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	result.DurationMs = time.Since(started).Milliseconds()
+
+	sumOut := sha256.Sum256(stdout.Bytes())
+	sumErr := sha256.Sum256(stderr.Bytes())
+	result.Actual = Actual{
+		ExitCode:     0,
+		StdoutSHA256: hex.EncodeToString(sumOut[:]),
+		StderrSHA256: hex.EncodeToString(sumErr[:]),
+		StdoutTail:   tail(stdout.String(), 2000),
+		StderrTail:   tail(stderr.String(), 2000),
+		StdoutBytes:  stdout.Len(),
+		StderrBytes:  stderr.Len(),
+	}
+
+	if runCtx.Err() == context.DeadlineExceeded {
+		result.Error = fmt.Sprintf("timeout: %d秒を超えた", timeout)
+		return result
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			result.Actual.ExitCode = exitErr.ExitCode()
+		} else {
+			result.Error = fmt.Sprintf("コマンドを実行できない: %v", err)
+			result.Actual.ExitCode = -1
+			return result
+		}
+	}
+
+	failures := compare(result.Expected, result.Actual, stdout.String(), stderr.String(), stdout.Truncated(), stderr.Truncated())
+	result.Failures = failures
+	if len(failures) == 0 {
+		result.Status = "PASS"
+	} else {
+		result.Status = "FAIL"
+	}
+	return result
+}
+
+func compare(expected Expect, actual Actual, stdout, stderr string, stdoutTruncated, stderrTruncated bool) []string {
+	var failures []string
+	if expected.ExitCode != nil {
+		if actual.ExitCode != *expected.ExitCode {
+			failures = append(failures, fmt.Sprintf("exitCode: expected %d, actual %d", *expected.ExitCode, actual.ExitCode))
+		}
+	}
+	if expected.ExitNonZero && actual.ExitCode == 0 {
+		failures = append(failures, "exitNonZero: expected a non-zero exit code, actual 0")
+	}
+	if stdoutTruncated || stderrTruncated {
+		failures = append(failures, "output: captured output was truncated; reduce output before asserting")
+	}
+	if len(expected.StdoutJSONSubset) > 0 {
+		var decoded any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &decoded); err != nil {
+			failures = append(failures, fmt.Sprintf("stdoutJSONSubset: stdout is not JSON: %v; stdout=%q", err, excerpt(stdout, 300)))
+		} else {
+			for _, diff := range compareJSONSubset("$", expected.StdoutJSONSubset, decoded) {
+				failures = append(failures, "stdoutJSONSubset: "+diff)
+			}
+		}
+	}
+	for _, want := range expected.StdoutContains {
+		if !strings.Contains(stdout, want) {
+			failures = append(failures, fmt.Sprintf("stdoutContains: %q not found", want))
+		}
+	}
+	for _, unwanted := range expected.StdoutNotContains {
+		if strings.Contains(stdout, unwanted) {
+			failures = append(failures, fmt.Sprintf("stdoutNotContains: %q found", unwanted))
+		}
+	}
+	if expected.StdoutEndsWith != "" {
+		if !strings.HasSuffix(strings.TrimRight(stdout, " \t\r\n"), expected.StdoutEndsWith) {
+			failures = append(failures, fmt.Sprintf("stdoutEndsWith: %q not at end; stdout tail=%q", expected.StdoutEndsWith, tail(stdout, 300)))
+		}
+	}
+	if expected.StdoutEmpty && strings.TrimSpace(stdout) != "" {
+		failures = append(failures, fmt.Sprintf("stdoutEmpty: stdout is not empty: %q", excerpt(stdout, 300)))
+	}
+	for _, want := range expected.StderrContains {
+		if !strings.Contains(stderr, want) {
+			failures = append(failures, fmt.Sprintf("stderrContains: %q not found; stderr=%q", want, excerpt(stderr, 300)))
+		}
+	}
+	return failures
+}
+
+func compareJSONSubset(path string, expected, actual any) []string {
+	switch want := expected.(type) {
+	case map[string]any:
+		got, ok := actual.(map[string]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: expected object, actual %T", path, actual)}
+		}
+		var failures []string
+		keys := make([]string, 0, len(want))
+		for key := range want {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			actualValue, exists := got[key]
+			if !exists {
+				failures = append(failures, fmt.Sprintf("%s.%s: expected key is missing", path, key))
+				continue
+			}
+			failures = append(failures, compareJSONSubset(path+"."+key, want[key], actualValue)...)
+		}
+		return failures
+	case []any:
+		got, ok := actual.([]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: expected array, actual %T", path, actual)}
+		}
+		if len(got) != len(want) {
+			return []string{fmt.Sprintf("%s: expected %d elements, actual %d", path, len(want), len(got))}
+		}
+		var failures []string
+		for i := range want {
+			failures = append(failures, compareJSONSubset(fmt.Sprintf("%s[%d]", path, i), want[i], got[i])...)
+		}
+		return failures
+	default:
+		if !reflect.DeepEqual(expected, actual) {
+			return []string{fmt.Sprintf("%s: expected %v, actual %v", path, expected, actual)}
+		}
+		return nil
+	}
+}
+
+func summarize(cases []CaseResult) Summary {
+	s := Summary{Total: len(cases)}
+	for _, c := range cases {
+		switch c.Status {
+		case "PASS":
+			s.Passed++
+		case "FAIL":
+			s.Failed++
+		default:
+			s.Errored++
+		}
+	}
+	return s
+}
+
+func mergeSummaries(summaries []Summary) Summary {
+	var total Summary
+	for _, s := range summaries {
+		total.Total += s.Total
+		total.Passed += s.Passed
+		total.Failed += s.Failed
+		total.Errored += s.Errored
+	}
+	return total
+}
+
+func excerpt(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "…"
+}
+
+func tail(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return "…" + s[len(s)-max:]
+}
+
+type cappedBuffer struct {
+	b         strings.Builder
+	max       int
+	truncated bool
+}
+
+func (w *cappedBuffer) Write(p []byte) (int, error) {
+	original := len(p)
+	if w.b.Len()+len(p) > w.max {
+		remaining := w.max - w.b.Len()
+		if remaining > 0 {
+			w.b.Write(p[:remaining])
+		}
+		w.truncated = true
+		return original, nil
+	}
+	w.b.Write(p)
+	return original, nil
+}
+
+func (w *cappedBuffer) Bytes() []byte   { return []byte(w.b.String()) }
+func (w *cappedBuffer) String() string  { return w.b.String() }
+func (w *cappedBuffer) Len() int        { return w.b.Len() }
+func (w *cappedBuffer) Truncated() bool { return w.truncated }

@@ -1,0 +1,28 @@
+persist governance_core.exception {
+    database governance_core
+    semantic governance.exception
+    table public.governance_exceptions
+
+    column governance.exception.exception_id -> exception_id storage varchar required
+    column governance.exception.clause_id -> clause_id storage varchar required
+    column governance.exception.scope_ref -> scope_ref storage varchar required
+    column governance.exception.valid_from -> valid_from storage date optional
+    column governance.exception.valid_to -> valid_to storage date optional
+    column governance.exception.approved_on -> approved_on storage date optional
+    column governance.exception.revoked_on -> revoked_on storage date optional
+    column governance.exception.requested_by -> requested_by storage text optional
+    column governance.exception.approved_by -> approved_by storage text optional
+    column governance.exception.approver_role -> approver_role storage varchar optional
+
+    // 決定表が読む事実。保存列としては NULL で、header-detail の Contract Query が
+    // 日付・承認・範囲から導いた結果を同じ列名で返す。永続化の宣言は、読み取り
+    // 経路がその項目を「読まれた」として運ぶために要る。
+    column governance.exception.exception_granted -> exception_granted storage boolean optional
+    column governance.exception.exception_in_period -> exception_in_period storage boolean optional
+    column governance.exception.exception_scope_matches -> exception_scope_matches storage boolean optional
+    column governance.exception.subject_kind_matches -> subject_kind_matches storage boolean optional
+    column governance.exception.org_unit_matches -> org_unit_matches storage boolean optional
+    column governance.exception.regulation_in_period -> regulation_in_period storage boolean optional
+
+    primary-key governance.exception.exception_id
+}

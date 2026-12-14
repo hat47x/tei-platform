@@ -26,7 +26,7 @@ import (
 	"sort"
 	"strings"
 
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // Value is one deployment-supplied value.
@@ -84,7 +84,7 @@ type Setting struct {
 	Name string
 	// Type is the declared semantic type, for the caller to report and for the
 	// type check the caller performs with its own reader.
-	Type core.CanonicalID
+	Type identity.CanonicalID
 	// Required means the deployment must state a value.
 	Required bool
 	// Secret means the value must never be written to a log, a diagnostic, or
@@ -94,7 +94,7 @@ type Setting struct {
 
 // Sheet is one settings sheet whose values come from the deployment.
 type Sheet struct {
-	Sheet    core.CanonicalID
+	Sheet    identity.CanonicalID
 	Settings []Setting
 }
 
@@ -122,7 +122,7 @@ const (
 // never a value, so a secret's text cannot leak through it.
 type Failure struct {
 	Code    FailureCode
-	Sheet   core.CanonicalID
+	Sheet   identity.CanonicalID
 	Setting string
 	// Detail describes the problem without the value.
 	Detail string
@@ -160,7 +160,7 @@ func (e *MissingRequiredError) Error() string {
 // secret's text.
 type Resolved struct {
 	Name   string
-	Type   core.CanonicalID
+	Type   identity.CanonicalID
 	Secret bool
 	// Value is the stated text. For a secret it is the secret.
 	Value string
@@ -173,7 +173,7 @@ type Result struct {
 
 // ResolvedSheet is one sheet's resolved values in declaration order.
 type ResolvedSheet struct {
-	Sheet    core.CanonicalID
+	Sheet    identity.CanonicalID
 	Settings []Resolved
 }
 
@@ -271,7 +271,7 @@ func Resolve(sheets []Sheet, source Source, options Options) (Result, error) {
 	var missing []Failure
 	result := Result{}
 
-	seenSheet := map[core.CanonicalID]bool{}
+	seenSheet := map[identity.CanonicalID]bool{}
 	for _, sheet := range sheets {
 		if seenSheet[sheet.Sheet] {
 			failures = append(failures, Failure{

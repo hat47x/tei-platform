@@ -1,0 +1,14 @@
+header-detail-contract-query-binding {
+    application exception_register
+    pattern exception_register.exceptions
+    datasource governance
+    database governance_core
+    contract governance_core.exception
+    query find_by_regulation
+    input governance.regulation.regulation_id to regulation_id
+    input governance.regulation.assessment_as_of to as_of
+    input governance.regulation.assessment_scope_ref to scope_ref
+    input governance.regulation.assessment_subject_kind to subject_kind
+    input governance.regulation.assessment_org_unit to org_unit
+    covers governance.regulation.exceptions
+}

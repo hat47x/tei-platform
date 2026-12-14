@@ -69,6 +69,7 @@ capability create_order {
 
 capability delete_order {
     input order_id std.identifier
+    input order_date std.date
     outcome deleted sales.order
     effect delete sales.order
 }

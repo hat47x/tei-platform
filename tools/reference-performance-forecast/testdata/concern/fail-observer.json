@@ -1,0 +1,104 @@
+{
+  "mode": "command",
+  "operation": "order_entry/order_entry.order_record#sales.submit",
+  "records": [
+    {
+      "contribution": "inspection",
+      "kind": "inspection",
+      "join": "before-effect",
+      "role": "guard",
+      "required": true,
+      "status": "applied",
+      "code": "inputs-ok",
+      "durationMs": 1,
+      "effectApplied": false
+    },
+    {
+      "contribution": "prepared-audit",
+      "kind": "audit",
+      "join": "before-effect",
+      "role": "guard",
+      "required": true,
+      "status": "applied",
+      "code": "prepared",
+      "durationMs": 1,
+      "effectApplied": false
+    },
+    {
+      "contribution": "transaction",
+      "kind": "transaction",
+      "join": "transaction",
+      "role": "boundary",
+      "required": true,
+      "status": "applied",
+      "code": "boundary-ok",
+      "durationMs": 1,
+      "effectApplied": false
+    },
+    {
+      "contribution": "outcome-audit",
+      "kind": "audit",
+      "join": "after-effect",
+      "role": "observer",
+      "required": true,
+      "status": "failed",
+      "code": "REFERENCE_AUDIT_STORE_UNAVAILABLE",
+      "message": "REFERENCE_AUDIT_STORE_UNAVAILABLE: unavailable",
+      "durationMs": 1,
+      "effectApplied": true
+    },
+    {
+      "contribution": "metrics",
+      "kind": "metrics",
+      "join": "after-effect",
+      "role": "observer",
+      "required": false,
+      "status": "not-reached",
+      "durationMs": 0,
+      "effectApplied": false
+    },
+    {
+      "contribution": "notification",
+      "kind": "notification",
+      "join": "after-effect",
+      "role": "observer",
+      "required": false,
+      "status": "not-reached",
+      "durationMs": 0,
+      "effectApplied": false
+    }
+  ],
+  "effectReported": false,
+  "transactionCommits": 1,
+  "transactionRollbacks": 0,
+  "failure": {
+    "code": "COMMAND_EXECUTION_FAILED",
+    "message": "CONCERN_OBSERVER_FAILED: a required observer failed after the effect was committed; look up the observation before deciding anything, and do not resend the operation itself (REFERENCE_AUDIT_STORE_UNAVAILABLE: unavailable)",
+    "kind": "technical_failure",
+    "retryable": "retryable",
+    "effectUnknown": false,
+    "cause": {
+      "code": "CONCERN_OBSERVER_FAILED",
+      "message": "a required observer failed after the effect was committed; look up the observation before deciding anything, and do not resend the operation itself",
+      "kind": "technical_failure",
+      "retryable": "lookup_first",
+      "effectUnknown": false,
+      "cause": {
+        "code": "REFERENCE_AUDIT_STORE_UNAVAILABLE",
+        "message": "unavailable",
+        "kind": "technical_failure",
+        "retryable": "not_retryable",
+        "effectUnknown": false
+      }
+    }
+  },
+  "authorityLimits": [
+    "a record says what a contribution reported, not that the world changed",
+    "a guard that ran is not proof that the authority behind it is current",
+    "this package does not authenticate, authorize, validate, record, send, measure or transact anything itself",
+    "records never carry secrets, credentials or connection strings, and this package does not detect them if a contribution puts them there",
+    "an operation the plan did not declare is not covered by the plan",
+    "the absence of a contribution is not evidence that the concern was satisfied",
+    "the run result never carries the declared input values; contributions see them, results and records do not"
+  ]
+}

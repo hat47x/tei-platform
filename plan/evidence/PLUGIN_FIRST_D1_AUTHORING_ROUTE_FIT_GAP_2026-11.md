@@ -5,6 +5,28 @@
 - **既存正本**：[Plugin-first全体設計](../design/PLUGIN_FIRST_TOOLING_RUNTIME_DOGFOOD_2026-11.md) §4、§8〜13、[ADR-0032](../adr/0032-composition-kernel-replacement.md)、[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)。実装Owner：[Plugin Core移管 #1251](https://github.com/hat47x/tei-platform/issues/1251)、[Contract #951](https://github.com/hat47x/tei-platform/issues/951)、[Profile #1016](https://github.com/hat47x/tei-platform/issues/1016)、[Typed Adapter #1158](https://github.com/hat47x/tei-platform/issues/1158)、[Studio #1824](https://github.com/hat47x/tei-platform/issues/1824)、[Context #3262](https://github.com/hat47x/tei-platform/issues/3262)。
 - **本票の責務**：既に計画された「CLIとStudioの同一Inspector Pluginを呼ぶ」を、現コードでどの入口を変更し、どの入口を流用してはならないかまで絞る。新Resolver、Registry、Lock、Test Runner、Authoring Host、第二意味正本を作らない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 実ソースで新たに特定した決定的なGap](#1-実ソースで新たに特定した決定的なgap)
+- [2. 最小の実装差分（既存コードを生かす）](#2-最小の実装差分既存コードを生かす)
+- [3. 独立Expectedを伴う最小Acceptance Packet](#3-独立expectedを伴う最小acceptance-packet)
+- [4. 横断計画との依存関係・証拠の受け渡し](#4-横断計画との依存関係証拠の受け渡し)
+- [5. 状態と採否](#5-状態と採否)
+- [6. 2026-11-08横断実装差分：Plugin選択・Capability選択・実Providerは別の事実](#6-2026-11-08横断実装差分plugin選択capability選択実providerは別の事実)
+- [7. 「Inspectorの正常JSON」だけでは、Design Contextを読めたことにならない](#7-inspectorの正常jsonだけではdesign-contextを読めたことにならない)
+- [8. ビルドの実起動主体・ローカル書込・外部Tool受領を混同しない](#8-ビルドの実起動主体ローカル書込外部tool受領を混同しない)
+- [9. 横断成熟差分から更新するD1最短Gate（新Hard Gateは増やさない）](#9-横断成熟差分から更新するd1最短gate新hard-gateは増やさない)
+- [10. D1aの実Product直結Baseline：CLIとStudioの同一Source投影（2026-11-08）](#10-d1aの実product直結baselinecliとstudioの同一source投影2026-11-08)
+- [11. 2026-11-08 Function Capability/API同一Surfaceの限界と最短引渡し](#11-2026-11-08-function-capabilityapi同一surfaceの限界と最短引渡し)
+- [12. Inspector CLI選択サービスの最小実装：Provider呼出経路の開口部（2026-11-08）](#12-inspector-cli選択サービスの最小実装provider呼出経路の開口部2026-11-08)
+- [13. ADR-0048と現行Go Compositionの接続：実選択を通すInspector D1a-1（2026-11-08）](#13-adr-0048と現行go-compositionの接続実選択を通すinspector-d1a-12026-11-08)
+- [14. D1bの合流実装：同じSelected InspectorをCLIとStudioの二Consumerへ注入（2026-11-08）](#14-d1bの合流実装同じselected-inspectorをcliとstudioの二consumerへ注入2026-11-08)
+- [15. 通常CLIとStudio Hostの静的Reference Provider実結線（2026-11-08実装／11-09 main統合）](#15-通常cliとstudio-hostの静的reference-provider実結線2026-11-08実装11-09-main統合)
+- [16. 静的参照InspectorのWorkspace間分離とSource移動の実呼出し試験（2026-11-09）](#16-静的参照inspectorのworkspace間分離とsource移動の実呼出し試験2026-11-09)
+- [17. 選択の入力・実行Entryの観測・Workspace出所の照合（2026-11-11、S2-productの最初の一辺）](#17-選択の入力実行entryの観測workspace出所の照合2026-11-11s2-productの最初の一辺)
+
 ## 1. 実ソースで新たに特定した決定的なGap
 
 | 位置 | 観測した事実 | 実装上の拘束 |

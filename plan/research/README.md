@@ -30,4 +30,5 @@
 - [ゲーム世界の遷移をTEIでどこまで表せるか（#4193への設計案）](GAME_TRANSITION_MODELING_2026-12.md)：遷移を自己整合性・順序・遷移関数の3層に分け、#4193へ返す具体的不足を既存4点から7点へ整理した設計案。採用判断ではありません。
 - [ゲームデザイン研究とTEIの対応整理](GAME_DESIGN_RESEARCH_CORRESPONDENCE_2026-12.md)：段階設計・クエスト構造等の研究概念と、TEIで書ける部分・書けない部分の対応表。三つ組がジャンルをまたいで成立する5構造を整理。採用判断ではありません。
 - [Wailsショーケース40件のアプリケーション能力マップと既存Ownerへの実証計画](WAILS_SHOWCASE_APPLICATION_CAPABILITY_CORPUS_2026-11.md)：40事例・36節・WC-01〜52の反証候補。WA-1〜3を「観測した値が業務判断に十分か」「Reader/Rule/Sourceの出典が一致するか」「CLIとStudioで同じSubjectを使い、現在の表示・Grant・実Callを保証できるか」で検証する。統合済みの実PG反例・Field投影・Studio試験と未統合のSnapshot/Module/Builder候補を区別し、正式R2-P/R3・Studio Stage2を優先する。
+- [Owner判断をClaudeへ移譲するためのIssueコメントとプロンプト](OWNER_DELEGATION_PROMPTS_2026-12-09.md)：ゲーム領域probeの実測を #2510・#3475・#4193・#2533 へ伝えるコメント（投稿済み）と、ClaudeがOwner判断を代行するためのプロンプト4件（判断基準つき）。判断そのものは行っていません。
 - [参照製品マニュアルから読む採番と宣言（2026年11月）](NUMBERING_AND_DECLARATION_READ_FROM_REFERENCE_MANUAL_2026-11.md)：非公開の資料庫にある参照製品のマニュアルを読み、宣言から読めないと何が起きるかを採番・確定フロー・入力制御・実行API・設定移送の五面で記録した調査ノート。写像は候補で、採用判断ではありません。試作は`research/tei-numbering-declaration-probe-2026-11/`。

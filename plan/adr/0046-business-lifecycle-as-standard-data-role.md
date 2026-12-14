@@ -1,6 +1,6 @@
 # ADR-0046: 業務状態遷移を、標準データ上のLifecycle役割とOwner Actionのガードとして扱う
 
-- 状態: 提案中
+- 状態: 採用（2026-12-12、アーキテクトによるオーナー判断の代行）。ADR-0024・ADR-0025を置き換える
 - 日付: 2026-11-04
 - 統合元: [ADR-0024](0024-business-lifecycle-ownership.md) / [ADR-0025](0025-transition-evaluation-and-conflict-result.md)（いずれも提案中）
 - 関連ADR: ADR-0019 / ADR-0020 / ADR-0044

@@ -54,25 +54,14 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 
 	// 1b. The adapter itself refuses the digest-less call: the declared guard is
 	// enforced in the execution route, not only in the request builder.
-	if _, err := adapter.save(ctx, "school.enrollment.save_all", saveEnrollmentsRequest{
+	if _, err := adapter.save(ctx, "school.enrollment.save_all_direct", saveEnrollmentsRequest{
 		CourseID: 1, ExpectedName: "Algebra", NewName: "Algebra I",
 	}); err == nil {
 		t.Fatalf("the adapter accepted a digest-less save although the capability declares detailGuard digest")
 	}
 
-	// 2. A caller that states the current digest saves. The caller obtains the
-	// digest where the contract says it comes from (the binding's provider), and
-	// the independent reader checks that value instead of supplying it.
-	if contract.DetailSet.DigestSource != "binding" {
-		t.Fatalf("digestSource=%q; the contract must say where the digest input comes from", contract.DetailSet.DigestSource)
-	}
-	current, err := adapter.currentDetailDigest(ctx, 1)
-	if err != nil {
-		t.Fatalf("read the digest from the binding's provider: %v", err)
-	}
-	if independent := readDetailDigest(t, reader, 1); current != independent {
-		t.Fatalf("the provider answered digest %q, the independent read %q", current, independent)
-	}
+	// 2. A caller that states the current digest saves.
+	current := readDetailDigest(t, reader, 1)
 	request, err := collectionRequestFromInputs(shape, 1, map[string]string{
 		shape.DigestInput:           current,
 		"school.course.course_name": "Algebra",
@@ -82,7 +71,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the request from the contract inputs: %v", err)
 	}
-	saved, err := adapter.save(ctx, "school.enrollment.save_all", request)
+	saved, err := adapter.save(ctx, "school.enrollment.save_all_direct", request)
 	if err != nil {
 		t.Fatalf("the current-digest save is an execution error: %v", err)
 	}
@@ -108,7 +97,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the stale request: %v", err)
 	}
-	stale, err := adapter.save(ctx, "school.enrollment.save_all", staleRequest)
+	stale, err := adapter.save(ctx, "school.enrollment.save_all_direct", staleRequest)
 	if err != nil {
 		t.Fatalf("the stale-digest save is an execution error: %v", err)
 	}

@@ -322,7 +322,12 @@ func freeLoopbackAddress(t *testing.T) string {
 func waitForHealth(t *testing.T, address string, done <-chan error) {
 	t.Helper()
 	client := &http.Client{Timeout: 10 * time.Second}
-	deadline := time.Now().Add(20 * time.Second)
+	waitForGuideHTTP(t, address, done, client, 20*time.Second)
+}
+
+func waitForGuideHTTP(t *testing.T, address string, done <-chan error, client *http.Client, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for {
 		response, err := client.Get("http://" + address + "/healthz")
 		if err == nil {

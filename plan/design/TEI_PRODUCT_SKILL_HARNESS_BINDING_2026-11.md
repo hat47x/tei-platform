@@ -5,6 +5,27 @@
 - **横断受入**：[TAI #168](https://github.com/hat47x/tai-pleroma/issues/168)、[TAI Draft #270](https://github.com/hat47x/tai-pleroma/pull/270)のSK-01、[TAI #74](https://github.com/hat47x/tai-pleroma/issues/74)の配布。
 - **関連**：TEI #1155/#2354（既存CLI）、#2017（AI作業票）、#2516（Context/開示）、#1178（LLM Disclosure）、#2390（TEI非依存の外部Consumer）、#2493（大量並列要求）、#951（Service Contract）。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 所有権を分ける](#1-所有権を分ける)
+- [2. 実在のread-only入口に限定する初期Skill](#2-実在のread-only入口に限定する初期skill)
+- [3. Claimの適格範囲をSkillの手順で維持](#3-claimの適格範囲をskillの手順で維持)
+- [4. 反例を事前に固定する（TS-01〜TS-15）](#4-反例を事前に固定するts-01ts-15)
+- [5. 当初の効果仮説と撤回条件](#5-当初の効果仮説と撤回条件)
+- [6. 2026-11-05：Product Skillの実証状態を一段だけ更新](#6-2026-11-05product-skillの実証状態を一段だけ更新)
+- [7. 2026-11-08 横断統合：Skill／実Harness／設計Contextの資格を分ける](#7-2026-11-08-横断統合skill実harness設計contextの資格を分ける)
+- [8. 2026-11-08：負のClaim、Coverage分母、Scope非互換をProduct Skillの判断基準にする](#8-2026-11-08負のclaimcoverage分母scope非互換をproduct-skillの判断基準にする)
+- [9. 2026-11-08 横断深化：Queryの負の依存・結果集合証拠と、Harness再開の別Epochを接合する](#9-2026-11-08-横断深化queryの負の依存結果集合証拠とharness再開の別epochを接合する)
+- [10. 2026-11-08：外部Provider Sourceの見落としを防ぐ依存閉包と再資格化](#10-2026-11-08外部provider-sourceの見落としを防ぐ依存閉包と再資格化)
+- [11. 2026-11-08：Observer相対の資格・不開示・外部実Readを同じClaim境界へ](#11-2026-11-08observer相対の資格不開示外部実readを同じclaim境界へ)
+- [12. 2026-11-08：共通APIの限定同値とHarness方式選定を、実際の判断品質で評価する](#12-2026-11-08共通apiの限定同値とharness方式選定を実際の判断品質で評価する)
+- [13. 2026-11-08：Adaptive ActivityとInteraction Flowを分離し、独自Harnessの採否を確定可能にする](#13-2026-11-08adaptive-activityとinteraction-flowを分離し独自harnessの採否を確定可能にする)
+- [14. 2026-11-08：問いQに対する十分性、CSW探索の増分価値、DSH適格試行の実行票](#14-2026-11-08問いqに対する十分性csw探索の増分価値dsh適格試行の実行票)
+- [15. 2026-11-12：Activity Control／Delivery／Business Effect／Decisionの完了条件を独立化](#15-2026-11-12activity-controldeliverybusiness-effectdecisionの完了条件を独立化)
+- [16. 2026-11-13：完了状態の「昇格」を明示的に禁止する実装順](#16-2026-11-13完了状態の昇格を明示的に禁止する実装順)
+
 ## 1. 所有権を分ける
 
 `TEI Product Skill`はTEIの読み取り・操作契約の**使い方**を案内する小さなportable手順。機能の正本は各モデル/Source/CLI/API/Service Contractにあり、Skill本文はProduct機能、認可、業務受理、資格結果を生成しない。

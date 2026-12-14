@@ -5,6 +5,8 @@ import (
 	"os"
 	"sort"
 	"testing"
+
+	"tei/internal/modelcases"
 )
 
 // #4134 P0-B asks that a small fixed dataset establish the obligations a model
@@ -261,4 +263,78 @@ func toComparable(value any) string {
 		return "<unencodable>"
 	}
 	return string(encoded)
+}
+
+// TestTheP0BCandidateFixtureConnectionKeepsTheSameShape connects #4134's P0-B
+// acceptance to the model-derived candidates: the fixed candidate fixture is
+// checked here for the same shape as the P0-B obligation fixture (rows beside
+// hand-written Expected, and one-factor violations), so a change that removes
+// the negative side or the expectations is reported in the P0-B test tree too.
+func TestTheP0BCandidateFixtureConnectionKeepsTheSameShape(t *testing.T) {
+	fixture, err := modelcases.LoadFixedCandidateFixture("../../testdata/model-test-cases/fixed-candidates/order-entry-order-line.json")
+	if err != nil {
+		t.Fatalf("the model-derived fixed candidate fixture cannot be read: %v", err)
+	}
+	if fixture.SchemaVersion != modelcases.FixedCandidateFixtureSchemaVersion {
+		t.Fatalf("candidate fixture schema = %q", fixture.SchemaVersion)
+	}
+	if fixture.GeneratedData != "sales.order_line" {
+		t.Fatalf("candidate fixture generatedData = %q, want the order_entry Line", fixture.GeneratedData)
+	}
+	cases := len(fixture.SingleRecordCases) + len(fixture.RelationCases)
+	if cases == 0 || cases != 13 {
+		t.Fatalf("candidate fixture states %d cases, want the 7 single and 6 relation candidates", cases)
+	}
+	expectations := 0
+	for _, c := range fixture.SingleRecordCases {
+		expectations += len(c.Expect)
+	}
+	for _, c := range fixture.RelationCases {
+		expectations += len(c.Expect)
+	}
+	if expectations != 20 {
+		t.Fatalf("candidate fixture states %d expectations, want 20", expectations)
+	}
+	if len(fixture.Violations) == 0 {
+		t.Fatalf("candidate fixture states no one-factor violation; the negative side would be empty")
+	}
+	for _, violation := range fixture.Violations {
+		if violation.Violates == "" || violation.About == "" {
+			t.Fatalf("%s: the violation names no rule or no reason", violation.CaseID)
+		}
+		var answers map[string]string
+		for _, c := range fixture.SingleRecordCases {
+			if c.CaseID == violation.CaseID {
+				answers = c.Expect
+			}
+		}
+		for _, c := range fixture.RelationCases {
+			if c.CaseID == violation.CaseID {
+				answers = c.Expect
+			}
+		}
+		if answers == nil {
+			t.Fatalf("%s: the violation names no case", violation.CaseID)
+		}
+		refused := 0
+		for rule, expected := range answers {
+			if expected == modelcases.ExpectNotSatisfied {
+				refused++
+				if rule != violation.Violates {
+					t.Fatalf("%s: rule %s is refused too; not one-factor", violation.CaseID, rule)
+				}
+			}
+		}
+		if refused != 1 || answers[violation.Violates] != modelcases.ExpectNotSatisfied {
+			t.Fatalf("%s: %d refused answers; a one-factor violation has exactly one", violation.CaseID, refused)
+		}
+	}
+
+	// The P0-B fixture itself still carries both sides; a connection to a
+	// fixture whose negative side disappeared would be vacuous.
+	_, p0bExpected := loadObligationFixture(t)
+	if len(p0bExpected.Positive) == 0 || len(p0bExpected.Violations) == 0 {
+		t.Fatalf("the P0-B fixture carries positive=%d violations=%d; both sides are required",
+			len(p0bExpected.Positive), len(p0bExpected.Violations))
+	}
 }

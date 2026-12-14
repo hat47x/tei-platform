@@ -6,6 +6,27 @@
 - **既存原文保存仕様**：[main統合 #2674](https://github.com/hat47x/tei-platform/pull/2674)／[Markdown Source Fidelity](EVERYTHING_DATA_MARKDOWN_SOURCE_FIDELITY_2026-11.md)。保存は元のシンタックスシュガーを維持し、通常Saveで展開後の標準データ形式へ再直列化しない。
 - **最新局所実証との関係**：[Draft #2639](https://github.com/hat47x/tei-platform/pull/2639) は実Go Language Plugin ReferenceとSemantic candidateの一部を試すが、**Unicode表層識別子／Studio名切替／AI入力安全の製品適合は未実証**。別Draft[#2667](https://github.com/hat47x/tei-platform/pull/2667)の横断計画本文を競合編集しない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [0. 直近実装キュー：一つの意味・Scenario・生成入口を分けて確認する（2026-11-04）](#0-直近実装キュー一つの意味scenario生成入口を分けて確認する2026-11-04)
+- [1. 優先順位：自然なテキスト記述と意味の厳密性を両立](#1-優先順位自然なテキスト記述と意味の厳密性を両立)
+- [2. 五種類の「名前」を混ぜない](#2-五種類の名前を混ぜない)
+- [3. Studioの表示切替とSource不変条件](#3-studioの表示切替とsource不変条件)
+- [4. Unicode表層識別子Profileの評価候補（正式字句規則ではない）](#4-unicode表層識別子profileの評価候補正式字句規則ではない)
+- [5. Prompt injectionとUnicode偽装の境界を分ける](#5-prompt-injectionとunicode偽装の境界を分ける)
+- [6. 個人OSSで実行できるDSL比較プロトコル](#6-個人ossで実行できるdsl比較プロトコル)
+- [7. 最小反証Fixture：GN-01〜16（すべて本計画でNOT RUN）](#7-最小反証fixturegn-0116すべて本計画でnot-run)
+- [8. 既存Owner別の進め方と停止条件](#8-既存owner別の進め方と停止条件)
+- [9. 別レーン§22との再照合：可読性PoCとFrontend実装方式を混同しない（2026-11-03追補）](#9-別レーン22との再照合可読性pocとfrontend実装方式を混同しない2026-11-03追補)
+- [10. Studioの参照Commandと実Effectを分離する現行接続（2026-11-03 追補）](#10-studioの参照commandと実effectを分離する現行接続2026-11-03-追補)
+- [11. X-TEAのData Script・状態更新契機FlowをDSL表層へ接続（2026-11-03）](#11-x-teaのdata-script状態更新契機flowをdsl表層へ接続2026-11-03)
+- [12. Source修正・Command・効果観測・EKI委譲の一改訂資格（2026-11-03、現行コードの差分）](#12-source修正command効果観測eki委譲の一改訂資格2026-11-03現行コードの差分)
+- [13. Data Scriptから決定表への変換とImport／Schema変化の境界（2026-11-03・同一課題への実証集約）](#13-data-scriptから決定表への変換とimportschema変化の境界2026-11-03同一課題への実証集約)
+- [14. 実証の収束：P0aの限定PASSと一ScenarioからのCLI／Web検証（2026-11-03）](#14-実証の収束p0aの限定passと一scenarioからのcliweb検証2026-11-03)
+- [15. 字句診断と宣言配置の現在地（2026-12-13）](#15-字句診断と宣言配置の現在地2026-12-13)
+
 ## 0. 直近実装キュー：一つの意味・Scenario・生成入口を分けて確認する（2026-11-04）
 
 **この節を新規実装の着手票とし、§1〜14は根拠・反例・Owner境界の参照用とする。** 追加のDSL/テスト/ビルド管理の正本を作らず、既存資産に依存することを明示する。最初に全部のUnicode／SQL／Provider／EKIを完成させるのではなく、**外部Importを使わない受注Source**で構文と意味の最小同値を確かめ、その後必要なレーンだけを接続する（§14.3）。
@@ -537,3 +558,13 @@ else: SATISFIED
 **Ownerに残す決定**：正式なDSL Grammar、Unicode識別子Profile、Decision TableのHit Policy/短絡、Business DataからのEvent生成条件、P0bのSource束縛方式（同一Provider Read vs immutable Bundle）、Scenario Generator/実Providerの実装順。元SourceのSource Fidelityは維持。性能上、検証を編集・Build・実行前Action境界へ分配し、純粋Operatorの毎回実行時に全Source Parse/外部依存再取得を要求しない（横断計画#2667 §25）。
 
 **今回の状態**：第14節は、既存Issue/PR・実Goコード・そのexact HEAD Actionsから取得できた事実の**設計上の再整理のみ**。Source/DSL/Scenario Generator/Studio/Web GUI/Unicode Lexer/実外部Provider/EKIの新しい試験はこのPRでは**NOT RUN**。正式文法・Owner意味受理・main統合は保留。
+
+## 15. 字句診断と宣言配置の現在地（2026-12-13）
+
+#4169 の Owner 判断（2026-12-12）に合わせ、構文の発見性を二つの層で直した。
+
+- **字句の診断範囲**: 未知文字の `LexError` は1byteではなく **UTF-8 の rune 全体**を範囲にする（日本語・astral・CRLF直後）。invalid UTF-8 は文字が存在しないため1byte範囲で `unexpected byte 0xNN` と報告し、U+FFFD を捏造しない。**EOF** は zero-length の範囲で報告し、内容外を指さない（`internal/syntax/lexer.go`、独立Expected `lexer_rune_bounds_test.go`）。
+- **宣言の配置**: 語と置き場所の正本は `internal/syntax/parser.go` の `topLevelDeclarations`。誤ったファイルに書かれた既知の語は、その語を置ける場所を診断で名指す（未知の語は従来の汎用メッセージのまま）。
+- **構文の参照文書**: 同じ表から **`docs/syntax-reference.md` を生成**する（`tools/reference-syntax-reference`）。新しい `tei` CLI コマンドは足さない。文書と表の一致は `go test ./tools/reference-syntax-reference` が検査し、手作業の文書が表からずれない。
+
+未実行・限界: 実CLI／実LSP／実DBは NOT RUN。診断が下流のSource Index／LSPでどの座標に写されるかは、既存の各担当の契約に従う（この判断で第二の変換器は足さない）。

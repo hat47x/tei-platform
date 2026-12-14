@@ -94,6 +94,26 @@ type Interaction struct {
 type InteractionCommand struct {
 	Capability core.CanonicalID      `json:"capability"`
 	Inputs     []CommandInputBinding `json:"inputs,omitempty"`
+	// Bindings declares, per entry, how an external caller reaches the
+	// capability this command starts. Only the http-api entry carries a
+	// transport today: the other entries in the closed vocabulary are driven
+	// from a screen, a shell or speech, which have no route to declare.
+	Bindings []InteractionBinding `json:"bindings,omitempty"`
+}
+
+// InteractionBinding is one entry's transport declaration.
+//
+// Route, Method and BodyFormat are the parts an OpenAPI document needs for a
+// path entry; SecretRef names the resource secret declaration that carries the
+// credential, so the value is never written here. A binding whose entry has no
+// transport to declare is refused at parse time instead of being carried as a
+// claim.
+type InteractionBinding struct {
+	Entry      string `json:"entry"`
+	Route      string `json:"route"`
+	Method     string `json:"method"`
+	BodyFormat string `json:"bodyFormat,omitempty"`
+	SecretRef  string `json:"secretRef,omitempty"`
 }
 
 // Hookは、対話の前後に差し込む処理の宣言である。

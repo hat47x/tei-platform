@@ -37,4 +37,5 @@ type World struct {
 	HeaderDetailContractQueryBindings []realization.HeaderDetailContractQueryBinding `json:"headerDetailContractQueryBindings,omitempty"`
 	ContractQueryExecutorBindings     []realization.ContractQueryExecutorBinding     `json:"contractQueryExecutorBindings,omitempty"`
 	ContractQuerySQLRealizations      []realization.ContractQuerySQLRealization      `json:"contractQuerySQLRealizations,omitempty"`
+	ContractQueryCallableRealizations []realization.ContractQueryCallableRealization `json:"contractQueryCallableRealizations,omitempty"`
 }

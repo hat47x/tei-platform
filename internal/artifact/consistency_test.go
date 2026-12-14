@@ -53,6 +53,88 @@ func TestCheckSetReportsADroppedUnresolvedGap(t *testing.T) {
 	}
 }
 
+// conflictFixtureSet renders the shipped reference workspace, whose
+// order_entry application has two declarations competing for the same derived
+// list and read. The set therefore carries conflicts, not only gaps.
+func conflictFixtureSet(t *testing.T) WorkspaceSet {
+	t.Helper()
+	set, err := RenderWorkspace(filepath.Join("..", "..", "reference", "workspace"), "order_entry")
+	if err != nil {
+		t.Fatalf("render the reference workspace: %v", err)
+	}
+	return set
+}
+
+// TestCheckSetReportsADroppedUnresolvedConflict fixes that a conflict is not a
+// decision: dropping it from the unresolved list must be reported, not read as
+// "there is no conflict".
+func TestCheckSetReportsADroppedUnresolvedConflict(t *testing.T) {
+	set := conflictFixtureSet(t)
+	for i := range set.Artifacts {
+		if set.Artifacts[i].Kind != string(KindOperationSurface) {
+			continue
+		}
+		kept := set.Artifacts[i].Unresolved[:0]
+		for _, unresolved := range set.Artifacts[i].Unresolved {
+			if unresolved.Reason == conflictReason {
+				continue
+			}
+			kept = append(kept, unresolved)
+		}
+		set.Artifacts[i].Unresolved = kept
+	}
+
+	findings := CheckSet(set)
+	found := false
+	for _, finding := range findings {
+		switch finding.Code {
+		case FindingSurfaceConflictMissing:
+			found = true
+			if finding.Detail == "" {
+				t.Fatalf("missing conflict detail: %+v", finding)
+			}
+		case FindingArtifactTampered:
+			// This mutation changes the unresolved list without rehashing.
+		default:
+			t.Fatalf("unexpected finding: %+v", finding)
+		}
+	}
+	if !found {
+		t.Fatalf("a dropped conflict must be reported: %+v", findings)
+	}
+}
+
+// TestCheckSetReportsAnUnexpectedUnresolvedConflict fixes that a fabricated
+// conflict entry is reported: the unresolved list and the artifact content
+// cannot disagree about which declarations compete.
+func TestCheckSetReportsAnUnexpectedUnresolvedConflict(t *testing.T) {
+	set := conflictFixtureSet(t)
+	for i := range set.Artifacts {
+		if set.Artifacts[i].Kind != string(KindOperationSurface) {
+			continue
+		}
+		set.Artifacts[i].Unresolved = append(set.Artifacts[i].Unresolved, Unresolved{
+			Subject: "sales.order_line", Reason: conflictReason, Detail: "list: invented conflict",
+		})
+	}
+
+	findings := CheckSet(set)
+	found := false
+	for _, finding := range findings {
+		switch finding.Code {
+		case FindingSurfaceConflictUnexpected:
+			found = true
+		case FindingArtifactTampered:
+			// This mutation changes the unresolved list without rehashing.
+		default:
+			t.Fatalf("unexpected finding: %+v", finding)
+		}
+	}
+	if !found {
+		t.Fatalf("a fabricated conflict must be reported: %+v", findings)
+	}
+}
+
 func TestCheckSetReportsACompleteSetWithUnresolved(t *testing.T) {
 	set := negativeFixtureSet(t)
 	set.Manifest.Complete = true

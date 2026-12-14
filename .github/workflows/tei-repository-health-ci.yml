@@ -1,12 +1,27 @@
 name: TEI PR・main 健全性確認
 
 # 公開リポジトリの標準ランナーだけで実行し、Secretsや書込み権限を使わない。
+#
+# `plan/` と `docs/` だけを変えた変更は `tei-docs-plan-ci.yml` が受ける（#7070）。
+# その種の変更は Go のコンパイルも振る舞いも変えないので、ここの
+# `go test -count=1 -timeout 60m ./...` は何も確かめずに最重の枠を1つ使うだけになる。
+#
+# **`**/*.md` では絞らない。** `plan/` と `docs/` の外にも `.md` があり、
+# `testdata/**` や `reference/**` の設計文書は workspace の宣言として Go の試験が読む。
+# そこを変えたときにこのワークフローを止めると、試験が捕まえるはずの破壊を見逃す。
+# 絞る対象は文書木である `plan/` と `docs/` に限る。
 on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
+    paths-ignore:
+      - 'plan/**'
+      - 'docs/**'
   push:
     branches: [main]
+    paths-ignore:
+      - 'plan/**'
+      - 'docs/**'
 
 permissions:
   contents: read

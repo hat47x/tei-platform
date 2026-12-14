@@ -37,16 +37,16 @@ func getEnvOrDefault(key, def string) string {
 	return def
 }
 
-// openExistingSQLite never creates a database. Query uses SQLite mode=ro;
-// command uses mode=rw, which permits writes but still forbids creation.
-// This is a connection-safety check, not full Schema/History qualification.
-func openExistingSQLite(dsn string, readOnly bool) (*sql.DB, error) {
+// sqlitePath reads the database file path out of a SQLite DSN. Both the
+// existing-database open and the explicit migrate open share it, so the two
+// paths cannot diverge on which file a DSN means.
+func sqlitePath(dsn string) (string, url.Values, error) {
 	var filename string
 	params := url.Values{}
 	if strings.HasPrefix(dsn, "file:") {
 		uri, err := url.Parse(dsn)
 		if err != nil || uri.Host != "" || uri.Fragment != "" {
-			return nil, fmt.Errorf("unsupported SQLite file URI")
+			return "", nil, fmt.Errorf("unsupported SQLite file URI")
 		}
 		filename = uri.Path
 		if filename == "" {
@@ -55,17 +55,27 @@ func openExistingSQLite(dsn string, readOnly bool) (*sql.DB, error) {
 		params = uri.Query()
 	} else {
 		if strings.ContainsAny(dsn, "?#") {
-			return nil, fmt.Errorf("unsupported SQLite DSN")
+			return "", nil, fmt.Errorf("unsupported SQLite DSN")
 		}
 		filename = dsn
 	}
 	if filename == "" || filename == ":memory:" {
-		return nil, fmt.Errorf("persistent SQLite database path required")
+		return "", nil, fmt.Errorf("persistent SQLite database path required")
 	}
-
 	absolute, err := filepath.Abs(filename)
 	if err != nil {
-		return nil, fmt.Errorf("resolve SQLite database: %w", err)
+		return "", nil, fmt.Errorf("resolve SQLite database: %w", err)
+	}
+	return absolute, params, nil
+}
+
+// openExistingSQLite never creates a database. Query uses SQLite mode=ro;
+// command uses mode=rw, which permits writes but still forbids creation.
+// This is a connection-safety check, not full Schema/History qualification.
+func openExistingSQLite(dsn string, readOnly bool) (*sql.DB, error) {
+	absolute, params, err := sqlitePath(dsn)
+	if err != nil {
+		return nil, err
 	}
 	stat, err := os.Stat(absolute)
 	if os.IsNotExist(err) {
@@ -92,6 +102,29 @@ func openExistingSQLite(dsn string, readOnly bool) (*sql.DB, error) {
 	params.Del("immutable")
 	uri.RawQuery = params.Encode()
 
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite database: %w", err)
+	}
+	return db, nil
+}
+
+// openSQLiteForMigrate is the one explicit creation path in the generated
+// binary. `migrate` is the only subcommand a person runs to bring a database
+// into being; query, command and validate keep refusing a missing one.
+func openSQLiteForMigrate(dsn string) (*sql.DB, error) {
+	absolute, params, err := sqlitePath(dsn)
+	if err != nil {
+		return nil, err
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if runtime.GOOS == "windows" {
+		uriPath = "/" + uriPath
+	}
+	uri := url.URL{Scheme: "file", Path: uriPath}
+	params.Set("mode", "rwc")
+	params.Del("immutable")
+	uri.RawQuery = params.Encode()
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite database: %w", err)

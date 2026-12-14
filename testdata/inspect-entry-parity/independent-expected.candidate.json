@@ -20,7 +20,7 @@
       "name": "tei_reference",
       "formatVersion": 1,
       "manifestPath": "tei.workspace.yaml",
-      "manifestSha256": "sha256:aa29381fc7f27bea0b0fd6b47afcf2b9c168ed8668dd5d98019152a2bc870f9c"
+      "manifestSha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
     },
     "subjects": {
       "sales.order": {
@@ -146,3 +146,4 @@
     }
   ]
 }
+

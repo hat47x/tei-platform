@@ -37,6 +37,7 @@ func TestViewRefusalsNameTheFlagThatIsWrong(t *testing.T) {
 		// the set this shape accepts, not the set any view shape accepts.
 		{[]string{"-workspace", "w", "-application", "a", "-format", "xml"}, "view -format must be one of text, json"},
 		{[]string{"-workspace", "w", "-application", "a", "-package", "p", "-format", "xml"}, "view -format must be one of text, json"},
+		{[]string{"-workspace", "w", "-application", "a", "-pattern", "p", "-environment", "e", "-format", "xml"}, "view -format must be one of text, json, html, xlsx, pdf"},
 	}
 	for _, tc := range cases {
 		var message string

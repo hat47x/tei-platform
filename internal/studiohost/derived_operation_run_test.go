@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/operations"
 	"tei/internal/semantic/capabilityinvoke"
 )
 
@@ -76,7 +77,7 @@ func TestTheEntranceRefusesWhenNoExecutionServiceIsComposed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if r.OK || r.Value != nil || r.Failure == nil {
 		t.Fatalf("a host without a writer answered a derived write: %+v", r)
 	}
@@ -101,7 +102,7 @@ func TestTheEntranceRunsTheBindingTheSurfaceNamed(t *testing.T) {
 	host := hostWithExecution(t, service)
 
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]string{
+		map[string]any{
 			"sales.order.order_id": "1",
 			"sales.order.status":   "open",
 		})
@@ -140,7 +141,7 @@ func TestTheEntranceRunsTheUpdateBinding(t *testing.T) {
 	}}
 	host := hostWithExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if !r.OK || r.Value == nil {
 		t.Fatalf("the derived update did not run: %+v", r)
 	}
@@ -158,7 +159,7 @@ func TestTheEntranceRefusesARead(t *testing.T) {
 	service := &recordingExecution{}
 	host := hostWithExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.read.sales.order",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if r.OK || r.Failure == nil || r.Failure.Code != "OPERATION_NOT_WRITE" {
 		t.Fatalf("a read was accepted by the write entrance: %+v", r)
 	}
@@ -173,7 +174,7 @@ func TestTheEntranceRefusesAnOperationTheSurfaceNeverShowed(t *testing.T) {
 	service := &recordingExecution{}
 	host := hostWithExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.unknown",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if r.OK || r.Failure == nil || r.Failure.Code != "OPERATION_NOT_DERIVED" {
 		t.Fatalf("an underived operation was accepted: %+v", r)
 	}
@@ -194,7 +195,7 @@ func TestTheEntranceRefusesAnUnboundWrite(t *testing.T) {
 	}
 	host.Execution = &recordingExecution{}
 	r := host.ExecuteDerivedOperation("workspace-1", "order_entry", "order_entry.create.sales.order",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if r.OK || r.Failure == nil || r.Failure.Code != "OPERATION_UNBOUND" {
 		t.Fatalf("an unbound write was answered: %+v", r)
 	}
@@ -240,7 +241,7 @@ func TestTheEntranceDoesNotClaimAnEffectItCannotKnow(t *testing.T) {
 	service := &recordingExecution{err: errors.New("connection lost mid-statement")}
 	host := hostWithExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if r.OK || r.Failure == nil {
 		t.Fatalf("an execution error was reported as success: %+v", r)
 	}
@@ -273,7 +274,7 @@ func TestAPerRootExecutionTakesPrecedenceOverTheHostOne(t *testing.T) {
 	host.Execution = hostService
 
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if !r.OK {
 		t.Fatalf("the derived create did not run: %+v", r)
 	}
@@ -299,7 +300,7 @@ func TestAReadOnlyRootRefusesItsOwnWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]string{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1"})
 	if r.OK || r.Failure == nil || r.Failure.Code != "EXECUTION_UNSERVICEABLE" {
 		t.Fatalf("a root composing no writer answered a write: %+v", r)
 	}
@@ -337,5 +338,41 @@ func TestTheAllowlistIsCheckedBeforeTheService(t *testing.T) {
 	}
 	if service.ran {
 		t.Fatal("an unallowlisted workspace reached the execution service")
+	}
+}
+
+// TestTheEntranceRunsOnlyOperationsTheSurfaceDerived fixes the origin gate of
+// the derived-write entrance: a declared or overridden operation is authored
+// intent, and this entrance does not take it without going through the route
+// that declared it. The expected codes are written from that rule, not from the
+// function's current branches.
+func TestTheEntranceRunsOnlyOperationsTheSurfaceDerived(t *testing.T) {
+	cases := []struct {
+		name      string
+		operation operations.Operation
+		wantCode  string
+	}{
+		{"declared", operations.Operation{Origin: "declared", Kind: "create", Binding: "sales.order.register"}, "OPERATION_NOT_DERIVED"},
+		{"overridden", operations.Operation{Origin: "overridden", Kind: "update", Binding: "sales.order.cancel"}, "OPERATION_NOT_DERIVED"},
+		{"read", operations.Operation{Origin: "derived", Kind: "read"}, "OPERATION_NOT_WRITE"},
+		{"unbound", operations.Operation{Origin: "derived", Kind: "create"}, "OPERATION_UNBOUND"},
+		{"runnable", operations.Operation{Origin: "derived", Kind: "create", Binding: "sales.order.register"}, ""},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			failure := runnableDerivedOperation(&test.operation)
+			if test.wantCode == "" {
+				if failure != nil {
+					t.Fatalf("a derived, bound write must run: %+v", failure)
+				}
+				return
+			}
+			if failure == nil || failure.Code != test.wantCode {
+				t.Fatalf("failure=%+v, want code %s", failure, test.wantCode)
+			}
+			if failure.Kind != "business_rejection" || failure.Retryable != "not_retryable" {
+				t.Fatalf("classification kind=%q retryable=%q", failure.Kind, failure.Retryable)
+			}
+		})
 	}
 }

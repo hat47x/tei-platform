@@ -1,0 +1,10 @@
+namespace cases
+
+// OrderLine is the fixture for an example table whose rule cannot be asked:
+// the operator has no selected implementation in the manifest. The authored
+// expectation is reported as RULE_EXAMPLE_NOT_CHECKED, not as agreement or
+// mismatch.
+data OrderLine {
+    attribute orderLineId type std.identifier
+    attribute amount type std.money
+}

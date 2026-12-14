@@ -13,6 +13,7 @@ import (
 // file. The expected end state comes from the declaration's SQL and is checked
 // against the database afterwards.
 func TestTheDeclaredMigrationIsAppliedFromTheWorkspace(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)
@@ -45,7 +46,6 @@ func TestTheDeclaredMigrationIsAppliedFromTheWorkspace(t *testing.T) {
 	code, envelope := runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_001",
-		"-confirm", "sales_core",
 	)
 	if code != 0 {
 		t.Fatalf("the declared report failed: code=%d envelope=%+v", code, envelope)
@@ -59,7 +59,7 @@ func TestTheDeclaredMigrationIsAppliedFromTheWorkspace(t *testing.T) {
 	code, envelope = runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_001",
-		"-confirm", "sales_core",
+
 		"-apply",
 		"-dsn", dsn,
 	)
@@ -112,9 +112,8 @@ func TestADeclaredMigrationThatFailsChangesNothing(t *testing.T) {
 	code, envelope := runMigrationApply(t,
 		"-workspace", workspaceRoot,
 		"-version", "20261209_002",
-		"-confirm", "sales_core",
+
 		"-apply",
-		"-dsn", os.Getenv("TEI_TEST_POSTGRES_DSN"),
 	)
 	if code == 0 {
 		t.Fatalf("a declaration whose second statement fails was applied: %+v", envelope)
@@ -133,6 +132,7 @@ func TestADeclaredMigrationThatFailsChangesNothing(t *testing.T) {
 // A declared migration is guarded like a plan: the database has to be the one
 // -confirm names, and a destructive declaration needs -allow-destructive.
 func TestDeclaredMigrationRefusals(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	workspaceRoot := writeDeclarationProbeWorkspace(t, `migration 20261209_003 {
     database sales_core
     recovery forward-fix
@@ -142,28 +142,25 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
     }
 }
 `)
-	// Another database than the declaration names.
+	// The version's database decides the target now: the resolver picks the
+	// connection from the environment that instances the definition the
+	// declaration names. The probe declares sales_core only, so the
+	// wrong-database case is covered by the two-instance refusal in the
+	// resolver tests.
+	// A version the Workspace does not declare.
 	code, envelope := runMigrationApply(t,
 		"-workspace", workspaceRoot,
-		"-version", "20261209_003",
-		"-confirm", "another_database",
-		"-apply",
-		"-dsn", "postgres://ignored",
-	)
-	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
-		t.Fatalf("a declaration for another database was not refused: %+v", envelope)
-	}
-	// A version the Workspace does not declare.
-	code, envelope = runMigrationApply(t,
-		"-workspace", workspaceRoot,
 		"-version", "no_such_migration",
-		"-confirm", "sales_core",
 	)
 	if code == 0 || migrationErrorCode(envelope) != resultCodeInputLoadFailed {
 		t.Fatalf("an undeclared version was not reported: %+v", envelope)
 	}
 
-	// A destructive declaration without the consent flag.
+	// A destructive declaration is refused unless this execution names the
+	// version. The refusal happens with the database open, because the
+	// exception — starting from an empty database — can only be granted by
+	// looking at the database; this target holds a table, so it is not empty
+	// and the naming is required (ADR-0049, decision 3).
 	destructiveRoot := writeDeclarationProbeWorkspace(t, `migration 20261209_004 {
     database sales_core
     recovery forward-fix
@@ -173,15 +170,22 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
     }
 }
 `)
+	probe := realMigrationApplyDatabase(t)
+	if _, err := probe.Exec(`create table if not exists "public"."held_probe" ("probe_id" text)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = probe.Exec(`drop table if exists "public"."held_probe"`) })
 	code, envelope = runMigrationApply(t,
 		"-workspace", destructiveRoot,
 		"-version", "20261209_004",
-		"-confirm", "sales_core",
+
 		"-apply",
-		"-dsn", "postgres://ignored",
 	)
 	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
 		t.Fatalf("a destructive declaration was not refused: %+v", envelope)
+	}
+	if message := migrationErrorMessage(envelope); !strings.Contains(message, "20261209_004") || !strings.Contains(message, "DROP") {
+		t.Fatalf("the refusal does not name the version and the statement: %q", message)
 	}
 
 	// -plan and -workspace are exclusive: a caller never wonders which ran.
@@ -189,7 +193,6 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
 		"-workspace", workspaceRoot,
 		"-version", "20261209_003",
 		"-plan", "some.json",
-		"-confirm", "sales_core",
 	)
 	if code != 2 || migrationErrorCode(envelope) != resultCodeInvalidArgument {
 		t.Fatalf("both inputs were accepted: code=%d %+v", code, envelope)
@@ -197,7 +200,6 @@ func TestDeclaredMigrationRefusals(t *testing.T) {
 	// -workspace without -version is an argument problem.
 	code, envelope = runMigrationApply(t,
 		"-workspace", workspaceRoot,
-		"-confirm", "sales_core",
 	)
 	if code != 2 || migrationErrorCode(envelope) != resultCodeInvalidArgument {
 		t.Fatalf("-workspace without -version was accepted: code=%d %+v", code, envelope)
@@ -219,9 +221,17 @@ func writeDeclarationProbeWorkspace(t *testing.T, declaration string) string {
 		}
 	}
 	write(filepath.Join(root, "tei.workspace.yaml"),
-		"workspace: declared_apply_probe\nformatVersion: 1\nsources:\n  - databases\n")
+		"workspace: declared_apply_probe\nformatVersion: 1\nsources:\n  - plugins\n  - bundles\n  - databases\n  - environments\n")
 	write(filepath.Join(root, "databases", "sales-core", "database.tei"),
 		"database sales_core {\n    kind relational\n    ownership managed-here\n}\n")
+	write(filepath.Join(root, "environments", "development", "environment.tei"),
+		"environment development {\n    bundle tei.reference.providers ^1\n    database-instance sales_core.dev {\n        definition sales_core\n        provider postgres\n    }\n\n    resource secret database-credential -> development.sales_core.migration_credential inject environment \"TEI_PROBE_CREDENTIAL\" refresh live\n}\n")
+	shipped := filepath.Join("..", "..", "reference", "workspace")
+	for _, dir := range []string{"plugins", "bundles"} {
+		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(shipped, dir))); err != nil {
+			t.Fatalf("copy the shipped %s: %v", dir, err)
+		}
+	}
 	// The migration directory name is what the loader lists; the declaration's
 	// own ID is what -version names.
 	id := declarationMigrationID(t, declaration)
@@ -243,4 +253,21 @@ func declarationMigrationID(t *testing.T, declaration string) string {
 		t.Fatal("the declaration's ID is not terminated")
 	}
 	return rest[:end]
+}
+
+func TestDeclaredInvalidCredentialIsPrivate(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", "postgres://hidden_marker:private_marker@127.0.0.1:badport/target")
+	root := writeDeclarationProbeWorkspace(t, `migration 20261211_003 {
+    database sales_core
+    recovery forward-fix
+    schema sql postgres {
+        CREATE TABLE public.credential_probe(id integer);
+    }
+}
+`)
+	code, env := runMigrationApply(t, "-workspace", root, "-version", "20261211_003", "-apply")
+	msg := migrationErrorMessage(env)
+	if code == 0 || migrationErrorCode(env) != resultCodeMigrationApplyFailed || strings.Contains(msg, "marker") || !strings.Contains(msg, "connect") {
+		t.Fatal("invalid credential must fail at connection without exposing user or password")
+	}
 }

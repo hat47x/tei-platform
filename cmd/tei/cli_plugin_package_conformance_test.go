@@ -145,11 +145,17 @@ func TestPluginPackageConformanceCLI(t *testing.T) {
 	if !report.Conformant || report.FirstFailure != "" {
 		t.Fatalf("conformant package refused: firstFailure=%q stages=%+v", report.FirstFailure, report.Stages)
 	}
-	if len(report.Stages) != 4 {
-		t.Fatalf("stages=%d, want bytes/declaration/environment/comparison", len(report.Stages))
+	// The report now carries the signature stage between bytes and the
+	// declaration. With no trust material it is honestly not-attempted, and the
+	// comparison stays the last stage.
+	if len(report.Stages) != 5 {
+		t.Fatalf("stages=%d, want bytes/signature/declaration/environment/comparison", len(report.Stages))
 	}
-	if report.Stages[3].Verdict != plugin.ConformanceNotApplicable {
-		t.Fatalf("comparison verdict=%s, want not-applicable without -current", report.Stages[3].Verdict)
+	if report.Stages[1].Stage != plugin.ConformanceStageSignature || report.Stages[1].Verdict != plugin.ConformanceNotAttempted {
+		t.Fatalf("signature stage=%+v, want not-attempted without material", report.Stages[1])
+	}
+	if report.Stages[4].Verdict != plugin.ConformanceNotApplicable {
+		t.Fatalf("comparison verdict=%s, want not-applicable without -current", report.Stages[4].Verdict)
 	}
 
 	// With -current the comparison stage runs and passes for a compatible upgrade.
@@ -157,8 +163,8 @@ func TestPluginPackageConformanceCLI(t *testing.T) {
 		"-package", packagePath, "-current", currentPath,
 		"-workspace", workspaceDir, "-environment", "development")
 	_, withCurrent := decode(stdout)
-	if withCurrent.Stages[3].Verdict != plugin.ConformancePassed {
-		t.Fatalf("comparison verdict=%s codes=%v", withCurrent.Stages[3].Verdict, withCurrent.Stages[3].Codes)
+	if withCurrent.Stages[4].Verdict != plugin.ConformancePassed {
+		t.Fatalf("comparison verdict=%s codes=%v", withCurrent.Stages[4].Verdict, withCurrent.Stages[4].Codes)
 	}
 
 	// Refused bytes stop the report at the first stage.
@@ -191,8 +197,8 @@ func TestPluginPackageConformanceCLI(t *testing.T) {
 	if unselected.FirstFailure != plugin.ConformanceStageEnvironment {
 		t.Fatalf("firstFailure=%q, want the environment stage", unselected.FirstFailure)
 	}
-	if unselected.Stages[1].Verdict != plugin.ConformancePassed {
-		t.Fatalf("declaration verdict=%s; the declaration itself is fine", unselected.Stages[1].Verdict)
+	if unselected.Stages[2].Verdict != plugin.ConformancePassed {
+		t.Fatalf("declaration verdict=%s; the declaration itself is fine", unselected.Stages[2].Verdict)
 	}
 
 	// Argument failures keep INVALID_ARGUMENT and exit 2.

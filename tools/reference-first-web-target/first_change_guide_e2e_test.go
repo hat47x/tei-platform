@@ -429,7 +429,7 @@ func verifyDocumentedGuideGoRunWeb(t *testing.T, handbook, root, dsn, browser, f
 		}
 	}
 	script := documentedGuideShellStep(t, handbook,
-		"## 5. Webの画面で同じ答えを見る", "## まだできないこと")
+		"## 補足　参照フォームで認証と一意性を確かめる", "## 6. CLIのコマンドだけで移行を適用する")
 	const publishedListen = "-listen 127.0.0.1:8080"
 	if strings.Count(script, "go run ./tools/reference-first-web-target") != 1 ||
 		strings.Count(script, publishedListen) != 1 ||
@@ -831,6 +831,78 @@ func TestFirstChangeGuideExecutesLiteralRuleEdit(t *testing.T) {
 		t.Fatalf("the actual shell edit did not validate: code=%d stdout=%s stderr=%s",
 			validated.code, validated.stdout, validated.stderr)
 	}
+	// Use the exact published shell with variants of the same Workspace.
+	const declaration = "languages:\n  - tei.authoring/v1\n"
+	const comment = "# languages: not configured yet\n"
+	source, err := os.ReadFile(filepath.Join(repoRootForGuide(t), "reference", "workspace", "tei.workspace.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(source), declaration) != 1 {
+		t.Fatal("reference Workspace no longer has exactly one language declaration to replace")
+	}
+	indented := strings.Replace(string(source), declaration, "  languages: # selected\n    - tei.authoring/v1\n", 1)
+	commentOnly := strings.Replace(string(source), declaration, comment, 1)
+	noNewline := strings.TrimRight(commentOnly, "\r\n")
+	for _, tc := range []struct{ name, before, want string }{
+		{"language comment is not a declaration", commentOnly, commentOnly + declaration},
+		{"no final newline", noNewline, noNewline + "\n" + declaration},
+		{"indented language declaration", indented, indented},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := copyWorkspace()
+			settingsPath := filepath.Join(root, "tei.workspace.yaml")
+			if err := os.WriteFile(settingsPath, []byte(tc.before), 0600); err != nil {
+				t.Fatal(err)
+			}
+			edit := exec.Command("sh", "-eu", "-c", editScript)
+			edit.Dir = repoRootForGuide(t)
+			edit.Env = append(os.Environ(), "TEI_FIRST_WORKSPACE="+root)
+			if output, err := edit.CombinedOutput(); err != nil {
+				t.Fatalf("step 3 failed: %v\n%s", err, output)
+			}
+			settings, err := os.ReadFile(settingsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(settings) != tc.want {
+				t.Fatal("step 3 must preserve existing settings and append only a missing language declaration")
+			}
+			if validated := runGuideCLI(t, binary, "validate", "-workspace", root); validated.code != 0 {
+				t.Fatalf("the actual shell edit did not validate: code=%d stdout=%s stderr=%s",
+					validated.code, validated.stdout, validated.stderr)
+			}
+		})
+	}
+
+	t.Run("language probe failure leaves sources untouched", func(t *testing.T) {
+		root := copyWorkspace()
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "grep"), []byte("#!/bin/sh\nexit 2\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		edit := exec.Command("sh", "-eu", "-c", editScript)
+		edit.Dir = repoRootForGuide(t)
+		edit.Env = append(os.Environ(), "TEI_FIRST_WORKSPACE="+root, "PATH="+bin+":"+os.Getenv("PATH"))
+		if output, err := edit.CombinedOutput(); err == nil || !strings.Contains(string(output), "言語設定を検査できません") {
+			t.Fatalf("failed probe must stop step 3: %v\n%s", err, output)
+		}
+		for _, path := range []string{"tei.workspace.yaml", "applications/order-entry/application.tei"} {
+			want, err := os.ReadFile(filepath.Join(repoRootForGuide(t), "reference", "workspace", path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(root, path))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("failed probe changed %s: %v", path, err)
+			}
+		}
+		for _, path := range []string{"semantic/sales/unit-price.tei.md", "applications/order-entry/application.tei.next"} {
+			if _, err := os.Lstat(filepath.Join(root, path)); !os.IsNotExist(err) {
+				t.Fatalf("failed probe left %s: %v", path, err)
+			}
+		}
+	})
 }
 
 // TestFirstChangeGuideRejectsAmbiguousApplicationInsertion executes the

@@ -31,12 +31,12 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	// and the stock count's adjustment rule. A projection that collapsed them
 	// into one, or keyed them by trigger, would hide one of the two
 	// connections.
-	if surface.Declarations.EffectRules != 2 {
-		t.Fatalf("read %d effect rules, want the stock ledger's 2: %+v",
+	if surface.Declarations.EffectRules != 6 {
+		t.Fatalf("read %d effect rules, want the stock ledger's 6: %+v",
 			surface.Declarations.EffectRules, surface.Declarations)
 	}
-	if len(surface.Connections) != 2 {
-		t.Fatalf("projected %d connections, want 2: %+v", len(surface.Connections), surface.Connections)
+	if len(surface.Connections) != 6 {
+		t.Fatalf("projected %d connections, want 6: %+v", len(surface.Connections), surface.Connections)
 	}
 	if len(surface.UnattributedRules) != 0 {
 		t.Fatalf("the stock ledger's rules are unattributed: %+v", surface.UnattributedRules)
@@ -80,6 +80,42 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	// its own via-capability: the two connections are independent, and a
 	// projection that merged them would make the adjustment look like the
 	// movement's doing.
+	// The shipment consumes the hold it names, in the arrival's own
+	// transaction.
+	consumes, ok := byRule["stock.movement.consumes_reservation"]
+	if !ok {
+		t.Fatalf("the consumption rule was not projected: %+v", surface.Connections)
+	}
+	if consumes.Stage != "in-transaction" || consumes.ViaCapability != "stock.reservation.consume" ||
+		consumes.OnFailure != "reject" {
+		t.Fatalf("consumes=%+v", consumes)
+	}
+	// The release lifts the waiting queue in the same transaction, through
+	// the same fulfillment capability the arrival uses.
+	relFills, ok := byRule["stock.reservation.release.fulfills_waiting"]
+	if !ok {
+		t.Fatalf("the release's fulfillment rule was not projected: %+v", surface.Connections)
+	}
+	if relFills.Trigger != "stock.reservation.release" || relFills.ViaCapability != "stock.reservation.fulfill" {
+		t.Fatalf("relFills=%+v", relFills)
+	}
+	// The projection runs AFTER the recording transaction commits, through
+	// its own capability. The stage is the load-bearing field here: an
+	// in-transaction stage would make the projection part of the recording's
+	// atomicity, which the business did not declare.
+	projects, ok := byRule["stock.movement.projects_last_movement"]
+	if !ok {
+		t.Fatalf("the after-commit projection rule was not projected: %+v", surface.Connections)
+	}
+	if projects.Trigger != "stock.movement.record" {
+		t.Fatalf("projects trigger=%q", projects.Trigger)
+	}
+	if projects.Stage != "after-commit" {
+		t.Fatalf("projects stage=%q, want after-commit", projects.Stage)
+	}
+	if projects.ViaCapability != "stock.stock_item.project_last_movement" {
+		t.Fatalf("projects viaCapability=%q", projects.ViaCapability)
+	}
 	counts, ok := byRule["stock.stock_count.adjusts_on_hand"]
 	if !ok {
 		t.Fatalf("the stock count's adjustment rule was not projected: %+v", surface.Connections)

@@ -2,6 +2,35 @@
 
 状態：現行の設計基準
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的](#1-目的)
+- [2. 一つの業務システムを複数視点から確認する](#2-一つの業務システムを複数視点から確認する)
+- [3. Data-first but not Data-only](#3-data-first-but-not-data-only)
+- [4. Function / InteractionはUIを含むが、UIはauthorityではない](#4-function--interactionはuiを含むがuiはauthorityではない)
+- [5. Business ActionとApplication Functionを同一視しない](#5-business-actionとapplication-functionを同一視しない)
+- [6. Business FlowとRuntime Workflowを分ける](#6-business-flowとruntime-workflowを分ける)
+- [7. Procedureは仕事の進め方を表す](#7-procedureは仕事の進め方を表す)
+- [8. Manual workをfirst-classな業務意味として残す](#8-manual-workをfirst-classな業務意味として残す)
+- [9. ActorとAuthorityとResponsibilityを分ける](#9-actorとauthorityとresponsibilityを分ける)
+- [10. Business設計ではEvidence natureを混ぜない](#10-business設計ではevidence-natureを混ぜない)
+- [11. Intention / system result / actuality / Business acceptanceを分ける](#11-intention--system-result--actuality--business-acceptanceを分ける)
+- [12. Handoffは責任継続のBusiness relationとする](#12-handoffは責任継続のbusiness-relationとする)
+- [13. Handoff conditionと、その成立Evidenceを分ける](#13-handoff-conditionとその成立evidenceを分ける)
+- [14. 三視点のcross-check](#14-三視点のcross-check)
+- [15. Matrixはcross-check用derived Projectionとする](#15-matrixはcross-check用derived-projectionとする)
+- [16. Editorはconnected meaningの高密度Projectionとする](#16-editorはconnected-meaningの高密度projectionとする)
+- [17. Driverは設計意味を実行・検査する環境とする](#17-driverは設計意味を実行検査する環境とする)
+- [18. Business meaningとTarget-neutral Presentationを分ける](#18-business-meaningとtarget-neutral-presentationを分ける)
+- [19. 時間軸はopt-inの業務dimensionとする](#19-時間軸はopt-inの業務dimensionとする)
+- [20. Referenceは学習・圧力コンテンツとする](#20-referenceは学習圧力コンテンツとする)
+- [21. AIはcritic / proposerでありauthorityではない](#21-aiはcritic--proposerでありauthorityではない)
+- [22. 外部参照の概念をCoreへ先回りして写さない](#22-外部参照の概念をcoreへ先回りして写さない)
+- [23. 未解決Evidence question](#23-未解決evidence-question)
+- [24. 現行TEI文書との関係](#24-現行tei文書との関係)
+
 ## 1. 目的
 
 この文書では、TEIの実装が変わっても守るべき、業務システム設計上の境界を整理します。

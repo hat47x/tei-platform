@@ -42,10 +42,11 @@ var referencePredicateImplementations = []struct{ operator, implementation strin
 	{"sales.line_is_absent_rows", "tei.presence.every-absent"},
 	{"sales.code_differs", "tei.any.different-from"},
 	{"sales.code_differs_rows", "tei.any.every-different-from"},
+	{"sales.code_at_most_length", "tei.text.at-most-length"},
 }
 
 // TestTheReferenceWorkspaceStatesExamplesForItsTypedPredicates checks that the
-// reference data still holds the eight declarations, their eight selections and
+// reference data still holds the nine declarations, their nine selections and
 // the example tables for each — the material `tei validate` compares. A removal
 // would otherwise pass silently.
 func TestTheReferenceWorkspaceStatesExamplesForItsTypedPredicates(t *testing.T) {

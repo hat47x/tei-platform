@@ -103,6 +103,11 @@ type PackageVerification struct {
 	// Findings is the ordered list of refusals; empty means every attempted
 	// check passed.
 	Findings []PackageFinding `json:"findings"`
+	// Signature carries the publisher signature check when the caller supplied a
+	// sidecar. Nil means the signature was not checked: the absence is an
+	// honest observation, not a pass, and publisher-signature stays in
+	// NotEstablished either way.
+	Signature *SignatureEvidence `json:"signature,omitempty"`
 	// Checked names the expectations that were compared, in a stable order. A
 	// supplied expectation that could not be compared (because the package bytes
 	// were refused first) is named in Deferred instead.

@@ -188,6 +188,21 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 			parsedSemantic[normalized] = true
 		}
 	}
+	// The declared value types a capability token can name: data first, then
+	// type — the same order the validation resolves them
+	// (semanticValueTypeExists). A token naming neither is not indexed: the
+	// validation reports it as an unknown type, and an index entry for an
+	// undeclared subject would be unresolvable for every consumer.
+	declaredData := map[string]bool{}
+	declaredTypes := map[string]bool{}
+	for _, namespace := range result.World.Semantics {
+		for _, element := range namespace.Data {
+			declaredData[string(element.ID)] = true
+		}
+		for _, declared := range namespace.Types {
+			declaredTypes[string(declared.ID)] = true
+		}
+	}
 	for _, artifact := range idx.Artifacts {
 		content := contents[artifact.Path]
 		if !parsedSemantic[artifact.Path] {
@@ -215,6 +230,42 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 				}
 				idx.References = append(idx.References, sourceindex.Reference{
 					Subject:      subject,
+					ArtifactPath: artifact.Path,
+					Range:        rng,
+					Role:         sourceindex.RoleUsage,
+				})
+			}
+		}
+		// The capability's input, output and effect tokens name a value type
+		// the World declares. #7248 kept them as role-only edit targets
+		// because their text cannot say whether they name data or a type; the
+		// World resolves that here, data first then type — the order the
+		// validation uses. Indexing them as usages puts the capability's own
+		// tokens into the back-reference and rename plans of the data or type
+		// they name, the same way an effect rule's capability reference is
+		// indexed (#8177).
+		typeTokenIDs := make([]string, 0, len(table.valueTypes))
+		for id := range table.valueTypes {
+			typeTokenIDs = append(typeTokenIDs, id)
+		}
+		sort.Strings(typeTokenIDs)
+		for _, id := range typeTokenIDs {
+			kind := ""
+			if declaredData[id] {
+				kind = "semantic-data"
+			} else if declaredTypes[id] {
+				kind = "semantic-type"
+			}
+			if kind == "" {
+				continue
+			}
+			for _, span := range table.valueTypes[id] {
+				rng, err := sourceindex.RangeFromOffsets(content, span[0], span[1])
+				if err != nil {
+					return sourceindex.Index{}, err
+				}
+				idx.References = append(idx.References, sourceindex.Reference{
+					Subject:      sourceindex.Subject{Kind: kind, ID: id},
 					ArtifactPath: artifact.Path,
 					Range:        rng,
 					Role:         sourceindex.RoleUsage,
@@ -302,6 +353,12 @@ type semanticAnchorTable struct {
 	// `relation` members land here. A rename has to list these or it cannot
 	// claim it updated every reference.
 	usages map[sourceindex.Subject][][2]int
+	// valueTypes maps a value-type identity to every capability token that
+	// names it, in Source order. A capability's input, output and effect name
+	// a value type without declaring one; the anchor keeps every span, and
+	// the declared kind (data or type) is resolved at index build time, where
+	// the World is available.
+	valueTypes map[string][][2]int
 }
 
 func buildSemanticAnchorTable(content []byte) *semanticAnchorTable {
@@ -310,12 +367,20 @@ func buildSemanticAnchorTable(content []byte) *semanticAnchorTable {
 		return &semanticAnchorTable{err: err}
 	}
 	table := &semanticAnchorTable{
-		offsets: make(map[sourceindex.Subject][2]int, len(anchored.Anchors)),
-		usages:  make(map[sourceindex.Subject][][2]int),
+		offsets:    make(map[sourceindex.Subject][2]int, len(anchored.Anchors)),
+		usages:     make(map[sourceindex.Subject][][2]int),
+		valueTypes: make(map[string][][2]int),
 	}
 	for _, item := range anchored.Anchors {
 		key := sourceindex.Subject{Kind: item.Kind, ID: item.ID}
 		span := [2]int{item.Anchor.Start.Offset, item.Anchor.End.Offset}
+		if item.Kind == "semantic-capability-type" {
+			// Every capability token is kept: a capability's input, output and
+			// effect can name the same value type, and each token is its own
+			// occurrence in a rename.
+			table.valueTypes[item.ID] = append(table.valueTypes[item.ID], span)
+			continue
+		}
 		if item.Usage {
 			// Every usage is kept: one rule per reference, and the same
 			// subject may be read by several rules in one file.

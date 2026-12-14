@@ -3,6 +3,7 @@ package plancheck
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -29,23 +30,22 @@ func TestPluginsDocNamesEveryAdvertisedPluginCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The migrated rows are declared once in cli_command_decl.go and published
+	// through <name>CommandDecl.record(); scan that file too.
+	declaration, declErr := os.ReadFile(filepath.Join("..", "..", "cmd", "tei", "cli_command_decl.go"))
+	if declErr == nil {
+		catalogue = append(catalogue, []byte("\n")...)
+		catalogue = append(catalogue, declaration...)
+	}
 
+	// The command table states each command as `Name: "..."`, and the
+	// declaration file states each migrated command the same way with gofmt's
+	// aligned spacing (`Name:          "..."`), so the name is matched with a
+	// whitespace-tolerant pattern rather than a fixed string.
+	declaredName := regexp.MustCompile(`Name:\s*"(plugin-[a-z-]+)"`)
 	advertised := map[string]bool{}
-	for _, line := range strings.Split(string(catalogue), "\n") {
-		// The command table states each command as `Name: "..."`.
-		if !strings.Contains(line, "Name: \"") {
-			continue
-		}
-		start := strings.Index(line, "Name: \"")
-		rest := line[start+len("Name: \""):]
-		end := strings.Index(rest, "\"")
-		if end < 0 {
-			continue
-		}
-		name := rest[:end]
-		if strings.HasPrefix(name, "plugin-") {
-			advertised[name] = true
-		}
+	for _, match := range declaredName.FindAllStringSubmatch(string(catalogue), -1) {
+		advertised[match[1]] = true
 	}
 	if len(advertised) == 0 {
 		t.Fatal("no plugin commands were read from the command table; the check would be vacuous")

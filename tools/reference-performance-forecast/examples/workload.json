@@ -1,0 +1,30 @@
+{
+  "version": "perf-forecast/v1",
+  "id": "demo-base",
+  "name": "design-time base: 500k rows, zipf, hash, 4-way",
+  "data": {
+    "rows": 500000,
+    "row_width_bytes": 64,
+    "seed": 424242,
+    "distributions": {
+      "quantity": {"kind": "zipf", "s": 1.2, "n": 50},
+      "category": {"kind": "zipf", "s": 1.2, "n": 1000}
+    },
+    "columns": [
+      {"name": "id", "type": "int"},
+      {"name": "region", "type": "text", "cardinality": 12},
+      {"name": "category", "type": "text", "cardinality": 1000},
+      {"name": "quantity", "type": "int"},
+      {"name": "unit_price", "type": "int"},
+      {"name": "note", "type": "text"}
+    ]
+  },
+  "pipeline": {
+    "filter": {"column": "quantity", "threshold": 2, "selectivity": 0.35},
+    "aggregate": {"strategy": "hash", "group_by": "category", "group_count": 1000, "batch_size": 4096},
+    "write": {"format": "csv", "flush_every": 500, "output_rows": 1000}
+  },
+  "resources": {"cpu_count": 12, "mem_limit_mb": 256, "parallelism": 4, "disk": "os-file", "cache_state": "uncontrolled"},
+  "machine_id": "bench",
+  "notes": "reproduction example; do not commit measured numbers here"
+}

@@ -74,7 +74,7 @@ func TestParseContractQueryExecutorBindingRejectsUnknownField(t *testing.T) {
 }`
 
 	_, err := NewParser(src).ParseContractQueryExecutorBinding()
-	if err == nil || !strings.Contains(err.Error(), "expected environment, instance, database, contract, query, or executor") {
+	if err == nil || !strings.Contains(err.Error(), "expected environment, instance, database, contract, query, executor, or form") {
 		t.Fatalf("Binding sourceへprovider選択を混ぜています: %v", err)
 	}
 }

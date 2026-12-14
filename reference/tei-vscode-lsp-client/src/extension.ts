@@ -14,8 +14,9 @@
 import * as vscode from "vscode";
 
 import { resolveServerOptions, utf8ByteCharacter } from "./command";
+import { applyRenamePlan } from "./applyPlan";
 
-export { resolveServerOptions, utf8ByteCharacter };
+export { applyRenamePlan, resolveServerOptions, utf8ByteCharacter };
 
 const languageId = "tei";
 
@@ -65,6 +66,25 @@ export function activate(context: vscode.ExtensionContext): void {
         fileEvents: vscode.workspace.createFileSystemWatcher("**/*.tei"),
       },
     },
+  );
+
+  // The IDE-side apply (§5.4.2) needs the raw plan the adapter answers
+  // textDocument/rename with. The editor's own rename command turns the plan
+  // into nothing applicable (the adapter is read-only), so a caller that has
+  // decided to apply a plan asks for the raw plan here, converts it with
+  // applyPlan.buildWorkspaceEdit, and hands it to Workspace.applyEdit. The
+  // editor's save path is the write authority; the server writes nothing.
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "tei.rename.plan",
+      async (uri: vscode.Uri, position: { line: number; character: number }, newName: string) => {
+        return client.sendRequest("textDocument/rename", {
+          textDocument: { uri: uri.toString() },
+          position,
+          newName,
+        });
+      },
+    ),
   );
 
   context.subscriptions.push(client.start());

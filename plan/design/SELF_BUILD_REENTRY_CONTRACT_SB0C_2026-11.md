@@ -173,7 +173,7 @@ SB-C0の出力だけではL3を主張できない。L3には次が要る。
 
 | 項目 | 取得元 | SB-C0での扱い |
 | --- | --- | --- |
-| Stage1実行ファイルのdigest | `tei version -json`の`vcsRevision`ではなく、**実行ファイル自身のdigest** | 出力へ含める。ただし`tei version`はbuild情報しか返さないため、別途`-self-digest`を記録する |
+| Stage1実行ファイルのdigest | `tei version -json`の`result.vcsRevision`ではなく、**実行ファイル自身のdigest** | 出力へ含める。ただし`tei version`はbuild情報しか返さないため、別途`-self-digest`を記録する |
 | Stage1プロセスの起動記録 | `os.Exit`前のchild PID・argv・exit | Reference側で記録。本契約では必須にしない |
 | Stage2が消費したSource/Intent | `intent`・`closure` | 出力に含める |
 | Stage1/2 artifactの比較 | digest | 別Attemptとして記録する |

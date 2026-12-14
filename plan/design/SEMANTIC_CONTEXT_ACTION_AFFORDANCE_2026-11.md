@@ -2,6 +2,31 @@
 
 **状態：設計提案／SA-01〜12 NOT RUN／Owner未受理。** 既存のX-TEA継承SmartDB・汎用機能を、UI画面タイプから独立したActionの構成として展開するための反証可能な計画。正式なDSL Syntax、Core Runtime schema、Action ABI、新たなHostやRegistryを採用する文書ではない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 基本仮説：どの画面に置くかより、何を対象として何をするか](#1-基本仮説どの画面に置くかより何を対象として何をするか)
+- [2. 既存責務を使う最小分割](#2-既存責務を使う最小分割)
+- [3. 適用判定と提示・実行の別](#3-適用判定と提示実行の別)
+- [4. 最初の合成Fixtureと独立期待](#4-最初の合成fixtureと独立期待)
+- [5. 実行順序と受入範囲](#5-実行順序と受入範囲)
+- [6. 11/2横断統合：Everything is DataからSemantic Actionを構成する（設計候補）](#6-112横断統合everything-is-dataからsemantic-actionを構成する設計候補)
+- [7. 追加の横断反証と最小受渡し（旧SA-01〜12の再実装をしない）](#7-追加の横断反証と最小受渡し旧sa-0112の再実装をしない)
+- [8. 11/2横断追補：Action発見を支える三つのデータ境界と同一試行の証拠（設計・NOT RUN）](#8-112横断追補action発見を支える三つのデータ境界と同一試行の証拠設計not-run)
+- [9. Action Offerを「用途相対のClaim」として評価する：出力依存・行成立依存・再資格化（2026-11-02／設計候補）](#9-action-offerを用途相対のclaimとして評価する出力依存行成立依存再資格化2026-11-02設計候補)
+- [10. 実在するOperation SurfaceからSemantic Action/実Requestへ：製品コード基線の接合（2026-11-03／設計・NOT RUN）](#10-実在するoperation-surfaceからsemantic-action実requestへ製品コード基線の接合2026-11-03設計not-run)
+- [11. Semantic Action Offerから実CLI/Skill Invocationへ：合成実行の作用と、効果測定の資格（2026-11-03）](#11-semantic-action-offerから実cliskill-invocationへ合成実行の作用と効果測定の資格2026-11-03)
+- [12. OB-01/02の「実CLI」に対する最小検証をGitHub上へ接続（2026-11-03）](#12-ob-0102の実cliに対する最小検証をgithub上へ接続2026-11-03)
+- [13. Actionの対象同一性、実行時の最小フェンス、EKI非同期検証を接合する（2026-11-03）](#13-actionの対象同一性実行時の最小フェンスeki非同期検証を接合する2026-11-03)
+- [14. Offer時点からCommit・非同期検証まで：期間・委任・期限の「有効性」を混ぜない（2026-11-03）](#14-offer時点からcommit非同期検証まで期間委任期限の有効性を混ぜない2026-11-03)
+- [15. Function/Action Invocationの「実行要求と業務効果」を、既存Command/Effectcommitの反例へ接合する（2026-11-03）](#15-functionaction-invocationの実行要求と業務効果を既存commandeffectcommitの反例へ接合する2026-11-03)
+- [16. 11/4横断再照合：Action Offerの「実際に使われた意味」を証明してから実行資格を判定する](#16-114横断再照合action-offerの実際に使われた意味を証明してから実行資格を判定する)
+- [17. 11/5横断実装再点検：無人実行の「前提チェックが通った」と「十分な前提を検査した」を区別する](#17-115横断実装再点検無人実行の前提チェックが通ったと十分な前提を検査したを区別する)
+- [18. 11/5実証差分：Role/SQL選択の変化と、製品Invokerの実DB CASをAction Offerに結び直す](#18-115実証差分rolesql選択の変化と製品invokerの実db-casをaction-offerに結び直す)
+- [19. 11/6横断合流：UIでの二重送信抑止と、業務操作の再実行防止を異なる資格として扱う](#19-116横断合流uiでの二重送信抑止と業務操作の再実行防止を異なる資格として扱う)
+- [20. 11/6他Lane実装の合流：実WorkspaceのRunPlan前提・Script復旧・Studio後着を一つのAttemptで資格化する](#20-116他lane実装の合流実workspaceのrunplan前提script復旧studio後着を一つのattemptで資格化する)
+
 ## 1. 基本仮説：どの画面に置くかより、何を対象として何をするか
 
 標準・専門Actionを「画面タイプ別のボタン／専用UI機能」ではなく、**受理済みSemantic Data/Relation、Function Data Context、意味的Role、適用条件、既存Service Contract**に関連付ける。Table、Form、Graph、Tree、Chart、Headless CUI、外部Hostは、そのAction候補を用途別に表現するConsumerである。

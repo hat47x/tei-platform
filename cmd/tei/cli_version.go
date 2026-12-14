@@ -1,11 +1,12 @@
 package main
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"tei/internal/artifact"
@@ -111,28 +112,34 @@ func ReadBuildIdentity() artifact.CLIBuildIdentity {
 }
 
 func runVersionCommand(args []string, out io.Writer) (int, error) {
-	asJSON := false
+	// The output form is decided before the arguments are validated: a caller
+	// that named -json anywhere gets one JSON document on standard output even
+	// when a different argument is refused (#6961 C2). The help and invalid
+	// argument precedence still follows the left-to-right scan below, which is
+	// the pre-envelope behavior (`-h -x` prints usage; `-x -h` fails on -x).
+	asJSON := slices.Contains(args, "-json")
 	for _, arg := range args {
 		if arg == "-h" || arg == "-help" {
 			fmt.Fprintf(out, "usage: tei version [options]\n  -json\n    \tbuild identity as JSON\n")
 			return 0, nil
 		}
 		if arg != "-json" {
-			// The JSON output contract puts argument failures on standard error.
-			// Returning the error (rather than writing to out) keeps a caller that
-			// passed -json from parsing a non-JSON line on standard output.
-			return 2, fmt.Errorf("version accepts only -json, got %q", arg)
+			message := fmt.Sprintf("version accepts only -json, got %q", arg)
+			if asJSON {
+				// The command advertises jsonContract "enveloped", so its
+				// failure is the same envelope every other enveloped command
+				// writes. Returning no error keeps main from adding a second
+				// stderr line a JSON caller would have to reconcile.
+				return emitResult(out, resultFailure("version", resultCodeInvalidArgument, errors.New(message)), 2)
+			}
+			// Without -json the text form keeps the pre-envelope rule: the
+			// reason goes to standard error and standard output stays empty.
+			return 2, errors.New(message)
 		}
-		asJSON = true
 	}
 	identity := buildIdentity(debug.ReadBuildInfo())
 	if asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(identity); err != nil {
-			return 2, err
-		}
-		return 0, nil
+		return emitResult(out, resultEnvelope("version", "", identity), 0)
 	}
 	revision := identity.VCSRevision
 	if revision == "" {

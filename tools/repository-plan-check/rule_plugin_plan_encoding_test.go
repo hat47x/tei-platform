@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 // checkRulePluginPlanText guards against a Windows-encoded conflict resolution
@@ -14,13 +13,8 @@ import (
 // printable text, and the two stable section identities; it does not judge
 // the content's business meaning or substitute for an Owner review.
 func checkRulePluginPlanText(raw []byte) error {
-	if !utf8.Valid(raw) {
-		return fmt.Errorf("Rule-to-Plugin plan is not valid UTF-8")
-	}
-	for offset, r := range string(raw) {
-		if (r < 0x20 && r != '\n' && r != '\r' && r != '\t') || r == 0x7f || r == utf8.RuneError {
-			return fmt.Errorf("Rule-to-Plugin plan has a non-text character at byte offset %d: %U", offset, r)
-		}
+	if err := readableMarkdownBytes(raw); err != nil {
+		return fmt.Errorf("Rule-to-Plugin plan: %w", err)
 	}
 	for _, heading := range []string{
 		"# Rule Authoringから実Plugin・製品Consumerまでの第一縦断",
@@ -56,7 +50,8 @@ func TestRulePluginPlanEncodingGuardRejectsCorruption(t *testing.T) {
 	}{
 		{"intact", []byte(readable), ""},
 		{"invalid UTF-8", append([]byte(readable), 0xff), "valid UTF-8"},
-		{"control byte in a valid UTF-8 string", []byte(readable + "\x1a"), "non-text character"},
+		{"control byte in a valid UTF-8 string", []byte(readable + "\x1a"), "unexpected control rune"},
+		{"replacement character", []byte(readable + "\ufffd"), "replacement rune"},
 		{"mojibake title but still valid UTF-8", []byte(strings.Replace(readable, "Rule Authoringから", "Rule Authoring縺九ｉ", 1)), "readable section identity"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

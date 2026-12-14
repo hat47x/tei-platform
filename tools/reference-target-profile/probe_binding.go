@@ -74,6 +74,11 @@ func snapshotProbeSource(candidatesDir, snapshotDir string, selected generatorse
 		if manifest.Source != "Main.java" {
 			return manifest, fmt.Errorf("Java probe supports only the selected Main.java source")
 		}
+	case generatorselection.LanguageCSharp:
+		extension = ".cs"
+		if manifest.Source != "Program.cs" {
+			return manifest, fmt.Errorf("C# probe supports only the selected Program.cs source")
+		}
 	case generatorselection.LanguageWasm:
 		extension = ".go"
 		if manifest.Source != "main.go" {

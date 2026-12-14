@@ -4,6 +4,26 @@
 - Purpose: restore the X-TEA Business Model viewpoint around the existing v1 `order_entry` Reference without introducing a Workflow Engine or duplicating Application meaning
 - Design fallback: `UPSTREAM_XTEA_DESIGN_FALLBACK_PROTOCOL.md`
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. Question under test](#1-question-under-test)
+- [2. X-TEA pressure being reproduced](#2-x-tea-pressure-being-reproduced)
+- [3. Facts already authoritative in current TEI](#3-facts-already-authoritative-in-current-tei)
+- [4. Candidate business context — explicitly non-authoritative](#4-candidate-business-context--explicitly-non-authoritative)
+- [5. Derived Procedure projection v0](#5-derived-procedure-projection-v0)
+- [6. What this Procedure does not own](#6-what-this-procedure-does-not-own)
+- [7. First cross-view checks](#7-first-cross-view-checks)
+- [8. X-TEA-style matrices to derive, not author twice](#8-x-tea-style-matrices-to-derive-not-author-twice)
+- [9. Procedure identity experiment](#9-procedure-identity-experiment)
+- [10. Acceptance evidence to collect](#10-acceptance-evidence-to-collect)
+- [11. Deliberate defect injection for the first review loop](#11-deliberate-defect-injection-for-the-first-review-loop)
+- [12. Second defect candidate](#12-second-defect-candidate)
+- [13. Decision criteria](#13-decision-criteria)
+- [14. Initial expected result](#14-initial-expected-result)
+- [15. BP-05 Validation scope and qualified evidence (2026-11-02 plan addendum)](#15-bp-05-validation-scope-and-qualified-evidence-2026-11-02-plan-addendum)
+
 ## 1. Question under test
 
 Current `order_entry` is a strong Application / Driver Reference, but the business procedure that surrounds the software is not explicitly represented.

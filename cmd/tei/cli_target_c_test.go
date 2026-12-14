@@ -115,6 +115,42 @@ func TestTargetCommandCRejectsUnknownTarget(t *testing.T) {
 	}
 }
 
+// TestTargetCommandCNoCheckoutNamesNoCommit reads the published input record
+// back: with -no-checkout the record names no commit, because a generation
+// outside a repository cannot claim one. The empty commit is what makes a
+// generation from a working tree distinguishable from one from a committed
+// revision, so the C path must keep that distinction too.
+func TestTargetCommandCNoCheckoutNamesNoCommit(t *testing.T) {
+	workspaceDir := cTargetFixture(t)
+	outDir := filepath.Join(t.TempDir(), "generation")
+	var stdout strings.Builder
+	code, _ := runTargetCommand([]string{
+		"-workspace", workspaceDir, "-out", outDir, "-target", "c", "-no-checkout",
+	}, &stdout)
+	if code != 0 {
+		t.Fatalf("exit code %d\n%s", code, stdout.String())
+	}
+	raw, err := os.ReadFile(filepath.Join(outDir, "input-record.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Commit string `json:"commit"`
+		Target struct {
+			Language string `json:"language"`
+		} `json:"target"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatalf("decode the input record: %v\n%s", err, raw)
+	}
+	if record.Commit != "" {
+		t.Fatalf("the input record names commit %q without an observed checkout", record.Commit)
+	}
+	if record.Target.Language != "c" {
+		t.Fatalf("the input record names target %q, want c", record.Target.Language)
+	}
+}
+
 // TestTargetCommandCWithBuildRunsTheCPath keeps the C path honest about what
 // it does with a flag it does not implement: -build is accepted for flag
 // compatibility but the C path never builds, and the result says so through

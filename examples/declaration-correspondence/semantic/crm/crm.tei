@@ -1,0 +1,21 @@
+namespace crm
+
+type CrmId from std.identifier
+
+data Customer {
+    attribute customerId type crm.crm_id
+}
+
+data Ticket {
+    attribute ticketId type crm.crm_id
+    attribute customerId type crm.crm_id required
+    relation customer to crm.customer one on-delete cascade
+        key crm.ticket.customer_id -> crm.customer.customer_id
+}
+
+data Invoice {
+    attribute invoiceId type crm.crm_id
+    attribute customerId type crm.crm_id
+    relation customer to crm.customer one on-delete cascade
+        key crm.invoice.customer_id -> crm.customer.customer_id
+}

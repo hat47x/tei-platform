@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -111,6 +112,81 @@ func TestCLIProcessJSONContract(t *testing.T) {
 		missingSource.Error.Code != "SUBJECT_NOT_FOUND" || missingSource.Result != nil {
 		t.Fatalf("source-index falsely qualified missing Subject: %+v", missingSource)
 	}
+	t.Run("trace and graph agree on a missing subject", func(t *testing.T) {
+		for _, tc := range []struct {
+			args   []string
+			schema string
+		}{
+			{[]string{"trace"}, "tei.cli.trace/v0"},
+			{[]string{"graph", "-graph-op", "neighborhood"}, "tei.cli.graph/v1"},
+		} {
+			args := append(tc.args, "-workspace", reference, "-scope", "reference-observation",
+				"-subject-kind", "semantic-data", "-subject-id", "sales.not_found")
+			var failure cliResultEnvelope
+			if err := json.Unmarshal(run(1, args...), &failure); err != nil {
+				t.Fatalf("argv=%q must return JSON: %v", args, err)
+			}
+			if failure.SchemaVersion != tc.schema || failure.OK || failure.Error == nil ||
+				failure.Error.Code != "SUBJECT_NOT_FOUND" || failure.Result != nil {
+				t.Fatalf("argv=%q missing subject envelope: %+v", args, failure)
+			}
+		}
+	})
+	t.Run("graph selector grammar", func(t *testing.T) {
+		var success struct {
+			SchemaVersion string          `json:"schemaVersion"`
+			OK            bool            `json:"ok"`
+			Result        graphWalkReport `json:"result"`
+		}
+		if err := json.Unmarshal(run(0, "graph", "-workspace", reference, "-graph-op", "induced",
+			"-nodes", "semantic-relation:sales.order.customer,semantic-data:sales.order",
+			"-nodes", "semantic-data:sales.order"), &success); err != nil {
+			t.Fatal(err)
+		}
+		wantNodes := []string{"semantic-relation:sales.order.customer", "semantic-data:sales.order", "semantic-data:sales.order"}
+		if success.SchemaVersion != "tei.cli.graph/v1" || !success.OK || !slices.Equal(success.Result.Nodes, wantNodes) {
+			t.Fatalf("induced selector order or schema changed: %+v", success)
+		}
+
+		missing := filepath.Join(t.TempDir(), "absent")
+		for _, args := range [][]string{
+			{"-graph-op", "neighborhood", "-from", "sales.order"},
+			{"-graph-op", "paths", "-to", "sales.order"},
+			{"-graph-op", "induced", "-nodes", "sales.order"},
+			{"-graph-op", "induced", "-nodes", "semantic-data:sales.order,"},
+			{"-graph-op", "induced", "-nodes", ":sales.order"},
+			{"-graph-op", "induced", "-nodes", "semantic-data:"},
+			{"-graph-op", "induced", "-nodes", "three-element-data:sales.order"},
+			{"-graph-op", "neighborhood", "-subject-kind", "not-a-kind", "-subject-id", "sales.order"},
+			{"-graph-op", "neighborhood", "-subject-id", "sales.order"},
+			{"-graph-op", "neighborhood", "-subject-kind", "semantic-data", "-subject-id", "sales.order",
+				"-depth", "not-a-number"},
+			{"-graph-op", "degrees", "-subject-id="},
+			{"-graph-op", "degrees", "-subject-kind", "semantic-data"},
+			{"-graph-op", "degrees", "-subject-id", "sales.order"},
+			{"-graph-op", "degrees", "-to-subject-kind", "semantic-data"},
+			{"-graph-op", "degrees", "-to-subject-id", "sales.order"},
+			{"-graph-op", "degrees", "-nodes", "semantic-data:sales.order"},
+			{"-graph-op", "degrees", "-figure", "network"},
+			{"-edit", "-subject-id", "sales.order"},
+			{"-edit", "-nodes", "semantic-data:sales.order"},
+			{"-graph-op", "neighborhood", "-subject-kind", "semantic-data", "-subject-id", "sales.order",
+				"-subject-id", "sales.order"},
+		} {
+			var failure cliResultEnvelope
+			argv := append([]string{"graph", "-workspace", missing}, args...)
+			if err := json.Unmarshal(run(2, argv...), &failure); err != nil {
+				t.Fatalf("argv=%q must return JSON: %v", argv, err)
+			}
+			if failure.SchemaVersion != "tei.cli.graph/v1" || failure.OK || failure.Error == nil ||
+				failure.Error.Code != "INVALID_ARGUMENT" || failure.Result != nil {
+				t.Fatalf("argv=%q must fail before reading the Workspace: %+v", argv, failure)
+			}
+			if args[0] == "-edit" && !strings.Contains(failure.Error.Message, "walk flags") {
+				t.Fatalf("argv=%q must reject the walk selectors: %+v", argv, failure)
+			}
+		}
+	})
 	var existingSource cliResultEnvelope
 	if err := json.Unmarshal(run(0, "source-index", "-workspace", reference,
 		"-subject-kind", "query", "-subject-id", "order_entry.recent_orders"), &existingSource); err != nil {

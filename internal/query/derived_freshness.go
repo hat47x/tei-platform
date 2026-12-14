@@ -115,6 +115,12 @@ func (m *DerivedMemo) Resolve(
 		entry, found := m.entries[key]
 		m.mu.RUnlock()
 		if found && derivationref.ReusableAt(entry.evaluatedAt, now, policy) {
+			// As on a cache miss, check field disclosure after the current
+			// witness verifier has run. Its success is not a substitute for
+			// the separate field-read authorization callback.
+			if err := ValidateDerivedSelect(q, plan, sqlEvidence, canRead); err != nil {
+				return DerivedSelectResult{}, false, err
+			}
 			return copyDerivedResult(entry.result), true, nil
 		}
 	}

@@ -4,6 +4,29 @@
 
 この文書は実装前に置いた設計を保持する文書です。実装・Evidenceの現在地はISSUE-000003と[`docs/status.md`](../../docs/status.md)を正とし、この文書の将来形表現をcurrent progressの主張として読み替えません。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [現行実装から確認できる前提](#現行実装から確認できる前提)
+- [v1で扱う既存認証の姿](#v1で扱う既存認証の姿)
+- [v1のCapability境界](#v1のcapability境界)
+- [既存schemaとのMapping](#既存schemaとのmapping)
+- [Secretの扱い](#secretの扱い)
+- [業務Outcomeと実行エラー](#業務outcomeと実行エラー)
+- [Application利用者の権限とPlugin権限を分ける](#application利用者の権限とplugin権限を分ける)
+- [`order_entry`への接続](#order_entryへの接続)
+- [Databaseを第三Datasourceへ固定しない](#databaseを第三datasourceへ固定しない)
+- [Source / Binding / Mappingの来歴](#source--binding--mappingの来歴)
+- [Gate Aへ渡す情報](#gate-aへ渡す情報)
+- [実装順](#実装順)
+- [まだ固定しないこと](#まだ固定しないこと)
+- [Conformance](#conformance)
+- [非目標](#非目標)
+- [完了条件](#完了条件)
+- [関連文書](#関連文書)
+
 ## 目的
 
 この文書は、`ISSUE-000003` / GitHub Issue #68で進める既存認証Compatibilityについて、v1 Referenceで何を実証し、どの境界をまだ固定しないかを整理するものです。

@@ -1,0 +1,29 @@
+contract-query-sql-realization {
+    database governance_core
+    contract governance_core.exception
+    query find_by_regulation
+    sql postgres file "exception-find-by-regulation.sql"
+    input regulation_id -> regulation_id
+    input as_of -> as_of
+    input scope_ref -> scope_ref
+    input subject_kind -> subject_kind
+    input org_unit -> org_unit
+    result {
+        column exception_id -> governance.exception.exception_id
+        column clause_id -> governance.exception.clause_id
+        column scope_ref -> governance.exception.scope_ref
+        column valid_from -> governance.exception.valid_from
+        column valid_to -> governance.exception.valid_to
+        column approved_on -> governance.exception.approved_on
+        column revoked_on -> governance.exception.revoked_on
+        column requested_by -> governance.exception.requested_by
+        column approved_by -> governance.exception.approved_by
+        column approver_role -> governance.exception.approver_role
+        column exception_granted -> governance.exception.exception_granted
+        column exception_in_period -> governance.exception.exception_in_period
+        column exception_scope_matches -> governance.exception.exception_scope_matches
+        column subject_kind_matches -> governance.exception.subject_kind_matches
+        column org_unit_matches -> governance.exception.org_unit_matches
+        column regulation_in_period -> governance.exception.regulation_in_period
+    }
+}

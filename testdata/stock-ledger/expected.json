@@ -102,6 +102,7 @@
     "notAsked": [
       "stock.movement.moved_on_not_after_counted_on",
       "stock.movement.quantity_positive",
+      "stock.reservation.quantity_positive",
       "stock.stock_count.counted_quantity_non_negative",
       "stock.warehouse.stock.sku_unique"
     ]

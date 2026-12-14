@@ -1,0 +1,122 @@
+# README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
+
+状態：提案し、`tools/readme-bdd` と二つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+
+## 1. 目的
+
+READMEに書いた**振る舞いの約束**を、読める例のまま実行可能にする。設計文書の説明、業務上の制約、具体例、独立Expected、実装、試験を別々に管理すると、次のずれが起きる。
+
+- 文書の例が古くなっても、誰も落ちない。
+- 実装を動かした出力を期待へ写し、実装の誤りが期待にも伝播する。
+- 「試験が緑」と「READMEが約束した振る舞いが一致した」が別の場所にあり、対応を追えない。
+- 生成AIが直すべき場所を、失敗した試験の名前からREADMEの制約へ戻せない。
+
+README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な例を置き、検証ツールがその例を実行して独立Expectedと照合する。失敗したときは、どの制約・どの例・期待と実測のどこが違うかを機械可読で返す。生成AIはその結果を読み、実装かREADMEの記述を直して再実行する。**期待値を実測から自動更新しない。**
+
+## 2. 一体化する六つ
+
+| 要素 | 置き場所 | 役割 |
+| --- | --- | --- |
+| 設計文書 | `docs/`・`plan/design/` | なぜその振る舞いが必要か、対象外は何か |
+| 業務上の制約 | READMEの`制約ID`表 | 利用者に約束する条件。例が一つも無い制約は検証ツールが拒否する |
+| 具体例 | READMEの`tei-readme-bdd`ブロック | 実行するargv・cwd・期待する観測 |
+| 独立Expected | 同じブロックの`expect` | 実装を動かす前にREADMEへ書いた値。実測からコピーしない |
+| 実装 | リポジトリのコード | 例が指すコマンドの実体 |
+| 試験 | `go test`・CIのhealth確認 | 全例のPASSと、期待を実測へ書き換えた場合のFAILを固定する |
+
+例は**人が読めるMarkdown**に置く。JSONブロックは機械可読な部分だけを持ち、制約の理由は表と散文に書く。設計文書はこの節へリンクし、節は設計文書の対象外・権限境界を再定義しない。
+
+## 3. READMEに置く形
+
+`## 振る舞い仕様（README駆動BDD）` という見出しを一つ置く。その中に、三列の制約表と、`tei-readme-bdd` フェンスを並べる。
+
+````markdown
+## 振る舞い仕様（README駆動BDD）
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| C1 | 成功したときだけ `ok` を出す | 実装から独立した終了コードと出力の契約 |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "C1-normal",
+  "constraint": "C1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/example"],
+  "timeoutSeconds": 120,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "ok"
+  }
+}
+```
+````
+
+`kind` は `normal`・`boundary`・`error` のいずれかである。`cwd` はリポジトリのルートからの相対パスで、リポジトリの外へ出られない。ツールがリポジトリのルートを決めるため、READMEの置き場所に依存せず例を書ける。`argv` はシェルを介さずに実行し、実行ファイルは `go`・`node`・`python`・`python3` に限る。これはサンドボックスではない。**リポジトリにコミットされたREADMEは、workflowファイルと同じく信頼された入力として扱う。**
+
+### 期待できる観測
+
+| 欄 | 意味 |
+| --- | --- |
+| `exitCode` | 終了コードの完全一致。`exitNonZero: true` とは排他 |
+| `exitNonZero` | 0以外であること。失敗を成功と読まない負例に使う |
+| `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。**列挙していない欄は契約に含めない** |
+| `stdoutContains` / `stdoutNotContains` | 文字列の存在・不在。否定形は `stdoutNotContains` で書く |
+| `stdoutEndsWith` | 末尾の空白を除いた文字列の末尾一致 |
+| `stdoutEmpty` | stdoutが空であること。「成功を意味する語を出していない」を直接固定する |
+| `stderrContains` | stderrの文字列存在 |
+
+少なくとも一つの出力期待（`stdoutJSONSubset`・`stdoutContains`・`stdoutNotContains`・`stdoutEndsWith`・`stdoutEmpty`・`stderrContains`）を必須にし、終了コードだけの例を拒否する。`exitCode` か `exitNonZero` のどちらかも必須にする。
+
+## 4. 検証ツールの約束
+
+`tools/readme-bdd` は次を満たす。
+
+1. **読み取り専用。** READMEを書き換えない。期待を実測から更新するフラグを持たない。
+2. **fail-closed。** READMEが読めない、節が無い、例が0件、JSONが壊れている、`caseId`が重複、制約IDが表に無い、制約に例が無い、`cwd`がリポジトリ外、実行ファイルが許可外、期待が空、のいずれでも終了コード1で止まる。
+3. **登録制。** `tei-readme-bdd` のフェンスは、節の外にあっても拒否する。節の中の全ブロックを数え、一つでも解析できなければ失敗する。節を持つREADMEは試験の登録一覧へ載せ、登録から漏れた節をCIが検出する。
+4. **独立Expectedの可視化。** 結果はREADMEの節のSHA-256と各ブロックの開始行を含む。期待を変えたことは差分として見える。
+5. **実測の記録。** 終了コード、stdout/stderrのSHA-256と末尾、期待と実測の差分を返す。実装の出力を期待へ書き戻さない。
+6. **権限を主張しない。** PASSは、その版・その環境で観測した範囲の一致だけを言う。意味受理、配備、認可、実DBの副作用、読取範囲の完全性を意味しない。
+
+## 5. 生成AIが自律開発に使う循環
+
+```text
+READMEの制約と例を読む
+        ↓
+tools/readme-bdd -readme <README> -json
+        ↓
+FAILの制約ID・例・期待・実測差分を受け取る
+        ↓
+修正先を選ぶ（実装 / READMEの約束 / 例の前提）
+        ↓
+同じコマンドを再実行
+        ↓
+PASS（ただし意味受理・権限は別）
+```
+
+修正先の判断は[定義を中心にした改善の循環](definition-centered-feedback-loop.md) §6に従う。**期待と実測が違うとき、実測に合わせて期待を書き換えない。** 期待が業務上の約束として正しいなら実装を直す。期待が古いなら、なぜ古いかを設計文書と制約表へ戻して直す。AIの説明だけを根拠に制約を削らない。
+
+## 6. TEI自身への適用
+
+- [`README.md`](../README.md#振る舞い仕様readme駆動bdd)：製品の入口である `tei validate` が、成功時だけ `ok` を出し、読めないWorkspaceを成功と読まないこと。
+- [`tools/reference-hash-id/README.md`](../tools/reference-hash-id/README.md#振る舞い仕様readme駆動bdd)：同じ入力から同じIDを返し、呼出し側の固定値が違えば拒否し、結果が保存・権限でないこと。
+
+どちらもデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。
+
+## 7. 限界と未達
+
+- `stdoutJSONSubset` は列挙した欄の一致だけを言う。列挙していない欄の意味は契約ではない。完全一致が必要な場合は、例ごとに全欄を列挙する。
+- サブプロセスの副作用、ファイル書込み、DB更新、ネットワーク呼出しの不在は検査しない。コマンドが何をするかは、そのコマンド自身の受入が担う。
+- タイムアウトはプロセスの終了を待つ。子プロセスが残る場合の完全な後始末は保証しない。
+- WindowsとLinuxで同じargvが同じ意味になることは、例ごとに確かめる。シェルを介さないため、引用符の解釈差は持ち込まないが、パス区切りと実行ファイル名の差は残る。
+- READMEの節を弱める変更（例の削除、期待の緩和）は、このツールだけでは防げない。レビューと、`caseId`・制約IDの登録制で検出する。
+
+## 8. 関連
+
+- [開発エージェント作業ガイド](agent-development-guide.md) §3（独立Expected、fail-closed）
+- [TEI文書品質ガイド](documentation-quality.md) §5（具体例を設計検証に使う）
+- [開発知識の蓄積と自律開発](agent-knowledge.md)（緑だが根拠が無い検査、黙って飛ばす検査）
+- [`tools/readme-bdd/README.md`](../tools/readme-bdd/README.md)

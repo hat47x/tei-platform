@@ -8,10 +8,11 @@ set -uo pipefail
 # 一律の統合条件とはしない（AGENTS.mdとCONTRIBUTING.mdを参照）。
 #
 # Usage:
-#   tools/repository-health-check.sh          # gofmt, go build, go vet, go test, nested modules, workspace validate
-#   tools/repository-health-check.sh --fast   # skip go test, including in nested modules
-#   tools/repository-health-check.sh --fix    # gofmt -w on drifted files first, then check
-#   (--fast and --fix can be combined)
+#   tools/repository-health-check.sh             # gofmt, go build, go vet, go test, nested modules, workspace validate
+#   tools/repository-health-check.sh --fast      # skip go test, including in nested modules
+#   tools/repository-health-check.sh --docs-only # only the plan/documentation checks
+#   tools/repository-health-check.sh --fix       # gofmt -w on drifted files first, then check
+#   (--fast, --docs-only and --fix cannot be combined with each other)
 #
 # It runs every step even if an earlier one fails, prints a summary, and exits 1 if
 # any step failed. Without --fix it never modifies files. The Go environment is fixed
@@ -24,15 +25,28 @@ set -uo pipefail
 # ones. An excluded module must give a reason, which is printed so the exclusion is
 # visible instead of silent (#4612). --fast keeps the declaration comparison, which
 # is what stops a new module from escaping, and drops only the module test runs.
+#
+# --docs-only exists for changes that touch only plan/ and docs/ (issue #7070). Such
+# a change cannot alter Go compilation or behaviour, so running gofmt, go build, go
+# vet and the 60-minute `go test ./...` verifies nothing about it while consuming the
+# heaviest CI lane. What such a change CAN break is the documentation checks, and
+# those live in their own places: the plan/documentation rules are enforced by
+# `go test ./tools/repository-plan-check`, and two more plan checks are the ADR index
+# comparison and the claim-requalification fixture below. --docs-only runs exactly
+# those three, so a docs-only change is still checked for what it can actually
+# break. It does not replace the full run for code changes: the caller decides by
+# paths.
 
 fast=false
 fix=false
+docs_only=false
 for arg in "$@"; do
   case "$arg" in
     --fast) fast=true ;;
     --fix) fix=true ;;
+    --docs-only) docs_only=true ;;
     -h | --help)
-      sed -n '3,27p' "$0"
+      sed -n '3,35p' "$0"
       exit 0
       ;;
     *)
@@ -41,6 +55,14 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+# --docs-only already implies skipping the Go-wide steps, so combining it with
+# another mode would leave the reader guessing which list of steps ran. Refuse the
+# combination instead of silently picking one.
+if [[ "$docs_only" == true && ( "$fast" == true || "$fix" == true ) ]]; then
+  echo "error: --docs-only cannot be combined with --fast or --fix" >&2
+  exit 2
+fi
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 if [[ -z "$repo_root" || "$PWD" != "$repo_root" ]]; then
@@ -107,30 +129,44 @@ if [[ "$fix" == true ]]; then
   fi
 fi
 
-run_step "gofmt -l . is empty" gofmt_clean
-# go build is not implied by go vet or go test: a non-test file that names a
-# symbol defined only in a _test.go file passes both (vet type-checks with the
-# test files included, and test also compiles them) while `go build` alone
-# fails. Measured in a scratch module: build exits 1 with "undefined: helper",
-# vet and test exit 0. main went red this way once, and the only job that caught
-# it was govulncheck, which loads packages the way go build does.
-run_step "go build ./..." go build ./...
-run_step "go vet ./..." go vet ./...
-if [[ "$fast" == false ]]; then
-  run_step "go test -count=1 -timeout 60m ./..." go test -count=1 -timeout 60m ./...
-fi
-# The root Go steps above stop at a nested go.mod, so this is the only place a
-# nested module is verified in this script. The declaration comparison runs in
-# both modes because it is what keeps a new module from leaving the verification
-# silently; --fast drops only the module test runs, like the root go test step.
-if [[ "$fast" == true ]]; then
-  run_step "nested Go modules are declared" \
-    go run ./tools/repository-module-scope -check-only
+if [[ "$docs_only" == false ]]; then
+  run_step "gofmt -l . is empty" gofmt_clean
+  # go build is not implied by go vet or go test: a non-test file that names a
+  # symbol defined only in a _test.go file passes both (vet type-checks with the
+  # test files included, and test also compiles them) while `go build` alone
+  # fails. Measured in a scratch module: build exits 1 with "undefined: helper",
+  # vet and test exit 0. main went red this way once, and the only job that caught
+  # it was govulncheck, which loads packages the way go build does.
+  run_step "go build ./..." go build ./...
+  run_step "go vet ./..." go vet ./...
+  if [[ "$fast" == false ]]; then
+    run_step "go test -count=1 -timeout 60m ./..." go test -count=1 -timeout 60m ./...
+  fi
+  # The root Go steps above stop at a nested go.mod, so this is the only place a
+  # nested module is verified in this script. The declaration comparison runs in
+  # both modes because it is what keeps a new module from leaving the verification
+  # silently; --fast drops only the module test runs, like the root go test step.
+  if [[ "$fast" == true ]]; then
+    run_step "nested Go modules are declared" \
+      go run ./tools/repository-module-scope -check-only
+  else
+    run_step "nested Go modules are declared and verified" \
+      go run ./tools/repository-module-scope
+  fi
+  run_step "tei validate -workspace reference/workspace" workspace_valid
 else
-  run_step "nested Go modules are declared and verified" \
-    go run ./tools/repository-module-scope
+  # --docs-only: the plan/documentation checks. They read plan/ and docs/ rather
+  # than Go packages, so a plan/docs-only change can break these while leaving
+  # every Go package untouched. Running them without the Go-wide steps is what
+  # makes a documentation change cheap to verify without leaving it unchecked.
+  #
+  # The timeout is explicit because `go test`'s default is 10 minutes and this
+  # package measures ~8 minutes cold on a Windows workstation: without it, a slow
+  # host turns a passing change into a timeout panic, which reads as a failure of
+  # the change rather than of the budget.
+  run_step "go test ./tools/repository-plan-check" \
+    go test -count=1 -timeout 20m ./tools/repository-plan-check
 fi
-run_step "tei validate -workspace reference/workspace" workspace_valid
 # Requalification is a synthetic decision-table fixture, not a live Source/
 # Consumer closure probe. Run it directly so its negative controls cannot
 # silently disappear behind the Go-only repository checks.

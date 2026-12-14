@@ -1,0 +1,52 @@
+name: TEI ホスト引き継ぎとリース失効の実PostgreSQL検証
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - '.github/workflows/tei-order-rollout-host-continuity.yml'
+      - 'tools/verify-order-rollout-host-continuity*.py'
+      - 'tools/reference-order-rollout-host-continuity/**'
+      - 'internal/environment/**'
+      - 'reference/workspace/environments/**'
+      - 'reference/workspace/.tei/plugin-lock.json'
+      - 'internal/plugin/runtime/**'
+      - 'internal/resource/**'
+      - 'internal/deployment/durable/**'
+      - 'internal/permission/**'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-host-continuity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-continuity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GOENV: 'off'
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 子試験の欠落とコンテナーの誤削除を検出する
+        run: python3 -B tools/verify-order-rollout-host-continuity-test.py
+      - name: 実DBで引き継ぎと失効を確認する
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tools/verify-order-rollout-host-continuity.py --race

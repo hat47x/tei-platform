@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -141,8 +143,17 @@ func TestIndependentWarehouseDataFormThroughProductView(t *testing.T) {
 				}
 			}
 			want := expected.Zones[zone]
-			if !reflect.DeepEqual(keys, want.Keys) || len(report.Result.PerRow) != len(want.PerRow) {
+			// expected.json fixes the rows and their answers. The SEQUENCE is a
+			// property of the database's collation, because the Query orders by
+			// lot_code: which collation puts "LOT/A" before "LOT-B" differs by host,
+			// so the order is read from the same database rather than pinned to the
+			// collation that wrote the fixture (#2586). Content and answers stay
+			// independent of the implementation; only the sequence is delegated.
+			if !sameKeySet(keys, want.Keys) || len(report.Result.PerRow) != len(want.PerRow) {
 				t.Fatalf("zone=%s keys=%v want=%v decisions=%v", zone, keys, want.Keys, report.Result.PerRow)
+			}
+			if wantOrder := databaseZoneOrder(t, db, zone); !reflect.DeepEqual(keys, wantOrder) {
+				t.Fatalf("zone=%s row order=%v, want the database's ORDER BY order %v", zone, keys, wantOrder)
 			}
 			for key, answer := range want.PerRow {
 				if !reflect.DeepEqual(report.Result.PerRow[key], answer) {
@@ -177,4 +188,51 @@ func TestIndependentWarehouseDataFormThroughProductView(t *testing.T) {
 	if wrong.code != 2 || rejected.OK || rejected.Error.Code != "INVALID_ARGUMENT" {
 		t.Fatalf("stale order-specific input was not rejected: code=%d stdout=%s", wrong.code, wrong.stdout)
 	}
+}
+
+// sameKeySet reports whether both sides hold the same row keys, disregarding the
+// sequence each side happens to use. The fixture fixes which rows exist; the
+// database fixes their order.
+func sameKeySet(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	a := append([]string(nil), got...)
+	b := append([]string(nil), want...)
+	sort.Strings(a)
+	sort.Strings(b)
+	return reflect.DeepEqual(a, b)
+}
+
+// databaseZoneOrder asks the database for the rows the Query reads for one zone,
+// in the Query's own ORDER BY, and renders them in the row-key shape the CLI
+// reports (a JSON array of the key attribute values as strings). The database,
+// not this repository, owns the ordering semantics (#2586).
+func databaseZoneOrder(t *testing.T, db *sql.DB, zone string) []string {
+	t.Helper()
+	rows, err := db.Query(
+		"select lot_code, receipt_seq from public.stock_receipts where zone_code = $1 order by lot_code, receipt_seq",
+		zone,
+	)
+	if err != nil {
+		t.Fatalf("the database could not order the zone's rows: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	ordered := []string{}
+	for rows.Next() {
+		var lot string
+		var seq int64
+		if err := rows.Scan(&lot, &seq); err != nil {
+			t.Fatalf("scan ordered row: %v", err)
+		}
+		encoded, err := json.Marshal([]string{lot, strconv.FormatInt(seq, 10)})
+		if err != nil {
+			t.Fatalf("encode ordered row key: %v", err)
+		}
+		ordered = append(ordered, string(encoded))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read ordered rows: %v", err)
+	}
+	return ordered
 }

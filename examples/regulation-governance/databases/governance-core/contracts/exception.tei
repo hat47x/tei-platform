@@ -1,0 +1,12 @@
+contract governance_core.exception v1.0 {
+    read governance.exception
+
+    query find_by_regulation {
+        input regulation_id type governance.regulation_id
+        input as_of type std.code
+        input scope_ref type std.code
+        input subject_kind type std.code
+        input org_unit type std.code
+        result governance.exception many
+    }
+}

@@ -36,16 +36,24 @@ type cliSubcommandRecord struct {
 // The order is the dispatch order in runThreeElementCommand.
 var threeElementSubcommands = []cliSubcommandRecord{
 	{
-		Name:          "dev-check",
-		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file", "gate"},
-		Output:        "tei.cli.three-element.dev-check/v0",
+		Name:                    "dev-check",
+		RequiredFlags:           []string{"model"},
+		OptionalFlags:           []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist", "gate"},
+		ConditionalRequirements: []string{"at most one of -rows, -rows-file and -rows-dsn; omitting all three reads the default row count"},
+		Output:                  "tei.cli.three-element.dev-check/v0",
 	},
 	{
-		Name:          "check-rows",
+		Name:                    "check-rows",
+		RequiredFlags:           []string{"model"},
+		OptionalFlags:           []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist"},
+		ConditionalRequirements: []string{"at most one of -rows, -rows-file and -rows-dsn; omitting all three reads the default row count"},
+		Output:                  "tei.cli.three-element.check-rows/v0",
+	},
+	{
+		Name:          "persistence",
 		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file"},
-		Output:        "tei.cli.three-element.check-rows/v0",
+		OptionalFlags: []string{"persist"},
+		Output:        "tei.cli.three-element.persistence/v0",
 	},
 	{
 		Name:          "test-data",
@@ -116,9 +124,12 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	},
 	{
 		Name:          "merge",
-		RequiredFlags: []string{"base", "ours", "theirs"},
-		OptionalFlags: []string{"expected-base-fingerprint"},
-		Output:        "tei.cli.three-element.merge/v0",
+		RequiredFlags: []string{},
+		OptionalFlags: []string{"base", "ours", "theirs", "expected-base-fingerprint", "inputs"},
+		ConditionalRequirements: []string{
+			"-base/-ours/-theirs の三側または -inputs のどちらかが必要（両方の指定は拒否）",
+		},
+		Output: "tei.cli.three-element.merge/v0",
 	},
 	{
 		Name:          "merge-currentness",

@@ -9,11 +9,13 @@ package etlbatchslice_test
 // none of them is read as a finished result.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"tei/internal/runlog"
 	"tei/internal/workspace"
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
 )
@@ -175,6 +177,290 @@ func TestVerifyPublishedNamesGenerationMixing(t *testing.T) {
 	}
 	if !named {
 		t.Fatalf("problems=%v do not name the generation mixing", report.Problems)
+	}
+}
+
+// A partial set is consistent in the absence of a summary: the record says
+// "no summary" and the manifest lists only the record. The read-back answers
+// verified on all three checks, because "both sides say none" is an agreement
+// and not a failure — the set is still not a finished result.
+func TestVerifyPublishedReadsAPartialSetAsConsistentInItsAbsence(t *testing.T) {
+	dir := t.TempDir()
+	partial := run(t, etlbatchslice.ReadOptions{TruncateAtRow: 3}, fixedInput(t), dir)
+	if partial.Record.Verdict != etlbatchslice.VPartial {
+		t.Fatalf("verdict=%s, want partial", partial.Record.Verdict)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !report.ManifestVerified || !report.RecordVerified || !report.GenerationMatched {
+		t.Fatalf("verified flags: manifest=%t record=%t generation=%t; problems=%v",
+			report.ManifestVerified, report.RecordVerified, report.GenerationMatched, report.Problems)
+	}
+	if len(report.Problems) != 0 {
+		t.Fatalf("problems=%v, want none for a fresh partial set", report.Problems)
+	}
+	if len(report.MemberStates) != 1 {
+		t.Fatalf("memberStates=%d, want 1 (only the run record; no summary is published)", len(report.MemberStates))
+	}
+}
+
+// A manifest that lists a summary beside a record that says "no summary"
+// describes a different set. The same generation (the input revision does not
+// include the read options) makes the disagreement sharper, not milder: the
+// record and the manifest of one directory must still agree about what the
+// set contains, and neither file stands alone.
+func TestVerifyPublishedNamesARecordThatDisagreesAboutTheSummary(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+
+	// A partial run over the same input, rates and meaning publishes the same
+	// input revision but a record without a summary entry. Its run.json is
+	// placed over this set's: the manifest keeps claiming a summary member.
+	partialDir := t.TempDir()
+	run(t, etlbatchslice.ReadOptions{TruncateAtRow: 3}, fixedInput(t), partialDir)
+	if err := copyFile(filepath.Join(partialDir, etlbatchslice.RecordFileName),
+		filepath.Join(dir, etlbatchslice.RecordFileName)); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.RecordVerified {
+		t.Fatal("recordVerified=true: the record says no summary while the manifest lists one")
+	}
+	if !report.GenerationMatched {
+		t.Fatalf("generationMatched=false; the disagreement is not about the generation: %v", report.Problems)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "carries no summary entry") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the summary disagreement", report.Problems)
+	}
+}
+
+// The published set's record agrees with the journal the run appended to:
+// the run key is found, the set's own attempt matches on every column the
+// journal carries, and the history has not continued past it.
+func TestVerifyPublishedJournalAgreesWithTheSet(t *testing.T) {
+	dir := t.TempDir()
+	journal := etlbatchslice.JournalPath(dir)
+	published := runWithJournal(t, true, journal, dir, fixedInput(t), etlbatchslice.ReadOptions{})
+	if !published.Complete() {
+		t.Fatalf("verdict=%s, want complete", published.Record.Verdict)
+	}
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: journal})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !report.Found || !report.AttemptMatched {
+		t.Fatalf("found=%t attemptMatched=%t; problems=%v", report.Found, report.AttemptMatched, report.Problems)
+	}
+	if report.LastAttempt != 1 {
+		t.Fatalf("lastAttempt=%d, want 1", report.LastAttempt)
+	}
+	if len(report.Problems) != 0 {
+		t.Fatalf("problems=%v, want none", report.Problems)
+	}
+}
+
+// A set published without a journal has no history, and the answer names it
+// instead of reading the absence as "nothing happened".
+func TestVerifyPublishedJournalNamesAMissingHistory(t *testing.T) {
+	dir := t.TempDir()
+	run(t, etlbatchslice.ReadOptions{}, fixedInput(t), dir)
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: filepath.Join(dir, "absent.jsonl")})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.Found {
+		t.Fatal("found=true: the journal was never written")
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "no record for this run key") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the missing history", report.Problems)
+	}
+}
+
+// A history that continued after the set was published is named: the set is
+// an older snapshot of the run, and its own attempt still matches.
+func TestVerifyPublishedJournalNamesAContinuedHistory(t *testing.T) {
+	dir := t.TempDir()
+	journal := etlbatchslice.JournalPath(dir)
+	published := runWithJournal(t, true, journal, dir, fixedInput(t), etlbatchslice.ReadOptions{})
+	if !published.Complete() {
+		t.Fatalf("verdict=%s, want complete", published.Record.Verdict)
+	}
+	// A later attempt of the same run recorded in the journal: the run's
+	// history continued (whatever became of that attempt is the journal's
+	// own record to say).
+	if err := (runlog.File{Path: journal}).Append(runlog.Record{
+		RunKey:     published.Record.RunKey,
+		PlanID:     published.Record.PlanID,
+		Attempt:    2,
+		FenceEpoch: 2,
+		Status:     runlog.Running,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: journal})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.LastAttempt != 2 {
+		t.Fatalf("lastAttempt=%d, want 2", report.LastAttempt)
+	}
+	if !report.AttemptMatched {
+		t.Fatalf("attemptMatched=%t; the set's own attempt must still match: %v", report.AttemptMatched, report.Problems)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "freshness") && strings.Contains(problem, "attempt 2") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the continued history", report.Problems)
+	}
+}
+
+// A journal record that disagrees with the published record on a column the
+// journal carries is named: the two writers must not drift apart.
+func TestVerifyPublishedJournalNamesADisagreeingColumn(t *testing.T) {
+	dir := t.TempDir()
+	journal := etlbatchslice.JournalPath(dir)
+	published := runWithJournal(t, true, journal, dir, fixedInput(t), etlbatchslice.ReadOptions{})
+	if !published.Complete() {
+		t.Fatalf("verdict=%s, want complete", published.Record.Verdict)
+	}
+
+	// Rewrite the journal so the set's own attempt carries a different source
+	// revision than the published record says.
+	records, err := (runlog.File{Path: journal}).Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journal, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range records {
+		if entry.Attempt == published.Record.Attempt {
+			entry.SourceRevision = "tampered-revision"
+		}
+		if err := (runlog.File{Path: journal}).Append(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: journal})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.AttemptMatched {
+		t.Fatal("attemptMatched=true: the journal disagrees on the source revision")
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "source revision") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the disagreeing column", report.Problems)
+	}
+}
+
+// A record whose revision disagrees with the provenance it carries is named,
+// even when the manifest was rebuilt to cover the edited record's bytes: the
+// manifest digest over run.json does not catch a record edited beside a
+// rebuilt manifest, so the derivation (input digest × meaning revision ×
+// rates version × rules version → input revision) is checked on its own.
+func TestVerifyPublishedNamesARecordWhoseRevisionDisagreesWithItsProvenance(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+
+	// Edit one provenance field in run.json, then rebuild the manifest over
+	// the edited bytes, so every existing check alone would pass.
+	recordPath := filepath.Join(dir, etlbatchslice.RecordFileName)
+	rawRecord, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(rawRecord, &record); err != nil {
+		t.Fatal(err)
+	}
+	record["ratesVersion"] = "tampered-rates-v9"
+	edited, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited = append(edited, '\n')
+	if err := os.WriteFile(recordPath, edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestPath := filepath.Join(dir, etlbatchslice.ManifestFileName)
+	rawManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest etlbatchslice.Manifest
+	if err := json.Unmarshal(rawManifest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for i := range manifest.Members {
+		if manifest.Members[i].Name == etlbatchslice.RecordFileName {
+			manifest.Members[i].Digest = etlbatchslice.DigestOf(edited)
+			manifest.Members[i].Bytes = len(edited)
+		}
+	}
+	rebuilt, err := etlbatchslice.NewManifest(manifest.InputRevision, manifest.Members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuiltBytes, err := json.MarshalIndent(rebuilt, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, append(rebuiltBytes, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	// The rebuilt manifest and the edited record agree on every byte check;
+	// only the derivation names the tamper.
+	if !report.ManifestVerified || !report.GenerationMatched {
+		t.Fatalf("the byte-level checks should pass on a rebuilt pair: manifest=%t generation=%t problems=%v",
+			report.ManifestVerified, report.GenerationMatched, report.Problems)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "is not the compound of the provenance") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the derivation disagreement", report.Problems)
 	}
 }
 

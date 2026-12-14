@@ -130,7 +130,16 @@ def main(argv=None):
     need((args.workspace / 'tei.workspace.yaml').is_file(), 'workspace_missing')
     need(len(args.expected_head) == 40 and
          all(c in '0123456789abcdef' for c in args.expected_head), 'head_not_exact_sha')
-    version = run_cli(args.binary, 'version', '-json')
+    version_envelope = run_cli(args.binary, 'version', '-json')
+    # The response moved into the result envelope in #6961; the build identity
+    # record it carries keeps its own v0 schemaVersion.
+    need(version_envelope.get('schemaVersion') == 'tei.cli.version/v1',
+         'version_response_schema_unknown')
+    need(version_envelope.get('ok') is True, 'version_response_failure')
+    version = version_envelope.get('result')
+    need(isinstance(version, dict), 'version_identity_missing')
+    need(version.get('schemaVersion') == 'tei.cli.version/v0',
+         'version_identity_schema_unknown')
     need(version.get('vcsRevision') == args.expected_head, 'binary_head_mismatch')
     need(version.get('vcsModified', False) is False, 'binary_modified')
     root = str(args.workspace.resolve())
