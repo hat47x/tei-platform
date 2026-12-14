@@ -77,6 +77,8 @@ type ProseMentionContext struct {
 	Line      int    `json:"line,omitempty"`
 	Declared  bool   `json:"declared"`
 	Detail    string `json:"detail,omitempty"`
+
+	ComparisonCoverage semantic.Coverage `json:"comparisonCoverage,omitempty"`
 }
 
 // ManualContext is the per-manual half of the grounds.
@@ -112,6 +114,11 @@ type Context struct {
 	NotDerived      []NotDerived    `json:"notDerived"`
 	RefusalPolicy   []string        `json:"refusalPolicy"`
 	AuthorityLimits []string        `json:"authorityLimits"`
+
+	// Governance retains the existing read facts when context is exported on
+	// its own. Version coverage does not establish regulation clause evidence.
+	Governance                *GovernanceFacts  `json:"governance,omitempty"`
+	GovernanceVersionCoverage semantic.Coverage `json:"governanceVersionCoverage"`
 }
 
 // BuildContext resolves every step's citation so an assistant can answer from
@@ -131,6 +138,8 @@ func BuildContext(reading Reading, design Design) Context {
 			ModelRevision:          design.ModelRevision,
 		},
 	}
+	context.Governance = design.Governance
+	context.GovernanceVersionCoverage = governanceVersionCoverage(reading, design)
 	for _, manual := range reading.Manuals {
 		manualContext := ManualContext{
 			ManualID: manual.ID, Title: manual.Title, Application: manual.Application,
@@ -140,10 +149,15 @@ func BuildContext(reading Reading, design Design) Context {
 		for _, procedure := range manual.Procedures {
 			procedureContext := ProcedureContext{Title: procedure.Title}
 			for _, step := range procedure.Steps {
+				citation := citationFor(design, manual, step)
+				if code, detail := governanceStepRefusal(design, step, context.GovernanceVersionCoverage); code != "" {
+					citation = Citation{Kind: string(step.Action.Kind), Subject: step.Action.Target,
+						Detail: detail, ComparisonCoverage: semantic.CoverageUnestablished}
+				}
 				procedureContext.Steps = append(procedureContext.Steps, StepContext{
 					StepID: step.ID, Action: step.Action.String(), Expect: step.Expect,
 					Note: step.Note, Line: step.Line,
-					Citation: citationFor(design, manual, step),
+					Citation: citation,
 				})
 			}
 			if procedureContext.Steps == nil {
@@ -157,13 +171,18 @@ func BuildContext(reading Reading, design Design) Context {
 		for _, mention := range manual.ProseMentions {
 			declared := proseReferenceDeclared(design, mention)
 			detail := ""
-			if !declared {
+			var coverage semantic.Coverage
+			if governanceProseRefused(design, mention, context.GovernanceVersionCoverage) {
+				declared = false
+				detail = governanceVersionMissingDetail
+				coverage = semantic.CoverageUnestablished
+			} else if !declared {
 				detail = "no World source declares this reference"
 			}
 			manualContext.ProseMentions = append(manualContext.ProseMentions, ProseMentionContext{
 				Written: mention.Written, Reference: mention.Reference, Kind: mention.Kind,
 				Procedure: mention.Procedure, Line: mention.Line,
-				Declared: declared, Detail: detail,
+				Declared: declared, Detail: detail, ComparisonCoverage: coverage,
 			})
 		}
 		if manualContext.ProseMentions == nil {
@@ -340,7 +359,13 @@ func contextNotDerived(reading Reading, design Design) []NotDerived {
 		details = append(details, NotDerived{
 			Code:   "governance-execution-not-observed",
 			Detail: "approvals, exception grants and control evidence are declared records; this context does not observe whether they were granted, signed, revoked or still valid",
+		}, NotDerived{
+			Code:   "governance-clause-records-not-read",
+			Detail: "no regulation record version or clause binding was read; a declared rule or decision table is not a citation of a regulation clause",
 		})
+		if governanceVersionCoverage(reading, design) == semantic.CoverageUnestablished {
+			details = append(details, NotDerived{Code: "governance-version-unestablished", Detail: governanceVersionMissingDetail})
+		}
 	}
 	if len(reading.Manuals) == 0 {
 		details = append(details, NotDerived{Code: "no-manual-read", Detail: "the read observed no manual, so no manual fact is available"})

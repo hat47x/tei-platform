@@ -139,6 +139,7 @@
   "internal/security/legacyauth": 7,
   "internal/security/legacyauthorization": 4,
   "internal/security/legacyauthorization/commandbinding": 1,
+  "internal/security/orgaccess": 10,
   "internal/security/orgperson": 4,
   "internal/security/orgperson/postgres": 3,
   "internal/security/personlink": 5,

@@ -200,6 +200,39 @@ func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) 
 	}
 }
 
+// A rule that answers from the relation as a whole cannot be asked one record.
+// The refusal happens before the build, with the subject named, so a caller does
+// not read a run that asked nothing as agreement.
+func TestTargetVerificationRefusesARelationWideRule(t *testing.T) {
+	workspaceRoot := referenceWorkspaceForVerification(t)
+	casesPath := writeVerificationCases(t, `{
+	  "schemaVersion": "tei.cli.target-verification/v0",
+	  "cases": [{"name": "relation answer", "record": {},
+	            "expect": {"sales.order.lines.line_number_unique": "satisfied"}}]
+	}`)
+	code, envelope := runTargetFailure(t,
+		"-workspace", workspaceRoot,
+		"-out", filepath.Join(t.TempDir(), "app"),
+		"-module", "example.com/verified",
+		"-build", "-no-checkout",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-rule", "sales.order.lines.line_number_unique",
+		"-verify", casesPath,
+	)
+	if code != 2 {
+		t.Fatalf("exit code=%d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != resultCodeInvalidArgument {
+		t.Fatalf("error=%+v", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "answers from the relation as a whole") {
+		t.Fatalf("message=%q", envelope.Error.Message)
+	}
+	if envelope.Result.Verification != nil {
+		t.Fatal("a case refused before the build produced a verification report")
+	}
+}
+
 func TestTargetVerificationRefusesAFileItCannotRead(t *testing.T) {
 	workspaceRoot := referenceWorkspaceForVerification(t)
 	missing := filepath.Join(t.TempDir(), "absent.json")
