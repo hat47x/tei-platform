@@ -1,8 +1,11 @@
 package ael
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestVerifyRunsDeclaredCommands holds the execution contract: a command
@@ -163,5 +166,66 @@ func TestVerificationOutputMatchesBeyondDiagnosticLimitAndAcrossWrites(t *testin
 	negative.Write([]byte(strings.Repeat("x", maxVerificationOutput+1)))
 	if negative.matched {
 		t.Fatal("missing marker matched")
+	}
+}
+
+func TestVerificationCommandBoundsInheritedOutputPipe(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	run := verifyCommand(Verification{
+		ID: "pipe", Kind: "command", Command: executable,
+		Args: []string{"-test.run=^TestVerificationProcessHelper$", "--", "parent"},
+		TimeoutSeconds: 2,
+	}, t.TempDir())
+	if run.Status != VerifyFailed || !strings.Contains(run.Detail, "output pipes") {
+		t.Fatalf("run=%+v", run)
+	}
+	if elapsed := time.Since(started); elapsed >= 4*time.Second {
+		t.Fatalf("inherited pipe blocked verification for %s", elapsed)
+	}
+}
+
+func TestVerificationCommandReportsDeadline(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := verifyCommand(Verification{
+		ID: "deadline", Kind: "command", Command: executable,
+		Args: []string{"-test.run=^TestVerificationProcessHelper$", "--", "child"},
+		TimeoutSeconds: 1,
+	}, t.TempDir())
+	if run.Status != VerifyFailed || !strings.Contains(run.Detail, "timed out") {
+		t.Fatalf("run=%+v", run)
+	}
+}
+
+// Run the same test binary as a subprocess, without depending on a shell.
+func TestVerificationProcessHelper(t *testing.T) {
+	args := os.Args
+	if len(args) < 2 || args[len(args)-2] != "--" {
+		return
+	}
+	switch args[len(args)-1] {
+	case "parent":
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := exec.Command(executable, "-test.run=^TestVerificationProcessHelper$", "--", "child")
+		child.Stdout = os.Stdout
+		child.Stderr = os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := child.Process.Release(); err != nil {
+			t.Fatal(err)
+		}
+	case "child":
+		// Exit on its own even if the parent closes its end of the pipe.
+		time.Sleep(5 * time.Second)
 	}
 }
