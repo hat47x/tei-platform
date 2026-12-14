@@ -39,11 +39,13 @@
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScripts\|TestCompletionQueryAnswers\|TestInProcessCompletionAgrees' -count=1 -v` | **PASS**。zsh・fishは未インストールで **SKIP**（構文検査のみskip）、bash・PowerShellはPASS |
 | `go test ./internal/studiohost -run 'TestReadOnlyCommandSurfaces\|TestStudioSurface' -count=1 -v` | **PASS**（13.8s、負例含む） |
 | `go test ./tools/reference-mcp-readonly-adapter -run 'TestDerivedTool\|TestArgumentError\|TestAdapterRefuses\|TestToolListAgrees' -count=1` | **PASS**（68.3s） |
+| `go test ./tools/reference-mcp-readonly-adapter -count=1 -timeout 30m` | **PASS**（238.0s。既定10分timeoutでは高負荷時に `TestToolListAgreesWithTheCLICatalog` 実行中に切れたため、30分で再実行して完走） |
+| `go test ./tools/repository-plan-check -count=1` | **PASS**（168.1s、最終文書の再実行は下記） |
 | `cd cmd/tei-studio; go test ./... -count=1` | **PASS**（10.1s。CommandPalette分類・README件数の赤を解消） |
 | `go build ./cmd/tei` / `cd cmd/tei-studio; go build ./...` | **成功** |
 | `gofmt -l`（cmd/tei・internal/cliops・internal/studiohost・MCP adapter） | 差分なし |
 
-MCPの全packageは高負荷時にGoの既定10分timeoutへ到達した（`TestToolListAgreesWithTheCLICatalog` 実行中）。変更対象の個別試験はPASSしており、30分timeoutでの再実行を別途行う。timeoutを成功として数えない。
+MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分timeoutで全件完走した。timeoutを成功として数えず、完走した再実行の結果だけをPASSとして記録する。
 
 ## 5. 他セッションとの連携
 
@@ -66,5 +68,4 @@ MCPの全packageは高負荷時にGoの既定10分timeoutへ到達した（`Test
 3. **`commands` 既定のv1切替**: `commands -all` はあるが、既定v0のbyte不変を維持している。consumer移行後に判断する。
 4. **平坦名の版付き移行・非推奨化**: 未実装。名前空間綴りは追加の受理形。
 5. **DSL Shellのsession server・読込みキャッシュ/指紋失効**: `tei shell` はbatch referenceのまま（#6920 B4）。
-6. **MCP全packageの30分timeout再実行**: 実行中。結果はこの記録へ追記する。
-7. **P0-3/P0-4のbranch統合**: 本branchは読み取り専用の互換確認まで。他セッションbranchのpush/rebase/mergeはしていない。
+6. **P0-3/P0-4のbranch統合**: 本branchは読み取り専用の互換確認まで。他セッションbranchのpush/rebase/mergeはしていない。
