@@ -14,12 +14,15 @@ type RelationDateReading struct {
 	Day   string
 }
 
-// normalizeRelationDay turns a date the database returned into the day
-// ("2006-01-02") that the period and day comparisons use. A date-only value and
-// a timestamp both name one day; the day is what is compared.
+// normalizeRelationDay accepts a calendar day or the driver's timestamp at
+// midnight in its own zone, just as the view does. Do not move it to UTC or
+// discard a time of day to manufacture a date.
 func normalizeRelationDay(text string) (string, error) {
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02"} {
 		if parsed, err := time.Parse(layout, text); err == nil {
+			if parsed.Hour() != 0 || parsed.Minute() != 0 || parsed.Second() != 0 || parsed.Nanosecond() != 0 {
+				return "", fmt.Errorf("the value has a time of day; a calendar date has none")
+			}
 			return parsed.Format("2006-01-02"), nil
 		}
 	}
