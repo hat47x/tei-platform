@@ -68,10 +68,9 @@ func pluginDependencyCouplingJSON(out io.Writer, packagePath, pluginID, workspac
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 
 	if pluginID != "" {
-		declared, ok := findDeclaredPlugin(w.Plugins, pluginID)
-		if !ok {
-			return resultInvalidArgument(out, "plugin-dependency-coupling",
-				"plugin "+pluginID+" is not declared in this workspace: -plugin walks a declaration, so it must come from the workspace")
+		declared, err := findDeclaredPlugin(w.Plugins, pluginID)
+		if err != nil {
+			return resultInvalidArgument(out, "plugin-dependency-coupling", err.Error())
 		}
 		closure := plugin.ResolveDependencyClosure(declared, catalog)
 		coupling := plugin.ProjectDependencyCoupling(closure, catalog)
