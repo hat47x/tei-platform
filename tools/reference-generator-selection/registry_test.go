@@ -316,6 +316,33 @@ func TestRegistryV2BindsGoBuildSources(t *testing.T) {
 				}
 				assertMismatch()
 			}
+			// Registration checks the shape of pins, not a candidate directory.
+			// main.go retains the existing single-file precedence even when a
+			// support file is present and has a matching registered digest.
+			write(supportPath, []byte(support))
+			if err := os.Rename(entryPath, filepath.Join(dir, "main.go")); err != nil {
+				t.Fatal(err)
+			}
+			manifest.Source = "main.go"
+			writeJSON(filepath.Join(dir, "candidate.json"), manifest)
+			mainPin := GoBuildSource{Path: "main.go", Digest: manifest.SourceDigest}
+			writePins := func(pins []GoBuildSource) {
+				t.Helper()
+				writeJSON(registry, Registry{
+					Schema: RegistrySchemaV2, ContractID: contract.ID, ContractVersion: contract.Version,
+					ContractDigest: digest(contractBytes),
+					Entries: []RegistryEntry{{ID: manifest.ID, Version: manifest.Version, Status: RegistryActive,
+						Language: variant.language, SourceDigest: manifest.SourceDigest, GoSourceFiles: pins}},
+				})
+			}
+			writePins([]GoBuildSource{mainPin, {Path: "support.go", Digest: digest([]byte(support))}})
+			assertMismatch()
+			writePins([]GoBuildSource{mainPin})
+			assertStatus(ReconcileCurrent)
+			legacy := selectOne()
+			if !legacy.Passed || legacy.BuildEvidence == nil || !slices.Equal(legacy.BuildEvidence.GoSourceFiles, []GoBuildSource{mainPin}) {
+				t.Fatalf("main.go single-file selection did not qualify: %+v", legacy)
+			}
 		})
 	}
 }

@@ -70,10 +70,37 @@ const orientationFile = "README.md"
 
 // mentionsEntry reports whether the workspace README names base as a directory
 // at the root ("<base>/"). The trailing slash keeps a substring such as "algo"
-// from matching "algocompose/" by accident, and the README's own links write
-// paths that way, so the same text a reader follows is the evidence used here.
+// from matching "algocompose/", and the README's own links write paths that way,
+// so the same text a reader follows is the evidence used here.
+//
+// The occurrence must also start at a path boundary. Without that check a short
+// directory name can match the tail of another entry: "data/" contains "ta/",
+// so a root directory named "ta" would be called documented by a README that
+// only mentions "data/". Boundary characters are the ones a README puts before
+// a path: whitespace, quote marks, table pipes, brackets, backticks, and "/".
 func mentionsEntry(readme, base string) bool {
-	return strings.Contains(readme, base+"/")
+	needle := base + "/"
+	offset := 0
+	for {
+		i := strings.Index(readme[offset:], needle)
+		if i < 0 {
+			return false
+		}
+		position := offset + i
+		if position == 0 || isPathBoundary(readme[position-1]) {
+			return true
+		}
+		offset = position + 1
+	}
+}
+
+// isPathBoundary reports whether b can precede a path in the README's prose.
+func isPathBoundary(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '(', '[', '`', '|', '"', '\'', '/', ':':
+		return true
+	}
+	return false
 }
 
 // readOrientationFile returns the workspace README, or "" when there is none.
