@@ -111,8 +111,10 @@ null 比較が false に化けない境界試験を追加し、`go test ./intern
 `reportmedia.PDFWithOptions` へ下ろした。ASCII の表は `%PDF-` で始まる決定的な
 バイトを生成し、既存パスは上書きしない。日本語を組み込み書体だけで出そうとすると
 reportmedia の契約どおり拒否され、ファイルを残さない。図は PDF 文書に含まれない。
-`-xlsx-template` は未実装で、テンプレート資産の受領契約（reportmedia の既存API）を
-確認してから追加する。実 Excel/LibreOffice・実 PDF 閲覧器での受領は未確認。
+`-xlsx-template`（`right`/`below`）を reportmedia の `XLSXIntoTemplate` へ下ろし、
+openpyxl で作ったテンプレートへ 1 表を流し込んだ生成物を実 Excel COM で開き、
+`orders` の題名行・列見出し・5 行の値が保たれることを確認した。実 LibreOffice・
+`below` 配置・複雑なテンプレートの受領は未確認。
 
 ### G-N7 実 Consumer 受領
 

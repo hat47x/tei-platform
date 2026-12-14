@@ -867,3 +867,33 @@ func TestNotebookWireSchemaLiterals(t *testing.T) {
 		t.Fatalf("promotion schema=%q", notebookPromotionSchema)
 	}
 }
+
+// TestNotebookCLITemplatePrechecks keeps the template flags inside one
+// workbook and one table, before any artifact is written.
+func TestNotebookCLITemplatePrechecks(t *testing.T) {
+	dir := t.TempDir()
+	template := filepath.Join(dir, "template.xlsx")
+	if err := os.WriteFile(template, []byte("not a workbook"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A notebook with one bound table, so the exactly-one rule is the only
+	// possible refusal for the third case.
+	dataDir, _ := notebookFixture(t)
+	for _, test := range []struct {
+		dir  string
+		args []string
+		want string
+	}{
+		{dir, []string{"notebook", "-eval", "x = 1", "-xlsx-template", template}, "requires -xlsx"},
+		{dataDir, []string{"notebook", "-file", "orders.md", "-xlsx", "out.xlsx", "-xlsx-template-place", "right"}, "requires -xlsx-template"},
+		{dataDir, []string{"notebook", "-file", "orders.md", "-xlsx", "out2.xlsx", "-xlsx-template", template}, "exactly one bound table"},
+	} {
+		stdout, stderr, code := runNotebookCLI(t, test.dir, test.args...)
+		if code != 2 {
+			t.Fatalf("%v exit=%d stdout=%q stderr=%q", test.args, code, stdout, stderr)
+		}
+		if !strings.Contains(stderr, test.want) {
+			t.Fatalf("%v stderr=%q want %q", test.args, stderr, test.want)
+		}
+	}
+}
