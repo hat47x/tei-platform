@@ -19,7 +19,14 @@
       "id": "domain",
       "layer": "domain",
       "description": "the product's meaning, source, persistence, projection and generation implementations",
-      "paths": ["internal"]
+      "paths": ["internal"],
+      "exclude": ["internal/ael"]
+    },
+    {
+      "id": "architecture-checker",
+      "layer": "tooling",
+      "description": "AEL's own declaration reader and checker; a development tool, not product code. Measured: it imports no tei package, and only cmd/tei imports it.",
+      "paths": ["internal/ael"]
     },
     {
       "id": "plugin",

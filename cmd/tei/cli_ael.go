@@ -50,6 +50,31 @@ func aelVerifyFlagSet(args *aelVerifyArgs) *flag.FlagSet {
 	return fs
 }
 
+// aelArgumentRefusal is the machine-readable refusal for an unusable ael
+// invocation. The discovery catalogue advertises a plain JSON contract, so the
+// refusal is one JSON document on stdout and stderr stays empty; a caller that
+// scripts the command does not have to parse a human sentence.
+type aelArgumentRefusal struct {
+	SchemaVersion string `json:"schemaVersion"`
+	OK            bool   `json:"ok"`
+	Error         struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func writeAELArgumentRefusal(out io.Writer, message string) (int, error) {
+	refusal := aelArgumentRefusal{SchemaVersion: "tei.cli.ael/v0", OK: false}
+	refusal.Error.Code = "INVALID_ARGUMENT"
+	refusal.Error.Message = message
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(refusal); err != nil {
+		return 2, err
+	}
+	return 2, nil
+}
+
 // runAELCommand dispatches the AEL subcommands: check (static) and verify
 // (runs the declared verification conditions).
 func runAELCommand(args []string, out io.Writer) (int, error) {
@@ -62,7 +87,10 @@ func runAELCommand(args []string, out io.Writer) (int, error) {
 		return 0, nil
 	}
 	if len(args) == 0 {
-		return 2, fmt.Errorf("INVALID_ARGUMENT: ael requires a subcommand: check, verify")
+		return writeAELArgumentRefusal(out, "ael requires a subcommand: check, verify")
+	}
+	if strings.HasPrefix(args[0], "-") {
+		return writeAELArgumentRefusal(out, fmt.Sprintf("ael does not accept %q before a subcommand", args[0]))
 	}
 	switch args[0] {
 	case "check":
@@ -70,7 +98,7 @@ func runAELCommand(args []string, out io.Writer) (int, error) {
 	case "verify":
 		return runAELVerifyCommand(args[1:], out)
 	default:
-		return 2, fmt.Errorf("INVALID_ARGUMENT: unknown ael subcommand %q; the subcommands are check, verify", args[0])
+		return writeAELArgumentRefusal(out, fmt.Sprintf("unknown ael subcommand %q; the subcommands are check, verify", args[0]))
 	}
 }
 
