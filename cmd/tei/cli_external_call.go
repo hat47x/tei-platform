@@ -105,17 +105,17 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 		return failure(externalCallCode(err), err)
 	}
 
-	records, err := externalcall.ReadJournal(args.journalPath)
-	if err != nil {
-		return failure("JOURNAL_READ_FAILED", err)
-	}
-
 	if args.journalPath != "" && !args.dryRun {
 		release, lockErr := externalcall.AcquireJournalLock(args.journalPath)
 		if lockErr != nil {
 			return failure(externalCallCode(lockErr), lockErr)
 		}
 		defer release()
+	}
+	// Read under the lock, not from an earlier snapshot.
+	records, err := externalcall.ReadJournal(args.journalPath)
+	if err != nil {
+		return failure("JOURNAL_READ_FAILED", err)
 	}
 
 	secret := ""

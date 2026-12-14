@@ -131,9 +131,16 @@ func AppendJournal(path string, record Record) error {
 	if err != nil {
 		return fmt.Errorf("open the journal: %w", err)
 	}
-	defer file.Close()
 	if _, err := file.Write(append(encoded, byte(10))); err != nil {
+		_ = file.Close()
 		return fmt.Errorf("write the journal record: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("sync the journal record: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close the journal record: %w", err)
 	}
 	return nil
 }
@@ -229,24 +236,23 @@ func PriorAttempt(records []Record, plan RequestPlan) (Record, bool) {
 	return found, ok
 }
 
-// LatestLookup finds the latest inquiry record for the same key and request.
+// LatestLookup finds an inquiry after the most recent send record for this
+// operation and key. A new send consumes any earlier not-found observation.
 func LatestLookup(records []Record, plan RequestPlan) (Record, bool) {
-	var found Record
-	ok := false
-	for _, record := range records {
-		if record.Kind != recordKindLookup {
+	for i := len(records) - 1; i >= 0; i-- {
+		record := records[i]
+		if record.IdempotencyKey != plan.Idempotency.Key || record.IdempotencyKey == "" ||
+			record.Operation.Method != plan.Operation.Method || record.Operation.Path != plan.Operation.Path {
 			continue
 		}
-		if record.IdempotencyKey != plan.Idempotency.Key || record.IdempotencyKey == "" {
-			continue
+		if record.Kind == "" || record.Kind == recordKindSend {
+			break
 		}
-		if record.RequestHash != RequestHash(plan) {
-			continue
+		if record.Kind == recordKindLookup && record.RequestHash == RequestHash(plan) {
+			return record, true
 		}
-		found = record
-		ok = true
 	}
-	return found, ok
+	return Record{}, false
 }
 
 // CheckSend refuses a normal send that would repeat a recorded attempt. The
@@ -302,6 +308,10 @@ func CheckRerun(records []Record, plan RequestPlan) (replay string, err error) {
 		return "", newError("RERUN_OF_REFUSED_ATTEMPT",
 			"the prior attempt for key %q was refused (outcome %s); a resend of the same request would be refused for the same reason",
 			plan.Idempotency.Key, prior.Outcome)
+	case OutcomeTransportError, OutcomeServerError, outcomePending:
+		// These outcomes require a new inquiry before any resend.
+	default:
+		return "", newError("RERUN_OF_REFUSED_ATTEMPT", "the prior outcome does not authorize a resend")
 	}
 	lookup, ok := LatestLookup(records, plan)
 	if !ok {
