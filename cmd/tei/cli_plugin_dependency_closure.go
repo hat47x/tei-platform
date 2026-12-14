@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 
@@ -77,13 +78,9 @@ func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, workspace
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 
 	if pluginID != "" {
-		declared, ok := findDeclaredPlugin(w.Plugins, pluginID)
-		if !ok {
-			// A plugin the Workspace does not declare is an input problem: the
-			// closure would have nothing trustworthy to walk, and reporting an
-			// empty closure would read as "it needs nothing".
-			return resultInvalidArgument(out, "plugin-dependency-closure",
-				"plugin "+pluginID+" is not declared in this workspace: -plugin walks a declaration, so it must come from the workspace")
+		declared, err := findDeclaredPlugin(w.Plugins, pluginID)
+		if err != nil {
+			return resultInvalidArgument(out, "plugin-dependency-closure", err.Error())
 		}
 		cl := plugin.ResolveDependencyClosure(declared, catalog)
 		return emitResult(out, resultEnvelopeWithWorkspace("plugin-dependency-closure", "", pluginDependencyClosureReport{
@@ -124,14 +121,23 @@ func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, workspace
 	}, identity), 0)
 }
 
-// findDeclaredPlugin returns the plugin the Workspace declares under this id.
-// It reads the catalog the loader already produced; it does not resolve, select
-// or fall back to another id.
-func findDeclaredPlugin(plugins []plugin.Definition, id string) (plugin.Definition, bool) {
+// findDeclaredPlugin reads a unique declaration from the supplied catalog.
+// It does not choose a version or fall back to another id.
+func findDeclaredPlugin(plugins []plugin.Definition, id string) (plugin.Definition, error) {
+	var found plugin.Definition
+	matches := 0
 	for _, definition := range plugins {
 		if string(definition.ID) == id {
-			return definition, true
+			found = definition
+			matches++
 		}
 	}
-	return plugin.Definition{}, false
+	switch matches {
+	case 0:
+		return plugin.Definition{}, fmt.Errorf("plugin %s is not declared in the supplied catalog", id)
+	case 1:
+		return found, nil
+	default:
+		return plugin.Definition{}, fmt.Errorf("plugin %s has multiple declarations in the supplied catalog: -plugin requires one unambiguous declaration", id)
+	}
 }
