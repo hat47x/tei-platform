@@ -279,10 +279,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		t.Fatalf("adoption plan: code=%d err=%v body=%s", code, err, plan.String())
 	}
 	var envelope struct {
-		Result struct {
-			Tables     []adoption.TableCandidate  `json:"tables"`
-			Provenance schematosemantic.Provenance `json:"provenance"`
-		} `json:"result"`
+		Result adoption.ModelCandidateReport `json:"result"`
 	}
 	if err := json.Unmarshal(plan.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
