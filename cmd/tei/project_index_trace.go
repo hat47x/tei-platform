@@ -115,12 +115,12 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 	}
 
 	if len(trace.Findings) > 0 {
-		fmt.Fprintf(&b, "\nこのフィーチャへの指摘:\n")
+		fmt.Fprintf(&b, "\n読取り経路の指摘・索引全体のエラー:\n")
 		for _, finding := range trace.Findings {
-			fmt.Fprintf(&b, "  %s %s: %s\n", finding.Severity, finding.Code, finding.Message)
+			fmt.Fprintf(&b, "  %s %s (%s): %s\n", finding.Severity, finding.Code, finding.Path, finding.Message)
 		}
 	} else {
-		fmt.Fprintf(&b, "\nこのフィーチャへの指摘: なし\n")
+		fmt.Fprintf(&b, "\n読取り経路の指摘・索引全体のエラー: なし\n")
 	}
 
 	if len(trace.Children) > 0 {

@@ -95,10 +95,15 @@ func (idx Index) TraceFeature(id core.CanonicalID) (Trace, bool) {
 		}
 	}
 
-	// Findings that name this feature's index are part of its reading path.
-	// A coverage finding about an unowned file is not attached to a feature.
+	// Keep path-local findings and all index errors. A duplicate ID may
+	// have its finding on the rejected index, outside the projected path.
+	// An error elsewhere is not a finding about the selected feature.
+	pathFiles := map[string]bool{}
+	for _, step := range out.Path {
+		pathFiles[step.File] = true
+	}
 	for _, finding := range idx.Findings {
-		if finding.Path == feature.File {
+		if pathFiles[finding.Path] || finding.Severity == SeverityError {
 			out.Findings = append(out.Findings, finding)
 		}
 	}
