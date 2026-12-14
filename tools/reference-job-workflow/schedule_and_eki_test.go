@@ -78,6 +78,53 @@ func TestTickDailyRunsTheLatestMissedOccurrence(t *testing.T) {
 	}
 }
 
+// A completed run can survive the loss of its separate schedule state.
+func TestTickRecordedCompletionRestoresScheduleWithoutRerun(t *testing.T) {
+	specPath := schedulerSpec(t,
+		`{"kind": "daily", "at": "02:30", "timeZone": "UTC"}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
+	base := filepath.Dir(specPath)
+	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	options := TickOptions{
+		SpecPath: specPath, BaseDir: base, JournalPath: filepath.Join(base, "journal.jsonl"),
+		RunDirRoot: filepath.Join(base, "runs"), StateDir: filepath.Join(base, "state"),
+		Now: func() time.Time { return now },
+	}
+	first, err := Tick(context.Background(), options)
+	if err != nil || !first.OK || len(first.Runs) != 1 || first.Runs[0].Verdict != VerdictComplete {
+		t.Fatalf("initial completion: %+v, err=%v", first, err)
+	}
+	statePath := filepath.Join(options.StateDir, "schedule-state.json")
+	before, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := Tick(context.Background(), options)
+	if err != nil || recovered.OK || len(recovered.Runs) != 1 || recovered.Runs[0].Outcome != "skipped" ||
+		recovered.Runs[0].RunKey != first.Runs[0].RunKey {
+		t.Fatalf("recorded completion must be skipped, not counted as a new completion: %+v, err=%v", recovered, err)
+	}
+	after, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("recovery changed the run journal")
+	}
+	state, err := readScheduleState(statePath)
+	if err != nil || state == nil || !state.LastDue.Equal(first.Due[0].DueAt) || state.LastRunKey != first.Runs[0].RunKey {
+		t.Fatalf("schedule state was not restored: %+v, err=%v", state, err)
+	}
+	again, err := Tick(context.Background(), options)
+	if err != nil || !again.OK || len(again.Due) != 0 || len(again.Runs) != 0 {
+		t.Fatalf("restored schedule must have no due occurrence: %+v, err=%v", again, err)
+	}
+}
+
 func TestTickCatchUpDoesNotHideAnEarlierFailure(t *testing.T) {
 	specPath := schedulerSpec(t,
 		`{"kind": "daily", "at": "02:30", "timeZone": "UTC", "catchUp": true}`,
