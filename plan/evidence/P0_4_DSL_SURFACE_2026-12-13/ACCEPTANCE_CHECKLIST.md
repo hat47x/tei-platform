@@ -46,7 +46,7 @@
 | 意味受理・Grant・Provider選択 | NOT RUN | `tei dsl`はread-only観測路。`LoadWorkspace`は意味受理ではない |
 | 実Provider・実DB・`targetgen`・Stage1→Stage2 | NOT RUN | 本Referenceの範囲外 |
 | 複数行に跨る括弧グループ | PASS | Readerがdata/ruleの子ブロックへ展開、入れ子も展開 | `TestMultiLineBracketGroupLowersLikeIndentation` |
-| スカラScope・複数関係join | NOT RUN | 1 relationのtargetに限る |
+| スカラScope・複数関係join | 意味決定待ち | 1 relationのtargetに限る。製品設計に定義が無く、意味決定が前提（判断材料「スカラScope」節） |
 | Data表のRelation／data-level description | NOT RUN | Data表に列が無くnative `data`宣言の担当 |
 | 属性型参照の別namespace解決 | UNVERIFIED | 製品Loaderの担当。本Surfaceは同namespaceのみ検査 |
 | Role形状検査の権限性 | UNVERIFIED | 投影の最小形でありGrantではない |
