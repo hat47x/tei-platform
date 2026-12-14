@@ -474,3 +474,4 @@ S1 realistic intent / candidate frontier
 | [`GENERATOR_CONFORMANCE_KIT_2026-12.md`](GENERATOR_CONFORMANCE_KIT_2026-12.md) | 生成器の提供者が共通に使う適合試験（診断・出力・実行・決定性・整形・増分・隔離）のケース配置と検査意味。`conformance/<部品>/cases/` に期待値を置き、`go test` 入口で走らせる。**PASS は受理・適合ではない** |
 | [`PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md`](PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md) | `index.tei.md`による設計資産のフィーチャ単位構成、物理階層と宣言parentによる意味的階層、所有と参照（宣言・観測）、単一`*.tei.md`から大規模作業領域への段階、初見者向け`startHere`、`tei project-index`の読み取り専用投影を定める。意味の受理・Build・実行の状態は扱わない（CLI・Load・parserの初版を実装し、合成Workspaceと`testdata/project-index`で確認） |
 
+| [`AEL_TEI_SELF_DEVELOPMENT_ADOPTION_2026-12.md`](AEL_TEI_SELF_DEVELOPMENT_ADOPTION_2026-12.md) | TEI CLIへAELを実装し、宣言・構成単位・層・規約・制約・検証条件をTEI自身の健康確認とCIへ適用したときの設計判断と未確認範囲。`internal/`の下位分割、非Go資産、verifyの隔離、既定ビルド外は未実装・未確認であることを明記する（実装済み・CIで実行）。 |
