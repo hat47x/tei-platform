@@ -117,15 +117,34 @@ func assignComponents(declared []Component, graph *Graph) map[string][]string {
 	matches := map[string][]string{}
 	for _, pkg := range graph.Packages {
 		for _, component := range declared {
-			for _, declaredPath := range component.Paths {
-				if directoryWithin(pkg.Dir, declaredPath) {
-					matches[pkg.Dir] = append(matches[pkg.Dir], component.ID)
-					break
-				}
+			if componentOwnsDirectory(component, pkg.Dir) {
+				matches[pkg.Dir] = append(matches[pkg.Dir], component.ID)
 			}
 		}
 	}
 	return matches
+}
+
+// componentOwnsDirectory reports whether the component's paths contain the
+// directory and none of its excludes do. A broad component can therefore leave
+// a separable sub-tree to a component that names it directly.
+func componentOwnsDirectory(component Component, dir string) bool {
+	within := false
+	for _, declaredPath := range component.Paths {
+		if directoryWithin(dir, declaredPath) {
+			within = true
+			break
+		}
+	}
+	if !within {
+		return false
+	}
+	for _, excludedPath := range component.Exclude {
+		if directoryWithin(dir, excludedPath) {
+			return false
+		}
+	}
+	return true
 }
 
 // directoryWithin reports whether dir is the declared path or sits below it.
