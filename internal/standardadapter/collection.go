@@ -267,7 +267,7 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}
 	}
 
-	storedDigest, storedRows, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
+	storedDigest, index, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -278,7 +278,12 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}, nil
 	}
 
-	if err := c.replaceDetailSet(ctx, tx, detailMapping, detailFK, parentKey, rows, storedRows); err != nil {
+	// The digest covers every row, including a malformed one. Once it
+	// matches, refuse a replacement that cannot address the whole set.
+	if index.hasNullKey {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("a stored detail row of %s has a null primary key %s; the declaration and the stored rows disagree", detailMapping.ID, detailMapping.PrimaryKey[0])
+	}
+	if err := c.replaceDetailSet(ctx, tx, detailMapping, detailFK, parentKey, rows, index.byKey); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
 	if receiptRequired {
@@ -707,7 +712,7 @@ func (c *CollectionAdapter) lockParentRow(ctx context.Context, tx *sql.Tx, paren
 
 // storedDigest computes the SHA-256 over the stored detail rows' canonical
 // JSON, in a stable order, inside the caller's transaction.
-func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any) (string, map[string]storedDetailRow, error) {
+func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any) (string, *storedDetailIndex, error) {
 	detailColumn, ok := columnForAttribute(detail, detailFK)
 	if !ok {
 		return "", nil, fmt.Errorf("the detail mapping %s has no column for the parent key %s", detail.ID, detailFK)
@@ -769,7 +774,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 	if keyIndex < 0 {
 		return "", nil, fmt.Errorf("the detail mapping %s declares key %s but no column carries it", detail.ID, keyAttribute)
 	}
-	stored := map[string]storedDetailRow{}
+	stored := &storedDetailIndex{byKey: make(map[string]storedDetailRow)}
 	var digestRows []detaildigest.Row
 	for rows.Next() {
 		raw := make([]any, len(columns))
@@ -795,13 +800,14 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		// second SELECT of the same rows in the same transaction (#1129).
 		keyCanonical := row[keyIndex]
 		if keyCanonical == nil {
+			stored.hasNullKey = true
 			continue
 		}
 		values := make(map[core.CanonicalID]*string, len(columns))
 		for i, column := range columns {
 			values[core.CanonicalID(column.Attribute)] = row[i]
 		}
-		stored[*keyCanonical] = storedDetailRow{values: values}
+		stored.byKey[*keyCanonical] = storedDetailRow{values: values}
 	}
 	if err := rows.Err(); err != nil {
 		return "", nil, fmt.Errorf("read the detail rows: %w", err)
@@ -1109,6 +1115,13 @@ func collectionBatchSize(dialect Dialect, perRow, fixed int) (int, error) {
 		return 0, fmt.Errorf("one detail row needs %d parameters, exceeding the statement limit of %d", fixed+perRow, limit)
 	}
 	return (limit - fixed) / perRow, nil
+}
+
+// A row without a key still contributes to the digest but cannot be
+// addressed by a key-based replacement.
+type storedDetailIndex struct {
+	byKey      map[string]storedDetailRow
+	hasNullKey bool
 }
 
 // storedDetailRow is one stored detail row: its canonical value per mapping

@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"modernc.org/sqlite"
@@ -201,4 +202,39 @@ func TestCollectionBatchesRespectTheBindLimitAndOneTransaction(t *testing.T) {
 		t.Fatalf("retry with unchanged digest: outcome=%q err=%v", result.Outcome, err)
 	}
 	check("11:1,12:1,13:1,90:2")
+}
+
+// BIGINT PRIMARY KEY, unlike INTEGER PRIMARY KEY, is not the rowid alias
+// in an ordinary SQLite table. Such a table can contain an unaddressable
+// row even when the mapping and the DDL both say "primary key".
+func TestANullStoredDetailKeyRefusesTheEntireReplacement(t *testing.T) {
+	writer, reader := openCollectionDatabase(t)
+	if _, err := writer.Exec(`DROP TABLE enrollments;
+		CREATE TABLE enrollments (enrollment_id BIGINT PRIMARY KEY, course_id INTEGER NOT NULL,
+			student_id INTEGER NOT NULL, status TEXT NOT NULL);
+		INSERT INTO courses VALUES (2, 'French');
+		INSERT INTO enrollments VALUES (NULL, 1, 100, 'unmatched'),
+			(1, 1, 101, 'old'), (2, 2, 102, 'other')`); err != nil {
+		t.Fatal(err)
+	}
+	adapter := newCollection(t, writer)
+	const capability = "school.enrollment.save_all_direct"
+	ctx := t.Context()
+	digest, err := adapter.StoredDigest(ctx, capability, int64(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := adapter.Invoke(ctx, capability, detailInput("stale", nil)); err != nil || stale.Outcome != "conflict" {
+		t.Fatalf("stale digest: outcome=%q err=%v", stale.Outcome, err)
+	}
+	result, err := adapter.Invoke(ctx, capability, detailInput(digest, nil))
+	if err == nil || !strings.Contains(err.Error(), "null primary key") || result.Outcome == "saved" {
+		t.Fatalf("empty replacement: outcome=%q err=%v, want null primary key refusal", result.Outcome, err)
+	}
+	var got string
+	err = reader.QueryRow(`SELECT group_concat(coalesce(enrollment_id, 'null') || ':' || course_id || ':' || student_id || ':' || status, ',')
+		FROM (SELECT enrollment_id, course_id, student_id, status FROM enrollments ORDER BY enrollment_id)`).Scan(&got)
+	if err != nil || got != "null:1:100:unmatched,1:1:101:old,2:2:102:other" {
+		t.Fatalf("refusal changed the stored rows: %q err=%v", got, err)
+	}
 }
