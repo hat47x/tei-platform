@@ -91,6 +91,14 @@ func TestOwnerSummaryCoversEveryDecision(t *testing.T) {
 	if !strings.Contains(text, "plan/NOW.md") {
 		t.Fatalf("summary does not connect the NOW steps")
 	}
+	if !strings.Contains(text, "## 判断前確認（1コマンドずつ") {
+		t.Fatalf("summary has no pre-decision confirmation section")
+	}
+	for _, command := range []string{"tei commands", "tei validate -workspace", "tei dsl -file"} {
+		if !strings.Contains(text, command) {
+			t.Fatalf("summary pre-decision section misses %q", command)
+		}
+	}
 	rowPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \|`)
 	seen := map[string]bool{}
 	for _, m := range rowPattern.FindAllStringSubmatch(text, -1) {

@@ -35,6 +35,22 @@
 2. 意味受理・実DB・対外公開を伴う場合は、[ADR-0035](../../plan/adr/0035-autonomy-levels-and-verification-packets.md)に従う。
 3. 判断を`plan/NOW.md`の到達点（初回利用者の5ステップ）との関係で記録する。
 
+
+## 判断前確認（1コマンドずつ、2026-12-15実測済み）
+
+判断の前に、対象を実物で確認できる。すべてread-only（受理・掲載・運搬は変えない）。
+
+| 判断 | コマンド | 期待 |
+| --- | --- | --- |
+| D1 | `tei commands` | 出力に`dsl`が無い |
+| D2 | `tei validate -workspace <dir>`（`.dsl`だけを置いたWorkspace） | `WORKSPACE_DECLARES_NO_MODEL_ELEMENTS`警告・exit 0（読まない） |
+| D3 | `tei dsl -file fixtures/concepts.demo.dsl -project` | 印字に`per`が残る。製品再読では`ScopeRelation`空・`E_RULE_SCOPE` |
+| D4 | `tei dsl -file fixtures/data-table-columns.tei.md -project-native` | description/display/requiredが投影。列外`value`は`unknown column`で拒否 |
+| D5 | `tei dsl -file fixtures/sales.partial.dsl -check-projectability` | `E_PRODUCT_RULE_ROW_FLAG`・exit 1 |
+| D6 | `tei dsl -file fixtures/aggregates.demo.dsl -check-projectability` | `E_PRODUCT_NAMESPACE`・exit 1 |
+| D7 | `tei dsl -file fixtures/sales.demo.dsl -script <:checkを含むscript>` | 正しい表は`ok 3 checks`、反転表は`mismatch …` |
+
+詳細と出力全文は[実行記録](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md)の§2.26・§2.32・§2.33にある。
 ## `plan/NOW.md` の到達点との対応（判断の優先順位づけ用）
 
 NOWの5ステップに対し、各判断がどこで効くかを1行で示す。
