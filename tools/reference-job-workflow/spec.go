@@ -203,6 +203,16 @@ type EKIStep struct {
 	MemoryBytes int64             `json:"memoryBytes,omitempty"`
 	OutputMax   int64             `json:"outputBytesMax,omitempty"`
 	NetworkMax  int64             `json:"networkBytesMax,omitempty"`
+	// Observe asks the runner to poll the admitted Task's public status and
+	// its result route after submission. Observation is not acceptance: the
+	// step stays "delegated" even when a terminal status is seen.
+	Observe *EKIObserveSpec `json:"observe,omitempty"`
+}
+
+// EKIObserveSpec bounds the status polling that follows an admission.
+type EKIObserveSpec struct {
+	Timeout  string `json:"timeout,omitempty"`
+	Interval string `json:"interval,omitempty"`
 }
 
 // Limits bounds a run. The values are advisory unless the runner enforces
@@ -445,6 +455,18 @@ func (s *Step) validate() error {
 		}
 		if len(missing) > 0 {
 			return fmt.Errorf("step %q eki.resources must declare every limit the contract requires; missing: %s (this runner does not invent a resource budget)", s.ID, strings.Join(missing, ", "))
+		}
+		if s.EKI.Observe != nil {
+			if s.EKI.Observe.Timeout != "" {
+				if parsed, err := time.ParseDuration(s.EKI.Observe.Timeout); err != nil || parsed <= 0 {
+					return fmt.Errorf("step %q eki.observe.timeout %q is not a positive duration", s.ID, s.EKI.Observe.Timeout)
+				}
+			}
+			if s.EKI.Observe.Interval != "" {
+				if parsed, err := time.ParseDuration(s.EKI.Observe.Interval); err != nil || parsed <= 0 {
+					return fmt.Errorf("step %q eki.observe.interval %q is not a positive duration", s.ID, s.EKI.Observe.Interval)
+				}
+			}
 		}
 	default:
 		return fmt.Errorf("step %q has kind %q, want %q, %q or %q", s.ID, s.Kind, KindETL, KindCommand, KindTEI)

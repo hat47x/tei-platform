@@ -21,6 +21,7 @@
 | 要求と検証根拠のつながり | [上位の受け入れシナリオとの追跡関係](../plan/UPSTREAM_ACCEPTANCE_SCENARIO_TRACEABILITY.md) | [TEIの計画](../plan/README.md) |
 | 宣言をどこに書くか（構文の参照） | [構文の参照](syntax-reference.md) | [はじめてTEIを読む方へ](for-readers.md) |
 | 現在どこまで動くか | [現在の実装状況](status.md) | [TEIの計画](../plan/README.md) |
+| 構成・依存関係・実装規約・検証条件を宣言して検査する | [AELによる構成の宣言と検査](ael.md) | [全体構成](architecture.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |

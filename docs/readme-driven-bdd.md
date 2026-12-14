@@ -1,6 +1,6 @@
 # README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
 
-状態：提案し、`tools/readme-bdd` と二つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+状態：提案し、`tools/readme-bdd` と三つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
 
 ## 1. 目的
 
@@ -61,12 +61,14 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 | 欄 | 意味 |
 | --- | --- |
 | `exitCode` | 終了コードの完全一致。`exitNonZero: true` とは排他 |
-| `exitNonZero` | 0以外であること。失敗を成功と読まない負例に使う |
-| `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。**列挙していない欄は契約に含めない** |
+| `exitNonZero` | 正常に終了して正の終了コードを返すこと。終了コードを得られない異常終了はERRORとする |
+| `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。**列挙していない欄は契約に含めない**。数値は十進数として正確に比較する |
 | `stdoutContains` / `stdoutNotContains` | 文字列の存在・不在。否定形は `stdoutNotContains` で書く |
 | `stdoutEndsWith` | 末尾の空白を除いた文字列の末尾一致 |
 | `stdoutEmpty` | stdoutが空であること。「成功を意味する語を出していない」を直接固定する |
 | `stderrContains` | stderrの文字列存在 |
+
+`stdoutJSONSubset` のJSON数値は、期待と実測を浮動小数点へ丸めず、正確な十進数の値として比較する。`1`、`1.000`、`1e0` は同値だが、数値の `1` と文字列の `"1"` は異なる。正確に変換できない場合は不一致とする。配列の要素数と順序も照合する。
 
 少なくとも一つの出力期待（`stdoutJSONSubset`・`stdoutContains`・`stdoutNotContains`・`stdoutEndsWith`・`stdoutEmpty`・`stderrContains`）を必須にし、終了コードだけの例を拒否する。`exitCode` か `exitNonZero` のどちらかも必須にする。
 
@@ -76,9 +78,9 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 
 1. **読み取り専用。** READMEを書き換えない。期待を実測から更新するフラグを持たない。
 2. **fail-closed。** READMEが読めない、節が無い、例が0件、JSONが壊れている、`caseId`が重複、制約IDが表に無い、制約に例が無い、`cwd`がリポジトリ外、実行ファイルが許可外、期待が空、のいずれでも終了コード1で止まる。
-3. **登録制。** `tei-readme-bdd` のフェンスは、節の外にあっても拒否する。節の中の全ブロックを数え、一つでも解析できなければ失敗する。節を持つREADMEは試験の登録一覧へ載せ、登録から漏れた節をCIが検出する。
+3. **自動探索と回帰下限。** `-discover` はリポジトリ内で節を持つREADMEを探し、全件を検査する。節を持つREADMEが0件なら失敗し、節の解析に失敗したREADMEも失敗にする。`tei-readme-bdd` のフェンスは節の外にあっても拒否し、節の中の全ブロックを数える。新しいREADMEの節は登録一覧なしでCIに拾われる。
 4. **独立Expectedの可視化。** 結果はREADMEの節のSHA-256と各ブロックの開始行を含む。期待を変えたことは差分として見える。
-5. **実測の記録。** 終了コード、stdout/stderrのSHA-256と末尾、期待と実測の差分を返す。実装の出力を期待へ書き戻さない。
+5. **実測の記録。** 終了コード、stdout/stderrの保持範囲（各stream先頭4 MiB）のSHA-256・バイト数・末尾、期待と実測の差分を返す。上限を超えた出力はFAILとし、保持範囲を全出力の証拠としない。実装の出力を期待へ書き戻さない。
 6. **権限を主張しない。** PASSは、その版・その環境で観測した範囲の一致だけを言う。意味受理、配備、認可、実DBの副作用、読取範囲の完全性を意味しない。
 
 ## 5. 生成AIが自律開発に使う循環
@@ -86,7 +88,8 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 ```text
 READMEの制約と例を読む
         ↓
-tools/readme-bdd -readme <README> -json
+tools/readme-bdd -readme <README> -json   # 一つを指定
+tools/readme-bdd -discover -json          # 節を持つ全READMEを自動で
         ↓
 FAILの制約ID・例・期待・実測差分を受け取る
         ↓
@@ -103,16 +106,18 @@ PASS（ただし意味受理・権限は別）
 
 - [`README.md`](../README.md#振る舞い仕様readme駆動bdd)：製品の入口である `tei validate` が、成功時だけ `ok` を出し、読めないWorkspaceを成功と読まないこと。
 - [`tools/reference-hash-id/README.md`](../tools/reference-hash-id/README.md#振る舞い仕様readme駆動bdd)：同じ入力から同じIDを返し、呼出し側の固定値が違えば拒否し、結果が保存・権限でないこと。
+- [`tools/reference-planning-cpm/README.md`](../tools/reference-planning-cpm/README.md#振る舞い仕様readme駆動bdd)：計画の日程が手計算の独立Expectedと一致したときだけ `computed` を出し、循環を `rejected` として名指し、完了欄を0で埋めないこと。
 
-どちらもデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。
+いずれもデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。
 
 ## 7. 限界と未達
 
 - `stdoutJSONSubset` は列挙した欄の一致だけを言う。列挙していない欄の意味は契約ではない。完全一致が必要な場合は、例ごとに全欄を列挙する。
 - サブプロセスの副作用、ファイル書込み、DB更新、ネットワーク呼出しの不在は検査しない。コマンドが何をするかは、そのコマンド自身の受入が担う。
-- タイムアウトはプロセスの終了を待つ。子プロセスが残る場合の完全な後始末は保証しない。
+- タイムアウトはERRORとする。コマンドの終了・期限到達後に子孫が出力パイプを保持する場合、待機を1秒に制限し、ErrWaitDelayはERRORとする。ただし非ゼロ終了でExitErrorが優先される場合は全出力の取得を保証しない。プロセスツリー全体の停止や副作用の取消しも保証しない。
 - WindowsとLinuxで同じargvが同じ意味になることは、例ごとに確かめる。シェルを介さないため、引用符の解釈差は持ち込まないが、パス区切りと実行ファイル名の差は残る。
-- READMEの節を弱める変更（例の削除、期待の緩和）は、このツールだけでは防げない。レビューと、`caseId`・制約IDの登録制で検出する。
+- READMEの節を弱める変更（例の削除、期待の緩和）は、このツールだけでは防げない。既存例の名指し回帰下限と、制約・期待の変更レビューで検出する。新しい適用先を実行するための登録は不要である。
+- `-discover` は `.git`・`node_modules`・`.scratch`・`.tmp`・`.local` を探索しない。探索対象はリポジトリ内の通常ファイルのMarkdownに限り、Markdownのシンボリックリンクなどは拒否する。ディレクトリのリンクは辿らない。ローカル探索は未追跡ファイルも含むため、信頼済みの作業ツリーでのみ実行する。CIは信頼するcheckoutを対象とする。ファイル種別の検査はコマンドの隔離や同時変更の防止ではない。既存3適用先の8例は回帰下限として名指しし、新しい適用先の実行登録には使わない。
 
 ## 8. 関連
 

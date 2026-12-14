@@ -15,9 +15,10 @@ import (
 // The Expected values are written here from the example's authored mark and
 // record, before the CLI is run:
 //
-//   - `exception_granted` is derived from seven rules, in the order the mark
+//   - `exception_granted` is derived from eight rules, in the order the mark
 //     writes them (approved_on_is_stated, approved_by_is_stated,
-//     requester_differs_from_approver, approved_not_after_valid_from,
+//     requested_by_is_stated, requester_differs_from_approver,
+//     approved_not_after_valid_from,
 //     approved_not_after_evaluated_on, revocation_not_before_approval,
 //     evaluated_before_revocation).
 //   - `exception_in_period` is derived from two rules (valid_from_not_after_
@@ -35,6 +36,7 @@ var (
 	derivedGrantedRules = []string{
 		"governance.exception.approved_on_is_stated",
 		"governance.exception.approved_by_is_stated",
+		"governance.exception.requested_by_is_stated",
 		"governance.exception.requester_differs_from_approver",
 		"governance.exception.approved_not_after_valid_from",
 		"governance.exception.approved_not_after_evaluated_on",

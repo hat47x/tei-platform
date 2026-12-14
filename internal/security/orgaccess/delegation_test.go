@@ -75,6 +75,30 @@ func TestGrantDelegationInvariants(t *testing.T) {
 		t.Fatalf("DG-07: got %v", err)
 	}
 
+	// DG-07b: a future delegation that overlaps the new period still closes a
+	// cycle, even though it is not active at asOf.
+	future := delegationAt("del-07c", "p1", "p2")
+	future.From = testTime.Add(24 * time.Hour)
+	future.To = testTime.Add(48 * time.Hour)
+	newDelegation := delegationAt("del-07d", "p2", "p1")
+	newDelegation.From = testTime
+	newDelegation.To = testTime.Add(72 * time.Hour)
+	if _, err := GrantDelegation([]Delegation{future}, grantRequest(newDelegation), testTime); !errors.Is(err, ErrDelegationCycle) {
+		t.Fatalf("DG-07b: got %v", err)
+	}
+
+	// DG-07c: a future delegation that does not overlap the new period does
+	// not close a cycle.
+	disjoint := delegationAt("del-07e", "p1", "p2")
+	disjoint.From = testTime.Add(96 * time.Hour)
+	disjoint.To = testTime.Add(120 * time.Hour)
+	nonOverlapping := delegationAt("del-07f", "p2", "p1")
+	nonOverlapping.From = testTime
+	nonOverlapping.To = testTime.Add(72 * time.Hour)
+	if _, err := GrantDelegation([]Delegation{disjoint}, grantRequest(nonOverlapping), testTime); errors.Is(err, ErrDelegationCycle) {
+		t.Fatalf("DG-07c: false cycle for disjoint periods: %v", err)
+	}
+
 	// DG-08: three-node cycle.
 	existing = []Delegation{
 		delegationAt("del-08a", "p1", "p2"),

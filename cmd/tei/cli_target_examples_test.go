@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tei/internal/targetgen"
+	"tei/internal/workspace"
 )
 
 // exampleWorkspace writes a Workspace whose own example table states records
@@ -51,7 +54,8 @@ const exampleRowsMismatch = "# 在庫の例\n\n" +
 // generation is published only when every asked row agrees.
 func TestTargetVerifyExamplesPassesAndPublishes(t *testing.T) {
 	workspaceRoot := exampleWorkspace(t, exampleRowsPass)
-	outDir := filepath.Join(t.TempDir(), "app")
+	// The build directory beside -out must not change the managed revision.
+	outDir := filepath.Join(workspaceRoot, "semantic", "app")
 	code, envelope := runTarget(t,
 		"-workspace", workspaceRoot,
 		"-out", outDir,
@@ -115,8 +119,8 @@ func TestTargetVerifyExamplesRefusesAMismatch(t *testing.T) {
 	if report.Cases[0].Answers[0].Expected != "not-satisfied" || report.Cases[0].Answers[0].Actual != "satisfied" {
 		t.Fatalf("the mismatch does not name both answers: %+v", report.Cases[0].Answers[0])
 	}
-	if envelope.Result.Boundary != targetExamplesFailedBoundary {
-		t.Fatalf("boundary=%q", envelope.Result.Boundary)
+	if report.Boundary != targetExamplesFailedBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("boundaries: result=%q examples=%q", envelope.Result.Boundary, report.Boundary)
 	}
 	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
 		t.Fatalf("a failed example verification published a generation: %v", err)
@@ -169,5 +173,61 @@ func TestTargetHelpNamesTheVerifyExamplesFlag(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "-verify-examples") {
 		t.Fatalf("the help does not name -verify-examples:\n%s", out.String())
+	}
+}
+
+func TestTargetExampleInputsMatchTheGeneration(t *testing.T) {
+	app, err := targetgen.Generate(targetgen.Options{Root: exampleWorkspace(t, exampleRowsPass)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTargetExampleInputs(t.TempDir(), workspace.Result{}, app); err == nil || !strings.Contains(err.Error(), "cannot confirm") {
+		t.Fatalf("missing observation was not refused separately: %v", err)
+	}
+	// Compare independent loads, with no edits during generation or a build.
+	for _, tc := range []struct {
+		name      string
+		wantMatch bool
+	}{
+		{"same inputs", true},
+		{"manifest only", false},
+		{"example only", false},
+		{"selected Rule only", false},
+		{"unparsed managed file", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := exampleWorkspace(t, exampleRowsPass)
+			candidate := app
+			switch tc.name {
+			case "manifest only":
+				path := filepath.Join(root, "tei.workspace.yaml")
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, append(raw, "# note\n"...), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "example only":
+				if err := os.WriteFile(filepath.Join(root, "semantic", "stock", "b-examples.tei.md"),
+					[]byte(strings.Replace(exampleRowsPass, "4 | satisfied", "4 | not-satisfied", 1)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "selected Rule only":
+				candidate.Rules = []targetgen.Rule{{ID: "stock.shelf.items.code_unique"}}
+			case "unparsed managed file":
+				if err := os.WriteFile(filepath.Join(root, "semantic", "note.txt"), []byte("note"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loaded, err := workspace.Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = checkTargetExampleInputs(root, loaded, candidate)
+			if (err == nil) != tc.wantMatch || err != nil && !strings.Contains(err.Error(), "differ from the generation") {
+				t.Fatalf("match=%t, error=%v", tc.wantMatch, err)
+			}
+		})
 	}
 }

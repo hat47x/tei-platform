@@ -19,7 +19,7 @@
 - 索引の自動生成・自動更新（v0 では読取り専用の投影だけを持つ）
 - Studio／Web 画面への表示
 
-**現在の状態**: 形式・読取り・投影・CLI 登録・回帰試験の一部をこのブランチで実装しました。PR 統合、全体 CI、実案件の大規模作業領域での観測は未実施です。実装済みと検証済みを混同しないため、§11 に実行した検査と未実施を分けて記録します。
+**現在の状態**: 形式・読取り・投影・CLI 登録・回帰試験の一部をこのブランチで実装しました。PR 統合、全体 CI、実案件の大規模作業領域での観測は未実施です。実装済みと検証済みを混同しないため、§10 に実行した検査と未実施を分けて記録します。
 
 ## 2. なぜ必要か
 
@@ -205,14 +205,19 @@ Source Index から、ファイルの所有フィーチャと、参照先の意�
 
 ```text
 tei project-index -workspace <root>
+tei project-index -workspace <root> -trace <feature-id>
 ```
 
 - 読み取り専用。索引を書かない、Source を変えない、権限を与えない。
 - `-world` と位置引数は拒否する。
 - `-format json`（既定）は封筒、`-format text` は §8 の読み順を端末向けに書く。テキストも同じ Load・同じ Source Index・同じ `projectindex.Build` の投影であり、第二の計算ではない。
+- `-trace <feature-id>` は、同じ `Index` から一つの単位の経路を返す。`feature`、根からの `path`、`children`、`incoming`／`outgoing`、`readingOrder`（`startHere` での1始まり。含まれない場合はJSONで省略し `inStartHere:false`）、経路上の `findings` と索引全体のエラー を含む。未知の ID は空の木ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返す。
 - `-json` は既存の封筒コマンドと同じ綴りとして受け、`-format json` と同じ結果を返す。
-- 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。
-- `result.mode` は `indexed` または `unindexed`。
+- `incoming` は宛先が選択したフィーチャIDで `kind: feature` の既存辺だけを返す。所有するSubjectの全利用者一覧ではない。`outgoing` は選択したフィーチャを始点とする既存辺を返す。
+- `-format markdown` は、README に差し込める独立節を `<!-- project-index:start -->` と `<!-- project-index:end -->` で囲んで返す。リンクは作業領域ルート基準。README-BDD の BDD 節とは別の見出しであり、同ファイルに併存させる。README-BDD 実装（#8817）との結合試験は未実施。
+- `-recorded <map.json>` は、`tei project-index` が書いた封筒または `result` を読み、現在の投影と比べる。`status` は `current` か `stale`、差分は `workspace-identity-moved`・`feature-*`・`entry-*`・`requires-changed`・`source-*`。`status: stale` も終了コード0で、現在性の差をプロセスの失敗と混ぜない。地図はパスを持ちバイト指紋を持たないため、同一パスの内容変更は `unchecked` に残し、バイトの現在性は `tei source-status` が担当する。
+- 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。`-trace` の `mode` は `trace`。
+- 全体投影の `result.mode` は `indexed` または `unindexed`。一単位投影では封筒の `mode` が `trace` となり、`result.mode` は持たない。
 - `result.features` は索引のファイル順。各要素は `id`、`title`、`summary`、`file`、`dir`、`parent`、`parentSource`、`depth`、`entries`、`requires`、`files`、`children`。
 - `result.references` は依存辺の一覧。`kind` は `feature` または `subject`。`declared: false, observed: true` は、`requires` に無いがこの Load で観測した単位依存であり、警告と対で載る。
 - `result.findings` は `code`、`severity`、`message`、`path`、任意の `range`。エラーを先に、パスと位置で安定に並べる。
@@ -223,6 +228,7 @@ tei project-index -workspace <root>
 終了コード:
 
 - `0` — 投影できた。`unindexed` も 0。警告だけの `indexed` も 0。
+- `1` — `-trace` が指す feature ID が地図に無い。
 - `2` — 引数違反、または作業領域の Load 失敗・Source Index 構築失敗。
 
 `findings` にエラーがある場合も投影自体は返します。木を見て直せるようにするためです。エラーの有無で終了コードを変えるのは、呼び出し側の契約を別に決める必要があります（v0 では `ok: true` のまま）。
@@ -239,17 +245,33 @@ tei project-index -workspace <root>
 | CLI | `cmd/tei` の `TestProjectIndex*`、`TestDiscoverySchemaVersionsMatchActualResponses`、コマンド宣言と実行の契約試験。 |
 | 常設の例 | `testdata/project-index/` の `single-file`（未索引）、`one-feature`（一枚）、`nested`（親子と観測参照）。CLI 試験が `nested` の `startHere` と `references` を固定する。 |
 | 端末向けの入口 | `-format text`。`startHere`、参照、指摘、被覆を同じ投影から書く。 |
+| 一単位の追跡 | `internal/projectindex` の `TraceFeature` 試験（経路・子・読み順・未知ID）。`cmd/tei` の `TestProjectIndexTrace*` が `nested` の `sales` 経路、design の子、text 表示、未知IDの終了コード1、非canonical IDの終了コード2、常設例の経路を固定する。 |
+| 段階的な例 | `examples/project-index/` の `single-file`（未索引）、`one-feature`（一枚）、`nested`（親子と観測参照）を並べ、初見者が差分を読める。`cmd/tei` の試験が常設例の `sales` 経路を固定する。 |
+| README 向けの節 | `-format markdown`。マーカー、固定見出し、workspace 相対リンクを `TestProjectIndexMarkdown*` が固定する。 |
+| 記録との照合 | `-recorded`。`TestProjectIndexRecorded*` と `TestCompareProjectIndexes*` が current、feature-added、feature-moved、entry-modified、source-added、foreign snapshot、unchecked を固定する。 |
 | 死宣言ラチェット | `tools/reference-declared-mechanism-wiring` の基準を `internal/syntax: 61→62` に更新した。新しい `ParseFeatureIndexTable` は `loadAuthoringMarkdown` から呼ばれるが、その呼出元は authoring Provider の関数値であり、解析器は関数値をたどらない。これは配線済みの宣言を「死」と数える偽陽性であり、基準更新は判断の記録であって未使用の主張ではない。 |
+
+実測（2026-12-15、Windows、`go build` した単一バイナリ、生成した 100 フィーチャ・深さ10の作業領域＝`index.tei.md` 100枚、他ファイルなし）:
+
+- JSON: 3回で 2329 ms（初回、プロセス起動とディスクキャッシュを含む）、405 ms、542 ms。出力 81,643 バイト。
+- text: 437 ms、16,486 バイト。markdown: 434 ms、13,235 バイト。
+- 生成器は使い捨ての `.scratch` スクリプトで、作業領域はリポジトリへ加えていない。したがって再現には同形の生成が必要であり、この数値は製品の性能保証ではない。大規模作業領域でのメモリ・最大深さ・I/O の限界は未測定。
 
 未実施（この文書を書いた時点）:
 
-- PR の CI（`go test ./...`、`repository-plan-check`、`repository-architecture-check` を含む）
-- 実案件規模の作業領域での実行時間・メモリ・出力サイズの測定
-- 既存作業領域の索引化移行
-- `-trace <feature-id>` による一単位の参照追跡
-- Studio／Web への表示
+- このブランチの PR CI（`repository-health` を含む）。
+- README-BDD (#8817) の実装との結合試験。
+- 既存作業領域の索引化移行と、索引の更新（移動・改名・追加の追随）を提案として返すこと。
+- 100フィーチャを超える作業領域のメモリ・最大深さ・I/O の限界測定。
+- Studio／Web への表示。
 
-## 11. 未決事項と次の段階
+## 11. 隣接テーマとの接点
+
+- **README-BDD (#8817)** — README の BDD 節を探索・検査する。`-format markdown` は `## 設計資産の読み順` という別の見出しをマーカーで囲んで返すため、同じ README に併存できる設計とする。ただし #8817 は未統合であり、生成節を BDD 節として読ませないことの結合試験はこのブランチでは行っていない。`project-index` 側は BDD ケースの生成・検査を担当しない。
+- **source-index currentness** — バイトの現在性は `tei source-status` が持つ。`project-index -recorded` はフィーチャ地図のパス・entry・requires・所有の差だけを比較し、同一パスの内容変更は `unchecked` に残す。`source-status` の `workspace-identity-moved`・`source-added`・`source-removed` の語を再利用し、feature / entry / requires の語だけを足す。
+- **AEL (#8805)** — AEL はリポジトリの構成分界・依存方向・規約・検証条件を宣言して検査する。`project-index` のフィーチャは作業領域の設計単位であり、AEL の `components`（リポジトリのパス区分）とは別の識別子体系である。v0 では相互参照を実装せず、AEL の検査が `index.tei.md` を意味の正本として読むことも、`project-index` が AEL の component ID を feature ID として解釈することもしない。将来の接点は、設計単位とリポジトリ区分の対応を明示的な別の宣言にした場合だけ検討する。
+
+## 12. 未決事項と次の段階
 
 1. **意味 ID とフィーチャ ID の名前空間** — v0 は同名時にフィーチャ優先と警告で回避する。長期的には接頭辞か別の識別子体系を決める必要がある。
 2. **複数ソースルートの索引** — v0 は `semantic` だけ。`applications`・`databases` を同じ規約で索引化するには、各ルートの authoring 言語束縛を先に決める。
@@ -258,4 +280,8 @@ tei project-index -workspace <root>
 5. **`startHere` の人向け表示** — JSON の pre-order を、Markdown の目次や CLI の text へ投影する。散文との対応を壊さない形が要る。
 6. **索引の意味的正しさ** — `summary` が単位の実際の境界と合っているかは機械では判定できない。Owner の確認と、Source Index の被覆を別の証拠として扱う。
 
-次の最小段階は、`-trace <feature-id>` を足すこと、`examples` に S0→S1→S2 の三つを並べて初見者が差分を読めるようにすること、索引の更新（移動・改名・追加の追随）を提案として返すことです。`-format text` と `testdata/project-index` の常設 fixture は初版に含めました。いずれも新しい意味正本や第二の索引を作りません。
+次の最小段階は、索引の更新（移動・改名・追加の追随）を提案として返すこと、README-BDD (#8817) との結合試験、100フィーチャ超の限界測定です。`-format text`、`-trace <feature-id>`、`testdata/project-index` と `examples/project-index` の段階的な例、`-format markdown`、`-recorded` は実装に含めました。いずれも新しい意味正本や第二の索引を作りません。
+
+### Trace の静的到達性検査
+
+`cmd/tei/project_index_trace.go` は `projectindex.Build` の戻り値を `index` に束縛し、`index.TraceFeature(id)` を実際に呼ぶ。既存の declared-mechanism-wiring 検査はレシーバーの型を追跡しないため、この別パッケージのメソッド呼出しを到達として数えない（run 49331678497）。その観測限界として `internal/projectindex` の基準を 1 とする。CLI の Trace 回帰試験は維持し、未使用宣言を追加で許容する判断ではない。

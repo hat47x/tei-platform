@@ -440,8 +440,55 @@ func (e *runExecution) executeEKIStep(ctx context.Context, step Step) stepOutcom
 		"eki-request-fingerprint:" + submission.RequestFingerprint,
 		"acceptance-is-not-execution:true",
 	}
-	outcome.status = StepDelegated
 	outcome.detail = fmt.Sprintf("EKI accepted Task %s (status %s); acceptance is not execution", submission.TaskID, submission.Status)
+	if step.EKI.Observe != nil {
+		timeout := parsedDurationOrDefault(step.EKI.Observe.Timeout, 30*time.Second)
+		interval := parsedDurationOrDefault(step.EKI.Observe.Interval, time.Second)
+		observation, observationErr := ObserveEKITask(ctx, controlURL, token, submission.TaskID, timeout, interval)
+		observationPath := filepath.Join(stepDir, "eki-observation.json")
+		if writeErr := writeJSON(observationPath, observation); writeErr != nil {
+			outcome.diagnostics = append(outcome.diagnostics, "eki-observation-record-failed:"+writeErr.Error())
+		} else if observationRecord, observeOutputErr := observeOutput("eki-observation", observationPath); observeOutputErr == nil {
+			outcome.outputs = append(outcome.outputs, observationRecord)
+		}
+		outcome.diagnostics = append(outcome.diagnostics,
+			"eki-observation-poll-count:"+fmt.Sprint(observation.PollCount),
+			"eki-observation-state:"+observation.Status.State,
+			"eki-observation-terminal-code:"+observation.Status.TerminalCode,
+			"eki-observation-result-http:"+fmt.Sprint(observation.Result.HTTPStatus),
+			"eki-observation-result-code:"+observation.Result.ProblemCode,
+			"eki-observation-external-effect:"+observation.ExternalEffect,
+			"eki-observation-retry-policy:"+observation.RetryPolicy,
+			"eki-observation-promoted-to-execution:false",
+		)
+		if observationErr != nil {
+			outcome.diagnostics = append(outcome.diagnostics, "eki-observation-error:"+observationErr.Error())
+		}
+		outcome.detail = fmt.Sprintf("EKI accepted Task %s (status %s); observation: state=%s terminal=%s result=%s; acceptance is not execution",
+			submission.TaskID, submission.Status, observation.Status.State, observation.Status.TerminalCode, describeEKIResult(observation.Result))
+	}
+	outcome.status = StepDelegated
 	outcome.effectState = "accepted"
 	return outcome
+}
+
+func parsedDurationOrDefault(text string, fallback time.Duration) time.Duration {
+	if text == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(text)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func describeEKIResult(result EKITaskResultObservation) string {
+	if result.Available {
+		return "accepted-result-observed"
+	}
+	if result.ProblemCode != "" {
+		return result.ProblemCode
+	}
+	return fmt.Sprintf("http-%d", result.HTTPStatus)
 }

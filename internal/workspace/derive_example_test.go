@@ -3,6 +3,8 @@ package workspace
 import (
 	"path/filepath"
 	"testing"
+
+	"tei/internal/core"
 )
 
 // TestDeriveInputsAgainstTheRegulationExample checks the shipped example: its
@@ -117,6 +119,78 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 			}
 			if got := values["exception_granted"]; got != tc.want {
 				t.Fatalf("exception_granted = %q, want %q (%+v)", got, tc.want, derived)
+			}
+		})
+	}
+	// Missing participant and unread participant have different meanings.
+	for _, tc := range []struct {
+		name, want string
+		unread     bool
+	}{
+		{"no-requester", "false", false},
+		{"unread-requester", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := Record{
+				"governance.exception.revoked_on":   "",
+				"governance.exception.approved_on":  "2026-03-15",
+				"governance.exception.approved_by":  "suzuki",
+				"governance.exception.valid_from":   "2026-04-01",
+				"governance.exception.evaluated_on": "2026-05-01",
+			}
+			if !tc.unread {
+				record["governance.exception.requested_by"] = ""
+			}
+			values, derived, err := DeriveInputs(loaded, table, record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := values["exception_granted"]; got != tc.want {
+				t.Fatalf("exception_granted = %q, want %q (%+v)", got, tc.want, derived)
+			}
+		})
+	}
+
+	// The period fact is independent of granted. A known false boundary
+	// refutes the conjunction even when the other boundary is absent or unread.
+	for _, tc := range []struct {
+		name, from, to, asOf, want string
+		unread                     string
+	}{
+		{"period-inside", "2026-04-01", "2026-06-30", "2026-05-01", "true", ""},
+		{"period-start", "2026-04-01", "2026-06-30", "2026-04-01", "true", ""},
+		{"period-end", "2026-04-01", "2026-06-30", "2026-06-30", "true", ""},
+		{"period-before-known-start", "2026-04-01", "", "2026-03-31", "false", ""},
+		{"period-after-known-end", "", "2026-06-30", "2026-07-01", "false", ""},
+		{"period-missing-end", "2026-04-01", "", "2026-04-01", "", ""},
+		{"period-missing-start", "", "2026-06-30", "2026-06-30", "", ""},
+		{"period-both-missing", "", "", "2026-05-01", "", ""},
+		{"period-missing-evaluation", "2026-04-01", "2026-06-30", "", "", ""},
+		{"period-before-start-unread-end", "2026-04-01", "", "2026-03-31", "false", "valid_to"},
+		{"period-after-end-unread-start", "", "2026-06-30", "2026-07-01", "false", "valid_from"},
+		{"period-unread-end", "2026-04-01", "", "2026-04-01", "", "valid_to"},
+		{"period-unread-start", "", "2026-06-30", "2026-06-30", "", "valid_from"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := Record{
+				"governance.exception.approved_on":  "2026-03-15",
+				"governance.exception.approved_by":  "suzuki",
+				"governance.exception.requested_by": "sato",
+				"governance.exception.revoked_on":   "",
+				"governance.exception.valid_from":   tc.from,
+				"governance.exception.valid_to":     tc.to,
+				"governance.exception.evaluated_on": tc.asOf,
+			}
+			if tc.unread != "" {
+				delete(record, core.CanonicalID("governance.exception."+tc.unread))
+			}
+			values, derived, err := DeriveInputs(loaded, table, record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, present := values["exception_in_period"]
+			if got != tc.want || present != (tc.want != "") {
+				t.Fatalf("period = %q present=%v, want %q (%+v)", got, present, tc.want, derived)
 			}
 		})
 	}

@@ -35,6 +35,37 @@
 | [`tools/reference-offline-storage`](../reference-offline-storage/README.md) | 端末の保存領域。端末ごとに別の領域を開き、`single-user`の排他で同じ領域を二つの端末が使えないようにする | 同期と競合解決はこの資産の保証の外で、このサンプルで作った。書込みが`O_TRUNC`で原子的でないこと、端末が異常終了したときの排他ファイルの残留は、そのまま残る |
 | 工程5の世代交換の資産([`composition-kernel`](../../reference/composition-kernel/README.md)、[`reference-composition-process-bridge`](../reference-composition-process-bridge/README.md)) | 使わない | 工程5の「世代つきの見積の実現」を受け取る経路が`main`にない(工程の間の受け渡しは未接続)。世代は、このサンプルが構築した成果物のSHA-256と、実現が受け付ける運搬の識別で区別する |
 
+## 組織権限との接続
+
+`orgaccess_binding.go` は、このサンプルの承認ケース・規程・代理を、`internal/security/orgaccess` の
+Person/役割/Datasetへ写す参照Adapterである。**第二の承認EngineやGrantは作らない。**
+
+- `ApprovalCaseRecord` は `oapo.approval_case` / `oapo.credit_step` の列名と同じ
+  `case_id`・`quote_digest`・`applicant`・`tenant`・`amount_minor`・`policy_version`・`stage` を持つ。
+- `DelegationRecord` は `oapo.delegation` の現在行（delegator/delegate/role/期間/上限/Case/Tenant）を写す。
+- `OrgAccessBinding` は、principal→Person、policy role→組織role、case→HandlingUnitの
+  **配備が決めた対応**を必須にする。対応が無い場合は拒否ではなく実行エラーにする。
+- `Case` は現在stageのroleを組織roleへ写し、`DecideApproval`へ渡す。
+- `Delegations` はoapoの日付（閉区間の業務日）をorgaccessの閉区間へ写す。principalはPersonではないため、
+  対応表なしに同一視しない。
+- 職務分掌（`Stage.Exclude`）はstage IDの宣言であり、このAdapterでは**未接続**。現在Grant・Effect・
+  承認実行も未接続である。
+
+試験 `TestOrgAccessBindingMapsTheExistingApprovalModel` は `testdata/approval-policy-v1.json` と
+合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。
+
+`orgaccess_binding_db.go` の `CaseDatabase` は、既存の `oapo.approval_case` /
+`oapo.credit_step` / `oapo.policy` / `oapo.delegation` を**読み取り専用**で読み、
+配備固定のmapping schema（`person_principal` / `policy_role` / `case_handling_unit`）から
+`OrgAccessBinding` を組み立てる。`oapo`表は作成せず、Ownerの移行手順に任せる。
+
+試験 `TestCaseDatabaseReadsTheExistingTablesAndMappings` は、使い捨てPostgreSQLに
+最小の`oapo`表とmapping表を作り、caseの`quote_digest`・`tenant`・`amount_minor`・
+`policy_version`・`stage`、policy JSON、delegation行を実際にSELECTする。`binding.Case`→
+`DecideApproval`まで通し、role承認と代理承認（`onBehalfOf`付き）を確認する。
+これは**既存表の最小参照スキーマ**であり、本番の`oapo`制約・Role・履歴の完全性は保証しない。
+`oapo.approval_action`の承認履歴・職務分掌・Effect/Receiptは**NOT RUN**。
+
 ## 要件ごとの作り
 
 ### P-MIX-01 同じ規則を三つの実行先で一致させる

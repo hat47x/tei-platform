@@ -25,12 +25,13 @@ func main() {
 	var readmes stringList
 	flag.Var(&readmes, "readme", "検査するREADME（複数回指定できる。cwdはリポジトリのルートを基準にする）")
 	jsonOut := flag.Bool("json", false, "機械可読な結果をstdoutへ出す")
+	discover := flag.Bool("discover", false, "リポジトリ内で「振る舞い仕様」節を持つREADMEを探して検査する")
 	root := flag.String("root", "", "リポジトリのルート（省略時はgo.modを上へ探す）")
 	defaultTimeoutFlag := flag.Int("default-timeout", defaultTimeout, "timeoutSecondsを省略した例の制限秒数")
 	flag.Parse()
 
-	if len(readmes) == 0 {
-		fmt.Fprintln(os.Stderr, "readme-bdd: -readme を一つ以上指定する")
+	if len(readmes) == 0 && !*discover {
+		fmt.Fprintln(os.Stderr, "readme-bdd: -readme か -discover のどちらかを指定する")
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -48,10 +49,38 @@ func main() {
 		}
 	}
 
-	reports := make([]Report, 0, len(readmes))
-	readmeErrors := make([]readmeError, 0, len(readmes))
+	readmeErrors := make([]readmeError, 0, len(readmes)+1)
 	var failures []string
+	selected := make([]string, 0, len(readmes))
+	seen := map[string]bool{}
+	add := func(path string) {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			abs = path
+		}
+		if seen[abs] {
+			return
+		}
+		seen[abs] = true
+		selected = append(selected, path)
+	}
+	if *discover {
+		discovered, err := discoverReadmes(resolvedRoot)
+		if err != nil {
+			readmeErrors = append(readmeErrors, readmeError{Readme: "(discover)", Error: err.Error()})
+			failures = append(failures, fmt.Sprintf("(discover): %v", err))
+			fmt.Fprintf(os.Stderr, "readme-bdd: discover: %v\n", err)
+		}
+		for _, path := range discovered {
+			add(path)
+		}
+	}
 	for _, readme := range readmes {
+		add(readme)
+	}
+
+	reports := make([]Report, 0, len(selected))
+	for _, readme := range selected {
 		report, err := checkREADME(context.Background(), readme, resolvedRoot, *defaultTimeoutFlag)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", readme, err))
@@ -80,6 +109,12 @@ func main() {
 			summaries = append(summaries, r.Summary)
 		}
 		combined.Summary = mergeSummaries(summaries)
+		if combined.Reports == nil {
+			combined.Reports = []Report{}
+		}
+		if combined.Errors == nil {
+			combined.Errors = []readmeError{}
+		}
 		out, err := json.MarshalIndent(combined, "", "  ")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "readme-bdd: 結果をJSONにできない: %v\n", err)

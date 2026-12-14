@@ -1,3 +1,8 @@
+// Package generation holds the single implementation of execution-generation
+// retention and switching: Binding, Router, Lease and Retired, with the
+// Acquire, Publish, Withdraw, Activate and Drain operations. The host owns the
+// guard an Acquire must present, so a valid Binding is structural evidence and
+// never a permission.
 package generation
 
 import (

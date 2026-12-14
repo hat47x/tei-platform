@@ -154,6 +154,20 @@ if [[ "$docs_only" == false ]]; then
       go run ./tools/repository-module-scope
   fi
   run_step "tei validate -workspace reference/workspace" workspace_valid
+  # AEL is TEI's own architecture contract. It reads the declaration and the
+  # source, and it fails when an import, a package or a named verification
+  # condition contradicts what the repository declared about itself. Running it
+  # here makes that contract part of every health check instead of a document
+  # that only a person remembers to read.
+  run_step "tei ael check -root ." go run ./cmd/tei ael check -root . -format text
+  # The command conditions run repository code, so they are opt-in for the CI
+  # runner that can execute them. A local health check leaves them unrun rather
+  # than claiming a pass; TEI_AEL_VERIFY=1 runs them.
+  if [[ "${TEI_AEL_VERIFY:-}" == "1" ]]; then
+    run_step "tei ael verify -root ." go run ./cmd/tei ael verify -root . -format text
+  else
+    printf 'tei ael verify skipped: set TEI_AEL_VERIFY=1 to run the declaration\x27s command conditions\n' >&2
+  fi
 else
   # --docs-only: the plan/documentation checks. They read plan/ and docs/ rather
   # than Go packages, so a plan/docs-only change can break these while leaving

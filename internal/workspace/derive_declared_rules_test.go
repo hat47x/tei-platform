@@ -19,7 +19,7 @@ import (
 // declared.
 //
 // The Expected is written from the example's authored mark: exception_granted
-// declares seven rules in a stated order, and an empty approved_on makes the
+// declares eight rules in a stated order, and an empty approved_on makes the
 // first of them (approved_on_is_stated) not satisfied.
 func TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops(t *testing.T) {
 	loaded, err := Load(filepath.Join("..", "..", "examples", "regulation-governance"))
@@ -53,11 +53,21 @@ func TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops(t *testing
 	if len(derived) != 2 {
 		t.Fatalf("derived inputs = %d, want 2", len(derived))
 	}
-	// The first derivation is exception_granted: seven declared rules.
+	// The first derivation is exception_granted: eight declared rules.
 	if derived[0].Input != "exception_granted" {
 		t.Fatalf("first derived input = %q, want exception_granted", derived[0].Input)
 	}
-	if got, want := len(derived[0].Rules), 7; got != want {
+	wantRules := []core.CanonicalID{
+		"governance.exception.approved_on_is_stated",
+		"governance.exception.approved_by_is_stated",
+		"governance.exception.requested_by_is_stated",
+		"governance.exception.requester_differs_from_approver",
+		"governance.exception.approved_not_after_valid_from",
+		"governance.exception.approved_not_after_evaluated_on",
+		"governance.exception.revocation_not_before_approval",
+		"governance.exception.evaluated_before_revocation",
+	}
+	if got, want := len(derived[0].Rules), len(wantRules); got != want {
 		t.Fatalf("exception_granted Rules = %d, want the %d the mark declares", got, want)
 	}
 	if got, want := len(derived[0].Rules), len(table.Derivations[0].Rules); got != want {
@@ -65,7 +75,10 @@ func TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops(t *testing
 	}
 	// The rules are the declared references in the mark's order, not a
 	// reordering by the evaluation.
-	for i, rule := range table.Derivations[0].Rules {
+	for i, rule := range wantRules {
+		if table.Derivations[0].Rules[i] != rule {
+			t.Fatalf("mark Rules[%d] = %s, want %s", i, table.Derivations[0].Rules[i], rule)
+		}
 		if derived[0].Rules[i] != rule {
 			t.Fatalf("Rules[%d] = %s, want the declared %s", i, derived[0].Rules[i], rule)
 		}

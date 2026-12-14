@@ -4,6 +4,8 @@ READMEの一節に置いた**業務上の制約**と**実行可能な具体例**
 
 **このツールはREADMEを書き換えません。** 期待値を実測から更新するフラグを持ちません。PASSは、その版・その環境で観測した範囲の一致だけを言い、意味受理・配備・認可・副作用の不在を意味しません。
 
+現在の適用先は、リポジトリ直下の入口（`tei validate` の成功・失敗）、ID導出（`hashid-probe` の固定値・拒否・権限）、計画計算（`tei-planning-cpm` の手計算一致・循環拒否）である。`-discover` は新しい適用先を登録なしで拾う。
+
 ## 使い方
 
 ```bash
@@ -13,8 +15,11 @@ go run ./tools/readme-bdd -readme README.md
 # 複数のREADMEをまとめて検査する
 go run ./tools/readme-bdd -readme README.md -readme tools/reference-hash-id/README.md
 
+# リポジトリ内で節を持つREADMEをすべて探して検査する
+go run ./tools/readme-bdd -discover
+
 # 機械可読な結果（生成AI・CI向け）
-go run ./tools/readme-bdd -readme README.md -json
+go run ./tools/readme-bdd -discover -json
 ```
 
 終了コードは、全例PASSなら0、一つでもFAIL・ERROR・解析失敗なら1、引数の誤りなら2です。`-json` は `tei.readme-bdd.reports/v0` をstdoutへ出し、失敗の内訳（制約ID・例・行・期待・実測・差分）を含みます。
@@ -41,12 +46,14 @@ go run ./tools/readme-bdd -readme README.md -json
 | 欄 | 意味 |
 | --- | --- |
 | `exitCode` | 終了コードの完全一致 |
-| `exitNonZero` | 0以外であること（`exitCode` と排他） |
-| `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。列挙していない欄は契約に含めない |
+| `exitNonZero` | 正常に終了して正の終了コードを返すこと（`exitCode` と排他）。終了コードを得られない異常終了はERROR |
+| `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。列挙していない欄は契約に含めない。数値は十進数として正確に比較する |
 | `stdoutContains` / `stdoutNotContains` | 文字列の存在・不在 |
 | `stdoutEndsWith` | 末尾の空白を除いた末尾一致 |
 | `stdoutEmpty` | stdoutが空であること |
 | `stderrContains` | stderrの文字列存在 |
+
+JSON数値は浮動小数点に丸めず比較します。`1`・`1.000`・`1e0` は同値ですが、数値の `1` と文字列の `"1"` は異なります。正確に変換できない場合は不一致とし、配列の要素数と順序も照合します。
 
 ## fail-closedで拒否する条件
 
@@ -63,7 +70,8 @@ go run ./tools/readme-bdd -readme README.md -json
 
 - `status`: `PASS`・`FAIL`・`ERROR`。
 - `line`: ブロックの開始行。`sectionSha256`: 節全体のSHA-256。期待を変えたことが差分として見える。
-- `expected` / `actual`: 期待と実測（終了コード・stdout/stderrのSHA-256・末尾・バイト数）。
+- `expected` / `actual`: 期待と実測（終了コード・stdout/stderrの保持範囲のSHA-256・末尾・バイト数）。各streamは先頭4 MiBまで保持し、超過はFAILとする。超過時の末尾は保持部分の末尾で、全出力の証拠ではない。
+- コマンドの終了・期限到達後、子孫が出力パイプを保持する場合の待機を1秒に制限する。ErrWaitDelayはERRORとする。ただし非ゼロ終了ではGoのExitErrorが優先される場合があり、取得できた出力の照合は全出力の完全性を保証しない。プロセスツリー全体の停止・副作用の取消しも保証しない。
 - `failures`: 不一致の内訳。`error`: 実行不能・タイムアウトの理由。
 
 ## 試験
@@ -74,14 +82,14 @@ gofmt -l tools/readme-bdd/*.go
 go vet ./tools/readme-bdd
 ```
 
-`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、リポジトリの実README（ルートと `tools/reference-hash-id`）の全例PASS、期待だけを書き換えたコピーのFAILを固定する。
+`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、`-discover` の探索範囲と0件時の失敗、リポジトリで見つかった全READMEの全例PASS、期待だけを書き換えたコピーのFAILを固定する。
 
-**新しいREADMEに節を足したら、`main_test.go` の `repositoryReadmes` へ登録する。** 節を持つREADMEが登録から漏れていると `TestEveryReadmeWithBDDSectionIsRegistered` が落ちる。CIで検査されない節を黙って増やさないための登録制である。
+**新しいREADMEに節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 実行対象の登録一覧は無い。既存3適用先の8例は検証範囲が縮まらないよう回帰下限として名指しする。節を持つREADMEが一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
 
 ## 限界
 
 - `stdoutJSONSubset` は列挙した欄の一致だけを言う。列挙していない欄の意味は契約ではない。
 - サブプロセスのファイル書込み・DB更新・ネットワーク呼出しの不在は検査しない。
 - タイムアウト後も子プロセスが残る場合の完全な後始末は保証しない。
-- READMEの例を削除・緩和する変更は、このツールだけでは防げない。レビューと、制約ID・`caseId` の登録制で検出する。
-- リポジトリにコミットされたREADMEは信頼された入力として扱う。このツールはサンドボックスではない。
+- READMEの例を削除・緩和する変更は、このツールだけでは防げない。既存例の名指し回帰下限と、制約・期待の変更レビューで検出する。新規適用先の実行登録は不要。
+- リポジトリにコミットされたREADMEは信頼された入力として扱う。ローカルの `-discover` は未追跡の通常Markdownも含むため、信頼済み作業ツリーでのみ実行する。Markdownの非通常ファイル（シンボリックリンクなど）は拒否する。このツールはサンドボックスではない。

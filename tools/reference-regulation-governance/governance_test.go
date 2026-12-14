@@ -447,3 +447,70 @@ func TestLoadModelRefusesAWorkspaceWithoutTheGovernanceTables(t *testing.T) {
 		t.Fatalf("error %v; want a model-contract refusal", err)
 	}
 }
+
+// A named approver alone cannot establish segregation of duties.
+func TestEvaluateAndPreflightRefuseAnUnstatedRequester(t *testing.T) {
+	model := loadModel(t)
+	packet := cleanCandidatePacket(t)
+	found := false
+	for i := range packet.Exceptions {
+		if packet.Exceptions[i].ID == "EXC-2026-030" {
+			packet.Exceptions[i].RequestedBy = ""
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing active exception fixture")
+	}
+	report, err := Evaluate(model, packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, result := range report.Cases {
+		if result.CaseID == "CASE-002" {
+			found = true
+			if result.Status != StatusControlRequired || result.Coverage == nil || result.Coverage.Row != 5 {
+				t.Fatalf("unstated requester: %+v", result)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing active case")
+	}
+	preflight, err := Preflight(model, packet, *packet.Change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range preflight.Checks {
+		if check.Code == "EXCEPTION_REQUESTER_UNNAMED" && check.Severity == SeverityDeny {
+			return
+		}
+	}
+	t.Fatalf("unstated requester was not refused: %+v", preflight.Checks)
+}
+
+// The two independent period comparisons use conjunction, not a blanket
+// missing-boundary guard. These expectations describe the period fact only.
+func TestExceptionPeriodRetainsAKnownRefutation(t *testing.T) {
+	for _, tc := range []struct {
+		name, from, to, asOf, want string
+	}{
+		{"inside", "2026-04-01", "2026-06-30", "2026-05-01", "true"},
+		{"start", "2026-04-01", "2026-06-30", "2026-04-01", "true"},
+		{"end", "2026-04-01", "2026-06-30", "2026-06-30", "true"},
+		{"before-known-start", "2026-04-01", "", "2026-03-31", "false"},
+		{"after-known-end", "", "2026-06-30", "2026-07-01", "false"},
+		{"missing-end", "2026-04-01", "", "2026-04-01", "unknown"},
+		{"missing-start", "", "2026-06-30", "2026-06-30", "unknown"},
+		{"both-missing", "", "", "2026-05-01", "unknown"},
+		{"missing-evaluation", "2026-04-01", "2026-06-30", "", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := exceptionInPeriod(Exception{ID: "EX-PERIOD", ValidFrom: tc.from, ValidTo: tc.to}, tc.asOf)
+			if got.Value != tc.want || got.Reason == "" {
+				t.Fatalf("period = %+v, want %s and a reason", got, tc.want)
+			}
+		})
+	}
+}

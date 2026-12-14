@@ -86,7 +86,7 @@ type projectindexResult struct {
 
 func TestProjectIndexUnindexedWorkspaceIsAValidEmptyMap(t *testing.T) {
 	var out bytes.Buffer
-	code, err := projectIndexCommand(&out, filepath.Join("..", "..", "reference", "workspace"), "", "json", 0)
+	code, err := projectIndexCommand(&out, filepath.Join("..", "..", "reference", "workspace"), "", "json", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -122,7 +122,7 @@ func TestProjectIndexProjectsTheFeatureTreeAndFirstReadingOrder(t *testing.T) {
 			"<!-- tei: data Order in sales -->\n| attribute | type |\n| --- | --- |\n| id | std.text |\n",
 	})
 	var out bytes.Buffer
-	code, err := projectIndexCommand(&out, root, "", "json", 0)
+	code, err := projectIndexCommand(&out, root, "", "json", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -165,7 +165,7 @@ type projectindexResultFeature = struct {
 func TestProjectIndexReadsTheShippedNestedFixture(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	var out bytes.Buffer
-	code, err := projectIndexCommand(&out, root, "", "json", 0)
+	code, err := projectIndexCommand(&out, root, "", "json", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -191,7 +191,7 @@ func TestProjectIndexReadsTheShippedNestedFixture(t *testing.T) {
 func TestProjectIndexTextIsTheFirstTimeReaderPath(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	var out bytes.Buffer
-	code, err := projectIndexCommand(&out, root, "", "text", 0)
+	code, err := projectIndexCommand(&out, root, "", "text", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -214,7 +214,7 @@ func TestProjectIndexTextIsTheFirstTimeReaderPath(t *testing.T) {
 
 func TestProjectIndexTextForAnUnindexedWorkspaceSaysItIsValid(t *testing.T) {
 	var out bytes.Buffer
-	code, err := projectIndexCommand(&out, filepath.Join("..", "..", "reference", "workspace"), "", "text", 0)
+	code, err := projectIndexCommand(&out, filepath.Join("..", "..", "reference", "workspace"), "", "text", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -223,14 +223,170 @@ func TestProjectIndexTextForAnUnindexedWorkspaceSaysItIsValid(t *testing.T) {
 	}
 }
 
+func TestProjectIndexMarkdownCarriesAReplaceableReadingOrder(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "markdown", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	for _, want := range []string{
+		"<!-- project-index:start -->",
+		"## 設計資産の読み順",
+		"- [設計資産](semantic/index.tei.md)",
+		"  - [顧客](semantic/customer/index.tei.md)",
+		"    - 最初に読む: [semantic/customer/customer.tei.md](semantic/customer/customer.tei.md)",
+		"<!-- project-index:end -->",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("markdown lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func recordProjectIndexMap(t *testing.T, root string) string {
+	t.Helper()
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("record: code=%d err=%v body=%s", code, err, out.String())
+	}
+	path := filepath.Join(t.TempDir(), "recorded-project-index.json")
+	if err := os.WriteFile(path, out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func decodeRecordedReport(t *testing.T, out *bytes.Buffer) projectIndexRecordedReport {
+	t.Helper()
+	var envelope struct {
+		SchemaVersion string                     `json:"schemaVersion"`
+		OK            bool                       `json:"ok"`
+		Result        projectIndexRecordedReport `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("not one JSON document: %v: %s", err, out.String())
+	}
+	if !envelope.OK || envelope.SchemaVersion != "tei.cli.project-index/v0" {
+		t.Fatalf("envelope=%+v", envelope)
+	}
+	return envelope.Result
+}
+
+func TestProjectIndexMarkdownUnindexedSaysWhatIsMissing(t *testing.T) {
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, filepath.Join("..", "..", "reference", "workspace"), "", "markdown", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "索引はまだありません") || !strings.Contains(out.String(), "project-index:start") {
+		t.Fatalf("unindexed markdown:\n%s", out.String())
+	}
+}
+
+func TestProjectIndexRecordedTextNamesTheDifference(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	recorded := recordProjectIndexMap(t, root)
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "text", recorded, 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	for _, want := range []string{"フィーチャ地図の照合: current", "差分: なし", "確かめていないこと"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("recorded text lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestProjectIndexRecordedUnchangedMapIsCurrent(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	recorded := recordProjectIndexMap(t, root)
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", recorded, 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	report := decodeRecordedReport(t, &out)
+	if report.Status != "current" || len(report.Drifts) != 0 || !report.Workspace.Checked || !report.Workspace.Matched {
+		t.Fatalf("report=%+v", report)
+	}
+	if len(report.Unchecked) == 0 {
+		t.Fatalf("the comparison did not state what it does not check: %+v", report)
+	}
+}
+
+func TestProjectIndexRecordedMapReportsAFeatureThatAppeared(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	recorded := recordProjectIndexMap(t, root)
+	raw, err := os.ReadFile(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(envelope["result"], &result); err != nil {
+		t.Fatal(err)
+	}
+	var features []json.RawMessage
+	if err := json.Unmarshal(result["features"], &features); err != nil {
+		t.Fatal(err)
+	}
+	if len(features) < 2 {
+		t.Fatalf("fixture has %d features", len(features))
+	}
+	result["features"], _ = json.Marshal(features[1:])
+	envelope["result"], _ = json.Marshal(result)
+	raw, _ = json.Marshal(envelope)
+	if err := os.WriteFile(recorded, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", recorded, 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	report := decodeRecordedReport(t, &out)
+	if report.Status != "stale" {
+		t.Fatalf("status=%q report=%+v", report.Status, report)
+	}
+	found := false
+	for _, drift := range report.Drifts {
+		if drift.Kind == projectIndexFeatureAdded {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("feature-added drift missing: %+v", report.Drifts)
+	}
+}
+
+func TestProjectIndexRecordedRefusesAForeignSnapshot(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	path := filepath.Join(t.TempDir(), "foreign.json")
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":"tei.cli.source-index/v0","result":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", path, 0)
+	if err != nil || code != 2 || !strings.Contains(out.String(), "INVALID_ARGUMENT") {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+}
+
 func TestProjectIndexRejectsWorldAndPositionalArguments(t *testing.T) {
 	var out bytes.Buffer
-	code, err := projectIndexCommand(&out, "somewhere", "world.json", "json", 0)
+	code, err := projectIndexCommand(&out, "somewhere", "world.json", "json", "", 0)
 	if err != nil || code != 2 || !strings.Contains(out.String(), "-world") {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
 	out.Reset()
-	code, err = projectIndexCommand(&out, "somewhere", "", "json", 1)
+	code, err = projectIndexCommand(&out, "somewhere", "", "json", "", 1)
 	if err != nil || code != 2 || !strings.Contains(out.String(), "positional") {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -243,7 +399,7 @@ func TestProjectIndexIndexedWorkspaceHasAnEmptyReferenceArray(t *testing.T) {
 			"| title | Sales |\n| summary | Sales. |\n",
 	})
 	var out bytes.Buffer
-	code, err := projectIndexCommand(&out, root, "", "json", 0)
+	code, err := projectIndexCommand(&out, root, "", "json", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}

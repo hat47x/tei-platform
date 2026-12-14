@@ -28,6 +28,7 @@
 | 17 | [同じ車の予約は重ならない（レンタル車両）](rental-fleet/README.md) | Goだけ | **関係規則**を運ぶ最初の出荷例。`Booking` と `Vehicle` の二つの `Data` に**二つの関係規則**——期間の重なり（no-overlap、`for each` で比べる単位を車に決める）と予約番号の一意（relation-unique）——を置き、同じ関係を別の問いで判定する。manifest の `limits:`（`overlapMaxRows`・`uniqueMaxKeys`）が関係を覚える固定配列の大きさになる。生成した束縛は Cortex-M0+・AVR・ESP32・ROS 2 で場面どおりに答える |
 | 16 | [保留した出荷には理由を書く（出荷デスク）](dispatch-reasons/README.md) | Goだけ | `Data` 一つと **required-if** 規則一本だけの最小の作業領域。引き金を真偽値の旗ではなく**在り方（値の有無）**で書き、`validate` が規則の例の表を評価器に当てて照合する。同じ規則が Cortex-M0+ の命令列でも例の表どおりに答える |
 | 15 | [非機能要件からのインフラ構成](infrastructure-composition/README.md) | Goだけ | 固定した非機能要件シートから、対象（AWS・GCP・オンプレミス）別の構成案と構成図、CloudFormation・Terraform・CDKの骨格を作り、既存資産を読み戻す。判定は宣言表に基づき**測定ではない**。生成は配備ではなく、取り込みは権威の移転ではない |
+| 19 | [設計資産をフィーチャ単位へ広げる三つの段階](project-index/README.md) | Goだけ | 単一の`*.tei.md`（未索引）、索引一枚、親子三枚のWorkspaceを並べ、`tei project-index`の`mode`・読み順・宣言/観測参照・`-trace sales`の経路を比べる。**意味の受理・Build・実行は未確認** |
 
 ## 投影コマンドを実演する例
 

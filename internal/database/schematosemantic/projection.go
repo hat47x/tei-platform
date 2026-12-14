@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"tei/internal/core"
@@ -156,49 +158,73 @@ const (
 )
 
 // unplaceableTables names the tables Project must not derive a candidate for.
-// The existing naming rule is not changed: two legal PostgreSQL table names such
-// as a.b_c and a_b.c both derive the candidate identity a_b_c, and no rule that
-// keeps every other identity stable can make both of them projectable.
-//
-// The answer is a map from qualified table name to the reason a reader is given,
-// plus one diagnostic per refused table, so the report names both physical names
-// instead of silently dropping one.
+// Collect all owners before refusing any table: a table whose Data ID collides
+// can also carry an attribute ID that collides with a third table. Every
+// participant is refused, without changing the naming rule for other tables.
 func unplaceableTables(snapshot physical.SchemaSnapshot) (map[string]string, []Diagnostic) {
-	refused := map[string]string{}
-	var diagnostics []Diagnostic
-
-	dataOwners := map[core.CanonicalID]string{}
-	attributeOwners := map[core.CanonicalID]string{}
-	// The observation is walked in table order, so the first table to derive an
-	// identity owns it and a later collision names the two tables deterministically.
+	type attributeOwner struct {
+		table  string
+		column string
+	}
+	dataOwners := map[core.CanonicalID][]string{}
+	attributeOwners := map[core.CanonicalID][]attributeOwner{}
 	for _, table := range snapshot.Tables {
 		name := table.QualifiedName()
 		id := TableDataID(table)
-		if previous, taken := dataOwners[id]; taken && previous != name {
-			message := fmt.Sprintf("candidate Data identity %q is derived for both physical tables %q and %q", id, previous, name)
-			refused[previous] = message
-			refused[name] = message
-			diagnostics = append(diagnostics,
-				Diagnostic{Code: CandidateDataIDCollides, Table: previous, Message: message},
-				Diagnostic{Code: CandidateDataIDCollides, Table: name, Message: message},
-			)
+		if !slices.Contains(dataOwners[id], name) {
+			dataOwners[id] = append(dataOwners[id], name)
+		}
+		for _, column := range table.Columns {
+			id := sanitizeAttributeID(name, column.Name)
+			owner := attributeOwner{table: name, column: column.Name}
+			if !slices.Contains(attributeOwners[id], owner) {
+				attributeOwners[id] = append(attributeOwners[id], owner)
+			}
+		}
+	}
+
+	refused := map[string]string{}
+	var diagnostics []Diagnostic
+	for _, id := range slices.Sorted(maps.Keys(dataOwners)) {
+		owners := dataOwners[id]
+		if len(owners) < 2 {
 			continue
 		}
-		dataOwners[id] = name
-		for _, column := range table.Columns {
-			attribute := sanitizeAttributeID(name, column.Name)
-			described := fmt.Sprintf("%q column %q", name, column.Name)
-			if previous, taken := attributeOwners[attribute]; taken && previous != described {
-				message := fmt.Sprintf("candidate attribute identity %q is derived for both %s and %s", attribute, previous, described)
-				refused[name] = message
-				diagnostics = append(diagnostics, Diagnostic{
-					Code:    CandidateAttributeIDCollides,
-					Table:   name,
-					Message: message,
-				})
-				continue
+		slices.Sort(owners)
+		names := make([]string, 0, len(owners))
+		for _, name := range owners {
+			names = append(names, fmt.Sprintf("%q", name))
+		}
+		message := fmt.Sprintf("candidate Data identity %q is derived for physical tables %s", id, strings.Join(names, ", "))
+		for _, name := range owners {
+			refused[name] = message
+			diagnostics = append(diagnostics, Diagnostic{Code: CandidateDataIDCollides, Table: name, Message: message})
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(attributeOwners)) {
+		owners := attributeOwners[id]
+		if len(owners) < 2 {
+			continue
+		}
+		slices.SortFunc(owners, func(a, b attributeOwner) int {
+			if order := strings.Compare(a.table, b.table); order != 0 {
+				return order
 			}
-			attributeOwners[attribute] = described
+			return strings.Compare(a.column, b.column)
+		})
+		names := make([]string, 0, len(owners))
+		for _, owner := range owners {
+			names = append(names, fmt.Sprintf("%q column %q", owner.table, owner.column))
+		}
+		message := fmt.Sprintf("candidate attribute identity %q is derived for physical columns %s", id, strings.Join(names, ", "))
+		for _, owner := range owners {
+			refused[owner.table] = message
+			diagnostics = append(diagnostics, Diagnostic{
+				Code:    CandidateAttributeIDCollides,
+				Table:   owner.table,
+				Column:  owner.column,
+				Message: message,
+			})
 		}
 	}
 	return refused, diagnostics

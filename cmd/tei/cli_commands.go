@@ -18,6 +18,7 @@ var acceptedCommands = []string{
 	"collection-save",
 	"application-release-compatibility",
 	"adoption-plan",
+	"ael",
 	"application-api",
 	"artifact-status",
 	"artifacts",
@@ -50,6 +51,7 @@ var acceptedCommands = []string{
 	"deployment-start-recovery",
 	"deployment-status",
 	"external-candidates",
+	"external-call",
 	"external-contract",
 	"external-utilization",
 	"event-envelope",
@@ -471,6 +473,26 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nlists the readers a Workspace declares: each ID, the query it reads, the\ndatabase it belongs to, the inputs it takes and the Attributes it fills.\n`tei target -reader` takes one of these IDs.\n\n`tei target` refuses a generation that finds more than one fitting reader and\nnames the candidates; this command answers what those candidates are, without\nopening the Workspace's files by hand.\n\nlisting what a Workspace declares does not choose one, does not prove the SQL\nruns against a database, and is not Owner acceptance.\n")
 			return out.String()
 		}
+		if command == "external-call" {
+			// Dispatched but absent from the read-only discovery catalogue:
+			// this command sends a request, so a read-only list is the wrong
+			// place to advertise it. Its flags are stated here.
+			fmt.Fprintf(&out, "  -document string\n    \tpath to the external API document; it is read, never fetched\n")
+			fmt.Fprintf(&out, "  -binding string\n    \tBinding JSON naming the base URL, credential env name, timeout, idempotency header and lookup\n")
+			fmt.Fprintf(&out, "  -operation string\n    \tMETHOD:/path or operationId the document declares\n")
+			fmt.Fprintf(&out, "  -input string\n    \trequest body field as name=value; repeatable; complex values need -request\n")
+			fmt.Fprintf(&out, "  -request string\n    \tJSON object sent as the whole body instead of -input\n")
+			fmt.Fprintf(&out, "  -path-param string\n    \tpath parameter as name=value; repeatable\n")
+			fmt.Fprintf(&out, "  -query-param string\n    \ta declared query parameter as name=value; repeatable\n")
+			fmt.Fprintf(&out, "  -idempotency-key string\n    \tthe key sent in the binding's idempotency header; required by -lookup and -rerun\n")
+			fmt.Fprintf(&out, "  -journal string\n    \tappend one attempt record here and read prior attempts from it\n")
+			fmt.Fprintf(&out, "  -lookup\n    \tinquire about the attempt with -idempotency-key instead of sending the operation\n")
+			fmt.Fprintf(&out, "  -rerun\n    \tsend the same operation with the same key, after checking the journal's prior attempt\n")
+			fmt.Fprintf(&out, "  -dry-run\n    \tbuild and report the request without contacting the host\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the result document here instead of only to stdout\n")
+			fmt.Fprintf(&out, "\nthe document supplies the operation, its declared types and response schemas. The\nbinding supplies what the document does not: base URL, a credential read from an\nenvironment variable (never a value), timeout, idempotency header, lookup path.\nInput is converted to the declared types; a number keeps the caller's digits.\nA 2xx response is not proof the external effect happened: externalEffect is always\nunknown, result inquiry and replay are separate operations, and the journal's\nprior attempt decides whether a rerun may be sent. A response that does not\nconform to the declared schema exits 1; a pre-send refusal exits 2.\n")
+			return out.String()
+		}
 		if command == "external-utilization" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -662,6 +684,21 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\napplying a migration is a write: -confirm must name the database, and -dsn is required with -apply.\nA run with neither -plan nor -workspace with -version only reports what it would do.\n")
 			return out.String()
 		}
+		if command == "ael" {
+			// ael parses its own FlagSet before the shared FlagSet exists, so the
+			// listing is derived from that FlagSet rather than restated by hand.
+			// The prose says what a check reads and what it does not do, because
+			// a report that looked like a build or a test run would claim more
+			// than the command performed.
+			var checkArgs aelCheckArgs
+			fmt.Fprintf(&out, "usage: tei ael check [options]\n")
+			writeFlagHelp(&out, aelCheckFlagSet(&checkArgs), "ael check", nil)
+			var verifyArgs aelVerifyArgs
+			fmt.Fprintf(&out, "\nusage: tei ael verify [options]\n")
+			writeFlagHelp(&out, aelVerifyFlagSet(&verifyArgs), "ael verify", nil)
+			fmt.Fprintf(&out, "\nsubcommands: check, verify\n\ncheck reads one AEL declaration (ael/tei.ael.json by default) and the Go packages under the roots it names, then reports every disagreement: a package no component owns, a package two components own, an import the layer order forbids, an external module go.mod does not pin, a forbidden import or symbol, a convention violation, and a verification condition that is missing. Exit 0 is clean (or warnings only), exit 1 is at least one error at the -fail-on severity, exit 2 is an unusable argument or declaration.\n\nverify runs the verification conditions the declaration states: a test-presence condition checks that the named test exists in the scanned source, and a command condition runs the declared argv in the repository root without a shell and compares the exit code and requested output. Exit 0 is every selected condition passed, exit 1 is at least one failed, exit 2 is an unusable argument or declaration. Verify runs repository code; check never does.\n")
+			return out.String()
+		}
 		if strings.HasPrefix(command, "three-element") {
 			// three-element's subcommands parse their own FlagSets and are
 			// dispatched before the shared FlagSet exists, so they cannot carry
@@ -780,6 +817,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"deployment-start-recovery":         {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
 	"desired-schema":                    {"database", "format", "provider"},
 	"external-contract":                 {"document", "out"},
+	"external-call":                     {"binding", "document", "dry-run", "idempotency-key", "input", "journal", "lookup", "operation", "out", "path-param", "query-param", "request", "rerun"},
 	"external-utilization":              {"document", "out"},
 	"event-envelope":                    {"application", "out", "workspace"},
 	"grants":                            {"application", "grants-out", "workspace"},

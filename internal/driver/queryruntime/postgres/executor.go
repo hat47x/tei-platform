@@ -146,6 +146,12 @@ func (e Executor) ExecuteRelationQuery(
 		)
 	}
 
+	if resolved.Query.FetchMode == query.RelationFetchModeBatch {
+		// Batch fetching pages with its own LIMIT/OFFSET, so the declared
+		// page must not put a second paging clause on the statement.
+		resolved.Query.PageSize = 0
+		resolved.Query.PageOffset = 0
+	}
 	builder := driver.RelationQuerySQL{
 		Dialect:    postgressqlgen.NewDialect(),
 		Resolved:   resolved,
@@ -177,7 +183,9 @@ func (e Executor) executeBatchedRelationQuery(ctx context.Context, resolved quer
 	batchSize := resolved.Query.BatchSize
 	offset := 0
 	var allRows [][]any
-	allColumns := []string{}
+	// A nil slice, not an empty one: the first batch decides the column names,
+	// and an empty (non-nil) slice would silently keep them unset.
+	var allColumns []string
 
 	for {
 		batchSQL := fmt.Sprintf("%s LIMIT %d OFFSET %d", sql, batchSize, offset)

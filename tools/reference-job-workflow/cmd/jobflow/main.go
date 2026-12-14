@@ -24,7 +24,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintf(stderr, "usage: jobflow <command> [options]\ncommands: design run|execute verify resume status operate tick eki-diagnose\n")
+		fmt.Fprintf(stderr, "usage: jobflow <command> [options]\ncommands: design run|execute verify resume status operate tick eki-diagnose eki-observe\n")
 		return 2
 	}
 	command := args[0]
@@ -45,8 +45,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTick(args[1:], stdout, stderr)
 	case "eki-diagnose":
 		return runEKIDiagnose(args[1:], stdout, stderr)
+	case "eki-observe":
+		return runEKIObserve(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
-		fmt.Fprintf(stdout, "usage: jobflow <command> [options]\ncommands: design run|execute verify resume status operate tick eki-diagnose\n")
+		fmt.Fprintf(stdout, "usage: jobflow <command> [options]\ncommands: design run|execute verify resume status operate tick eki-diagnose eki-observe\n")
 		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
@@ -196,7 +198,7 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 	for _, step := range report.Steps {
 		fmt.Fprintf(stdout, "  %-4s %s", step.Status, step.ID)
 		if step.Detail != "" {
-			fmt.Fprintf(stdout, " 遯ｶ繝ｻ%s", step.Detail)
+			fmt.Fprintf(stdout, " 驕ｯ・ｶ郢晢ｽｻ%s", step.Detail)
 		}
 		fmt.Fprintln(stdout)
 	}
@@ -244,7 +246,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		for _, check := range report.Checks {
 			fmt.Fprintf(stdout, "  %-32s %t", check.Name, check.OK)
 			if check.Detail != "" {
-				fmt.Fprintf(stdout, " 遯ｶ繝ｻ%s", check.Detail)
+				fmt.Fprintf(stdout, " 驕ｯ・ｶ郢晢ｽｻ%s", check.Detail)
 			}
 			fmt.Fprintln(stdout)
 		}
@@ -400,7 +402,7 @@ func runTick(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stdout, " verdict=%s", run.Verdict)
 			}
 			if run.Note != "" {
-				fmt.Fprintf(stdout, " 遯ｶ繝ｻ%s", run.Note)
+				fmt.Fprintf(stdout, " 驕ｯ・ｶ郢晢ｽｻ%s", run.Note)
 			}
 			fmt.Fprintln(stdout)
 		}
@@ -416,6 +418,67 @@ func runTick(args []string, stdout, stderr io.Writer) int {
 		return 3
 	}
 	return 0
+}
+
+func runEKIObserve(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("eki-observe", flag.ContinueOnError)
+	baseFlags(fs)
+	submissionPath := fs.String("submission", "", "EKI admission record (eki-submission.json)")
+	controlURL := fs.String("url", "", "EKI Control Plane base URL (default: EKI_CONTROL_URL)")
+	tokenEnv := fs.String("token-env", "EKI_CONTROL_TOKEN", "environment variable holding the EKI bearer token")
+	timeout := fs.Duration("timeout", 30*time.Second, "overall status polling bound")
+	interval := fs.Duration("interval", time.Second, "status polling interval")
+	asJSON := fs.Bool("json", false, "write one JSON observation")
+	if code, ok := parseFlags(fs, args, stderr); !ok {
+		return code
+	}
+	if *submissionPath == "" {
+		fmt.Fprintf(stderr, "-submission is required\n")
+		return 2
+	}
+	raw, err := os.ReadFile(*submissionPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "read the admission record: %v\n", err)
+		return 1
+	}
+	var submission jobflow.EKISubmission
+	if err := json.Unmarshal(raw, &submission); err != nil {
+		fmt.Fprintf(stderr, "decode the admission record: %v\n", err)
+		return 1
+	}
+	if submission.TaskID == "" {
+		fmt.Fprintf(stderr, "the admission record carries no task id\n")
+		return 1
+	}
+	url := *controlURL
+	if url == "" {
+		url = os.Getenv("EKI_CONTROL_URL")
+	}
+	token := os.Getenv(*tokenEnv)
+	observation, err := jobflow.ObserveEKITask(context.Background(), url, token, submission.TaskID, *timeout, *interval)
+	if *asJSON {
+		encodeJSON(stdout, observation)
+	} else {
+		fmt.Fprintf(stdout, "task %s state=%s terminal=%s result=%s effect=%s policy=%s promoted=%t\n",
+			observation.TaskID, observation.Status.State, observation.Status.TerminalCode,
+			describeResult(observation.Result), observation.ExternalEffect, observation.RetryPolicy,
+			observation.AcceptancePromotedToExecution)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "observation failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func describeResult(result jobflow.EKITaskResultObservation) string {
+	if result.Available {
+		return "available"
+	}
+	if result.ProblemCode != "" {
+		return result.ProblemCode
+	}
+	return fmt.Sprintf("http-%d", result.HTTPStatus)
 }
 
 func runEKIDiagnose(args []string, stdout, stderr io.Writer) int {

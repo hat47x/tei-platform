@@ -26,6 +26,7 @@ var RequiredRules = []string{
 	"governance.exception.valid_to_is_stated",
 	"governance.exception.approved_on_is_stated",
 	"governance.exception.approved_by_is_stated",
+	"governance.exception.requested_by_is_stated",
 	"governance.exception.valid_from_not_after_valid_to",
 	"governance.exception.approved_not_after_valid_from",
 	"governance.exception.revocation_not_before_approval",

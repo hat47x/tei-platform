@@ -47,7 +47,8 @@ func TestCommandCatalogFlagsMatchAcceptedFlags(t *testing.T) {
 			record.Name == "settings-status" ||
 			record.Name == "source-status" ||
 			record.Name == "lifecycle-status" ||
-			record.Name == "business-procedure" {
+			record.Name == "business-procedure" ||
+			record.Name == "ael" {
 			continue // parses its own arguments, not the shared FlagSet
 		}
 		allowed, ok := selectedReadOnlyFlagAllowlist[record.Name]
