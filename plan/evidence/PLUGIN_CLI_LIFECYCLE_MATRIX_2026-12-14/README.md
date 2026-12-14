@@ -404,6 +404,33 @@ plugin-plan-recheck, plugin-revocation-list, plugin-trust-directory, project-ind
 
 この再取得の worktree は削除した。**P0-2 の branch は元の HEAD `4e516405c` のまま無変更**である。
 
+### 6.4 P0-2 が進んだので測り直したら、残りは3件だけだった
+
+`feat/cli-command-system-p0-2` は**私が解析していた間に進んでいた**（`4e516405c` → **`9da490bb1e`**、`fix(cli): 新commandのshared flag対応表とown-parser一覧を更新する（全試験の検出）`）。したがって §6.3 の「8件」は**彼らの古い HEAD に対する結果**であり、最新では変わっている。
+
+最新の HEAD `9da490bb1e` に現在の `origin/main` をマージして測り直した:
+
+| 段階 | 実測 |
+| --- | --- |
+| 衝突 | **6ファイル**（`cli_command_decl.go`・`cli_contract.go`・`cli_flag_contract.go`・`cli_result.go`・`shared_flag_names_test.go`・**`examples/README.md`**） |
+| ハンク単位の解決（`<<<<<<< HEAD` 側を残し main 側を落とす） | **`go build ./cmd/tei` 成功** |
+| `TestCommandSystemCoversTheDispatchSurface` | **FAIL・名指しは3件だけ**: `ael`・`external-call`・`project-index` |
+| 3件の placement を足す（**動詞はすべて既存**: `check`・`call`・`index`） | **当該試験・namespace alias・completion・namespace help が `ok`** |
+
+**彼らが `collection-save`・`plugin-plan-recheck`・`plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list` の5件を既に解消していた。** 残るのは main が新しく足した3コマンドだけである。
+
+提案 placement:
+
+| コマンド | 提案 | 動詞の状態 |
+| --- | --- | --- |
+| `ael` | `governance` / "" / `check` | **既存** |
+| `external-call` | `external` / "" / `call` | **既存** |
+| `project-index` | `model` / `project` / `index` | **既存** |
+
+差分は [p0-2-remaining-3-placements-2026-12-15.patch](p0-2-remaining-3-placements-2026-12-15.patch)（1,788バイト）。**新しい動詞を足す必要は無い。**
+
+**ただしこれは提案であり、P0-2 の設計判断ではない。** 名前空間（とくに `ael` を `governance` にするか `build` にするか、`project-index` を `model` にするか `workspace` にするか）は彼らが決める。**私は branch を書き換えていない。** 確認用 worktree は削除した。
+
 確認用の worktree は削除し、**P0-2 の branch は元の HEAD `4e516405c` のまま無変更**であることを確認した。
 
 ## 8. 付随監査（語彙・role note）
