@@ -127,3 +127,112 @@ func TestConcurrentDigestSavesSerializeOnTheParentRow(t *testing.T) {
 		t.Fatalf("stored set is not exactly one replacement: A=%d B=%d", aRows, bRows)
 	}
 }
+
+// TestConcurrentDigestSavesIncludeAnEmptyReplacement covers the empty-set
+// replacement #8362 names: one writer replaces the set with no rows while
+// another replaces it with one row, both stating the same old digest. Exactly
+// one must save and the other must answer the declared conflict; the stored
+// set is exactly one of the two replacements, never a mixture.
+func TestConcurrentDigestSavesIncludeAnEmptyReplacement(t *testing.T) {
+	dsn := os.Getenv("TEI_CONCURRENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("concurrent PostgreSQL evidence unavailable: TEI_CONCURRENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_CONCURRENT_PG_CONFIRM_ISOLATED") != "tei_concurrent_e2e" {
+		t.Fatal("refusing to create public collection tables without the explicit disposable database confirmation")
+	}
+
+	writer, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	t.Cleanup(func() { writer.Close() })
+	ctx := context.Background()
+	for _, statement := range []string{
+		`DROP TABLE IF EXISTS public.enrollments`,
+		`DROP TABLE IF EXISTS public.courses`,
+		`CREATE TABLE public.courses (course_id bigint PRIMARY KEY, course_name text)`,
+		`CREATE TABLE public.enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id bigint NOT NULL, status text NOT NULL)`,
+		`INSERT INTO public.courses (course_id, course_name) VALUES (1, 'Algebra')`,
+		`INSERT INTO public.enrollments (enrollment_id, course_id, student_id, status) VALUES (10, 1, 500, 'enrolled')`,
+	} {
+		if _, err := writer.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.enrollments`)
+		_, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.courses`)
+	})
+
+	adapter, err := standardadapter.NewCollection(collectionWorld(), writer, standardadapter.PostgresDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose collection adapter: %v", err)
+	}
+	adapter.OutcomeWords = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}
+	digest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the stored digest: %v", err)
+	}
+
+	empty := []map[string]any{}
+	one := []map[string]any{
+		{"school.enrollment.enrollment_id": int64(31), "school.enrollment.student_id": int64(601), "school.enrollment.status": "enrolled"},
+	}
+	type attempt struct {
+		outcome string
+		err     error
+	}
+	results := make([]attempt, 2)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	sets := [2][]map[string]any{empty, one}
+	for i := range results {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			result, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(digest, sets[i]))
+			results[i].err = err
+			results[i].outcome = string(result.Outcome)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	saved, conflicts := 0, 0
+	for _, result := range results {
+		if result.err != nil {
+			t.Fatalf("a concurrent save returned an execution error: %v", result.err)
+		}
+		switch result.outcome {
+		case "saved":
+			saved++
+		case "conflict":
+			conflicts++
+		default:
+			t.Fatalf("concurrent save outcome=%q, want saved or conflict", result.outcome)
+		}
+	}
+	if saved != 1 || conflicts != 1 {
+		t.Fatalf("outcomes saved=%d conflict=%d, want exactly 1 and 1", saved, conflicts)
+	}
+
+	var count int
+	if err := writer.QueryRowContext(ctx, `SELECT count(*) FROM public.enrollments WHERE course_id = 1`).Scan(&count); err != nil {
+		t.Fatalf("count stored detail: %v", err)
+	}
+	if count != 0 && count != 1 {
+		t.Fatalf("stored rows=%d, want the empty set or the one-row replacement", count)
+	}
+	if count == 1 {
+		var id int64
+		if err := writer.QueryRowContext(ctx, `SELECT enrollment_id FROM public.enrollments WHERE course_id = 1`).Scan(&id); err != nil {
+			t.Fatalf("read stored id: %v", err)
+		}
+		if id != 31 {
+			t.Fatalf("stored row id=%d, want 31 (the one-row replacement) leaving the empty replacement as the only other outcome", id)
+		}
+	}
+}
